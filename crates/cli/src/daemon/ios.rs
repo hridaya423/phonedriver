@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use phonedriver_core::device::Device;
-use phonedriver_core::error::{DeviceSummary, Error};
+use phonedriver_core::error::{DeviceSummary, Error, UserAction};
 use phonedriver_ios::coredevice::CoreDevice;
 use phonedriver_ios::device::IosDevice;
 use phonedriver_ios::lan::Lan;
@@ -187,13 +187,20 @@ impl DeviceSource for SimSource {
     }
 }
 
-/// An iOS 27 device is driven through the runner unless `PHONEDRIVER_IOS_TIER=coredevice` asks for the CoreDevice
-/// services: that tier's screen can fall behind when the host is starved of CPU (architecture 7.2, spike I6).
-fn tier_of(found: discovery::Tier) -> discovery::Tier {
-    match (found, std::env::var("PHONEDRIVER_IOS_TIER").as_deref()) {
-        (discovery::Tier::CoreDevice, Ok("coredevice")) => discovery::Tier::CoreDevice,
+/// Which tier drives a device (decision D143). The runner, where one can be had: it reads a tree in 13 ms, where
+/// a walk of the accessibility service took DIYgod/pinky 0.2 s and more. An iOS 27 device whose runner cannot be
+/// had (no signing team on a Mac, none installed off one) is driven with nothing installed instead of being refused.
+/// `PHONEDRIVER_IOS_TIER` (`asked`) names a tier outright.
+fn tier_of(found: discovery::Tier, asked: Option<&str>, runner_to_be_had: bool) -> discovery::Tier {
+    match (found, asked) {
+        (discovery::Tier::CoreDevice, Some("coredevice")) => discovery::Tier::CoreDevice,
+        (discovery::Tier::CoreDevice, None) if !runner_to_be_had => discovery::Tier::CoreDevice,
         _ => discovery::Tier::Runner,
     }
+}
+
+fn asked_tier() -> Option<String> {
+    std::env::var("PHONEDRIVER_IOS_TIER").ok()
 }
 
 /// Physical devices usbmuxd lists (ids `ios:<udid>`), driven through the PhonedriverRunner signed with the Apple developer
@@ -244,6 +251,16 @@ impl PhysicalSource {
         }
         let team = phonedriver_ios::team::signing_team()?;
         Ok(self.team.get_or_init(|| team).clone())
+    }
+
+    /// Off a Mac a runner is taken to be installed until starting it says otherwise (`connect`).
+    fn tier(&self, found: discovery::Tier) -> discovery::Tier {
+        let asked = asked_tier();
+        let runner = found != discovery::Tier::CoreDevice
+            || asked.is_some()
+            || !XCODE
+            || self.team().is_ok();
+        tier_of(found, asked.as_deref(), runner)
     }
 
     async fn attached(&self) -> Result<Vec<transport::Attached>, Error> {
@@ -336,8 +353,8 @@ impl DeviceSource for PhysicalSource {
                 id: format!("ios:{}", d.udid),
                 model: d.name,
                 os: Some(d.os),
-                tier: tier_of(d.tier).name().into(),
-                capabilities: match tier_of(d.tier) {
+                tier: self.tier(d.tier).name().into(),
+                capabilities: match self.tier(d.tier) {
                     discovery::Tier::CoreDevice => CoreDevice::CAPABILITIES,
                     discovery::Tier::Runner => IosDevice::CAPABILITIES,
                 },
@@ -351,7 +368,7 @@ impl DeviceSource for PhysicalSource {
             known
                 .iter()
                 .find(|f| f.udid == udid)
-                .is_none_or(|f| tier_of(f.tier) == discovery::Tier::Runner)
+                .is_none_or(|f| self.tier(f.tier) == discovery::Tier::Runner)
         });
         (XCODE && runner_tier && self.team().is_err()).then_some("no signing team")
     }
@@ -365,7 +382,7 @@ impl DeviceSource for PhysicalSource {
             .find(|(w, _)| w.udid == udid)
             .ok_or_else(|| Error::DeviceGone { id: id.to_string() })?;
         let found = found?;
-        if tier_of(found.tier) == discovery::Tier::CoreDevice {
+        if self.tier(found.tier) == discovery::Tier::CoreDevice {
             return Ok(Arc::new(
                 CoreDevice::connect(&attached, &found.model).await?,
             ));
@@ -373,12 +390,24 @@ impl DeviceSource for PhysicalSource {
         if !XCODE {
             phonedriver_ios::setup::mount_cached(&attached, &self.home).await?;
             let connecting = IosDevice::connect_installed(&attached, &found.model, &self.home);
-            let device = after_a_second(
+            let started = after_a_second(
                 || starting_installed_runner(&found.model, &self.home),
                 connecting,
             )
-            .await?;
-            return Ok(Arc::new(device));
+            .await;
+            let none_installed = matches!(
+                started,
+                Err(Error::NeedsUser {
+                    action: UserAction::InstallRunner
+                })
+            );
+            let no_install = tier_of(found.tier, asked_tier().as_deref(), false);
+            if none_installed && no_install == discovery::Tier::CoreDevice {
+                return Ok(Arc::new(
+                    CoreDevice::connect(&attached, &found.model).await?,
+                ));
+            }
+            return Ok(Arc::new(started?));
         }
         let team = self.team()?;
         let connecting = IosDevice::connect_physical(&attached, &found.model, &team, &self.home);
@@ -391,6 +420,22 @@ impl DeviceSource for PhysicalSource {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_ios_27_device_takes_the_runner_when_one_can_be_had_and_nothing_installed_when_not() {
+        use discovery::Tier::{CoreDevice, Runner};
+        assert_eq!(tier_of(CoreDevice, None, true), Runner);
+        assert_eq!(tier_of(CoreDevice, None, false), CoreDevice);
+        assert_eq!(tier_of(Runner, None, false), Runner);
+    }
+
+    #[test]
+    fn the_tier_asked_for_is_the_tier_where_the_device_has_it() {
+        use discovery::Tier::{CoreDevice, Runner};
+        assert_eq!(tier_of(CoreDevice, Some("coredevice"), true), CoreDevice);
+        assert_eq!(tier_of(CoreDevice, Some("runner"), false), Runner);
+        assert_eq!(tier_of(Runner, Some("coredevice"), false), Runner);
+    }
 
     #[test]
     fn a_device_that_cannot_be_described_leaves_the_others_listed() {

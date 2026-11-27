@@ -1,12 +1,18 @@
 //! iOS devices: simulators through `simctl` and the PhonedriverRunner.
 
+pub mod axp;
 pub mod coredevice;
 pub mod ddi;
 pub mod device;
 pub mod discovery;
+pub mod display;
+pub mod dtx;
+pub mod heartbeat;
 pub mod lan;
 pub mod map;
 pub mod offer;
+pub mod pasteboard;
+pub mod rax;
 pub mod remote;
 pub mod runner;
 pub mod setup;

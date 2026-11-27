@@ -379,6 +379,8 @@ Not available on iOS in v1: `press recents` (no API; returns `Unsupported`).
 
 ### 7.2 CoreDevice tier
 
+*Update 2026-11-27 (D139 to D143, none of it run against a device yet):* the tier reads the display's orientation from `com.apple.coredevice.deviceinfo` and turns frames and touches by it (`display.rs`); reads its elements from `com.apple.accessibility.axAuditDaemon.remoteAXService` (`rax.rs`, `axp.rs`, `dtx.rs`), as the node list of a runner snapshot, and falls back to one window with no nodes when the service is silent; names the app in front; pastes through a pasteboard client of its own that names its source, puts the clipboard back and removes the virtual keyboard after each call (`pasteboard.rs`); and runs over Wi-Fi with the device's heartbeat answered (`heartbeat.rs`). It is chosen without the environment variable for an iOS 27 device whose runner cannot be had. Where the paragraphs below say otherwise (a fixed quarter turn, no tree, the keyboard kept for the session), this is the newer state.
+
 *Update 2026-11-06:* the receiver defers the quarter turn to screenshots (`Frame::turned_cw`), derives the settle thumbnail from the unturned luma, and `receive::Pacing` shows the newest picture every 100 ms during a backlog and skips publishing above 400 waiting datagrams. A release build followed 95 alternating taps over 135 s with no missed change (docs/spikes/ios.md I6 follow-up). Open: no accessibility tree and no orientation handling, so Runner stays the default.
 
 - Start the display media stream first. HID input is silently discarded without it (idevice `hid.rs:1-11`). The stream stays up for the life of the lease.

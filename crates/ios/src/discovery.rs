@@ -42,20 +42,27 @@ pub async fn list() -> Result<Vec<Found>, Error> {
     Ok(out)
 }
 
-/// Over the network the device closes the CoreDevice tunnel service (observed 2026-11-12, iOS 27.0.1), so only a
-/// device on the cable gets a tunnel to read its services, and a device on the network is driven by the runner.
+/// An iOS 27 device gets a tunnel to read its services. Over the network the device closed the tunnel service when
+/// nothing answered its heartbeat (observed 2026-11-12, iOS 27.0.1, decision D47). `Tunnel::open` now answers it
+/// (decision D140), which opened the tunnel for DIYgod/pinky from Windows and is not yet seen from a Mac, so a
+/// tunnel that fails or does not answer over the network leaves the device to the runner as before.
 pub async fn describe(device: &Attached) -> Result<Found, Error> {
     let id = format!("ios:{}", device.udid);
     let Identity { name, model, os } = transport::identity(device)
         .await
         .map_err(|e| transport::classify(&id, &e))?;
-    let services = if major(&os)? >= 27 && matches!(device.link, Link::Usb { .. }) {
-        Tunnel::open(device)
+    let services = match device.link {
+        _ if major(&os)? < 27 => Vec::new(),
+        Link::Usb { .. } => Tunnel::open(device)
             .await
             .map_err(|e| transport::classify(&id, &e))?
-            .services()
-    } else {
-        Vec::new()
+            .services(),
+        Link::Network { .. } => {
+            match tokio::time::timeout(transport::ANSWER_WITHIN, Tunnel::open(device)).await {
+                Ok(Ok(tunnel)) => tunnel.services(),
+                _ => Vec::new(),
+            }
+        }
     };
     Ok(Found {
         udid: device.udid.clone(),
@@ -80,7 +87,7 @@ pub(crate) fn major(os_version: &str) -> Result<u32, Error> {
 pub fn choose_tier(os_version: &str, services: &[String]) -> Result<Tier, Error> {
     let major = major(os_version)?;
     let has = |name: &str| services.iter().any(|s| s == name);
-    if major >= 27 && has(HID_SERVICE) && has(DISPLAY_SERVICE) {
+    if major >= 27 && has(HID_SERVICE) && has(DISPLAY_SERVICE) && has(crate::display::SERVICE) {
         Ok(Tier::CoreDevice)
     } else if major >= 17 {
         Ok(Tier::Runner)
@@ -106,6 +113,7 @@ mod tests {
         services(&[
             HID_SERVICE,
             DISPLAY_SERVICE,
+            crate::display::SERVICE,
             "com.apple.coredevice.appservice",
         ])
     }
@@ -123,15 +131,12 @@ mod tests {
     }
 
     #[test]
-    fn ios_27_missing_either_service_falls_back_to_the_runner() {
-        assert_eq!(
-            choose_tier("27.0", &services(&[DISPLAY_SERVICE])),
-            Ok(Tier::Runner)
-        );
-        assert_eq!(
-            choose_tier("27.0", &services(&[HID_SERVICE])),
-            Ok(Tier::Runner)
-        );
+    fn ios_27_missing_any_of_the_three_services_falls_back_to_the_runner() {
+        for missing in [HID_SERVICE, DISPLAY_SERVICE, crate::display::SERVICE] {
+            let mut listed = coredevice_services();
+            listed.retain(|s| s != missing);
+            assert_eq!(choose_tier("27.0", &listed), Ok(Tier::Runner), "{missing}");
+        }
         assert_eq!(choose_tier("27.0", &[]), Ok(Tier::Runner));
     }
 

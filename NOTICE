@@ -127,7 +127,18 @@ Commit Mono, refs, code and labels
 Copyright 2023 Commit Mono authors (https://github.com/eigilnikolajsen/commit-mono)
 
 ------------------------------------------------------------------------------
-Apache License, Version 2.0, the license of the scrcpy files above
+------------------------------------------------------------------------------
+Pinky
+https://github.com/DIYgod/pinky at f7b64a5e, licensed under the Apache License,
+Version 2.0, whose text is at the end of this file.
+
+No file is copied. crates/ios/src/rax.rs, axp.rs, dtx.rs, display.rs,
+heartbeat.rs and pasteboard.rs are written in Rust after what Pinky's Go sources
+(rax.go, axp.go, observe_rax.go, pasteboard.go, netmux/heartbeat.go) and its
+docs/notes/ios.md record of the device's protocols: message layouts, request and
+attribute numbers, waiting times and limits.
+
+Apache License, Version 2.0, the license of the scrcpy files and of Pinky above
 
                                  Apache License
                            Version 2.0, January 2004

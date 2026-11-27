@@ -243,7 +243,8 @@ pub async fn lockdown_service(
     Ok(socket)
 }
 
-/// The CoreDevice tunnel over the userspace TCP stack, with its RSD service list.
+/// The CoreDevice tunnel over the userspace TCP stack, with its RSD service list. On a network link the device's
+/// heartbeat is answered first, or the device closes the tunnel service (decision D140).
 #[derive(Clone)]
 pub struct Tunnel {
     pub adapter: AdapterHandle,
@@ -252,6 +253,7 @@ pub struct Tunnel {
 
 impl Tunnel {
     pub async fn open(device: &Attached) -> Result<Tunnel, IdeviceError> {
+        crate::heartbeat::hold(device, crate::heartbeat::FIRST_ANSWER_WITHIN).await;
         let provider = device.provider().await?;
         let socket = lockdown_service(provider.as_ref(), CoreDeviceProxy::service_name()).await?;
         let proxy = CoreDeviceProxy::new(socket).await?;
@@ -283,6 +285,20 @@ pub async fn rsd_client<C: RsdService>(
     let stream = adapter.connect(port).await?;
     let socket: Box<dyn ReadWrite> = Box::new(stream);
     C::from_stream(socket).await
+}
+
+/// A connection to the service the device lists under `name`, for a service idevice has no client for.
+pub async fn rsd_stream(
+    adapter: &mut AdapterHandle,
+    rsd: &RsdHandshake,
+    name: &str,
+) -> Result<Box<dyn ReadWrite>, IdeviceError> {
+    let port = rsd
+        .services
+        .get(name)
+        .ok_or(IdeviceError::ServiceNotFound)?
+        .port;
+    Ok(Box::new(adapter.connect(port).await?))
 }
 
 /// Where the developer services of `device` answer, given whether this computer keeps a remote pairing for it and

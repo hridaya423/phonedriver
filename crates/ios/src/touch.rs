@@ -2,23 +2,19 @@
 
 use idevice::core_device::TouchscreenContact;
 use phonedriver_core::device::{Gesture, Key};
-use phonedriver_core::geometry::{Point, Size};
+use phonedriver_core::geometry::Point;
+
+use crate::display::Display;
 
 /// Time between touch reports while a finger moves (120 Hz).
 pub const TICK_MS: u32 = 8;
 /// A tap has no duration of its own; the finger stays down this long.
 pub const TAP_HOLD_MS: u32 = 30;
-const SCALE: f32 = 65535.0;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Step {
     pub at_ms: u32,
     pub contacts: Vec<TouchscreenContact>,
-}
-
-fn normalized(p: Point, screen: Size) -> (u16, u16) {
-    let unit = |v: f32, extent: f32| (v / extent * SCALE).round().clamp(0.0, SCALE) as u16;
-    (unit(p.x, screen.w), unit(p.y, screen.h))
 }
 
 fn position_at(path: &[phonedriver_core::device::TimedPoint], t: u32) -> Point {
@@ -36,9 +32,9 @@ fn position_at(path: &[phonedriver_core::device::TimedPoint], t: u32) -> Point {
     }
 }
 
-/// The touch reports that play `g` on a screen of `screen` points: contacts at every tick while any finger is
-/// down, and one last report with every contact lifted.
-pub fn schedule(g: &Gesture, screen: Size) -> Vec<Step> {
+/// The touch reports that play `g` on `display`, whichever way up it is: contacts at every tick while any finger
+/// is down, and one last report with every contact lifted.
+pub fn schedule(g: &Gesture, display: &Display) -> Vec<Step> {
     let fingers: Vec<_> = g.fingers.iter().filter(|f| !f.is_empty()).take(5).collect();
     let longest = fingers
         .iter()
@@ -51,7 +47,7 @@ pub fn schedule(g: &Gesture, screen: Size) -> Vec<Step> {
             .iter()
             .enumerate()
             .map(|(i, path)| {
-                let (x, y) = normalized(position_at(path, t), screen);
+                let (x, y) = display.panel_point(position_at(path, t));
                 TouchscreenContact {
                     identity: i as u8,
                     touching,
@@ -147,9 +143,11 @@ mod tests {
 
     use super::*;
 
-    const SCREEN: Size = Size {
-        w: 1000.0,
-        h: 2000.0,
+    const SCREEN: &Display = &Display {
+        panel: (1000, 2000),
+        scale: 1.0,
+        turn: 0,
+        native: 0,
     };
 
     fn at(x: f32, y: f32, t_ms: u32) -> TimedPoint {
@@ -168,7 +166,7 @@ mod tests {
         let first = &steps[0];
         assert_eq!(first.at_ms, 0);
         assert!(first.contacts[0].touching);
-        assert_eq!((first.contacts[0].x, first.contacts[0].y), (32768, 32768));
+        assert_eq!((first.contacts[0].x, first.contacts[0].y), (32800, 32784));
         let last = steps.last().unwrap();
         assert_eq!(last.at_ms, TAP_HOLD_MS);
         assert!(!last.contacts[0].touching);
@@ -182,11 +180,11 @@ mod tests {
         };
         let steps = schedule(&g, SCREEN);
         let mid = steps.iter().find(|s| s.at_ms == 40).unwrap();
-        assert_eq!(mid.contacts[0].x, 32768);
+        assert_eq!(mid.contacts[0].x, 32800);
         let last = steps.last().unwrap();
         assert_eq!(
             (last.at_ms, last.contacts[0].x, last.contacts[0].touching),
-            (80, 65535, false)
+            (80, 65503, false)
         );
     }
 
@@ -202,7 +200,7 @@ mod tests {
         let late = steps.iter().find(|s| s.at_ms == 56).unwrap();
         assert_eq!(late.contacts.len(), 2);
         assert_eq!(late.contacts[0].identity, 0);
-        assert_eq!(late.contacts[0].x, 6554);
+        assert_eq!(late.contacts[0].x, 6586);
         assert_eq!(late.contacts[1].identity, 1);
     }
 
@@ -212,7 +210,17 @@ mod tests {
             fingers: vec![vec![at(-5.0, 5000.0, 0), at(-5.0, 5000.0, 0)]],
         };
         let c = &schedule(&g, SCREEN)[0].contacts[0];
-        assert_eq!((c.x, c.y), (0, 65535));
+        assert_eq!((c.x, c.y), (32, 65519));
+    }
+
+    #[test]
+    fn a_tap_on_a_phone_on_its_side_is_sent_where_the_panel_has_that_point() {
+        let turned = Display { turn: 3, ..*SCREEN };
+        let g = Gesture {
+            fingers: vec![vec![at(0.0, 0.0, 0), at(0.0, 0.0, 0)]],
+        };
+        let c = &schedule(&g, &turned)[0].contacts[0];
+        assert_eq!((c.x, c.y), (65503, 16));
     }
 
     #[test]

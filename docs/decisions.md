@@ -2425,6 +2425,80 @@ The same build on the emulator while its host's disk was busy, where drags moved
 
 **Reopen if.** An agent run shows a look that scrolled where it should not have, a miss that left the screen changed, or text regularly further than 6 drags.
 
+## D139. The no-install tier reads which way up the device is, and maps frames and touches by it (2026-11-27)
+
+**Question.** The CoreDevice tier turned every frame a quarter turn clockwise and sent touches as a fraction of the screen. That is right for an iPad held the usual way up and wrong for an iPhone, and for either on its side. What tells it?
+
+**Decision.** `com.apple.coredevice.deviceinfo`, feature `com.apple.coredevice.feature.getdisplayinfo`, answers with each display's `bounds`, `pointScale`, `currentOrientation` and `nativeOrientation` (`crates/ios/src/display.rs`). The tier reads it when it connects and again before a tree read and before a gesture when the last read is older than a second. The screen is the panel in points, sides swapped on its side; a frame is turned by the current turn; a touch is the point's pixel turned back by `(4 - (native + turn) % 4) % 4` quarter turns and sent as the centre of that pixel on the panel. A change is sent to the session as a display change. The request names CoreDevice protocol version 2, as Xcode does: idevice's own `invoke` names 0, and DIYgod/pinky's notes say the display services refuse the older one. A device that does not list the service is driven by the runner (`choose_tier`).
+
+**Why.** The mapping is Pinky's, measured on an iPhone 13 mini on iOS 27.0.1 on 2026-11-08 in all four orientations (Apache-2.0, commit `f7b64a5e`, `docs/notes/ios.md`). phonedriver's own observation was one iPad in one orientation (architecture 7.2).
+
+**Evidence.** `cargo test --locked -p phonedriver-ios --lib -- display touch discovery` on the Mac mini: the reply parses, an external display and the stream's own are left out, a portrait iPhone and a landscape iPad map as Pinky measured, a point off the screen lands on its edge. `phonedriver-video`: a frame turned 1, 2 or 3 quarters has the size and thumbnail of its upright picture.
+
+**Limits.** No device has run this code. Not seen: whether the stream's frame has the panel's size (on the iPad it was 2736 by 2064 for a screen of 2064 by 2752 pixels), an upside-down iPhone, and how soon after a turn the service answers with the new value.
+
+**Reopen if.** A tap on a device lands off the element it was aimed at in any orientation.
+
+## D140. A device on Wi-Fi has its heartbeat answered, and the tunnel is tried there (2026-11-27)
+
+**Question.** D47 recorded that every lockdown service a Mac starts over Wi-Fi completes TLS and then closes, so the CoreDevice tier needed the cable. Why does the device close them?
+
+**Decision.** Because nothing answered its heartbeat. `crates/ios/src/heartbeat.rs` holds one connection to `com.apple.mobile.heartbeat` for each device on a network link and answers every `Marco` with `Polo`: the first `Marco` gets a minute, three of the device's intervals of silence end the connection, `SleepyTime` is not answered, a start is bounded at 20 s and tried again after 1 s doubling to 30 s, and after five starts in a row that failed the device is taken to be gone until it is used again. `Tunnel::open` waits up to 3 s for the first answer and then opens the tunnel either way. `discovery::describe` now opens the tunnel for an iOS 27 device on the network too; a tunnel that fails or does not answer within 15 s leaves the device to the runner, as before.
+
+**Why.** Pinky's notes (`netmux/heartbeat.go`, `docs/notes/ios.md`): on an iPhone 18 Pro Max on iOS 27.2 from Windows on 2026-11-09 the phone "closed AMFI, the image mounter and CoreDeviceProxy right after the TLS handshake", and "with the heartbeat answered the same requests worked at once". A usbmuxd that lists a phone on the network holds this connection; phonedriver connects straight to port 62078 (D47), so nobody did. The heartbeat keeps nothing awake.
+
+**Evidence.** `cargo test --locked -p phonedriver-ios --lib -- heartbeat` on the Mac mini, against a fake phone that speaks lockdown's framing: every `Marco` answered, `SleepyTime` and a message that is neither handled, the first `Marco` given a minute, three intervals of silence ending it, a device on the cable needing none.
+
+**Rejected.** idevice's `remote_pairing` on a Mac (a second pairing; D103 keeps it for computers without Xcode). Trusting macOS usbmuxd's own network listing (D47: it drops a phone and does not list it again).
+
+**Limits.** Not run against a device. Unknown: whether a heartbeat held by phonedriver is enough on a Mac (Pinky proved it from Windows and Linux), how soon the first `Marco` comes (the 3 s wait is a guess), and whether the tunnel of D103 needs a heartbeat for long sessions. The heartbeat's connection stays for as long as the daemon runs. A first `devices` with an iOS 27 phone on Wi-Fi now waits for the tunnel attempt: at worst 3 s and 15 s, once for each device.
+
+**Reopen if.** On a Mac the tunnel still closes over Wi-Fi with the heartbeat answered.
+
+## D141. The no-install tier reads its elements from the service Xcode's Device Hub reads (2026-11-27)
+
+**Question.** The CoreDevice tier had no element tree: a snapshot was text read from pixels. Is there a tree without installing anything?
+
+**Decision.** `com.apple.accessibility.axAuditDaemon.remoteAXService`, a DTX service on the tunnel that is not in the developer disk image. `crates/ios/src/rax.rs` opens it (capabilities, `deviceAPIVersion`, `clientNeedsAccessibility: YES`, and 7 when the device asks `hostAPIVersion`), asks for the app in front (request type 4) and walks it one request an element (type 5 with Pinky's 18 attributes), at most 400 elements, 40 deep and 4 s on the cable (8 s over Wi-Fi), and returns what it has when a limit ends it. `axp.rs` writes and reads the keyed archives (`AXPTranslatorRequest`, `AXPTranslatorResponse`, `AXPTranslationObject`), `dtx.rs` the framing. The walk becomes the node list a runner snapshot has (`rax::nodes`), so both tiers go through `map::raw_tree`: `XCUIElementType` names from attribute 61 (the translator's role when it is 0), frames as they come (upright screen points), a value from its description, then itself, then `;value:` in the identifier, the keyboard's keys placed by the view that hosts them (trait bit 34) and typed as keys, and a keyboard window from that host. SpringBoard is read beside an app (type 1 with its pid from the app service's process list), and what it draws over the app that holds an `Alert` becomes an alert window. `foreground` is the bundle of the app in front. The session opens at the first read, rides the stream's tunnel, and closes after 90 s without one.
+
+**When it does not answer.** A request that gets no answer in 2 s (5 s for the first) ends the session, because answers name no request and a late one would be read as the next. The tier then returns the tree it always had, one window and no nodes, the session reads the screen with OCR as before, and the service is left alone for 30 s. Pinky saw it silent on an iPad in every session of one day, and on an iPhone for minutes at a time.
+
+**Why its own DTX codec.** idevice's DTX client keeps a message's identifier and conversation index private, which an answer to the device needs, and its reader indexes into what the device sent before checking a length. Changing the fork is a push; 150 lines here are not.
+
+**Evidence.** `cargo test --locked -p phonedriver-ios --lib -- axp dtx rax` on the Mac mini, 29 tests, the session's against a fake phone over an in-memory stream: the handshake in order with its arguments, the answer 7, a walk in reading order with each element once, a tree the device sends unasked acknowledged and not taken for the answer, the two waiting times, the limits, cut and corrupted messages failing without a panic, and the node list for Settings, a picker wheel, Calculator's display, a secure field, the keyboard, another process's elements and SpringBoard's alert.
+
+**Not built.** Reading from the trees the device pushes after a change (Pinky reads those in 32 to 38 ms against 0.2 s and more for a walk, under eight rules for when one can be trusted). Hit tests, actions and setting a value through the service.
+
+**Limits.** Not run against a device, and every number above is Pinky's. A home-screen widget's elements come with frames of their own and are not left out, as Pinky leaves them. A banner is not listed. A permission prompt is listed only if SpringBoard's tree marks it as an alert. While a session is open the device builds a tree of up to 1.7 MB after every change, which is why it closes when idle. One client at a time: Xcode's Device Hub open on the same phone may starve it.
+
+**Reopen if.** On a device a read takes over 500 ms at the median on a settled screen, or 20 taps on the testbed do not all land (idea 6's test).
+
+## D142. A paste keeps to the device and puts the clipboard back, and the keyboard is removed after each call (2026-11-27)
+
+**Question.** The tier pasted by setting the pasteboard and pressing Command-V. What did that leave behind?
+
+**Decision.** Three things, each changed. (1) The write named no source, and the daemon writes local-only exactly when it does (Pinky read `CoreDeviceUtilities` in the disk image), so pasted text, a `--secret` included, went to the person's other Apple devices through Universal Clipboard. `crates/ios/src/pasteboard.rs` is a client of its own that names `sourceMetadata` on every write; `clipboard set` uses it too. (2) The text stayed on the clipboard. A paste now holds what was there (bounded at 3 s), writes, presses Command-V, waits until the focused field's value changes (read through D141, up to 1.5 s, or 0.5 s when it cannot be read) and puts the held items back, unless something else wrote meanwhile. A pasteboard the device will not read out (error 26006: a password, a Universal Clipboard item) is emptied instead. (3) The virtual keyboard stayed attached for the whole lease, which hides the on-screen keyboard for the person too. It is now created at the first key of a call, given 300 ms to attach (Pinky and pymobiledevice3: a Shift sent sooner stays latched), and removed when the call ends.
+
+**Evidence.** `cargo test --locked -p phonedriver-ios --lib -- pasteboard rax::tests::the_focused` on the Mac mini: a write names its source, held items go back as sent, 26006 is held as not read out and other errors fail, only a pasteboard this client wrote last is its own, and the focused field's value is asked of the app and then of the field.
+
+**Limits.** Not run against a device. Unknown: whether a third-party app's field takes the paste without iOS's "Allow Paste" prompt (Pinky saw none in Apple's apps; phonedriver saw one every time in the testbed on an iPad, with no source named), whether `removeService` brings the on-screen keyboard back as closing the connection did for Pinky, and what a key press now costs with a keyboard made for each call. Reports are still stamped in nanoseconds where the device counts 24 MHz ticks (Pinky: a 12 ms press read as held); idevice's keyboard report takes no timestamp. iOS's smart insert can add a space beside a word; it is not removed. A restore that fails leaves the pasted text on the clipboard.
+
+**Reopen if.** The device run shows the prompt in third-party fields with the source named.
+
+## D143. An iOS 27 device whose runner cannot be had is driven with nothing installed (2026-11-27)
+
+**Question.** The no-install tier ran only with `PHONEDRIVER_IOS_TIER=coredevice`. D3 wanted it first once it had a tree and orientation. Should it be the default now?
+
+**Decision.** Not over a runner that works, and automatically where there is none. `tier_of` (`crates/cli/src/daemon/ios.rs`): an iOS 27 device that lists the three services takes the runner when one can be had, and the no-install tier when not: on a Mac with no signing team, where the device was refused with `no signing team`, and off a Mac when starting the installed runner answers that none is installed. `PHONEDRIVER_IOS_TIER=coredevice` or `runner` still names one outright.
+
+**Why.** The runner reads a tree in 13 ms and is proven on phones; this tier's walk took Pinky 0.2 s and more, and nothing here has met a device. But a refusal is worse than a slower read: the README's route from Windows is eight steps and a signature that lasts seven days.
+
+**Evidence.** `cargo test --locked -p phonedriver --lib -- daemon::ios`: the runner when one can be had, nothing installed when not, and the tier asked for where the device has it.
+
+**Limits.** The services are listed only with the developer disk image mounted, so a phone that never ran `phonedriver ios setup` is still told `no signing team`. A device is described once for each daemon, so an image mounted later is seen after a restart. Off a Mac `devices` shows `runner` until the connect finds none.
+
+**Reopen if.** The device run meets idea 6's test (a full read under 500 ms at the median, 20 of 20 taps on the testbed's log): then the default for iOS 27 is the owner's to choose.
+
 ## D146. phonedriver offers to download adb when none is installed (2026-11-28)
 
 **Question.** With no adb, Android could not start and the error only said where to get it. Can phonedriver install it?
