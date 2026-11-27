@@ -1,4 +1,4 @@
-//! The element tree of an iPhone or iPad that has nothing of phonedriver's installed (decision D141), read from
+//! The element tree of an iPhone or iPad that has nothing of phonedriver's installed (decision D143), read from
 //! `com.apple.accessibility.axAuditDaemon.remoteAXService`, the service Xcode 27's Device Hub reads a mirrored
 //! device through.
 //!

@@ -1,4 +1,4 @@
-//! The device's pasteboard through `com.apple.coredevice.pasteboardservice` (decision D142).
+//! The device's pasteboard through `com.apple.coredevice.pasteboardservice` (decision D144).
 //!
 //! idevice has a client for it, which writes with `sourceMetadata` null. DIYgod/pinky (Apache-2.0, commit
 //! `f7b64a5e`, `pasteboard.go` and its notes) read the daemon's code: it writes local-only exactly when the write

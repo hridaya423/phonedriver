@@ -1,5 +1,5 @@
 //! What an iOS 27 device says about its display, and how a point on the screen as the person sees it becomes a
-//! point on the touch panel (architecture 7.2, decision D139).
+//! point on the touch panel (architecture 7.2, decision D141).
 //!
 //! The rules and the measurements behind them are from the notes of DIYgod/pinky (Apache-2.0, commit `f7b64a5e`,
 //! `internal/driver/ios/display_info.go` and `docs/notes/ios.md`), taken on an iPhone 13 mini and an iPad Pro

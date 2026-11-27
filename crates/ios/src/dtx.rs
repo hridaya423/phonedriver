@@ -1,4 +1,4 @@
-//! DTX framing as the accessibility service uses it (decision D141): calls with archived arguments, replies and
+//! DTX framing as the accessibility service uses it (decision D143): calls with archived arguments, replies and
 //! acknowledgements, each message whole or in fragments.
 //!
 //! idevice has a DTX client. It keeps what an answer to the device needs, a message's identifier and conversation

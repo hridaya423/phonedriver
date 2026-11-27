@@ -1,4 +1,4 @@
-//! Answers a device's heartbeat while it is used over Wi-Fi (decision D140).
+//! Answers a device's heartbeat while it is used over Wi-Fi (decision D142).
 //!
 //! A device closes amfi, the image mounter and `CoreDeviceProxy` right after the TLS handshake unless something
 //! answers its `Marco` on `com.apple.mobile.heartbeat` with `Polo`: phonedriver saw the closing on 2026-11-12
@@ -24,7 +24,7 @@ const START_WITHIN: Duration = Duration::from_secs(20);
 const RETRY_FIRST: Duration = Duration::from_secs(1);
 const RETRY_LONGEST: Duration = Duration::from_secs(30);
 /// How long a service that needs the heartbeat waits for the first answer before it is tried anyway. No source
-/// says how soon the first `Marco` comes; the device checklist of D140 measures it.
+/// says how soon the first `Marco` comes; the device checklist of D142 measures it.
 pub const FIRST_ANSWER_WITHIN: Duration = Duration::from_secs(3);
 /// After this many starts in a row that failed, the device is taken to be gone, and the next use starts again.
 const GIVE_UP_AFTER: u32 = 5;

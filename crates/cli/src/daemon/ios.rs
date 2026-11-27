@@ -187,7 +187,7 @@ impl DeviceSource for SimSource {
     }
 }
 
-/// Which tier drives a device (decision D143). The runner, where one can be had: it reads a tree in 13 ms, where
+/// Which tier drives a device (decision D145). The runner, where one can be had: it reads a tree in 13 ms, where
 /// a walk of the accessibility service took DIYgod/pinky 0.2 s and more. An iOS 27 device whose runner cannot be
 /// had (no signing team on a Mac, none installed off one) is driven with nothing installed instead of being refused.
 /// `PHONEDRIVER_IOS_TIER` (`asked`) names a tier outright.

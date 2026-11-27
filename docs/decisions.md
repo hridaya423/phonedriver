@@ -2425,7 +2425,7 @@ The same build on the emulator while its host's disk was busy, where drags moved
 
 **Reopen if.** An agent run shows a look that scrolled where it should not have, a miss that left the screen changed, or text regularly further than 6 drags.
 
-## D139. The no-install tier reads which way up the device is, and maps frames and touches by it (2026-11-27)
+## D141. The no-install tier reads which way up the device is, and maps frames and touches by it (2026-11-27)
 
 **Question.** The CoreDevice tier turned every frame a quarter turn clockwise and sent touches as a fraction of the screen. That is right for an iPad held the usual way up and wrong for an iPhone, and for either on its side. What tells it?
 
@@ -2439,7 +2439,7 @@ The same build on the emulator while its host's disk was busy, where drags moved
 
 **Reopen if.** A tap on a device lands off the element it was aimed at in any orientation.
 
-## D140. A device on Wi-Fi has its heartbeat answered, and the tunnel is tried there (2026-11-27)
+## D142. A device on Wi-Fi has its heartbeat answered, and the tunnel is tried there (2026-11-27)
 
 **Question.** D47 recorded that every lockdown service a Mac starts over Wi-Fi completes TLS and then closes, so the CoreDevice tier needed the cable. Why does the device close them?
 
@@ -2455,7 +2455,7 @@ The same build on the emulator while its host's disk was busy, where drags moved
 
 **Reopen if.** On a Mac the tunnel still closes over Wi-Fi with the heartbeat answered.
 
-## D141. The no-install tier reads its elements from the service Xcode's Device Hub reads (2026-11-27)
+## D143. The no-install tier reads its elements from the service Xcode's Device Hub reads (2026-11-27)
 
 **Question.** The CoreDevice tier had no element tree: a snapshot was text read from pixels. Is there a tree without installing anything?
 
@@ -2473,11 +2473,11 @@ The same build on the emulator while its host's disk was busy, where drags moved
 
 **Reopen if.** On a device a read takes over 500 ms at the median on a settled screen, or 20 taps on the testbed do not all land (idea 6's test).
 
-## D142. A paste keeps to the device and puts the clipboard back, and the keyboard is removed after each call (2026-11-27)
+## D144. A paste keeps to the device and puts the clipboard back, and the keyboard is removed after each call (2026-11-27)
 
 **Question.** The tier pasted by setting the pasteboard and pressing Command-V. What did that leave behind?
 
-**Decision.** Three things, each changed. (1) The write named no source, and the daemon writes local-only exactly when it does (Pinky read `CoreDeviceUtilities` in the disk image), so pasted text, a `--secret` included, went to the person's other Apple devices through Universal Clipboard. `crates/ios/src/pasteboard.rs` is a client of its own that names `sourceMetadata` on every write; `clipboard set` uses it too. (2) The text stayed on the clipboard. A paste now holds what was there (bounded at 3 s), writes, presses Command-V, waits until the focused field's value changes (read through D141, up to 1.5 s, or 0.5 s when it cannot be read) and puts the held items back, unless something else wrote meanwhile. A pasteboard the device will not read out (error 26006: a password, a Universal Clipboard item) is emptied instead. (3) The virtual keyboard stayed attached for the whole lease, which hides the on-screen keyboard for the person too. It is now created at the first key of a call, given 300 ms to attach (Pinky and pymobiledevice3: a Shift sent sooner stays latched), and removed when the call ends.
+**Decision.** Three things, each changed. (1) The write named no source, and the daemon writes local-only exactly when it does (Pinky read `CoreDeviceUtilities` in the disk image), so pasted text, a `--secret` included, went to the person's other Apple devices through Universal Clipboard. `crates/ios/src/pasteboard.rs` is a client of its own that names `sourceMetadata` on every write; `clipboard set` uses it too. (2) The text stayed on the clipboard. A paste now holds what was there (bounded at 3 s), writes, presses Command-V, waits until the focused field's value changes (read through D143, up to 1.5 s, or 0.5 s when it cannot be read) and puts the held items back, unless something else wrote meanwhile. A pasteboard the device will not read out (error 26006: a password, a Universal Clipboard item) is emptied instead. (3) The virtual keyboard stayed attached for the whole lease, which hides the on-screen keyboard for the person too. It is now created at the first key of a call, given 300 ms to attach (Pinky and pymobiledevice3: a Shift sent sooner stays latched), and removed when the call ends.
 
 **Evidence.** `cargo test --locked -p phonedriver-ios --lib -- pasteboard rax::tests::the_focused` on the Mac mini: a write names its source, held items go back as sent, 26006 is held as not read out and other errors fail, only a pasteboard this client wrote last is its own, and the focused field's value is asked of the app and then of the field.
 
@@ -2485,7 +2485,7 @@ The same build on the emulator while its host's disk was busy, where drags moved
 
 **Reopen if.** The device run shows the prompt in third-party fields with the source named.
 
-## D143. An iOS 27 device whose runner cannot be had is driven with nothing installed (2026-11-27)
+## D145. An iOS 27 device whose runner cannot be had is driven with nothing installed (2026-11-27)
 
 **Question.** The no-install tier ran only with `PHONEDRIVER_IOS_TIER=coredevice`. D3 wanted it first once it had a tree and orientation. Should it be the default now?
 

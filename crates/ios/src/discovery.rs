@@ -44,7 +44,7 @@ pub async fn list() -> Result<Vec<Found>, Error> {
 
 /// An iOS 27 device gets a tunnel to read its services. Over the network the device closed the tunnel service when
 /// nothing answered its heartbeat (observed 2026-11-12, iOS 27.0.1, decision D47). `Tunnel::open` now answers it
-/// (decision D140), which opened the tunnel for DIYgod/pinky from Windows and is not yet seen from a Mac, so a
+/// (decision D142), which opened the tunnel for DIYgod/pinky from Windows and is not yet seen from a Mac, so a
 /// tunnel that fails or does not answer over the network leaves the device to the runner as before.
 pub async fn describe(device: &Attached) -> Result<Found, Error> {
     let id = format!("ios:{}", device.udid);

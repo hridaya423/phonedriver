@@ -244,7 +244,7 @@ pub async fn lockdown_service(
 }
 
 /// The CoreDevice tunnel over the userspace TCP stack, with its RSD service list. On a network link the device's
-/// heartbeat is answered first, or the device closes the tunnel service (decision D140).
+/// heartbeat is answered first, or the device closes the tunnel service (decision D142).
 #[derive(Clone)]
 pub struct Tunnel {
     pub adapter: AdapterHandle,
