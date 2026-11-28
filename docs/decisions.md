@@ -2463,3 +2463,22 @@ The same build on the emulator while its host's disk was busy, where drags moved
 
 **Reopen if.** `xcodebuild` finds devices in another set (forks then move out of the person's Simulator list); `simctl clone` repoints apps itself.
 
+
+## D160. `checkpoint` and `rewind` save an app's data and put it back (2026-11-28)
+
+**Choice.** `phonedriver checkpoint <name> [--app A]` stops the app, copies its data and starts it again; `phonedriver rewind <name>` stops the app, replaces its data with the copy, starts it on its first screen and replies with that screen as `launch` does (`rewound Shop's data to "signed-in" (saved 12 minutes ago, 18 MB) · 0.6 s`). `checkpoint list` and `checkpoint rm <name>` read and delete them. A checkpoint is `<home>/checkpoints/<device>/<name>/` with `meta.json` (name, app, time, size) and the saved bytes, and belongs to the device it was made on. Daemon method `checkpoint` with `action` `save`, `rewind`, `list` or `rm`: `save` and `rewind` are an actor call (the device's lease, its connection, the session's last observation), `list` and `rm` read files and take no lease. MCP: one tool, `checkpoint`, with those four actions; `fork` has none (D159).
+
+**How each device keeps an app's data** (`Device::app_data_save` and `app_data_restore`, default `Unsupported`):
+- **iOS Simulator**: the app's data container (`simctl get_app_container ... data`) copied with `cp -c -R` (a copy-on-write clone on APFS) into the checkpoint; a restore empties the container and clones the saved files back into it, so the container keeps the id the system gave it. Any app, on any Simulator.
+- **Android**: the app's data folder as a `tar` through adb: `tar` as root where the shell is root (`adb root` on an emulator) or `su 0` allows it, otherwise `run-as <package>` for a debuggable app. On a restore the folder is emptied and the tar extracted, with `restorecon` when root. A release app on a device with no root is refused, in these words: `<package> is not debuggable and this device is not rooted, so its data cannot be read or replaced`.
+- A physical device: only an app phonedriver installed, the rule of `apps clear` (D100), and an iPhone has no implementation.
+
+**What is and is not saved.** The app's own files, databases and preferences. Not the device's keychain, a granted permission, or an account (Android's AccountManager, iOS's keychain): an app that keeps its sign-in there is not signed in after a rewind of its files alone. Whole-device checkpoints (D161) save everything on an emulator.
+
+**Why the app is stopped and started.** A database in the middle of a write, or preferences a process has not yet flushed, are not a consistent copy. Stopping the app first is the one way to read what is on disk. `checkpoint` starts the app again and says so, because it ended the app the agent was in; `rewind` starts it on its first screen because its in-memory state no longer matches its data.
+
+**Why a rewind says what it replaced and refuses.** It is the one verb that destroys state on purpose. The reply names the app and the checkpoint (`rewound Shop's data to "signed-in"`); the daemon refuses while another session holds the device, as every call does, and on a phone for an app phonedriver did not install, before any byte is touched.
+
+**Rejected.** Saving without stopping the app: a copy that opens with a corrupt database. A separate `checkpoint` tool per action: tools are paid on every turn, so one tool carries four actions. The tool list went from 6,877 to 7,152 characters (the budget test now stands at 7,200); a description of 129 characters and three arguments are the least that name the actions and the one thing an agent must give (`name`). Keeping checkpoints on the device (`/sdcard`): they would be lost with it and unreadable by a Simulator's host tools; the home holds them.
+
+**Limits.** Android reads the whole data folder through one adb shell and holds it in memory: a few hundred megabytes at most are sensible. Apps with data outside their folder (a shared media provider, `/sdcard/Android/data`) lose none of that on a rewind, and so are not put back. Preferences a Simulator app has not yet flushed to its container are not in the copy; stopping the app first is what flushes what it can, and the live runs saved and restored files, not preferences.

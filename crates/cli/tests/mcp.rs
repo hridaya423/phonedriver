@@ -587,8 +587,8 @@ async fn the_tool_list_every_turn_re_reads_fits_a_budget_and_hides_what_agents_n
         })
         .sum();
     assert!(
-        total < 6_900,
-        "what a model reads of tools/list is {total} characters (6,371 in 0.1.7 and 7,383 before the cuts of decision D130; 6,877 with every tool since, `files` among them); every turn re-reads it, so raise this only for a tool or argument worth its cost"
+        total < 7_200,
+        "what a model reads of tools/list is {total} characters (6,371 in 0.1.7 and 7,383 before the cuts of decision D130; 6,877 with every tool since, `files` among them, and 7,152 with `checkpoint`, decision D160); every turn re-reads it, so raise this only for a tool or argument worth its cost"
     );
     for t in &tools {
         let text = serde_json::to_string(&*t.input_schema).unwrap();

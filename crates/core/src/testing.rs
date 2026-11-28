@@ -44,6 +44,8 @@ pub enum Call {
     RecordStop,
     Install(std::path::PathBuf),
     AppOp(AppOp, AppId),
+    DataSave(AppId),
+    DataRestore(AppId),
     Wake,
     Shell(ShellRequest),
     Page(Option<AppId>),
@@ -96,6 +98,7 @@ pub struct FakeDevice {
     app_build: Mutex<Option<String>>,
     builds_asked: Mutex<Vec<AppId>>,
     hardware_serial: Mutex<Option<String>>,
+    app_data: Mutex<Vec<u8>>,
 }
 
 type FakeSettings = (std::sync::Arc<SettingsIndex>, Vec<(String, String)>);
@@ -164,6 +167,7 @@ impl FakeDevice {
             app_build: Mutex::new(None),
             builds_asked: Mutex::new(Vec::new()),
             hardware_serial: Mutex::new(None),
+            app_data: Mutex::new(Vec::new()),
         }
     }
 
@@ -421,6 +425,15 @@ impl FakeDevice {
 
     pub fn push_frame(&self, frame: FrameRef) {
         self.frames.send_replace(frame);
+    }
+
+    /// What the fake app's data holds: what `app_data_save` writes and `app_data_restore` puts back.
+    pub fn set_app_data(&self, data: &[u8]) {
+        *lock(&self.app_data) = data.to_vec();
+    }
+
+    pub fn app_data(&self) -> Vec<u8> {
+        lock(&self.app_data).clone()
     }
 
     fn record(&self, call: Call) -> Result<()> {
@@ -814,6 +827,23 @@ impl Device for FakeDevice {
 
     async fn app_op(&self, op: AppOp, app: &AppId) -> Result<()> {
         self.record(Call::AppOp(op, app.clone()))
+    }
+
+    async fn app_data_save(&self, app: &AppId, dest: &std::path::Path) -> Result<u64> {
+        self.record(Call::DataSave(app.clone()))?;
+        let data = lock(&self.app_data).clone();
+        std::fs::write(dest.join("data"), &data).map_err(|e| Error::Transport {
+            detail: e.to_string(),
+        })?;
+        Ok(data.len() as u64)
+    }
+
+    async fn app_data_restore(&self, app: &AppId, from: &std::path::Path) -> Result<()> {
+        self.record(Call::DataRestore(app.clone()))?;
+        *lock(&self.app_data) = std::fs::read(from.join("data")).map_err(|e| Error::Transport {
+            detail: e.to_string(),
+        })?;
+        Ok(())
     }
 
     async fn page(&self, app: Option<&AppId>) -> Result<WebPage> {

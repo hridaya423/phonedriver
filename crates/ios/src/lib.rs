@@ -10,6 +10,7 @@ pub mod offer;
 pub mod remote;
 pub mod runner;
 pub mod setup;
+pub mod simdata;
 mod simfiles;
 pub mod simfork;
 pub mod simio;

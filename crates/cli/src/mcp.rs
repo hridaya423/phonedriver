@@ -135,6 +135,15 @@ struct AppsArgs {
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+struct CheckpointArgs {
+    device: Option<String>,
+    action: String,
+    name: Option<String>,
+    app: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct LogsArgs {
     device: Option<String>,
     app: Option<String>,
@@ -1849,6 +1858,46 @@ impl Mcp {
         )
         .await
         .complete()
+    }
+
+    #[tool(
+        description = "`action` save an app's data as `name` (`app`, default the one in front), rewind to put it back and restart it, list, rm.",
+        annotations(
+            title = "Checkpoint",
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn checkpoint(&self, Parameters(a): Parameters<CheckpointArgs>) -> CallToolResult {
+        let name = || {
+            a.name
+                .clone()
+                .ok_or_else(|| format!("`{}` needs a `name`", a.action))
+        };
+        let verb = match a.action.as_str() {
+            "save" => name().map(|n| Verb::Checkpoint {
+                args: vec![n],
+                app: a.app.clone(),
+            }),
+            "rewind" => name().map(|name| Verb::Rewind { name }),
+            "list" => Ok(Verb::Checkpoint {
+                args: vec!["list".into()],
+                app: None,
+            }),
+            "rm" => name().map(|n| Verb::Checkpoint {
+                args: vec!["rm".into(), n],
+                app: None,
+            }),
+            other => Err(format!(
+                "`action` is save, rewind, list or rm, not `{other}`"
+            )),
+        };
+        match verb {
+            Ok(verb) => self.run(a.device, verb, None).await,
+            Err(why) => bad(&why),
+        }
     }
 
     #[tool(

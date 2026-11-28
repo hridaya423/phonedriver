@@ -160,6 +160,7 @@ pub enum Call {
     Check(CheckParams),
     Notifications(NotificationsParams),
     Files(crate::wire::FilesParams),
+    Checkpoint(crate::wire::CheckpointParams),
     Batch(BatchParams),
     Find(FindParams),
     Apps,
@@ -432,6 +433,7 @@ macro_rules! own_app_hint {
 
 mod act;
 mod approval;
+mod checkpoint;
 mod look;
 mod observe;
 mod ops;
@@ -876,6 +878,7 @@ impl Actor {
                 let now = self.fresh(s).await?;
                 to_value(s.find(&now, &p.text, p.role))
             }
+            Call::Checkpoint(p) => self.checkpoint(s, p).await?,
             Call::Apps => {
                 self.need(Capabilities::APPS, Op::Apps, "this device cannot list apps")?;
                 to_value(self.device()?.apps().await?)

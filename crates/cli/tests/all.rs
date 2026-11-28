@@ -4,6 +4,8 @@ mod actions;
 mod adb_source;
 #[path = "app_scope.rs"]
 mod app_scope;
+#[path = "checkpoint.rs"]
+mod checkpoint;
 #[path = "cli.rs"]
 mod cli;
 #[path = "coverage.rs"]

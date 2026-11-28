@@ -809,6 +809,16 @@ impl Device for AndroidDevice {
         Ok(())
     }
 
+    async fn app_data_save(&self, app: &AppId, dest: &std::path::Path) -> Result<u64> {
+        package_name(app)?;
+        crate::appdata::save(&self.adb, &self.serial, &app.0, dest).await
+    }
+
+    async fn app_data_restore(&self, app: &AppId, from: &std::path::Path) -> Result<()> {
+        package_name(app)?;
+        crate::appdata::restore(&self.adb, &self.serial, &app.0, from).await
+    }
+
     async fn shell(&self, req: &ShellRequest) -> Result<ShellReply> {
         if let Some(command) = req.command.trim_start().strip_prefix("emu ") {
             console::check(command.trim(), phonedriver_core::device::host_shell())

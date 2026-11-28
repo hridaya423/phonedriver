@@ -498,6 +498,20 @@ pub trait Device: Send + Sync {
             reason: "this device cannot stop, clear or remove apps",
         })
     }
+    /// Saves the data of `app` into the empty folder `dest` and returns how many bytes it holds. The app is stopped.
+    async fn app_data_save(&self, _app: &AppId, _dest: &std::path::Path) -> Result<u64> {
+        Err(Error::Unsupported {
+            op: Op::App,
+            reason: "this device cannot save an app's data",
+        })
+    }
+    /// Replaces the data of `app` with what `app_data_save` put in `from`. The app is stopped.
+    async fn app_data_restore(&self, _app: &AppId, _from: &std::path::Path) -> Result<()> {
+        Err(Error::Unsupported {
+            op: Op::App,
+            reason: "this device cannot put an app's data back",
+        })
+    }
     /// Runs a command in the device's shell and waits for it, killing it after `req.timeout`.
     async fn shell(&self, _req: &ShellRequest) -> Result<ShellReply> {
         Err(Error::Unsupported {

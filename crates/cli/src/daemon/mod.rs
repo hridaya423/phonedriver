@@ -8,6 +8,7 @@ pub mod actor;
 pub mod android;
 pub mod check;
 pub mod checkbox;
+mod checkpoints;
 pub mod collect;
 pub mod files;
 mod forks;
@@ -361,7 +362,8 @@ impl Daemon {
             }
             "release" | "snapshot" | "screenshot" | "act" | "wait" | "check" | "batch" | "find"
             | "apps" | "app" | "clipboard" | "health" | "shell" | "setting" | "logs"
-            | "network" | "notifications" | "page" | "record" | "journal" | "build" | "files" => {
+            | "network" | "notifications" | "page" | "record" | "journal" | "build" | "files"
+            | "checkpoint" => {
                 let common: Common = serde_json::from_value(if params.is_null() {
                     json!({})
                 } else {
@@ -403,6 +405,14 @@ impl Daemon {
                             ));
                         }
                         Call::Files(p)
+                    }
+                    "checkpoint" => {
+                        let p: crate::wire::CheckpointParams = rpc::params(params)?;
+                        if matches!(p.action.as_str(), "list" | "rm") {
+                            let id = self.resolve(common.device.as_deref()).await?;
+                            return Ok(self.checkpoints_of(&id, &p)?);
+                        }
+                        Call::Checkpoint(p)
                     }
                     "page" => Call::Page(rpc::params(params)?),
                     "record" => {

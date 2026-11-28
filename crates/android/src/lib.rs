@@ -2,6 +2,7 @@
 
 pub mod adb;
 pub mod agent;
+pub mod appdata;
 pub mod avd;
 pub mod console;
 pub mod control;

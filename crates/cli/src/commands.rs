@@ -248,6 +248,22 @@ pub(crate) enum Verb {
         #[arg(long)]
         all: bool,
     },
+    /// Save one app's data under a name, or list (`checkpoint list`) or delete (`checkpoint rm <name>`) the saved
+    /// ones: `phonedriver checkpoint signed-in --app Shop`. The app is stopped while its data is copied, then started
+    /// again. `--app` defaults to the app in front. `rewind <name>` puts the data back.
+    Checkpoint {
+        /// A name for the checkpoint (letters, digits, `-`, `_`, `.`), or `list`, or `rm` and a name.
+        args: Vec<String>,
+        /// The app whose data is saved: its name or id.
+        #[arg(long)]
+        app: Option<String>,
+    },
+    /// Put an app's saved data back and start the app on its first screen: `phonedriver rewind signed-in`. The data
+    /// it has now is replaced. On a phone only an app phonedriver installed is touched.
+    Rewind {
+        /// The checkpoint's name, from `checkpoint list`.
+        name: String,
+    },
     /// Print what is on screen, or what changed since the last observation.
     Snapshot {
         /// Print only what changed since the last observation.
@@ -1215,6 +1231,40 @@ pub(crate) async fn execute_with(
             } else {
                 show_boot(&result)
             })
+        }
+        Verb::Checkpoint { args, app } => {
+            let (action, name) = match args.as_slice() {
+                [one] if one == "list" => ("list", None),
+                [first, name] if first == "rm" => ("rm", Some(name.clone())),
+                [name] if name != "rm" => ("save", Some(name.clone())),
+                _ => {
+                    return Err(Failure::Local(
+                        "checkpoint takes a name to save, `list`, or `rm <name>`".into(),
+                    ));
+                }
+            };
+            let r = client
+                .call(
+                    "checkpoint",
+                    with(json!({"action": action, "name": name, "app": app})),
+                )
+                .await?;
+            if g.json {
+                return Ok(r.to_string());
+            }
+            Ok(match action {
+                "list" => show_checkpoints(&r),
+                _ => format!("ok {}", r["summary"].as_str().unwrap_or_default()),
+            })
+        }
+        Verb::Rewind { name } => {
+            let r = client
+                .call(
+                    "checkpoint",
+                    with(json!({"action": "rewind", "name": name})),
+                )
+                .await?;
+            show_action(&r, g.json)
         }
         Verb::Fork { args, n, stop, all } => {
             let (method, params) = match args.split_first() {
@@ -2202,6 +2252,22 @@ fn no_devices(boot: &Value) -> String {
             phonedriver_core::error::can_be_started(off)
         ),
     }
+}
+
+fn show_checkpoints(result: &Value) -> String {
+    let rows: Vec<Vec<String>> = result["checkpoints"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|c| {
+            let text = |key: &str| c[key].as_str().unwrap_or_default().to_string();
+            vec![text("name"), text("app"), text("saved"), text("size")]
+        })
+        .collect();
+    if rows.is_empty() {
+        return "no checkpoints".into();
+    }
+    table(&rows)
 }
 
 fn show_fork(method: &str, result: &Value) -> String {

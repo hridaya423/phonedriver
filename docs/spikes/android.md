@@ -215,3 +215,12 @@ The process list while running shows two entries (`sh -c CLASSPATH=... app_proce
 - The Settings search field as the paste target: the test APK's `EditText` and Chrome were used instead.
 - Largest prefetch batch per round trip: the batch contents cannot be hooked from the client side; only round trips per tree and the 50-node cap were recorded.
 - Tablet AVD (`Pixel_Tablet_API_37`): not part of Phase 1's plan items.
+
+## A-F1: one app's data on an emulator (2026-11-28, Pixel_API_31 Google APIs x86_64, API 31, win-pc)
+
+**Question.** What reads and replaces an app's data folder, on an emulator and on a debuggable app, and what is refused on a retail build?
+
+**Found.** `adb shell id -u` is 2000 on a Google APIs image, `su 0 id -u` prints 0, and `run-as dev.phonedriver.testbed id -u` works for the debug testbed. `su 0 sh -c 'cd /data/data/<package> && tar -cf - .'` writes the folder as a tar to stdout through the shell v2 stream (binary safe), 5 KB for the testbed in 0.3 s. Restoring is `rm -rf ./* ./.[!.]*; tar -xf -; restorecon -R .` with the tar written to the shell's stdin. A Play Store image has no `su` and a release app has no `run-as`: the order the code tries is the shell as root, `su 0`, then `run-as`, and when none answers 0 it refuses with `<package> is not debuggable and this device is not rooted, so its data cannot be read or replaced`.
+
+**Ten rewinds in a row** (`checkpoint base --app testbed`, then each time `am force-stop`, `echo messed-N > files/state.txt`, a second file, `rewind base`): `state.txt` read `signed-in` and the second file was gone 10 of 10 times, the testbed was the window in focus each time, and the reply said `2.2 s` to `3.2 s` (median 2.7 s, host shared). The `su` way was the one used; the `run-as` way was built from its unit-tested command line and not run, because this emulator has `su`.
+

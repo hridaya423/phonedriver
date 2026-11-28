@@ -1075,6 +1075,20 @@ impl Device for IosDevice {
         Ok(())
     }
 
+    async fn app_data_save(&self, app: &AppId, dest: &Path) -> Result<u64> {
+        self.simulator_only()?;
+        let _ = simctl(&["terminate", &self.udid, &app.0]).await;
+        let dir = simctl(&["get_app_container", &self.udid, &app.0, "data"]).await?;
+        crate::simdata::save(Path::new(dir.trim()), dest).await
+    }
+
+    async fn app_data_restore(&self, app: &AppId, from: &Path) -> Result<()> {
+        self.simulator_only()?;
+        let _ = simctl(&["terminate", &self.udid, &app.0]).await;
+        let dir = simctl(&["get_app_container", &self.udid, &app.0, "data"]).await?;
+        crate::simdata::restore(Path::new(dir.trim()), from).await
+    }
+
     async fn grant(&self, app: &AppId, permissions: &[String]) -> Result<()> {
         self.simulator_only()?;
         for name in permissions {
