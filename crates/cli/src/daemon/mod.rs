@@ -27,6 +27,7 @@ pub mod socket;
 pub mod sources;
 pub mod trace;
 pub mod verify;
+pub mod watch;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -49,6 +50,7 @@ use self::rpc::RpcError;
 
 tokio::task_local! {
     static PHASES: std::cell::RefCell<Phases>;
+    static SEEN: std::cell::RefCell<Option<watch::Seen>>;
 }
 use self::trace::{TraceOptions, Traces};
 use crate::wire::{
@@ -57,6 +59,7 @@ use crate::wire::{
 };
 
 const IDLE_EXIT: Duration = Duration::from_secs(15 * 60);
+const NEEDS_USER: i32 = -32005;
 const SHUTDOWN_GRACE: Duration = Duration::from_millis(500);
 const TMP_MAX_AGE: Duration = Duration::from_secs(24 * 3600);
 const TRACE_MAX_AGE: Duration = Duration::from_secs(7 * 24 * 3600);
@@ -159,6 +162,7 @@ pub struct Daemon {
     secrets: Arc<secrets::Secrets>,
     ledger: Arc<ledger::Ledger>,
     scope: Option<Arc<AppScope>>,
+    watchers: watch::Watchers,
     agents: Mutex<std::collections::HashSet<String>>,
     connections: AtomicUsize,
     greeted: AtomicUsize,
@@ -207,6 +211,7 @@ impl Daemon {
             ),
             home: config.home,
             scope: app_scope.map(Arc::new),
+            watchers: watch::Watchers::default(),
             actors: Mutex::default(),
             told: Mutex::default(),
             secrets: Arc::default(),
@@ -220,6 +225,16 @@ impl Daemon {
 
     pub fn shutdown(&self) {
         self.stop.notify_one();
+    }
+
+    /// What a watcher is told, from now on.
+    pub fn events(&self) -> tokio::sync::broadcast::Receiver<Arc<Value>> {
+        self.watchers.subscribe()
+    }
+
+    /// Whether a connection is watching: nothing is made for a watcher when none is.
+    pub fn watched(&self) -> bool {
+        self.watchers.watching()
     }
 
     fn touch(&self) {
@@ -237,14 +252,26 @@ impl Daemon {
         let started = Instant::now();
         let carried = secrets::carried(method, &params);
         self.secrets.with(carried.clone());
-        let (mut result, phases) = PHASES
-            .scope(Default::default(), async {
-                let result = self.route(session, method, &params).await;
-                (result, PHASES.with(|p| p.take()))
-            })
+        let seen = (self.watchers.watching() && watch::on_a_device(method))
+            .then(|| watch::Seen::new(self.watchers.next_action()));
+        let (mut result, phases, seen) = SEEN
+            .scope(
+                std::cell::RefCell::new(seen),
+                PHASES.scope(Default::default(), async {
+                    let result = self.route(session, method, &params).await;
+                    (
+                        result,
+                        PHASES.with(|p| p.take()),
+                        SEEN.with(|s| s.borrow_mut().take()),
+                    )
+                }),
+            )
             .await;
         let secrets = self.secrets.with(carried);
         secrets::hide(&mut result, &secrets);
+        if let Some(seen) = seen {
+            self.finish(session, method, &params, &result, seen, &secrets);
+        }
         self.traces.record(
             session,
             method,
@@ -304,6 +331,7 @@ impl Daemon {
                 Ok(json!({"version": VERSION, "pid": std::process::id()}))
             }
             "mask" => Ok(json!({"text": params["text"]})),
+            "watch" => Ok(json!({"devices": watch::shown(&self.devices().await?)})),
             "shutdown" => {
                 self.shutdown();
                 Ok(json!({"pid": std::process::id()}))
@@ -459,8 +487,10 @@ impl Daemon {
                     p.borrow_mut()
                         .push(("device", looked.elapsed().as_micros() as u32))
                 });
+                let id = id?;
+                self.began(session, method, params, &id);
                 Ok(self
-                    .send(&id?, session, common.share, common.display, call)
+                    .send(&id, session, common.share, common.display, call)
                     .await?)
             }
             _ => Err(RpcError::new(
@@ -468,6 +498,67 @@ impl Daemon {
                 format!("unknown method {method}"),
                 Value::Null,
             )),
+        }
+    }
+
+    fn began(&self, session: &str, method: &str, params: &Value, device: &str) {
+        let _ = SEEN.try_with(|s| {
+            let mut s = s.borrow_mut();
+            if let Some(seen) = s.as_mut() {
+                seen.device = Some(device.to_string());
+                seen.told = true;
+                self.watchers
+                    .tell(self.start_event(seen, session, method, params));
+            }
+        });
+    }
+
+    fn start_event(
+        &self,
+        seen: &watch::Seen,
+        session: &str,
+        method: &str,
+        params: &Value,
+    ) -> Value {
+        let secrets = self.secrets.with(secrets::carried(method, params));
+        let mut what = json!(watch::what(method, &trace::sanitize(method, params, true)));
+        secrets::hide_value(&mut what, &secrets);
+        json!({"kind": "action", "phase": "start", "n": seen.n, "session": session,
+               "device": seen.device, "method": method, "what": what})
+    }
+
+    fn finish(
+        &self,
+        session: &str,
+        method: &str,
+        params: &Value,
+        result: &Result<Value, RpcError>,
+        seen: watch::Seen,
+        secrets: &[String],
+    ) {
+        if !seen.told {
+            self.watchers
+                .tell(self.start_event(&seen, session, method, params));
+        }
+        let mut lines = json!(watch::lines_of(method, result));
+        secrets::hide_value(&mut lines, secrets);
+        let mut end = json!({"kind": "action", "phase": "end", "n": seen.n, "session": session,
+            "device": seen.device, "method": method, "ok": result.is_ok(), "lines": lines,
+            "ms": seen.started.elapsed().as_millis() as u64});
+        if let Ok(v) = result
+            && v["at"].is_object()
+        {
+            end["at"] = v["at"].clone();
+        }
+        self.watchers.tell(end);
+        if let Err(e) = result
+            && e.code == NEEDS_USER
+        {
+            let mut message = json!(e.message);
+            secrets::hide_value(&mut message, secrets);
+            self.watchers
+                .tell(json!({"kind": "needs_user", "device": seen.device,
+                "message": message, "hint": e.data["hint"]}));
         }
     }
 
@@ -628,6 +719,10 @@ impl Daemon {
         Ok(reply)
     }
 
+    async fn watch_devices(&self) -> Option<Value> {
+        self.devices().await.ok()
+    }
+
     async fn devices(&self) -> Result<Value, Error> {
         let mut out = Vec::new();
         for l in self.source.list().await? {
@@ -722,7 +817,28 @@ impl Daemon {
         let mut wants_progress = false;
         let mut sessions: Vec<String> = Vec::new();
         let mut greeted = false;
-        while let Ok(Some(line)) = lines.next_line().await {
+        let mut watching: Option<watch::Watching> = None;
+        loop {
+            let line = tokio::select! {
+                line = lines.next_line() => match line {
+                    Ok(Some(line)) => line,
+                    _ => break,
+                },
+                events = async { watching.as_mut().unwrap().next(|| self.watch_devices()).await }, if watching.is_some() => {
+                    let mut dead = false;
+                    for event in events {
+                        let note = json!({"jsonrpc": "2.0", "method": "watch", "params": event});
+                        if write.write_all(format!("{note}\n").as_bytes()).await.is_err() {
+                            dead = true;
+                            break;
+                        }
+                    }
+                    if dead { break }
+                    continue;
+                }
+            };
+            let subscribed =
+                (req_is_watch(&line) && watching.is_none()).then(|| self.watchers.subscribe());
             let (id, result) = match rpc::parse(&line) {
                 Ok(req) => {
                     let session = req.params["session"]
@@ -754,6 +870,9 @@ impl Daemon {
                             }
                         }
                     };
+                    if let (Some(rx), Ok(state)) = (subscribed, &result) {
+                        watching = Some(watch::Watching::new(rx, &state["devices"]));
+                    }
                     if req.method == "hello" && result.is_ok() && !greeted {
                         greeted = true;
                         self.greeted.fetch_add(1, Ordering::SeqCst);
@@ -831,6 +950,10 @@ impl Daemon {
         }
         replies
     }
+}
+
+fn req_is_watch(line: &str) -> bool {
+    rpc::parse(line).is_ok_and(|r| r.method == "watch")
 }
 
 fn act_error(e: &serde_json::Error, params: &Value) -> RpcError {

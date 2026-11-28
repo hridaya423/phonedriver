@@ -133,6 +133,19 @@ type ActionResult = {
 }
 ```
 
+### Watch
+
+`watch` (no params) turns the connection into a stream (D167). The reply is `{devices: [DeviceEntry]}` (as `devices`, without `lease_idle_s`); after it the daemon sends notifications until the connection closes, and the connection still answers requests. Every event has `t`, the time in ms since the epoch.
+
+| `kind` | Fields |
+|---|---|
+| `action` | `phase: "start"`: `n` (a number shared by the start and the end), `session`, `device` (null when the call failed before a device was chosen), `method`, `what` (`tap "Pay"`, `type 12 characters`, `type a secret`, `batch of 3`). `phase: "end"`: `n`, `session`, `device`, `method`, `ok`, `lines` (the lines the agent got: an action's summary, a batch's step summaries, or `error: ...` and `hint: ...`), `ms`, `at` (`{x, y}` in points, where a tap landed) |
+| `devices` | `devices`: the list, sent when a device or a lease appeared or went (read every 500 ms) |
+| `needs_user` | `device`, `message`, `hint?`: a call came back needing the person (unlock, Trust, a permission) |
+| `lagged` | `missed`: the watcher read too slowly and lost events; a `devices` event follows with the list as it is |
+
+The daemon never waits for a watcher: events go through a bounded channel written without waiting, and only while a watcher is connected.
+
 ### Errors
 
 JSON-RPC `error` with `code` from the table, `message`, and `data: {code_name, hint, ...variant fields}` (architecture 4.7).

@@ -2442,3 +2442,18 @@ The same build on the emulator while its host's disk was busy, where drags moved
 **Limits.** Google publishes Linux builds for x86-64 only; elsewhere the offer is not made and the message names the system's adb package. Windows was not run. The pin needs moving when Google ships a release that matters. `devices` on a Mac with a Simulator answering hides the adb error, as before.
 
 **Rejected.** Downloading without asking, or with a flag an agent sets on its own: the terms are the person's to accept. Google's `platform-tools-latest-*.zip`: it cannot be pinned. Speaking adb's USB protocol inside phonedriver to need no adb at all: a large piece of work and a second USB stack to keep up.
+
+## D167. The daemon pushes what happens to a connection that asks, and never waits for it (2026-11-28)
+
+**Question.** `phonedriver live` (D168) shows a person what an agent does to a phone. The daemon answers one request at a time on each connection. How does it tell a page what happens?
+
+**Choice.** A connection that sends `watch` gets the device list as its reply and then notifications, `{"method": "watch", "params": {"kind": ...}}`, until it closes (`docs/protocol.md`, Watch). The kinds are `action` (a start and an end for each call that acts on a device: its number, session, device, a short `what`, then `ok`, the lines the agent received, the time in ms and where a tap landed), `devices` (the list changed: a device came or went, a lease was taken or ended), `needs_user` (a call came back needing the person) and `lagged`. The events go through one bounded broadcast channel (256) that the call path writes to without waiting, and only when a watcher is connected. A watcher that reads too slowly loses the oldest events, is told how many (`lagged`) and is sent the device list again; a watcher that never reads fills its own socket and blocks nothing but its own connection's task. The device list is polled for a watcher every 500 ms, not pushed by the actors, so nothing in `actor.rs` knows a watcher exists.
+
+**Why.** The rule from the brief: a slow or dead page never delays a tap. A bounded broadcast channel is the structure in which a sender cannot wait. Reading the list on a timer, and the call's own result in `Daemon::call`, cost no change in the action path. A call's lines are made from the reply after its secrets are masked (D70), and the `what` from the request as a trace keeps it (typed text is a length) with the remembered secrets masked, so a typed secret is as hidden here as in a trace.
+
+**Evidence.** `--test watch`: a watcher is told each action's start and end with the line the agent got; a failed call is told with its error and hint; 3,000 calls with a watcher that never reads finish and cost the same per call as without one; a watcher 600 events behind is told it lagged and gets the list; a lease taken and released is told; no event is made when nobody watches. The secret property (`--test secret_property`) reads the watcher's events after every call; it passes, and fails with `the reply holds the secret` when the `what` line is not masked (a tap whose target text is a remembered secret).
+
+**Limits.** Events carry text from the screen (labels the agent tapped, the summary lines), as the agent's own replies do: whoever is watching sees what the agent sees. The list is read every 500 ms while anyone watches, so a device that appears is shown up to half a second later. A call that never ends has a start and no end.
+
+**Reopen if.** A page misses an event it needed (add it to the channel, not the actor), or the poll costs a measurable amount on a daemon with many devices.
+

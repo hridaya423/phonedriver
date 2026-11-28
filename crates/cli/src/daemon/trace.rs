@@ -197,7 +197,7 @@ fn hide_action(action: &mut Value, full: bool) {
     }
 }
 
-fn sanitize(method: &str, params: &Value, full: bool) -> Value {
+pub(super) fn sanitize(method: &str, params: &Value, full: bool) -> Value {
     let mut p = params.clone();
     if let Some(o) = p.as_object_mut() {
         o.remove("session");
