@@ -458,6 +458,7 @@ phonedriver boot [name]                      start an iOS simulator or an Androi
 phonedriver snapshot [--diff] [--interactive] [--within @eN] [--pixels] [--max-lines N]
 phonedriver screenshot [-o file] [--marks] [--within <target>]
 phonedriver find <text> [--role R]           refs matching text
+phonedriver expect [<order>...] [--clear]    standing orders for the session (D150, D151); `--expect <order>` on a command gives them to that call
 phonedriver tap <@ref|x,y|"text"> [--role R] [--long [ms]] [--count N]
 phonedriver type <text> [--into <target>] [--mode paste|set|keys] [--submit]
 phonedriver type --secret [--into <target>]  text from stdin or PHONEDRIVER_SECRET, never argv

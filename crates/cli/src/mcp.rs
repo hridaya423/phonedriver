@@ -96,6 +96,28 @@ struct BatchArgs {
     timeout_ms: Option<u64>,
     #[serde(default, deserialize_with = "flag")]
     autonomous: Option<bool>,
+    /// Orders for interruptions: `dismiss:"No thanks"` taps that control; `alerts:allow` or `alerts:deny`.
+    #[serde(default, deserialize_with = "texts")]
+    expect: Option<Vec<String>>,
+    /// Keep `expect` for the session.
+    #[serde(default, deserialize_with = "flag")]
+    keep: Option<bool>,
+}
+
+/// What a call asks besides its verb: to skip the guard, and its standing orders (decision D150).
+#[derive(Clone, Default)]
+struct Extras {
+    autonomous: bool,
+    expect: Vec<String>,
+}
+
+impl From<bool> for Extras {
+    fn from(autonomous: bool) -> Extras {
+        Extras {
+            autonomous,
+            expect: Vec::new(),
+        }
+    }
 }
 
 /// The tools that touch the screen, each of which the guard may hold (decision D27).
@@ -109,6 +131,19 @@ enum Touch {
 }
 
 impl Touch {
+    /// The call's own standing orders, and whether they become the session's.
+    fn orders(&self) -> (Vec<String>, bool) {
+        let (expect, keep) = match self {
+            Touch::Tap(a) => (&a.expect, a.keep),
+            Touch::Type(a) => (&a.expect, a.keep),
+            Touch::Swipe(a) => (&a.expect, a.keep),
+            Touch::Scroll(a) => (&a.expect, a.keep),
+            Touch::Press(a) => (&a.expect, a.keep),
+            Touch::Batch(a) => (&a.expect, a.keep),
+        };
+        (expect.clone().unwrap_or_default(), keep.unwrap_or(false))
+    }
+
     fn parse(tool: &str, args: serde_json::Value) -> Result<Option<Touch>, serde_json::Error> {
         Ok(Some(match tool {
             "tap" => Touch::Tap(serde_json::from_value(args)?),
@@ -203,6 +238,12 @@ struct ReplayArgs {
     any_build: Option<bool>,
     /// A folder: compare each step's screen with the screenshot kept there, and keep one where there is none.
     screens: Option<String>,
+    /// Orders for interruptions: `dismiss:"No thanks"` taps that control; `alerts:allow` or `alerts:deny`.
+    #[serde(default, deserialize_with = "texts")]
+    expect: Option<Vec<String>>,
+    /// Keep `expect` for the session.
+    #[serde(default, deserialize_with = "flag")]
+    keep: Option<bool>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -289,7 +330,7 @@ fn texts<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Vec<String>>, 
         )),
         Some(list) => serde_json::from_value(list)
             .map(Some)
-            .map_err(|_| D::Error::custom("`then` is a list of texts to tap")),
+            .map_err(|_| D::Error::custom("`then` and `expect` are lists of texts")),
     }
 }
 
@@ -311,6 +352,12 @@ struct TapArgs {
     then: Option<Vec<String>>,
     #[serde(default, deserialize_with = "flag")]
     autonomous: Option<bool>,
+    /// Orders for interruptions: `dismiss:"No thanks"` taps that control; `alerts:allow` or `alerts:deny`.
+    #[serde(default, deserialize_with = "texts")]
+    expect: Option<Vec<String>>,
+    /// Keep `expect` for the session.
+    #[serde(default, deserialize_with = "flag")]
+    keep: Option<bool>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -332,6 +379,12 @@ struct TypeArgs {
     then: Option<Vec<String>>,
     #[serde(default, deserialize_with = "flag")]
     autonomous: Option<bool>,
+    /// Orders for interruptions: `dismiss:"No thanks"` taps that control; `alerts:allow` or `alerts:deny`.
+    #[serde(default, deserialize_with = "texts")]
+    expect: Option<Vec<String>>,
+    /// Keep `expect` for the session.
+    #[serde(default, deserialize_with = "flag")]
+    keep: Option<bool>,
 }
 
 fn direction(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
@@ -355,6 +408,12 @@ struct SwipeArgs {
     fast: Option<bool>,
     #[serde(default, deserialize_with = "flag")]
     autonomous: Option<bool>,
+    /// Orders for interruptions: `dismiss:"No thanks"` taps that control; `alerts:allow` or `alerts:deny`.
+    #[serde(default, deserialize_with = "texts")]
+    expect: Option<Vec<String>>,
+    /// Keep `expect` for the session.
+    #[serde(default, deserialize_with = "flag")]
+    keep: Option<bool>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -373,6 +432,12 @@ struct ScrollArgs {
     collect: Option<u32>,
     #[serde(default, deserialize_with = "flag")]
     autonomous: Option<bool>,
+    /// Orders for interruptions: `dismiss:"No thanks"` taps that control; `alerts:allow` or `alerts:deny`.
+    #[serde(default, deserialize_with = "texts")]
+    expect: Option<Vec<String>>,
+    /// Keep `expect` for the session.
+    #[serde(default, deserialize_with = "flag")]
+    keep: Option<bool>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -382,6 +447,12 @@ struct PressArgs {
     key: String,
     #[serde(default, deserialize_with = "flag")]
     autonomous: Option<bool>,
+    /// Orders for interruptions: `dismiss:"No thanks"` taps that control; `alerts:allow` or `alerts:deny`.
+    #[serde(default, deserialize_with = "texts")]
+    expect: Option<Vec<String>>,
+    /// Keep `expect` for the session.
+    #[serde(default, deserialize_with = "flag")]
+    keep: Option<bool>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -394,6 +465,12 @@ struct LaunchArgs {
     restart: Option<bool>,
     path: Option<String>,
     vars: Option<std::collections::BTreeMap<String, String>>,
+    /// Orders for interruptions: `dismiss:"No thanks"` taps that control; `alerts:allow` or `alerts:deny`.
+    #[serde(default, deserialize_with = "texts")]
+    expect: Option<Vec<String>>,
+    /// Keep `expect` for the session.
+    #[serde(default, deserialize_with = "flag")]
+    keep: Option<bool>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -575,6 +652,9 @@ fn step_wire(step: serde_json::Value) -> Result<Vec<serde_json::Value>, String> 
     if fields.get("device").is_some_and(|d| !d.is_null()) {
         return Err("`device` goes on the batch: every step runs on its device".into());
     }
+    if fields.contains_key("expect") || fields.contains_key("keep") {
+        return Err("`expect` goes on the batch: every step runs under its orders".into());
+    }
     let rest = serde_json::Value::Object(fields);
     let args = |e: serde_json::Error| crate::wire::malformed_reason(&e);
     let wire = |v: Verb| crate::commands::step_json(&v, None).map_err(|f| f.message());
@@ -752,6 +832,7 @@ impl Mcp {
             no_settle: false,
             timeout: None,
             expect_change: None,
+            expect: Vec::new(),
             share: false,
             display: crate::commands::display_mode(
                 &std::env::var("PHONEDRIVER_DISPLAY").unwrap_or_default(),
@@ -773,6 +854,25 @@ impl Mcp {
         self.run_with(self.globals(device), verb, secret).await
     }
 
+    /// `run` for a tool that takes standing orders (decision D150): `keep` makes them the session's.
+    async fn run_with_orders(
+        &self,
+        device: Option<String>,
+        verb: Verb,
+        expect: Vec<String>,
+        keep: bool,
+    ) -> CallToolResult {
+        let mut globals = self.globals(device);
+        if keep {
+            if let Err(f) = self.keep_orders(&expect).await {
+                return failure(&f);
+            }
+        } else {
+            globals.expect = expect;
+        }
+        self.run_with(globals, verb, None).await
+    }
+
     /// A tap that spends money or cannot be undone needs the human's word (decision D27), asked through the client's
     /// elicitation and never through the agent. With a connected client (`Channel::Peer`) the call waits here for
     /// the answer; with protocol 2026-07-28 (`Channel::Mrtr`) the call returns the question and the client calls
@@ -784,9 +884,11 @@ impl Mcp {
         device: Option<String>,
         verb: impl Fn() -> Verb,
         secret: Option<String>,
-        autonomous: bool,
+        extras: Extras,
     ) -> Outcome {
+        let autonomous = extras.autonomous;
         let mut globals = self.globals(device);
+        globals.expect = extras.expect;
         if autonomous {
             globals.approval = Some(Approval::Autonomous);
         }
@@ -874,11 +976,13 @@ impl Mcp {
         device: Option<String>,
         steps: Vec<serde_json::Value>,
         timeout: Option<u64>,
-        autonomous: bool,
+        extras: Extras,
     ) -> Outcome {
-        let key = held_key(&json!(["batch", &device, &steps, timeout]));
+        let autonomous = extras.autonomous;
+        let key = held_key(&json!(["batch", &device, &steps, timeout, &extras.expect]));
         let mut globals = self.globals(device);
         globals.timeout = timeout;
+        globals.expect = extras.expect;
         if autonomous {
             globals.approval = Some(Approval::Autonomous);
         }
@@ -990,11 +1094,11 @@ impl Mcp {
         device: Option<String>,
         raw: Vec<serde_json::Value>,
         timeout: Option<u64>,
-        autonomous: bool,
+        extras: Extras,
     ) -> Outcome {
         match batch_steps(raw) {
             Ok(steps) => {
-                self.guarded_batch(channel, device, steps, timeout, autonomous)
+                self.guarded_batch(channel, device, steps, timeout, extras)
                     .await
             }
             Err(why) => Outcome::Done(bad(&why)),
@@ -1003,52 +1107,60 @@ impl Mcp {
 
     /// Every tool that touches the screen, on either protocol: `channel` says how the human is asked.
     async fn touch(&self, channel: Channel<'_>, key: String, tool: Touch) -> Outcome {
+        let (expect, keep) = tool.orders();
+        if keep && let Err(f) = self.keep_orders(&expect).await {
+            return Outcome::Done(failure(&f));
+        }
+        let extras = |autonomous: Option<bool>| Extras {
+            autonomous: autonomous.unwrap_or(false),
+            expect: if keep { Vec::new() } else { expect.clone() },
+        };
         match tool {
             Touch::Batch(a) => {
-                let autonomous = a.autonomous.unwrap_or(false);
-                self.chain(channel, a.device, a.steps, a.timeout_ms, autonomous)
+                let extras = extras(a.autonomous);
+                self.chain(channel, a.device, a.steps, a.timeout_ms, extras)
                     .await
             }
             Touch::Swipe(a) => {
-                let (device, autonomous) = (a.device.clone(), a.autonomous.unwrap_or(false));
+                let (device, extras) = (a.device.clone(), extras(a.autonomous));
                 match a.verb() {
                     Ok(verb) => {
-                        self.guarded(channel, key, device, || verb.clone(), None, autonomous)
+                        self.guarded(channel, key, device, || verb.clone(), None, extras)
                             .await
                     }
                     Err(why) => Outcome::Done(bad(why)),
                 }
             }
             Touch::Scroll(a) => {
-                let (device, autonomous) = (a.device.clone(), a.autonomous.unwrap_or(false));
+                let (device, extras) = (a.device.clone(), extras(a.autonomous));
                 let verb = a.verb();
-                self.guarded(channel, key, device, || verb.clone(), None, autonomous)
+                self.guarded(channel, key, device, || verb.clone(), None, extras)
                     .await
             }
             Touch::Press(a) => {
-                let autonomous = a.autonomous.unwrap_or(false);
+                let extras = extras(a.autonomous);
                 let verb = Verb::Press {
                     key: a.key,
                     autonomous: false,
                 };
-                self.guarded(channel, key, a.device, || verb.clone(), None, autonomous)
+                self.guarded(channel, key, a.device, || verb.clone(), None, extras)
                     .await
             }
             Touch::Tap(mut a) => {
-                let (device, autonomous) = (a.device.clone(), a.autonomous.unwrap_or(false));
+                let (device, extras) = (a.device.clone(), extras(a.autonomous));
                 match a.chain() {
-                    Some(steps) => self.chain(channel, device, steps, None, autonomous).await,
+                    Some(steps) => self.chain(channel, device, steps, None, extras).await,
                     None => {
-                        self.guarded(channel, key, device, || a.clone().verb(), None, autonomous)
+                        self.guarded(channel, key, device, || a.clone().verb(), None, extras)
                             .await
                     }
                 }
             }
             Touch::Type(mut a) => {
                 let secret = a.secret.unwrap_or(false);
-                let (device, autonomous) = (a.device.clone(), a.autonomous.unwrap_or(false));
+                let (device, extras) = (a.device.clone(), extras(a.autonomous));
                 if let Some(steps) = a.chain() {
-                    return self.chain(channel, device, steps, None, autonomous).await;
+                    return self.chain(channel, device, steps, None, extras).await;
                 }
                 if a.text.is_empty() && !secret {
                     let Some(target) = a.into else {
@@ -1060,15 +1172,24 @@ impl Mcp {
                         target: target.clone(),
                         autonomous: false,
                     };
-                    return self
-                        .guarded(channel, key, device, verb, None, autonomous)
-                        .await;
+                    return self.guarded(channel, key, device, verb, None, extras).await;
                 }
                 let text = secret.then(|| a.text.clone());
-                self.guarded(channel, key, device, || a.type_verb(), text, autonomous)
+                self.guarded(channel, key, device, || a.type_verb(), text, extras)
                     .await
             }
         }
+    }
+
+    /// Makes `orders` the session's standing orders (decision D150); an empty list clears them.
+    async fn keep_orders(&self, orders: &[String]) -> Result<(), Failure> {
+        self.with_client(async |client| {
+            client
+                .call("expect", json!({"set": orders}))
+                .await
+                .map(|_| ())
+        })
+        .await
     }
 
     /// The tap and type tools for a client on protocol 2026-07-28, which may not receive requests from a server.
@@ -1752,12 +1873,15 @@ impl Mcp {
             },
         };
         let file = folder.join(&a.file);
+        let mut expect = Vec::new();
+        let keep = a.keep.unwrap_or(false) && !a.save.unwrap_or(false);
         let verb = if a.save.unwrap_or(false) {
             if let Err(why) = savable(&folder, std::path::Path::new(&a.file)) {
                 return bad(&why);
             }
             Verb::Save { file }
         } else {
+            expect = a.expect.clone().unwrap_or_default();
             let file = match replayable(&folder, std::path::Path::new(&a.file)) {
                 Ok(file) => file,
                 Err(why) => return bad(&why),
@@ -1775,7 +1899,7 @@ impl Mcp {
                 any_build: a.any_build.unwrap_or(false),
             }
         };
-        self.run(a.device, verb, None).await
+        self.run_with_orders(a.device, verb, expect, keep).await
     }
 
     #[tool(
@@ -1845,7 +1969,7 @@ impl Mcp {
             a.device,
             verb,
             None,
-            false,
+            false.into(),
         )
         .await
         .complete()
@@ -2108,8 +2232,12 @@ impl Mcp {
     )]
     async fn launch(&self, Parameters(a): Parameters<LaunchArgs>) -> CallToolResult {
         let device = a.device.clone();
+        let (expect, keep) = (
+            a.expect.clone().unwrap_or_default(),
+            a.keep.unwrap_or(false),
+        );
         match a.verb() {
-            Ok(verb) => self.run(device, verb, None).await,
+            Ok(verb) => self.run_with_orders(device, verb, expect, keep).await,
             Err(why) => bad(why),
         }
     }
@@ -2205,7 +2333,7 @@ impl Waits {
 /// The saved paths go after this, the first sentence: with them last, after "System settings: `setting` first", a
 /// small model went to `setting` for a Settings page a path ended on.
 const LEAD: &str = "Operate an Android or iOS device.";
-const INSTRUCTIONS: &str = "Operate an Android or iOS device. System settings: `setting` first; `shell` where it is unsupported. App UI: `launch` takes an app name (no `devices` or `apps` first) and returns the screen; act on its @refs, and each action returns what changed (`snapshot` only to see the whole screen again). Notifications: `snapshot` with `notifications`. A path of taps you can predict goes in one `tap` with `then`: name every step you expect, even on screens you have not seen; a missing text stops there and returns that screen, so a wrong guess costs one call. Send calls one at a time on the shared screen. If an error needs the user to act on the device, say so and go on when they are done. Passwords, payments, sending and deleting need the user's word for this task. A refusal naming the app scope is by design: `press back` or `home`, `launch` an app in scope, never work around it.";
+const INSTRUCTIONS: &str = "Operate an Android or iOS device. System settings: `setting` first; `shell` where it is unsupported. App UI: `launch` takes an app name (no `devices` or `apps` first) and returns the screen; act on its @refs, and each action returns what changed (`snapshot` only to see the whole screen again). Notifications: `snapshot` with `notifications`. A path of taps you can predict goes in one `tap` with `then`: name every step you expect, even on screens you have not seen; a missing text stops there and returns that screen, so a wrong guess costs one call. Interruptions you can predict (a cold app's \"No thanks\", a permission prompt): give `expect` on `launch` or `batch`, with `keep` for the session; each tap it makes is named in the reply. Send calls one at a time on the shared screen. If an error needs the user to act on the device, say so and go on when they are done. Passwords, payments, sending and deleting need the user's word for this task. A refusal naming the app scope is by design: `press back` or `home`, `launch` an app in scope, never work around it.";
 
 #[tool_handler]
 impl ServerHandler for Mcp {
@@ -2465,6 +2593,50 @@ mod tests {
             .await
             .expect("leave tried to reach a daemon");
         assert!(mcp.client.lock().await.is_none());
+    }
+
+    #[test]
+    fn expect_is_a_list_or_one_order_and_keep_is_a_flag_on_the_tools_that_touch_the_screen() {
+        let tap = |v: serde_json::Value| serde_json::from_value::<TapArgs>(v);
+        let one = tap(json!({"target": "x", "expect": "dismiss:\"No thanks\""})).unwrap();
+        assert_eq!(one.expect, Some(vec!["dismiss:\"No thanks\"".to_string()]));
+        let many =
+            tap(json!({"target": "x", "expect": ["alerts:deny", "dismiss:Later"], "keep": "true"}))
+                .unwrap();
+        assert_eq!(many.expect.unwrap().len(), 2);
+        assert_eq!(many.keep, Some(true));
+        let batch = Touch::parse(
+            "batch",
+            json!({"steps": [], "expect": ["alerts:allow"], "keep": true}),
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(batch.orders(), (vec!["alerts:allow".to_string()], true));
+    }
+
+    #[test]
+    fn a_step_of_a_batch_takes_no_orders_of_its_own() {
+        let step = json!({"tool": "launch", "app": "Chrome", "expect": ["alerts:deny"]});
+        let why = step_wire(step).unwrap_err();
+        assert!(why.contains("`expect` goes on the batch"), "{why}");
+    }
+
+    #[test]
+    fn only_launch_and_batch_show_the_orders_in_the_schema_a_model_reads() {
+        let tools = Mcp::tool_router().list_all();
+        let shows = |name: &str| {
+            let tool = tools.iter().find(|t| t.name == name).unwrap();
+            let mut schema = (*tool.input_schema).clone();
+            crate::lean::lean(name, &mut schema);
+            schema["properties"]
+                .as_object()
+                .unwrap()
+                .contains_key("expect")
+        };
+        assert!(shows("launch") && shows("batch"));
+        for hidden in ["tap", "type", "swipe", "scroll", "press", "replay"] {
+            assert!(!shows(hidden), "{hidden}");
+        }
     }
 
     #[test]
