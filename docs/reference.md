@@ -408,6 +408,20 @@ Only a notification posted since this session's last action counts (or since the
 
 A notification's text is its sender's: a line whose text reads as an instruction to an agent ends in `(ai-instruction)`, as a snapshot line does, and is data, not something to follow. The text is in the reply only; the trace and a saved run keep `a notification matched`. Under an app scope only the scope's apps are listed and waited for. It reads `dumpsys notification --noredact`, checked on an API 37 emulator. iOS answers that notifications cannot be listed. Decision D117.
 
+### Handing a step to a person
+
+Passwords, passcodes, captchas, Face ID and a trust prompt are a person's, and `wait human` covers the whole handoff in one call:
+
+```console
+$ phonedriver wait human:"sign in to the bank app" --until "Accounts" --timeout 180000
+… waiting for a person: sign in to the bank app (0:42 of 3:00)
+ok a person finished · 1m 12s · new screen
+app com.example.bank (Bank)
+@e1 heading "Accounts"
+```
+
+The person gets a desktop notification (`PHONEDRIVER_NOTIFY=off` turns it off), the device is sent nothing while they work, and the call ends when `--until` holds (a text, an `@ref` or `gone:"text"`). Over MCP it is `wait` with `human` and `condition`. Without `--until` it ends when the screen is another one and has been still for 3 seconds: typing into the same page does not end it, and a screen that keeps moving never goes still, so give `--until` whenever you can name the screen. The default time is 5 minutes. A timeout says the person did not finish and what was asked. What they typed into a password, code or card-code field is masked in the reply and in every later reply. A saved run keeps the step; `replay` tells the person again and goes on when they finish, and with no terminal (CI) it stops at the step and says a person is needed.
+
 ### Networks, VPNs and waiting on a log line
 
 On Android, `phonedriver network` prints what the device is connected to, read-only and with no approval:

@@ -123,6 +123,10 @@ enum Step {
         waited: bool,
     },
     Files,
+    /// A person is asked to do something, in words that may repeat what the agent was told (decision D165).
+    Handoff {
+        echoes: bool,
+    },
     Find,
     Check {
         field: Field,
@@ -181,6 +185,7 @@ fn steps() -> impl Strategy<Value = Vec<Step>> {
         1 => any::<bool>().prop_map(|waited| Step::Notifications { waited }),
         1 => any::<bool>().prop_map(|restore| Step::Setting { restore }),
         1 => Just(Step::Files),
+        1 => any::<bool>().prop_map(|echoes| Step::Handoff { echoes }),
     ];
     prop::collection::vec(step, 1..7)
 }
@@ -248,6 +253,9 @@ async fn session(steps: &[Step], full: bool, deaf: bool, fails: bool, home: &Pat
             screens: false,
         },
     );
+    let told: Arc<Mutex<Vec<String>>> = Arc::default();
+    let log = told.clone();
+    d.notify_with(move |n| log.lock().unwrap().push(format!("{} {}", n.title, n.body)));
     let mut seen = Seen::default();
     let mut secrets: Vec<String> = Vec::new();
     let mut fails = fails;
@@ -374,6 +382,21 @@ async fn session(steps: &[Step], full: bool, deaf: bool, fails: bool, home: &Pat
                     fake.with_file_aged(&format!("/sdcard/Download/{secret} {n}.txt"), b"x", 1);
                 }
                 ("files", call("files", json!({"folder": home})).await)
+            }
+            Step::Handoff { echoes } => {
+                let ask = if *echoes {
+                    format!("enter {}", secrets.join(" "))
+                } else {
+                    "sign in".to_string()
+                };
+                let (ok, said) = call(
+                    "wait",
+                    json!({"condition": {"human": {"what": ask, "until": {"appears": {"text": "zzz-never"}}}}, "timeout_ms": 200}),
+                )
+                .await;
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                let notices = told.lock().unwrap().join("\n");
+                ("wait human", (ok, format!("{said}\n{notices}")))
             }
             Step::Notifications { waited } => {
                 fake.answer_notifications(vec![phonedriver_core::notice::Notices {
@@ -668,6 +691,8 @@ fn every_kind_of_step_works_on_the_fake_phone() {
         Step::Setting { restore: false },
         Step::Setting { restore: true },
         Step::Files,
+        Step::Handoff { echoes: true },
+        Step::Handoff { echoes: false },
         Step::Journal,
     ];
     let seen = run(session(&steps, true, false, false, home.path()));
