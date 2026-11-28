@@ -300,6 +300,7 @@ impl Actor {
             changed,
             woke: false,
             unlocked: false,
+            dismissed: Vec::new(),
             observation,
         })
     }

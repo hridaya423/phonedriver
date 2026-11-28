@@ -238,6 +238,7 @@ impl Actor {
             self.guard_view = None;
         }
         let leaves = matches!(&p.action, Action::Launch { .. } | Action::Open { .. });
+        let standing = Standing::of(&p, leaves, s.last.clone())?;
         let front = s
             .last
             .as_ref()
@@ -277,6 +278,13 @@ impl Actor {
         s.journal.push(kept.step(&result));
         result.woke = woke;
         result.unlocked = unlocked;
+        result = match self.obey(s, result, standing).await {
+            Ok(r) => r,
+            Err(e) => {
+                s.unsure = true;
+                return Err(e);
+            }
+        };
         if let Some(app) = front.filter(|_| !leaves && result.observation.kind == Kind::Full) {
             let t = Instant::now();
             let asked = LogRequest {
@@ -325,6 +333,7 @@ impl Actor {
                 secret_field_only: false,
                 on: None,
                 next: None,
+                expect: Vec::new(),
             };
             let open = sub(Action::Tap {
                 target: target.clone(),

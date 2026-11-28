@@ -43,6 +43,7 @@ impl Actor {
                             secret_field_only: false,
                             on: None,
                             next,
+                            expect: p.expect.clone(),
                         },
                     )
                     .await
@@ -71,6 +72,7 @@ impl Actor {
                         .filter(|u| u.wrong && i + 1 < p.steps.len());
                     done.push(StepResult {
                         summary: r.summary.clone(),
+                        dismissed: r.dismissed.clone(),
                         rows: r.rows.clone(),
                         verified: r.verified,
                         unverified: r.unverified.clone(),
@@ -139,6 +141,7 @@ impl Actor {
                     changed: true,
                     woke: false,
                     unlocked: false,
+                    dismissed: Vec::new(),
                     observation,
                 }
             }
@@ -251,6 +254,7 @@ impl Actor {
             changed,
             woke: false,
             unlocked: false,
+            dismissed: Vec::new(),
             observation,
         })
     }
@@ -308,6 +312,7 @@ impl Actor {
             changed: false,
             woke: false,
             unlocked: false,
+            dismissed: Vec::new(),
             observation: Observation {
                 header: rendered.header.clone(),
                 text: String::new(),
@@ -622,6 +627,7 @@ impl Actor {
                     changed,
                     woke: false,
                     unlocked: false,
+                    dismissed: Vec::new(),
                     observation,
                 });
             }
@@ -727,6 +733,7 @@ impl Actor {
             changed,
             woke: false,
             unlocked: false,
+            dismissed: Vec::new(),
             observation,
         })
     }

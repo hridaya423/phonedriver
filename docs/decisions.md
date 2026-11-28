@@ -2442,3 +2442,28 @@ The same build on the emulator while its host's disk was busy, where drags moved
 **Limits.** Google publishes Linux builds for x86-64 only; elsewhere the offer is not made and the message names the system's adb package. Windows was not run. The pin needs moving when Google ships a release that matters. `devices` on a Mac with a Simulator answering hides the adb error, as before.
 
 **Rejected.** Downloading without asking, or with a flag an agent sets on its own: the terms are the person's to accept. Google's `platform-tools-latest-*.zip`: it cannot be pinned. Speaking adb's USB protocol inside phonedriver to need no adb at all: a large piece of work and a second USB stack to keep up.
+
+## D150. A standing order taps an interruption the agent named, inside the call that met it (2026-11-28)
+
+**Question.** A cold Chrome shows "Stay signed out" and "No thanks", a first launch asks for notifications. Each breaks a `then` chain, a `batch` or a `launch --path` and costs a turn to read and a turn to dismiss. Can the agent say once what to do about the ones it knows are coming?
+
+**Choice.** An order is `dismiss:"<label>"` (tap the control with exactly that label) or `alerts:allow|deny|stop` (what to do with a system alert as `core/alert.rs` defines one; `stop`, the default, is the behaviour before this). After an action settles, `phonedriver_core::orders::pick` looks at the screen. One rule fires an order: the screen holds an interruption, and a tappable, enabled control in it has a label equal to an order's label, ignoring case, typographic quotes and look-alike code points (the fold `tap "text"` uses), never a substring and never more than one control. Then phonedriver taps it, settles, looks again, and carries on as if the interruption had not been there. The interruption is, from the tree alone and on both platforms:
+
+- a system alert (`alert::find`): an Android permission or system dialog, an iOS SpringBoard alert;
+- a dialog window of the app (`header.popup`, Android draws a dialog as an inset window);
+- an element the platform calls a dialog or alert, with its descendants (an iOS sheet);
+- after a `launch` or `open`, the front application window as a whole, because a first-run page is an ordinary page of the app and the launch is the one moment it can be told from the page the agent wanted.
+
+No order fires when the front window is half inset (`front_unclear`, a page sliding in), when the next step of a chain or batch has a target and that target is in the interruption (the chain wants it), or on an ordinary screen after any other action: a label that merely appears on a page is not tapped. `alerts:allow` and `alerts:deny` answer a permission request by the button ids the Android permission controller gives (`permission_allow_button`, `permission_allow_foreground_only_button`, `permission_allow_one_time_button`, `permission_deny_button`, `permission_deny_and_dont_ask_again_button`) and, on an iOS alert, by the labels `Allow`, `Allow While Using App`, `Allow Full Access`, `Allow Once`, `Don't Allow`, `Deny`; an Android alert that is not a permission request (USB debugging, an ANR) is not answered. `alerts:stop` also keeps `dismiss` orders out of alerts.
+
+At most three taps per action; a fourth interruption leaves the screen as it is and the summary ends `· orders ran out after 3`. Each tap is named in the summary line in the order it happened: `launched Chrome · dismissed "Stay signed out", "No thanks" (standing orders)`, and in `dismissed` (`[{label, did}]`, `did` is `dismissed`, `allowed` or `denied`) of the `--json` reply and of each `batch` step. The dismissal is an ordinary tap sent through the approval guard with the consent of the call that carries the order (D27, D31): a label the guard would ask about is not tapped, and the call returns the question as an error as a tap of it would. The reply's observation is against what the agent last saw before the call, so the interruption the call dealt with never appears in it. The dismissals are not steps of `save` (D152).
+
+Orders are given per call (`expect` in the wire `act` and `batch` params) and for the session (the daemon's `expect` method: `set`, `clear`, or neither to list). A call's orders come after the session's; a call's `alerts` order replaces the session's. A bad order is refused before anything is touched.
+
+**Why.** The knowledge is the agent's or the person's before the run starts, and the cost is turns (D134). Doing it in the call that met the interruption keeps the chain whole. The launch rule is the one place the tree cannot tell a first-run page from the app's real first screen, so the label the agent named is the evidence; on any later action only a dialog, sheet or alert counts, and there the control must be inside that layer, so a same-named label on the page underneath is not reachable.
+
+**Limits.** An interruption that is a page of the app and arrives after a later action (a "turn on sync" page after a tap) is not one the tree marks, so no order fires on it; the chain stops there as before. Labels are the ones on screen: another language needs its own order. A launch of an app that is already running shows its own screen, and an order whose label is on that screen is tapped. iOS has no live proof yet.
+
+**Rejected.** Tapping a matching label anywhere on any screen (it would tap "No thanks" on a checkout the agent wanted). A substring match (`dismiss:"No"` would tap `No thanks, ever`). Letting an order skip the guard. Dismissing silently. Writing the dismissals into `save`'s steps (a replay carries the orders, D152).
+
+**Reopen if.** An agent run shows a first-run page arriving after a tap that orders could have handled with a rule as narrow as this one.

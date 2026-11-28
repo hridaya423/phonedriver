@@ -32,6 +32,7 @@ use serde_json::{Value, json};
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tokio::time::Instant;
 
+use self::orders::Standing;
 use super::DeviceSource;
 use super::checkbox;
 use super::journal::{self, Kept};
@@ -435,6 +436,7 @@ mod approval;
 mod look;
 mod observe;
 mod ops;
+mod orders;
 pub mod pick;
 mod report;
 mod wait;
@@ -1236,6 +1238,7 @@ fn delivered(s: &Session, summary: String, via: Option<&'static str>) -> ActionR
         changed: false,
         woke: false,
         unlocked: false,
+        dismissed: Vec::new(),
         observation: Observation {
             header: s
                 .last

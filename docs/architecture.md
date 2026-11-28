@@ -213,6 +213,8 @@ On such a device the first-change window starts when the input call returns, not
 
 While an input is in flight the actor keeps reading the frame channel (`Actor::watching`), so a change the input makes before it returns is fed to the detector at the moment it showed. The channel keeps only the newest frame, and before this a change drawn 40 ms into XCTest's 220 ms text confirmation was first read when the input returned, and the type waited its quiet window again (D93).
 
+Standing orders (decision D150; `core::orders::pick`, `Actor::obey`): when the call carries orders (`dismiss:"label"`, `alerts:allow|deny|stop`), the action's reply is followed by one read of the screen. If it holds an interruption (a system alert, a dialog window, an iOS sheet, or the front window after a `launch` or `open`) with exactly one enabled, tappable control whose label equals an order's, the daemon taps it through the guard, settles, reads again, and does this at most three times. Each tap is in the summary, marked `(standing orders)`, and in `dismissed`. The next step's target, when the interruption holds it, suppresses the order.
+
 ### 4.7 Errors
 
 One enum, every variant written for an agent to act on:

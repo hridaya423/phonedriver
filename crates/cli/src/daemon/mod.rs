@@ -156,6 +156,7 @@ pub struct Daemon {
     actors: Mutex<HashMap<String, actor::Handle>>,
     traces: Traces,
     told: Mutex<HashMap<String, String>>,
+    orders: Mutex<HashMap<String, Vec<String>>>,
     secrets: Arc<secrets::Secrets>,
     ledger: Arc<ledger::Ledger>,
     scope: Option<Arc<AppScope>>,
@@ -209,6 +210,7 @@ impl Daemon {
             scope: app_scope.map(Arc::new),
             actors: Mutex::default(),
             told: Mutex::default(),
+            orders: Mutex::default(),
             secrets: Arc::default(),
             agents: Mutex::default(),
             connections: AtomicUsize::new(0),
@@ -304,6 +306,23 @@ impl Daemon {
                 Ok(json!({"version": VERSION, "pid": std::process::id()}))
             }
             "mask" => Ok(json!({"text": params["text"]})),
+            "expect" => {
+                let p: crate::wire::ExpectParams = rpc::params(params)?;
+                let mut all = self.orders.lock().unwrap_or_else(|e| e.into_inner());
+                if p.clear {
+                    all.remove(session);
+                } else if let Some(set) = p.set {
+                    let parsed = phonedriver_core::orders::Order::parse_all(&set)
+                        .map_err(RpcError::invalid_params)?;
+                    let kept: Vec<String> = parsed.iter().map(ToString::to_string).collect();
+                    if kept.is_empty() {
+                        all.remove(session);
+                    } else {
+                        all.insert(session.to_string(), kept);
+                    }
+                }
+                Ok(json!({"orders": all.get(session).cloned().unwrap_or_default()}))
+            }
             "shutdown" => {
                 self.shutdown();
                 Ok(json!({"pid": std::process::id()}))
@@ -344,6 +363,13 @@ impl Daemon {
                 if method == "release" && common.device.is_none() {
                     return Ok(self.release_everywhere(session).await);
                 }
+                let merged;
+                let params = if matches!(method, "act" | "batch") {
+                    merged = self.with_orders(session, params)?;
+                    &merged
+                } else {
+                    params
+                };
                 let call = match method {
                     "release" => Call::Release,
                     "snapshot" => Call::Snapshot(rpc::params(params)?),
@@ -469,6 +495,35 @@ impl Daemon {
                 Value::Null,
             )),
         }
+    }
+
+    /// The call's own orders after the session's (decision D150), checked: a bad order fails before anything is touched.
+    fn with_orders(&self, session: &str, params: &Value) -> Result<Value, RpcError> {
+        use phonedriver_core::orders::{Order, merged};
+        let list = |v: &Value| -> Vec<String> {
+            v.as_array()
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|t| t.as_str().map(str::to_string))
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        let own = Order::parse_all(&list(&params["expect"])).map_err(RpcError::invalid_params)?;
+        let session_orders = self
+            .orders
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(session)
+            .cloned()
+            .unwrap_or_default();
+        let held = Order::parse_all(&session_orders).map_err(RpcError::invalid_params)?;
+        let mut params = params.clone();
+        let all = merged(&held, &own);
+        if !all.is_empty() {
+            params["expect"] = json!(all.iter().map(ToString::to_string).collect::<Vec<_>>());
+        }
+        Ok(params)
     }
 
     /// A request for a lane (`emulator-5554+a`, or `+a` for the only device) resolves its device and keeps the lane.
@@ -797,6 +852,10 @@ impl Daemon {
     /// Releases every device the session holds. The reply lists the settings still changed on them, as a release
     /// of one device does.
     async fn release_everywhere(&self, session: &str) -> Value {
+        self.orders
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(session);
         let changed: Vec<Value> = self
             .send_to_all(session, || Call::Release)
             .await

@@ -323,6 +323,9 @@ pub struct ActionResult {
     /// A swipe-only lock screen was up and the action swiped it away first.
     #[serde(skip_serializing_if = "std::ops::Not::not", default)]
     pub unlocked: bool,
+    /// What the call's standing orders tapped, in order (decision D150).
+    #[serde(skip_serializing_if = "Vec::is_empty", default)]
+    pub dismissed: Vec<Dismissed>,
     /// The rows a `scroll` with `collect` gathered, in the list's order.
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
     pub rows: Vec<String>,
@@ -586,6 +589,24 @@ pub struct ActParams {
     /// the quiet period, the action's settle ends there instead of waiting for the whole screen (decision D127).
     #[serde(default)]
     pub next: Option<Next>,
+    /// Standing orders for this call, as `dismiss:"<label>"` or `alerts:allow|deny|stop` (decision D150).
+    #[serde(default)]
+    pub expect: Vec<String>,
+}
+
+/// `expect`: set the session's standing orders, clear them, or (with neither) list them.
+#[derive(Debug, Default, Deserialize)]
+pub struct ExpectParams {
+    pub set: Option<Vec<String>>,
+    #[serde(default)]
+    pub clear: bool,
+}
+
+/// An interruption a standing order dealt with: the label it tapped and what it did (`dismissed`, `allowed`, `denied`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Dismissed {
+    pub label: String,
+    pub did: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -739,11 +760,16 @@ pub struct BatchParams {
     pub ask: Vec<Category>,
     pub timeout_ms: Option<u64>,
     pub expect_change_ms: Option<u64>,
+    /// Standing orders for every step of the batch (decision D150).
+    #[serde(default)]
+    pub expect: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct StepResult {
     pub summary: String,
+    #[serde(skip_serializing_if = "Vec::is_empty", default)]
+    pub dismissed: Vec<Dismissed>,
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
     pub rows: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none", default)]
