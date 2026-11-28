@@ -498,6 +498,43 @@ pub trait Device: Send + Sync {
             reason: "this device cannot stop, clear or remove apps",
         })
     }
+    /// Saves the whole state of the device (an emulator's disk, memory and running apps) under `name` and returns how
+    /// big the saved state is, when the device can say.
+    async fn snapshot_save(&self, _name: &str) -> Result<Option<u64>> {
+        Err(Error::Unsupported {
+            op: Op::App,
+            reason: "this device cannot save its whole state; an app's data can be saved with `checkpoint --app`",
+        })
+    }
+    /// Puts the whole state saved under `name` back. The device's apps, screen and connections are the saved ones
+    /// when it returns, so everything read from it before is out of date.
+    async fn snapshot_load(&self, _name: &str) -> Result<()> {
+        Err(Error::Unsupported {
+            op: Op::App,
+            reason: "this device cannot put its whole state back",
+        })
+    }
+    /// Deletes the state saved under `name`.
+    async fn snapshot_delete(&self, _name: &str) -> Result<()> {
+        Err(Error::Unsupported {
+            op: Op::App,
+            reason: "this device keeps no saved state",
+        })
+    }
+    /// Saves the data of `app` into the empty folder `dest` and returns how many bytes it holds. The app is stopped.
+    async fn app_data_save(&self, _app: &AppId, _dest: &std::path::Path) -> Result<u64> {
+        Err(Error::Unsupported {
+            op: Op::App,
+            reason: "this device cannot save an app's data",
+        })
+    }
+    /// Replaces the data of `app` with what `app_data_save` put in `from`. The app is stopped.
+    async fn app_data_restore(&self, _app: &AppId, _from: &std::path::Path) -> Result<()> {
+        Err(Error::Unsupported {
+            op: Op::App,
+            reason: "this device cannot put an app's data back",
+        })
+    }
     /// Runs a command in the device's shell and waits for it, killing it after `req.timeout`.
     async fn shell(&self, _req: &ShellRequest) -> Result<ShellReply> {
         Err(Error::Unsupported {

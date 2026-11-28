@@ -8,8 +8,10 @@ pub mod actor;
 pub mod android;
 pub mod check;
 pub mod checkbox;
+mod checkpoints;
 pub mod collect;
 pub mod files;
+mod forks;
 pub mod guard;
 pub mod ios;
 pub mod journal;
@@ -120,6 +122,24 @@ pub trait DeviceSource: Send + Sync {
         Ok(None)
     }
 
+    /// Makes one copy of the device `id` for each of `names`, each a device of its own that this source lists, and
+    /// returns them once they are on. `stop` lets the source shut `id` down for the copy and start it again after.
+    async fn fork(&self, id: &str, names: &[String], stop: bool) -> Result<Forked, Error> {
+        let _ = (names, stop);
+        Err(Error::Refused {
+            detail: format!(
+                "{id} cannot be forked: a fork is a copy of an iOS Simulator (an Android emulator's are not offered)"
+            ),
+        })
+    }
+
+    /// Deletes a device `fork` made, with its data.
+    async fn unfork(&self, id: &str) -> Result<(), Error> {
+        Err(Error::Refused {
+            detail: format!("{id} cannot be removed: it is not a fork"),
+        })
+    }
+
     /// Why this device cannot be driven yet, when that is known without connecting (an iPhone with no signing
     /// team). With several devices and none named, only devices without a blocker are candidates for the default.
     fn blocker(&self, _id: &str) -> Option<&'static str> {
@@ -132,6 +152,11 @@ pub trait DeviceSource: Send + Sync {
         let _ = id;
         Ok(None)
     }
+}
+
+/// What `fork` made.
+pub struct Forked {
+    pub devices: Vec<DeviceSummary>,
 }
 
 /// What `boot` started, or found on.
@@ -342,6 +367,9 @@ impl Daemon {
                 Ok(json!({"count": hidden.count, "ids": hidden.ids}))
             }
             "boot" => Ok(self.boot(params["name"].as_str()).await?),
+            "fork" => Ok(self.fork(session, rpc::params(params)?).await?),
+            "fork_list" => Ok(self.fork_list().await?),
+            "fork_rm" => Ok(self.fork_rm(rpc::params(params)?).await?),
             "told" => {
                 let line = params["line"].as_str().unwrap_or_default().to_string();
                 let last = self
@@ -353,7 +381,8 @@ impl Daemon {
             }
             "release" | "snapshot" | "screenshot" | "act" | "wait" | "check" | "batch" | "find"
             | "apps" | "app" | "clipboard" | "health" | "shell" | "setting" | "logs"
-            | "network" | "notifications" | "page" | "record" | "journal" | "build" | "files" => {
+            | "network" | "notifications" | "page" | "record" | "journal" | "build" | "files"
+            | "checkpoint" => {
                 let common: Common = serde_json::from_value(if params.is_null() {
                     json!({})
                 } else {
@@ -402,6 +431,16 @@ impl Daemon {
                             ));
                         }
                         Call::Files(p)
+                    }
+                    "checkpoint" => {
+                        let p: crate::wire::CheckpointParams = rpc::params(params)?;
+                        if matches!(p.action.as_str(), "list" | "rm") {
+                            let id = self.resolve(common.device.as_deref()).await?;
+                            if !self.keeps_device_state(&id, &p) {
+                                return Ok(self.checkpoints_of(&id, &p)?);
+                            }
+                        }
+                        Call::Checkpoint(p)
                     }
                     "page" => Call::Page(rpc::params(params)?),
                     "record" => {

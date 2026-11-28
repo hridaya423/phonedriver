@@ -451,6 +451,14 @@ pub struct AppParams {
     pub payload: Option<String>,
 }
 
+/// `save` or `rewind` a checkpoint of one app's data, or `list` or `rm` the device's checkpoints (decision D160).
+#[derive(Debug, Deserialize)]
+pub struct CheckpointParams {
+    pub action: String,
+    pub name: Option<String>,
+    pub app: Option<String>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RecordAction {

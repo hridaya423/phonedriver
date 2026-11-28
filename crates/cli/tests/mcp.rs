@@ -186,6 +186,7 @@ async fn tools_list_is_the_tools_with_short_descriptions_and_the_cli_required_ar
         ("launch", vec![]),
         ("wait", vec![]),
         ("batch", vec!["steps"]),
+        ("checkpoint", vec!["action"]),
         ("clipboard", vec![]),
         ("files", vec![]),
         ("shell", vec!["command"]),
@@ -591,8 +592,8 @@ async fn the_tool_list_every_turn_re_reads_fits_a_budget_and_hides_what_agents_n
         })
         .sum();
     assert!(
-        total < 7_450,
-        "what a model reads of tools/list is {total} characters (6,371 in 0.1.7 and 7,383 before the cuts of decision D130; 6,877 with every tool since, `files` among them; 6,971 with the sentence that names `unlabeled`, D163; 7,399 with the standing orders of decision D151 too: `expect` on `launch` and `batch`, `keep` on `launch`); every turn re-reads it, so raise this only for a tool or argument worth its cost"
+        total < 7_750,
+        "what a model reads of tools/list is {total} characters (6,371 in 0.1.7 and 7,383 before the cuts of decision D130; 6,877 with every tool since, `files` among them; in 0.2.0 `unlabeled` added 94 (D163), the standing orders 428 (D151: `expect` on `launch` and `batch`, `keep` on `launch`) and `checkpoint` 275 (D160), 7,674 in all); every turn re-reads it, so raise this only for a tool or argument worth its cost"
     );
     for t in &tools {
         let text = serde_json::to_string(&*t.input_schema).unwrap();
@@ -2333,6 +2334,7 @@ async fn launch_shows_path_and_keeps_vars_for_the_reply_that_names_a_blank() {
 
 #[tokio::test]
 async fn a_long_call_tells_a_client_that_gave_a_progress_token_what_it_waits_for() {
+    let _alone = crate::progress::ONE_AT_A_TIME.lock().await;
     let rig = rig(vec![tree(&["One", "Two"])]).await;
     rig.call("snapshot", json!({})).await;
 
@@ -2341,7 +2343,7 @@ async fn a_long_call_tells_a_client_that_gave_a_progress_token_what_it_waits_for
     assert_eq!(said, [""; 0], "a call that is over at once says nothing");
 
     let (r, said) = rig
-        .call_told("wait", json!({"condition": "Zebra", "timeout_ms": 7900}))
+        .call_told("wait", json!({"condition": "Zebra", "timeout_ms": 7400}))
         .await;
     assert_eq!(r.is_error, Some(true), "{r:?}");
     assert_eq!(

@@ -45,6 +45,7 @@ pub async fn touch_sensor_on(
         token,
         &[&format!("finger touch {finger}"), "finger remove"],
         TOUCH,
+        ANSWER_WAIT,
     )
     .await
     .map(drop)
@@ -104,6 +105,62 @@ fn one_line(command: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// The emulator answers `avd snapshot save` and `load` when it is done: 2.8 s and 3.9 s on an API 31 image with a
+/// 323 MB snapshot, past `ANSWER_WAIT`.
+const SNAPSHOT_WAIT: Duration = Duration::from_secs(120);
+
+/// A name the emulator keeps a snapshot under: what `checkpoint` builds, never text from an agent.
+fn snapshot_name(name: &str) -> Result<(), String> {
+    let ok = !name.is_empty()
+        && name.len() <= 80
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
+    if ok {
+        Ok(())
+    } else {
+        Err(format!("{name:?} is not a snapshot name"))
+    }
+}
+
+/// `avd snapshot <verb> [name]` with `verb` one of `save`, `load`, `delete` and `list`. These are the console
+/// commands `check` refuses an agent's `shell` (decision D108); `checkpoint` and `rewind` send them (decision D161).
+pub async fn snapshot_on(
+    console: impl AsyncRead + AsyncWrite + Unpin,
+    token: Option<&str>,
+    verb: &str,
+    name: Option<&str>,
+) -> Result<String, String> {
+    if !matches!(verb, "save" | "load" | "delete" | "list") {
+        return Err(format!("avd snapshot {verb} is not offered"));
+    }
+    let command = match name {
+        Some(name) => {
+            snapshot_name(name)?;
+            format!("avd snapshot {verb} {name}")
+        }
+        None => format!("avd snapshot {verb}"),
+    };
+    run_on(console, token, &[&command], Duration::ZERO, SNAPSHOT_WAIT).await
+}
+
+/// The size `avd snapshot list` shows for the snapshot `name` (`323M`), in bytes.
+pub fn snapshot_size(list: &str, name: &str) -> Option<u64> {
+    let line = list
+        .lines()
+        .find(|l| l.split_whitespace().nth(1) == Some(name))?;
+    let size = line.split_whitespace().nth(2)?;
+    let (digits, unit) = size.split_at(size.len().checked_sub(1)?);
+    let n: f64 = digits.parse().ok()?;
+    let scale = match unit {
+        "K" => 1024.0,
+        "M" => 1024.0 * 1024.0,
+        "G" => 1024.0 * 1024.0 * 1024.0,
+        _ => return None,
+    };
+    Some((n * scale) as u64)
+}
+
 /// Sends one console command, such as `geo fix -122.41 37.77`, and returns what the console said to it.
 pub async fn command_on(
     console: impl AsyncRead + AsyncWrite + Unpin,
@@ -111,7 +168,7 @@ pub async fn command_on(
     command: &str,
 ) -> Result<String, String> {
     one_line(command)?;
-    run_on(console, token, &[command], Duration::ZERO).await
+    run_on(console, token, &[command], Duration::ZERO, ANSWER_WAIT).await
 }
 
 /// Authenticates when the console asks, then sends `commands` in order with `pause` between them, and returns
@@ -121,6 +178,7 @@ async fn run_on(
     token: Option<&str>,
     commands: &[&str],
     pause: Duration,
+    wait: Duration,
 ) -> Result<String, String> {
     let (read, mut write) = tokio::io::split(console);
     let mut lines = BufReader::new(read).lines();
@@ -133,7 +191,7 @@ async fn run_on(
         }
         let mut said = String::new();
         loop {
-            let line = tokio::time::timeout(ANSWER_WAIT, lines.next_line())
+            let line = tokio::time::timeout(wait, lines.next_line())
                 .await
                 .map_err(|_| "the emulator console stopped answering".to_string())?
                 .map_err(|e| format!("the emulator console closed: {e}"))?
@@ -370,5 +428,45 @@ mod tests {
                 assert!(e.contains("one line"), "{command:?}: {e}");
             }
         }
+    }
+
+    #[tokio::test]
+    async fn a_snapshot_command_is_sent_for_the_four_verbs_and_a_name_that_is_not_a_name_is_not() {
+        let (addr, served) = console("OK\r\n", &["OK\r\n", "OK\r\n"]).await;
+        let stream = connect(&addr).await.unwrap();
+        snapshot_on(stream, None, "save", Some("pd-signed-in"))
+            .await
+            .unwrap();
+        let stream = connect(&addr).await;
+        drop(stream);
+        assert_eq!(served.await.unwrap(), ["avd snapshot save pd-signed-in"]);
+        for bad in ["a b", "a;b", "", "x\ny"] {
+            let (addr, _served) = console("OK\r\n", &[]).await;
+            let stream = connect(&addr).await.unwrap();
+            let e = snapshot_on(stream, None, "save", Some(bad))
+                .await
+                .unwrap_err();
+            assert!(e.contains("is not a snapshot name"), "{bad:?}: {e}");
+        }
+        let (addr, _served) = console("OK\r\n", &[]).await;
+        let stream = connect(&addr).await.unwrap();
+        let e = snapshot_on(stream, None, "restart", None)
+            .await
+            .unwrap_err();
+        assert!(e.contains("is not offered"), "{e}");
+    }
+
+    #[tokio::test]
+    async fn the_agents_shell_still_may_not_send_snapshot_commands() {
+        assert!(check("avd snapshot save x", false).is_err());
+        assert!(check("avd snapshot load x", false).is_err());
+        assert!(check("avd name", false).is_ok());
+    }
+
+    #[test]
+    fn the_size_of_a_snapshot_is_read_from_the_listing() {
+        let list = "List of snapshots present on all disks:\nID        TAG                 VM SIZE                DATE       VM CLOCK\n--        pd-probe               323M 2026-11-28 23:40:33   00:04:49.314\n";
+        assert_eq!(snapshot_size(list, "pd-probe"), Some(323 * 1024 * 1024));
+        assert_eq!(snapshot_size(list, "other"), None);
     }
 }

@@ -9,7 +9,9 @@ use phonedriver_core::error::Error;
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
-static ONE_AT_A_TIME: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+/// The daemon's progress lines go through one channel a process, and every test daemon here is in this process: a
+/// test that counts the lines one call was sent holds this while it waits, or it is sent another test's line.
+pub(crate) static ONE_AT_A_TIME: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 struct Slow(Duration);
 

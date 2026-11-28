@@ -249,6 +249,42 @@ pub(crate) enum Verb {
         /// The model (`"iPhone 17"`, `Pixel_9`; any case; the newest system when several have the name) or the id.
         name: Option<String>,
     },
+    /// Copy an iOS Simulator into `-n` devices of their own, each booted with no window and holding the source's
+    /// apps, data and sign-ins, so that many agents start from one state: `phonedriver fork "iPhone 17" -n 4`.
+    /// A copy is only consistent from a Simulator that is shut down; `--stop` shuts an on one down for the copy and
+    /// starts it again. `fork list` shows the forks and what each came from; `fork rm <id>...` or `fork rm --all`
+    /// deletes forks, never any other device.
+    Fork {
+        /// The model or id of the device to copy (omit it when one device is on), or `list`, or `rm` and the ids.
+        args: Vec<String>,
+        /// How many copies to make, 1 to 16.
+        #[arg(short = 'n', long, default_value_t = 1)]
+        n: usize,
+        /// Shut the source down for the copy and start it again.
+        #[arg(long)]
+        stop: bool,
+        /// With `rm`: every fork.
+        #[arg(long)]
+        all: bool,
+    },
+    /// Save a moment under a name, or list (`checkpoint list`) or delete (`checkpoint rm <name>`) the saved ones.
+    /// `phonedriver checkpoint signed-in --app Shop` saves that app's data: the app is stopped while its data is
+    /// copied, then started again. Without `--app`, an Android emulator saves its whole state (disk, memory and
+    /// running apps), and any other device the data of the app in front. `rewind <name>` puts it back.
+    Checkpoint {
+        /// A name for the checkpoint (letters, digits, `-`, `_`, `.`), or `list`, or `rm` and a name.
+        args: Vec<String>,
+        /// The app whose data is saved: its name or id.
+        #[arg(long)]
+        app: Option<String>,
+    },
+    /// Put a checkpoint back: `phonedriver rewind signed-in`. An app's data is replaced and the app starts on its
+    /// first screen; an emulator's whole state is replaced, and the screen is the saved one. What is there now is
+    /// gone. On a phone only an app phonedriver installed is touched.
+    Rewind {
+        /// The checkpoint's name, from `checkpoint list`.
+        name: String,
+    },
     /// Print what is on screen, or what changed since the last observation.
     Snapshot {
         /// Print only what changed since the last observation.
@@ -1236,6 +1272,65 @@ pub(crate) async fn execute_with(
                 result.to_string()
             } else {
                 show_boot(&result)
+            })
+        }
+        Verb::Checkpoint { args, app } => {
+            let (action, name) = match args.as_slice() {
+                [one] if one == "list" => ("list", None),
+                [first, name] if first == "rm" => ("rm", Some(name.clone())),
+                [name] if name != "rm" => ("save", Some(name.clone())),
+                _ => {
+                    return Err(Failure::Local(
+                        "checkpoint takes a name to save, `list`, or `rm <name>`".into(),
+                    ));
+                }
+            };
+            let r = client
+                .call(
+                    "checkpoint",
+                    with(json!({"action": action, "name": name, "app": app})),
+                )
+                .await?;
+            if g.json {
+                return Ok(r.to_string());
+            }
+            Ok(match action {
+                "list" => show_checkpoints(&r),
+                _ => format!("ok {}", r["summary"].as_str().unwrap_or_default()),
+            })
+        }
+        Verb::Rewind { name } => {
+            let r = client
+                .call(
+                    "checkpoint",
+                    with(json!({"action": "rewind", "name": name})),
+                )
+                .await?;
+            show_action(&r, g.json)
+        }
+        Verb::Fork { args, n, stop, all } => {
+            let (method, params) = match args.split_first() {
+                Some((first, rest)) if first == "list" && rest.is_empty() => {
+                    ("fork_list", json!({}))
+                }
+                Some((first, rest)) if first == "rm" => {
+                    ("fork_rm", json!({"ids": rest, "all": all}))
+                }
+                Some((first, _)) if first == "list" => {
+                    return Err(Failure::Local(
+                        "fork list takes no device; `fork rm <id>` removes one".into(),
+                    ));
+                }
+                _ => {
+                    let device = args.first().cloned().or_else(|| g.device.clone());
+                    ("fork", json!({"device": device, "n": n, "stop": stop}))
+                }
+            };
+            let result = client.call(method, params).await?;
+            Ok(if g.json {
+                result.to_string()
+            } else {
+                show_fork(method, &result)
             })
         }
         Verb::Snapshot {
@@ -2246,6 +2341,80 @@ fn no_devices(boot: &Value) -> String {
             "no devices\ncan be started: {}\nhint: Start one with `phonedriver boot <name>`.",
             phonedriver_core::error::can_be_started(off)
         ),
+    }
+}
+
+fn show_checkpoints(result: &Value) -> String {
+    let rows: Vec<Vec<String>> = result["checkpoints"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|c| {
+            let text = |key: &str| c[key].as_str().unwrap_or_default().to_string();
+            vec![text("name"), text("app"), text("saved"), text("size")]
+        })
+        .collect();
+    if rows.is_empty() {
+        return "no checkpoints".into();
+    }
+    table(&rows)
+}
+
+fn show_fork(method: &str, result: &Value) -> String {
+    let rows = |forks: &Value| {
+        forks
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|f| {
+                let text = |key: &str| f[key].as_str().unwrap_or_default().to_string();
+                vec![
+                    text("id"),
+                    text("model"),
+                    f["of"]
+                        .as_str()
+                        .map(|of| format!("of {of}"))
+                        .unwrap_or_default(),
+                    text("state"),
+                    f["leased_by"]
+                        .as_str()
+                        .map(|by| format!("held by {by}"))
+                        .unwrap_or_default(),
+                ]
+            })
+            .collect::<Vec<_>>()
+    };
+    match method {
+        "fork_list" => match rows(&result["forks"]) {
+            list if list.is_empty() => "no forks".into(),
+            list => table(&list),
+        },
+        "fork_rm" => {
+            let removed: Vec<&str> = result["removed"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .collect();
+            match removed.as_slice() {
+                [] => "ok no forks to remove".into(),
+                [one] => format!("ok removed {one}"),
+                many => format!("ok removed {} forks\n{}", many.len(), many.join("\n")),
+            }
+        }
+        _ => {
+            let forks = rows(&result["forks"]);
+            let secs = result["ms"].as_u64().unwrap_or(0) as f64 / 1000.0;
+            let count = forks.len();
+            let mut out = format!(
+                "ok forked {} into {count} · {secs:.1} s",
+                result["of_model"].as_str().unwrap_or_default(),
+            );
+            for row in forks {
+                out.push_str(&format!("\n{}  booted", row[..2].join("  ")));
+            }
+            out
+        }
     }
 }
 
@@ -4632,5 +4801,32 @@ mod tests {
                 .ends_with("default device: android:a (used when `device` is omitted)")
         );
         assert_eq!(with_default_device(table.clone(), None), table);
+    }
+
+    #[test]
+    fn fork_replies_say_what_was_made_what_exists_and_what_was_removed() {
+        let made = json!({"of": "sim:S", "of_model": "iPhone 17", "ms": 6140, "forks": [
+            {"id": "sim:A", "model": "iPhone 17 (fork 1)", "os": "iOS 26.5"},
+            {"id": "sim:B", "model": "iPhone 17 (fork 2)", "os": "iOS 26.5"}]});
+        assert_eq!(
+            show_fork("fork", &made),
+            "ok forked iPhone 17 into 2 · 6.1 s\nsim:A  iPhone 17 (fork 1)  booted\nsim:B  iPhone 17 (fork 2)  booted"
+        );
+        let listed = json!({"forks": [
+            {"id": "sim:A", "model": "iPhone 17 (fork 1)", "of": "sim:S", "state": "booted", "leased_by": "agent1"},
+            {"id": "sim:B", "model": "iPhone 17 (fork 2)", "of": "sim:S", "state": "off", "leased_by": null}]});
+        assert_eq!(
+            show_fork("fork_list", &listed),
+            "sim:A  iPhone 17 (fork 1)  of sim:S  booted  held by agent1\nsim:B  iPhone 17 (fork 2)  of sim:S  off"
+        );
+        assert_eq!(show_fork("fork_list", &json!({"forks": []})), "no forks");
+        assert_eq!(
+            show_fork("fork_rm", &json!({"removed": ["sim:A"]})),
+            "ok removed sim:A"
+        );
+        assert_eq!(
+            show_fork("fork_rm", &json!({"removed": ["sim:A", "sim:B"]})),
+            "ok removed 2 forks\nsim:A\nsim:B"
+        );
     }
 }

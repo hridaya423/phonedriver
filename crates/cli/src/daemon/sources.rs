@@ -6,7 +6,7 @@ use async_trait::async_trait;
 use phonedriver_core::device::{Device, DisplayMode};
 use phonedriver_core::error::{DeviceSummary, Error};
 
-use super::{Booted, DeviceSource, Listed};
+use super::{Booted, DeviceSource, Forked, Listed};
 
 /// Each source owns the ids that start with its prefix (`android:`, `sim:`).
 pub struct Sources(pub Vec<(&'static str, Arc<dyn DeviceSource>)>);
@@ -129,6 +129,20 @@ impl DeviceSource for Sources {
             }
         }
         Ok(None)
+    }
+
+    async fn fork(&self, id: &str, names: &[String], stop: bool) -> Result<Forked, Error> {
+        match self.0.iter().find(|(prefix, _)| id.starts_with(prefix)) {
+            Some((_, source)) => source.fork(id, names, stop).await,
+            None => Err(Error::DeviceGone { id: id.to_string() }),
+        }
+    }
+
+    async fn unfork(&self, id: &str) -> Result<(), Error> {
+        match self.0.iter().find(|(prefix, _)| id.starts_with(prefix)) {
+            Some((_, source)) => source.unfork(id).await,
+            None => Err(Error::DeviceGone { id: id.to_string() }),
+        }
     }
 
     fn blocker(&self, id: &str) -> Option<&'static str> {

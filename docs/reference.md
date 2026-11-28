@@ -135,6 +135,39 @@ booted android:emulator-5554 · Pixel_API_37 · Android API 37
 
 phonedriver runs the SDK's `emulator` program (from `ANDROID_HOME`, `ANDROID_SDK_ROOT`, the folder Android Studio installs to, or the `PATH`) and returns when Android says it has booted. The emulator keeps running after phonedriver's daemon stops; `adb -s emulator-5554 emu kill` stops it. A first boot can take minutes, and on a slow or busy machine the first command after it may still fail while Android settles; a later boot resumes from the emulator's saved state in seconds. With `ADB_SERVER_SOCKET` set (adb on another machine), no virtual device is listed. Decision D79.
 
+### Copy a Simulator
+
+`fork` makes copies of an iOS Simulator that holds an app with its state, so many agents can start from it:
+
+```console
+$ phonedriver fork "iPhone 17" -n 4
+ok forked iPhone 17 into 4 · 6.1 s
+sim:F1A2…  iPhone 17 (fork 1)  booted
+sim:9C0D…  iPhone 17 (fork 2)  booted
+...
+$ phonedriver fork list
+sim:F1A2…  iPhone 17 (fork 1)  of sim:E02F…  booted  held by agent1
+$ phonedriver fork rm --all
+ok removed 4 forks
+```
+
+Each copy is a device of its own: `devices` lists it, a session leases it, and an app's data in one copy is not the source's or another copy's. A copy carries what is on the source's disk (apps, their data, `UserDefaults`, settings, keychain files) and boots cold, so nothing that was running comes with it. The source has to be shut down; for one that is on, `fork --stop` shuts it down for the copy and starts it again, and refuses while a session holds it. Copies are listed in the Simulator's own device list as `<source> (fork N)` and recorded in `forks.json` under the phonedriver home; `fork rm` deletes only those, and refuses one a session holds. A copy costs about 8 MB of disk and 3 s, and a booted copy about 1.2 GB of memory (Mac mini, iPhone 17; `docs/spikes/ios.md`, F1). `fork` is a command, not an MCP tool. Decision D159.
+
+### Save an app's data and go back to it
+
+```console
+$ phonedriver checkpoint signed-in --app Shop
+ok checkpoint "signed-in" · Shop's data, 18 MB · 0.4 s · the app was started again
+$ phonedriver rewind signed-in
+ok rewound Shop's data to "signed-in" (saved 12 minutes ago, 18 MB) · 0.6 s
+app dev.example.shop (Shop)
+...the screen after the rewind, as launch gives it...
+$ phonedriver checkpoint list
+$ phonedriver checkpoint rm signed-in
+```
+
+`checkpoint <name> --app Shop` stops the app, copies its data folder (a copy-on-write clone on a Simulator, a `tar` on Android), keeps it under the phonedriver home and starts the app again. Without `--app`, an Android emulator saves its **whole state** (disk, memory, every running app; about 320 MB on an API 31 image, in 2 s), and a Simulator saves the app in front. `rewind <name>` replaces the app's data with the saved copy, so what the app holds now is gone, then starts it on its first screen and prints the screen. A checkpoint belongs to the device it was made on. The data is the app's own files, databases and preferences; what the system keeps for the app elsewhere (the Simulator's keychain, a granted permission, an account on the device) is not in it. On a Simulator any app works. On an Android emulator the app has to be a debug build (`run-as`) or the image has to give root (a Google APIs image does, a Play Store one does not); a release app on a phone cannot be read, and the reply says so. On a physical phone only an app phonedriver installed is saved or replaced, as for `apps clear`. A rewind is refused while another session holds the device. `rewind` of a whole-device checkpoint loads the emulator's saved state in about 4 s and prints the saved screen; every ref read before it is stale. The emulator's own snapshots (`default_boot` and the person's) are never touched: phonedriver's are called `pd-<name>`. Decisions D160, D161.
+
 ### iPhone or iPad
 
 A physical iOS device needs the runner signed with your Apple developer team (a free Apple ID works; its signature lasts 7 days, and the next command after that signs the runner again by itself). Plug the device in, unlock it, then:
