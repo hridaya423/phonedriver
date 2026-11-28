@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { url } from "./site";
+import { X_HANDLE, url } from "./site";
 
 export function meta({
   path,
@@ -28,6 +28,6 @@ export function meta({
     },
     robots: noindex ? { index: false } : undefined,
     openGraph: { type: article ? "article" : "website", siteName: "phonedriver", title, description, url: url(path), images: [image] },
-    twitter: { card: "summary_large_image", title, description, images: [og] },
+    twitter: { card: "summary_large_image", creator: X_HANDLE, title, description, images: [og] },
   };
 }

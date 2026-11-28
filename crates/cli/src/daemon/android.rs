@@ -72,8 +72,8 @@ pub struct AdbSource {
 }
 
 impl AdbSource {
-    pub fn from_env() -> AdbSource {
-        AdbSource::new(Adb::from_env())
+    pub fn from_env(home: &std::path::Path) -> AdbSource {
+        AdbSource::new(Adb::from_env(home))
     }
 
     pub fn new(adb: Adb) -> AdbSource {

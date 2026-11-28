@@ -260,6 +260,26 @@ async fn closed_port_is_a_transport_error_naming_the_address_and_starts_nothing(
 }
 
 #[tokio::test]
+async fn no_adb_on_the_path_and_no_server_names_the_platform_tools() {
+    let addr = {
+        let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        l.local_addr().unwrap().to_string()
+    };
+    let missing = std::env::temp_dir()
+        .join("phonedriver-no-such-dir")
+        .join("adb");
+    let err = Adb::local(&addr, missing.to_str().unwrap())
+        .version()
+        .await
+        .unwrap_err();
+    let Error::Transport { detail } = err else {
+        panic!("expected Transport, got {err:?}");
+    };
+    assert!(detail.contains("platform-tools"), "{detail}");
+    assert!(detail.contains("phonedriver doctor"), "{detail}");
+}
+
+#[tokio::test]
 async fn version_reads_the_hex_payload() {
     let fake = FakeAdb::start().await;
     assert_eq!(fake.adb().version().await.unwrap(), "0029");

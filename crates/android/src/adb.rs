@@ -18,6 +18,15 @@ fn transport(detail: impl Into<String>) -> Error {
     }
 }
 
+fn not_run(program: &str, arg: &str, e: &std::io::Error) -> String {
+    if e.kind() == std::io::ErrorKind::NotFound {
+        return format!(
+            "no adb server is running and no adb is installed (`{program}` is not on the PATH or in an Android SDK). Android needs adb from Google's Android platform-tools; iOS does not. Run `phonedriver doctor` in a terminal and it offers to download it, or install it yourself: `brew install --cask android-platform-tools` on macOS, `sudo apt install adb` on Debian or Ubuntu"
+        );
+    }
+    format!("cannot run `{program} {arg}`: {e}")
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Server {
     /// `ADB_SERVER_SOCKET` named this address. A dead address is an error, never a reason to start a server.
@@ -69,9 +78,17 @@ pub enum ShellPacket {
 }
 
 impl Adb {
-    /// The server named by `ADB_SERVER_SOCKET` if set, else the default local server.
-    pub fn from_env() -> Adb {
-        Adb::from_socket_spec(std::env::var("ADB_SERVER_SOCKET").ok().as_deref())
+    /// The server named by `ADB_SERVER_SOCKET` if set, else the default local server, started with the adb
+    /// `avd::adb` finds (`home` holds a downloaded copy).
+    pub fn from_env(home: &std::path::Path) -> Adb {
+        match std::env::var("ADB_SERVER_SOCKET").ok() {
+            Some(spec) => Adb::from_socket_spec(Some(&spec)),
+            None => {
+                let program = crate::avd::adb(&|k| std::env::var_os(k), home)
+                    .map_or_else(|| "adb".to_string(), |p| p.to_string_lossy().into_owned());
+                Adb::local("127.0.0.1:5037", &program)
+            }
+        }
     }
 
     pub fn from_socket_spec(spec: Option<&str>) -> Adb {
@@ -128,7 +145,7 @@ impl Adb {
                     .stderr(std::process::Stdio::null())
                     .status()
                     .await
-                    .map_err(|e| transport(format!("cannot run `{program} start-server`: {e}")))?;
+                    .map_err(|e| transport(not_run(program, "start-server", &e)))?;
                 TcpStream::connect(&self.addr)
                     .await
                     .map_err(|e| self.unreachable(e))?
@@ -289,7 +306,7 @@ impl Adb {
                 .stderr(std::process::Stdio::null())
                 .status()
                 .await
-                .map_err(|e| transport(format!("cannot run `{program} {arg}`: {e}")))?;
+                .map_err(|e| transport(not_run(program, arg, &e)))?;
         }
         Ok(true)
     }

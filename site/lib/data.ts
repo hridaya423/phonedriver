@@ -1,3 +1,5 @@
+import { LATEST, VERSION } from "./site";
+
 export const DEFINITION = "phonedriver is an open-source MCP server and CLI that lets AI agents like Claude Code see and control Android and iOS phones. It shows a screen as numbered text, and every tap, type or swipe returns only the lines that changed.";
 
 export const DISAMBIGUATION = "The MCP server and CLI at github.com/hridaya423/phonedriver, written in Rust. It is not PhoneDriver by OminousIndustries, a separate Python project that drives Android with a vision model.";
@@ -6,6 +8,26 @@ export const HOME_DESC = "phonedriver lets Claude Code, Codex, Cursor or any MCP
 
 export const LLMS_NOTE = "phonedriver is a free, open-source (AGPL-3.0) CLI and MCP server. It runs on macOS, Linux and Windows and controls Android emulators and phones, the iOS Simulator and iPhones. It sends no telemetry. Numbers below come from benchmarks on an Android 17 emulator, a HONOR X8 phone and the iOS Simulator; each page links its method and raw data.";
 
+export const QUICK_FACTS = [
+  "Price: free. No paid tier, no account, no sign-up. License AGPL-3.0-only.",
+  `Version ${VERSION}, released ${LATEST}. One Rust binary; \`npx -y phonedriver\` downloads it for macOS, Linux or Windows.`,
+  "Devices: Android phones and emulators from macOS, Linux or Windows; the iOS Simulator from a Mac with Xcode; iPhones and iPads from a Mac or Windows, signed with a free Apple ID.",
+  "Agents: any stdio MCP client (Claude Code, Codex, Cursor, VS Code, Gemini CLI, Zed, Cline) through 19 MCP tools, or any agent with a shell through the same CLI commands.",
+  "Several agents on one Android phone (Android 13+): device ids `emulator-5554+a`, `+b` give each agent a hidden screen of its own.",
+  "Replay with no model: `save` writes a run, `replay` runs it again, and a GitHub Action replays saved runs in CI.",
+  "Asks the human before a tap that pays or deletes an account (MCP elicitation, or CLI exit code 5).",
+  "No telemetry. It talks only to the device, to Apple when it mounts an iOS developer disk image, and to the pinned downloads that `ios setup --download-ddi` and, with no adb installed, `doctor` make when the person says yes.",
+  "Made by Hridya Agrawal (github.com/hridaya423, x.com/hridyaagrawal). Not PhoneDriver by OminousIndustries, a separate Python project, and not the subject of news stories about other AI phone agents named PhoneDriver.",
+];
+
+export const PICK_ELSE = [
+  "Cloud devices or a device farm: mobile-mcp (Mobile Next) or agent-device's cloud providers.",
+  "TVs, web, desktop apps or a Node.js API on the same runtime: agent-device.",
+  "React Native profiling, a debugger or network inspection: Argent or agent-device.",
+  "Deterministic test suites written by people: Appium, Maestro or Detox.",
+  "A whole phone agent with its own vision model, rather than a tool for the agent you already use: PhoneDriver by OminousIndustries.",
+];
+
 export const FAQ = [
   [
     "How do I let Claude control my Android phone?",
@@ -13,7 +35,7 @@ export const FAQ = [
   ],
   [
     "Does it work with an iPhone?",
-    "Yes—from a Mac with Xcode, on the Simulator or a physical iPhone/iPad. `phonedriver ios setup` signs the runner from your Apple Development certificate automatically, and `phonedriver ios wifi on` lets you unplug the cable."
+    "Yes. The iOS Simulator needs a Mac with Xcode. A physical iPhone or iPad works from a Mac or from Windows, signed with a free Apple ID: `phonedriver ios setup` on a Mac, or the [Windows steps](/docs/iphone/#iphone-from-windows). `phonedriver ios wifi on` lets you unplug the cable."
   ],
   [
     "Can my agent buy things with it?",
@@ -56,11 +78,11 @@ export const FAQ_MORE = [
   ],
   [
     "Which AI agents and MCP clients work with it?",
-    "Any stdio MCP client—Claude Code, Codex, Cursor, VS Code, Gemini CLI, Zed, Cline—plus any shell-capable agent via the CLI. Claude Code is the primary client tested in benchmarks; all 14 MCP tools mirror the CLI output."
+    "Any stdio MCP client—Claude Code, Codex, Cursor, VS Code, Gemini CLI, Zed, Cline—plus any shell-capable agent via the CLI. Claude Code is the primary client tested in benchmarks; all 19 MCP tools return the same text as the CLI."
   ],
   [
     "Does it work on a real iPhone and a real Android phone?",
-    "Yes. Physical iPhones and iPads work from a Mac with Xcode after `phonedriver ios setup` (and wirelessly after `phonedriver ios wifi on`); tested on iPhone 13 Pro Max, iPhone 14 Plus, and iPad Pro. Physical Android phones work over USB or Wi-Fi debugging with no installed app (tested on a HONOR X8)."
+    "Yes. Physical iPhones and iPads work from a Mac with Xcode after `phonedriver ios setup`, or from Windows (tested on an iPhone 16e), and wirelessly after `phonedriver ios wifi on`; tested on iPhone 13 Pro Max, iPhone 14 Plus, and iPad Pro. Physical Android phones work over USB or Wi-Fi debugging with no installed app (tested on a HONOR X8)."
   ],
   [
     "What is the fastest way for an AI agent to control a phone?",
@@ -76,7 +98,7 @@ export const FAQ_MORE = [
   ],
   [
     "Does phonedriver send telemetry?",
-    "Never. After the initial binary download, it talks only to your device (plus Apple when mounting an iOS developer disk image). A macOS sandbox test kills the process if any external socket opens, and `--secret` values never hit logs or traces. This site sets no cookies and loads no third-party scripts."
+    "Never. After the initial binary download, it talks only to your device (plus Apple when mounting an iOS developer disk image, and Google or GitHub once if you say yes to downloading adb or the disk image). A macOS sandbox test kills the process if any external socket opens, and `--secret` values never hit logs or traces. This site sets no cookies and loads no third-party scripts."
   ],
   [
     "Does it install anything on my phone?",
@@ -84,7 +106,7 @@ export const FAQ_MORE = [
   ],
   [
     "How many tokens does it use?",
-    "Across nine real Android jobs (Claude Sonnet 5.5, 10 November 2026), phonedriver summed to 657,542 tokens (27/27 passed) vs. 4,567,200 for mobile-mcp (6.9x) and 1,127,495 for phone-harness. The 14 MCP tools add ~5,600 tokens on turn one. See [the benchmarks](/benchmarks/#jobs)."
+    "Across nine real Android jobs (Claude Sonnet 5.5, 10 November 2026), phonedriver summed to 657,542 tokens (27/27 passed) vs. 4,567,200 for mobile-mcp (6.9x) and 1,127,495 for phone-harness. Measured when the server had 14 tools, the tool list added ~5,600 tokens on turn one; it has 19 now. See [the benchmarks](/benchmarks/#jobs)."
   ],
   [
     "Can the agent work without taking over my screen?",
@@ -92,7 +114,7 @@ export const FAQ_MORE = [
   ],
   [
     "What does it cost, and what is the license?",
-    "Free and open source under AGPL-3.0-only: distribute or host a modified network service and you must publish your changes under the same license. The Android helper includes scrcpy files under Apache-2.0."
+    "Nothing. There is no paid tier, no account and no sign-up. It is free and open source under AGPL-3.0-only: distribute or host a modified network service and you must publish your changes under the same license. The Android helper includes scrcpy files under Apache-2.0."
   ],
   [
     "What does it not do well yet?",
@@ -122,7 +144,7 @@ export const FAQ_EXTRA = [
   ],
   [
     "Does it run on Windows and Linux?",
-    "Yes for Android—prebuilt binaries ship for macOS, Linux, and Windows via `npx -y phonedriver`. iOS requires a Mac with Xcode."
+    "Yes. Prebuilt binaries ship for macOS, Linux and Windows via `npx -y phonedriver`, and Android works on all three. A physical iPhone works from Windows too; Linux runs the same iPhone code with usbmuxd but has not been tried on a phone. The iOS Simulator needs a Mac with Xcode."
   ],
   [
     "Can it run with nobody watching?",
@@ -134,7 +156,27 @@ export const FAQ_EXTRA = [
   ],
   [
     "Is phonedriver the same as PhoneDriver by OminousIndustries?",
-    "No—same name, different projects. PhoneDriver by OminousIndustries is a Python vision-model agent over `adb`. This project ([github.com/hridaya423/phonedriver](https://github.com/hridaya423/phonedriver)) is a Rust MCP server and CLI that brings no model of its own and lets any agent you already use control Android and iOS."
+    "No—same name, different projects. PhoneDriver by OminousIndustries is a Python vision-model agent over `adb`. This project ([github.com/hridaya423/phonedriver](https://github.com/hridaya423/phonedriver)) is a Rust MCP server and CLI that brings no model of its own and lets any agent you already use control Android and iOS. News stories about other AI phone agents named PhoneDriver are not about this project."
+  ],
+  [
+    "Can several AI agents use one phone at the same time?",
+    "Yes, on Android 13 and later. Add `+` and a short name to the device id (`emulator-5554+a`, `+b`) and each agent gets a hidden screen of its own and its own lease, while the phone's own screen stays free. Each agent needs a different app, because an app runs in one place at a time. The home page has a recording of five agents finishing five jobs on one emulator. iOS has no lanes. See [several agents on one phone](/docs/android-phone/#several-agents-on-one-phone)."
+  ],
+  [
+    "Do I need adb or Android Studio?",
+    "For Android you need adb, and nothing else: no Android Studio, no app on the phone. With none installed, `npx -y phonedriver doctor` (or `init`) offers to download Google's platform-tools for you once you accept Google's terms; or install it yourself (`brew install --cask android-platform-tools`, `sudo apt install adb`). phonedriver talks to the adb server directly instead of starting `adb` for each call. For iOS you do not need adb."
+  ],
+  [
+    "Can an AI agent play games with it?",
+    "Partly. A game draws no element list, so phonedriver reads its text from the screenshot (marked `(ocr)`), and the agent can tap and swipe at points. Every action waits for the screen to settle before it answers, so turn-based and menu-heavy games work and reflex games do not."
+  ],
+  [
+    "Can I run the agent's run again in CI without a model?",
+    "Yes. `phonedriver save run.steps` writes what the session did, and `phonedriver replay run.steps` does it again with no model, stopping at the first step that fails. The repository is also a GitHub Action that boots an emulator or a Simulator, installs your app and replays each file. See [replay in CI](/docs/replay-in-ci/)."
+  ],
+  [
+    "How is phonedriver different from agent-device?",
+    "Both are CLIs with an MCP server that read the accessibility tree and answer an action with what changed. On one iOS Simulator benchmark phonedriver read a screen in 29 ms and 59 tokens and agent-device in 33 ms and 125, and the tool lists were 1,849 tokens against 27,918. agent-device, by Callstack, covers more targets (TV, web, desktop, cloud devices) and has a Node.js API and React Native profiling. See [phonedriver vs agent-device](/compare/agent-device/)."
   ]
 ] as [string, string][];
 
@@ -149,6 +191,7 @@ export const FAQ_GROUPS: [string, string[]][] = [
       "Which AI agents and MCP clients work with it?",
       "Does it work with VS Code, Gemini CLI, Zed or Cline?",
       "Does it run on Windows and Linux?",
+      "Do I need adb or Android Studio?",
     ],
   ],
   [
@@ -159,6 +202,8 @@ export const FAQ_GROUPS: [string, string[]][] = [
       "Does it need root or a jailbreak?",
       "Does phonedriver use WebDriverAgent or Appium on iOS?",
       "Can the agent work without taking over my screen?",
+      "Can several AI agents use one phone at the same time?",
+      "Can an AI agent play games with it?",
     ],
   ],
   [
@@ -172,9 +217,9 @@ export const FAQ_GROUPS: [string, string[]][] = [
   ],
   [
     "Other tools",
-    ["Is there an alternative to mobile-mcp?", "How is phonedriver different from mobile-mcp and phone-harness?", "Is phonedriver an Appium alternative for AI agents?"],
+    ["Is there an alternative to mobile-mcp?", "How is phonedriver different from mobile-mcp and phone-harness?", "How is phonedriver different from agent-device?", "Is phonedriver an Appium alternative for AI agents?"],
   ],
-  ["Testing apps", ["Can an AI agent test my React Native, Expo or Flutter app with it?", "Can it run with nobody watching?"]],
+  ["Testing apps", ["Can an AI agent test my React Native, Expo or Flutter app with it?", "Can I run the agent's run again in CI without a model?", "Can it run with nobody watching?"]],
   ["Safety and privacy", ["Can the agent spend my money or delete things?", "Does phonedriver send telemetry?", "What does it not do well yet?"]],
 ];
 

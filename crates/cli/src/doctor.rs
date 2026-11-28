@@ -218,7 +218,7 @@ fn not_probed(label: &str, id: &str, why: &str) -> Check {
 
 /// Runs every check and prints them; with `only`, probes just that device, and without it, probes the emulators and
 /// Simulators that no live session holds, plus every device with `all_devices`. Fails when any check fails.
-pub fn run(home: &Path, only: Option<&str>, all_devices: bool) -> bool {
+pub fn run(home: &Path, only: Option<&str>, all_devices: bool, install_adb: bool) -> bool {
     let Ok(rt) = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -226,10 +226,14 @@ pub fn run(home: &Path, only: Option<&str>, all_devices: bool) -> bool {
         eprintln!("error: cannot start the async runtime");
         return false;
     };
+    #[cfg(feature = "android")]
+    rt.block_on(offer_adb(home, install_adb));
+    #[cfg(not(feature = "android"))]
+    let _ = install_adb;
     let checks = rt.block_on(async {
         let scope = &mut Scope::ask(only, all_devices).await;
         #[cfg(feature = "android")]
-        let mut checks = android(&Adb::from_env(), only, scope).await;
+        let mut checks = android(&Adb::from_env(home), home, only, scope).await;
         #[cfg(not(feature = "android"))]
         let mut checks = Vec::new();
         checks.extend(ios(home, only, scope).await);
@@ -257,6 +261,57 @@ pub fn run(home: &Path, only: Option<&str>, all_devices: bool) -> bool {
     });
     print!("{}", render(&checks));
     !checks.iter().any(|c| c.status == Status::Fail)
+}
+
+/// With no adb installed and no server answering, offers Google's Platform-Tools: asked in a terminal, or downloaded
+/// at once with `--install-adb`, which an agent runs only after the person agreed to Google's terms.
+#[cfg(feature = "android")]
+async fn offer_adb(home: &Path, install: bool) {
+    use phonedriver_android::platform_tools;
+    use std::io::{IsTerminal, Write};
+    if let Some(adb) = phonedriver_android::avd::adb(&|k| std::env::var_os(k), home) {
+        if install {
+            println!(
+                "adb is already installed at {}; nothing was downloaded.\n",
+                adb.display()
+            );
+        }
+        return;
+    }
+    if std::env::var_os("ADB_SERVER_SOCKET").is_some()
+        || Adb::from_env(home).version().await.is_ok()
+    {
+        return;
+    }
+    let Some(offer) = platform_tools::offer(home) else {
+        if install {
+            println!(
+                "Google publishes no Platform-Tools for this machine; install your system's adb package.\n"
+            );
+        }
+        return;
+    };
+    if install {
+        println!("{offer}");
+    } else {
+        if !(std::io::stdin().is_terminal() && std::io::stdout().is_terminal()) {
+            return;
+        }
+        print!(
+            "adb is not installed. Android needs it; iOS does not.\n{offer}\nInstall it? [y/N] "
+        );
+        let _ = std::io::stdout().flush();
+        let mut answer = String::new();
+        let _ = std::io::stdin().read_line(&mut answer);
+        if !matches!(answer.trim(), "y" | "Y" | "yes" | "Yes") {
+            println!("Nothing was downloaded.\n");
+            return;
+        }
+    }
+    match platform_tools::download(home).await {
+        Ok(adb) => println!("installed {}\n", adb.display()),
+        Err(e) => println!("adb was not installed: {e}\n"),
+    }
 }
 
 /// The Simulator tier: Xcode, booted simulators, the runner build, and each simulator's runner answering
@@ -381,10 +436,16 @@ fn left_alone(label: &str, ids: impl Iterator<Item = String>, scope: &Scope) -> 
 /// The adb server at `Adb::from_env()`, then every device it lists. A device in the `device` state is probed through
 /// the daemon, which deploys the agent and holds UiAutomation, so the probe must not start a second agent.
 #[cfg(feature = "android")]
-pub async fn android(adb: &Adb, only: Option<&str>, scope: &mut Scope) -> Vec<Check> {
+pub async fn android(adb: &Adb, home: &Path, only: Option<&str>, scope: &mut Scope) -> Vec<Check> {
     let configured = std::env::var("ADB_SERVER_SOCKET").ok();
     let version = adb.version().await;
-    let mut checks = vec![adb_server(adb.addr(), configured.as_deref(), &version)];
+    let installed = phonedriver_android::avd::adb(&|k| std::env::var_os(k), home).is_some();
+    let mut checks = vec![adb_server(
+        adb.addr(),
+        configured.as_deref(),
+        &version,
+        installed,
+    )];
     if version.is_err() {
         return checks;
     }
@@ -480,6 +541,7 @@ fn adb_server(
     addr: &str,
     configured: Option<&str>,
     version: &Result<String, phonedriver_core::error::Error>,
+    installed: bool,
 ) -> Check {
     match (version, configured) {
         (Ok(v), _) => Check::ok("adb server", format!("{v} at {addr}")),
@@ -489,11 +551,21 @@ fn adb_server(
             format!("cannot reach ADB_SERVER_SOCKET={spec}: {e}"),
             "Open the tunnel that ADB_SERVER_SOCKET points at (for example `ssh -N -L 5038:127.0.0.1:5037 <host>`), or unset it to use the local adb.",
         ),
-        (Err(e), None) => Check::bad(
+        (Err(e), None) if installed => Check::bad(
             Status::Warn,
             "adb server",
             format!("none at {addr}: {e}"),
-            "Only Android needs it: install the Android platform-tools and run `adb start-server`.",
+            "Run `adb start-server` and read what it prints.",
+        ),
+        (Err(_), None) => Check::bad(
+            Status::Warn,
+            "adb",
+            "not installed",
+            format!(
+                "Only Android needs it. In a terminal, `phonedriver doctor` offers to download it. An agent asks the person first, then runs `phonedriver doctor --install-adb`, which downloads Platform-Tools {} from Google; running it means they accept Google's Android SDK License Agreement ({}). Or install the Android platform-tools yourself.",
+                phonedriver_android::platform_tools::VERSION,
+                phonedriver_android::platform_tools::TERMS
+            ),
         ),
     }
 }
@@ -846,6 +918,9 @@ pub async fn physical(home: &Path, only: Option<&str>, scope: &Scope) -> Vec<Che
     checks
 }
 
+#[cfg(target_os = "linux")]
+const USBMUXD_FIX: &str = "Install usbmuxd (`sudo apt install usbmuxd` on Debian or Ubuntu); it starts when an iPhone or iPad is plugged in. Then unlock the device and tap Trust. phonedriver has not been tried on an iPhone from Linux yet.";
+#[cfg(not(target_os = "linux"))]
 const USBMUXD_FIX: &str = "Install Apple Devices from the Microsoft Store (or iTunes), which runs the Apple Mobile Device Service that reaches an iPhone or iPad on the cable, then plug the device in, unlock it and tap Trust.";
 
 fn install_runner_fix() -> String {
@@ -1109,6 +1184,15 @@ pub fn ios_setup(home: &Path, download_ddi: bool, ddi: Option<&Path>) -> bool {
 mod tests {
     use super::*;
 
+    #[test]
+    fn the_usbmuxd_fix_names_what_this_system_installs() {
+        assert_eq!(
+            USBMUXD_FIX.contains("Microsoft Store"),
+            !cfg!(target_os = "linux"),
+            "{USBMUXD_FIX}"
+        );
+    }
+
     /// Issue #43: QA scripts that call `adb shell uiautomator dump` broke (exit 137) while the agent ran, and nothing
     /// said why or how to get it back.
     #[cfg(feature = "android")]
@@ -1358,15 +1442,33 @@ mod tests {
         let down = Err(phonedriver_core::error::Error::Transport {
             detail: "refused".into(),
         });
-        let local = adb_server("127.0.0.1:5037", None, &down);
+        let local = adb_server("127.0.0.1:5037", None, &down, true);
         assert_eq!(local.status, Status::Warn);
-        let tunnel = adb_server("127.0.0.1:5038", Some("tcp:127.0.0.1:5038"), &down);
+        let tunnel = adb_server("127.0.0.1:5038", Some("tcp:127.0.0.1:5038"), &down, true);
         assert_eq!(tunnel.status, Status::Fail);
         assert!(
             tunnel
                 .detail
                 .contains("ADB_SERVER_SOCKET=tcp:127.0.0.1:5038")
         );
+    }
+
+    #[test]
+    #[cfg(feature = "android")]
+    fn with_no_adb_installed_the_fix_offers_the_download_and_names_googles_terms() {
+        let down = Err(phonedriver_core::error::Error::Transport {
+            detail: "refused".into(),
+        });
+        let missing = adb_server("127.0.0.1:5037", None, &down, false);
+        assert_eq!(missing.status, Status::Warn);
+        assert_eq!(missing.detail, "not installed");
+        let fix = missing.fix.unwrap();
+        assert!(fix.contains("phonedriver doctor --install-adb"), "{fix}");
+        assert!(
+            fix.contains(phonedriver_android::platform_tools::TERMS),
+            "{fix}"
+        );
+        assert!(fix.contains("asks the person first"), "{fix}");
     }
 
     #[cfg(unix)]

@@ -30,6 +30,7 @@ export const COMPARE: [string, string][] = [
   ["appium", "phonedriver vs Appium"],
   ["simulator-use", "phonedriver vs simulator-use"],
   ["argent", "phonedriver vs Argent"],
+  ["agent-device", "phonedriver vs agent-device"],
 ];
 
 export const POSTS = [

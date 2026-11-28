@@ -3,7 +3,7 @@ title: How to use phonedriver with Codex
 seo: How to let Codex control an Android phone or iPhone
 nav: Codex
 description: Add phonedriver to OpenAI Codex with one command, a config.toml entry, or the plugin—then point it at an Android or iOS device.
-updated: 2026-11-20
+updated: 2026-11-28
 date: 2026-11-14
 ---
 
@@ -40,12 +40,9 @@ Codex stores MCP servers in `~/.codex/config.toml` (or `.codex/config.toml` in a
 [mcp_servers.phonedriver]
 command = "npx"
 args = ["-y", "phonedriver", "mcp"]
-
-[mcp_servers.phonedriver.env]
-PHONEDRIVER_DEVICE = "android:emulator-5554"
 ```
 
-Skip the `env` block if you only have one device connected.
+With several devices connected, add a `[mcp_servers.phonedriver.env]` table under it with `PHONEDRIVER_DEVICE = "android:emulator-5554"`, using an id from `phonedriver devices`.
 
 ## Or install the plugin
 
@@ -96,4 +93,4 @@ It helps. The MCP server includes a short built-in summary, while the skill teac
 
 ### How many tokens do the tools cost?
 
-In Claude Code, turn one of a bare `claude -p` costs 5,606 tokens with the 14 tools it had then attached (it has 18 now). I haven't measured the Codex wrapper separately ([token benchmark](/benchmarks/#tokens)).
+In Claude Code, turn one of a bare `claude -p` costs 5,606 tokens with the 14 tools it had then attached (it has 19 now). I haven't measured the Codex wrapper separately ([token benchmark](/benchmarks/#tokens)).

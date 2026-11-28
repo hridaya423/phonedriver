@@ -11,6 +11,7 @@ mod logs;
 pub mod map;
 mod network;
 mod notifications;
+pub mod platform_tools;
 mod settings;
 mod shelves;
 pub mod wireless;

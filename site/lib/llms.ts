@@ -1,6 +1,6 @@
 import { benchmarksMd } from "./bench";
 import { COMPARE, DOCS, POSTS, fullMd, page } from "./content";
-import { DEFINITION, FAQ_GROUPS, LLMS_NOTE, faqAnswer } from "./data";
+import { DEFINITION, FAQ_GROUPS, LLMS_NOTE, PICK_ELSE, QUICK_FACTS, faqAnswer } from "./data";
 import { plain } from "./md";
 import { REPO, SITE_URL } from "./site";
 
@@ -15,6 +15,14 @@ export function llmsTxt() {
     `> ${DEFINITION}`,
     "",
     LLMS_NOTE,
+    "",
+    "## Quick facts",
+    "",
+    ...QUICK_FACTS.map((f) => `- ${f}`),
+    "",
+    "## When to pick something else",
+    "",
+    ...PICK_ELSE.map((f) => `- ${f}`),
     "",
     "## Set up",
     "",
@@ -74,7 +82,7 @@ export function llmsTxt() {
 
 export function llmsFullTxt() {
   const parts: [string, string][] = [
-    ["/", `# phonedriver\n\n${DEFINITION}\n`],
+    ["/", `# phonedriver\n\n${DEFINITION}\n\n## Quick facts\n\n${QUICK_FACTS.map((f) => `- ${f}`).join("\n")}\n\n## When to pick something else\n\n${PICK_ELSE.map((f) => `- ${f}`).join("\n")}\n`],
     ["/faq/", `# Questions about phonedriver\n\n${faqBody()}\n`],
     ...DOCS.map((s) => page("docs", s)).map((p) => [p.path, fullMd(p)] as [string, string]),
     ["/benchmarks/", benchmarksMd()],

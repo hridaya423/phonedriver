@@ -1,5 +1,5 @@
 import { DEFINITION, DISAMBIGUATION } from "./data";
-import { AUTHOR, NPM, PUBLISHER, RELEASED, REPO, TODAY, VERSION, url } from "./site";
+import { AUTHOR, GLAMA, NPM, PUBLISHER, RELEASED, REPO, TODAY, VERSION, url } from "./site";
 
 export type Ld = Record<string, unknown>;
 
@@ -44,9 +44,11 @@ export const softwareLd = (): Ld[] => [
       "Every action returns the lines that changed after the screen settles",
       "MCP server and CLI",
       "Approval guard for taps that spend money",
+      "Several agents on one Android phone, each on a hidden screen of its own",
+      "Save a run and replay it with no model, in CI as a GitHub Action",
       "No telemetry",
     ],
-    sameAs: [REPO, NPM],
+    sameAs: [REPO, NPM, GLAMA],
     author: AUTHOR,
     publisher: PUBLISHER,
     isAccessibleForFree: true,
@@ -56,7 +58,7 @@ export const softwareLd = (): Ld[] => [
     installUrl: NPM,
     releaseNotes: url("/changelog/"),
     softwareHelp: url("/docs/"),
-    softwareRequirements: "Node 18 or later for npx. adb for Android. A Mac with Xcode for iOS.",
+    softwareRequirements: "Node 18 or later for npx. adb (Android platform-tools) for Android. A Mac with Xcode for the iOS Simulator; a physical iPhone from a Mac or Windows, with a free Apple ID.",
     screenshot: url("/assets/screen-settings.jpg"),
     image: url("/assets/og-home.png"),
     keywords: "MCP server, Model Context Protocol, AI agent, Claude Code, Codex, Cursor, Android automation, iOS automation, adb, mobile testing",

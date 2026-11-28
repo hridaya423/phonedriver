@@ -27,6 +27,12 @@ Ask it to test your signup form. Change a setting buried three screens deep. Fin
 
 <p align="center"><sub>One real Claude Code session on an Android emulator, ordering on dominos.co.uk: 6.5 minutes at 15x, with the approval prompt at real speed. Nothing was ordered. <a href=".github/assets/demo.mp4">Full video (MP4)</a>.</sub></p>
 
+- **Free**: AGPL-3.0, no paid tier, no account, [no telemetry](https://phonedriver.dev/docs/no-telemetry/).
+- **Devices**: Android phones and emulators from macOS, Linux or Windows; the iOS Simulator from a Mac; iPhones and iPads from a Mac or Windows with a free Apple ID.
+- **Several agents on one Android phone**, each on a hidden screen of its own ([how](docs/reference.md#several-agents-on-one-android-phone)).
+- **Replay with no model**: save what the agent did and run it again in CI with the [GitHub Action](#keep-a-run-that-worked).
+- **Not** [PhoneDriver by OminousIndustries](https://github.com/OminousIndustries/PhoneDriver), a separate Python project with the same name.
+
 ## Start
 
 ```sh
@@ -264,7 +270,7 @@ More answers are in [the FAQ](https://phonedriver.dev/faq/).
 
 ## Source and license
 
-phonedriver sends no telemetry. After the first download from GitHub, it connects only to your device (and, off a Mac, to Apple and once to GitHub for the iPhone developer disk image when you ask with `ios setup --download-ddi`), and a test runs the whole tool in a sandbox that blocks every other connection. Design notes: [architecture](docs/architecture.md), [protocol](docs/protocol.md), [decisions](docs/decisions.md).
+phonedriver sends no telemetry. After the first download from GitHub, it connects only to your device (and, off a Mac, to Apple and once to GitHub for the iPhone developer disk image when you ask with `ios setup --download-ddi`, and once to Google for adb when none is installed and you say yes), and a test runs the whole tool in a sandbox that blocks every other connection. Design notes: [architecture](docs/architecture.md), [protocol](docs/protocol.md), [decisions](docs/decisions.md).
 
 AGPL-3.0-only. See [LICENSE](LICENSE). The Android helper includes files from scrcpy under Apache-2.0; see [NOTICE](NOTICE).
 

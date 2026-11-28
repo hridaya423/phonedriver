@@ -346,7 +346,7 @@ pub fn run(home: &Path, dry_run: bool, register_only: bool, skill: bool) -> Exit
             .any(|(_, o, _)| matches!(o, Outcome::Failed(_)));
     if !register_only && !dry_run {
         println!();
-        crate::doctor::run(home, None, false);
+        crate::doctor::run(home, None, false, false);
     }
     if failed {
         ExitCode::from(1)

@@ -72,7 +72,7 @@ phonedriver has no profiler, no debugger, no network inspection, no screenshot d
 
 - **A settled diff.** Every action waits for the screen to stop changing and returns the lines that changed, so the agent does not re-read the screen after each tap.
 - **Saved runs.** `phonedriver save` writes what the agent did to a file, and `phonedriver replay` runs it again with no model and stops at the first screen that changed. A [GitHub Action](/docs/replay-in-ci/) replays saved runs on every commit.
-- **A short tool list.** 17 tools in 1,849 tokens.
+- **A short tool list.** 17 tools in 1,849 tokens in the benchmark (0.1.5); 19 tools since 0.1.8.
 - **The approval guard.** phonedriver asks before a tap that spends money. See [the guard](/docs/approval-guard/).
 - **No telemetry.** Argent's is on by default and can be turned off. Its privacy notice says it collects which tools are called and the environment, and no tool inputs, file paths or source code.
 - **All of it is open source.** phonedriver is AGPL-3.0-only with no closed parts. Argent's README says its source is Apache-2.0 and some of its binaries are proprietary. Apache-2.0 is the more permissive license for the source.

@@ -15,5 +15,5 @@ pub fn serial() -> String {
 }
 
 pub fn adb() -> Adb {
-    Adb::from_env()
+    Adb::from_env(std::path::Path::new("/nonexistent"))
 }

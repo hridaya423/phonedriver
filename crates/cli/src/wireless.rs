@@ -214,7 +214,7 @@ pub fn pair() -> ExitCode {
         eprintln!("error: cannot start the async runtime");
         return ExitCode::from(1);
     };
-    match rt.block_on(pair_flow(&Adb::from_env())) {
+    match rt.block_on(pair_flow(&Adb::from_env(&crate::daemon::socket::home()))) {
         Ok(serial) => {
             println!("connected: android:{serial}");
             println!("Try `phonedriver devices`, then `phonedriver snapshot`.");
@@ -359,7 +359,10 @@ pub fn untether(device: Option<&str>) -> ExitCode {
         eprintln!("error: cannot start the async runtime");
         return ExitCode::from(1);
     };
-    match rt.block_on(untether_flow(&Adb::from_env(), device)) {
+    match rt.block_on(untether_flow(
+        &Adb::from_env(&crate::daemon::socket::home()),
+        device,
+    )) {
         Ok(target) => {
             println!("connected: android:{target}");
             println!(

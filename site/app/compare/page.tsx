@@ -8,8 +8,8 @@ import { meta } from "@/lib/meta";
 
 export const metadata = meta({
   path: "/compare/",
-  title: "phonedriver vs mobile-mcp, phone-harness and adb, measured",
-  description: "Which tool should an AI agent use to control a phone? phonedriver against mobile-mcp, phone-harness, adb, Appium, simulator-use and Argent on tokens, passed runs and speed.",
+  title: "Mobile MCP servers compared: phonedriver, mobile-mcp, agent-device and more",
+  description: "Which tool should an AI agent use to control a phone? phonedriver against mobile-mcp, phone-harness, adb, Appium, simulator-use, Argent and agent-device on tokens, passed runs and speed.",
   og: "/og/compare-adb.png",
 });
 
@@ -26,6 +26,7 @@ export default function CompareIndex() {
     appium: ["2.0x", "faster reads than tuned WebDriverAgent"],
     "simulator-use": [ratio(sim("simulator-use").read.medianMs / sim("phonedriver").read.medianMs), "faster reads, iOS Simulator"],
     argent: [ratio(sim("argent").read.medianTokens / sim("phonedriver").read.medianTokens), "fewer tokens a read"],
+    "agent-device": [ratio(sim("agent-device").read.medianTokens / sim("phonedriver").read.medianTokens), "fewer tokens a read"],
   };
   return (
     <>
@@ -51,9 +52,9 @@ export default function CompareIndex() {
           </div>
         }
       >
-        <h1>phonedriver compared with adb, mobile&#8209;mcp, phone&#8209;harness and Appium</h1>
+        <h1>phonedriver compared with adb, mobile&#8209;mcp, agent&#8209;device, Appium and others</h1>
         <p className="lede">
-          Four honest side-by-sides: where phonedriver wins ({figs["mobile-mcp"][0]} fewer tokens than mobile&#8209;mcp, {figs.adb[0]} faster list reads than adb) and where you should pick the other tool instead.
+          {COMPARE.length} side-by-sides, each with its method: where phonedriver wins ({figs["mobile-mcp"][0]} fewer tokens than mobile&#8209;mcp, {figs.adb[0]} faster list reads than adb) and where you should pick the other tool instead.
         </p>
       </PageTop>
     </>

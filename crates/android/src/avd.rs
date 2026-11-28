@@ -60,10 +60,20 @@ pub fn list(home: &Path) -> Vec<Avd> {
 /// The `emulator` program: in the SDK the environment names (`ANDROID_HOME`, then `ANDROID_SDK_ROOT`), else in the
 /// SDK where Android Studio installs it, else on the `PATH`.
 pub fn emulator(env: &dyn Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
+    sdk_tool(env, "emulator", "emulator")
+}
+
+/// The `adb` program, looked for where `emulator` is, then the copy `phonedriver` downloaded into `home`.
+pub fn adb(env: &dyn Fn(&str) -> Option<OsString>, home: &Path) -> Option<PathBuf> {
+    sdk_tool(env, "platform-tools", "adb")
+        .or_else(|| Some(crate::platform_tools::adb(home)).filter(|p| p.is_file()))
+}
+
+fn sdk_tool(env: &dyn Fn(&str) -> Option<OsString>, folder: &str, name: &str) -> Option<PathBuf> {
     let program = if cfg!(windows) {
-        "emulator.exe"
+        format!("{name}.exe")
     } else {
-        "emulator"
+        name.to_string()
     };
     let studio = if cfg!(target_os = "macos") {
         user_home(env).map(|h| h.join("Library/Android/sdk"))
@@ -77,11 +87,11 @@ pub fn emulator(env: &dyn Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
         .filter_map(env)
         .map(PathBuf::from)
         .chain(studio)
-        .map(|sdk| sdk.join("emulator"));
+        .map(|sdk| sdk.join(folder));
     let path = env("PATH");
     let on_path = path.iter().flat_map(std::env::split_paths);
     sdks.chain(on_path)
-        .map(|dir| dir.join(program))
+        .map(|dir| dir.join(&program))
         .find(|p| p.is_file())
 }
 
@@ -177,5 +187,34 @@ mod tests {
             Some(bin.join(program))
         );
         assert_eq!(emulator(&env(&[("HOME", &empty)])), None);
+    }
+
+    #[test]
+    fn adb_is_the_installed_one_and_the_downloaded_copy_only_when_there_is_none() {
+        let program = if cfg!(windows) { "adb.exe" } else { "adb" };
+        let dir = tempfile::tempdir().unwrap();
+        let (sdk, bin, home) = (
+            dir.path().join("sdk"),
+            dir.path().join("bin"),
+            dir.path().join("pd"),
+        );
+        let empty = dir.path().join("empty");
+        assert_eq!(adb(&env(&[("HOME", &empty)]), &home), None);
+        let own = crate::platform_tools::adb(&home);
+        std::fs::create_dir_all(own.parent().unwrap()).unwrap();
+        std::fs::write(&own, "").unwrap();
+        assert_eq!(adb(&env(&[("HOME", &empty)]), &home), Some(own.clone()));
+        for d in [sdk.join("platform-tools"), bin.clone()] {
+            std::fs::create_dir_all(&d).unwrap();
+            std::fs::write(d.join(program), "").unwrap();
+        }
+        assert_eq!(
+            adb(&env(&[("HOME", &empty), ("PATH", &bin)]), &home),
+            Some(bin.join(program))
+        );
+        assert_eq!(
+            adb(&env(&[("ANDROID_HOME", &sdk), ("PATH", &bin)]), &home),
+            Some(sdk.join("platform-tools").join(program))
+        );
     }
 }

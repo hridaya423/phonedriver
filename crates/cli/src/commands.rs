@@ -665,6 +665,9 @@ pub(crate) enum Verb {
         /// Also probe physical phones and tablets, which are otherwise only listed. A device another live session holds is still left alone unless `--device` names it.
         #[arg(long)]
         all_devices: bool,
+        /// Download Google's Android Platform-Tools (adb) when no adb is installed. Running it accepts Google's Android SDK License Agreement for the person, so an agent asks them first.
+        #[arg(long)]
+        install_adb: bool,
     },
     /// Pair an Android 11+ phone over Wi-Fi with a QR code.
     ///
@@ -832,8 +835,16 @@ pub fn run(cli: Cli) -> ExitCode {
                 ExitCode::from(1)
             }
         }
-        Verb::Doctor { all_devices } => {
-            if crate::doctor::run(&socket::home(), cli.device.as_deref(), all_devices) {
+        Verb::Doctor {
+            all_devices,
+            install_adb,
+        } => {
+            if crate::doctor::run(
+                &socket::home(),
+                cli.device.as_deref(),
+                all_devices,
+                install_adb,
+            ) {
                 ExitCode::SUCCESS
             } else {
                 ExitCode::from(1)
@@ -3700,7 +3711,7 @@ fn run_daemon(trace: TraceOptions) -> ExitCode {
     rt.block_on(async {
         let sources = Sources(vec![
             #[cfg(feature = "android")]
-            ("android:", Arc::new(AdbSource::from_env())),
+            ("android:", Arc::new(AdbSource::from_env(&socket::home()))),
             ("sim:", Arc::new(SimSource::new(socket::home()))),
             ("ios:", Arc::new(PhysicalSource::new(socket::home()))),
         ]);

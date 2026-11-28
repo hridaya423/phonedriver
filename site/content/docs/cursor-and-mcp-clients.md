@@ -3,7 +3,7 @@ title: How to use phonedriver with Cursor and other MCP clients
 seo: How to let Cursor, Gemini CLI, Zed or Cline control a phone
 nav: Cursor and other clients
 description: Add phonedriver to Cursor, Gemini CLI, Zed, Cline, or any stdio MCP client, with the exact config snippet for each.
-updated: 2026-11-20
+updated: 2026-11-28
 ---
 
 Any client that can launch a stdio MCP server can drive phones with phonedriver: command `npx`, args `["-y", "phonedriver", "mcp"]`. `npx -y phonedriver init` configures Cursor and Gemini CLI automatically; [Codex](/docs/codex/) and [VS Code](/docs/vs-code/) have dedicated guides.
@@ -17,18 +17,19 @@ Note: Claude Code is my daily driver, so the snippets for Cursor, Gemini CLI, Ze
   "mcpServers": {
     "phonedriver": {
       "command": "npx",
-      "args": ["-y", "phonedriver", "mcp"],
-      "env": { "PHONEDRIVER_DEVICE": "android:emulator-5554" }
+      "args": ["-y", "phonedriver", "mcp"]
     }
   }
 }
 ```
 
+With more than one device connected, add `"env": { "PHONEDRIVER_DEVICE": "<id>" }` with an id from `npx -y phonedriver devices`, such as `android:emulator-5554`. With one device it is the default.
+
 To keep the agent in your own app on a phone with real accounts, add `"PHONEDRIVER_APP_SCOPE": "com.example.app"` to `env` ([what it covers](/docs/android-phone/#keep-the-agent-in-your-app)). To let the agent clear, remove or change the permissions of an app you are developing on a physical Android phone (an app Gradle installed, not phonedriver), add `"PHONEDRIVER_APPS_UNDER_TEST": "com.example.app,com.example.other"` to `env`, and run `phonedriver daemon stop` once if a daemon is running.
 
 To keep a phone out of the agent's reach on a shared adb server, add `"PHONEDRIVER_DENY_DEVICES": "android:<id>"` to `env` (or write `deny android:<id>` in `~/.phonedriver/devices`, which every agent on the machine obeys); a denied device is not listed, not probed by `doctor` and never gets the agent.
 
-The first start downloads and caches the binary once. Drop `env` if only one device is connected; if you installed the binary permanently, use `"command": "phonedriver"` and `"args": ["mcp"]`. On Windows, some clients need `"command": "cmd"` with `"args": ["/c", "npx", "-y", "phonedriver", "mcp"]`.
+The first start downloads and caches the binary once. If you installed the binary permanently, use `"command": "phonedriver"` and `"args": ["mcp"]`. On Windows, some clients need `"command": "cmd"` with `"args": ["/c", "npx", "-y", "phonedriver", "mcp"]`.
 
 ## Cursor
 
@@ -64,7 +65,7 @@ Point any other stdio MCP client at `npx -y phonedriver mcp`. If your client can
 
 ## Tools & token footprint
 
-All 18 tools (`devices`, `apps`, `snapshot`, `screenshot`, `tap`, `type`, `swipe`, `scroll`, `press`, `launch`, `wait`, `batch`, `clipboard`, `shell`, `setting`, `logs`, `network`, `replay`) mirror the CLI's text output word for word; `apps` also installs, stops, clears and uninstalls. In Claude Code's wrapper a tool costs about 51 tokens whatever its text. Measured when the server had 14 tools, they added ~5,606 tokens on turn one ([token benchmark](/benchmarks/#tokens)).
+All 19 tools (`devices`, `apps`, `snapshot`, `screenshot`, `tap`, `type`, `swipe`, `scroll`, `press`, `launch`, `wait`, `batch`, `clipboard`, `shell`, `setting`, `logs`, `network`, `replay`, `files`) mirror the CLI's text output word for word; `apps` also installs, stops, clears and uninstalls. In Claude Code's wrapper a tool costs about 51 tokens whatever its text. Measured when the server had 14 tools, they added ~5,606 tokens on turn one ([token benchmark](/benchmarks/#tokens)).
 
 ## Approval prompts need elicitation
 

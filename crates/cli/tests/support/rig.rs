@@ -36,7 +36,7 @@ impl Rig {
             .strip_prefix("android:")
             .unwrap_or(&target)
             .to_string();
-        let adb = Adb::from_env();
+        let adb = Adb::from_env(std::path::Path::new("/nonexistent"));
         testbed::ensure_installed(&adb, &serial).await;
         let rig = Rig {
             adb,

@@ -30,6 +30,9 @@ const CARDS: Record<string, [string, string]> = {
   "compare-mobile-mcp": ["phonedriver vs mobile-mcp", `Two MCP servers for phones. ${FEWER} fewer tokens on nine real phone jobs.`],
   "compare-phone-harness": ["phonedriver vs phone-harness", `No telemetry, a settled diff, and ${faster("type100", "phone_harness")} faster typing.`],
   "compare-appium": ["phonedriver vs Appium", "Appium for scripted suites, phonedriver for an agent that decides each step. One measured row."],
+  "compare-simulator-use": ["phonedriver vs simulator-use", "Two MCP servers for the iOS Simulator, on simulator-use's own benchmark. Faster reads; simulator-use types faster."],
+  "compare-argent": ["phonedriver vs Argent", "On one iOS Simulator benchmark: a screen read in 29 ms and 59 tokens, against 185 ms and 622."],
+  "compare-agent-device": ["phonedriver vs agent\u2011device", "Two agent CLIs with MCP servers. A screen read in 59 tokens against 125, and a tool list 15x shorter."],
 };
 
 function card(name: string): [string, string] {

@@ -93,6 +93,8 @@ Each decision records the choice, the alternatives it beat, and the evidence tha
 
 **Amended 2026-11-20 (D96).** One more connection, made only when asked: off a Mac, `phonedriver ios setup --download-ddi` downloads the developer disk image once from GitHub at a pinned commit and checks each file's SHA-256. It sends nothing about the person or the device; the device's ticket for the image still comes from Apple, as with Xcode.
 
+**Amended 2026-11-28 (D146).** One more, made only when the person says yes: with no adb installed, `doctor` (or `init`) offers Google's Android Platform-Tools and downloads one pinned release from `dl.google.com`, checked against its SHA-256. It sends nothing about the person or the device.
+
 ## D10. Continuous video stream for screenshots and settle
 
 **Choice.** Keep an encoder stream running while a device is leased. Screenshot = encode the latest decoded frame. Settle uses frame arrival and difference.
@@ -2422,3 +2424,21 @@ The same build on the emulator while its host's disk was busy, where drags moved
 **Limits.** A miss on a list longer than six drags costs 6.5 s, and a second or two more for each round of drags the way back needs after its first. The rows come back onto the pixel or one off on an emulator at rest, and up to 7.6 points short on one whose drags were uneven; the reply does not say so below 16 points. A list of cards too tall for two reads to share an edge is left where the look ended, and the reply says so. A drag back shorter than 16 points is not made, since a touch that hardly moves is a tap: on a list that loses nothing of a drag (none seen) that leaves the rows up to 16 points from where they were. A `then` step whose screen is still loading when its turn comes used to stop at once and now scrolls the loading list first; not seen in a run. Scrolling can itself load more or mark things as seen in an app that counts that. The agent runs above are of the first build; two runs of qa-shop on this one passed in 19 and 17 turns, and both sent `scroll` right until `Shop` themselves, so the look did not run in them. Not run: iOS (its trees often hold rows that are off screen, and a tap on one already answers `off_screen` with the way to scroll; how far an iOS list moves for a pull is unmeasured), a physical phone, a tablet or a phone on its side, where a pager can be wider than tall but not four times.
 
 **Reopen if.** An agent run shows a look that scrolled where it should not have, a miss that left the screen changed, or text regularly further than 6 drags.
+
+## D146. phonedriver offers to download adb when none is installed (2026-11-28)
+
+**Question.** With no adb, Android could not start and the error only said where to get it. Can phonedriver install it?
+
+**Choice.** phonedriver looks for adb where it looks for `emulator` (the SDK `ANDROID_HOME` or `ANDROID_SDK_ROOT` names, Android Studio's SDK, the `PATH`), then in `<home>/platform-tools`. Before this it ran `adb` from the `PATH` only, so an Android Studio install without `platform-tools` on the `PATH` failed too. When none is found, no server answers and `ADB_SERVER_SOCKET` is unset:
+
+- `doctor` and `init` in a terminal ask: `adb is not installed. Android needs it; iOS does not.`, the address, size and folder, Google's Android SDK License Agreement (`developer.android.com/studio/terms`), `Install it? [y/N]`. Anything but yes downloads nothing.
+- Without a terminal (an agent) nothing is asked. `doctor` prints `adb  not installed` with a fix that says an agent asks the person first, then runs `doctor --install-adb`, and that running it accepts Google's terms.
+- The download is Platform-Tools 37.0.3 for this system (`crates/android/src/platform_tools.rs`), over HTTPS with `curl` as in D96, refused unless its SHA-256 is the pinned one, unpacked with the `zip` crate (which keeps every path inside the folder and sets the modes) into `<home>/platform-tools`. Nothing outside the phonedriver home changes, and an adb found elsewhere always wins.
+
+**Why.** The owner asked for it (2026-11-28): "say hey u dont have xxx installed pls agree to install & tos". Google requires the person to accept its terms before downloading Platform-Tools, so phonedriver asks and never accepts them itself. Pinning one release with its hash, as D96 does, means a changed file installs nothing.
+
+**Evidence.** Hashes taken 2026-11-28: each zip's SHA-1 matched Google's `repository2-3.xml`; `adb` in the macOS zip is universal (x86-64 and arm64) and links only system libraries, the Linux one is x86-64. On the Mac mini with a debug build, an empty home and `PATH=/usr/bin:/bin`: `doctor` with no terminal printed the `not installed` line and asked nothing; in a terminal (`expect`), `n` printed `Nothing was downloaded.`, `y` printed `installed …/pd/platform-tools/adb` and then `ok adb server 0029 at 127.0.0.1:5037`, the server started from the downloaded adb, within 20 s; `doctor --install-adb` in a fresh home did the same, and run again said `adb is already installed at …; nothing was downloaded.`
+
+**Limits.** Google publishes Linux builds for x86-64 only; elsewhere the offer is not made and the message names the system's adb package. Windows was not run. The pin needs moving when Google ships a release that matters. `devices` on a Mac with a Simulator answering hides the adb error, as before.
+
+**Rejected.** Downloading without asking, or with a flag an agent sets on its own: the terms are the person's to accept. Google's `platform-tools-latest-*.zip`: it cannot be pinned. Speaking adb's USB protocol inside phonedriver to need no adb at all: a large piece of work and a second USB stack to keep up.
