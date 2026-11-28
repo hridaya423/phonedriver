@@ -2442,3 +2442,67 @@ The same build on the emulator while its host's disk was busy, where drags moved
 **Limits.** Google publishes Linux builds for x86-64 only; elsewhere the offer is not made and the message names the system's adb package. Windows was not run. The pin needs moving when Google ships a release that matters. `devices` on a Mac with a Simulator answering hides the adb error, as before.
 
 **Rejected.** Downloading without asking, or with a flag an agent sets on its own: the terms are the person's to accept. Google's `platform-tools-latest-*.zip`: it cannot be pinned. Speaking adb's USB protocol inside phonedriver to need no adb at all: a large piece of work and a second USB stack to keep up.
+
+## D156. A Simulator's tree is read by simio through the accessibility translator, and the runner starts when something needs it (2026-11-28)
+
+**Question.** The first call to a Simulator waited for PhonedriverRunner to start under `xcodebuild` (2.0 s on the Mac mini with a built runner, 4.95 s on the first start), and every Simulator in use held a runner. Can the tree be read without it?
+
+**Choice.** `simio` serves `{"op":"tree"}`: the frontmost app's accessibility tree through `AXPTranslator` (AccessibilityPlatformTranslation.framework) with `SimDevice sendAccessibilityRequestAsync:completionQueue:completionHandler:` as the bridge, one batch request per element (`docs/spikes/ios.md` P4). `crates/ios/src/axp.rs` turns it into the runner's snapshot wire, so `map::raw_tree`, the pruning and the rendering are the code the runner's tree goes through, and the Simulator tier's `snapshot`, `tree`, `foreground`, `hide_keyboard` and `back` use it. The runner is no longer started with the device: `Lazy` starts it on the first request that needs it (text, several fingers, `open`, `calendar_names`, a tap that starts in the top 200 points where a banner may be, a landscape screenshot) and a call that needs it waits for it as the first call did.
+
+The translator's tree is the accessibility hierarchy, not XCUI's view hierarchy, so `axp::translate` refuses a screen that shows a gap seen in the spike, and the runner reads it:
+
+- the application has no frame, or is alone in its tree (accessibility is off in that app, or the app has not answered yet; a read waits 1.5 s first);
+- a web view, or a screen whose middle is empty while a `com.apple.WebKit.WebContent` process runs: web content is not in the tree at all (4 of 13 input elements on the testbed's Web tab, the whole page in Safari);
+- an element cut off by the screen's edge: a list that scrolls has no scroll bar in the tree, so the `scrollable↓` hint and `N pages` would be missing from the line of its list;
+- a toolbar, navigation bar or tab bar with nothing in it: Settings' bottom toolbar answered with its search field in one read and with no children in the next.
+
+When one of these shows, or a read fails, the runner reads from then on for that device, until the daemon stops: two sources for one screen would change its elements between two reads. The reason goes once to `daemon.log`.
+
+Where the tree is used, the differences from the runner's are made up for: a field whose value is its placeholder has no value; a switch row takes the bounds of the 63 by 28 control around its activation point (the runner's inner switch); keys, and the buttons under the last row of keys, are put under a `Keyboard` element across the screen's width from 7 points above the top row to 10 below the bottom one; a SpringBoard tree of text and buttons with no icon is the `Alert` window the runner reports (`alerts`); an element of type Any with the text field role is a text field. No `bar` (the status bar's bottom edge) is reported. `crates/ios/tests/axp_parity.rs` renders the runner's snapshot and simio's tree of the same screen from fixtures captured on the Simulator: the testbed's Taps tab, its Text tab with the keyboard up and a system prompt over the home screen give the same lines, windows and keyboard; Settings, Safari and the testbed's Web tab are refused. The refs of the keyboard screen differ by one, because the runner's tree has a list element that has no line and takes a ref.
+
+Accessibility has to be on in the Simulator for the translator to answer: phonedriver writes `AccessibilityEnabled` and `ApplicationAccessibilityEnabled` when it connects (a background `simctl spawn defaults write`, which costs the first call nothing when they are on). An app that started while they were 0 stays out of the tree until it starts again, and then the runner reads it.
+
+**Why.** The owner's brief for 0.2.0: the first call under 200 ms with no XCTest runner in the way, and a Simulator that costs little, so that many of them can run at once.
+
+**Evidence.** Mac mini M4, iPhone 17 simulator (iOS 26.5), debug build, `spikes/axp/bench.py`, load average 2.5 from other work (not a quiet host), same Simulator and screen (the testbed's Taps tab), before is `PHONEDRIVER_SIM_RUNNER=1`:
+
+| | before | after |
+|---|---|---|
+| first `snapshot --no-settle` with the daemon stopped, p50 of 10 | 2,150 ms | 314 ms |
+| `snapshot --no-settle`, p50 of 20 | 38 ms | 26 ms |
+| a tap and its diff, p50 of 20 (B3 and B4 in turn) | 345 ms | 331 ms |
+| `snapshot` that connects the device again, daemon warm, p50 of 10 | 2,020 ms | 335 ms |
+
+The first call is not under 200 ms. A daemon that starts cold and answers `devices` takes 126 ms before any device work; the 190 ms that remain are `simctl list`, the two helper processes and the read (26 ms). The tap is the same because it already went through simio (D93) and its time is the settle's. In the live run on the testbed's Taps tab with no runner: 20 of 20 taps on `B3` in its log (`{"ev":"tap","id":"b3"}`), `screenshot` and `press home` answered, and no `xcodebuild` for that Simulator ran until the end.
+
+**Limits.** Most screens with a list that scrolls, every web page and any screen the checks above refuse start the runner (the first call there waits as it did before), so for an agent that works in Settings, Safari or a long list the saving is the first call on a simple screen only. Nothing was run on an iPhone (out of scope: its code path, `connect_physical` and `connect_installed`, still starts the runner first and reads through it). Another Xcode, or iOS 27, may change the private classes: simio looks for each one when it starts and `doctor` says what is missing (D158).
+
+**Rejected.** Serving the translator's tree whatever the screen: it showed no web page and an unsteady toolbar, and an agent would have read less than is there without being told. Reading both and merging: the runner is the cost. Starting the runner in the background at connect: it is what a Simulator that costs little cannot afford, and the first request that needs it waits either way.
+
+## D157. simio presses the home and lock buttons and takes the screenshot (2026-11-28)
+
+**Question.** Which of tap, drag, fling, the hardware buttons and text can simio's Indigo path play without XCTest, judged by the testbed's own log?
+
+**Choice.** One finger's tap, drag and fling were simio's already (D93) and the spike measured them again: 20 of 20 taps within 0.17 pt of the target, a 300 pt drag in 400 ms moved the list 12 rows and the same distance in 60 ms moved it 45. New: `{"op":"button","name":"home"|"lock"}` sends `IndigoHIDMessageForButton(0 or 1, down, 0x33)` and the matching up, 60 ms apart, and `{"op":"screenshot"}` reads the main display's `IOSurface` into a PNG at one pixel per point. A Simulator whose runner is not started with it uses them for `home`, `lock` and `screenshot` of an upright screen. Text stays with the runner: through the HID keyboard a default text field got `x ‘q’ ‘r’ — teh ok. gary2mail.com` for `x "q" 'r' -- teh ok. Gary@Mail.com` (D93). Several fingers, a turned app, the volume buttons (the Simulator has none), `open` (the runner's `open_url` raises no confirmation for custom schemes) and the banner check stay with the runner.
+
+**Why.** A `press home` or a `screenshot` as the first call would otherwise wait for the runner.
+
+**Evidence.** `docs/spikes/ios.md` P4 for tap, drag, fling, home. In the live run: `press home` answered `ok pressed home · new screen` with SpringBoard's icons in the next snapshot and no runner for that Simulator; `screenshot` wrote a 402 by 874 PNG that shows the testbed's Taps tab with `Last tap: b3` as the 20 taps left it. The lock button was not run.
+
+**Limits.** The screenshot is the screen buffer at one pixel per point, resampled with Core Graphics; it was compared by eye with the app, not byte for byte with the runner's.
+
+**Rejected.** Typing through the HID keyboard (D93's evidence). A banner check through the translator: its tree is the app's, and SpringBoard's banner is not in it.
+
+## D158. When simio cannot do its part, the runner does all of it, once and said once (2026-11-28)
+
+**Question.** The classes simio loads are private and change with Xcode. What happens when one is missing?
+
+**Choice.** When simio starts it looks for `AccessibilityPlatformTranslation.framework`, `AXPTranslator`, `AXPTranslatorRequest`, the five selectors a tree read sends, and the device's `sendAccessibilityRequestAsync:`; its first reply says `axp` and, when false, `why`. SimulatorKit's `IndigoHIDMessageForButton` is looked up like the touch message. If the translator is not usable, or simio does not start, or the screen buffer helper does not, the device starts the runner with it and reads, presses and takes screenshots through it, as before D156, and says why once in `daemon.log`. If a read fails after that (the helper stops, a reply is not a tree), the runner reads for the rest of the session and the reason goes to the same log. `PHONEDRIVER_SIM_RUNNER=1` does that for every Simulator from the start, so that a change in a Simulator's behaviour can be bisected in one run (simio's touches and frames, D93, still apply, as they did before D156). `doctor` gains a line for each Simulator it probes, `simio sim:<udid>`, that says `reads the tree and presses home without the runner` or `the runner reads this Simulator: <why>`, as a warning.
+
+Each reply of the helper carries the request's id and the host reads past replies of other ids: a request whose caller gave up (the future was dropped after the write) left its reply in the pipe and the next call read it (observed 2026-11-28: `simio's screenshot is not base64` after a tree reply was left behind).
+
+**Why.** A private framework that moved must cost speed, not the tool.
+
+**Evidence.** `cargo test -p phonedriver-ios`: 137 passed (`axp` unit tests, `axp_parity`). The paths for a missing class were not run against an Xcode that lacks one; the `why` text for each missing class is written, and the live run of the default path and of `PHONEDRIVER_SIM_RUNNER=1` is in D156's table.
+
+**Limits.** A missing symbol is found by looking it up, not by an Xcode that lacks it. `doctor` starts a helper of its own to ask.

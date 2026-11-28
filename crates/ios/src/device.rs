@@ -27,8 +27,9 @@ use tokio::time::Instant;
 use idevice::provider::IdeviceProvider;
 use idevice::services::installation_proxy::InstallationProxyClient;
 
+use crate::axp;
 use crate::map;
-use crate::runner::{Client, Runner};
+use crate::runner::Runner;
 use crate::simio::{Frames, Seen, SimIo};
 use crate::simulator::{
     PHYSICAL_PUSH, Simulator, check_push_payload, log_stream_command, privacy_service, shell_args,
@@ -59,11 +60,68 @@ const EVENT_BACKLOG: usize = 16;
 /// Settings (iOS 26.5 Simulator, every launch).
 const APP_START_WAIT: Duration = Duration::from_secs(5);
 const APP_START_RETRY: Duration = Duration::from_millis(100);
+/// The translator answers with the application alone, no frame and no children, while `AccessibilityEnabled` is 0
+/// in the Simulator, as it is on one booted a minute before and again after an XCTest session ends. phonedriver
+/// writes both preferences when it connects: an app started after that answers at once (36 nodes, 0 s to 3 s after
+/// the write, 2026-11-28), one that was running answers about a second later, and one that started while they were
+/// 0 does not answer until it is started again (`docs/spikes/ios.md` P4).
+const AX_TURNED_ON_WAIT: Duration = Duration::from_millis(1500);
 /// Characters per second for paste mode. A synthesized Cmd+V does not paste text another app put on the
 /// pasteboard (observed on the iOS 26.5 Simulator), so paste types through the runner's text input at a speed
 /// that still entered 102 mixed characters exactly in 267 ms; keys mode types at the runner's default 60. Not through
 /// the Simulator's HID keys: those lost shift and took smart punctuation where the runner's text was exact (D93).
 const PASTE_SPEED: u32 = 5000;
+
+/// `1` makes a Simulator read its tree and press its buttons through the runner, which is started with the device,
+/// as before decision D156: one run with it tells whether a change in a Simulator's behaviour comes from simio's reads.
+pub const SIM_RUNNER: &str = "PHONEDRIVER_SIM_RUNNER";
+
+/// A Simulator's runner, started when something needs it (decision D156): text, several fingers, a tap that starts
+/// where a banner may be, and every screen simio's tree cannot show. A physical device's runner is started first.
+struct Lazy {
+    udid: String,
+    home: std::path::PathBuf,
+    cell: tokio::sync::OnceCell<Arc<Runner>>,
+}
+
+impl Lazy {
+    fn waiting(udid: &str, home: &Path) -> Lazy {
+        Lazy {
+            udid: udid.to_string(),
+            home: home.to_path_buf(),
+            cell: tokio::sync::OnceCell::new(),
+        }
+    }
+
+    fn started(runner: Runner) -> Lazy {
+        Lazy {
+            udid: String::new(),
+            home: std::path::PathBuf::new(),
+            cell: tokio::sync::OnceCell::new_with(Some(Arc::new(runner))),
+        }
+    }
+
+    async fn get(&self) -> Result<&Arc<Runner>> {
+        self.cell
+            .get_or_try_init(|| async { Runner::start(&self.udid, &self.home).await.map(Arc::new) })
+            .await
+    }
+
+    fn peek(&self) -> Option<&Arc<Runner>> {
+        self.cell.get()
+    }
+}
+
+/// What a Simulator's tree reads go through while simio serves them: until the runner is needed, then the runner for
+/// the rest of the session, so that the elements of one screen are never listed from two sources.
+struct Reads {
+    simio: AtomicBool,
+    /// Whether simio also presses the home and lock buttons and takes screenshots: true from the start of a Simulator
+    /// that did not start its runner with it.
+    direct: bool,
+    /// How long a read waits for an app that answers with itself alone.
+    ready_wait: Duration,
+}
 
 enum Host {
     Simulator,
@@ -80,7 +138,8 @@ pub struct IosDevice {
     info: DeviceInfo,
     screen: Mutex<Size>,
     udid: String,
-    runner: Arc<Runner>,
+    runner: Arc<Lazy>,
+    reads: Reads,
     store: Arc<FrameStore>,
     activity: Arc<Activity>,
     events: broadcast::Sender<DeviceEvent>,
@@ -117,6 +176,22 @@ struct Activity {
     locked: AtomicBool,
     /// While simio follows the Simulator's screen buffer and lock state, the poller leaves the runner alone.
     followed: AtomicBool,
+}
+
+struct Parts {
+    host: Host,
+    id: String,
+    udid: String,
+    model: String,
+    os: String,
+    screen: Size,
+    density: f32,
+    locked: bool,
+    runner: Lazy,
+    simio: Option<SimIo>,
+    frames: Option<Frames>,
+    simio_reads: bool,
+    ready_wait: Duration,
 }
 
 /// While an input runs, settle polls wait: a poll between the requests of one input (the tree read and the tap of
@@ -181,32 +256,85 @@ impl IosDevice {
         .union(Capabilities::SHELL)
         .union(Capabilities::POWER_EVENTS);
 
-    /// Starts or reuses the runner on `sim` (task 5.4) and starts settle polling. `home` holds the runner build.
+    /// Connects to `sim` and starts settle polling. `home` holds the runner build. The runner starts with the device
+    /// when simio cannot serve reads and presses (a missing framework, or `PHONEDRIVER_SIM_RUNNER=1`), and otherwise
+    /// when something needs it (decision D156); a runner an earlier daemon left running is reused (task 5.4).
     pub async fn connect(sim: &Simulator, home: &Path) -> Result<IosDevice> {
-        let runner = Runner::start(&sim.udid, home).await?;
-        let simio = match SimIo::start(home, &sim.udid).await {
+        let forced = std::env::var(SIM_RUNNER).is_ok_and(|v| v == "1");
+        drop(tokio::spawn(turn_accessibility_on(sim.udid.clone())));
+        let (simio, frames) = tokio::join!(
+            SimIo::start(home, &sim.udid),
+            Frames::start(home, &sim.udid, POLL_SCALE)
+        );
+        let simio = match simio {
             Ok(io) => Some(io),
             Err(e) => {
                 eprintln!("touches on {} go through XCTest: {e}", sim.udid);
                 None
             }
         };
-        let frames = match Frames::start(home, &sim.udid, POLL_SCALE).await {
+        let frames = match frames {
             Ok(f) => Some(f),
             Err(e) => {
                 eprintln!("the screen of {} is polled through XCTest: {e}", sim.udid);
                 None
             }
         };
-        IosDevice::with_runner(
-            Host::Simulator,
-            format!("sim:{}", sim.udid),
-            &sim.udid,
-            &sim.name,
+        let lazy = !forced
+            && frames.is_some()
+            && match simio.as_ref().map(|io| &io.translator) {
+                Some(Ok(())) => true,
+                Some(Err(why)) => {
+                    eprintln!(
+                        "{} is read through XCTest: the accessibility translator is not usable here: {why}",
+                        sim.udid
+                    );
+                    false
+                }
+                None => false,
+            };
+        let ready_wait = AX_TURNED_ON_WAIT;
+        let (runner, screen, density, os, locked) = if lazy {
+            let io = simio.as_ref().expect("lazy needs simio");
+            (
+                Lazy::waiting(&sim.udid, home),
+                Size {
+                    w: io.screen.w,
+                    h: io.screen.h,
+                },
+                io.screen.scale,
+                sim.os.clone(),
+                false,
+            )
+        } else {
+            let runner = Runner::start(&sim.udid, home).await?;
+            let hello = runner.hello.clone();
+            (
+                Lazy::started(runner),
+                Size {
+                    w: hello.screen.w,
+                    h: hello.screen.h,
+                },
+                hello.screen.scale,
+                format!("iOS {}", hello.ios),
+                hello.locked,
+            )
+        };
+        IosDevice::assemble(Parts {
+            host: Host::Simulator,
+            id: format!("sim:{}", sim.udid),
+            udid: sim.udid.clone(),
+            model: sim.name.clone(),
+            os,
+            screen,
+            density,
+            locked,
             runner,
             simio,
             frames,
-        )
+            simio_reads: lazy,
+            ready_wait,
+        })
     }
 
     /// The Runner tier on a attached physical device: builds the runner signed with `team`, starts it and reaches its
@@ -227,7 +355,7 @@ impl IosDevice {
             Link::Usb { .. } => Host::Cable(provider),
             Link::Network { .. } => Host::Network,
         };
-        IosDevice::with_runner(host, id, &device.udid, model, runner, None, None)
+        IosDevice::physical(host, id, &device.udid, model, runner)
     }
 
     /// A device whose runner the person installed, started without Xcode (architecture 7.3): on the cable, or over
@@ -244,24 +372,54 @@ impl IosDevice {
             Services::Lockdown(provider) => Host::Cable(provider),
             Services::Tunnel(tunnel) => Host::Tunnel(tunnel),
         };
-        IosDevice::with_runner(host, id, &device.udid, model, runner, None, None)
+        IosDevice::physical(host, id, &device.udid, model, runner)
     }
 
-    fn with_runner(
+    fn physical(
         host: Host,
         id: String,
         udid: &str,
         model: &str,
         runner: Runner,
-        simio: Option<SimIo>,
-        frames: Option<Frames>,
     ) -> Result<IosDevice> {
-        let runner = Arc::new(runner);
         let hello = runner.hello.clone();
-        let screen = Size {
-            w: hello.screen.w,
-            h: hello.screen.h,
-        };
+        IosDevice::assemble(Parts {
+            host,
+            id,
+            udid: udid.to_string(),
+            model: model.to_string(),
+            os: format!("iOS {}", hello.ios),
+            screen: Size {
+                w: hello.screen.w,
+                h: hello.screen.h,
+            },
+            density: hello.screen.scale,
+            locked: hello.locked,
+            runner: Lazy::started(runner),
+            simio: None,
+            frames: None,
+            simio_reads: false,
+            ready_wait: Duration::ZERO,
+        })
+    }
+
+    fn assemble(parts: Parts) -> Result<IosDevice> {
+        let Parts {
+            host,
+            id,
+            udid,
+            model,
+            os,
+            screen,
+            density,
+            locked,
+            runner,
+            simio,
+            frames,
+            simio_reads,
+            ready_wait,
+        } = parts;
+        let runner = Arc::new(runner);
         let (events, _) = broadcast::channel(EVENT_BACKLOG);
         let store = Arc::new(FrameStore::new(POLL_SCALE));
         let activity = Arc::new(Activity {
@@ -269,7 +427,7 @@ impl IosDevice {
             used: Mutex::new(Instant::now()),
             kick: Notify::new(),
             inputs: AtomicUsize::new(0),
-            locked: AtomicBool::new(hello.locked),
+            locked: AtomicBool::new(locked),
             followed: AtomicBool::new(frames.is_some()),
         });
         if let Some(frames) = frames {
@@ -290,15 +448,20 @@ impl IosDevice {
             host,
             info: DeviceInfo {
                 id,
-                model: model.to_string(),
-                os: format!("iOS {}", hello.ios),
+                model,
+                os,
                 screen,
-                density: hello.screen.scale,
+                density,
                 capabilities: Self::CAPABILITIES,
             },
             screen: Mutex::new(screen),
-            udid: udid.to_string(),
+            udid,
             runner,
+            reads: Reads {
+                simio: AtomicBool::new(simio_reads),
+                direct: simio_reads,
+                ready_wait,
+            },
             store,
             activity,
             events,
@@ -357,13 +520,13 @@ impl IosDevice {
         }
     }
 
-    fn client(&self) -> &Client {
-        &self.runner.client
+    async fn request(&self, op: Op, req: Value) -> Result<Value> {
+        self.runner.get().await?.client.request(op, req).await
     }
 
     async fn input(&self, op: Op, req: Value) -> Result<Value> {
         let _busy = Busy::new(&self.activity);
-        self.client().request(op, req).await
+        self.request(op, req).await
     }
 
     /// Whether a notification banner covers where the path starts, or the runner could not say. The runner waits for
@@ -373,7 +536,6 @@ impl IosDevice {
             return false;
         };
         let reply = self
-            .client()
             .request(
                 Op::Gesture,
                 json!({"op": "banner", "x": p.at.x, "y": p.at.y}),
@@ -382,12 +544,21 @@ impl IosDevice {
         !matches!(reply, Ok(r) if r["covered"] == false)
     }
 
+    /// The tree of the app in front as the runner's snapshot wire. While simio serves reads (decision D156) it is
+    /// the accessibility translator's tree, unless this screen shows a gap of it: then the runner takes over for the
+    /// rest of the session, since a screen listed from two sources would change its elements between two reads.
     async fn snapshot(&self, max_depth: u32) -> Result<Value> {
         self.activity.used();
+        if self.reads.simio.load(Ordering::Relaxed) {
+            match self.simio_snapshot().await {
+                Ok(Some(wire)) => return Ok(wire),
+                Ok(None) => {}
+                Err(e) => self.hand_over(&format!("simio's read failed: {e}")),
+            }
+        }
         let deadline = Instant::now() + APP_START_WAIT;
         loop {
             let reply = self
-                .client()
                 .request(Op::Tree, json!({"op": "snapshot", "max_depth": max_depth}))
                 .await;
             match reply {
@@ -397,6 +568,46 @@ impl IosDevice {
                 other => return other,
             }
         }
+    }
+
+    fn hand_over(&self, why: &str) {
+        if self.reads.simio.swap(false, Ordering::Relaxed) {
+            eprintln!("{} is read through XCTest from now on: {why}", self.udid);
+        }
+    }
+
+    /// `None` when this screen is for the runner to read.
+    async fn simio_snapshot(&self) -> Result<Option<Value>> {
+        let Some(simio) = &self.simio else {
+            return Ok(None);
+        };
+        let deadline = Instant::now() + self.reads.ready_wait;
+        loop {
+            let read = simio.lock().await.tree().await?;
+            return match axp::translate(&read) {
+                Err(axp::Unfit::NotYet(_)) if Instant::now() < deadline => {
+                    tokio::time::sleep(APP_START_RETRY).await;
+                    continue;
+                }
+                Ok(t) if t.middle_empty && self.web_content_runs().await => {
+                    self.hand_over("web content is not in the accessibility translator's tree");
+                    Ok(None)
+                }
+                Ok(t) => Ok(Some(t.wire)),
+                Err(axp::Unfit::Why(why) | axp::Unfit::NotYet(why)) => {
+                    self.hand_over(why);
+                    Ok(None)
+                }
+            };
+        }
+    }
+
+    /// Whether any app of this Simulator has a WebKit content process: a screen that shows nothing in its middle is
+    /// then taken for a page.
+    async fn web_content_runs(&self) -> bool {
+        simctl(&["spawn", &self.udid, "launchctl", "list"])
+            .await
+            .map_or(true, |list| list.contains("com.apple.WebKit.WebContent"))
     }
 }
 
@@ -474,7 +685,7 @@ async fn follow(
 /// Feeds the frame store with small luma screenshots: back to back while the screen is busy, slowly when idle.
 /// While simio follows the screen, it only keeps the screen awake.
 async fn poll(
-    runner: Arc<Runner>,
+    runner: Arc<Lazy>,
     store: Arc<FrameStore>,
     activity: Arc<Activity>,
     events: broadcast::Sender<DeviceEvent>,
@@ -496,7 +707,9 @@ async fn poll(
             activity.locked.load(Ordering::Relaxed),
         ) {
             nudged = Instant::now();
-            let _ = runner.client.request(Op::Key, json!({"op": "awake"})).await;
+            if let Some(runner) = runner.peek() {
+                let _ = runner.client.request(Op::Key, json!({"op": "awake"})).await;
+            }
         }
         if activity.followed.load(Ordering::SeqCst) {
             tokio::time::sleep(IDLE_POLL).await;
@@ -508,6 +721,10 @@ async fn poll(
                 () = activity.kick.notified() => {}
             }
         }
+        let Ok(runner) = runner.get().await else {
+            tokio::time::sleep(IDLE_POLL).await;
+            continue;
+        };
         let reply = runner
             .client
             .request(
@@ -719,8 +936,20 @@ impl Device for IosDevice {
 
     async fn screenshot(&self, _q: Quality) -> Result<Image> {
         self.activity.used();
+        if let (true, Some(simio), true) = (
+            self.reads.direct,
+            &self.simio,
+            self.screen().w < self.screen().h,
+        ) {
+            let (width, height, bytes) = simio.lock().await.screenshot().await?;
+            return Ok(Image {
+                width,
+                height,
+                format: ImageFormat::Png,
+                bytes,
+            });
+        }
         let reply = self
-            .client()
             .request(
                 Op::Screenshot,
                 json!({"op": "screenshot", "format": "png", "scale": 1}),
@@ -766,6 +995,13 @@ impl Device for IosDevice {
     }
 
     async fn button(&self, b: Button) -> Result<()> {
+        if let (true, Some(simio), Button::Home | Button::Lock) =
+            (self.reads.direct, &self.simio, b)
+        {
+            let _busy = Busy::new(&self.activity);
+            let name = if b == Button::Home { "home" } else { "lock" };
+            return simio.lock().await.button(name).await;
+        }
         let name = match b {
             Button::Home => "home",
             Button::Lock => "lock",
@@ -980,8 +1216,7 @@ impl Device for IosDevice {
                     simctl(&["launch", &self.udid, &app.0]).await?;
                 }
                 Host::Cable(_) | Host::Network | Host::Tunnel(_) => {
-                    self.client()
-                        .request(Op::Launch, json!({"op": "activate", "bundle_id": app.0}))
+                    self.request(Op::Launch, json!({"op": "activate", "bundle_id": app.0}))
                         .await?;
                 }
             }
@@ -1120,13 +1355,19 @@ impl Device for IosDevice {
 
     async fn calendar_names(&self, _app: Option<&AppId>) -> Result<Option<CalendarNames>> {
         let reply = self
-            .client()
             .request(Op::Foreground, json!({"op": "calendar_names"}))
             .await?;
         Ok(serde_json::from_value(reply).ok())
     }
 
     async fn foreground(&self) -> Result<Option<AppId>> {
+        if let (true, Some(simio)) = (self.reads.simio.load(Ordering::Relaxed), &self.simio)
+            && let Ok(read) = simio.lock().await.tree().await
+        {
+            return Ok(read["app"]["bundle_id"]
+                .as_str()
+                .map(|b| AppId(b.to_string())));
+        }
         let reply = self.snapshot(0).await?;
         Ok(reply["app"]["bundle_id"]
             .as_str()
@@ -1141,6 +1382,27 @@ impl Device for IosDevice {
         }
         Ok(Some(reply.to_string()))
     }
+}
+
+async fn turn_accessibility_on(udid: String) {
+    let udid = udid.as_str();
+    let write = async |key: &str| {
+        let _ = simctl(&[
+            "spawn",
+            udid,
+            "defaults",
+            "write",
+            "com.apple.Accessibility",
+            key,
+            "-bool",
+            "true",
+        ])
+        .await;
+    };
+    tokio::join!(
+        write("AccessibilityEnabled"),
+        write("ApplicationAccessibilityEnabled")
+    );
 }
 
 fn clear_folder(dir: &Path) -> Result<()> {

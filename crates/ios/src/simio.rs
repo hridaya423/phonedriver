@@ -21,6 +21,18 @@ pub struct SimIo {
     _child: Child,
     stdin: ChildStdin,
     stdout: Lines<BufReader<ChildStdout>>,
+    sent: u64,
+    /// The screen in points and its scale, as the helper read them from the device type.
+    pub screen: ScreenSize,
+    /// `Err` with the reason when the accessibility translator is missing a class or a selector in this system.
+    pub translator: std::result::Result<(), String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ScreenSize {
+    pub w: f32,
+    pub h: f32,
+    pub scale: f32,
 }
 
 fn hash() -> String {
@@ -36,6 +48,8 @@ fn failed(detail: String) -> Error {
 
 /// Compiles the helper once per source hash under `<home>/simio/<hash>`, removing the builds of other sources.
 async fn build(home: &Path) -> Result<PathBuf> {
+    static BUILDING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _one_at_a_time = BUILDING.lock().await;
     let hash = hash();
     let root = home.join("simio");
     let dir = root.join(&hash);
@@ -49,6 +63,7 @@ async fn build(home: &Path) -> Result<PathBuf> {
     let out = Command::new("xcrun")
         .args(["clang", "-O2", "-fobjc-arc", "-framework", "Foundation"])
         .args(["-framework", "CoreGraphics", "-framework", "IOSurface"])
+        .args(["-framework", "ImageIO"])
         .args(["simio.m", "-o", "simio.part"])
         .current_dir(&dir)
         .stdin(Stdio::null())
@@ -89,7 +104,7 @@ async fn spawn(
     home: &Path,
     udid: &str,
     mode: &[&str],
-) -> Result<(Child, ChildStdin, Lines<BufReader<ChildStdout>>)> {
+) -> Result<(Child, ChildStdin, Lines<BufReader<ChildStdout>>, Value)> {
     let exe = build(home).await?;
     let mut child = Command::new(exe)
         .arg(udid)
@@ -103,18 +118,20 @@ async fn spawn(
         .map_err(|e| failed(format!("cannot start simio: {e}")))?;
     let stdin = child.stdin.take().expect("piped stdin");
     let mut stdout = BufReader::new(child.stdout.take().expect("piped stdout")).lines();
-    reply(&mut stdout).await?;
-    Ok((child, stdin, stdout))
+    let ready = reply(&mut stdout).await?;
+    Ok((child, stdin, stdout, ready))
 }
 
-async fn reply(stdout: &mut Lines<BufReader<ChildStdout>>) -> Result<Value> {
+async fn next_reply(stdout: &mut Lines<BufReader<ChildStdout>>) -> Result<Value> {
     let line = stdout
         .next_line()
         .await
         .map_err(|e| failed(format!("simio: {e}")))?
         .ok_or_else(|| failed("simio stopped".into()))?;
-    let reply: Value =
-        serde_json::from_str(&line).map_err(|e| failed(format!("simio answered {line:?}: {e}")))?;
+    serde_json::from_str(&line).map_err(|e| failed(format!("simio answered {line:?}: {e}")))
+}
+
+fn answered(reply: Value) -> Result<Value> {
     if reply["ok"] == true {
         Ok(reply)
     } else {
@@ -123,6 +140,10 @@ async fn reply(stdout: &mut Lines<BufReader<ChildStdout>>) -> Result<Value> {
             reply["error"].as_str().unwrap_or("failed")
         )))
     }
+}
+
+async fn reply(stdout: &mut Lines<BufReader<ChildStdout>>) -> Result<Value> {
+    answered(next_reply(stdout).await?)
 }
 
 /// The Simulator's screen as luma pictures, one each time its screen buffer is written.
@@ -147,7 +168,7 @@ pub enum Seen {
 impl Frames {
     /// Starts following the screen of `udid`, scaled to `pixels_per_point`.
     pub async fn start(home: &Path, udid: &str, pixels_per_point: f32) -> Result<Frames> {
-        let (child, _, stdout) =
+        let (child, _, stdout, _) =
             spawn(home, udid, &["frames", &pixels_per_point.to_string()]).await?;
         Ok(Frames {
             _child: child,
@@ -182,24 +203,84 @@ fn parse(line: &str) -> Option<Seen> {
 impl SimIo {
     /// Starts the touch helper on the Simulator `udid`.
     pub async fn start(home: &Path, udid: &str) -> Result<SimIo> {
-        let (child, stdin, stdout) = spawn(home, udid, &["touch"]).await?;
+        let (child, stdin, stdout, ready) = spawn(home, udid, &["touch"]).await?;
+        let size = |k: &str| ready["screen"][k].as_f64().map(|v| v as f32);
+        let screen = ScreenSize {
+            w: size("w").unwrap_or_default(),
+            h: size("h").unwrap_or_default(),
+            scale: size("scale").unwrap_or_default(),
+        };
+        if screen.w <= 0.0 || screen.h <= 0.0 || screen.scale <= 0.0 {
+            return Err(failed("simio did not say how large the screen is".into()));
+        }
+        let translator = if ready["axp"] == true {
+            Ok(())
+        } else {
+            Err(ready["why"]
+                .as_str()
+                .unwrap_or("no reason given")
+                .to_string())
+        };
         Ok(SimIo {
             _child: child,
             stdin,
             stdout,
+            sent: 0,
+            screen,
+            translator,
         })
     }
 
-    /// Plays one finger's path, in portrait points: down at the first point, through the others at their times, up
-    /// at the last.
-    pub async fn touch(&mut self, path: &[TimedPoint]) -> Result<()> {
-        let mut line = request(path).to_string();
+    /// Sends a request and reads the reply that carries its id. A caller that gave up on an earlier request (its
+    /// future was dropped after the write) left that reply in the pipe, and it is read past here.
+    async fn ask(&mut self, mut request: Value) -> Result<Value> {
+        self.sent += 1;
+        request["id"] = self.sent.into();
+        let mut line = request.to_string();
         line.push('\n');
         self.stdin
             .write_all(line.as_bytes())
             .await
             .map_err(|e| failed(format!("simio: {e}")))?;
-        reply(&mut self.stdout).await.map(|_| ())
+        loop {
+            let reply = next_reply(&mut self.stdout).await?;
+            if reply["id"] == self.sent {
+                return answered(reply);
+            }
+        }
+    }
+
+    /// The frontmost app's tree as the accessibility translator gives it (`axp::translate` reads it).
+    pub async fn tree(&mut self) -> Result<Value> {
+        self.ask(json!({"op": "tree"})).await
+    }
+
+    /// Presses and releases the hardware button `name`: `home` or `lock`.
+    pub async fn button(&mut self, name: &str) -> Result<()> {
+        self.ask(json!({"op": "button", "name": name}))
+            .await
+            .map(|_| ())
+    }
+
+    /// The screen as a PNG at one pixel per point: its width, height and bytes.
+    pub async fn screenshot(&mut self) -> Result<(u32, u32, Vec<u8>)> {
+        use base64::Engine;
+        let r = self.ask(json!({"op": "screenshot"})).await?;
+        let png = r["png_b64"]
+            .as_str()
+            .and_then(|s| base64::engine::general_purpose::STANDARD.decode(s).ok())
+            .ok_or_else(|| failed("simio's screenshot is not base64".into()))?;
+        Ok((
+            r["w"].as_u64().unwrap_or_default() as u32,
+            r["h"].as_u64().unwrap_or_default() as u32,
+            png,
+        ))
+    }
+
+    /// Plays one finger's path, in portrait points: down at the first point, through the others at their times, up
+    /// at the last.
+    pub async fn touch(&mut self, path: &[TimedPoint]) -> Result<()> {
+        self.ask(request(path)).await.map(|_| ())
     }
 }
 

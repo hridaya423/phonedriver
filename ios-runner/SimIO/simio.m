@@ -4,10 +4,19 @@
 //   simio <udid> <developer dir> touch
 //   simio <udid> <developer dir> frames <pixels per point>
 //
-// It prints {"ok":true} once it holds the device, or {"ok":false,"error":...} and exits.
-// touch: each line on stdin is a request and gets one line of reply:
+// It prints {"ok":true,...} once it holds the device, or {"ok":false,"error":...} and exits. In touch mode the
+// first reply also says whether the accessibility translator answers ("axp":true, or false and "why"), and the
+// screen's size in points and its scale.
+// touch: each line on stdin is a request and gets one line of reply, carrying the request's "id" when it has one:
 //   {"op":"touch","path":[{"x":10,"y":20,"t_ms":0},...]}  one finger, in portrait points, down at the first point,
 //                                                          moved through the others at their times, up at the last.
+//   {"op":"button","name":"home"|"lock"}                   the hardware button, pressed and released.
+//   {"op":"tree"}                                          the frontmost app's accessibility tree, as
+//                                                          {"app":{"bundle_id","pid"},"nodes":[{"p":parent index,
+//                                                          "t":element type,"r":role,"l":label,"v":value,"i":id,
+//                                                          "h":placeholder,"b":[x,y,w,h],"e","s","f":enabled,
+//                                                          selected, focused,"k":traits,"a":[x,y] activation point}]}
+//   {"op":"screenshot"}                                    {"w","h","png_b64"}: the screen at one pixel per point.
 // frames: a line {"w":..,"h":..,"y":"<base64>"} with the screen's luma, scaled down by averaging, each time the
 // Simulator's screen buffer is written, at most every 16 ms, and {"locked":true|false} first and whenever
 // SpringBoard's lock state changes. It exits when phonedriver or the Simulator stops.
@@ -19,6 +28,7 @@
 #import <Foundation/Foundation.h>
 #import <CoreGraphics/CoreGraphics.h>
 #import <IOSurface/IOSurface.h>
+#import <ImageIO/ImageIO.h>
 #import <dlfcn.h>
 #import <mach/mach_time.h>
 #import <objc/message.h>
@@ -32,8 +42,12 @@ static const int PUDown = 1, PUUp = 2;
 static const size_t PUPayloadSize = 0x90, PUTouchMessageSize = 0x140;
 static const size_t PUTouchSize = 0x70;
 
+typedef void *(*PUButtonMessage)(int, int, int);
+
 static id PUClient;
+static id PUSimDevice;
 static PUMouseMessage PUMouse;
+static PUButtonMessage PUButton;
 static CGSize PUPixels;
 static double PUScale;
 
@@ -86,6 +100,7 @@ static id PUDevice(NSString *udid, NSString *developer)
     NSUUID *uuid = [[NSUUID alloc] initWithUUIDString:udid];
     id device = uuid ? [PUSend(set, "devicesByUDID") objectForKey:uuid] : nil;
     if (!device) PUFail([NSString stringWithFormat:@"no Simulator %@", udid]);
+    PUSimDevice = device;
     return device;
 }
 
@@ -159,6 +174,174 @@ static NSDictionary *PUTouch(NSArray *path)
     return @{@"ok": @YES};
 }
 
+static uint64_t PUNowMs(void)
+{
+    return clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1000000;
+}
+
+static id PUTranslator;
+static dispatch_queue_t PUAXQueue;
+
+static id PUAskDevice(id request)
+{
+    __block id response = nil;
+    dispatch_semaphore_t done = dispatch_semaphore_create(0);
+    ((void (*)(id, SEL, id, dispatch_queue_t, void (^)(id)))objc_msgSend)(
+        PUSimDevice, sel_registerName("sendAccessibilityRequestAsync:completionQueue:completionHandler:"), request,
+        PUAXQueue, ^(id r) {
+            response = r;
+            dispatch_semaphore_signal(done);
+        });
+    dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC));
+    return response;
+}
+
+@interface PUBridge : NSObject
+@end
+
+@implementation PUBridge
+- (id)accessibilityTranslationDelegateBridgeCallbackWithToken:(NSString *)token
+{
+    return ^id(id request) { return PUAskDevice(request); };
+}
+- (CGRect)accessibilityTranslationConvertPlatformFrameToSystem:(CGRect)rect withToken:(NSString *)token
+{
+    return rect;
+}
+- (id)accessibilityTranslationRootParentWithToken:(NSString *)token
+{
+    return nil;
+}
+@end
+
+// AccessibilityPlatformTranslation is private and changes with the system. Says what is missing, or nil when the
+// classes and selectors the tree read sends are all there.
+static NSString *PUSetupTranslator(void)
+{
+    if (!dlopen("/System/Library/PrivateFrameworks/AccessibilityPlatformTranslation.framework/"
+                "AccessibilityPlatformTranslation", RTLD_NOW)) {
+        return [NSString stringWithFormat:@"cannot load AccessibilityPlatformTranslation: %s", dlerror()];
+    }
+    Class translator = NSClassFromString(@"AXPTranslator"), request = NSClassFromString(@"AXPTranslatorRequest");
+    if (!translator || !request) return @"AccessibilityPlatformTranslation has no AXPTranslator or AXPTranslatorRequest";
+    NSArray *translatorSelectors = @[@"sharedInstance"];
+    NSArray *instanceSelectors = @[@"frontmostApplicationWithDisplayId:bridgeDelegateToken:", @"setBridgeTokenDelegate:"];
+    NSArray *requestSelectors = @[@"requestWithTranslation:"];
+    for (NSString *name in translatorSelectors) {
+        if (![translator respondsToSelector:NSSelectorFromString(name)]) return [@"AXPTranslator lacks +" stringByAppendingString:name];
+    }
+    for (NSString *name in instanceSelectors) {
+        if (![translator instancesRespondToSelector:NSSelectorFromString(name)]) return [@"AXPTranslator lacks -" stringByAppendingString:name];
+    }
+    for (NSString *name in requestSelectors) {
+        if (![request respondsToSelector:NSSelectorFromString(name)]) return [@"AXPTranslatorRequest lacks +" stringByAppendingString:name];
+    }
+    for (NSString *name in @[@"setRequestType:", @"setParameters:"]) {
+        if (![request instancesRespondToSelector:NSSelectorFromString(name)]) return [@"AXPTranslatorRequest lacks -" stringByAppendingString:name];
+    }
+    if (![PUSimDevice respondsToSelector:sel_registerName("sendAccessibilityRequestAsync:completionQueue:completionHandler:")]) {
+        return @"this CoreSimulator's SimDevice cannot take accessibility requests";
+    }
+    PUAXQueue = dispatch_queue_create("dev.phonedriver.simio.ax", DISPATCH_QUEUE_SERIAL);
+    PUTranslator = PUSend(translator, "sharedInstance");
+    static PUBridge *bridge;
+    bridge = [PUBridge new];
+    [PUTranslator setValue:bridge forKey:@"bridgeTokenDelegate"];
+    return nil;
+}
+
+static NSDictionary *PUAXAttributes(id translation, NSString *token)
+{
+    [translation setValue:token forKey:@"bridgeDelegateToken"];
+    id request = ((id (*)(id, SEL, id))objc_msgSend)(NSClassFromString(@"AXPTranslatorRequest"),
+                                                      sel_registerName("requestWithTranslation:"), translation);
+    ((void (*)(id, SEL, unsigned long long))objc_msgSend)(request, sel_registerName("setRequestType:"), 5);
+    // 61 element type, 33 label, 53 value, 25 identifier, 21 frame, 27 enabled, 30 selected, 28 focused,
+    // 42 placeholder, 8 children, 6 bundle ID, 45 role, 1 activation point, 77 traits.
+    [request setValue:@{@"attributes": @[@61, @33, @53, @25, @21, @27, @30, @28, @42, @8, @6, @45, @1, @77]}
+               forKey:@"parameters"];
+    id response = PUAskDevice(request);
+    id data = response ? PUSend(response, "resultData") : nil;
+    return [data isKindOfClass:NSDictionary.class] ? data : nil;
+}
+
+static NSString *PUText(id value)
+{
+    if (!value || value == NSNull.null) return nil;
+    NSString *text = [value isKindOfClass:NSString.class] ? value : [value description];
+    return text.length ? text : nil;
+}
+
+static void PUWalkTree(id translation, NSString *token, NSInteger parent, NSInteger depth, NSMutableArray *nodes,
+                       NSMutableSet *seen, NSString **bundle)
+{
+    if (nodes.count >= 4000 || depth > 80) return;
+    NSDictionary *a = PUAXAttributes(translation, token);
+    if (!a) return;
+    NSMutableDictionary *n = [NSMutableDictionary dictionaryWithCapacity:14];
+    n[@"p"] = @(parent);
+    n[@"t"] = @([a[@61] integerValue]);
+    n[@"r"] = @([a[@45] integerValue]);
+    if (PUText(a[@33])) n[@"l"] = PUText(a[@33]);
+    if (PUText(a[@53])) n[@"v"] = PUText(a[@53]);
+    if (PUText(a[@25])) n[@"i"] = PUText(a[@25]);
+    if (PUText(a[@42])) n[@"h"] = PUText(a[@42]);
+    CGRect f = [a[@21] respondsToSelector:@selector(rectValue)] ? [a[@21] rectValue] : CGRectZero;
+    n[@"b"] = @[@(f.origin.x), @(f.origin.y), @(f.size.width), @(f.size.height)];
+    n[@"e"] = @([a[@27] integerValue] != 0);
+    n[@"s"] = @([a[@30] integerValue] != 0);
+    n[@"f"] = @([a[@28] integerValue] != 0);
+    n[@"k"] = a[@77] ?: @0;
+    if ([a[@1] respondsToSelector:@selector(pointValue)]) {
+        CGPoint at = [a[@1] pointValue];
+        n[@"a"] = @[@(at.x), @(at.y)];
+    }
+    if (parent < 0 && bundle) *bundle = PUText(a[@6]);
+    NSInteger index = (NSInteger)nodes.count;
+    [nodes addObject:n];
+    NSArray *children = [a[@8] isKindOfClass:NSArray.class] ? a[@8] : nil;
+    for (id child in children) {
+        NSNumber *identity = @([child hash]);
+        if ([seen containsObject:identity]) continue;
+        [seen addObject:identity];
+        PUWalkTree(child, token, index, depth + 1, nodes, seen, bundle);
+    }
+}
+
+// The frontmost app's tree. The first read after the Simulator booted can find no application yet.
+static NSDictionary *PUTree(void)
+{
+    if (!PUTranslator) return @{@"ok": @NO, @"error": @"the accessibility translator is not available"};
+    NSString *token = [NSUUID UUID].UUIDString;
+    id app = nil;
+    uint64_t deadline = PUNowMs() + 3000;
+    while (!app && PUNowMs() < deadline) {
+        app = ((id (*)(id, SEL, unsigned, id))objc_msgSend)(
+            PUTranslator, sel_registerName("frontmostApplicationWithDisplayId:bridgeDelegateToken:"), 0, token);
+        if (!app) usleep(50000);
+    }
+    if (!app) return @{@"ok": @NO, @"error": @"the Simulator reports no frontmost application"};
+    NSMutableArray *nodes = [NSMutableArray array];
+    NSString *bundle = nil;
+    PUWalkTree(app, token, -1, 0, nodes, [NSMutableSet set], &bundle);
+    if (nodes.count == 0) return @{@"ok": @NO, @"error": @"the frontmost application answered no attributes"};
+    int pid = ((int (*)(id, SEL))objc_msgSend)(app, sel_registerName("pid"));
+    return @{@"ok": @YES, @"app": @{@"bundle_id": bundle ?: @"", @"pid": @(pid)}, @"nodes": nodes};
+}
+
+static NSDictionary *PUPressButton(NSString *name)
+{
+    int source = [name isEqual:@"home"] ? 0x0 : [name isEqual:@"lock"] ? 0x1 : -1;
+    if (source < 0) return @{@"ok": @NO, @"error": [NSString stringWithFormat:@"no button %@", name]};
+    if (!PUButton) return @{@"ok": @NO, @"error": @"this Xcode's SimulatorKit has no Indigo button message"};
+    for (int direction = PUDown; direction <= PUUp; direction++) {
+        NSString *failure = PUDeliver(PUButton(source, direction, PUTargetDigitizer + 1));
+        if (failure) return @{@"ok": @NO, @"error": failure};
+        if (direction == PUDown) usleep(60000);
+    }
+    return @{@"ok": @YES};
+}
+
 // The main display's descriptor among the device's IO ports, as idb's FBFramebuffer finds it.
 static id PUDisplay(id device)
 {
@@ -171,11 +354,6 @@ static id PUDisplay(id device)
         return descriptor;
     }
     return nil;
-}
-
-static uint64_t PUNowMs(void)
-{
-    return clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1000000;
 }
 
 // The screen's luma, each output pixel the mean of every other pixel of a block x block square.
@@ -203,6 +381,47 @@ static void PUEmitLuma(IOSurfaceRef surface, size_t block)
     IOSurfaceUnlock(surface, kIOSurfaceLockReadOnly, NULL);
     printf("{\"w\":%zu,\"h\":%zu,\"y\":\"%s\"}\n", width, height, [luma base64EncodedStringWithOptions:0].UTF8String);
     fflush(stdout);
+}
+
+// The screen as a PNG at one pixel per point, the size the runner's screenshots have.
+static NSDictionary *PUScreenshot(void)
+{
+    id display = PUDisplay(PUSimDevice);
+    id surface = display ? PUSend(display, "framebufferSurface") : nil;
+    if (!surface) return @{@"ok": @NO, @"error": @"the Simulator's display has no screen buffer"};
+    IOSurfaceRef ref = (__bridge IOSurfaceRef)surface;
+    size_t pixelsW = IOSurfaceGetWidth(ref), pixelsH = IOSurfaceGetHeight(ref);
+    size_t w = (size_t)llround(pixelsW / PUScale), h = (size_t)llround(pixelsH / PUScale);
+    CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    IOSurfaceLock(ref, kIOSurfaceLockReadOnly, NULL);
+    CGContextRef source = CGBitmapContextCreate(IOSurfaceGetBaseAddress(ref), pixelsW, pixelsH, 8,
+                                                IOSurfaceGetBytesPerRow(ref), space,
+                                                kCGImageAlphaNoneSkipFirst | kCGBitmapByteOrder32Little);
+    CGImageRef full = source ? CGBitmapContextCreateImage(source) : NULL;
+    IOSurfaceUnlock(ref, kIOSurfaceLockReadOnly, NULL);
+    CGContextRef scaled = CGBitmapContextCreate(NULL, w, h, 8, 0, space,
+                                                kCGImageAlphaNoneSkipFirst | kCGBitmapByteOrder32Little);
+    CGColorSpaceRelease(space);
+    if (!full || !scaled) {
+        if (source) CGContextRelease(source);
+        if (full) CGImageRelease(full);
+        if (scaled) CGContextRelease(scaled);
+        return @{@"ok": @NO, @"error": @"cannot read the screen buffer"};
+    }
+    CGContextSetInterpolationQuality(scaled, kCGInterpolationHigh);
+    CGContextDrawImage(scaled, CGRectMake(0, 0, w, h), full);
+    CGImageRef image = CGBitmapContextCreateImage(scaled);
+    NSMutableData *png = [NSMutableData data];
+    CGImageDestinationRef out = CGImageDestinationCreateWithData((__bridge CFMutableDataRef)png, CFSTR("public.png"), 1, NULL);
+    CGImageDestinationAddImage(out, image, NULL);
+    BOOL done = CGImageDestinationFinalize(out);
+    CFRelease(out);
+    CGImageRelease(image);
+    CGImageRelease(full);
+    CGContextRelease(source);
+    CGContextRelease(scaled);
+    if (!done) return @{@"ok": @NO, @"error": @"cannot encode the screen as a PNG"};
+    return @{@"ok": @YES, @"w": @(w), @"h": @(h), @"png_b64": [png base64EncodedStringWithOptions:0]};
 }
 
 static void PUFrames(id device, double pixelsPerPoint)
@@ -273,6 +492,7 @@ int main(int argc, const char *argv[])
         void *kit = PUOpenSimulatorKit(developer);
         if (!kit) PUFail([NSString stringWithFormat:@"cannot load SimulatorKit: %s", dlerror()]);
         PUMouse = (PUMouseMessage)dlsym(kit, "IndigoHIDMessageForMouseNSEvent");
+        PUButton = (PUButtonMessage)dlsym(kit, "IndigoHIDMessageForButton");
         Class clientClass = objc_lookUpClass("SimulatorKit.SimDeviceLegacyHIDClient");
         if (!PUMouse || !clientClass) PUFail(@"this Xcode's SimulatorKit has no Indigo HID client");
         NSError *error = nil;
@@ -283,21 +503,35 @@ int main(int argc, const char *argv[])
         PUPixels = [[type valueForKey:@"mainScreenSize"] sizeValue];
         PUScale = [[type valueForKey:@"mainScreenScale"] doubleValue];
         if (PUPixels.width <= 0 || PUPixels.height <= 0 || PUScale <= 0) PUFail(@"the device type has no screen size");
-        PUReply(@{@"ok": @YES});
+        NSString *translator = PUSetupTranslator();
+        NSMutableDictionary *ready = [@{@"ok": @YES, @"axp": translator ? @NO : @YES,
+                                        @"screen": @{@"w": @(PUPixels.width / PUScale), @"h": @(PUPixels.height / PUScale),
+                                                     @"scale": @(PUScale)}} mutableCopy];
+        if (translator) ready[@"why"] = translator;
+        PUReply(ready);
         char *line = NULL;
         size_t capacity = 0;
         while (getline(&line, &capacity, stdin) > 0) {
             @autoreleasepool {
                 NSData *data = [NSData dataWithBytes:line length:strlen(line)];
                 NSDictionary *request = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
+                NSDictionary *answer;
                 if (![request isKindOfClass:NSDictionary.class]) {
-                    PUReply(@{@"ok": @NO, @"error": @"a request is one JSON object per line"});
+                    answer = @{@"ok": @NO, @"error": @"a request is one JSON object per line"};
                 } else if ([request[@"op"] isEqual:@"touch"]) {
-                    PUReply(PUTouch(request[@"path"]));
-
+                    answer = PUTouch(request[@"path"]);
+                } else if ([request[@"op"] isEqual:@"button"]) {
+                    answer = PUPressButton(request[@"name"]);
+                } else if ([request[@"op"] isEqual:@"tree"]) {
+                    answer = PUTree();
+                } else if ([request[@"op"] isEqual:@"screenshot"]) {
+                    answer = PUScreenshot();
                 } else {
-                    PUReply(@{@"ok": @NO, @"error": [NSString stringWithFormat:@"unknown op %@", request[@"op"]]});
+                    answer = @{@"ok": @NO, @"error": [NSString stringWithFormat:@"unknown op %@", request[@"op"]]};
                 }
+                NSMutableDictionary *tagged = [answer mutableCopy];
+                if ([request isKindOfClass:NSDictionary.class] && request[@"id"]) tagged[@"id"] = request[@"id"];
+                PUReply(tagged);
             }
         }
     }

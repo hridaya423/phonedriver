@@ -1,0 +1,103 @@
+//! A Simulator screen read through simio's accessibility translator renders the lines the runner's snapshot of the
+//! same screen renders, or is left to the runner (decision D156). Each pair of fixtures was captured from one screen
+//! of the iOS 26.5 Simulator on 2026-11-28: the runner's snapshot reply and simio's `tree` reply.
+
+use phonedriver_core::element::Role;
+use phonedriver_core::geometry::Size;
+use phonedriver_core::prune::prune;
+use phonedriver_core::refs::RefTable;
+use phonedriver_core::render::{Filters, Header, Rendered};
+use phonedriver_ios::axp::{self, Unfit};
+use phonedriver_ios::map;
+use serde_json::Value;
+
+const SCREEN: Size = Size { w: 402.0, h: 874.0 };
+
+fn fixture(name: &str, source: &str) -> Value {
+    let path = format!(
+        "{}/tests/fixtures/axp/{name}.{source}.json",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+}
+
+fn rendered(wire: &Value) -> (String, Vec<String>, bool) {
+    let tree = map::raw_tree(wire, SCREEN).unwrap();
+    let nodes = prune(&tree);
+    let refs = RefTable::default().assign(&tree, &nodes);
+    let windows = tree.windows.iter().map(|w| w.kind.clone()).collect();
+    let keyboard = tree.nodes.iter().any(|n| n.role == Role::Keyboard);
+    let text = Rendered::build(nodes, &refs, Header::default())
+        .text(&Filters::default())
+        .unwrap();
+    (without_refs(&text), windows, keyboard)
+}
+
+/// The runner's tree holds a list element for the keyboard screen's collection view, which has no line but takes a
+/// ref, so the numbers differ by one; the lines are what the agent reads.
+fn without_refs(text: &str) -> String {
+    text.lines()
+        .map(|l| {
+            let indent = l.len() - l.trim_start().len();
+            let rest = l.trim_start();
+            let rest = rest.strip_prefix('@').map_or(rest, |r| {
+                r.trim_start_matches(|c: char| c.is_ascii_alphanumeric())
+                    .trim_start()
+            });
+            format!("{}{rest}", &l[..indent])
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn by_axp(name: &str) -> Result<(String, Vec<String>, bool), Unfit> {
+    axp::translate(&fixture(name, "axp")).map(|t| rendered(&t.wire))
+}
+
+fn by_runner(name: &str) -> (String, Vec<String>, bool) {
+    rendered(&fixture(name, "runner"))
+}
+
+fn same(name: &str) {
+    let (axp_text, axp_windows, axp_keyboard) =
+        by_axp(name).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+    let (text, windows, keyboard) = by_runner(name);
+    assert_eq!(axp_text, text, "{name}: the lines differ");
+    assert_eq!(axp_windows, windows, "{name}: the windows differ");
+    assert_eq!(axp_keyboard, keyboard, "{name}: the keyboard differs");
+}
+
+#[test]
+fn the_testbeds_taps_tab_renders_the_same_lines_through_either_tree() {
+    same("taps");
+}
+
+#[test]
+fn the_testbeds_text_tab_with_the_keyboard_up_renders_the_same_lines_through_either_tree() {
+    same("keyboard");
+}
+
+#[test]
+fn a_permission_prompt_over_the_home_screen_renders_the_same_lines_through_either_tree() {
+    same("alert");
+}
+
+#[test]
+fn settings_is_left_to_the_runner_because_its_list_scrolls_and_the_translator_shows_no_scroll_bar()
+{
+    let Err(Unfit::Why(why)) = by_axp("settings") else {
+        panic!("settings was taken");
+    };
+    assert!(why.contains("cut off"), "{why}");
+}
+
+#[test]
+fn a_web_page_is_left_to_the_runner_because_nothing_in_it_is_in_the_tree() {
+    for name in ["safari", "web"] {
+        let t = axp::translate(&fixture(name, "axp")).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        assert!(
+            t.middle_empty,
+            "{name}: the middle of the screen is not empty"
+        );
+    }
+}
