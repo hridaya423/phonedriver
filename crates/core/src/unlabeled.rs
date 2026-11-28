@@ -1,0 +1,170 @@
+//! Controls whose snapshot line does not say what they are (decision D162).
+
+use crate::element::{Actions, Element, Ref, Role};
+use crate::render::{Rendered, shown_hint, shown_value};
+
+fn blank(text: Option<&str>) -> bool {
+    text.is_none_or(|t| t.trim().is_empty())
+}
+
+impl Rendered {
+    /// A control is unlabeled when all of these hold:
+    /// - it has a line of its own, and nothing under it has one (a container's children say what it is);
+    /// - it takes a tap or a long press, which is what `screenshot --marks` boxes, and has an area;
+    /// - its line carries no text: no label, no shown value, no shown hint, after the folds of `prune` that give a
+    ///   row the words of its children;
+    /// - its role does not already say what it is for: a switch, a checkbox, a radio button, a slider or a text
+    ///   field shows nothing in a picture that its role word does not;
+    /// - it is not part of the keyboard.
+    pub fn is_unlabeled(&self, i: usize) -> bool {
+        let e = &self.elements[i];
+        self.listed(e)
+            && e.children.is_empty()
+            && e.actions.intersects(Actions::TAP | Actions::LONG_PRESS)
+            && e.bounds.w > 0.0
+            && e.bounds.h > 0.0
+            && !matches!(
+                e.role,
+                Role::Switch
+                    | Role::Checkbox
+                    | Role::Radio
+                    | Role::Slider
+                    | Role::TextField
+                    | Role::SearchField
+                    | Role::SecureField
+            )
+            && blank(e.label.as_deref())
+            && blank(shown_value(e).as_deref())
+            && blank(shown_hint(e).as_deref())
+            && !self.in_keyboard(e.r#ref)
+    }
+
+    /// The unlabeled controls in snapshot order. With `within`, only those inside that element, which can be the
+    /// element itself. Fails with the ref when `within` names no element.
+    pub fn unlabeled(&self, within: Option<Ref>) -> Result<Vec<&Element>, Ref> {
+        let root = match within {
+            Some(r) => Some(self.index_of(r).ok_or(r)?),
+            None => None,
+        };
+        Ok((0..self.elements.len())
+            .filter(|&i| {
+                root.is_none_or(|r| i == r || self.ancestors(i).any(|a| a == r))
+                    && self.is_unlabeled(i)
+            })
+            .map(|i| &self.elements[i])
+            .collect())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::geometry::Scale;
+    use crate::raw::RawTree;
+    use crate::refs::RefTable;
+    use crate::render::{Filters, Header};
+
+    fn screen(nodes: &str) -> Rendered {
+        let json = format!(
+            r#"{{"windows":[{{"id":1,"type":"application","bounds":[0,0,400,800]}}],"nodes":[{nodes}]}}"#
+        );
+        let tree = RawTree::from_android_json(&json, Scale { density: 1.0 }).unwrap();
+        let nodes = crate::prune::prune(&tree);
+        let refs = RefTable::default().assign(&tree, &nodes);
+        Rendered::build(nodes, &refs, Header::default())
+    }
+
+    fn refs(r: &Rendered, within: Option<Ref>) -> Vec<String> {
+        r.unlabeled(within)
+            .unwrap()
+            .iter()
+            .map(|e| e.r#ref.to_string())
+            .collect()
+    }
+
+    const BAR: &str = r#"
+        {"p":-1,"w":1,"cls":"android.widget.ImageButton","b":[0,0,48,48],"f":"vVe","a":["tap"]},
+        {"p":-1,"w":1,"cls":"android.widget.ImageButton","desc":"Share","b":[60,0,108,48],"f":"vVe","a":["tap"]},
+        {"p":-1,"w":1,"cls":"android.widget.ImageButton","b":[120,0,168,48],"f":"vVe","a":["long_tap"]},
+        {"p":-1,"w":1,"cls":"android.widget.ImageView","b":[180,0,228,48],"f":"vVe"}"#;
+
+    #[test]
+    fn a_control_that_takes_a_tap_or_a_long_press_and_has_no_text_is_unlabeled() {
+        let r = screen(BAR);
+        let text = r.text(&Filters::default()).unwrap();
+        assert!(text.contains("@e1 button\n"), "{text}");
+        assert_eq!(refs(&r, None), ["e1", "e3"], "{text}");
+    }
+
+    #[test]
+    fn a_row_that_takes_its_words_from_its_children_is_not_unlabeled() {
+        let r = screen(
+            r#"{"p":-1,"w":1,"cls":"android.view.ViewGroup","b":[0,0,400,100],"f":"vVe","a":["tap"]},
+            {"p":0,"w":1,"cls":"android.widget.TextView","text":"Wi-Fi","b":[10,10,200,50],"f":"vV"},
+            {"p":-1,"w":1,"cls":"android.widget.ImageButton","b":[0,200,48,248],"f":"vVe","a":["tap"]}"#,
+        );
+        let text = r.text(&Filters::default()).unwrap();
+        assert!(text.contains(r#"button "Wi-Fi""#), "{text}");
+        assert_eq!(refs(&r, None), ["e2"], "{text}");
+    }
+
+    #[test]
+    fn a_value_or_a_hint_is_text_of_its_own() {
+        let r = screen(
+            r#"{"p":-1,"w":1,"cls":"android.widget.Button","text":"","hint":"Pick a day","b":[0,0,100,48],"f":"vVe","a":["tap"]},
+            {"p":-1,"w":1,"cls":"android.widget.Button","b":[0,60,100,108],"f":"vVe","a":["tap"]}"#,
+        );
+        assert_eq!(
+            refs(&r, None),
+            ["e2"],
+            "{}",
+            r.text(&Filters::default()).unwrap()
+        );
+    }
+
+    #[test]
+    fn a_control_whose_role_says_what_it_is_for_is_left_out() {
+        let r = screen(
+            r#"{"p":-1,"w":1,"cls":"android.widget.Switch","b":[0,0,60,40],"f":"vVecC","a":["tap"]},
+            {"p":-1,"w":1,"cls":"android.widget.CheckBox","b":[0,50,60,90],"f":"vVec","a":["tap"]},
+            {"p":-1,"w":1,"cls":"android.widget.EditText","b":[0,100,300,150],"f":"vVeE","a":["tap","set_text"]},
+            {"p":-1,"w":1,"cls":"android.widget.ImageButton","b":[0,200,48,248],"f":"vVe","a":["tap"]}"#,
+        );
+        let text = r.text(&Filters::default()).unwrap();
+        assert_eq!(refs(&r, None), ["e4"], "{text}");
+    }
+
+    #[test]
+    fn a_wrapper_with_a_line_under_it_is_a_container_and_its_child_is_the_control() {
+        let r = screen(
+            r#"{"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,400,100],"f":"vVe","a":["tap"]},
+            {"p":0,"w":1,"cls":"android.widget.ImageButton","b":[10,10,58,58],"f":"vVe","a":["tap"]},
+            {"p":0,"w":1,"cls":"android.widget.ImageButton","b":[70,10,118,58],"f":"vVe","a":["tap"]}"#,
+        );
+        let text = r.text(&Filters::default()).unwrap();
+        assert_eq!(refs(&r, None), ["e2", "e3"], "{text}");
+    }
+
+    #[test]
+    fn within_keeps_the_controls_inside_that_element() {
+        let r = screen(
+            r#"{"p":-1,"w":1,"cls":"android.widget.LinearLayout","desc":"Toolbar","b":[0,0,400,60],"f":"vV"},
+            {"p":0,"w":1,"cls":"android.widget.ImageButton","b":[0,0,48,48],"f":"vVe","a":["tap"]},
+            {"p":0,"w":1,"cls":"android.widget.ImageButton","b":[60,0,108,48],"f":"vVe","a":["tap"]},
+            {"p":-1,"w":1,"cls":"android.widget.ImageButton","b":[0,300,48,348],"f":"vVe","a":["tap"]}"#,
+        );
+        let text = r.text(&Filters::default()).unwrap();
+        let toolbar = r.elements[0].r#ref;
+        assert_eq!(refs(&r, None), ["e2", "e3", "e4"], "{text}");
+        assert_eq!(refs(&r, Some(toolbar)), ["e2", "e3"], "{text}");
+        assert!(r.unlabeled(Some(Ref(99))).is_err());
+    }
+
+    #[test]
+    fn a_screen_with_none_has_none() {
+        let r = screen(
+            r#"{"p":-1,"w":1,"cls":"android.widget.Button","text":"Save","b":[0,0,100,48],"f":"vVe","a":["tap"]}"#,
+        );
+        assert!(refs(&r, None).is_empty());
+    }
+}

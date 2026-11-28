@@ -1,5 +1,7 @@
 //! Set-of-marks screenshots: boxes and `eN` labels drawn on a PNG.
 
+use phonedriver_core::element::{Element, Ref};
+
 /// A box on the picture, in image pixels, with the text to print at its corner.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Mark {
@@ -69,17 +71,21 @@ impl Canvas {
     }
 
     fn label(&mut self, x: i64, y: i64, text: &str, c: [u8; 3]) {
+        self.label_at(x, y, text, c, SCALE);
+    }
+
+    fn label_at(&mut self, x: i64, y: i64, text: &str, c: [u8; 3], scale: usize) {
         let n = text.chars().count();
-        let (bw, bh) = (n * (GLYPH_W + 1) * SCALE + SCALE, (GLYPH_H + 2) * SCALE);
+        let (bw, bh) = (n * (GLYPH_W + 1) * scale + scale, (GLYPH_H + 2) * scale);
         self.fill(x, y, bw, bh, c);
         for (i, ch) in text.chars().enumerate() {
             let rows = glyph(ch);
             for (r, bits) in rows.iter().enumerate() {
                 for col in 0..GLYPH_W {
                     if bits >> (GLYPH_W - 1 - col) & 1 == 1 {
-                        let gx = x + (SCALE + i * (GLYPH_W + 1) * SCALE + col * SCALE) as i64;
-                        let gy = y + ((r + 1) * SCALE) as i64;
-                        self.fill(gx, gy, SCALE, SCALE, [255, 255, 255]);
+                        let gx = x + (scale + i * (GLYPH_W + 1) * scale + col * scale) as i64;
+                        let gy = y + ((r + 1) * scale) as i64;
+                        self.fill(gx, gy, scale, scale, [255, 255, 255]);
                     }
                 }
             }
@@ -118,6 +124,177 @@ pub fn crop(png: &[u8], x: u32, y: u32, w: u32, h: u32) -> Result<(u32, u32, Vec
         rgb.extend_from_slice(&canvas.rgb[from..from + w * 3]);
     }
     Ok((w as u32, h as u32, encode(w, h, &rgb)?))
+}
+
+/// Points of screen kept around each control in a strip.
+pub const TILE_MARGIN: f32 = 4.0;
+/// The most points a tile shows on a side. A control larger than this is shown by its middle.
+pub const TILE_CAP: u32 = 96;
+/// The width, in pixels, at which a strip starts a new row.
+pub const STRIP_WIDTH: u32 = 400;
+
+/// One control of a strip: its ref and the part of the capture that shows it, in image pixels.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Tile {
+    pub label: String,
+    pub x: u32,
+    pub y: u32,
+    pub w: u32,
+    pub h: u32,
+}
+
+/// The tile for a control with these bounds on an image of `size`, or none when no pixel of it is in the image.
+pub fn tile(label: &str, bounds: (f32, f32, f32, f32), size: (u32, u32)) -> Option<Tile> {
+    let (x, y, w, h) = bounds;
+    if w <= 0.0 || h <= 0.0 {
+        return None;
+    }
+    let left = (x - TILE_MARGIN).max(0.0).floor();
+    let top = (y - TILE_MARGIN).max(0.0).floor();
+    let right = (x + w + TILE_MARGIN).min(size.0 as f32).ceil();
+    let bottom = (y + h + TILE_MARGIN).min(size.1 as f32).ceil();
+    if x >= size.0 as f32 || y >= size.1 as f32 || x + w <= 0.0 || y + h <= 0.0 {
+        return None;
+    }
+    let side = |from: f32, to: f32| {
+        let len = to - from;
+        let cap = TILE_CAP as f32;
+        if len <= cap {
+            (from as u32, len as u32)
+        } else {
+            ((from + (len - cap) / 2.0).floor() as u32, TILE_CAP)
+        }
+    };
+    let (tx, tw) = side(left, right);
+    let (ty, th) = side(top, bottom);
+    Some(Tile {
+        label: label.to_string(),
+        x: tx,
+        y: ty,
+        w: tw,
+        h: th,
+    })
+}
+
+const FRAME: usize = 2;
+const PAD: usize = 4;
+const GAP: usize = 6;
+const LABEL_GAP: usize = 3;
+const LABEL_SCALE: usize = 3;
+
+/// A picture of the tiles side by side, each in a frame with its label to the right of it, in rows that start a
+/// new row past [`STRIP_WIDTH`]. Returns the width, height and PNG.
+pub fn strip(png: &[u8], tiles: &[Tile]) -> Result<(u32, u32, Vec<u8>), String> {
+    if tiles.is_empty() {
+        return Err("a strip needs at least one tile".into());
+    }
+    let shot = decode(png)?;
+    let cells: Vec<(usize, usize)> = tiles
+        .iter()
+        .map(|t| {
+            let label = t.label.chars().count() * (GLYPH_W + 1) * LABEL_SCALE + LABEL_SCALE;
+            (
+                t.w as usize + 2 * FRAME + LABEL_GAP + label,
+                t.h as usize + 2 * FRAME,
+            )
+        })
+        .collect();
+    let limit = STRIP_WIDTH as usize - 2 * PAD;
+    let mut rows: Vec<Vec<usize>> = Vec::new();
+    let mut used = 0;
+    for (i, (w, _)) in cells.iter().enumerate() {
+        match rows.last_mut() {
+            Some(row) if used + GAP + w <= limit => {
+                row.push(i);
+                used += GAP + w;
+            }
+            _ => {
+                rows.push(vec![i]);
+                used = *w;
+            }
+        }
+    }
+    let row_w =
+        |row: &Vec<usize>| row.iter().map(|&i| cells[i].0).sum::<usize>() + GAP * (row.len() - 1);
+    let row_h = |row: &Vec<usize>| row.iter().map(|&i| cells[i].1).max().unwrap_or(0);
+    let width = rows.iter().map(row_w).max().unwrap_or(0) + 2 * PAD;
+    let height = rows.iter().map(row_h).sum::<usize>() + GAP * (rows.len() - 1) + 2 * PAD;
+    let mut out = Canvas {
+        w: width,
+        h: height,
+        rgb: vec![255; width * height * 3],
+    };
+    let (mut y, mut n) = (PAD, 0);
+    for row in &rows {
+        let mut x = PAD;
+        for &i in row {
+            let (t, color) = (&tiles[i], COLORS[n % COLORS.len()]);
+            n += 1;
+            let (tw, th) = (t.w as usize, t.h as usize);
+            out.fill(x as i64, y as i64, tw + 2 * FRAME, th + 2 * FRAME, color);
+            for dy in 0..th {
+                let sy = t.y as usize + dy;
+                for dx in 0..tw {
+                    let sx = t.x as usize + dx;
+                    if sx < shot.w && sy < shot.h {
+                        let from = (sy * shot.w + sx) * 3;
+                        out.put(
+                            (x + FRAME + dx) as i64,
+                            (y + FRAME + dy) as i64,
+                            [shot.rgb[from], shot.rgb[from + 1], shot.rgb[from + 2]],
+                        );
+                    }
+                }
+            }
+            out.label_at(
+                (x + tw + 2 * FRAME + LABEL_GAP) as i64,
+                y as i64,
+                &t.label,
+                color,
+                LABEL_SCALE,
+            );
+            x += cells[i].0 + GAP;
+        }
+        y += row_h(row) + GAP;
+    }
+    let bytes = encode(width, height, &out.rgb)?;
+    Ok((width as u32, height as u32, bytes))
+}
+
+/// The strip of the controls `controls`, cut from the capture `png` (one pixel per point), and the refs in strip order.
+/// A control with no pixel in the picture is left out; none when that leaves nothing.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Strip {
+    pub width: u32,
+    pub height: u32,
+    pub png: Vec<u8>,
+    pub refs: Vec<Ref>,
+}
+
+pub fn unlabeled_strip(png: &[u8], controls: &[&Element]) -> Result<Option<Strip>, String> {
+    let info = png::Decoder::new(std::io::Cursor::new(png))
+        .read_info()
+        .map_err(|e| e.to_string())?
+        .info()
+        .clone();
+    let size = (info.width, info.height);
+    let (refs, tiles): (Vec<Ref>, Vec<Tile>) = controls
+        .iter()
+        .filter_map(|e| {
+            let b = e.bounds;
+            tile(&e.r#ref.to_string(), (b.x, b.y, b.w, b.h), size).map(|t| (e.r#ref, t))
+        })
+        .unzip();
+    if tiles.is_empty() {
+        return Ok(None);
+    }
+    let (width, height, png) = strip(png, &tiles)?;
+    Ok(Some(Strip {
+        width,
+        height,
+        png,
+        refs,
+    }))
 }
 
 fn decode(png: &[u8]) -> Result<Canvas, String> {
@@ -246,5 +423,124 @@ mod tests {
         }];
         assert!(draw_marks(&gray(200, 200), &marks).is_ok());
         assert!(draw_marks(b"not a png", &marks).is_err());
+    }
+
+    fn screen(w: u32, h: u32, rect: impl Fn(u32, u32) -> [u8; 3]) -> Vec<u8> {
+        let mut rgb = Vec::new();
+        for y in 0..h {
+            for x in 0..w {
+                rgb.extend_from_slice(&rect(x, y));
+            }
+        }
+        let mut out = Vec::new();
+        let mut e = png::Encoder::new(&mut out, w, h);
+        e.set_color(png::ColorType::Rgb);
+        e.set_depth(png::BitDepth::Eight);
+        e.write_header().unwrap().write_image_data(&rgb).unwrap();
+        out
+    }
+
+    #[test]
+    fn a_tile_is_the_control_with_a_margin_cut_to_the_image() {
+        let t = tile("e3", (100.0, 50.0, 48.0, 48.0), (411, 900)).unwrap();
+        assert_eq!(
+            (t.x, t.y, t.w, t.h),
+            (96, 46, 56, 56),
+            "4 points on every side"
+        );
+        let t = tile("e3", (0.0, 0.0, 48.0, 48.0), (411, 900)).unwrap();
+        assert_eq!(
+            (t.x, t.y, t.w, t.h),
+            (0, 0, 52, 52),
+            "cut at the screen's edge"
+        );
+        let t = tile("e3", (400.0, 890.0, 40.0, 40.0), (411, 900)).unwrap();
+        assert_eq!((t.x + t.w, t.y + t.h), (411, 900), "cut at the far edge");
+        assert!(tile("e3", (500.0, 0.0, 40.0, 40.0), (411, 900)).is_none());
+        assert!(tile("e3", (10.0, 10.0, 0.0, 40.0), (411, 900)).is_none());
+    }
+
+    #[test]
+    fn a_control_larger_than_the_cap_is_shown_by_its_middle() {
+        let t = tile("e9", (0.0, 100.0, 411.0, 300.0), (411, 900)).unwrap();
+        assert_eq!((t.w, t.h), (TILE_CAP, TILE_CAP));
+        assert_eq!(
+            (t.x, t.y),
+            (411 / 2 - 48, 250 - 48),
+            "centered on the control"
+        );
+        let t = tile("e9", (380.0, 100.0, 300.0, 40.0), (411, 900)).unwrap();
+        assert!(t.x + t.w <= 411, "the window stays inside the image");
+    }
+
+    #[test]
+    fn a_strip_keeps_each_tiles_pixels_and_puts_its_label_beside_them() {
+        let shot = screen(200, 100, |x, y| [x as u8, y as u8, 7]);
+        let tiles = [
+            Tile {
+                label: "e4".into(),
+                x: 10,
+                y: 20,
+                w: 30,
+                h: 30,
+            },
+            Tile {
+                label: "e12".into(),
+                x: 100,
+                y: 40,
+                w: 20,
+                h: 40,
+            },
+        ];
+        let (w, h, out) = strip(&shot, &tiles).unwrap();
+        let (dw, dh, px) = decode(&out);
+        assert_eq!((dw, dh), (w, h));
+        let at = |x: usize, y: usize| px[(y * w as usize + x) * 3..][..3].to_vec();
+        let find = |want: [u8; 3]| {
+            (0..h as usize)
+                .flat_map(|y| (0..w as usize).map(move |x| (x, y)))
+                .find(|&(x, y)| at(x, y) == want)
+        };
+        let (x0, y0) = find([10, 20, 7]).expect("the first tile's top left pixel");
+        assert_eq!(at(x0 + 29, y0 + 29), [39, 49, 7], "and its bottom right");
+        let (x1, y1) = find([100, 40, 7]).expect("the second tile's top left pixel");
+        assert!(
+            x1 > x0 + 30 && y1 == y0 || y1 > y0 + 30,
+            "after the first, left to right"
+        );
+        assert_eq!(at(x0 - 1, y0), COLORS[0], "framed in the first color");
+        assert!(w < 200, "{w}x{h}");
+    }
+
+    #[test]
+    fn a_strip_wraps_into_rows_past_its_width() {
+        let shot = screen(300, 300, |_, _| [90, 90, 90]);
+        let tiles: Vec<Tile> = (0..12)
+            .map(|i| Tile {
+                label: format!("e{}", i + 1),
+                x: 0,
+                y: 0,
+                w: 56,
+                h: 56,
+            })
+            .collect();
+        let (w, h, _) = strip(&shot, &tiles).unwrap();
+        assert!(w <= STRIP_WIDTH, "{w}");
+        assert!(h > 56 * 2, "twelve tiles do not fit in two rows: {h}");
+        let one = strip(&shot, &tiles[..1]).unwrap();
+        assert!(one.0 < 100 && one.1 < 70, "{}x{}", one.0, one.1);
+    }
+
+    #[test]
+    fn a_strip_of_nothing_or_of_a_bad_picture_is_an_error() {
+        assert!(strip(&gray(50, 50), &[]).is_err());
+        let t = [Tile {
+            label: "e1".into(),
+            x: 0,
+            y: 0,
+            w: 10,
+            h: 10,
+        }];
+        assert!(strip(b"not a png", &t).is_err());
     }
 }

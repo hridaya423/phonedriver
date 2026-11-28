@@ -2442,3 +2442,20 @@ The same build on the emulator while its host's disk was busy, where drags moved
 **Limits.** Google publishes Linux builds for x86-64 only; elsewhere the offer is not made and the message names the system's adb package. Windows was not run. The pin needs moving when Google ships a release that matters. `devices` on a Mac with a Simulator answering hides the adb error, as before.
 
 **Rejected.** Downloading without asking, or with a flag an agent sets on its own: the terms are the person's to accept. Google's `platform-tools-latest-*.zip`: it cannot be pinned. Speaking adb's USB protocol inside phonedriver to need no adb at all: a large piece of work and a second USB stack to keep up.
+
+## D162. A strip of the unlabeled controls answers "what are these icons" in one small picture (2026-11-28)
+
+**Problem.** The snapshot is text, and text is cheap. Its one gap is a control the app gave no label: a toolbar of bare icons, a crop handle, a custom button prints as `@e14 button`, and the agent takes a whole screenshot (411x923 is about 505 image tokens at width x height / 750) to learn what three icons mean.
+
+**Definition** (`Rendered::unlabeled`, `core::unlabeled`). A control is unlabeled when all of these hold, read from the same pruned and folded elements the snapshot prints:
+- it has a line of its own and nothing under it has one, so a container is not unlabeled: its children say what it is (a wrapper around two icon buttons is not in the strip, the two buttons are);
+- it takes a tap or a long press, as `screenshot --marks` boxes it (so every ref in a strip is a ref `--marks` shows), and has an area;
+- its line carries no text: no label, no shown value and no shown hint, after `prune` has given a row the words of its children;
+- its role does not already say what it is for: a switch, checkbox, radio button, slider or text field. A picture of a toggle or an empty box shows what its role word shows. The first draft of this definition read "takes a tap, a long press or text" and counted them; on a Settings screen that would have put every unlabeled switch under a labeled row into the strip and the hint;
+- it is not part of the keyboard.
+
+**The picture** (`phonedriver-video::marks::{tile, strip, unlabeled_strip}`). Each control is cut from one capture: its bounds with 4 points around them (`TILE_MARGIN`, half of D121's 8 because a row of icons sits closer together than rows of a list), cut to the screen. A side over 96 points (`TILE_CAP`: a 48 dp icon button with its margin is 56) is cut to the 96 points in the middle of it, so a clickable container the size of the screen cannot make the strip large. Tiles go left to right in snapshot order, each in a 2 px frame and each with its ref to the right of the frame, drawn at three times the 3x5 font (about 9x15 px a glyph: a ref that is read wrong sends the next tap to another control), never over the icon. A new row starts when the next tile would end past 400 px: the picture is then never wider than the phones it comes from, and cost is the area, so rows add only what their gaps and a ragged last row add. Frames and labels cycle the six colors of `--marks`.
+
+**Evidence** (win-pc, `-p phonedriver-core --lib unlabeled`: 7 tests, red against a stub that returned false: `6 failed`; `-p phonedriver-video`: 8 marks tests, red against a stub: `4 failed`, and `--test all strip`: 2 tests). The golden `crates/video/tests/fixtures/strip_testbed_taps.png` is seven controls of the captured testbed screen (`testbed_taps.png`): 377x242 px, I looked at it, and every ref beside a frame is the ref of the control inside it. None of the captured Android fixtures has an unlabeled control by this definition except `honor_wikipedia_main` (two); the live proof is in progress.md.
+
+**Limits.** At one pixel per point a 24 dp icon is 24 pixels: the strip saves bytes and image tokens, it does not zoom. A control drawn under another one is shown with what covers it, as it is in the capture. A control the app labeled wrongly is not unlabeled.

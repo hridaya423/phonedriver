@@ -161,7 +161,7 @@ impl Rendered {
     }
 
     /// The element is a keyboard or one of its keys (an iOS keyboard is part of the app's tree).
-    fn in_keyboard(&self, r: Ref) -> bool {
+    pub(crate) fn in_keyboard(&self, r: Ref) -> bool {
         let mut at = self.index_of(r);
         while let Some(i) = at {
             if self.elements[i].role == Role::Keyboard {
@@ -271,7 +271,7 @@ impl Rendered {
         })
     }
 
-    fn ancestors(&self, i: usize) -> impl Iterator<Item = usize> + '_ {
+    pub(crate) fn ancestors(&self, i: usize) -> impl Iterator<Item = usize> + '_ {
         std::iter::successors(self.parents[i], |&p| self.parents[p])
     }
 

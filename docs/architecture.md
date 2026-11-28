@@ -171,6 +171,8 @@ Approval guard (decision D27, `daemon::guard`): a tap, or a `type --submit` into
 
 Filters: `--interactive` (only nodes with actions), `--within @eN`, `--max-lines N` (summarizes the rest as `… N more`).
 
+Unlabeled controls (D162, `core::unlabeled`): a control that takes a tap or a long press, has no line under it, has no label, shown value or shown hint after the folds above, and is not a switch, checkbox, radio button, slider or text field (the role word already says what those are for) has a line that does not say what it is. `Rendered::unlabeled(within)` lists them in snapshot order; `screenshot --unlabeled` (10.1) shows them as one strip.
+
 Golden tests (`insta`) render fixture trees captured from real devices in Phases 2 and 5.
 
 ### 4.5 Diff
