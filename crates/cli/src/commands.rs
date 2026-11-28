@@ -91,6 +91,9 @@ pub struct Cli {
     /// How long to wait for an action's first visible change, in milliseconds (default 500).
     #[arg(long, global = true)]
     expect_change: Option<u64>,
+    /// A standing order for this command, repeatable: `dismiss:"No thanks"` taps the control with exactly that label when it interrupts (a dialog, a sheet, a system alert, the first screen of a launch); `alerts:allow`, `alerts:deny` or `alerts:stop` says what to do with a permission alert. Each is named in the reply. `phonedriver expect` keeps orders for the session.
+    #[arg(long, global = true, action = clap::ArgAction::Append, value_name = "ORDER")]
+    expect: Vec<String>,
     /// Use a device that another session holds the lease on.
     #[arg(long, global = true)]
     share: bool,
@@ -158,6 +161,12 @@ const UNUSED_GLOBALS: &[(&str, &[&str])] = &[
     ("ios", ALL_GLOBALS),
 ];
 
+/// The commands an action goes through: only they take `--expect`.
+const TAKES_EXPECT: &[&str] = &[
+    "tap", "gesture", "drag", "pinch", "launch", "open", "swipe", "scroll", "type", "clear",
+    "press", "back", "home", "batch", "replay",
+];
+
 const ALL_GLOBALS: &[&str] = &[
     "device",
     "session",
@@ -173,6 +182,7 @@ fn ignored_here(id: &'static str) -> clap::Arg {
     let long: &'static str = match id {
         "no_settle" => "no-settle",
         "expect_change" => "expect-change",
+        "expect" => "expect",
         "device" => "device",
         "session" => "session",
         "json" => "json",
@@ -184,6 +194,7 @@ fn ignored_here(id: &'static str) -> clap::Arg {
     match id {
         "json" | "no_settle" | "share" => arg.action(clap::ArgAction::SetTrue),
         "display" => arg.num_args(1).value_parser(["main", "hidden"]),
+        "expect" => arg.num_args(1).action(clap::ArgAction::Append),
         _ => arg.num_args(1),
     }
 }
@@ -202,6 +213,14 @@ pub fn command() -> clap::Command {
         if cmd.find_subcommand(verb).is_some() {
             cmd = cmd.mut_subcommand(*verb, |s| without_globals(s, unused));
         }
+    }
+    let names: Vec<String> = cmd
+        .get_subcommands()
+        .map(|s| s.get_name().to_string())
+        .filter(|n| !TAKES_EXPECT.contains(&n.as_str()))
+        .collect();
+    for name in names {
+        cmd = cmd.mut_subcommand(name, |s| s.arg(ignored_here("expect")));
     }
     cmd.build();
     cmd.mut_subcommands(own_options_only)
@@ -649,6 +668,16 @@ pub(crate) enum Verb {
         /// One command line per step, in quotes.
         steps: Vec<String>,
     },
+    /// Standing orders for this session: what to do about interruptions you know are coming. `expect
+    /// 'dismiss:"No thanks"' alerts:deny` sets them, `expect` lists them, `expect --clear` removes them. They apply to
+    /// every action and are named in its reply.
+    Expect {
+        /// `dismiss:"<label>"` or `alerts:allow|deny|stop`. Setting replaces the orders in force.
+        orders: Vec<String>,
+        /// Remove the session's orders.
+        #[arg(long)]
+        clear: bool,
+    },
     /// Give up this session's lease on the device.
     Release,
     /// Run the daemon in the foreground or detached; `daemon stop` ends the running one.
@@ -883,6 +912,7 @@ pub fn run(cli: Cli) -> ExitCode {
                 no_settle: cli.no_settle,
                 timeout: cli.timeout,
                 expect_change: cli.expect_change,
+                expect: cli.expect,
                 share: cli.share,
                 display: display_mode(&cli.display),
                 approval: None,
@@ -917,6 +947,8 @@ pub(crate) struct Globals {
     pub no_settle: bool,
     pub timeout: Option<u64>,
     pub expect_change: Option<u64>,
+    /// Standing orders for the call (decision D150).
+    pub expect: Vec<String>,
     pub share: bool,
     pub display: DisplayMode,
     pub approval: Option<Approval>,
@@ -1140,6 +1172,9 @@ pub(crate) async fn execute_with(
         }
         if let Some(t) = g.expect_change {
             p["expect_change_ms"] = json!(t);
+        }
+        if !g.expect.is_empty() {
+            p["expect"] = json!(g.expect);
         }
         with(p)
     };
@@ -1380,6 +1415,8 @@ pub(crate) async fn execute_with(
             let r = client.call("journal", with(json!({"keep": true}))).await?;
             let mut steps = r["steps"].as_array().cloned().unwrap_or_default();
             name_secrets(&mut steps);
+            let held = client.call("expect", json!({})).await?;
+            keep_orders(&mut steps, &held["orders"], &g.expect).map_err(Failure::Local)?;
             if !steps.is_empty() {
                 let done = steps.len();
                 if let Some((app, _)) = paths::named(&file) {
@@ -1697,6 +1734,23 @@ pub(crate) async fn execute_with(
                 None if action.as_deref() == Some("set") => "ok clipboard set".into(),
                 None => String::new(),
             })
+        }
+        Verb::Expect { orders, clear } => {
+            let params = match (clear, orders.is_empty()) {
+                (true, true) => json!({"clear": true}),
+                (false, false) => json!({"set": orders}),
+                (false, true) => json!({}),
+                (true, false) => {
+                    return Err(Failure::Local(
+                        "expect takes orders to set or --clear, not both".into(),
+                    ));
+                }
+            };
+            let r = client.call("expect", params).await?;
+            if g.json {
+                return Ok(r.to_string());
+            }
+            Ok(show_orders(&r, clear, !orders.is_empty()))
         }
         Verb::Release => {
             let r = client.call("release", with(json!({}))).await?;
@@ -2094,6 +2148,9 @@ pub(crate) async fn run_batch(
     }
     if let Some(t) = g.expect_change {
         p["expect_change_ms"] = json!(t);
+    }
+    if !g.expect.is_empty() {
+        p["expect"] = json!(g.expect);
     }
     let r = client.call("batch", p).await?;
     show_batch(&r, g.json, sent)
@@ -2716,6 +2773,7 @@ impl Replay {
         on: &Value,
         secret_field_only: Option<bool>,
         next: Option<Value>,
+        saved: &Value,
     ) -> Result<Value, Failure> {
         let typing = action["kind"] == "type";
         let submit = typing && action["submit"] == true;
@@ -2723,6 +2781,7 @@ impl Replay {
             action["submit"] = json!(false);
         }
         let mut params = act(action);
+        add_saved_orders(&mut params, saved).map_err(Failure::Local)?;
         if !on.is_null() {
             params["on"] = on.clone();
         }
@@ -2750,6 +2809,7 @@ impl Replay {
         }
         if submit {
             let mut enter = act(json!({"kind": "press", "key": "enter"}));
+            add_saved_orders(&mut enter, saved).map_err(Failure::Local)?;
             if let Some(next) = next {
                 enter["next"] = next;
             }
@@ -2851,7 +2911,16 @@ impl Replay {
                             .is_none()
                             .then(|| touched_next(self.steps.get(i + 1)))
                             .flatten();
-                        Replay::act(client, act, action, &step["on"], field_only, next).await
+                        Replay::act(
+                            client,
+                            act,
+                            action,
+                            &step["on"],
+                            field_only,
+                            next,
+                            &step["expect"],
+                        )
+                        .await
                     }
                     Err(why) => {
                         hint = Some(secret_hint(&why, i + 1, total));
@@ -3550,6 +3619,63 @@ pub(crate) fn show_setting(result: &Value, asked: &str, json: bool) -> Result<St
     Ok(out)
 }
 
+fn order_texts(list: &Value) -> Vec<String> {
+    list.as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|o| o.as_str().map(str::to_string))
+        .collect()
+}
+
+/// Writes the orders in force when a run is saved (the session's, then the save's own `--expect`) onto each action
+/// step, so a replay meets the same interruptions the same way (decision D152).
+fn keep_orders(steps: &mut [Value], session: &Value, own: &[String]) -> Result<(), String> {
+    use phonedriver_core::orders::{Order, merged};
+    let held = Order::parse_all(&order_texts(session))?;
+    let all = merged(&held, &Order::parse_all(own)?);
+    if all.is_empty() {
+        return Ok(());
+    }
+    let all: Vec<String> = all.iter().map(ToString::to_string).collect();
+    for step in steps.iter_mut().filter(|s| s["method"] == "act") {
+        step["expect"] = json!(all);
+    }
+    Ok(())
+}
+
+/// A replayed step's saved orders go before the call's own, as a session's go before a call's.
+fn add_saved_orders(params: &mut Value, saved: &Value) -> Result<(), String> {
+    use phonedriver_core::orders::{Order, merged};
+    if saved.as_array().is_none_or(Vec::is_empty) {
+        return Ok(());
+    }
+    let kept = Order::parse_all(&order_texts(saved))
+        .map_err(|why| format!("a step's saved orders are not valid: {why}"))?;
+    let call = Order::parse_all(&order_texts(&params["expect"]))?;
+    let all: Vec<String> = merged(&kept, &call)
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+    params["expect"] = json!(all);
+    Ok(())
+}
+
+fn show_orders(reply: &Value, cleared: bool, set: bool) -> String {
+    let orders: Vec<&str> = reply["orders"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    let body = orders.join("\n");
+    match (cleared, set, orders.is_empty()) {
+        (true, ..) => "ok standing orders cleared".to_string(),
+        (_, true, _) => format!("ok standing orders set ({})\n{body}", orders.len()),
+        (_, _, true) => "no standing orders".to_string(),
+        _ => body,
+    }
+}
+
 fn show_action(result: &Value, json: bool) -> Result<String, Failure> {
     if json {
         return Ok(result.to_string());
@@ -4088,6 +4214,60 @@ mod tests {
         assert_eq!(pinned.device.as_deref(), Some("android:emulator-5554"));
         let after = cli(&["phonedriver", "mcp", "--device", "android:emulator-5556"]);
         assert_eq!(after.device.as_deref(), Some("android:emulator-5556"));
+    }
+
+    #[test]
+    fn expect_is_repeatable_on_the_commands_that_act_and_the_verb_sets_orders() {
+        use clap::FromArgMatches;
+        let cli = |args: &[&str]| {
+            Cli::from_arg_matches(&command().try_get_matches_from(args).unwrap()).unwrap()
+        };
+        let launch = cli(&[
+            "phonedriver",
+            "launch",
+            "Chrome",
+            "--expect",
+            "dismiss:\"No thanks\"",
+            "--expect",
+            "alerts:deny",
+        ]);
+        assert_eq!(launch.expect, ["dismiss:\"No thanks\"", "alerts:deny"]);
+        let set = cli(&["phonedriver", "expect", "alerts:allow", "dismiss:Later"]);
+        assert!(matches!(
+            set.command,
+            Some(Verb::Expect { orders, clear: false }) if orders == ["alerts:allow", "dismiss:Later"]
+        ));
+        let clear = cli(&["phonedriver", "expect", "--clear"]);
+        assert!(matches!(
+            clear.command,
+            Some(Verb::Expect { clear: true, .. })
+        ));
+        assert!(
+            command()
+                .try_get_matches_from(["phonedriver", "snapshot", "--expect", "x"])
+                .is_ok()
+        );
+    }
+
+    #[test]
+    fn the_orders_in_force_read_as_one_per_line() {
+        let orders = json!({"orders": ["dismiss:\"No thanks\"", "alerts:deny"]});
+        assert_eq!(
+            show_orders(&orders, false, false),
+            "dismiss:\"No thanks\"\nalerts:deny"
+        );
+        assert_eq!(
+            show_orders(&orders, false, true),
+            "ok standing orders set (2)\ndismiss:\"No thanks\"\nalerts:deny"
+        );
+        assert_eq!(
+            show_orders(&json!({"orders": []}), false, false),
+            "no standing orders"
+        );
+        assert_eq!(
+            show_orders(&json!({"orders": []}), true, false),
+            "ok standing orders cleared"
+        );
     }
 
     #[test]

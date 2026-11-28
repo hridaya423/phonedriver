@@ -585,6 +585,29 @@ hint: Scrolled down to the end and back without finding it.
 
 After 6 drags on a longer list the hint names the `scroll --until` that looks further. A feed of cards as tall as the screen cannot be measured, so it stays where the look ended and the hint says `The screen is where that left it.` A full-screen pager is not dragged, and neither is anything when a label on screen is close to the text (the hint lists those instead) or the tap was sent with `--no-settle`. A step of a `batch`, a `then` path or a replay looks the same way. Decision D140.
 
+### Standing orders
+
+An agent usually knows the interruptions a cold app will bring: Chrome's "Stay signed out" and "No thanks", the notification prompt of a first launch. Left alone, each one ends a `then` chain, a `batch` or a `launch --path` at the interruption and costs a call to read and a call to dismiss. A standing order says once what to do:
+
+```
+$ phonedriver launch Chrome --expect 'dismiss:"No thanks"' --expect 'dismiss:"Stay signed out"' --expect alerts:deny
+ok launched Chrome · dismissed "Stay signed out", "No thanks" (standing orders) · new screen
+```
+
+An order is `dismiss:"<label>"` (tap the control with exactly that label) or `alerts:allow`, `alerts:deny` or `alerts:stop` (answer a system permission alert, or leave it alone, which is the default). `--expect` is repeatable and belongs to one call; `phonedriver expect 'dismiss:"No thanks"' alerts:deny` keeps orders for the session, `phonedriver expect` lists them and `phonedriver expect --clear` removes them. In MCP, `expect` is a list on `launch` and `batch`, and `keep: true` makes it the session's.
+
+An order is tapped only when the screen is an interruption the action did not ask for, and the control is in it:
+
+- a system alert, a dialog window of the app, or a sheet (iOS);
+- the first screen of a `launch` or `open`, where a first-run page is the interruption;
+- never when the next step of the batch or path wants that control: the step taps it itself.
+
+The label must equal the control's exactly (case, curly quotes and look-alike characters aside, never part of a label), and the screen must hold one such control. A label on any other screen is not tapped. There are at most three taps per action: a fourth interruption is left, and the summary ends `orders ran out after 3`. `alerts:allow` and `alerts:deny` answer Android's permission dialogs by the dialog's own buttons and an iOS alert by `Allow`, `Allow While Using App`, `Don't Allow` and the like; an alert that is not a permission request (USB debugging, an app that is not responding) is left to you.
+
+`phonedriver save` writes the orders in force (the session's, and its own `--expect`) onto each step of the file, so `replay` and `launch --path` meet the same interruptions the same way; a replay may also be given `--expect`. The dismissals themselves are not steps. Decision D152.
+
+Every tap an order makes is in the summary line, marked `(standing orders)`, and with `--json` in `dismissed`. It goes through the approval guard like any tap: a button that spends money or deletes is never tapped by an order, and the call returns the same question as a tap on it. Decisions D150 and D151.
+
 ### Saving and replaying a run
 
 `phonedriver save run.steps` writes what the session has done so far to a file, and `phonedriver replay run.steps` does it again with no model:

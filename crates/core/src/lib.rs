@@ -14,6 +14,7 @@ pub mod inject;
 pub mod network;
 pub mod notice;
 pub mod ocr;
+pub mod orders;
 pub mod prune;
 pub mod raw;
 pub mod refs;

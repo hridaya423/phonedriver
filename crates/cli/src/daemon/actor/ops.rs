@@ -487,6 +487,7 @@ impl Actor {
                 secret_field_only: false,
                 on: None,
                 next: None,
+                expect: Vec::new(),
             };
             let mut result = self.act(s, act).await?;
             result.summary = format!("opened the settings screen {screen}");

@@ -64,6 +64,13 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     }
 
     @Override
+    public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(code, permissions, results);
+        boolean granted = results.length > 0 && results[0] == android.content.pm.PackageManager.PERMISSION_GRANTED;
+        Events.emit(Events.put(Events.event("permission"), "granted", granted));
+    }
+
+    @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         notifyFrom(intent);

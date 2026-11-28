@@ -2443,6 +2443,58 @@ The same build on the emulator while its host's disk was busy, where drags moved
 
 **Rejected.** Downloading without asking, or with a flag an agent sets on its own: the terms are the person's to accept. Google's `platform-tools-latest-*.zip`: it cannot be pinned. Speaking adb's USB protocol inside phonedriver to need no adb at all: a large piece of work and a second USB stack to keep up.
 
+## D150. A standing order taps an interruption the agent named, inside the call that met it (2026-11-28)
+
+**Question.** A cold Chrome shows "Stay signed out" and "No thanks", a first launch asks for notifications. Each breaks a `then` chain, a `batch` or a `launch --path` and costs a turn to read and a turn to dismiss. Can the agent say once what to do about the ones it knows are coming?
+
+**Choice.** An order is `dismiss:"<label>"` (tap the control with exactly that label) or `alerts:allow|deny|stop` (what to do with a system alert as `core/alert.rs` defines one; `stop`, the default, is the behaviour before this). After an action settles, `phonedriver_core::orders::pick` looks at the screen. One rule fires an order: the screen holds an interruption, and a tappable, enabled control in it has a label equal to an order's label, ignoring case, typographic quotes and look-alike code points (the fold `tap "text"` uses), never a substring and never more than one control. Then phonedriver taps it, settles, looks again, and carries on as if the interruption had not been there. The interruption is, from the tree alone and on both platforms:
+
+- a system alert (`alert::find`): an Android permission or system dialog, an iOS SpringBoard alert;
+- a dialog window of the app (`header.popup`, Android draws a dialog as an inset window);
+- an element the platform calls a dialog or alert, with its descendants (an iOS sheet);
+- after a `launch` or `open`, the front application window as a whole, because a first-run page is an ordinary page of the app and the launch is the one moment it can be told from the page the agent wanted.
+
+No order fires when the front window is half inset (`front_unclear`, a page sliding in), when the next step of a chain or batch has a target and that target is in the interruption (the chain wants it), or on an ordinary screen after any other action: a label that merely appears on a page is not tapped. `alerts:allow` and `alerts:deny` answer a permission request by the button ids the Android permission controller gives (`permission_allow_button`, `permission_allow_foreground_only_button`, `permission_allow_one_time_button`, `permission_deny_button`, `permission_deny_and_dont_ask_again_button`) and, on an iOS alert, by the labels `Allow`, `Allow While Using App`, `Allow Full Access`, `Allow Once`, `Don't Allow`, `Deny`; an Android alert that is not a permission request (USB debugging, an ANR) is not answered. `alerts:stop` also keeps `dismiss` orders out of alerts.
+
+At most three taps per action; a fourth interruption leaves the screen as it is and the summary ends `· orders ran out after 3`. Each tap is named in the summary line in the order it happened: `launched Chrome · dismissed "Stay signed out", "No thanks" (standing orders)`, and in `dismissed` (`[{label, did}]`, `did` is `dismissed`, `allowed` or `denied`) of the `--json` reply and of each `batch` step. The dismissal is an ordinary tap sent through the approval guard with the consent of the call that carries the order (D27, D31): a label the guard would ask about is not tapped, and the call returns the question as an error as a tap of it would. The reply's observation is against what the agent last saw before the call, so the interruption the call dealt with never appears in it. The dismissals are not steps of `save` (D152).
+
+Orders are given per call (`expect` in the wire `act` and `batch` params) and for the session (the daemon's `expect` method: `set`, `clear`, or neither to list). A call's orders come after the session's; a call's `alerts` order replaces the session's. A bad order is refused before anything is touched.
+
+**Why.** The knowledge is the agent's or the person's before the run starts, and the cost is turns (D134). Doing it in the call that met the interruption keeps the chain whole. The launch rule is the one place the tree cannot tell a first-run page from the app's real first screen, so the label the agent named is the evidence; on any later action only a dialog, sheet or alert counts, and there the control must be inside that layer, so a same-named label on the page underneath is not reachable.
+
+**Limits.** An interruption that is a page of the app and arrives after a later action (a "turn on sync" page after a tap) is not one the tree marks, so no order fires on it; the chain stops there as before. Labels are the ones on screen: another language needs its own order. A launch of an app that is already running shows its own screen, and an order whose label is on that screen is tapped. iOS has no live proof yet.
+
+**Rejected.** Tapping a matching label anywhere on any screen (it would tap "No thanks" on a checkout the agent wanted). A substring match (`dismiss:"No"` would tap `No thanks, ever`). Letting an order skip the guard. Dismissing silently. Writing the dismissals into `save`'s steps (a replay carries the orders, D152).
+
+**Reopen if.** An agent run shows a first-run page arriving after a tap that orders could have handled with a rule as narrow as this one.
+
+## D151. Standing orders are `--expect`, the `expect` verb and one MCP argument on `launch` and `batch` (2026-11-28)
+
+**Question.** D150 fixed what an order is. How does an agent, or the person configuring it, give one, for one call and for a session, at the fewest tokens a model pays on every turn?
+
+**Choice.**
+
+- **One call.** CLI: `--expect '<order>'`, repeatable, a global option like `--timeout`, taken by `tap`, `gesture`, `drag`, `pinch`, `launch`, `open`, `swipe`, `scroll`, `type`, `clear`, `press`, `back`, `home`, `batch` and `replay` (a command that does not touch the screen ignores it). It reaches `launch --path` and every step of a `replay`, since both send each step as an `act` with the call's options. Wire: `expect: string[]` on `act` and `batch`. MCP: `expect`, a list of orders (one order as a string is taken as a list of one, as `then` is), on every tool that touches the screen.
+- **A session.** CLI: `phonedriver expect '<order>'...` replaces the orders in force, `phonedriver expect` lists them one per line, `phonedriver expect --clear` removes them. Wire: the `expect` method (`set`, `clear`, or neither), which needs no device: the daemon keeps a session's orders beside its other per-session state and merges them into the `expect` of each `act` and `batch` before the call reaches a device, so a call's own `alerts` order replaces the session's and its `dismiss` orders come after. MCP: `keep: true` beside `expect` makes the list the session's (an empty list clears it), so no new tool is added.
+- **What a model sees.** `expect` is in the schema of `launch` and `batch` only, and `keep` in `launch` only; the other tools accept both and the lean list leaves them out, since a cold start is where interruptions are and one `keep` call covers the session. The instructions gain one sentence: `Interruptions you can predict (a cold app's "No thanks", a permission prompt): give `expect` on `launch` or `batch`, with `keep` for the session; each tap it makes is named in the reply.` Added tokens, counted with `tiktoken` `cl100k_base` as a stand-in for the model's tokenizer: the sentence 49 (187 characters), and the three properties about 420 characters of `tools/list` (`mcp::the_tool_list_every_turn…` read 7,305 characters afterwards against under 6,900 before; its budget is now 7,350). At the audit's 2.6 characters per token for schemas that is about 160 more, so about 210 tokens on every turn against 2,768 for tools and instructions at the last audit (8%).
+- A `batch` step takes no `expect` of its own: the batch's orders cover every step. A step that names one is refused by name.
+
+**Why.** An order is a short string that reads the same in a shell and in JSON (`dismiss:"No thanks"`), so one grammar serves both and a model that has seen the CLI form gets the MCP form right. The daemon, not the client, holds the session's orders so the CLI, which is a new process per command, and the MCP server both see them, and so `save` and `release` can find them. Showing the argument on two tools, not eight, is what keeps the schema cost near 170 tokens; an agent that wants orders on a `tap` has the session's.
+
+**Rejected.** A separate `expect` MCP tool (a whole schema, about 120 tokens, for what one argument does). An object per order (`{dismiss: "..."}`: more tokens to say less). Orders in the environment (`PHONEDRIVER_EXPECT`): a person's default would reach every agent session including ones that should see the interruption; the session verb is the explicit form of that.
+
+**Limits.** Orders set by `phonedriver expect` are kept by the daemon for the session name (`--session`, default `default`) until `expect --clear`, `release`, or the daemon stops. The language of a label is the order's: another locale needs its own.
+
+## D152. `save` writes the orders in force into the steps, and `replay` runs them (2026-11-28)
+
+**Choice.** `save` reads the session's standing orders (the `expect` method) and merges the save command's own `--expect`, and writes the list as `"expect": [...]` on each `act` step of the file, beside `method`, `params` and `on`. The dismissals an order made are not steps: the launch that met "No thanks" is one step, as it was one call. `replay` (and so `launch --path`) sends each step's `expect` before the replay's own `--expect`, as a session's orders go before a call's, and the daemon puts the session's before both. A file with no `expect` replays as before, and one saved on a phone that showed no interruption still carries the orders, which cost nothing there. A saved order that does not parse stops the replay at that step with the reason.
+
+**Why.** A replay runs with no model, so an interruption that the live run answered with an order must be answered by the file, or the replay stops where the live run did not. Per step rather than a header line, so step numbers, `--from` and the "replay from step N" hint stay what they were. The orders in force at save time apply to every step, not those in force when each ran: a run's orders rarely change, and a per-step record would have needed a history the session does not keep.
+
+**Limits.** An order given to one call (`--expect` on a `tap`) and not kept is not saved unless `save` is given it again. A replay on a screen with an interruption the live run never met has no order for it.
+
+**Rejected.** A first line of the file holding the orders (shifts every step number). Recording each dismissal as a step (a replay without orders would then tap a button that may not be there). Reading `PHONEDRIVER_EXPECT` at replay.
+
 ## D162. A strip of the unlabeled controls answers "what are these icons" in one small picture (2026-11-28)
 
 **Problem.** The snapshot is text, and text is cheap. Its one gap is a control the app gave no label: a toolbar of bare icons, a crop handle, a custom button prints as `@e14 button`, and the agent takes a whole screenshot (411x923 is about 505 image tokens at width x height / 750) to learn what three icons mean.

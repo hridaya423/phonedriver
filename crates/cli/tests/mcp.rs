@@ -591,8 +591,8 @@ async fn the_tool_list_every_turn_re_reads_fits_a_budget_and_hides_what_agents_n
         })
         .sum();
     assert!(
-        total < 7_000,
-        "what a model reads of tools/list is {total} characters (6,371 in 0.1.7 and 7,383 before the cuts of decision D130; 6,877 with every tool since, `files` among them, and 6,971 with the sentence that names `unlabeled`, D163); every turn re-reads it, so raise this only for a tool or argument worth its cost"
+        total < 7_450,
+        "what a model reads of tools/list is {total} characters (6,371 in 0.1.7 and 7,383 before the cuts of decision D130; 6,877 with every tool since, `files` among them; 6,971 with the sentence that names `unlabeled`, D163; 7,399 with the standing orders of decision D151 too: `expect` on `launch` and `batch`, `keep` on `launch`); every turn re-reads it, so raise this only for a tool or argument worth its cost"
     );
     for t in &tools {
         let text = serde_json::to_string(&*t.input_schema).unwrap();
@@ -2341,7 +2341,7 @@ async fn a_long_call_tells_a_client_that_gave_a_progress_token_what_it_waits_for
     assert_eq!(said, [""; 0], "a call that is over at once says nothing");
 
     let (r, said) = rig
-        .call_told("wait", json!({"condition": "Zebra", "timeout_ms": 7400}))
+        .call_told("wait", json!({"condition": "Zebra", "timeout_ms": 7900}))
         .await;
     assert_eq!(r.is_error, Some(true), "{r:?}");
     assert_eq!(

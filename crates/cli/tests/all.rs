@@ -20,6 +20,8 @@ mod dx;
 mod e2e;
 #[path = "e2e_ios.rs"]
 mod e2e_ios;
+#[path = "expect.rs"]
+mod expect;
 #[path = "support/fakes.rs"]
 mod fakes;
 #[path = "files.rs"]
