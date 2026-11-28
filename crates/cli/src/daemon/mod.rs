@@ -14,6 +14,7 @@ pub mod guard;
 pub mod ios;
 pub mod journal;
 pub mod ledger;
+pub mod notify;
 pub mod originals;
 pub mod policy;
 pub mod progress;
@@ -157,6 +158,7 @@ pub struct Daemon {
     traces: Traces,
     told: Mutex<HashMap<String, String>>,
     secrets: Arc<secrets::Secrets>,
+    notifier: Arc<notify::Notifier>,
     ledger: Arc<ledger::Ledger>,
     scope: Option<Arc<AppScope>>,
     agents: Mutex<std::collections::HashSet<String>>,
@@ -210,12 +212,23 @@ impl Daemon {
             actors: Mutex::default(),
             told: Mutex::default(),
             secrets: Arc::default(),
+            notifier: Arc::default(),
             agents: Mutex::default(),
             connections: AtomicUsize::new(0),
             greeted: AtomicUsize::new(0),
             last_activity: Mutex::new(Instant::now()),
             stop: Notify::new(),
         })
+    }
+
+    /// Raises a notification through `sink` instead of nothing: for a test.
+    pub fn notify_with(&self, sink: impl Fn(&notify::Notice) + Send + Sync + 'static) {
+        self.notifier.to(sink);
+    }
+
+    /// Raises them through the system's own tool: what `phonedriver daemon` does.
+    pub fn notify_on_the_desktop(&self) {
+        self.notifier.to_the_desktop();
     }
 
     pub fn shutdown(&self) {
@@ -590,7 +603,44 @@ impl Daemon {
             .await
             .map_err(|_| Error::Crashed { id: id.to_string() })?;
         let _ = PHASES.try_with(|p| p.borrow_mut().extend(phases));
+        self.note(id, &result);
         result
+    }
+
+    /// Tells the person when a call ended in a state only they can leave, and forgets what the device needed once it
+    /// answers. It never waits: the lookup of the device's name and the system's tool run apart from the call.
+    fn note(&self, id: &str, result: &Result<Value, Error>) {
+        let (need, what) = match result {
+            Ok(_) => return self.notifier.clear(id),
+            Err(Error::NeedsUser { action }) => {
+                (action.message(), notify::first_sentence(&action.hint()))
+            }
+            Err(Error::NeedsApproval {
+                label,
+                category,
+                app,
+                ..
+            }) => (
+                format!("approval {label}"),
+                phonedriver_core::error::needs_approval(label, app.as_deref(), *category, &[]),
+            ),
+            Err(_) => return,
+        };
+        self.tell(id, need, what);
+    }
+
+    fn tell(&self, id: &str, need: String, what: String) {
+        let (notifier, secrets, source, id) = (
+            self.notifier.clone(),
+            self.secrets.clone(),
+            self.source.clone(),
+            id.to_string(),
+        );
+        tokio::spawn(async move {
+            let device = notify::device_name(&*source, &id).await;
+            let notice = notify::Notice::new(&device, &secrets.masked(&what));
+            notifier.raise(&id, &need, &notice);
+        });
     }
 
     /// Without a name, the devices that are off. With one (a model, any case, or an id), that device started,

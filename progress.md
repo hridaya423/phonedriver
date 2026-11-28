@@ -4060,3 +4060,9 @@ The owner passed on an AEO audit of phonedriver (an @spreadjam checklist run by 
 - **Live** (mini, empty home, `PATH=/usr/bin:/bin`, no adb server on 5037): no terminal: `warn adb not installed` with the fix, nothing asked. In a terminal through `expect`: `n` → `Nothing was downloaded.`; `y` → `installed /tmp/pdadb.L3cr/pd/platform-tools/adb`, then `ok adb server 0029 at 127.0.0.1:5037`, all within 20 s. `doctor --install-adb` in a fresh home: the offer text, `installed …`, `ok adb server`; again: `adb is already installed at …; nothing was downloaded.` The adb servers were killed and the folders removed after.
 - **Not run**: Windows and Linux (CI runs the unit tests there); `init`'s path (it calls the same `doctor::run`); the site was not rebuilt after the text changes of this entry.
 - **CI on PR #72** failed on `lint` and `test (ubuntu)`: `bench/src` called `Adb::from_env()` in four places, and my mini runs had built only `phonedriver` and `phonedriver-android`. Fixed to pass the phonedriver home. `cargo clippy --locked --workspace --all-targets -- -D warnings` on the mini: exit 0. With `testbeds/` copied this time, `--test all ocr::`: 6 passed.
+
+## 2026-11-28: `human`, task 1: the desktop notification (D164, branch `v2/human`)
+
+- **Changed**: `daemon/notify.rs` (the notice, the three system commands, `Notifier` with once-per-need), `Daemon::send` raises through it (`note`, `tell`), `phonedriver daemon` turns the desktop on, `PHONEDRIVER_NOTIFY=off`. Tests: `daemon::notify` (11, unit) and `tests/human.rs` (4, in a daemon with a fake source that is locked, and a fake screen with a `Pay €250.00` button).
+- **Red** (win-pc, `cargo test --locked -p phonedriver --lib -- daemon::notify`): `5 failed` on `not yet implemented`; `--test all -- human::` did not compile (`no method named notify_with`). **Green**: `--lib` `11 passed`, `--test all -- human::` `4 passed`.
+- **Not yet**: the live proof on the Mac mini and win-pc is task 4.

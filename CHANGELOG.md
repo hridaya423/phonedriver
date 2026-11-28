@@ -4,6 +4,7 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 ## Unreleased
 
+- **A phone that needs a person tells the desktop** (D164): a locked device, a prompt only a person answers (Trust, Developer Mode), an approval the guard holds and a `wait human` raise a notification through `osascript`, Windows PowerShell or `notify-send`, once until the device works again. `PHONEDRIVER_NOTIFY=off` turns it off; no new dependency and nothing leaves the machine.
 - **Fixed: `phonedriver ios setup` could not sign the runner for most Apple accounts** (#69, D139): every Mac built the runner as `dev.phonedriver.runner`, and Apple gives an app ID to one team, so a free Apple account got `The app identifier "dev.phonedriver.runner.xctrunner" cannot be registered to your development team because it is not available`. The runner is now signed as `dev.phonedriver.runner.<your team ID>`, with nothing to set. `PHONEDRIVER_BUNDLE_ID` names another ID. A runner built before this is built again once, and the old app stays on the device until you delete it.
 - **A failed runner build says what Xcode said** (#69): the error carries Xcode's own lines, not only the path of a log. A team with no devices yet is told to run `phonedriver ios register`.
 - **A certificate macOS refuses is no longer "no certificate"** (#69): with Apple's intermediate certificate missing from the keychain, `ios setup` said this Mac had no Apple Development certificate. It now says the certificate is there, why macOS will not sign with it, and where to get the missing one.

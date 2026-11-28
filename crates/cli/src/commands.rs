@@ -3725,6 +3725,7 @@ fn run_daemon(trace: TraceOptions) -> ExitCode {
             crate::daemon::policy::Policy::from_env(&socket::home()),
             app_scope,
         );
+        daemon.notify_on_the_desktop();
         let listener = match socket::listen(&socket::socket_path()).await {
             Ok(l) => l,
             Err(e) => {
