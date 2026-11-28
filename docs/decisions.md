@@ -2442,3 +2442,36 @@ The same build on the emulator while its host's disk was busy, where drags moved
 **Limits.** Google publishes Linux builds for x86-64 only; elsewhere the offer is not made and the message names the system's adb package. Windows was not run. The pin needs moving when Google ships a release that matters. `devices` on a Mac with a Simulator answering hides the adb error, as before.
 
 **Rejected.** Downloading without asking, or with a flag an agent sets on its own: the terms are the person's to accept. Google's `platform-tools-latest-*.zip`: it cannot be pinned. Speaking adb's USB protocol inside phonedriver to need no adb at all: a large piece of work and a second USB stack to keep up.
+
+
+## D153. Motion that was steady before an action is left out of the wait for quiet (2026-11-28)
+
+**Question.** A feed with an autoplaying video, a rotating carousel, a shimmer or a looping banner never goes quiet, so every action on it ran to the 5 s timeout and answered `settled: false`. Can the settle wait for what the action did and not for what was moving anyway?
+
+**Decision.** A tracker (`core::motion::Tracker`) sits behind the frame store and sees every frame, not only the newest one the watch channel keeps. Per thumbnail sample (one per 4 by 4 points, the grid the settle already reads) it keeps when the sample last changed, when its current run of changes began (a gap over 250 ms ends a run) and when the run before ended. When an action begins, the actor freezes what moves by itself from that history. A sample is ambient when:
+
+- it kept changing for 400 ms and changed within the last 250 ms (a video, a marquee, a spinner), or
+- it had two runs within 4 s, the last within 2 s (a shimmer or a sweep, which leaves each sample still between passes), and the samples around it that did this form a region where passes follow one another across at least 400 ms with no gap over 250 ms.
+
+Ambient samples within 2 samples of each other make one region. A region counts when its samples add up to 4,096 pt² or more, so a spinner, a caret and a switch stay with the two thresholds of 4.6, which stand. The mask is the region's samples and one sample around each, not its box: a control drawn over a video that the video does not move under is a hole in it. Up to 16 regions are kept.
+
+From the start of the action's input to the end of the call, the frames the actor feeds the detector carry only the change outside the mask, in the area and box of 4.6. The detector is not changed. Change anywhere else is read as before.
+
+**The mask gives way** to what is not the pattern, so a change made inside a region is not reported as `changed: false`:
+
+- A window event or a display change (a dialog, a menu, the keyboard, a new activity, a rotation) lifts the mask for the rest of that action. The screen then waits as it did before this decision.
+- A frame whose change inside the regions is more than twice the busiest frame of the second before the action, and at least 8 samples, counts whole. A shimmer sweeps a band, and the content that replaces it changes the region in one frame. A looping video that already changes most of its region every frame cannot show a burst.
+- A page that has just changed is not a region. Two page changes a second apart look the same sample by sample as two sweeps, so a sweep region must show passes one after another across 400 ms; a page change is one stretch of change.
+- `changed` in the reply still comes from the tree as well: a tap that changes a line in a region says so through the diff.
+
+**What is not seen.** A change that stays inside the moving samples and changes no line of the tree: a custom-drawn control translucent over a video, or a slide that replaces another slide while the carousel was already sliding. The reply then says `changed: false` and `animating:` (D155) names what was not watched, and the hint says so. A change that is only the tree, with no pixel change anywhere, is as before: the tree is read after the settle, not during it.
+
+**A skeleton that was shimmering before the action** is ambient like a video: the reply does not wait for it, and names it. When the content replaces it within the first-change window it is seen, as a burst, and the settle ends on the content once it is quiet. When the content comes later the reply says `animating:` for the skeleton's region and `wait` (which does not use the mask) ends on the content. The tree could say more (a skeleton holds no text, a video holds none either), and a rule on that would make every video without a caption wait; it is not used. A skeleton that appears after the action was not moving before it, so it is not ambient and the reply waits for it as before.
+
+**Devices that poll.** A stream whose frames come further apart than 125 ms on the median in the second before the action cannot show a pattern, and the mask stands down: the iOS Simulator and iOS 26 and older poll every 500 ms while idle, so they are read as before. After an input they poll every 75 ms for 3 s, and a pattern seen in those frames is used in the same way.
+
+**A stalled stream** is not made worse. A stream that stops delivering frames is no sample's motion (the last change must be within 250 ms), and frames the mask removes were never evidence of a stall. A bursty encoder that reads as quiet in the middle of an animation still does, as 4.6 says; the history cannot tell a stalled stream from a quiet screen, because a quiet screen also sends no changes.
+
+**Rejected.** Learning the mask continuously and applying it to every frame: a real animation that runs past 400 ms becomes ambient while it is still the effect of the tap, and the reply settles in the middle of it. The mask is frozen when the action begins. One bounding box per region (the first build): it hides a button drawn over a video. A mask for `snapshot` and `wait settled`: the testbed's flashing area (`a_flashing_area_keeps_the_screen_unsettled_until_it_ends`) must still read as unsettled there, and a person who waits for the screen to be still means still.
+
+**Measured** on the fake clock of `core::motion` (14 scripted cases; 33 ms frames): a tap beside a 96,000 pt² video settles 462 ms after the action begins, where the same frames run to the 5,000 ms timeout; a tap that changes nothing answers at 528 ms with `changed: false`; a control inside the region and a shimmer that resolves are seen. On a device: see the entry for D153 in `progress.md`.
