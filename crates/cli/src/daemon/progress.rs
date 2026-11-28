@@ -21,7 +21,7 @@ pub fn subscribe() -> broadcast::Receiver<String> {
     channel().subscribe()
 }
 
-fn say(message: String) {
+pub fn say(message: String) {
     eprintln!("{message}");
     let _ = channel().send(message);
 }

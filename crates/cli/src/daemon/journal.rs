@@ -3,7 +3,10 @@
 use serde_json::{Value, json};
 
 use super::session::Session;
-use crate::wire::{Action, ActionResult, CheckParams, OnScreen, PointJson, Target, WaitCondition};
+use crate::wire::{
+    Action, ActionResult, CheckParams, HumanCondition, OnScreen, PointJson, Target, Until,
+    WaitCondition,
+};
 use phonedriver_core::render::Rendered;
 
 impl OnScreen {
@@ -209,6 +212,13 @@ pub fn wait(condition: &WaitCondition, s: &Session) -> Value {
         WaitCondition::Vpn(v) => WaitCondition::Vpn(*v),
         WaitCondition::Log(l) => WaitCondition::Log(l.clone()),
         WaitCondition::Notification(n) => WaitCondition::Notification(n.clone()),
+        WaitCondition::Human(h) => WaitCondition::Human(HumanCondition {
+            what: h.what.clone(),
+            until: h.until.as_ref().map(|u| match u {
+                Until::Appears(t) => Until::Appears(lasting(t, s, &mut by_position)),
+                Until::Gone(t) => Until::Gone(lasting(t, s, &mut by_position)),
+            }),
+        }),
     };
     call("wait", json!({"condition": condition}))
 }

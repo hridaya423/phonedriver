@@ -1,6 +1,6 @@
 //! The CLI verbs: argument parsing, the request each one sends, and how the reply prints.
 
-use std::io::Read;
+use std::io::{IsTerminal, Read};
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -615,15 +615,21 @@ pub(crate) enum Verb {
     #[command(hide = true)]
     Home,
     /// Wait for `settled`, for a text or `@ref` to appear, for `gone:<text>` (or `gone:@ref`) to leave the screen,
-    /// for `vpn:up` or `vpn:down`, for `log:<text>` (`A|B` for either) to appear in a log line written from now on, or
-    /// for `notification:<text>`: a notification posted since this session's last action.
+    /// for `vpn:up` or `vpn:down`, for `log:<text>` (`A|B` for either) to appear in a log line written from now on,
+    /// for `notification:<text>`: a notification posted since this session's last action, or for a person:
+    /// `human:"sign in" --until "Accounts"` tells them (a notification on this computer), sends the device nothing
+    /// and ends when the text shows.
     Wait {
         /// `settled`, a text or `@ref` to appear, `gone:<text>` (or `gone:@ref`) to leave, `vpn:up`, `vpn:down`,
-        /// `log:<text>` or `notification:<text>`.
+        /// `log:<text>`, `notification:<text>` or `human:<what the person is to do>`.
         condition: String,
         /// With `log:` or `notification:`, only this app's: its name or id.
         #[arg(long)]
         app: Option<String>,
+        /// With `human:`, what ends the wait: a text or `@ref` to appear, or `gone:<text>`. Without it the wait
+        /// ends when the screen is another one and has been still for 3 s.
+        #[arg(long)]
+        until: Option<String>,
     },
     /// Read the value the screen shows for a text or `@ref` (`check Total` prints `"Total" = "€24.99"`), and fail
     /// when it is not `--equals`. It touches nothing; as a step of a batch or a saved run it stops a run whose
@@ -1295,15 +1301,29 @@ pub(crate) async fn execute_with(
             let text = compared(&before, &now, image.as_deref()).map_err(Failure::Local)?;
             masked(client, &text).await
         }
-        Verb::Wait { condition, app } => {
-            let mut p = json!({"condition": wait_condition(&condition, app.as_deref())});
+        Verb::Wait {
+            condition,
+            app,
+            until,
+        } => {
+            let mut p =
+                json!({"condition": wait_asked(&condition, app.as_deref(), until.as_deref())?});
             if let Some(t) = g.timeout {
                 p["timeout_ms"] = json!(t);
             }
             if let Some(t) = g.expect_change {
                 p["expect_change_ms"] = json!(t);
             }
-            let r = client.call("wait", with(p)).await?;
+            let asking = condition
+                .strip_prefix("human:")
+                .filter(|_| std::io::stderr().is_terminal());
+            let r = match asking {
+                Some(what) => {
+                    let total = g.timeout.unwrap_or(crate::wire::HANDOFF_TIMEOUT_MS);
+                    counting(what.trim(), total, client.call("wait", with(p))).await?
+                }
+                None => client.call("wait", with(p)).await?,
+            };
             show_action(&r, g.json)
         }
         verb @ Verb::Check { .. } => {
@@ -1779,6 +1799,55 @@ pub(crate) fn compared(
     Ok(text)
 }
 
+/// Says on a terminal how long a person has had, in one line that is rewritten each second, until `work` is done.
+async fn counting<T>(what: &str, total_ms: u64, work: impl std::future::Future<Output = T>) -> T {
+    let clock = |ms: u64| format!("{}:{:02}", ms / 60_000, ms / 1000 % 60);
+    let what: String = what.chars().filter(|c| !c.is_control()).collect();
+    let started = std::time::Instant::now();
+    let mut tick = tokio::time::interval(std::time::Duration::from_secs(1));
+    tokio::pin!(work);
+    loop {
+        tokio::select! {
+            out = &mut work => {
+                eprint!("\r\x1b[2K");
+                return out;
+            }
+            _ = tick.tick() => eprint!(
+                "\r\x1b[2K… waiting for a person: {what} ({} of {})",
+                clock(started.elapsed().as_millis() as u64),
+                clock(total_ms)
+            ),
+        }
+    }
+}
+
+fn wait_asked(condition: &str, app: Option<&str>, until: Option<&str>) -> Result<Value, Failure> {
+    if let Some(what) = condition.strip_prefix("human:") {
+        let what = what.trim();
+        if what.is_empty() {
+            return Err(Failure::Local(
+                "`human:` needs what the person is to do, as in `human:\"sign in\"`; nothing was waited for"
+                    .into(),
+            ));
+        }
+        let mut human = json!({"what": what});
+        if let Some(until) = until {
+            human["until"] = match until.strip_prefix("gone:") {
+                Some(rest) => json!({"gone": parse_target(rest)}),
+                None => json!({"appears": parse_target(until)}),
+            };
+        }
+        return Ok(json!({"human": human}));
+    }
+    if until.is_some() {
+        return Err(Failure::Local(
+            "`--until` goes with `human:`: it says what ends the person's turn; nothing was waited for"
+                .into(),
+        ));
+    }
+    Ok(wait_condition(condition, app))
+}
+
 fn wait_condition(condition: &str, app: Option<&str>) -> Value {
     if let Some(state) = condition.strip_prefix("vpn:") {
         return json!({"vpn": state});
@@ -1919,8 +1988,12 @@ pub(crate) fn step_json(verb: &Verb, secret: Option<&str>) -> Result<Value, Fail
         Verb::Press { key, .. } => json!({"kind": "press", "key": key}),
         Verb::Back => json!({"kind": "press", "key": "back"}),
         Verb::Home => json!({"kind": "press", "key": "home"}),
-        Verb::Wait { condition, app } => {
-            json!({"kind": "wait", "condition": wait_condition(condition, app.as_deref())})
+        Verb::Wait {
+            condition,
+            app,
+            until,
+        } => {
+            json!({"kind": "wait", "condition": wait_asked(condition, app.as_deref(), until.as_deref())?})
         }
         Verb::Check { .. } => {
             let mut step = check_json(verb);
@@ -2512,6 +2585,15 @@ pub(crate) fn show_saved(path: &str, steps: &[Value], over: bool) -> String {
             "\n{manual} of them need a person or a model (a secret): a replay stops there"
         ));
     }
+    let handoffs = steps
+        .iter()
+        .filter(|s| s["params"]["condition"]["human"].is_object())
+        .count();
+    if handoffs > 0 {
+        out.push_str(&format!(
+            "\n{handoffs} of them hand the phone to a person: a replay tells them and waits, and one with no terminal stops there"
+        ));
+    }
     if over {
         out.push_str(&format!(
             "\nonly the first {} steps were kept",
@@ -2662,6 +2744,9 @@ impl Replay {
                 }
                 if let Some(pattern) = c["notification"]["pattern"].as_str() {
                     return format!("wait notification:{pattern}");
+                }
+                if let Some(what) = c["human"]["what"].as_str() {
+                    return format!("wait for a person: {what}");
                 }
                 match (target(&c["appears"]), target(&c["gone"])) {
                     (appears, _) if !appears.is_empty() => format!("wait{appears}"),
@@ -2827,6 +2912,21 @@ impl Replay {
                         Err(refused(&why.message()))
                     }
                 },
+                (None, Some("wait"))
+                    if step["params"]["condition"]["human"].is_object()
+                        && !crate::client::can_ask_a_person() =>
+                {
+                    hint = Some(format!(
+                        "Run the replay in a terminal, or have the person do this by hand and replay with `--from {}`.",
+                        i + 2
+                    ));
+                    Err(refused(&format!(
+                        "a person is needed here, and this run has no terminal to ask them on: {}",
+                        step["params"]["condition"]["human"]["what"]
+                            .as_str()
+                            .unwrap_or_default()
+                    )))
+                }
                 (None, Some(method @ ("wait" | "check" | "shell" | "setting" | "app"))) => {
                     client.call(method, with(own_params(&step["params"]))).await
                 }

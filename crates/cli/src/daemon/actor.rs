@@ -216,6 +216,7 @@ pub fn spawn(
     secrets: Arc<Secrets>,
     ledger: Arc<Ledger>,
     scope: Option<Arc<AppScope>>,
+    notices: Arc<super::notify::Desk>,
 ) -> Handle {
     let (tx, rx) = mpsc::channel(32);
     let (held, seen) = watch::channel(Held::default());
@@ -248,6 +249,7 @@ pub fn spawn(
         ledger,
         settings_store: None,
         scope,
+        notices,
     };
     tokio::spawn(actor.run(rx));
     Handle {
@@ -422,6 +424,7 @@ struct Actor {
     /// record after the connection is gone.
     settings_store: Option<String>,
     scope: Option<Arc<AppScope>>,
+    notices: Arc<super::notify::Desk>,
 }
 
 macro_rules! own_app_hint {

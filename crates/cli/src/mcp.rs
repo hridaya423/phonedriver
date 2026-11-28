@@ -405,8 +405,10 @@ struct WaitArgs {
     log: Option<String>,
     /// Its text; posted since your last action.
     notification: Option<String>,
+    /// What a person is to do; `condition` shows when done.
+    human: Option<String>,
     app: Option<String>,
-    /// Default 5000.
+    /// Default 5000 (300000 with `human`).
     timeout_ms: Option<u64>,
 }
 
@@ -422,27 +424,32 @@ struct CheckArgs {
 
 impl WaitArgs {
     fn verb(self) -> Result<Verb, String> {
-        match (self.condition, self.vpn, self.log, self.notification) {
-            (Some(condition), None, None, None) => Ok(Verb::Wait {
-                condition,
+        let wait = |condition: String, app: Option<String>| Verb::Wait {
+            condition,
+            app,
+            until: None,
+        };
+        if let Some(what) = self.human {
+            if self.vpn.is_some() || self.log.is_some() || self.notification.is_some() {
+                return Err("`human` goes with `condition` only: the text that ends it".into());
+            }
+            return Ok(Verb::Wait {
+                condition: format!("human:{what}"),
                 app: None,
-            }),
+                until: self.condition,
+            });
+        }
+        match (self.condition, self.vpn, self.log, self.notification) {
+            (Some(condition), None, None, None) => Ok(wait(condition, None)),
             (None, Some(state), None, None) if matches!(state.as_str(), "up" | "down") => {
-                Ok(Verb::Wait {
-                    condition: format!("vpn:{state}"),
-                    app: None,
-                })
+                Ok(wait(format!("vpn:{state}"), None))
             }
             (None, Some(_), None, None) => Err("`vpn` is `up` or `down`".into()),
-            (None, None, Some(pattern), None) => Ok(Verb::Wait {
-                condition: format!("log:{pattern}"),
-                app: self.app,
-            }),
-            (None, None, None, Some(pattern)) => Ok(Verb::Wait {
-                condition: format!("notification:{pattern}"),
-                app: self.app,
-            }),
-            _ => Err("give one of `condition`, `vpn`, `log` or `notification`".into()),
+            (None, None, Some(pattern), None) => Ok(wait(format!("log:{pattern}"), self.app)),
+            (None, None, None, Some(pattern)) => {
+                Ok(wait(format!("notification:{pattern}"), self.app))
+            }
+            _ => Err("give one of `condition`, `vpn`, `log`, `notification` or `human`".into()),
         }
     }
 }
@@ -2135,7 +2142,7 @@ impl Mcp {
     }
 
     #[tool(
-        description = "Wait for `settled`, a text (`A|B` for either) or @ref to appear, or `gone:<text>`; or `vpn` up or down; or a `log` line (of `app`) written from now on.",
+        description = "Wait for `settled`, a text (`A|B` for either) or @ref to appear, or `gone:<text>`; or `vpn` up or down; or a `log` line (of `app`) written from now on. Or `human`: what a person is to do (password, code, captcha), until `condition` shows.",
         annotations(title = "Wait", read_only_hint = true, open_world_hint = true)
     )]
     async fn wait(&self, Parameters(a): Parameters<WaitArgs>) -> CallToolResult {
@@ -2169,11 +2176,19 @@ impl Waits {
         let (tool, what, limit) = match request.name.as_ref() {
             "wait" => (
                 "wait",
-                "the condition has not held yet",
+                if given("human").is_some() {
+                    "waiting for a person"
+                } else {
+                    "the condition has not held yet"
+                },
                 Some(
                     given("timeout_ms")
                         .and_then(serde_json::Value::as_u64)
-                        .unwrap_or(5000)
+                        .unwrap_or(if given("human").is_some() {
+                            crate::wire::HANDOFF_TIMEOUT_MS
+                        } else {
+                            5000
+                        })
                         / 1000,
                 ),
             ),

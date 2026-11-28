@@ -220,6 +220,36 @@ impl Notifier {
     }
 }
 
+/// The daemon's one place to tell a person: the notifier, the secrets to keep out of what it says, and the source
+/// that names a device. `tell` returns at once; the name is looked up and the notice raised in a task of its own.
+pub struct Desk {
+    pub notifier: Notifier,
+    secrets: std::sync::Arc<super::secrets::Secrets>,
+    source: std::sync::Arc<dyn super::DeviceSource>,
+}
+
+impl Desk {
+    pub fn new(
+        source: std::sync::Arc<dyn super::DeviceSource>,
+        secrets: std::sync::Arc<super::secrets::Secrets>,
+    ) -> std::sync::Arc<Desk> {
+        std::sync::Arc::new(Desk {
+            notifier: Notifier::default(),
+            secrets,
+            source,
+        })
+    }
+
+    pub fn tell(self: &std::sync::Arc<Self>, device: &str, need: String, what: String) {
+        let (desk, device) = (self.clone(), device.to_string());
+        tokio::spawn(async move {
+            let name = device_name(&*desk.source, &device).await;
+            let notice = Notice::new(&name, &desk.secrets.masked(&what));
+            desk.notifier.raise(&device, &need, &notice);
+        });
+    }
+}
+
 /// Starts the tool and does not wait for it: a call is never held up by a notification. A thread reaps the child.
 fn start(spec: &Spec) {
     let mut command = std::process::Command::new(spec.program);

@@ -158,7 +158,7 @@ pub struct Daemon {
     traces: Traces,
     told: Mutex<HashMap<String, String>>,
     secrets: Arc<secrets::Secrets>,
-    notifier: Arc<notify::Notifier>,
+    notices: Arc<notify::Desk>,
     ledger: Arc<ledger::Ledger>,
     scope: Option<Arc<AppScope>>,
     agents: Mutex<std::collections::HashSet<String>>,
@@ -201,8 +201,11 @@ impl Daemon {
     ) -> Arc<Daemon> {
         trace::clean_older_than(&config.home.join("tmp"), TMP_MAX_AGE);
         trace::clean_older_than(&config.home.join("traces"), TRACE_MAX_AGE);
+        let source = Arc::new(policy::Gated::new(source, policy));
+        let secrets = Arc::<secrets::Secrets>::default();
         Arc::new(Daemon {
-            source: Arc::new(policy::Gated::new(source, policy)),
+            notices: notify::Desk::new(source.clone(), secrets.clone()),
+            source,
             traces: Traces::new(config.home.join("traces"), trace),
             ledger: Arc::new(
                 ledger::Ledger::new(&config.home).with_apps_under_test(apps_under_test),
@@ -211,8 +214,7 @@ impl Daemon {
             scope: app_scope.map(Arc::new),
             actors: Mutex::default(),
             told: Mutex::default(),
-            secrets: Arc::default(),
-            notifier: Arc::default(),
+            secrets,
             agents: Mutex::default(),
             connections: AtomicUsize::new(0),
             greeted: AtomicUsize::new(0),
@@ -223,12 +225,12 @@ impl Daemon {
 
     /// Raises a notification through `sink` instead of nothing: for a test.
     pub fn notify_with(&self, sink: impl Fn(&notify::Notice) + Send + Sync + 'static) {
-        self.notifier.to(sink);
+        self.notices.notifier.to(sink);
     }
 
     /// Raises them through the system's own tool: what `phonedriver daemon` does.
     pub fn notify_on_the_desktop(&self) {
-        self.notifier.to_the_desktop();
+        self.notices.notifier.to_the_desktop();
     }
 
     pub fn shutdown(&self) {
@@ -559,6 +561,7 @@ impl Daemon {
                 self.secrets.clone(),
                 self.ledger.clone(),
                 self.scope.clone(),
+                self.notices.clone(),
             )
         };
         let mut actors = self.actors.lock().unwrap_or_else(|e| e.into_inner());
@@ -611,7 +614,7 @@ impl Daemon {
     /// answers. It never waits: the lookup of the device's name and the system's tool run apart from the call.
     fn note(&self, id: &str, result: &Result<Value, Error>) {
         let (need, what) = match result {
-            Ok(_) => return self.notifier.clear(id),
+            Ok(_) => return self.notices.notifier.clear(id),
             Err(Error::NeedsUser { action }) => {
                 (action.message(), notify::first_sentence(&action.hint()))
             }
@@ -626,21 +629,7 @@ impl Daemon {
             ),
             Err(_) => return,
         };
-        self.tell(id, need, what);
-    }
-
-    fn tell(&self, id: &str, need: String, what: String) {
-        let (notifier, secrets, source, id) = (
-            self.notifier.clone(),
-            self.secrets.clone(),
-            self.source.clone(),
-            id.to_string(),
-        );
-        tokio::spawn(async move {
-            let device = notify::device_name(&*source, &id).await;
-            let notice = notify::Notice::new(&device, &secrets.masked(&what));
-            notifier.raise(&id, &need, &notice);
-        });
+        self.notices.tell(id, need, what);
     }
 
     /// Without a name, the devices that are off. With one (a model, any case, or an id), that device started,

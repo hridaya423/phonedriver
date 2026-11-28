@@ -27,6 +27,9 @@ pub fn without_value(message: &str) -> String {
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
+/// How long `wait human` waits when the call names no time, in milliseconds.
+pub const HANDOFF_TIMEOUT_MS: u64 = 300_000;
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum Target {
@@ -234,6 +237,24 @@ pub enum WaitCondition {
     Vpn(VpnState),
     Log(LogCondition),
     Notification(NoticeCondition),
+    Human(HumanCondition),
+}
+
+/// A person is asked to do `what` on the device, and the wait ends when `until` holds, or, with none, when the
+/// screen has gone to another one and stayed still (decision D165).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct HumanCondition {
+    pub what: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until: Option<Until>,
+}
+
+/// What `wait human` waits to see, as `wait` takes it: a text or `@ref` to appear, or to be gone.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Until {
+    Appears(Target),
+    Gone(Target),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
