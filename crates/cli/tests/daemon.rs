@@ -4391,6 +4391,106 @@ async fn a_screenshot_within_an_element_is_cut_to_it_with_a_margin_and_says_wher
     assert_eq!(e.code, -32025, "{e:?}");
 }
 
+fn bar_tree() -> RawTree {
+    let json = r#"{"windows":[{"id":1,"type":"application","package":"com.example","bounds":[0,0,360,800]}],"nodes":[
+        {"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"},
+        {"p":0,"w":1,"cls":"android.widget.LinearLayout","desc":"Toolbar","b":[0,0,360,64],"f":"vV"},
+        {"p":1,"w":1,"cls":"android.widget.ImageButton","b":[8,8,56,56],"f":"vVe","a":["tap"]},
+        {"p":1,"w":1,"cls":"android.widget.ImageButton","b":[64,8,112,56],"f":"vVe","a":["tap"]},
+        {"p":0,"w":1,"cls":"android.widget.Button","text":"Save","b":[0,100,360,160],"f":"vVe","a":["tap"]},
+        {"p":0,"w":1,"cls":"android.widget.ImageButton","b":[8,300,56,348],"f":"vVe","a":["tap"]}]}"#;
+    RawTree::from_android_json(json, Scale { density: 1.0 }).unwrap()
+}
+
+fn png_size(r: &Value) -> (u32, u32) {
+    let png = base64::Engine::decode(
+        &base64::engine::general_purpose::STANDARD,
+        r["data_b64"].as_str().unwrap(),
+    )
+    .unwrap();
+    let info = png::Decoder::new(std::io::Cursor::new(png))
+        .read_info()
+        .unwrap();
+    (info.info().width, info.info().height)
+}
+
+/// D162: the controls the snapshot shows with no text, as one strip cut from one capture, read with the same tree
+/// `marks` uses, and with `within` only those inside that element.
+#[tokio::test(start_paused = true)]
+async fn an_unlabeled_screenshot_is_one_strip_of_the_controls_with_no_label() {
+    let (source, fake) =
+        FakeSource::of(FakeDevice::new(vec![bar_tree()]).with_screenshot(fake_png()));
+    let (d, _home) = daemon(source);
+    let r = ok(
+        &d,
+        "default",
+        "screenshot",
+        json!({"unlabeled": true, "inline": true}),
+    )
+    .await;
+    assert_eq!(r["unlabeled"], json!(["e2", "e3", "e5"]), "{r}");
+    assert_eq!(fake.order(), ["tree", "screenshot"]);
+    let (w, h) = png_size(&r);
+    assert_eq!(
+        (r["width"].as_u64(), r["height"].as_u64()),
+        (Some(w.into()), Some(h.into()))
+    );
+    assert!(w <= 400 && w * h < 360 * 800 / 10, "{w}x{h}");
+    assert!(r.get("origin").is_none() && r.get("marks").is_none(), "{r}");
+    assert!(std::path::Path::new(r["path"].as_str().unwrap()).is_file());
+
+    let r = ok(
+        &d,
+        "default",
+        "screenshot",
+        json!({"unlabeled": true, "within": {"text": "Toolbar"}}),
+    )
+    .await;
+    assert_eq!(r["unlabeled"], json!(["e2", "e3"]), "{r}");
+    let e = err(
+        &d,
+        "default",
+        "screenshot",
+        json!({"unlabeled": true, "within": {"point": {"x": 5, "y": 5}}}),
+    )
+    .await;
+    assert_eq!(e.code, -32025, "{e:?}");
+    let e = err(
+        &d,
+        "default",
+        "screenshot",
+        json!({"unlabeled": true, "marks": true}),
+    )
+    .await;
+    assert_eq!(e.code, -32025, "{e:?}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn with_no_unlabeled_control_there_is_no_picture_and_no_capture() {
+    let (source, fake) =
+        FakeSource::of(FakeDevice::new(vec![tree(&["One", "Two"])]).with_screenshot(fake_png()));
+    let (d, _home) = daemon(source);
+    let r = ok(
+        &d,
+        "default",
+        "screenshot",
+        json!({"unlabeled": true, "inline": true}),
+    )
+    .await;
+    assert_eq!(r["unlabeled"], json!([]), "{r}");
+    assert_eq!(r["path"], "", "{r}");
+    assert!(r.get("data_b64").is_none(), "{r}");
+    assert_eq!(fake.order(), ["tree"], "nothing was captured");
+    let r = ok(
+        &d,
+        "default",
+        "screenshot",
+        json!({"unlabeled": true, "within": {"text": "One"}}),
+    )
+    .await;
+    assert_eq!(r["unlabeled"], json!([]), "{r}");
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_screenshot_whose_stream_was_gone_reconnects_once_and_answers() {
     let (source, fake) =

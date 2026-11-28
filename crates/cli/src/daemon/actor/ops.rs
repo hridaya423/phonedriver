@@ -1019,8 +1019,13 @@ impl Actor {
             Op::Screenshot,
             "this device has no screen capture",
         )?;
+        if p.unlabeled && p.marks {
+            return Err(Error::Refused {
+                detail: "`unlabeled` is a picture of its own: leave `marks` out".into(),
+            });
+        }
         let device = self.device()?;
-        let now = if p.marks || p.within.is_some() {
+        let now = if p.marks || p.within.is_some() || p.unlabeled {
             Some(self.fresh(s).await?)
         } else {
             None
@@ -1037,6 +1042,20 @@ impl Actor {
             }
             _ => None,
         };
+        let controls: Option<Vec<Element>> = match (p.unlabeled, &now) {
+            (true, Some(now)) => {
+                let root = part.map(|(r, _)| r);
+                let found = now.unlabeled(root).map_err(|r| Error::Refused {
+                    detail: format!("@{r} is not on the screen"),
+                })?;
+                if found.is_empty() {
+                    return Ok(no_picture());
+                }
+                Some(found.into_iter().cloned().collect())
+            }
+            _ => None,
+        };
+        let part = part.filter(|_| !p.unlabeled);
         let shot = device.screenshot(Quality(100)).await;
         // Observed on GitHub's Linux runner (2026-11-24): the video stream ended, and the reconnect below ran
         // while this handle still held the old control connection open, so the agent kept the lane and
@@ -1052,6 +1071,26 @@ impl Actor {
             }
             shot => shot?,
         };
+        let mut strip_refs = None;
+        if let Some(controls) = controls {
+            let png = std::mem::take(&mut image.bytes);
+            let strip = tokio::task::spawn_blocking(move || {
+                let shown: Vec<&Element> = controls.iter().collect();
+                phonedriver_video::marks::unlabeled_strip(&png, &shown)
+            })
+            .await
+            .map_err(|e| Error::Transport {
+                detail: format!("the strip task failed: {e}"),
+            })?
+            .map_err(|detail| Error::Transport {
+                detail: format!("cannot make the strip: {detail}"),
+            })?;
+            let Some(strip) = strip else {
+                return Ok(no_picture());
+            };
+            (image.width, image.height, image.bytes) = (strip.width, strip.height, strip.png);
+            strip_refs = Some(strip.refs);
+        }
         let mut origin = None;
         let part = match part {
             Some((r, b)) => {
@@ -1149,8 +1188,9 @@ impl Actor {
             data_b64: inline
                 .then(|| base64::engine::general_purpose::STANDARD.encode(&image.bytes)),
             marks: marked,
-            status_bar: status_bar.filter(|_| origin.is_none()),
+            status_bar: status_bar.filter(|_| origin.is_none() && strip_refs.is_none()),
             origin,
+            unlabeled: strip_refs,
         })
     }
 
@@ -1223,5 +1263,20 @@ impl Actor {
             partial: left != right,
         };
         Rendered::build(nodes, &refs, header)
+    }
+}
+
+/// The reply of an `unlabeled` screenshot of a screen with nothing to show: no capture, no file, no image.
+fn no_picture() -> ScreenshotResult {
+    ScreenshotResult {
+        path: String::new(),
+        width: 0,
+        height: 0,
+        scale: 1.0,
+        data_b64: None,
+        marks: None,
+        status_bar: None,
+        origin: None,
+        unlabeled: Some(Vec::new()),
     }
 }

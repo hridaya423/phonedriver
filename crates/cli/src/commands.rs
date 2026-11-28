@@ -270,9 +270,14 @@ pub(crate) enum Verb {
         #[arg(long)]
         marks: bool,
         /// Only this element (`@ref` or its text) with 8 points around it. The output says the screen point of the
-        /// picture's top left: add it to a pixel of the picture to get the point to tap.
+        /// picture's top left: add it to a pixel of the picture to get the point to tap. With `--unlabeled`, only
+        /// the unlabeled controls inside it.
         #[arg(long, value_name = "TARGET")]
         within: Option<String>,
+        /// One small picture of just the controls the snapshot shows with no text, side by side, each with its ref
+        /// beside it. With none on screen, no picture is taken.
+        #[arg(long, conflicts_with = "marks")]
+        unlabeled: bool,
     },
     /// Tap `@ref`, `x,y` in points, or the element with this text.
     Tap {
@@ -1242,9 +1247,10 @@ pub(crate) async fn execute_with(
             output,
             marks,
             within,
+            unlabeled,
         } => {
             let output = output.or(file);
-            let mut params = json!({"marks": marks});
+            let mut params = json!({"marks": marks, "unlabeled": unlabeled});
             if let Some(w) = &within {
                 params["within"] = parse_target(w);
             }
@@ -1269,6 +1275,9 @@ pub(crate) async fn execute_with(
             };
             if g.json {
                 return Ok(result.to_string());
+            }
+            if let Some(refs) = &shot.unlabeled {
+                return Ok(unlabeled_reply(refs, &shot, &path));
             }
             let mut line = format!("{path} {}x{}", shot.width, shot.height);
             if let Some(o) = shot.origin {
@@ -1743,6 +1752,28 @@ fn stage(file: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
     staged.write_all(bytes)?;
     staged.persist(file).map(drop).map_err(|e| e.error)
 }
+
+/// The reply to `screenshot --unlabeled`: how many controls, the strip's size and file, then their refs in the
+/// strip's order. With none there is no file.
+fn unlabeled_reply(
+    refs: &[phonedriver_core::element::Ref],
+    shot: &ScreenshotResult,
+    path: &str,
+) -> String {
+    if refs.is_empty() {
+        return format!("ok {NO_UNLABELED}");
+    }
+    let list: Vec<String> = refs.iter().map(ToString::to_string).collect();
+    format!(
+        "ok {} · {}x{} px · {path}\n{}",
+        plural(refs.len() as u64, "unlabeled control"),
+        shot.width,
+        shot.height,
+        list.join(" ")
+    )
+}
+
+pub(crate) const NO_UNLABELED: &str = "no unlabeled controls on this screen";
 
 /// `text` with every secret the daemon remembers masked: for text this process made from what the screen shows, such
 /// as the words a comparison read from a screenshot (decision D105).
@@ -3976,6 +4007,52 @@ mod tests {
         );
         let help = command().render_help().to_string();
         assert!(!help.contains("\n  back"), "{help}");
+    }
+
+    #[test]
+    fn an_unlabeled_screenshot_takes_within_and_not_marks_and_replies_in_one_block() {
+        let Some(Verb::Screenshot {
+            unlabeled, within, ..
+        }) = Cli::try_parse_from([
+            "phonedriver",
+            "screenshot",
+            "--unlabeled",
+            "--within",
+            "@e3",
+        ])
+        .unwrap()
+        .command
+        else {
+            panic!("a screenshot");
+        };
+        assert!(unlabeled && within.as_deref() == Some("@e3"));
+        assert!(
+            Cli::try_parse_from(["phonedriver", "screenshot", "--unlabeled", "--marks"]).is_err()
+        );
+        let shot = ScreenshotResult {
+            path: String::new(),
+            width: 196,
+            height: 72,
+            scale: 1.0,
+            data_b64: None,
+            marks: None,
+            status_bar: None,
+            origin: None,
+            unlabeled: None,
+        };
+        let refs = [14, 15, 19].map(phonedriver_core::element::Ref);
+        assert_eq!(
+            unlabeled_reply(&refs, &shot, "/tmp/01J.png"),
+            "ok 3 unlabeled controls · 196x72 px · /tmp/01J.png\ne14 e15 e19"
+        );
+        assert_eq!(
+            unlabeled_reply(&refs[..1], &shot, "/tmp/01J.png"),
+            "ok 1 unlabeled control · 196x72 px · /tmp/01J.png\ne14"
+        );
+        assert_eq!(
+            unlabeled_reply(&[], &shot, ""),
+            "ok no unlabeled controls on this screen"
+        );
     }
 
     #[test]

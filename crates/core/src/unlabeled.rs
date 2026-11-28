@@ -167,4 +167,51 @@ mod tests {
         );
         assert!(refs(&r, None).is_empty());
     }
+
+    #[test]
+    fn a_snapshot_says_once_how_many_controls_have_no_label_and_names_the_flag() {
+        let r = screen(BAR);
+        let text = r.text(&Filters::default()).unwrap();
+        assert!(
+            text.ends_with(
+                "\nhint: 2 controls with no label: `phonedriver screenshot --unlabeled` shows them"
+            ),
+            "{text}"
+        );
+        assert_eq!(text.matches("hint:").count(), 1, "{text}");
+        let one = screen(
+            r#"{"p":-1,"w":1,"cls":"android.widget.ImageButton","b":[0,0,48,48],"f":"vVe","a":["tap"]}"#,
+        );
+        let text = one.text(&Filters::default()).unwrap();
+        assert!(text.contains("hint: 1 control with no label:"), "{text}");
+    }
+
+    #[test]
+    fn a_snapshot_with_none_has_no_hint_and_a_filtered_one_counts_what_it_shows() {
+        let text = screen(
+            r#"{"p":-1,"w":1,"cls":"android.widget.Button","text":"Save","b":[0,0,100,48],"f":"vVe","a":["tap"]}"#,
+        )
+        .text(&Filters::default())
+        .unwrap();
+        assert!(!text.contains("hint"), "{text}");
+        let r = screen(
+            r#"{"p":-1,"w":1,"cls":"android.widget.LinearLayout","desc":"Toolbar","b":[0,0,400,60],"f":"vV"},
+            {"p":0,"w":1,"cls":"android.widget.ImageButton","b":[0,0,48,48],"f":"vVe","a":["tap"]},
+            {"p":0,"w":1,"cls":"android.widget.ImageButton","b":[60,0,108,48],"f":"vVe","a":["tap"]},
+            {"p":-1,"w":1,"cls":"android.widget.ImageButton","b":[0,300,48,348],"f":"vVe","a":["tap"]}"#,
+        );
+        let toolbar = r.elements[0].r#ref;
+        let within = Filters {
+            within: Some(toolbar),
+            ..Filters::default()
+        };
+        let text = r.text(&within).unwrap();
+        assert!(text.contains("hint: 2 controls with no label:"), "{text}");
+        let capped = Filters {
+            max_lines: Some(2),
+            ..Filters::default()
+        };
+        let text = r.text(&capped).unwrap();
+        assert!(text.contains("hint: 1 control with no label:"), "{text}");
+    }
 }

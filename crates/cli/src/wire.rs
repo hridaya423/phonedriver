@@ -357,9 +357,14 @@ pub struct DeviceEntry {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ScreenshotResult {
+    /// Empty when there is no picture: an `unlabeled` screenshot of a screen with no unlabeled controls.
+    #[serde(default)]
     pub path: String,
+    #[serde(default)]
     pub width: u32,
+    #[serde(default)]
     pub height: u32,
+    #[serde(default)]
     pub scale: f32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub data_b64: Option<String>,
@@ -373,6 +378,9 @@ pub struct ScreenshotResult {
     /// `px,py` of it is the screen point `origin.x + px / scale`, `origin.y + py / scale`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin: Option<PointJson>,
+    /// The refs of the controls in the strip, in strip order, when the screenshot asked for `unlabeled`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unlabeled: Option<Vec<Ref>>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -384,6 +392,9 @@ pub struct ScreenshotParams {
     /// The picture is this element with [`CROP_MARGIN`] points around it, not the whole screen.
     #[serde(default)]
     pub within: Option<Target>,
+    /// The picture is one strip of the controls that have no label, with their refs, not the screen.
+    #[serde(default)]
+    pub unlabeled: bool,
 }
 
 /// Points of screen kept around the element a screenshot is cut to, so its edge and what it touches can be seen.

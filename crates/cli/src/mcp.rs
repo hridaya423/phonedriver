@@ -186,6 +186,8 @@ struct ScreenshotArgs {
     record: Option<String>,
     /// Only this element, by @ref or text.
     within: Option<String>,
+    /// A strip of just the controls the snapshot shows with no text, each with its ref.
+    unlabeled: Option<bool>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -1108,7 +1110,7 @@ impl Mcp {
         let Some(above) = text.strip_suffix(crate::commands::EMPTY_SCREEN) else {
             return text_result(self.told.trim(success_text(text)));
         };
-        let note = match self.shot(globals, false, None).await {
+        let note = match self.shot(globals, false, None, false).await {
             Ok(ScreenshotResult {
                 data_b64: Some(data),
                 ..
@@ -1131,9 +1133,10 @@ impl Mcp {
         globals: &Globals,
         marks: bool,
         within: Option<&str>,
+        unlabeled: bool,
     ) -> Result<ScreenshotResult, Failure> {
         self.with_client(async |client| {
-            let mut params = json!({"inline": true, "marks": marks});
+            let mut params = json!({"inline": true, "marks": marks, "unlabeled": unlabeled});
             if let Some(w) = within {
                 params["within"] = crate::commands::parse_target(w);
             }
@@ -1423,6 +1426,10 @@ fn for_mcp(hint: &str) -> String {
             "`list` with a folder, such as `DCIM/Camera`, shows more of it",
         ),
         ("`phonedriver snapshot --no-settle`", "`snapshot`"),
+        (
+            "`phonedriver screenshot --unlabeled`",
+            "`screenshot` with `unlabeled`",
+        ),
         (
             "`phonedriver wait settled`",
             "`wait` with condition `settled`",
@@ -1917,11 +1924,14 @@ impl Mcp {
     }
 
     #[tool(
-        description = "Image of the screen, for what the snapshot lacks (canvas, map, photo). `marks` boxes tappable elements with @ref. `within` @ref crops to it. `compare`: what changed since your last screenshot, as text. `record` `start`, later `stop`: a video, with the actions done meanwhile (Android, Simulator).",
+        description = "Image of the screen, for what the snapshot lacks (canvas, map, photo). `marks` boxes tappable elements with @ref. `within` @ref crops to it. Controls with no text: `unlabeled` is one small strip of just them, with refs. `compare`: what changed since your last screenshot, as text. `record` `start`, later `stop`: a video, with the actions done meanwhile (Android, Simulator).",
         annotations(title = "Screenshot", read_only_hint = true, open_world_hint = true)
     )]
     async fn screenshot(&self, Parameters(a): Parameters<ScreenshotArgs>) -> CallToolResult {
         if let Some(action) = a.record {
+            if a.unlabeled == Some(true) {
+                return bad("`unlabeled` is a picture: leave `record` out");
+            }
             if !matches!(action.as_str(), "start" | "stop") {
                 return bad("`record` is `start` or `stop`");
             }
@@ -1932,15 +1942,40 @@ impl Mcp {
             return self.run(a.device, verb, None).await;
         }
         let compare = a.compare.unwrap_or(false);
+        let unlabeled = a.unlabeled.unwrap_or(false);
         let marks = a.marks.unwrap_or(false) && !compare;
         if compare && a.within.is_some() {
             return bad("`compare` is of the whole screen: leave `within` out");
         }
+        if unlabeled && (compare || a.marks.unwrap_or(false)) {
+            return bad("`unlabeled` is a picture of its own: leave `marks` and `compare` out");
+        }
         let globals = self.globals(a.device.clone());
-        let shot = match self.shot(&globals, marks, a.within.as_deref()).await {
+        let shot = match self
+            .shot(&globals, marks, a.within.as_deref(), unlabeled)
+            .await
+        {
             Ok(s) => s,
             Err(f) => return failure(&f),
         };
+        if let Some(refs) = &shot.unlabeled {
+            if refs.is_empty() {
+                return text_result(crate::commands::NO_UNLABELED.to_string());
+            }
+            let list: Vec<String> = refs.iter().map(ToString::to_string).collect();
+            let text = format!(
+                "{}: {}",
+                phonedriver_core::render::plural(refs.len() as u64, "unlabeled control"),
+                list.join(" ")
+            );
+            let Some(data) = shot.data_b64 else {
+                return bad("the daemon sent no image data");
+            };
+            return CallToolResult::success(vec![
+                ContentBlock::image(data, "image/png"),
+                ContentBlock::text(text),
+            ]);
+        }
         let Some(data) = shot.data_b64 else {
             return bad("the daemon sent no image data");
         };

@@ -20,3 +20,4 @@ app com.android.settings (Settings)
   @e26 text "[Romeo Santos @e24] [Fórmula, Vol. 1 @e25] is the debut studio album of [Romeo Santos @e27] (pictured), released on November 8, 2011. It experiments with [bachata @e31] [R&B @e32] and"
   @e35 text "[flamenco @e34] music genres. In the U.S., the album peaked at number one on the [Billboard Top Latin @e36] and [Tropical Albums @e38]"
   @e39 text "charts, and was the best-selling Latin album of 2012. It was certified three times platinum (Latin field) by the"
+hint: 2 controls with no label: `phonedriver screenshot --unlabeled` shows them

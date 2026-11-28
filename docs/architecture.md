@@ -456,7 +456,7 @@ For canvases, games, WebViews without accessibility, and CoreDevice devices with
 phonedriver devices                          list devices, tier, capabilities, leases
 phonedriver boot [name]                      start an iOS simulator or an Android virtual device that is off; without a name, list them (decisions D77, D79)
 phonedriver snapshot [--diff] [--interactive] [--within @eN] [--pixels] [--max-lines N]
-phonedriver screenshot [-o file] [--marks] [--within <target>]
+phonedriver screenshot [-o file] [--marks] [--within <target>] [--unlabeled]
 phonedriver find <text> [--role R]           refs matching text
 phonedriver tap <@ref|x,y|"text"> [--role R] [--long [ms]] [--count N]
 phonedriver type <text> [--into <target>] [--mode paste|set|keys] [--submit]
@@ -517,6 +517,8 @@ A tap that looks (decision D140): `tap` on text that resolves to nothing, on a s
 `screenshot --marks` (MCP `screenshot` with `marks`) draws a 2 px box and the `eN` label on every element that takes a tap, a long press or text, using the same fresh tree read a tap would use, so the label in the picture is the ref of the next `tap @eN`. Screenshots are one pixel per point, so element bounds are pixel coordinates. The reply says how many elements were boxed. The drawing is in `phonedriver-video::marks` (a 3x5 bitmap font, no font dependency).
 
 `screenshot --within <target>` (MCP `screenshot` with `within`, D121) is one element by ref or text, with 8 points around it, cut from the same capture (`marks::crop`). The reply carries `origin`, the screen point of the picture's top left pixel, so a pixel of the crop plus `origin` is the point for `tap x,y` (D5). Marks are drawn on the whole picture before the cut, and only for elements whose center is inside it. The app scope and secure-window rules are those of any screenshot: the capture is the same call.
+
+`screenshot --unlabeled` (MCP `screenshot` with `unlabeled`, D162, D163) is one strip of the controls `Rendered::unlabeled` lists (4.4), cut from one capture read with the same fresh tree `--marks` uses. Each control is its bounds with 4 points around them, a side over 96 points cut to its middle 96, in a 2 px frame with its ref drawn to the right of the frame (never over the icon), left to right in snapshot order; a row ends at 400 pixels. The reply is `ok 3 unlabeled controls · 196x72 px · <path>` and a line with the refs in strip order. With none there is no capture and no file: `ok no unlabeled controls on this screen`. `--within` keeps the controls inside that element and no longer crops. It is refused with `--marks`, `compare` and `record`. A snapshot that holds unlabeled controls ends with `hint: 3 controls with no label: \`phonedriver screenshot --unlabeled\` shows them`, once, counting the lines the snapshot shows.
 
 `apps notify <app> '<json>'` (`Device::push`) sends an app a push notification so its handling can be tested. The Simulator delivers it with `xcrun simctl push <udid> <bundle id> -` (the payload on standard input), after checking that it is a JSON object with an `aps` object. A physical iPhone and an Android device answer `unsupported` with the reason (D100). It is not approval-guarded, like `grant` and `clear`.
 

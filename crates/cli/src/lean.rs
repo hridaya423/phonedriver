@@ -20,7 +20,7 @@ const HIDDEN: &[(&str, &[&str])] = &[
     ("setting", &["force", "value"]),
     ("logs", &["head", "since"]),
     ("replay", &["screens", "from", "any_build"]),
-    ("screenshot", &["within"]),
+    ("screenshot", &["within", "unlabeled"]),
     ("files", &["list", "to"]),
     ("launch", &["vars"]),
 ];

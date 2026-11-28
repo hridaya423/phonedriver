@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use fakes::{OneDevice, PNG, field_tree, pixel_device, tree};
+use fakes::{OneDevice, PNG, bar_tree, field_tree, pixel_device, tree};
 use phonedriver::client::Client;
 use phonedriver::daemon::{Config, Daemon, socket};
 use phonedriver::mcp::Mcp;
@@ -149,7 +149,11 @@ async fn tools_list_is_the_tools_with_short_descriptions_and_the_cli_required_ar
     let mut required: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for t in &tools {
         let d = t.description.as_deref().unwrap_or_default();
-        let limit = if t.name == "shell" { 450 } else { 300 };
+        let limit = match t.name.as_ref() {
+            "shell" => 450,
+            "screenshot" => 400,
+            _ => 300,
+        };
         assert!(
             !d.is_empty() && d.chars().count() < limit,
             "{}: {d}",
@@ -587,8 +591,8 @@ async fn the_tool_list_every_turn_re_reads_fits_a_budget_and_hides_what_agents_n
         })
         .sum();
     assert!(
-        total < 6_900,
-        "what a model reads of tools/list is {total} characters (6,371 in 0.1.7 and 7,383 before the cuts of decision D130; 6,877 with every tool since, `files` among them); every turn re-reads it, so raise this only for a tool or argument worth its cost"
+        total < 7_000,
+        "what a model reads of tools/list is {total} characters (6,371 in 0.1.7 and 7,383 before the cuts of decision D130; 6,877 with every tool since, `files` among them, and 6,971 with the sentence that names `unlabeled`, D163); every turn re-reads it, so raise this only for a tool or argument worth its cost"
     );
     for t in &tools {
         let text = serde_json::to_string(&*t.input_schema).unwrap();
@@ -1339,6 +1343,79 @@ async fn a_screenshot_within_an_element_says_where_its_top_left_is_and_is_not_th
         texts(&r),
         ["`compare` is of the whole screen: leave `within` out"]
     );
+}
+
+fn whole_screen() -> phonedriver_core::device::Image {
+    let frame = phonedriver_video::frame_store::Frame::from_i420(
+        360,
+        800,
+        vec![128; 360 * 800],
+        vec![128; 360 * 200],
+        vec![128; 360 * 200],
+    );
+    phonedriver_core::device::Image {
+        width: 360,
+        height: 800,
+        format: phonedriver_core::device::ImageFormat::Png,
+        bytes: phonedriver_video::image::encode_png(&frame, 1.0).unwrap(),
+    }
+}
+
+/// D162: the reply is the strip and the refs in its order; a screen with none is one line and no image; the strip is
+/// not the baseline `compare` uses.
+#[tokio::test]
+async fn an_unlabeled_screenshot_is_a_strip_and_the_refs_in_its_order_and_nothing_when_there_are_none()
+ {
+    let fake = phonedriver_core::testing::FakeDevice::new(vec![bar_tree()])
+        .with_screenshot(whole_screen());
+    let rig = rig_with(Arc::new(fake)).await;
+    let r = rig.call("screenshot", json!({"unlabeled": true})).await;
+    assert_ne!(r.is_error, Some(true), "{r:?}");
+    assert_eq!(texts(&r), ["3 unlabeled controls: e2 e3 e5"]);
+    assert!(r.content.iter().any(|c| c.as_image().is_some()));
+    let r = rig
+        .call(
+            "screenshot",
+            json!({"unlabeled": true, "within": "Toolbar"}),
+        )
+        .await;
+    assert_eq!(texts(&r), ["2 unlabeled controls: e2 e3"]);
+    let r = rig.call("screenshot", json!({"compare": true})).await;
+    assert_eq!(
+        r.is_error,
+        Some(true),
+        "a strip is not what compare compares with: {r:?}"
+    );
+    for args in [
+        json!({"unlabeled": true, "marks": true}),
+        json!({"unlabeled": true, "compare": true}),
+        json!({"unlabeled": true, "record": "start"}),
+    ] {
+        let r = rig.call("screenshot", args.clone()).await;
+        assert_eq!(r.is_error, Some(true), "{args}: {r:?}");
+    }
+
+    let fake = phonedriver_core::testing::FakeDevice::new(vec![tree(&["One"])])
+        .with_screenshot(whole_screen());
+    let rig = rig_with(Arc::new(fake)).await;
+    let r = rig.call("screenshot", json!({"unlabeled": true})).await;
+    assert_ne!(r.is_error, Some(true), "{r:?}");
+    assert_eq!(texts(&r), ["no unlabeled controls on this screen"]);
+    assert!(r.content.iter().all(|c| c.as_image().is_none()), "{r:?}");
+}
+
+/// D162: the snapshot points at the strip where it has bare controls, in the words of a tool.
+#[tokio::test]
+async fn a_snapshot_with_bare_controls_points_at_the_unlabeled_argument() {
+    let rig = rig(vec![bar_tree()]).await;
+    let r = rig.call("snapshot", json!({})).await;
+    let text = texts(&r).join("\n");
+    assert!(
+        text.ends_with("hint: 3 controls with no label: `screenshot` with `unlabeled` shows them"),
+        "{text}"
+    );
+    let r = rig.call("snapshot", json!({"find": "Save"})).await;
+    assert!(!texts(&r).join("\n").contains("unlabeled"), "{r:?}");
 }
 
 /// Decision D129: files are a tool of their own. The clipboard takes no file, and a `files` call with no argument

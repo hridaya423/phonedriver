@@ -328,6 +328,18 @@ impl Rendered {
                 "\nhint: `phonedriver snapshot --within @{r}` prints @{r} whole"
             );
         }
+        let bare = lines
+            .iter()
+            .take(limit)
+            .filter(|(i, _)| self.is_unlabeled(*i))
+            .count();
+        if bare > 0 {
+            let _ = write!(
+                out,
+                "\nhint: {} with no label: `phonedriver screenshot --unlabeled` shows them",
+                plural(bare as u64, "control")
+            );
+        }
         if out.starts_with('\n') {
             out.remove(0);
         }

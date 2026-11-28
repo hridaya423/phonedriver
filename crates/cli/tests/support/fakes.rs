@@ -40,6 +40,18 @@ pub fn tree(labels: &[&str]) -> RawTree {
     RawTree::from_android_json(&json, Scale { density: 1.0 }).unwrap()
 }
 
+/// A toolbar of two bare icon buttons, a labeled button, and one more bare icon button below them.
+pub fn bar_tree() -> RawTree {
+    let json = r#"{"windows":[{"id":1,"type":"application","package":"com.example","bounds":[0,0,360,800]}],"nodes":[
+        {"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"},
+        {"p":0,"w":1,"cls":"android.widget.LinearLayout","desc":"Toolbar","b":[0,0,360,64],"f":"vV"},
+        {"p":1,"w":1,"cls":"android.widget.ImageButton","b":[8,8,56,56],"f":"vVe","a":["tap"]},
+        {"p":1,"w":1,"cls":"android.widget.ImageButton","b":[64,8,112,56],"f":"vVe","a":["tap"]},
+        {"p":0,"w":1,"cls":"android.widget.Button","text":"Save","b":[0,100,360,160],"f":"vVe","a":["tap"]},
+        {"p":0,"w":1,"cls":"android.widget.ImageButton","b":[8,300,56,348],"f":"vVe","a":["tap"]}]}"#;
+    RawTree::from_android_json(json, Scale { density: 1.0 }).unwrap()
+}
+
 pub fn field_tree(value: &str, password: bool) -> RawTree {
     let flags = if password { "vVeEFP" } else { "vVeEF" };
     let json = format!(
