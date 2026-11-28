@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Meta {
     pub name: String,
-    /// What was saved: `app` for one app's data.
+    /// What was saved: `app` for one app's data, `device` for a device's whole state.
     pub kind: String,
     pub app: Option<String>,
     pub app_name: Option<String>,
@@ -42,6 +42,11 @@ pub fn path(home: &Path, device: &str, name: &str) -> PathBuf {
 /// Where a device writes what it saves, and reads it back from.
 pub fn data(home: &Path, device: &str, name: &str) -> PathBuf {
     path(home, device, name).join("data")
+}
+
+/// What the device keeps a whole-device checkpoint as: its own names are the person's, so ours start with `pd-`.
+pub fn snapshot_name(name: &str) -> String {
+    format!("pd-{name}")
 }
 
 pub fn staging(home: &Path, device: &str, name: &str) -> PathBuf {
@@ -134,6 +139,19 @@ pub fn seconds(took: Duration) -> String {
 }
 
 impl super::Daemon {
+    /// Whether `rm` names a checkpoint that holds the device's own saved state, which the device deletes.
+    pub(super) fn keeps_device_state(
+        &self,
+        device: &str,
+        p: &crate::wire::CheckpointParams,
+    ) -> bool {
+        p.action == "rm"
+            && p.name
+                .as_deref()
+                .and_then(|name| read(&self.home, device, name))
+                .is_some_and(|m| m.kind == "device")
+    }
+
     /// `list` and `rm` read and remove files; they need no connection to the device and take no lease.
     pub(super) fn checkpoints_of(
         &self,
@@ -145,7 +163,8 @@ impl super::Daemon {
                 .into_iter()
                 .map(|m| {
                     serde_json::json!({
-                        "name": m.name, "kind": m.kind, "app": m.app_name.or(m.app),
+                        "name": m.name, "kind": m.kind,
+                        "app": m.app_name.or(m.app).unwrap_or_else(|| "the whole device".into()),
                         "saved": age(m.at_ms), "bytes": m.bytes, "size": size(m.bytes),
                     })
                 })

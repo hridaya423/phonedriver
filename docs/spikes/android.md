@@ -224,3 +224,7 @@ The process list while running shows two entries (`sh -c CLASSPATH=... app_proce
 
 **Ten rewinds in a row** (`checkpoint base --app testbed`, then each time `am force-stop`, `echo messed-N > files/state.txt`, a second file, `rewind base`): `state.txt` read `signed-in` and the second file was gone 10 of 10 times, the testbed was the window in focus each time, and the reply said `2.2 s` to `3.2 s` (median 2.7 s, host shared). The `su` way was the one used; the `run-as` way was built from its unit-tested command line and not run, because this emulator has `su`.
 
+## A-F2: the emulator's snapshots through its console (2026-11-28, Pixel_API_31, win-pc)
+
+`avd snapshot save pd-probe` answered `OK` after 2.8 s (1.7 to 1.9 s in later runs) and `avd snapshot list` showed `pd-probe 323M`; a file written after the save was gone after `avd snapshot load pd-probe` (3.9 s). The console answers both only when they are done, which is longer than the 3 s `console.rs` waited for any answer, so snapshot commands wait up to 120 s. Right after a load `adb devices` can still say `device` while a transport call fails `device offline`: the first live rewind answered `adb refused host:transport:emulator-5556: device offline` and the next call `no device "android:emulator-5556"`. Polling `echo up` through the shell until it answers (3.9 s in the run that passed, all of it the load) made the next `snapshot` work, with the app that was open at the save open again. The snapshot's `VM SIZE` is the disk it costs: 324 MB here.
+

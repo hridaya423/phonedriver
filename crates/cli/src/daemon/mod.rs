@@ -410,7 +410,9 @@ impl Daemon {
                         let p: crate::wire::CheckpointParams = rpc::params(params)?;
                         if matches!(p.action.as_str(), "list" | "rm") {
                             let id = self.resolve(common.device.as_deref()).await?;
-                            return Ok(self.checkpoints_of(&id, &p)?);
+                            if !self.keeps_device_state(&id, &p) {
+                                return Ok(self.checkpoints_of(&id, &p)?);
+                            }
                         }
                         Call::Checkpoint(p)
                     }

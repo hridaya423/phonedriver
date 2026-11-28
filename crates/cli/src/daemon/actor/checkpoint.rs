@@ -15,8 +15,21 @@ impl Actor {
         })?;
         checkpoints::valid(&name)?;
         match p.action.as_str() {
-            "save" => self.save_app_data(s, &name, p.app).await,
-            "rewind" => self.rewind_app_data(s, &name).await,
+            "save" => {
+                if p.app.is_none()
+                    && let Some(saved) = self.save_device_state(s, &name).await?
+                {
+                    return Ok(saved);
+                }
+                self.save_app_data(s, &name, p.app).await
+            }
+            "rewind" => match checkpoints::read(&self.home, &self.id, &name) {
+                Some(meta) if meta.kind == "device" => {
+                    self.rewind_device_state(s, &name, meta).await
+                }
+                _ => self.rewind_app_data(s, &name).await,
+            },
+            "rm" => self.remove_device_state(&name).await,
             other => Err(Error::Refused {
                 detail: format!("checkpoint action {other} is not save, rewind, list or rm"),
             }),
@@ -158,5 +171,112 @@ impl Actor {
             checkpoints::seconds(began.elapsed())
         );
         Ok(to_value(done))
+    }
+
+    /// The whole device saved under `name`, on a device that can (an emulator, through its console), else `None`.
+    async fn save_device_state(
+        &mut self,
+        s: &mut Session,
+        name: &str,
+    ) -> Result<Option<Value>, Error> {
+        let device = self.device()?;
+        let began = Instant::now();
+        let bytes = match device
+            .snapshot_save(&checkpoints::snapshot_name(name))
+            .await
+        {
+            Ok(bytes) => bytes.unwrap_or(0),
+            Err(Error::Unsupported { .. }) => return Ok(None),
+            Err(e) => return Err(e),
+        };
+        let staged = checkpoints::staging(&self.home, &self.id, name);
+        let _ = std::fs::remove_dir_all(&staged);
+        std::fs::create_dir_all(&staged).map_err(|e| Error::Transport {
+            detail: format!("cannot make {}: {e}", staged.display()),
+        })?;
+        checkpoints::commit(
+            &self.home,
+            &self.id,
+            &Meta {
+                name: name.into(),
+                kind: "device".into(),
+                app: None,
+                app_name: None,
+                at_ms: checkpoints::now_ms(),
+                bytes,
+            },
+        )?;
+        s.set_last(None);
+        Ok(Some(json!({
+            "ok": true,
+            "kind": "device",
+            "bytes": bytes,
+            "ms": began.elapsed().as_millis() as u64,
+            "summary": format!(
+                "checkpoint \"{name}\" · the whole device, {} · {}",
+                checkpoints::size(bytes),
+                checkpoints::seconds(began.elapsed())
+            ),
+        })))
+    }
+
+    /// Puts the whole saved state back. The device then holds what it held when the checkpoint was made: its
+    /// apps, screen and connections. Everything this daemon read from it before is dropped, and the connection is
+    /// made again.
+    async fn rewind_device_state(
+        &mut self,
+        s: &mut Session,
+        name: &str,
+        meta: Meta,
+    ) -> Result<Value, Error> {
+        if self.physical() {
+            return Err(Error::Refused {
+                detail: format!(
+                    "{} is a phone: only an emulator can put its whole state back, and a phone is the person's",
+                    self.id
+                ),
+            });
+        }
+        let display = self.live.as_ref().map(|l| l.display).unwrap_or_default();
+        let began = Instant::now();
+        self.device()?
+            .snapshot_load(&checkpoints::snapshot_name(name))
+            .await?;
+        self.live = None;
+        self.awake = None;
+        self.guard_view = None;
+        self.forget_apps();
+        s.set_last(None);
+        for other in self.sessions.values_mut() {
+            other.set_last(None);
+        }
+        self.ensure_live(display).await?;
+        let started = self.begin_action();
+        let summary = format!(
+            "rewound the whole device to \"{name}\" (saved {}, {}) · {}",
+            checkpoints::age(meta.at_ms),
+            checkpoints::size(meta.bytes),
+            checkpoints::seconds(began.elapsed())
+        );
+        let done = self
+            .finish(s, true, Config::action(), started, summary, None, None)
+            .await?;
+        Ok(to_value(done))
+    }
+
+    /// `rm` of a checkpoint that holds the device's state: the device deletes it, then the record goes.
+    async fn remove_device_state(&mut self, name: &str) -> Result<Value, Error> {
+        match checkpoints::read(&self.home, &self.id, name) {
+            Some(meta) if meta.kind == "device" => {
+                self.device()?
+                    .snapshot_delete(&checkpoints::snapshot_name(name))
+                    .await?;
+                checkpoints::remove(&self.home, &self.id, name);
+                Ok(json!({"ok": true, "summary": format!("removed the checkpoint \"{name}\"")}))
+            }
+            _ => Err(Error::Refused {
+                detail: format!("no checkpoint named \"{name}\" on {}", self.id),
+            }),
+        }
     }
 }

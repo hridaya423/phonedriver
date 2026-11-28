@@ -158,6 +158,20 @@ impl AndroidDevice {
         Ok((stream, token))
     }
 
+    /// `avd snapshot <verb> <name>` on this emulator's console (decision D161); an empty `name` is `list`.
+    async fn snapshot(&self, verb: &str, name: &str) -> Result<String> {
+        let (stream, token) = self
+            .console(
+                Op::App,
+                "only an Android emulator can save its whole state; a phone has no console",
+            )
+            .await?;
+        let name = (!name.is_empty()).then_some(name);
+        console::snapshot_on(stream, token.as_deref(), verb, name)
+            .await
+            .map_err(|detail| Error::Transport { detail })
+    }
+
     /// Touches the emulator's fingerprint sensor through its console (decision D63).
     async fn touch_sensor(&self, finger: u32) -> Result<()> {
         let (stream, token) = self
@@ -807,6 +821,45 @@ impl Device for AndroidDevice {
             }
         }
         Ok(())
+    }
+
+    async fn snapshot_save(&self, name: &str) -> Result<Option<u64>> {
+        self.snapshot("save", name).await?;
+        Ok(self
+            .snapshot("list", "")
+            .await
+            .ok()
+            .and_then(|list| console::snapshot_size(&list, name)))
+    }
+
+    async fn snapshot_load(&self, name: &str) -> Result<()> {
+        self.snapshot("load", name).await?;
+        // Observed on the API 31 emulator: the console answers OK and adb then reports the device offline for
+        // a few seconds (`adb refused host:transport:emulator-5556: device offline`).
+        let began = std::time::Instant::now();
+        loop {
+            let up = self
+                .adb
+                .shell(&self.serial, "echo up")
+                .await
+                .is_ok_and(|out| out.stdout_text().trim() == "up");
+            if up {
+                return Ok(());
+            }
+            if began.elapsed() > std::time::Duration::from_secs(60) {
+                return Err(Error::Transport {
+                    detail: format!(
+                        "{} did not come back within 60 s of loading its saved state",
+                        self.serial
+                    ),
+                });
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+        }
+    }
+
+    async fn snapshot_delete(&self, name: &str) -> Result<()> {
+        self.snapshot("delete", name).await.map(drop)
     }
 
     async fn app_data_save(&self, app: &AppId, dest: &std::path::Path) -> Result<u64> {

@@ -248,9 +248,10 @@ pub(crate) enum Verb {
         #[arg(long)]
         all: bool,
     },
-    /// Save one app's data under a name, or list (`checkpoint list`) or delete (`checkpoint rm <name>`) the saved
-    /// ones: `phonedriver checkpoint signed-in --app Shop`. The app is stopped while its data is copied, then started
-    /// again. `--app` defaults to the app in front. `rewind <name>` puts the data back.
+    /// Save a moment under a name, or list (`checkpoint list`) or delete (`checkpoint rm <name>`) the saved ones.
+    /// `phonedriver checkpoint signed-in --app Shop` saves that app's data: the app is stopped while its data is
+    /// copied, then started again. Without `--app`, an Android emulator saves its whole state (disk, memory and
+    /// running apps), and any other device the data of the app in front. `rewind <name>` puts it back.
     Checkpoint {
         /// A name for the checkpoint (letters, digits, `-`, `_`, `.`), or `list`, or `rm` and a name.
         args: Vec<String>,
@@ -258,8 +259,9 @@ pub(crate) enum Verb {
         #[arg(long)]
         app: Option<String>,
     },
-    /// Put an app's saved data back and start the app on its first screen: `phonedriver rewind signed-in`. The data
-    /// it has now is replaced. On a phone only an app phonedriver installed is touched.
+    /// Put a checkpoint back: `phonedriver rewind signed-in`. An app's data is replaced and the app starts on its
+    /// first screen; an emulator's whole state is replaced, and the screen is the saved one. What is there now is
+    /// gone. On a phone only an app phonedriver installed is touched.
     Rewind {
         /// The checkpoint's name, from `checkpoint list`.
         name: String,

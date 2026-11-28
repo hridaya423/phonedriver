@@ -11,7 +11,11 @@ use phonedriver_core::error::Error;
 use phonedriver_core::testing::{Call, FakeDevice};
 use serde_json::{Value, json};
 
-struct One(&'static str, Arc<FakeDevice>);
+struct One(
+    &'static str,
+    Arc<FakeDevice>,
+    std::sync::atomic::AtomicUsize,
+);
 
 #[async_trait]
 impl DeviceSource for One {
@@ -26,6 +30,7 @@ impl DeviceSource for One {
     }
 
     async fn connect(&self, _id: &str) -> Result<Arc<dyn Device>, Error> {
+        self.2.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         Ok(self.1.clone())
     }
 }
@@ -35,7 +40,7 @@ fn setup(id: &'static str) -> (Arc<Daemon>, Arc<FakeDevice>, tempfile::TempDir) 
     fake.install(&[("com.example.shop", "Shop")]);
     let home = tempfile::tempdir().unwrap();
     let d = Daemon::new(
-        Arc::new(One(id, fake.clone())),
+        Arc::new(One(id, fake.clone(), Default::default())),
         Config {
             home: home.path().to_path_buf(),
         },
@@ -253,4 +258,132 @@ async fn an_app_on_a_phone_phonedriver_did_not_install_is_not_saved_or_replaced(
         e.message
     );
     assert!(fake.calls().is_empty(), "{:?}", fake.calls());
+}
+
+fn emulator() -> (Arc<Daemon>, Arc<FakeDevice>, Arc<One>, tempfile::TempDir) {
+    let fake = Arc::new(FakeDevice::new(vec![tree(&["Home", "Cart", "Pay"])]).with_snapshots());
+    fake.install(&[("com.example.shop", "Shop")]);
+    let source = Arc::new(One(
+        "android:emulator-5556",
+        fake.clone(),
+        Default::default(),
+    ));
+    let home = tempfile::tempdir().unwrap();
+    let d = Daemon::new(
+        source.clone(),
+        Config {
+            home: home.path().to_path_buf(),
+        },
+    );
+    (d, fake, source, home)
+}
+
+#[tokio::test]
+async fn without_an_app_an_emulator_saves_its_whole_state_and_a_rewind_connects_again_and_shows_the_saved_screen()
+ {
+    let (d, fake, source, _home) = emulator();
+    fake.set_app_data(b"cart: 2 items");
+    let saved = ok(
+        &d,
+        "s",
+        "checkpoint",
+        json!({"action": "save", "name": "full-cart"}),
+    )
+    .await;
+    let summary = saved["summary"].as_str().unwrap();
+    assert!(
+        summary.starts_with("checkpoint \"full-cart\" · the whole device, 13 B · "),
+        "{summary}"
+    );
+    assert_eq!(fake.calls(), [Call::SnapshotSave("pd-full-cart".into())]);
+    let listed = ok(&d, "s", "checkpoint", json!({"action": "list"})).await;
+    assert_eq!(listed["checkpoints"][0]["app"], "the whole device");
+    assert_eq!(listed["checkpoints"][0]["kind"], "device");
+
+    let before = ok(&d, "s", "snapshot", json!({})).await;
+    assert!(before["text"].as_str().unwrap().contains("Pay"), "{before}");
+    fake.set_app_data(b"cart: empty");
+    fake.show_after_load(tree(&["Welcome"]));
+    let connected = source.2.load(std::sync::atomic::Ordering::SeqCst);
+
+    let rewound = ok(
+        &d,
+        "s",
+        "checkpoint",
+        json!({"action": "rewind", "name": "full-cart"}),
+    )
+    .await;
+    let summary = rewound["summary"].as_str().unwrap();
+    assert!(
+        summary.starts_with("rewound the whole device to \"full-cart\" (saved just now, 13 B) · "),
+        "{summary}"
+    );
+    assert!(
+        fake.calls()
+            .contains(&Call::SnapshotLoad("pd-full-cart".into()))
+    );
+    assert_eq!(fake.app_data(), b"cart: 2 items");
+    assert_eq!(
+        source.2.load(std::sync::atomic::Ordering::SeqCst),
+        connected + 1,
+        "the daemon connected to the device again"
+    );
+    let text = rewound["observation"]["text"].as_str().unwrap();
+    assert!(text.contains("Welcome") && !text.contains("Pay"), "{text}");
+
+    let e = refused(
+        &d,
+        "s",
+        "act",
+        json!({"action": {"kind": "tap", "target": {"ref": "e3"}}}),
+    )
+    .await;
+    assert_eq!(
+        e.code, -32006,
+        "a ref from before the rewind is stale: {}",
+        e.message
+    );
+}
+
+#[tokio::test]
+async fn removing_a_whole_device_checkpoint_deletes_the_devices_saved_state_and_a_phone_is_never_rewound()
+ {
+    let (d, fake, _source, _home) = emulator();
+    ok(
+        &d,
+        "s",
+        "checkpoint",
+        json!({"action": "save", "name": "x"}),
+    )
+    .await;
+    let removed = ok(&d, "s", "checkpoint", json!({"action": "rm", "name": "x"})).await;
+    assert_eq!(removed["summary"], "removed the checkpoint \"x\"");
+    assert!(fake.calls().contains(&Call::SnapshotDelete("pd-x".into())));
+    assert_eq!(
+        ok(&d, "s", "checkpoint", json!({"action": "list"})).await["checkpoints"],
+        json!([])
+    );
+
+    let fake = Arc::new(FakeDevice::new(vec![tree(&["Home"])]).with_snapshots());
+    let home = tempfile::tempdir().unwrap();
+    let d = Daemon::new(
+        Arc::new(One("android:R5CT123", fake.clone(), Default::default())),
+        Config {
+            home: home.path().to_path_buf(),
+        },
+    );
+    let e = refused(
+        &d,
+        "s",
+        "checkpoint",
+        json!({"action": "rewind", "name": "x"}),
+    )
+    .await;
+    assert!(e.message.contains("no checkpoint named"), "{}", e.message);
+    assert!(
+        !fake
+            .calls()
+            .iter()
+            .any(|c| matches!(c, Call::SnapshotLoad(_)))
+    );
 }

@@ -46,6 +46,9 @@ pub enum Call {
     AppOp(AppOp, AppId),
     DataSave(AppId),
     DataRestore(AppId),
+    SnapshotSave(String),
+    SnapshotLoad(String),
+    SnapshotDelete(String),
     Wake,
     Shell(ShellRequest),
     Page(Option<AppId>),
@@ -99,8 +102,11 @@ pub struct FakeDevice {
     builds_asked: Mutex<Vec<AppId>>,
     hardware_serial: Mutex<Option<String>>,
     app_data: Mutex<Vec<u8>>,
+    snapshots: Mutex<Option<Snapshots>>,
+    after_load: Mutex<Option<RawTree>>,
 }
 
+type Snapshots = std::collections::BTreeMap<String, Vec<u8>>;
 type FakeSettings = (std::sync::Arc<SettingsIndex>, Vec<(String, String)>);
 type TextHook = Box<dyn Fn(&TextInput) -> Option<Vec<RawTree>> + Send + Sync>;
 type GestureHook = Box<dyn Fn(&Gesture) -> Option<Vec<RawTree>> + Send + Sync>;
@@ -168,6 +174,8 @@ impl FakeDevice {
             builds_asked: Mutex::new(Vec::new()),
             hardware_serial: Mutex::new(None),
             app_data: Mutex::new(Vec::new()),
+            snapshots: Mutex::new(None),
+            after_load: Mutex::new(None),
         }
     }
 
@@ -425,6 +433,17 @@ impl FakeDevice {
 
     pub fn push_frame(&self, frame: FrameRef) {
         self.frames.send_replace(frame);
+    }
+
+    /// The fake can save and put back its whole state, as an emulator can.
+    pub fn with_snapshots(self) -> FakeDevice {
+        *lock(&self.snapshots) = Some(Default::default());
+        self
+    }
+
+    /// The screen the fake shows once a saved state is put back.
+    pub fn show_after_load(&self, tree: RawTree) {
+        *lock(&self.after_load) = Some(tree);
     }
 
     /// What the fake app's data holds: what `app_data_save` writes and `app_data_restore` puts back.
@@ -827,6 +846,42 @@ impl Device for FakeDevice {
 
     async fn app_op(&self, op: AppOp, app: &AppId) -> Result<()> {
         self.record(Call::AppOp(op, app.clone()))
+    }
+
+    async fn snapshot_save(&self, name: &str) -> Result<Option<u64>> {
+        let data = lock(&self.app_data).clone();
+        match lock(&self.snapshots).as_mut() {
+            Some(snapshots) => snapshots.insert(name.to_string(), data.clone()),
+            None => {
+                return Err(Error::Unsupported {
+                    op: Op::App,
+                    reason: "this fake cannot save its whole state",
+                });
+            }
+        };
+        self.record(Call::SnapshotSave(name.to_string()))?;
+        Ok(Some(data.len() as u64))
+    }
+
+    async fn snapshot_load(&self, name: &str) -> Result<()> {
+        let saved = lock(&self.snapshots)
+            .as_ref()
+            .and_then(|s| s.get(name).cloned())
+            .ok_or_else(|| Error::Transport {
+                detail: format!("no snapshot {name}"),
+            })?;
+        *lock(&self.app_data) = saved;
+        if let Some(tree) = lock(&self.after_load).clone() {
+            *lock(&self.trees) = vec![tree];
+        }
+        self.record(Call::SnapshotLoad(name.to_string()))
+    }
+
+    async fn snapshot_delete(&self, name: &str) -> Result<()> {
+        if let Some(snapshots) = lock(&self.snapshots).as_mut() {
+            snapshots.remove(name);
+        }
+        self.record(Call::SnapshotDelete(name.to_string()))
     }
 
     async fn app_data_save(&self, app: &AppId, dest: &std::path::Path) -> Result<u64> {

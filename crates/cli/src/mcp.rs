@@ -1861,7 +1861,7 @@ impl Mcp {
     }
 
     #[tool(
-        description = "`action` save an app's data as `name` (`app`, default the one in front), rewind to put it back and restart it, list, rm.",
+        description = "`action` save as `name` (all of an emulator, else the data of `app`, default the one in front), rewind to put it back, list, rm.",
         annotations(
             title = "Checkpoint",
             read_only_hint = false,

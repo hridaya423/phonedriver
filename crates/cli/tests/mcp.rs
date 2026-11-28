@@ -182,6 +182,7 @@ async fn tools_list_is_the_tools_with_short_descriptions_and_the_cli_required_ar
         ("launch", vec![]),
         ("wait", vec![]),
         ("batch", vec!["steps"]),
+        ("checkpoint", vec!["action"]),
         ("clipboard", vec![]),
         ("files", vec![]),
         ("shell", vec!["command"]),
