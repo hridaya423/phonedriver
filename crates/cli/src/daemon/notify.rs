@@ -147,12 +147,14 @@ pub fn spec(os: Os, notice: &Notice) -> Spec {
     }
 }
 
-/// Whether this process can reach a screen a person looks at, from the environment it started in.
-pub fn has_session(os: Os, env: impl Fn(&str) -> Option<String>) -> bool {
+/// Whether this process can reach a screen a person looks at, from the environment it started in. On Windows that
+/// is a session other than 0: services and ssh logons run in session 0, which has no desktop, and a task started in
+/// the person's own session has no `SESSIONNAME` either (seen on Windows 11 under the Task Scheduler).
+pub fn has_session(os: Os, env: impl Fn(&str) -> Option<String>, interactive: bool) -> bool {
     let set = |name: &str| env(name).is_some_and(|v| !v.is_empty());
     match os {
         Os::Mac => true,
-        Os::Windows => set("SESSIONNAME"),
+        Os::Windows => interactive,
         Os::Linux => set("DISPLAY") || set("WAYLAND_DISPLAY") || set("DBUS_SESSION_BUS_ADDRESS"),
     }
 }
@@ -182,7 +184,7 @@ impl Notifier {
     pub fn to_the_desktop(&self) {
         let os = Os::here();
         let env = |name: &str| std::env::var(name).ok();
-        if switched_off(env) || !has_session(os, env) {
+        if switched_off(env) || !has_session(os, env, interactive_session()) {
             return;
         }
         self.to(move |notice| start(&spec(os, notice)));
@@ -248,6 +250,22 @@ impl Desk {
             desk.notifier.raise(&device, &need, &notice);
         });
     }
+}
+
+#[cfg(windows)]
+#[allow(unsafe_code)]
+fn interactive_session() -> bool {
+    use windows_sys::Win32::System::RemoteDesktop::ProcessIdToSessionId;
+    use windows_sys::Win32::System::Threading::GetCurrentProcessId;
+    let mut session = 0u32;
+    // SAFETY: both calls only read; `session` is a valid out parameter.
+    let found = unsafe { ProcessIdToSessionId(GetCurrentProcessId(), &mut session) };
+    found != 0 && session != 0
+}
+
+#[cfg(not(windows))]
+fn interactive_session() -> bool {
+    false
 }
 
 /// Starts the tool and does not wait for it: a call is never held up by a notification. A thread reaps the child.
@@ -403,12 +421,16 @@ mod tests {
     fn a_session_is_looked_for_where_each_system_keeps_one() {
         let none = |_: &str| None;
         let only = |name: &'static str| move |n: &str| (n == name).then(|| "x".to_string());
-        assert!(has_session(Os::Mac, none));
-        assert!(!has_session(Os::Windows, none));
-        assert!(has_session(Os::Windows, only("SESSIONNAME")));
-        assert!(!has_session(Os::Linux, none));
-        assert!(has_session(Os::Linux, only("WAYLAND_DISPLAY")));
-        assert!(has_session(Os::Linux, only("DBUS_SESSION_BUS_ADDRESS")));
+        assert!(has_session(Os::Mac, none, false));
+        assert!(!has_session(Os::Windows, none, false));
+        assert!(has_session(Os::Windows, none, true));
+        assert!(!has_session(Os::Linux, none, false));
+        assert!(has_session(Os::Linux, only("WAYLAND_DISPLAY"), false));
+        assert!(has_session(
+            Os::Linux,
+            only("DBUS_SESSION_BUS_ADDRESS"),
+            false
+        ));
     }
 
     #[test]
@@ -419,5 +441,27 @@ mod tests {
         assert!(switched_off(set(" OFF ")));
         assert!(!switched_off(set("on")));
         assert!(!switched_off(|_| None));
+    }
+
+    #[test]
+    #[ignore = "raises a real notification on this computer"]
+    fn a_real_notification_for_a_hostile_name_is_raised_and_runs_nothing() {
+        let canary = std::env::temp_dir().join("pd-human-pwned");
+        let _ = std::fs::remove_file(&canary);
+        let notifier = Notifier::default();
+        notifier.to_the_desktop();
+        let name = format!(
+            "Pixel \"9\") ; touch {} ; (\" $(touch {}) `touch {}`",
+            canary.display(),
+            canary.display(),
+            canary.display()
+        );
+        notifier.raise(
+            "live",
+            "human",
+            &Notice::new(&name, "sign in to the bank app"),
+        );
+        std::thread::sleep(std::time::Duration::from_secs(20));
+        assert!(!canary.exists(), "the name ran a command");
     }
 }
