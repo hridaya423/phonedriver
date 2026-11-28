@@ -415,6 +415,7 @@ pub async fn ios(home: &Path, only: Option<&str>, scope: &Scope) -> Vec<Check> {
         }
     }
     for s in probed {
+        checks.push(simio_reads(home, &s.udid).await);
         checks.push(runner_answers(&format!("sim:{}", s.udid)).await);
     }
     checks.extend(left_alone(
@@ -770,6 +771,30 @@ pub fn socket_permissions(path: &Path) -> Option<Check> {
     {
         let _ = path;
         None
+    }
+}
+
+/// Whether simio can read this Simulator's tree and press its buttons without the runner (decision D156), or why the
+/// runner does it all.
+async fn simio_reads(home: &Path, udid: &str) -> Check {
+    let name = format!("simio sim:{udid}");
+    let fix = "The runner does the same work, a few seconds slower to start. An Xcode update can change the private frameworks simio loads; `phonedriver daemon stop` and a new call try again, and `PHONEDRIVER_SIM_RUNNER=1` makes every Simulator use the runner alone.";
+    match phonedriver_ios::simio::SimIo::start(home, udid).await {
+        Ok(io) => match io.translator {
+            Ok(()) => Check::ok(name, "reads the tree and presses home without the runner"),
+            Err(why) => Check::bad(
+                Status::Warn,
+                name,
+                format!("the runner reads this Simulator: {why}"),
+                fix,
+            ),
+        },
+        Err(e) => Check::bad(
+            Status::Warn,
+            name,
+            format!("the runner reads this Simulator: {e}"),
+            fix,
+        ),
     }
 }
 
