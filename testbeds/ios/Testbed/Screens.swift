@@ -4,7 +4,7 @@ import UserNotifications
 
 struct TapsScreen: View {
     @State private var last = "none"
-    @State private var dark = false
+    @AppStorage("dark") private var dark = false
     private let columns = Array(repeating: GridItem(.flexible(), spacing: 8), count: 4)
 
     var body: some View {

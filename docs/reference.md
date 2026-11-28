@@ -135,6 +135,24 @@ booted android:emulator-5554 · Pixel_API_37 · Android API 37
 
 phonedriver runs the SDK's `emulator` program (from `ANDROID_HOME`, `ANDROID_SDK_ROOT`, the folder Android Studio installs to, or the `PATH`) and returns when Android says it has booted. The emulator keeps running after phonedriver's daemon stops; `adb -s emulator-5554 emu kill` stops it. A first boot can take minutes, and on a slow or busy machine the first command after it may still fail while Android settles; a later boot resumes from the emulator's saved state in seconds. With `ADB_SERVER_SOCKET` set (adb on another machine), no virtual device is listed. Decision D79.
 
+### Copy a Simulator
+
+`fork` makes copies of an iOS Simulator that holds an app with its state, so many agents can start from it:
+
+```console
+$ phonedriver fork "iPhone 17" -n 4
+ok forked iPhone 17 into 4 · 6.1 s
+sim:F1A2…  iPhone 17 (fork 1)  booted
+sim:9C0D…  iPhone 17 (fork 2)  booted
+...
+$ phonedriver fork list
+sim:F1A2…  iPhone 17 (fork 1)  of sim:E02F…  booted  held by agent1
+$ phonedriver fork rm --all
+ok removed 4 forks
+```
+
+Each copy is a device of its own: `devices` lists it, a session leases it, and an app's data in one copy is not the source's or another copy's. A copy carries what is on the source's disk (apps, their data, `UserDefaults`, settings, keychain files) and boots cold, so nothing that was running comes with it. The source has to be shut down; for one that is on, `fork --stop` shuts it down for the copy and starts it again, and refuses while a session holds it. Copies are listed in the Simulator's own device list as `<source> (fork N)` and recorded in `forks.json` under the phonedriver home; `fork rm` deletes only those, and refuses one a session holds. A copy costs about 8 MB of disk and 3 s, and a booted copy about 1.2 GB of memory (Mac mini, iPhone 17; `docs/spikes/ios.md`, F1). `fork` is a command, not an MCP tool. Decision D159.
+
 ### iPhone or iPad
 
 A physical iOS device needs the runner signed with your Apple developer team (a free Apple ID works; its signature lasts 7 days, and the next command after that signs the runner again by itself). Plug the device in, unlock it, then:

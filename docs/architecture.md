@@ -453,6 +453,7 @@ For canvases, games, WebViews without accessibility, and CoreDevice devices with
 ```
 phonedriver devices                          list devices, tier, capabilities, leases
 phonedriver boot [name]                      start an iOS simulator or an Android virtual device that is off; without a name, list them (decisions D77, D79)
+phonedriver fork [device] [-n N] [--stop]    copy a Simulator into N devices of their own; `fork list`, `fork rm <id>...|--all` (D159)
 phonedriver snapshot [--diff] [--interactive] [--within @eN] [--pixels] [--max-lines N]
 phonedriver screenshot [-o file] [--marks] [--within <target>]
 phonedriver find <text> [--role R]           refs matching text

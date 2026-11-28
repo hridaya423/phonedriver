@@ -9,7 +9,7 @@ use async_trait::async_trait;
 use phonedriver_core::device::{Device, DisplayMode, lane_of};
 use phonedriver_core::error::{DeviceSummary, Error};
 
-use super::{Booted, DeviceSource, Listed, named};
+use super::{Booted, DeviceSource, Forked, Listed, named};
 
 const ID_PREFIXES: [&str; 3] = ["android:", "ios:", "sim:"];
 
@@ -388,6 +388,28 @@ impl DeviceSource for Gated {
             Some(booted) if !self.permits(&booted.device.id).await? => Ok(None),
             booted => Ok(booted),
         }
+    }
+
+    async fn fork(&self, id: &str, names: &[String], stop: bool) -> Result<Forked, Error> {
+        if !self.permits(id).await? {
+            return Err(not_connected(id));
+        }
+        let made = self.inner.fork(id, names, stop).await?;
+        for d in &made.devices {
+            if !self.permits(&d.id).await? {
+                for d in &made.devices {
+                    let _ = self.inner.unfork(&d.id).await;
+                }
+                return Err(Error::Refused {
+                    detail: "the device list hides the copies a fork makes (it names devices by id), so they were removed; list the source and its forks, or use a deny list".into(),
+                });
+            }
+        }
+        Ok(made)
+    }
+
+    async fn unfork(&self, id: &str) -> Result<(), Error> {
+        self.inner.unfork(id).await
     }
 
     fn blocker(&self, id: &str) -> Option<&'static str> {

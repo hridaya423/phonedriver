@@ -2442,3 +2442,24 @@ The same build on the emulator while its host's disk was busy, where drags moved
 **Limits.** Google publishes Linux builds for x86-64 only; elsewhere the offer is not made and the message names the system's adb package. Windows was not run. The pin needs moving when Google ships a release that matters. `devices` on a Mac with a Simulator answering hides the adb error, as before.
 
 **Rejected.** Downloading without asking, or with a flag an agent sets on its own: the terms are the person's to accept. Google's `platform-tools-latest-*.zip`: it cannot be pinned. Speaking adb's USB protocol inside phonedriver to need no adb at all: a large piece of work and a second USB stack to keep up.
+
+## D159. `fork` copies a Simulator into devices of its own (2026-11-28)
+
+**Choice.** `phonedriver fork [device] [-n N] [--stop]` makes N copies of an iOS Simulator with `simctl clone`, repoints each at its own apps, boots them together with no window and returns their ids. `fork list` shows the forks and what each came from; `fork rm <id>...` and `fork rm --all` delete them. `fork` is a daemon method (`fork`, `fork_list`, `fork_rm`) on `DeviceSource::fork` and `unfork`, so a copy is a device like any other: `devices` lists it, a session leases it, and N agents each work in one. CLI only in this release; the MCP server has no fork tool (a person or an orchestrator sets up a fleet, D130).
+
+**What a fork carries.** Everything in the Simulator's data: apps and their data, `UserDefaults`, files, settings and the keychain's files. Not what was running: a copy boots cold. The source must be shut down; one that is on is refused with the command that fixes it, and `--stop` shuts it down for the copy and starts it again (its running apps close). `--stop` is refused while a session holds the source.
+
+**Forks live in the default device set**, named `<source> (fork N)`, and are recorded in `<home>/forks.json`; `fork rm` deletes only what is recorded there, and refuses a fork a session holds, so it never touches a device that is not a fork or that another session is using. A private set (`simctl --set`) works for `clone` and `boot` but not for the runner: `xcodebuild -destination id=<udid>` does not find a device in another set (docs/spikes/ios.md, F1).
+
+**`simctl clone` is not enough.** A clone's LaunchServices store and `launchd_bootstrap.plist` hold the source's absolute paths, so the copy's apps run from the source's bundle and write the source's data container: four forks wrote one log. `fork` replaces the source's id with the copy's in those two places (same length, so no offset moves) before the first boot, and refuses to report forks whose `simctl listapps` still names the source.
+
+**Why.** Setting a phone up (install, sign in, get past onboarding) is the slow part of every agent run, and it exists once; every run damages it. Cloning is copy-on-write: 7.5 MB and 3.3 s a copy on the mini, 1.2 GB of memory a booted copy, 19.6 s to boot four.
+
+**Rejected.** A private device set: the runner cannot start there. Cloning a booted device: refused by `simctl`. Copying device folders with `cp -c -R` across sets (the earlier spike): the same absolute paths, and a device `simctl` does not know. A disk figure in the reply: the free space of a volume that other processes write to moved the wrong way during measurement, and a number that can be negative is not an answer; the cost is in the spike. A fork tool in MCP: tools are paid on every turn.
+
+**Evidence.** Daemon tests on a fake source (`tests/fork.rs`, 8) and the parse and repoint tests in `simfork.rs`; live on the mini as in F1: four forks, four sessions at once, each log holding its own tap only, `fork rm --all` leaving the default set as it was.
+
+**Limits.** A source that keeps a session in the keychain is copied with the keychain file but was not tried. The repoint edits two files Apple does not document; the check after the boot catches a copy that still runs the source's apps, and a later Xcode may need other files. An allow list in the device list hides the copies: the fork is then removed and the reply says why. Android emulators are not forked yet (D161). Forks of a fork are allowed and named `<fork name> (fork 1)`.
+
+**Reopen if.** `xcodebuild` finds devices in another set (forks then move out of the person's Simulator list); `simctl clone` repoints apps itself.
+

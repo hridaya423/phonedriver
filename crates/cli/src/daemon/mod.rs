@@ -10,6 +10,7 @@ pub mod check;
 pub mod checkbox;
 pub mod collect;
 pub mod files;
+mod forks;
 pub mod guard;
 pub mod ios;
 pub mod journal;
@@ -120,6 +121,24 @@ pub trait DeviceSource: Send + Sync {
         Ok(None)
     }
 
+    /// Makes one copy of the device `id` for each of `names`, each a device of its own that this source lists, and
+    /// returns them once they are on. `stop` lets the source shut `id` down for the copy and start it again after.
+    async fn fork(&self, id: &str, names: &[String], stop: bool) -> Result<Forked, Error> {
+        let _ = (names, stop);
+        Err(Error::Refused {
+            detail: format!(
+                "{id} cannot be forked: a fork is a copy of an iOS Simulator (an Android emulator's are not offered)"
+            ),
+        })
+    }
+
+    /// Deletes a device `fork` made, with its data.
+    async fn unfork(&self, id: &str) -> Result<(), Error> {
+        Err(Error::Refused {
+            detail: format!("{id} cannot be removed: it is not a fork"),
+        })
+    }
+
     /// Why this device cannot be driven yet, when that is known without connecting (an iPhone with no signing
     /// team). With several devices and none named, only devices without a blocker are candidates for the default.
     fn blocker(&self, _id: &str) -> Option<&'static str> {
@@ -132,6 +151,11 @@ pub trait DeviceSource: Send + Sync {
         let _ = id;
         Ok(None)
     }
+}
+
+/// What `fork` made.
+pub struct Forked {
+    pub devices: Vec<DeviceSummary>,
 }
 
 /// What `boot` started, or found on.
@@ -323,6 +347,9 @@ impl Daemon {
                 Ok(json!({"count": hidden.count, "ids": hidden.ids}))
             }
             "boot" => Ok(self.boot(params["name"].as_str()).await?),
+            "fork" => Ok(self.fork(session, rpc::params(params)?).await?),
+            "fork_list" => Ok(self.fork_list().await?),
+            "fork_rm" => Ok(self.fork_rm(rpc::params(params)?).await?),
             "told" => {
                 let line = params["line"].as_str().unwrap_or_default().to_string();
                 let last = self

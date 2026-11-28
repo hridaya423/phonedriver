@@ -8,7 +8,7 @@ final class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationC
         _ application: UIApplication,
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
     ) -> Bool {
-        Log.event("launch")
+        Log.event("launch", ["dark": UserDefaults.standard.bool(forKey: "dark")])
         UNUserNotificationCenter.current().delegate = self
         return true
     }

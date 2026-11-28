@@ -28,6 +28,8 @@ mod files;
 mod files_mcp;
 #[path = "fingerprint.rs"]
 mod fingerprint;
+#[path = "fork.rs"]
+mod fork;
 #[path = "guard.rs"]
 mod guard;
 #[path = "guard_property.rs"]

@@ -11,13 +11,14 @@ use phonedriver_ios::coredevice::CoreDevice;
 use phonedriver_ios::device::IosDevice;
 use phonedriver_ios::lan::Lan;
 use phonedriver_ios::setup::XCODE;
+use phonedriver_ios::simfork;
 use phonedriver_ios::simulator::Simulator;
 use phonedriver_ios::{discovery, transport};
 use tokio::sync::Mutex;
 use tokio::time::Instant;
 
 use super::progress::after_a_second;
-use super::{Booted, DeviceSource, Listed, named};
+use super::{Booted, DeviceSource, Forked, Listed, named};
 
 /// `simctl list` takes about 70 ms on the Mac mini and the daemon lists devices on every request, which added that
 /// much to every iOS call; a listing this recent is reused.
@@ -174,6 +175,41 @@ impl DeviceSource for SimSource {
         }))
     }
 
+    async fn fork(&self, id: &str, names: &[String], stop: bool) -> Result<Forked, Error> {
+        let udid = id.trim_start_matches("sim:");
+        let source = simfork::entry(udid)
+            .await?
+            .ok_or_else(|| Error::DeviceGone { id: id.to_string() })?;
+        let restart = source.booted();
+        if restart && !stop {
+            return Err(Error::Refused {
+                detail: format!(
+                    "{id} is on, and a copy is only consistent from a Simulator that is shut down. `fork {id} --stop` shuts it down for the copy and starts it again; its running apps are closed"
+                ),
+            });
+        }
+        if restart {
+            simfork::shut_down(udid).await?;
+        }
+        let made = self.clone_and_boot(udid, names).await;
+        if restart {
+            let _ = simfork::boot(udid).await;
+        }
+        let mut listed = self.listed.lock().await;
+        listed.generation += 1;
+        listed.taken = None;
+        drop(listed);
+        Ok(Forked { devices: made? })
+    }
+
+    async fn unfork(&self, id: &str) -> Result<(), Error> {
+        simfork::remove(id.trim_start_matches("sim:")).await?;
+        let mut listed = self.listed.lock().await;
+        listed.generation += 1;
+        listed.taken = None;
+        Ok(())
+    }
+
     async fn connect(&self, id: &str) -> Result<Arc<dyn Device>, Error> {
         let udid = id.strip_prefix("sim:").unwrap_or(id);
         let sim = Simulator::list()
@@ -184,6 +220,70 @@ impl DeviceSource for SimSource {
         let connecting = IosDevice::connect(&sim, &self.home);
         let device = after_a_second(|| starting_runner(&sim.name, &self.home), connecting).await?;
         Ok(Arc::new(device))
+    }
+}
+
+impl SimSource {
+    /// A copy of the shut-down Simulator `udid` for each name, all booted. Copies that were made when a later step
+    /// fails are removed, so a failed fork leaves nothing behind.
+    async fn clone_and_boot(
+        &self,
+        udid: &str,
+        names: &[String],
+    ) -> Result<Vec<DeviceSummary>, Error> {
+        let mut made = Vec::new();
+        let result = Self::make(udid, names, &mut made).await;
+        if result.is_err() {
+            for new in &made {
+                let _ = simfork::remove(new).await;
+            }
+        }
+        let os = result?;
+        Ok(made
+            .into_iter()
+            .zip(names)
+            .map(|(new, name)| DeviceSummary {
+                id: format!("sim:{new}"),
+                model: name.clone(),
+                os: os.clone(),
+            })
+            .collect())
+    }
+
+    /// Clones, points each copy at its own apps, boots them together and checks they run their own apps. The system
+    /// of the source.
+    async fn make(udid: &str, names: &[String], made: &mut Vec<String>) -> Result<String, Error> {
+        let devices = std::path::PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
+            .join("Library/Developer/CoreSimulator/Devices");
+        for name in names {
+            let new = simfork::clone(udid, name).await?;
+            made.push(new.clone());
+            simfork::repoint(&devices, udid, &new)?;
+        }
+        let mut booting = tokio::task::JoinSet::new();
+        for new in made.iter() {
+            let new = new.clone();
+            booting.spawn(async move { simfork::boot(&new).await });
+        }
+        while let Some(done) = booting.join_next().await {
+            done.map_err(|e| Error::Transport {
+                detail: format!("a Simulator boot did not finish: {e}"),
+            })??;
+        }
+        for new in made.iter() {
+            let apps = phonedriver_ios::simulator::simctl(&["listapps", new]).await?;
+            if simfork::names_the_source(&apps, udid) {
+                return Err(Error::Transport {
+                    detail: format!(
+                        "the copy {new} still runs the apps of {udid}, so forks would share their data; the copies were removed"
+                    ),
+                });
+            }
+        }
+        Ok(simfork::entry(udid)
+            .await?
+            .map(|e| e.os)
+            .unwrap_or_default())
     }
 }
 

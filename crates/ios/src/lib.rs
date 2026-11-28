@@ -11,6 +11,7 @@ pub mod remote;
 pub mod runner;
 pub mod setup;
 mod simfiles;
+pub mod simfork;
 pub mod simio;
 pub mod simulator;
 pub mod team;

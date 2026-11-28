@@ -230,6 +230,24 @@ pub(crate) enum Verb {
         /// The model (`"iPhone 17"`, `Pixel_9`; any case; the newest system when several have the name) or the id.
         name: Option<String>,
     },
+    /// Copy an iOS Simulator into `-n` devices of their own, each booted with no window and holding the source's
+    /// apps, data and sign-ins, so that many agents start from one state: `phonedriver fork "iPhone 17" -n 4`.
+    /// A copy is only consistent from a Simulator that is shut down; `--stop` shuts an on one down for the copy and
+    /// starts it again. `fork list` shows the forks and what each came from; `fork rm <id>...` or `fork rm --all`
+    /// deletes forks, never any other device.
+    Fork {
+        /// The model or id of the device to copy (omit it when one device is on), or `list`, or `rm` and the ids.
+        args: Vec<String>,
+        /// How many copies to make, 1 to 16.
+        #[arg(short = 'n', long, default_value_t = 1)]
+        n: usize,
+        /// Shut the source down for the copy and start it again.
+        #[arg(long)]
+        stop: bool,
+        /// With `rm`: every fork.
+        #[arg(long)]
+        all: bool,
+    },
     /// Print what is on screen, or what changed since the last observation.
     Snapshot {
         /// Print only what changed since the last observation.
@@ -1198,6 +1216,31 @@ pub(crate) async fn execute_with(
                 show_boot(&result)
             })
         }
+        Verb::Fork { args, n, stop, all } => {
+            let (method, params) = match args.split_first() {
+                Some((first, rest)) if first == "list" && rest.is_empty() => {
+                    ("fork_list", json!({}))
+                }
+                Some((first, rest)) if first == "rm" => {
+                    ("fork_rm", json!({"ids": rest, "all": all}))
+                }
+                Some((first, _)) if first == "list" => {
+                    return Err(Failure::Local(
+                        "fork list takes no device; `fork rm <id>` removes one".into(),
+                    ));
+                }
+                _ => {
+                    let device = args.first().cloned().or_else(|| g.device.clone());
+                    ("fork", json!({"device": device, "n": n, "stop": stop}))
+                }
+            };
+            let result = client.call(method, params).await?;
+            Ok(if g.json {
+                result.to_string()
+            } else {
+                show_fork(method, &result)
+            })
+        }
         Verb::Snapshot {
             diff,
             interactive,
@@ -2158,6 +2201,64 @@ fn no_devices(boot: &Value) -> String {
             "no devices\ncan be started: {}\nhint: Start one with `phonedriver boot <name>`.",
             phonedriver_core::error::can_be_started(off)
         ),
+    }
+}
+
+fn show_fork(method: &str, result: &Value) -> String {
+    let rows = |forks: &Value| {
+        forks
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|f| {
+                let text = |key: &str| f[key].as_str().unwrap_or_default().to_string();
+                vec![
+                    text("id"),
+                    text("model"),
+                    f["of"]
+                        .as_str()
+                        .map(|of| format!("of {of}"))
+                        .unwrap_or_default(),
+                    text("state"),
+                    f["leased_by"]
+                        .as_str()
+                        .map(|by| format!("held by {by}"))
+                        .unwrap_or_default(),
+                ]
+            })
+            .collect::<Vec<_>>()
+    };
+    match method {
+        "fork_list" => match rows(&result["forks"]) {
+            list if list.is_empty() => "no forks".into(),
+            list => table(&list),
+        },
+        "fork_rm" => {
+            let removed: Vec<&str> = result["removed"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .collect();
+            match removed.as_slice() {
+                [] => "ok no forks to remove".into(),
+                [one] => format!("ok removed {one}"),
+                many => format!("ok removed {} forks\n{}", many.len(), many.join("\n")),
+            }
+        }
+        _ => {
+            let forks = rows(&result["forks"]);
+            let secs = result["ms"].as_u64().unwrap_or(0) as f64 / 1000.0;
+            let count = forks.len();
+            let mut out = format!(
+                "ok forked {} into {count} · {secs:.1} s",
+                result["of_model"].as_str().unwrap_or_default(),
+            );
+            for row in forks {
+                out.push_str(&format!("\n{}  booted", row[..2].join("  ")));
+            }
+            out
+        }
     }
 }
 
@@ -4375,5 +4476,32 @@ mod tests {
                 .ends_with("default device: android:a (used when `device` is omitted)")
         );
         assert_eq!(with_default_device(table.clone(), None), table);
+    }
+
+    #[test]
+    fn fork_replies_say_what_was_made_what_exists_and_what_was_removed() {
+        let made = json!({"of": "sim:S", "of_model": "iPhone 17", "ms": 6140, "forks": [
+            {"id": "sim:A", "model": "iPhone 17 (fork 1)", "os": "iOS 26.5"},
+            {"id": "sim:B", "model": "iPhone 17 (fork 2)", "os": "iOS 26.5"}]});
+        assert_eq!(
+            show_fork("fork", &made),
+            "ok forked iPhone 17 into 2 · 6.1 s\nsim:A  iPhone 17 (fork 1)  booted\nsim:B  iPhone 17 (fork 2)  booted"
+        );
+        let listed = json!({"forks": [
+            {"id": "sim:A", "model": "iPhone 17 (fork 1)", "of": "sim:S", "state": "booted", "leased_by": "agent1"},
+            {"id": "sim:B", "model": "iPhone 17 (fork 2)", "of": "sim:S", "state": "off", "leased_by": null}]});
+        assert_eq!(
+            show_fork("fork_list", &listed),
+            "sim:A  iPhone 17 (fork 1)  of sim:S  booted  held by agent1\nsim:B  iPhone 17 (fork 2)  of sim:S  off"
+        );
+        assert_eq!(show_fork("fork_list", &json!({"forks": []})), "no forks");
+        assert_eq!(
+            show_fork("fork_rm", &json!({"removed": ["sim:A"]})),
+            "ok removed sim:A"
+        );
+        assert_eq!(
+            show_fork("fork_rm", &json!({"removed": ["sim:A", "sim:B"]})),
+            "ok removed 2 forks\nsim:A\nsim:B"
+        );
     }
 }
