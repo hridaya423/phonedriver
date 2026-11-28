@@ -541,7 +541,14 @@ A field below the fold is scrolled to as a `tap` scrolls to text, and a text fie
 | Field | Value | What `set` does |
 |---|---|---|
 | A text field | any text | types it, replacing what is there, and checks the field shows it |
-| A switch or checkbox | `on` or `off` | taps it when its state differs |
+| A switch or checkbox | `on` or `off` | taps it when its state differs, then reads its state |
+| A radio button | `on` | taps it when it is not chosen. `off` on a chosen one is refused: choose another in its group |
+| A tab | `on` | taps it when it is not selected, then reads that it is |
+| A slider | `50%` or a number | drags to that share of the track, or to that number, and reads the number back |
+| A date or time button | `2026-12-18` or `19:45` | sets the picker as `tap --select` does, and reads the button's text |
+| A dropdown | the option's text | taps it open, taps that option, and reads what the dropdown shows |
+
+A slider that shows a plain number is dragged to both ends first, so a number outside them (`Brightness=70` on a track of 0 to 10) fails with the ends in the message. `50%` of a slider that shows a plain number is dragged there and the line shows the number read. A dropdown option that is not on the open list fails with the options it shows.
 
 ### Dates and times
 

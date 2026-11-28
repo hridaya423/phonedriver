@@ -167,6 +167,34 @@ fn said(text: &str, names: &CalendarNames) -> Option<Said> {
     Some(Said { year, month, day })
 }
 
+/// Whether a button's text says the date or time asked: `None` when the text does not name one in words this
+/// device's names can read.
+pub(super) fn shows(want: Want, text: &str, names: Option<&CalendarNames>) -> Option<bool> {
+    if let Ok(said) = Want::parse(text.trim()) {
+        return Some(said == want);
+    }
+    match want {
+        Want::Date { year, month, day } => {
+            let said = said(text, names?)?;
+            Some((said.year?, said.month, said.day?) == (year, month, day))
+        }
+        Want::Time { hour, minute } => {
+            let found = numbers(text);
+            let [(h, _), (m, 2)] = found.as_slice() else {
+                return None;
+            };
+            let half =
+                names.and_then(|n| fold(text).split_whitespace().find_map(|w| n.half_named(w)));
+            let hour24 = match half {
+                Some(true) => h % 12 + 12,
+                Some(false) => h % 12,
+                None => *h,
+            };
+            Some(hour24 == hour && *m == minute)
+        }
+    }
+}
+
 fn texts(e: &Element) -> impl Iterator<Item = &str> {
     [e.label.as_deref(), e.value.as_deref()]
         .into_iter()
@@ -1753,5 +1781,29 @@ mod tests {
         assert_eq!(number("05"), Some(5));
         assert_eq!(number("10:30"), None);
         assert_eq!(number("AM"), None);
+    }
+
+    #[test]
+    fn a_button_shows_the_date_or_time_asked_in_the_devices_words() {
+        let en = phonedriver_core::testing::english_names();
+        let day = Want::Date {
+            year: 2026,
+            month: 12,
+            day: 18,
+        };
+        assert_eq!(shows(day, "18 December 2026", Some(&en)), Some(true));
+        assert_eq!(shows(day, "Dec 19, 2026", Some(&en)), Some(false));
+        assert_eq!(shows(day, "2026-12-18", None), Some(true));
+        assert_eq!(shows(day, "December 2026", Some(&en)), None);
+        assert_eq!(shows(day, "Choose a date", Some(&en)), None);
+        let time = Want::Time {
+            hour: 19,
+            minute: 45,
+        };
+        assert_eq!(shows(time, "7:45 PM", Some(&en)), Some(true));
+        assert_eq!(shows(time, "7:45 AM", Some(&en)), Some(false));
+        assert_eq!(shows(time, "19:45", None), Some(true));
+        assert_eq!(shows(time, "7:45", None), Some(false));
+        assert_eq!(shows(time, "Pick a time", None), None);
     }
 }

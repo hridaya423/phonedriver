@@ -2472,3 +2472,34 @@ The same build on the emulator while its host's disk was busy, where drags moved
 **Limits.** Fields are set top to bottom as given; `set` does not reorder them. Android and iOS share the code through the `Device` port; nothing here was run on iOS.
 
 **Evidence.** `progress.md`, 2026-11-28.
+
+## D148. `set` takes sliders, radio buttons, tabs, dropdowns and pickers, and says each one's value in one table (2026-11-28)
+
+**Question.** D147 set text fields, switches and checkboxes. A form also has a volume slider, a plan chosen from a dropdown, a date, a tab or a radio button for the billing period. The agent should write each as `field=value` without knowing which of these it is.
+
+**Decision.** The value says what to do, and the element's role says how. `set` reads the field from one fresh screen and picks the way by role first and by the value second:
+
+| Field | Value | What `set` does |
+|---|---|---|
+| A text field | any text | types it, replacing what is there, and checks the field shows it |
+| A switch or checkbox | `on` or `off` | taps it when its state differs, then reads its state |
+| A radio button | `on` | taps it when it is not chosen. `off` on one that is chosen is refused: choose another in its group |
+| A tab, or a list row that is chosen | `on` | taps it when it is not selected, then reads that it is. `off` is refused as for a radio button |
+| A slider | `50%` or a number | drags to that share of the track, or to that number, and reads the number back |
+| A date or time button | `2026-12-18` or `19:45` | the code behind `tap --select` (D122, D125, D126, D135), then the button's own text is read back |
+| A dropdown | the option's text | taps it open, taps the option with that text, and reads what the dropdown shows |
+
+- **Slider.** A slider shows a number or a percentage (`range` in the Android tree) and nothing else the model can use: the element has no minimum or maximum. A percentage slider is dragged to `value / 100` of its width. A slider that shows a plain number is dragged to both ends to read them, then to the place `(value - min) / (max - min)` names, and the drag is repeated up to three times by the miss until the number read equals the one asked (within 0.5). A number outside the ends is `not_set` with the ends in the message (`runs from 0 to 10, and 70 is outside it`). A share asked of a slider that shows a plain number (`50%` of a 0 to 10 track) is dragged there and the receipt shows the number read, which `set` cannot compare with the share. A slider that shows no value fails: there is nothing to read back.
+- **Dropdown.** The field's value is read the way `check` reads it. If it already equals the option, nothing is touched (`=`). Otherwise the field is tapped, the screen is read, the option is the element whose text is the value, and it is tapped. A value that is no option on the open list fails with the closest option texts, and the list stays open. A dropdown whose current value cannot be read is opened every time.
+- **Picker.** A button whose value reads as a date or time is set through `tap --select`, which opens the picker, sets it, confirms it and checks what the picker showed (`pick`). Before that, the button's own text is compared with the value in the device's month names (`calendar_names`) and not touched when it says the same; after it, the text is compared again, and a button that now says another day fails. A button whose text names no date (`Choose a date`) cannot be compared, so it is always opened and the picker's own check is what is trusted.
+- **The guard** (D27, D31). A switch, checkbox or radio button is not a tap the guard holds, so a form of those never asks. The option of a dropdown, a picker's confirm button and a slider's drag are taps like any other: `Delete account` chosen from a dropdown is held, with the fields before it set, and the same `set` approved is run again from its first field and passes the ones it did before.
+- **The next field's screen is a new screen.** Every field is found on a fresh read, so a dropdown that changes the form below it (choosing a country adds a state) is followed.
+
+**Rejected.**
+- *A `kind` argument per field:* the agent would write what it is, and it has not read the screen.
+- *Tapping the end of a slider's track to read its ends:* a tap on a slider that is a button as well (a rating bar) can be a vote. A drag to the end is the same gesture a person makes.
+- *Typing into a dropdown to filter it:* some open a search box and most do not, and the option still has to be tapped.
+
+**Limits.** Sliders and dropdowns were run on the fake device only so far; an Android slider drawn in Compose that takes no touch away from its thumb (a custom track) can read a number that is not where the drag ended, and then `set` says what it shows. A dropdown that opens a screen of its own (a country list a hundred rows long) is read from the rows on the screen, not scrolled. An iOS `UIPickerView` wheel or a segmented control has not been run: they reach the same code through the `Device` port and no more is claimed.
+
+**Evidence.** `progress.md`, 2026-11-28.
