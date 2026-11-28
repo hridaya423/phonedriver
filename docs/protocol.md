@@ -69,6 +69,7 @@ type Action =
     // the CLI reads secret text from stdin or PHONEDRIVER_SECRET and sends it here over the user-only socket;
     // from then on the daemon replaces that text with ••• in every reply, error and trace line (decision D70)
   | {kind: "clear", target: Target}
+  | {kind: "set", fields: Array<{field: Target, value: string, secret?: boolean}>}   // put each field in the state its value names, in order, and read each back (D147); one that already holds it is not touched; the first that fails ends it; a point is not a field (-32602); `secret` text is typed as a secret `type` is and masked in every reply, error and trace (D70)
   | {kind: "swipe", direction: Dir, from?: Target, distance?: number, fast?: boolean}
   | {kind: "drag", from: Target, to: Target}                       // press and hold, move, hold, lift
   | {kind: "pinch", direction: "in"|"out", at?: Target, distance?: number}  // two fingers; `out` zooms in
@@ -94,8 +95,8 @@ type WaitCondition = {appears: Target} | {gone: Target} | {settled: true}
 type Step = Action | {kind: "wait", condition: WaitCondition, timeout_ms?: number} | {kind: "check", target: Target, equals?: string, as?: string}   // a check step reads as the `check` method does and stops the batch when `equals` does not hold (D113); a wait's own timeout stands in for the batch's (D111); the CLI refuses `secret` text in a batch, the MCP server passes it (D85); the daemon masks it either way (D70)
 type BatchResult = {
   ok: boolean,
-  steps: Array<{summary: string, rows?: string[], verified?: boolean, unverified?: {shows, hint}}>,   // the steps that ran and succeeded; `rows` as in ActionResult
-  failed?: {step: number, error: {code, message, data}}, // 1-based; `error` is as in section "Errors"
+  steps: Array<{summary: string, rows?: string[], fields?: FieldResult[], verified?: boolean, unverified?: {shows, hint}}>,   // the steps that ran and succeeded; `rows` as in ActionResult; `fields` is what a `set` step did
+  failed?: {step: number, error: {code, message, data}, set?: {done: FieldResult[], field: string, not_tried?: string[]}}, // 1-based; `error` is as in section "Errors"; `set`, for a `set` step that stopped, holds the fields it set, the one it could not (as the request named it) and the ones after it
   settled: boolean, settle_ms: number, changed: boolean,
   observation: Observation   // diff from what the session last observed before step 1 to after the last step that ran
 }
@@ -115,6 +116,7 @@ type Observation = {
   elements?: Element[],           // only with `elements: true` (CLI --json)
   capture?: string                // the device's own tree JSON with a `density` key, only with `capture: true`
 }
+type FieldResult = {field: string, shows: string, already?: true}   // `field` as the request named it (`"Name"`, `@e5`); `shows` is the value read back, `•••` for a secret; `already`: it held the value, so nothing was touched
 type ActionResult = {
   ok: true,
   summary: string,                // "tapped @e6 \"Display & touch\""; a tap at a point: "tapped at 206,488"
@@ -129,9 +131,12 @@ type ActionResult = {
   woke?: true,                    // the screen was off and the action woke it first
   unlocked?: true,                // a swipe-only lock screen was swiped away first
   rows?: string[],                // a scroll with `collect`: the list's rows in its order, each a snapshot line without its ref, then the lines of what it holds; a wait for a notification: its line. Never in the trace or the saved steps
+  fields?: FieldResult[],         // a `set`: each field in order, as the screen shows it after (D147)
   observation: Observation       // kind "diff" with empty text when nothing changed
 }
 ```
+
+A `set` that stops answers `act` with the failing field's error, whose `data` also holds `set` (as in `BatchResult.failed.set`) and `screen`, the diff after it.
 
 ### Errors
 
@@ -163,6 +168,7 @@ JSON-RPC `error` with `code` from the table, `message`, and `data: {code_name, h
 | -32024 | point_off_screen (an `x,y` target outside the screen; `data.x`, `data.y`, and the screen's `data.w` and `data.h` in points; nothing is sent to the device) |
 | -32025 | refused (the device answered and did not do what was asked: a setting it would not write, an unknown or read-only setting key, a `pm grant` that changed nothing; the message is the reason; nothing changed) |
 | -32027 | not_as_expected (a `check` with `equals` read another value; `data: {what, shows?, expected}`; nothing was touched, and in a batch no later step ran) |
+| -32029 | not_set (a field of a `set` read back as something else, or is not one `set` can put in a state; `data: {detail}`; the fields before it stay set and the ones after it were not tried, D147) |
 | -32028 | not_picked (a `tap` with `select` opened no picker it can set, or the picker read back another value; `data: {detail}`; the picker is still open and was not confirmed, D122; iOS wheels take each step as it is made, so the detail says where they were left, D126) |
 | -32026 | crashed (the daemon failed partway through the call, a bug: the call may have acted, and the device connects again on the next call; `daemon.log` has the failure) |
 | -32023 | not_focused (a `type` without `into` when the screen shows no focused text field and no keyboard; nothing is typed; `data.fields` lists up to five text fields on screen) |

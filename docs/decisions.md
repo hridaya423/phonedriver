@@ -2442,3 +2442,33 @@ The same build on the emulator while its host's disk was busy, where drags moved
 **Limits.** Google publishes Linux builds for x86-64 only; elsewhere the offer is not made and the message names the system's adb package. Windows was not run. The pin needs moving when Google ships a release that matters. `devices` on a Mac with a Simulator answering hides the adb error, as before.
 
 **Rejected.** Downloading without asking, or with a flag an agent sets on its own: the terms are the person's to accept. Google's `platform-tools-latest-*.zip`: it cannot be pinned. Speaking adb's USB protocol inside phonedriver to need no adb at all: a large piece of work and a second USB stack to keep up.
+
+## D147. `set` puts a form's fields in the state their values name, in one call (2026-11-28)
+
+**Question.** An agent fills a form one call per field: a `tap` or `type` for a text field, a `tap` for a switch, a `tap` with `select` for a picker. Each call is a model turn, and in recorded sessions a turn costs 29,000 to 57,000 tokens (`turns-dominate-tokens`, measured 2026-11-26). `batch` already puts calls together, but the agent must pick the verb for each field before it has seen what the field is, and a `batch` that runs twice taps every switch twice.
+
+**Decision.** `phonedriver set "Name=Ada Lovelace" "Dark theme=on"` takes the fields as `field=value` pairs (the first `=` splits, so a value may hold one; the field is the text beside it or an `@ref`, as for `tap`). The MCP tool `set` takes `fields`, an ordered list of `{field, value, secret?}`: an array and not an object, because JSON objects do not promise an order and a form is filled top to bottom. The daemon reads the screen once for each field, finds the element as a text target is found (a switch inside a row of the same name is the switch, as `check` reads it; a text field wins over a label of the same name, as `type --into` has it), and does what its role calls for. This task builds text fields, switches and checkboxes; D148 adds the rest.
+
+- **Idempotent.** A field already as asked is not touched and its line starts with `=`. Running the same `set` twice sends no input the second time. This is also what makes the approval guard cheap to satisfy (D149): a `set` that stopped for the human's word is run again from its first field and passes the ones it did before without touching them.
+- **A receipt, never an echo.** Each line is what the screen shows after the field was set: `✓ "Name" Ada Lovelace`, `= "Dark theme" on`. A switch that still shows `off` after its tap is not set, and the reply says that in the screen's words (`"Dark theme" still shows off after it was tapped`). A text field is typed into by the code `type` uses, verification included, so a field that kept other text fails with what it shows. A secret field's line shows `•••`.
+- **It stops at the first field that fails**, as `batch` does. The fields before it stay set. The reply names the field, why in the error's own words (a field that is not on the screen is `no element matches`, with the closest labels), and the fields it did not try:
+  ```
+  set stopped at field 3 of 5, "Acept terms": no element matches "Acept terms"
+  ✓ "Name" Ada
+  ✓ "Dark theme" on
+  not tried: "Email", "Plan"
+  ```
+  The exit code and the error's `data` are the failing field's own (`not_found` is 1 with its `similar` lines, `needs_approval` is 5 with its `label`). A value the element cannot take is the new error `not_set` (-32029).
+- **It is built from what exists.** A field off the screen is scrolled to by the look a `tap` has (D140). A text field the keyboard pushed out of its list is brought back as `type --into` brings it back (the `Type` action does it). Every touch goes through `act_now`, so the approval guard (D27, D31), the app scope and the secret masking apply to each as they do to a `batch` step. Typing is `Action::Type` and a switch is `Action::Tap`; there is no second implementation of either.
+- **One reply.** `set` is an action (`{"kind": "set", "fields": [...]}`), so a `batch` takes it as a step and `save` records it as one step. The reply is `ok set 5 fields · 1 already`, a line a field, and then what else changed on the screen: the diff leaves out the state and value changes of the fields the receipts already say. The CLI and MCP `set` are a `batch` of one step, which is how the guard holds and resumes a `set` with no code of its own.
+- **Secrets.** On the command line a value never goes in `fields`: `set "Email=a@example.com" --secret Password` reads the password from stdin or `PHONEDRIVER_SECRET` as `type --secret` does, and the field it names is set last. A `batch` on the command line refuses it, as for `type`. Over MCP a field carries `secret: true` as a `type` step of a `batch` does (D85), and the daemon masks it in every reply, error and trace (D70).
+
+**Rejected.**
+- *An object `{"Name": "Ada"}` for MCP:* the order is the form's, and a duplicate label (two `Email` fields) cannot be written twice.
+- *One verb per kind (`toggle`, `choose`, `fill`):* the agent would again have to know what each field is before it has seen the screen, which is the turn this saves.
+- *Returning every field as the diff of the screen:* the diff repeats each value the line already says, so a six-field form answered with twelve lines.
+- *Continuing after a failed field:* a form is filled in an order, and the next field may be on a screen the failed one was meant to open.
+
+**Limits.** Fields are set top to bottom as given; `set` does not reorder them. Android and iOS share the code through the `Device` port; nothing here was run on iOS.
+
+**Evidence.** `progress.md`, 2026-11-28.

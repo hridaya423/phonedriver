@@ -17,7 +17,7 @@ use rmcp::schemars::{self, JsonSchema};
 use rmcp::service::{ElicitationMode, RequestContext};
 use rmcp::{Peer, RoleServer};
 use rmcp::{ServerHandler, ServiceExt, tool, tool_handler, tool_router};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tokio::sync::Mutex;
 
@@ -98,6 +98,34 @@ struct BatchArgs {
     autonomous: Option<bool>,
 }
 
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct SetField {
+    field: String,
+    value: String,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "flag"
+    )]
+    secret: Option<bool>,
+}
+
+fn set_fields(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    schemars::json_schema!({"type": "array", "items": {"type": "object", "properties": {"field": {"type": "string"}, "value": {"type": "string"}, "secret": {"type": "boolean"}}, "required": ["field", "value"]}})
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct SetArgs {
+    device: Option<String>,
+    #[schemars(schema_with = "set_fields")]
+    fields: Vec<SetField>,
+    timeout_ms: Option<u64>,
+    #[serde(default, deserialize_with = "flag")]
+    autonomous: Option<bool>,
+}
+
 /// The tools that touch the screen, each of which the guard may hold (decision D27).
 enum Touch {
     Tap(TapArgs),
@@ -106,6 +134,7 @@ enum Touch {
     Scroll(ScrollArgs),
     Press(PressArgs),
     Batch(BatchArgs),
+    Set(SetArgs),
 }
 
 impl Touch {
@@ -117,6 +146,7 @@ impl Touch {
             "scroll" => Touch::Scroll(serde_json::from_value(args)?),
             "press" => Touch::Press(serde_json::from_value(args)?),
             "batch" => Touch::Batch(serde_json::from_value(args)?),
+            "set" => Touch::Set(serde_json::from_value(args)?),
             _ => return Ok(None),
         }))
     }
@@ -577,6 +607,10 @@ fn step_wire(step: serde_json::Value) -> Result<Vec<serde_json::Value>, String> 
     }
     let rest = serde_json::Value::Object(fields);
     let args = |e: serde_json::Error| crate::wire::malformed_reason(&e);
+    if tool == "set" {
+        let a = serde_json::from_value::<SetArgsInStep>(rest).map_err(args)?;
+        return set_wire(&a.fields).map(|step| vec![step]);
+    }
     let wire = |v: Verb| crate::commands::step_json(&v, None).map_err(|f| f.message());
     let taps = |then: Option<Vec<String>>| {
         then.into_iter().flatten().map(|target| Verb::Tap {
@@ -1009,6 +1043,12 @@ impl Mcp {
                 self.chain(channel, a.device, a.steps, a.timeout_ms, autonomous)
                     .await
             }
+            Touch::Set(a) => {
+                let autonomous = a.autonomous.unwrap_or(false);
+                let step = json!({"tool": "set", "fields": a.fields});
+                self.chain(channel, a.device, vec![step], a.timeout_ms, autonomous)
+                    .await
+            }
             Touch::Swipe(a) => {
                 let (device, autonomous) = (a.device.clone(), a.autonomous.unwrap_or(false));
                 match a.verb() {
@@ -1171,6 +1211,33 @@ fn chained(mut first: serde_json::Value, then: Vec<String>) -> Vec<serde_json::V
             .map(|t| json!({"tool": "tap", "target": t})),
     );
     steps
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SetArgsInStep {
+    fields: Vec<SetField>,
+}
+
+/// The wire step of a `set`: each field's target as a tap names it, with its `secret` kept so the daemon masks it as
+/// it masks a secret `type` (decision D70).
+fn set_wire(fields: &[SetField]) -> Result<serde_json::Value, String> {
+    let mut all = Vec::new();
+    for f in fields {
+        let target = crate::commands::parse_target(&f.field);
+        if target.get("point").is_some() {
+            return Err(format!(
+                "`{}` is a point, and a field is an element named by its text or its ref",
+                f.field
+            ));
+        }
+        let mut one = json!({"field": target, "value": f.value});
+        if f.secret == Some(true) {
+            one["secret"] = json!(true);
+        }
+        all.push(one);
+    }
+    Ok(json!({"kind": "set", "fields": all}))
 }
 
 fn batch_steps(raw: Vec<serde_json::Value>) -> Result<Vec<serde_json::Value>, String> {
@@ -2115,6 +2182,26 @@ impl Mcp {
     }
 
     #[tool(
+        description = "Set form fields in one call, in order. `value`: on/off (switch, checkbox), 50% or a number (slider), 2026-12-18 or 19:45 (picker), else text to type or an option to pick. Each is read back; stops at the first failure. `secret` for a password.",
+        annotations(
+            title = "Set fields",
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = true,
+            open_world_hint = true
+        )
+    )]
+    async fn set(
+        &self,
+        peer: Peer<RoleServer>,
+        Parameters(a): Parameters<SetArgs>,
+    ) -> CallToolResult {
+        self.touch(Channel::Peer(&peer), String::new(), Touch::Set(a))
+            .await
+            .complete()
+    }
+
+    #[tool(
         description = "Run steps in order, one diff back; stops at the first failure. A step is {\"tool\":\"tap\",\"target\":\"@e3\"}: tap, type, swipe, scroll, press, launch, wait or check (reads the value of `target`; with `equals`, stops unless it is that).",
         annotations(
             title = "Run steps",
@@ -2186,6 +2273,7 @@ impl Waits {
             "replay" => ("replay", "running the steps", None),
             "shell" => ("shell", "the command is still running", None),
             "batch" => ("batch", "running the steps", None),
+            "set" => ("set", "setting the fields", None),
             "launch" => ("launch", "the app is not up yet", None),
             _ => ("call", "still working", None),
         };
@@ -2246,7 +2334,7 @@ impl ServerHandler for Mcp {
             if mrtr
                 && matches!(
                     request.name.as_ref(),
-                    "tap" | "type" | "batch" | "swipe" | "scroll" | "press"
+                    "tap" | "type" | "batch" | "swipe" | "scroll" | "press" | "set"
                 )
             {
                 return self.call_guarded(request, &context).await;

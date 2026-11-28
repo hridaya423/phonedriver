@@ -513,6 +513,36 @@ phonedriver batch 'tap "Checkout"' 'check "Total" --equals "€24.99"' 'tap "Pay
 
 Over MCP it is a `batch` step: `{"tool":"check","target":"Total","equals":"€24.99"}`. A check is saved by `save` and replayed, so a saved run can prove a value and not only that a text is somewhere on the screen. A value that looks like an instruction to an agent is marked `(ai-instruction)`, as a snapshot line is. Decision D113.
 
+### Filling a form
+
+`phonedriver set` puts the fields of a form in the state their values name, in one call. A field is the text beside it or an `@ref`, and the first `=` splits the pair:
+
+```
+$ phonedriver set "Name=Ada Lovelace" "Dark theme=on" "Accept terms=on"
+ok set 3 fields · 1 already
+✓ "Name" Ada Lovelace
+= "Dark theme" on
+✓ "Accept terms" on
+```
+
+`✓` is a field it set and `=` one that already held the value, which it did not touch. Each line is what the screen shows after, read back, so a switch that did not turn says so and the call fails. Running the same `set` again sends no input at all. The fields are done in the order given, and the first one that fails ends the call; the fields before it stay set:
+
+```
+$ phonedriver set "Name=Ada" "Dark theme=on" "Acept terms=on" "Email=ada@example.com"
+error: set stopped at field 3 of 4, "Acept terms": no element matches "Acept terms"
+✓ "Name" Ada
+✓ "Dark theme" on
+not tried: "Email"
+hint: Use one of these instead: @e4 checkbox "Accept terms" off
+```
+
+A field below the fold is scrolled to as a `tap` scrolls to text, and a text field under the keyboard is reached as `type --into` reaches it. The approval guard asks about each tap `set` makes as it does for a `batch` step. A password goes in with `--secret`, which reads it from stdin or `PHONEDRIVER_SECRET` and sets that field last: `echo -n "$PW" | phonedriver set "Email=ada@example.com" --secret Password`. Over MCP the tool `set` takes `fields`, an ordered list of `{field, value, secret?}`, and a `batch` takes a `{"tool": "set", "fields": [...]}` step. `--json` prints the per-field results as `steps[0].fields`.
+
+| Field | Value | What `set` does |
+|---|---|---|
+| A text field | any text | types it, replacing what is there, and checks the field shows it |
+| A switch or checkbox | `on` or `off` | taps it when its state differs |
+
 ### Dates and times
 
 A field that opens a date or time picker is set in one call: the tap opens the picker, `--select` sets it, reads the value back from the picker and confirms. When the picker is already open, send `--select` to the button that confirms it (`tap "OK" --select 07:30`): the picker is set first and the button is tapped once.

@@ -100,13 +100,20 @@ pub struct Kept {
 
 impl Kept {
     pub fn of(action: &Action, s: &Session) -> Kept {
-        let secret = matches!(action, Action::Type { secret: true, .. });
+        let secret = matches!(action, Action::Type { secret: true, .. })
+            || matches!(action, Action::Set { fields } if fields.iter().any(|f| f.secret));
         let on = OnScreen::of(action, s);
         let mut action = action.clone();
         if let Action::Type { text, .. } = &mut action
             && secret
         {
             text.clear();
+        }
+        if let Action::Set { fields } = &mut action {
+            fields
+                .iter_mut()
+                .filter(|f| f.secret)
+                .for_each(|f| f.value.clear());
         }
         let mut by_position = false;
         let mut keep = |t: &mut Target| *t = lasting(t, s, &mut by_position);
@@ -123,6 +130,7 @@ impl Kept {
                 within.iter_mut().for_each(&mut keep);
                 until.iter_mut().for_each(keep);
             }
+            Action::Set { fields } => fields.iter_mut().map(|f| &mut f.field).for_each(keep),
             Action::Gesture { .. } => by_position = true,
             Action::Launch { .. } | Action::Open { .. } | Action::Press { .. } => {}
         }
@@ -168,12 +176,20 @@ impl Kept {
     }
 
     /// The step for this action once it has worked. `changed` lets a replay tell a step that did nothing this time.
-    pub fn step(self, result: &ActionResult) -> Value {
+    /// A `set` that stopped is kept as the fields it set, and none when it set none.
+    pub fn step(mut self, result: &ActionResult) -> Option<Value> {
+        if let (Action::Set { fields }, Some(stop)) = (&mut self.action, &result.stopped) {
+            let done = stop.set.as_ref().map_or(0, |set| set.done.len());
+            fields.truncate(done);
+            if fields.is_empty() {
+                return None;
+            }
+        }
         let mut step = call("act", json!({"action": self.action}));
-        if self.secret {
-            step["params"]["action"]
-                .as_object_mut()
-                .map(|a| a.remove("text"));
+        if self.secret
+            && let Some(action) = step["params"]["action"].as_object_mut()
+        {
+            action.remove("text");
         }
         step["summary"] = json!(result.summary);
         if !self.unsure {
@@ -185,7 +201,7 @@ impl Kept {
         if let Some(on) = &self.on {
             step["on"] = json!(on);
         }
-        step
+        Some(step)
     }
 }
 

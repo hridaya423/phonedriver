@@ -16,6 +16,7 @@ impl Actor {
         let mut unseen_ref = false;
         let mut last: Option<ActionResult> = None;
         let mut typed_into = Vec::new();
+        let mut set_refs = Vec::new();
         for (i, raw) in p.steps.iter().enumerate() {
             let step = Step::parse(raw).map_err(|_| unreachable_state())?;
             let result = match step {
@@ -64,6 +65,13 @@ impl Actor {
                 }
             };
             match result {
+                Ok(mut r) if r.stopped.is_some() => {
+                    typed_into.extend(r.typed_into);
+                    set_refs.extend(r.set_refs);
+                    failed = r.stopped.take().map(|f| StepFailure { step: i + 1, ..f });
+                    last = None;
+                    break;
+                }
                 Ok(r) => {
                     let wrong = r
                         .unverified
@@ -72,10 +80,12 @@ impl Actor {
                     done.push(StepResult {
                         summary: r.summary.clone(),
                         rows: r.rows.clone(),
+                        fields: r.fields.clone(),
                         verified: r.verified,
                         unverified: r.unverified.clone(),
                     });
                     typed_into.extend(r.typed_into);
+                    set_refs.extend(r.set_refs.iter().copied());
                     last = Some(r);
                     if let Some(u) = wrong {
                         failed = Some(StepFailure {
@@ -89,6 +99,7 @@ impl Actor {
                                 ),
                             }
                             .to_rpc(),
+                            set: None,
                         });
                         break;
                     }
@@ -99,14 +110,48 @@ impl Actor {
                     failed = Some(StepFailure {
                         step: i + 1,
                         error: e.to_rpc(),
+                        set: None,
                     });
                     break;
                 }
             }
         }
-        let mut result = match (last, failed.is_some()) {
-            (Some(r), false) => r,
-            _ => {
+        let result = self
+            .closing(
+                s,
+                baseline,
+                last.filter(|_| failed.is_none()),
+                typed_into,
+                &set_refs,
+                unseen_ref,
+            )
+            .await?;
+        Ok(BatchResult {
+            ok: failed.is_none(),
+            steps: done,
+            failed,
+            settled: result.settled,
+            settle_ms: result.settle_ms,
+            changed: result.observation.changed,
+            observation: result.observation,
+        })
+    }
+
+    /// The reply of several actions sent as one call (a batch, a set): `last`, the last action's result, with the
+    /// diff from `baseline`, the screen the session had before the first, to the screen now. Without `last` (a call
+    /// that failed) the screen is read once.
+    pub(super) async fn closing(
+        &mut self,
+        s: &mut Session,
+        baseline: Option<Rendered>,
+        last: Option<ActionResult>,
+        typed_into: Vec<(Ref, bool)>,
+        set_refs: &[Ref],
+        unseen_ref: bool,
+    ) -> Result<ActionResult, Error> {
+        let mut result = match last {
+            Some(r) => r,
+            None => {
                 let tree = self.device()?.tree().await?;
                 let rendered = self.build(s, &tree, None);
                 let observation = Observation {
@@ -125,8 +170,11 @@ impl Actor {
                 s.set_last(Some(rendered));
                 ActionResult {
                     rows: Vec::new(),
+                    fields: Vec::new(),
+                    stopped: None,
                     at: None,
                     typed_into: None,
+                    set_refs: Vec::new(),
                     unchanged_repeats: None,
                     crashed: None,
                     ok: true,
@@ -152,6 +200,7 @@ impl Actor {
                     for (field, replaced) in typed_into {
                         drop_echo(&mut changes, now, field, replaced);
                     }
+                    drop_set(&mut changes, set_refs);
                     result.observation.kind = Kind::Diff;
                     result.observation.text = DiffOrFull::Diff(changes).text(now);
                 }
@@ -167,15 +216,7 @@ impl Actor {
         result.observation.changed = result.observation.kind == Kind::Full
             || !result.observation.text.is_empty()
             || result.changed;
-        Ok(BatchResult {
-            ok: failed.is_none(),
-            steps: done,
-            failed,
-            settled: result.settled,
-            settle_ms: result.settle_ms,
-            changed: result.observation.changed,
-            observation: result.observation,
-        })
+        Ok(result)
     }
 
     /// Reads the value the screen shows for a target, on a fresh read of the screen the step before left settled,
@@ -237,8 +278,11 @@ impl Actor {
         s.journal.push(step);
         Ok(ActionResult {
             rows: Vec::new(),
+            fields: Vec::new(),
+            stopped: None,
             at: None,
             typed_into: None,
+            set_refs: Vec::new(),
             unchanged_repeats: None,
             crashed: None,
             ok: true,
@@ -294,8 +338,11 @@ impl Actor {
         let rendered = self.fresh(s).await?;
         Ok(ActionResult {
             rows: Vec::new(),
+            fields: Vec::new(),
+            stopped: None,
             at: None,
             typed_into: None,
+            set_refs: Vec::new(),
             unchanged_repeats: None,
             crashed: None,
             ok: true,
@@ -608,8 +655,11 @@ impl Actor {
                 s.set_last(Some(rendered));
                 return Ok(ActionResult {
                     rows: Vec::new(),
+                    fields: Vec::new(),
+                    stopped: None,
                     at: None,
                     typed_into: None,
+                    set_refs: Vec::new(),
                     unchanged_repeats: None,
                     crashed: None,
                     ok: true,
@@ -713,8 +763,11 @@ impl Actor {
         s.set_last(Some(rendered));
         Ok(ActionResult {
             rows: Vec::new(),
+            fields: Vec::new(),
+            stopped: None,
             at: None,
             typed_into: None,
+            set_refs: Vec::new(),
             unchanged_repeats: None,
             crashed: None,
             ok: true,

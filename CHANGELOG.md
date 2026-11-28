@@ -4,6 +4,8 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 ## Unreleased
 
+- **`set` fills a form in one call** (D147): `phonedriver set "Name=Ada Lovelace" "Dark theme=on"` (MCP `set` with `fields`, or a `set` step in a `batch`) types into text fields and turns switches and checkboxes on or off, reads each field back from the screen, leaves one that already holds its value alone, and stops at the first field that fails with the ones before it set, the one that failed and the ones it did not try. The second run of the same `set` sends no input. A password goes in with `set --secret <field>`. Sliders, radios, dropdowns and pickers follow in the same release.
+
 - **Fixed: `phonedriver ios setup` could not sign the runner for most Apple accounts** (#69, D139): every Mac built the runner as `dev.phonedriver.runner`, and Apple gives an app ID to one team, so a free Apple account got `The app identifier "dev.phonedriver.runner.xctrunner" cannot be registered to your development team because it is not available`. The runner is now signed as `dev.phonedriver.runner.<your team ID>`, with nothing to set. `PHONEDRIVER_BUNDLE_ID` names another ID. A runner built before this is built again once, and the old app stays on the device until you delete it.
 - **A failed runner build says what Xcode said** (#69): the error carries Xcode's own lines, not only the path of a log. A team with no devices yet is told to run `phonedriver ios register`.
 - **A certificate macOS refuses is no longer "no certificate"** (#69): with Apple's intermediate certificate missing from the keychain, `ios setup` said this Mac had no Apple Development certificate. It now says the certificate is there, why macOS will not sign with it, and where to get the missing one.

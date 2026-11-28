@@ -15,18 +15,30 @@ const REMEMBERED_FROM: usize = 4;
 /// The secret texts a call carries: a `type` with `secret`, alone or as a batch step, and a `shell` command with
 /// `secret`.
 pub fn carried(method: &str, params: &Value) -> Vec<String> {
-    let typed = |action: &Value| {
-        (action["kind"] == "type" && action["secret"] == true)
-            .then(|| action["text"].as_str().map(str::to_string))
-            .flatten()
+    let typed = |action: &Value| -> Vec<String> {
+        match action["kind"].as_str() {
+            Some("type") if action["secret"] == true => action["text"]
+                .as_str()
+                .map(str::to_string)
+                .into_iter()
+                .collect(),
+            Some("set") => action["fields"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|f| f["secret"] == true)
+                .filter_map(|f| f["value"].as_str().map(str::to_string))
+                .collect(),
+            _ => Vec::new(),
+        }
     };
     let found: Vec<String> = match method {
-        "act" => typed(&params["action"]).into_iter().collect(),
+        "act" => typed(&params["action"]),
         "batch" => params["steps"]
             .as_array()
             .into_iter()
             .flatten()
-            .filter_map(typed)
+            .flat_map(typed)
             .collect(),
         "shell" if params["secret"] == true => params["command"]
             .as_str()

@@ -185,6 +185,15 @@ fn hide_action(action: &mut Value, full: bool) {
     {
         action["text"] = length(if secret { "secret_len" } else { "text_len" }, &text);
     }
+    if action["kind"] == "set" {
+        for f in action["fields"].as_array_mut().into_iter().flatten() {
+            let secret = f["secret"].as_bool().unwrap_or(false);
+            if let Some(value) = f.get("value").cloned() {
+                f["value"] = length(if secret { "secret_len" } else { "text_len" }, &value);
+            }
+            hide_text(&mut f["field"], full);
+        }
+    }
     if let Some(url) = action["url"].as_str() {
         let end = url.find(['?', '#']).unwrap_or(url.len());
         action["url"] = json!(&url[..end]);

@@ -92,6 +92,14 @@ pub fn drop_echo(changes: &mut Vec<Change>, next: &Rendered, target: Ref, replac
     });
 }
 
+/// Leaves out the changes of state and value of the fields a `set` read back itself (decision D147): its reply says
+/// what each field shows, so the diff does not say it again. Anything else that changed stays.
+pub fn drop_set(changes: &mut Vec<Change>, fields: &[Ref]) {
+    changes.retain(|c| {
+        !matches!(c, Change::Changed { r#ref, field: Field::State | Field::Value, .. } if fields.contains(r#ref))
+    });
+}
+
 fn opt(s: Option<String>) -> String {
     s.map_or_else(|| "(none)".into(), |s| quote(&s))
 }

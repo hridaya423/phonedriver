@@ -66,6 +66,8 @@ mod replay;
 mod rig;
 #[path = "secret_property.rs"]
 mod secret_property;
+#[path = "set.rs"]
+mod set;
 #[path = "setting.rs"]
 mod setting;
 #[path = "settle.rs"]
