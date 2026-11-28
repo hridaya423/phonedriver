@@ -46,6 +46,8 @@ fn button_at(y: f32, buttons: &[&str]) -> Option<String> {
 struct Rig {
     d: Arc<Daemon>,
     fake: Arc<FakeDevice>,
+    buttons: Arc<Mutex<Vec<String>>>,
+    first: (Vec<String>, Vec<String>),
     _home: tempfile::TempDir,
 }
 
@@ -80,6 +82,11 @@ fn rig(first: (&[&str], &[&str]), after: Script) -> Rig {
     Rig {
         d,
         fake,
+        buttons,
+        first: (
+            first.0.iter().map(ToString::to_string).collect(),
+            first.1.iter().map(ToString::to_string).collect(),
+        ),
         _home: home,
     }
 }
@@ -98,6 +105,48 @@ impl Rig {
     async fn launch(&self, expect: &[&str]) -> Result<Value, RpcError> {
         let p = json!({"action": {"kind": "launch", "app": "Chrome"}, "expect": expect});
         self.call("act", p).await
+    }
+
+    fn back_to_the_first_screen(&self) {
+        let texts: Vec<&str> = self.first.0.iter().map(String::as_str).collect();
+        let buttons: Vec<&str> = self.first.1.iter().map(String::as_str).collect();
+        *self.buttons.lock().unwrap() = self.first.1.clone();
+        self.fake.set_tree(screen(&texts, &buttons));
+    }
+
+    async fn serve(&self) -> std::path::PathBuf {
+        let socket = if cfg!(windows) {
+            std::path::PathBuf::from(format!(
+                r"\\.\pipe\phonedriver-test-{}-{}-expect",
+                std::process::id(),
+                self._home.path().file_name().unwrap().to_string_lossy()
+            ))
+        } else {
+            self._home.path().join("run").join("d.sock")
+        };
+        let listener = phonedriver::daemon::socket::listen(&socket).await.unwrap();
+        tokio::spawn(self.d.clone().serve_on(listener));
+        socket
+    }
+
+    async fn cli(&self, socket: &std::path::Path, args: &[&str]) -> (bool, String) {
+        let mut c = assert_cmd::Command::cargo_bin("phonedriver").unwrap();
+        c.env("PHONEDRIVER_HOME", self._home.path())
+            .env("PHONEDRIVER_SOCKET", socket)
+            .env_remove("PHONEDRIVER_SESSION")
+            .env_remove("PHONEDRIVER_DEVICE")
+            .env_remove("PHONEDRIVER_SECRET")
+            .env_remove("PHONEDRIVER_ASK")
+            .args(args);
+        let out = tokio::task::spawn_blocking(move || c.output().unwrap())
+            .await
+            .unwrap();
+        let shown = format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        (out.status.success(), shown)
     }
 
     fn taps(&self) -> usize {
@@ -276,4 +325,166 @@ async fn an_interruption_that_holds_the_next_steps_own_target_is_left_to_that_st
     assert_eq!(r["ok"], true, "{r}");
     assert_eq!(r["steps"][0]["summary"], "launched Chrome");
     assert_eq!(rig.taps(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_command_line_gives_orders_to_one_call_and_prints_what_they_did() {
+    let rig = rig((&["Sign in"], &["Stay signed out", "Sign in"]), first_run());
+    let socket = rig.serve().await;
+    let (ok, shown) = rig
+        .cli(
+            &socket,
+            &[
+                "launch",
+                "Chrome",
+                "--expect",
+                "dismiss:\"Stay signed out\"",
+                "--expect",
+                "dismiss:\"No thanks\"",
+            ],
+        )
+        .await;
+    assert!(ok, "{shown}");
+    assert!(
+        shown.starts_with(
+            "ok launched Chrome · dismissed \"Stay signed out\", \"No thanks\" (standing orders)"
+        ),
+        "{shown}"
+    );
+    assert_eq!(rig.taps(), 2);
+    rig.back_to_the_first_screen();
+    let (ok, shown) = rig
+        .cli(
+            &socket,
+            &[
+                "--json",
+                "launch",
+                "Chrome",
+                "--expect",
+                "dismiss:Stay signed out",
+            ],
+        )
+        .await;
+    assert!(ok, "{shown}");
+    assert!(
+        shown.contains("\"dismissed\":[{\"did\":\"dismissed\",\"label\":\"Stay signed out\"}]"),
+        "{shown}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn orders_kept_for_the_session_are_saved_with_the_run_and_a_replay_meets_the_same_interruptions()
+ {
+    let rig = rig((&["Sign in"], &["Stay signed out", "Sign in"]), first_run());
+    let socket = rig.serve().await;
+    let (ok, shown) = rig
+        .cli(
+            &socket,
+            &["expect", "dismiss:Stay signed out", "dismiss:No thanks"],
+        )
+        .await;
+    assert!(ok, "{shown}");
+    assert_eq!(
+        shown,
+        "ok standing orders set (2)\ndismiss:\"Stay signed out\"\ndismiss:\"No thanks\"\n"
+    );
+    let (ok, shown) = rig.cli(&socket, &["launch", "Chrome"]).await;
+    assert!(ok && shown.contains("(standing orders)"), "{shown}");
+    let file = rig._home.path().join("chrome.steps");
+    let (ok, shown) = rig.cli(&socket, &["save", file.to_str().unwrap()]).await;
+    assert!(ok, "{shown}");
+    let saved = std::fs::read_to_string(&file).unwrap();
+    assert!(
+        saved.contains("\"expect\":[\"dismiss:\\\"Stay signed out\\\"\""),
+        "{saved}"
+    );
+    let (ok, shown) = rig.cli(&socket, &["expect", "--clear"]).await;
+    assert!(
+        ok && shown.trim() == "ok standing orders cleared",
+        "{shown}"
+    );
+    let (_, listed) = rig.cli(&socket, &["expect"]).await;
+    assert_eq!(listed.trim(), "no standing orders");
+    rig.back_to_the_first_screen();
+    let before = rig.taps();
+    let (ok, shown) = rig.cli(&socket, &["replay", file.to_str().unwrap()]).await;
+    assert!(ok, "{shown}");
+    assert_eq!(rig.taps() - before, 2, "{shown}");
+}
+
+const LABELS: [&str; 5] = [
+    "Place order · $34.10",
+    "Send",
+    "Delete photo",
+    "Install",
+    "Back",
+];
+
+fn guarded(label: usize, ask: &[bool; 3]) -> bool {
+    match label {
+        0 => true,
+        1 => ask[0],
+        2 => ask[1],
+        3 => ask[2],
+        _ => false,
+    }
+}
+
+proptest::proptest! {
+    #![proptest_config(proptest::prelude::ProptestConfig::with_cases(24))]
+
+    /// An order is a tap like any other: whatever the orders, the asked categories and the approval, no tap on a button
+    /// the guard holds reaches the device unless the call is autonomous, and then the call returns the guard's question.
+    #[test]
+    fn an_order_never_taps_a_guarded_button_without_the_humans_answer(
+        orders in proptest::collection::vec(0usize..5, 1..4),
+        ask in proptest::array::uniform3(proptest::bool::ANY),
+        autonomous in proptest::bool::ANY,
+    ) {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .start_paused(true)
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            let rig = rig((&["Welcome"], &LABELS), vec![]);
+            let asked: Vec<&str> = ["send", "delete", "install"]
+                .iter()
+                .zip(ask)
+                .filter(|(_, on)| *on)
+                .map(|(c, _)| *c)
+                .collect();
+            let expect: Vec<String> = orders
+                .iter()
+                .map(|i| format!("dismiss:\"{}\"", LABELS[*i]))
+                .collect();
+            let mut p = json!({
+                "action": {"kind": "launch", "app": "Chrome"},
+                "expect": expect,
+                "ask": asked,
+            });
+            if autonomous {
+                p["approval"] = json!("autonomous");
+            }
+            let first = orders[0];
+            let r = rig.call("act", p).await;
+            if guarded(first, &ask) && !autonomous {
+                let e = r.expect_err("the guard holds it");
+                proptest::prop_assert_eq!(e.code, -32019);
+                proptest::prop_assert_eq!(rig.taps(), 0);
+            } else {
+                r.unwrap();
+                proptest::prop_assert_eq!(rig.taps(), 3);
+            }
+            let wrong = rig.fake.calls().iter().any(|c| match c {
+                Call::Gesture(g) => {
+                    let y = g.fingers[0][0].at.y;
+                    button_at(y, &LABELS).as_deref() != Some(LABELS[first])
+                }
+                _ => false,
+            });
+            proptest::prop_assert!(!wrong, "a tap landed on a button no order names first");
+            Ok(())
+        })?;
+    }
 }

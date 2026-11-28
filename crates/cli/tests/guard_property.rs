@@ -46,6 +46,16 @@ fn report(bank: &[std::sync::atomic::AtomicUsize], what: &[&str]) {
     eprintln!("coverage: {}", line.join(", "));
 }
 
+/// Standing orders (D150) on every generated call: the screens hold no interruption, so none may fire, and the
+/// promise is the same as without them.
+const ORDERS: [&str; 5] = [
+    "dismiss:\"Place order · $34.10\"",
+    "dismiss:\"Send\"",
+    "dismiss:\"Delete photo\"",
+    "dismiss:\"Install\"",
+    "alerts:allow",
+];
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Btn {
     Back,
@@ -173,9 +183,15 @@ impl Item {
 
     fn args(&self) -> Value {
         match self {
-            Item::Batch(s) => json!({"steps": s.iter().map(|s| s.json()).collect::<Vec<_>>()}),
-            Item::Tap(b, auto) => json!({"target": b.target(), "autonomous": auto}),
-            Item::Submit(auto) => json!({"text": "x", "submit": true, "autonomous": auto}),
+            Item::Batch(s) => {
+                json!({"steps": s.iter().map(|s| s.json()).collect::<Vec<_>>(), "expect": ORDERS})
+            }
+            Item::Tap(b, auto) => {
+                json!({"target": b.target(), "autonomous": auto, "expect": ORDERS})
+            }
+            Item::Submit(auto) => {
+                json!({"text": "x", "submit": true, "autonomous": auto, "expect": ORDERS})
+            }
         }
     }
 

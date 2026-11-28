@@ -2484,3 +2484,13 @@ Orders are given per call (`expect` in the wire `act` and `batch` params) and fo
 **Rejected.** A separate `expect` MCP tool (a whole schema, about 120 tokens, for what one argument does). An object per order (`{dismiss: "..."}`: more tokens to say less). Orders in the environment (`PHONEDRIVER_EXPECT`): a person's default would reach every agent session including ones that should see the interruption; the session verb is the explicit form of that.
 
 **Limits.** Orders set by `phonedriver expect` are kept by the daemon for the session name (`--session`, default `default`) until `expect --clear`, `release`, or the daemon stops. The language of a label is the order's: another locale needs its own.
+
+## D152. `save` writes the orders in force into the steps, and `replay` runs them (2026-11-28)
+
+**Choice.** `save` reads the session's standing orders (the `expect` method) and merges the save command's own `--expect`, and writes the list as `"expect": [...]` on each `act` step of the file, beside `method`, `params` and `on`. The dismissals an order made are not steps: the launch that met "No thanks" is one step, as it was one call. `replay` (and so `launch --path`) sends each step's `expect` before the replay's own `--expect`, as a session's orders go before a call's, and the daemon puts the session's before both. A file with no `expect` replays as before, and one saved on a phone that showed no interruption still carries the orders, which cost nothing there. A saved order that does not parse stops the replay at that step with the reason.
+
+**Why.** A replay runs with no model, so an interruption that the live run answered with an order must be answered by the file, or the replay stops where the live run did not. Per step rather than a header line, so step numbers, `--from` and the "replay from step N" hint stay what they were. The orders in force at save time apply to every step, not those in force when each ran: a run's orders rarely change, and a per-step record would have needed a history the session does not keep.
+
+**Limits.** An order given to one call (`--expect` on a `tap`) and not kept is not saved unless `save` is given it again. A replay on a screen with an interruption the live run never met has no order for it.
+
+**Rejected.** A first line of the file holding the orders (shifts every step number). Recording each dismissal as a step (a replay without orders would then tap a button that may not be there). Reading `PHONEDRIVER_EXPECT` at replay.

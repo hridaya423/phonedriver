@@ -1406,6 +1406,8 @@ pub(crate) async fn execute_with(
             let r = client.call("journal", with(json!({"keep": true}))).await?;
             let mut steps = r["steps"].as_array().cloned().unwrap_or_default();
             name_secrets(&mut steps);
+            let held = client.call("expect", json!({})).await?;
+            keep_orders(&mut steps, &held["orders"], &g.expect).map_err(Failure::Local)?;
             if !steps.is_empty() {
                 let done = steps.len();
                 if let Some((app, _)) = paths::named(&file) {
@@ -2740,6 +2742,7 @@ impl Replay {
         on: &Value,
         secret_field_only: Option<bool>,
         next: Option<Value>,
+        saved: &Value,
     ) -> Result<Value, Failure> {
         let typing = action["kind"] == "type";
         let submit = typing && action["submit"] == true;
@@ -2747,6 +2750,7 @@ impl Replay {
             action["submit"] = json!(false);
         }
         let mut params = act(action);
+        add_saved_orders(&mut params, saved).map_err(Failure::Local)?;
         if !on.is_null() {
             params["on"] = on.clone();
         }
@@ -2774,6 +2778,7 @@ impl Replay {
         }
         if submit {
             let mut enter = act(json!({"kind": "press", "key": "enter"}));
+            add_saved_orders(&mut enter, saved).map_err(Failure::Local)?;
             if let Some(next) = next {
                 enter["next"] = next;
             }
@@ -2875,7 +2880,16 @@ impl Replay {
                             .is_none()
                             .then(|| touched_next(self.steps.get(i + 1)))
                             .flatten();
-                        Replay::act(client, act, action, &step["on"], field_only, next).await
+                        Replay::act(
+                            client,
+                            act,
+                            action,
+                            &step["on"],
+                            field_only,
+                            next,
+                            &step["expect"],
+                        )
+                        .await
                     }
                     Err(why) => {
                         hint = Some(secret_hint(&why, i + 1, total));
@@ -3572,6 +3586,47 @@ pub(crate) fn show_setting(result: &Value, asked: &str, json: bool) -> Result<St
         out.push_str(seen.trim_start_matches(" · "));
     }
     Ok(out)
+}
+
+fn order_texts(list: &Value) -> Vec<String> {
+    list.as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|o| o.as_str().map(str::to_string))
+        .collect()
+}
+
+/// Writes the orders in force when a run is saved (the session's, then the save's own `--expect`) onto each action
+/// step, so a replay meets the same interruptions the same way (decision D152).
+fn keep_orders(steps: &mut [Value], session: &Value, own: &[String]) -> Result<(), String> {
+    use phonedriver_core::orders::{Order, merged};
+    let held = Order::parse_all(&order_texts(session))?;
+    let all = merged(&held, &Order::parse_all(own)?);
+    if all.is_empty() {
+        return Ok(());
+    }
+    let all: Vec<String> = all.iter().map(ToString::to_string).collect();
+    for step in steps.iter_mut().filter(|s| s["method"] == "act") {
+        step["expect"] = json!(all);
+    }
+    Ok(())
+}
+
+/// A replayed step's saved orders go before the call's own, as a session's go before a call's.
+fn add_saved_orders(params: &mut Value, saved: &Value) -> Result<(), String> {
+    use phonedriver_core::orders::{Order, merged};
+    if saved.as_array().is_none_or(Vec::is_empty) {
+        return Ok(());
+    }
+    let kept = Order::parse_all(&order_texts(saved))
+        .map_err(|why| format!("a step's saved orders are not valid: {why}"))?;
+    let call = Order::parse_all(&order_texts(&params["expect"]))?;
+    let all: Vec<String> = merged(&kept, &call)
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+    params["expect"] = json!(all);
+    Ok(())
 }
 
 fn show_orders(reply: &Value, cleared: bool, set: bool) -> String {
