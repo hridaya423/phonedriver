@@ -151,6 +151,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             case "latefocus": screen = Screens.lateFocus(this); break;
             case "pickers": screen = Pickers.screen(this); break;
             case "stubborn": screen = Screens.stubborn(this); break;
+            case "icons": screen = Screens.icons(this); break;
             case "hollow":
                 screen = new View(this);
                 panel = Screens.hollow(this, content);

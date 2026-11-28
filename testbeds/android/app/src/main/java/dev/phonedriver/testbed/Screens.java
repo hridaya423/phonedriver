@@ -156,6 +156,42 @@ final class Screens {
         return root;
     }
 
+    static View icons(Activity a) {
+        LinearLayout root = column(a);
+        TextView title = new TextView(a);
+        title.setText("Photo editor");
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
+        root.addView(title);
+        LinearLayout bar = new LinearLayout(a);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        String[] names = {"share", "edit", "delete", "camera", "crop"};
+        int[] drawables = {
+            android.R.drawable.ic_menu_share,
+            android.R.drawable.ic_menu_edit,
+            android.R.drawable.ic_menu_delete,
+            android.R.drawable.ic_menu_camera,
+            android.R.drawable.ic_menu_crop
+        };
+        for (int i = 0; i < names.length; i++) {
+            String name = names[i];
+            android.widget.ImageButton b = new android.widget.ImageButton(a);
+            b.setImageResource(drawables[i]);
+            b.setOnClickListener(
+                    v -> Events.emit(Events.put(Events.event("icon"), "name", name)));
+            int size = (int) TypedValue.applyDimension(
+                    TypedValue.COMPLEX_UNIT_DIP, 56, a.getResources().getDisplayMetrics());
+            bar.addView(b, new LinearLayout.LayoutParams(size, size));
+        }
+        root.addView(bar);
+        Button done = new Button(a);
+        done.setText("Done");
+        done.setAllCaps(false);
+        done.setOnClickListener(
+                v -> Events.emit(Events.put(Events.event("icon"), "name", "done")));
+        root.addView(done);
+        return root;
+    }
+
     static View lateFocus(Activity a) {
         LinearLayout root = column(a);
         View f = field(a, "late", InputType.TYPE_CLASS_TEXT, false);
