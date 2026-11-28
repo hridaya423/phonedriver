@@ -2,6 +2,8 @@
 mod actions;
 #[path = "adb_source.rs"]
 mod adb_source;
+#[path = "ambient.rs"]
+mod ambient;
 #[path = "app_scope.rs"]
 mod app_scope;
 #[path = "cli.rs"]

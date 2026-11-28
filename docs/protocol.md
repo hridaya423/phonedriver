@@ -126,6 +126,7 @@ type ActionResult = {
   changed: boolean,               // pixels or windows changed, or the diff is not empty
   unchanged_repeats?: number,     // from 3: this same action has settled with no change that many times in a row
   crashed?: {app, what},          // the app that was in front crashed during the action; `what` is the exception and the frame that threw it
+  animating?: {ref?: string, region: Rect}[],  // regions that kept moving by themselves before the action and still moved when it ended: the settle did not wait for them (D153); `ref` is the element that holds the region
   woke?: true,                    // the screen was off and the action woke it first
   unlocked?: true,                // a swipe-only lock screen was swiped away first
   rows?: string[],                // a scroll with `collect`: the list's rows in its order, each a snapshot line without its ref, then the lines of what it holds; a wait for a notification: its line. Never in the trace or the saved steps

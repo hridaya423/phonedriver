@@ -7,8 +7,13 @@ impl Actor {
     /// lost connection still holds afterwards, so those are kept.
     pub(super) fn begin_action(&mut self) -> Duration {
         self.during.clear();
+        self.animating.clear();
         let mut gone = false;
         if let Some(l) = &mut self.live {
+            if let Some(m) = &l.motion {
+                m.arm();
+                m.take_outside();
+            }
             l.frames.borrow_and_update();
             while let Ok(event) = l.events.try_recv() {
                 match event {
@@ -93,6 +98,18 @@ impl Actor {
     ///   so a page that is sliding in as a whole is not read at all (measured on Settings, API 37 emulator: a read
     ///   every 100 ms through each transition took 9.6 to 14.0 s of a replay's reads against 2.3 to 5.2 s).
     pub(super) async fn settle_probing(
+        &mut self,
+        cfg: Config,
+        started: Duration,
+        probe: bool,
+        ready: Option<(&mut Session, &crate::wire::Next, bool)>,
+    ) -> (State, Option<Probe>) {
+        let out = self.settle_reading(cfg, started, probe, ready).await;
+        self.animating = self.motion().map(|m| m.animating()).unwrap_or_default();
+        out
+    }
+
+    async fn settle_reading(
         &mut self,
         cfg: Config,
         started: Duration,

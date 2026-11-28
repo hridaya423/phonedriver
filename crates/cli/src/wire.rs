@@ -317,6 +317,10 @@ pub struct ActionResult {
     /// The app that was in front crashed during the action.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub crashed: Option<Crashed>,
+    /// What was still moving by itself when the reply was made, and was left out of the wait for the screen to go
+    /// quiet (D153).
+    #[serde(skip_serializing_if = "Vec::is_empty", default)]
+    pub animating: Vec<Animating>,
     /// The screen was off and the action woke it first.
     #[serde(skip_serializing_if = "std::ops::Not::not", default)]
     pub woke: bool,
@@ -327,6 +331,15 @@ pub struct ActionResult {
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
     pub rows: Vec<String>,
     pub observation: Observation,
+}
+
+/// A region that kept moving before the action and still moved when it ended. `ref` is the element that holds it,
+/// when one does.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Animating {
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub r#ref: Option<Ref>,
+    pub region: Rect,
 }
 
 /// `what` is the exception and the frame that threw it.
@@ -769,6 +782,8 @@ pub struct BatchResult {
     pub settled: bool,
     pub settle_ms: u32,
     pub changed: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty", default)]
+    pub animating: Vec<Animating>,
     /// What changed from where the agent last looked to the end of the last step that ran.
     pub observation: Observation,
 }

@@ -344,6 +344,10 @@ pub trait Device: Send + Sync {
     async fn tree(&self) -> Result<RawTree>;
     /// `None` when the device has no frame stream and settle polls screenshots.
     fn frames(&self) -> Option<watch::Receiver<FrameRef>>;
+    /// What the frame stream shows moving by itself, for a device whose `frames()` come from a `FrameStore`.
+    fn motion(&self) -> Option<std::sync::Arc<crate::motion::Tracker>> {
+        None
+    }
     /// Whether `frames()` follows the screen as it is drawn, so a change made during an input shows when it happens.
     fn frames_follow(&self) -> bool {
         self.info().capabilities.contains(Capabilities::FRAMES)

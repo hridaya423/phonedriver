@@ -618,6 +618,10 @@ impl Device for IosDevice {
         Some(self.store.subscribe())
     }
 
+    fn motion(&self) -> Option<Arc<phonedriver_core::motion::Tracker>> {
+        Some(self.store.motion())
+    }
+
     /// The Simulator records itself: `simctl io recordVideo` writes H.264 into an MP4. It says `Recording started`
     /// about 300 ms after it is run, and this waits for that line so that the next action is in the video.
     async fn record_start(&self, path: &Path) -> Result<()> {

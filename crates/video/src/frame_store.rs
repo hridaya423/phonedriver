@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use phonedriver_core::device::FrameRef;
 use phonedriver_core::geometry::Rect;
+use phonedriver_core::motion::{Cells, Tracker};
 use tokio::sync::watch;
 use tokio::time::Instant;
 
@@ -128,6 +129,7 @@ pub struct FrameStore {
     screen_long_pt: Option<f32>,
     inner: Mutex<Inner>,
     tx: watch::Sender<FrameRef>,
+    motion: Arc<Tracker>,
     decode_errors: AtomicU64,
 }
 
@@ -154,6 +156,7 @@ impl FrameStore {
                 last_frame: Instant::now(),
             }),
             tx: watch::Sender::new(FrameRef::default()),
+            motion: Arc::new(Tracker::new()),
             decode_errors: AtomicU64::new(0),
         }
     }
@@ -207,7 +210,12 @@ impl FrameStore {
         }
     }
 
-    fn change(&self, previous: &Thumb, now: &Thumb, frame: &Frame) -> (f32, Option<Rect>) {
+    fn change(
+        &self,
+        previous: &Thumb,
+        now: &Thumb,
+        frame: &Frame,
+    ) -> (f32, Option<Rect>, Option<Cells>) {
         if previous.cols != now.cols || previous.rows != now.rows {
             let (shown_w, shown_h) = frame.display_size();
             let ppp = self.pixels_per_point(frame);
@@ -220,8 +228,10 @@ impl FrameStore {
                     w,
                     h,
                 }),
+                None,
             );
         }
+        let mut cells = Cells::new(now.cols, now.rows, now.sample_pt);
         let (mut count, mut min_c, mut max_c, mut min_r, mut max_r) =
             (0usize, usize::MAX, 0usize, usize::MAX, 0usize);
         for r in 0..now.rows {
@@ -229,6 +239,7 @@ impl FrameStore {
                 let i = r * now.cols + c;
                 if (previous.samples[i] as i16 - now.samples[i] as i16).abs() > CHANGED_LEVELS {
                     count += 1;
+                    cells.set(c, r);
                     min_c = min_c.min(c);
                     max_c = max_c.max(c);
                     min_r = min_r.min(r);
@@ -237,7 +248,7 @@ impl FrameStore {
             }
         }
         if count == 0 {
-            return (0.0, None);
+            return (0.0, None, Some(cells));
         }
         let s = now.sample_pt;
         (
@@ -248,6 +259,7 @@ impl FrameStore {
                 w: (max_c - min_c + 1) as f32 * s,
                 h: (max_r - min_r + 1) as f32 * s,
             }),
+            Some(cells),
         )
     }
 
@@ -256,9 +268,9 @@ impl FrameStore {
     pub fn publish(&self, mut frame: Frame) -> FrameRef {
         let thumb = self.thumb(&frame);
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        let (changed_area_pt2, changed_box) = match &inner.thumb {
+        let (changed_area_pt2, changed_box, cells) = match &inner.thumb {
             Some(previous) => self.change(previous, &thumb, &frame),
-            None => (0.0, None),
+            None => (0.0, None, None),
         };
         inner.seq += 1;
         frame.seq = inner.seq;
@@ -271,8 +283,16 @@ impl FrameStore {
         inner.thumb = Some(thumb);
         inner.last_frame = Instant::now();
         drop(inner);
+        if let Some(cells) = cells {
+            self.motion.observe(&cells);
+        }
         self.tx.send_replace(r);
         r
+    }
+
+    /// What this stream shows moving by itself. It has seen each frame before the frame's `FrameRef` is sent.
+    pub fn motion(&self) -> Arc<Tracker> {
+        self.motion.clone()
     }
 
     /// A receiver that always holds the newest `FrameRef`; intermediate ones are skipped.

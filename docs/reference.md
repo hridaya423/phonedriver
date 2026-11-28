@@ -573,6 +573,26 @@ hint: Scrolled down to the end and back without finding it.
 
 After 6 drags on a longer list the hint names the `scroll --until` that looks further. A feed of cards as tall as the screen cannot be measured, so it stays where the look ended and the hint says `The screen is where that left it.` A full-screen pager is not dragged, and neither is anything when a label on screen is close to the text (the hint lists those instead) or the tap was sent with `--no-settle`. A step of a `batch`, a `then` path or a replay looks the same way. Decision D140.
 
+### Screens that keep moving
+
+A video that autoplays, a carousel that rotates, a shimmer and a looping banner never go quiet, and an action on such a screen used to wait its 5 s and answer `not settled`. phonedriver now notes what was already moving by itself when the action began (a stretch of the screen of 4,096 pt² or more that changed again and again for 400 ms) and waits for everything else:
+
+```
+$ phonedriver tap "Like"
+ok tapped @e5 "Like" · animating: @e12
+~ @e5 button "Like" → "Liked"
+```
+
+`animating: @e12` says that @e12 was moving by itself and the settle did not wait for it. A region no element holds is given as `0,400 360x240`. When the tap changes nothing else, the reply says so, with a hint that a change inside what moves is not watched:
+
+```
+$ phonedriver tap "Next slide"
+ok tapped @e7 "Next slide" · no change after 528ms · animating: @e12
+hint: nothing changed outside what keeps moving, and a change inside it is not watched: `phonedriver screenshot` shows the picture
+```
+
+A change in the tree always counts, so a tap that changes a line of the screen says so wherever it is. What it cannot see is a change that stays inside the moving part and changes no line: a drawn control over a video that the video moves under. A new window (a dialog, a menu, the keyboard, another page) lifts the mask, and a burst of change that is not the pattern (a shimmer resolving to content) counts. `snapshot` and `wait settled` do not use it, so `wait settled` on a playing video still says the screen is not still. A phone that is polled for its picture (an iPhone before iOS 27 and the Simulator, while idle) shows no pattern, and its actions wait as before. Decisions D153 to D155.
+
 ### Saving and replaying a run
 
 `phonedriver save run.steps` writes what the session has done so far to a file, and `phonedriver replay run.steps` does it again with no model:

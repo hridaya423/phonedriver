@@ -69,6 +69,7 @@ pub struct FakeDevice {
     events: broadcast::Sender<DeviceEvent>,
     during_tree: Mutex<Vec<DeviceEvent>>,
     frames: watch::Sender<FrameRef>,
+    motion: Option<std::sync::Arc<crate::motion::Tracker>>,
     shell: Mutex<ShellReply>,
     page: Mutex<Option<WebPage>>,
     on_text: Mutex<Option<TextHook>>,
@@ -137,6 +138,7 @@ impl FakeDevice {
             events: broadcast::channel(64).0,
             during_tree: Mutex::new(Vec::new()),
             frames: watch::channel(FrameRef::default()).0,
+            motion: None,
             shell: Mutex::new(ShellReply::default()),
             page: Mutex::new(None),
             on_text: Mutex::new(None),
@@ -423,6 +425,16 @@ impl FakeDevice {
         self.frames.send_replace(frame);
     }
 
+    /// A device whose frames come through a motion tracker, which the test feeds before it pushes each frame.
+    pub fn with_motion(mut self) -> FakeDevice {
+        self.motion = Some(std::sync::Arc::new(crate::motion::Tracker::new()));
+        self
+    }
+
+    pub fn tracker(&self) -> Option<std::sync::Arc<crate::motion::Tracker>> {
+        self.motion.clone()
+    }
+
     fn record(&self, call: Call) -> Result<()> {
         lock(&self.calls).push(call);
         Ok(())
@@ -467,6 +479,10 @@ impl Device for FakeDevice {
 
     fn frames(&self) -> Option<watch::Receiver<FrameRef>> {
         Some(self.frames.subscribe())
+    }
+
+    fn motion(&self) -> Option<std::sync::Arc<crate::motion::Tracker>> {
+        self.motion.clone()
     }
 
     async fn screenshot(&self, _q: Quality) -> Result<Image> {

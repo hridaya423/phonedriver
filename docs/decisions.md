@@ -2475,3 +2475,25 @@ From the start of the action's input to the end of the call, the frames the acto
 **Rejected.** Learning the mask continuously and applying it to every frame: a real animation that runs past 400 ms becomes ambient while it is still the effect of the tap, and the reply settles in the middle of it. The mask is frozen when the action begins. One bounding box per region (the first build): it hides a button drawn over a video. A mask for `snapshot` and `wait settled`: the testbed's flashing area (`a_flashing_area_keeps_the_screen_unsettled_until_it_ends`) must still read as unsettled there, and a person who waits for the screen to be still means still.
 
 **Measured** on the fake clock of `core::motion` (14 scripted cases; 33 ms frames): a tap beside a 96,000 pt² video settles 462 ms after the action begins, where the same frames run to the 5,000 ms timeout; a tap that changes nothing answers at 528 ms with `changed: false`; a control inside the region and a shimmer that resolves are seen. On a device: see the entry for D153 in `progress.md`.
+
+## D154. A reply that left something out of the wait says `animating:` (2026-11-28)
+
+**Question.** With D153 the reply to a tap beside a video comes in 400 ms and says `settled`. An agent must be able to tell that from a screen where everything is still, and must know which part of the screen the wait did not watch.
+
+**Decision.** `ActionResult` (and `BatchResult`, from its last step) carries `animating`, a list of `{ref?, region}` for each region of the mask that changed in the last 250 ms before the settle ended. A region that stopped is not listed: the reply is then as for a still screen. The CLI and MCP reply says it after `still loading`: `ok tapped @e5 · animating: @e12`, with the region as `0,400 360x240` when no element holds it. `--json` has `animating: [{"ref": "e12", "region": {x, y, w, h}}]`, and no key when nothing was left out.
+
+**The element** is the smallest listed element whose bounds, with 8 points of slack, hold the region, when the region fills at least a quarter of it (`Rendered::covering`). A region inside something much larger (a list that scrolls) is named by its region, because the ref of a list says nothing about where the motion is. An indeterminate progress bar is not named: `loading` says it already.
+
+**The hint.** A tap that changed nothing while a region was left out no longer says the tap may have missed. It says `nothing changed outside what keeps moving, and a change inside it is not watched: `phonedriver screenshot` shows the picture`. A tap that missed and one that changed only the video look the same to the detector, and the agent has to look.
+
+**Rejected.** Putting `animating` on the header line of every snapshot: a snapshot does not use the mask. Naming the ref of the first element found at the region's centre: it names the page.
+
+## D155. The motion history lives in the frame store, and the actor reads it through `Device::motion` (2026-11-28)
+
+**Question.** The frame channel is a `watch`: it keeps the newest `FrameRef` and drops the rest, and a `FrameRef` has an area and a box, not the samples that changed. Where can the per-sample history be kept so that it sees every frame?
+
+**Decision.** `FrameStore::publish` already compares each frame's thumbnail with the one before and now keeps the samples that changed. It hands them to a `core::motion::Tracker` before it sends the frame's `FrameRef`, so the tracker has seen a frame when the actor is woken for it. The tracker is a field of the store and `Device::motion()` returns it (default `None`; Android, both iOS devices and the app scope wrapper return the store's; the fake has one when a test asks). The actor arms it when an action begins, takes each frame's change outside the mask when the frame signal arrives (the folded change of every frame since the last signal, so a frame the watch dropped is not lost), and releases it when a window event comes and at the end of every call. With no tracker, or nothing frozen, the actor reads the `FrameRef` as before.
+
+**Cost.** One bit per sample per frame (2 to 3 KB on a phone), one pass over the changed samples, and the three `u32` per sample the history holds (about 280 KB on a phone, nearly three times that on a tablet). Measured on win-pc with a 103 by 229 grid, 40% of it changing every frame: 16 µs a frame to record, 30 µs when frozen, 0.4 ms to freeze, once per action (release build; 83 µs, 240 µs and 4 ms in a debug build).
+
+**Rejected.** Keeping the history in the actor from the `FrameRef`s it receives: it sees about one frame in several during a busy settle, and has no samples. Carrying the sample set in `FrameRef`: the type is `Copy` and built by hand in a dozen tests, and the frame channel would then hold a copy of it per subscriber.
