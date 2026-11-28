@@ -40,6 +40,8 @@ mod hidden_display;
 mod init;
 #[path = "lanes.rs"]
 mod lanes;
+#[path = "live.rs"]
+mod live;
 #[path = "logs.rs"]
 mod logs;
 #[path = "mcp.rs"]

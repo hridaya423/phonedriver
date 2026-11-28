@@ -580,7 +580,7 @@ Measured in task 5.6 (`docs/bench/history/m4.md`, Mac mini M4, iPhone 17 simulat
 ## 13. Security and privacy
 
 - No telemetry. Nothing leaves the machine except traffic to the device and, for iOS DDI mounting, Apple's TSS server, off a Mac the one download of the pinned developer disk image from GitHub that `ios setup --download-ddi` makes when asked (D96), and the one download of Google's pinned Platform-Tools that `doctor` makes when no adb is installed and the person says yes (D146). `crates/cli/tests/network.rs` checks it under a macOS sandbox (decision D25).
-- The daemon socket is user-only, and the client checks the folder and the peer before it sends anything (D105). No network listener.
+- The daemon socket is user-only, and the client checks the folder and the peer before it sends anything (D105). The daemon has no network listener. `phonedriver live` (D168) is a client of the daemon that listens on 127.0.0.1 while it runs, and checks `Host`, `Origin` and a per-run key on every request.
 - The daemon starts without `PHONEDRIVER_SECRET` and `PHONEDRIVER_SECRET_*` in its environment. Screenshots, recordings, traces and `daemon.log` are owner-only on Unix (D105).
 - A device list the operator writes (environment or `<home>/devices`) keeps chosen devices out of reach of every client of the daemon, `--force` included (D101). It is the person's setting with no tool argument; an agent with a shell can start its own daemon without it.
 - Never executes agent-supplied code.

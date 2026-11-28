@@ -10,6 +10,7 @@ pub mod doctor;
 mod init;
 mod ios_wifi;
 mod lean;
+pub mod live;
 pub mod mcp;
 pub mod ocr;
 mod paths;

@@ -1640,6 +1640,8 @@ An outside review of 0.1.6 (advisories GHSA-522g-rv3m-hm5j and GHSA-g453-82w6-qq
 
 **Reopen if.** A login flow needs a replayed secret in a field that is neither a password nor a code field and the opt-in is too broad; masking a reformatted value hides something an agent needed to read; the socket folder check refuses a setup that is safe (a shared folder with ACLs).
 
+**Amended 2026-11-28 (D168).** The daemon still has no network listener. `phonedriver live` is a client of the daemon that listens on 127.0.0.1 while a person has asked for it; D168 states what it checks.
+
 ## D106. Only the host that started the iOS runner drives it, the Wi-Fi pairing checks the device, and off a Mac the runner goes through the tunnel (2026-11-21, GHSA-jg7g-xh43-x972, GHSA-mfp4-j74c-44xh)
 
 **Choice.**
@@ -2456,4 +2458,28 @@ The same build on the emulator while its host's disk was busy, where drags moved
 **Limits.** Events carry text from the screen (labels the agent tapped, the summary lines), as the agent's own replies do: whoever is watching sees what the agent sees. The list is read every 500 ms while anyone watches, so a device that appears is shown up to half a second later. A call that never ends has a start and no end.
 
 **Reopen if.** A page misses an event it needed (add it to the channel, not the actor), or the poll costs a measurable amount on a daemon with many devices.
+
+## D168. `phonedriver live` listens on 127.0.0.1 only while it runs, and lets in only the page that holds its key (2026-11-28)
+
+**Question.** A person watches a phone in a browser. That needs a listener, which D9 and D105 said the product does not have. What may it be?
+
+**Choice.** `phonedriver live` (a verb of the CLI, not the daemon) binds `127.0.0.1` and no other address, on a port the system picks or `--port` gives, and prints `live at http://127.0.0.1:<port>/#k=<key>`. The key is 128 random bits from the operating system, new for each run, printed on the terminal that started it and nowhere else. The server speaks HTTP/1.1 and WebSocket, written for this on tokio (`live/mod.rs`, `live/ws.rs`; `sha1` for the handshake's accept key is the one new dependency, `getrandom` was already in the tree). The page is one HTML file in the binary.
+
+The threat model, in five lines:
+
+1. **Another account on this machine** can open the port. Without the key it gets a page that has no data and is refused (401) everywhere else; the key is 128 random bits, compared in constant time.
+2. **A web page in the person's browser** can send requests to the port but cannot read the key (it is in the address's fragment, which the browser never sends) and cannot read a reply (no CORS headers are sent). `POST /session` and `/ws` need an `Origin` equal to the page's own (403 otherwise), so a foreign page cannot get a session or open a stream.
+3. **DNS rebinding** makes a foreign name resolve to 127.0.0.1. Every request must have `Host: 127.0.0.1:<port>`; any other host, none, or `localhost` is refused (421) before anything is read.
+4. **The key leaks** (a screenshot of the terminal, shell history). It lasts for this run only, and ends with Ctrl-C. A person who shared it should stop `live`.
+5. **The page makes no request to another origin.** Its script and style are inline in the binary, a Content-Security-Policy of `default-src 'none'` with `connect-src 'self'` says so to the browser, and `Referrer-Policy: no-referrer`, `Cache-Control: no-store` and `nosniff` are on every reply. The page puts everything it was told on the screen with `textContent`.
+
+The page trades the key for a session: it sends `POST /session` with `{"key"}`, is given a random token, removes the key from the address bar, and opens `/ws?t=<token>`. A token is not a cookie, so no request a foreign page makes carries it by itself. Tokens last as long as `live` does. `GET /` returns the static page with no key, because a browser cannot send the fragment; it holds no data. The server only handles `/`, `/session` and `/ws`, and refuses a head over 8 KiB and a body over 1 KiB.
+
+**Why.** The page must be reachable by a browser, and a browser can be made to talk to loopback by any site it visits; each line above is the check against one such path, and each is a test (`--test live`, with the checks switched off the tests fail). A fragment and a token, not a cookie, because the browser sends cookies on a cross-site request (a form post, a WebSocket) without being asked. No `localhost`, because that name is the one a rebinding site is most likely to be able to resolve to a second address.
+
+**Server.** Hand-written, about 300 lines with `ws.rs`, against `hyper` or `axum` with `tokio-tungstenite`: the server answers three paths and one upgrade, and the large crates would add several dependencies for it. Binary size is measured in the progress notes.
+
+**Limits.** Anyone who has the key can answer an approval and take a phone over (D170, D171): it is the person's. The server speaks plain HTTP: loopback traffic does not leave the machine. A browser extension that can read pages can read the page. `live` does not stop the daemon, and a second `live` has its own key. The page works in a browser that has `WebSocket` and, for the screen (D169), `VideoDecoder`.
+
+**Reopen if.** A person needs to watch from another machine (an ssh tunnel to the port works today: the `Host` must be the same, so the same port), or a browser blocks a loopback page for a reason these checks cause.
 

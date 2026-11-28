@@ -36,6 +36,8 @@ qrcode = { version = "0.15.0", default-features = false }
 tempfile = "3.27.0"
 serde_ignored = "0.1.14"
 sha2 = "0.11.1"
+sha1 = "0.10"
+getrandom = "0.3"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2.191"

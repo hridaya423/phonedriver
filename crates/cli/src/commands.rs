@@ -705,6 +705,14 @@ pub(crate) enum Verb {
         #[arg(long)]
         image: Option<PathBuf>,
     },
+    /// Serve one page on this machine only, where you watch every phone as an agent drives it.
+    ///
+    /// Prints an address with a key in it; open that address in a browser on this machine. Nothing else on this machine or the network can use the page.
+    Live {
+        /// The port to listen on, on 127.0.0.1. By default one the system picks.
+        #[arg(long, default_value_t = 0)]
+        port: u16,
+    },
     /// Serve the tools over MCP on stdio.
     Mcp,
     /// Print SKILL.md, the instructions an agent reads before it uses phonedriver.
@@ -779,6 +787,7 @@ pub fn run(cli: Cli) -> ExitCode {
         #[cfg(feature = "android")]
         Verb::Untether => crate::wireless::untether(cli.device.as_deref()),
         Verb::Mcp => crate::mcp::run(cli.device),
+        Verb::Live { port } => crate::live::run(port),
         Verb::Compare {
             before,
             after: Some(after),
@@ -1718,6 +1727,7 @@ pub(crate) async fn execute_with(
         | Verb::Doctor { .. }
         | Verb::Init { .. }
         | Verb::Ios { .. }
+        | Verb::Live { .. }
         | Verb::Mcp
         | Verb::Skill
         | Verb::Version => Ok(String::new()),

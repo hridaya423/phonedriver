@@ -1,0 +1,280 @@
+use std::net::SocketAddr;
+use std::time::Duration;
+
+use phonedriver::live;
+use serde_json::{Value, json};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
+
+use crate::watch::{fake, served, tap};
+
+const KEY: &str = "3f9c0a1b2d4e5f60718293a4b5c6d7e8";
+
+async fn page(socket: std::path::PathBuf) -> SocketAddr {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(live::serve(listener, socket, KEY.into()));
+    addr
+}
+
+struct Reply {
+    status: u16,
+    head: String,
+    body: String,
+}
+
+async fn send(addr: SocketAddr, raw: String) -> Reply {
+    let mut stream = TcpStream::connect(addr).await.unwrap();
+    stream.write_all(raw.as_bytes()).await.unwrap();
+    let mut out = Vec::new();
+    let _ = tokio::time::timeout(Duration::from_secs(5), stream.read_to_end(&mut out)).await;
+    let text = String::from_utf8_lossy(&out).into_owned();
+    let (head, body) = text.split_once("\r\n\r\n").unwrap_or((&text, ""));
+    Reply {
+        status: head
+            .split(' ')
+            .nth(1)
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(0),
+        head: head.to_string(),
+        body: body.to_string(),
+    }
+}
+
+fn get(path: &str, host: Option<&str>, extra: &str) -> String {
+    let host = host.map_or_else(String::new, |h| format!("Host: {h}\r\n"));
+    format!("GET {path} HTTP/1.1\r\n{host}{extra}\r\n")
+}
+
+fn good_host(addr: SocketAddr) -> String {
+    format!("127.0.0.1:{}", addr.port())
+}
+
+fn good_origin(addr: SocketAddr) -> String {
+    format!("http://127.0.0.1:{}", addr.port())
+}
+
+fn post_session(host: &str, origin: Option<&str>, body: &str) -> String {
+    let origin = origin.map_or_else(String::new, |o| format!("Origin: {o}\r\n"));
+    format!(
+        "POST /session HTTP/1.1\r\nHost: {host}\r\n{origin}Content-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+        body.len()
+    )
+}
+
+async fn token(addr: SocketAddr) -> String {
+    let r = send(
+        addr,
+        post_session(
+            &good_host(addr),
+            Some(&good_origin(addr)),
+            &json!({"key": KEY}).to_string(),
+        ),
+    )
+    .await;
+    assert_eq!(r.status, 200, "{}", r.head);
+    serde_json::from_str::<Value>(&r.body).unwrap()["token"]
+        .as_str()
+        .unwrap()
+        .to_string()
+}
+
+fn upgrade(token: &str, host: &str, origin: Option<&str>) -> String {
+    let origin = origin.map_or_else(String::new, |o| format!("Origin: {o}\r\n"));
+    format!(
+        "GET /ws?t={token} HTTP/1.1\r\nHost: {host}\r\n{origin}Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n"
+    )
+}
+
+#[tokio::test]
+async fn the_page_is_served_at_its_own_address_with_nothing_in_it_that_is_fetched() {
+    let addr = page(std::path::PathBuf::from("none")).await;
+    let r = send(addr, get("/", Some(&good_host(addr)), "")).await;
+    assert_eq!(r.status, 200, "{}", r.head);
+    assert!(r.head.contains("Content-Type: text/html"), "{}", r.head);
+    assert!(
+        r.head
+            .contains("Content-Security-Policy: default-src 'none'")
+    );
+    assert!(r.head.contains("connect-src 'self'"));
+    assert!(r.head.contains("Cache-Control: no-store"));
+    for fetched in ["http:", "https:", "<script src", "<link", "@import", "url("] {
+        assert!(!r.body.contains(fetched), "the page holds `{fetched}`");
+    }
+    assert!(r.body.contains("prefers-color-scheme"));
+}
+
+#[tokio::test]
+async fn a_request_for_another_host_name_is_refused_whatever_it_asks_for() {
+    let addr = page(std::path::PathBuf::from("none")).await;
+    for host in [
+        Some("evil.example"),
+        Some("evil.example:80"),
+        Some("localhost"),
+        Some("127.0.0.1"),
+        Some("127.0.0.1:1"),
+        None,
+    ] {
+        for path in ["/", "/session", "/ws?t=x"] {
+            let r = send(addr, get(path, host, "")).await;
+            assert_eq!(r.status, 421, "{host:?} {path}: {}", r.head);
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_session_is_given_for_the_key_and_for_nothing_else() {
+    let addr = page(std::path::PathBuf::from("none")).await;
+    let (host, origin) = (good_host(addr), good_origin(addr));
+    let right = json!({"key": KEY}).to_string();
+    let no_key = send(addr, post_session(&host, Some(&origin), "{}")).await;
+    assert_eq!(no_key.status, 401, "{}", no_key.head);
+    let not_json = send(addr, post_session(&host, Some(&origin), "key")).await;
+    assert_eq!(not_json.status, 401);
+    let wrong = json!({"key": "3f9c0a1b2d4e5f60718293a4b5c6d7e9"}).to_string();
+    let wrong = send(addr, post_session(&host, Some(&origin), &wrong)).await;
+    assert_eq!(wrong.status, 401);
+    let short = json!({"key": "3f9c"}).to_string();
+    assert_eq!(
+        send(addr, post_session(&host, Some(&origin), &short))
+            .await
+            .status,
+        401
+    );
+    for foreign in [
+        Some("http://evil.example"),
+        Some("null"),
+        Some("http://127.0.0.1:1"),
+        None,
+    ] {
+        let r = send(addr, post_session(&host, foreign, &right)).await;
+        assert_eq!(r.status, 403, "origin {foreign:?}: {}", r.head);
+    }
+    let ok = send(addr, post_session(&host, Some(&origin), &right)).await;
+    assert_eq!(ok.status, 200);
+    assert_eq!(
+        serde_json::from_str::<Value>(&ok.body).unwrap()["token"]
+            .as_str()
+            .unwrap()
+            .len(),
+        32
+    );
+}
+
+#[tokio::test]
+async fn the_event_stream_is_refused_without_a_session_and_to_a_page_of_another_origin() {
+    let addr = page(std::path::PathBuf::from("none")).await;
+    let (host, origin) = (good_host(addr), good_origin(addr));
+    let t = token(addr).await;
+    let none = send(addr, upgrade("", &host, Some(&origin))).await;
+    assert_eq!(none.status, 401, "{}", none.head);
+    let key_is_not_a_session = send(addr, upgrade(KEY, &host, Some(&origin))).await;
+    assert_eq!(key_is_not_a_session.status, 401);
+    let wrong = send(
+        addr,
+        upgrade("00000000000000000000000000000000", &host, Some(&origin)),
+    )
+    .await;
+    assert_eq!(wrong.status, 401);
+    for foreign in [Some("http://evil.example"), Some("null"), None] {
+        let r = send(addr, upgrade(&t, &host, foreign)).await;
+        assert_eq!(r.status, 403, "origin {foreign:?}: {}", r.head);
+    }
+    let rebound = send(addr, upgrade(&t, "evil.example", Some(&origin))).await;
+    assert_eq!(rebound.status, 421);
+    let plain = send(
+        addr,
+        get(
+            &format!("/ws?t={t}"),
+            Some(&host),
+            &format!("Origin: {origin}\r\n"),
+        ),
+    )
+    .await;
+    assert_eq!(plain.status, 400);
+}
+
+#[tokio::test]
+async fn oversize_requests_and_unknown_paths_are_refused() {
+    let addr = page(std::path::PathBuf::from("none")).await;
+    let host = good_host(addr);
+    let long = "x".repeat(9000);
+    let r = send(addr, get("/", Some(&host), &format!("X-Long: {long}\r\n"))).await;
+    assert_eq!(r.status, 431);
+    let r = send(
+        addr,
+        format!(
+            "POST /session HTTP/1.1\r\nHost: {host}\r\nOrigin: {}\r\nContent-Length: 5000\r\n\r\n{{}}",
+            good_origin(addr)
+        ),
+    )
+    .await;
+    assert_eq!(r.status, 413);
+    assert_eq!(
+        send(addr, get("/nothing", Some(&host), "")).await.status,
+        404
+    );
+    let r = send(addr, format!("DELETE / HTTP/1.1\r\nHost: {host}\r\n\r\n")).await;
+    assert_eq!(r.status, 405);
+}
+
+async fn frame(stream: &mut TcpStream) -> Value {
+    let mut head = [0u8; 2];
+    tokio::time::timeout(Duration::from_secs(10), stream.read_exact(&mut head))
+        .await
+        .expect("the page was told nothing for 10 s")
+        .unwrap();
+    assert_eq!(head[0], 0x81, "a final text frame");
+    assert_eq!(head[1] & 0x80, 0, "a frame to the page is not masked");
+    let len = match head[1] & 0x7f {
+        126 => {
+            let mut b = [0u8; 2];
+            stream.read_exact(&mut b).await.unwrap();
+            usize::from(u16::from_be_bytes(b))
+        }
+        n => usize::from(n),
+    };
+    let mut body = vec![0u8; len];
+    stream.read_exact(&mut body).await.unwrap();
+    serde_json::from_slice(&body).unwrap()
+}
+
+#[tokio::test]
+async fn a_page_with_a_session_is_told_the_devices_and_then_what_the_agent_does() {
+    let s = served(fake(&["One", "Two"])).await;
+    let addr = page(s.path.clone()).await;
+    let t = token(addr).await;
+    let mut stream = TcpStream::connect(addr).await.unwrap();
+    stream
+        .write_all(upgrade(&t, &good_host(addr), Some(&good_origin(addr))).as_bytes())
+        .await
+        .unwrap();
+    let mut head = Vec::new();
+    while !head.ends_with(b"\r\n\r\n") {
+        head.push(stream.read_u8().await.unwrap());
+    }
+    let head = String::from_utf8(head).unwrap();
+    assert!(head.starts_with("HTTP/1.1 101"), "{head}");
+    assert!(
+        head.contains("Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo="),
+        "{head}"
+    );
+    let first = frame(&mut stream).await;
+    assert_eq!(first["kind"], "devices");
+    assert_eq!(first["devices"][0]["id"], "fake:1");
+    s.daemon.call("agent", "act", tap("Two")).await.unwrap();
+    let mut told = Vec::new();
+    while told.len() < 2 {
+        let e = frame(&mut stream).await;
+        if e["kind"] == "action" {
+            told.push(e);
+        }
+    }
+    assert_eq!(told[0]["what"], "tap \"Two\"");
+    assert_eq!(told[1]["phase"], "end");
+    assert!(
+        told[1]["lines"][0].as_str().unwrap().starts_with("tapped"),
+        "{}",
+        told[1]
+    );
+}

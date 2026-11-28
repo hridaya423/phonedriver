@@ -201,6 +201,26 @@ impl Client {
         Ok(self.call_raw(method, params).await?)
     }
 
+    /// The next event of a connection that sent `watch`, in the shape the daemon pushed it.
+    pub async fn event(&mut self) -> Result<Value, Failure> {
+        loop {
+            let mut line = String::new();
+            let n = self
+                .read
+                .read_line(&mut line)
+                .await
+                .map_err(|e| Failure::Local(format!("lost the daemon: {e}")))?;
+            if n == 0 {
+                return Err(Failure::Local("the daemon closed the connection".into()));
+            }
+            let v: Value = serde_json::from_str(&line)
+                .map_err(|e| Failure::Local(format!("the daemon sent bad JSON: {e}")))?;
+            if v["method"] == "watch" {
+                return Ok(v["params"].clone());
+            }
+        }
+    }
+
     async fn call_raw(&mut self, method: &str, params: Value) -> Result<Value, RpcError> {
         let id = self.next;
         self.next += 1;

@@ -70,13 +70,17 @@ impl Conn {
     }
 }
 
-struct Served {
-    daemon: Arc<Daemon>,
-    path: std::path::PathBuf,
+pub(crate) struct Served {
+    pub(crate) daemon: Arc<Daemon>,
+    pub(crate) path: std::path::PathBuf,
     _home: tempfile::TempDir,
 }
 
-async fn served(device: Arc<dyn phonedriver_core::device::Device>) -> Served {
+pub(crate) async fn served(device: Arc<dyn phonedriver_core::device::Device>) -> Served {
+    served_with(Arc::new(OneDevice(device))).await
+}
+
+pub(crate) async fn served_with(source: Arc<dyn phonedriver::daemon::DeviceSource>) -> Served {
     let home = tempfile::tempdir().unwrap();
     let path = if cfg!(windows) {
         let scope = home.path().file_name().unwrap().to_string_lossy();
@@ -88,7 +92,7 @@ async fn served(device: Arc<dyn phonedriver_core::device::Device>) -> Served {
         home.path().join("run").join("d.sock")
     };
     let daemon = Daemon::new(
-        Arc::new(OneDevice(device)),
+        source,
         Config {
             home: home.path().to_path_buf(),
         },
@@ -102,11 +106,11 @@ async fn served(device: Arc<dyn phonedriver_core::device::Device>) -> Served {
     }
 }
 
-fn fake(labels: &[&str]) -> Arc<dyn phonedriver_core::device::Device> {
+pub(crate) fn fake(labels: &[&str]) -> Arc<dyn phonedriver_core::device::Device> {
     Arc::new(FakeDevice::new(vec![tree(labels)]))
 }
 
-fn tap(label: &str) -> Value {
+pub(crate) fn tap(label: &str) -> Value {
     json!({"action": {"kind": "tap", "target": {"text": label}}})
 }
 
