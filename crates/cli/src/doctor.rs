@@ -433,7 +433,7 @@ fn left_alone(label: &str, ids: impl Iterator<Item = String>, scope: &Scope) -> 
     .collect()
 }
 
-/// The adb server at `Adb::from_env()`, then every device it lists. A device in the `device` state is probed through
+/// The adb server at `Adb::from_env(home)`, then every device it lists. A device in the `device` state is probed through
 /// the daemon, which deploys the agent and holds UiAutomation, so the probe must not start a second agent.
 #[cfg(feature = "android")]
 pub async fn android(adb: &Adb, home: &Path, only: Option<&str>, scope: &mut Scope) -> Vec<Check> {

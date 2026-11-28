@@ -769,7 +769,7 @@ pub async fn eval_main(args: &[String]) -> i32 {
                 bin: PathBuf::from(bin),
                 device: format!("android:{serial}"),
                 platform: Platform::Android {
-                    adb: Adb::from_env(),
+                    adb: Adb::from_env(&phonedriver::daemon::socket::home()),
                     serial,
                 },
                 home,
@@ -858,7 +858,7 @@ pub async fn main(args: &[String]) -> i32 {
             udid: udid.to_string(),
         },
         None => Platform::Android {
-            adb: Adb::from_env(),
+            adb: Adb::from_env(&phonedriver::daemon::socket::home()),
             serial: args
                 .device
                 .strip_prefix("android:")
@@ -1024,7 +1024,7 @@ cleanup:
             bin: PathBuf::from("phonedriver"),
             device: "android:emulator-5558".into(),
             platform: Platform::Android {
-                adb: Adb::from_env(),
+                adb: Adb::from_env(&phonedriver::daemon::socket::home()),
                 serial: "emulator-5558".into(),
             },
             home: std::env::temp_dir(),

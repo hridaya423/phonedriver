@@ -235,7 +235,7 @@ async fn main() {
         .await
         .unwrap_or_else(|e| panic!("{}", e.message()));
     let mut rig = Rig {
-        adb: Adb::from_env(),
+        adb: Adb::from_env(&phonedriver::daemon::socket::home()),
         serial: args.serial.clone(),
         client,
         runs: args.runs,
