@@ -203,6 +203,58 @@ async fn a_batch_stops_at_a_guarded_step_unless_autonomous() {
 }
 
 #[tokio::test]
+async fn a_set_stops_at_a_guarded_tap_unless_autonomous() {
+    let rig = rig().await;
+    let step =
+        json!({"kind": "set", "fields": [{"field": {"text": "Place order"}, "value": "Pro"}]});
+    let mut c = Client::connect_to(&rig.socket, "guard-test").await.unwrap();
+    let r = c.call("batch", json!({"steps": [step]})).await.unwrap();
+    assert_eq!(r["failed"]["error"]["code"], -32019, "{r}");
+    assert_eq!(rig.gestures(), 0);
+    let r = c
+        .call("batch", json!({"steps": [step], "approval": "autonomous"}))
+        .await
+        .unwrap();
+    assert_eq!(r["failed"]["set"]["field"], "\"Place order\"", "{r}");
+    assert_ne!(r["failed"]["error"]["code"], -32019, "{r}");
+    assert_eq!(rig.gestures(), 1);
+}
+
+async fn a_set_that_reaches_a_guarded_tap_asks_the_human_and_taps_only_on_allow(
+    v: ProtocolVersion,
+) {
+    let args = json!({"fields": [{"field": "Place order", "value": "Pro"}]});
+    let declined = mcp(Some((ElicitationAction::Decline, None)), v.clone()).await;
+    let r = declined.call("set", args.clone()).await;
+    assert_eq!(declined.rig.gestures(), 0, "{r:?}");
+    let first = declined.asked.lock().unwrap()[0].clone();
+    let ElicitRequestParams::FormElicitationParams { message, .. } = &first else {
+        panic!("a form was expected");
+    };
+    assert!(message.contains(PLACE_ORDER), "{message}");
+    let allowed = mcp(accept("allow"), v).await;
+    allowed.call("set", args).await;
+    assert_eq!(allowed.rig.gestures(), 1);
+    assert_eq!(allowed.asked.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn a_set_that_reaches_a_guarded_tap_asks_the_human_on_the_open_connection() {
+    a_set_that_reaches_a_guarded_tap_asks_the_human_and_taps_only_on_allow(
+        ProtocolVersion::V_2025_11_25,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn a_set_that_reaches_a_guarded_tap_asks_the_human_on_the_retry_protocol() {
+    a_set_that_reaches_a_guarded_tap_asks_the_human_and_taps_only_on_allow(
+        ProtocolVersion::V_2026_07_28,
+    )
+    .await;
+}
+
+#[tokio::test]
 async fn a_refusal_names_the_category_that_triggered_it() {
     let rig = rig().await;
     let data = refused(rig.act(tap("Place order"), None).await);

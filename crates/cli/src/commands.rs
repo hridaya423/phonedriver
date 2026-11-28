@@ -2443,29 +2443,45 @@ impl NoSecret {
     }
 }
 
-/// The action of a saved step with the secret it names filled in from this process's environment, and that secret. A
-/// `type` that is not a secret is returned as it is.
-fn with_secret(action: &Value) -> Result<(Value, Option<String>), NoSecret> {
-    let mut action = action.clone();
-    if action["kind"] != "type" || action["secret"] != true {
-        return Ok((action, None));
-    }
-    let name = action["secret_env"]
-        .as_str()
-        .ok_or(NoSecret::NoVariable)?
-        .to_string();
+/// The text a saved secret names: the value of the environment variable `name`, which must begin with the prefix a
+/// replay may read.
+fn secret_from_env(name: Option<&str>) -> Result<String, NoSecret> {
+    let name = name.ok_or(NoSecret::NoVariable)?.to_string();
     if !name.starts_with(variables::SECRET_PREFIX) {
         return Err(NoSecret::NotAllowed(name));
     }
-    let text = std::env::var(&name)
+    std::env::var(&name)
         .ok()
         .filter(|t| !t.is_empty())
-        .ok_or(NoSecret::Unset(name))?;
-    if let Some(fields) = action.as_object_mut() {
-        fields.remove("secret_env");
-        fields.insert("text".into(), json!(text));
+        .ok_or(NoSecret::Unset(name))
+}
+
+/// The action of a saved step with each secret it names filled in from this process's environment, and those
+/// secrets. A `type` that is not a secret is returned as it is, and so is a `set` with no secret field.
+fn with_secret(action: &Value) -> Result<(Value, Vec<String>), NoSecret> {
+    let mut action = action.clone();
+    let mut found = Vec::new();
+    if action["kind"] == "type" && action["secret"] == true {
+        let text = secret_from_env(action["secret_env"].as_str())?;
+        if let Some(fields) = action.as_object_mut() {
+            fields.remove("secret_env");
+            fields.insert("text".into(), json!(text));
+        }
+        found.push(text);
     }
-    Ok((action, Some(text)))
+    if action["kind"] == "set"
+        && let Some(fields) = action["fields"].as_array_mut()
+    {
+        for field in fields.iter_mut().filter(|f| f["secret"] == true) {
+            let text = secret_from_env(field["secret_env"].as_str())?;
+            if let Some(one) = field.as_object_mut() {
+                one.remove("secret_env");
+                one.insert("value".into(), json!(text));
+            }
+            found.push(text);
+        }
+    }
+    Ok((action, found))
 }
 
 /// The parameters of a saved step that is not an action, without the `device` and `share` the file may hold: a step
@@ -2546,6 +2562,17 @@ fn name_secrets(steps: &mut [Value]) {
             n += 1;
             action["secret_env"] = json!(format!("{}{n}", variables::SECRET_PREFIX));
         }
+        if action["kind"] == "set"
+            && let Some(fields) = action["fields"].as_array_mut()
+        {
+            for field in fields
+                .iter_mut()
+                .filter(|f| f["secret"] == true && f["secret_env"].is_null())
+            {
+                n += 1;
+                field["secret_env"] = json!(format!("{}{n}", variables::SECRET_PREFIX));
+            }
+        }
     }
 }
 
@@ -2582,7 +2609,14 @@ pub(crate) fn show_saved(path: &str, steps: &[Value], over: bool) -> String {
     }
     let names: Vec<&str> = steps
         .iter()
-        .filter_map(|s| s["params"]["action"]["secret_env"].as_str())
+        .flat_map(|s| {
+            let action = &s["params"]["action"];
+            let fields = action["fields"].as_array().into_iter().flatten();
+            action["secret_env"]
+                .as_str()
+                .into_iter()
+                .chain(fields.filter_map(|f| f["secret_env"].as_str()))
+        })
         .collect();
     if !names.is_empty() {
         out.push_str(&format!(
@@ -2723,6 +2757,31 @@ impl Replay {
                 _ => String::new(),
             };
         match step["method"].as_str().unwrap_or_default() {
+            "act" if action["kind"] == "set" => {
+                let fields: Vec<String> = action["fields"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|f| {
+                        let name = match (
+                            f["field"]["text"].as_str(),
+                            f["field"]["id"].as_str(),
+                            f["field"]["point"].as_object(),
+                        ) {
+                            (Some(text), ..) => text.to_string(),
+                            (None, Some(id), _) => id.to_string(),
+                            (None, None, Some(p)) => format!("{},{}", p["x"], p["y"]),
+                            _ => String::new(),
+                        };
+                        match (f["secret_env"].as_str(), f["value"].as_str()) {
+                            (Some(var), _) => format!("\"{name}=${var}\""),
+                            (None, Some(value)) => format!("\"{name}={value}\""),
+                            (None, None) => format!("\"{name}\""),
+                        }
+                    })
+                    .collect();
+                format!("set {}", fields.join(" "))
+            }
             "act" => {
                 let kind = action["kind"].as_str().unwrap_or("act");
                 let what = ["app", "url", "key", "direction"]
@@ -2920,7 +2979,7 @@ impl Replay {
                 (Some(what), _) => Err(refused(what)),
                 (None, Some("act")) => match with_secret(&step["params"]["action"]) {
                     Ok((action, secret)) => {
-                        let field_only = secret.is_some().then_some(!any_field);
+                        let field_only = (!secret.is_empty()).then_some(!any_field);
                         typed.extend(secret);
                         let next = self
                             .screens
@@ -2951,9 +3010,15 @@ impl Replay {
                 None => Ok(r),
             });
             let outcome = match outcome {
-                Ok(r) if step["changed"] == true && r["changed"] == false => Err(refused(
-                    "it changed nothing this time; when it was saved it changed the screen",
-                )),
+                Ok(r)
+                    if step["changed"] == true
+                        && r["changed"] == false
+                        && step["params"]["action"]["kind"] != "set" =>
+                {
+                    Err(refused(
+                        "it changed nothing this time; when it was saved it changed the screen",
+                    ))
+                }
                 other => other,
             };
             let mut line = match outcome {

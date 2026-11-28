@@ -2503,3 +2503,22 @@ The same build on the emulator while its host's disk was busy, where drags moved
 **Limits.** Sliders and dropdowns were run on the fake device only so far; an Android slider drawn in Compose that takes no touch away from its thumb (a custom track) can read a number that is not where the drag ended, and then `set` says what it shows. A dropdown that opens a screen of its own (a country list a hundred rows long) is read from the rows on the screen, not scrolled. An iOS `UIPickerView` wheel or a segmented control has not been run: they reach the same code through the `Device` port and no more is claimed.
 
 **Evidence.** `progress.md`, 2026-11-28.
+
+## D149. A `set` is saved as one step, and a replay of it is one that may find nothing to do (2026-11-28)
+
+**Question.** `save` writes what a session did as steps, and `replay` runs them again, with `{{blanks}}` filled (D98) and a typed secret read from a variable (D98, D105). A `set` is one action with several fields, some of which may be secret. How is it kept and run?
+
+**Decision.**
+- **One step.** A `set` that worked is one saved step, `{"kind": "set", "fields": [{"field", "value", "secret?"}]}`, and `save` prints it as `set "Name=Ada Lovelace" "Dark theme=on"`. A `set` that stopped is kept as the fields it set and nothing when it set none, so a replay does not start with the field that failed. Each field's target is made to outlive its ref as any other target is (`lasting`).
+- **Blanks.** `{{name}}` in a field's text or value is filled by `--var name=value` as in every other step, so `"Name={{who}}"` names a form a replay fills with a different person each time. A replay with a blank that has no value is refused before any step runs, naming it.
+- **Secrets.** A field typed with `--secret` or `secret: true` is saved with `secret: true`, an empty `value` and a `secret_env`, one variable for each such field (`PHONEDRIVER_SECRET_1`, `_2`, numbered in order across the file with the `type` steps). A replay reads each from the environment under the same rules as a typed secret: the name must begin `PHONEDRIVER_SECRET_`, and a variable that is not set refuses the step with the name to set. The text goes only into a password or one-time-code field unless `PHONEDRIVER_REPLAY_SECRET_ANY_FIELD=1` (D105), and every secret read is masked in the replay's output.
+- **A replay that finds nothing to do is a good replay.** A saved step that changed the screen is refused when it changes nothing in a replay (`it changed nothing this time`), because a tap that did nothing is a path that has gone wrong. A `set` is idempotent by design (D147): a form already as asked is the expected outcome of running it twice, so that check is not applied to a `set`. Its own check applies instead: each field is read back, and a field that does not hold the value fails the step with what it shows.
+
+**Rejected.**
+- *Saving each field as its own `tap` or `type` step:* the replay would lose the read-back and the `already`, and a second run would tap every switch again.
+- *A secret field's value in the file, masked:* a file holds no secret text (D98).
+- *One variable for all the secret fields of a `set`:* two fields rarely hold one secret, and a `type` step beside it would then share a name with a field it has nothing to do with.
+
+**Limits.** A `set` saved on a form whose fields moved is found again by text, as any step is. A slider saved as `50%` is dragged again on replay and read back, not replayed as the same drag.
+
+**Evidence.** `progress.md`, 2026-11-28.

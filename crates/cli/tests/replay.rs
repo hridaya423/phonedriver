@@ -1246,3 +1246,270 @@ async fn a_replayed_step_is_told_what_the_next_step_touches_and_the_last_step_no
         ]
     );
 }
+
+struct Login {
+    name: String,
+    dark: bool,
+    password: String,
+    focus: usize,
+}
+
+impl Login {
+    fn tree(&self) -> RawTree {
+        let rows = [
+            (
+                "android.widget.EditText",
+                "Name",
+                self.name.as_str(),
+                "vVeE",
+            ),
+            ("android.widget.Switch", "Dark theme", "", "vVec"),
+            (
+                "android.widget.EditText",
+                "Password",
+                self.password.as_str(),
+                "vVeEP",
+            ),
+        ];
+        let mut nodes = vec![
+            json!({"p": -1, "w": 1, "cls": "android.widget.FrameLayout", "b": [0, 0, 360, 800], "f": "vVe"}),
+        ];
+        for (i, (class, label, text, flags)) in rows.iter().enumerate() {
+            let top = 100.0 + 100.0 * i as f32;
+            let mut flags = flags.to_string();
+            if i == 1 && self.dark {
+                flags.push('C');
+            }
+            if i == self.focus && *class == "android.widget.EditText" {
+                flags.push('F');
+            }
+            let mut n = json!({"p": 0, "w": 1, "cls": class, "b": [0.0, top, 360.0, top + 60.0], "f": flags, "a": ["tap"]});
+            if *class == "android.widget.EditText" {
+                n["desc"] = json!(label);
+                n["text"] = json!(text);
+                n["a"] = json!(["tap", "set_text"]);
+            } else {
+                n["text"] = json!(label);
+            }
+            nodes.push(n);
+        }
+        let whole = json!({
+            "windows": [{"id": 1, "type": "application", "package": "com.example", "bounds": [0, 0, 360, 800]}],
+            "nodes": nodes,
+        });
+        RawTree::from_android_json(&whole.to_string(), Scale { density: 1.0 }).unwrap()
+    }
+}
+
+fn login() -> (Arc<FakeDevice>, Arc<std::sync::Mutex<Login>>) {
+    let form = Arc::new(std::sync::Mutex::new(Login {
+        name: String::new(),
+        dark: false,
+        password: String::new(),
+        focus: 9,
+    }));
+    let fake =
+        Arc::new(FakeDevice::new(vec![form.lock().unwrap().tree()]).lacking(Capabilities::FRAMES));
+    let f = form.clone();
+    fake.on_gesture(move |g| {
+        let at = g.fingers.first()?.first()?.at;
+        let mut form = f.lock().unwrap();
+        let row = ((at.y - 100.0) / 100.0).floor() as usize;
+        match row {
+            1 => form.dark = !form.dark,
+            0 | 2 => form.focus = row,
+            _ => {}
+        }
+        Some(vec![form.tree()])
+    });
+    let f = form.clone();
+    fake.on_text(move |t| {
+        let (TextInput::Paste(text)
+        | TextInput::PasteSecret(text)
+        | TextInput::SetValue(text)
+        | TextInput::SetSecret(text)
+        | TextInput::Keystrokes(text)) = t;
+        let mut form = f.lock().unwrap();
+        match form.focus {
+            0 => form.name = text.clone(),
+            2 => form.password = text.clone(),
+            _ => {}
+        }
+        Some(vec![form.tree()])
+    });
+    (fake, form)
+}
+
+async fn run_env(
+    home: &tempfile::TempDir,
+    socket: &PathBuf,
+    env: &[(&str, &str)],
+    args: &[&str],
+) -> (bool, String) {
+    let mut c = Command::cargo_bin("phonedriver").unwrap();
+    c.env("PHONEDRIVER_HOME", home.path())
+        .env("PHONEDRIVER_SOCKET", socket)
+        .env_remove("PHONEDRIVER_SESSION")
+        .env_remove("PHONEDRIVER_DEVICE")
+        .env_remove("PHONEDRIVER_SECRET")
+        .args(args);
+    for (k, v) in env {
+        c.env(k, v);
+    }
+    let out = tokio::task::spawn_blocking(move || c.output().unwrap())
+        .await
+        .unwrap();
+    let shown = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    (out.status.success(), shown)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_set_is_saved_as_one_step_and_a_replay_of_it_touches_nothing_that_already_holds() {
+    let (fake, form) = login();
+    let (home, socket) = served(fake.clone()).await;
+    let (ok, shown) = run(
+        &home,
+        &socket,
+        &["set", "Name=Ada Lovelace", "Dark theme=on"],
+    )
+    .await;
+    assert!(ok, "{shown}");
+    let steps = home.path().join("form.steps");
+    let (ok, shown) = run(&home, &socket, &["save", steps.to_str().unwrap()]).await;
+    assert!(ok, "{shown}");
+    assert!(
+        shown.contains("1. set \"Name=Ada Lovelace\" \"Dark theme=on\""),
+        "{shown}"
+    );
+    let saved = std::fs::read_to_string(&steps).unwrap();
+    assert_eq!(saved.lines().count(), 1, "{saved}");
+    let step: Value = serde_json::from_str(saved.trim()).unwrap();
+    assert_eq!(step["params"]["action"]["kind"], "set", "{saved}");
+    assert_eq!(
+        step["params"]["action"]["fields"][0]["value"], "Ada Lovelace",
+        "{saved}"
+    );
+
+    let before = fake.calls().len();
+    let (ok, shown) = run(&home, &socket, &["replay", steps.to_str().unwrap()]).await;
+    assert!(ok, "a set that already holds is a good replay: {shown}");
+    let sent = fake.calls()[before..]
+        .iter()
+        .filter(|c| {
+            matches!(
+                c,
+                phonedriver_core::testing::Call::Gesture(_)
+                    | phonedriver_core::testing::Call::Text(_)
+            )
+        })
+        .count();
+    assert_eq!(sent, 0, "{:?}", &fake.calls()[before..]);
+
+    {
+        let mut f = form.lock().unwrap();
+        f.name.clear();
+        f.dark = false;
+        fake.set_tree(f.tree());
+    }
+    let (ok, shown) = run(&home, &socket, &["replay", steps.to_str().unwrap()]).await;
+    assert!(ok, "{shown}");
+    let f = form.lock().unwrap();
+    assert_eq!((f.name.as_str(), f.dark), ("Ada Lovelace", true));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_blank_in_a_saved_set_is_filled_by_var_and_refused_without_it() {
+    let (fake, form) = login();
+    let (home, socket) = served(fake).await;
+    let steps = home.path().join("blank.steps");
+    let step = json!({"method": "act", "params": {"action": {"kind": "set", "fields": [
+        {"field": {"text": "Name"}, "value": "{{who}}"},
+        {"field": {"text": "Dark theme"}, "value": "on"},
+    ]}}, "summary": "set 2 fields"});
+    std::fs::write(&steps, format!("{step}\n")).unwrap();
+    let (ok, shown) = run(&home, &socket, &["replay", steps.to_str().unwrap()]).await;
+    assert!(!ok && shown.contains("who"), "{shown}");
+    assert_eq!(form.lock().unwrap().name, "");
+    let (ok, shown) = run(
+        &home,
+        &socket,
+        &["replay", steps.to_str().unwrap(), "--var", "who=Grace"],
+    )
+    .await;
+    assert!(ok, "{shown}");
+    assert_eq!(form.lock().unwrap().name, "Grace");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_secret_field_of_a_set_is_saved_as_the_variable_it_is_read_from_and_replayed_from_it() {
+    let (fake, form) = login();
+    let (home, socket) = served(fake.clone()).await;
+    let (ok, shown) = run_env(
+        &home,
+        &socket,
+        &[("PHONEDRIVER_SECRET", "hunter2-hunter2")],
+        &["set", "Name=Ada", "--secret", "Password"],
+    )
+    .await;
+    assert!(ok, "{shown}");
+    assert!(!shown.contains("hunter2"), "{shown}");
+    assert_eq!(form.lock().unwrap().password, "hunter2-hunter2");
+    let steps = home.path().join("secret.steps");
+    let (ok, shown) = run(&home, &socket, &["save", steps.to_str().unwrap()]).await;
+    assert!(ok, "{shown}");
+    assert!(
+        shown.contains("PHONEDRIVER_SECRET_1") && !shown.contains("hunter2"),
+        "{shown}"
+    );
+    let saved = std::fs::read_to_string(&steps).unwrap();
+    assert!(!saved.contains("hunter2"), "{saved}");
+    let step: Value = serde_json::from_str(saved.trim()).unwrap();
+    let secret_field = &step["params"]["action"]["fields"][1];
+    assert_eq!(secret_field["secret"], true, "{saved}");
+    assert_eq!(
+        secret_field["secret_env"], "PHONEDRIVER_SECRET_1",
+        "{saved}"
+    );
+
+    {
+        let mut f = form.lock().unwrap();
+        f.name.clear();
+        f.password.clear();
+        fake.set_tree(f.tree());
+    }
+    let (ok, shown) = run(&home, &socket, &["replay", steps.to_str().unwrap()]).await;
+    assert!(!ok, "{shown}");
+    assert!(shown.contains("PHONEDRIVER_SECRET_1"), "{shown}");
+    assert_eq!(form.lock().unwrap().password, "");
+    let (ok, shown) = run_env(
+        &home,
+        &socket,
+        &[("PHONEDRIVER_SECRET_1", "hunter2-hunter2")],
+        &["replay", steps.to_str().unwrap()],
+    )
+    .await;
+    assert!(ok, "{shown}");
+    assert!(!shown.contains("hunter2"), "{shown}");
+    {
+        let f = form.lock().unwrap();
+        assert_eq!(
+            (f.name.as_str(), f.password.as_str()),
+            ("Ada", "hunter2-hunter2")
+        );
+    }
+
+    let other = saved.replace("PHONEDRIVER_SECRET_1", "HOME");
+    std::fs::write(&steps, other).unwrap();
+    let (ok, shown) = run_env(
+        &home,
+        &socket,
+        &[("HOME", "/root")],
+        &["replay", steps.to_str().unwrap()],
+    )
+    .await;
+    assert!(!ok && shown.contains("must begin"), "{shown}");
+}
