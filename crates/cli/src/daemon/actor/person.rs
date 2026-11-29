@@ -46,6 +46,15 @@ impl Actor {
         }
     }
 
+    /// Remembers as secrets what the person left in a password, code or card-code field, so that no later reply,
+    /// trace or event shows it (decision D209).
+    pub(super) async fn remember_what_the_person_typed(&mut self) -> Result<(), Error> {
+        let tree = self.device()?.tree().await?;
+        let mut now = self.build(&mut Session::default(), &tree, None);
+        self.secrets.with(super::wait::typed_secrets(&mut now));
+        Ok(())
+    }
+
     /// The reply to a session's first call that acts after a person handed the device back: nothing was done, and
     /// here is the whole screen they left.
     pub(super) async fn after_hand_back(&mut self, s: &mut Session) -> Result<Value, Error> {

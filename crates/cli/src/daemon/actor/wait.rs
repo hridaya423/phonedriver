@@ -803,7 +803,11 @@ impl Actor {
         }
         let need = format!("human {}", h.what);
         self.notices.tell(&self.id, need.clone(), h.what.clone());
-        crate::daemon::progress::say(format!("{}{}", crate::client::HANDOFF_LINE, h.what));
+        crate::daemon::progress::say(format!(
+            "{}{}",
+            crate::client::HANDOFF_LINE,
+            self.notices.masked(&h.what)
+        ));
         let mut last_read = false;
         let found = loop {
             let tree = device.tree().await?;
@@ -865,17 +869,7 @@ impl Actor {
         mut now: Rendered,
         summary: String,
     ) -> Result<ActionResult, Error> {
-        let mut kept = Vec::new();
-        for e in &mut now.elements {
-            let typed = e.value.as_deref().filter(|v| {
-                !v.is_empty() && v.chars().any(|c| !matches!(c, '•' | '●' | '*' | '·'))
-            });
-            if let (Some(typed), Some(_)) = (typed, secret_field::kind(e)) {
-                kept.push(typed.to_string());
-                e.value = Some(crate::daemon::secrets::MASK.to_string());
-            }
-        }
-        self.secrets.with(kept);
+        self.secrets.with(typed_secrets(&mut now));
         let (cfg, from) = self.observe(Config::snapshot(), None);
         let st = self.settle(cfg, from).await;
         let (settled, settle_ms, still_changing) = match st {
@@ -1011,4 +1005,21 @@ fn lasted(d: Duration) -> String {
     } else {
         format!("{}m {}s", s / 60, s % 60)
     }
+}
+
+/// Masks what a person left in a password, code or card-code field and returns it, for the daemon to remember as a
+/// secret (decisions D165, D209).
+pub(super) fn typed_secrets(now: &mut Rendered) -> Vec<String> {
+    let mut kept = Vec::new();
+    for e in &mut now.elements {
+        let typed = e
+            .value
+            .as_deref()
+            .filter(|v| !v.is_empty() && v.chars().any(|c| !matches!(c, '•' | '●' | '*' | '·')));
+        if let (Some(typed), Some(_)) = (typed, secret_field::kind(e)) {
+            kept.push(typed.to_string());
+            e.value = Some(crate::daemon::secrets::MASK.to_string());
+        }
+    }
+    kept
 }

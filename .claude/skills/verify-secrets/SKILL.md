@@ -59,6 +59,8 @@ Three unit tests in `daemon/secrets.rs` cover what the property's fixed secrets 
 
 2026-11-29, `live3` (D198): two new doors to watchers. A call's progress lines go to every watcher as `{kind: "progress", session, message}`, masked in `Daemon::connection` with `self.secrets.with(secrets::carried(method, params))`, the same list `finish` masks the end event with; the lines are the daemon's own words, and the one that can quote an agent's text (`wait human`'s) is the one D165 already masks for the notification. An action's end event now carries the CLI's first line (`commands::show_action`), whose only text beyond the summary is `NOT verified: <what the screen shows>`, and `finish` masks `lines` after building them as before. The property drives no watcher, so it does not search either door; `--test all secret_property::` passed on win-pc in the whole run. No break was run for these doors. The sync commit is not moved.
 
+2026-11-29, `live4` (D209): the property now reaches both doors the record above left open. Every call runs inside a progress sink (`progress::told`), and the lines it receives are searched with the reply: they are the text the calling client, `daemon.log` and the watchers get. Its first run failed: `wait human`'s line `waiting for a person: <what>` was unmasked (`step 1 (wait human): the reply holds the secret Ty0mW4zR8nB3c`), now masked in `actor/wait.rs` with `Desk::masked`. `Step::Takeover` has a person take the phone over, touch the password field, type a password the daemon is not told is secret, and hand back; that text is searched everywhere the secrets are, and the password field may take it. At the hand-back the daemon remembers what a person left in a password, code or card-code field (`typed_secrets`, shared with `wait human`). Breaks B12 to B14 below, run on win-pc: B12 and B13 fail the property, B14 passes (a second layer). The watcher's own mask of a progress line in `Daemon::connection` is a second layer too: the line is masked before it reaches it, and the property, which runs in process, does not open a socket. `--test all secret_property::` 3 passed, `--lib secrets` 6 passed. The sync commit is not moved.
+
 When you finish a change, run:
 
 ```
@@ -110,6 +112,9 @@ The script writes the file back with a new modification time, which is what make
 | B9 a failed step leaves the old focus trusted (`actor.rs`) | fixed sessions only |
 | B10 plain text goes into a password field | property, fixed sessions |
 | B11 the steps file of a recording is not masked (`actor.rs`) | fixed sessions |
+| B12 `wait human`'s progress line keeps the agent's words (`actor/wait.rs`) | property, fixed sessions |
+| B13 the trace keeps what a person typed on the live page (`trace.rs`) | property, fixed sessions |
+| B14 an action's end event keeps its `lines` unmasked (`mod.rs`) | nothing: the reply the lines are made from is masked first |
 
 Before a commit that touches the covered files, run at least one break in the area you changed and confirm it still fails. A check that cannot fail is dead.
 

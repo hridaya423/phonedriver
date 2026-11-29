@@ -64,6 +64,16 @@ struct Held {
     step: usize,
     asked: String,
     shown: Approved,
+    page: serde_json::Value,
+    at: std::time::Instant,
+}
+
+/// Claude Code 2.1 run with `-p` declares elicitation and dismisses every prompt at once. A dismissal this quick was
+/// read by nobody, so the question goes to the page `phonedriver live` serves, if one is open (decision D211).
+const UNREAD: std::time::Duration = std::time::Duration::from_secs(1);
+
+fn unread(reply: &serde_json::Value, asked_at: std::time::Instant) -> bool {
+    matches!(decision(reply), Decision::Dismissed) && asked_at.elapsed() < UNREAD
 }
 
 /// The device line (`device <id> · <model> · <os> · <size> · <orientation>`) of the last reply this server sent. The
@@ -950,7 +960,11 @@ impl Mcp {
             let Some(held) = self.take_held(&key).await else {
                 return Outcome::Done(dismissed(None));
             };
-            match decision(reply) {
+            let (reply, on_page) = self
+                .read_by_someone((*reply).clone(), held.at, &globals, held.page)
+                .await;
+            match decision(&reply) {
+                Decision::Declined if on_page => return Outcome::Done(declined_on_the_page()),
                 Decision::Declined => return Outcome::Done(declined_for(&held.asked)),
                 Decision::Dismissed => return Outcome::Done(dismissed(Some(&held.asked))),
                 Decision::Once => globals.approval = Some(Approval::Once),
@@ -971,7 +985,7 @@ impl Mcp {
         let for_page = page_question(&label, app.as_deref(), category, &details);
         let shown = Approved { label, details };
         let prompt = format!("Your agent wants to do this on your phone:\n{asked}\nAllow it?");
-        let mut on_page = false;
+        let on_page;
         let reply = match channel {
             Channel::Mrtr {
                 can_ask: true,
@@ -983,6 +997,8 @@ impl Mcp {
                         step: 0,
                         asked,
                         shown,
+                        page: for_page,
+                        at: std::time::Instant::now(),
                     });
                     return Outcome::Ask(q);
                 }
@@ -993,8 +1009,14 @@ impl Mcp {
                     .supported_elicitation_modes()
                     .contains(&ElicitationMode::Form) =>
             {
+                let at = std::time::Instant::now();
                 match Self::ask(peer, &prompt).await {
-                    Ok(r) => r,
+                    Ok(r) => {
+                        let (r, asked_on_page) =
+                            self.read_by_someone(r, at, &globals, for_page).await;
+                        on_page = asked_on_page;
+                        r
+                    }
                     Err(why) => match self.on_the_page(&globals, for_page).await {
                         Some(r) => {
                             on_page = true;
@@ -1062,7 +1084,11 @@ impl Mcp {
             let Some(held) = self.take_held(&key).await else {
                 return Outcome::Done(dismissed(None));
             };
-            match decision(reply) {
+            let (reply, on_page) = self
+                .read_by_someone((*reply).clone(), held.at, &globals, held.page)
+                .await;
+            match decision(&reply) {
+                Decision::Declined if on_page => return Outcome::Done(declined_on_the_page()),
                 Decision::Declined => return Outcome::Done(declined_for(&held.asked)),
                 Decision::Dismissed => return Outcome::Done(dismissed(Some(&held.asked))),
                 Decision::Once => globals.approval = Some(Approval::Once),
@@ -1092,7 +1118,7 @@ impl Mcp {
             let for_page = page_question(&label, app.as_deref(), category, &details);
             let shown = Approved { label, details };
             let prompt = format!("Your agent wants to do this on your phone:\n{asked}\nAllow it?");
-            let mut on_page = false;
+            let on_page;
             let reply = match &channel {
                 Channel::Mrtr {
                     can_ask: true,
@@ -1104,6 +1130,8 @@ impl Mcp {
                             step: held,
                             asked,
                             shown,
+                            page: for_page,
+                            at: std::time::Instant::now(),
                         });
                         return Outcome::Ask(q);
                     }
@@ -1114,8 +1142,14 @@ impl Mcp {
                         .supported_elicitation_modes()
                         .contains(&ElicitationMode::Form) =>
                 {
+                    let at = std::time::Instant::now();
                     match Self::ask(peer, &prompt).await {
-                        Ok(r) => r,
+                        Ok(r) => {
+                            let (r, asked_on_page) =
+                                self.read_by_someone(r, at, &globals, for_page).await;
+                            on_page = asked_on_page;
+                            r
+                        }
                         Err(why) => match self.on_the_page(&globals, for_page).await {
                             Some(r) => {
                                 on_page = true;
@@ -1147,6 +1181,24 @@ impl Mcp {
             }
             globals.approved = Some(shown);
             from = held;
+        }
+    }
+
+    /// The client's answer, or, when it dismissed the prompt before anyone could read it, the page's (decision D211);
+    /// the flag says the page answered.
+    async fn read_by_someone(
+        &self,
+        reply: serde_json::Value,
+        asked_at: std::time::Instant,
+        globals: &Globals,
+        page: serde_json::Value,
+    ) -> (serde_json::Value, bool) {
+        if !unread(&reply, asked_at) {
+            return (reply, false);
+        }
+        match self.on_the_page(globals, page).await {
+            Some(answered) => (answered, true),
+            None => (reply, false),
         }
     }
 

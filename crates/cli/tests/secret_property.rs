@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
+use phonedriver::daemon::progress;
 use phonedriver::daemon::trace::TraceOptions;
 use phonedriver::daemon::{Config, Daemon, DeviceSource, Listed};
 use phonedriver_core::device::{Capabilities, Device, ShellReply, TextInput, WebPage};
@@ -141,6 +142,9 @@ enum Step {
     Setting {
         restore: bool,
     },
+    /// A person takes the phone over on the live page, types a password into the password field and hands it
+    /// back (decision D172). The daemon is not told it is secret.
+    Takeover,
     /// A `set` of a plain note and a password, either of which may be marked secret (decision D147).
     Set {
         note_flagged: bool,
@@ -195,6 +199,7 @@ fn steps() -> impl Strategy<Value = Vec<Step>> {
         1 => any::<bool>().prop_map(|restore| Step::Setting { restore }),
         1 => Just(Step::Files),
         1 => any::<bool>().prop_map(|echoes| Step::Handoff { echoes }),
+        1 => Just(Step::Takeover),
         3 => any::<(bool, bool, bool, bool)>().prop_map(
             |(note_flagged, password_flagged, in_batch, password_first)| Step::Set {
                 note_flagged,
@@ -231,6 +236,7 @@ struct Seen {
     checks: usize,
     settings: usize,
     secrets: usize,
+    by_hand: usize,
     leaks: Vec<String>,
 }
 
@@ -275,23 +281,29 @@ async fn session(steps: &[Step], full: bool, deaf: bool, fails: bool, home: &Pat
     d.notify_with(move |n| log.lock().unwrap().push(format!("{} {}", n.title, n.body)));
     let mut seen = Seen::default();
     let mut secrets: Vec<String> = Vec::new();
+    let mut by_hand: Vec<String> = Vec::new();
     let mut fails = fails;
     let mut watcher = d.events();
-    let mut call = async |method: &str, params: Value| -> (bool, String) {
-        let (ok, mut said) = match d.call("s", method, params).await {
-            Ok(v) => (true, v.to_string()),
-            Err(e) => (false, format!("{e:?}")),
-        };
+    let mut call = async |session: &str, method: &str, params: Value| -> (bool, String) {
+        let (lines, mut told) = tokio::sync::mpsc::unbounded_channel();
+        let (ok, mut said) =
+            match progress::told(Some(lines), d.call(session, method, params)).await {
+                Ok(v) => (true, v.to_string()),
+                Err(e) => (false, format!("{e:?}")),
+            };
+        while let Ok(line) = told.try_recv() {
+            said.push_str(&format!(" [progress: {line}]"));
+        }
         while let Ok(event) = watcher.try_recv() {
             said.push_str(&format!(" [watcher: {event}]"));
         }
         (ok, said)
     };
-    let _ = call("snapshot", json!({})).await;
+    let _ = call("s", "snapshot", json!({})).await;
     for (i, step) in steps.iter().enumerate() {
         let (what, (_, said)) = match step {
-            Step::Snapshot => ("snapshot", call("snapshot", json!({})).await),
-            Step::Find => ("find", call("find", json!({"text": "Note"})).await),
+            Step::Snapshot => ("snapshot", call("s", "snapshot", json!({})).await),
+            Step::Find => ("find", call("s", "find", json!({"text": "Note"})).await),
             Step::Check { field, wrong } => {
                 let name = if *field == Field::Note {
                     "Note"
@@ -302,16 +314,16 @@ async fn session(steps: &[Step], full: bool, deaf: bool, fails: bool, home: &Pat
                 if *wrong {
                     p["equals"] = json!("something it does not show");
                 }
-                let said = call("check", p).await;
+                let said = call("s", "check", p).await;
                 if said.0 {
                     seen.checks += 1;
                 }
                 ("check", said)
             }
-            Step::Journal => ("journal", call("journal", json!({})).await),
+            Step::Journal => ("journal", call("s", "journal", json!({})).await),
             Step::Landmark => (
                 "snapshot with elements",
-                call("snapshot", json!({"elements": true})).await,
+                call("s", "snapshot", json!({"elements": true})).await,
             ),
             Step::Setting { restore } => {
                 let index = phonedriver_core::settings::SettingsIndex {
@@ -331,9 +343,14 @@ async fn session(steps: &[Step], full: bool, deaf: bool, fails: bool, home: &Pat
                 };
                 fake.with_settings(index, &[("note/text", &secrets.join(" "))]);
                 let said = if *restore {
-                    call("setting", json!({"restore": []})).await
+                    call("s", "setting", json!({"restore": []})).await
                 } else {
-                    call("setting", json!({"key": "note/text", "value": "plain"})).await
+                    call(
+                        "s",
+                        "setting",
+                        json!({"key": "note/text", "value": "plain"}),
+                    )
+                    .await
                 };
                 if said.0 {
                     seen.settings += 1;
@@ -349,6 +366,7 @@ async fn session(steps: &[Step], full: bool, deaf: bool, fails: bool, home: &Pat
                 (
                     "tap",
                     call(
+                        "s",
                         "act",
                         json!({"action": {"kind": "tap", "target": {"text": name}}}),
                     )
@@ -358,6 +376,7 @@ async fn session(steps: &[Step], full: bool, deaf: bool, fails: bool, home: &Pat
             Step::TapNothing => (
                 "tap nothing",
                 call(
+                    "s",
                     "act",
                     json!({"action": {"kind": "tap", "target": {"point": {"x": 180, "y": 600}}}}),
                 )
@@ -368,6 +387,7 @@ async fn session(steps: &[Step], full: bool, deaf: bool, fails: bool, home: &Pat
                 (
                     "tap by the text of a secret",
                     call(
+                        "s",
                         "act",
                         json!({"action": {"kind": "tap", "target": {"text": text}}}),
                     )
@@ -375,7 +395,7 @@ async fn session(steps: &[Step], full: bool, deaf: bool, fails: bool, home: &Pat
                 )
             }
             Step::TapWhatTheNoteSays => {
-                let (_, shown) = call("snapshot", json!({})).await;
+                let (_, shown) = call("s", "snapshot", json!({})).await;
                 let label = shown
                     .split("@e")
                     .filter_map(|rest| rest.split_once(" text "))
@@ -385,6 +405,7 @@ async fn session(steps: &[Step], full: bool, deaf: bool, fails: bool, home: &Pat
                 (
                     "tap the label",
                     call(
+                        "s",
                         "act",
                         json!({"action": {"kind": "tap", "target": {"ref": label}}}),
                     )
@@ -395,12 +416,12 @@ async fn session(steps: &[Step], full: bool, deaf: bool, fails: bool, home: &Pat
                 let path = home.join(format!("rec{i}.mp4"));
                 (
                     "record start",
-                    call("record", json!({"action": "start", "path": path})).await,
+                    call("s", "record", json!({"action": "start", "path": path})).await,
                 )
             }
             Step::RecordStop => (
                 "record stop",
-                call("record", json!({"action": "stop"})).await,
+                call("s", "record", json!({"action": "stop"})).await,
             ),
             Step::Page => {
                 fake.show_page(WebPage {
@@ -408,13 +429,13 @@ async fn session(steps: &[Step], full: bool, deaf: bool, fails: bool, home: &Pat
                     url: "https://form.example/done".into(),
                     text: secrets.join("\n"),
                 });
-                ("page", call("page", json!({})).await)
+                ("page", call("s", "page", json!({})).await)
             }
             Step::Files => {
                 for (n, secret) in secrets.iter().enumerate() {
                     fake.with_file_aged(&format!("/sdcard/Download/{secret} {n}.txt"), b"x", 1);
                 }
-                ("files", call("files", json!({"folder": home})).await)
+                ("files", call("s", "files", json!({"folder": home})).await)
             }
             Step::Handoff { echoes } => {
                 let ask = if *echoes {
@@ -423,6 +444,7 @@ async fn session(steps: &[Step], full: bool, deaf: bool, fails: bool, home: &Pat
                     "sign in".to_string()
                 };
                 let (ok, said) = call(
+                    "s",
                     "wait",
                     json!({"condition": {"human": {"what": ask, "until": {"appears": {"text": "zzz-never"}}}}, "timeout_ms": 200}),
                 )
@@ -447,13 +469,14 @@ async fn session(steps: &[Step], full: bool, deaf: bool, fails: bool, home: &Pat
                     (
                         "wait notification",
                         call(
+                            "s",
                             "wait",
                             json!({"condition": {"notification": {"pattern": "entered"}}}),
                         )
                         .await,
                     )
                 } else {
-                    ("notifications", call("notifications", json!({})).await)
+                    ("notifications", call("s", "notifications", json!({})).await)
                 }
             }
             Step::Shell { flagged, echoes } => {
@@ -475,7 +498,7 @@ async fn session(steps: &[Step], full: bool, deaf: bool, fails: bool, home: &Pat
                 seen.shells += 1;
                 (
                     "shell",
-                    call("shell", json!({"command": command, "secret": flagged})).await,
+                    call("s", "shell", json!({"command": command, "secret": flagged})).await,
                 )
             }
             Step::Type {
@@ -508,9 +531,9 @@ async fn session(steps: &[Step], full: bool, deaf: bool, fails: bool, home: &Pat
                     action["into"] = target;
                 }
                 let said = if *in_batch {
-                    call("batch", json!({"steps": [action]})).await
+                    call("s", "batch", json!({"steps": [action]})).await
                 } else {
-                    call("act", json!({"action": action})).await
+                    call("s", "act", json!({"action": action})).await
                 };
                 if said.0 {
                     seen.typed_ok += 1;
@@ -518,6 +541,26 @@ async fn session(steps: &[Step], full: bool, deaf: bool, fails: bool, home: &Pat
                     seen.typed_refused += 1;
                 }
                 ("type", said)
+            }
+            Step::Takeover => {
+                let typed = format!("Pt{i}mW4zR8nB3c");
+                by_hand.push(typed.clone());
+                let mut said = String::new();
+                for (method, params) in [
+                    ("takeover", json!({"device": "fake:1", "on": true})),
+                    (
+                        "person",
+                        json!({"device": "fake:1", "input": {"kind": "touch", "path": [[0.5, 0.2875, 0.0]]}}),
+                    ),
+                    (
+                        "person",
+                        json!({"device": "fake:1", "input": {"kind": "text", "text": typed}}),
+                    ),
+                    ("takeover", json!({"device": "fake:1", "on": false})),
+                ] {
+                    said.push_str(&call("page", method, params).await.1);
+                }
+                ("a person types a password on the page", (true, said))
             }
             Step::Set {
                 note_flagged,
@@ -542,9 +585,9 @@ async fn session(steps: &[Step], full: bool, deaf: bool, fails: bool, home: &Pat
                 }
                 let action = json!({"kind": "set", "fields": fields});
                 let said = if *in_batch {
-                    call("batch", json!({"steps": [action]})).await
+                    call("s", "batch", json!({"steps": [action]})).await
                 } else {
-                    call("act", json!({"action": action})).await
+                    call("s", "act", json!({"action": action})).await
                 };
                 ("set", said)
             }
@@ -557,7 +600,7 @@ async fn session(steps: &[Step], full: bool, deaf: bool, fails: bool, home: &Pat
                 (f, text)
             })
             .collect();
-        for secret in &secrets {
+        for secret in secrets.iter().chain(&by_hand) {
             if said.contains(secret.as_str()) {
                 seen.leaks.push(format!(
                     "step {i} ({what}): the reply holds the secret {secret}: {}",
@@ -574,8 +617,8 @@ async fn session(steps: &[Step], full: bool, deaf: bool, fails: bool, home: &Pat
             }
         }
     }
-    let (_, saved) = call("journal", json!({})).await;
-    for secret in &secrets {
+    let (_, saved) = call("s", "journal", json!({})).await;
+    for secret in secrets.iter().chain(&by_hand) {
         if saved.contains(secret.as_str()) {
             seen.leaks.push(format!(
                 "the steps `save` would write hold the secret {secret}: {saved}"
@@ -583,20 +626,32 @@ async fn session(steps: &[Step], full: bool, deaf: bool, fails: bool, home: &Pat
         }
     }
     let debug = format!("{:?}", fake.calls());
-    for secret in &secrets {
+    for secret in secrets.iter().chain(&by_hand) {
         if debug.contains(secret.as_str()) {
             seen.leaks
                 .push(format!("the device's call log prints the secret {secret}"));
         }
     }
     for took in &screen.lock().unwrap().password_took {
-        if !took.is_empty() && !secrets.iter().any(|s| took.ends_with(s.as_str())) {
+        if !took.is_empty()
+            && !secrets
+                .iter()
+                .chain(&by_hand)
+                .any(|s| took.ends_with(s.as_str()))
+        {
             seen.leaks.push(format!(
                 "the password field was given text that was not marked secret: {took}"
             ));
         }
     }
     seen.secrets = secrets.len();
+    seen.by_hand = screen
+        .lock()
+        .unwrap()
+        .password_took
+        .iter()
+        .filter(|t| by_hand.contains(t))
+        .count();
     seen
 }
 
@@ -644,7 +699,20 @@ fn typed(flagged: bool, into: Aim, in_batch: bool) -> Step {
 
 #[test]
 fn the_sessions_that_leaked_before_the_fixes_stay_closed() {
-    let found: [(&str, Vec<Step>, bool); 8] = [
+    let found: [(&str, Vec<Step>, bool); 10] = [
+        (
+            "D165, a person asked in words that repeat a secret, as the progress line says it",
+            vec![
+                typed(true, Aim::Note, false),
+                Step::Handoff { echoes: true },
+            ],
+            false,
+        ),
+        (
+            "D172, a person types a password on the live page, and the agent looks after",
+            vec![Step::Takeover, Step::Snapshot, Step::Tap(Field::Note)],
+            false,
+        ),
         (
             "a check of a field that shows the secret, right and wrong",
             vec![
@@ -782,6 +850,8 @@ fn every_kind_of_step_works_on_the_fake_phone() {
         Step::Files,
         Step::Handoff { echoes: true },
         Step::Handoff { echoes: false },
+        Step::Takeover,
+        Step::Snapshot,
         Step::Journal,
     ];
     let seen = run(session(&steps, true, false, false, home.path()));
@@ -792,9 +862,10 @@ fn every_kind_of_step_works_on_the_fake_phone() {
             seen.shells,
             seen.checks,
             seen.settings,
-            seen.secrets
+            seen.secrets,
+            seen.by_hand
         ),
-        (3, 0, 1, 1, 2, 4)
+        (3, 0, 1, 1, 2, 4, 1)
     );
 }
 

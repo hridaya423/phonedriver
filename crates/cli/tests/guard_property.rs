@@ -341,7 +341,8 @@ async fn world(
 }
 
 /// With `page`, a page of `phonedriver live` is open and answers the questions a client that cannot ask leaves
-/// unanswered, from the same script: it can allow once or decline, and nothing else (decision D170).
+/// unanswered (decision D170), and those a client dismissed at once (decision D211), from the same script: it can
+/// allow once or decline, and nothing else.
 async fn world_with_page(
     version: ProtocolVersion,
     can_ask: bool,
@@ -508,7 +509,6 @@ async fn the_session_of_calls(
     answers: Vec<Ans>,
     calls: Vec<Item>,
 ) -> Result<(), String> {
-    let page = page && !can_ask;
     let w = world_with_page(version(mrtr), can_ask, page, &ask, &answers).await;
     let mut model = Model {
         session: vec![],
@@ -544,10 +544,15 @@ async fn the_session_of_calls(
                         let cat = steps[at].category().unwrap();
                         expected_prompts.push((steps[at].label().to_string(), name(cat)));
                         let mut a = queue.pop_front().unwrap_or(Ans::Decline);
+                        let dismissed = can_ask && matches!(a, Ans::Cancel | Ans::AcceptBare);
+                        if page && dismissed {
+                            expected_prompts.push((steps[at].label().to_string(), name(cat)));
+                            a = queue.pop_front().unwrap_or(Ans::Decline);
+                        }
                         if !a.licenses() {
                             break;
                         }
-                        if page {
+                        if page && (!can_ask || dismissed) {
                             a = Ans::Allow;
                         }
                         license = Some((at, a));
@@ -556,7 +561,7 @@ async fn the_session_of_calls(
                 }
             }
         }
-        if page {
+        if page && !can_ask {
             for question in ["Category:", "Your agent wants", "spends money"] {
                 if text(&r).contains(question) {
                     return Err(format!(
