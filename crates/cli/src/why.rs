@@ -135,6 +135,14 @@ pub fn report(d: &Value) -> String {
         for line in lines {
             out.push_str(&format!("   → {line}\n"));
         }
+        for change in call["changes"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+        {
+            out.push_str(&format!("     {change}\n"));
+        }
         if let Some(t) = trouble(call) {
             out.push_str(&format!("   ✕ {t}\n"));
         }
@@ -223,6 +231,7 @@ mod tests {
                 {"n": 1, "method": "snapshot", "what": "snapshot", "ok": true, "lines": ["snapshot"], "t0": 1_764_425_523_000u64, "t1": 1_764_425_523_400u64},
                 {"n": 2, "method": "act", "what": "tap \"Create account\"", "ok": true,
                  "lines": ["tapped @e6 \"Create account\" · no change after 500ms"], "at": {"x": 180, "y": 400},
+                 "changes": ["~ @e5 checkbox \"I accept\" off → on"],
                  "t0": 1_764_425_530_000u64, "t1": 1_764_425_530_700u64,
                  "screen": {"w": 411.4, "h": 923.4, "elements": [{"ref": "e1", "b": [0, 0, 10, 10], "line": "@e1 text \"</script><script>alert(1)</script>\""}]}},
                 {"n": 3, "method": "act", "what": "tap \"Boom\"", "ok": true, "lines": ["tapped @e7 \"Boom\""],
@@ -237,7 +246,7 @@ mod tests {
     fn the_report_numbers_the_steps_in_the_clis_words_with_the_device_app_and_build() {
         let text = report(&kept());
         assert!(text.starts_with("Device: sdk_gphone64_x86_64, Android API 37 · android:emulator-5554\nApp: phonedriver testbed (dev.phonedriver.testbed), build 1.0 (1)\nWhen: 2025-11-29, 14:12:03 to 14:12:33 UTC\n"), "{text}");
-        assert!(text.contains("1. tap \"Create account\"\n   → tapped @e6 \"Create account\" · no change after 500ms\n2. tap \"Boom\""), "{text}");
+        assert!(text.contains("1. tap \"Create account\"\n   → tapped @e6 \"Create account\" · no change after 500ms\n     ~ @e5 checkbox \"I accept\" off → on\n2. tap \"Boom\""), "{text}");
         assert!(text.contains("   ✕ dev.phonedriver.testbed crashed: java.lang.IllegalStateException: planted at Buggy.boom"), "{text}");
         assert!(!text.contains("1. snapshot"), "{text}");
     }

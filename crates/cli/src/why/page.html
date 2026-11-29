@@ -74,6 +74,10 @@ body {
   grid-template-rows: var(--bar) auto minmax(0, 1fr) auto;
   overflow: hidden;
 }
+body > header { grid-row: 1; }
+#alarm { grid-row: 2; }
+main { grid-row: 3; }
+footer { grid-row: 4; }
 code, pre, .mono { font-family: var(--mono); }
 button {
   font: inherit; color: var(--ink); background: var(--panel); border: 1px solid var(--line-2);
@@ -111,12 +115,13 @@ header {
 
 main {
   display: grid; grid-template-columns: minmax(300px, 0.9fr) minmax(280px, 0.85fr) minmax(380px, 1.05fr);
+  grid-template-rows: minmax(0, 1fr);
   min-height: 0;
 }
 #stage { position: relative; display: grid; place-items: center; padding: var(--s5) var(--s4) var(--s5) var(--s5); min-height: 0; }
 .phone {
-  position: relative; height: 100%; max-height: 100%; aspect-ratio: var(--aspect, 0.4456);
-  max-width: 100%; border-radius: var(--corner); background: var(--bezel); padding: 9px;
+  position: absolute; top: var(--s5); bottom: var(--s5); left: 50%; transform: translateX(-50%);
+  aspect-ratio: var(--aspect, 0.4456); max-width: calc(100% - var(--s5)); border-radius: var(--corner); background: var(--bezel); padding: 9px;
   box-shadow: 0 30px 60px -28px var(--cast), 0 0 0 1px rgba(255, 255, 255, 0.06) inset;
 }
 .glass { position: relative; width: 100%; height: 100%; border-radius: calc(var(--corner) - 9px); overflow: hidden; background: #000; }
@@ -148,6 +153,7 @@ main {
 #reply { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; }
 #reply li { font: 13.5px/1.45 var(--mono); color: var(--ink-2); overflow-wrap: anywhere; }
 #reply li.bad { color: var(--negative); }
+#reply li.change { color: var(--ink); padding-left: 1.2em; }
 .tags { display: flex; flex-wrap: wrap; gap: 6px; }
 .tag { font-size: 12.5px; padding: 2px 9px; border-radius: 999px; background: var(--well); color: var(--ink-2); }
 .tag.warn { background: var(--notice-wash); color: var(--notice); }
@@ -155,10 +161,10 @@ main {
 .facts { display: grid; grid-template-columns: auto 1fr; gap: 6px var(--s3); margin: 0; font-size: var(--t-small); }
 .facts dt { color: var(--ink-3); }
 .facts dd { margin: 0; font-family: var(--mono); font-size: 12.5px; color: var(--ink-2); overflow-wrap: anywhere; }
-figure { margin: 0; }
+figure { margin: auto 0 0; padding-top: var(--s4); }
 figcaption { font-size: var(--t-small); color: var(--ink-3); margin-bottom: 6px; display: flex; justify-content: space-between; gap: var(--s2); }
 figcaption b { color: var(--ink-2); font-weight: 600; }
-#settle { width: 100%; height: 96px; display: block; border-radius: 10px; background: var(--well); }
+#settle { width: 100%; height: 120px; display: block; border-radius: 10px; background: var(--well); }
 .legend { font-size: 12px; color: var(--ink-3); margin-top: 6px; line-height: 1.4; }
 
 #story { border-left: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
@@ -175,6 +181,7 @@ figcaption b { color: var(--ink-2); font-weight: 600; }
 .step .ms { color: var(--ink-3); font-size: 12.5px; font-variant-numeric: tabular-nums; text-align: right; }
 .step .out { grid-column: 2 / 4; font: 12.5px/1.45 var(--mono); color: var(--ink-3); overflow-wrap: anywhere; }
 .step .out.bad { color: var(--negative); }
+.step .out.change { color: var(--ink-2); padding-left: 1.2em; }
 .step[data-crash] { background: var(--negative-wash); border-left-color: var(--negative); }
 .step.look .cmd { font-weight: 400; color: var(--ink-3); }
 
@@ -360,7 +367,8 @@ const rows = calls.map((c, i) => {
   if (trouble(c)) li.dataset.crash = "";
   const lines = (c.lines || []).filter((l) => !l.startsWith("hint: "));
   li.innerHTML = '<span class="no">' + (step ? ++n : "") + '</span><span class="cmd">' + esc(c.what || c.method) + '</span><span class="ms">' + secs(c.t1 - c.t0) + "</span>" +
-    (step || !c.ok ? lines.map((l) => '<span class="out' + (l.startsWith("error:") ? " bad" : "") + '">' + esc(l) + "</span>").join("") : "");
+    (step || !c.ok ? lines.map((l) => '<span class="out' + (l.startsWith("error:") ? " bad" : "") + '">' + esc(l) + "</span>").join("") : "") +
+    (c.changes || []).map((l) => '<span class="out change">' + esc(l) + "</span>").join("");
   li.onclick = () => watch(i);
   $("steps").appendChild(li);
   return li;
@@ -550,7 +558,8 @@ function draw(i) {
   $("step-time").textContent = clock(c.t0) + " · took " + secs(c.t1 - c.t0);
   $("what").textContent = c.what || c.method;
   const lines = (c.lines || []).filter((l) => !l.startsWith("hint: "));
-  $("reply").innerHTML = lines.map((l) => '<li class="' + (l.startsWith("error:") ? "bad" : "") + '">' + esc(l) + "</li>").join("");
+  $("reply").innerHTML = lines.map((l) => '<li class="' + (l.startsWith("error:") ? "bad" : "") + '">' + esc(l) + "</li>").join("") +
+    (c.changes || []).map((l) => '<li class="change">' + esc(l) + "</li>").join("");
   const tags = [];
   const t = trouble(c);
   if (t) tags.push(['bad', t.head]);
@@ -584,6 +593,7 @@ function seek(t, scroll) {
   at = Math.max(start, Math.min(end, t));
   $("head").style.left = x(at) + "%";
   $("clock").textContent = clock(at);
+  $("clock").style.transform = x(at) > 82 ? "translateX(calc(-100% - 9px))" : "";
   $("track").setAttribute("aria-valuenow", String(Math.round(at - start)));
   $("track").setAttribute("aria-valuetext", clock(at));
   const i = callAt(at);
@@ -692,7 +702,9 @@ new ResizeObserver(() => { if (shownCall >= 0) draw(shownCall); }).observe($("se
 
 const first = troubles.length ? troubles[0][0] : stepCalls.length ? calls.indexOf(stepCalls[stepCalls.length - 1]) : calls.length - 1;
 layout();
-if (first >= 0) seek(calls[first].t0, true); else seek(end);
+if (first < 0) seek(end);
+else if (troubles.length && !matchMedia("(prefers-reduced-motion: reduce)").matches) watch(first);
+else seek(calls[first].t0, true);
 </script>
 </body>
 </html>

@@ -289,6 +289,8 @@ pub fn screen(
 }
 
 const BUILD_WAIT: Duration = Duration::from_secs(2);
+/// The most lines of an action's diff kept, as the CLI prints them under its first line.
+const CHANGES: usize = 8;
 
 /// The app the kept calls were about: the one that crashed, else the one most of their screens showed.
 fn under_test(calls: &[Value]) -> Value {
@@ -348,6 +350,18 @@ impl Daemon {
             }
         }
         if let Ok(v) = result {
+            if end["method"] == "act" {
+                let changes: Vec<String> = crate::commands::show_action(v, false)
+                    .unwrap_or_default()
+                    .lines()
+                    .filter(|l| ["+ ", "- ", "~ "].iter().any(|p| l.starts_with(p)))
+                    .take(CHANGES)
+                    .map(str::to_string)
+                    .collect();
+                if !changes.is_empty() {
+                    call["changes"] = json!(changes);
+                }
+            }
             for key in ["settle_ms", "settled", "changed", "crashed"] {
                 if !v[key].is_null() {
                     call[key] = v[key].clone();
@@ -394,6 +408,7 @@ impl Daemon {
         let Some(handle) = handle else {
             return Ok(json!({"device": id, "now": 0, "calls": [], "frames": [], "video": null}));
         };
+        let device = handle.held.borrow().device.clone();
         let mut out = handle.why.export();
         let kept = out["calls"].as_array().cloned().unwrap_or_default();
         let last = kept
@@ -418,7 +433,6 @@ impl Daemon {
             .map(str::to_string)
             .or_else(|| listed.as_ref().and_then(|d| d.os.clone()))
             .map_or(Value::Null, Value::from);
-        let device = handle.held.borrow().device.clone();
         if let (Some(device), Some(app)) = (device, out["app"]["id"].as_str()) {
             let app = phonedriver_core::device::AppId(app.to_string());
             if let Ok(Ok(Some(build))) =
