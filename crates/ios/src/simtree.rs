@@ -446,6 +446,9 @@ fn prompt_shaped(nodes: &[Node]) -> bool {
 
 /// The tree of one read as the runner's snapshot wire, or why the runner has to read this screen.
 pub fn translate(read: &Value) -> Result<Translated, Unfit> {
+    if read["cut"] == true {
+        return Err(Unfit::Why("the tree was too large for simio to read whole"));
+    }
     let nodes = parse(read)?;
     if let Some(why) = unfit(&nodes) {
         return Err(why);
@@ -593,6 +596,18 @@ mod tests {
                     .trim_start_matches("XCUIElementType")
             })
             .collect()
+    }
+
+    #[test]
+    fn a_tree_simio_stopped_reading_is_left_to_the_runner() {
+        let button = node(0, 9, "Save", [10.0, 100.0, 80.0, 40.0]);
+        let mut r = read("com.example", vec![app(), button]);
+        assert!(translate(&r).is_ok());
+        r["cut"] = json!(true);
+        assert_eq!(
+            translate(&r).unwrap_err(),
+            Unfit::Why("the tree was too large for simio to read whole")
+        );
     }
 
     #[test]

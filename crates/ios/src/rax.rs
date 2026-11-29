@@ -289,12 +289,15 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Session<S> {
                 Some(Ax::List(ordered)) if !ordered.is_empty() => ordered.as_slice(),
                 _ => attributes.get(CHILDREN).map_or(&[][..], Ax::list),
             };
+            let index = nodes.len();
+            let below = children.iter().rev().filter_map(|child| match child {
+                Ax::Element(child) => Some((*child, Some(index), depth + 1)),
+                _ => None,
+            });
             if depth < DEEPEST {
-                let index = nodes.len();
-                waiting.extend(children.iter().rev().filter_map(|child| match child {
-                    Ax::Element(child) => Some((*child, Some(index), depth + 1)),
-                    _ => None,
-                }));
+                waiting.extend(below);
+            } else if below.count() > 0 {
+                partial = true;
             }
             nodes.push(Node {
                 parent,
@@ -530,6 +533,15 @@ fn keyboard_after_keys(walked: &Walked) -> Option<(Walked, usize)> {
         partial: walked.partial,
     };
     Some((walk, moved[host]))
+}
+
+/// The app's walked elements as a runner snapshot, marked `cut` when a limit ended the walk.
+pub fn snapshot(walked: &Walked, screen: Size) -> Value {
+    let mut reply = serde_json::json!({ "nodes": nodes(walked, screen, false) });
+    if walked.partial {
+        reply["cut"] = true.into();
+    }
+    reply
 }
 
 /// The walked elements as the nodes of a runner snapshot (protocol section 3), so both tiers go through the same
@@ -1093,6 +1105,28 @@ mod tests {
         let mut session = Session::open(stream).await.unwrap();
         let late = session.walk(APP, Instant::now()).await.unwrap();
         assert_eq!((late.nodes.len(), late.partial), (0, true));
+    }
+
+    #[tokio::test]
+    async fn a_walk_that_leaves_elements_below_its_deepest_level_says_it_is_partial() {
+        let chain = |links: u64| {
+            let phone = (0..links).fold(Phone::default(), |phone, i| {
+                let from = if i == 0 { APP } else { el(i + 1) };
+                phone.with(from, vec![(8, children(&[el(i + 2)]))])
+            });
+            phone.with(el(links + 1), Vec::new())
+        };
+        let (stream, _) = chain(DEEPEST as u64).start();
+        let mut session = Session::open(stream).await.unwrap();
+        let whole = session.walk(APP, far()).await.unwrap();
+        assert_eq!((whole.nodes.len(), whole.partial), (DEEPEST + 1, false));
+
+        let (stream, _) = chain(DEEPEST as u64 + 1).start();
+        let mut session = Session::open(stream).await.unwrap();
+        let cut = session.walk(APP, far()).await.unwrap();
+        assert_eq!((cut.nodes.len(), cut.partial), (DEEPEST + 1, true));
+        assert_eq!(snapshot(&cut, SCREEN)["cut"], true);
+        assert!(snapshot(&whole, SCREEN).get("cut").is_none());
     }
 
     #[tokio::test]

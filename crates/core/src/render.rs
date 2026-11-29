@@ -64,7 +64,7 @@ pub struct Header {
     /// beside a landscape navigation bar looks the same.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub partial: bool,
-    /// Elements nested deeper than the device could read are missing (decision D4).
+    /// The device could not read the whole screen, so elements are missing (decisions D4, D243).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub cut: bool,
 }
@@ -361,7 +361,7 @@ impl Rendered {
             );
         }
         if self.header.cut {
-            out.push_str("\nhint: elements nested too deep to read are not listed; `phonedriver screenshot` shows them, and `tap x,y` taps a point on the picture");
+            out.push_str("\nhint: this screen was read in part, so some elements are not listed; `phonedriver screenshot` shows them, and `tap x,y` taps a point on the picture");
         }
         if out.starts_with('\n') {
             out.remove(0);

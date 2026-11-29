@@ -3904,3 +3904,21 @@ Typed text stays a count (`type 15 characters into "Email"`), as in the traces (
 **Not met.** Neither run stated both bugs with their steps. The cause is the video's lag, not the text: the text block of run 2 holds both bugs' evidence in the CLI's words. A `why` that first asked the device for a video barrier (`Device::stream_current`, D208) so the encoder's last frames are in the file was tried and removed: on the emulator the first `why` after a run took 250 s (its 2 s `timeout` did not end it) and the second found the calls aged out. Not traced.
 
 **Limits.** On a phone with a hardware encoder the page's delay was 129 to 135 ms (D210), so the frames should match the calls far better; not measured for `why`. The stills a reader is given decide much of what it concludes; the file does not mark how far its video is behind.
+
+## D243. Every reader of an iOS tree says when it stopped early, in the same line (2026-11-29)
+
+**Question.** Issue #74 was a tree cut without a word (D4). Which other readers on this branch can stop before the end of a screen, and what does the agent learn when they do?
+
+**What was found.** Two, both silent. The Simulator's reader (`simio`, D156) returned from its walk at 4,000 nodes or past 80 levels and replied with what it had. The reader for an iPhone without the runner (`rax.rs`, D143) set `partial` when it stopped at 400 elements or at its time limit, and nothing read that flag; at its 40-level limit it dropped the children and did not set it.
+
+**Choice.** No reader shows part of a screen as if it were the whole.
+- `simio` replies `cut: true` when its walk stopped, and `simtree::translate` treats such a read as unfit, so the screen goes to the runner (D156's own rule for a screen the translator cannot show), which reads it whole or marks it (D4).
+- `rax::Session::walk` sets `partial` at its depth limit too when an element there has children, and `rax::snapshot` carries `partial` as `cut` in the reply, so `RawTree::cut` and the snapshot's line follow.
+- The line no longer says why, because the reasons now differ (too deep, too many, out of time): `hint: this screen was read in part, so some elements are not listed; \`phonedriver screenshot\` shows them, and \`tap x,y\` taps a point on the picture`. It replaces D4's wording, at the same length.
+
+**Evidence** (Mac mini). Red, with each fix switched off in the build tree: `rax::tests::a_walk_that_leaves_elements_below_its_deepest_level_says_it_is_partial` failed `left: (41, false) right: (41, true)`, and `simtree::tests::a_tree_simio_stopped_reading_is_left_to_the_runner` failed. Green: `cargo test --locked -p phonedriver-ios --lib -- a_walk a_tree_simio a_tree_the_runner` 6 passed; `--test all daemon::a_screen_read_in_part` 1 passed. Live, on a Simulator made for it (iPhone 17 Pro, iOS 26.5): two `phonedriver snapshot` runs of Settings with the new `simio` listed its rows and printed no hint, while the runner was still being built.
+
+**Limits.** The limits themselves are unchanged. `simio`'s cut was not produced live: no screen at hand has 4,000 accessibility elements or 80 levels of them (120 nested plain views are one level there). The no-install reader ran against the fake phone only; the iPhone was not available.
+
+**Rejected.** Raising the limits: each bounds a walk that costs a request an element (`rax`) or guards against a tree that never ends (`simio`), and a higher number is still a silent cut one element later. A second wording for each reason: the agent does the same thing in every case.
+

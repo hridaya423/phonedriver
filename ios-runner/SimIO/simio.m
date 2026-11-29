@@ -16,7 +16,8 @@
 //                                                          {"app":{"bundle_id","pid"},"nodes":[{"p":parent index,
 //                                                          "t":element type,"r":role,"l":label,"v":value,"i":id,
 //                                                          "h":placeholder,"b":[x,y,w,h],"e","s","f":enabled,
-//                                                          selected, focused,"k":traits,"a":[x,y] activation point}]}
+//                                                          selected, focused,"k":traits,"a":[x,y] activation point}],
+//                                                          "cut": the walk stopped at 4,000 nodes or 80 levels}
 //   {"op":"screenshot"}                                    {"w","h","png_b64"}: the screen at one pixel per point.
 // frames: a line {"w":..,"h":..,"y":"<base64>"} with the screen's luma, scaled down by averaging, each time the
 // Simulator's screen buffer is written, at most every 16 ms, and {"locked":true|false} first and whenever
@@ -277,9 +278,12 @@ static NSString *PUText(id value)
 }
 
 static void PUWalkTree(id translation, NSString *token, NSInteger parent, NSInteger depth, NSMutableArray *nodes,
-                       NSMutableSet *seen, NSString **bundle)
+                       NSMutableSet *seen, NSString **bundle, BOOL *cut)
 {
-    if (nodes.count >= 4000 || depth > 80) return;
+    if (nodes.count >= 4000 || depth > 80) {
+        *cut = YES;
+        return;
+    }
     NSDictionary *a = PUAXAttributes(translation, token);
     if (!a) return;
     NSMutableDictionary *n = [NSMutableDictionary dictionaryWithCapacity:14];
@@ -308,7 +312,7 @@ static void PUWalkTree(id translation, NSString *token, NSInteger parent, NSInte
         NSNumber *identity = @([child hash]);
         if ([seen containsObject:identity]) continue;
         [seen addObject:identity];
-        PUWalkTree(child, token, index, depth + 1, nodes, seen, bundle);
+        PUWalkTree(child, token, index, depth + 1, nodes, seen, bundle, cut);
     }
 }
 
@@ -327,10 +331,11 @@ static NSDictionary *PUTree(void)
     if (!app) return @{@"ok": @NO, @"error": @"the Simulator reports no frontmost application"};
     NSMutableArray *nodes = [NSMutableArray array];
     NSString *bundle = nil;
-    PUWalkTree(app, token, -1, 0, nodes, [NSMutableSet set], &bundle);
+    BOOL cut = NO;
+    PUWalkTree(app, token, -1, 0, nodes, [NSMutableSet set], &bundle, &cut);
     if (nodes.count == 0) return @{@"ok": @NO, @"error": @"the frontmost application answered no attributes"};
     int pid = ((int (*)(id, SEL))objc_msgSend)(app, sel_registerName("pid"));
-    return @{@"ok": @YES, @"app": @{@"bundle_id": bundle ?: @"", @"pid": @(pid)}, @"nodes": nodes};
+    return @{@"ok": @YES, @"app": @{@"bundle_id": bundle ?: @"", @"pid": @(pid)}, @"nodes": nodes, @"cut": @(cut)};
 }
 
 static NSDictionary *PUPressButton(NSString *name)

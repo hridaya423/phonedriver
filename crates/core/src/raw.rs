@@ -13,7 +13,7 @@ pub struct RawTree {
     pub status_bar: Option<f32>,
     /// Windows of apps outside the app scope that the daemon withheld; empty without a scope (decision D102).
     pub outside: Vec<crate::scope::Outside>,
-    /// Elements nested deeper than the device could read are missing (decision D4).
+    /// The device could not read the whole screen, so elements are missing (decisions D4, D243).
     pub cut: bool,
 }
 

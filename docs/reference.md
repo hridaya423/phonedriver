@@ -562,9 +562,9 @@ e14 e15 e19
 
 The picture is each of those controls cut from one capture, side by side, each in a frame with its ref beside the frame, so `e14` in the picture is the ref of `tap @e14`. A control is shown with 4 points around it, and one larger than 96 points is shown by its middle 96. A row ends at 400 pixels and the next tile starts a new row. With none on the screen there is no picture, only `ok no unlabeled controls on this screen`. `--within <target>` keeps the controls inside that element. A snapshot that has such controls ends with one line that says how many and names the flag. A switch, checkbox, radio button, slider or text field is not counted: its role word already says what it is. In MCP it is `screenshot` with `unlabeled`.
 
-### Screens nested deeper than the list reaches
+### Screens too deep or too large to read whole
 
-XCTest reads at most 62 levels of an iOS app's tree at a time, and React Native nests deeper. The runner reads again below each element on the last level, up to 32 more reads per snapshot, so a screen 120 views deep comes back whole in one snapshot. What those reads do not reach is not listed, and the snapshot ends with `hint: elements nested too deep to read are not listed; \`phonedriver screenshot\` shows them, and \`tap x,y\` taps a point on the picture`. Android has no such limit. Decision D4.
+XCTest reads at most 62 levels of an iOS app's tree at a time, and React Native nests deeper. The runner reads again below each element on the last level, up to 32 more reads per snapshot, so a screen 120 views deep comes back whole in one snapshot. What those reads do not reach is not listed, and the snapshot ends with `hint: this screen was read in part, so some elements are not listed; \`phonedriver screenshot\` shows them, and \`tap x,y\` taps a point on the picture`. An iPhone or iPad read without the runner says the same when its reader stops at 400 elements, 40 levels or its time limit. On the Simulator, a screen past 4,000 elements or 80 levels of the accessibility tree is handed to the runner. Android has no such limit. Decisions D4 and D243.
 
 ### What changed between two screenshots
 

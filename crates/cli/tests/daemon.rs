@@ -381,7 +381,7 @@ async fn snapshot_returns_the_rendered_text_of_the_fake_tree() {
 
 #[tokio::test]
 async fn a_screen_read_in_part_says_so_in_full_and_a_whole_one_pays_nothing() {
-    const CUT: &str = "\nhint: elements nested too deep to read are not listed; `phonedriver screenshot` shows them, and `tap x,y` taps a point on the picture";
+    const CUT: &str = "\nhint: this screen was read in part, so some elements are not listed; `phonedriver screenshot` shows them, and `tap x,y` taps a point on the picture";
     let (source, fake) = FakeSource::with(vec![tree(&["One", "Two"])]);
     let (d, _home) = daemon(source);
     let whole = ok(&d, "default", "snapshot", json!({})).await;

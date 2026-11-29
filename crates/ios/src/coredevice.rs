@@ -641,7 +641,7 @@ impl CoreDevice {
         let until = std::time::Instant::now() + self.tree_within;
         let read = async {
             let app = session.walk(front, until).await?;
-            let mut reply = serde_json::json!({ "nodes": rax::nodes(&app, screen, false) });
+            let mut reply = rax::snapshot(&app, screen);
             if let Some(pid) = springboard
                 && let Some(over) = session.application(pid).await?
             {
