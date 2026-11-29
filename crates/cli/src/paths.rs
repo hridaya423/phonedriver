@@ -38,8 +38,17 @@ pub fn named(file: &Path) -> Option<(String, String)> {
 /// The step that waits for the screen a run ended on: its first heading, else the first label that is no control
 /// (on the API 37 emulator a Settings page's title is a group, "Internet", above the texts of its list), else its
 /// first labelled element, and of those one without digits (a count, a clock) before one with. What a person typed
-/// into a field is content and never a landmark, and neither is text the daemon masked.
-pub fn landmark(elements: &[Value]) -> Option<Value> {
+/// into a field is content and never a landmark, and neither is text the daemon masked. `before` is the elements of
+/// the screen the run's last step was aimed at (decision D263): a label it did not show comes first, so a replay
+/// whose last step missed does not find it. When every label was there before too (a tab bar on every screen), the
+/// step is the one the order above picks, marked `also_before`, and a replay that finds it says it ended there, not
+/// that it arrived.
+pub fn landmark_after(elements: &[Value], before: Option<&[Value]>) -> Option<Value> {
+    let seen: std::collections::HashSet<&str> = before
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|e| e["label"].as_str().map(str::trim))
+        .collect();
     let label = |e: &Value| {
         e["label"]
             .as_str()
@@ -53,22 +62,40 @@ pub fn landmark(elements: &[Value]) -> Option<Value> {
         &|role| ["text", "other", "cell"].contains(&role),
         &|role| !entry.contains(&role),
     ];
-    let found = |steady: bool| {
+    let found = |steady: bool, new: bool| {
         kinds.iter().find_map(|kind| {
             elements.iter().find_map(|e| {
                 let role = e["role"].as_str().filter(|r| kind(r))?;
-                let label =
-                    label(e).filter(|l| !steady || !l.chars().any(|c| c.is_ascii_digit()))?;
+                let label = label(e)
+                    .filter(|l| !steady || !l.chars().any(|c| c.is_ascii_digit()))
+                    .filter(|l| !new || !seen.contains(l.as_str()))?;
                 Some((role.to_string(), label))
             })
         })
     };
-    let (role, text) = found(true).or_else(|| found(false))?;
-    Some(json!({
+    let new = found(true, true).or_else(|| found(false, true));
+    let also_before = new.is_none() && before.is_some();
+    let (role, text) = new.or_else(|| found(true, false).or_else(|| found(false, false)))?;
+    let mut step = json!({
         "method": "wait",
         "params": {"condition": {"appears": {"text": text, "role": role}}, "timeout_ms": ARRIVAL_MS},
         "landmark": true,
-    }))
+    });
+    if also_before {
+        step["also_before"] = json!(true);
+    }
+    Some(step)
+}
+
+/// How a reply names the screen a landmark step waits for: its text, and when the screen before the last step
+/// showed it too, that it is no proof of arrival.
+pub fn lands_on(step: &Value) -> Option<String> {
+    let text = arrival(step)?;
+    Some(if step["also_before"] == true {
+        format!("{text:?}, which the screen before the last step showed too")
+    } else {
+        format!("{text:?}")
+    })
 }
 
 /// Whether `elements` hold the landmark of `step` as a whole label, of its role when it names one; when not, why.
@@ -306,6 +333,10 @@ pub fn apps<'a>(steps: &'a [Value], arrived: Option<&'a str>) -> BTreeSet<&'a st
 mod tests {
     use super::*;
 
+    fn landmark(elements: &[Value]) -> Option<Value> {
+        landmark_after(elements, None)
+    }
+
     fn waits_for(elements: Value) -> Option<Value> {
         landmark(elements.as_array().unwrap()).map(|s| s["params"]["condition"]["appears"].clone())
     }
@@ -403,6 +434,41 @@ mod tests {
             {"role": "text", "label": "This paragraph of the article runs on well past what a title would."},
         ]);
         assert_eq!(waits_for(screen), None);
+    }
+
+    #[test]
+    fn a_label_the_screen_before_did_not_show_is_the_landmark_and_one_it_did_is_said_to_be() {
+        let before = json!([
+            {"role": "button", "label": "Taps"},
+            {"role": "button", "label": "Text"},
+            {"role": "button", "label": "b1"},
+        ]);
+        let before = before.as_array().map(Vec::as_slice);
+        let text_tab = json!([
+            {"role": "button", "label": "Taps"},
+            {"role": "button", "label": "Text"},
+            {"role": "text_field", "label": "Name"},
+            {"role": "button", "label": "Clear"},
+        ]);
+        let step = landmark_after(text_tab.as_array().unwrap(), before).unwrap();
+        assert_eq!(step["params"]["condition"]["appears"]["text"], "Clear");
+        assert_eq!(lands_on(&step).unwrap(), "\"Clear\"");
+        assert!(step.get("also_before").is_none());
+
+        let same =
+            json!([{"role": "button", "label": "Taps"}, {"role": "button", "label": "Text"}]);
+        let step = landmark_after(same.as_array().unwrap(), before).unwrap();
+        assert_eq!(step["params"]["condition"]["appears"]["text"], "Taps");
+        assert_eq!(
+            lands_on(&step).unwrap(),
+            "\"Taps\", which the screen before the last step showed too"
+        );
+        assert!(
+            landmark_after(same.as_array().unwrap(), None)
+                .unwrap()
+                .get("also_before")
+                .is_none()
+        );
     }
 
     #[test]

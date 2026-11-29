@@ -73,6 +73,8 @@ Three unit tests in `daemon/secrets.rs` cover what the property's fixed secrets 
 
 2026-11-29, `ids` (D244): `Kept::of` now resolves an action's text or id target on the last screen and keeps the element's id with the target text the agent gave (`journal::aimed`). It adds an id read from the screen and no text that was not already kept; a secret `type`'s text is still cleared by `Kept::of` and again by `Kept::done` (a hand break that skips the first clear passes, as the second layer catches it). `PROPTEST_CASES=3000 --test all secret_property::` 3 passed, `--lib secrets` 6 passed on win-pc; B1 applied by hand there failed as it should (`step 0 (type): the reply holds the secret Ty0mW4zR8nB3c`). The generators reach the change through `NoteByName` and `PasswordByName`. The sync commit is not moved.
 
+2026-11-29, D263: the `journal` and `teach` replies carry `before`, the elements of the screen the last action was aimed at, as `snapshot` lists them. It is a reply field that leaves through `Daemon::call` and its mask like a snapshot's elements; it takes no secret text and writes nothing. A steps file gains only the landmark's label, which never holds the mask or a field's text (`paths::landmark_after` keeps `landmark`'s filters). `--test all -- mcp:: replay:: teach:: secret_property:: guard_property::`: 153 passed on win-pc. No break was run. The sync commit is not moved.
+
 When you finish a change, run:
 
 ```

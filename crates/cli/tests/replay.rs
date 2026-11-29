@@ -1684,3 +1684,125 @@ async fn a_step_aimed_by_its_text_is_saved_by_its_own_id_and_replays_after_the_l
         "a path kept by text: {shown}"
     );
 }
+
+/// The Honor X8's teaching ended on the testbed's Text tab and was saved to land on "Taps", the tab button every
+/// screen shows, so a replay whose last tap did nothing still said it arrived (decision D263). A flow taught onto a
+/// tab lands on what only that tab shows.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_flow_taught_onto_a_tab_lands_on_what_only_that_tab_shows_and_a_dropped_last_tap_does_not_arrive()
+ {
+    use phonedriver_core::device::{DeviceEvent, Touch};
+    use phonedriver_core::geometry::Point;
+
+    let taps = || tree(&["Taps", "Text", "b1"]);
+    let text = || tree(&["Taps", "Text", "Clear"]);
+    let fake = Arc::new(FakeDevice::new(vec![taps()]).lacking(Capabilities::FRAMES));
+    let (home, socket) = served(fake.clone()).await;
+    let home = Arc::new(home);
+    let file = home.path().join("tabs.steps");
+    let path = file.to_str().unwrap().to_string();
+    let teacher = tokio::spawn({
+        let (home, socket, path) = (home.clone(), socket.clone(), path.clone());
+        async move { run(&home, &socket, &["teach", &path]).await }
+    });
+    let tap = |y: f32| {
+        let at = Point { x: 180.0, y };
+        (
+            Touch::Down { at },
+            Touch::Up {
+                from: at,
+                to: at,
+                ms: 80,
+                fingers: 1,
+            },
+        )
+    };
+    let (down, up) = tap(330.0);
+    for _ in 0..500 {
+        if fake.touch(down) {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert!(fake.touch(up), "the daemon never read the device's touches");
+    tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+    let (down, up) = tap(230.0);
+    assert!(fake.touch(down));
+    fake.set_tree(text());
+    fake.emit(DeviceEvent::WindowChanged { package: None });
+    assert!(fake.touch(up));
+    tokio::time::sleep(std::time::Duration::from_millis(800)).await;
+    let (stopped, said) = run(&home, &socket, &["teach", "--stop"]).await;
+    assert!(stopped, "{said}");
+    let (taught, said) = teacher.await.unwrap();
+    assert!(taught, "{said}");
+    let mut wrong = Vec::new();
+    let saved = std::fs::read_to_string(&file).unwrap();
+    let last: Value = serde_json::from_str(saved.lines().last().unwrap()).unwrap();
+    if last["params"]["condition"]["appears"]["text"] != "Clear" {
+        wrong.push(format!("taught: {said}"));
+    }
+
+    fake.set_tree(taps());
+    let (replayed, said) = run(&home, &socket, &["replay", &path]).await;
+    if replayed || said.contains("arrived") {
+        wrong.push(format!("a dropped last tap: {said}"));
+    }
+
+    let last_tap = |y: f32| (200.0..260.0).contains(&y);
+    fake.set_tree(taps());
+    fake.on_gesture(move |g| {
+        let y = g.fingers.first()?.first()?.at.y;
+        last_tap(y).then(|| vec![tree(&["Taps", "Text", "b1", "Saved"])])
+    });
+    let (replayed, said) = run(&home, &socket, &["replay", &path]).await;
+    if replayed || said.contains("arrived") {
+        wrong.push(format!(
+            "a last tap that changed the screen and missed the tab: {said}"
+        ));
+    }
+
+    fake.set_tree(taps());
+    fake.on_gesture(move |g| {
+        let y = g.fingers.first()?.first()?.at.y;
+        last_tap(y).then(|| vec![text()])
+    });
+    let (replayed, said) = run(&home, &socket, &["replay", &path]).await;
+    if !(replayed && said.starts_with("arrived at \"Clear\"")) {
+        wrong.push(format!("the last tap landed: {said}"));
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// `save` of a path lands, as a taught flow does, on what the last action's screen did not show (decision D263).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_saved_path_that_ends_on_a_tab_lands_on_what_only_that_tab_shows() {
+    let fake = Arc::new(
+        FakeDevice::new(vec![tree(&["Taps", "Text", "b1"])]).lacking(Capabilities::FRAMES),
+    );
+    fake.on_gesture(|g| {
+        let y = g.fingers.first()?.first()?.at.y;
+        (200.0..260.0)
+            .contains(&y)
+            .then(|| vec![tree(&["Taps", "Text", "Clear"])])
+    });
+    let (home, socket) = served(fake).await;
+    let file = home
+        .path()
+        .join("paths")
+        .join("com.example")
+        .join("tabs.steps");
+    let file = file.to_str().unwrap();
+    let (seen, shown) = run(&home, &socket, &["snapshot"]).await;
+    assert!(seen, "{shown}");
+    let (tapped, shown) = run(&home, &socket, &["tap", "Text"]).await;
+    assert!(tapped, "{shown}");
+    let (saved, shown) = run(&home, &socket, &["save", file]).await;
+    assert!(saved, "{shown}");
+    let text = std::fs::read_to_string(file).unwrap();
+    let last: Value = serde_json::from_str(text.lines().last().unwrap()).unwrap();
+    assert_eq!(
+        last["params"]["condition"]["appears"]["text"], "Clear",
+        "{text}"
+    );
+}
