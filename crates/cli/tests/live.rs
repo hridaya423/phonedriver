@@ -370,3 +370,73 @@ async fn a_page_stays_connected_past_the_time_a_request_has_to_arrive() {
         }
     }
 }
+
+#[tokio::test]
+async fn a_flow_taught_from_the_page_is_saved_from_its_takeover_clicks() {
+    let s = served(fake(&["One", "Two"])).await;
+    let folder = tempfile::tempdir().unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(live::serve_in(
+        listener,
+        s.path.clone(),
+        KEY.into(),
+        folder.path().to_path_buf(),
+    ));
+    let t = token(addr).await;
+    let mut stream = TcpStream::connect(addr).await.unwrap();
+    stream
+        .write_all(upgrade(&t, &good_host(addr), Some(&good_origin(addr))).as_bytes())
+        .await
+        .unwrap();
+    let mut head = Vec::new();
+    while !head.ends_with(b"\r\n\r\n") {
+        head.push(stream.read_u8().await.unwrap());
+    }
+    assert_eq!(frame(&mut stream).await["kind"], "devices");
+    for ask in [
+        json!({"op": "take", "device": "fake:1", "on": true}),
+        json!({"op": "teach", "device": "fake:1", "on": true, "name": "two"}),
+    ] {
+        stream
+            .write_all(&masked_text(&ask.to_string()))
+            .await
+            .unwrap();
+    }
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let touch = json!({"op": "input", "device": "fake:1", "input": {"kind": "touch", "path": [[0.5, 0.2875, 0.0]]}});
+    stream
+        .write_all(&masked_text(&touch.to_string()))
+        .await
+        .unwrap();
+    let line = loop {
+        let e = frame(&mut stream).await;
+        if e["kind"] == "taught" && e["line"] != "watching Fake" {
+            break e;
+        }
+        assert_ne!(e["kind"], "refused", "{e}");
+    };
+    assert_eq!(line["line"], "  1 tap \"Two\"", "{line}");
+    let stop = json!({"op": "teach", "device": "fake:1", "on": false});
+    stream
+        .write_all(&masked_text(&stop.to_string()))
+        .await
+        .unwrap();
+    let saved = loop {
+        let e = frame(&mut stream).await;
+        if e["kind"] == "taught" && e["saved"].is_string() {
+            break e;
+        }
+        assert_ne!(e["kind"], "refused", "{e}");
+    };
+    assert!(
+        saved["saved"].as_str().unwrap().starts_with("ok saved"),
+        "{saved}"
+    );
+    let text = std::fs::read_to_string(folder.path().join("two.steps")).unwrap();
+    let first: Value = serde_json::from_str(text.lines().next().unwrap()).unwrap();
+    assert_eq!(
+        first["params"]["action"]["target"],
+        json!({"text": "Two", "role": "button"})
+    );
+}

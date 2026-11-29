@@ -2063,6 +2063,20 @@ async fn teach(
         }
     };
     steps.extend(r["steps"].as_array().cloned().unwrap_or_default());
+    save_taught(client, with, &file, steps, &r, json_out).await
+}
+
+/// Writes what `teach` answered as `save` would: the secrets named, the landmark of the screen it ended on last.
+/// Shared by the command line and the live page's teach button.
+pub(crate) async fn save_taught(
+    client: &mut Client,
+    with: &(dyn Fn(Value) -> Value + Sync),
+    file: &std::path::Path,
+    mut steps: Vec<Value>,
+    r: &Value,
+    json_out: bool,
+) -> Result<String, Failure> {
+    let file = file.to_path_buf();
     let unmapped = r["unmapped"].as_u64().unwrap_or(0);
     let left = if unmapped > 0 {
         format!(" · {} not saved", plural(unmapped, "touch"))

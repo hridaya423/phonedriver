@@ -827,8 +827,11 @@ function phone(id) {
   const homeKey = el("button", "tool", "Home");
   homeKey.type = "button";
   homeKey.hidden = true;
+  const teachKey = el("button", "tool take");
+  teachKey.type = "button";
+  teachKey.hidden = true;
   const how = el("p", "how");
-  dock.append(take, inspect, backKey, homeKey, how);
+  dock.append(take, inspect, backKey, homeKey, teachKey, how);
   const runbox = el("section", "runbox");
   const runHead = el("header", "runhead");
   const runTitle = el("h2", "", "The run");
@@ -845,7 +848,7 @@ function phone(id) {
   runbox.append(runHead, run, jump);
   li.append(top, stage, dock, runbox);
   wall.append(li);
-  p = { id, li, name, meta, key, word, on, tick, detail, lastline, stage, device, screen, canvas, wait, waitText, show, boxes, target, svg, notice, tip, take, inspect, backKey, homeKey, how, run, none, jump, who, tally,
+  p = { id, li, name, meta, key, word, on, tick, detail, lastline, stage, device, screen, canvas, wait, waitText, show, boxes, target, svg, notice, tip, take, inspect, backKey, homeKey, teachKey, how, run, none, jump, who, tally,
     viewing: false, connected: false, size: null, elements: [], inspecting: false, yours: false, pending: [], keptDivider: null, info: null,
     running: 0, count: 0, failed: 0, lastT: 0, lastSaid: "", lastFailed: null, startedAt: 0, doing: "", progress: "", held: null, boxFor: null };
   phones.set(id, p);
@@ -854,6 +857,7 @@ function phone(id) {
   inspect.onclick = (e) => { e.stopPropagation(); setInspect(p, !p.inspecting); };
   backKey.onclick = () => send({ op: "input", device: id, input: { kind: "button", button: "back" } });
   homeKey.onclick = () => send({ op: "input", device: id, input: { kind: "button", button: "home" } });
+  teachKey.onclick = (e) => { e.stopPropagation(); teach(p); };
   li.addEventListener("click", () => { if (document.body.dataset.view === "wall") focus(id); });
   li.addEventListener("keydown", (e) => { if (document.body.dataset.view === "wall" && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); focus(id); } });
   run.addEventListener("scroll", () => { if (atBottom(run)) jump.hidden = true; });
@@ -887,6 +891,9 @@ function paintTools(p) {
   p.take.innerHTML = p.yours ? "Hand back <kbd>Esc</kbd>" : "Take over <kbd>T</kbd>";
   p.take.setAttribute("aria-pressed", String(p.yours));
   p.backKey.hidden = p.homeKey.hidden = !p.yours;
+  p.teachKey.hidden = !p.yours && !p.teaching;
+  p.teachKey.textContent = p.teaching ? "Save " + p.teaching + ".steps" : "Teach";
+  p.teachKey.setAttribute("aria-pressed", String(!!p.teaching));
   p.inspect.setAttribute("aria-pressed", String(p.inspecting));
   p.li.dataset.yours = String(p.yours);
   p.li.dataset.inspect = String(p.inspecting);
@@ -1325,6 +1332,24 @@ async function copy(text) {
   }
 }
 
+/* teach: what the person does from here is saved as a flow that replays with no model (D231) */
+function teach(p) {
+  if (p.teaching) { send({ op: "teach", device: p.id, on: false }); return; }
+  const name = (prompt("Save the flow as", "flow") || "").trim();
+  if (!name) return;
+  p.teaching = name;
+  send({ op: "teach", device: p.id, on: true, name });
+  paintTools(p);
+  say("Teaching: each tap you make is saved as a step");
+}
+function taught(e) {
+  const p = phone(e.device || "");
+  const r = row(p, Date.now());
+  r.line.append(e.saved || e.line.trim());
+  append(p, r.li, true);
+  if (e.saved) { p.teaching = null; paintTools(p); say(e.saved); }
+}
+
 /* take over */
 function takeOver(p, on) {
   if (on && p.inspecting) p.inspecting = false;
@@ -1496,9 +1521,11 @@ function onEvent(e) {
     case "approval": ask(e); break;
     case "approval_closed": closed(e); break;
     case "takeover": takeover(e); break;
+    case "taught": taught(e); break;
     case "refused": {
       const p = phone(e.device || "");
       if (e.op === "take") { p.asked = false; p.yours = false; paintTools(p); }
+      if (e.op === "teach") { p.teaching = null; paintTools(p); }
       const r = row(p, Date.now()); r.li.dataset.state = "failed"; r.line.append(el("span", "err", "not done "), e.message); append(p, r.li, true);
       break;
     }

@@ -872,6 +872,8 @@ Each touch prints as the step it became, as it happens, so a wrong reading shows
 
 On Android the touches are read from the device's own touchscreen (`getevent`, as the shell user), so they are a finger on the glass, or on an emulator the mouse in its window. `adb shell input tap` and phonedriver's own taps never reach that stream and are not taught. A control with no label of its own is kept by its app-given id and shown by the label across its row (`tap switch "Use Wi‑Fi"`). Touches are read with the screen upright; a touch while it is turned is printed as unmapped. Decision D230.
 
+On the live page, while you have a phone taken over, `Teach` asks for a name and from then on each click, drag and key you send is a step, shown in the run as it is read. `Save <name>.steps` ends it and writes the file in the folder `phonedriver live` was started in, as the command line would. This works on any phone the page can take over, including an iOS simulator, whose own touches cannot be read. Closing the page while teaching keeps nothing. Decision D231.
+
 #### Replaying runs in GitHub Actions
 
 The repository is also a GitHub Action. It starts an Android emulator on a Linux runner or an iOS Simulator on a macOS runner, installs your app, replays each steps file, and fails the job at the first run that stops. Each run's reply goes in the job summary, and the reply, the screen and the app's logs of a run that stopped go in an artifact, with a video of every run when `record` is `true`:

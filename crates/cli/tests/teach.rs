@@ -324,3 +324,44 @@ async fn a_touch_above_the_keyboard_is_a_step_and_one_on_its_keys_is_typing() {
     let done = t.stop().await;
     assert_eq!(done["steps"].as_array().unwrap().len(), 1, "{done}");
 }
+
+#[tokio::test]
+async fn a_taught_tap_on_pay_is_asked_about_on_every_replay() {
+    use crate::guard_rig::{PLACE_ORDER, checkout};
+    use phonedriver_core::device::Gesture;
+    use phonedriver_core::testing::Call;
+
+    let mut t = teach(checkout()).await;
+    t.tap(180.0, 425.0);
+    assert_eq!(t.line().await, format!("  1 tap \"{PLACE_ORDER}\""));
+    let d = t.d.clone();
+    let fake = t.fake.clone();
+    let done = t.stop().await;
+    let step = &done["steps"][0];
+    assert_eq!(step["params"]["action"]["target"]["text"], PLACE_ORDER);
+    let gestures = || {
+        fake.calls()
+            .iter()
+            .filter(|c| matches!(c, Call::Gesture(Gesture { .. })))
+            .count()
+    };
+    let replay = |approval: Option<&str>| {
+        let mut p = step["params"].clone();
+        p["settle"] = json!(false);
+        if let Some(a) = approval {
+            p["approval"] = json!(a);
+        }
+        let d = d.clone();
+        async move { d.call("teacher", "act", p).await }
+    };
+    for _ in 0..2 {
+        let held = replay(None).await.expect_err("a taught Pay is held");
+        assert_eq!(held.code, -32019, "{}", held.message);
+        assert_eq!(gestures(), 0);
+    }
+    replay(Some("once")).await.unwrap();
+    assert_eq!(gestures(), 1);
+    let again = replay(None).await.expect_err("an approval covers one tap");
+    assert_eq!(again.code, -32019);
+    assert_eq!(gestures(), 1);
+}
