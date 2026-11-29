@@ -292,22 +292,32 @@ impl Session {
             },
             Target::Id { id, text, role } => {
                 let with: Vec<usize> = (0..now.elements.len())
-                    .filter(|&i| now.elements[i].id.as_deref() == Some(id))
+                    .filter(|&i| now.elements[i].has_id(id))
                     .collect();
+                let ambiguous = |many: &[usize]| Error::Ambiguous {
+                    query: id.clone(),
+                    matches: many.iter().map(|&i| now.line(&now.elements[i])).collect(),
+                };
                 match (with.as_slice(), text) {
                     ([one], _) => Ok(element_at(now, *one)),
-                    (_, Some(text)) => self.resolve(
+                    ([], Some(text)) => self.resolve(
                         &Target::Text {
                             text: text.clone(),
                             role: *role,
                         },
                         now,
                     ),
+                    (many, Some(text)) => self
+                        .resolve(
+                            &Target::Text {
+                                text: text.clone(),
+                                role: *role,
+                            },
+                            now,
+                        )
+                        .map_err(|_| ambiguous(many)),
                     ([], None) => Err(not_found(now, id)),
-                    (many, None) => Err(Error::Ambiguous {
-                        query: id.clone(),
-                        matches: many.iter().map(|&i| now.line(&now.elements[i])).collect(),
-                    }),
+                    (many, None) => Err(ambiguous(many)),
                 }
             }
             Target::Text { text, role } => match find_text(now, text, *role, Some(EXTRA_WORDS)) {

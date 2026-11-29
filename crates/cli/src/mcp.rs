@@ -2440,7 +2440,7 @@ impl Mcp {
     }
 
     #[tool(
-        description = "Tap by @ref, text or x,y (from a screenshot). `long` holds that many ms (context menus). The reply is the new screen; call tools one at a time (they share one screen).",
+        description = "Tap by @ref, #id, text or x,y (from a screenshot). `long` holds that many ms (context menus). The reply is the new screen; call tools one at a time (they share one screen).",
         annotations(
             title = "Tap",
             read_only_hint = false,

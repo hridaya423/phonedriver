@@ -380,9 +380,9 @@ pub(crate) enum Verb {
         #[arg(long, conflicts_with_all = ["marks", "unlabeled", "within", "output", "file"])]
         unexplained: bool,
     },
-    /// Tap `@ref`, `x,y` in points, or the element with this text.
+    /// Tap `@ref`, `#id`, `x,y` in points, or the element with this text.
     Tap {
-        /// `@ref` from a snapshot, `x,y` in points, or the text of the element.
+        /// `@ref` from a snapshot, `#id` (quoted in a shell: `'#share'`), `x,y` in points, or the text of the element.
         target: String,
         /// With a text target, only an element with this role (`button`, `cell`, `textbox`, ...).
         #[arg(long)]
@@ -1321,6 +1321,12 @@ pub fn parse_target(s: &str) -> Value {
         && let (Ok(x), Ok(y)) = (x.trim().parse::<f32>(), y.trim().parse::<f32>())
     {
         return json!({"point": {"x": x, "y": y}});
+    }
+    if let Some(id) = s.strip_prefix('#')
+        && !id.is_empty()
+        && !id.contains(char::is_whitespace)
+    {
+        return json!({"id": id, "text": s});
     }
     json!({"text": s})
 }
@@ -4860,6 +4866,16 @@ fn run_daemon(trace: TraceOptions) -> ExitCode {
 #[cfg(test)]
 mod tests {
     use serde_json::json;
+
+    #[test]
+    fn a_hash_names_an_element_by_its_id_and_keeps_the_text_for_a_label_that_starts_with_one() {
+        assert_eq!(
+            super::parse_target("#tab-map"),
+            json!({"id": "tab-map", "text": "#tab-map"})
+        );
+        assert_eq!(super::parse_target("#"), json!({"text": "#"}));
+        assert_eq!(super::parse_target("# 1"), json!({"text": "# 1"}));
+    }
 
     #[test]
     fn devices_say_a_phone_is_stopped_and_that_its_keys_stop_the_agent() {

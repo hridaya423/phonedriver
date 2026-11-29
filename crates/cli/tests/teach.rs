@@ -309,6 +309,23 @@ async fn a_control_with_no_label_is_kept_by_its_id_and_shown_by_the_label_across
     );
 }
 
+/// Decision D244: a label changes with the language and an id does not, so a labelled control with an id of its own
+/// is kept by the id, and still shown by its label.
+#[tokio::test]
+async fn a_labelled_control_with_an_id_of_its_own_is_kept_by_the_id_with_its_label_beside_it() {
+    let json = r#"{"windows":[{"id":1,"type":"application","package":"com.example","bounds":[0,0,360,800]}],"nodes":[
+        {"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"},
+        {"p":0,"w":1,"cls":"android.widget.Button","id":"com.example:id/save","text":"Save","b":[0,100,360,160],"f":"vVe","a":["tap"]}]}"#;
+    let mut t = teach(RawTree::from_android_json(json, Scale { density: 1.0 }).unwrap()).await;
+    t.tap(180.0, 130.0);
+    assert_eq!(t.line().await, "  1 tap \"Save\"");
+    let done = t.stop().await;
+    assert_eq!(
+        actions(&done)[0]["target"],
+        json!({"id": "com.example:id/save", "text": "Save", "role": "button"})
+    );
+}
+
 #[tokio::test]
 async fn a_touch_above_the_keyboard_is_a_step_and_one_on_its_keys_is_typing() {
     let json = r#"{"windows":[{"id":1,"type":"application","package":"com.example","bounds":[0,0,360,800]},

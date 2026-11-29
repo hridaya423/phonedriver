@@ -351,7 +351,7 @@ impl Rendered {
         let bare = lines
             .iter()
             .take(limit)
-            .filter(|(i, _)| self.is_unlabeled(*i))
+            .filter(|(i, _)| self.is_unlabeled(*i) && self.shown_id(&self.elements[*i]).is_none())
             .count();
         if bare > 0 {
             let _ = write!(
@@ -532,6 +532,8 @@ impl Rendered {
         let mut s = format!("@{} {}", e.r#ref, e.role.name());
         if let Some(l) = &e.label {
             let _ = write!(s, " {}", quote_upto(l, max));
+        } else if let Some(id) = self.shown_id(e) {
+            let _ = write!(s, " #{}", one_line(id));
         }
         if e.role == Role::List
             && let Some(c) = e.collection
@@ -565,6 +567,33 @@ impl Rendered {
             s.push_str(" (ai-instruction)");
         }
         s
+    }
+
+    /// The id a line names a control by, when it has no other name (decision D245): no label and no hint, it takes a
+    /// tap, a long press or text, and no other element has that id. An Android id shows without its `<package>:id/`,
+    /// and only when the package is the app in front: the framework's `android:id/…` and a widget's ids are not names.
+    pub fn shown_id<'a>(&self, e: &'a Element) -> Option<&'a str> {
+        let id = e.id.as_deref()?;
+        if e.label.is_some()
+            || e.hint.is_some()
+            || !e
+                .actions
+                .intersects(Actions::TAP | Actions::LONG_PRESS | Actions::EDIT)
+            || self
+                .elements
+                .iter()
+                .filter(|o| o.id.as_deref() == Some(id))
+                .nth(1)
+                .is_some()
+        {
+            return None;
+        }
+        match id.split_once(":id/") {
+            Some((package, name)) => (package != "android"
+                && self.header.app.as_ref().is_some_and(|a| a.id == package))
+            .then_some(name),
+            None => Some(id),
+        }
     }
 
     /// Resolves a text target to the element an action should hit (architecture 4.4).
@@ -920,6 +949,42 @@ mod tests {
         );
         assert!(text.contains(r#"@e2 textbox "Name" "Ada""#), "{text}");
         assert!(!text.contains("Your name"), "{text}");
+    }
+
+    /// Decision D245: an id is printed only where it is a control's one name and can aim.
+    #[test]
+    fn an_id_names_a_control_that_has_no_other_name_and_no_other_control_shares() {
+        let r = one(
+            r#"{"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,400,800],"f":"vVe"},
+            {"p":0,"w":1,"cls":"android.widget.ImageButton","id":"com.android.settings:id/share","b":[0,0,50,50],"f":"vVe","a":["tap"]},
+            {"p":0,"w":1,"cls":"android.widget.ImageButton","id":"com.other:id/crop","b":[60,0,110,50],"f":"vVe","a":["long_tap"]},
+            {"p":0,"w":1,"cls":"android.widget.ImageButton","id":"com.android.settings:id/star","b":[120,0,170,50],"f":"vVe","a":["tap"]},
+            {"p":0,"w":1,"cls":"android.widget.ImageButton","id":"com.android.settings:id/star","b":[180,0,230,50],"f":"vVe","a":["tap"]},
+            {"p":0,"w":1,"cls":"android.widget.ImageButton","id":"android:id/icon","b":[240,0,290,50],"f":"vVe","a":["tap"]},
+            {"p":0,"w":1,"cls":"android.widget.Button","id":"com.android.settings:id/save","text":"Save","b":[0,60,100,110],"f":"vVe","a":["tap"]},
+            {"p":0,"w":1,"cls":"android.widget.EditText","id":"com.android.settings:id/plain","hint":"plain","b":[0,120,300,170],"f":"vVeE","a":["tap","set_text"]},
+            {"p":0,"w":1,"cls":"android.widget.EditText","id":"com.android.settings:id/note","b":[0,180,300,230],"f":"vVeE","a":["tap","set_text"]},
+            {"p":0,"w":1,"cls":"android.widget.ScrollView","id":"com.android.settings:id/main_content_scrollable_container","b":[0,240,400,800],"f":"vVeS","a":["scroll_down"]},
+            {"p":9,"w":1,"cls":"android.widget.TextView","text":"Body","b":[0,240,400,300],"f":"vVe"}"#,
+        );
+        let text = r.text(&Filters::default()).unwrap();
+        for line in [
+            "@e1 button #share",
+            "@e2 button\n",
+            "@e3 button\n",
+            "@e4 button\n",
+            "@e5 button\n",
+            r#"@e6 button "Save""#,
+            r#"@e7 textbox hint "plain""#,
+            "@e8 textbox #note",
+            "@e9 group scrollable↓\n",
+        ] {
+            assert!(text.contains(line), "{line:?} in\n{text}");
+        }
+        assert!(
+            text.contains("hint: 4 controls with no label"),
+            "the one named by an id is named, another app's id is not shown: {text}"
+        );
     }
 
     #[test]

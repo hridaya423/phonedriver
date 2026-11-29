@@ -292,6 +292,19 @@ pub struct Element {
     pub children: Vec<ElementIdx>,
 }
 
+impl Element {
+    /// Whether `id` names this element: its whole id, or, for an Android resource name such as
+    /// `com.example:id/share`, the part after `:id/`.
+    pub fn has_id(&self, id: &str) -> bool {
+        self.id.as_deref().is_some_and(|own| {
+            own == id
+                || own
+                    .split_once(":id/")
+                    .is_some_and(|(_, name)| name == id && !id.contains(":id/"))
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -175,6 +175,7 @@ final class Screens {
         for (int i = 0; i < names.length; i++) {
             String name = names[i];
             android.widget.ImageButton b = new android.widget.ImageButton(a);
+            b.setId(id(a, name));
             b.setImageResource(drawables[i]);
             b.setOnClickListener(
                     v -> Events.emit(Events.put(Events.event("icon"), "name", name)));
