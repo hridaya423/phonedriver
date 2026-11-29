@@ -15,7 +15,7 @@ use phonedriver_core::device::{
 };
 use phonedriver_core::error::{Error, StoppedOn};
 use phonedriver_core::files::{Listing, Shelf};
-use phonedriver_core::geometry::Size;
+use phonedriver_core::geometry::{Rect, Size};
 use phonedriver_core::network::{LogWait, LogWaited, NetworkView};
 use phonedriver_core::notice::Notices;
 use phonedriver_core::raw::RawTree;
@@ -310,6 +310,9 @@ impl Device for Stoppable {
     }
     fn video(&self) -> Option<VideoFeed> {
         self.inner.video()
+    }
+    async fn gesture_zones(&self) -> Vec<Rect> {
+        self.inner.gesture_zones().await
     }
     async fn gesture(&self, g: Gesture) -> Result<()> {
         self.gate()?;

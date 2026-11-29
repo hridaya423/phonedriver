@@ -111,6 +111,57 @@ pub fn scroll(area: Rect, direction: Direction) -> Gesture {
     swipe(area, direction.opposite(), SCROLL_DISTANCE, false)
 }
 
+/// `area` cut back, along `direction`'s axis, to the part where a drag neither goes down nor lifts inside one of
+/// `zones`, the screen's system gesture areas (decision D264). Android takes a touch that goes down in one for Back,
+/// Home or the notification shade, not for the app under it, and each edge takes only a drag away from it: Back a
+/// sideways one from a side, Home an upward one from the bottom, the shade a downward one from the top. So a sideways
+/// drag minds the tall zones and an upright one the wide zones. A zone counts when it crosses the line the drag runs
+/// on and holds one end of `area`. `area` comes back as it was when no zone counts, and `None` when what is left is
+/// shorter than three times `PULL_LEAD`.
+pub fn clear_of(area: Rect, direction: Direction, zones: &[Rect]) -> Option<Rect> {
+    let across = matches!(direction, Direction::Left | Direction::Right);
+    let (line, start, end) = if across {
+        (area.y + area.h / 2.0, area.x, area.x + area.w)
+    } else {
+        (area.x + area.w / 2.0, area.y, area.y + area.h)
+    };
+    let (mut lo, mut hi) = (start, end);
+    for z in zones {
+        let (z_line, z_lo, z_hi) = if across {
+            ((z.y, z.y + z.h), z.x, z.x + z.w)
+        } else {
+            ((z.x, z.x + z.w), z.y, z.y + z.h)
+        };
+        if (z.h > z.w) != across || line < z_line.0 || line > z_line.1 || z_hi <= lo || z_lo >= hi {
+            continue;
+        }
+        if z_lo <= lo {
+            lo = z_hi;
+        } else if z_hi >= hi {
+            hi = z_lo;
+        }
+    }
+    if (lo, hi) == (start, end) {
+        return Some(area);
+    }
+    if hi - lo < 3.0 * PULL_LEAD {
+        return None;
+    }
+    Some(if across {
+        Rect {
+            x: lo,
+            w: hi - lo,
+            ..area
+        }
+    } else {
+        Rect {
+            y: lo,
+            h: hi - lo,
+            ..area
+        }
+    })
+}
+
 /// The first move of a `pull`, in points: past the touch slop of Android (8 dp).
 pub const PULL_LEAD: f32 = 16.0;
 
@@ -361,5 +412,118 @@ mod tests {
         let p = path(&g);
         assert_eq!((p[0].t_ms, p.last().unwrap().t_ms), (0, 800));
         assert_eq!(p[0].at, p.last().unwrap().at);
+    }
+
+    #[test]
+    fn a_drag_inside_an_element_at_an_edge_keeps_out_of_the_gesture_areas_and_one_that_touches_none_is_as_before()
+     {
+        let back = [
+            Rect {
+                x: 0.0,
+                y: 0.0,
+                w: 30.0,
+                h: 923.0,
+            },
+            Rect {
+                x: 381.0,
+                y: 0.0,
+                w: 30.0,
+                h: 923.0,
+            },
+        ];
+        let home = Rect {
+            x: 0.0,
+            y: 891.0,
+            w: 411.0,
+            h: 32.0,
+        };
+        let strip = Rect {
+            x: 211.0,
+            y: 300.0,
+            w: 200.0,
+            h: 48.0,
+        };
+        assert_eq!(
+            clear_of(strip, Direction::Right, &back),
+            Some(Rect { w: 170.0, ..strip })
+        );
+        let tabs = Rect {
+            x: 0.0,
+            y: 54.0,
+            w: 411.0,
+            h: 48.0,
+        };
+        assert_eq!(
+            clear_of(tabs, Direction::Left, &back),
+            Some(Rect {
+                x: 30.0,
+                w: 351.0,
+                ..tabs
+            })
+        );
+        let sheet = Rect {
+            x: 0.0,
+            y: 673.0,
+            w: 411.0,
+            h: 250.0,
+        };
+        assert_eq!(
+            clear_of(sheet, Direction::Down, &[back[0], back[1], home]),
+            Some(Rect { h: 218.0, ..sheet }),
+            "a vertical drag runs down the middle, clear of the sides"
+        );
+        let middle = Rect {
+            x: 40.0,
+            y: 200.0,
+            w: 331.0,
+            h: 400.0,
+        };
+        assert_eq!(
+            clear_of(middle, Direction::Down, &[back[0], back[1], home]),
+            Some(middle)
+        );
+        assert_eq!(clear_of(middle, Direction::Right, &back), Some(middle));
+        let rail = Rect {
+            x: 0.0,
+            y: 100.0,
+            w: 60.0,
+            h: 48.0,
+        };
+        assert_eq!(
+            clear_of(rail, Direction::Right, &back),
+            None,
+            "30 points is too short a drag"
+        );
+        let chip = Rect {
+            x: 100.0,
+            y: 100.0,
+            w: 20.0,
+            h: 20.0,
+        };
+        assert_eq!(
+            clear_of(chip, Direction::Right, &back),
+            Some(chip),
+            "an element no area touches drags as it did, however short"
+        );
+        assert_eq!(clear_of(rail, Direction::Right, &[]), Some(rail));
+        let shade = Rect {
+            x: 0.0,
+            y: 0.0,
+            w: 411.0,
+            h: 66.0,
+        };
+        let high_tabs = Rect { y: 24.0, ..tabs };
+        assert_eq!(
+            clear_of(high_tabs, Direction::Right, &[shade]),
+            Some(high_tabs),
+            "the shade takes a drag down, not one sideways"
+        );
+        let column = Rect {
+            x: 0.0,
+            y: 100.0,
+            w: 30.0,
+            h: 600.0,
+        };
+        assert_eq!(clear_of(column, Direction::Down, &back), Some(column));
     }
 }

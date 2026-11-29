@@ -72,6 +72,7 @@ pub struct FakeDevice {
     app_lists: std::sync::atomic::AtomicUsize,
     apps: Mutex<Vec<App>>,
     display: Mutex<Option<Size>>,
+    zones: Mutex<Vec<Rect>>,
     events: broadcast::Sender<DeviceEvent>,
     video: Option<broadcast::Sender<std::sync::Arc<crate::device::VideoUnit>>>,
     video_clock: watch::Sender<Option<crate::device::ClockSample>>,
@@ -153,6 +154,7 @@ impl FakeDevice {
             }),
             apps: Mutex::new(Vec::new()),
             display: Mutex::new(None),
+            zones: Mutex::new(Vec::new()),
             events: broadcast::channel(64).0,
             video: None,
             video_clock: watch::channel(None).0,
@@ -326,6 +328,11 @@ impl FakeDevice {
     pub fn lacking(mut self, caps: Capabilities) -> FakeDevice {
         self.info.capabilities -= caps;
         self
+    }
+
+    /// The system gesture areas `gesture_zones()` reports from now on, as a phone on gesture navigation does.
+    pub fn set_gesture_zones(&self, zones: &[Rect]) {
+        *lock(&self.zones) = zones.to_vec();
     }
 
     /// The screen size `current_screen()` reports from now on, as a device that follows its own rotation does.
@@ -553,6 +560,9 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 impl Device for FakeDevice {
     fn info(&self) -> &DeviceInfo {
         &self.info
+    }
+    async fn gesture_zones(&self) -> Vec<Rect> {
+        lock(&self.zones).clone()
     }
 
     fn hidden_display(&self) -> Option<u32> {

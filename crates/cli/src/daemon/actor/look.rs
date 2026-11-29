@@ -204,6 +204,7 @@ impl Actor {
                 drags: Vec::new(),
             };
             let (mut moved, mut idle) = (0u32, 0u32);
+            let mut covered = false;
             let found = loop {
                 match s.resolve(target, &now) {
                     Ok(found) if found.covered.is_none() || idle >= 2 => break Some(found),
@@ -211,6 +212,10 @@ impl Actor {
                     Err(e) => return Err(e),
                 }
                 let Some(area) = leg.area(&now).filter(|_| way.goes_on(&now)) else {
+                    break None;
+                };
+                let Ok(area) = self.drag_room(area, way.direction).await else {
+                    covered = leg.drags.is_empty();
                     break None;
                 };
                 if idle >= 2 || left == 0 {
@@ -236,6 +241,14 @@ impl Actor {
                 leg.drags.push((finger, shift));
                 leg.screens.push(std::mem::replace(&mut now, next));
             };
+            if covered {
+                over.push(way.words());
+                looked.push(format!(
+                    "not {}: the system's gesture area covers it",
+                    way.words()
+                ));
+                continue;
+            }
             let name = way.direction.name();
             let made = plural(leg.drags.len() as u64, "time");
             if let Some(found) = found {
@@ -315,6 +328,9 @@ impl Actor {
         let mut seen = leg.screens[leg.screens.len() - 1].clone();
         for _ in 0..BACK_ROUNDS {
             let Some(area) = leg.area(&seen) else {
+                return Ok(false);
+            };
+            let Ok(area) = self.drag_room(area, direction).await else {
                 return Ok(false);
             };
             let reach = LOOK_DISTANCE * extent(area, direction) - lost;

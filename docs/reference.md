@@ -740,6 +740,8 @@ hint: Scrolled down to the end and back without finding it.
 
 After 6 drags on a longer list the hint names the `scroll --until` that looks further. A feed of cards as tall as the screen cannot be measured, so it stays where the look ended and the hint says `The screen is where that left it.` A full-screen pager is not dragged, and neither is anything when a label on screen is close to the text (the hint lists those instead) or the tap was sent with `--no-settle`. A step of a `batch`, a `then` path or a replay looks the same way. Decision D140.
 
+On Android with gesture navigation, the edges of the screen belong to the system: a finger that goes down there is Back, Home or the notification shade. The look, `scroll`, and `swipe` without `--from` start and end their drags clear of those areas, as the device reports them; a strip or list too small for a drag outside them is not dragged, and the reply says `Did not drag right: the system's gesture area covers it.` (`scroll` fails with the same reason). With three-button navigation nothing changes. Decision D264.
+
 ### Standing orders
 
 An agent usually knows the interruptions a cold app will bring: Chrome's "Stay signed out" and "No thanks", the notification prompt of a first launch. Left alone, each one ends a `then` chain, a `batch` or a `launch --path` at the interruption and costs a call to read and a call to dismiss. A standing order says once what to do:

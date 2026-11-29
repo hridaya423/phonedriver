@@ -1,0 +1,140 @@
+//! The screen's system gesture areas, as Android reports them (decision D264): where a touch that goes down is the
+//! system's Back, Home or notification shade and not the app's.
+
+use std::time::{Duration, Instant};
+
+use phonedriver_core::device::DeviceEvent;
+use phonedriver_core::geometry::Rect;
+use tokio::sync::{Mutex, broadcast};
+
+/// How long a reading is kept. A rotation ends it at once (`DisplayChanged`); the navigation mode and the Back
+/// sensitivity setting change without an event, so a change to either is seen within this long.
+const KEEP: Duration = Duration::from_secs(60);
+
+type Reading = Option<(Instant, Vec<Rect>)>;
+
+pub struct Zones {
+    kept: Mutex<(broadcast::Receiver<DeviceEvent>, Reading)>,
+}
+
+impl Zones {
+    pub fn new(events: broadcast::Receiver<DeviceEvent>) -> Zones {
+        Zones {
+            kept: Mutex::new((events, None)),
+        }
+    }
+
+    /// The kept reading, or `dumpsys` as `read` gives it, parsed. A failed read is no areas, as before D264.
+    pub async fn get<F>(&self, read: F, density: f32) -> Vec<Rect>
+    where
+        F: Future<Output = Option<String>>,
+    {
+        let mut kept = self.kept.lock().await;
+        let (events, reading) = &mut *kept;
+        loop {
+            match events.try_recv() {
+                Ok(DeviceEvent::DisplayChanged { .. })
+                | Err(broadcast::error::TryRecvError::Lagged(_)) => *reading = None,
+                Ok(_) => {}
+                Err(_) => break,
+            }
+        }
+        if let Some((at, zones)) = reading
+            && at.elapsed() < KEEP
+        {
+            return zones.clone();
+        }
+        let zones = read
+            .await
+            .map(|out| parse(&out, density))
+            .unwrap_or_default();
+        *reading = Some((Instant::now(), zones.clone()));
+        zones
+    }
+}
+
+/// The `systemGestures` and `mandatorySystemGestures` frames of display 0 in `dumpsys window displays`, in points.
+/// Android lists each twice (the source and its control); empty frames are left out.
+pub fn parse(dumpsys: &str, density: f32) -> Vec<Rect> {
+    let mut zones: Vec<Rect> = Vec::new();
+    let mut display = None;
+    for line in dumpsys.lines() {
+        if let Some(rest) = line.trim_start().strip_prefix("Display: mDisplayId=") {
+            display = rest.split_whitespace().next().map(str::to_string);
+            continue;
+        }
+        if display.as_deref() != Some("0") || !line.contains("visible=true") {
+            continue;
+        }
+        let Some((_, after)) = line.split_once(" type=") else {
+            continue;
+        };
+        if !matches!(
+            after.split_whitespace().next(),
+            Some("systemGestures" | "mandatorySystemGestures")
+        ) {
+            continue;
+        }
+        let Some((_, frame)) = after.split_once("frame=[") else {
+            continue;
+        };
+        let n: Vec<f32> = frame
+            .split([',', ']', '['])
+            .take(5)
+            .filter_map(|s| s.parse().ok())
+            .collect();
+        if let [l, t, r, b] = n[..]
+            && r > l
+            && b > t
+        {
+            let zone = Rect {
+                x: l / density,
+                y: t / density,
+                w: (r - l) / density,
+                h: (b - t) / density,
+            };
+            if !zones.contains(&zone) {
+                zones.push(zone);
+            }
+        }
+    }
+    zones
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// API 37 emulator, gesture navigation, 1080x2424 at 2.625 (the lines that matter, as `dumpsys` prints them).
+    const GESTURES: &str = "WINDOW MANAGER DISPLAY CONTENTS (dumpsys window displays)
+  Display: mDisplayId=0 (organized)
+        InsetsSource id=88cc0005 type=mandatorySystemGestures frame=[0,0][1080,174] visible=true flags= sideHint=TOP
+        InsetsSource id=88cc0006 type=tappableElement frame=[0,0][1080,142] visible=true flags= sideHint=TOP
+        InsetsSource id=92250004 type=systemGestures frame=[0,0][78,2424] visible=true flags= sideHint=LEFT
+        InsetsSource id=92250005 type=mandatorySystemGestures frame=[0,2340][1080,2424] visible=true flags= sideHint=BOTTOM
+        InsetsSource id=92250006 type=tappableElement frame=[0,0][0,0] visible=true flags= sideHint=NONE
+        InsetsSource id=92250024 type=systemGestures frame=[1002,0][1080,2424] visible=true flags= sideHint=RIGHT
+        mSource=InsetsSource id=92250024 type=systemGestures frame=[1002,0][1080,2424] visible=true flags= sideHint=RIGHT
+  Display: mDisplayId=2
+        InsetsSource id=1 type=systemGestures frame=[0,0][50,500] visible=true flags= sideHint=LEFT
+";
+
+    #[test]
+    fn the_back_home_and_shade_areas_of_the_default_display_are_read_in_points() {
+        let zones = parse(GESTURES, 2.625);
+        let rounded: Vec<[i32; 4]> = zones
+            .iter()
+            .map(|z| [z.x, z.y, z.w, z.h].map(|v| v.round() as i32))
+            .collect();
+        assert_eq!(
+            rounded,
+            [
+                [0, 0, 411, 66],
+                [0, 0, 30, 923],
+                [0, 891, 411, 32],
+                [382, 0, 30, 923]
+            ]
+        );
+        assert!(parse("", 2.625).is_empty());
+    }
+}

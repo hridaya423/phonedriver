@@ -17,3 +17,4 @@ mod settings;
 mod shelves;
 mod touches;
 pub mod wireless;
+mod zones;

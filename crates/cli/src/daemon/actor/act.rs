@@ -547,7 +547,12 @@ impl Actor {
                 let distance = distance.unwrap_or(0.5);
                 let g = match start {
                     Some(at) => gesture::swipe_from(at, screen, direction, distance, fast),
-                    None => gesture::swipe(screen, direction, distance, fast),
+                    None => gesture::swipe(
+                        self.drag_room(screen, direction).await?,
+                        direction,
+                        distance,
+                        fast,
+                    ),
                 };
                 let approved = self
                     .guard_touch(s, &consent, &g, false, None, from_element.as_ref())
@@ -1488,6 +1493,16 @@ impl Actor {
             .map_or(Size { w: 0.0, h: 0.0 }, Live::screen)
     }
 
+    /// `area` less the system's gesture areas along `direction` (decision D264), so a drag phonedriver computes
+    /// inside an element goes down where the app gets it; an error when no drag fits.
+    pub(super) async fn drag_room(&self, area: Rect, direction: Direction) -> Result<Rect, Error> {
+        let zones = self.device()?.gesture_zones().await;
+        gesture::clear_of(area, direction, &zones).ok_or(Error::Unsupported {
+            op: Op::Gesture,
+            reason: "the system's gesture area covers it: a drag that went down there would be Back, Home or the notification shade",
+        })
+    }
+
     pub(super) fn screen_rect(&self) -> Rect {
         let size = self.screen_size();
         Rect {
@@ -1542,6 +1557,7 @@ impl Actor {
                 return Err(stale);
             };
             let area = above_keyboard(list.bounds, now.header.keyboard);
+            let area = self.drag_room(area, direction).await?;
             let started = self.begin_action();
             device.gesture(gesture::scroll(area, direction)).await?;
             drags += 1;
@@ -1616,6 +1632,7 @@ impl Actor {
                 break format!("stopped after {}", plural(max.into(), "scroll"));
             }
             let area = above_keyboard(now.elements[holder].bounds, now.header.keyboard);
+            let area = self.drag_room(area, direction).await?;
             let g = gesture::scroll(area, direction);
             self.guard_touch(s, consent, &g, false, Some(&now), None)
                 .await?;
@@ -1673,6 +1690,7 @@ impl Actor {
             .as_ref()
             .map_or_else(|| self.screen_rect(), |e| e.bounds);
         let area = above_keyboard(area, now.header.keyboard);
+        let area = self.drag_room(area, direction).await?;
         let holder = holder.map(|e| e.r#ref);
         let first = gesture::scroll(area, direction);
         let approved = self

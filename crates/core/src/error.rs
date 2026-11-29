@@ -804,7 +804,18 @@ impl Error {
                 } else {
                     " and back without finding it."
                 };
-                format!("Scrolled {}{back}{next}", looked.join(" and "))
+                let (off, scrolled): (Vec<&str>, Vec<&str>) = looked
+                    .iter()
+                    .map(String::as_str)
+                    .partition(|l| l.starts_with("not "));
+                let mut said = match scrolled.as_slice() {
+                    [] => String::new(),
+                    s => format!("Scrolled {}{back}", s.join(" and ")),
+                };
+                for o in off {
+                    said = format!("{said} Did not drag {}.", &o[4..]);
+                }
+                format!("{}{next}", said.trim_start())
             }
             Error::NotFound { similar, .. } if !similar.is_empty() => {
                 format!("Use one of these instead: {}", similar.join("; "))
