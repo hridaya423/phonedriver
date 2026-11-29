@@ -5280,3 +5280,11 @@ Loops on win-pc (`.flaky/swarm.sh`, local only): many copies of one test binary 
   - Green: 0 failed of 200 runs of `barrier_tests::a_barrier_that` (three tests each), 25 copies at a time and 20 busy threads on 28 CPUs.
 - Each crate's tests 30 times, 10 copies at a time and 16 busy threads on 28 CPUs: android lib (109 tests) 0 failed of 30, android `--test all` (17) 0 of 30, video lib (23) 0 of 30, video `--test all` (32) 0 of 30. No other test failed.
 - Whole run on win-pc, pinned to 28 CPUs, with `ADB_SERVER_SOCKET=tcp:127.0.0.1:1`, no SDK or npm folder on `PATH` and `CODEX_HOME` in a temporary folder (the emulators belonged to another agent): `cargo test --locked --no-fail-fast -p phonedriver -p phonedriver-core -p phonedriver-android -p phonedriver-video` (Rust 1.99.1): lib 259 passed 1 ignored; `--test all` 891 passed 69 ignored; android 109 + 17; core 306; cli 7; video 23 + 32. `cargo +stable clippy --locked --workspace --all-targets -- -D warnings` with CI's 1.100.1 on Windows clean; `cargo fmt --all --check` clean.
+
+## 2026-11-29: the stop from the phone, on the Honor X8 with the owner's finger (D239)
+
+- The emulator proof wrote the presses into a keyboard node as root. This is the first run with a real key and a real finger.
+- Command, with the binary of the merged tree (`87c4a7b6`): a loop of `phonedriver --device android:AS6N6R2223005087 tap b<n>` for up to 15 minutes, with `adb shell getevent -lt /dev/input/event0` recording beside it.
+- Output: `STOPPED: call #153 (tap b8) at 20:01:29 exit 3`, `error: the person stopped the agent on the phone (Volume Down twice, 20:01:30)`, `hint: Nothing was sent after the stop. Only the person can allow more: phonedriver resume`. `getevent` shows `KEY_VOLUMEDOWN DOWN` at 74333.508249 and again at 74333.745842 (237 ms apart). The testbed's last line is `{"ev":"tap","id":"b7",...}` at 20:01:28.979: `b8` was never sent. The call after it was refused with the same words.
+- On this phone Volume Down is on `qpnp_pon` (`/dev/input/event0`), not `gpio-keys`, and the shell user reads it (`groups=...1004(input)`).
+- Not done: `resume` (it is the owner's, in a terminal of their own); a slow double press; a press while no call had connected. Two earlier timed windows passed with no press inside them, so they prove nothing either way.
