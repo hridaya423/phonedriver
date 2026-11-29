@@ -15,4 +15,5 @@ mod notifications;
 pub mod platform_tools;
 mod settings;
 mod shelves;
+mod touches;
 pub mod wireless;

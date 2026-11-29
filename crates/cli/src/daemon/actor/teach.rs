@@ -595,10 +595,16 @@ fn center(e: &Element) -> PointJson {
     }
 }
 
+/// Whether `at` is on the keyboard: its window's frame where the device gives one. On the API 37 emulator the
+/// keyboard's root node spans 54 to 923 of a 923 point screen while its window is 553 to 923.
 fn on_keyboard(now: &Rendered, at: Point) -> bool {
-    now.elements
-        .iter()
-        .any(|e| e.role == Role::Keyboard && holds(&e.bounds, at))
+    match &now.header.keyboard {
+        Some(frame) => holds(frame, at),
+        None => now
+            .elements
+            .iter()
+            .any(|e| e.role == Role::Keyboard && holds(&e.bounds, at)),
+    }
 }
 
 fn takes_touch(e: &Element) -> bool {
@@ -665,7 +671,18 @@ fn largest(now: &Rendered, list: &Element) -> bool {
 /// a labelled element inside it under the finger, and only when nothing there has a name, the point itself.
 fn name(s: &Session, now: &Rendered, e: &Element, at: Point) -> Target {
     if let Some(t) = named(s, now, e) {
-        return t;
+        return match t {
+            Target::Id {
+                id,
+                text: None,
+                role,
+            } => Target::Id {
+                id,
+                text: row_label(now, e),
+                role,
+            },
+            t => t,
+        };
     }
     let mut inside: Vec<&Element> = now
         .elements
@@ -714,6 +731,23 @@ fn named(s: &Session, now: &Rendered, e: &Element) -> Option<Target> {
         text: e.label.clone(),
         role: Some(e.role),
     })
+}
+
+/// What a person reads beside a control that has no label of its own (Settings' Wi-Fi switch, beside "Use Wi-Fi"):
+/// the smallest labelled element across the same row.
+fn row_label(now: &Rendered, e: &Element) -> Option<String> {
+    let middle = e.bounds.y + e.bounds.h / 2.0;
+    now.elements
+        .iter()
+        .filter(|o| {
+            o.r#ref != e.r#ref
+                && o.label.is_some()
+                && o.bounds.y <= middle
+                && middle <= o.bounds.y + o.bounds.h
+                && o.bounds.h <= e.bounds.h.max(48.0) * 3.0
+        })
+        .min_by(|a, b| area(a).total_cmp(&area(b)))
+        .and_then(|o| o.label.clone())
 }
 
 /// A target as a step line shows it: ` switch "Wi-Fi"`, ` "Network & internet"`, ` 120,400`.

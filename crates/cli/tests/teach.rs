@@ -292,3 +292,35 @@ async fn another_session_cannot_drive_while_a_person_teaches_and_can_once_it_sto
         e.message
     );
 }
+
+#[tokio::test]
+async fn a_control_with_no_label_is_kept_by_its_id_and_shown_by_the_label_across_its_row() {
+    let json = r#"{"windows":[{"id":1,"type":"application","package":"com.example","bounds":[0,0,360,800]}],"nodes":[
+        {"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"},
+        {"p":0,"w":1,"cls":"android.widget.Button","text":"Use Wi-Fi","b":[0,100,280,160],"f":"vVe","a":["tap"]},
+        {"p":0,"w":1,"cls":"android.widget.Switch","id":"com.example:id/switchWidget","b":[280,100,360,160],"f":"vVe","a":["tap"]}]}"#;
+    let mut t = teach(RawTree::from_android_json(json, Scale { density: 1.0 }).unwrap()).await;
+    t.tap(320.0, 130.0);
+    assert_eq!(t.line().await, "  1 tap switch \"Use Wi-Fi\"");
+    let done = t.stop().await;
+    assert_eq!(
+        actions(&done)[0]["target"],
+        json!({"id": "com.example:id/switchWidget", "text": "Use Wi-Fi", "role": "switch"})
+    );
+}
+
+#[tokio::test]
+async fn a_touch_above_the_keyboard_is_a_step_and_one_on_its_keys_is_typing() {
+    let json = r#"{"windows":[{"id":1,"type":"application","package":"com.example","bounds":[0,0,360,800]},
+        {"id":2,"type":"input_method","package":"com.google.android.inputmethod.latin","bounds":[0,500,360,800]}],"nodes":[
+        {"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"},
+        {"p":0,"w":1,"cls":"android.widget.Button","text":"Dark theme","b":[0,300,360,360],"f":"vVe","a":["tap"]},
+        {"p":-1,"w":2,"cls":"android.widget.FrameLayout","b":[0,40,360,800],"f":"vVe"},
+        {"p":2,"w":2,"cls":"android.widget.Button","desc":"q","b":[0,520,36,580],"f":"vVe","a":["tap"]}]}"#;
+    let mut t = teach(RawTree::from_android_json(json, Scale { density: 1.0 }).unwrap()).await;
+    t.tap(18.0, 550.0);
+    t.tap(180.0, 330.0);
+    assert_eq!(t.line().await, "  1 tap \"Dark theme\"");
+    let done = t.stop().await;
+    assert_eq!(done["steps"].as_array().unwrap().len(), 1, "{done}");
+}

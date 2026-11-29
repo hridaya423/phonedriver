@@ -1270,6 +1270,19 @@ impl Daemon {
                             }
                         }
                     };
+                    while let Ok(message) = said.try_recv() {
+                        if watched {
+                            let mut told = json!(message);
+                            secrets::hide_value(&mut told, &secrets);
+                            self.watchers.tell(
+                                json!({"kind": "progress", "session": session, "message": told}),
+                            );
+                        }
+                        if wants_progress {
+                            let note = json!({"jsonrpc": "2.0", "method": "progress", "params": {"message": message}});
+                            let _ = write.write_all(format!("{note}\n").as_bytes()).await;
+                        }
+                    }
                     if req.method == "video"
                         && video.is_none()
                         && let Ok(started) = &result

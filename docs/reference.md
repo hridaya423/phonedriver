@@ -860,13 +860,17 @@ $ phonedriver teach internet --app Settings
 watching sdk_gphone64_x86_64 · do it on the phone, then press Enter here
   1 tap "Network & internet"
   2 tap "Internet"
-ok saved internet.steps (3 steps, lands on "Internet")
+  3 tap switch "Use Wi‑Fi"
+ok saved internet.steps (4 steps, lands on "Internet")
 $ phonedriver replay internet
+arrived at "Internet" · 5 steps in 30.4 s
 ```
 
 Each touch prints as the step it became, as it happens, so a wrong reading shows at once: a tap names what was under the finger by its label and role, as an agent would, and by its position only when nothing there has a name. A drag over a list is a `scroll`, elsewhere a `swipe`, and from the edge `press back`. A touch with two fingers or on nothing is printed with `?` and not saved. Text typed into a field becomes `type {{name:Ada}} --into textbox "Name"`: a blank named after the field, with what was typed as its example, so `replay internet --var name=Grace` types another value. A password, code or card-code field is never read: its step is a secret the replay reads from `PHONEDRIVER_SECRET_1`, as for `save`.
 
 `--app` opens the app on its first screen before watching and makes that `launch` the first step, so the file replays from anywhere; without it the file starts where the person did. `teach` ends with Enter, with `phonedriver teach --stop` from another shell, or after 10 minutes with no touch; Ctrl-C ends it and keeps nothing. While it watches, no agent can drive the phone. The file is an ordinary steps file, ending with the landmark of the screen it ended on, and a name with no extension gets `.steps` (`replay internet` reads `internet.steps`). A guarded tap in it is asked about on every replay, as any. Decision D229.
+
+On Android the touches are read from the device's own touchscreen (`getevent`, as the shell user), so they are a finger on the glass, or on an emulator the mouse in its window. `adb shell input tap` and phonedriver's own taps never reach that stream and are not taught. A control with no label of its own is kept by its app-given id and shown by the label across its row (`tap switch "Use Wi‑Fi"`). Touches are read with the screen upright; a touch while it is turned is printed as unmapped. Decision D230.
 
 #### Replaying runs in GitHub Actions
 
