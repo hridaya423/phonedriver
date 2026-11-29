@@ -86,8 +86,17 @@ impl Daemon {
             };
             match device.video() {
                 Some(feed) => {
-                    if !self.feed(&id, feed, &tx, &mut seq).await || tx.is_closed() {
-                        return;
+                    let replaced = async {
+                        while held.changed().await.is_ok() {
+                            if !same(&held) {
+                                return;
+                            }
+                        }
+                        std::future::pending::<()>().await
+                    };
+                    tokio::select! {
+                        open = self.feed(&id, feed, &tx, &mut seq) => if !open || tx.is_closed() { return },
+                        () = replaced => {}
                     }
                 }
                 None => {

@@ -4096,3 +4096,15 @@ The owner passed on an AEO audit of phonedriver (an @spreadjam checklist run by 
 - **verify-approval-guard**: the property gained a page that answers for a client that cannot ask. `--test all -- guard_property::` 16 passed (26.8 s). Break: a page's decline treated as allow: `every_answer_to_every_kind_of_held_input_on_both_protocols` and `_1`, `_2`, `_4` failed, `device saw [Tap(Place)]`, `the promise says []`. The skill's coverage record has the entry; its sync commit is not moved.
 - **The model never sees the question**: tests assert no `Category:`, `Your agent wants`, `spends money`, the label (decline) or `autonomous` in the reply; the property asserts it for every generated call.
 - **Not yet done for the gate**: the Pay tap against the testbed on the shared emulator with a real browser click (the emulator lock was not free); the daemon-level path runs against the fake device's gesture log.
+
+## live: emulator proof of tasks 3 and 4 (2026-11-29)
+
+Task 5 (takeover, wall, inspect) is not built. A half-written takeover edit to `daemon/actor.rs` was dropped; it is saved outside the repo only.
+
+Screen delay, glass to page: release binary on win-pc, shared emulator, headless Chrome on the same host showing 1440 px. 28 taps that switch a tab of the testbed (the whole middle of the screen changes). Time from the daemon's `action start` event to the first changed pixel on the page canvas (3 ms sampler): median 97 ms, p90 151 ms, max 194 ms. It includes the phone's own draw time, so it is an upper bound. Host load was not read (`/proc/pressure` does not exist on Windows). An earlier run that tapped the Dark theme switch measured 1.1 to 1.6 s: that is the testbed recreating its activity, not the stream (binary frames reached the page 67 to 167 ms after the tap).
+
+Cost to the agent: 30 `phonedriver tap` calls timed by wall clock, with no page open: median 2193 ms (p90 4235). With the page open and the screen streaming: median 2194 ms (p90 4213). The distribution is bimodal in both (about 2.2 s and 4.2 s, process start and daemon connect) and the two match. The daemon's own reply time for a tap is 350 to 480 ms.
+
+Pay gate from an MCP client that cannot elicit, against the testbed checkout screen (log: `{"ev":"order","total":"12.00"}`): with the page open and answering Allow, the reply said `approved by the human`, the tap ran and the testbed log held exactly one `order` event. With no page connected, the reply was the refusal `nothing was tapped (this client cannot ask the human)` and the log stayed at one event. Not proven live: a Decline pressed on the page (tests/guard.rs covers it with the fake device; the live Decline click never found a dialog because its page had gone).
+
+Bug found by the live run and fixed in this commit: after `phonedriver release`, the page's screen feed still held the old connection, so the phone's agent refused the next one (`lane ... is already open from this daemon`) and every tap failed. `video.rs` now stops the feed when the actor publishes a different device. The failing run is the reproduction; no test was written for it (the fake device has no lane limit).
