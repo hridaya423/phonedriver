@@ -4641,3 +4641,14 @@ Device as in the entry above. Each command is `phonedriver --device ios:00008110
 | Forks in `<home>/sims` (runner) | yes after fix | `{"ev":"tap","id":"b3"}` | `-DVTSimulatorSetLocation` (D191) |
 | Icon strip | yes | `ok 5 unlabeled controls · 370x126 px`; `{"ev":"icon","name":"edit"}`, `crop` | testbed screen only |
 | `wait human --until` | yes | `ok a person finished · 10s`; `length` 1 → 8, `tab list`; secret in no reply or file | |
+
+## 2026-11-29: `iosproof3` task 3, settle beside a looping animation on the Simulator (D201)
+
+- **Changed**: testbed `LoopScreen` (`-tab loop`: stripes moving across 360x240 pt, `Beside` above, opaque `Inside` over them, each logs `{"ev":"click","id":...}`); D201, D153's paragraph on devices that poll, CHANGELOG. No product code.
+- **Measured** (mini, `pd-v2-iosproof3`; load average 6.6 / 46 / 37 from another agent's build, not benchmark numbers; `.context/v2/run-iosproof3-loop.log`): `tap Beside` x20 median 966 ms, worst 999, `settled: true` 20/20, `animating` named 20/20 (`animating: 16,320 372x252`); `tap Inside` x10 median 852 ms, worst 972, settled 10/10; testbed logged `beside` 21 (one extra tap before the series), `inside` 10. `snapshot` on the screen: `not settled after 2002ms` (no mask there, by design).
+- **Why it holds**: simio follows the screen buffer on every Simulator (`IosDevice::connect`), so the frames are dense enough for `Tracker::freeze`; D153's "the iOS Simulator polls every 500 ms" was the runner's poller, which now only keeps the screen awake while simio follows.
+- **Not done**: a run with the mask off on the Simulator for the before number; the polled case (a Simulator simio cannot follow, a physical iPhone) is unchanged.
+
+| Feature | Held on iOS | Testbed log / reply | Fixed here |
+|---|---|---|---|
+| Settle beside a loop | yes | 20/20 `settled: true`, median 966 ms, `animating:` named | testbed screen only |

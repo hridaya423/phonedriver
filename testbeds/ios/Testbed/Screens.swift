@@ -227,3 +227,32 @@ struct IconsScreen: View {
         .padding()
     }
 }
+
+/// Stripes that move without end across a 360 by 240 point stage, a button beside it and an opaque one drawn over
+/// it, as the Android testbed's `loop` tab: what an action does on a screen that never goes quiet.
+struct LoopScreen: View {
+    var body: some View {
+        VStack(spacing: 16) {
+            Button("Beside") { Log.event("click", ["id": "beside"]) }
+            ZStack {
+                TimelineView(.animation) { context in
+                    Canvas { canvas, size in
+                        let shift = CGFloat(context.date.timeIntervalSinceReferenceDate * 120)
+                            .truncatingRemainder(dividingBy: 40)
+                        var x = -40 + shift
+                        while x < size.width {
+                            canvas.fill(Path(CGRect(x: x, y: 0, width: 20, height: size.height)), with: .color(.orange))
+                            x += 40
+                        }
+                    }
+                }
+                .accessibilityHidden(true)
+                Button("Inside") { Log.event("click", ["id": "inside"]) }
+                    .frame(width: 140, height: 56)
+                    .background(Color.white)
+            }
+            .frame(width: 360, height: 240)
+        }
+        .padding()
+    }
+}
