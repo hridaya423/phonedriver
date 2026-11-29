@@ -915,6 +915,44 @@ $ PHONEDRIVER_SECRET_1=hunter2-test phonedriver replay login.steps
 
 The line in the file is `{"method":"act","params":{"action":{"kind":"type","secret":true,"secret_env":"PHONEDRIVER_SECRET_1","into":{...}}}}`. `replay` reads the variable from the environment of the process that runs it (the `phonedriver` command, or for MCP the MCP server, so set it in the server's `env`, never in a tool argument), and types it as a secret: masked in replies and traces, never in an error, a log or a file (D70). The name may be changed in the file, but it must begin `PHONEDRIVER_SECRET_`, so an edited file cannot make a replay type another variable of the process. The daemon types a replayed secret only into a field it sees as a password or one-time code field, and refuses the step before typing otherwise; `PHONEDRIVER_REPLAY_SECRET_ANY_FIELD=1` where the replay runs allows any field (D105). When the variable is not set (or is empty) the replay stops at that step as before, and the hint names it. A file saved by an earlier version, whose secret step has no variable, still stops there for you to type it. Other typed text is in the file.
 
+#### Back on the screen you are editing
+
+`phonedriver dev <app file> --path <name>` installs each build of an app, goes down one of its paths, and prints what changed on the screen the path arrives on:
+
+```console
+$ phonedriver dev app/build/outputs/apk/debug/app-debug.apk --path checkout
+watching app/build/outputs/apk/debug/app-debug.apk · path checkout (4 steps)
+14:02:11 installed (1.9 s) · replayed checkout (2.3 s)
+  app com.example.shop (Shop)
+14:05:40 installed (1.8 s) · replayed checkout (2.2 s)
+  ~ button "Pay now" → "Place order"
+  + text "Free delivery over $30"
+14:07:02 installed (1.8 s) · crashed at step 3: java.lang.NullPointerException at com.example.shop.Cart.onPay(Cart.kt:88)
+```
+
+A build is taken once the file (an `.apk`, or a Simulator `.app` folder) has stopped changing for half a second. The app is started again, the path replayed with the build check off, and the screen compared with the last arrival. A crash on the way names the step and the first line of the app's own code; a step that finds nothing prints the screen it met. `dev` keeps watching after both; Ctrl-C stops it. `--path` takes the name `launch --path` takes; when two apps have a path of that name, write it `com.example.shop/checkout`.
+
+A path saved right after `apps install` starts with that install; `dev` installs each build itself and starts after it. On a screen with no heading, check the landmark `save` chose (the last line of the file): it may be a tab or a button that every screen has.
+
+Give the build command after `--` and `dev` watches your sources instead, as git sees them (`.gitignore` applies), and builds on each change:
+
+```console
+$ phonedriver dev app/build/outputs/apk/debug/app-debug.apk --path checkout -- ./gradlew assembleDebug
+watching this folder, building with `./gradlew assembleDebug` · path checkout (4 steps)
+15:00:35 built (12.7 s) installed (1.5 s) · replayed checkout (2.2 s)
+  - switch "Dark theme" off
+  + switch "Dark mode" off
+15:02:21 build failed (exit 1, 2.1 s)
+  ...
+  C:\shop\app\src\main\java\com\example\shop\Cart.java:95: error: ';' expected
+```
+
+A failed build prints its last 12 lines and installs nothing.
+
+To skip signing in on every round, save the path from the screen the app opens on when signed in, and save the app's data under the path's name: `phonedriver checkpoint checkout --app com.example.shop`. `dev` then puts that data back after each install (`rewound to "checkout" (0.6 s)`) and goes down the path from there. A checkpoint of a whole emulator is not used, since it holds the old build.
+
+`--once` does one round and exits: 0 when the path arrived, 1 when it did not. A coding agent runs it after its own build: `./gradlew assembleDebug && phonedriver dev app-debug.apk --path checkout --once`. `--json` prints each round as one object: `arrived`, `installed_ms`, `path_ms`, and `changes`, `crashed`, `stopped` or `build_failed`.
+
 #### Variables in a saved run
 
 `{{name}}` in a step's text (what is typed, an `open` URL, a `shell` command, a target's text) is filled in when the file is replayed. `save` never writes one; edit them into the file:

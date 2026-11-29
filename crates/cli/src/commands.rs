@@ -614,6 +614,28 @@ pub(crate) enum Verb {
         #[arg(long)]
         any_build: bool,
     },
+    /// Watch a built app and land back on the screen being worked on after each build: once the file stops
+    /// changing, install it, start it, go down the saved path to that screen (`paths/<app id>/<NAME>.steps`, as
+    /// `launch --path` takes it) and print what changed there since the last arrival. A crash on the way prints its
+    /// first frame in the app's code; a step that finds nothing prints the screen it met. Stop it with Ctrl-C.
+    Dev {
+        /// The built app: an `.apk`, or an iOS Simulator `.app` folder.
+        artifact: PathBuf,
+        /// The saved path to the screen being worked on; `<app id>/<name>` when two apps have a path of that name.
+        #[arg(long, value_name = "NAME")]
+        path: String,
+        /// Install, go down the path and print the difference once, then exit: 0 when the path arrived, 1 when not.
+        #[arg(long)]
+        once: bool,
+        /// A value for a blank of the path, as `replay --var`.
+        #[arg(long = "var", value_name = "NAME=VALUE", value_parser = parse_var)]
+        vars: Vec<(String, String)>,
+        /// The build command, after `--`: `dev app-debug.apk --path checkout -- ./gradlew assembleDebug`. With it,
+        /// `dev` watches the files git lists in this folder and runs the command on each change; a build that
+        /// fails prints its last lines and installs nothing.
+        #[arg(last = true, value_name = "BUILD")]
+        build: Vec<String>,
+    },
     /// Record the screen to an MP4 file (Android and the iOS Simulator): `record start`, the actions to show, then `record stop`, which
     /// prints the file and, beside it, a `.steps.jsonl` file of the actions done meanwhile with their times.
     Record {
@@ -1041,6 +1063,23 @@ pub fn run(cli: Cli) -> ExitCode {
                 ask,
                 folder: None,
             };
+            if let Verb::Dev {
+                artifact,
+                path,
+                once,
+                vars,
+                build,
+            } = verb
+            {
+                let dev = crate::dev::Dev {
+                    artifact,
+                    path,
+                    once,
+                    vars,
+                    build,
+                };
+                return rt.block_on(dev.run(&cli.session, &globals));
+            }
             match rt.block_on(execute(verb, secret, &cli.session, &globals)) {
                 Ok(out) => {
                     println!("{out}");
@@ -1662,42 +1701,9 @@ pub(crate) async fn execute_with(
             vars,
             any_build,
         } => {
-            let text = std::fs::read_to_string(&file)
-                .map_err(|e| Failure::Local(format!("cannot read {}: {e}", file.display())))?;
-            let steps = text
-                .lines()
-                .enumerate()
-                .filter(|(_, l)| !l.trim().is_empty())
-                .map(|(i, l)| {
-                    serde_json::from_str::<Value>(l).map_err(|e| {
-                        Failure::Local(format!(
-                            "line {} of {} is not a step: {e}",
-                            i + 1,
-                            file.display()
-                        ))
-                    })
-                })
-                .collect::<Result<Vec<_>, _>>()?;
-            let mut values: std::collections::BTreeMap<String, String> = vars.into_iter().collect();
-            if values.contains_key(variables::RUN) {
-                return Err(Failure::Local(format!(
-                    "`{}` is filled in by phonedriver, with a new id for each replay; choose another name",
-                    variables::RUN
-                )));
-            }
-            let id = variables::run_id();
-            values.insert(variables::RUN.into(), id.clone());
-            let name = file.display().to_string();
-            let (steps, used) = variables::fill(&steps, from, &values)
-                .map_err(|missing| missing_variables(&name, &missing))?;
-            let run = Replay {
-                file: name,
-                steps,
-                from,
-                screens,
-                any_build,
-                run: used.contains(variables::RUN).then_some(id),
-            };
+            let mut run = Replay::read(&file, from, vars)?;
+            run.screens = screens;
+            run.any_build = any_build;
             run.play(client, &act, &with, g.json).await
         }
         Verb::Record { action, output } => {
@@ -2004,6 +2010,7 @@ pub(crate) async fn execute_with(
         #[cfg(feature = "android")]
         Verb::Pair | Verb::Untether => Ok(String::new()),
         Verb::Daemon { .. }
+        | Verb::Dev { .. }
         | Verb::Doctor { .. }
         | Verb::Init { .. }
         | Verb::Start { .. }
@@ -3172,6 +3179,8 @@ pub(crate) struct Replay {
     pub screens: Option<PathBuf>,
     pub run: Option<String>,
     pub any_build: bool,
+    /// Stop at a step after which the app crashed, with the crash in the failure's `crashed` (decision D235).
+    pub stop_at_crash: bool,
 }
 
 /// The screen after a replayed step against the screenshot kept for it.
@@ -3183,6 +3192,51 @@ enum Screen {
 }
 
 impl Replay {
+    /// The steps of `file` from step `from`, its blanks filled with `vars` and a new `{{run}}` id.
+    pub fn read(
+        file: &std::path::Path,
+        from: usize,
+        vars: Vec<(String, String)>,
+    ) -> Result<Replay, Failure> {
+        let text = std::fs::read_to_string(file)
+            .map_err(|e| Failure::Local(format!("cannot read {}: {e}", file.display())))?;
+        let steps = text
+            .lines()
+            .enumerate()
+            .filter(|(_, l)| !l.trim().is_empty())
+            .map(|(i, l)| {
+                serde_json::from_str::<Value>(l).map_err(|e| {
+                    Failure::Local(format!(
+                        "line {} of {} is not a step: {e}",
+                        i + 1,
+                        file.display()
+                    ))
+                })
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut values: std::collections::BTreeMap<String, String> = vars.into_iter().collect();
+        if values.contains_key(variables::RUN) {
+            return Err(Failure::Local(format!(
+                "`{}` is filled in by phonedriver, with a new id for each replay; choose another name",
+                variables::RUN
+            )));
+        }
+        let id = variables::run_id();
+        values.insert(variables::RUN.into(), id.clone());
+        let name = file.display().to_string();
+        let (steps, used) = variables::fill(&steps, from, &values)
+            .map_err(|missing| missing_variables(&name, &missing))?;
+        Ok(Replay {
+            file: name,
+            steps,
+            from,
+            screens: None,
+            any_build: false,
+            run: used.contains(variables::RUN).then_some(id),
+            stop_at_crash: false,
+        })
+    }
+
     /// What a step does, in words that do not depend on the refs of the run it was saved from.
     fn describe(step: &Value) -> String {
         if let Some(what) = step["manual"].as_str() {
@@ -3495,6 +3549,24 @@ impl Replay {
                 }
                 other => other,
             };
+            if self.stop_at_crash
+                && let Ok(r) = &outcome
+                && let Some(what) = r["crashed"]["what"].as_str()
+            {
+                let why = refused(&format!(
+                    "{} crashed: {what}",
+                    r["crashed"]["app"].as_str().unwrap_or_default()
+                ));
+                let mut failure = self
+                    .stopped(client, with, i + 1, &done, why, None, &typed)
+                    .await;
+                if let Failure::Rpc(e) = &mut failure
+                    && let Some(data) = e.data.as_object_mut()
+                {
+                    data.insert("crashed".into(), json!(what));
+                }
+                return Err(failure);
+            }
             let mut line = match outcome {
                 Ok(r) => format!(
                     "{}. {}{}",

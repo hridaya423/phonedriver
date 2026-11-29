@@ -3671,3 +3671,71 @@ Booting a virtual device, writing an agent's MCP entry (as `init` does) and taki
 **Evidence.** Red with the offer and the daemon's choice disabled in the build tree: `device_choice::with_several_devices_the_one_start_last_drove_is_the_default`, `start::a_cable_phone_is_offered_wi_fi_once_and_the_answer_is_kept`, `start::a_refused_wi_fi_offer_is_kept_and_no_terminal_only_names_the_command` failed (`3 failed`); green with them, `start:: init:: device_choice::` 32 passed on the Mac mini.
 
 **Limits.** Proven on the fake device only: no physical phone was offered Wi-Fi in a live run. The Android route is `pair`'s QR code even though the phone is on the cable; `untether` (adb over TCP on every network) is not offered, for the reason its own docs give. A cable iPhone already on Wi-Fi through another computer's `ios wifi on` is offered again once.
+
+## D235. `dev` lands back on the screen being worked on after each build, and says what changed there (2026-11-29)
+
+**Problem.** A developer, or the coding agent working for them, changes one line of the checkout screen. Then: build, install, launch, sign in, tap through to checkout, look. Every time. A path (D118, D131) already goes to that screen in one call; the rest is a loop nobody should run by hand.
+
+**Choice.** `phonedriver dev <artifact> --path <name>` (`crates/cli/src/dev.rs`) watches a built app, an `.apk` or a Simulator `.app` folder. Each time the file changes and then holds its size and time for 500 ms, it installs it (`apps install`), starts the app (`launch --restart`, unless the path's first step is its own launch), goes down the path as `replay` does, with the build check off (the build is new on purpose), and prints one line: `14:02:11 installed (1.9 s) · replayed checkout (2.3 s)`, then what changed on the path's screen since the last arrival, two spaces in. The first arrival prints the screen's header. `--path` takes the name `launch --path` takes, looked up among the apps under `paths/`; a name two apps share is refused with both spelled `<app id>/<name>`. `--once` does one round and exits 0 when the path arrived and 1 when it did not. A build is the artifact's size, newest modification time and file count (a folder is walked), read every 100 ms: no file-watching dependency, nothing watched outside the artifact.
+
+**What changed, and against what.** The diff is the daemon's own (`crates/core/src/diff.rs`), taken by a session of `dev`'s own, `<session>.dev.<app>.<name>`, which reads the screen once per arrival with `share`. Its last screen is the last arrival, so the diff is between arrivals and not against the step before. Its refs mean nothing to any other call and are left out of the lines; a removed element is named from what `dev` saw last, which it keeps in `<home>/dev/` (the elements' role, label, value and state, as the daemon masked them) so that a later `--once` names it too. A change the diff answers with a whole new screen (more than 60% of the refs, which on a small screen is one button) is told element by element, `-`, `~` and `+`, by ref.
+
+**What goes wrong is the output.** A step after which the app crashed stops the path there (`Replay::stop_at_crash`, only for `dev`): `crashed at step 3: java.lang.NullPointerException: no cart at com.example.Cart.onPay(Cart.kt:88)`, the exception and the first frame in the app's own code as `logs` finds it (D58). A crash at start is `crashed at start: ...`. A step that finds nothing prints the replay's failure line and `screen it met:` with the screen. A screen with the system's "isn't responding" dialog is `not responding at step N`. `dev` keeps watching after each of them.
+
+**Rejected.** A file-watching crate: polling one file's metadata ten times a second costs nothing measurable. Diffing against the session the path ran in: its last screen is the step before the arrival, so every round would print the path's last transition. Printing the diff's refs: they belong to `dev`'s own look and an agent would tap them in its own session. Stopping every replay at a crash: right, but it changes `replay` for everyone; `dev` turns it on for itself.
+
+**Evidence.** `dev::dev_lands_back_on_the_edited_screen_after_each_build_and_says_what_changed` (one install for a build written in four pieces 120 ms apart, the diff, the crash line, the lost step and its screen, then back again), `dev::dev_once_does_one_round_and_exits_0_when_the_path_arrived_and_1_when_it_did_not`, `dev::dev_names_the_apps_when_two_have_a_path_of_that_name`, and three unit tests in `dev.rs`.
+
+**Limits.** A guarded tap on the path stops it as any replay without an answer does. The time on each line is the computer's local time, from `chrono`, which was already in the build through `rmcp` and is now named in the CLI's own dependencies.
+
+
+## D236. `dev` on the emulator: back on the form after each edit, the crash named by file and line (2026-11-29)
+
+**Run.** A copy of the Android testbed built under its own package, `dev.phonedriver.devloop` (the shared testbed stayed as it was), on win-pc with its `gradlew.bat`, on `Pixel_API_37` (emulator-5558 for the path, emulator-5554 for the loop). The path was saved by hand: `apps install`, `launch --restart`, `tap Form` (three scrolls of the tab row, then the tap), `save paths/dev.phonedriver.devloop/form.steps`. Then a script started `dev app/build/outputs/apk/debug/app-debug.apk --path form`, and three times changed the `Dark theme` switch's text in `Forms.java` and ran `gradlew.bat assembleDebug`, then planted `cart.length()` on a null `cart` in the form's builder and built again. Nobody touched the emulator.
+
+```console
+watching app/build/outputs/apk/debug/app-debug.apk · path form (3 steps)
+14:40:41 installed (3.4 s) · replayed form (14.3 s)
+  app dev.phonedriver.devloop
+14:41:02 installed (1.3 s) · replayed form (26.3 s)
+  - switch "Dark theme" "OFF" off
+  + switch "Dark mode" off
+14:41:33 installed (1.0 s) · replayed form (22.7 s)
+  - button "Shop"
+  - switch "Dark mode" "OFF" off
+  + button "Wait"
+  + switch "Night theme" off
+14:41:59 installed (2.3 s) · replayed form (25.8 s)
+  - switch "Night theme" "OFF" off
+  + button "Shop"
+  + switch "Dark appearance" off
+14:42:31 installed (2.7 s) · crashed at step 3: java.lang.NullPointerException: Attempt to invoke virtual method 'int java.lang.String.length()' on a null object reference at dev.phonedriver.testbed.Forms.screen(Forms.java:99)
+```
+
+Line 99 of `Forms.java` was the planted `cart.length();`.
+
+**What the run changed.**
+- **A path saved after `apps install` starts with that install** (the journal keeps it, D60), so `dev` installed each build twice. `dev` now starts after the install steps a path begins with, and the steps keep the numbers they have in the file (`dev::dev_leaves_out_the_install_a_path_was_saved_after`).
+- **A removed switch read `"OFF" off` where the added one read `off`**: the line `dev` keeps for a removed element printed the value Android gives a switch. It is now written as the screen writes it, with the value only where the renderer shows one (`shown_value`).
+- **The landmark `save` chose was the `Compose` tab button**: the form has no heading and no text that is not a control, so D118's rule fell to the first labelled element, a tab. The landmark line was edited to `Accept terms`, as the reference says to; a path's landmark is still `save`'s guess.
+
+**Time from the build's file written to the lines printed** (the APK's modification time against the time the line appeared in the log): 28.3, 24.4, 28.7 and 26.9 s. Install took 1.0 to 2.7 s; going down the path 22.7 to 26.3 s; `dev`'s own part is up to 0.6 s of polling and one screen read. Measured by hand on the same emulator afterwards: `launch --restart` 10.0 and 10.6 s (Android's own `am start -W` reported a 4.3 s cold start; `launch Settings --restart` took 13.7 s), `tap Form` with its three scrolls 4.8 and 8.6 s, the landmark's wait 0.1 to 0.2 s. Seven agents were building on win-pc; these are not benchmark numbers (guest `/proc/pressure/io` avg10 0.00 to 0.33).
+
+**Limits.** The tab row scrolls a little differently each time, so the diff also names tab buttons that came into or left view; it is what the screen showed. A label change reads as `-` and `+`: the refs follow an element by its text where Android gives no id, and the testbed's views have none.
+
+
+## D237. `dev` builds on each change of the sources, gives each round as data, rewinds to the path's checkpoint, and has no MCP tool (2026-11-29)
+
+**Choice.**
+- **`dev <artifact> --path <name> -- <build command>`** watches the folder it runs in instead of the artifact: every file `git ls-files --cached --others --exclude-standard` lists, so `.gitignore` decides what is a source, read every 300 ms and taken once it has held for 500 ms. It runs the build first, then on each change; a build that works goes on to the round, whose line starts `built (3.1 s) installed (4.2 s)`. A build that fails prints `build failed (exit 1, 2.1 s)` and its last 12 lines, installs nothing, and waits for the next change. The sources are read again after each build, so what a build writes outside `.gitignore` does not start another. The build is over when its process exits, not when its output closes: Gradle leaves a daemon holding that output (seen on win-pc, where the ssh session that ran `gradlew.bat` never ended). Outside a git repository the build form refuses to start and says why.
+- **`--json`** prints each round as one object a line: `at`, `path`, `arrived`, `built_ms`, `installed_ms`, `path_ms`, `rewound`, and one of `screen` (the first arrival's header), `changes`, `crashed` (`step`, `what`), `not_responding`, `stopped` (`error`, `screen`), `error` and `build_failed` (`exit`, `lines`). A watch starts with `{"watching": ..., "path": ..., "steps": ..., "build": [...]}`.
+- **A checkpoint of the app's data saved under the path's name** (D160) is put back after each install, which also starts the app; the path's own first launch is then left out, so the app is not started twice. The line says it: `installed (4.1 s) · rewound to "form" (17.1 s) · replayed form (19.8 s)`. This is how a path skips signing in: save the path from the screen the app opens on when signed in, and a checkpoint of that data under the path's name. A checkpoint of the whole device (D161) is not used: it holds the build from before.
+- **A watch starts with the screen's header** even when an earlier round left a screen to compare with; `--once` compares with the last round, of any process, as before.
+
+**No MCP tool.** An agent that edits an app's code has a shell, and its build is a shell call: `./gradlew assembleDebug && phonedriver dev app-debug.apk --path checkout --once` is one turn that builds, lands on the screen and says what changed, and its exit status says whether the path arrived. An MCP tool would be a second turn after the build, and its description would be paid on every turn of every session (the tool list is held to 7,200 characters). A client with no shell has no build to watch.
+
+**Live** (`Pixel_API_37`, emulator-5554, the `dev.phonedriver.devloop` copy of the testbed in a fresh git repository in `C:/pd-v2/dev-app`, `dev app/build/outputs/apk/debug/app-debug.apk --path form -- ./gradlew.bat -q assembleDebug`): three edits of the switch's text each came back as `- switch "Dark theme" off`, `+ switch "Dark mode" off` and the like, with `built (2.7 s)` to `built (3.4 s)`; a dropped semicolon printed `build failed (exit 1, 2.1 s)` and javac's `Forms.java:95: error: ';' expected`; the planted null came back as `crashed at step 3: ... at dev.phonedriver.testbed.Forms.screen(Forms.java:99)`. From the source saved to the line printed: 27.0, 38.1 and 40.2 s, of which going down the path took 20.7 to 33.8 s on an emulator whose `launch` alone took 10 to 13 s that hour (D236). `checkpoint form --app dev.phonedriver.devloop` (4 KB, 0.3 s), then `dev ... --once`: `rewound to "form" (17.1 s)`, exit 0; `--once --json`: `{"arrived":true,"at":"15:04:03","changes":[],"installed_ms":1517,"path":"form","path_ms":18967,"rewound":{"checkpoint":"form","ms":23215}}`, exit 0.
+
+**What that run changed.** Its first round compared with the last screen of task 2's run and printed fourteen lines, half of them only the old way of writing a switch; a watch now starts with the header. After the rewind the path's own `launch --restart` started the app a second time (about 10 s on that emulator); it is now left out. Both have tests: `dev::dev_watching_starts_with_the_screens_header_after_an_earlier_round` and the start count in `dev::dev_rewinds_to_the_checkpoint_named_as_the_path_and_says_so`; neither was run live again.
+
+**Limits.** The build form needs git. A build is started at most once at a time; edits made while it runs start the next one when it ends. Builds are run with the command's own output hidden until it fails.
