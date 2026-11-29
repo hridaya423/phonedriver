@@ -674,6 +674,10 @@ fn answered(id: &str, r: &serde_json::Value, took: f64) -> Vec<Check> {
             format!("uiautomation {id}"),
             "connected, the screen tree reads; while phonedriver holds it, `uiautomator dump` and other UiAutomation clients are killed (`phonedriver daemon stop` frees it)",
         ),
+        Check::ok(
+            format!("requests {id}"),
+            "a page's requests are named in replies in Chrome and in a debug build's web views; not on native screens or in release web views",
+        ),
     ];
     if let Some(display) = r["hidden_display"].as_u64() {
         checks.push(Check::ok(
@@ -1237,6 +1241,17 @@ mod tests {
             ui.detail.contains("`phonedriver daemon stop` frees it"),
             "{ui:?}"
         );
+    }
+
+    #[cfg(feature = "android")]
+    #[test]
+    fn an_android_device_says_whose_requests_its_replies_can_name() {
+        let checks = answered("android:emulator-5554", &json!({"frames_ms": 40}), 1.2);
+        let net = checks
+            .iter()
+            .find(|c| c.name == "requests android:emulator-5554")
+            .unwrap();
+        assert!(net.detail.contains("debug build's web views"), "{net:?}");
     }
 
     #[test]

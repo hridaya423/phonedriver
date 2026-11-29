@@ -284,3 +284,38 @@ async fn wait_request_on_a_device_that_sees_no_requests_says_so() {
     let e = err(&d, "wait", json!({"condition": {"request": "/api"}})).await;
     assert!(e.message.contains("requests cannot be seen"), "{e:?}");
 }
+
+#[tokio::test(start_paused = true)]
+async fn logs_net_lists_the_sessions_requests_newest_last_and_failed_keeps_the_failures() {
+    let (d, fake, _home) = setup(true);
+    fake.request_log()
+        .began("before", "GET", "https://shop.example/api/before", PAGE);
+    tokio::time::sleep(Duration::from_millis(10)).await;
+    ok(&d, "snapshot", json!({})).await;
+    on_tap(
+        &fake,
+        vec![
+            ("GET", "/api/cart", Outcome::Status(200), 40),
+            ("POST", "/api/checkout?card=4111", Outcome::Status(422), 310),
+        ],
+    );
+    ok(&d, "act", tap(&[])).await;
+    let r = ok(&d, "logs", json!({"net": true})).await;
+    assert_eq!(
+        r["requests"],
+        json!([
+            "GET /api/cart 200 in 40 ms",
+            "POST /api/checkout?card=… 422 in 310 ms"
+        ]),
+        "{r}"
+    );
+    let r = ok(&d, "logs", json!({"net": true, "failed": true, "head": 1})).await;
+    assert_eq!(
+        r["requests"],
+        json!(["POST /api/checkout?card=… 422 in 310 ms"]),
+        "{r}"
+    );
+    let (d, _fake, _home) = setup(false);
+    let e = err(&d, "logs", json!({"net": true})).await;
+    assert!(e.message.contains("requests cannot be seen"), "{e:?}");
+}

@@ -1031,6 +1031,7 @@ impl Actor {
     }
 
     async fn dispatch(&mut self, s: &mut Session, call: Call) -> Result<Value, Error> {
+        s.opened.get_or_insert_with(Instant::now);
         let value = match call {
             Call::Snapshot(p) => {
                 let mut seen = self.snapshot(s, p).await?;

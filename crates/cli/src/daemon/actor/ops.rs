@@ -327,6 +327,25 @@ impl Actor {
     /// The last lines an app logged, the app in front unless one is named, and its last crash (decision D58).
     pub(super) async fn logs(&mut self, s: &mut Session, p: LogsParams) -> Result<Value, Error> {
         let device = self.device()?;
+        if p.net {
+            let log = device.requests().ok_or(Error::Unsupported {
+                op: Op::Page,
+                reason: "this device's requests cannot be seen; on Android, those of a page in Chrome or in a debug build's web view can",
+            })?;
+            let now = Instant::now();
+            let lines: Vec<String> = log
+                .since(s.opened.unwrap_or(now))
+                .iter()
+                .filter(|r| !p.failed || r.failed())
+                .filter_map(|r| r.line(now))
+                .collect();
+            let keep = match p.head.unwrap_or(shell::DEFAULT_HEAD) {
+                0 => lines.len(),
+                n => n.min(lines.len()),
+            };
+            let omitted = lines.len() - keep;
+            return Ok(json!({"requests": lines[omitted..], "omitted": omitted}));
+        }
         let app = match p.app {
             Some(name) => self.find_app(&device.apps().await?, &name)?.id.clone(),
             None => {

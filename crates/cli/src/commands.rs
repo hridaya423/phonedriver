@@ -621,6 +621,12 @@ pub(crate) enum Verb {
         /// Read this many seconds back (default 60).
         #[arg(long)]
         since: Option<u64>,
+        /// List the web page's requests seen in this session, newest last, instead of log lines.
+        #[arg(long)]
+        net: bool,
+        /// With `--net`, only the requests that failed.
+        #[arg(long, requires = "net")]
+        failed: bool,
     },
     /// Print the device's networks: which are up and by what (Wi-Fi, cellular, VPN), the default one, the app and
     /// user ids a VPN carries, DNS, and always-on VPN state (Android).
@@ -1687,15 +1693,22 @@ pub(crate) async fn execute_with(
             grep,
             head,
             since,
+            net,
+            failed,
         } => {
             let r = client
                 .call(
                     "logs",
-                    with(json!({"app": app, "grep": grep, "head": head, "since_s": since})),
+                    with(
+                        json!({"app": app, "grep": grep, "head": head, "since_s": since, "net": net, "failed": failed}),
+                    ),
                 )
                 .await?;
             if g.json {
                 return Ok(r.to_string());
+            }
+            if net {
+                return Ok(show_requests(&r, failed));
             }
             Ok(show_logs(&r, since.unwrap_or(60)))
         }
@@ -3871,6 +3884,32 @@ pub(crate) fn show_logs(result: &Value, seconds: u64) -> String {
     if out.is_empty() {
         return format!("no log lines from {app} in the last {seconds} s");
     }
+    out.join("\n")
+}
+
+/// `logs --net`: how many earlier requests were left out, then a line each, newest last.
+pub(crate) fn show_requests(result: &Value, failed: bool) -> String {
+    let lines: Vec<&str> = result["requests"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    if lines.is_empty() {
+        let what = if failed {
+            "no request failed"
+        } else {
+            "no requests were seen"
+        };
+        return format!(
+            "{what} in this session; requests are seen from a page in Chrome or in a debug build's web view (Android)"
+        );
+    }
+    let mut out = Vec::new();
+    if let Some(n) = result["omitted"].as_u64().filter(|n| *n > 0) {
+        out.push(format!("… {n} earlier requests (set head to 0 for all)"));
+    }
+    out.extend(lines.iter().map(|l| l.to_string()));
     out.join("\n")
 }
 

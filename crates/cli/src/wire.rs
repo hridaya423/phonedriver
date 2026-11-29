@@ -622,6 +622,12 @@ pub struct LogsParams {
     pub head: Option<usize>,
     /// How far back to read, in seconds; default 60.
     pub since_s: Option<u64>,
+    /// The web page's requests seen in this session instead of the app's log lines (decision D214).
+    #[serde(default)]
+    pub net: bool,
+    /// With `net`, only the requests that failed.
+    #[serde(default)]
+    pub failed: bool,
 }
 
 /// The notifications the device shows (`docs/protocol.md`, `notifications`).
