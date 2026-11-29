@@ -934,6 +934,11 @@ impl Device for AndroidDevice {
         Ok(())
     }
 
+    async fn resume(&self) -> Result<()> {
+        self.simple(Op::Button, json!({"op": "resume"})).await?;
+        Ok(())
+    }
+
     fn secure_content_hidden(&self, tree: &RawTree) -> bool {
         tree.windows
             .iter()

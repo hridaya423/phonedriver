@@ -174,6 +174,8 @@ The daemon never waits for a watcher: events go through a bounded channel writte
 
 ### Stop
 
+The agent pushes `{"ev": "stopped", "at": "HH:MM:SS"}` on every control stream when the person presses Volume Down twice (D239), and from then on answers every op that acts `ok: false` with `the person stopped the agent at HH:MM:SS`; the op `resume` clears it.
+
 `stop` (`device?`, `at`) stops the agent on the device from the live page (D238, D240) and replies `{device, stopped: true, already}`; `at` is the page's clock, `HH:MM:SS`. A device stops by itself when the person presses Volume Down twice on it (D239). From then on every call on the device fails `user_stopped`, except `release`, a watcher's `video` and `resume`. `resume` (`device?`) lifts it and replies `{device, resumed: true, on: "phone" | "page", at}`, or `{device, resumed: false}` when the device was not stopped; it is refused (`refused`) on a connection that greeted as `mcp`. Watchers are sent `{kind: "stopped", device, stopped: true, on, at}` and `{kind: "stopped", device, stopped: false}`.
 
 ### Errors

@@ -118,12 +118,21 @@ pub fn event(v: &Value, density: f32) -> Option<DeviceEvent> {
             rotation: v["rotation"].as_u64()? as u8,
         }),
         "state" => Some(DeviceEvent::Locked(v["locked"].as_bool()?)),
+        "stopped" => Some(DeviceEvent::Stopped {
+            at: v["at"].as_str()?.to_string(),
+        }),
         _ => None,
     }
 }
 
 /// Turns a failed agent reply into the error an agent should see.
 pub fn reply_error(op: Op, error: &str) -> Error {
+    if let Some((_, at)) = error.split_once("the person stopped the agent at ") {
+        return Error::UserStopped {
+            on: phonedriver_core::error::StoppedOn::Phone,
+            at: at.trim().to_string(),
+        };
+    }
     if error.contains("unmappable character") {
         return Error::Unsupported {
             op,
@@ -317,8 +326,28 @@ mod tests {
             event(&json!({"ev":"state","locked":true}), 2.625),
             Some(DeviceEvent::Locked(true))
         );
+        assert_eq!(
+            event(&json!({"ev":"stopped","at":"14:02:07"}), 2.625),
+            Some(DeviceEvent::Stopped {
+                at: "14:02:07".into()
+            })
+        );
         assert_eq!(event(&json!({"ev":"nope"}), 2.625), None);
         assert_eq!(event(&json!({"id":3,"ok":true}), 2.625), None);
+    }
+
+    #[test]
+    fn the_agents_refusal_after_the_stop_is_user_stopped() {
+        assert_eq!(
+            reply_error(
+                Op::Gesture,
+                "java.lang.IllegalStateException: the person stopped the agent at 14:02:07"
+            ),
+            Error::UserStopped {
+                on: phonedriver_core::error::StoppedOn::Phone,
+                at: "14:02:07".into()
+            }
+        );
     }
 
     #[test]

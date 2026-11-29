@@ -5,6 +5,7 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 ## Unreleased
 
 - **The person holding the phone can stop the agent** (D238): Volume Down twice on the phone, or Stop on the live page. A batch that was running answers with the steps it did and that it was stopped; every later call on that phone fails `user_stopped` (exit 3) and nothing reaches the phone until the person runs `phonedriver resume` in a terminal. An agent cannot resume itself, and the stop outlives a daemon restart and a reconnected cable.
+- **On Android the phone sees the stop by itself** (D239): the on-device agent reads the volume keys from the kernel's input stream as the shell user, with nothing installed, and on the second press lifts a gesture in progress and refuses every input. On the API 37 emulator 20 of 20 stops halted a 10-tap batch with no later tap, 75 ms from the second press at the median (p90 152 ms). The two presses lower the volume, and phonedriver leaves it there.
 - **A malformed `wait` condition in a batch no longer crashes the call while it is traced**: a condition sent as a string (`"settled"`) made the trace panic.
 
 - **A tap that puts up a skeleton no longer says `no change` when the encoder is behind** (D208): on Android a reply of no change first waits until the screen stream has caught up, so a skeleton that reached the daemon late is seen and the reply waits for the content.
