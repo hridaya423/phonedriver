@@ -1,0 +1,18 @@
+add device 1: /dev/input/event5
+  name:     "input_mt_wrapper"
+  events:
+    KEY (0001): 003b  0072  0073  0074  00c4  00c5  00fb  0145 
+                014a  02c1  02c2 
+    ABS (0003): 0000  : value 0, min 0, max 1079, fuzz 0, flat 0, resolution 0
+                0001  : value 0, min 0, max 2387, fuzz 0, flat 0, resolution 0
+                0018  : value 0, min 0, max 100, fuzz 0, flat 0, resolution 0
+                0030  : value 0, min 0, max 1, fuzz 0, flat 0, resolution 0
+                0031  : value 0, min 0, max 1, fuzz 0, flat 0, resolution 0
+                0034  : value 0, min -90, max 90, fuzz 0, flat 0, resolution 0
+                0035  : value 0, min 0, max 1079, fuzz 0, flat 0, resolution 0
+                0036  : value 0, min 0, max 2387, fuzz 0, flat 0, resolution 0
+                0038  : value 0, min 0, max 10, fuzz 0, flat 0, resolution 0
+                0039  : value 0, min 0, max 9, fuzz 0, flat 0, resolution 0
+                003a  : value 0, min 0, max 100, fuzz 0, flat 0, resolution 0
+  input props:
+    INPUT_PROP_DIRECT

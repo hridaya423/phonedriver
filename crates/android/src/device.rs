@@ -577,10 +577,10 @@ impl Device for AndroidDevice {
                 detail: format!("`wm size` gave no size: {}", sizes.trim()),
             })?;
         let mut reader = crate::touches::Reader::new(&listing, upright);
-        if !reader.has_a_screen() {
+        if let Some(reason) = reader.unreadable() {
             return Err(Error::Unsupported {
                 op: Op::Teach,
-                reason: "the shell user can read no touchscreen on this device (`getevent -p` lists none with multi-touch positions)",
+                reason,
             });
         }
         let screen = self.info.screen;
