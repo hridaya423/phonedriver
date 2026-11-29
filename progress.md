@@ -4406,3 +4406,13 @@ All on the hidden display; the permission dialog opened there too. The testbed's
 
   Every reply named the stripes: `animating` `[{"region": {"x": 0.0, "y": 91.2, "w": 356.5, "h": 252.8}}]`. Round 1's emulator numbers for the same taps were 579 / 616 and 467 / 518 ms.
 - **The tab switch itself** (`tap Loop`) waited the full 5 s (`still animating after 5001ms`): the stripes start with the new screen, so nothing moved steadily before the action, as D153 says.
+
+## 2026-11-29: Honor X8, task 4: the unlabeled strip on the testbed and on MagicOS screens (D162, D163; no change needed)
+
+- **Testbed `icons` tab** (hidden display, started with `am start --display <hidden id> --es tab icons`): the snapshot reads `@e84 button` to `@e92 button` and `hint: 5 controls with no label`. `screenshot --unlabeled` → `ok 5 unlabeled controls · 348x150 px`, `e84 e89 e90 e91 e92`; read: share, pencil, trash, camera, crop. `screenshot --marks` (`11 marks`) boxes the same five refs at the same places, left to right. `tap @e91` → `ok tapped @e91 · no element changed`; log `{"ev":"icon","name":"camera"}`.
+- **MagicOS screens, nothing changed on any** (all read only; every strip looked at):
+  - The launcher MagicOS shows on the hidden display (`DrawerLauncher`): 2 unlabeled, `e72` the app-drawer button (a grid of dots), `e73` a gear.
+  - The phone's own home screen (main display, a snapshot and the strip, no touch): 8 unlabeled, `e146 e147 e148 e149 e150 e159 e162 e180`. Read: the Google search widget's drawn icons (`G`, an empty field, an AI-mode magnifier, a microphone, a Lens camera), whose labeled twins sit beside them in the tree (`"Google app"`, `"AI Mode"`, `"Voice search"`, `"Camera search"`); one app icon in a folder (a blue shield) with no name; and two weather icons, `text` elements that take a tap and hold no text, 6 px wide in the strip, where nothing can be read. They count by D162's rules; the picture of so thin an element says nothing.
+  - Settings' first page and Display & brightness (hidden display): none unlabeled. MagicOS puts its switches inside labeled rows (`@e114 button "Automatic"` > `@e115 switch on`); the brightness slider reads `slider "20%"` with no name.
+  - The camera's first screen (hidden display, it opened with no prompt): none unlabeled; every control is a labeled `image` (`"Flash off"`, `"Touch to capture"`, `"Switch to front camera button"`). Only the strip was taken, not a full screenshot, and the camera was left with `press home` at once.
+- **So far** a vendor skin had as few unlabeled controls as Google's apps in round 1, outside its home screen's widgets.
