@@ -41,6 +41,18 @@ With a device connected and every agent already set up, `start` says so in three
 
 Anything that downloads, pairs, signs or changes a setting is asked first, `[y/N]`, one question at a time; anything but yes does nothing. Without a terminal (an agent running it) nothing is asked: `start` stops at the first question with exit code 3 and names the command that answers it, for example `phonedriver doctor --install-adb` after the person accepts Google's terms. `--yes` answers only the questions listed as safe below; it never answers a download. Exit codes are the other commands': 0 ready, 3 a person must act, 4 no device connected or none to start. Decisions D232 and D233.
 
+The questions `start` asks:
+
+| Question | When | `--yes` | Without a terminal |
+|---|---|---|---|
+| Install adb (Google's Platform-Tools, D146) | no adb and no working Xcode | never | stops, exit 3, names `phonedriver doctor --install-adb` |
+| Keep an iPhone on Wi-Fi (`ios wifi on`, D47) | an iPhone on the cable, the first time `start` sees it | yes | a `·` line names the command; `start` goes on |
+| Keep an Android phone on Wi-Fi (`pair`) | an Android 11 or later phone on USB, the first time | never: a person scans the QR code | a `·` line names the command; `start` goes on |
+
+The Wi-Fi offer is a convenience, not a step to a phone that answers, so without a terminal it does not stop `start`. A person's answer to it is kept per phone in `<home>/start-wifi` (one `<id> yes|no` line each) and not asked again; delete the line to be asked again. `ios wifi off` takes an iPhone off Wi-Fi.
+
+`start` keeps the id of the device it ended on in `<home>/default-device` (`<home>` is `PHONEDRIVER_HOME`, else `~/.phonedriver`). With several devices connected, a command that names none takes that device when it is one of them; `--device` and `PHONEDRIVER_DEVICE` always win. Delete the file to clear it; the next `start` writes it again. Decision D234.
+
 `init` looks for five agents and prints one line for each:
 
 ```console

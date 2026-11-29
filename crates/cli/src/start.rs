@@ -40,6 +40,8 @@ pub trait Machine {
     async fn probe(&self, id: &str) -> Vec<Check>;
     /// `init`'s agents: each agent's name and what became of it.
     fn agents(&self) -> Vec<(&'static str, Outcome)>;
+    /// Keeps the phone `id` on Wi-Fi: `ios wifi on` for an iPhone, `pair` for an Android phone. True when it is.
+    async fn wifi(&self, id: &str) -> bool;
 }
 
 /// This machine.
@@ -81,6 +83,95 @@ impl Machine for Here {
             .map(|(name, outcome, _)| (name, outcome))
             .collect()
     }
+
+    async fn wifi(&self, id: &str) -> bool {
+        let home = self.home.clone();
+        let id = id.to_string();
+        tokio::task::spawn_blocking(move || match id.split_once(':') {
+            Some(("ios", udid)) => crate::ios_wifi::run(&home, true, Some(udid)),
+            #[cfg(feature = "android")]
+            Some(("android", _)) => crate::wireless::pair() == ExitCode::SUCCESS,
+            _ => false,
+        })
+        .await
+        .unwrap_or(false)
+    }
+}
+
+const DEFAULT_DEVICE: &str = "default-device";
+const WIFI_ANSWERS: &str = "start-wifi";
+
+/// The device `start` last drove, which a command that names no device takes when several are connected (D234).
+pub fn remembered(home: &Path) -> Option<String> {
+    std::fs::read_to_string(home.join(DEFAULT_DEVICE))
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
+fn remember(home: &Path, id: &str) {
+    let _ = std::fs::create_dir_all(home);
+    let _ = std::fs::write(home.join(DEFAULT_DEVICE), format!("{id}\n"));
+}
+
+/// The answer a person gave to the Wi-Fi offer for the phone `id`.
+fn wifi_answer(home: &Path, id: &str) -> Option<bool> {
+    std::fs::read_to_string(home.join(WIFI_ANSWERS))
+        .ok()?
+        .lines()
+        .find_map(|l| match l.rsplit_once(' ') {
+            Some((who, "yes")) if who == id => Some(true),
+            Some((who, "no")) if who == id => Some(false),
+            _ => None,
+        })
+}
+
+fn keep_wifi_answer(home: &Path, id: &str, yes: bool) {
+    use std::io::Write as _;
+    let _ = std::fs::create_dir_all(home);
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(home.join(WIFI_ANSWERS))
+    {
+        let _ = writeln!(f, "{id} {}", if yes { "yes" } else { "no" });
+    }
+}
+
+/// What keeps a phone on the cable on Wi-Fi, when it is a phone on a cable that can be: the command, whether it
+/// is safe for `--yes`, and what the question says it does.
+fn wifi_offer(home: &Path, d: &DeviceEntry) -> Option<(&'static str, bool, &'static str)> {
+    match d.id.split_once(':')? {
+        ("ios", udid)
+            if !phonedriver_ios::lan::remembered(home)
+                .iter()
+                .any(|u| u == udid) =>
+        {
+            Some((
+                "phonedriver ios wifi on",
+                true,
+                "It then answers only computers it trusts, on the networks it joins; `phonedriver ios wifi off` undoes it.",
+            ))
+        }
+        ("android", serial)
+            if !serial.contains(':') && !serial.starts_with("emulator-") && api(&d.os) >= 30 =>
+        {
+            Some((
+                "phonedriver pair",
+                false,
+                "A QR code follows: on the phone open Developer options > Wireless debugging > Pair device with QR code and scan it.",
+            ))
+        }
+        _ => None,
+    }
+}
+
+/// The API level in an Android OS string such as `Android 13 (API 33)`.
+fn api(os: &str) -> u32 {
+    os.split("API ")
+        .nth(1)
+        .and_then(|r| r.trim_end_matches(')').parse().ok())
+        .unwrap_or(0)
 }
 
 /// A person's answer, or that no one could give one.
@@ -222,6 +313,7 @@ pub async fn sequence(
     client: &mut Client,
     machine: &dyn Machine,
     term: &mut Terminal<'_>,
+    home: &Path,
     device: Option<&str>,
 ) -> u8 {
     let started = Instant::now();
@@ -375,7 +467,9 @@ pub async fn sequence(
             listed.len()
         ));
     }
-    if quiet {
+    remember(home, &d.id);
+    let offer = wifi_offer(home, &d).filter(|_| wifi_answer(home, &d.id).is_none());
+    if quiet && offer.is_none() {
         fact.push_str(&format!(" · ready in {}", took(started)));
         out.mark("✓", &fact, None);
         return 0;
@@ -384,6 +478,35 @@ pub async fn sequence(
         fact.push_str(&format!(" · {}", took(at)));
     }
     out.mark("✓", &fact, None);
+    if let Some((command, safe, what)) = offer {
+        match out.ask(
+            &format!(
+                "Keep {} on Wi-Fi, so the cable can come off? {what}",
+                d.model
+            ),
+            safe,
+        ) {
+            Answer::Yes => {
+                keep_wifi_answer(home, &d.id, true);
+                if !machine.wifi(&d.id).await {
+                    out.mark("✗", &format!("not on Wi-Fi; `{command}` tries again"), None);
+                }
+            }
+            Answer::No => {
+                keep_wifi_answer(home, &d.id, false);
+                out.mark(
+                    "·",
+                    &format!("stays on the cable; `{command}` puts it on Wi-Fi later"),
+                    None,
+                );
+            }
+            Answer::NoTerminal => out.mark(
+                "·",
+                &format!("on the cable; `{command}` keeps it on Wi-Fi once the person agrees"),
+                None,
+            ),
+        }
+    }
     out.line("");
     out.line("  try   phonedriver snapshot");
     if let Some(label) = a_label(&obs) {
@@ -527,7 +650,7 @@ pub fn run(home: &Path, device: Option<&str>, yes: bool) -> ExitCode {
     };
     let code = rt.block_on(async {
         match Client::connect("start".into()).await {
-            Ok(mut client) => sequence(&mut client, &machine, &mut term, device).await,
+            Ok(mut client) => sequence(&mut client, &machine, &mut term, home, device).await,
             Err(e) => {
                 eprintln!("error: {}", e.message());
                 e.exit_code()

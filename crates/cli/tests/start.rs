@@ -97,6 +97,7 @@ struct Scripted {
     asked_tools: Mutex<u32>,
     installed: Mutex<u32>,
     registered: Mutex<u32>,
+    wifi: Mutex<Vec<String>>,
 }
 
 #[async_trait]
@@ -129,6 +130,10 @@ impl Machine for Scripted {
             })
             .collect()
     }
+    async fn wifi(&self, id: &str) -> bool {
+        self.wifi.lock().unwrap().push(id.into());
+        true
+    }
 }
 
 fn check(status: Status, name: &str, detail: &str, fix: Option<&str>) -> Check {
@@ -156,7 +161,8 @@ struct Run {
 }
 
 async fn start(source: Arc<Shelf>, machine: &Scripted, interactive: bool, answers: &str) -> Run {
-    start_in(source, machine, interactive, answers, None).await
+    let home = tempfile::tempdir().unwrap();
+    start_in(source, machine, interactive, answers, None, home.path()).await
 }
 
 async fn start_named(
@@ -166,7 +172,8 @@ async fn start_named(
     answers: &str,
     device: Option<&str>,
 ) -> Run {
-    start_in(source, machine, interactive, answers, device).await
+    let home = tempfile::tempdir().unwrap();
+    start_in(source, machine, interactive, answers, device, home.path()).await
 }
 
 async fn start_in(
@@ -175,6 +182,7 @@ async fn start_in(
     interactive: bool,
     answers: &str,
     device: Option<&str>,
+    home: &std::path::Path,
 ) -> Run {
     let served = served_with(source).await;
     let mut client = Client::connect_to(&served.path, "start").await.unwrap();
@@ -187,7 +195,7 @@ async fn start_in(
         yes: false,
     };
     let at = Instant::now();
-    let code = sequence(&mut client, machine, &mut term, device).await;
+    let code = sequence(&mut client, machine, &mut term, home, device).await;
     let took = at.elapsed();
     let text = String::from_utf8(out).unwrap();
     for line in text.replace("[y/N] ", "[y/N]\n").lines() {
@@ -383,7 +391,8 @@ async fn with_nothing_connected_and_nothing_to_start_it_says_what_to_connect() {
         interactive: false,
         yes: false,
     };
-    let code = sequence(&mut client, &machine, &mut term, None).await;
+    let home = tempfile::tempdir().unwrap();
+    let code = sequence(&mut client, &machine, &mut term, home.path(), None).await;
     let text = String::from_utf8(out).unwrap();
     assert_eq!(code, 4, "{text}");
     assert!(
@@ -435,4 +444,76 @@ async fn a_device_named_while_off_is_started_and_driven_under_the_id_it_comes_up
         "{}",
         run.text
     );
+}
+
+struct Cable(Arc<dyn Device>);
+
+#[async_trait]
+impl DeviceSource for Cable {
+    async fn list(&self) -> Result<Vec<Listed>, Error> {
+        Ok(vec![Listed {
+            id: "ios:00008110-X".into(),
+            model: "iPhone 13 Pro Max".into(),
+            os: Some("iOS 27.0.1".into()),
+            tier: "fake".into(),
+            capabilities: Capabilities::all(),
+        }])
+    }
+    async fn connect(&self, _id: &str) -> Result<Arc<dyn Device>, Error> {
+        Ok(self.0.clone())
+    }
+}
+
+fn cable() -> Arc<dyn DeviceSource> {
+    Arc::new(Cable(Arc::new(FakeDevice::new(vec![tree(&["Settings"])]))))
+}
+
+#[tokio::test]
+async fn a_cable_phone_is_offered_wi_fi_once_and_the_answer_is_kept() {
+    let home = tempfile::tempdir().unwrap();
+    let machine = Scripted {
+        agents: vec![("Codex", "already")],
+        ..Scripted::default()
+    };
+    let first = start_in(cable(), &machine, true, "y\n", None, home.path()).await;
+    assert_eq!(first.code, 0, "{}", first.text);
+    assert!(
+        first
+            .text
+            .contains("  ? Keep iPhone 13 Pro Max on Wi-Fi, so the cable can come off?"),
+        "{}",
+        first.text
+    );
+    assert_eq!(*machine.wifi.lock().unwrap(), ["ios:00008110-X"]);
+    let again = start_in(cable(), &machine, true, "y\n", None, home.path()).await;
+    assert!(!again.text.contains("Wi-Fi"), "{}", again.text);
+    assert_eq!(again.text.lines().count(), 3, "{}", again.text);
+    assert_eq!(machine.wifi.lock().unwrap().len(), 1);
+    assert_eq!(
+        phonedriver::start::remembered(home.path()).as_deref(),
+        Some("ios:00008110-X")
+    );
+}
+
+#[tokio::test]
+async fn a_refused_wi_fi_offer_is_kept_and_no_terminal_only_names_the_command() {
+    let machine = Scripted {
+        agents: vec![("Codex", "already")],
+        ..Scripted::default()
+    };
+    let quiet = tempfile::tempdir().unwrap();
+    let run = start_in(cable(), &machine, false, "", None, quiet.path()).await;
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert!(
+        run.text
+            .contains("`phonedriver ios wifi on` keeps it on Wi-Fi once the person"),
+        "{}",
+        run.text
+    );
+    let home = tempfile::tempdir().unwrap();
+    let no = start_in(cable(), &machine, true, "n\n", None, home.path()).await;
+    assert!(no.text.contains("  · stays on the cable"), "{}", no.text);
+    let again = start_in(cable(), &machine, true, "y\n", None, home.path()).await;
+    assert!(!again.text.contains("Wi-Fi"), "{}", again.text);
+    assert!(machine.wifi.lock().unwrap().is_empty());
 }

@@ -3562,3 +3562,15 @@ Booting a virtual device, writing an agent's MCP entry (as `init` does) and taki
 
 **Limits.** A terminal is a person only by guess: stdin and stdout both being terminals.
 
+## D234. A cable phone is offered Wi-Fi once, and the device `start` drove is the default (2026-11-29)
+
+**Choice.**
+- After the snapshot answers, a phone on a cable that `start` has not asked about is offered Wi-Fi: an iPhone (`ios:<udid>` not in `<home>/ios-wifi`) through `ios wifi on` (D47 and its limits), an Android 11 or later phone on USB (a serial with no `:` that is not an emulator) through `pair`. The answer is appended to `<home>/start-wifi` as `<id> yes|no` and the phone is not asked again. The iPhone question is safe for `--yes` (D233): it changes one lockdown switch on the phone, and `ios wifi off` undoes it. The Android question is not: `pair` waits for a person to scan a QR code.
+- Without a terminal the offer does not stop `start`, unlike D233's questions: it is a `·` line naming the command, nothing is kept, and the exit code stays 0. A phone that answers is what `start` is for; Wi-Fi is a convenience on top.
+- `start` writes the id it ended on to `<home>/default-device`. When a call names no device and more than one that can be driven is connected, the daemon takes that id if it is one of them; otherwise the error lists them as before. `--device` and `PHONEDRIVER_DEVICE` name a device and are never overridden.
+
+**Why.** The brief asked for "keep it on Wi-Fi" on first sight and a remembered device. Writing the default only from `start` keeps the rule simple to state: the device you set up last is the one an unnamed command reaches. Recording every command's device would let one agent's work move another agent's default.
+
+**Evidence.** Red with the offer and the daemon's choice disabled in the build tree: `device_choice::with_several_devices_the_one_start_last_drove_is_the_default`, `start::a_cable_phone_is_offered_wi_fi_once_and_the_answer_is_kept`, `start::a_refused_wi_fi_offer_is_kept_and_no_terminal_only_names_the_command` failed (`3 failed`); green with them, `start:: init:: device_choice::` 32 passed on the Mac mini.
+
+**Limits.** Proven on the fake device only: no physical phone was offered Wi-Fi in a live run. The Android route is `pair`'s QR code even though the phone is on the cable; `untether` (adb over TCP on every network) is not offered, for the reason its own docs give. A cable iPhone already on Wi-Fi through another computer's `ios wifi on` is offered again once.
