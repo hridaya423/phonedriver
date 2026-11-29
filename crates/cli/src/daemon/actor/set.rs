@@ -287,19 +287,18 @@ impl Actor {
             };
             return Ok((result, None, field.map(|e| e.r#ref)));
         }
-        let typed = self
-            .act_now(
-                s,
-                sub(Action::Type {
-                    text: f.value.clone(),
-                    into: Some(into.clone()),
-                    mode: None,
-                    secret: f.secret,
-                    submit: false,
-                    append: false,
-                }),
-            )
-            .await?;
+        let typed = Box::pin(self.act_now(
+            s,
+            sub(Action::Type {
+                text: f.value.clone(),
+                into: Some(into.clone()),
+                mode: None,
+                secret: f.secret,
+                submit: false,
+                append: false,
+            }),
+        ))
+        .await?;
         if typed.verified == Some(false) {
             let (seen, hint) = typed
                 .unverified
@@ -368,17 +367,16 @@ impl Actor {
                 ),
             });
         }
-        let tapped = self
-            .act_now(
-                s,
-                sub(Action::Tap {
-                    target: Target::Ref { r#ref: e.r#ref },
-                    count: None,
-                    long: None,
-                    select: None,
-                }),
-            )
-            .await?;
+        let tapped = Box::pin(self.act_now(
+            s,
+            sub(Action::Tap {
+                target: Target::Ref { r#ref: e.r#ref },
+                count: None,
+                long: None,
+                select: None,
+            }),
+        ))
+        .await?;
         let now = self.fresh(s).await?;
         let on = now
             .index_of(e.r#ref)
@@ -448,14 +446,13 @@ impl Actor {
                     t_ms: 40 * i,
                 })
                 .collect();
-            let moved = this
-                .act_now(
-                    s,
-                    sub(Action::Gesture {
-                        fingers: vec![path],
-                    }),
-                )
-                .await?;
+            let moved = Box::pin(this.act_now(
+                s,
+                sub(Action::Gesture {
+                    fingers: vec![path],
+                }),
+            ))
+            .await?;
             *at = to;
             let now = this.fresh(s).await?;
             let read = now
@@ -562,17 +559,16 @@ impl Actor {
                 ),
             });
         }
-        let tapped = self
-            .act_now(
-                s,
-                sub(Action::Tap {
-                    target: Target::Ref { r#ref: e.r#ref },
-                    count: None,
-                    long: None,
-                    select: None,
-                }),
-            )
-            .await?;
+        let tapped = Box::pin(self.act_now(
+            s,
+            sub(Action::Tap {
+                target: Target::Ref { r#ref: e.r#ref },
+                count: None,
+                long: None,
+                select: None,
+            }),
+        ))
+        .await?;
         let now = self.fresh(s).await?;
         match now.index_of(e.r#ref).map(|i| chosen(&now.elements[i])) {
             Some(true) => {}
@@ -644,7 +640,7 @@ impl Actor {
                 select: None,
             })
         };
-        self.act_now(s, tap(e.r#ref)).await?;
+        Box::pin(self.act_now(s, tap(e.r#ref))).await?;
         let now = self.fresh(s).await?;
         let option = s
             .resolve(
@@ -656,7 +652,7 @@ impl Actor {
             )?
             .element
             .ok_or_else(unreachable_state)?;
-        let chosen = self.act_now(s, tap(option.r#ref)).await?;
+        let chosen = Box::pin(self.act_now(s, tap(option.r#ref))).await?;
         match self.read_back(s, f, &e).await? {
             Some(shown) if same(&shown) => {
                 let result = FieldResult {
@@ -704,17 +700,16 @@ impl Actor {
             };
             return Ok((result, None, Some(e.r#ref)));
         }
-        let picked = self
-            .act_now(
-                s,
-                sub(Action::Tap {
-                    target: Target::Ref { r#ref: e.r#ref },
-                    count: None,
-                    long: None,
-                    select: Some(f.value.clone()),
-                }),
-            )
-            .await?;
+        let picked = Box::pin(self.act_now(
+            s,
+            sub(Action::Tap {
+                target: Target::Ref { r#ref: e.r#ref },
+                count: None,
+                long: None,
+                select: Some(f.value.clone()),
+            }),
+        ))
+        .await?;
         let after = self.read_back(s, f, &e).await?;
         if let Some(shown) = after
             .as_deref()

@@ -346,7 +346,7 @@ impl Actor {
                 long: None,
                 select: None,
             });
-            return self.pick(s, open, want, sub).await;
+            return Box::pin(self.pick(s, open, want, sub)).await;
         }
         let mut cfg = Config::action();
         if let Some(t) = p.timeout_ms {
