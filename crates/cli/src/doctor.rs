@@ -237,6 +237,7 @@ pub fn run(home: &Path, only: Option<&str>, all_devices: bool, install_adb: bool
     let _ = install_adb;
     let checks = rt.block_on(checks(home, only, all_devices));
     print!("{}", render(&checks));
+    rt.block_on(offer_boot_again(&checks));
     !checks.iter().any(|c| c.status == Status::Fail)
 }
 
@@ -442,6 +443,7 @@ pub async fn ios(home: &Path, only: Option<&str>, scope: &Scope) -> Vec<Check> {
     for s in probed {
         checks.push(simio_reads(home, &s.udid).await);
         checks.push(runner_answers(&format!("sim:{}", s.udid)).await);
+        checks.push(touch_arrives(&format!("sim:{}", s.udid)).await);
     }
     checks.extend(left_alone(
         "runner",
@@ -885,6 +887,191 @@ async fn runner_answers(id: &str) -> Check {
     }
 }
 
+const SPRINGBOARD: &str = "com.apple.springboard";
+
+/// The app in front before the check, on the home screen, after the swipe, and once put back.
+#[derive(Debug)]
+struct Walk {
+    front: String,
+    home: String,
+    swiped: String,
+    back: String,
+}
+
+/// Whether a touch reaches the Simulator (decision D246): from the home screen a swipe down opens Spotlight, which
+/// a Simulator always offers. The app that was in front is brought back after.
+async fn touch_arrives(id: &str) -> Check {
+    let name = format!("touch {id}");
+    let mut client = match Client::connect("doctor".into()).await {
+        Ok(c) => c,
+        Err(e) => return cannot_reach_daemon(name, &e),
+    };
+    let walked = walk_home_and_back(&mut client, id).await;
+    let _ = client.call("release", json!({"device": id})).await;
+    match walked {
+        Ok(walk) => touched(id, &walk),
+        Err(e) => Check::bad(
+            Status::Fail,
+            name,
+            e.message(),
+            fix_for(&e, &boot_again(id)),
+        ),
+    }
+}
+
+async fn walk_home_and_back(client: &mut Client, id: &str) -> Result<Walk, Failure> {
+    let front = in_front(client, id).await?;
+    if front != SPRINGBOARD {
+        act_on(client, id, json!({"kind": "press", "key": "home"})).await?;
+    }
+    let home = in_front(client, id).await?;
+    if home != SPRINGBOARD {
+        return Ok(Walk {
+            back: home.clone(),
+            swiped: home.clone(),
+            front,
+            home,
+        });
+    }
+    act_on(client, id, json!({"kind": "swipe", "direction": "down"})).await?;
+    let swiped = in_front(client, id).await?;
+    let mut back = swiped.clone();
+    for _ in 0..3 {
+        if back == SPRINGBOARD {
+            break;
+        }
+        act_on(client, id, json!({"kind": "press", "key": "home"})).await?;
+        back = in_front(client, id).await?;
+    }
+    if front != SPRINGBOARD && back == SPRINGBOARD {
+        act_on(client, id, json!({"kind": "launch", "app": front})).await?;
+        back = in_front(client, id).await?;
+    }
+    Ok(Walk {
+        front,
+        home,
+        swiped,
+        back,
+    })
+}
+
+async fn in_front(client: &mut Client, id: &str) -> Result<String, Failure> {
+    let r = client.call("snapshot", probe_snapshot(id)).await?;
+    Ok(r["header"]["app"]["id"].as_str().unwrap_or("").to_string())
+}
+
+async fn act_on(client: &mut Client, id: &str, action: serde_json::Value) -> Result<(), Failure> {
+    client
+        .call(
+            "act",
+            json!({"device": id, "share": true, "settle": true, "action": action}),
+        )
+        .await
+        .map(|_| ())
+}
+
+fn boot_again(id: &str) -> String {
+    let udid = id.trim_start_matches("sim:");
+    format!(
+        "Shut the Simulator down and boot it again: `xcrun simctl shutdown {udid}`, then `xcrun simctl boot {udid}`. Its apps start over. In a terminal, doctor offers to do it."
+    )
+}
+
+fn touched(id: &str, walk: &Walk) -> Check {
+    let name = format!("touch {id}");
+    let called = |app: &str| match app {
+        SPRINGBOARD => "the home screen".to_string(),
+        "" => "no app".to_string(),
+        app => app.to_string(),
+    };
+    if walk.home != SPRINGBOARD {
+        return Check::bad(
+            Status::Warn,
+            name,
+            format!(
+                "not checked: home did not bring up the home screen ({} stayed in front)",
+                called(&walk.home)
+            ),
+            "Unlock the Simulator or close what covers the home screen, then run doctor again.",
+        );
+    }
+    if walk.swiped == SPRINGBOARD {
+        return Check::bad(
+            Status::Fail,
+            name,
+            "a swipe down on the home screen did nothing, so touches are not reaching this Simulator",
+            boot_again(id),
+        );
+    }
+    let opened = if walk.swiped == "com.apple.Spotlight" {
+        "Spotlight".to_string()
+    } else {
+        called(&walk.swiped)
+    };
+    if walk.back != walk.front {
+        return Check::bad(
+            Status::Warn,
+            name,
+            format!(
+                "a swipe on the home screen opened {opened}, but {} is in front, not {}",
+                called(&walk.back),
+                called(&walk.front)
+            ),
+            if walk.front == SPRINGBOARD {
+                format!("`phonedriver --device {id} press home` brings the home screen back.")
+            } else {
+                format!(
+                    "`phonedriver --device {id} launch {}` brings it back.",
+                    walk.front
+                )
+            },
+        );
+    }
+    Check::ok(
+        name,
+        format!(
+            "a swipe on the home screen opened {opened}, and {} is in front again",
+            called(&walk.front)
+        ),
+    )
+}
+
+/// In a terminal, offers to shut down and boot each Simulator whose touch check failed; an agent has no terminal and
+/// reads the fix instead.
+async fn offer_boot_again(checks: &[Check]) {
+    use std::io::{IsTerminal, Write};
+    if !(std::io::stdin().is_terminal() && std::io::stdout().is_terminal()) {
+        return;
+    }
+    for c in checks {
+        let Some(udid) = c.name.strip_prefix("touch sim:") else {
+            continue;
+        };
+        if c.status != Status::Fail {
+            continue;
+        }
+        print!("Shut the Simulator {udid} down and boot it again? Its apps start over. [y/N] ");
+        let _ = std::io::stdout().flush();
+        let mut answer = String::new();
+        let _ = std::io::stdin().read_line(&mut answer);
+        if !matches!(answer.trim(), "y" | "Y" | "yes" | "Yes") {
+            println!("Left as it is.");
+            continue;
+        }
+        let booted = async {
+            phonedriver_ios::simulator::simctl(&["shutdown", udid]).await?;
+            phonedriver_ios::simulator::Simulator::boot(udid).await
+        }
+        .await;
+        match booted {
+            Ok(()) => {
+                println!("booted again; `phonedriver doctor --device sim:{udid}` checks the touch.")
+            }
+            Err(e) => println!("not booted again: {e}"),
+        }
+    }
+}
+
 /// Each attached iOS device: paired, Developer Mode, developer disk image, tier and services, and the runner with the
 /// expiry of the profile that signed the local build.
 pub async fn physical(home: &Path, only: Option<&str>, scope: &Scope) -> Vec<Check> {
@@ -1263,6 +1450,74 @@ pub fn ios_setup(home: &Path, download_ddi: bool, ddi: Option<&Path>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn walk(front: &str, home: &str, swiped: &str, back: &str) -> Walk {
+        Walk {
+            front: front.into(),
+            home: home.into(),
+            swiped: swiped.into(),
+            back: back.into(),
+        }
+    }
+
+    #[test]
+    fn a_swipe_that_opened_nothing_says_touches_do_not_arrive_and_how_to_boot_again() {
+        let c = touched(
+            "sim:ABCD",
+            &walk(TESTBED, SPRINGBOARD, SPRINGBOARD, TESTBED),
+        );
+        assert_eq!(c.status, Status::Fail);
+        assert_eq!(
+            c.detail,
+            "a swipe down on the home screen did nothing, so touches are not reaching this Simulator"
+        );
+        let fix = c.fix.unwrap();
+        assert!(
+            fix.contains("`xcrun simctl shutdown ABCD`")
+                && fix.contains("`xcrun simctl boot ABCD`"),
+            "{fix}"
+        );
+    }
+
+    #[test]
+    fn a_swipe_that_opened_spotlight_is_ok_once_the_screen_is_back_as_found() {
+        let c = touched(
+            "sim:ABCD",
+            &walk(TESTBED, SPRINGBOARD, "com.apple.Spotlight", TESTBED),
+        );
+        assert_eq!(c.status, Status::Ok);
+        assert_eq!(
+            c.detail,
+            "a swipe on the home screen opened Spotlight, and dev.phonedriver.testbed is in front again"
+        );
+        let c = touched(
+            "sim:ABCD",
+            &walk(SPRINGBOARD, SPRINGBOARD, "com.apple.Spotlight", SPRINGBOARD),
+        );
+        assert_eq!(
+            c.detail,
+            "a swipe on the home screen opened Spotlight, and the home screen is in front again"
+        );
+    }
+
+    #[test]
+    fn a_screen_not_put_back_or_a_home_screen_not_reached_is_a_warning() {
+        let c = touched(
+            "sim:ABCD",
+            &walk(TESTBED, SPRINGBOARD, "com.apple.Spotlight", SPRINGBOARD),
+        );
+        assert_eq!(c.status, Status::Warn);
+        assert!(
+            c.fix
+                .unwrap()
+                .contains("--device sim:ABCD launch dev.phonedriver.testbed`")
+        );
+        let c = touched("sim:ABCD", &walk(TESTBED, TESTBED, TESTBED, TESTBED));
+        assert_eq!(c.status, Status::Warn);
+        assert!(c.detail.starts_with("not checked"), "{}", c.detail);
+    }
+
+    const TESTBED: &str = "dev.phonedriver.testbed";
 
     #[test]
     fn the_usbmuxd_fix_names_what_this_system_installs() {

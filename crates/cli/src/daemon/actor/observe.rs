@@ -6,6 +6,7 @@ impl Actor {
     /// Starts an action's clock. What the device reported before it is not the action's doing, but a rotation or a
     /// lost connection still holds afterwards, so those are kept.
     pub(super) fn begin_action(&mut self) -> Duration {
+        self.drawn_before = std::mem::take(&mut self.drawn_idle);
         self.during.clear();
         self.animating.clear();
         let mut gone = false;

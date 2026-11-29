@@ -364,5 +364,10 @@ fn doctor_finds_xcode_the_simulator_and_a_runner_that_answers() {
         .find(|l| l.contains(&rig.udid) && l.contains("runner"))
         .unwrap_or_else(|| panic!("no runner line for {}:\n{text}", rig.udid));
     assert!(mine.starts_with("ok"), "{text}");
+    let touch = text
+        .lines()
+        .find(|l| l.contains(&rig.udid) && l.contains("touch"))
+        .unwrap_or_else(|| panic!("no touch line for {}:\n{text}", rig.udid));
+    assert!(touch.starts_with("ok"), "{text}");
     assert!(!text.lines().any(|l| l.starts_with("fail")), "{text}");
 }

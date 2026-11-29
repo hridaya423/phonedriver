@@ -34,6 +34,8 @@ pub enum NoChange {
     Pressed,
     /// The system shows a dialog that says the app is not responding.
     NotResponding { said: String },
+    /// Nothing was drawn after the tap; the screen had changed before it (decision D246).
+    Before,
 }
 
 impl NoChange {
@@ -60,6 +62,9 @@ impl NoChange {
             ),
             NoChange::Pressed => "no change: the app drew the press and did nothing more".into(),
             NoChange::NotResponding { said } => format!("no change: the system says \"{said}\""),
+            NoChange::Before => {
+                "nothing changed after the tap; the screen had changed before it".into()
+            }
         }
     }
 }

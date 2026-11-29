@@ -4691,7 +4691,9 @@ pub(crate) fn show_action(result: &Value, json: bool) -> Result<String, Failure>
         out.push_str(EMPTY_SCREEN);
         return Ok(out);
     }
-    if let Some(n) = r.unchanged_repeats {
+    if let Some(n) = r.untouched {
+        out.push_str(&format!("\nhint: none of the last {n} taps changed anything, so the Simulator may not be delivering touches: `phonedriver doctor` checks"));
+    } else if let Some(n) = r.unchanged_repeats {
         out.push_str(&format!("\nhint: this action has changed nothing {n} times in a row, so repeating it will not help: `phonedriver screenshot` shows what is on screen, `phonedriver why` saves the last 30 s for a person, or act on another target"));
     } else if r.nochange.is_some() {
     } else if r.settled
@@ -5625,6 +5627,32 @@ mod tests {
             ],
             "{shown}"
         );
+    }
+
+    #[test]
+    fn a_tap_on_a_simulator_that_drew_nothing_says_the_change_came_before_it_and_the_third_names_doctor()
+     {
+        let mut v = action(true, "full", "@e1 button \"Apps\"");
+        v["summary"] = json!("tapped @e6 \"B3\"");
+        v["settle_ms"] = json!(501);
+        v["changed"] = json!(false);
+        v["nochange"] = json!({"reason": "before"});
+        v["untouched"] = json!(3);
+        let shown = show_action(&v, false).unwrap();
+        assert_eq!(
+            shown.lines().next().unwrap(),
+            "ok tapped @e6 \"B3\" · nothing changed after the tap; the screen had changed before it",
+            "{shown}"
+        );
+        let hints: Vec<&str> = shown.lines().filter(|l| l.starts_with("hint: ")).collect();
+        assert_eq!(
+            hints,
+            [
+                "hint: none of the last 3 taps changed anything, so the Simulator may not be delivering touches: `phonedriver doctor` checks"
+            ],
+            "{shown}"
+        );
+        assert!(!shown.contains("new screen"), "{shown}");
     }
 
     #[test]

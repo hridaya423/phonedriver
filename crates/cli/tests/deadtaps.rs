@@ -1,0 +1,210 @@
+//! Decision D246: on a Simulator, whose frames come from its screen buffer, a tap after which nothing was drawn
+//! claims no change, and several such taps in a row on different elements name the suspicion that touches are not
+//! arriving.
+
+use crate::fakes::OneDevice;
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use phonedriver::daemon::{Config, Daemon};
+use phonedriver_core::device::FrameRef;
+use phonedriver_core::geometry::{Rect, Scale};
+use phonedriver_core::motion::{Cells, Picture};
+use phonedriver_core::raw::RawTree;
+use phonedriver_core::testing::FakeDevice;
+use serde_json::{Value, json};
+
+fn screen(title: &str) -> RawTree {
+    let button = |text: &str, y: i32| {
+        format!(
+            r#"{{"p":0,"w":1,"cls":"android.widget.Button","text":"{text}","b":[0,{y},360,{}],"f":"vVe","a":["tap"]}}"#,
+            y + 60
+        )
+    };
+    let nodes = [
+        r#"{"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"}"#
+            .to_string(),
+        format!(
+            r#"{{"p":0,"w":1,"cls":"android.widget.TextView","text":"{title}","b":[0,20,360,60],"f":"vVe"}}"#
+        ),
+        button("B1", 100),
+        button("B2", 200),
+        button("B3", 300),
+        button("B4", 400),
+    ];
+    let json = format!(
+        r#"{{"windows":[{{"id":1,"type":"application","package":"com.example","bounds":[0,0,360,800],"layer":1}}],"nodes":[{}]}}"#,
+        nodes.join(",")
+    );
+    RawTree::from_android_json(&json, Scale { density: 1.0 }).unwrap()
+}
+
+fn setup(id: &str) -> (Arc<Daemon>, Arc<FakeDevice>, tempfile::TempDir) {
+    let fake = Arc::new(
+        FakeDevice::new(vec![screen("Home")])
+            .with_motion()
+            .with_id(id),
+    );
+    let home = tempfile::tempdir().unwrap();
+    let d = Daemon::new(
+        Arc::new(OneDevice(fake.clone())),
+        Config {
+            home: home.path().to_path_buf(),
+        },
+    );
+    (d, fake, home)
+}
+
+thread_local! {
+    static SEQ: std::cell::Cell<u64> = const { std::cell::Cell::new(1) };
+}
+
+const COLS: usize = 90;
+const ROWS: usize = 200;
+
+/// The frame store's part: shows a picture whose rows above `rows_pt` points changed to the tracker, then the frame.
+fn frame(fake: &FakeDevice, rows_pt: f32) {
+    let changed = Rect {
+        x: 0.0,
+        y: 0.0,
+        w: 360.0,
+        h: rows_pt,
+    };
+    let cells = Cells::of_rect(COLS, ROWS, 4.0, changed);
+    let level = SEQ.with(|n| (n.get() * 40 % 200) as u8);
+    let tracker = fake.tracker().unwrap();
+    tracker.show(Arc::new(Picture {
+        cols: COLS,
+        rows: ROWS,
+        sample_pt: 4.0,
+        luma: (0..COLS * ROWS)
+            .map(|i| {
+                if cells.get(i % COLS, i / COLS) {
+                    level
+                } else {
+                    100
+                }
+            })
+            .collect(),
+    }));
+    tracker.observe(&cells);
+    let area = cells.count() as f32 * 16.0;
+    fake.push_frame(FrameRef {
+        seq: SEQ.with(|n| n.replace(n.get() + 1)),
+        changed_area_pt2: area,
+        changed_box: (area > 0.0).then_some(changed),
+    });
+}
+
+async fn started(d: &Daemon, fake: &FakeDevice) {
+    frame(fake, 0.0);
+    frame(fake, 0.0);
+    d.call("default", "snapshot", json!({})).await.unwrap();
+}
+
+async fn tap(d: &Daemon, text: &str) -> Value {
+    d.call(
+        "default",
+        "act",
+        json!({"action": {"kind": "tap", "target": {"text": text}}}),
+    )
+    .await
+    .unwrap_or_else(|e| panic!("act failed: {e:?}"))
+}
+
+/// The screen changes by itself between two calls, as an app the agent did not start comes to the front.
+async fn changes_by_itself(fake: &Arc<FakeDevice>, title: &str) {
+    fake.set_tree(screen(title));
+    frame(fake, 800.0);
+    tokio::time::sleep(Duration::from_millis(400)).await;
+}
+
+/// The tap draws and changes the tree, `after` ms into the action.
+fn answers(fake: &Arc<FakeDevice>, after: u64, title: &str) {
+    let (fake, title) = (fake.clone(), title.to_string());
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(after)).await;
+        fake.set_tree(screen(&title));
+        frame(&fake, 40.0);
+    });
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_tap_after_which_nothing_was_drawn_does_not_claim_the_change_that_came_before_it() {
+    let (d, fake, _home) = setup("sim:DEAD");
+    started(&d, &fake).await;
+    changes_by_itself(&fake, "Settings").await;
+    let r = tap(&d, "B1").await;
+    assert_eq!(r["changed"], false, "{r}");
+    assert_eq!(r["nochange"], json!({"reason": "before"}), "{r}");
+    assert!(
+        r["observation"]["text"]
+            .as_str()
+            .unwrap()
+            .contains("Settings"),
+        "{r}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_tap_that_draws_its_change_keeps_its_reply() {
+    let (d, fake, _home) = setup("sim:DEAD");
+    started(&d, &fake).await;
+    changes_by_itself(&fake, "Settings").await;
+    answers(&fake, 30, "Saved");
+    let r = tap(&d, "B1").await;
+    assert_eq!(r["changed"], true, "{r}");
+    assert!(r.get("nochange").is_none(), "{r}");
+    assert!(r.get("untouched").is_none(), "{r}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn three_taps_on_different_elements_that_draw_nothing_name_the_suspicion_on_the_third() {
+    let (d, fake, _home) = setup("sim:DEAD");
+    started(&d, &fake).await;
+    let one = tap(&d, "B1").await;
+    let two = tap(&d, "B2").await;
+    let three = tap(&d, "B3").await;
+    assert!(one.get("untouched").is_none(), "{one}");
+    assert!(two.get("untouched").is_none(), "{two}");
+    assert_eq!(three["untouched"], 3, "{three}");
+    let four = tap(&d, "B4").await;
+    assert_eq!(four["untouched"], 4, "{four}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_tap_that_draws_ends_the_suspicion() {
+    let (d, fake, _home) = setup("sim:DEAD");
+    started(&d, &fake).await;
+    tap(&d, "B1").await;
+    tap(&d, "B2").await;
+    answers(&fake, 30, "Saved");
+    let drew = tap(&d, "B3").await;
+    assert!(drew.get("untouched").is_none(), "{drew}");
+    let next = tap(&d, "B4").await;
+    assert!(next.get("untouched").is_none(), "{next}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_same_element_tapped_again_and_again_is_an_app_that_ignores_it() {
+    let (d, fake, _home) = setup("sim:DEAD");
+    started(&d, &fake).await;
+    for _ in 0..4 {
+        let r = tap(&d, "B1").await;
+        assert!(r.get("untouched").is_none(), "{r}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_android_device_keeps_its_replies() {
+    let (d, fake, _home) = setup("android:emulator-5554");
+    started(&d, &fake).await;
+    changes_by_itself(&fake, "Settings").await;
+    let r = tap(&d, "B1").await;
+    assert_eq!(r["changed"], true, "{r}");
+    assert!(r.get("nochange").is_none(), "{r}");
+    tap(&d, "B2").await;
+    let three = tap(&d, "B3").await;
+    assert!(three.get("untouched").is_none(), "{three}");
+}

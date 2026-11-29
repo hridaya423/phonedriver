@@ -416,6 +416,10 @@ pub struct ActionResult {
     /// How many times in a row this same action has settled with no change, from the third time on.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub unchanged_repeats: Option<u32>,
+    /// How many taps in a row, on a Simulator, nothing was drawn after, from the third on, when they were not all the
+    /// same tap (decision D246).
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub untouched: Option<u32>,
     /// The app that was in front crashed during the action.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub crashed: Option<Crashed>,
