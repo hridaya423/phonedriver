@@ -2429,6 +2429,8 @@ The same build on the emulator while its host's disk was busy, where drags moved
 
 **Reopen if.** An agent run shows a look that scrolled where it should not have, a miss that left the screen changed, or text regularly further than 6 drags.
 
+**Amended 2026-11-29: a slider is not something that scrolls.** On the Honor X8 (MagicOS, Android 13) `tap "Dialogs"` from the testbed's form, with the keyboard up, took the `Brightness` slider for the largest element that scrolls down: an Android `SeekBar` names `scroll_fwd` and `scroll_back` for a step of its value. Both drags went down on the slider's middle and set it from 70% to 50% (the testbed logged `{"ev":"form","field":"Brightness","value":5}`), and they spent the look's drags, so the row of tabs was never looked along to the left and the tap answered `no element matches`. A slider's scroll actions are now dropped when the tree is read (`raw.rs`), so a look, a `scroll` and the hint's `scroll` never pick one; the snapshot already showed no arrow on a slider. After the fix the same tap answered `ok scrolled right to the end and left 1 time, then tapped @e33 "Dialogs"` and the log held `{"ev":"tab","name":"dialogs"}` and nothing else. The emulator showed none of it because its form never had a keyboard up while a tab was looked for; the slider was there all along.
+
 ## D141. The no-install tier reads which way up the device is, and maps frames and touches by it (2026-11-27)
 
 **Question.** The CoreDevice tier turned every frame a quarter turn clockwise and sent touches as a fraction of the screen. That is right for an iPad held the usual way up and wrong for an iPhone, and for either on its side. What tells it?
