@@ -20,7 +20,10 @@ use crate::dtx::{self, Message};
 pub const SERVICE: &str = "com.apple.accessibility.axAuditDaemon.remoteAXService";
 
 const FIRST_ANSWER_WITHIN: Duration = Duration::from_secs(5);
-const ANSWER_WITHIN: Duration = Duration::from_secs(2);
+/// The device answers nothing while it builds a pushed tree. Pinky's 2 s failed every read of an iPhone 13 Pro Max's
+/// App Library (iOS 27.0.1, 2026-11-29), whose pushed tree with its icons is 2.7 MB; Pinky saw such stalls last 1 to
+/// 4 s.
+const ANSWER_WITHIN: Duration = Duration::from_secs(5);
 /// What Xcode answers when the device asks for the host's version.
 const HOST_API_VERSION: u64 = 7;
 const MOST_ELEMENTS: usize = 400;
@@ -87,13 +90,18 @@ pub struct Walked {
 pub struct Session<S> {
     stream: S,
     sent: u32,
+    answering: bool,
 }
 
 impl<S: AsyncRead + AsyncWrite + Unpin> Session<S> {
     /// Greets the service and turns the device's accessibility runtime on for this connection, without which no
     /// request is answered. Nothing on the device shows it.
     pub async fn open(stream: S) -> std::io::Result<Session<S>> {
-        let mut session = Session { stream, sent: 0 };
+        let mut session = Session {
+            stream,
+            sent: 0,
+            answering: false,
+        };
         let capabilities = Plain::Dictionary(vec![
             ("com.apple.private.DTXBlockCompression", Plain::Int(2)),
             ("com.apple.private.DTXConnection", Plain::Int(1)),
@@ -176,6 +184,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Session<S> {
         parameters: Option<&Plain<'_>>,
     ) -> std::io::Result<Response> {
         let request = axp::request(kind, attribute, about, parameters);
+        self.answering = true;
         self.call(
             "processDataFromHost:",
             vec![axp::archive(&Plain::Data(request))],
@@ -201,9 +210,17 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Session<S> {
                 }
             }
         };
-        tokio::time::timeout(ANSWER_WITHIN, answered)
+        let answer = tokio::time::timeout(ANSWER_WITHIN, answered)
             .await
-            .map_err(|_| silent("did not answer a request"))?
+            .map_err(|_| silent("did not answer a request"))??;
+        self.answering = false;
+        Ok(answer)
+    }
+
+    /// Whether a request was given up before its answer was read whole: the rest of that answer is still on the way,
+    /// and would be read as the next one's.
+    pub fn interrupted(&self) -> bool {
+        self.answering
     }
 
     /// The element of the app in front.
@@ -457,10 +474,73 @@ impl<'a> Read<'a> {
     }
 }
 
+/// The keyboard as Settings showed it on an iPhone 13 Pro Max (iOS 27.0.1, 2026-11-29): its keys are the app's own
+/// elements, typed as keys and framed in screen points, and the view that hosts them (trait bit 34) comes after them.
+/// The walk is put in the order the runner gives: that view first, as the keyboard, holding the keys and whatever else
+/// lies on it. Returns the new walk and the keyboard's place in it.
+fn keyboard_after_keys(walked: &Walked) -> Option<(Walked, usize)> {
+    let read: Vec<Read> = walked.nodes.iter().map(Read::of).collect();
+    let home = walked.root.pid;
+    let siblings_on = |host: usize| -> Vec<usize> {
+        let [x, y, w, h] = read[host].frame;
+        let parent = walked.nodes[host].parent;
+        (0..read.len())
+            .filter(|&j| j != host && walked.nodes[j].parent == parent)
+            .filter(|&j| {
+                let [jx, jy, jw, jh] = read[j].frame;
+                let (cx, cy) = (jx + jw / 2.0, jy + jh / 2.0);
+                cx >= x && cx <= x + w && cy >= y && cy <= y + h
+            })
+            .collect()
+    };
+    let (host, on_it) = (0..read.len())
+        .filter(|&i| walked.nodes[i].element.pid == home && read[i].traits() & TRAIT_HOST != 0)
+        .map(|i| (i, siblings_on(i)))
+        .find(|(_, on_it)| {
+            on_it.iter().filter(|&&j| read[j].kind == "Key").count() >= KEYBOARD_KEYS
+        })?;
+    let mut order: Vec<usize> = (0..read.len()).filter(|&j| j != host).collect();
+    let at = order
+        .iter()
+        .position(|&j| j == on_it[0] || j > host)
+        .unwrap_or(order.len());
+    order.insert(at, host);
+    let mut moved = vec![0; read.len()];
+    for (new, &old) in order.iter().enumerate() {
+        moved[old] = new;
+    }
+    let nodes = order
+        .iter()
+        .map(|&old| {
+            let node = &walked.nodes[old];
+            Node {
+                parent: if on_it.contains(&old) {
+                    Some(moved[host])
+                } else {
+                    node.parent.map(|p| moved[p])
+                },
+                element: node.element,
+                attributes: node.attributes.clone(),
+            }
+        })
+        .collect();
+    let walk = Walked {
+        root: walked.root,
+        nodes,
+        partial: walked.partial,
+    };
+    Some((walk, moved[host]))
+}
+
 /// The walked elements as the nodes of a runner snapshot (protocol section 3), so both tiers go through the same
 /// mapping. Frames are upright screen points already. A status bar item (`skip_status_bar`, for SpringBoard read
 /// beside an app) is left out with what is under it.
 pub fn nodes(walked: &Walked, screen: Size, skip_status_bar: bool) -> Vec<Value> {
+    let adopted = keyboard_after_keys(walked);
+    let (walked, keyboard_at) = match &adopted {
+        Some((walk, at)) => (walk, Some(*at)),
+        None => (walked, None),
+    };
     let read: Vec<Read> = walked.nodes.iter().map(Read::of).collect();
     let home = walked.root.pid;
     let mut keys: HashMap<u64, usize> = HashMap::new();
@@ -500,7 +580,7 @@ pub fn nodes(walked: &Walked, screen: Size, skip_status_bar: bool) -> Vec<Value>
         let [x, y, w, h] = r.frame;
         let (x, y) = (x + dx, y + dy);
         let kind = match r.kind {
-            _ if hosts_keyboard[i] => "Keyboard",
+            _ if hosts_keyboard[i] || keyboard_at == Some(i) => "Keyboard",
             "StaticText" if keyboard(node.element.pid) && r.one_character() => "Key",
             kind => kind,
         };
@@ -666,6 +746,8 @@ mod tests {
         pushes: bool,
         /// Stops answering requests of this type.
         deaf_to: Option<u64>,
+        /// Answers each request this long late, as the device does while it builds a pushed tree.
+        building: Option<Duration>,
         heard: Arc<Mutex<Vec<String>>>,
     }
 
@@ -726,6 +808,9 @@ mod tests {
                         note(format!("request {named} {about:?} {parameters}"));
                         if self.deaf_to == Some(kind) {
                             continue;
+                        }
+                        if let Some(building) = self.building {
+                            tokio::time::sleep(building).await;
                         }
                         if self.pushes {
                             sent += 1;
@@ -950,7 +1035,31 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn a_request_with_no_answer_in_two_seconds_fails() {
+    async fn a_request_answered_late_while_the_device_builds_a_pushed_tree_is_read() {
+        let mut phone = settings();
+        phone.building = Some(Duration::from_secs(3));
+        let (stream, _) = phone.start();
+        let mut session = Session::open(stream).await.unwrap();
+        let app = session.front().await.unwrap();
+        let walked = session.walk(app, far()).await.unwrap();
+        assert_eq!(walked.nodes.len(), 4);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_request_given_up_before_its_answer_leaves_the_session_interrupted() {
+        let mut phone = settings();
+        phone.building = Some(Duration::from_secs(1));
+        let (stream, _) = phone.start();
+        let mut session = Session::open(stream).await.unwrap();
+        assert_eq!(session.front().await.unwrap(), APP);
+        assert!(!session.interrupted());
+        let given_up = tokio::time::timeout(Duration::from_millis(100), session.front()).await;
+        assert!(given_up.is_err());
+        assert!(session.interrupted());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_request_with_no_answer_in_five_seconds_fails() {
         let mut phone = settings();
         phone.deaf_to = Some(ATTRIBUTES);
         let (stream, _) = phone.start();
@@ -1216,6 +1325,75 @@ mod tests {
             json!({"p": 1, "cls": "XCUIElementTypeKey", "b": [43.0, 570.0, 78.0, 612.0], "f": "vVe", "text": "w", "a": ["tap"]})
         );
         assert_eq!(made.len(), 12);
+    }
+
+    #[test]
+    fn keys_of_the_app_s_own_with_their_host_after_them_read_as_one_keyboard() {
+        let mut tree = vec![
+            (
+                APP,
+                None,
+                vec![(61, Sent::Int(1)), (21, rect(0.0, 0.0, 375.0, 812.0))],
+            ),
+            (
+                el(2),
+                Some(0),
+                vec![
+                    (61, Sent::Int(45)),
+                    (33, text("Search")),
+                    (21, rect(8.0, 463.0, 299.0, 28.0)),
+                ],
+            ),
+        ];
+        for (n, letter) in "QWERTYUIOP".chars().enumerate() {
+            tree.push((
+                el(10 + n as u64),
+                Some(0),
+                vec![
+                    (61, Sent::Int(20)),
+                    (77, Sent::Int(8_589_934_640)),
+                    (33, Sent::Text(letter.to_string())),
+                    (21, rect(5.0 + 37.0 * n as f64, 535.0, 36.0, 54.0)),
+                ],
+            ));
+        }
+        tree.push((
+            el(30),
+            Some(0),
+            vec![
+                (61, Sent::Int(0)),
+                (45, Sent::Int(4)),
+                (77, Sent::Int(25_769_803_776)),
+                (21, rect(0.0, 528.0, 375.0, 284.0)),
+            ],
+        ));
+        tree.push((
+            el(31),
+            Some(0),
+            vec![
+                (61, Sent::Int(9)),
+                (33, text("Dictate")),
+                (21, rect(308.2, 748.9, 59.4, 60.0)),
+            ],
+        ));
+        let made = nodes(&walked(tree), Size { w: 375.0, h: 812.0 }, false);
+        let classes: Vec<&str> = made.iter().map(|n| n["cls"].as_str().unwrap()).collect();
+        assert_eq!(classes[2], "XCUIElementTypeKeyboard", "{classes:?}");
+        assert_eq!(made[2]["b"], json!([0.0, 528.0, 375.0, 812.0]));
+        assert_eq!(made[3]["cls"], "XCUIElementTypeKey");
+        assert_eq!(made[3]["p"], 2, "the keys are the keyboard's");
+        assert_eq!(
+            made[3]["b"],
+            json!([5.0, 535.0, 41.0, 589.0]),
+            "framed as they came"
+        );
+        assert_eq!(made.last().unwrap()["p"], 2, "and so is Dictate, inside it");
+        assert_eq!(made[1]["p"], 0, "the search field is not");
+
+        let tree =
+            crate::map::raw_tree(&json!({"nodes": made}), Size { w: 375.0, h: 812.0 }).unwrap();
+        assert!(tree.windows.iter().any(|w| w.kind == "input_method"));
+        assert!(tree.nodes.iter().all(|n| n.class != "XCUIElementTypeKey"));
     }
 
     #[test]

@@ -2441,7 +2441,7 @@ The same build on the emulator while its host's disk was busy, where drags moved
 
 **Evidence.** `cargo test --locked -p phonedriver-ios --lib -- display touch discovery` on the Mac mini: the reply parses, an external display and the stream's own are left out, a portrait iPhone and a landscape iPad map as Pinky measured, a point off the screen lands on its edge. `phonedriver-video`: a frame turned 1, 2 or 3 quarters has the size and thumbnail of its upright picture.
 
-**Limits.** No device has run this code. Not seen: whether the stream's frame has the panel's size (on the iPad it was 2736 by 2064 for a screen of 2064 by 2752 pixels), an upside-down iPhone, and how soon after a turn the service answers with the new value.
+**Limits.** Run on one iPhone 13 Pro Max (iOS 27.0.1, cable, 2026-11-29) held upright only: the header said 375x812 pt, right for its Display Zoom (`bounds` 1125 by 2436 at 3x, `nativeSize` 1284 by 2778), screenshots were upright, and swipes and 60 taps by ref landed where aimed. The stream's frame is not the panel: it was about 1136 by 2464 for a panel of 1125 by 2436, the picture at the top left with black on the right (11 px) and at the bottom (28 px), so a screenshot is 379x821 with that strip in it, and the motion detector reads the strip as screen. Not fixed yet. Not seen: landscape and upside down (a person has to turn the phone), and how soon after a turn the service answers.
 
 **Reopen if.** A tap on a device lands off the element it was aimed at in any orientation.
 
@@ -2475,7 +2475,7 @@ The same build on the emulator while its host's disk was busy, where drags moved
 
 **Not built.** Reading from the trees the device pushes after a change (Pinky reads those in 32 to 38 ms against 0.2 s and more for a walk, under eight rules for when one can be trusted). Hit tests, actions and setting a value through the service.
 
-**Limits.** Not run against a device, and every number above is Pinky's. A home-screen widget's elements come with frames of their own and are not left out, as Pinky leaves them. A banner is not listed. A permission prompt is listed only if SpringBoard's tree marks it as an alert. While a session is open the device builds a tree of up to 1.7 MB after every change, which is why it closes when idle. One client at a time: Xcode's Device Hub open on the same phone may starve it.
+**Limits.** Run on one iPhone 13 Pro Max (iOS 27.0.1, cable, 2026-11-29; D182 and D183 are what that run changed): Settings' first page read as a tree, rows as buttons with their labels, the search field, a switch; 20 reads on it took 124 ms at the median in the daemon (worst 133 ms); a walk of the testbed's 36 elements about 240 ms (6.7 ms an element); the home screen, the App Library, a folder and the keyboard read too; 60 of 60 taps by ref were in the testbed's log. A tap's whole reply took 1.66 s at the median, because it reads three times (the ref, settling, the result). The waiting times are Pinky's except the answer's, now 5 s (D182). A home-screen widget's elements come with frames of their own and are not left out, as Pinky leaves them. A banner is not listed. A permission prompt is listed only if SpringBoard's tree marks it as an alert. While a session is open the device builds a tree after every change (2.77 MB for the App Library with its icons on the iPhone), which is why it closes when idle. One client at a time: Xcode's Device Hub open on the same phone may starve it; the Hub was not opened in the run.
 
 **Reopen if.** On a device a read takes over 500 ms at the median on a settled screen, or 20 taps on the testbed do not all land (idea 6's test).
 
@@ -2487,7 +2487,7 @@ The same build on the emulator while its host's disk was busy, where drags moved
 
 **Evidence.** `cargo test --locked -p phonedriver-ios --lib -- pasteboard rax::tests::the_focused` on the Mac mini: a write names its source, held items go back as sent, 26006 is held as not read out and other errors fail, only a pasteboard this client wrote last is its own, and the focused field's value is asked of the app and then of the field.
 
-**Limits.** Not run against a device. Unknown: whether a third-party app's field takes the paste without iOS's "Allow Paste" prompt (Pinky saw none in Apple's apps; phonedriver saw one every time in the testbed on an iPad, with no source named), whether `removeService` brings the on-screen keyboard back as closing the connection did for Pinky, and what a key press now costs with a keyboard made for each call. Reports are still stamped in nanoseconds where the device counts 24 MHz ticks (Pinky: a 12 ms press read as held); idevice's keyboard report takes no timestamp. iOS's smart insert can add a space beside a word; it is not removed. A restore that fails leaves the pasted text on the clipboard.
+**Limits.** Run once on an iPhone 13 Pro Max (iOS 27.0.1, 2026-11-29) in Settings' search field: `type wifi` pasted nothing and no "Allow Paste" prompt showed; the reply said `NOT verified`, the clipboard read `mine` again afterwards, and the Mac's clipboard was not replaced. Why the Command-V did not paste is not known. Keys one at a time do work: `type --mode keys "Hello World"` gave exactly `Hello World`, verified, with no doubled letter and no latched Shift, so the nanosecond stamps did no harm there. The on-screen keyboard was still shown after each `type`. Unknown: whether a third-party app's field takes the paste without iOS's "Allow Paste" prompt (Pinky saw none in Apple's apps; phonedriver saw one every time in the testbed on an iPad, with no source named), whether `removeService` brings the on-screen keyboard back as closing the connection did for Pinky, and what a key press now costs with a keyboard made for each call. Reports are still stamped in nanoseconds where the device counts 24 MHz ticks (Pinky: a 12 ms press read as held); idevice's keyboard report takes no timestamp. iOS's smart insert can add a space beside a word; it is not removed. A restore that fails leaves the pasted text on the clipboard.
 
 **Reopen if.** The device run shows the prompt in third-party fields with the source named.
 
@@ -2986,6 +2986,47 @@ The model never sees what the page showed: after an allow the reply is the tap's
 
 **Reopen if.** A client that declares elicitation and hides it is common enough to ask both places.
 
+
+## D182. The no-install tier keeps reading when a device service stalls (2026-11-29)
+
+**Question.** The first run of D141 to D145 on a device (the test iPhone, iPhone 13 Pro Max, iOS 27.0.1, on the cable) gave reads that never came back, App Library reads that always failed, and reads that came back empty. What did the device do?
+
+**Decision.** Four things, each seen on the phone.
+
+1. **The app service can go silent.** `listapps` went unanswered for over 45 minutes, and Xcode's `devicectl device info apps` and `info processes` hung with it, while the accessibility service, the stream and touch worked. phonedriver held one app-service connection behind one lock, and the actor asks for the app list when it connects, so that call held the lock forever and every tree read waited on it to learn the app in front. Each request is now bounded at 5 s, dialling included (`Quiet` in `coredevice.rs`, `APPS_WITHIN`); a failed request drops its connection; a silent one drops it too, since its late answer would be read as the next one's, and leaves the service alone for 30 s, doubling with each silence in a row up to 8 minutes. While it is silent a read names no app in front and reads no SpringBoard alert, and `launch` and `apps` say: `the device's app service is not answering, so apps cannot be listed or launched by name; open an app by tapping its icon on the home screen`.
+2. **An answer may take more than 2 s.** The device answers nothing while it builds a pushed tree, and the App Library's is 2.77 MB with its icons: three reads in a row failed at 2,011 to 2,023 ms. `ANSWER_WITHIN` is 5 s, the first answer's. Pinky saw such stalls last 1 to 4 s.
+3. **A read the caller drops leaves half an answer.** The settle loop starts a tree read and drops it when it no longer needs it; dropped inside a message, the next read began mid-message and failed with `DTX: not a message header`, which ended the session for 30 s. A session now marks a request from its sending until its answer is read whole (`Session::interrupted`), and one with a request left unanswered is opened again before the next read.
+4. **The walk's time began before it.** The 4 s budget was set before the session opened and the app was looked up, so a 5 s wait on the app service left the walk none: `walked 0 partial=true in 12µs`, a reply with no elements, and taps refused with `@e93 is no longer on screen`. The budget now starts at the walk.
+
+**Evidence.** `cargo test --locked -p phonedriver-ios --lib -- coredevice rax` on the Mac mini: a silent service is given up on after 5 s and not asked again at once, a failed request dials again, the time alone doubles (30, 60, 120, 240, 480, 480 s), an answer 3 s late is read, a request given up leaves the session interrupted. On the phone: a tree read with the app service silent (first read 5.75 s, then 0.19 s); App Library reads of 0.38 to 0.45 s; 60 of 60 taps in the testbed's log with no empty read.
+
+**Limits.** Why the app service went silent is not known. Icons with a cloud on the phone's home screen (apps offloaded or waiting) are the one lead; nothing was done to the phone to find out. While it stays silent a read costs 5 s more once each back-off, at most every 8 minutes. One session reopened after a dropped read asks the device for a new tree, which costs about a second on a screen of icons.
+
+**Reopen if.** A device answers a request after more than 5 s, or the app service is silent on a phone with nothing waiting to install.
+
+## D183. Keys that are the app's own elements read as one keyboard (2026-11-29)
+
+**Question.** D143 placed a keyboard's keys by the view that hosts them, from another process, as Pinky saw. On the iPhone 13 Pro Max (iOS 27.0.1) Settings' search keyboard came otherwise: 30 keys of the app's own process, typed Key (automation type 20) with screen frames, and the host view (trait bit 34, frame 0, 528, 375 by 284) after them. No keyboard was found: the reply had no `keyboard shown`, and each key was a button.
+
+**Decision.** `keyboard_after_keys` in `rax.rs`: a view of the app's own with trait bit 34 that has at least 8 keys among the elements beside it whose centres lie on it is moved in front of them, as the keyboard, and those elements (Dictate and the globe key too) become its children. The map then makes the input-method window and folds the keys into it, as for the runner.
+
+**Evidence.** `rax::tests::keys_of_the_app_s_own_with_their_host_after_them_read_as_one_keyboard` failed first (`XCUIElementTypeKey` where the keyboard should be), then passed with the 196 other tests of `phonedriver-ios`. On the phone: `keyboard shown`, `@e11 searchbox "Search" focused`, and the marks on the screenshot on the search field and its buttons.
+
+**Limits.** One keyboard in one app seen. The other layout (keys of another process, host before them) is kept as it was and was not seen on this phone.
+
+**Reopen if.** A keyboard on iOS 27 reads as buttons again.
+
+## D184. The daemon's worker threads get a 16 MB stack (2026-11-29)
+
+**Question.** A debug build's daemon died with `thread 'tokio-rt-worker' has overflowed its stack` on an iPhone driven with nothing installed: once on `press home`, once in a tap, once more in each of two runs of 20 taps under lldb. Is something recursing?
+
+**Decision.** No recursion was found: the overflowing frame was the stack probe of idevice's `Http2Client::send_inner`, an XPC send at the bottom of the actor's poll, and lldb could not unwind past it. Tokio gives each worker 2 MiB; `run_daemon` now asks for 16 MiB (`DAEMON_WORKER_STACK`), the size commit `4c9cc4fa` gave the main thread for the same reason (a debug build overflowed Windows' 1 MB). The memory is reserved, not used, until a thread needs it.
+
+**Evidence.** Before: 3 crashes in about 100 taps and presses on the test iPhone (iPhone 13 Pro Max, iOS 27.0.1). After: 60 taps by ref on the testbed and every later call of the device run, no crash; the testbed's log holds the 60 taps in order.
+
+**Limits.** A release build was not run on the phone, so whether it overflowed 2 MiB is not known. No test reproduces the overflow off a device.
+
+**Reopen if.** A release daemon overflows, or a debug one does with 16 MiB.
 
 ## D186. A tap through simio holds the finger down 30 ms, so a switch takes it (2026-11-29)
 

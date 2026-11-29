@@ -6,7 +6,6 @@ use std::sync::atomic::{AtomicU8, AtomicU32, Ordering};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use idevice::ReadWrite;
 use idevice::core_device::KeyboardUsage;
 use idevice::core_device::{
     AppServiceClient, ButtonState, CallInfoBlob, DisplayServiceClient, IndigoHidClient,
@@ -15,6 +14,7 @@ use idevice::core_device::{
     build_screen_video_offer, build_start_audio_parameters, build_start_video_parameters, is_rtcp,
 };
 use idevice::tcp::handle::UdpSocketHandle;
+use idevice::{IdeviceError, ReadWrite};
 use phonedriver_core::device::{
     App, AppId, Button, Capabilities, ClipboardOp, Device, DeviceEvent, DeviceInfo, FrameRef,
     Gesture, Image, ImageFormat, Key, Quality, Result, TextInput, Url,
@@ -70,6 +70,16 @@ const PASTE_SHOWS_WITHIN: Duration = Duration::from_millis(1500);
 const PASTE_UNSEEN_WAIT: Duration = Duration::from_millis(500);
 const PASTE_LOOK_EVERY: Duration = Duration::from_millis(100);
 const SPRINGBOARD: &str = "/SpringBoard.app/SpringBoard";
+/// What a request to the app service may take, dialling included. Healthy, a process list took 0.1 to 0.4 s on an
+/// iPhone 13 Pro Max (iOS 27.0.1, 2026-11-29); on the same phone `listapps` went unanswered for minutes, Xcode's
+/// `devicectl device info apps` with it, and every request after it waited in the same queue.
+const APPS_WITHIN: Duration = Duration::from_secs(5);
+/// After a request went unanswered the app service is left alone this long, as the accessibility service is, and
+/// twice as long after each further one in a row, up to `APPS_LONGEST_ALONE`: on that iPhone it stayed silent for
+/// over 45 minutes, and each try costs a read `APPS_WITHIN`.
+const APPS_RETRY_AFTER: Duration = TREE_RETRY_AFTER;
+const APPS_LONGEST_ALONE: Duration = Duration::from_secs(480);
+const APP_SERVICE: &str = "com.apple.coredevice.appservice";
 
 /// A gesture is sent in the frame of a display that was read no longer ago than this: an iPad turns its home
 /// screen too, and a tap mapped for the other way up lands somewhere else.
@@ -116,6 +126,80 @@ impl Reader {
     }
 }
 
+/// The connection to a service that can go silent, made when first needed.
+struct Quiet<C> {
+    client: Option<C>,
+    silent_since: Option<Instant>,
+    /// Requests in a row that went unanswered.
+    silences: u32,
+}
+
+/// Why a request to a `Quiet` service gave nothing.
+#[derive(Debug, PartialEq)]
+enum Unanswered<E> {
+    /// It did not answer in time now, or did not a little while ago and is left alone.
+    Silent,
+    Failed(E),
+}
+
+impl<C> Quiet<C> {
+    fn new() -> Quiet<C> {
+        Quiet {
+            client: None,
+            silent_since: None,
+            silences: 0,
+        }
+    }
+
+    /// Asks `call` of the connection, dialled first when there is none, and gives up after `within`. A request that
+    /// failed drops the connection; one that went unanswered drops it too, since its late answer would be read as the
+    /// next one's, and the service is left alone for a while.
+    async fn ask<T, E, Fut>(
+        &mut self,
+        within: Duration,
+        dial: impl Future<Output = std::result::Result<C, E>>,
+        call: impl FnOnce(C) -> Fut,
+    ) -> std::result::Result<T, Unanswered<E>>
+    where
+        Fut: Future<Output = (C, std::result::Result<T, E>)>,
+    {
+        let left_alone = APPS_RETRY_AFTER
+            .saturating_mul(1 << self.silences.saturating_sub(1).min(16))
+            .min(APPS_LONGEST_ALONE);
+        if self
+            .silent_since
+            .is_some_and(|at| at.elapsed() < left_alone)
+        {
+            return Err(Unanswered::Silent);
+        }
+        let held = self.client.take();
+        let asked = async {
+            let client = match held {
+                Some(client) => client,
+                None => dial.await.map_err(Unanswered::Failed)?,
+            };
+            match call(client).await {
+                (client, Ok(answer)) => Ok((client, answer)),
+                (_, Err(e)) => Err(Unanswered::Failed(e)),
+            }
+        };
+        match tokio::time::timeout(within, asked).await {
+            Ok(Ok((client, answer))) => {
+                self.client = Some(client);
+                self.silent_since = None;
+                self.silences = 0;
+                Ok(answer)
+            }
+            Ok(Err(e)) => Err(e),
+            Err(_) => {
+                self.silent_since = Some(Instant::now());
+                self.silences = self.silences.saturating_add(1);
+                Err(Unanswered::Silent)
+            }
+        }
+    }
+}
+
 pub struct CoreDevice {
     info: DeviceInfo,
     reader: Arc<Mutex<Reader>>,
@@ -128,7 +212,7 @@ pub struct CoreDevice {
     keyboard: Mutex<Keyboard>,
     indigo: Mutex<IndigoHidClient<Socket>>,
     pasteboard: Mutex<Option<Pasteboard<Socket>>>,
-    apps: Mutex<AppServiceClient<Socket>>,
+    apps: Mutex<Quiet<AppServiceClient<Socket>>>,
     events: broadcast::Sender<DeviceEvent>,
     ended: watch::Receiver<bool>,
     tasks: Vec<JoinHandle<()>>,
@@ -252,9 +336,6 @@ impl CoreDevice {
         let indigo = transport::rsd_client::<IndigoHidClient<Socket>>(adapter, rsd)
             .await
             .map_err(lost)?;
-        let apps = transport::rsd_client::<AppServiceClient<Socket>>(adapter, rsd)
-            .await
-            .map_err(lost)?;
 
         let stream = transport::rsd_stream(adapter, rsd, display::SERVICE)
             .await
@@ -371,7 +452,7 @@ impl CoreDevice {
             keyboard: Mutex::new(Keyboard { service: None }),
             indigo: Mutex::new(indigo),
             pasteboard: Mutex::new(None),
-            apps: Mutex::new(apps),
+            apps: Mutex::new(Quiet::new()),
             events,
             ended,
             tasks,
@@ -463,13 +544,19 @@ impl CoreDevice {
     }
 
     /// The open accessibility session, opened now when there is none and the service has not just failed. It rides
-    /// the tunnel the stream is on: a second tunnel stopped the stream's frames (seen 2026-11-06 on an iPad).
+    /// the tunnel the stream is on: a second tunnel stopped the stream's frames (seen 2026-11-06 on an iPad). A
+    /// session whose last request was given up before its answer is opened again: the settle loop drops a read it
+    /// no longer needs, and the rest of that answer read as the next message ended the session with "not a message
+    /// header" (iPhone 13 Pro Max, 2026-11-29).
     async fn session<'a>(&self, reader: &'a mut Reader) -> Option<&'a mut rax::Session<Socket>> {
         if reader
             .failed
             .is_some_and(|at| at.elapsed() < TREE_RETRY_AFTER)
         {
             return None;
+        }
+        if reader.session.as_ref().is_some_and(|s| s.interrupted()) {
+            reader.session = None;
         }
         if reader.session.is_none() {
             let mut adapter = self.tunnel.adapter.clone();
@@ -491,11 +578,22 @@ impl CoreDevice {
         if reader.bundles.contains_key(&pid) && reader.springboard.is_some() {
             return;
         }
-        let mut apps = self.apps.lock().await;
-        let (Ok(processes), Ok(listed)) = (
-            apps.list_processes().await,
-            apps.list_apps(true, true, true, true, true).await,
-        ) else {
+        let Ok(processes) = self
+            .on_apps(|mut apps| async move {
+                let answer = apps.list_processes().await;
+                (apps, answer)
+            })
+            .await
+        else {
+            return;
+        };
+        let Ok(listed) = self
+            .on_apps(|mut apps| async move {
+                let answer = apps.list_apps(true, true, true, true, true).await;
+                (apps, answer)
+            })
+            .await
+        else {
             return;
         };
         let folders: Vec<(String, String)> = listed
@@ -526,7 +624,6 @@ impl CoreDevice {
     /// A snapshot as the runner replies with one: the app in front, and what SpringBoard shows over it as alerts.
     async fn read_elements(&self, screen: Size) -> Option<serde_json::Value> {
         let mut reader = self.reader.lock().await;
-        let until = std::time::Instant::now() + self.tree_within;
         let session = self.session(&mut reader).await?;
         let Ok(front) = session.front().await else {
             reader.fail();
@@ -535,6 +632,7 @@ impl CoreDevice {
         self.learn(&mut reader, front.pid).await;
         let springboard = reader.springboard.filter(|pid| *pid != front.pid);
         let session = reader.session.as_mut()?;
+        let until = std::time::Instant::now() + self.tree_within;
         let read = async {
             let app = session.walk(front, until).await?;
             let mut reply = serde_json::json!({ "nodes": rax::nodes(&app, screen, false) });
@@ -559,6 +657,34 @@ impl CoreDevice {
                 reader.fail();
                 None
             }
+        }
+    }
+
+    /// A request to the app service, bounded by `APPS_WITHIN`.
+    async fn on_apps<T, Fut>(&self, call: impl FnOnce(AppServiceClient<Socket>) -> Fut) -> Result<T>
+    where
+        Fut: Future<
+            Output = (
+                AppServiceClient<Socket>,
+                std::result::Result<T, IdeviceError>,
+            ),
+        >,
+    {
+        let mut adapter = self.tunnel.adapter.clone();
+        let dial = async {
+            let stream = transport::rsd_stream(&mut adapter, &self.tunnel.rsd, APP_SERVICE).await?;
+            AppServiceClient::new(stream).await
+        };
+        match self.apps.lock().await.ask(APPS_WITHIN, dial, call).await {
+            Ok(answer) => Ok(answer),
+            Err(Unanswered::Failed(e)) => Err(transport::classify(&self.info.id, &e)),
+            Err(Unanswered::Silent) => Err(Error::Transport {
+                detail: format!(
+                    "{}: the device's app service is not answering, so apps cannot be listed or launched by name; \
+                     open an app by tapping its icon on the home screen",
+                    self.info.id
+                ),
+            }),
         }
     }
 
@@ -926,12 +1052,11 @@ impl Device for CoreDevice {
 
     async fn apps(&self) -> Result<Vec<App>> {
         let listed = self
-            .apps
-            .lock()
-            .await
-            .list_apps(false, true, false, false, true)
-            .await
-            .map_err(|e| transport::classify(&self.info.id, &e))?;
+            .on_apps(|mut apps| async move {
+                let answer = apps.list_apps(false, true, false, false, true).await;
+                (apps, answer)
+            })
+            .await?;
         let mut apps: Vec<App> = listed
             .into_iter()
             .map(|a| App {
@@ -945,12 +1070,14 @@ impl Device for CoreDevice {
     }
 
     async fn launch(&self, app: &AppId, _fresh: bool) -> Result<()> {
-        self.apps
-            .lock()
-            .await
-            .launch_application(app.0.clone(), &[], false, false, None, None, None)
-            .await
-            .map_err(|e| transport::classify(&self.info.id, &e))?;
+        let bundle = app.0.clone();
+        self.on_apps(|mut apps| async move {
+            let answer = apps
+                .launch_application(bundle, &[], false, false, None, None, None)
+                .await;
+            (apps, answer)
+        })
+        .await?;
         Ok(())
     }
 
@@ -969,5 +1096,109 @@ impl Device for CoreDevice {
         reader.used = Instant::now();
         self.learn(&mut reader, front.pid).await;
         Ok(reader.bundles.get(&front.pid).cloned().flatten().map(AppId))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    async fn answers(n: u32) -> (u32, std::result::Result<u32, &'static str>) {
+        (n, Ok(n))
+    }
+
+    async fn never(n: u32) -> (u32, std::result::Result<u32, &'static str>) {
+        std::future::pending::<()>().await;
+        (n, Ok(n))
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_service_that_goes_silent_is_given_up_on_and_left_alone_for_a_while() {
+        let dials = std::cell::Cell::new(0);
+        let dial = || async {
+            dials.set(dials.get() + 1);
+            Ok::<u32, &str>(dials.get())
+        };
+        let mut apps = Quiet::new();
+        let within = Duration::from_secs(5);
+        assert_eq!(apps.ask(within, dial(), answers).await, Ok(1));
+        assert_eq!(
+            apps.ask(within, dial(), answers).await,
+            Ok(1),
+            "a connection that answered is kept"
+        );
+
+        let started = Instant::now();
+        let asked =
+            tokio::time::timeout(Duration::from_secs(60), apps.ask(within, dial(), never)).await;
+        assert_eq!(
+            asked,
+            Ok(Err(Unanswered::Silent)),
+            "a request that is never answered is given up on"
+        );
+        assert_eq!(started.elapsed(), within);
+
+        let started = Instant::now();
+        assert_eq!(
+            apps.ask(within, dial(), answers).await,
+            Err(Unanswered::Silent)
+        );
+        assert_eq!(
+            started.elapsed(),
+            Duration::ZERO,
+            "a silent service is not asked again at once"
+        );
+        assert_eq!(dials.get(), 1);
+
+        tokio::time::advance(APPS_RETRY_AFTER).await;
+        assert_eq!(
+            apps.ask(within, dial(), answers).await,
+            Ok(2),
+            "later it is asked again, on a new connection, since the late answer would be read as the next one's"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_service_silent_each_time_it_is_asked_is_left_alone_twice_as_long_each_time() {
+        let mut apps = Quiet::new();
+        let within = Duration::from_secs(5);
+        let tried = std::cell::Cell::new(0);
+        let hangs = |n: u32| {
+            tried.set(tried.get() + 1);
+            never(n)
+        };
+        let mut asked_at = Vec::new();
+        while asked_at.len() < 7 {
+            let before = tried.get();
+            let answer = apps.ask(within, async { Ok(1) }, &hangs).await;
+            assert_eq!(answer, Err(Unanswered::Silent));
+            if tried.get() > before {
+                asked_at.push(Instant::now());
+            } else {
+                tokio::time::advance(Duration::from_secs(1)).await;
+            }
+        }
+        let left_alone: Vec<u64> = asked_at
+            .windows(2)
+            .map(|w| (w[1] - w[0] - within).as_secs())
+            .collect();
+        assert_eq!(left_alone, [30, 60, 120, 240, 480, 480]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_request_that_fails_drops_its_connection_and_the_next_dials_again() {
+        let dials = std::cell::Cell::new(0);
+        let dial = || async {
+            dials.set(dials.get() + 1);
+            Ok::<u32, &str>(dials.get())
+        };
+        let fails = |n: u32| async move { (n, Err::<u32, _>("closed")) };
+        let mut apps = Quiet::new();
+        let within = Duration::from_secs(5);
+        assert_eq!(
+            apps.ask(within, dial(), fails).await,
+            Err(Unanswered::Failed("closed"))
+        );
+        assert_eq!(apps.ask(within, dial(), answers).await, Ok(2));
     }
 }
