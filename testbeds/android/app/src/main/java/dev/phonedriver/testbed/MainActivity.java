@@ -22,6 +22,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     };
 
     private FrameLayout content;
+    private View tabs;
     private String current;
     private View panel;
 
@@ -52,6 +53,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             bar.addView(b);
         }
         scroller.addView(bar);
+        tabs = scroller;
         root.addView(scroller, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
@@ -134,6 +136,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         }
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
         content.removeAllViews();
+        tabs.setVisibility(tab.startsWith("edge") ? View.GONE : View.VISIBLE);
         View screen;
         switch (tab) {
             case "text": screen = Screens.text(this); break;
@@ -171,6 +174,10 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             case "form": screen = Forms.screen(this); break;
             case "stubborn": screen = Screens.stubborn(this); break;
             case "icons": screen = Screens.icons(this); break;
+            case "edgeleft": screen = Edges.screen(this, "left"); break;
+            case "edgeright": screen = Edges.screen(this, "right"); break;
+            case "edgetop": screen = Edges.screen(this, "top"); break;
+            case "edgebottom": screen = Edges.screen(this, "bottom"); break;
             case "hollow":
                 screen = new View(this);
                 panel = Screens.hollow(this, content);
