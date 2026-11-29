@@ -33,6 +33,7 @@ pub mod trace;
 pub mod verify;
 pub mod video;
 pub mod watch;
+mod why;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -410,6 +411,7 @@ impl Daemon {
                 let connected = self.view(&id, session, params["attach"] == true).await?;
                 Ok(json!({"device": id, "connected": connected}))
             }
+            "why" => self.why(params).await,
             "watch" => {
                 let secrets = self.secrets.with(Vec::new());
                 let mut recent = self.watchers.recent();
@@ -824,6 +826,7 @@ impl Daemon {
             secrets::hide_value(&mut what, secrets);
             end["what"] = what;
             self.watchers.keep(&end);
+            self.remember(&seen, &end, result, secrets);
         }
         self.watchers.tell(end);
         if watching
@@ -1070,7 +1073,6 @@ impl Daemon {
                 share,
                 display,
                 call,
-                watched: self.watchers.watching(),
                 tell: progress::sink(),
                 reply,
             })

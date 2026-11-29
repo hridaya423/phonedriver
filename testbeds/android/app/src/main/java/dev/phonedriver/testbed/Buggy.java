@@ -103,6 +103,19 @@ final class Buggy {
         return root;
     }
 
+    static View feedback(Activity a) {
+        LinearLayout root = column(a);
+        root.addView(line(a, "Send feedback", 22));
+        EditText note = input(a, "What went wrong?", 0);
+        Button send = button(a, "Send", v -> {
+            emit("feedback_send", "chars", note.getText().length());
+            throw new IllegalStateException("planted: the feedback form has no sender");
+        });
+        root.addView(note);
+        root.addView(send);
+        return root;
+    }
+
     static View shop(Activity a) {
         LinearLayout root = column(a);
         root.addView(line(a, "Pad thai  $12.00", 22));

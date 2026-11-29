@@ -1,0 +1,710 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<title>phonedriver why</title>
+<style>
+:root {
+  --paper: #efede8;
+  --panel: #fbfaf8;
+  --well: rgba(23, 22, 20, 0.05);
+  --line: rgba(23, 22, 20, 0.09);
+  --line-2: rgba(23, 22, 20, 0.18);
+  --ink: #161513;
+  --ink-2: #4c4943;
+  --ink-3: #6f6b64;
+  --bezel: #1c1c1f;
+  --cast: rgba(40, 30, 20, 0.22);
+  --negative: #c0321e;
+  --negative-wash: #fbe9e5;
+  --negative-line: #f0b8ad;
+  --notice: #8a5200;
+  --notice-wash: #fff3d6;
+  --took: #2a5ae0;
+  --took-wash: rgba(42, 90, 224, 0.14);
+  --curve: #2a5ae0;
+  --quiet: #18804f;
+  --mark: rgba(255, 255, 255, 0.95);
+  --font: system-ui, -apple-system, "Segoe UI Variable Text", "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+  --display: system-ui, -apple-system, "Segoe UI Variable Display", "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+  --mono: ui-monospace, "SF Mono", SFMono-Regular, "Cascadia Mono", "Cascadia Code", Menlo, Consolas, monospace;
+  --t-small: 13px;
+  --t-body: 14px;
+  --t-lead: 16px;
+  --t-title: 20px;
+  --t-head: 28px;
+  --s1: 4px;
+  --s2: 8px;
+  --s3: 12px;
+  --s4: 16px;
+  --s5: 24px;
+  --s6: 32px;
+  --bar: 52px;
+  --corner: 26px;
+  --ease: cubic-bezier(0.23, 1, 0.32, 1);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --paper: #0a0a0b; --panel: #141416; --well: rgba(255, 255, 255, 0.05); --line: rgba(255, 255, 255, 0.08);
+    --line-2: rgba(255, 255, 255, 0.16); --ink: #f4f3ef; --ink-2: #bdbab3; --ink-3: #8f8c85; --bezel: #050506;
+    --cast: rgba(0, 0, 0, 0.6); --negative: #ff8a78; --negative-wash: #2a1310; --negative-line: #6b2a20;
+    --notice: #f2bf5e; --notice-wash: #241a08; --took: #7d9cff; --took-wash: rgba(125, 156, 255, 0.18);
+    --curve: #7d9cff; --quiet: #45d18b;
+  }
+}
+:root[data-theme="dark"] {
+  --paper: #0a0a0b; --panel: #141416; --well: rgba(255, 255, 255, 0.05); --line: rgba(255, 255, 255, 0.08);
+  --line-2: rgba(255, 255, 255, 0.16); --ink: #f4f3ef; --ink-2: #bdbab3; --ink-3: #8f8c85; --bezel: #050506;
+  --cast: rgba(0, 0, 0, 0.6); --negative: #ff8a78; --negative-wash: #2a1310; --negative-line: #6b2a20;
+  --notice: #f2bf5e; --notice-wash: #241a08; --took: #7d9cff; --took-wash: rgba(125, 156, 255, 0.18);
+  --curve: #7d9cff; --quiet: #45d18b;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body {
+  background: var(--paper);
+  color: var(--ink);
+  font: var(--t-body)/1.45 var(--font);
+  -webkit-font-smoothing: antialiased;
+  display: grid;
+  grid-template-rows: var(--bar) auto minmax(0, 1fr) auto;
+  overflow: hidden;
+}
+body > header { grid-row: 1; }
+#alarm { grid-row: 2; }
+main { grid-row: 3; }
+footer { grid-row: 4; }
+code, pre, .mono { font-family: var(--mono); }
+button {
+  font: inherit; color: var(--ink); background: var(--panel); border: 1px solid var(--line-2);
+  border-radius: 999px; padding: 6px 14px; cursor: pointer; white-space: nowrap;
+  transition: background-color 160ms var(--ease), transform 160ms var(--ease);
+}
+button:hover { background: var(--well); }
+button:active { transform: scale(0.97); }
+:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+
+header {
+  display: flex; align-items: center; gap: var(--s4); padding: 0 var(--s5);
+  border-bottom: 1px solid var(--line); min-width: 0;
+}
+.mark { display: flex; align-items: center; gap: var(--s2); font-weight: 600; font-size: 15px; white-space: nowrap; letter-spacing: -0.01em; }
+.mark svg { width: 16px; height: 16px; }
+.mark .word { color: var(--ink-3); font-weight: 400; }
+.ident { color: var(--ink-3); font-size: var(--t-small); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.ident b { color: var(--ink-2); font-weight: 600; }
+.grow { flex: 1; }
+#copy { background: var(--ink); color: var(--paper); border-color: var(--ink); font-weight: 600; }
+#copy:hover { opacity: 0.88; }
+#copy[data-done] { background: var(--quiet); border-color: var(--quiet); color: #fff; }
+
+#alarm { display: none; }
+#alarm[data-on] {
+  display: flex; align-items: center; gap: var(--s4); padding: var(--s3) var(--s5);
+  background: var(--negative-wash); border-bottom: 1px solid var(--negative-line); color: var(--ink);
+}
+#alarm .glyph { flex: none; width: 28px; height: 28px; border-radius: 50%; background: var(--negative); color: var(--paper); display: grid; place-items: center; font-weight: 700; }
+#alarm .what { min-width: 0; }
+#alarm .head { font: 600 var(--t-lead)/1.3 var(--display); }
+#alarm .detail { font: 12.5px/1.4 var(--mono); color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#alarm button { flex: none; border-color: var(--negative-line); background: transparent; }
+
+main {
+  display: grid; grid-template-columns: minmax(300px, 0.9fr) minmax(280px, 0.85fr) minmax(380px, 1.05fr);
+  grid-template-rows: minmax(0, 1fr);
+  min-height: 0;
+}
+#stage { position: relative; display: grid; place-items: center; padding: var(--s5) var(--s4) var(--s5) var(--s5); min-height: 0; }
+.phone {
+  position: absolute; top: var(--s5); bottom: var(--s5); left: 50%; transform: translateX(-50%);
+  aspect-ratio: var(--aspect, 0.4456); max-width: calc(100% - var(--s5)); border-radius: var(--corner); background: var(--bezel); padding: 9px;
+  box-shadow: 0 30px 60px -28px var(--cast), 0 0 0 1px rgba(255, 255, 255, 0.06) inset;
+}
+.glass { position: relative; width: 100%; height: 100%; border-radius: calc(var(--corner) - 9px); overflow: hidden; background: #000; }
+#screen, #wire, #over { position: absolute; inset: 0; width: 100%; height: 100%; }
+#screen { object-fit: fill; }
+#wire { display: none; }
+.glass[data-wire] #screen { display: none; }
+.glass[data-wire] #wire { display: block; }
+#over { overflow: visible; }
+#over .el { fill: transparent; stroke: rgba(255, 255, 255, 0.0); stroke-width: 1; vector-effect: non-scaling-stroke; }
+#over .el:hover { stroke: var(--mark); fill: rgba(255, 255, 255, 0.08); }
+.glass[data-boxes] #over .el { stroke: rgba(255, 255, 255, 0.55); }
+#over .hit { fill: var(--took-wash); stroke: var(--took); stroke-width: 2.5; vector-effect: non-scaling-stroke; }
+#over .ring { fill: none; stroke: var(--mark); stroke-width: 3; vector-effect: non-scaling-stroke; filter: drop-shadow(0 0 2px rgba(0, 0, 0, 0.7)); }
+#over .dot { fill: var(--took); stroke: var(--mark); stroke-width: 2; vector-effect: non-scaling-stroke; }
+#over .path { fill: none; stroke: var(--took); stroke-width: 4; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+#tip {
+  position: absolute; z-index: 3; pointer-events: none; max-width: 300px; padding: 6px 10px; border-radius: 8px;
+  background: var(--ink); color: var(--paper); font: 12.5px/1.35 var(--mono); opacity: 0; transition: opacity 120ms var(--ease);
+}
+#tip[data-on] { opacity: 1; }
+#novideo { position: absolute; left: 0; right: 0; bottom: 14px; text-align: center; color: rgba(255, 255, 255, 0.72); font-size: 12.5px; display: none; }
+.glass[data-wire] #novideo { display: block; }
+
+#now { padding: var(--s6) var(--s5) var(--s5) var(--s4); display: flex; flex-direction: column; gap: var(--s4); min-height: 0; overflow: auto; }
+.when { color: var(--ink-3); font-size: var(--t-small); display: flex; gap: var(--s2); align-items: baseline; }
+.when b { color: var(--ink-2); font-weight: 600; }
+#what { margin: 0; font: 600 var(--t-head)/1.15 var(--mono); letter-spacing: -0.03em; overflow-wrap: anywhere; }
+#reply { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; }
+#reply li { font: 13.5px/1.45 var(--mono); color: var(--ink-2); overflow-wrap: anywhere; }
+#reply li.bad { color: var(--negative); }
+#reply li.change { color: var(--ink); padding-left: 1.2em; }
+.tags { display: flex; flex-wrap: wrap; gap: 6px; }
+.tag { font-size: 12.5px; padding: 2px 9px; border-radius: 999px; background: var(--well); color: var(--ink-2); }
+.tag.warn { background: var(--notice-wash); color: var(--notice); }
+.tag.bad { background: var(--negative-wash); color: var(--negative); }
+.facts { display: grid; grid-template-columns: auto 1fr; gap: 6px var(--s3); margin: 0; font-size: var(--t-small); }
+.facts dt { color: var(--ink-3); }
+.facts dd { margin: 0; font-family: var(--mono); font-size: 12.5px; color: var(--ink-2); overflow-wrap: anywhere; }
+figure { margin: auto 0 0; padding-top: var(--s4); }
+figcaption { font-size: var(--t-small); color: var(--ink-3); margin-bottom: 6px; display: flex; justify-content: space-between; gap: var(--s2); }
+figcaption b { color: var(--ink-2); font-weight: 600; }
+#settle { width: 100%; height: 120px; display: block; border-radius: 10px; background: var(--well); }
+.legend { font-size: 12px; color: var(--ink-3); margin-top: 6px; line-height: 1.4; }
+
+#story { border-left: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
+.story-head { padding: var(--s5) var(--s5) var(--s3); display: flex; align-items: baseline; gap: var(--s3); }
+.story-head h1 { margin: 0; font: 600 var(--t-title)/1.2 var(--display); letter-spacing: -0.015em; }
+.story-head .count { color: var(--ink-3); font-size: var(--t-small); margin-left: auto; white-space: nowrap; }
+.bugmeta { margin: 0 var(--s5) var(--s3); padding: var(--s3) var(--s4); border-radius: 12px; background: var(--well); font: 12.5px/1.6 var(--mono); color: var(--ink-2); white-space: pre-wrap; overflow-wrap: anywhere; }
+#steps { position: relative; list-style: none; margin: 0; padding: 6px 0 var(--s5); overflow: auto; min-height: 0; flex: 1; -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 18px); mask-image: linear-gradient(to bottom, transparent 0, #000 18px); }
+.step { display: grid; grid-template-columns: 28px 1fr auto; gap: 2px var(--s3); padding: 10px var(--s5); cursor: pointer; border-left: 3px solid transparent; }
+.step:hover { background: var(--well); }
+.step[aria-current] { background: var(--well); border-left-color: var(--took); }
+.step .no { color: var(--ink-3); font: 12.5px/1.6 var(--mono); text-align: right; }
+.step .cmd { font: 600 13.5px/1.5 var(--mono); overflow-wrap: anywhere; }
+.step .ms { color: var(--ink-3); font-size: 12.5px; font-variant-numeric: tabular-nums; text-align: right; }
+.step .out { grid-column: 2 / 4; font: 12.5px/1.45 var(--mono); color: var(--ink-3); overflow-wrap: anywhere; }
+.step .out.bad { color: var(--negative); }
+.step .out.change { color: var(--ink-2); padding-left: 1.2em; }
+.step[data-crash] { background: var(--negative-wash); border-left-color: var(--negative); }
+.step.look .cmd { font-weight: 400; color: var(--ink-3); }
+
+footer { border-top: 1px solid var(--line); padding: var(--s3) var(--s5) var(--s4); display: grid; grid-template-columns: auto 1fr; gap: var(--s4); align-items: center; }
+#play { width: 40px; height: 40px; padding: 0; display: grid; place-items: center; }
+#play svg { width: 14px; height: 14px; }
+#track { position: relative; height: 92px; cursor: pointer; touch-action: none; user-select: none; }
+#lane { position: absolute; left: 0; right: 0; top: 20px; height: 12px; }
+#lane .call { position: absolute; top: 0; height: 12px; border-radius: 4px; background: var(--line-2); min-width: 3px; }
+#lane .call.step { background: var(--ink-3); }
+#lane .call.bad { background: var(--negative); }
+#lane .call[aria-current] { box-shadow: 0 0 0 2px var(--paper), 0 0 0 3.5px var(--took); }
+#lane .n { position: absolute; top: 17px; transform: translateX(-50%); color: var(--ink-3); font: 600 11px/1 var(--mono); white-space: nowrap; }
+#lane .n.bad { color: var(--negative); }
+#curve { position: absolute; left: 0; right: 0; top: 46px; height: 30px; width: 100%; }
+#head { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--took); pointer-events: none; }
+#head::before { content: ""; position: absolute; top: -2px; left: -5px; width: 12px; height: 12px; border-radius: 50%; background: var(--took); }
+#clock { position: absolute; top: 0; transform: translateX(9px); font: 600 12px/1 var(--mono); color: var(--took); white-space: nowrap; pointer-events: none; }
+.ticks { position: absolute; left: 0; right: 0; bottom: 0; height: 14px; color: var(--ink-3); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+.ticks span { position: absolute; transform: translateX(-50%); }
+.ticks span:first-child { transform: none; }
+.ticks span:last-child { transform: translateX(-100%); }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+
+@media (max-width: 1180px) {
+  main { grid-template-columns: minmax(280px, 1fr) minmax(360px, 1.1fr); }
+  #now { grid-column: 1 / 3; grid-row: 2; border-top: 1px solid var(--line); padding: var(--s5); }
+  main { grid-template-rows: minmax(0, 1fr) auto; overflow: auto; }
+}
+@media (max-width: 760px) {
+  body { display: block; overflow: auto; height: auto; }
+  header { height: var(--bar); padding: 0 var(--s4); gap: var(--s3); }
+  .ident { display: none; }
+  #alarm[data-on] { padding: var(--s3) var(--s4); align-items: flex-start; }
+  #alarm button { display: none; }
+  main { display: block; }
+  #stage { height: 62vh; padding: var(--s4); }
+  footer { position: sticky; bottom: 0; background: var(--paper); padding: var(--s2) var(--s4) var(--s3); z-index: 2; }
+  #now { padding: var(--s4); border-top: 1px solid var(--line); }
+  #story { border-left: 0; border-top: 1px solid var(--line); }
+  .story-head { padding: var(--s4) var(--s4) var(--s3); }
+  .bugmeta { margin: 0 var(--s4) var(--s3); }
+  .step { padding: 10px var(--s4); }
+  #what { font-size: 22px; }
+  #lane .n:not(.bad) { display: none; }
+}
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+</head>
+<body>
+<header>
+  <div class="mark" aria-label="phonedriver why">
+    <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="4" y="1.5" width="8" height="13" rx="2" fill="none" stroke="currentColor" stroke-width="1.5"/><circle cx="8" cy="8" r="1.6" fill="currentColor"/></svg>
+    <span>phonedriver <span class="word">why</span></span>
+  </div>
+  <span class="ident" id="ident"></span>
+  <span class="grow"></span>
+  <button type="button" id="copy" title="Copies the device, the app and the numbered steps as plain text">Copy bug report</button>
+</header>
+<section id="alarm" role="alert">
+  <span class="glyph" aria-hidden="true">!</span>
+  <div class="what"><div class="head" id="alarm-head"></div><div class="detail" id="alarm-detail"></div></div>
+  <span class="grow"></span>
+  <button type="button" id="alarm-go">Show the moment</button>
+</section>
+<main>
+  <section id="stage" aria-label="The phone's screen">
+    <div class="phone" id="phone">
+      <div class="glass" id="glass">
+        <canvas id="screen"></canvas>
+        <canvas id="wire"></canvas>
+        <svg id="over" preserveAspectRatio="none" aria-hidden="true"></svg>
+        <div id="novideo">No video was kept; the screen is drawn from what phonedriver read</div>
+      </div>
+    </div>
+    <div id="tip"></div>
+  </section>
+  <section id="now" aria-live="polite">
+    <div class="when"><b id="step-no"></b><span id="step-time"></span></div>
+    <h2 id="what"></h2>
+    <ul id="reply"></ul>
+    <div class="tags" id="tags"></div>
+    <dl class="facts" id="facts"></dl>
+    <figure id="settle-fig">
+      <figcaption><b>How the screen moved</b><span id="settle-say"></span></figcaption>
+      <canvas id="settle"></canvas>
+      <div class="legend">Each bar is a frame phonedriver read and how much of the screen it changed (log scale). Above the dashed line a frame counts as a change; the call replies once the screen has gone quiet.</div>
+    </figure>
+  </section>
+  <section id="story" aria-label="Steps">
+    <div class="story-head"><h1>What happened</h1><span class="count" id="count"></span></div>
+    <div class="bugmeta" id="bugmeta"></div>
+    <ol id="steps"></ol>
+  </section>
+</main>
+<footer>
+  <button type="button" id="play" aria-label="Play"><svg viewBox="0 0 14 14" aria-hidden="true"><path id="play-glyph" d="M3 1.5v11l9-5.5z" fill="currentColor"/></svg></button>
+  <div id="track" role="slider" tabindex="0" aria-label="Time" aria-valuemin="0">
+    <div id="lane"></div>
+    <canvas id="curve"></canvas>
+    <div class="ticks" id="ticks"></div>
+    <div id="head"><span id="clock"></span></div>
+  </div>
+</footer>
+<script id="why-data" type="application/json">/*WHY-DATA*/</script>
+<script>
+"use strict";
+const D = JSON.parse(document.getElementById("why-data").textContent);
+const $ = (id) => document.getElementById(id);
+const calls = D.calls || [];
+const STEPS = new Set(["act", "batch", "wait", "app", "clipboard", "shell", "setting"]);
+const units = D.video ? D.video.units : [];
+const config = D.video && D.video.config ? bytes(D.video.config) : null;
+const start = Math.min(calls.length ? calls[0].t0 : Infinity, units.length ? units[0].t : Infinity, D.now || Infinity);
+const end = Math.max(D.now || 0, calls.length ? calls[calls.length - 1].t1 : 0);
+const span = Math.max(1, end - start);
+let at = end;
+let shownCall = -1;
+let playing = false;
+
+function bytes(b64) {
+  const s = atob(b64);
+  const out = new Uint8Array(s.length);
+  for (let i = 0; i < s.length; i++) out[i] = s.charCodeAt(i);
+  return out;
+}
+function esc(s) {
+  return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+}
+function clock(t) {
+  return new Date(t).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+}
+function secs(ms) {
+  return ms < 1000 ? Math.round(ms) + " ms" : (ms / 1000).toFixed(ms < 10000 ? 1 : 0) + " s";
+}
+function trouble(c) {
+  if (c.crashed) return { head: (c.crashed.app || "The app") + " crashed", detail: c.crashed.what };
+  const alerts = (c.screen && c.screen.alerts) || [];
+  const hung = alerts.find((t) => /isn't responding|keeps stopping|has stopped/.test(t));
+  return hung ? { head: hung, detail: "a system dialog over the app" } : null;
+}
+function sawOf(i) {
+  for (let j = i - 1; j >= 0; j--) if (calls[j].screen) return calls[j].screen;
+  return calls[i] && calls[i].screen;
+}
+function touchesOf(c) {
+  if (c.at) return [c.at];
+  return c.touches || [];
+}
+function touched(screen, p) {
+  if (!screen || !p) return null;
+  let best = null;
+  for (const e of screen.elements) {
+    const [x, y, w, h] = e.b;
+    if (p.x >= x && p.x <= x + w && p.y >= y && p.y <= y + h && w * h > 0 && (!best || w * h < best.b[2] * best.b[3])) best = e;
+  }
+  return best;
+}
+
+/* the header, the alarm, the steps */
+const device = [D.model, D.os].filter(Boolean).join(" · ");
+const app = D.app ? (D.app.name || D.app.id) + (D.build ? " " + D.build : "") : "";
+$("ident").innerHTML = [device && "<b>" + esc(device) + "</b>", esc(D.device || ""), esc(app)].filter(Boolean).join(" · ");
+const stepCalls = calls.filter((c) => STEPS.has(c.method));
+const troubles = calls.map((c, i) => [i, trouble(c)]).filter(([, t]) => t);
+$("count").textContent = secs(span) + " · " + calls.length + (calls.length === 1 ? " call" : " calls") + (troubles.length ? " · " + troubles.length + (troubles.length === 1 ? " crash" : " crashes") : "");
+const report = D.report || "";
+const head = report.split("\n\nSteps")[0];
+$("bugmeta").textContent = head;
+if (troubles.length) {
+  const [i, t] = troubles[0];
+  const n = stepCalls.indexOf(calls[i]) + 1;
+  $("alarm").dataset.on = "";
+  $("alarm-head").textContent = t.head + " during " + (n ? "step " + n + ", " : "") + calls[i].what + ", at " + clock(calls[i].t1);
+  $("alarm-detail").textContent = t.detail;
+  $("alarm-go").onclick = () => watch(i);
+}
+let n = 0;
+const rows = calls.map((c, i) => {
+  const li = document.createElement("li");
+  const step = STEPS.has(c.method);
+  li.className = "step" + (step ? "" : " look");
+  if (trouble(c)) li.dataset.crash = "";
+  const lines = (c.lines || []).filter((l) => !l.startsWith("hint: "));
+  li.innerHTML = '<span class="no">' + (step ? ++n : "") + '</span><span class="cmd">' + esc(c.what || c.method) + '</span><span class="ms">' + secs(c.t1 - c.t0) + "</span>" +
+    (step || !c.ok ? lines.map((l) => '<span class="out' + (l.startsWith("error:") ? " bad" : "") + '">' + esc(l) + "</span>").join("") : "") +
+    (c.changes || []).map((l) => '<span class="out change">' + esc(l) + "</span>").join("");
+  li.onclick = () => watch(i);
+  $("steps").appendChild(li);
+  return li;
+});
+
+/* the timeline */
+const x = (t) => ((t - start) / span) * 100;
+calls.forEach((c, i) => {
+  const b = document.createElement("div");
+  b.className = "call" + (STEPS.has(c.method) ? " step" : "") + (!c.ok || trouble(c) ? " bad" : "");
+  b.style.left = x(c.t0) + "%";
+  b.style.width = Math.max(0.15, x(c.t1) - x(c.t0)) + "%";
+  b.title = c.what;
+  $("lane").appendChild(b);
+  const k = stepCalls.indexOf(c);
+  if (k >= 0 || trouble(c)) {
+    const m = document.createElement("span");
+    m.className = "n" + (trouble(c) ? " bad" : "");
+    m.style.left = (x(c.t0) + x(c.t1)) / 2 + "%";
+    m.textContent = trouble(c) ? (k + 1) + " " + (c.crashed ? "crash" : "not responding") : String(k + 1);
+    $("lane").appendChild(m);
+  }
+});
+const lanes = $("lane").querySelectorAll(".call");
+for (let k = 0; k <= 4; k++) {
+  const s = document.createElement("span");
+  s.style.left = k * 25 + "%";
+  s.textContent = k === 4 ? clock(end) : "−" + secs(span * (1 - k / 4));
+  $("ticks").appendChild(s);
+}
+function sized(cv) {
+  const r = cv.getBoundingClientRect();
+  const dpr = window.devicePixelRatio || 1;
+  cv.width = Math.max(1, Math.round(r.width * dpr));
+  cv.height = Math.max(1, Math.round(r.height * dpr));
+  const g = cv.getContext("2d");
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  return [g, r.width, r.height];
+}
+function css(name) { return getComputedStyle(document.documentElement).getPropertyValue(name).trim(); }
+const TOP = Math.log10(400000);
+function curve(cv, from, to, marks) {
+  const [g, w, h] = sized(cv);
+  const fx = (t) => ((t - from) / (to - from)) * w;
+  const fy = (a) => h - 2 - (Math.log10(1 + a) / TOP) * (h - 6);
+  g.clearRect(0, 0, w, h);
+  const floor = D.first_change_area || 128;
+  g.fillStyle = css("--line-2");
+  g.fillRect(0, h - 2, w, 1);
+  if (marks) {
+    g.strokeStyle = css("--line-2");
+    g.setLineDash([3, 3]);
+    g.beginPath(); g.moveTo(0, fy(floor) + 0.5); g.lineTo(w, fy(floor) + 0.5); g.stroke();
+    g.setLineDash([]);
+  }
+  g.fillStyle = css("--curve");
+  const bar = marks ? 3 : 2;
+  for (const [t, a] of D.frames || []) {
+    if (t < from || t > to || a <= 0) continue;
+    const y = fy(a);
+    g.globalAlpha = a > floor ? 0.9 : 0.35;
+    g.fillRect(fx(t) - bar / 2, y, bar, h - 2 - y);
+  }
+  g.globalAlpha = 1;
+  if (marks) marks(g, fx, h, w);
+}
+
+/* the screen */
+const glass = $("glass");
+const over = $("over");
+const scr = $("screen");
+let decoder = null;
+let fed = -1;
+let gop = -1;
+let want = -1;
+let flushed = false;
+function codecOf(unit) {
+  for (let i = 0; i + 4 < unit.length; i++) {
+    if (unit[i] === 0 && unit[i + 1] === 0 && (unit[i + 2] === 1 || (unit[i + 2] === 0 && unit[i + 3] === 1))) {
+      const j = i + (unit[i + 2] === 1 ? 3 : 4);
+      if ((unit[j] & 31) === 7) {
+        const hex = (v) => v.toString(16).padStart(2, "0");
+        return "avc1." + hex(unit[j + 1]) + hex(unit[j + 2]) + hex(unit[j + 3]);
+      }
+    }
+  }
+  return "avc1.640028";
+}
+function unitAt(t) {
+  let lo = 0, hi = units.length - 1, found = -1;
+  while (lo <= hi) { const m = (lo + hi) >> 1; if (units[m].t <= t) { found = m; lo = m + 1; } else hi = m - 1; }
+  return found;
+}
+function show(t, final) {
+  if (!units.length || typeof VideoDecoder === "undefined" || !config) { wire(); return; }
+  let i = unitAt(t);
+  if (i < 0) i = 0;
+  let k = i;
+  while (k > 0 && !units[k].key) k--;
+  want = i;
+  if (!decoder || k !== gop || fed > i || flushed) {
+    if (decoder && decoder.state !== "closed") decoder.close();
+    decoder = new VideoDecoder({
+      output: (frame) => {
+        if (frame.timestamp <= want) {
+          if (scr.width !== frame.displayWidth || scr.height !== frame.displayHeight) {
+            scr.width = frame.displayWidth; scr.height = frame.displayHeight;
+          }
+          scr.getContext("2d").drawImage(frame, 0, 0);
+          delete glass.dataset.wire;
+        }
+        frame.close();
+      },
+      error: () => { decoder = null; wire(); },
+    });
+    decoder.configure({ codec: codecOf(config), avc: { format: "annexb" }, optimizeForLatency: true });
+    gop = k;
+    fed = k - 1;
+    flushed = false;
+  }
+  for (let j = fed + 1; j <= i; j++) {
+    let data = bytes(units[j].data);
+    if (units[j].key) { const both = new Uint8Array(config.length + data.length); both.set(config, 0); both.set(data, config.length); data = both; }
+    decoder.decode(new EncodedVideoChunk({ type: units[j].key ? "key" : "delta", timestamp: j, data }));
+    fed = j;
+  }
+  if (final) {
+    flushed = true;
+    decoder.flush().catch(() => {});
+  }
+}
+function wire() {
+  glass.dataset.wire = "";
+  const c = callAt(at);
+  const s = c >= 0 ? sawOf(c) || calls[c].screen : null;
+  const cv = $("wire");
+  const [g, w, h] = sized(cv);
+  g.fillStyle = "#101012"; g.fillRect(0, 0, w, h);
+  if (!s) return;
+  const k = w / s.w;
+  g.font = "11px " + css("--font");
+  g.textBaseline = "top";
+  for (const e of s.elements) {
+    const [ex, ey, ew, eh] = e.b.map((v) => v * k);
+    if (ew * eh < 4) continue;
+    g.strokeStyle = "rgba(255,255,255,0.16)";
+    g.strokeRect(ex + 0.5, ey + 0.5, ew - 1, eh - 1);
+    const label = (e.line.match(/"([^"]*)"/) || [])[1];
+    if (label && eh >= 12) { g.fillStyle = "rgba(255,255,255,0.8)"; g.fillText(label.slice(0, 40), ex + 4, ey + 3, ew - 8); }
+  }
+}
+function callAt(t) {
+  let found = -1;
+  for (let i = 0; i < calls.length; i++) if (calls[i].t0 <= t) found = i;
+  return found;
+}
+
+/* the call under the playhead */
+function draw(i) {
+  const c = calls[i];
+  const s = sawOf(i);
+  if (s) document.documentElement.style.setProperty("--aspect", (s.w / s.h).toFixed(4));
+  let svg = "";
+  if (s) {
+    over.setAttribute("viewBox", "0 0 " + s.w + " " + s.h);
+    const pts = touchesOf(c);
+    const hit = touched(s, pts[0]);
+    for (const e of s.elements) {
+      const [ex, ey, ew, eh] = e.b;
+      if (ew * eh <= 0) continue;
+      svg += '<rect class="' + (e === hit ? "hit" : "el") + '" x="' + ex + '" y="' + ey + '" width="' + ew + '" height="' + eh + '" rx="4" data-line="' + esc(e.line) + '"/>';
+    }
+    if (c.path && c.path.length > 1) svg += '<polyline class="path" points="' + c.path.map((p) => p.x + "," + p.y).join(" ") + '"/>';
+    for (const p of pts) svg += '<circle class="ring" cx="' + p.x + '" cy="' + p.y + '" r="' + s.w * 0.06 + '"/><circle class="dot" cx="' + p.x + '" cy="' + p.y + '" r="' + s.w * 0.016 + '"/>';
+    over.innerHTML = svg;
+    const facts = [];
+    if (hit) facts.push(["Touched", hit.line]);
+    if (pts[0]) facts.push(["At", Math.round(pts[0].x) + ", " + Math.round(pts[0].y) + " pt"]);
+    facts.push(["Screen", (s.app ? s.app.name || s.app.id : "") + " · " + s.elements.length + " elements"]);
+    $("facts").innerHTML = facts.map(([k, v]) => "<dt>" + esc(k) + "</dt><dd>" + esc(v) + "</dd>").join("");
+  } else {
+    over.innerHTML = "";
+    $("facts").innerHTML = "";
+  }
+  const step = stepCalls.indexOf(c);
+  $("step-no").textContent = step >= 0 ? "Step " + (step + 1) + " of " + stepCalls.length : "Call " + (i + 1) + " of " + calls.length;
+  $("step-time").textContent = clock(c.t0) + " · took " + secs(c.t1 - c.t0);
+  $("what").textContent = c.what || c.method;
+  const lines = (c.lines || []).filter((l) => !l.startsWith("hint: "));
+  $("reply").innerHTML = lines.map((l) => '<li class="' + (l.startsWith("error:") ? "bad" : "") + '">' + esc(l) + "</li>").join("") +
+    (c.changes || []).map((l) => '<li class="change">' + esc(l) + "</li>").join("");
+  const tags = [];
+  const t = trouble(c);
+  if (t) tags.push(['bad', t.head]);
+  if (c.ok === false) tags.push(['bad', c.code || "failed"]);
+  if (c.changed === false) tags.push(['warn', "nothing changed"]);
+  if (c.settled === false) tags.push(['warn', "never went quiet"]);
+  if (c.settle_ms != null) tags.push(['', "quiet after " + secs(c.settle_ms)]);
+  $("tags").innerHTML = tags.map(([k, v]) => '<span class="tag ' + k + '">' + esc(v) + "</span>").join("");
+  const from = c.t0 - 150;
+  const to = Math.max(c.t1 + 250, c.t0 + 1200);
+  const quietAt = c.t1;
+  const seen = (D.frames || []).filter(([ft]) => ft >= c.t0 && ft <= c.t1).length;
+  $("settle-say").textContent = seen + (seen === 1 ? " frame" : " frames");
+  curve($("settle"), from, to, (g, fx, h, w) => {
+    g.font = "600 11px " + css("--font");
+    g.textBaseline = "top";
+    const label = (px, text, color) => {
+      g.fillStyle = color;
+      g.fillRect(Math.round(px), 0, px === fx(c.t0) ? 1 : 2, h - 2);
+      const tw = g.measureText(text).width;
+      g.fillText(text, px + 5 + tw > w ? px - 5 - tw : px + 5, 4);
+    };
+    label(fx(c.t0), "sent", css("--ink-3"));
+    if (quietAt) label(fx(quietAt), "replied", css("--quiet"));
+  });
+  rows.forEach((r, k) => (k === i ? r.setAttribute("aria-current", "step") : r.removeAttribute("aria-current")));
+  lanes.forEach((l, k) => (k === i ? l.setAttribute("aria-current", "true") : l.removeAttribute("aria-current")));
+}
+
+function seek(t, scroll) {
+  at = Math.max(start, Math.min(end, t));
+  $("head").style.left = x(at) + "%";
+  $("clock").textContent = clock(at);
+  $("clock").style.transform = x(at) > 82 ? "translateX(calc(-100% - 9px))" : "";
+  $("track").setAttribute("aria-valuenow", String(Math.round(at - start)));
+  $("track").setAttribute("aria-valuetext", clock(at));
+  const i = callAt(at);
+  if (i >= 0 && i !== shownCall) {
+    shownCall = i;
+    draw(i);
+    if (scroll) reveal(i);
+  }
+  show(at, !playing);
+}
+function reveal(i) {
+  const list = $("steps");
+  if (list.scrollHeight <= list.clientHeight + 1) return;
+  const r = rows[i];
+  if (r.offsetTop < list.scrollTop || r.offsetTop + r.offsetHeight > list.scrollTop + list.clientHeight) {
+    list.scrollTo({ top: r.offsetTop - list.clientHeight / 3, behavior: playing ? "auto" : "smooth" });
+  }
+}
+
+/* input */
+const track = $("track");
+function fromPointer(ev) {
+  const r = track.getBoundingClientRect();
+  return start + ((ev.clientX - r.left) / r.width) * span;
+}
+track.addEventListener("pointerdown", (ev) => { track.setPointerCapture(ev.pointerId); stop(); until = Infinity; seek(fromPointer(ev), true); });
+track.addEventListener("pointermove", (ev) => { if (track.hasPointerCapture(ev.pointerId)) seek(fromPointer(ev), true); });
+track.addEventListener("keydown", (ev) => {
+  const i = callAt(at);
+  if (ev.key === "ArrowRight" && i < calls.length - 1) { ev.preventDefault(); seek(calls[i + 1].t0, true); }
+  if (ev.key === "ArrowLeft" && i > 0) { ev.preventDefault(); seek(calls[i - 1].t0, true); }
+});
+document.addEventListener("keydown", (ev) => {
+  if (ev.key === " " && ev.target === document.body) { ev.preventDefault(); toggle(); }
+});
+let last = 0;
+function tick(now) {
+  if (!playing) return;
+  const dt = last ? now - last : 0;
+  last = now;
+  if (at >= Math.min(end, until)) { stop(); until = Infinity; show(at, true); return; }
+  seek(at + dt, true);
+  requestAnimationFrame(tick);
+}
+let until = Infinity;
+function watch(i) {
+  const c = calls[i];
+  const next = calls[i + 1] ? calls[i + 1].t0 : end;
+  stop();
+  seek(c.t0, true);
+  until = Math.min(end, Math.max(c.t1 + 1200, next));
+  toggle();
+}
+function toggle() { if (playing) stop(); else { if (at >= end) seek(start); playing = true; last = 0; $("play-glyph").setAttribute("d", "M3 1.5h3v11H3zM8 1.5h3v11H8z"); $("play").setAttribute("aria-label", "Pause"); requestAnimationFrame(tick); } }
+function stop() { playing = false; $("play-glyph").setAttribute("d", "M3 1.5v11l9-5.5z"); $("play").setAttribute("aria-label", "Play"); }
+$("play").onclick = () => { until = Infinity; toggle(); };
+over.addEventListener("pointerover", (ev) => {
+  const line = ev.target.getAttribute && ev.target.getAttribute("data-line");
+  const tip = $("tip");
+  if (!line) { delete tip.dataset.on; return; }
+  tip.textContent = line;
+  const r = ev.target.getBoundingClientRect();
+  const s = $("stage").getBoundingClientRect();
+  tip.style.left = Math.min(s.width - 310, Math.max(8, r.left - s.left)) + "px";
+  tip.style.top = (r.bottom - s.top + 6) + "px";
+  tip.dataset.on = "";
+});
+over.addEventListener("pointerleave", () => delete $("tip").dataset.on);
+$("copy").onclick = async () => {
+  try { await navigator.clipboard.writeText(report); }
+  catch (_) {
+    const ta = document.createElement("textarea");
+    ta.value = report; document.body.appendChild(ta); ta.select(); document.execCommand("copy"); ta.remove();
+  }
+  const b = $("copy");
+  b.dataset.done = "";
+  b.textContent = "Copied " + report.trim().split("\n").length + " lines";
+  setTimeout(() => { delete b.dataset.done; b.textContent = "Copy bug report"; }, 2200);
+};
+function layout() {
+  curve($("curve"), start, end, null);
+  let right = -Infinity;
+  let prev = null;
+  const labels = [...$("lane").querySelectorAll(".n")];
+  for (const l of labels) l.hidden = false;
+  for (const l of labels) {
+    const left = l.offsetLeft - l.offsetWidth / 2;
+    if (left < right + 6) {
+      if (!l.classList.contains("bad")) { l.hidden = true; continue; }
+      if (prev) prev.hidden = true;
+    }
+    right = left + l.offsetWidth;
+    prev = l;
+  }
+}
+function redraw() {
+  layout();
+  if (shownCall >= 0) draw(shownCall);
+  flushed = true;
+  show(at, true);
+}
+for (const id of ["curve", "settle", "wire", "screen"]) $(id).addEventListener("contextrestored", redraw);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) redraw(); });
+new ResizeObserver(layout).observe($("track"));
+new ResizeObserver(() => { if (shownCall >= 0) draw(shownCall); }).observe($("settle"));
+
+const first = troubles.length ? troubles[0][0] : stepCalls.length ? calls.indexOf(stepCalls[stepCalls.length - 1]) : calls.length - 1;
+layout();
+if (first < 0) seek(end);
+else if (troubles.length && !matchMedia("(prefers-reduced-motion: reduce)").matches) watch(first);
+else seek(calls[first].t0, true);
+</script>
+</body>
+</html>

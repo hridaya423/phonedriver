@@ -18,6 +18,7 @@ mod paths;
 mod private;
 pub mod start;
 mod variables;
+pub mod why;
 pub mod wire;
 #[cfg(feature = "android")]
 pub mod wireless;

@@ -217,8 +217,6 @@ pub struct Job {
     pub share: bool,
     pub display: DisplayMode,
     pub call: Call,
-    /// A page is watching: the screen this call leaves the session with is published for it (`Held::seen`).
-    pub watched: bool,
     /// Where the progress lines of this call go: the connection that sent it.
     pub tell: Option<crate::daemon::progress::Sink>,
     pub reply: oneshot::Sender<(Result<Value, Error>, Phases)>,
@@ -233,8 +231,8 @@ pub struct Held {
     pub terminal: bool,
     pub hidden_display: Option<u32>,
     pub device: Option<Arc<dyn Device>>,
-    /// The screen the last watched call left its session with, and the screen's size in points, for a page's
-    /// inspector (decision D173). Set only while a page watches, so an unwatched call pays nothing for it.
+    /// The screen the last call left its session with, and the screen's size in points, for a page's inspector
+    /// (decision D173) and for `why` (D218).
     pub seen: Option<(Arc<Rendered>, Size)>,
 }
 
@@ -242,6 +240,7 @@ pub struct Held {
 pub struct Handle {
     pub jobs: mpsc::Sender<Job>,
     pub held: watch::Receiver<Held>,
+    pub why: Arc<super::why::Ring>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -257,6 +256,8 @@ pub fn spawn(
 ) -> Handle {
     let (tx, rx) = mpsc::channel(32);
     let (held, seen) = watch::channel(Held::default());
+    let why = Arc::<super::why::Ring>::default();
+    tokio::spawn(super::why::keep_video(why.clone(), seen.clone()));
     let actor = Actor {
         id,
         held,
@@ -293,11 +294,14 @@ pub fn spawn(
         notices,
         teaching: None,
         stops,
+
+        why: why.clone(),
     };
     tokio::spawn(actor.run(rx));
     Handle {
         jobs: tx,
         held: seen,
+        why,
     }
 }
 
@@ -485,6 +489,8 @@ struct Actor {
     notices: Arc<super::notify::Desk>,
     teaching: Option<teach::Teaching>,
     stops: Arc<super::stop::Stops>,
+
+    why: Arc<super::why::Ring>,
 }
 
 macro_rules! own_app_hint {
@@ -565,7 +571,7 @@ impl Actor {
                     let tell = job.tell.clone();
                     let result = crate::daemon::progress::told(
                         job.tell,
-                        self.handle(job.session, job.terminal, job.share, job.display, job.call, job.watched),
+                        self.handle(job.session, job.terminal, job.share, job.display, job.call),
                     )
                     .await;
                     let phases = std::mem::take(&mut self.phases);
@@ -684,6 +690,7 @@ impl Actor {
                     self.frames_missed = true;
                 }
                 self.frame_seq = Some(f.seq);
+                self.why.frame(f.changed_area_pt2);
                 match self.motion().and_then(|m| m.take_outside()) {
                     Some(outside) => Input::Frame {
                         changed_area_pt2: outside.area,
@@ -852,7 +859,6 @@ impl Actor {
         share: bool,
         display: DisplayMode,
         call: Call,
-        watched: bool,
     ) -> Result<Value, Error> {
         if matches!(call, Call::Release | Call::Forget) {
             let left = self.settings_left().await;
@@ -966,7 +972,7 @@ impl Actor {
             self.dispatch(&mut s, call).await
         };
         self.release_motion();
-        if watched && let Some(last) = &s.last {
+        if let Some(last) = &s.last {
             let fresh = !self
                 .seen
                 .as_ref()
