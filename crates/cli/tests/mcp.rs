@@ -592,8 +592,8 @@ async fn the_tool_list_every_turn_re_reads_fits_a_budget_and_hides_what_agents_n
         })
         .sum();
     assert!(
-        total < 7_750,
-        "what a model reads of tools/list is {total} characters (6,371 in 0.1.7 and 7,383 before the cuts of decision D130; 6,877 with every tool since, `files` among them; in 0.2.0 `unlabeled` added 94 (D163), the standing orders 428 (D151: `expect` on `launch` and `batch`, `keep` on `launch`) and `checkpoint` 275 (D160), 7,674 in all); every turn re-reads it, so raise this only for a tool or argument worth its cost"
+        total < 7_950,
+        "what a model reads of tools/list is {total} characters (6,371 in 0.1.7 and 7,383 before the cuts of decision D130; 6,877 with every tool since, `files` among them; in 0.2.0 `unlabeled` added 94 (D163), the standing orders 428 (D151: `expect` on `launch` and `batch`, `keep` on `launch`), `checkpoint` 275 (D160) and `wait`'s `human` 219 (D165), 7,893 in all); every turn re-reads it, so raise this only for a tool or argument worth its cost"
     );
     for t in &tools {
         let text = serde_json::to_string(&*t.input_schema).unwrap();
@@ -2334,7 +2334,6 @@ async fn launch_shows_path_and_keeps_vars_for_the_reply_that_names_a_blank() {
 
 #[tokio::test]
 async fn a_long_call_tells_a_client_that_gave_a_progress_token_what_it_waits_for() {
-    let _alone = crate::progress::ONE_AT_A_TIME.lock().await;
     let rig = rig(vec![tree(&["One", "Two"])]).await;
     rig.call("snapshot", json!({})).await;
 
@@ -2673,4 +2672,83 @@ async fn a_replay_asks_which_device_is_the_default_once_and_names_it_on_every_st
         asked.len() >= 4 && asked[1..].iter().all(|d| d.as_deref() == Some("fake:1")),
         "{asked:?}"
     );
+}
+
+fn handed_over() -> (
+    Arc<phonedriver_core::testing::FakeDevice>,
+    Arc<dyn phonedriver_core::device::Device>,
+) {
+    let fake = Arc::new(phonedriver_core::testing::FakeDevice::new(vec![
+        field_tree("", false),
+    ]));
+    let info = phonedriver_core::device::Device::info(&*fake).clone();
+    let device: Arc<dyn phonedriver_core::device::Device> =
+        Arc::new(fakes::Pixels(fake.clone(), info));
+    (fake, device)
+}
+
+async fn the_person_signs_in(fake: &phonedriver_core::testing::FakeDevice, after_ms: u64) {
+    tokio::time::sleep(std::time::Duration::from_millis(after_ms)).await;
+    fake.set_tree(tree(&["Accounts", "Transfers"]));
+    fake.emit(phonedriver_core::device::DeviceEvent::WindowChanged { package: None });
+}
+
+#[tokio::test]
+async fn a_handoff_is_one_call_that_says_what_it_waits_for_and_returns_the_screen() {
+    let (fake, device) = handed_over();
+    let rig = rig_with(device).await;
+    rig.call("snapshot", json!({})).await;
+    let ((r, said), ()) = tokio::join!(
+        rig.call_told(
+            "wait",
+            json!({"human": "sign in to the bank app", "condition": "Accounts", "timeout_ms": 60000})
+        ),
+        the_person_signs_in(&fake, 3000)
+    );
+    assert_ne!(r.is_error, Some(true), "{r:?}");
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(
+        said[0].starts_with("wait: waiting for a person: sign in to the bank app · ")
+            && said[0].ends_with("s of 60s"),
+        "{said:?}"
+    );
+    let text = texts(&r).join("\n");
+    assert!(text.starts_with("ok a person finished · 3s"), "{text}");
+    assert!(text.contains("\"Accounts\""), "{text}");
+    assert_eq!(fake.calls(), vec![], "nothing was sent to the phone");
+}
+
+#[tokio::test]
+async fn a_replayed_handoff_asks_a_person_through_the_client_that_can() {
+    let (fake, device) = handed_over();
+    let rig = rig_with(device).await;
+    rig.call("snapshot", json!({})).await;
+    let file = rig.home.path().join("bank.steps");
+    std::fs::write(
+        &file,
+        format!(
+            "{}\n",
+            json!({"method": "wait", "params": {"condition": {"human": {"what": "sign in to the bank app", "until": {"appears": {"text": "Accounts", "role": null}}}}, "timeout_ms": 60000}})
+        ),
+    )
+    .unwrap();
+    let (r, ()) = tokio::join!(
+        rig.call("replay", json!({"file": file.to_str().unwrap()})),
+        the_person_signs_in(&fake, 1500)
+    );
+    assert_ne!(r.is_error, Some(true), "{r:?}");
+    assert!(
+        texts(&r).join("\n").contains("replayed 1 step"),
+        "{:?}",
+        texts(&r)
+    );
+}
+
+#[tokio::test]
+async fn wait_takes_a_human_with_a_condition_and_nothing_else_beside_it() {
+    let rig = rig(vec![tree(&["One"])]).await;
+    let r = rig
+        .call("wait", json!({"human": "sign in", "vpn": "up"}))
+        .await;
+    assert_eq!(r.is_error, Some(true), "{r:?}");
 }

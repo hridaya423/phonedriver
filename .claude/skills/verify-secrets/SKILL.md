@@ -51,6 +51,8 @@ Three unit tests in `daemon/secrets.rs` cover what the property's fixed secrets 
 2026-11-26, D138: `not_found` gained `looked`, the ways a `tap` scrolled while it looked for its text (`down to the end`, `right 8 times`): directions and counts, never text a caller gave. The error still names the target in `query`, as before, and leaves through `Daemon::call`; the trace keeps a text target as its length. A typed secret is not a tap target. `--test secret_property`: 3 passed on the Mac mini. The property does not generate a look, and break B1 was not run again. The sync commit is not moved.
 2026-11-27, D138 again: `not_found` gained `stayed`, a flag for a look that could not put the screen back, and `looked` became a boxed slice; neither holds text a caller gave. `--test secret_property`: 3 passed on the Mac mini. Break B1 was not run again. The sync commit is not moved.
 
+2026-11-28, `wait human` (D165): a person's turn is a new reply path whose words come from the agent (`what`) and leave by a second door, the desktop notification (`daemon/notify.rs`, masked with `Secrets::masked`). The property generates it (`Step::Handoff`, `what` repeating every earlier secret, a notice sink searched with the reply). A hand-made break that leaves the notification's text unmasked failed it on the win-pc build (`step 1 (wait human): the reply holds the secret Ty0mW4zR8nB3c`); it is not in `breaks.py`. What a person types into a password, code or card-code field is masked in the handoff's reply and remembered (`actor/wait.rs`; tests in `tests/human.rs`, module `handoff`): the fake phone here has no such typing, so the property does not generate it. The sync commit is not moved.
+
 When you finish a change, run:
 
 ```

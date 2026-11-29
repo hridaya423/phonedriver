@@ -1246,3 +1246,53 @@ async fn a_replayed_step_is_told_what_the_next_step_touches_and_the_last_step_no
         ]
     );
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_handoff_is_saved_as_a_step_that_says_what_the_person_was_asked() {
+    let (d, fake, _home) = setup(vec![field("")]);
+    ok(&d, "snapshot", json!({})).await;
+    let call = tokio::spawn({
+        let d = d.clone();
+        async move {
+            d.call(
+                "default",
+                "wait",
+                json!({"condition": {"human": {"what": "sign in", "until": {"appears": {"text": "Done"}}}}}),
+            )
+            .await
+        }
+    });
+    tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+    fake.set_tree(tree(&["Done"]));
+    fake.emit(phonedriver_core::device::DeviceEvent::WindowChanged { package: None });
+    call.await.unwrap().unwrap();
+    let saved = ok(&d, "journal", json!({})).await;
+    let step = &saved["steps"][0];
+    assert_eq!(step["method"], "wait", "{saved}");
+    assert_eq!(step["params"]["condition"]["human"]["what"], "sign in");
+    assert_eq!(
+        step["params"]["condition"]["human"]["until"]["appears"]["text"],
+        "Done"
+    );
+    assert_eq!(step["summary"], "a person did: sign in");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_replay_with_no_terminal_stops_at_a_handoff_and_says_a_person_is_needed() {
+    let fake = Arc::new(FakeDevice::new(vec![field("")]).lacking(Capabilities::FRAMES));
+    let (home, socket) = served(fake.clone()).await;
+    let steps = home.path().join("bank.steps");
+    let handoff = json!({"method": "wait", "params": {"condition": {"human": {"what": "sign in to the bank app", "until": {"appears": {"text": "Accounts", "role": null}}}}}, "summary": "a person did: sign in to the bank app"});
+    let back = json!({"method": "act", "params": {"action": {"kind": "press", "key": "back"}}, "summary": "pressed back"});
+    std::fs::write(&steps, format!("{handoff}\n{back}\n")).unwrap();
+
+    let (succeeded, shown) = run(&home, &socket, &["replay", steps.to_str().unwrap()]).await;
+    assert!(!succeeded, "{shown}");
+    assert!(shown.contains("step 1 of 2"), "{shown}");
+    assert!(
+        shown.contains("a person is needed here, and this run has no terminal to ask them on: sign in to the bank app"),
+        "{shown}"
+    );
+    assert!(shown.contains("--from 2"), "{shown}");
+    assert_eq!(fake.calls(), vec![], "nothing was touched: {shown}");
+}

@@ -44,6 +44,8 @@ mod guard_property;
 mod guard_rig;
 #[path = "hidden_display.rs"]
 mod hidden_display;
+#[path = "human.rs"]
+mod human;
 #[path = "init.rs"]
 mod init;
 #[path = "lanes.rs"]

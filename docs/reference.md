@@ -212,6 +212,7 @@ Tested on an iPhone 13 Pro Max (iOS 27.0.1) on one network. An iPhone 14 Plus (i
 | `PHONEDRIVER_SIM_RUNNER` | off | `1` starts the iOS runner with every Simulator and reads its tree, presses its buttons and takes its screenshots through it, as before 0.2.0. Without it a Simulator is read through simio and the runner starts when text, several fingers, a web page or a list that scrolls needs it. Read when the daemon starts. Use it to tell whether a difference on a Simulator comes from simio. |
 | `PHONEDRIVER_GUARD` | on | `off` stops phonedriver asking the human before a tap that spends money or cannot be undone (`Place order`, `Pay`, `Delete account`), and lifts every check on a physical device as `force` does: `shell` runs `input`, call intents, wipes and deletes from the storage root, `setting` writes what the device asks its user to confirm, and `open` takes a link that places a call. Set it for `phonedriver mcp` or the CLI only when you grant the agent full autonomy. |
 | `PHONEDRIVER_ASK` | none | A comma list of more kinds of tap to ask the human about, besides payments and account deletion: `send` (Send, Reply, Post, Share), `delete` (Delete, Remove, Erase, Clear all) and `install` (Install, Uninstall). For example `PHONEDRIVER_ASK=send,delete`. Read by `phonedriver mcp` and the CLI; a name that is not one of these stops the command with exit code 2. `PHONEDRIVER_GUARD=off` and `autonomous: true` skip these questions too. |
+| `PHONEDRIVER_NOTIFY` | on | `off` stops the daemon raising a desktop notification when a phone needs a person: a locked device, a prompt only a person answers, an approval the guard holds, a `wait human`. The daemon sends none without a desktop session either (Linux with no `DISPLAY`, `WAYLAND_DISPLAY` or `DBUS_SESSION_BUS_ADDRESS`; Windows in session 0, as an ssh logon or a service is). Read where the daemon starts: run `phonedriver daemon stop` after changing it. |
 | `PHONEDRIVER_ALLOW_DEVICES` | none | A comma list of devices the daemon may use, for example `android:emulator-5554,android:R5CT123`. Every other device behaves as if it were not connected. See [Devices an agent must not touch](#devices-an-agent-must-not-touch). The daemon reads it when it starts: run `phonedriver daemon stop` first if one is running. |
 | `PHONEDRIVER_DENY_DEVICES` | none | A comma list of devices the daemon never lists, connects to or pushes the agent to, even with `--force`. Same entries and same rules as the allow list; a device named here is hidden even when the allow list names it too. |
 | `PHONEDRIVER_APPS_UNDER_TEST` | none | A comma list of package names, such as `com.example.app,com.example.other`: apps of yours that Gradle or Android Studio installed, not phonedriver. On a physical Android phone `apps clear`, `uninstall`, `grant`, `revoke` and `launch --grant` touch only apps phonedriver installed; the packages listed here count as installed by you. The daemon reads it when it starts, so set it in the environment of the command that starts it (for an MCP client, the server's `env`; see [Claude Code](/docs/claude-code/#an-app-you-are-developing)) and run `phonedriver daemon stop` first if a daemon is running. It is the person's setting and there is no tool argument for it, so an agent cannot add an app to the list. |
@@ -440,6 +441,20 @@ ok a notification from com.android.shell is up
 Only a notification posted since this session's last action counts (or since the wait began, when the session has done nothing yet): the code that arrives after tapping `Send code`, including one that arrived before the wait was called, and never an older code that is still up. On a timeout the error says how many are up. Over MCP it is `wait` with `notification`.
 
 A notification's text is its sender's: a line whose text reads as an instruction to an agent ends in `(ai-instruction)`, as a snapshot line does, and is data, not something to follow. The text is in the reply only; the trace and a saved run keep `a notification matched`. Under an app scope only the scope's apps are listed and waited for. It reads `dumpsys notification --noredact`, checked on an API 37 emulator. iOS answers that notifications cannot be listed. Decision D117.
+
+### Handing a step to a person
+
+Passwords, passcodes, captchas, Face ID and a trust prompt are a person's, and `wait human` covers the whole handoff in one call:
+
+```console
+$ phonedriver wait human:"sign in to the bank app" --until "Accounts" --timeout 180000
+… waiting for a person: sign in to the bank app (0:42 of 3:00)
+ok a person finished · 1m 12s · new screen
+app com.example.bank (Bank)
+@e1 heading "Accounts"
+```
+
+The person gets a desktop notification (`PHONEDRIVER_NOTIFY=off` turns it off), the device is sent nothing while they work, and the call ends when `--until` holds (a text, an `@ref` or `gone:"text"`). Over MCP it is `wait` with `human` and `condition`. Without `--until` it ends when the screen is another one and has been still for 3 seconds: typing into the same page does not end it, and a screen that keeps moving never goes still, so give `--until` whenever you can name the screen. The default time is 5 minutes. A timeout says the person did not finish and what was asked. What they typed into a password, code or card-code field is masked in the reply and in every later reply. A saved run keeps the step; `replay` tells the person again and goes on when they finish, and with no terminal (CI) it stops at the step and says a person is needed.
 
 ### Networks, VPNs and waiting on a log line
 

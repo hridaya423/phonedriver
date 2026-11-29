@@ -852,6 +852,14 @@ impl Error {
             Error::Timeout { condition, .. } if condition.starts_with("a new notification") => {
                 "Increase `--timeout`, or run `phonedriver notifications` to list the ones that are up.".into()
             }
+            Error::Timeout { condition, .. } if condition.starts_with("a person to finish: ") => {
+                let asked = condition["a person to finish: ".len()..]
+                    .rsplit_once(" (")
+                    .map_or(condition.as_str(), |(asked, _)| asked);
+                format!(
+                    "The person did not finish ({asked}). Run `phonedriver snapshot` to see where they stopped, then `wait human` again with a longer `--timeout`."
+                )
+            }
             Error::Timeout { .. } => {
                 "Increase `--timeout`, or run `phonedriver snapshot` to check the screen.".into()
             }

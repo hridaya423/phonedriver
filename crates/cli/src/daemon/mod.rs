@@ -16,6 +16,7 @@ pub mod guard;
 pub mod ios;
 pub mod journal;
 pub mod ledger;
+pub mod notify;
 pub mod originals;
 pub mod policy;
 pub mod progress;
@@ -183,6 +184,7 @@ pub struct Daemon {
     told: Mutex<HashMap<String, String>>,
     orders: Mutex<HashMap<String, Vec<String>>>,
     secrets: Arc<secrets::Secrets>,
+    notices: Arc<notify::Desk>,
     ledger: Arc<ledger::Ledger>,
     scope: Option<Arc<AppScope>>,
     agents: Mutex<std::collections::HashSet<String>>,
@@ -225,8 +227,11 @@ impl Daemon {
     ) -> Arc<Daemon> {
         trace::clean_older_than(&config.home.join("tmp"), TMP_MAX_AGE);
         trace::clean_older_than(&config.home.join("traces"), TRACE_MAX_AGE);
+        let source = Arc::new(policy::Gated::new(source, policy));
+        let secrets = Arc::<secrets::Secrets>::default();
         Arc::new(Daemon {
-            source: Arc::new(policy::Gated::new(source, policy)),
+            notices: notify::Desk::new(source.clone(), secrets.clone()),
+            source,
             traces: Traces::new(config.home.join("traces"), trace),
             ledger: Arc::new(
                 ledger::Ledger::new(&config.home).with_apps_under_test(apps_under_test),
@@ -236,13 +241,23 @@ impl Daemon {
             actors: Mutex::default(),
             told: Mutex::default(),
             orders: Mutex::default(),
-            secrets: Arc::default(),
+            secrets,
             agents: Mutex::default(),
             connections: AtomicUsize::new(0),
             greeted: AtomicUsize::new(0),
             last_activity: Mutex::new(Instant::now()),
             stop: Notify::new(),
         })
+    }
+
+    /// Raises a notification through `sink` instead of nothing: for a test.
+    pub fn notify_with(&self, sink: impl Fn(&notify::Notice) + Send + Sync + 'static) {
+        self.notices.notifier.to(sink);
+    }
+
+    /// Raises them through the system's own tool: what `phonedriver daemon` does.
+    pub fn notify_on_the_desktop(&self) {
+        self.notices.notifier.to_the_desktop();
     }
 
     pub fn shutdown(&self) {
@@ -640,6 +655,7 @@ impl Daemon {
                 self.secrets.clone(),
                 self.ledger.clone(),
                 self.scope.clone(),
+                self.notices.clone(),
             )
         };
         let mut actors = self.actors.lock().unwrap_or_else(|e| e.into_inner());
@@ -676,6 +692,7 @@ impl Daemon {
                 share,
                 display,
                 call,
+                tell: progress::sink(),
                 reply,
             })
             .await
@@ -684,7 +701,30 @@ impl Daemon {
             .await
             .map_err(|_| Error::Crashed { id: id.to_string() })?;
         let _ = PHASES.try_with(|p| p.borrow_mut().extend(phases));
+        self.note(id, &result);
         result
+    }
+
+    /// Tells the person when a call ended in a state only they can leave, and forgets what the device needed once it
+    /// answers. It never waits: the lookup of the device's name and the system's tool run apart from the call.
+    fn note(&self, id: &str, result: &Result<Value, Error>) {
+        let (need, what) = match result {
+            Ok(_) => return self.notices.notifier.clear(id),
+            Err(Error::NeedsUser { action }) => {
+                (action.message(), notify::first_sentence(&action.hint()))
+            }
+            Err(Error::NeedsApproval {
+                label,
+                category,
+                app,
+                ..
+            }) => (
+                format!("approval {label}"),
+                phonedriver_core::error::needs_approval(label, app.as_deref(), *category, &[]),
+            ),
+            Err(_) => return,
+        };
+        self.notices.tell(id, need, what);
     }
 
     /// Without a name, the devices that are off. With one (a model, any case, or an id), that device started,
@@ -834,13 +874,16 @@ impl Daemon {
                     {
                         sessions.push(named.to_string());
                     }
-                    let mut said = progress::subscribe();
-                    let call = self.call(&session, &req.method, req.params);
+                    let (sink, mut said) = tokio::sync::mpsc::unbounded_channel();
+                    let call = progress::told(
+                        wants_progress.then_some(sink),
+                        self.call(&session, &req.method, req.params),
+                    );
                     tokio::pin!(call);
                     let result = loop {
                         tokio::select! {
                             result = &mut call => break result,
-                            Ok(message) = said.recv(), if wants_progress => {
+                            Some(message) = said.recv() => {
                                 let note = json!({"jsonrpc": "2.0", "method": "progress", "params": {"message": message}});
                                 if write.write_all(format!("{note}\n").as_bytes()).await.is_err() {
                                     break call.await;

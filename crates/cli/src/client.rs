@@ -26,14 +26,27 @@ pub fn doing(what: String) {
     let _ = DOING.try_with(|d| d.send_replace(what));
 }
 
+/// The line the daemon says when it hands the phone to a person. The command line counts the time itself, in a line
+/// it rewrites, so it does not print this one.
+pub const HANDOFF_LINE: &str = "waiting for a person: ";
+
 /// A progress line from the daemon goes to whoever set `DOING`, and to stderr when no one did.
 fn said(message: &str) {
+    if message.starts_with(HANDOFF_LINE) && DOING.try_with(|_| ()).is_err() {
+        return;
+    }
     if DOING
         .try_with(|d| d.send_replace(message.to_string()))
         .is_err()
     {
         eprintln!("{message}")
     }
+}
+
+/// Whether someone can be asked to do a step by hand: a terminal is in front of them, or an MCP server's client has
+/// them in its chat. A run in CI has neither.
+pub fn can_ask_a_person() -> bool {
+    DOING.try_with(|_| ()).is_ok() || std::io::stderr().is_terminal()
 }
 
 /// The `hello` params. The CLI asks for progress lines only when its stderr is a terminal: an agent that reads the

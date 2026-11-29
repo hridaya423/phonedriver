@@ -195,6 +195,8 @@ pub struct Job {
     pub share: bool,
     pub display: DisplayMode,
     pub call: Call,
+    /// Where the progress lines of this call go: the connection that sent it.
+    pub tell: Option<crate::daemon::progress::Sink>,
     pub reply: oneshot::Sender<(Result<Value, Error>, Phases)>,
 }
 
@@ -221,6 +223,7 @@ pub fn spawn(
     secrets: Arc<Secrets>,
     ledger: Arc<Ledger>,
     scope: Option<Arc<AppScope>>,
+    notices: Arc<super::notify::Desk>,
 ) -> Handle {
     let (tx, rx) = mpsc::channel(32);
     let (held, seen) = watch::channel(Held::default());
@@ -254,6 +257,7 @@ pub fn spawn(
         ledger,
         settings_store: None,
         scope,
+        notices,
     };
     tokio::spawn(actor.run(rx));
     Handle {
@@ -431,6 +435,7 @@ struct Actor {
     /// record after the connection is gone.
     settings_store: Option<String>,
     scope: Option<Arc<AppScope>>,
+    notices: Arc<super::notify::Desk>,
 }
 
 macro_rules! own_app_hint {
@@ -498,8 +503,11 @@ impl Actor {
             tokio::select! {
                 job = rx.recv() => {
                     let Some(job) = job else { break };
-                    let result = self.handle(job.session, job.terminal, job.share, job.display, job.call)
-                        .await;
+                    let result = crate::daemon::progress::told(
+                        job.tell,
+                        self.handle(job.session, job.terminal, job.share, job.display, job.call),
+                    )
+                    .await;
                     let phases = std::mem::take(&mut self.phases);
                     let _ = job.reply.send((result, phases));
                 }

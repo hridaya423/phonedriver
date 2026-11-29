@@ -39,7 +39,7 @@ On the command line a parameter is a flag (`--select 19:45`, `--collect 60`, `--
 - The user's own passwords, codes and payment details go in only when the user gave them for this task, with `secret`. A test value you make up needs no asking.
 - Paying, deleting, sending, and granting access the task did not name need the user's word for this task. `Needs the human's approval` means nothing was tapped: ask, and call again with `autonomous: true` only on a yes. `The human declined`: stop.
 - A refusal that names the app scope, the device list, the files folder or another daemon is by design. Tell the user what the task needs, and take no other route to it.
-- Unlocking, a trust prompt, a real finger or face are the user's: tell them what the error says, and go on when they are done.
+- Unlocking, a trust prompt, a real finger or face are the user's: tell them what the error says, and go on when they are done. A step you can name (a sign-in, a captcha) is one call: `wait` with `human` and `condition`.
 - Change only the settings the task names. Put back any other you changed: `setting` with `restore: true`.
 
 ## Less common
