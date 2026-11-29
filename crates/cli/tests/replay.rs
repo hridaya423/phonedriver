@@ -1590,7 +1590,10 @@ async fn an_id_is_a_target_spelled_with_a_hash_as_the_line_shows_it() {
     let (home, socket) = served(fake).await;
     let (tapped, shown) = run(&home, &socket, &["tap", "#edit"]).await;
     assert!(tapped, "{shown}");
-    assert!(shown.contains("tapped @e2"), "`#edit` is com.example:id/edit: {shown}");
+    assert!(
+        shown.contains("tapped @e2"),
+        "`#edit` is com.example:id/edit: {shown}"
+    );
     let (tapped, shown) = run(&home, &socket, &["tap", "#com.example:id/share"]).await;
     assert!(tapped, "{shown}");
     assert!(shown.contains("tapped @e1"), "{shown}");
@@ -1622,7 +1625,9 @@ fn labelled(save: &str) -> RawTree {
 /// label that changes with the language.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_step_aimed_by_its_text_is_saved_by_its_own_id_and_replays_after_the_label_changes() {
-    let device = |save: &str| Arc::new(FakeDevice::new(vec![labelled(save); 40]).lacking(Capabilities::FRAMES));
+    let device = |save: &str| {
+        Arc::new(FakeDevice::new(vec![labelled(save); 40]).lacking(Capabilities::FRAMES))
+    };
     let (home, socket) = served(device("Save")).await;
     let (read, shown) = run(&home, &socket, &["snapshot"]).await;
     assert!(read && shown.contains("@e2 button #edit"), "{shown}");
@@ -1669,7 +1674,13 @@ async fn a_step_aimed_by_its_text_is_saved_by_its_own_id_and_replays_after_the_l
 
     let (home, socket) = served(device("Speichern")).await;
     let (replayed, shown) = run(&home, &socket, &["replay", after.to_str().unwrap()]).await;
-    assert!(replayed, "the id finds the button its label no longer names: {shown}");
+    assert!(
+        replayed,
+        "the id finds the button its label no longer names: {shown}"
+    );
     let (replayed, shown) = run(&home, &socket, &["replay", before.to_str().unwrap()]).await;
-    assert!(!replayed && shown.contains("Save"), "a path kept by text: {shown}");
+    assert!(
+        !replayed && shown.contains("Save"),
+        "a path kept by text: {shown}"
+    );
 }

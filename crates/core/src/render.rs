@@ -589,10 +589,9 @@ impl Rendered {
             return None;
         }
         match id.split_once(":id/") {
-            Some((package, name)) => {
-                (package != "android" && self.header.app.as_ref().is_some_and(|a| a.id == package))
-                    .then_some(name)
-            }
+            Some((package, name)) => (package != "android"
+                && self.header.app.as_ref().is_some_and(|a| a.id == package))
+            .then_some(name),
             None => Some(id),
         }
     }

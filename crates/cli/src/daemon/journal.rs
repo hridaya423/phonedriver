@@ -269,13 +269,18 @@ fn aimed(target: &Target, s: &Session, by_position: &mut bool) -> Target {
             text: Some(text.clone()),
             role: *role,
         },
-        (Target::Id { id, .. }, Target::Id { id: given, text, role }) if !typed(given, text) => {
+        (
+            Target::Id { id, .. },
             Target::Id {
-                id,
-                text: text.clone(),
-                role: *role,
-            }
-        }
+                id: given,
+                text,
+                role,
+            },
+        ) if !typed(given, text) => Target::Id {
+            id,
+            text: text.clone(),
+            role: *role,
+        },
         (kept @ Target::Id { .. }, _) => kept,
         _ => target.clone(),
     }
