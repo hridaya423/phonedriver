@@ -436,6 +436,10 @@ fn node(
     {
         role = r;
     }
+    // A SeekBar names `scroll_fwd` and `scroll_back` for a step of its value; nothing in it scrolls.
+    if role == Role::Slider {
+        actions.remove(Actions::SCROLL);
+    }
 
     let text = non_empty(n.text);
     let desc = non_empty(n.desc);
@@ -729,7 +733,7 @@ mod tests {
                 kind: RangeKind::Percent
             })
         );
-        assert_eq!(slider.actions, Actions::SCROLL_DOWN | Actions::SCROLL_UP);
+        assert_eq!(slider.actions, Actions::empty());
         assert!(slider.flags.contains(NodeFlags::FOCUSED));
     }
 

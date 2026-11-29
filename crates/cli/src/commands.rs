@@ -4322,15 +4322,20 @@ fn apps_under_test(list: Option<&str>) -> Vec<String> {
         .collect()
 }
 
-/// A debug build's `set` of an iOS date overflowed tokio's 2 MiB worker stack (iPhone 17 Simulator, 2026-11-29).
+// A `set` whose field opens a date picker nests `act_now` three times and overflowed tokio's 2 MiB worker stack in a
+// macOS debug build (Honor X8, 2026-11-29); it needed between 2 and 3 MiB. The same day an iOS date did it on the
+// iPhone 17 Simulator.
 const DAEMON_STACK: usize = 16 * 1024 * 1024;
 
-fn run_daemon(trace: TraceOptions) -> ExitCode {
-    let Ok(rt) = tokio::runtime::Builder::new_multi_thread()
+fn daemon_runtime() -> std::io::Result<tokio::runtime::Runtime> {
+    tokio::runtime::Builder::new_multi_thread()
         .thread_stack_size(DAEMON_STACK)
         .enable_all()
         .build()
-    else {
+}
+
+fn run_daemon(trace: TraceOptions) -> ExitCode {
+    let Ok(rt) = daemon_runtime() else {
         eprintln!("error: cannot start the async runtime");
         return ExitCode::from(1);
     };
@@ -4387,6 +4392,21 @@ fn run_daemon(trace: TraceOptions) -> ExitCode {
 #[cfg(test)]
 mod tests {
     use serde_json::json;
+
+    fn burn(depth: u32) -> u32 {
+        let block = std::hint::black_box([depth as u8; 64 * 1024]);
+        if depth == 0 {
+            return 0;
+        }
+        u32::from(block[1]) + burn(depth - 1)
+    }
+
+    #[test]
+    fn the_daemon_s_workers_have_room_for_a_set_that_opens_a_picker() {
+        let rt = super::daemon_runtime().unwrap();
+        let sum = rt.block_on(async { tokio::spawn(async { burn(96) }).await.unwrap() });
+        assert_eq!(sum, 96 * 97 / 2);
+    }
 
     /// A switch as two replays of one run saw it: its picture differs from the kept one until the app draws again.
     struct Frozen {

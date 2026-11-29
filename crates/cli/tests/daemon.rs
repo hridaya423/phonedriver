@@ -6698,7 +6698,10 @@ async fn an_install_that_replaces_an_app_records_nothing() {
     fake.set_installs(&[]);
     let (d, home) = daemon(source);
     let r = install_apk(&d).await;
-    assert_eq!(r["summary"], "installed (it replaced an app already there)");
+    assert_eq!(
+        r["summary"],
+        "installed (it replaced an app already there, which phonedriver counts as its own only if it installed that one; if not, `apps clear`, `uninstall` and `checkpoint` refuse it until phonedriver installs it where none is, or it is listed in PHONEDRIVER_APPS_UNDER_TEST)"
+    );
     assert!(!home.path().join("installed.json").exists());
 }
 
@@ -7673,6 +7676,36 @@ async fn a_tap_on_text_neither_end_of_the_row_holds_leaves_the_row_where_it_was(
     assert!(
         text.contains("\"Wait\"") && !text.contains("\"Taps\""),
         "{text}"
+    );
+}
+
+/// The testbed's form on the Honor X8 (2026-11-29): `tap "Dialogs"` took the `Brightness` slider, which names
+/// `scroll_fwd` and `scroll_back`, for the largest thing that scrolls down, and its drags went down on the slider's
+/// middle and set it to 50%. They also spent the look's six drags, so the row of tabs was never looked along.
+#[tokio::test(start_paused = true)]
+async fn a_tap_on_text_that_is_nowhere_never_drags_a_slider() {
+    let json = r#"{"windows":[{"id":1,"type":"application","package":"com.example","bounds":[0,0,360,800]}],"nodes":[
+        {"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"},
+        {"p":0,"w":1,"cls":"android.widget.SeekBar","desc":"Brightness","b":[0,214,360,232],"f":"vVe","a":["scroll_fwd","scroll_back"]},
+        {"p":0,"w":1,"cls":"android.widget.Button","text":"Save","b":[0,312,360,360],"f":"vVe","a":["tap"]}]}"#;
+    let tree = RawTree::from_android_json(json, Scale { density: 1.0 }).unwrap();
+    let (source, fake) = FakeSource::with(vec![tree]);
+    let (d, _home) = daemon(source);
+    ok(&d, "default", "snapshot", json!({})).await;
+    let e = err(&d, "default", "act", tap_text("Dialogs")).await;
+    assert_eq!(e.data["code_name"], "not_found", "{e:?}");
+    let gestures = fake
+        .calls()
+        .into_iter()
+        .filter(|c| matches!(c, Call::Gesture(_)))
+        .count();
+    assert_eq!(gestures, 0, "{:?}", fake.calls());
+    assert!(
+        !e.data["hint"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("scroll"),
+        "{e:?}"
     );
 }
 

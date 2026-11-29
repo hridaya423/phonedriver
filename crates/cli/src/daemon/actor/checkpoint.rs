@@ -4,6 +4,8 @@ use super::*;
 use crate::daemon::checkpoints::{self, Meta};
 use crate::wire::CheckpointParams;
 
+const WHOLE_PHONE: &str = "a phone's whole state cannot be saved, only an Android emulator's";
+
 impl Actor {
     pub(super) async fn checkpoint(
         &mut self,
@@ -61,6 +63,7 @@ impl Actor {
         asked: Option<String>,
     ) -> Result<Value, Error> {
         let device = self.device()?;
+        let phone = asked.is_none() && self.physical();
         let query = match asked {
             Some(app) => app,
             None => device
@@ -68,10 +71,31 @@ impl Actor {
                 .await?
                 .map(|front| front.0)
                 .ok_or_else(|| Error::Refused {
-                    detail: "no app is in front to save; name one with `app`".into(),
+                    detail: if phone {
+                        format!("{WHOLE_PHONE}; name with `app` the app whose data to save, one phonedriver installed")
+                    } else {
+                        "no app is in front to save; name one with `app`".into()
+                    },
                 })?,
         };
-        let app = self.app_for_data(&query, "checkpoint").await?;
+        let app = match self.app_for_data(&query, "checkpoint").await {
+            Err(Error::Refused { .. } | Error::NoApp { .. }) if phone => {
+                let shown = self
+                    .app_named(&*device, &query)
+                    .await
+                    .map_or_else(|_| query.clone(), |app| app.name);
+                return Err(Error::Refused {
+                    detail: format!(
+                        concat!(
+                            "{}, and phonedriver did not install the app in front, {}; name with `app` an app it installed",
+                            own_app_hint!()
+                        ),
+                        WHOLE_PHONE, shown
+                    ),
+                });
+            }
+            found => found?,
+        };
         let began = Instant::now();
         let _ = device.app_op(AppOp::Stop, &app.id).await;
         let staged = checkpoints::staging(&self.home, &self.id, name);
