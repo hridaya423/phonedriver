@@ -607,7 +607,7 @@ A field below the fold is scrolled to as a `tap` scrolls to text, and a text fie
 | A switch or checkbox | `on` or `off` | taps it when its state differs, then reads its state |
 | A radio button | `on` | taps it when it is not chosen. `off` on a chosen one is refused: choose another in its group |
 | A tab | `on` | taps it when it is not selected, then reads that it is |
-| A slider | `50%` or a number | drags to that share of the track, or to that number, and reads the number back |
+| A slider | `50%` or a number | drags to that share of the track, or to that number, reads the number back and corrects; a value within one step of the one asked is set, and the line shows the value it reached |
 | A date or time button | `2026-12-18` or `19:45` | sets the picker as `tap --select` does, and reads the button's text |
 | A dropdown | the option's text | taps it open, taps that option, and reads what the dropdown shows |
 
@@ -630,7 +630,7 @@ MCP: `tap {"target":"Date","select":"2026-12-18"}`. A date is `YYYY-MM-DD` and a
 |---|---|
 | A calendar (Android's own, Material Components, Compose Material 3, a web page's date field, iOS's compact date picker) | a month step at a time, then the day; a date more than 36 months away goes through the picker's list of years (Android) or its month and year wheels (iOS) |
 | Date or time wheels on Android | the value is typed into each wheel, and the whole value is read again after the last one, because a wheel can move its neighbour |
-| Date or time wheels on iOS | each wheel is moved a row at a time, the shorter way round |
+| Date or time wheels on iOS | each wheel is turned the shorter way round: a tap moves it up to three rows, a drag further, and the wheel is read and corrected until a second read agrees |
 | A time picker with a text input mode (Android's own, Material Components, a web page's time field) | switched to it, the digits typed, AM or PM chosen |
 | A clock face with no text input (Compose Material 3) | the hour and the minute are tapped on the face; a minute between two marks is dragged to and corrected until the picker reads it |
 
@@ -638,7 +638,7 @@ The names of the months and of AM and PM come from the device, in the language t
 
 A picker it cannot set is left open, nothing is confirmed, and the error shows the screen. That happens when the picker is in a calendar that is not the Gregorian one, when it is drawn in a language that is neither the device's nor the app's (nor English, on iOS), when a Compose time picker is in its text input mode in another language than English, and when a clock names neither AM nor PM in the device's words or in English. A picker that is still open after its confirming button was tapped is an error too, with the screen. A button that confirms and has neither a known id nor the text `OK`, `SET` or `Done` is not tapped: the reply says the picker is set and that the button is yours to tap. iOS wheels take each step as it is made and have no button, so a step that fails leaves them where the error says.
 
-A date in the month shown takes 3 to 5 s, a month step about a second, a date decades away 11 to 15 s on Android and 17 to 24 s on iOS (one touch a year), a wheel time 4 to 10 s. `save` keeps the step with its value, so a replay sets the same date wherever the picker opens.
+A date in the month shown takes 3 to 5 s, a month step about a second, a date decades away 11 to 15 s on Android. On the iOS Simulator a date 36 years away takes 6 to 8 s in the calendar and about 7 s on inline wheels, a date a day or a month away on inline wheels 2 to 2.5 s, and a time 1 to 11 hours away 3 to 4 s. `save` keeps the step with its value, so a replay sets the same date wherever the picker opens.
 
 ### When a tap finds nothing
 

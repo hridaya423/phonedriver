@@ -3500,3 +3500,35 @@ The hardware encoder takes 35 ms where the emulator's took 200 to 1,200; the str
 
 **Reopen if.** A client that dismisses unread prompts more slowly than a second, or Claude Code's `-p` mode starts showing prompts.
 
+
+## D212. An iPhone's picker wheel is dragged most of the way and tapped the rest (2026-11-29)
+
+**Question.** D189 left `set` stepping a wheel at most three rows a tap, and time wheels one row a tap: 2026-01-15 to 1990-05-01 on the testbed's inline wheels took 20 touches and 12.3 s. How few touches does iOS allow?
+
+**What the Simulator offers.** A tap moves a wheel to the row tapped, and the drum shows three rows each side of its middle, so a tap reaches three rows. The wheel's accessibility offers increment and decrement, one row each, no fewer touches. A drag turns the wheel as far as the finger goes: on the year wheel, a drag that starts 60 points from its middle and slows to a stop before it lifts turned it 3 to 4 rows for 150 points, 6 to 7 for 250, 8 to 9 for 330, 11 for 400 and 14 for 550, each in about 0.7 s, the same both ways. A drag that ends at speed flings the wheel on (160 points in 400 ms: 10 rows, held 500 ms at the end or not; in 1600 ms: 3 to 5). A drag that starts near the edge of the wheel's frame, which is taller than the drum (291 points for about 216), scrolls the form and turns nothing.
+
+**Choice.**
+- A wheel further from its value than a tap reaches is dragged: 38 points a row, from 60 points off its middle, eased to a stop over 400 ms, as far as the screen leaves room (20 points from the top or bottom). The value is read after the drag and the rest is tapped or dragged again. Time wheels are turned the same way, the shorter way round.
+- A read that shows every wheel at its value is taken only when a second read 300 ms later agrees. In the first gate run `set Alarm=09:00` answered `✓` while the testbed logged 08:00 (1 of 40): the read caught the wheel on a row it was passing.
+- A row that holds its wheels is moved clear of a bar or the keyboard before the tap that opens the picker, and the drag that moves it is made beside the row, not beside the wheels: the testbed's time wheels at the end of its form sat under the tab bar, the tap on the row changed the tab, and a drag beside the wheels but on the row turned the hour two rows. A wheel cut off by the screen's bottom is taken to reach a tap's three rows further, and the drag adds 10 points for the form's touch slop (it moved 74 points under a drag of 84).
+
+**Evidence.** iPhone 17 Simulator, iOS 26.5, debug build, the testbed's form with a new `Alarm` time wheel at its end. `pickers::a_wheel_further_than_a_tap_reaches_is_dragged_there_and_the_rest_tapped` failed with 17 one-row taps for 09:05 to 20:59 and passes with 2 drags and 2 taps (the fake's wheel turns a row per 34 points, so the 38-point drag overshoots and is corrected). The gate, each `set` checked against the testbed's `form` log: dates 1, 30 and 400 days away, 20 of 20 each, medians 2.0, 2.6 and 3.4 s; times 1 and 11 hours away, 20 of 20 each, medians 3.3 and 4.1 s; 10 of 10 with the minute 29 or 17 away. 2026-01-15 to 1990-05-01 and back on the inline wheels: 20 touches and 12.3 s at the median before, 7 to 11 touches and 7.2 s after; through the compact date picker's calendar, 19 touches and 11.3 s before, 9 to 12 touches and 7.8 s after; every one logged exact.
+
+**Limits.** The second read adds 300 ms and a read to every `set` of a wheel, so a date one day away takes about 2.0 s where it took 1.4. The 38 points a row and the room for a drag were measured on the iPhone 17 Simulator's wheels only; another size is corrected by the reads that follow, at the cost of a touch. A drag down has less room under a wheel near the bottom of the screen, so a wheel turned back by decades takes more drags than one turned forward. The fake device serves a passing row by count of reads, not by time, so the second read is proven live only.
+
+
+## D213. A slider is dragged to a stop, from its thumb's track, past its dead zone, and taken within one step (2026-11-29)
+
+**Question.** `set "Volume=70%"` on the iOS testbed once left the slider at 66 and said so only in the diff. Where does a slider's `set` miss?
+
+**What the run found** (iPhone 17 Simulator, iOS 26.5, debug build, 50 sets of 0, 5, 33, 50, 70, 95, 100 and back): 16 of 50 ended within one step; the rest failed after eight drags (`"Volume" shows 72% after it was moved to "70%"`). Three causes, each measured by hand with `gesture` on the slider:
+- **The thumb runs on.** The iOS 26 slider keeps going after the lift by as fast as the finger moved: a 10-point drag at 0.5 points a millisecond moved it 13%, at 0.15 it moved 4 to 6%. The six-step drag in 240 ms ended at speed, so every correction overshot. A drag that slows to a stop before it lifts (the wheels' drag, D212) moves it the same both ways: nothing under 13 points, then 3 for 20, 5 for 30, 14 for 60 and 32 for 120.
+- **The thumb's track is inset.** At 100% the thumb sat 13 points left of where a share of the whole element puts it, so drags begun there missed it: 8 drags in a row moved nothing at 95 to 100% and 0 to 5%.
+- **Long drags.** An eased drag of 321 points moved it not at all; one of 214 moved it 51%.
+
+**Choice.** A slider's drags slow to a stop (`pick::eased`) and are at most 200 points long. The thumb is placed on a track inset by half the slider's height. Each correction is the slider's dead zone plus the rest at its rate, both read off the last two drags that moved it by different lengths (an Android slider, which jumps to the finger, reads as no dead zone). A read that matches is taken only when a second read 300 ms later agrees. After four drags a value within one step (1 of what the slider shows) is taken, and the line shows that value; one further away fails as before, with what the slider shows.
+
+**Evidence.** `set::a_slider_whose_thumb_runs_on_after_the_lift_is_set_within_one_step_and_says_where_it_stopped` (a fake slider with the measured dead zone, rate and run-on) failed with `"Volume" shows 74% after it was moved to "70%"` and passes for 70, 5, 95, 100, 0, 33, 50, 71 and 69; `set::a_slider_that_ends_further_than_a_step_away_is_not_set_and_says_what_it_shows` passes. Live, the same 50 sets twice: 50 of 50 and 50 of 50 within one step, the testbed's last `volume` line equal to the value on each reply's line; 42 and 43 of the 50 exact; 2 to 6 drags, median 2.8 and 2.7 s, where the run before took a median of 4.4 s. The testbed's 7-field form (`Name`, `Email me`, `Volume=70`, `Pro`, `Size`, `Date`, `Birthday=1990-05-01`): 22.7, 27.2 and 24.3 s before, 19.4, 19.6 and 19.4 s after, every field logged as asked.
+
+**Limits.** A value one step off is reported as set, with the value on its line: 15 of 100 ended one off. The dead zone, the rate and the inset were measured on the iOS 26.5 Simulator's slider only; the Android sliders run on the fakes and were not re-run live. "One step" is one unit of what the slider shows, not the control's own step, which the tree does not give.
+

@@ -174,6 +174,10 @@ struct Form {
     thumb_only: bool,
     /// The iOS 26 slider ignores a drag shorter than about 12 pt.
     dead_zone: bool,
+    /// The iOS 26 slider on the iPhone 17 Simulator: it moves only under a drag that starts on its thumb, on a track
+    /// inset by half its height; the first 13 points move nothing, then a percent for every 3.3; and the thumb runs
+    /// on after the finger lifts by 26 points for each point a millisecond the finger was still moving.
+    coasts: bool,
     /// The date button sits in a row of the field's name, as an iOS form puts it (`cell "Date"`).
     date_in_row: bool,
     /// The billing period is an iOS segmented control: buttons, one of them selected.
@@ -223,6 +227,7 @@ impl Form {
             refuses_text: false,
             thumb_only: false,
             dead_zone: false,
+            coasts: false,
             date_in_row: false,
             segments: false,
             menu_in_row: false,
@@ -430,7 +435,21 @@ impl Form {
         }
     }
 
-    fn slide(&mut self, key: &str, from: Point, at: Point) {
+    fn slide(&mut self, key: &str, from: Point, at: Point, speed: f32) {
+        if self.stubborn.contains(&"volume") {
+            self.volume = (self.volume + 2.0).min(100.0);
+            return;
+        }
+        if self.coasts && key == "volume" {
+            let thumb = 25.0 + self.volume / 100.0 * 310.0;
+            if (from.x - thumb).abs() > 14.0 {
+                return;
+            }
+            let d = at.x - from.x + 26.0 * speed;
+            let moved = (d.abs() - 13.0).max(0.0) / 3.3 * d.signum();
+            self.volume = (self.volume + moved).round().clamp(0.0, 100.0) + 0.0;
+            return;
+        }
         let thumb = 360.0
             * match key {
                 "volume" => self.volume / 100.0,
@@ -494,7 +513,10 @@ fn rig(form: Form) -> Rig {
         match hit {
             Some(key) if key == "volume" || key == "brightness" => {
                 log.lock().unwrap().push(format!("slide {key}"));
-                form.slide(&key, from, to);
+                let speed = path.windows(2).last().map_or(0.0, |w| {
+                    (w[1].at.x - w[0].at.x) / w[1].t_ms.saturating_sub(w[0].t_ms).max(1) as f32
+                });
+                form.slide(&key, from, to, speed);
             }
             Some(key) => {
                 log.lock().unwrap().push(key.clone());
@@ -786,6 +808,42 @@ async fn a_slider_that_ignores_a_short_drag_is_backed_off_and_corrected() {
         );
         assert_eq!(rig.form.lock().unwrap().volume, want);
     }
+}
+
+#[tokio::test]
+async fn a_slider_whose_thumb_runs_on_after_the_lift_is_set_within_one_step_and_says_where_it_stopped()
+ {
+    let mut form = Form::new();
+    form.coasts = true;
+    let rig = rig(form);
+    for want in [70.0, 5.0, 95.0, 100.0, 0.0, 33.0, 50.0, 71.0, 69.0] {
+        let r = rig.set(&[("Volume", &format!("{want}%"))]).await;
+        let volume = rig.form.lock().unwrap().volume;
+        let r = r.unwrap_or_else(|e| panic!("{want}%: {e:?}, slider at {volume}"));
+        assert!(
+            (volume - want).abs() <= 1.0,
+            "{want}%: slider at {volume}: {r}"
+        );
+        assert_eq!(
+            r["fields"],
+            json!([line("Volume", &format!("{volume}%"))]),
+            "{r}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_slider_that_ends_further_than_a_step_away_is_not_set_and_says_what_it_shows() {
+    let mut form = Form::new();
+    form.stubborn.push("volume");
+    let rig = rig(form);
+    let e = rig.set(&[("Volume", "20%")]).await.unwrap_err();
+    let volume = rig.form.lock().unwrap().volume;
+    assert_eq!(
+        e.message,
+        format!("\"Volume\" shows {volume}% after it was moved to \"20%\""),
+        "{e:?}"
+    );
 }
 
 #[tokio::test]

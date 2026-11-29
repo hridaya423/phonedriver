@@ -31,6 +31,95 @@ const ROWS: [f32; 3] = [34.0, 59.0, 79.0];
 /// How many such taps a picker gets before it is given up on: a minute is at most 30 away, a year can be further.
 const WHEEL_STEPS: usize = 150;
 
+/// A wheel further from its value than a tap reaches is dragged: it turns a row for about this many points of a
+/// drag that starts `DRAG_START` from its middle and slows to a stop before it lifts (iOS 26.5 Simulator: 150, 250,
+/// 400 and 550 points turned the year wheel 3 to 4, 6 to 7, 11 and 14 rows, each in about 0.7 s). A drag that ends
+/// at speed flings the wheel on, 10 rows for 160 points, and one that starts near the edge of the wheel's frame
+/// scrolls the form instead.
+const ROW_DRAG: f32 = 38.0;
+const DRAG_START: f32 = 60.0;
+const DRAG_MS: u32 = 400;
+/// How close to the top or the bottom of the screen a drag on a wheel may end.
+const DRAG_EDGE: f32 = 20.0;
+
+/// How long after an iPhone's wheels first show the value they are read again before it is taken. A read can catch a
+/// wheel on a row it is passing: `set Alarm=09:00` answered `✓` while the testbed logged 08:00, 1 of 40 sets on the
+/// iOS 26.5 Simulator.
+pub(super) const WHEEL_STOP_WAIT: Duration = Duration::from_millis(300);
+
+/// A column of a picker with wheels as `turn` moves it.
+#[derive(Debug, Clone, Copy)]
+struct Column {
+    at: Ref,
+    typed: bool,
+    middle: Point,
+    /// How many rows from its middle a tap reaches (`ROWS`).
+    reach: u32,
+    /// The bottom of the screen.
+    bottom: f32,
+}
+
+fn wheel_column(now: &Rendered, e: &Element) -> Column {
+    let reach = ROWS
+        .iter()
+        .take_while(|r| **r + ROWS[0] / 2.0 <= e.bounds.h / 2.0)
+        .count()
+        .max(1) as u32;
+    Column {
+        at: e.r#ref,
+        typed: e.role == Role::TextField,
+        middle: e.bounds.center(),
+        reach,
+        bottom: now
+            .header
+            .device
+            .as_ref()
+            .map_or(e.bounds.y + e.bounds.h, |d| d.screen.h),
+    }
+}
+
+/// A drag that turns the wheel `rows` the way `forward` says, as far as the screen leaves room for.
+fn wheel_drag(c: Column, forward: bool, rows: u32) -> Action {
+    let from = c.middle.y + if forward { DRAG_START } else { -DRAG_START };
+    let room = if forward {
+        from - DRAG_EDGE
+    } else {
+        c.bottom - DRAG_EDGE - from
+    };
+    let length = (rows as f32 * ROW_DRAG).min(room.max(0.0));
+    let to = if forward {
+        from - length
+    } else {
+        from + length
+    };
+    let x = c.middle.x;
+    Action::Gesture {
+        fingers: vec![eased(Point { x, y: from }, Point { x, y: to })],
+    }
+}
+
+/// A drag that slows to a stop before it lifts, so what it drags does not run on after the finger: a wheel or an
+/// iOS 26 slider flings on by as fast as the finger was moving (D212, D213).
+pub(super) fn eased(from: Point, to: Point) -> Vec<PathPoint> {
+    let n = 30u32;
+    let mut path: Vec<PathPoint> = (0..=n)
+        .map(|i| {
+            let k = 1.0 - (1.0 - i as f32 / n as f32).powi(3);
+            PathPoint {
+                x: from.x + (to.x - from.x) * k,
+                y: from.y + (to.y - from.y) * k,
+                t_ms: DRAG_MS * i / n,
+            }
+        })
+        .collect();
+    path.push(PathPoint {
+        x: to.x,
+        y: to.y,
+        t_ms: DRAG_MS + 60,
+    });
+    path
+}
+
 /// What `select` asks for: `2026-12-18` or `19:45`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Want {
@@ -295,13 +384,19 @@ fn wheels_covered(now: &Rendered, scope: Option<Rect>) -> Option<(f32, f32, f32)
     let mut clear = now.header.keyboard.map_or(f32::MAX, |k| k.y);
     let mut lowest = f32::MIN;
     let (mut left, mut right) = (f32::MAX, f32::MIN);
+    let bottom = now.header.device.as_ref().map(|d| d.screen.h);
     for w in wheels(now, scope) {
-        left = left.min(w.bounds.x);
-        right = right.max(w.bounds.x + w.bounds.w);
         let Some(wi) = index(w) else { continue };
         let c = w.bounds.center();
         let r = reach.min(w.bounds.h / 2.0);
-        lowest = lowest.max(c.y + r);
+        // A wheel cut off by the bottom of the screen has its frame cut there too, so its middle is lower than the
+        // frame's: the testbed's time wheels at the end of its form read 162 points of their 291.
+        let cut = bottom.is_some_and(|b| w.bounds.y + w.bounds.h >= b - 1.0);
+        lowest = lowest.max(if cut {
+            w.bounds.y + w.bounds.h + reach
+        } else {
+            c.y + r
+        });
         let up = |i: usize| std::iter::successors(now.parents[i], |&p| now.parents[p]);
         let holder = up(wi)
             .find(|&a| {
@@ -309,6 +404,15 @@ fn wheels_covered(now: &Rendered, scope: Option<Rect>) -> Option<(f32, f32, f32)
                 p.role == Role::List || p.actions.intersects(Actions::SCROLL)
             })
             .unwrap_or(wi);
+        // A drag anywhere on the picker turns its nearest wheel: one beside the time wheels in the testbed's form
+        // row moved the hour two rows (iOS 26.5 Simulator). So the drag goes beside the row that holds them.
+        let row = up(wi)
+            .take_while(|&a| a != holder)
+            .last()
+            .filter(|_| holder != wi)
+            .map_or(w.bounds, |a| now.elements[a].bounds);
+        left = left.min(row.x);
+        right = right.max(row.x + row.w);
         for (j, e) in now.elements.iter().enumerate() {
             let on_top = e.actions.contains(Actions::TAP)
                 && j != holder
@@ -642,16 +746,33 @@ impl Actor {
         sub: impl Fn(Action) -> ActParams,
     ) -> Result<ActionResult, Error> {
         let before = s.last.clone();
-        let (scope, confirms) = match &open.action {
+        let (scope, confirms, holds) = match &open.action {
             Action::Tap { target, .. } => {
                 let now = self.fresh(s).await?;
                 let tapped = s.resolve(target, &now).ok().and_then(|found| found.element);
                 let confirms = tapped
                     .as_ref()
                     .is_some_and(|e| confirm(&now).is_some_and(|c| c.r#ref == e.r#ref));
-                (tapped.map(|e| e.bounds), confirms)
+                let holds = tapped.as_ref().is_some_and(|e| {
+                    wheels(&now, None)
+                        .iter()
+                        .any(|w| w.r#ref != e.r#ref && inside(&e.bounds, w.bounds.center()))
+                });
+                (tapped.map(|e| e.bounds), confirms, holds)
             }
-            _ => (None, false),
+            _ => (None, false, false),
+        };
+        // The middle of a row that holds its wheels can be under a tab bar: the tap on the testbed's time wheels at
+        // the end of its form changed the tab (iOS 26.5 Simulator). So the wheels are moved clear first.
+        let scope = match &open.action {
+            Action::Tap { target, .. }
+                if holds && Box::pin(self.keyboard_off_wheels(s, scope, &sub)).await? =>
+            {
+                let now = self.fresh(s).await?;
+                let row = s.resolve(target, &now).ok().and_then(|found| found.element);
+                row.map(|e| e.bounds).or(scope)
+            }
+            _ => scope,
         };
         let (opened, scope) = if confirms {
             (None, None)
@@ -1041,20 +1162,21 @@ impl Actor {
         )))
     }
 
-    /// Moves one column of a picker with wheels: types `text` into it and enters it (Android, where the field
-    /// holds the text as typed until it loses the keyboard), or taps the row beside its middle (an iPhone).
+    /// Moves one column of a picker with wheels `rows` towards its value: types `text` into it and enters it
+    /// (Android, where the field holds the text as typed until it loses the keyboard), taps the row beside its middle
+    /// (an iPhone), or drags it when the value is further than a tap reaches.
     async fn turn(
         &mut self,
         s: &mut Session,
-        wheel: (Ref, bool, Point),
+        wheel: Column,
         text: String,
         forward: bool,
         rows: u32,
         sub: &impl Fn(Action) -> ActParams,
     ) -> Result<(), Error> {
-        let (field, typed, middle) = wheel;
-        let row = ROWS[rows.clamp(1, ROWS.len() as u32) as usize - 1];
-        let action = if typed {
+        let (field, middle) = (wheel.at, wheel.middle);
+        let row = ROWS[rows.clamp(1, wheel.reach) as usize - 1];
+        let action = if wheel.typed {
             Action::Type {
                 text,
                 into: Some(Target::Ref { r#ref: field }),
@@ -1063,6 +1185,8 @@ impl Actor {
                 submit: true,
                 append: false,
             }
+        } else if rows > wheel.reach {
+            wheel_drag(wheel, forward, rows)
         } else {
             Action::Tap {
                 target: Target::Point {
@@ -1086,12 +1210,12 @@ impl Actor {
     async fn turn_again(
         &mut self,
         s: &mut Session,
-        last: &Option<((Ref, bool, Point), String, bool)>,
+        last: &Option<(Column, String, bool)>,
         blind: &mut usize,
         sub: &impl Fn(Action) -> ActParams,
     ) -> Result<bool, Error> {
         match last {
-            Some((wheel, text, forward)) if !wheel.1 && *blind < TRIES => {
+            Some((wheel, text, forward)) if !wheel.typed && *blind < TRIES => {
                 *blind += 1;
                 self.turn(s, *wheel, text.clone(), *forward, 1, sub).await?;
                 Ok(true)
@@ -1108,18 +1232,19 @@ impl Actor {
     /// A wheel is stepped by touches a row above and below its middle. With a text field's keyboard still up (a
     /// `set` that typed a name first), those touches landed on the keyboard's keys and its suggestions and typed into
     /// the field (iPhone 17 Simulator, 2026-11-29), so wheels under the keyboard are moved out from under it first.
+    /// Says whether it dragged them.
     async fn keyboard_off_wheels(
         &mut self,
         s: &mut Session,
         scope: Option<Rect>,
         sub: &impl Fn(Action) -> ActParams,
-    ) -> Result<(), Error> {
+    ) -> Result<bool, Error> {
         // The testbed's form kept its keyboard through the drag that hides it, that drag landed on the tab bar
         // which had risen above the keyboard, and the wheel steps after it went to the Dialogs tab, 296 of them; a
         // form dragged up scrolled back to its focused field after a few steps (iPhone 17 Simulator, iOS 26.5). So
         // a native field's editing is ended with return, which a web page could take as a submit, and wheels still
         // under something are dragged up beside them.
-        let now = self.fresh(s).await?;
+        let mut now = self.fresh(s).await?;
         let editing = now.elements.iter().find(|e| {
             e.state.contains(ElementState::FOCUSED)
                 && matches!(e.role, Role::TextField | Role::SearchField)
@@ -1136,12 +1261,13 @@ impl Actor {
                 }),
             ))
             .await?;
+            now = self.fresh(s).await?;
         }
-        let now = self.fresh(s).await?;
         let Some((lift, x, clear)) = wheels_covered(&now, scope) else {
-            return Ok(());
+            return Ok(false);
         };
-        let from = clear - 8.0;
+        // The form moved 74 points under a drag of 84: a scroll view starts to follow the finger about 10 points in.
+        let (from, lift) = (clear - 8.0, lift + 10.0);
         let mut path: Vec<PathPoint> = (0..=10u32)
             .map(|i| PathPoint {
                 x,
@@ -1167,7 +1293,7 @@ impl Actor {
                 "the wheels are under the keyboard or a bar, and a drag did not move them clear; hide the keyboard or scroll them into view",
             ));
         }
-        Ok(())
+        Ok(true)
     }
 
     async fn wheel_date(
@@ -1187,8 +1313,9 @@ impl Actor {
         }
         let mut shows: String;
         let (mut round, mut left) = (0, None);
-        let mut last: Option<((Ref, bool, Point), String, bool)> = None;
+        let mut last: Option<(Column, String, bool)> = None;
         let mut blind = 0;
+        let mut turning = false;
         let (mut day_at, mut probed): (Option<f32>, Option<f32>) = (None, None);
         loop {
             let now = self.fresh(s).await?;
@@ -1236,7 +1363,7 @@ impl Actor {
                     }
                     None if columns[*a].1.role == Role::TextField => {
                         probed = Some(x(*a));
-                        let wheel = (columns[*a].1.r#ref, true, columns[*a].1.bounds.center());
+                        let wheel = wheel_column(&now, columns[*a].1);
                         self.turn(s, wheel, "13".to_string(), true, 1, sub).await?;
                         continue;
                     }
@@ -1251,12 +1378,14 @@ impl Actor {
                 (one(Part::Month), one(Part::Year), one(Part::Day))
             else {
                 if self.turn_again(s, &last, &mut blind, sub).await? {
+                    turning = true;
                     continue;
                 }
                 return Err(unreadable(&now, scope, "date", last.is_some()));
             };
             if want.2.is_some() && day.is_none() {
                 if self.turn_again(s, &last, &mut blind, sub).await? {
+                    turning = true;
                     continue;
                 }
                 return Err(unreadable(&now, scope, "date", last.is_some()));
@@ -1269,7 +1398,11 @@ impl Actor {
                 Part::Day => day.map(|d| d.2) != want.2,
             };
             if !off(Part::Year) && !off(Part::Month) && !off(Part::Day) {
-                return Ok(());
+                if !std::mem::take(&mut turning) {
+                    return Ok(());
+                }
+                tokio::time::sleep(WHEEL_STOP_WAIT).await;
+                continue;
             }
             shows = format!(
                 "{:04}-{:02}{}",
@@ -1320,15 +1453,10 @@ impl Actor {
                 }
                 (Part::Day, None) => continue,
             };
-            let reach = ROWS
-                .iter()
-                .take_while(|r| **r + ROWS[0] / 2.0 <= column.1.bounds.h / 2.0)
-                .count()
-                .max(1) as u32;
-            let wheel = (column.1.r#ref, typed, column.1.bounds.center());
+            let wheel = wheel_column(&now, column.1);
             last = Some((wheel, text.clone(), forward));
-            self.turn(s, wheel, text, forward, rows.min(reach), sub)
-                .await?;
+            turning = !wheel.typed;
+            self.turn(s, wheel, text, forward, rows, sub).await?;
         }
         Err(not_picked(format!(
             "the date wheels show {shows} and did not take the date"
@@ -1350,8 +1478,9 @@ impl Actor {
         Box::pin(self.keyboard_off_wheels(s, scope, sub)).await?;
         let mut shows: String;
         let (mut round, mut left) = (0, None);
-        let mut last: Option<((Ref, bool, Point), String, bool)> = None;
+        let mut last: Option<(Column, String, bool)> = None;
         let mut blind = 0;
+        let mut turning = false;
         let (mut typed_twelve, mut from_zero) = (false, false);
         loop {
             let now = self.fresh(s).await?;
@@ -1371,6 +1500,7 @@ impl Actor {
                 halves.len() + 2 == all.len() && halves.len() <= 1,
             ) else {
                 if self.turn_again(s, &last, &mut blind, sub).await? {
+                    turning = true;
                     continue;
                 }
                 return Err(unreadable(&now, scope, "time", last.is_some()));
@@ -1397,7 +1527,11 @@ impl Actor {
                 half_off,
             ];
             if off == [false; 3] {
-                return Ok(());
+                if !std::mem::take(&mut turning) {
+                    return Ok(());
+                }
+                tokio::time::sleep(WHEEL_STOP_WAIT).await;
+                continue;
             }
             shows = all
                 .iter()
@@ -1419,19 +1553,20 @@ impl Actor {
             if !off[part] {
                 continue;
             }
-            let ahead = |to: u32, at: Option<u32>, span: u32| {
-                (to + span - at.unwrap_or(0) % span) % span <= span / 2
+            let gap = |to: u32, at: Option<u32>, span: u32| {
+                let ahead = (to + span - at.unwrap_or(0) % span) % span;
+                (ahead <= span / 2, ahead.min(span - ahead))
             };
-            let (column, text, forward) = match (part, halves.first(), names) {
+            let (wheel, text, (forward, rows)) = match (part, halves.first(), names) {
                 (0, _, _) => (
                     *hours,
                     shown_hour.to_string(),
-                    ahead(shown_hour % span, read(hours), span),
+                    gap(shown_hour % span, read(hours), span),
                 ),
                 (1, _, _) => (
                     *minutes,
                     format!("{minute:02}"),
-                    ahead(minute, read(minutes), 60),
+                    gap(minute, read(minutes), 60),
                 ),
                 (_, Some(halves), Some(names)) => {
                     let value = halves.value.as_deref().unwrap_or_default();
@@ -1444,15 +1579,16 @@ impl Actor {
                     (
                         *halves,
                         to.get(form.unwrap_or(0)).cloned().unwrap_or_default(),
-                        hour >= 12,
+                        (hour >= 12, 1),
                     )
                 }
                 _ => continue,
             };
-            let wheel = (column.r#ref, typed, column.bounds.center());
+            let wheel = wheel_column(&now, wheel);
             typed_twelve = typed && part == 0 && shown_hour == 12 && !halves.is_empty();
             last = Some((wheel, text.clone(), forward));
-            self.turn(s, wheel, text, forward, 1, sub).await?;
+            turning = !wheel.typed;
+            self.turn(s, wheel, text, forward, rows, sub).await?;
         }
         Err(not_picked(format!(
             "the time wheels show {shows} and did not take the time"

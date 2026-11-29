@@ -558,6 +558,10 @@ ok set 3 fields · 1 already
 ✓ "Accept terms" on
 ```
 
+An iPhone's picker wheels (`pick::wheel_date`, `pick::wheel_time`, decision D212) are moved by taps 1, 2 or 3 rows from a wheel's middle when the value is that close, and otherwise by a drag that starts 60 points from the middle and slows to a stop before it lifts, 38 points a row, as far as the screen leaves room; the wheel's value is then read and the rest tapped. A read that shows every wheel at its value is taken only when a second read 300 ms later agrees. A row that holds its wheels is moved clear of a bar or the keyboard before the tap that opens the picker, and that drag is made beside the row, since a drag anywhere on the picker turns a wheel.
+
+A slider (`Actor::set_slider`, decision D213) is dragged from where its value puts the thumb on a track inset by half the slider's height, with drags that slow to a stop before they lift (`pick::eased`) and are at most 200 points long. Each correction is as long as the slider's dead zone plus the rest at its rate, both read off the last two drags that moved it. A read that matches is taken when a second read 300 ms later agrees; after four drags a value within one step of the one asked is taken, and the line shows it. Otherwise the field fails with what the slider shows.
+
 Defaults: `scroll --max 30`; `swipe --distance 0.5`; `tap --count 1` (2 = double tap, taps 80 ms apart); `swipe --from` takes a target and starts the gesture at its center.
 
 How the less obvious verbs work per platform:

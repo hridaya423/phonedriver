@@ -1,11 +1,15 @@
 //! `set`: put each field of a form in the state its value names, and read each back (decision D147).
 
-use super::pick::{Want, shows as picker_shows, wheels_show};
+use super::pick::{WHEEL_STOP_WAIT, Want, eased, shows as picker_shows, wheels_show};
 use super::*;
 use crate::daemon::check;
-use crate::wire::{FieldResult, PathPoint, SetField, SetStop};
+use crate::wire::{FieldResult, SetField, SetStop};
 
 const DEAD_ZONE: f32 = 12.0;
+
+/// The longest drag a correction of a slider makes: an eased drag of 321 points moved the iOS 26 slider not at all
+/// and one of 214 moved it 51% (iPhone 17 Simulator).
+const SLIDE_MAX: f32 = 200.0;
 
 pub fn refusal(fields: &[SetField]) -> Option<String> {
     if fields.is_empty() {
@@ -492,21 +496,20 @@ impl Actor {
         }
         let (left, width) = (e.bounds.x, e.bounds.w);
         let y = e.bounds.y + e.bounds.h / 2.0;
+        // The thumb's middle runs on a track inset by half the thumb from each end: at 100% on the testbed's slider
+        // the thumb was 13 points left of where a share of the whole element puts it, and drags begun there missed
+        // it, 8 in a row (iPhone 17 Simulator).
+        let inset = (e.bounds.h / 2.0).min(width / 4.0);
+        let track = width - 2.0 * inset;
+        let place = |share: f32| left + inset + share.clamp(0.0, 100.0) / 100.0 * track;
         let mut at = if percent {
-            left + shown.clamp(0.0, 100.0) / 100.0 * width
+            place(shown)
         } else {
             left + width / 2.0
         };
         let mut last: Option<ActionResult> = None;
         let slide = async |this: &mut Actor, s: &mut Session, to: f32, at: &mut f32| {
-            let from = *at;
-            let path = (0..=6u32)
-                .map(|i| PathPoint {
-                    x: from + (to - from) * i as f32 / 6.0,
-                    y,
-                    t_ms: 40 * i,
-                })
-                .collect();
+            let path = eased(Point { x: *at, y }, Point { x: to, y });
             let moved = Box::pin(this.act_now(
                 s,
                 sub(Action::Gesture {
@@ -522,7 +525,7 @@ impl Actor {
             match read {
                 Some(read) => {
                     if read.1 {
-                        *at = left + read.0.clamp(0.0, 100.0) / 100.0 * width;
+                        *at = place(read.0);
                     }
                     Ok((moved, read))
                 }
@@ -532,8 +535,8 @@ impl Actor {
             }
         };
         let (target, ends) = match goal {
-            Goal::Share(p) => (left + p.clamp(0.0, 100.0) / 100.0 * width, None),
-            Goal::Number(n) if percent => (left + n.clamp(0.0, 100.0) / 100.0 * width, None),
+            Goal::Share(p) => (place(p), None),
+            Goal::Number(n) if percent => (place(n), None),
             Goal::Number(n) => {
                 let (_, (low, _)) = slide(self, s, left + 1.0, &mut at).await?;
                 let (moved, (high, _)) = slide(self, s, left + width - 1.0, &mut at).await?;
@@ -548,7 +551,10 @@ impl Actor {
                         ),
                     });
                 }
-                (left + (n - low) / (high - low) * width, Some((low, high)))
+                (
+                    left + inset + (n - low) / (high - low) * track,
+                    Some((low, high)),
+                )
             }
         };
         let mut to = target;
@@ -559,9 +565,17 @@ impl Actor {
         };
         // A UIKit thumb moves further than the finger, by as much as its track is shorter than the element (81% for
         // 70% on the testbed's slider), so each correction uses what the drag before it moved.
-        let mut gain = (high - low) / width;
-        for _ in 0..8 {
-            let mut to_now = to.clamp(left + 1.0, left + width - 1.0);
+        let mut gain = (high - low) / track;
+        let (mut zone, mut seen) = (0.0, None::<(f32, f32)>);
+        let toward =
+            |at: f32, off: f32, gain: f32, zone: f32| at + off.signum() * (zone + off.abs() / gain);
+        let close = |got: (f32, bool)| match goal {
+            Goal::Share(p) => got.1 && (got.0 - p).abs() <= 1.0,
+            Goal::Number(n) => (got.0 - n).abs() <= 1.0,
+        };
+        for tries in 0..8 {
+            let mut to_now =
+                (at + (to - at).clamp(-SLIDE_MAX, SLIDE_MAX)).clamp(left + 1.0, left + width - 1.0);
             // The iOS 26 slider ignores a drag shorter than about 12 pt (73% stayed 73% under a 10 pt drag and went
             // to 68% under 20 pt, iPhone 17 Simulator), so a short correction backs the thumb off first.
             let short = to_now - at;
@@ -570,22 +584,64 @@ impl Actor {
                     (at - 2.0 * DEAD_ZONE * short.signum()).clamp(left + 1.0, left + width - 1.0);
                 let (_, read) = slide(self, s, back, &mut at).await?;
                 got = read;
-                to_now = (at + (want - got.0) / gain).clamp(left + 1.0, left + width - 1.0);
+                to_now = toward(at, want - got.0, gain, zone).clamp(left + 1.0, left + width - 1.0);
             }
             let (from, before) = (at, got.0);
             let (moved, read) = slide(self, s, to_now, &mut at).await?;
             last = Some(moved);
             got = read;
-            if met(got.0, got.1) || matches!(goal, Goal::Share(_)) && !got.1 {
+            if matches!(goal, Goal::Share(_)) && !got.1 {
                 break;
             }
-            let step = (got.0 - before) / (to_now - from);
-            if (to_now - from).abs() > 1.0 && step > 0.0 {
-                gain = step;
+            // `set "Volume=70%"` once answered `set` for a slider that stopped at 66 (iPhone 17 Simulator): the read
+            // came while the thumb still ran on, so a match is read once more before it is taken. Corrections of a
+            // step or two land a step either side of it (52, 49, 45, 49 for 50%), so after four drags a value within
+            // one step is taken.
+            if close(got) && (met(got.0, got.1) || tries >= 3) {
+                tokio::time::sleep(WHEEL_STOP_WAIT).await;
+                let now = self.fresh(s).await?;
+                match now
+                    .index_of(e.r#ref)
+                    .and_then(|i| reading(&now.elements[i]))
+                {
+                    Some(again) if !close(again) => {
+                        got = again;
+                        if again.1 {
+                            at = place(again.0);
+                        }
+                        to = toward(at, want - got.0, gain, zone);
+                        continue;
+                    }
+                    Some(again) => {
+                        got = again;
+                        break;
+                    }
+                    None => break,
+                }
             }
-            to = at + (want - got.0) / gain;
+            // The iOS 26 slider moves nothing for the first 13 points of a drag and then a percent for every 3.3
+            // (iPhone 17 Simulator, drags that slow to a stop), so the rate and that dead zone are read off the last
+            // two drags that moved it by different lengths.
+            let (finger, slid) = (
+                (to_now - from).abs(),
+                (got.0 - before) * (to_now - from).signum(),
+            );
+            if finger > 1.0 && slid > 0.0 {
+                match seen.filter(|(f, _)| (finger - f).abs() > 8.0) {
+                    Some((f, v)) if (slid - v) / (finger - f) > 0.0 => {
+                        let rate = (slid - v) / (finger - f);
+                        let dead = finger - slid / rate;
+                        if (0.0..=2.0 * DEAD_ZONE).contains(&dead) {
+                            (gain, zone) = (rate, dead);
+                        }
+                    }
+                    _ => gain = slid / (finger - zone).max(1.0),
+                }
+                seen = Some((finger, slid));
+            }
+            to = toward(at, want - got.0, gain, zone);
         }
-        if !met(got.0, got.1) && !(matches!(goal, Goal::Share(_)) && !got.1) {
+        if !met(got.0, got.1) && !close(got) && !(matches!(goal, Goal::Share(_)) && !got.1) {
             return Err(Error::NotSet {
                 detail: format!(
                     "{label} shows {} after it was moved to {}",
