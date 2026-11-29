@@ -718,7 +718,9 @@ new ResizeObserver(() => { if (shownCall >= 0) draw(shownCall); }).observe($("se
 
 const first = troubles.length ? troubles[0][0] : stepCalls.length ? calls.indexOf(stepCalls[stepCalls.length - 1]) : calls.length - 1;
 layout();
-if (first < 0) seek(end);
+const asked = stepCalls[Number((/^#step=(\d+)$/.exec(location.hash) || [])[1]) - 1];
+if (asked) seek(asked.t1, true);
+else if (first < 0) seek(end);
 else if (troubles.length && !matchMedia("(prefers-reduced-motion: reduce)").matches) watch(first);
 else seek(calls[first].t1, true);
 </script>

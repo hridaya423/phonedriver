@@ -830,8 +830,8 @@ pub(crate) enum Verb {
     /// live page). Run it only on the person's word: in their terminal, or as their agent once they said to go on.
     Resume,
 
-    /// Write what happened on the device in the last 30 seconds as one file to open or attach to a bug: the screen's
-    /// video, each call with its reply, the screen it saw and where it touched, and the steps as text.
+    /// Experimental. Write what happened on the device in the last 30 seconds as one file to open or attach to a bug:
+    /// the screen's video, each call with its reply, the screen it saw and where it touched, and the steps as text.
     Why {
         /// The file to write; `why-<date>-<time>.html` (UTC) in the current folder by default.
         #[arg(short, long)]

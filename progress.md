@@ -5540,3 +5540,9 @@ Binary of the tree at `2537d1e7` (it has none of this evening's later fixes), CL
 - **Red** (`run-why3-t2-red.log`): the fake test replied `settle_ms 5009, settled false`. **Green** (`run-why3-t2-green.log`): 308 passed.
 - **Live**, emulator-5558, guest load about 5 (`run-why3-t2-live-quiet.log`, `-skeleton.log`, `-skeleton2.log`, `-quiet-base.log`, `-load3.log`): `Beside` 20/20 and 19/20 settled (old build 16/20); `Load` changed 29/30 (old 10/10; the miss at guest load 8, not traced); `Animate` 20/20 waited out the animation. Lone dead taps with 4 busy loops said `changed: false` on both builds. The sign-up dead tap said `no element changed` on the old build too today, so the live red is the pass-two file.
 
+## 2026-11-29: `why3` tasks 3 and 4, the reader gate and its script (not met; `why` experimental)
+
+- `bench/why-gate.sh --device <id>` plays the sign-up bugs with phonedriver alone (`launch --restart`, a rejected tap, a 35 s gap, the form, the ignored tap, the welcome), writes `report.txt`, `why.html`, three stills by Chrome headless at `#step=N` (the page opens at that step's end), and the reader prompt. Tested on win-pc: `run-why3-gate2.log`, `run-why3-gate3.log`.
+- Readers: four `claude -p` runs on the subscription, files in `.context/v2/why-shots/pass3/run2` and `run3`. Run by the letter (`literal-1-2.log`, `literal-3-4.log`): the welcome bug showed for all four; the ignored tap showed through none of their own steps. A heading telling readers to repeat every step was tried on readers 3 and 4, did not change that, and was removed.
+- Marked experimental in `why`'s help line, the reference and the changelog (D268's gate paragraph).
+- **Whole run** on win-pc (`run-why3-whole.log`): phonedriver, core, android, video: 269, 914, 114, 17, 307, 7, 23, 32 passed, 0 failed; `cargo +stable clippy --workspace --all-targets -D warnings` clean; `cargo fmt --all --check` clean.

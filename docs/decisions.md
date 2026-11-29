@@ -4208,6 +4208,7 @@ Amends D238 and D240.
 
 **Limits.** A call older than 30 s has no element boxes on the page. The memory figure is computed from the calls' structure, not read from a heap profile.
 
+**The reader gate: not met, so `why` is experimental.** On emulator-5558, `bench/why-gate.sh` played the two planted sign-up bugs over 54 to 57 s (the rejected tap 35 s before the rest, older than the video), and four `claude -p` readers on the subscription each got the text block and three stills (the rejected tap, the ignored tap, the welcome). All four stated both bugs. Their steps, run by the letter: the dropped letter showed for all four; the ignored tap showed for none through its own steps, because each wrote them without the rejected tap (reader 2's steps for the welcome kept it, and the ignored tap showed there). Readers 3 and 4 read a heading that said to repeat every step in order, since a step that went well may be what a later one depends on; they left the rejected tap out all the same, and the heading was removed. The file holds the cause (step 3's `+ "Enter a valid email"` is in the text and in the first still); the readers did not take a step that went as expected for a condition. The help line, the reference and the changelog say `experimental` with that reason. Files: `.context/v2/why-shots/pass3/` (local).
 
 ## D269. A frame the device showed before the action began is not evidence about it (2026-11-29)
 
