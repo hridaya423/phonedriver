@@ -1442,6 +1442,10 @@ struct Phone {
     shown: (i32, u32),
     time: (u32, u32),
     halves: bool,
+    /// A tab bar over the time wheels' lower rows, as the testbed's rose with a keyboard that would not hide.
+    tabbar: bool,
+    lift: f32,
+    stuck: bool,
 }
 
 impl Phone {
@@ -1454,6 +1458,9 @@ impl Phone {
             shown: (2026, 1),
             time: (9, 5),
             halves,
+            tabbar: false,
+            lift: 0.0,
+            stuck: false,
         }
     }
 
@@ -1491,6 +1498,9 @@ impl Phone {
                 &self.names.am[0]
             };
             all.push(("half", [250.0, 420.0, 50.0, 290.0], half.clone()));
+        }
+        for w in &mut all {
+            w.1[1] -= self.lift;
         }
         all
     }
@@ -1568,23 +1578,41 @@ impl World for Phone {
             all.push(node(
                 "Time wheel",
                 "XCUIElementTypeCell",
-                [10.0, 410.0, 340.0, 310.0],
+                [10.0, 410.0 - self.lift, 340.0, 310.0],
             ));
         }
         for (key, at, value) in self.wheels() {
             all.push(node(key, WHEEL, at).text("").value(value));
         }
+        if self.tabbar {
+            all.push(node("tabs", IOS_BUTTON, [0.0, 600.0, 360.0, 50.0]).text("Tabs"));
+        }
         all
     }
 
+    fn drag(&mut self, from: Point, to: Point) {
+        if !self.stuck {
+            self.lift += from.y - to.y;
+        }
+    }
+
     fn touch(&mut self, at: Point) -> bool {
+        if self.tabbar && (600.0..650.0).contains(&at.y) {
+            return false;
+        }
         let hit = self.wheels().into_iter().find(|(_, b, _)| {
             (b[0]..b[0] + b[2]).contains(&at.x) && (b[1]..b[1] + b[3]).contains(&at.y)
         });
         let Some((key, b, _)) = hit else {
             return false;
         };
-        let rows = ((at.y - (b[1] + b[3] / 2.0)) / 34.0).round() as i32;
+        let dy = at.y - (b[1] + b[3] / 2.0);
+        let rows = [0.0, 32.0, 59.0, 79.0]
+            .iter()
+            .enumerate()
+            .min_by(|a, b| (a.1 - dy.abs()).abs().total_cmp(&(b.1 - dy.abs()).abs()))
+            .map_or(0, |(k, _)| k as i32)
+            * dy.signum() as i32;
         let step = |n: u32, span: u32| (n as i32 + rows).rem_euclid(span as i32) as u32;
         match key {
             "year" => self.shown.0 += rows,
@@ -1650,10 +1678,31 @@ async fn an_iphones_calendar_is_stepped_by_its_ids_set_through_its_year_wheels_a
     );
     assert_eq!(
         taps.iter().filter(|t| *t == "wheel").count(),
-        36 + 2,
+        36 / 3 + 1,
         "{taps:?}"
     );
     assert_eq!(taps.last().unwrap(), "dismiss");
+}
+
+#[tokio::test]
+async fn wheels_under_a_bar_that_rose_with_the_keyboard_are_dragged_clear_or_refused_untouched() {
+    let mut phone = Phone::new(english_names(), false);
+    phone.tabbar = true;
+    let rig = picker(phone);
+    let r = rig.select("Time wheel", "19:45").await;
+    let lift = rig.world.lock().unwrap().lift;
+    let r = r.unwrap_or_else(|e| panic!("{e} {:?} lift {lift}", rig.taps()));
+    assert_eq!(rig.world.lock().unwrap().time, (19, 45), "{r}");
+    let taps = rig.taps();
+    assert!(!taps.iter().any(|t| t == "tabs"), "{taps:?}");
+    assert_eq!(taps.iter().filter(|t| *t == "drag").count(), 1, "{taps:?}");
+
+    let mut phone = Phone::new(english_names(), false);
+    (phone.tabbar, phone.stuck) = (true, true);
+    let rig = picker(phone);
+    let e = rig.select("Time wheel", "19:45").await.unwrap_err();
+    assert!(e.contains("a drag did not move them clear"), "{e}");
+    assert_eq!(rig.taps(), ["Time wheel", "drag"]);
 }
 
 #[tokio::test]

@@ -172,6 +172,8 @@ struct Form {
     /// A UIKit slider moves only under a drag that starts on its thumb, and its thumb moves further than the finger
     /// (its track is shorter than the element); Android's jumps to the finger.
     thumb_only: bool,
+    /// The iOS 26 slider ignores a drag shorter than about 12 pt.
+    dead_zone: bool,
     /// The date button sits in a row of the field's name, as an iOS form puts it (`cell "Date"`).
     date_in_row: bool,
     /// The billing period is an iOS segmented control: buttons, one of them selected.
@@ -220,6 +222,7 @@ impl Form {
             dialog_button: "Not now",
             refuses_text: false,
             thumb_only: false,
+            dead_zone: false,
             date_in_row: false,
             segments: false,
             menu_in_row: false,
@@ -434,6 +437,9 @@ impl Form {
                 _ => self.brightness / 10.0,
             };
         if self.thumb_only && (from.x - thumb).abs() > 20.0 {
+            return;
+        }
+        if self.dead_zone && (at.x - from.x).abs() < 12.0 {
             return;
         }
         let share = if self.thumb_only {
@@ -763,6 +769,23 @@ async fn a_slider_that_moves_only_under_its_thumb_is_dragged_from_where_its_valu
     let r = rig.set(&[("Volume", "70%")]).await.unwrap();
     assert_eq!(r["fields"], json!([line("Volume", "70%")]), "{r}");
     assert_eq!(rig.form.lock().unwrap().volume, 70.0);
+}
+
+#[tokio::test]
+async fn a_slider_that_ignores_a_short_drag_is_backed_off_and_corrected() {
+    let mut form = Form::new();
+    form.thumb_only = true;
+    form.dead_zone = true;
+    let rig = rig(form);
+    for want in [70.0, 73.0, 71.0] {
+        let r = rig.set(&[("Volume", &format!("{want}%"))]).await.unwrap();
+        assert_eq!(
+            r["fields"],
+            json!([line("Volume", &format!("{want}%"))]),
+            "{r}"
+        );
+        assert_eq!(rig.form.lock().unwrap().volume, want);
+    }
 }
 
 #[tokio::test]

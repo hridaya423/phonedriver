@@ -223,18 +223,17 @@ impl Rendered {
     /// A progress indicator is visible, or a web view has not shown its page yet (it has no children).
     /// The bar that covers the center of element `i` without containing it, and which way to scroll to move the element
     /// out from under it: down for a bar on the lower half of the screen, up for one on the upper. A bar is iOS's
-    /// floating `Toolbar`, or a page's fixed bar in the element's web view.
+    /// floating `Toolbar`, or a page's fixed bar in the element's web view. A bar that holds the whole list the element
+    /// scrolls in is a container, not a bar: iOS 27's Settings gives its floating search bar a screen-sized `Toolbar`.
     pub fn covered_by(&self, i: usize) -> Option<(&Element, Direction)> {
         let e = &self.elements[i];
         // Only content that scrolls slides under a bar; a bar's own neighbor (the back button iOS 26 draws over the
         // contact card's top "Toolbar") is on top of it.
-        let scrolls = self.ancestors(i).any(|a| {
+        let list = self.ancestors(i).find(|&a| {
             let p = &self.elements[a];
             p.role == Role::List || p.actions.intersects(crate::element::Actions::SCROLL)
-        });
-        if !scrolls {
-            return None;
-        }
+        })?;
+        let list = self.elements[list].bounds;
         let c = e.bounds.center();
         let web = self
             .ancestors(i)
@@ -250,6 +249,7 @@ impl Rendered {
                             self.ancestors(*j).any(|a| a == w)
                                 && crate::prune::page_bar(b.bounds, self.elements[w].bounds)
                         })))
+                && !b.bounds.contains(list)
                 && (b.bounds.x..=b.bounds.x + b.bounds.w).contains(&c.x)
                 && (b.bounds.y..=b.bounds.y + b.bounds.h).contains(&c.y)
                 && !self.ancestors(i).any(|a| a == *j)

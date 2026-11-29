@@ -176,6 +176,16 @@ fn layer(
         let members: Vec<usize> = (0..nodes.len()).filter(|&i| inside(i)).collect();
         return Some((Layer::Dialog, members));
     }
+    // An iOS sheet has no element of its own: the Simulator's tree held the region that closes it, `dismiss popup`,
+    // and the sheet's text and buttons beside it (iOS 26.5). A tap anywhere but the sheet lands on that region.
+    if let Some(region) = now
+        .elements
+        .iter()
+        .position(|e| e.id.as_deref() == Some("PopoverDismissRegion"))
+    {
+        let members: Vec<usize> = (0..nodes.len()).filter(|&i| i != region).collect();
+        return Some((Layer::Dialog, members));
+    }
     if page && let Some(w) = front {
         return Some((Layer::Page, in_window(w.id)));
     }
@@ -549,6 +559,41 @@ mod tests {
             None,
         );
         assert_eq!(allow, None);
+    }
+
+    #[test]
+    fn an_ios_sheet_is_a_dialog_by_the_region_that_closes_it() {
+        let sheet = |region: bool| {
+            let region = if region {
+                r#"{"p":0,"cls":"XCUIElementTypeOther","id":"PopoverDismissRegion","text":"dismiss popup","b":[0,0,402,874],"f":"vVe","a":["tap"]},"#
+            } else {
+                ""
+            };
+            let tree = RawTree::from_ios_json(&format!(
+                r#"{{"nodes":[
+                {{"p":-1,"cls":"XCUIElementTypeApplication","text":"Testbed","b":[0,0,402,874],"f":"vVe"}},
+                {region}
+                {{"p":0,"cls":"XCUIElementTypeStaticText","text":"Try the new layout?","b":[130,571,272,591],"f":"vVe"}},
+                {{"p":0,"cls":"XCUIElementTypeButton","text":"Not now","b":[170,614,232,634],"f":"vVe","a":["tap"]}}]}}"#
+            ))
+            .unwrap();
+            let nodes = prune(&tree);
+            let refs = RefTable::default().assign(&tree, &nodes);
+            let now = Rendered::build(nodes.clone(), &refs, Header::default());
+            let screen = Size { w: 402.0, h: 874.0 };
+            pick(
+                &orders(&["dismiss:\"Not now\""]),
+                &tree,
+                &nodes,
+                &now,
+                screen,
+                false,
+                None,
+            )
+            .map(|p| p.label)
+        };
+        assert_eq!(sheet(true), Some("Not now".into()));
+        assert_eq!(sheet(false), None, "the same button on a plain screen");
     }
 
     #[test]

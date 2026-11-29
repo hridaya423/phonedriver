@@ -4581,3 +4581,41 @@ Device as in the entry above. Each command is `phonedriver --device ios:00008110
 - The branch's own whole run had overflowed a test stack on win-pc; on the merged tree, where `set_field` boxes its work, `--test all` passes at the default stack: 807 passed.
 - One test failed on macOS only: `watch::text_typed_on_the_page_reaches_the_phone_and_no_event_or_trace_holds_it` read every file under the daemon's home and unwrapped the read, and on macOS the home holds the daemon's socket, which cannot be read as a file (Windows uses a named pipe, so it passed there). The test now skips a file it cannot read. Mini: `830 passed; 0 failed`.
 - Not settled: the screen's delay. The branch measured a median 304 ms and p90 1,026 ms on a host busy with other builds, against 97 ms in round 1, with the page's frame queue raised from 4 to 32. Owed: the measurement on a quiet host and the cause.
+
+## 2026-11-29: `iosproof2` task 1, a screen-sized `Toolbar` covers no row (branch `v2/iosproof2`, D188)
+
+- **Changed**: `core/render.rs` `covered_by` skips a bar that holds the whole list the element scrolls in; the iPhone's saved Auto-Lock tree as `core/tests/fixtures/ios/settings_autolock_ios27.json`; `ios_fixture` and `daemon` tests; D188, architecture 4, CHANGELOG.
+- **Red** (mini): `cargo test --locked -p phonedriver-core --test ios_fixture`: `a_toolbar_as_large_as_the_list_does_not_cover_the_rows_in_it` failed, `left: Some(Some("Toolbar"))`, `Never is in plain view`. `--test all -- daemon::a_toolbar_the_size` failed at its first tap (`0 passed; 1 failed`).
+- **Green** (mini): `phonedriver-core` 298 + 7 passed; `daemon::a_toolbar_the_size_of_the_screen_covers_no_row`, `tapping_a_row_whose_center_is_under_a_floating_toolbar...`, `scroll_until_keeps_going_while_the_target_is_under_the_toolbar`, `..._a_pages_fixed_bar_covers_the_target`, `a_tile_under_a_pages_fixed_bar...`: 5 passed.
+- **Simulator** (`pd-v2-iosproof2`, iPhone 17, iOS 26.5): Settings' `Toolbar` is `x 0 y 788 w 402 h 86`, not screen-sized. Its root list has no `Display & Brightness` (pages: Apple Account ... Screen Time, then Passcode, Privacy & Security, Game Center, iCloud, Apps, Developer), so `scroll down --until "Display & Brightness"` answers `the list ended at "Developer"; "Display & Brightness" is not in it`, which is true. The iPhone's miss came from the screen-sized bar: every match was "covered", so the loop scrolled on.
+- **Owed**: the orchestrator's re-run on the iPhone (`tap Never` on Auto-Lock, `scroll down --until "Display & Brightness"` from the Settings root).
+
+## 2026-11-29: `iosproof2` task 2, date wheels in `set` (D189)
+
+- **Changed**: `actor/pick.rs` (`ROWS` 34/59/79 pt, `turn` takes a row count, date steps up to 3 rows, `keyboard_off_wheels` presses return in a focused native field and drags covered wheels clear or fails, `wheels_covered`, `wheels_show`), `actor/set.rs` (`DEAD_ZONE` back-off for a slider, wheels read before a date row is touched), fakes in `tests/pickers.rs` and `tests/set.rs`; D189, reference `set`, CHANGELOG.
+- **Where the steps landed**: the keyboard from `Name` stayed up, the tab bar rose above it over the wheels, and the steps went to the Dialogs tab (`{"ev":"tab","name":"dialogs"}` x 296 in one run, x 142 in another). `press hide-keyboard`: `this screen kept the keyboard when it was told to hide`; its drag hit the Busy tab.
+- **Red** (mini): `an_iphones_calendar_...` `left: 38 right: 13`; `a_slider_that_ignores_a_short_drag_...` failed with the back-off off; `wheels_under_a_bar_...` with the cover check off: 30 wheel steps, no drag. **Green**: `--test all -- set:: pickers::` 45 passed.
+- **Live** (`pd-v2-iosproof2`, iPhone 17, iOS 26.5): the seven-field `set` answered `ok set 7 fields` in 28.8 s (before: stopped at Birthday after 173 to 180 s); Birthday 19 log lines in 10.6 s; the same `set` again `7 already` in 2.4 s with an empty testbed log; `tap "Birthday" --select 2001-12-24` 9.3 s, logged. Slider `Volume=70`: 7 or 8 drags, logged `70`.
+- **Owed**: time wheels still one row per tap; the diff line after a wheel can show a passing value; a fake form with inline wheels for `set`.
+
+## 2026-11-29: `iosproof2` task 3, standing orders on iOS (D190)
+
+- **Changed**: `ios/simtree.rs` (`prompt_shaped`; an app's flat prompt-shaped tree goes to the runner), `core/orders.rs` (a screen with `PopoverDismissRegion` is a dialog), testbed `Show sheet` (`Screens.swift`); D190, CHANGELOG.
+- **Red → green** (mini): `simtree::...an_apps_alert_without_the_alert_around_it_goes_to_the_runner` FAILED → 12 passed; `orders::...an_ios_sheet_is_a_dialog_by_the_region_that_closes_it` FAILED (`orders.rs:595`) → 12 passed.
+
+| Case | Held on iOS | Testbed log / reply | Fixed here |
+|---|---|---|---|
+| `alerts:deny`, notification prompt | yes | `{"ev":"permission","granted":false}`, `denied "Don’t Allow" (standing orders)` | |
+| `alerts:allow`, same prompt after reinstall | yes | `granted: true`, `allowed "Allow" (standing orders)` | |
+| `dismiss:"Cancel"` on the app's alert | yes after fix | `{"choice":"cancel","ev":"dialog"}` | alert shape → runner |
+| `expect 'dismiss:"Cancel"'` for the session | yes | `{"choice":"cancel","ev":"dialog"}` | |
+| `dismiss:"Not now"` on a sheet | yes after fix | `{"choice":"not now","ev":"sheet"}` | `PopoverDismissRegion` → dialog |
+| `dismiss:"Show alert"` on an ordinary screen | not tapped | no event | |
+
+- **Labels on iOS 26.5**: `Don’t Allow`, `Allow` (English only, unchanged).
+
+## 2026-11-29: `iosproof2` whole run and what is owed
+
+- **Whole run** (Mac mini, `cargo test --locked --no-fail-fast -p phonedriver -p phonedriver-ios -p phonedriver-core`, no Simulator booted): 1,563 passed (813 + 299 + 242 + 197 + 7 + 5), 0 failed, 112 ignored. `cargo clippy --locked -p phonedriver -p phonedriver-ios -p phonedriver-core --all-targets -- -D warnings`: clean after this commit (it flagged an unread `last` in the slider back-off); `set::` 21 passed after it. `cargo fmt --all --check` clean (MacBook). `target` 2.1 GB.
+- **Left as found**: simulator `pd-v2-iosproof2` deleted (`simctl list devices | grep -c iosproof2` = 0), the testbed's `build` folder removed, daemon stopped.
+- **Not started**: tasks 4 (icon strip and `wait human` on iOS), 5 (settle on a polled device) and 6 (forks out of the person's device list) of the brief; decision number D191 is unused.

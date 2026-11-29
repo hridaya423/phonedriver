@@ -433,8 +433,11 @@ fn union(nodes: impl Iterator<Item = [f64; 4]>) -> Option<[f64; 4]> {
 /// SpringBoard in front with a prompt's text and buttons and no icon: the runner reports the prompt as an
 /// `Alert` window of SpringBoard's own, which the translator's tree does not have.
 fn is_prompt(nodes: &[Node], bundle: &str) -> bool {
-    bundle == SPRINGBOARD
-        && nodes.len() <= 12
+    bundle == SPRINGBOARD && prompt_shaped(nodes)
+}
+
+fn prompt_shaped(nodes: &[Node]) -> bool {
+    nodes.len() <= 12
         && nodes.iter().skip(1).all(|n| n.parent == 0)
         && nodes.iter().any(|n| n.kind == BUTTON)
         && nodes.iter().any(|n| n.kind == STATIC_TEXT)
@@ -448,6 +451,14 @@ pub fn translate(read: &Value) -> Result<Translated, Unfit> {
         return Err(why);
     }
     let bundle = read["app"]["bundle_id"].as_str().unwrap_or_default();
+    // An app's own SwiftUI alert came as its title, message and buttons straight under the application, with
+    // nothing to tell it from a plain screen of the same few elements; the runner reports the alert (iPhone 17
+    // Simulator, iOS 26.5), and `dismiss:` taps only inside one.
+    if bundle != SPRINGBOARD && prompt_shaped(&nodes) {
+        return Err(Unfit::Why(
+            "a few texts and buttons alone, which is how an app's alert looks without the alert around it",
+        ));
+    }
     let screen = nodes[0].frame;
     let middle_empty = middle_empty(&nodes);
 
@@ -656,6 +667,21 @@ mod tests {
         let t = translate(&read("a.b", vec![app(), field])).unwrap();
         assert_eq!(t.wire["nodes"][1]["cls"], "XCUIElementTypeTextField");
         assert_eq!(t.wire["nodes"][1]["f"], "vVeE");
+    }
+
+    #[test]
+    fn an_apps_alert_without_the_alert_around_it_goes_to_the_runner() {
+        let nodes = vec![
+            node(-1, 1, "Testbed", [0.0, 0.0, 402.0, 874.0]),
+            node(0, 48, "Testbed alert", [71.0, 397.0, 260.0, 20.0]),
+            node(0, 48, "Pick one", [71.0, 424.0, 260.0, 18.0]),
+            node(0, 9, "Cancel", [57.0, 463.0, 140.0, 48.0]),
+            node(0, 9, "OK", [205.0, 463.0, 140.0, 48.0]),
+        ];
+        assert!(matches!(
+            translate(&read("dev.phonedriver.testbed", nodes)),
+            Err(Unfit::Why(_))
+        ));
     }
 
     #[test]
