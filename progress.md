@@ -4853,3 +4853,11 @@ Still owed:
 2. **The skeleton** holds the settle 9 of 10 on the emulator, not 10 (D208), and 2 taps in 100 beside a shimmer still take over 2 s (D197 stays open).
 3. **The live page:** light mode on a white app; D209's one-time-code case on a device (the testbed has no code field).
 4. **The first Simulator call's cold start** (126 ms of 314 ms) was not looked at.
+
+## 2026-11-29: `why` task 1, the last 30 seconds kept in memory (branch `v2/why`, D218)
+
+- **Changed**: `daemon/why.rs` (`Ring` per actor: video units from `Device::video()` from a keyframe, at most 48 MB; ended calls with reply, settle, crash, touches and the screen left; frame areas from `Actor::absorb`; 30 s, 300 calls), the `why` method, `Held::seen` published after every call (the `watched` job flag is gone), `Daemon::finish` calls `remember`. Docs: D218, architecture 5, protocol (Why), CHANGELOG.
+- **Red** (win-pc, the route renamed away): `cargo test --locked -p phonedriver --test all -- why::` → `0 passed; 4 failed` (`.context/v2/run-why-t1-red.log`). **Green**: `-- why:: watch::` `21 passed`; `--lib why` `4 passed` (`run-why-t1-green.log`).
+- **Cost** (emulator-5554 under the lock, release builds of the base `8ecb9c6c` and of this task with a throwaway timer in `remember`, `.context/v2/why-cost.sh`, `run-why-t1-cost.log`, `run-why-t1-cost2.log`; guest `avg10` 0.00; win-pc shared with other agents' builds, so tap times are not benchmark numbers): `ring2 taps=62 median_ms=1365 p90_ms=2772 ws_after_40s_loop=57282560 private_after_loop=48734208`, `remember_us median 50 max 113`; `base2 taps=62 median_ms=1606 p90_ms=2845 ws_after_40s_loop=53645312 private_after_loop=45760512`; first pair 1,527 (ring) and 1,381 (base) ms. 1.27 MB of video kept after 40 s of the `loop` tab.
+- **Binary size** (Windows release): 30,632,448 bytes at the base.
+- **Not done here**: the file (task 2).

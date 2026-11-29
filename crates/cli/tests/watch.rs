@@ -76,6 +76,12 @@ pub(crate) struct Served {
     _home: tempfile::TempDir,
 }
 
+impl Served {
+    pub(crate) fn home(&self) -> &std::path::Path {
+        self._home.path()
+    }
+}
+
 pub(crate) async fn served(device: Arc<dyn phonedriver_core::device::Device>) -> Served {
     served_with(Arc::new(OneDevice(device))).await
 }

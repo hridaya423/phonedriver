@@ -3532,3 +3532,18 @@ The hardware encoder takes 35 ms where the emulator's took 200 to 1,200; the str
 
 **Limits.** A value one step off is reported as set, with the value on its line: 15 of 100 ended one off. The dead zone, the rate and the inset were measured on the iOS 26.5 Simulator's slider only; the Android sliders run on the fakes and were not re-run live. "One step" is one unit of what the slider shows, not the control's own step, which the tree does not give.
 
+
+## D218. The daemon keeps each device's last 30 seconds in memory, and writes nothing until asked (2026-11-29)
+
+**Question.** A tap that did nothing, a crash, an agent that wandered: by the time a person looks, the evidence is gone unless someone was recording. What can the daemon keep, all the time, at a cost nobody notices?
+
+**Choice.** One `Ring` per device actor (`daemon/why.rs`), in memory only:
+- **The video the device already sends.** A task follows `Held::device` and reads `Device::video()`, the broadcast the live page reads (D169), so it adds no encoding and no decoding. It keeps the units from the keyframe the oldest kept picture decodes from (the agent sends one at least every 10 s), and at most 48 MB: past that the oldest keyframe group goes. A feed that falls behind starts again from a new feed's keyframe.
+- **Each call that ended on the device**, as the watcher's end event is made (`what`, the reply's lines, `at`, `path`), with the reply's `settle_ms`, `settled`, `changed`, `crashed`, each batch step's touch, and the screen the call left. The actor now publishes that screen (`Held::seen`) after every call, not only while a page watches; it is an `Arc` of the screen the session already holds, cloned once when it changed.
+- **The settle's own measurements**: the changed area of each frame the actor absorbed (`Actor::absorb`, during calls and between them), with its time.
+
+Calls and frames older than 30 s go; at most 300 calls are kept. Secrets: each call is kept after the reply's secrets are masked, with the secrets that call carried; `why` masks every one of them across everything it returns, so a secret shorter than 4 characters (which D70 remembers for its own reply only) is masked on the screens later calls left too.
+
+**Evidence.** `cargo test -p phonedriver --lib why` (the 30 s bound with the keyframe the oldest picture needs, the memory bound in whole groups, a stream that starts without a keyframe) and `--test all -- why::` (a tap kept with its reply, screen and touch; the stream kept from a keyframe; no file under the home holds a kept unit; a 13-character and a 3-character secret absent from all of it): failed with `method not found` before the route, pass after. Cost on the API 37 emulator (win-pc shared with six other agents' builds, guest io pressure `avg10` 0.00), 60 taps alternating two tabs and 40 s of the testbed's `loop` tab, per build: the ring's work per call (a throwaway timer around `remember`) 46 and 50 µs median, 113 to 120 µs max; tap time median 1,527 and 1,365 ms with the ring, 1,381 and 1,606 ms without (noise, both ways); daemon working set 57.3 MB against 53.6 MB, private bytes 48.7 against 45.8 MB, with 1.27 MB of video kept.
+
+**Limits.** The video is only what the stream sent: a device with no stream (the iOS runner tier, a polled device) keeps calls and screens and no video. A screen that showed a secret in clear is in the video as it was shown. The frames are those the actor read, during calls and between them; its frame channel keeps only the newest, so a frame that came while it was busy is counted in none.
