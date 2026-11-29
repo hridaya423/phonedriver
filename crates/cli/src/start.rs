@@ -321,6 +321,7 @@ pub async fn sequence(
     out.line(&format!("phonedriver {VERSION}"));
     let mut listed = match devices(client).await {
         Ok(l) => l,
+        Err(Failure::Rpc(_)) => Vec::new(),
         Err(e) => {
             out.mark(
                 "✗",

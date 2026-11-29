@@ -4953,3 +4953,39 @@ phonedriver 0.1.8
 - **Green**: mini `-- start:: init:: device_choice::` 32 passed.
 - **Whole run** (`.context/v2/run-start-whole-win.log`, `run-start-whole-mini.log`): win-pc lib 237, `--test all` 835 passed 0 failed 69 ignored, android 102 and 17, core 301, ios fixture 7, video 20 and 32; clippy `--workspace --all-targets -D warnings` clean; `cargo fmt --all --check` clean. Mac mini (`-p phonedriver -p phonedriver-ios`): lib 244, `--test all` 859 passed 0 failed 80 ignored, ios 206 and 5; clippy for both packages clean.
 - **Not done**: no physical phone was offered Wi-Fi live (none is this agent's); Linux (task 4).
+
+## 2026-11-29: `start` task 4, Linux (branch `v2/start`)
+
+- **Where**: win-pc's WSL Ubuntu, `~/.cargo/bin/cargo build --locked -p phonedriver` into `~/pd-start-target` (1 min 12 s), a temporary `HOME`, `PHONEDRIVER_HOME` and `CODEX_HOME`, `PATH=/usr/bin:/bin` (no adb), an empty `.cursor`. Script: `.context/v2/run-start-t4-linux*.log`.
+- **Found**: with no adb, the daemon's `devices` call fails on Linux (`✗ the daemon did not answer: connection error: no adb server is running and no adb is installed ...`, exit 1): on a Mac the Simulator source answers and hides it (D146's Limits). **Changed**: an error reply to the device list counts as an empty list; the tool checks then say why. Red with the line removed on the mini: `start::a_device_list_that_cannot_be_read_goes_on_to_the_adb_question` FAILED; green: `start::` 10 passed.
+- **Live after the fix**, no terminal, exit 3:
+
+```
+phonedriver 0.1.8
+  ? adb is not installed, and only the person can accept Google's terms for it.
+    fix: Ask them, then run `phonedriver doctor --install-adb`. phonedriver can
+         download Android SDK Platform-Tools 37.0.3 from Google
+         (https://dl.google.com/android/repository/platform-tools_r37.0.3-linux.zip,
+         9.6 MB) into /tmp/tmp.WebH2nf2Fp/pd/platform-tools. Installing it means
+         you accept Google's Android SDK License Agreement:
+         https://developer.android.com/studio/terms
+```
+
+  In a terminal (`script`, answer `n` from a file, so the answer is not echoed after `[y/N]`), exit 4, wall 273 ms:
+
+```
+phonedriver 0.1.8
+  ? adb is not installed. Android needs it; iOS does not. phonedriver can
+    download Android SDK Platform-Tools 37.0.3 from Google
+    (https://dl.google.com/android/repository/platform-tools_r37.0.3-linux.zip,
+    9.6 MB) into /tmp/tmp.WebH2nf2Fp/pd/platform-tools. Installing it means you
+    accept Google's Android SDK License Agreement:
+    https://developer.android.com/studio/terms Install it? [y/N]   · Nothing was downloaded.
+  ✗ no phone connected, and none to start
+    fix: Connect a phone with USB debugging on (Android) or Developer Mode on
+         (iPhone), or create a Simulator in Xcode or an emulator in Android
+         Studio, then run `phonedriver start` again.
+  ✓ Cursor knows phonedriver; restart it (added to ~/.cursor/mcp.json)
+```
+
+- **What differs from macOS**: no Xcode line, so the adb question is asked (on a Mac with Xcode it is a `·` note); the device list fails without adb (fixed above); Google publishes Linux Platform-Tools for x86-64 only. A long URL is one word and runs past 80 columns. Not run: a Linux machine with an emulator or a phone (WSL has no KVM here).

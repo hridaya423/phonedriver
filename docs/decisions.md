@@ -3546,7 +3546,7 @@ Each line is a mark and a fact, kept to 80 columns: `✓` done, `·` noted, `!` 
 
 **Evidence.** `start::` on the fake device and a scripted terminal (`crates/cli/tests/start.rs`, 6 tests: nothing connected, one connected in under 2 s and three lines, a device that does not answer, the adb question refused, no terminal, nothing to start) and `init::start_gives_the_agents_the_server_in_this_home_and_ends_on_what_to_connect` (the real binary in a temporary home with fake `claude` and `codex`), on win-pc and the Mac mini.
 
-**Limits.** With several devices connected and none named, `start` takes the first the daemon lists and says `1 of N, --device picks another`. Daemon progress lines (`starting the iOS runner on …`) go to stderr as for every command, unindented. Exit codes are the other commands': 0 ready, 3 a person must act, 4 no device connected or none to start, 1 otherwise.
+**Limits.** With several devices connected and none named, `start` takes the first the daemon lists and says `1 of N, --device picks another`. Daemon progress lines (`starting the iOS runner on …`) go to stderr as for every command, unindented. On Linux (win-pc's WSL Ubuntu, no adb, no Xcode) the daemon's device list itself fails while no adb answers, since no Simulator source answers in its place as on a Mac; `start` takes a list that cannot be read as an empty one and goes on to the tool checks, which ask about adb (`start::a_device_list_that_cannot_be_read_goes_on_to_the_adb_question`). Exit codes are the other commands': 0 ready, 3 a person must act, 4 no device connected or none to start, 1 otherwise.
 
 ## D233. `start` asks before anything one-way, and `--yes` answers only the safe questions (2026-11-29)
 

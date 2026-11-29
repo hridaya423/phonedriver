@@ -517,3 +517,57 @@ async fn a_refused_wi_fi_offer_is_kept_and_no_terminal_only_names_the_command() 
     assert!(!again.text.contains("Wi-Fi"), "{}", again.text);
     assert!(machine.wifi.lock().unwrap().is_empty());
 }
+
+struct Unreadable;
+
+#[async_trait]
+impl DeviceSource for Unreadable {
+    async fn list(&self) -> Result<Vec<Listed>, Error> {
+        Err(Error::Transport {
+            detail: "no adb server is running and no adb is installed".into(),
+        })
+    }
+    async fn connect(&self, id: &str) -> Result<Arc<dyn Device>, Error> {
+        Err(Error::DeviceGone { id: id.into() })
+    }
+}
+
+#[tokio::test]
+async fn a_device_list_that_cannot_be_read_goes_on_to_the_adb_question() {
+    let machine = Scripted {
+        tools: vec![check(
+            Status::Warn,
+            "adb",
+            "not installed",
+            Some("long fix"),
+        )],
+        offer: Some(OFFER.into()),
+        agents: vec![("Codex", "already")],
+        ..Scripted::default()
+    };
+    let home = tempfile::tempdir().unwrap();
+    let run = start_in(Arc::new(Unreadable), &machine, false, "", None, home.path()).await;
+    assert_eq!(run.code, 3, "{}", run.text);
+    assert!(
+        run.text.contains("`phonedriver doctor --install-adb`"),
+        "{}",
+        run.text
+    );
+    let run = start_in(
+        Arc::new(Unreadable),
+        &machine,
+        true,
+        "n\n",
+        None,
+        home.path(),
+    )
+    .await;
+    assert_eq!(run.code, 4, "{}", run.text);
+    assert!(run.text.contains("Nothing was downloaded."), "{}", run.text);
+    assert!(
+        run.text
+            .contains("  ✗ no phone connected, and none to start"),
+        "{}",
+        run.text
+    );
+}
