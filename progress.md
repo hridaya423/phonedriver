@@ -4393,3 +4393,16 @@ All on the hidden display; the permission dialog opened there too. The testbed's
 - **`alerts:allow`**: `tap "Ask permission" --expect alerts:allow` → `· allowed "ALLOW" (standing orders)`, 1.6 s; log `{"ev":"permission","granted":true}`; `dumpsys package` `READ_CONTACTS: granted=true`.
 - **Session orders** (`expect 'dismiss:"Cancel"' alerts:deny`, then plain taps): `ok tapped @e62 "Open dialog" · dismissed "CANCEL" (standing orders)` and `ok tapped @e63 "Ask permission" · denied "DON'T ALLOW" (standing orders)`; log `dialog cancel`, `permission granted:false`; `expect --clear` → `ok standing orders cleared`.
 - **A label on an ordinary screen is not tapped**: `tap Dialogs --expect 'dismiss:"Ask permission"' --expect 'dismiss:"Open dialog"'` on the Dialogs tab, where both buttons show → `ok tapped @e33 "Dialogs" · no element changed`, and the log after `logcat -c` stayed empty 2 s later (a tap on `Ask permission` with the permission granted logs `permission` at once).
+
+## 2026-11-29: Honor X8, task 3: motion-aware settle holds on a hardware encoder (D153 to D155; no change needed)
+
+- **Frame interval**: `record start`, 3 s on the testbed's `loop` tab, `record stop` (the recording reads the same encoder stream the settle reads): 90 frames in 3.1 s, gaps from `ffprobe -show_entries frame=pts_time`: median 33.3 ms, min 29.1, p90 35.2, max 36.2. The 125 ms stand-down (`SPARSE_GAP`) is four times that, and the 400 ms ambient rule sees 12 frames, so neither is near its edge on this phone.
+- **20 taps each, hidden display**, `phonedriver --json tap <label>` timed from the shell on the MacBook (debug build; the MacBook's load average was 4 to 8 from other work, so these are not benchmark numbers):
+
+| 20 taps | wall median / worst ms | `settle_ms` median / worst | unsettled | `changed: false` | clicks in the log |
+|---|---|---|---|---|---|
+| `Beside`, above the stripes | 670 / 714 | 554 / 594 | 0 | 0 | 20 (`{"ev":"click","id":"beside"}`) |
+| `Inside`, the opaque button over them | 378 / 438 | 265 / 305 | 0 | 0 | 20 (`{"ev":"click","id":"inside"}`) |
+
+  Every reply named the stripes: `animating` `[{"region": {"x": 0.0, "y": 91.2, "w": 356.5, "h": 252.8}}]`. Round 1's emulator numbers for the same taps were 579 / 616 and 467 / 518 ms.
+- **The tab switch itself** (`tap Loop`) waited the full 5 s (`still animating after 5001ms`): the stripes start with the new screen, so nothing moved steadily before the action, as D153 says.
