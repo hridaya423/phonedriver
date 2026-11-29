@@ -3122,7 +3122,7 @@ The touches: a tap's end event carries `at` (D167); a swipe and a drag now also 
 
 **Evidence.** `cargo test --locked -p phonedriver-ios --lib -- coredevice rax` on the Mac mini: a silent service is given up on after 5 s and not asked again at once, a failed request dials again, the time alone doubles (30, 60, 120, 240, 480, 480 s), an answer 3 s late is read, a request given up leaves the session interrupted. On the phone: a tree read with the app service silent (first read 5.75 s, then 0.19 s); App Library reads of 0.38 to 0.45 s; 60 of 60 taps in the testbed's log with no empty read.
 
-**Limits.** Why the app service went silent is not known. Icons with a cloud on the phone's home screen (apps offloaded or waiting) are the one lead; nothing was done to the phone to find out. While it stays silent a read costs 5 s more once each back-off, at most every 8 minutes. One session reopened after a dropped read asks the device for a new tree, which costs about a second on a screen of icons.
+**Limits.** Why the app service goes silent is not known, and phonedriver's own app-list request is now the first lead. On the same phone after its owner restarted it (2026-11-29, round 3), phonedriver's app-list request (`listapps`) got no answer from the first try, at 13:08, while `devicectl device info apps` answered in 0.56 s at 13:09: the request was dialled in 1.4 ms and then waited 60 s twice with no answer (a throwaway build with a 60 s limit), also with idevice's CoreDevice version raised from 629.3 to the Mac's 642.16 (a local patch, not kept). Four minutes later, after phonedriver had scrolled the home screen into the App Library, whose tree reads failed at 2.03 s each and fell back to text from pixels, `devicectl device info processes` and `info apps` timed out too, from 13:13:15 to at least 13:45 with no phonedriver daemon running, while `info lockState` and `info displays` answered. Round 2's silence at 09:36 also came after an unanswered `listapps` and a visit to the App Library. Which of the two wedges the service, or whether either does, is not settled: telling them apart needs the phone restarted again. Icons with a cloud on the home screen are the older lead. While it stays silent a read costs 5 s more once each back-off, at most every 8 minutes. One session reopened after a dropped read asks the device for a new tree, which costs about a second on a screen of icons.
 
 **Reopen if.** A device answers a request after more than 5 s, or the app service is silent on a phone with nothing waiting to install.
 
@@ -3190,7 +3190,7 @@ The touches: a tap's end event carries `at` (D167); a swipe and a drag now also 
 
 **Evidence.** `ios_fixture::a_toolbar_as_large_as_the_list_does_not_cover_the_rows_in_it` failed on the iOS 27 tree (`left: Some(Some("Toolbar"))` for `Never`) and passes. `daemon::a_toolbar_the_size_of_the_screen_covers_no_row` failed (no tap reached the device) and passes: the tap goes through and `scroll --until` answers `already on screen`. The tests the check was written for still pass: `tapping_a_row_whose_center_is_under_a_floating_toolbar_is_off_screen_with_a_scroll_hint`, `scroll_until_keeps_going_while_the_target_is_under_the_toolbar` and the two for a web page's fixed bar.
 
-**Limits.** Not re-run on the iPhone: the orchestrator holds it. The iOS 26.5 Simulator has no screen-sized `Toolbar` and its Settings has no `Display & Brightness` row (General, Accessibility, Action Button, ... Apps, Developer), so its `scroll --until "Display & Brightness"` ends `the list ended at "Developer"` correctly. If iOS 27 draws real rows under the floating search bar, the check now misses that bar (it is inside the screen-sized container, and the tree gives it no bounds of its own); a tap there hits the search bar.
+**Limits.** Not re-run on the iPhone: in round 3 (2026-11-29) the runner could not start there until the owner enters the passcode iOS asks for after a restart (D202). The iOS 26.5 Simulator has no screen-sized `Toolbar` and its Settings has no `Display & Brightness` row (General, Accessibility, Action Button, ... Apps, Developer), so its `scroll --until "Display & Brightness"` ends `the list ended at "Developer"` correctly. If iOS 27 draws real rows under the floating search bar, the check now misses that bar (it is inside the screen-sized container, and the tree gives it no bounds of its own); a tap there hits the search bar.
 
 ## D189. Date wheels in `set`: return ends the editing that covers them, a tap moves up to three rows, and wheels are read before they are touched (2026-11-29)
 
@@ -3396,6 +3396,21 @@ So: the app and the compositor take 216 to 275 ms from the click to the first ch
 **Limits.** Measured on the API 37 emulator only. A phone's hardware encoder was not measured (no physical device was available to this work); the encoder's part is expected to be far smaller there. The click time is the testbed's `logcat` time converted with the host-to-guest clock offset measured by `adb shell date` with a 52 ms round trip, so a single number can be off by about 26 ms.
 
 **Reopen if.** A smaller stream on a software encoder is wanted for the page alone: that needs a second encoder session on the device, which on this emulator would also slow the main stream that screenshots and settles read.
+
+## D202. A device runner that starts XCTest and never answers is waiting for the owner's passcode (2026-11-29)
+
+**Question.** On the test iPhone (iPhone 13 Pro Max, iOS 27.0.1, restarted by its owner that morning), every runner start ended `timed out after 60000 ms waiting for the runner to answer`, with the hint to increase `--timeout`. A larger `--timeout` changed nothing. What was the runner doing?
+
+**What the phone showed.** Five starts in a row, four by the daemon and one by hand with the same command, token and a 10-minute wait:
+- `xcodebuild` reached XCTest's first line, `PhonedriverRunner-Runner[857] [Default] Running tests...`, 53, 102 and 133 s after it started (the MacBook's load was 66 for the first, under 5 for the others). The daemon's 60 s wait ended before the line twice.
+- After that line the runner process stayed alive on the phone (`devicectl device info processes`) and never listened: a usbmux connect to port 27753 was refused every 3 s for 7.5 minutes. `xcodebuild` then ended with `The test runner hung before establishing connection` (578 s).
+- A no-install read of the screen showed why: `Enter iPhone Passcode for “XCTest”` / `Enable UI Automation`, with a keypad. A tap on its Cancel button (36x36 at 20,61) changed nothing; `press home` closed it.
+
+**Choice.** A runner started with `xcodebuild` on a device gets 180 s to answer, like a Simulator's. When it has not answered by then and its log has the `Running tests...` line, the call fails with `needs_user` (`enable_ui_automation`): the runner started and did not answer; iOS asks for the device's passcode once after each restart before XCTest may drive it; phonedriver never enters passcodes. The hint asks for the device's owner to enter it and retry. Without that line it stays the timeout it was, now with 180 s.
+
+**Evidence.** `cargo test --locked -p phonedriver-ios --lib -- runner::tests::a_device_runner` (Mac mini) failed to compile without `silent_runner` and `UserAction::EnableUiAutomation`, and passes; `-p phonedriver-core --lib` 300 passed (every user action has a message and a hint that starts with a verb). The run above is in `progress.md`.
+
+**Limits.** The line is XCTest's, not the prompt's: a runner that hangs after it for another reason gets the same message. Whether the prompt comes back at each start after it is dismissed, and how long a start takes once the passcode is entered, were not seen: the owner had not entered it by the end of the session. The start over testmanagerd (no Xcode, D96) still waits 60 s and was not run.
 
 ## D206. A closed dropdown's shown choice is part of its menu line (2026-11-29)
 

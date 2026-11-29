@@ -27,6 +27,9 @@ const READY_WAIT: Duration = Duration::from_secs(60);
 /// A Simulator just booted on a CI machine took 26 s to start the runner and 41 s for SpringBoard's first answer
 /// (GitHub's macOS runner, 2026-11-17), so the Simulator gets longer; a runner that exits is still seen at once.
 const SIMULATOR_READY_WAIT: Duration = Duration::from_secs(180);
+/// An iPhone 13 Pro Max with iOS 27.0.1 took 53, 102 and 133 s from `xcodebuild` to the runner's first line
+/// (2026-11-29).
+const DEVICE_READY_WAIT: Duration = Duration::from_secs(180);
 const POLL: Duration = Duration::from_millis(100);
 const CONNECT_WAIT: Duration = Duration::from_millis(300);
 const HELLO_WAIT: Duration = Duration::from_secs(2);
@@ -987,7 +990,7 @@ impl Runner {
             .map_err(|e| Error::Transport {
                 detail: format!("cannot run xcodebuild: {e}"),
             })?;
-        let deadline = Instant::now() + READY_WAIT;
+        let deadline = Instant::now() + DEVICE_READY_WAIT;
         loop {
             if let Some(client) = port.client(&device).await
                 && let Some(Greeting::Ours(hello)) = answers(&client, &token, udid).await
@@ -1013,16 +1016,26 @@ impl Runner {
                 });
             }
             if Instant::now() >= deadline {
-                return Err(Error::Timeout {
-                    waited_ms: READY_WAIT.as_millis() as u32,
-                    condition: format!(
-                        "the runner to answer on {udid}; see {}",
-                        keep_failed(&log).display()
-                    ),
-                });
+                let text = std::fs::read_to_string(&log).unwrap_or_default();
+                return Err(silent_runner(&text, udid, &keep_failed(&log)));
             }
             tokio::time::sleep(POLL).await;
         }
+    }
+}
+
+/// Why a device runner started by `xcodebuild` did not answer in time, from what `xcodebuild` logged.
+fn silent_runner(log: &str, udid: &str, kept: &Path) -> Error {
+    // iOS 27 shows its "Enable UI Automation" passcode prompt after XCTest prints this line, and xcodebuild
+    // logs nothing more until the session hangs nine minutes later (iPhone 13 Pro Max, iOS 27.0.1).
+    if log.contains("] Running tests...") {
+        return Error::NeedsUser {
+            action: UserAction::EnableUiAutomation,
+        };
+    }
+    Error::Timeout {
+        waited_ms: DEVICE_READY_WAIT.as_millis() as u32,
+        condition: format!("the runner to answer on {udid}; see {}", kept.display()),
     }
 }
 
@@ -1509,6 +1522,34 @@ mod tests {
             blocked("Test Case '-[PhonedriverRunnerTests testServe]' started."),
             None
         );
+    }
+
+    #[test]
+    fn a_device_runner_that_started_its_tests_and_never_answered_waits_on_the_ui_automation_passcode()
+     {
+        let kept = Path::new("/home/runner/A.failed.log");
+        let started = "2026-11-29 12:58:18.663972+0000 PhonedriverRunner-Runner[857:28774] [Default] Running tests...";
+        assert!(matches!(
+            silent_runner(started, "A", kept),
+            Error::NeedsUser {
+                action: UserAction::EnableUiAutomation
+            }
+        ));
+        let launching =
+            "--- xcodebuild: WARNING: Using the first of multiple matching destinations:";
+        match silent_runner(launching, "A", kept) {
+            Error::Timeout {
+                waited_ms,
+                condition,
+            } => {
+                assert_eq!(waited_ms, 180_000);
+                assert!(
+                    condition.ends_with("see /home/runner/A.failed.log"),
+                    "{condition}"
+                );
+            }
+            other => panic!("{other:?}"),
+        }
     }
 
     const PROFILE: &str = "Debug-iphoneos/PhonedriverRunner-Runner.app/embedded.mobileprovision";
