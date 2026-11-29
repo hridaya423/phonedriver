@@ -105,6 +105,14 @@ async fn the_page_is_served_at_its_own_address_with_nothing_in_it_that_is_fetche
 }
 
 #[tokio::test]
+async fn the_page_shows_a_persons_turn_by_the_line_the_daemon_says_it_with() {
+    let addr = page(std::path::PathBuf::from("none")).await;
+    let r = send(addr, get("/", Some(&good_host(addr)), "")).await;
+    let line = format!("const PERSON = {:?};", phonedriver::client::HANDOFF_LINE);
+    assert!(r.body.contains(&line), "the page does not hold `{line}`");
+}
+
+#[tokio::test]
 async fn a_request_for_another_host_name_is_refused_whatever_it_asks_for() {
     let addr = page(std::path::PathBuf::from("none")).await;
     for host in [

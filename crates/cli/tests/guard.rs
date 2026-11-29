@@ -374,6 +374,7 @@ struct Human {
     version: ProtocolVersion,
     answer: Option<(ElicitationAction, Option<Value>)>,
     asked: Asked,
+    thinks: std::time::Duration,
 }
 
 impl ClientHandler for Human {
@@ -393,6 +394,7 @@ impl ClientHandler for Human {
         _context: RequestContext<RoleClient>,
     ) -> Result<ElicitResult, rmcp::ErrorData> {
         self.asked.lock().unwrap().push(request);
+        tokio::time::sleep(self.thinks).await;
         let (action, content) = self.answer.clone().expect("a client without elicitation");
         let mut r = ElicitResult::new(action);
         if let Some(c) = content {
@@ -417,6 +419,15 @@ async fn mcp_asking(
     version: ProtocolVersion,
     ask: Vec<Category>,
 ) -> Mcp2 {
+    mcp_thinking(answer, version, ask, std::time::Duration::ZERO).await
+}
+
+async fn mcp_thinking(
+    answer: Option<(ElicitationAction, Option<Value>)>,
+    version: ProtocolVersion,
+    ask: Vec<Category>,
+    thinks: std::time::Duration,
+) -> Mcp2 {
     let rig = rig().await;
     let (client_io, server_io) = tokio::io::duplex(1 << 20);
     let server = rig.mcp().asking(ask);
@@ -436,6 +447,7 @@ async fn mcp_asking(
         version,
         answer,
         asked: asked.clone(),
+        thinks,
     }
     .serve_with_lifecycle(client_io, lifecycle)
     .await
@@ -814,7 +826,9 @@ on_both_protocols!(
     a_client_that_cannot_ask_is_answered_from_the_page_and_the_tap_runs,
     declining_on_the_page_taps_nothing_and_the_reply_does_not_hold_the_question,
     a_held_batch_step_is_answered_from_the_page_and_the_batch_goes_on,
-    a_page_that_closes_before_it_answers_leaves_the_question_to_the_chat
+    a_page_that_closes_before_it_answers_leaves_the_question_to_the_chat,
+    a_prompt_dismissed_before_anyone_could_read_it_is_asked_on_the_page,
+    a_prompt_a_person_dismissed_is_not_asked_again_on_the_page
 );
 
 async fn open_page(m: &Mcp2) -> Client {
@@ -1255,5 +1269,52 @@ async fn an_agent_cannot_take_the_phone_over_and_a_persons_own_tap_on_pay_is_not
         rig.gestures(),
         1,
         "the person's own tap on Pay reaches the phone"
+    );
+}
+
+async fn a_prompt_dismissed_before_anyone_could_read_it_is_asked_on_the_page(v: ProtocolVersion) {
+    let m = mcp(Some((ElicitationAction::Cancel, None)), v).await;
+    let mut page = open_page(&m).await;
+    let (r, ()) = tokio::join!(m.tap(json!({"target": "Place order"})), async {
+        let q = question(&mut page).await;
+        assert_eq!(q["label"], PLACE_ORDER, "{q}");
+        page.call("approval_answer", json!({"id": q["id"], "allow": true}))
+            .await
+            .unwrap();
+    });
+    assert_eq!(m.asked.lock().unwrap().len(), 1);
+    assert_ne!(r.is_error, Some(true), "{r:?}");
+    let t = text(&r);
+    assert!(!t.contains("Needs the human"), "{t}");
+    assert_eq!(m.rig.gestures(), 1);
+}
+
+async fn a_prompt_a_person_dismissed_is_not_asked_again_on_the_page(v: ProtocolVersion) {
+    let m = mcp_thinking(
+        Some((ElicitationAction::Cancel, None)),
+        v,
+        vec![],
+        std::time::Duration::from_millis(1_200),
+    )
+    .await;
+    let mut page = open_page(&m).await;
+    let r = m.tap(json!({"target": "Place order"})).await;
+    let t = text(&r);
+    assert!(
+        t.contains("Needs the human's approval; nothing was tapped") && t.contains("no answer"),
+        "{t}"
+    );
+    assert_eq!(m.rig.gestures(), 0);
+    let shown = tokio::time::timeout(std::time::Duration::from_millis(500), async {
+        loop {
+            if page.event().await.unwrap()["kind"] == "approval" {
+                return;
+            }
+        }
+    })
+    .await;
+    assert!(
+        shown.is_err(),
+        "the page was asked after a person dismissed the prompt"
     );
 }

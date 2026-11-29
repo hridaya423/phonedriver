@@ -903,6 +903,7 @@ function mode() {
   document.body.dataset.mode = p && p.yours ? "yours" : p && p.inspecting ? "inspect" : "watch";
 }
 
+const PERSON = "waiting for a person: ";
 function activity(p) {
   let a = "idle", word = "Idle", on = "", detail = "", tick = "", dim = false;
   const since = p.lastT ? Date.now() - p.lastT : 0;
@@ -921,6 +922,7 @@ function activity(p) {
   if (p.inspecting && !p.running) { word = "Inspecting"; on = ""; tick = ""; detail = p.elements.length ? "Each box is an element as the agent last read it. Click one to copy its command." : "The agent has read no screen since this page opened."; }
   if (p.gone) { a = "idle"; word = "Disconnected"; on = ""; tick = ""; detail = "phonedriver lost this phone. It shows here again when it comes back."; }
   if (p.needs) { a = "needs"; word = "The phone needs you"; on = ""; tick = ""; detail = p.needs; }
+  else if (p.running && p.progress.startsWith(PERSON)) { a = "needs"; word = "The phone needs you"; on = ""; tick = ""; detail = p.progress.slice(PERSON.length); }
   if (question && question.device === p.id) { a = "asks"; word = "Your agent is asking you"; on = ""; tick = ""; detail = 'Tap "' + question.label + '"?'; }
   if (p.yours) { a = "yours"; word = "You have the phone"; on = ""; tick = ""; detail = "The agent's calls wait until you hand it back."; }
   else if (p.takenElsewhere) { a = "yours"; word = "A person has the phone"; on = ""; tick = ""; detail = "Taken over on another page. The agent's calls wait."; }
