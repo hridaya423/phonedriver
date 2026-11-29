@@ -20,7 +20,7 @@ claude mcp add phonedriver -- npx -y phonedriver mcp      # or add it to Claude 
 
 1. The device list. With a device connected, the next step is 4.
 2. `doctor`'s checks of adb and Xcode, and its offer to download adb when none is installed (asked only where there is no Xcode: on a Mac only Android needs adb).
-3. `boot` of the first device that can be started: a Simulator on a Mac, an Android virtual device elsewhere. `--device <name>` starts that one.
+3. `boot` of the first device that can be started: a Simulator on a Mac, an Android virtual device elsewhere. `--device <name>` starts that one. The Simulator start was run on a Mac with nothing connected; on Android a virtual device named with `--device` was run from its saved state, and a start with nothing named or from a cold boot was not proven.
 4. `init`'s agents: each agent found gets the server, as `init --register-only` does.
 5. One snapshot. When it fails, `doctor`'s checks of that device follow with their fixes.
 
@@ -179,33 +179,32 @@ phonedriver runs the SDK's `emulator` program (from `ANDROID_HOME`, `ANDROID_SDK
 `fork` makes copies of an iOS Simulator that holds an app with its state, so many agents can start from it:
 
 ```console
-$ phonedriver fork "iPhone 17" -n 4
-ok forked iPhone 17 into 4 · 6.1 s
+$ phonedriver fork "iPhone 17" -n 2
+ok forked iPhone 17 into 2 · 36.3 s
 sim:F1A2…  iPhone 17 (fork 1)  booted
 sim:9C0D…  iPhone 17 (fork 2)  booted
-...
 $ phonedriver fork list
 sim:F1A2…  iPhone 17 (fork 1)  of sim:E02F…  booted  held by agent1
 $ phonedriver fork rm --all
-ok removed 4 forks
+ok removed 2 forks
 ```
 
-Each copy is a device of its own: `devices` lists it, a session leases it, and an app's data in one copy is not the source's or another copy's. A copy carries what is on the source's disk (apps, their data, `UserDefaults`, settings, keychain files) and boots cold, so nothing that was running comes with it. The source has to be shut down; for one that is on, `fork --stop` shuts it down for the copy and starts it again, and refuses while a session holds it. Copies are named `<source> (fork N)`, kept in their own device set (`sims` under the phonedriver home), so Xcode's and `simctl`'s device lists do not show them, and recorded in `forks.json`; `fork rm` deletes only those, and refuses one a session holds. A copy costs about 8 MB of disk and 3 s, and a booted copy about 1.2 GB of memory (Mac mini, iPhone 17; `docs/spikes/ios.md`, F1). `fork` is a command, not an MCP tool. Decisions D159, D191.
+Each copy is a device of its own: `devices` lists it, a session leases it, and an app's data in one copy is not the source's or another copy's. A copy carries what is on the source's disk (apps, their data, `UserDefaults`, settings, keychain files) and boots cold, so nothing that was running comes with it. The source has to be shut down; for one that is on, `fork --stop` shuts it down for the copy and starts it again, and refuses while a session holds it. Copies are named `<source> (fork N)`, kept in their own device set (`sims` under the phonedriver home), so Xcode's and `simctl`'s device lists do not show them, and recorded in `forks.json`; `fork rm` deletes only those, and refuses one a session holds. On a quiet Mac mini (iPhone 17; `docs/spikes/ios.md`, F1) `simctl clone` made each copy in 3.3 s and 7.5 MB, four booted together in 19.6 s, and a booted copy took about 1.2 GB of memory; on a busy one `fork` made two in 36 to 54 s. `fork` is a command, not an MCP tool. Decisions D159, D191.
 
 ### Save an app's data and go back to it
 
 ```console
 $ phonedriver checkpoint signed-in --app Shop
-ok checkpoint "signed-in" · Shop's data, 18 MB · 0.4 s · the app was started again
+ok checkpoint "signed-in" · Shop's data, 238 KB · 1.3 s · the app was started again
 $ phonedriver rewind signed-in
-ok rewound Shop's data to "signed-in" (saved 12 minutes ago, 18 MB) · 0.6 s
+ok rewound Shop's data to "signed-in" (saved 12 minutes ago, 238 KB) · 2.5 s
 app dev.example.shop (Shop)
 ...the screen after the rewind, as launch gives it...
 $ phonedriver checkpoint list
 $ phonedriver checkpoint rm signed-in
 ```
 
-`checkpoint <name> --app Shop` stops the app, copies its data folder (a copy-on-write clone on a Simulator, a `tar` on Android), keeps it under the phonedriver home and starts the app again. Without `--app`, an Android emulator saves its **whole state** (disk, memory, every running app; about 320 MB on an API 31 image, in 2 s), and a Simulator saves the app in front. `rewind <name>` replaces the app's data with the saved copy, so what the app holds now is gone, then starts it on its first screen and prints the screen. A checkpoint belongs to the device it was made on. The data is the app's own files, databases and preferences; what the system keeps for the app elsewhere (the Simulator's keychain, a granted permission, an account on the device) is not in it. On a Simulator any app works. On an Android emulator the app has to be a debug build (`run-as`) or the image has to give root (a Google APIs image does, a Play Store one does not); a release app on a phone cannot be read, and the reply says so. On a physical phone only an app phonedriver installed is saved or replaced, as for `apps clear`. A rewind is refused while another session holds the device. `rewind` of a whole-device checkpoint loads the emulator's saved state in about 4 s and prints the saved screen; every ref read before it is stale. The emulator's own snapshots (`default_boot` and the person's) are never touched: phonedriver's are called `pd-<name>`. Decisions D160, D161.
+`checkpoint <name> --app Shop` stops the app, copies its data folder (a copy-on-write clone on a Simulator, a `tar` on Android), keeps it under the phonedriver home and starts the app again. Without `--app`, an Android emulator saves its **whole state** (disk, memory, every running app; about 320 MB on an API 31 image, in 2 s), and a Simulator saves the app in front. `rewind <name>` replaces the app's data with the saved copy, so what the app holds now is gone, then starts it on its first screen and prints the screen. A checkpoint belongs to the device it was made on. The data is the app's own files, databases and preferences; what the system keeps for the app elsewhere (the Simulator's keychain, a granted permission, an account on the device) is not in it. On a Simulator any app's data is taken; the runs used the testbed. On an Android emulator the app has to be a debug build (`run-as`) or the image has to give root (a Google APIs image does, a Play Store one does not); a release app on a phone cannot be read, and the reply says so. On a physical phone only an app phonedriver installed is saved or replaced, as for `apps clear`. A rewind is refused while another session holds the device. `rewind` of a whole-device checkpoint loads the emulator's saved state in about 4 s and prints the saved screen; every ref read before it is stale. The emulator's own snapshots (`default_boot` and the person's) are never touched: phonedriver's are called `pd-<name>`. Decisions D160, D161.
 
 ### iPhone or iPad
 
@@ -234,7 +233,7 @@ Unplug it. While the device and the Mac are on the same Wi-Fi network, `phonedri
 
 On a Mac over Wi-Fi, what phonedriver sends to the runner on the phone and what the runner sends back, screens and typed text included (`--secret` text too), crosses the network unencrypted. Only phonedriver can drive the runner, because it must prove the token the runner was started with (decision D106), but anyone who can read the network's traffic can read that stream. Use the cable for secrets, or a network you trust. Off a Mac, the runner's traffic goes through the Wi-Fi pairing's encrypted tunnel, and phonedriver checks that the device on the network is the one it paired with on the cable. A pairing made before 0.1.7 cannot be checked: plug the phone in once and run `phonedriver ios wifi on` again.
 
-Tested on an iPhone 13 Pro Max (iOS 27.0.1) on one network. An iPhone 14 Plus (iOS 26.1) was found and answered over Wi-Fi; taps on it were not run. A sleeping device stops answering on Wi-Fi until it wakes. phonedriver does not unlock an iPhone. From 0.1.4 it keeps an iPhone awake for 10 minutes after each use and stops on `phonedriver release`; in 0.1.3, set Settings > Display & Brightness > Auto-Lock to Never for a long task. The experimental CoreDevice tier needs the cable.  See decision D47.
+Tested on an iPhone 13 Pro Max (iOS 27.0.1) on one network. An iPhone 14 Plus (iOS 26.1) was found and answered over Wi-Fi; taps on it were not run. A sleeping device stops answering on Wi-Fi until it wakes. phonedriver does not unlock an iPhone. From 0.1.4 it keeps an iPhone awake for 10 minutes after each use and stops on `phonedriver release`; in 0.1.3, set Settings > Display & Brightness > Auto-Lock to Never for a long task. The experimental CoreDevice tier was run on the cable only.  See decision D47.
 
 ## Environment variables
 
@@ -504,7 +503,7 @@ error: the person stopped the agent on the phone (Volume Down twice, 14:02:07)
 hint: Nothing was sent after the stop. Only the person can allow more: phonedriver resume
 ```
 
-The time is the phone's clock. The presses work in any app, and they lower the volume by a step or two as they always do; phonedriver leaves the volume as your finger set it. The stop is kept until a person runs `phonedriver resume` (`--device` to pick the phone) in a terminal of their own: it lasts through a daemon restart and a cable pulled out and in, the CLI refuses `resume` when it has no terminal, and the daemon refuses it from an agent's MCP connection. The computer shows a desktop notification when the phone stops it (`PHONEDRIVER_NOTIFY=off` turns it off), `devices` says `stopped on the phone at 14:02:07` in the lease column, and `doctor` and `devices` say the keys stop the agent when a physical Android phone is connected. The live page has a `Stop the agent` button on every phone, which stops it the same way, and it becomes `Resume the agent` while the phone is stopped. An iPhone has no stop of its own: phonedriver cannot see its volume keys, so use the live page's Stop (D238 to D240).
+The time is the phone's clock. The presses work in any app, and they lower the volume by a step or two as they always do; phonedriver leaves the volume as your finger set it. The stop is kept until a person runs `phonedriver resume` (`--device` to pick the phone) in a terminal of their own: it lasts through a daemon restart and a new connection to the phone (both tested against a fake device), the CLI refuses `resume` when it has no terminal, and the daemon refuses it from an agent's MCP connection. The computer shows a desktop notification when the phone stops it (`PHONEDRIVER_NOTIFY=off` turns it off), `devices` says `stopped on the phone at 14:02:07` in the lease column, and `doctor` and `devices` say the keys stop the agent when a physical Android phone is connected. The live page has a `Stop the agent` button on every phone, which stops it the same way, and it becomes `Resume the agent` while the phone is stopped. An iPhone has no stop of its own: phonedriver cannot see its volume keys, so use the live page's Stop (D238 to D240). The keys were run on the API 37 and API 26 emulators, with the presses written by `sendevent`, and on one phone, an Honor X8, where a real double press stopped the agent; no other maker's build was tried.
 
 ### Networks, VPNs and waiting on a log line
 
@@ -548,7 +547,7 @@ at 152,440 · 104x104 px · /…/tmp/…/01M….png
 hint: a pixel is its part's top left plus the pixel: 52,52 in the first is `tap 204,492`
 ```
 
-A pixel `x,y` of a part is the point `152+x,440+y`. Text, labeled buttons and rows, the edges of every element, the keyboard and the status bar count as described; detail elsewhere is a part, at most 4, largest first, none under 40 points on a side. On a screen the snapshot describes whole it takes no picture: `ok the snapshot has text for all of this screen, so no picture was taken`. On the testbed's canvas the part was 104 by 104 pixels against 411 by 923 for the screen. In MCP it is `screenshot` with `unexplained`, which returns each part as an image. Decision D224.
+A pixel `x,y` of a part is the point `152+x,440+y`. Text, labeled buttons and rows, the edges of every element, the keyboard and the status bar count as described; detail elsewhere is a part, at most 4, largest first, none under 40 points on a side. On a screen the snapshot describes whole it takes no picture: `ok the snapshot has text for all of this screen, so no picture was taken`. On the testbed's canvas on the Android emulator the part was 104 by 104 pixels against 411 by 923 for the screen; a map and iOS were not run. In MCP it is `screenshot` with `unexplained`, which returns each part as an image. Decision D224.
 
 ### Controls with no label
 
@@ -564,7 +563,7 @@ The picture is each of those controls cut from one capture, side by side, each i
 
 ### Screens too deep or too large to read whole
 
-XCTest reads at most 62 levels of an iOS app's tree at a time, and React Native nests deeper. The runner reads again below each element on the last level, up to 32 more reads per snapshot, so a screen 120 views deep comes back whole in one snapshot. What those reads do not reach is not listed, and the snapshot ends with `hint: this screen was read in part, so some elements are not listed; \`phonedriver screenshot\` shows them, and \`tap x,y\` taps a point on the picture`. An iPhone or iPad read without the runner says the same when its reader stops at 400 elements, 40 levels or its time limit. On the Simulator, a screen past 4,000 elements or 80 levels of the accessibility tree is handed to the runner. Android has no such limit. Decisions D4 and D243.
+XCTest reads at most 62 levels of an iOS app's tree at a time, and React Native nests deeper. The runner reads again below each element on the last level, up to 32 more reads per snapshot, so a screen 120 views deep comes back whole in one snapshot (the Simulator's testbed; no React Native app was run with this). What those reads do not reach is not listed, and the snapshot ends with `hint: this screen was read in part, so some elements are not listed; \`phonedriver screenshot\` shows them, and \`tap x,y\` taps a point on the picture`. An iPhone or iPad read without the runner says the same when its reader stops at 400 elements, 40 levels or its time limit. On the Simulator, a screen past 4,000 elements or 80 levels of the accessibility tree is handed to the runner. Android has no such limit. Decisions D4 and D243.
 
 ### What changed between two screenshots
 
@@ -723,7 +722,7 @@ app com.google.android.apps.nexuslauncher
 
 When nothing changed the hint says so and no screen is repeated. A ref the session never saw still answers that refs are per session. Decision D114.
 
-Before a `tap` on text gives that answer, it looks where the screen scrolls. When no label on screen is close to the text, it drags down the list, then along a row of tabs that scrolls sideways (to the right, and back to the left when the row is part of the way along), up to 6 times in all or to the end, and taps the text when it shows:
+On Android, before a `tap` on text gives that answer, it looks where the screen scrolls. When no label on screen is close to the text, it drags down the list, then along a row of tabs that scrolls sideways (to the right, and back to the left when the row is part of the way along), up to 6 times in all or to the end, and taps the text when it shows:
 
 ```
 $ phonedriver tap "Shop"
@@ -754,7 +753,7 @@ An order is `dismiss:"<label>"` (tap the control with exactly that label) or `al
 An order is tapped only when the screen is an interruption the action did not ask for, and the control is in it:
 
 - a system alert, a dialog window of the app, or a sheet (iOS);
-- the first screen of a `launch` or `open` that started the app, where a first-run page is the interruption; an app that was already running shows the page it was left on, and nothing on it is tapped (Android, and the iOS Simulator; an iPhone cannot tell yet);
+- the first screen of a `launch` or `open` that started the app, where a first-run page is the interruption; an app that was already running shows the page it was left on, and nothing on it is tapped (run on Android; the iOS Simulator follows the same rule and was not run live; an iPhone cannot tell yet);
 - never when the next step of the batch or path wants that control: the step taps it itself.
 - in a `batch` or `then` chain that began with a launch that started the app, at a step that cannot find its target: a first-run page that came up late is dismissed and the step tried again, `dismissed "No thanks" (standing orders), then tapped @e96 "Search Google or type URL"`;
 
@@ -787,7 +786,7 @@ GET /api/feed 500 in 7 ms
 GET /api/ping still running after 41.2 s
 ```
 
-Which requests are seen: on Android, those of a page in Chrome and of a web view in an app that is a debug build (or that turned web debugging on), read from the same debugging socket as `page` (D217). They are followed from the first screen read that shows the web view, so a request sent in the first moments after a page first appears may be missed. A native screen, a release build's web view, and an app's own requests outside its web view are not seen, and nothing is printed for them. iOS sees no requests yet: `wait request:` and `logs --net` answer that they cannot. `phonedriver doctor` says the same on each Android device's `requests` line.
+Which requests are seen: on Android, those of a web view in an app that is a debug build (or that turned web debugging on), read from the same debugging socket as `page` (D217), and those of a page in Chrome, read the same way and not yet run. They are followed from the first screen read that shows the web view, so a request sent in the first moments after a page first appears may be missed. A native screen, a release build's web view, and an app's own requests outside its web view are not seen, and nothing is printed for them. iOS sees no requests yet: `wait request:` and `logs --net` answer that they cannot. `phonedriver doctor` says the same on each Android device's `requests` line.
 
 ### Why a tap changed nothing
 
@@ -804,7 +803,7 @@ $ phonedriver tap "Dead"
 ok tapped @e8 "Dead" · no change: the app drew the press and did nothing more
 ```
 
-Each reason is one fact: the element says it is disabled; a tappable element drawn in front of it holds the tap's point (Android's drawing order; an overlay that takes no taps lets the tap through and is not named); the pixels inside the element differ from before the tap and nothing else on the screen moved, which is a receipt that a canvas, a map or a toggle drawn without text took the tap; the element drew its press and went back, with nothing else moved; the system says the app is not responding. When none can be shown, the reply and its hint are the ones from before. A tap on a disabled element by its label or ref is still refused before it is sent. With `--json` the reason is `nochange`. Decisions D222 and D223.
+Each reason is one fact: the element says it is disabled; a tappable element drawn in front of it holds the tap's point (Android's drawing order; an overlay that takes no taps lets the tap through and is not named); the pixels inside the element differ from before the tap and nothing else on the screen moved, which is a receipt that a canvas, a map or a toggle drawn without text took the tap; the element drew its press and went back, with nothing else moved; the system says the app is not responding. When none can be shown, the reply and its hint are the ones from before. A tap on a disabled element by its label or ref is still refused before it is sent. With `--json` the reason is `nochange`. All five ran on the Android emulator; on iOS only the press was seen, on a Simulator, and `covered` is never said, since iOS gives no drawing order. Decisions D222 and D223.
 
 On a Simulator a tap is also checked against its screen buffer, which phonedriver reads as it is drawn. A tap after which nothing was drawn never claims the change that came before it: `ok tapped at 100,300 · nothing changed after the tap; the screen had changed before it`, then that screen. When three taps in a row on different elements drew nothing, the reply ends `hint: none of the last 3 taps changed anything, so the Simulator may not be delivering touches: run \`phonedriver doctor --device sim:<udid>\` to check`, which names the Simulator because a plain `doctor` leaves alone a device a live session holds. Over MCP, which has no `doctor` tool, it asks the agent to have the person run that command. With `--json` it is `untouched: {taps, device}`. Decisions D246 and D249.
 
@@ -827,7 +826,7 @@ $ phonedriver tap 40,190
 ok tapped at 40,190 · no element changed · animating: 0,142 411x256
 ```
 
-A change in the tree always counts, so a tap that changes a line of the screen says so wherever it is. What it cannot see is a change that stays inside the moving part, is not under the finger and changes no line (a carousel's slide replacing the one before while it was already sliding); a tap that changed nothing else then says `no change` with a hint that a change inside what moves is not watched. A new window (a dialog, a menu, the keyboard, another page) lifts the mask, and a burst of change that is not the pattern (a shimmer resolving to content) counts. `snapshot` and `wait settled` do not use it, so `wait settled` on a playing video still says the screen is not still. A phone that is polled for its picture (an iPhone before iOS 27 and the Simulator, while idle) shows no pattern, and its actions wait as before. Decisions D153 to D155.
+A change in the tree always counts, so a tap that changes a line of the screen says so wherever it is. What it cannot see is a change that stays inside the moving part, is not under the finger and changes no line (a carousel's slide replacing the one before while it was already sliding); a tap that changed nothing else then says `no change` with a hint that a change inside what moves is not watched. A new window (a dialog, a menu, the keyboard, another page) lifts the mask, and a burst of change that is not the pattern (a shimmer resolving to content) counts. `snapshot` and `wait settled` do not use it, so `wait settled` on a playing video still says the screen is not still. A device that is polled for its picture while idle (an iPhone before iOS 27, and a Simulator whose screen simio cannot follow) shows no pattern, and its actions wait as before. Decisions D153 to D155.
 
 ### Saving and replaying a run
 
@@ -939,15 +938,15 @@ The line in the file is `{"method":"act","params":{"action":{"kind":"type","secr
 ```console
 $ phonedriver dev app/build/outputs/apk/debug/app-debug.apk --path checkout
 watching app/build/outputs/apk/debug/app-debug.apk · path checkout (4 steps)
-14:02:11 installed (1.9 s) · replayed checkout (2.3 s)
+14:02:11 installed (3.4 s) · replayed checkout (14.3 s)
   app com.example.shop (Shop)
-14:05:40 installed (1.8 s) · replayed checkout (2.2 s)
+14:05:40 installed (1.3 s) · replayed checkout (26.3 s)
   ~ button "Pay now" → "Place order"
   + text "Free delivery over $30"
-14:07:02 installed (1.8 s) · crashed at step 3: java.lang.NullPointerException at com.example.shop.Cart.onPay(Cart.kt:88)
+14:07:02 installed (2.7 s) · crashed at step 3: java.lang.NullPointerException at com.example.shop.Cart.onPay(Cart.kt:88)
 ```
 
-A build is taken once the file (an `.apk`, or a Simulator `.app` folder) has stopped changing for half a second. The app is started again, the path replayed with the build check off, and the screen compared with the last arrival. A crash on the way names the step and the first line of the app's own code; a step that finds nothing prints the screen it met. `dev` keeps watching after both; Ctrl-C stops it. `--path` takes the name `launch --path` takes; when two apps have a path of that name, write it `com.example.shop/checkout`.
+A build is taken once the file (an `.apk`; a Simulator `.app` folder is taken too and was not run) has stopped changing for half a second. The app is started again, the path replayed with the build check off, and the screen compared with the last arrival. A crash on the way names the step and the first line of the app's own code; a step that finds nothing prints the screen it met. `dev` keeps watching after both; Ctrl-C stops it. `--path` takes the name `launch --path` takes; when two apps have a path of that name, write it `com.example.shop/checkout`.
 
 A path saved right after `apps install` starts with that install; `dev` installs each build itself and starts after it. On a screen with no heading, check the landmark `save` chose (the last line of the file): it may be a tab or a button that every screen has.
 
@@ -956,7 +955,7 @@ Give the build command after `--` and `dev` watches your sources instead, as git
 ```console
 $ phonedriver dev app/build/outputs/apk/debug/app-debug.apk --path checkout -- ./gradlew assembleDebug
 watching this folder, building with `./gradlew assembleDebug` · path checkout (4 steps)
-15:00:35 built (12.7 s) installed (1.5 s) · replayed checkout (2.2 s)
+15:00:35 built (2.7 s) installed (1.5 s) · replayed checkout (21.7 s)
   - switch "Dark theme" off
   + switch "Dark mode" off
 15:02:21 build failed (exit 1, 2.1 s)
@@ -966,7 +965,7 @@ watching this folder, building with `./gradlew assembleDebug` · path checkout (
 
 A failed build prints its last 12 lines and installs nothing.
 
-To skip signing in on every round, save the path from the screen the app opens on when signed in, and save the app's data under the path's name: `phonedriver checkpoint checkout --app com.example.shop`. `dev` then puts that data back after each install (`rewound to "checkout" (0.6 s)`) and goes down the path from there. A checkpoint of a whole emulator is not used, since it holds the old build.
+To skip signing in on every round, save the path from the screen the app opens on when signed in, and save the app's data under the path's name: `phonedriver checkpoint checkout --app com.example.shop`. `dev` then puts that data back after each install (`rewound to "checkout" (17.1 s)`) and goes down the path from there. A checkpoint of a whole emulator is not used, since it holds the old build.
 
 `--once` does one round and exits: 0 when the path arrived, 1 when it did not. A coding agent runs it after its own build: `./gradlew assembleDebug && phonedriver dev app-debug.apk --path checkout --once`. `--json` prints each round as one object: `arrived`, `installed_ms`, `path_ms`, and `changes`, `crashed`, `stopped` or `build_failed`.
 
@@ -1021,7 +1020,7 @@ Each touch prints as the step it became, as it happens, so a wrong reading shows
 
 On Android the touches are read from the device's own touchscreen (`getevent`, as the shell user), so they are a finger on the glass, or on an emulator the mouse in its window. `adb shell input tap` and phonedriver's own taps never reach that stream and are not taught. A control with no label of its own is kept by its app-given id and shown by the label across its row (`tap switch "Use Wi‑Fi"`). Touches are read with the screen upright; a touch while it is turned is printed as unmapped. Decision D230.
 
-On the live page, while you have a phone taken over, `Teach` asks for a name and from then on each click, drag and key you send is a step, shown in the run as it is read. `Save <name>.steps` ends it and writes the file in the folder `phonedriver live` was started in, as the command line would. This works on any phone the page can take over, including an iOS simulator, whose own touches cannot be read. Closing the page while teaching keeps nothing. Decision D231.
+On the live page, while you have a phone taken over, `Teach` asks for a name and from then on each click, drag and key you send is a step, shown in the run as it is read. `Save <name>.steps` ends it and writes the file in the folder `phonedriver live` was started in, as the command line would. It uses the page's clicks, not the phone's touches, and was tested over the page's WebSocket against a fake device only: not on a phone, an emulator or a Simulator. Closing the page while teaching keeps nothing. Decision D231.
 
 #### Replaying runs in GitHub Actions
 
@@ -1108,11 +1107,11 @@ Over MCP it is the `files` tool: `push`, `pull`, or no argument to list (`list` 
 
 ### Watch the phones in a browser
 
-`phonedriver live` prints `live at http://127.0.0.1:47113/#k=3f9c…   (this machine only; Ctrl-C to stop)`. Open that address in a browser on the same machine. The page lists each connected phone with its screen, live, and what the agent does to it as it happens: each call with the line the agent got back, and the time it took. A phone no agent holds is not opened until you press `Show screen`; an agent's next call takes it over from the page at once. It listens on 127.0.0.1 only, checks `Host`, `Origin` and the key in the address on every request, and fetches nothing from any other address (D168). `--port` picks the port; otherwise the system does. When an agent taps something that spends money or cannot be undone and its client cannot show the approval prompt (Codex, Cursor), the page shows the question with `Allow` and `Decline`; your answer goes to the waiting tap, and the agent never sees the question (D170). A client that dismisses the prompt in under a second, as Claude Code does with `-p`, showed it to nobody, so the page asks then too (D211). `Take over` (or `T` with the phone in focus) gives you the phone: click to tap, hold to long-press, drag to swipe, and type to type; `Esc` or `Hand back` gives it back. `Stop the agent` stops it on that phone until you press `Resume the agent` or run `phonedriver resume`, as Volume Down twice on the phone does (D240). While you have it, the agent's calls on that phone wait and say so; its first call that acts after you hand back does nothing and gets the screen as you left it (`handed_back`). Closing the page hands back too (D172). While the agent waits for you with `wait human`, the page says the phone needs you, in the agent's words (D211). What you leave in a password, one-time-code or card-code field is a secret from then on: the agent's replies show it masked (D209). Beside the phone the page says in one line what the agent is doing and for how long (`Working 2.6 s`, `Idle for 34 s`, `The phone needs you`), with the daemon's own progress line under it; the run lists each call with its outcome (`new screen`, `no change`), the pauses between calls, and what the agent did after a failure; pointing at a line shows where its touch landed. `Inspect` (or `I`) boxes every element the agent last read, shows its `snapshot` line beside it, and a click copies the command that taps it. With several phones the page shows them all as large tiles, the one that needs you first (D198). From another machine, forward the same port with `ssh -L`.
+`phonedriver live` prints `live at http://127.0.0.1:47113/#k=3f9c…   (this machine only; Ctrl-C to stop)`. Open that address in a browser on the same machine. The page lists each connected phone with its screen, live, and what the agent does to it as it happens: each call with the line the agent got back, and the time it took. A phone no agent holds is not opened until you press `Show screen`; an agent's next call takes it over from the page at once. It listens on 127.0.0.1 only, checks `Host`, `Origin` and the key in the address on every request, and fetches nothing from any other address (D168). `--port` picks the port; otherwise the system does. When an agent taps something that spends money or cannot be undone and its client does not offer MCP's approval prompt (elicitation), the page shows the question with `Allow` and `Decline`; your answer goes to the waiting tap, and the agent never sees the question (D170). A client that dismisses the prompt in under a second, as Claude Code does with `-p`, showed it to nobody, so the page asks then too (D211). `Take over` (or `T` with the phone in focus) gives you the phone: click to tap and type to type, both run on the Android emulator, and hold to long-press and drag to swipe, tested against a fake device; `Esc` or `Hand back` gives it back. `Stop the agent` stops it on that phone until you press `Resume the agent` or run `phonedriver resume`, as Volume Down twice on the phone does (D240). While you have it, the agent's calls on that phone wait and say so; its first call that acts after you hand back does nothing and gets the screen as you left it (`handed_back`). Closing the page hands back too (D172). While the agent waits for you with `wait human`, the page says the phone needs you, in the agent's words (D211). What you leave in a password, one-time-code or card-code field is a secret from then on: the agent's replies show it masked (D209). Beside the phone the page says in one line what the agent is doing and for how long (`Working 2.6 s`, `Idle for 34 s`, `The phone needs you`), with the daemon's own progress line under it; the run lists each call with its outcome (`new screen`, `no change`), the pauses between calls, and what the agent did after a failure; pointing at a line shows where its touch landed. `Inspect` (or `I`) boxes every element the agent last read, shows its `snapshot` line beside it, and a click copies the command that taps it. With several phones the page shows them all as large tiles, the one that needs you first (D198). From another machine, forward the same port with `ssh -L`.
 
 ### What just happened, as one file
 
-`phonedriver why` writes the device's last 30 seconds as one HTML file in the current folder and prints `ok wrote why-2026-11-29-1412.html (31 s, 9 calls, 1 crash) · 4.1 MB`. The daemon keeps them in memory all the time it holds a device, so run it right after what went wrong; nothing is on disk before. `-o <file>` names the file. The file opens from disk in Chrome, Edge, Safari or Firefox with no server and fetches nothing: the screen's video, each call on a timeline beside it, and for the call under the playhead the elements it saw drawn over the screen, the one it touched, its reply, and how much each frame changed until it replied. A crash, or an app that stopped responding, is the banner at the top. `Copy bug report` copies the device, the app and its build, the numbered steps in the CLI's words with what each replied, and the last screen's lines; `phonedriver why --text` prints the same block and writes no file.
+`phonedriver why` writes the device's last 30 seconds as one HTML file in the current folder and prints `ok wrote why-2026-11-29-1412.html (11 s, 12 calls, 1 crash) · 5.3 MB`. The daemon keeps them in memory all the time it holds a device, so run it right after what went wrong; nothing is on disk before. `-o <file>` names the file. The file opens from disk with no server and fetches nothing (it was opened in Chrome; other browsers were not tried): the screen's video, each call on a timeline beside it, and for the call under the playhead the elements it saw drawn over the screen, the one it touched, its reply, and how much each frame changed until it replied. A crash, or an app that stopped responding, is the banner at the top. `Copy bug report` copies the device, the app and its build, the numbered steps in the CLI's words with what each replied, and the last screen's lines; `phonedriver why --text` prints the same block and writes no file.
 
 The file is owner-only (0600) on macOS and Linux. Text typed with `--secret` is in none of it. The video shows what the screen showed: a password field the system masks stays masked, but a screen that showed a secret in clear shows it in the video too. Times in the steps are UTC and say so; the page shows them in your time zone and names it. Each step's picture is the screen that step left: a frame is placed by when the phone showed it, read from the phone's own clock, not by when it reached the computer, which on an emulator's software encoder under load was up to 10 s later. Clicking a step plays it and stops at its end. When the phone sent nothing after the last picture, the picture is dimmed and says how much older it is than the moment shown. A device with no video stream (the iOS runner tier) gets a file with the calls and the screens drawn from what phonedriver read, and says so.
 
