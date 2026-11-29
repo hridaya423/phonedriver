@@ -1026,8 +1026,14 @@ impl Actor {
                 detail: "`unlabeled` is a picture of its own: leave `marks` out".into(),
             });
         }
+        if p.unexplained && (p.marks || p.unlabeled || p.within.is_some()) {
+            return Err(Error::Refused {
+                detail: "`unexplained` is pictures of their own: leave `marks`, `unlabeled` and `within` out"
+                    .into(),
+            });
+        }
         let device = self.device()?;
-        let now = if p.marks || p.within.is_some() || p.unlabeled {
+        let now = if p.marks || p.within.is_some() || p.unlabeled || p.unexplained {
             Some(self.fresh(s).await?)
         } else {
             None
@@ -1073,6 +1079,24 @@ impl Actor {
             }
             shot => shot?,
         };
+        if p.unexplained {
+            let mut explained = now.as_ref().map(Rendered::explained).unwrap_or_default();
+            let bar = self
+                .shown
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .as_ref()
+                .and_then(|t| t.status_bar);
+            if let Some(bar) = bar {
+                explained.push(Rect {
+                    x: 0.0,
+                    y: 0.0,
+                    w: image.width as f32,
+                    h: bar,
+                });
+            }
+            return self.unexplained(image, explained, inline).await;
+        }
         let mut strip_refs = None;
         if let Some(controls) = controls {
             let png = std::mem::take(&mut image.bytes);
@@ -1193,6 +1217,67 @@ impl Actor {
             status_bar: status_bar.filter(|_| origin.is_none() && strip_refs.is_none()),
             origin,
             unlabeled: strip_refs,
+            unexplained: None,
+        })
+    }
+
+    /// Cuts the parts with detail outside `explained` out of a screenshot and writes each to a file (decision D224).
+    async fn unexplained(
+        &self,
+        image: phonedriver_core::device::Image,
+        explained: Vec<Rect>,
+        inline: bool,
+    ) -> Result<ScreenshotResult, Error> {
+        let rects: Vec<(f32, f32, f32, f32)> =
+            explained.iter().map(|r| (r.x, r.y, r.w, r.h)).collect();
+        let png = image.bytes;
+        let cut = tokio::task::spawn_blocking(move || {
+            phonedriver_video::marks::unexplained(&png, &rects)?
+                .into_iter()
+                .map(|(x, y, w, h)| {
+                    phonedriver_video::marks::crop(&png, x, y, w, h).map(|c| ((x, y), c))
+                })
+                .collect::<Result<Vec<_>, String>>()
+        })
+        .await
+        .map_err(|e| Error::Transport {
+            detail: format!("the crop task failed: {e}"),
+        })?
+        .map_err(|detail| Error::Transport {
+            detail: format!("cannot cut the picture: {detail}"),
+        })?;
+        let mut parts = Vec::new();
+        for ((x, y), (width, height, bytes)) in cut {
+            let path = self.tmp_file("png");
+            path.parent()
+                .map_or(Ok(()), crate::private::dir)
+                .and_then(|()| crate::private::write(&path, &bytes))
+                .map_err(|e| Error::Transport {
+                    detail: format!("cannot write {}: {e}", path.display()),
+                })?;
+            parts.push(crate::wire::Part {
+                origin: crate::wire::PointJson {
+                    x: x as f32,
+                    y: y as f32,
+                },
+                width,
+                height,
+                path: path.display().to_string(),
+                data_b64: inline.then(|| base64::engine::general_purpose::STANDARD.encode(&bytes)),
+            });
+        }
+        let first = parts.first();
+        Ok(ScreenshotResult {
+            path: first.map(|p| p.path.clone()).unwrap_or_default(),
+            width: first.map_or(0, |p| p.width),
+            height: first.map_or(0, |p| p.height),
+            scale: 1.0,
+            data_b64: None,
+            marks: None,
+            status_bar: None,
+            origin: first.map(|p| p.origin),
+            unlabeled: None,
+            unexplained: Some(parts),
         })
     }
 
@@ -1280,5 +1365,6 @@ fn no_picture() -> ScreenshotResult {
         status_bar: None,
         origin: None,
         unlabeled: Some(Vec::new()),
+        unexplained: None,
     }
 }

@@ -297,6 +297,105 @@ pub fn unlabeled_strip(png: &[u8], controls: &[&Element]) -> Result<Option<Strip
     }))
 }
 
+/// Pixels a detail sample covers on a side; a picture is one pixel per point.
+const DETAIL_SAMPLE: usize = 4;
+/// A sample has detail when its mean luma differs from the sample to its right or below by more than this, the
+/// settle's own threshold.
+const DETAIL_LEVELS: u8 = phonedriver_core::motion::CHANGED_LEVELS;
+/// Samples with detail this many samples apart belong to one part.
+const DETAIL_JOIN: usize = 3;
+/// A part smaller than this on either side is left out: an icon is what `unlabeled` shows.
+pub const PART_MIN: u32 = 40;
+/// The most parts a picture is cut into, largest first.
+pub const PARTS_MAX: usize = 4;
+/// Pixels kept around each part.
+const PART_MARGIN: u32 = 4;
+
+/// The parts of a picture that hold detail no rectangle in `explained` covers, as `(x, y, w, h)` in pixels, largest
+/// first (decision D224). Detail is a sample whose mean luma differs from a neighbour's: flat colour and soft
+/// gradients have none, text, lines and pictures do.
+pub fn unexplained(
+    png: &[u8],
+    explained: &[(f32, f32, f32, f32)],
+) -> Result<Vec<(u32, u32, u32, u32)>, String> {
+    let canvas = decode(png)?;
+    let s = DETAIL_SAMPLE;
+    let (cols, rows) = (canvas.w / s, canvas.h / s);
+    if cols < 2 || rows < 2 {
+        return Ok(Vec::new());
+    }
+    let mut mean = vec![0u8; cols * rows];
+    for r in 0..rows {
+        for c in 0..cols {
+            let mut sum = 0u32;
+            for y in r * s..(r + 1) * s {
+                for x in c * s..(c + 1) * s {
+                    let p = &canvas.rgb[(y * canvas.w + x) * 3..][..3];
+                    sum += (77 * p[0] as u32 + 150 * p[1] as u32 + 29 * p[2] as u32) >> 8;
+                }
+            }
+            mean[r * cols + c] = (sum / (s * s) as u32) as u8;
+        }
+    }
+    let covered = |c: usize, r: usize| {
+        let (x, y) = ((c * s + s / 2) as f32, (r * s + s / 2) as f32);
+        explained
+            .iter()
+            .any(|&(ex, ey, ew, eh)| x >= ex && x < ex + ew && y >= ey && y < ey + eh)
+    };
+    let mut detail = vec![false; cols * rows];
+    for r in 0..rows {
+        for c in 0..cols {
+            let m = mean[r * cols + c];
+            let right = c + 1 < cols && m.abs_diff(mean[r * cols + c + 1]) > DETAIL_LEVELS;
+            let below = r + 1 < rows && m.abs_diff(mean[(r + 1) * cols + c]) > DETAIL_LEVELS;
+            detail[r * cols + c] = (right || below) && !covered(c, r);
+        }
+    }
+    let mut seen = vec![false; cols * rows];
+    let mut parts: Vec<(usize, usize, usize, usize, usize)> = Vec::new();
+    for start in 0..cols * rows {
+        if !detail[start] || seen[start] {
+            continue;
+        }
+        seen[start] = true;
+        let mut stack = vec![start];
+        let (mut c0, mut r0, mut c1, mut r1, mut n) = (cols, rows, 0, 0, 0);
+        while let Some(i) = stack.pop() {
+            let (c, r) = (i % cols, i / cols);
+            (c0, r0, c1, r1, n) = (c0.min(c), r0.min(r), c1.max(c), r1.max(r), n + 1);
+            for nr in r.saturating_sub(DETAIL_JOIN)..(r + DETAIL_JOIN + 1).min(rows) {
+                for nc in c.saturating_sub(DETAIL_JOIN)..(c + DETAIL_JOIN + 1).min(cols) {
+                    let j = nr * cols + nc;
+                    if detail[j] && !seen[j] {
+                        seen[j] = true;
+                        stack.push(j);
+                    }
+                }
+            }
+        }
+        parts.push((c0, r0, c1, r1, n));
+    }
+    let (w, h) = (canvas.w as u32, canvas.h as u32);
+    let mut out: Vec<(u32, u32, u32, u32)> = parts
+        .into_iter()
+        .map(|(c0, r0, c1, r1, _)| {
+            let (x0, y0) = ((c0 * s) as u32, (r0 * s) as u32);
+            let (x1, y1) = (((c1 + 1) * s) as u32, ((r1 + 1) * s) as u32);
+            let (x0, y0) = (
+                x0.saturating_sub(PART_MARGIN),
+                y0.saturating_sub(PART_MARGIN),
+            );
+            let (x1, y1) = ((x1 + PART_MARGIN).min(w), (y1 + PART_MARGIN).min(h));
+            (x0, y0, x1 - x0, y1 - y0)
+        })
+        .filter(|&(_, _, pw, ph)| pw >= PART_MIN && ph >= PART_MIN)
+        .collect();
+    out.sort_by_key(|&(_, _, pw, ph)| std::cmp::Reverse(pw * ph));
+    out.truncate(PARTS_MAX);
+    Ok(out)
+}
+
 fn decode(png: &[u8]) -> Result<Canvas, String> {
     let mut decoder = png::Decoder::new(std::io::Cursor::new(png));
     decoder.set_transformations(png::Transformations::EXPAND);
@@ -359,6 +458,48 @@ mod tests {
         let mut buf = vec![0; r.output_buffer_size().unwrap()];
         let i = r.next_frame(&mut buf).unwrap();
         (i.width, i.height, buf)
+    }
+
+    fn painted(w: usize, h: usize, squares: &[(usize, usize, usize)]) -> Vec<u8> {
+        let mut rgb = vec![200u8; w * h * 3];
+        for &(x0, y0, side) in squares {
+            for y in y0..y0 + side {
+                for x in x0..x0 + side {
+                    let v = if (x / 8 + y / 8) % 2 == 0 { 20 } else { 230 };
+                    rgb[(y * w + x) * 3..][..3].copy_from_slice(&[v, v, v]);
+                }
+            }
+        }
+        let mut out = Vec::new();
+        let mut e = png::Encoder::new(&mut out, w as u32, h as u32);
+        e.set_color(png::ColorType::Rgb);
+        e.set_depth(png::BitDepth::Eight);
+        e.write_header().unwrap().write_image_data(&rgb).unwrap();
+        out
+    }
+
+    #[test]
+    fn detail_that_no_element_explains_is_cut_out_with_its_origin() {
+        let png = painted(200, 400, &[(40, 200, 96)]);
+        let parts = unexplained(&png, &[]).unwrap();
+        assert_eq!(parts, vec![(32, 192, 108, 108)]);
+        let (x, y, w, h) = parts[0];
+        let (cw, ch, _) = crop(&png, x, y, w, h).unwrap();
+        assert_eq!((cw, ch), (108, 108));
+    }
+
+    #[test]
+    fn a_flat_screen_or_detail_the_tree_explains_gives_no_part() {
+        assert!(unexplained(&gray(200, 400), &[]).unwrap().is_empty());
+        let png = painted(200, 400, &[(40, 200, 96)]);
+        let explained = [(0.0, 180.0, 200.0, 140.0)];
+        assert!(unexplained(&png, &explained).unwrap().is_empty());
+    }
+
+    #[test]
+    fn an_icon_sized_patch_is_left_to_unlabeled() {
+        let png = painted(200, 400, &[(40, 40, 24)]);
+        assert!(unexplained(&png, &[]).unwrap().is_empty());
     }
 
     #[test]

@@ -343,6 +343,10 @@ pub(crate) enum Verb {
         /// beside it. With none on screen, no picture is taken.
         #[arg(long, conflicts_with = "marks")]
         unlabeled: bool,
+        /// Only the parts of the screen with detail the snapshot has no text for (a map, a canvas, a chart), each
+        /// cut out with the screen point of its top left. With none, no picture is taken.
+        #[arg(long, conflicts_with_all = ["marks", "unlabeled", "within", "output", "file"])]
+        unexplained: bool,
     },
     /// Tap `@ref`, `x,y` in points, or the element with this text.
     Tap {
@@ -1432,9 +1436,13 @@ pub(crate) async fn execute_with(
             marks,
             within,
             unlabeled,
+            unexplained,
         } => {
             let output = output.or(file);
             let mut params = json!({"marks": marks, "unlabeled": unlabeled});
+            if unexplained {
+                params["unexplained"] = json!(true);
+            }
             if let Some(w) = &within {
                 params["within"] = parse_target(w);
             }
@@ -1462,6 +1470,9 @@ pub(crate) async fn execute_with(
             }
             if let Some(refs) = &shot.unlabeled {
                 return Ok(unlabeled_reply(refs, &shot, &path));
+            }
+            if let Some(parts) = &shot.unexplained {
+                return Ok(unexplained_reply(parts));
             }
             let mut line = format!("{path} {}x{}", shot.width, shot.height);
             if let Some(o) = shot.origin {
@@ -1996,6 +2007,34 @@ fn unlabeled_reply(
 }
 
 pub(crate) const NO_UNLABELED: &str = "no unlabeled controls on this screen";
+
+/// The reply to `screenshot --unexplained`: how many parts, then each part's top left in screen points, its size and
+/// file, and how a pixel of a part becomes a point to tap. With none there is no file.
+pub(crate) fn unexplained_reply(parts: &[crate::wire::Part]) -> String {
+    let Some(first) = parts.first() else {
+        return format!("ok {NO_UNEXPLAINED}");
+    };
+    let mut out = format!(
+        "ok {} the snapshot has no text for",
+        plural(parts.len() as u64, "part")
+    );
+    for p in parts {
+        out.push_str(&format!(
+            "\nat {},{} · {}x{} px · {}",
+            p.origin.x, p.origin.y, p.width, p.height, p.path
+        ));
+    }
+    let (px, py) = (first.width / 2, first.height / 2);
+    out.push_str(&format!(
+        "\nhint: a pixel is its part's top left plus the pixel: {px},{py} in the first is `tap {},{}`",
+        first.origin.x + px as f32,
+        first.origin.y + py as f32
+    ));
+    out
+}
+
+pub(crate) const NO_UNEXPLAINED: &str =
+    "the snapshot has text for all of this screen, so no picture was taken";
 
 /// `text` with every secret the daemon remembers masked: for text this process made from what the screen shows, such
 /// as the words a comparison read from a screenshot (decision D105).
@@ -4669,6 +4708,7 @@ mod tests {
             status_bar: None,
             origin: None,
             unlabeled: None,
+            unexplained: None,
         };
         let refs = [14, 15, 19].map(phonedriver_core::element::Ref);
         assert_eq!(

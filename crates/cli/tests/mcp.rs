@@ -1363,6 +1363,127 @@ fn whole_screen() -> phonedriver_core::device::Image {
     }
 }
 
+fn map_screen() -> phonedriver_core::device::Image {
+    let mut y = vec![128u8; 360 * 800];
+    for row in 0..800usize {
+        for col in 0..360usize {
+            let title = row < 40 && (8..200).contains(&col);
+            let map = (300..420).contains(&row) && (40..200).contains(&col);
+            if (title || map) && (row / 8 + col / 8) % 2 == 0 {
+                y[row * 360 + col] = 20;
+            }
+        }
+    }
+    let frame = phonedriver_video::frame_store::Frame::from_i420(
+        360,
+        800,
+        y,
+        vec![128; 360 * 200],
+        vec![128; 360 * 200],
+    );
+    phonedriver_core::device::Image {
+        width: 360,
+        height: 800,
+        format: phonedriver_core::device::ImageFormat::Png,
+        bytes: phonedriver_video::image::encode_png(&frame, 1.0).unwrap(),
+    }
+}
+
+fn button_screen() -> phonedriver_core::device::Image {
+    let mut y = vec![200u8; 360 * 800];
+    for row in 300..420usize {
+        for col in 40..200usize {
+            let border = !(302..418).contains(&row) || !(42..198).contains(&col);
+            let label = (354..366).contains(&row) && (108..132).contains(&col);
+            if border || (label && (row / 4 + col / 4) % 2 == 0) {
+                y[row * 360 + col] = 30;
+            }
+        }
+    }
+    let frame = phonedriver_video::frame_store::Frame::from_i420(
+        360,
+        800,
+        y,
+        vec![128; 360 * 200],
+        vec![128; 360 * 200],
+    );
+    phonedriver_core::device::Image {
+        width: 360,
+        height: 800,
+        format: phonedriver_core::device::ImageFormat::Png,
+        bytes: phonedriver_video::image::encode_png(&frame, 1.0).unwrap(),
+    }
+}
+
+fn map_tree() -> RawTree {
+    RawTree::from_android_json(
+        r#"{"windows":[{"id":1,"type":"application","package":"com.example","bounds":[0,0,360,800]}],"nodes":[
+        {"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"},
+        {"p":0,"w":1,"cls":"android.widget.TextView","text":"Title","b":[0,0,360,48],"f":"vVe"},
+        {"p":0,"w":1,"cls":"android.view.View","desc":"Map","b":[0,200,360,600],"f":"vVe"}]}"#,
+        phonedriver_core::geometry::Scale { density: 1.0 },
+    )
+    .unwrap()
+}
+
+/// D224: the parts with detail the snapshot has no text for, each cut out with its top left, and one line and no
+/// picture when the snapshot explains the whole screen.
+#[tokio::test]
+async fn an_unexplained_screenshot_is_the_parts_without_text_and_their_top_left() {
+    let fake =
+        phonedriver_core::testing::FakeDevice::new(vec![map_tree()]).with_screenshot(map_screen());
+    let rig = rig_with(Arc::new(fake)).await;
+    let r = rig.call("screenshot", json!({"unexplained": true})).await;
+    assert_ne!(r.is_error, Some(true), "{r:?}");
+    assert_eq!(
+        r.content.iter().filter(|c| c.as_image().is_some()).count(),
+        1,
+        "{r:?}"
+    );
+    let text = texts(&r).join("\n");
+    assert!(
+        text.starts_with("1 part the snapshot has no text for\nat 32,292 · 172x132 px · "),
+        "{text}"
+    );
+    assert!(text.ends_with("hint: a pixel is its part's top left plus the pixel: 86,66 in the first is `tap 118,358`"), "{text}");
+    for args in [
+        json!({"unexplained": true, "marks": true}),
+        json!({"unexplained": true, "unlabeled": true}),
+        json!({"unexplained": true, "within": "Map"}),
+        json!({"unexplained": true, "compare": true}),
+    ] {
+        let r = rig.call("screenshot", args.clone()).await;
+        assert_eq!(r.is_error, Some(true), "{args}: {r:?}");
+    }
+
+    let tall = RawTree::from_android_json(
+        r#"{"windows":[{"id":1,"type":"application","package":"com.example","bounds":[0,0,360,800]}],"nodes":[
+        {"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"},
+        {"p":0,"w":1,"cls":"android.widget.Button","text":"b0","b":[40,300,200,420],"f":"vVe","a":["tap"]}]}"#,
+        phonedriver_core::geometry::Scale { density: 1.0 },
+    )
+    .unwrap();
+    let fake =
+        phonedriver_core::testing::FakeDevice::new(vec![tall]).with_screenshot(button_screen());
+    let rig = rig_with(Arc::new(fake)).await;
+    let r = rig.call("screenshot", json!({"unexplained": true})).await;
+    assert_eq!(
+        texts(&r),
+        ["the snapshot has text for all of this screen, so no picture was taken"],
+        "a button taller than a row, its border and its label"
+    );
+
+    let fake = phonedriver_core::testing::FakeDevice::new(vec![map_tree()])
+        .with_screenshot(whole_screen());
+    let rig = rig_with(Arc::new(fake)).await;
+    let r = rig.call("screenshot", json!({"unexplained": true})).await;
+    assert_eq!(
+        texts(&r),
+        ["the snapshot has text for all of this screen, so no picture was taken"]
+    );
+    assert!(r.content.iter().all(|c| c.as_image().is_none()), "{r:?}");
+}
+
 /// D162: the reply is the strip and the refs in its order; a screen with none is one line and no image; the strip is
 /// not the baseline `compare` uses.
 #[tokio::test]

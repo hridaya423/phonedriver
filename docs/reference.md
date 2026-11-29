@@ -487,6 +487,19 @@ A VPN app asks for consent the first time it starts a connection: a "Connection 
 
 A web view with accessibility off, a Flutter screen or a game gives no list of elements. phonedriver then reads the screenshot's text on the machine the daemon runs on and adds the lines it finds, marked `(ocr)`; `tap "Send"` taps one. `snapshot --pixels` asks for this on any screen. macOS and Windows use the text recognition the system ships. Linux uses Tesseract when the `tesseract` program is on the `PATH` (`apt install tesseract-ocr`); without it, `--pixels` answers that pixels cannot be read and names the package. Decisions D61, D64 and D65.
 
+### What the snapshot has no text for
+
+A map, a drawing canvas, a chart or a photo has detail that no line of the snapshot describes. `screenshot --unexplained` cuts out just those parts, each with the screen point of its top left:
+
+```
+$ phonedriver screenshot --unexplained
+ok 1 part the snapshot has no text for
+at 152,440 · 104x104 px · /…/tmp/…/01M….png
+hint: a pixel is its part's top left plus the pixel: 52,52 in the first is `tap 204,492`
+```
+
+A pixel `x,y` of a part is the point `152+x,440+y`. Text, labeled buttons and rows, the edges of every element, the keyboard and the status bar count as described; detail elsewhere is a part, at most 4, largest first, none under 40 points on a side. On a screen the snapshot describes whole it takes no picture: `ok the snapshot has text for all of this screen, so no picture was taken`. On the testbed's canvas the part was 104 by 104 pixels against 411 by 923 for the screen. In MCP it is `screenshot` with `unexplained`, which returns each part as an image. Decision D224.
+
 ### Controls with no label
 
 A toolbar of bare icons, a crop handle or a custom button has no text, so the snapshot says `@e14 button` and nothing more. `screenshot --unlabeled` answers what they are with one small picture instead of the whole screen:
