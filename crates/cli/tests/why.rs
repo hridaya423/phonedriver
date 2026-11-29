@@ -154,3 +154,50 @@ async fn a_secret_is_in_no_part_of_what_is_kept_short_or_long() {
         );
     }
 }
+
+struct OneHungOther(crate::fakes::OneDevice);
+
+#[async_trait::async_trait]
+impl phonedriver::daemon::DeviceSource for OneHungOther {
+    async fn list(
+        &self,
+    ) -> Result<Vec<phonedriver::daemon::Listed>, phonedriver_core::error::Error> {
+        std::future::pending().await
+    }
+    async fn list_for(
+        &self,
+        requested: Option<&str>,
+    ) -> Result<Vec<phonedriver::daemon::Listed>, phonedriver_core::error::Error> {
+        match requested {
+            Some(_) => self.0.list().await,
+            None => std::future::pending().await,
+        }
+    }
+    async fn connect(
+        &self,
+        id: &str,
+    ) -> Result<Arc<dyn phonedriver_core::device::Device>, phonedriver_core::error::Error> {
+        self.0.connect(id).await
+    }
+}
+
+#[tokio::test]
+async fn why_answers_while_another_device_hangs_where_it_waited_250_s_on_the_emulator() {
+    let fake = crate::watch::fake(&["One", "Two"]);
+    let s = crate::watch::served_with(Arc::new(OneHungOther(crate::fakes::OneDevice(fake)))).await;
+    let device = json!({"device": "fake:1"});
+    s.daemon
+        .call("agent", "snapshot", device.clone())
+        .await
+        .unwrap();
+    let asked = std::time::Instant::now();
+    let kept = tokio::time::timeout(
+        std::time::Duration::from_secs(10),
+        s.daemon.call("person", "why", device),
+    )
+    .await
+    .expect("why waited on the listing of every device")
+    .unwrap();
+    assert_eq!(kept["calls"].as_array().unwrap().len(), 1, "{kept}");
+    assert!(asked.elapsed() < std::time::Duration::from_secs(3));
+}

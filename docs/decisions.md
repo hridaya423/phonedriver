@@ -3890,3 +3890,13 @@ Typed text stays a count (`type 15 characters into "Email"`), as in the traces (
 **Not met.** Neither run stated both bugs with their steps. The cause is the video's lag, not the text: the text block of run 2 holds both bugs' evidence in the CLI's words. A `why` that first asked the device for a video barrier (`Device::stream_current`, D208) so the encoder's last frames are in the file was tried and removed: on the emulator the first `why` after a run took 250 s (its 2 s `timeout` did not end it) and the second found the calls aged out. Not traced.
 
 **Limits.** On a phone with a hardware encoder the page's delay was 129 to 135 ms (D210), so the frames should match the calls far better; not measured for `why`. The stills a reader is given decide much of what it concludes; the file does not mark how far its video is behind.
+
+## D241. `why` asks only the device it is about, and waits at most 2 s for anything beyond the ring (2026-11-29)
+
+**Question.** The first `why` after a run on emulator-5558 took 250,527 ms (D220). The 2 s limit on the barrier the first pass had added did not end it. What held it?
+
+**Found.** Not the barrier. `why` listed every device on every source (`DeviceSource::list`) to fill in the model and OS when the last screen lacked them, and computed that list whether it was used or not. On Android a full listing runs `adb shell getprop` on each connected device with no limit. emulator-5554 had been hung since 15:06 (its system server gone, guest load 30); the `why` began at 15:28:51 and returned at 15:33:01, when that emulator was taken down to be restarted (its new process started at 15:37:08). A fake source whose full listing never answers held `why` past a 10 s test limit; nothing in the barrier path waits without a limit (`caught_up` gives the agent 1.5 s plus how far its encoder is behind, under 2 minutes).
+
+**Choice.** `why` asks the source only for the device it names (`list_for`, which on Android reads `adb devices -l` and runs nothing on a device), only when the last kept screen lacks the model or the OS, and gives it at most 2 s, as it gives the app's build.
+
+**Evidence.** `cargo test -p phonedriver --test all -- why::why_answers_while_another_device_hangs_where_it_waited_250_s_on_the_emulator`: `why waited on the listing of every device: Elapsed(())` before, passes after (1.44 s for the five `why::` tests).

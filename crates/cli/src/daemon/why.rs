@@ -288,7 +288,9 @@ pub fn screen(
     v
 }
 
-const BUILD_WAIT: Duration = Duration::from_secs(2);
+/// How long `why` waits for each thing it asks beyond the ring: the app's build, the device's name. Observed on
+/// win-pc: listing every device without a limit held `why` for 250,527 ms while another emulator hung.
+const LOOKUP_WAIT: Duration = Duration::from_secs(2);
 /// The most lines of an action's diff kept, as the CLI prints them under its first line.
 const CHANGES: usize = 8;
 
@@ -419,10 +421,18 @@ impl Daemon {
             .unwrap_or_default();
         out["app"] = under_test(&kept);
         out["device"] = json!(id);
-        let listed = self.source.list().await.ok().and_then(|l| {
-            l.into_iter()
-                .find(|d| id == d.id || id.starts_with(&format!("{}+", d.id)))
-        });
+        let listed = if last["device"]["model"].is_string() && last["device"]["os"].is_string() {
+            None
+        } else {
+            tokio::time::timeout(LOOKUP_WAIT, self.source.list_for(Some(&id)))
+                .await
+                .ok()
+                .and_then(Result::ok)
+                .and_then(|l| {
+                    l.into_iter()
+                        .find(|d| id == d.id || id.starts_with(&format!("{}+", d.id)))
+                })
+        };
         out["model"] = last["device"]["model"]
             .as_str()
             .map(str::to_string)
@@ -436,7 +446,7 @@ impl Daemon {
         if let (Some(device), Some(app)) = (device, out["app"]["id"].as_str()) {
             let app = phonedriver_core::device::AppId(app.to_string());
             if let Ok(Ok(Some(build))) =
-                tokio::time::timeout(BUILD_WAIT, device.app_build(&app)).await
+                tokio::time::timeout(LOOKUP_WAIT, device.app_build(&app)).await
             {
                 out["build"] = json!(build);
             }
