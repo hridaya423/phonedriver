@@ -131,6 +131,9 @@ const ALERT_PADDING: f64 = 16.0;
 
 const SPRINGBOARD: &str = "com.apple.springboard";
 
+/// The status bar's elements end 47 points from the top (iPhone 17 Pro Simulator, iOS 26.5).
+const STATUS_BAR_BOTTOM: f64 = 60.0;
+
 /// A screen the translator's tree does not show as the runner's would, so the runner has to read it.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Unfit {
@@ -462,6 +465,20 @@ pub fn translate(read: &Value) -> Result<Translated, Unfit> {
             "a few texts and buttons alone, which is how an app's alert looks without the alert around it",
         ));
     }
+    // Face ID's prompt, up over an app, came as SpringBoard's status bar alone: four elements in the top 47 points
+    // and none of the prompt's, which the runner read as an alert with its buttons (iPhone 17 Pro Simulator,
+    // iOS 26.5, decision D250).
+    if bundle == SPRINGBOARD
+        && nodes.len() > 1
+        && nodes
+            .iter()
+            .skip(1)
+            .all(|n| n.frame[1] + n.frame[3] <= STATUS_BAR_BOTTOM)
+    {
+        return Err(Unfit::Why(
+            "SpringBoard shows nothing but its status bar, which is how a system prompt such as Face ID's looks to the translator",
+        ));
+    }
     let screen = nodes[0].frame;
     let middle_empty = middle_empty(&nodes);
 
@@ -721,6 +738,30 @@ mod tests {
         ];
         let t = translate(&read(SPRINGBOARD, home)).unwrap();
         assert!(t.wire.get("alerts").is_none());
+    }
+
+    #[test]
+    fn springboard_with_nothing_below_its_status_bar_is_left_to_the_runner() {
+        let face_id = vec![
+            node(-1, 1, " ", [0.0, 0.0, 402.0, 874.0]),
+            node(0, 48, "19:50", [51.33, 22.33, 45.67, 20.33]),
+            node(0, 0, "Mobile Service", [288.33, 26.33, 19.33, 12.33]),
+            node(0, 0, "", [315.0, 26.33, 17.0, 12.33]),
+            node(0, 0, "100% battery power", [339.33, 26.0, 27.33, 13.0]),
+        ];
+        assert_eq!(
+            translate(&read(SPRINGBOARD, face_id.clone())).err(),
+            Some(Unfit::Why(
+                "SpringBoard shows nothing but its status bar, which is how a system prompt such as Face ID's looks to the translator"
+            ))
+        );
+        assert!(translate(&read("a.b", face_id)).is_ok());
+        let home = vec![
+            node(-1, 1, " ", [0.0, 0.0, 402.0, 874.0]),
+            node(0, 48, "19:50", [51.33, 22.33, 45.67, 20.33]),
+            node(0, 44, "Maps", [20.0, 90.0, 70.0, 90.0]),
+        ];
+        assert!(translate(&read(SPRINGBOARD, home)).is_ok());
     }
 
     #[test]
