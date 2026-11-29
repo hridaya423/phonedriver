@@ -161,6 +161,9 @@ impl Actor {
         let Some(mut t) = self.teaching.take() else {
             return Ok(json!({}));
         };
+        for s in self.sessions.values_mut() {
+            s.set_last(None);
+        }
         let count = t.steps.len();
         let answer = if discard {
             Err(Error::Refused {

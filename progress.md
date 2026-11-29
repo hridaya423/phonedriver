@@ -5217,3 +5217,13 @@ phonedriver 0.1.8
 
 - `cargo test --locked --no-fail-fast -p phonedriver -p phonedriver-core -p phonedriver-android -p phonedriver-video`: lib 259 passed 1 ignored; `--test all` 890 passed 69 ignored (with `secret_property::`, which asks `why` after every session and searches the reply and the file); android 109 + 17; core 306; cli 7; video 23 + 32. `cargo clippy --locked --workspace --all-targets -- -D warnings` clean; `cargo fmt --all --check` clean. Guard files untouched.
 - Not done: task 4 (iOS). Only the Android agent produces H.264 units, so on iOS a `why` file holds the calls and the screens drawn from what phonedriver read, and says `No video was kept`.
+
+## 2026-11-29: `why2` merged into v0.2.0, and a password-field hole the secrets property found once
+
+- **Merged**: `v2/why2` (D221, D241, D242). Gate as written not met: both readers stated the dropped letter with steps; neither wrote steps that reproduce the ignored tap (see D242).
+- **Found**: the whole run for the merge failed one test on the Mac mini only, `secret_property::a_secret_reaches_no_reply_error_or_file_and_plain_text_no_password_field`, and passed on a rerun. The property draws new sessions each run and keeps none, and the farm script's filter had dropped the failing case. Rerun with `PROPTEST_CASES=2000` in a loop, it failed in the second run: `steps = [Set { password_flagged: true, password_first: true, .. }, Teach, Type { flagged: false, into: Focused, .. }]` → `the password field was given text that was not marked secret: Ty2mW4zR8nB3c`.
+- **Cause**: not `why`. Since the `teach` merge (`6bbb7f09`), a teaching that ended left every session's last screen in place. The person's touches had moved the focus to the password field, and `type` into the focused field checked the focus on the old screen.
+- **Changed**: `teach_stop` clears every session's last screen (`actor/teach.rs`), as `HandBack` does after a takeover. The session is saved as the first case of `the_sessions_that_leaked_before_the_fixes_stay_closed`. `.context/v2/farm-test.sh` keeps a property's failing case in its log.
+- **Red** (mini): `secret_property::the_sessions` → `D229, a person teaching left the focus in the password field, and the agent types on: the password field was given text that was not marked secret: Ty2mW4zR8nB3c`.
+- **Green** (mini): `-- secret_property:: teach::` → `11 passed`; `PROPTEST_CASES=3000` six times → six `1 passed` (18,000 sessions; before the fix it failed within 2,600).
+

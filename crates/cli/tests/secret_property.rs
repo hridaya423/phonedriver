@@ -824,7 +824,21 @@ fn typed(flagged: bool, into: Aim, in_batch: bool) -> Step {
 
 #[test]
 fn the_sessions_that_leaked_before_the_fixes_stay_closed() {
-    let found: [(&str, Vec<Step>, bool); 11] = [
+    let found: [(&str, Vec<Step>, bool); 12] = [
+        (
+            "D229, a person teaching left the focus in the password field, and the agent types on",
+            vec![
+                Step::Set {
+                    note_flagged: false,
+                    password_flagged: true,
+                    in_batch: false,
+                    password_first: true,
+                },
+                Step::Teach,
+                typed(false, Aim::Focused, false),
+            ],
+            false,
+        ),
         (
             "D165, a person asked in words that repeat a secret, as the progress line says it",
             vec![

@@ -69,6 +69,8 @@ Three unit tests in `daemon/secrets.rs` cover what the property's fixed secrets 
 
 2026-11-29, `why` (D218, D219): two new doors. The daemon keeps each ended call in memory with the screen it left (`daemon/why.rs`), masked with that call's secrets, and `why` returns them masked with every secret any kept call carried, short ones too; the CLI writes them into one file. The property now asks `why` at the end of every session and searches its reply and the file `phonedriver::why::page` makes from it (`the file \`why\` writes holds the secret`). Its secrets are all 4 characters or more, which the reply's own mask in `Daemon::call` already covers, so the ring's mask is a second layer there; `--test all why::a_secret_is_in_no_part_of_what_is_kept_short_or_long` covers a 3-character secret on a later screen. The sync commit is not moved.
 
+2026-11-29, after `teach` was merged: the property failed once in a whole run on the Mac mini and passed on the next, because it draws new sessions every run and keeps no failing case. 2,000 cases a run found it again in the second run: `Set` (password secret), `Teach`, then a plain `type` into the focused field put plain text into the password field. A person teaching had moved the focus, and the session still trusted the screen it saw before, so the `Type` arm's check read the old focus. A teaching that ends now clears every session's last screen, as a handed-back takeover does (`actor/teach.rs`). The session is the first entry of `the_sessions_that_leaked_before_the_fixes_stay_closed`. A single green run of 256 cases is weak evidence after a change to who can touch the phone: run `PROPTEST_CASES=3000` a few times.
+
 When you finish a change, run:
 
 ```
