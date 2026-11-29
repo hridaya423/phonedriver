@@ -277,6 +277,8 @@ struct ScreenshotArgs {
     within: Option<String>,
     /// A strip of just the controls the snapshot shows with no text, each with its ref.
     unlabeled: Option<bool>,
+    /// Just the parts with detail the snapshot has no text for, each with its top left point.
+    unexplained: Option<bool>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -1395,7 +1397,7 @@ impl Mcp {
         let Some(above) = text.strip_suffix(crate::commands::EMPTY_SCREEN) else {
             return text_result(self.told.trim(success_text(text)));
         };
-        let note = match self.shot(globals, false, None, false).await {
+        let note = match self.shot(globals, false, None, false, false).await {
             Ok(ScreenshotResult {
                 data_b64: Some(data),
                 ..
@@ -1419,9 +1421,13 @@ impl Mcp {
         marks: bool,
         within: Option<&str>,
         unlabeled: bool,
+        unexplained: bool,
     ) -> Result<ScreenshotResult, Failure> {
         self.with_client(async |client| {
             let mut params = json!({"inline": true, "marks": marks, "unlabeled": unlabeled});
+            if unexplained {
+                params["unexplained"] = json!(true);
+            }
             if let Some(w) = within {
                 params["within"] = crate::commands::parse_target(w);
             }
@@ -2303,7 +2309,7 @@ impl Mcp {
     }
 
     #[tool(
-        description = "Image of the screen, for what the snapshot lacks (canvas, map, photo). `marks` boxes elements with @refs; `within` @ref crops; `unlabeled`: only controls without text. `compare`: changes since your last, as text. `record` start, later stop: a video (Android, Simulator).",
+        description = "Image of the screen, for what the snapshot lacks (canvas, map, photo): `unexplained` gives just those parts. `marks` boxes @refs; `within` @ref crops; `unlabeled`: only controls without text. `compare`: changes since your last, as text. `record` start/stop: a video (Android, Simulator).",
         annotations(title = "Screenshot", read_only_hint = true, open_world_hint = true)
     )]
     async fn screenshot(&self, Parameters(a): Parameters<ScreenshotArgs>) -> CallToolResult {
@@ -2329,14 +2335,32 @@ impl Mcp {
         if unlabeled && (compare || a.marks.unwrap_or(false)) {
             return bad("`unlabeled` is a picture of its own: leave `marks` and `compare` out");
         }
+        let unexplained = a.unexplained.unwrap_or(false);
+        if unexplained && (compare || unlabeled || a.marks.unwrap_or(false) || a.within.is_some()) {
+            return bad(
+                "`unexplained` is pictures of their own: leave `marks`, `compare`, `unlabeled` and `within` out",
+            );
+        }
         let globals = self.globals(a.device.clone());
         let shot = match self
-            .shot(&globals, marks, a.within.as_deref(), unlabeled)
+            .shot(&globals, marks, a.within.as_deref(), unlabeled, unexplained)
             .await
         {
             Ok(s) => s,
             Err(f) => return failure(&f),
         };
+        if let Some(parts) = shot.unexplained {
+            let text = crate::commands::unexplained_reply(&parts);
+            let mut out: Vec<ContentBlock> = parts
+                .into_iter()
+                .filter_map(|p| p.data_b64)
+                .map(|data| ContentBlock::image(data, "image/png"))
+                .collect();
+            out.push(ContentBlock::text(
+                text.trim_start_matches("ok ").to_string(),
+            ));
+            return CallToolResult::success(out);
+        }
         if let Some(refs) = &shot.unlabeled {
             if refs.is_empty() {
                 return text_result(crate::commands::NO_UNLABELED.to_string());

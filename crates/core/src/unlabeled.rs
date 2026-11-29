@@ -1,13 +1,87 @@
 //! Controls whose snapshot line does not say what they are (decision D162).
 
 use crate::element::{Actions, Element, Ref, Role};
+use crate::geometry::Rect;
 use crate::render::{Rendered, shown_hint, shown_value};
 
 fn blank(text: Option<&str>) -> bool {
     text.is_none_or(|t| t.trim().is_empty())
 }
 
+/// A labeled control or a line of text no taller than this says what its frame looks like; a taller one is a canvas, a
+/// map or a card whose label names it without describing it.
+pub const EXPLAINS_HEIGHT: f32 = 80.0;
+/// Points on each side of an element's edge that its frame explains: its border, its shadow, a separator. A Material
+/// button draws its background 6 points inside its bounds, and a detail sample is 4 points.
+pub const EDGE_BAND: f32 = 12.0;
+
 impl Rendered {
+    /// The frames whose look the snapshot's lines describe (decision D224): each listed element no taller than
+    /// `EXPLAINS_HEIGHT` that shows words, or whose role says what it looks like, and is not a picture, a web view, a
+    /// list or a container; the band of `EDGE_BAND` around every listed element's edges; and the keyboard.
+    pub fn explained(&self) -> Vec<Rect> {
+        let mut out: Vec<Rect> = self
+            .elements
+            .iter()
+            .filter(|e| {
+                self.listed(e)
+                    && e.bounds.h <= EXPLAINS_HEIGHT
+                    && !matches!(
+                        e.role,
+                        Role::Image | Role::WebView | Role::List | Role::Other
+                    )
+                    && (!blank(e.label.as_deref())
+                        || !blank(shown_value(e).as_deref())
+                        || !blank(shown_hint(e).as_deref())
+                        || matches!(
+                            e.role,
+                            Role::Switch
+                                | Role::Checkbox
+                                | Role::Radio
+                                | Role::Slider
+                                | Role::TextField
+                                | Role::SearchField
+                                | Role::SecureField
+                                | Role::ProgressIndicator
+                        ))
+            })
+            .map(|e| e.bounds)
+            .collect();
+        for e in self.elements.iter().filter(|e| self.listed(e)) {
+            let b = e.bounds;
+            let band = 2.0 * EDGE_BAND;
+            let (left, top) = (b.x - EDGE_BAND, b.y - EDGE_BAND);
+            out.extend([
+                Rect {
+                    x: left,
+                    y: top,
+                    w: b.w + band,
+                    h: band,
+                },
+                Rect {
+                    x: left,
+                    y: b.y + b.h - EDGE_BAND,
+                    w: b.w + band,
+                    h: band,
+                },
+                Rect {
+                    x: left,
+                    y: top,
+                    w: band,
+                    h: b.h + band,
+                },
+                Rect {
+                    x: b.x + b.w - EDGE_BAND,
+                    y: top,
+                    w: band,
+                    h: b.h + band,
+                },
+            ]);
+        }
+        out.extend(self.header.keyboard);
+        out
+    }
+
     /// A control is unlabeled when all of these hold:
     /// - it has a line of its own, and nothing under it has one (a container's children say what it is);
     /// - it takes a tap or a long press, which is what `screenshot --marks` boxes, and has an area;

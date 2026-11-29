@@ -435,6 +435,9 @@ pub struct ActionResult {
     /// The rows a `scroll` with `collect` gathered, in the list's order.
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
     pub rows: Vec<String>,
+    /// Why a tap changed nothing the tree shows, when the device showed it (decision D222).
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub nochange: Option<phonedriver_core::nochange::NoChange>,
     /// The fields a `set` did, in order (decision D147).
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
     pub fields: Vec<FieldResult>,
@@ -508,6 +511,23 @@ pub struct ScreenshotResult {
     /// The refs of the controls in the strip, in strip order, when the screenshot asked for `unlabeled`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unlabeled: Option<Vec<Ref>>,
+    /// The parts of the screen with detail the snapshot has no text for, largest first, when the screenshot asked
+    /// for `unexplained` (decision D224). Empty when the snapshot explains the whole screen. The first is also the
+    /// picture of `path`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unexplained: Option<Vec<Part>>,
+}
+
+/// One part of the screen cut out of a screenshot. A pixel `px,py` of it is the screen point `origin.x + px`,
+/// `origin.y + py`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Part {
+    pub origin: PointJson,
+    pub width: u32,
+    pub height: u32,
+    pub path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data_b64: Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -522,6 +542,9 @@ pub struct ScreenshotParams {
     /// The picture is one strip of the controls that have no label, with their refs, not the screen.
     #[serde(default)]
     pub unlabeled: bool,
+    /// The pictures are the parts of the screen with detail the snapshot has no text for.
+    #[serde(default)]
+    pub unexplained: bool,
 }
 
 /// Points of screen kept around the element a screenshot is cut to, so its edge and what it touches can be seen.

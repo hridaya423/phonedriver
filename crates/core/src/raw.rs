@@ -42,6 +42,9 @@ pub struct RawNode {
     pub item: Option<ItemPos>,
     /// Android `getSourceNodeId`; `None` on iOS and when reflection failed.
     pub source_id: Option<String>,
+    /// Android `getDrawingOrder`: where the view is drawn among its siblings, which is also the order touches try
+    /// them in, last first. `None` on iOS, which does not report one.
+    pub drawing: Option<u32>,
 }
 
 bitflags! {
@@ -181,6 +184,8 @@ struct WireNode {
     coll: Option<Collection>,
     item: Option<ItemPos>,
     n: Option<String>,
+    #[serde(default)]
+    z: u32,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -478,6 +483,7 @@ fn node(
         collection: n.coll,
         item: n.item,
         source_id: non_empty(n.n),
+        drawing: (platform == Platform::Android).then_some(n.z),
     })
 }
 

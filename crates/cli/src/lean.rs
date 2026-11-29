@@ -27,7 +27,7 @@ const HIDDEN: &[(&str, &[&str])] = &[
         "replay",
         &["screens", "from", "any_build", "expect", "keep"],
     ),
-    ("screenshot", &["within", "unlabeled"]),
+    ("screenshot", &["within", "unlabeled", "unexplained"]),
     ("files", &["list", "to"]),
     ("launch", &["vars"]),
 ];

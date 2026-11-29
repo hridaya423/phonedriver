@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use phonedriver_core::device::FrameRef;
 use phonedriver_core::geometry::Rect;
-use phonedriver_core::motion::{Cells, Tracker};
+use phonedriver_core::motion::{CHANGED_LEVELS, Cells, Picture, Tracker};
 use tokio::sync::watch;
 use tokio::time::Instant;
 
@@ -14,7 +14,6 @@ use tokio::time::Instant;
 const STALL_AFTER: Duration = Duration::from_secs(1);
 /// Architecture 4.6: a thumbnail sample covers 4 by 4 points and counts as changed above 12 luma levels.
 const SAMPLE_POINTS: f32 = 4.0;
-const CHANGED_LEVELS: i16 = 12;
 /// Limited-range video black is luma 16 (spike A3 measured exactly 16 over a FLAG_SECURE window).
 const BLACK_LEVEL: u8 = 20;
 
@@ -136,17 +135,10 @@ pub enum StreamState {
     Stalled,
 }
 
-struct Thumb {
-    samples: Vec<u8>,
-    cols: usize,
-    rows: usize,
-    sample_pt: f32,
-}
-
 struct Inner {
     seq: u64,
     latest: Option<Arc<Frame>>,
-    thumb: Option<Thumb>,
+    thumb: Option<Arc<Picture>>,
     last_frame: Instant,
 }
 
@@ -199,7 +191,7 @@ impl FrameStore {
         ((SAMPLE_POINTS * self.pixels_per_point(frame)).round() as usize).max(1)
     }
 
-    fn thumb(&self, frame: &Frame) -> Thumb {
+    fn thumb(&self, frame: &Frame) -> Picture {
         let (w, h) = (frame.width as usize, frame.height as usize);
         let b = self.block(frame);
         let (shown_w, shown_h) = match frame.turns % 2 {
@@ -230,8 +222,8 @@ impl FrameStore {
                 samples[ty * cols + tx] = (sum / area) as u8;
             }
         }
-        Thumb {
-            samples,
+        Picture {
+            luma: samples,
             cols,
             rows,
             sample_pt: b as f32 / self.pixels_per_point(frame),
@@ -240,8 +232,8 @@ impl FrameStore {
 
     fn change(
         &self,
-        previous: &Thumb,
-        now: &Thumb,
+        previous: &Picture,
+        now: &Picture,
         frame: &Frame,
     ) -> (f32, Option<Rect>, Option<Cells>) {
         if previous.cols != now.cols || previous.rows != now.rows {
@@ -265,7 +257,7 @@ impl FrameStore {
         for r in 0..now.rows {
             for c in 0..now.cols {
                 let i = r * now.cols + c;
-                if (previous.samples[i] as i16 - now.samples[i] as i16).abs() > CHANGED_LEVELS {
+                if previous.luma[i].abs_diff(now.luma[i]) > CHANGED_LEVELS {
                     count += 1;
                     cells.set(c, r);
                     min_c = min_c.min(c);
@@ -294,7 +286,7 @@ impl FrameStore {
     /// Stores `frame` as the latest, numbers it, and tells subscribers how much of the screen changed.
     /// The first frame, having nothing to compare with, reports no change.
     pub fn publish(&self, mut frame: Frame) -> FrameRef {
-        let thumb = self.thumb(&frame);
+        let thumb = Arc::new(self.thumb(&frame));
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         let (changed_area_pt2, changed_box, cells) = match &inner.thumb {
             Some(previous) => self.change(previous, &thumb, &frame),
@@ -308,9 +300,10 @@ impl FrameStore {
             changed_box,
         };
         inner.latest = Some(Arc::new(frame));
-        inner.thumb = Some(thumb);
+        inner.thumb = Some(thumb.clone());
         inner.last_frame = Instant::now();
         drop(inner);
+        self.motion.show(thumb);
         if let Some(cells) = cells {
             self.motion.observe(&cells);
         }
@@ -364,7 +357,7 @@ impl FrameStore {
         if c0 >= c1 || r0 >= r1 {
             return false;
         }
-        (r0..r1).all(|r| (c0..c1).all(|c| thumb.samples[r * thumb.cols + c] <= BLACK_LEVEL))
+        (r0..r1).all(|r| (c0..c1).all(|c| thumb.luma[r * thumb.cols + c] <= BLACK_LEVEL))
     }
 
     pub fn record_decode_error(&self) {
@@ -453,7 +446,7 @@ mod tests {
             assert_eq!(lazy.display_size(), (eager.width, eager.height));
             let (a, b) = (store.thumb(&lazy), store.thumb(&eager));
             assert_eq!((a.cols, a.rows), (b.cols, b.rows), "{quarters} quarters");
-            assert_eq!(a.samples, b.samples, "{quarters} quarters");
+            assert_eq!(a.luma, b.luma, "{quarters} quarters");
             let up = lazy.upright();
             assert_eq!(
                 (up.width, up.height, &up.y),

@@ -519,8 +519,12 @@ impl Actor {
                     && r.changed
                     && r.observation.kind == Kind::Diff
                     && r.observation.text.is_empty();
-                if !p.settle || !ripple_only {
+                let target = found.as_ref().map(|e| e.r#ref);
+                if !p.settle {
                     return Ok(landed(r));
+                }
+                if !ripple_only {
+                    return self.explain(s, landed(r), at, target).await;
                 }
                 // MagicOS Settings draws the button's ripple, goes quiet for longer than the quiet window, and only
                 // then starts the next page (Honor X8: the ripple and `no element changed`, then the page).
@@ -543,11 +547,10 @@ impl Actor {
                             still_changing,
                             elapsed: elapsed + Duration::from_millis(r.settle_ms.into()),
                         };
-                        self.report(s, st, probe, summary, None, None, None)
-                            .await
-                            .map(landed)
+                        let r = self.report(s, st, probe, summary, None, None, None).await?;
+                        self.explain(s, landed(r), at, target).await
                     }
-                    _ => Ok(landed(r)),
+                    _ => self.explain(s, landed(r), at, target).await,
                 }
             }
             Action::Swipe {
@@ -1316,6 +1319,36 @@ impl Actor {
     /// A tap moves input focus a moment after it is sent. Observed on the testbed's sign-up form (API 37 emulators,
     /// 3 of 6 runs, and twice in benchmark pass 9): the field was emptied, the paste that followed at once went
     /// nowhere, and the reply said "NOT verified: shows no text". With the focus read first, 0 of 8.
+    /// Adds why a settled tap changed nothing the tree shows, when the tree and the frames show it (decision D222).
+    async fn explain(
+        &mut self,
+        s: &Session,
+        mut r: ActionResult,
+        at: Point,
+        target: Option<Ref>,
+    ) -> Result<ActionResult, Error> {
+        let reply = match (r.changed, r.observation.text.is_empty()) {
+            _ if !r.settled || r.observation.kind != Kind::Diff || r.verified.is_some() => {
+                return Ok(r);
+            }
+            (false, _) => nochange::Reply::Unchanged,
+            (true, true) => nochange::Reply::Undescribed,
+            (true, false) => return Ok(r),
+        };
+        let Some(rendered) = s.last.as_ref() else {
+            return Ok(r);
+        };
+        let t = Instant::now();
+        let tree = self.device()?.tree().await?;
+        let tap = nochange::Tap { at, target, reply };
+        let motion = self.motion().cloned();
+        r.nochange = nochange::explain(&tap, rendered, &tree, |region| {
+            motion.as_ref().and_then(|m| m.drawn(region))
+        });
+        self.lap("nochange", t);
+        Ok(r)
+    }
+
     pub(super) async fn await_focus(&mut self, s: &mut Session, field: Ref) -> Result<(), Error> {
         let started = Instant::now();
         while started.elapsed() < FOCUS_WAIT {

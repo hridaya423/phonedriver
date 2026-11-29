@@ -487,6 +487,19 @@ A VPN app asks for consent the first time it starts a connection: a "Connection 
 
 A web view with accessibility off, a Flutter screen or a game gives no list of elements. phonedriver then reads the screenshot's text on the machine the daemon runs on and adds the lines it finds, marked `(ocr)`; `tap "Send"` taps one. `snapshot --pixels` asks for this on any screen. macOS and Windows use the text recognition the system ships. Linux uses Tesseract when the `tesseract` program is on the `PATH` (`apt install tesseract-ocr`); without it, `--pixels` answers that pixels cannot be read and names the package. Decisions D61, D64 and D65.
 
+### What the snapshot has no text for
+
+A map, a drawing canvas, a chart or a photo has detail that no line of the snapshot describes. `screenshot --unexplained` cuts out just those parts, each with the screen point of its top left:
+
+```
+$ phonedriver screenshot --unexplained
+ok 1 part the snapshot has no text for
+at 152,440 · 104x104 px · /…/tmp/…/01M….png
+hint: a pixel is its part's top left plus the pixel: 52,52 in the first is `tap 204,492`
+```
+
+A pixel `x,y` of a part is the point `152+x,440+y`. Text, labeled buttons and rows, the edges of every element, the keyboard and the status bar count as described; detail elsewhere is a part, at most 4, largest first, none under 40 points on a side. On a screen the snapshot describes whole it takes no picture: `ok the snapshot has text for all of this screen, so no picture was taken`. On the testbed's canvas the part was 104 by 104 pixels against 411 by 923 for the screen. In MCP it is `screenshot` with `unexplained`, which returns each part as an image. Decision D224.
+
 ### Controls with no label
 
 A toolbar of bare icons, a crop handle or a custom button has no text, so the snapshot says `@e14 button` and nothing more. `screenshot --unlabeled` answers what they are with one small picture instead of the whole screen:
@@ -721,6 +734,23 @@ GET /api/ping still running after 41.2 s
 ```
 
 Which requests are seen: on Android, those of a page in Chrome and of a web view in an app that is a debug build (or that turned web debugging on), read from the same debugging socket as `page` (D217). They are followed from the first screen read that shows the web view, so a request sent in the first moments after a page first appears may be missed. A native screen, a release build's web view, and an app's own requests outside its web view are not seen, and nothing is printed for them. iOS sees no requests yet: `wait request:` and `logs --net` answer that they cannot. `phonedriver doctor` says the same on each Android device's `requests` line.
+
+### Why a tap changed nothing
+
+A tap that changed no line of the screen says why when the device shows it, on the summary line, in place of `no change after` or `no element changed`:
+
+```
+$ phonedriver tap 180,230
+ok tapped at 180,230 · no change: @e9 there is disabled
+$ phonedriver tap "Covered"
+ok tapped @e10 "Covered" · no change: covered by @e11 "Cookie notice", which took the tap
+$ phonedriver tap "Canvas"
+ok tapped @e14 "Canvas" · no text change, pixels changed in @e14 (3,136 pt²)
+$ phonedriver tap "Dead"
+ok tapped @e8 "Dead" · no change: the app drew the press and did nothing more
+```
+
+Each reason is one fact: the element says it is disabled; a tappable element drawn in front of it holds the tap's point (Android's drawing order; an overlay that takes no taps lets the tap through and is not named); the pixels inside the element differ from before the tap and nothing else on the screen moved, which is a receipt that a canvas, a map or a toggle drawn without text took the tap; the element drew its press and went back, with nothing else moved; the system says the app is not responding. When none can be shown, the reply and its hint are the ones from before. A tap on a disabled element by its label or ref is still refused before it is sent. With `--json` the reason is `nochange`. Decisions D222 and D223.
 
 ### Screens that keep moving
 

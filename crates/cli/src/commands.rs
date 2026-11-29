@@ -352,6 +352,10 @@ pub(crate) enum Verb {
         /// beside it. With none on screen, no picture is taken.
         #[arg(long, conflicts_with = "marks")]
         unlabeled: bool,
+        /// Only the parts of the screen with detail the snapshot has no text for (a map, a canvas, a chart), each
+        /// cut out with the screen point of its top left. With none, no picture is taken.
+        #[arg(long, conflicts_with_all = ["marks", "unlabeled", "within", "output", "file"])]
+        unexplained: bool,
     },
     /// Tap `@ref`, `x,y` in points, or the element with this text.
     Tap {
@@ -1452,9 +1456,13 @@ pub(crate) async fn execute_with(
             marks,
             within,
             unlabeled,
+            unexplained,
         } => {
             let output = output.or(file);
             let mut params = json!({"marks": marks, "unlabeled": unlabeled});
+            if unexplained {
+                params["unexplained"] = json!(true);
+            }
             if let Some(w) = &within {
                 params["within"] = parse_target(w);
             }
@@ -1482,6 +1490,9 @@ pub(crate) async fn execute_with(
             }
             if let Some(refs) = &shot.unlabeled {
                 return Ok(unlabeled_reply(refs, &shot, &path));
+            }
+            if let Some(parts) = &shot.unexplained {
+                return Ok(unexplained_reply(parts));
             }
             let mut line = format!("{path} {}x{}", shot.width, shot.height);
             if let Some(o) = shot.origin {
@@ -2023,6 +2034,34 @@ fn unlabeled_reply(
 }
 
 pub(crate) const NO_UNLABELED: &str = "no unlabeled controls on this screen";
+
+/// The reply to `screenshot --unexplained`: how many parts, then each part's top left in screen points, its size and
+/// file, and how a pixel of a part becomes a point to tap. With none there is no file.
+pub(crate) fn unexplained_reply(parts: &[crate::wire::Part]) -> String {
+    let Some(first) = parts.first() else {
+        return format!("ok {NO_UNEXPLAINED}");
+    };
+    let mut out = format!(
+        "ok {} the snapshot has no text for",
+        plural(parts.len() as u64, "part")
+    );
+    for p in parts {
+        out.push_str(&format!(
+            "\nat {},{} · {}x{} px · {}",
+            p.origin.x, p.origin.y, p.width, p.height, p.path
+        ));
+    }
+    let (px, py) = (first.width / 2, first.height / 2);
+    out.push_str(&format!(
+        "\nhint: a pixel is its part's top left plus the pixel: {px},{py} in the first is `tap {},{}`",
+        first.origin.x + px as f32,
+        first.origin.y + py as f32
+    ));
+    out
+}
+
+pub(crate) const NO_UNEXPLAINED: &str =
+    "the snapshot has text for all of this screen, so no picture was taken";
 
 /// `text` with every secret the daemon remembers masked: for text this process made from what the screen shows, such
 /// as the words a comparison read from a screenshot (decision D105).
@@ -4248,6 +4287,8 @@ pub(crate) fn show_action(result: &Value, json: bool) -> Result<String, Failure>
                     b.h.round()
                 ));
             }
+        } else if let Some(why) = &r.nochange {
+            head.push_str(&format!(" · {}", why.words(&r.summary)));
         } else if !r.changed {
             head.push_str(&format!(" · no change after {}ms", r.settle_ms));
         } else if r.observation.kind == Kind::Full {
@@ -4304,6 +4345,7 @@ pub(crate) fn show_action(result: &Value, json: bool) -> Result<String, Failure>
     }
     if let Some(n) = r.unchanged_repeats {
         out.push_str(&format!("\nhint: this action has changed nothing {n} times in a row, so repeating it will not help: `phonedriver screenshot` shows what is on screen, or act on another target"));
+    } else if r.nochange.is_some() {
     } else if r.settled
         && !r.changed
         && matches!(r.summary.as_str(), "pressed landscape" | "pressed portrait")
@@ -4742,6 +4784,7 @@ mod tests {
             status_bar: None,
             origin: None,
             unlabeled: None,
+            unexplained: None,
         };
         let refs = [14, 15, 19].map(phonedriver_core::element::Ref);
         assert_eq!(
@@ -4921,6 +4964,57 @@ mod tests {
             show_action(&typed, false).unwrap(),
             "ok typed into @e4 · verified"
         );
+    }
+
+    #[test]
+    fn an_unchanged_tap_with_a_reason_says_it_on_the_summary_line_and_drops_the_screenshot_hint() {
+        let said = |changed: bool, summary: &str, why: Value| {
+            let mut a = action(changed, "diff", "");
+            a["summary"] = json!(summary);
+            a["nochange"] = why;
+            show_action(&a, false).unwrap()
+        };
+        let cases = [
+            (
+                false,
+                r#"tapped @e3 "Save""#,
+                json!({"reason": "disabled", "ref": "e3"}),
+                r#"ok tapped @e3 "Save" · no change: it is disabled"#,
+            ),
+            (
+                false,
+                "tapped at 180,230",
+                json!({"reason": "disabled", "ref": "e3"}),
+                "ok tapped at 180,230 · no change: @e3 there is disabled",
+            ),
+            (
+                false,
+                r#"tapped @e4 "Continue""#,
+                json!({"reason": "covered", "by": "e31", "label": "Cookie notice"}),
+                r#"ok tapped @e4 "Continue" · no change: covered by @e31 "Cookie notice", which took the tap"#,
+            ),
+            (
+                true,
+                "tapped @e14",
+                json!({"reason": "drew", "ref": "e14", "area_pt2": 3100.4}),
+                "ok tapped @e14 · no text change, pixels changed in @e14 (3,100 pt²)",
+            ),
+            (
+                true,
+                r#"tapped @e2 "Dead""#,
+                json!({"reason": "pressed"}),
+                r#"ok tapped @e2 "Dead" · no change: the app drew the press and did nothing more"#,
+            ),
+            (
+                false,
+                r#"tapped @e2 "Dead""#,
+                json!({"reason": "not_responding", "said": "Testbed isn't responding"}),
+                r#"ok tapped @e2 "Dead" · no change: the system says "Testbed isn't responding""#,
+            ),
+        ];
+        for (changed, summary, why, want) in cases {
+            assert_eq!(said(changed, summary, why), want);
+        }
     }
 
     #[test]

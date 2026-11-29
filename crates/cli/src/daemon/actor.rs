@@ -18,6 +18,7 @@ use phonedriver_core::error::{Category, Direction, Error, Op, ScrollEnd, UserAct
 use phonedriver_core::geometry::{Point, Rect, Size};
 use phonedriver_core::gesture;
 use phonedriver_core::network::LogWait;
+use phonedriver_core::nochange;
 use phonedriver_core::ocr::{merge, tree_is_hollow};
 use phonedriver_core::prune::prune;
 use phonedriver_core::raw::{NodeFlags, RawTree};
@@ -1445,6 +1446,7 @@ fn delivered(s: &Session, summary: String, via: Option<&'static str>) -> ActionR
         path: Vec::new(),
         typed_into: None,
         set_refs: Vec::new(),
+        nochange: None,
         unchanged_repeats: None,
         crashed: None,
         animating: Vec::new(),
