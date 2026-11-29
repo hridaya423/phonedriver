@@ -238,6 +238,11 @@ impl FakeDevice {
     }
 
     /// `tree()` returns this from now on, as a screen that changes while the daemon waits.
+    /// `tree()` returns these in order, then keeps the last.
+    pub fn set_trees(&self, trees: Vec<RawTree>) {
+        *lock(&self.trees) = trees.into_iter().rev().collect();
+    }
+
     pub fn set_tree(&self, tree: RawTree) {
         *lock(&self.trees) = vec![tree];
     }

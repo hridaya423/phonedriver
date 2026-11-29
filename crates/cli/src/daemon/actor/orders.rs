@@ -32,6 +32,13 @@ impl Standing {
     }
 }
 
+struct Dismissals {
+    done: Vec<Dismissed>,
+    ran_out: bool,
+    failed: Option<String>,
+    latest: Option<ActionResult>,
+}
+
 fn said(done: &[Dismissed], ran_out: bool, failed: Option<String>) -> String {
     let mut out = String::new();
     let mut last = "";
@@ -80,6 +87,67 @@ impl Actor {
         if st.orders.is_empty() {
             return Ok(result);
         }
+        let Dismissals {
+            done,
+            ran_out,
+            failed,
+            latest,
+        } = self.dismiss_all(s, &st).await?;
+        let note = said(&done, ran_out, failed);
+        if note.is_empty() {
+            return Ok(result);
+        }
+        result.summary = format!("{} · {}", result.summary, note.trim_start_matches(" · "));
+        if let Some(r) = latest {
+            result.dismissed = done;
+            result.settled = r.settled;
+            result.settle_ms = result.settle_ms.saturating_add(r.settle_ms);
+            result.changed = true;
+            result.observation = r.observation;
+            self.rebase(s, st.baseline.as_ref(), &mut result);
+        }
+        Ok(result)
+    }
+
+    /// A step of a chain that began with a cold launch did not find its target: the app may still be on its
+    /// spinner, or a first-run page that came up after the launch settled may be in the way. A spinner is waited out
+    /// (`LOADING_WAIT`), the orders run with the page rule, and when the spinner ended or an order fired the step is
+    /// sent again, its summary led by the dismissals (D177). `None` when neither happened.
+    pub(super) async fn late_page(
+        &mut self,
+        s: &mut Session,
+        params: &ActParams,
+        target: Target,
+    ) -> Result<Option<ActionResult>, Error> {
+        let since = Instant::now();
+        let mut spun = false;
+        while self.device()?.tree().await?.loading() && since.elapsed() < LOADING_WAIT {
+            spun = true;
+            tokio::time::sleep(TREE_STEP).await;
+        }
+        let mut st = Standing::of(params, true, s.last.clone())?;
+        st.next = Some(target);
+        let Dismissals {
+            done,
+            ran_out,
+            failed,
+            latest,
+        } = self.dismiss_all(s, &st).await?;
+        if latest.is_none() && !spun {
+            return Ok(None);
+        }
+        let note = said(&done, ran_out, failed);
+        let mut r = self.act(s, params.clone()).await?;
+        if !note.is_empty() {
+            r.summary = format!("{note}, then {}", r.summary);
+        }
+        let mut all = done;
+        all.append(&mut r.dismissed);
+        r.dismissed = all;
+        Ok(Some(r))
+    }
+
+    async fn dismiss_all(&mut self, s: &mut Session, st: &Standing) -> Result<Dismissals, Error> {
         let mut done: Vec<Dismissed> = Vec::new();
         let (mut ran_out, mut failed) = (false, None);
         let mut latest: Option<ActionResult> = None;
@@ -142,20 +210,12 @@ impl Actor {
                 }
             }
         }
-        let note = said(&done, ran_out, failed);
-        if note.is_empty() {
-            return Ok(result);
-        }
-        result.summary = format!("{} · {}", result.summary, note.trim_start_matches(" · "));
-        if let Some(r) = latest {
-            result.dismissed = done;
-            result.settled = r.settled;
-            result.settle_ms = result.settle_ms.saturating_add(r.settle_ms);
-            result.changed = true;
-            result.observation = r.observation;
-            self.rebase(s, st.baseline.as_ref(), &mut result);
-        }
-        Ok(result)
+        Ok(Dismissals {
+            done,
+            ran_out,
+            failed,
+            latest,
+        })
     }
 
     /// The reply's observation is against what the agent last saw before the call, not against the interruption the

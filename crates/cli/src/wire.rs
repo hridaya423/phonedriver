@@ -692,7 +692,7 @@ pub struct Approved {
     pub details: Vec<String>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 pub struct ActParams {
     pub action: Action,
     #[serde(default)]

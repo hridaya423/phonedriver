@@ -510,3 +510,137 @@ proptest::proptest! {
         })?;
     }
 }
+
+fn late_rig(late: usize) -> Rig {
+    late_rig_with(late, "No thanks")
+}
+
+fn late_rig_with(late: usize, second: &'static str) -> Rig {
+    let rig = rig((&["Sign in"], &["Stay signed out", "Sign in"]), Vec::new());
+    let on = rig.buttons.clone();
+    rig.fake.on_gesture(move |g| {
+        let at = g.fingers.first()?.first()?.at;
+        let now: Vec<String> = on.lock().unwrap().clone();
+        let refs: Vec<&str> = now.iter().map(String::as_str).collect();
+        let label = button_at(at.y, &refs)?;
+        let (texts, next): (Vec<&str>, Vec<&str>) = match label.as_str() {
+            "Stay signed out" => (
+                vec!["Notifications make things easier"],
+                vec![second, "Continue"],
+            ),
+            "No thanks" => (vec!["New tab"], vec!["Search or type URL"]),
+            "Search or type URL" => (vec!["Typing"], vec!["Go"]),
+            _ => return None,
+        };
+        *on.lock().unwrap() = next.iter().map(ToString::to_string).collect();
+        let mut trees = vec![
+            screen(&["Make it yours"], &[]);
+            if label == "Stay signed out" { late } else { 0 }
+        ];
+        trees.push(screen(&texts, &next));
+        Some(trees)
+    });
+    rig
+}
+
+fn chain() -> Value {
+    json!({
+        "steps": [
+            {"kind": "launch", "app": "Chrome"},
+            {"kind": "tap", "target": {"text": "Search or type URL"}}
+        ],
+        "expect": ["dismiss:\"Stay signed out\"", "dismiss:\"No thanks\"", "dismiss:\"Share\""]
+    })
+}
+
+const LATE: usize = 17;
+
+#[tokio::test(start_paused = true)]
+async fn a_first_run_page_that_comes_up_after_the_launch_settled_is_dismissed_for_the_next_step() {
+    let rig = late_rig(LATE);
+    let r = rig.ok("batch", chain()).await;
+    assert_eq!(r["ok"], true, "{r}");
+    assert_eq!(
+        r["steps"][0]["summary"],
+        "launched Chrome · dismissed \"Stay signed out\" (standing orders)"
+    );
+    let second = r["steps"][1]["summary"].as_str().unwrap();
+    assert!(
+        second.starts_with("dismissed \"No thanks\" (standing orders), then tapped "),
+        "{second}"
+    );
+    assert_eq!(
+        r["steps"][1]["dismissed"],
+        json!([{"label": "No thanks", "did": "dismissed"}])
+    );
+    assert_eq!(rig.taps(), 3);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_chain_that_began_with_a_warm_launch_taps_no_label_when_its_target_is_missing() {
+    let rig = rig((&["Article"], &["Share", "Menu"]), first_run());
+    rig.fake.set_running(&[APP]);
+    let r = rig.ok("batch", chain()).await;
+    assert_eq!(r["ok"], false, "{r}");
+    assert_eq!(r["steps"][0]["summary"], "launched Chrome");
+    assert_eq!(rig.taps(), 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_page_rule_ends_once_the_chain_found_its_next_target() {
+    let rig = late_rig(0);
+    let mut c = chain();
+    c["steps"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"kind": "tap", "target": {"text": "Missing"}}));
+    c["expect"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!("dismiss:\"Go\""));
+    let r = rig.ok("batch", c).await;
+    assert_eq!(r["ok"], false, "{r}");
+    assert_eq!(r["failed"]["step"], 3, "{r}");
+    assert_eq!(rig.taps(), 3);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_late_first_run_page_never_has_a_guarded_button_tapped_by_an_order() {
+    let rig = late_rig_with(LATE, PAY);
+    let mut c = chain();
+    c["expect"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!(format!("dismiss:\"{PAY}\"")));
+    let r = rig.ok("batch", c).await;
+    assert_eq!(r["ok"], false, "{r}");
+    assert_eq!(r["failed"]["step"], 2, "{r}");
+    assert_eq!(r["failed"]["error"]["code"], -32019, "{r}");
+    assert_eq!(rig.taps(), 1);
+}
+
+fn spinner() -> RawTree {
+    let json = format!(
+        r#"{{"windows":[{{"id":1,"type":"application","package":"{APP}","bounds":[0,0,360,800]}}],"nodes":[{{"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"}},{{"p":0,"w":1,"cls":"android.widget.ProgressBar","b":[150,380,210,440],"f":"vVe"}}]}}"#
+    );
+    RawTree::from_android_json(&json, Scale { density: 1.0 }).unwrap()
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_cold_app_still_on_its_spinner_after_the_launch_is_waited_for_at_the_next_step() {
+    let rig = late_rig(0);
+    let mut trees = vec![spinner(); 100];
+    trees.push(screen(&["Sign in"], &["Stay signed out", "Sign in"]));
+    rig.fake.set_trees(trees);
+    let r = rig.ok("batch", chain()).await;
+    assert_eq!(r["ok"], true, "{r}");
+    assert_eq!(r["steps"][0]["summary"], "launched Chrome");
+    let second = r["steps"][1]["summary"].as_str().unwrap();
+    assert!(
+        second.starts_with(
+            "dismissed \"Stay signed out\", \"No thanks\" (standing orders), then tapped "
+        ),
+        "{second}"
+    );
+    assert_eq!(rig.taps(), 3);
+}

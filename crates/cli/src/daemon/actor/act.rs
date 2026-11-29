@@ -259,6 +259,7 @@ impl Actor {
         let acted = self.act_now(s, p).await;
         self.ready = None;
         standing.page = leaves && self.warm.take() != Some(true);
+        self.started_cold = standing.page && !standing.orders.is_empty();
         if let Err(Error::NotReached { scrolls, end, .. }) = &acted {
             let moved = match end {
                 ScrollEnd::Stuck => 0,

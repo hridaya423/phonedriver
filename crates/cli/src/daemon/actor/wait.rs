@@ -22,6 +22,7 @@ impl Actor {
         let mut last: Option<ActionResult> = None;
         let mut typed_into = Vec::new();
         let mut set_refs = Vec::new();
+        let mut cold = false;
         for (i, raw) in p.steps.iter().enumerate() {
             let step = Step::parse(raw).map_err(|_| unreachable_state())?;
             let result = match step {
@@ -36,23 +37,45 @@ impl Actor {
                         })
                         .filter(|target| !matches!(target, Target::Point { .. }))
                         .map(|target| crate::wire::Next { target, on: None });
-                    self.act(
-                        s,
-                        ActParams {
-                            action,
-                            approval: p.approval.filter(|a| *a == Approval::Autonomous || i == 0),
-                            approved: p.approved.clone().filter(|_| i == 0),
-                            ask: p.ask.clone(),
-                            settle: true,
-                            timeout_ms: p.timeout_ms,
-                            expect_change_ms: p.expect_change_ms,
-                            secret_field_only: false,
-                            on: None,
-                            next,
-                            expect: p.expect.clone(),
-                        },
-                    )
-                    .await
+                    let own = match &action {
+                        Action::Tap { target, .. } => Some(target.clone()),
+                        Action::Type { into, .. } => into.clone(),
+                        _ => None,
+                    }
+                    .filter(|target| !matches!(target, Target::Point { .. }));
+                    let leaves = matches!(action, Action::Launch { .. } | Action::Open { .. });
+                    let params = ActParams {
+                        action,
+                        approval: p.approval.filter(|a| *a == Approval::Autonomous || i == 0),
+                        approved: p.approved.clone().filter(|_| i == 0),
+                        ask: p.ask.clone(),
+                        settle: true,
+                        timeout_ms: p.timeout_ms,
+                        expect_change_ms: p.expect_change_ms,
+                        secret_field_only: false,
+                        on: None,
+                        next,
+                        expect: p.expect.clone(),
+                    };
+                    let mut acted = self.act(s, params.clone()).await;
+                    if let (
+                        true,
+                        Some(target),
+                        Err(Error::NotFound { .. } | Error::NotReached { .. }),
+                    ) = (cold, own.clone(), &acted)
+                    {
+                        match self.late_page(s, &params, target).await {
+                            Ok(Some(r)) => acted = Ok(r),
+                            Ok(None) => {}
+                            Err(e) => acted = Err(e),
+                        }
+                    }
+                    if leaves {
+                        cold = self.started_cold;
+                    } else if own.is_some() && acted.is_ok() {
+                        cold = false;
+                    }
+                    acted
                 }
                 Step::Check(check) => self.check(s, check).await,
                 Step::Wait {
