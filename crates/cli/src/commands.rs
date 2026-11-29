@@ -827,7 +827,7 @@ pub(crate) enum Verb {
     /// Give up this session's lease on the device.
     Release,
     /// Let the agent use the device again after the person stopped it (Volume Down twice on the phone, or Stop on the
-    /// live page). Only a person at a terminal can run it.
+    /// live page). Run it only on the person's word: in their terminal, or as their agent once they said to go on.
     Resume,
 
     /// Write what happened on the device in the last 30 seconds as one file to open or attach to a bug: the screen's
@@ -1331,13 +1331,6 @@ async fn execute(
     session: &str,
     g: &Globals,
 ) -> Result<String, Failure> {
-    if matches!(verb, Verb::Resume)
-        && !(std::io::stdin().is_terminal() && std::io::stderr().is_terminal())
-    {
-        return Err(Failure::Local(
-            "only the person resumes a stopped agent, and this command has no terminal: they run `phonedriver resume` in a terminal of their own, or press Resume on the live page".into(),
-        ));
-    }
     let mut client = Client::connect(session.to_string()).await?;
     let out = execute_with(&mut client, verb, secret, g).await?;
     if g.json {
@@ -2094,7 +2087,21 @@ pub(crate) async fn execute_with(
             })
         }
         Verb::Resume => {
-            let r = client.call("resume", with(json!({}))).await?;
+            // On Windows, asking the MCP server's stdin whether it is a terminal waits for the server's own pending read.
+            let mcp = crate::client::DOING.try_with(|_| ()).is_ok();
+            let how = if !mcp && std::io::stdin().is_terminal() && std::io::stderr().is_terminal() {
+                "terminal"
+            } else {
+                "agent"
+            };
+            let mut p = json!({"how": how});
+            if let Some(a) = g.approval {
+                p["approval"] = json!(a);
+            }
+            if let Some(shown) = &g.approved {
+                p["approved"] = json!(shown);
+            }
+            let r = client.call("resume", with(p)).await?;
             if g.json {
                 return Ok(r.to_string());
             }
@@ -2106,7 +2113,10 @@ pub(crate) async fn execute_with(
                 } else {
                     "on the phone"
                 };
-                format!("resumed {device}: the agent may use it again (stopped {place} at {at})")
+                let by = r["by"].as_str().unwrap_or_default();
+                format!(
+                    "resumed {device}: the agent may use it again (stopped {place} at {at}; allowed by {by})"
+                )
             } else {
                 format!("nothing to resume: {device} was not stopped")
             })
@@ -4877,7 +4887,7 @@ mod tests {
         );
         assert!(
             phone.ends_with(
-                "\nVolume Down twice on a phone stops the agent; `phonedriver resume` lets it go on"
+                "\nVolume Down twice on a phone stops the agent; tell the agent to go on, or run `phonedriver resume`"
             ),
             "{phone}"
         );

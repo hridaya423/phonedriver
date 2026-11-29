@@ -507,7 +507,11 @@ fn person(
                         .call("stop", json!({"device": device, "at": ask["at"]}))
                         .await
                 }
-                Some("resume") => daemon.call("resume", json!({"device": device})).await,
+                Some("resume") => {
+                    daemon
+                        .call("resume", json!({"device": device, "how": "page"}))
+                        .await
+                }
                 Some("take") => {
                     daemon
                         .call(

@@ -204,7 +204,7 @@ async fn a_stop_on_the_phone_fails_every_later_call_from_any_agent_with_user_sto
         );
         assert_eq!(
             e.data["hint"],
-            "Nothing was sent after the stop. Only the person can allow more: phonedriver resume"
+            "Stop and tell your user; once they say go on, run `phonedriver resume`. Nothing was sent after the stop."
         );
     }
     assert_eq!(device.taken(), 1, "{:?}", device.fake.calls());
@@ -258,16 +258,36 @@ async fn a_set_does_not_touch_its_next_field_after_the_stop() {
     assert_eq!(device.taken(), 1, "{:?}", device.fake.calls());
 }
 
+const LET_GO: &str = "Let the agent use fake:1 again";
+
+fn whose(r: &Value) -> &str {
+    r["by"].as_str().unwrap_or_default()
+}
+
+async fn why_says(d: &Daemon, by: &str) {
+    let why = d
+        .call("person", "why", json!({"device": "fake:1"}))
+        .await
+        .unwrap()
+        .to_string();
+    let line = format!("resumed: allowed by {by}");
+    assert!(
+        why.contains(&line),
+        "why's steps do not say {line:?}: {why}"
+    );
+}
+
 #[tokio::test(start_paused = true)]
-async fn only_resume_lifts_the_stop_and_an_agent_cannot_send_it() {
+async fn an_agent_resumes_only_with_the_persons_word_and_the_reply_says_whose_it_was() {
     let s = crate::watch::served(Pressed::new(None) as Arc<dyn Device>).await;
     let mut page = Client::connect_to_as(&s.path, "live-page", "live")
         .await
         .unwrap();
-    page.call("stop", json!({"device": "fake:1", "at": "09:15:00"}))
+    let mut agent = Client::connect_to_as(&s.path, "mcp-agent", "mcp")
         .await
         .unwrap();
-    let mut agent = Client::connect_to_as(&s.path, "mcp-agent", "mcp")
+    agent.call("snapshot", json!({})).await.unwrap();
+    page.call("stop", json!({"device": "fake:1", "at": "09:15:00"}))
         .await
         .unwrap();
     let e = match agent.call("snapshot", json!({})).await {
@@ -278,21 +298,68 @@ async fn only_resume_lifts_the_stop_and_an_agent_cannot_send_it() {
         e.message,
         "the person stopped the agent on the live page (09:15:00)"
     );
-    let refused = agent.call("resume", json!({"device": "fake:1"})).await;
-    assert!(
-        matches!(&refused, Err(Failure::Rpc(e)) if e.code == -32025 && e.message.contains("only the person resumes")),
-        "{refused:?}"
+    let asked = match agent.call("resume", json!({"device": "fake:1"})).await {
+        Err(Failure::Rpc(e)) => e,
+        other => panic!("an agent resumed with nobody's word: {other:?}"),
+    };
+    assert_eq!(asked.code, -32019, "{asked:?}");
+    assert_eq!(asked.data["category"], "resume");
+    assert_eq!(asked.data["label"], LET_GO);
+    assert_eq!(
+        asked.data["details"],
+        json!(["stopped on the live page, 09:15:00"])
     );
     assert!(agent.call("snapshot", json!({})).await.is_err());
-    let resumed = page
-        .call("resume", json!({"device": "fake:1"}))
+    let other_question = agent
+        .call(
+            "resume",
+            json!({"device": "fake:1", "approval": "once",
+                   "approved": {"label": LET_GO, "details": ["stopped on the phone, Volume Down twice, 09:15:00"]}}),
+        )
+        .await;
+    assert!(
+        matches!(&other_question, Err(Failure::Rpc(e)) if e.code == -32019),
+        "{other_question:?}"
+    );
+    let r = agent
+        .call(
+            "resume",
+            json!({"device": "fake:1", "approval": "once",
+                   "approved": {"label": LET_GO, "details": ["stopped on the live page, 09:15:00"]}}),
+        )
         .await
         .unwrap();
-    assert_eq!(resumed["resumed"], true, "{resumed}");
-    assert_eq!(resumed["on"], "page");
+    assert_eq!(r["resumed"], true, "{r}");
+    assert_eq!(whose(&r), "the person's answer to the agent's question");
+    why_says(&s.daemon, "the person's answer to the agent's question").await;
     agent.call("snapshot", json!({})).await.unwrap();
+
+    page.call("stop", json!({"device": "fake:1", "at": "09:16:00"}))
+        .await
+        .unwrap();
+    assert!(agent.call("snapshot", json!({})).await.is_err());
+    let r = agent
+        .call(
+            "resume",
+            json!({"device": "fake:1", "approval": "autonomous"}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(whose(&r), "the agent's word that the person agreed");
+    why_says(&s.daemon, "the agent's word that the person agreed").await;
+    agent.call("snapshot", json!({})).await.unwrap();
+
+    page.call("stop", json!({"device": "fake:1", "at": "09:17:00"}))
+        .await
+        .unwrap();
+    let r = page
+        .call("resume", json!({"device": "fake:1", "how": "page"}))
+        .await
+        .unwrap();
+    assert_eq!(whose(&r), "the live page");
+    why_says(&s.daemon, "the live page").await;
     let again = page
-        .call("resume", json!({"device": "fake:1"}))
+        .call("resume", json!({"device": "fake:1", "how": "page"}))
         .await
         .unwrap();
     assert_eq!(again["resumed"], false, "{again}");
@@ -333,23 +400,99 @@ async fn a_stop_outlives_a_daemon_restart_and_a_reconnect() {
     assert_eq!(replugged.taken(), 1);
 }
 
-#[test]
-fn resume_with_no_terminal_is_refused_before_it_reaches_the_daemon() {
-    let home = tempfile::tempdir().unwrap();
-    let out = assert_cmd::Command::cargo_bin("phonedriver")
-        .unwrap()
-        .env("PHONEDRIVER_HOME", home.path())
-        .arg("resume")
-        .output()
+#[tokio::test(flavor = "multi_thread")]
+async fn the_cli_resumes_with_no_terminal_on_the_agents_word() {
+    let s = crate::watch::served(Pressed::new(None) as Arc<dyn Device>).await;
+    let mut page = Client::connect_to_as(&s.path, "live-page", "live")
+        .await
         .unwrap();
-    assert_eq!(out.status.code(), Some(1));
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(
-        stderr
-            .contains("only the person resumes a stopped agent, and this command has no terminal"),
-        "{stderr}"
+    page.call("stop", json!({"device": "fake:1", "at": "09:15:00"}))
+        .await
+        .unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let socket = s.path.clone();
+    let out = tokio::task::spawn_blocking(move || {
+        assert_cmd::Command::cargo_bin("phonedriver")
+            .unwrap()
+            .env("PHONEDRIVER_HOME", home.path())
+            .env("PHONEDRIVER_SOCKET", &socket)
+            .env_remove("PHONEDRIVER_SESSION")
+            .env_remove("PHONEDRIVER_DEVICE")
+            .args(["--device", "fake:1", "resume"])
+            .output()
+            .unwrap()
+    })
+    .await
+    .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{stdout}{}",
+        String::from_utf8_lossy(&out.stderr)
     );
-    assert!(!home.path().join("run").exists(), "a daemon was started");
+    assert_eq!(
+        stdout.trim(),
+        "resumed fake:1: the agent may use it again (stopped on the live page at 09:15:00; allowed by the agent's word that the person agreed)"
+    );
+    page.call("snapshot", json!({})).await.unwrap();
+}
+
+/// On Windows, asking whether stdin is a terminal waits while the MCP server's own read of stdin is pending, so a
+/// resume that asked it hung until the client sent its next message (seen with `claude -p`: 92 s, then 1,800 s).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_resume_over_the_mcp_servers_own_stdin_answers_without_waiting_for_the_next_message() {
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
+    let s = crate::watch::served(Pressed::new(None) as Arc<dyn Device>).await;
+    let mut page = Client::connect_to_as(&s.path, "live-page", "live")
+        .await
+        .unwrap();
+    page.call("stop", json!({"device": "fake:1", "at": "09:15:00"}))
+        .await
+        .unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let mut server = tokio::process::Command::new(assert_cmd::cargo::cargo_bin("phonedriver"))
+        .arg("mcp")
+        .env("PHONEDRIVER_HOME", home.path())
+        .env("PHONEDRIVER_SOCKET", &s.path)
+        .env("PHONEDRIVER_DEVICE", "fake:1")
+        .env_remove("PHONEDRIVER_SESSION")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    let mut to = server.stdin.take().unwrap();
+    let mut from = tokio::io::BufReader::new(server.stdout.take().unwrap()).lines();
+    for m in [
+        json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name": "t", "version": "0"}}}),
+        json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
+        json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "devices", "arguments": {"resume": true}}}),
+    ] {
+        to.write_all(format!("{m}\n").as_bytes()).await.unwrap();
+    }
+    to.flush().await.unwrap();
+    let answer = tokio::time::timeout(std::time::Duration::from_secs(20), async {
+        while let Some(line) = from.next_line().await.unwrap() {
+            let v: Value = serde_json::from_str(&line).unwrap();
+            if v["id"] == 2 {
+                return v;
+            }
+        }
+        panic!("the server closed its output");
+    })
+    .await
+    .expect("the resume did not answer until the client said something more");
+    let said = answer["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(
+        said.starts_with(
+            "Needs the human's approval; the agent stays stopped (this client cannot ask the human)"
+        ),
+        "{answer}"
+    );
+    drop(to);
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -452,7 +595,7 @@ async fn the_person_at_the_computer_is_told_once_and_devices_and_watchers_say_it
     assert_eq!(
         *told.lock().unwrap(),
         [
-            "Fake: you pressed Volume Down twice, so the agent is stopped. Run phonedriver resume to let it go on."
+            "Fake: you pressed Volume Down twice, so the agent is stopped. Tell your agent to go on, or run phonedriver resume."
         ]
     );
     let devices = d.call("agent", "devices", json!({})).await.unwrap();

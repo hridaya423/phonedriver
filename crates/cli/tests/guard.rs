@@ -1318,3 +1318,122 @@ async fn a_prompt_a_person_dismissed_is_not_asked_again_on_the_page(v: ProtocolV
         "the page was asked after a person dismissed the prompt"
     );
 }
+
+async fn stopped_from_the_page(m: &Mcp2) {
+    let mut page = Client::connect_to_as(&m.rig.socket, "live-page", "live")
+        .await
+        .unwrap();
+    page.call("stop", json!({"at": "20:01:30"})).await.unwrap();
+}
+
+async fn still_stopped(m: &Mcp2) -> bool {
+    let r = m.call("snapshot", json!({})).await;
+    r.is_error == Some(true) && text(&r).contains("the person stopped the agent")
+}
+
+async fn a_resume_asks_the_person_and_only_allow_lets_the_agent_go_on(v: ProtocolVersion) {
+    let declined = mcp(Some((ElicitationAction::Decline, None)), v.clone()).await;
+    stopped_from_the_page(&declined).await;
+    let refused = declined.call("snapshot", json!({})).await;
+    assert!(
+        text(&refused).contains(
+            "hint: Stop and tell your user; once they say go on, call `devices` with `resume: true`. Nothing was sent after the stop."
+        ),
+        "{}",
+        text(&refused)
+    );
+    let r = declined.call("devices", json!({"resume": true})).await;
+    assert!(
+        text(&r).starts_with("The human declined; the agent stays stopped."),
+        "{}",
+        text(&r)
+    );
+    assert!(still_stopped(&declined).await);
+    let first = declined.asked.lock().unwrap()[0].clone();
+    let ElicitRequestParams::FormElicitationParams {
+        message,
+        requested_schema,
+        ..
+    } = &first
+    else {
+        panic!("a form was expected");
+    };
+    assert_eq!(
+        message,
+        "Your agent wants to do this on your phone:\nLet the agent use fake:1 again. Category: resume (lets the agent act on the phone again after the person stopped it).\n  stopped on the live page, 20:01:30\nAllow it?"
+    );
+    let schema = serde_json::to_string(requested_schema).unwrap();
+    assert!(
+        schema.contains("\"allow\"") && !schema.contains("session") && !schema.contains("default"),
+        "{schema}"
+    );
+
+    let allowed = mcp(accept("allow"), v).await;
+    stopped_from_the_page(&allowed).await;
+    let r = allowed.call("devices", json!({"resume": true})).await;
+    assert_ne!(r.is_error, Some(true), "{r:?}");
+    assert!(
+        text(&r).contains("resumed fake:1: the agent may use it again (stopped on the live page at 20:01:30; allowed by the person's answer to the agent's question)"),
+        "{}",
+        text(&r)
+    );
+    assert!(!still_stopped(&allowed).await);
+    stopped_from_the_page(&allowed).await;
+    assert!(still_stopped(&allowed).await, "a stop after a resume");
+    assert_eq!(allowed.asked.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn a_resume_asks_the_person_on_the_open_connection() {
+    a_resume_asks_the_person_and_only_allow_lets_the_agent_go_on(ProtocolVersion::V_2025_11_25)
+        .await;
+}
+
+#[tokio::test]
+async fn a_resume_asks_the_person_on_the_retry_protocol() {
+    a_resume_asks_the_person_and_only_allow_lets_the_agent_go_on(ProtocolVersion::V_2026_07_28)
+        .await;
+}
+
+async fn no_answer_resumes_nothing_and_names_the_way_on(v: ProtocolVersion) {
+    for (answer, why) in [
+        (
+            Some((ElicitationAction::Cancel, None)),
+            "no answer: the approval prompt was dismissed",
+        ),
+        (None, "this client cannot ask the human"),
+    ] {
+        let m = mcp(answer, v.clone()).await;
+        stopped_from_the_page(&m).await;
+        let r = m.call("devices", json!({"resume": true})).await;
+        let said = text(&r);
+        assert!(
+            said.starts_with(&format!(
+                "Needs the human's approval; the agent stays stopped ({why}"
+            )) && said.contains(
+                "Call this tool again with `autonomous: true` only once the user has said yes"
+            ),
+            "{said}"
+        );
+        assert!(still_stopped(&m).await, "{why}");
+        let r = m
+            .call("devices", json!({"resume": true, "autonomous": true}))
+            .await;
+        assert!(
+            text(&r).contains("allowed by the agent's word that the person agreed"),
+            "{}",
+            text(&r)
+        );
+        assert!(!still_stopped(&m).await, "{why}");
+    }
+}
+
+#[tokio::test]
+async fn no_answer_to_a_resume_names_the_way_on_on_the_open_connection() {
+    no_answer_resumes_nothing_and_names_the_way_on(ProtocolVersion::V_2025_11_25).await;
+}
+
+#[tokio::test]
+async fn no_answer_to_a_resume_names_the_way_on_on_the_retry_protocol() {
+    no_answer_resumes_nothing_and_names_the_way_on(ProtocolVersion::V_2026_07_28).await;
+}
