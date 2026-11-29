@@ -77,6 +77,17 @@ pub struct VideoUnit {
 pub struct VideoFeed {
     pub start: Vec<std::sync::Arc<VideoUnit>>,
     pub next: broadcast::Receiver<std::sync::Arc<VideoUnit>>,
+    /// The device's clock against this computer's, from the latest request that read it.
+    pub clock: watch::Receiver<Option<ClockSample>>,
+}
+
+/// One reading of the clock a device's `VideoUnit::pts_us` counts: a request sent at `sent` was answered with the
+/// device's clock at `device_us`, and the answer came at `received`. The device read its clock between the two.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ClockSample {
+    pub sent: std::time::Instant,
+    pub received: std::time::Instant,
+    pub device_us: u64,
 }
 
 /// Screenshot quality, 0 to 100.

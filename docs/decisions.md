@@ -3922,3 +3922,44 @@ Typed text stays a count (`type 15 characters into "Email"`), as in the traces (
 
 **Rejected.** Raising the limits: each bounds a walk that costs a request an element (`rax`) or guards against a tree that never ends (`simio`), and a higher number is still a silent cut one element later. A second wording for each reason: the agent does the same thing in every case.
 
+## D241. `why` asks only the device it is about, and waits at most 2 s for anything beyond the ring (2026-11-29)
+
+**Question.** The first `why` after a run on emulator-5558 took 250,527 ms (D220). The 2 s limit on the barrier the first pass had added did not end it. What held it?
+
+**Found.** Not the barrier. `why` listed every device on every source (`DeviceSource::list`) to fill in the model and OS when the last screen lacked them, and computed that list whether it was used or not. On Android a full listing runs `adb shell getprop` on each connected device with no limit. emulator-5554 had been hung since 15:06 (its system server gone, guest load 30); the `why` began at 15:28:51 and returned at 15:33:01, when that emulator was taken down to be restarted (its new process started at 15:37:08). A fake source whose full listing never answers held `why` past a 10 s test limit; nothing in the barrier path waits without a limit (`caught_up` gives the agent 1.5 s plus how far its encoder is behind, under 2 minutes).
+
+**Choice.** `why` asks the source only for the device it names (`list_for`, which on Android reads `adb devices -l` and runs nothing on a device), only when the last kept screen lacks the model or the OS, and gives it at most 2 s, as it gives the app's build.
+
+**Evidence.** `cargo test -p phonedriver --test all -- why::why_answers_while_another_device_hangs_where_it_waited_250_s_on_the_emulator`: `why waited on the listing of every device: Elapsed(())` before, passes after (1.44 s for the five `why::` tests).
+
+## D221. A step's picture is the screen it left, placed by the phone's own clock, or the page says it has none (2026-11-29)
+
+**Question.** The page placed each video unit by when it reached the daemon, and showed the frame at a step's start. On the emulator under load the frames came seconds late, so a step's picture contradicted its own text (D220: the welcome step beside `Enter a valid email`), and a reader trusted the picture. How does a picture belong to a step?
+
+**Measured** (progress, `why2` task 1). Capture to arrival on the API 37 emulator's software encoder: 34 ms median on a quiet host; 0.55 to 0.77 s for every frame of a run with the guest loaded by 8 busy loops, and 0.8 to 10.5 s (median 5 to 6 s) in the two runs after; 3.0 s median behind the fastest frame in the first pass's file. The delay is neither constant nor a held last frame: the encoder queues.
+
+**Tried first, and dropped.** Placing each unit at its `pts` plus the smallest gap between `pts` and arrival in the file. Under load the fastest frame of a run was itself 772 ms late, so every frame was placed 772 ms late, and the welcome picture (shown 517 ms into an 808 ms tap) fell after the tap's end.
+
+**Choice.**
+- The agent's `video_barrier` answer carries `now_us`, its `System.nanoTime` when it took the request, the clock the encoder stamps frames with. The Android device keeps the latest reading with when the request was sent (`ClockSample`, through `VideoStream::clock` and `VideoFeed::clock`). A unit is placed at `pts + (sent - now_us)`, never after it arrived: at most one round trip early, never late. Stamps more than 60 s from arrival count another clock, as the agent judges (`CLOCK_LIMIT_US`), and the units are then placed by arrival and every step's picture is marked untimed.
+- `why` asks for a barrier before it reads the ring, within 2 s. When it passes, no picture shown more than 100 ms before the request is missing (`until`).
+- A step's picture is the last unit shown by its end. When none came after it and the barrier did not pass beyond the step's end, the page dims it with one line, `Picture from 509 ms earlier: the phone sent none after it`. Before the first unit, `No picture of this moment`.
+- The page rests on a step's end: opening on the last step (or playing the crash step) stops at its reply, clicking a step plays from its start to its end, the arrow keys go from end to end. The boxes drawn over the screen are the screen the step left, with the element it touched from the screen it saw.
+- The page names its time zone (`16:12:57 GMT`); the text's times already said UTC.
+
+**Evidence.** `--test all -- why::a_steps_picture_is_the_screen_it_left_though_the_video_reached_the_daemon_after_its_reply` and `a_steps_picture_is_not_marked_once_the_stream_has_caught_up_past_its_end` (a picture shown 20 ms before the reply, reaching the daemon 300 ms after it): with arrival placement `the tap's picture is placed at 1795968390793, the reply at 1795968390480`; pass after. `--lib why` (placement by the clock, another clock refused, the marks). Live on emulator-5554, two signup runs with the guest loaded: every step's picture was shown 12 to 519 ms before its step ended by the guest's `/proc/uptime` sampled from the host, and the placement agreed with that clock within 6 to 10 ms over 159 units; placed by arrival, each step would have shown a frame 3 to 16 units earlier.
+
+**Limits.** The phone's clock is read only by the Android agent; a device without that reading gets untimed pictures. A step whose last picture the encoder had not sent within the barrier's 2 s is shown dimmed, not fixed: in the loaded runs the barrier did not pass in 2 s, and the welcome step of one run had a picture 509 ms older than its end. The window is 30 s of calls: a run slow enough loses its first steps from the file.
+
+## D242. The reader gate, second pass: the pictures now agree with the text, and both readers name both symptoms; neither gives the ignored tap's full condition (2026-11-29)
+
+**Question.** As in D220: would a person who was not there name both planted sign-up bugs (the first valid tap after a rejected one is ignored; the welcome drops the email's last letter) with their steps, from the file's text block and three stills alone?
+
+**How.** Two signup runs on emulator-5554 with the guest loaded (8 busy loops), as loaded as the first pass's run 2 (`still animating after 5889ms` against its `6899ms`). One `claude -p` on the subscription per file, no API key, given the `why --text` block and three 1440x900 light stills of the page (as opened, the dead-button step clicked, the welcome step clicked) and asked what is wrong and how to reproduce it. Prompt, inputs and answers in `.context/v2/why-shots/pass2/reader-gate3`, `reader-gate4`, `reader-prompt.txt`.
+
+**What the readers said.**
+- **The dropped letter: stated with steps in 2 of 2**, from the pictures this time (`It is in the rendered pixels of 01-opened.png and 03-step.png, so it is the app's text`; `about 85% sure`). In D220 one run had marked it unconfirmed because no picture showed the welcome.
+- **The ignored tap: the symptom stated with steps in 2 of 2, the condition in 0 of 2.** Run 4: `The first "Create account" tap after the form is complete does not produce the success state; a second tap does` (medium), noting `That error from step 1 was never cleared`, but its steps start from a filled form, not from the rejected empty tap the bug needs; it could not tell `ignored` from `slow` because that tap replied `still animating after 5889ms`. Run 3: `The first "Create account" tap says "Enter a valid email" for an address that looks valid` (60%), steps `tap once ... then tap again`; that run was slow enough (40 s) that the 30 s window had lost the first, rejected tap, so the reader read the ignored tap as a wrong validation.
+- No picture contradicted a step's text, and neither reader was misled by a picture, which was the failure of D220.
+
+**Result.** Not met as written: a person following either reader's steps literally would reproduce the dropped letter and would not reproduce the ignored tap, because neither puts the rejected tap first. What remains is in the text and the window, not the pictures: under load the dead tap replies `still animating` rather than `no element changed`, which both readers distrusted, and a run longer than 30 s loses its first steps.

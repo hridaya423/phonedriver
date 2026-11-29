@@ -57,7 +57,7 @@ final class Ops {
                 Video.requestSyncFrame();
                 return r;
             case "video_barrier":
-                return r.put("wait_ms", Video.requestBarrier(q.getLong("barrier")));
+                return r.put("now_us", System.nanoTime() / 1000).put("wait_ms", Video.requestBarrier(q.getLong("barrier")));
             case "wake":
                 if (!Hidden.active()) {
                     Accessibility.allowKick();

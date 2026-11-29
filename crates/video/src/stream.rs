@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use phonedriver_core::device::{VideoFeed, VideoUnit};
+use phonedriver_core::device::{ClockSample, VideoFeed, VideoUnit};
 use tokio::io::AsyncRead;
 use tokio::sync::{broadcast, mpsc, watch};
 use tokio::task::JoinHandle;
@@ -216,6 +216,7 @@ pub struct VideoStream {
     passed: watch::Receiver<u64>,
     barriers: AtomicU64,
     tap: Arc<Mutex<Tap>>,
+    clock: watch::Sender<Option<ClockSample>>,
 }
 
 impl VideoStream {
@@ -289,6 +290,7 @@ impl VideoStream {
             passed,
             barriers: AtomicU64::new(0),
             tap,
+            clock: watch::channel(None).0,
         }
     }
 
@@ -355,7 +357,13 @@ impl VideoStream {
                 .map(|u| shared(u))
                 .collect(),
             next: tap.feed.subscribe(),
+            clock: self.clock.subscribe(),
         }
+    }
+
+    /// A reading of the clock the units' time stamps count, for watchers that place them on this computer's clock.
+    pub fn clock(&self, sample: ClockSample) {
+        self.clock.send_replace(Some(sample));
     }
 
     pub fn recording(&self) -> bool {

@@ -145,6 +145,9 @@ main {
 #tip[data-on] { opacity: 1; }
 #novideo { position: absolute; left: 0; right: 0; bottom: 14px; text-align: center; color: rgba(255, 255, 255, 0.72); font-size: 12.5px; display: none; }
 .glass[data-wire] #novideo { display: block; }
+.glass[data-stale] #screen { opacity: 0.45; }
+#stale { position: absolute; left: 12px; right: 12px; bottom: 12px; padding: 8px 12px; border-radius: 10px; background: rgba(16, 16, 18, 0.86); color: #fff; font-size: 13px; line-height: 1.4; text-align: center; display: none; }
+.glass[data-stale] #stale { display: block; }
 
 #now { padding: var(--s6) var(--s5) var(--s5) var(--s4); display: flex; flex-direction: column; gap: var(--s4); min-height: 0; overflow: auto; }
 .when { color: var(--ink-3); font-size: var(--t-small); display: flex; gap: var(--s2); align-items: baseline; }
@@ -255,6 +258,7 @@ footer { border-top: 1px solid var(--line); padding: var(--s3) var(--s5) var(--s
         <canvas id="wire"></canvas>
         <svg id="over" preserveAspectRatio="none" aria-hidden="true"></svg>
         <div id="novideo">No video was kept; the screen is drawn from what phonedriver read</div>
+        <div id="stale"></div>
       </div>
     </div>
     <div id="tip"></div>
@@ -295,6 +299,7 @@ const calls = D.calls || [];
 const STEPS = new Set(["act", "batch", "wait", "app", "clipboard", "shell", "setting"]);
 const units = D.video ? D.video.units : [];
 const config = D.video && D.video.config ? bytes(D.video.config) : null;
+const caughtUp = D.video && D.video.until != null ? D.video.until : -Infinity;
 const start = Math.min(calls.length ? calls[0].t0 : Infinity, units.length ? units[0].t : Infinity, D.now || Infinity);
 const end = Math.max(D.now || 0, calls.length ? calls[calls.length - 1].t1 : 0);
 const span = Math.max(1, end - start);
@@ -311,8 +316,8 @@ function bytes(b64) {
 function esc(s) {
   return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 }
-function clock(t) {
-  return new Date(t).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+function clock(t, zone) {
+  return new Date(t).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", second: "2-digit", timeZoneName: zone ? "short" : undefined });
 }
 function secs(ms) {
   return ms < 1000 ? Math.round(ms) + " ms" : (ms / 1000).toFixed(ms < 10000 ? 1 : 0) + " s";
@@ -347,7 +352,7 @@ const app = D.app ? (D.app.name || D.app.id) + (D.build ? " " + D.build : "") : 
 $("ident").innerHTML = [device && "<b>" + esc(device) + "</b>", esc(D.device || ""), esc(app)].filter(Boolean).join(" · ");
 const stepCalls = calls.filter((c) => STEPS.has(c.method));
 const troubles = calls.map((c, i) => [i, trouble(c)]).filter(([, t]) => t);
-$("count").textContent = secs(span) + " · " + calls.length + (calls.length === 1 ? " call" : " calls") + (troubles.length ? " · " + troubles.length + (troubles.length === 1 ? " crash" : " crashes") : "");
+$("count").textContent = secs(calls.length ? calls[calls.length - 1].t1 - calls[0].t0 : 0) + " · " + calls.length + (calls.length === 1 ? " call" : " calls") + (troubles.length ? " · " + troubles.length + (troubles.length === 1 ? " crash" : " crashes") : "");
 const report = D.report || "";
 const head = report.split("\n\nSteps")[0];
 $("bugmeta").textContent = head;
@@ -355,7 +360,7 @@ if (troubles.length) {
   const [i, t] = troubles[0];
   const n = stepCalls.indexOf(calls[i]) + 1;
   $("alarm").dataset.on = "";
-  $("alarm-head").textContent = t.head + " during " + (n ? "step " + n + ", " : "") + calls[i].what + ", at " + clock(calls[i].t1);
+  $("alarm-head").textContent = t.head + " during " + (n ? "step " + n + ", " : "") + calls[i].what + ", at " + clock(calls[i].t1, true);
   $("alarm-detail").textContent = t.detail;
   $("alarm-go").onclick = () => watch(i);
 }
@@ -462,8 +467,17 @@ function unitAt(t) {
   while (lo <= hi) { const m = (lo + hi) >> 1; if (units[m].t <= t) { found = m; lo = m + 1; } else hi = m - 1; }
   return found;
 }
+function mark(t) {
+  const i = unitAt(t);
+  let say = "";
+  if (!D.video.timed) say = "The phone's clock was not read, so this picture may be from up to a few seconds earlier";
+  else if (i < 0) say = "No picture of this moment: the video starts " + secs(units[0].t - t) + " later";
+  else if (i === units.length - 1 && t > caughtUp && t - units[i].t >= 1) say = "Picture from " + secs(t - units[i].t) + " earlier: the phone sent none after it";
+  if (say) { glass.dataset.stale = ""; $("stale").textContent = say; } else delete glass.dataset.stale;
+}
 function show(t, final) {
   if (!units.length || typeof VideoDecoder === "undefined" || !config) { wire(); return; }
+  mark(t);
   let i = unitAt(t);
   if (i < 0) i = 0;
   let k = i;
@@ -503,7 +517,7 @@ function show(t, final) {
 function wire() {
   glass.dataset.wire = "";
   const c = callAt(at);
-  const s = c >= 0 ? sawOf(c) || calls[c].screen : null;
+  const s = c >= 0 ? calls[c].screen || sawOf(c) : null;
   const cv = $("wire");
   const [g, w, h] = sized(cv);
   g.fillStyle = "#101012"; g.fillRect(0, 0, w, h);
@@ -529,18 +543,20 @@ function callAt(t) {
 /* the call under the playhead */
 function draw(i) {
   const c = calls[i];
-  const s = sawOf(i);
+  const saw = sawOf(i);
+  const s = c.screen || saw;
   if (s) document.documentElement.style.setProperty("--aspect", (s.w / s.h).toFixed(4));
   let svg = "";
   if (s) {
     over.setAttribute("viewBox", "0 0 " + s.w + " " + s.h);
     const pts = touchesOf(c);
-    const hit = touched(s, pts[0]);
+    const hit = touched(saw, pts[0]);
     for (const e of s.elements) {
       const [ex, ey, ew, eh] = e.b;
       if (ew * eh <= 0) continue;
-      svg += '<rect class="' + (e === hit ? "hit" : "el") + '" x="' + ex + '" y="' + ey + '" width="' + ew + '" height="' + eh + '" rx="4" data-line="' + esc(e.line) + '"/>';
+      svg += '<rect class="el" x="' + ex + '" y="' + ey + '" width="' + ew + '" height="' + eh + '" rx="4" data-line="' + esc(e.line) + '"/>';
     }
+    if (hit) svg += '<rect class="hit" x="' + hit.b[0] + '" y="' + hit.b[1] + '" width="' + hit.b[2] + '" height="' + hit.b[3] + '" rx="4" data-line="' + esc(hit.line) + '"/>';
     if (c.path && c.path.length > 1) svg += '<polyline class="path" points="' + c.path.map((p) => p.x + "," + p.y).join(" ") + '"/>';
     for (const p of pts) svg += '<circle class="ring" cx="' + p.x + '" cy="' + p.y + '" r="' + s.w * 0.06 + '"/><circle class="dot" cx="' + p.x + '" cy="' + p.y + '" r="' + s.w * 0.016 + '"/>';
     over.innerHTML = svg;
@@ -555,7 +571,7 @@ function draw(i) {
   }
   const step = stepCalls.indexOf(c);
   $("step-no").textContent = step >= 0 ? "Step " + (step + 1) + " of " + stepCalls.length : "Call " + (i + 1) + " of " + calls.length;
-  $("step-time").textContent = clock(c.t0) + " · took " + secs(c.t1 - c.t0);
+  $("step-time").textContent = clock(c.t0, true) + " · took " + secs(c.t1 - c.t0);
   $("what").textContent = c.what || c.method;
   const lines = (c.lines || []).filter((l) => !l.startsWith("hint: "));
   $("reply").innerHTML = lines.map((l) => '<li class="' + (l.startsWith("error:") ? "bad" : "") + '">' + esc(l) + "</li>").join("") +
@@ -623,8 +639,8 @@ track.addEventListener("pointerdown", (ev) => { track.setPointerCapture(ev.point
 track.addEventListener("pointermove", (ev) => { if (track.hasPointerCapture(ev.pointerId)) seek(fromPointer(ev), true); });
 track.addEventListener("keydown", (ev) => {
   const i = callAt(at);
-  if (ev.key === "ArrowRight" && i < calls.length - 1) { ev.preventDefault(); seek(calls[i + 1].t0, true); }
-  if (ev.key === "ArrowLeft" && i > 0) { ev.preventDefault(); seek(calls[i - 1].t0, true); }
+  if (ev.key === "ArrowRight" && i < calls.length - 1) { ev.preventDefault(); seek(calls[i + 1].t1, true); }
+  if (ev.key === "ArrowLeft" && i > 0) { ev.preventDefault(); seek(calls[i - 1].t1, true); }
 });
 document.addEventListener("keydown", (ev) => {
   if (ev.key === " " && ev.target === document.body) { ev.preventDefault(); toggle(); }
@@ -635,16 +651,15 @@ function tick(now) {
   const dt = last ? now - last : 0;
   last = now;
   if (at >= Math.min(end, until)) { stop(); until = Infinity; show(at, true); return; }
-  seek(at + dt, true);
+  seek(Math.min(at + dt, until), true);
   requestAnimationFrame(tick);
 }
 let until = Infinity;
 function watch(i) {
   const c = calls[i];
-  const next = calls[i + 1] ? calls[i + 1].t0 : end;
   stop();
   seek(c.t0, true);
-  until = Math.min(end, Math.max(c.t1 + 1200, next));
+  until = c.t1;
   toggle();
 }
 function toggle() { if (playing) stop(); else { if (at >= end) seek(start); playing = true; last = 0; $("play-glyph").setAttribute("d", "M3 1.5h3v11H3zM8 1.5h3v11H8z"); $("play").setAttribute("aria-label", "Pause"); requestAnimationFrame(tick); } }
@@ -704,7 +719,7 @@ const first = troubles.length ? troubles[0][0] : stepCalls.length ? calls.indexO
 layout();
 if (first < 0) seek(end);
 else if (troubles.length && !matchMedia("(prefers-reduced-motion: reduce)").matches) watch(first);
-else seek(calls[first].t0, true);
+else seek(calls[first].t1, true);
 </script>
 </body>
 </html>

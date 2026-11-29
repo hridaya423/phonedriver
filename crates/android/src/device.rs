@@ -1237,6 +1237,13 @@ where
     let reply = tokio::time::timeout(limit, ask(id))
         .await
         .map_err(|_| gone())??;
+    if let Some(device_us) = reply["now_us"].as_u64() {
+        video.clock(phonedriver_core::device::ClockSample {
+            sent: asked,
+            received: std::time::Instant::now(),
+            device_us,
+        });
+    }
     let behind = std::time::Duration::from_millis(reply["wait_ms"].as_u64().unwrap_or(0));
     let left = limit.saturating_sub(asked.elapsed()) + behind;
     if video.wait_barrier(id, left).await {

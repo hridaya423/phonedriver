@@ -74,6 +74,7 @@ pub struct FakeDevice {
     display: Mutex<Option<Size>>,
     events: broadcast::Sender<DeviceEvent>,
     video: Option<broadcast::Sender<std::sync::Arc<crate::device::VideoUnit>>>,
+    video_clock: watch::Sender<Option<crate::device::ClockSample>>,
     during_tree: Mutex<Vec<DeviceEvent>>,
     frames: watch::Sender<FrameRef>,
     held: Mutex<Option<Vec<FrameRef>>>,
@@ -154,6 +155,7 @@ impl FakeDevice {
             display: Mutex::new(None),
             events: broadcast::channel(64).0,
             video: None,
+            video_clock: watch::channel(None).0,
             during_tree: Mutex::new(Vec::new()),
             frames: watch::channel(FrameRef::default()).0,
             held: Mutex::new(None),
@@ -278,6 +280,11 @@ impl FakeDevice {
     pub fn streaming(mut self) -> FakeDevice {
         self.video = Some(broadcast::channel(64).0);
         self
+    }
+
+    /// The device's clock as a request that read it would report it.
+    pub fn set_video_clock(&self, sample: crate::device::ClockSample) {
+        self.video_clock.send_replace(Some(sample));
     }
 
     pub fn send_video(&self, unit: crate::device::VideoUnit) {
@@ -598,6 +605,7 @@ impl Device for FakeDevice {
         self.video.as_ref().map(|v| crate::device::VideoFeed {
             start: Vec::new(),
             next: v.subscribe(),
+            clock: self.video_clock.subscribe(),
         })
     }
 
