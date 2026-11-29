@@ -2826,7 +2826,9 @@ fn show_batch(result: &Value, json: bool, sent: usize) -> Result<String, Failure
         head.push_str(&format!(" · no change after {}ms", r.settle_ms));
     } else if r.observation.kind == Kind::Full {
         head.push_str(" · new screen");
-    } else if r.observation.text.is_empty() {
+    } else if r.observation.text.is_empty()
+        && !r.steps.iter().any(|s| s.fields.iter().any(|f| !f.already))
+    {
         head.push_str(" · no element changed");
     }
     head.push_str(&animating_words(&r.animating));
@@ -4642,7 +4644,11 @@ pub(crate) fn show_action(result: &Value, json: bool) -> Result<String, Failure>
         } else if r.observation.kind == Kind::Full {
             head.push_str(" · new screen");
         } else if r.observation.text.is_empty() && r.verified.is_none() {
-            head.push_str(" · no element changed");
+            head.push_str(if r.observation.empty {
+                " · the screen changed"
+            } else {
+                " · no element changed"
+            });
         }
     }
     if r.observation.loading && r.observation.kind != Kind::Full {
@@ -5329,6 +5335,16 @@ mod tests {
     }
 
     #[test]
+    fn an_action_that_drew_a_screen_with_no_element_list_does_not_say_no_element_changed() {
+        let mut home = action(true, "diff", "");
+        home["observation"]["empty"] = json!(true);
+        assert_eq!(
+            show_action(&home, false).unwrap(),
+            format!("ok tapped @e1 · the screen changed\n{EMPTY_SCREEN}")
+        );
+    }
+
+    #[test]
     fn a_tap_that_redraws_without_changing_any_element_says_so() {
         let shown = show_action(&action(true, "diff", ""), false).unwrap();
         assert_eq!(shown, "ok tapped @e1 · no element changed");
@@ -5812,6 +5828,30 @@ mod tests {
             parse_step_line("set --secret Password")
                 .unwrap_err()
                 .contains("on its own")
+        );
+    }
+
+    #[test]
+    fn a_set_whose_only_changes_are_its_fields_does_not_say_no_element_changed() {
+        let done = json!({"ok": true, "settled": true, "settle_ms": 400, "changed": true,
+            "observation": {"header": {}, "text": "", "kind": "diff", "changed": true,
+                "settled": true, "settle_ms": 400, "loading": false},
+            "steps": [{"summary": "set 2 fields · 1 already", "fields": [
+                {"field": "\"Name\"", "shows": "Ada", "already": true},
+                {"field": "\"Volume\"", "shows": "70%"}]}]});
+        assert_eq!(
+            show_batch(&done, false, 1).unwrap(),
+            "ok set 2 fields · 1 already\n= \"Name\" Ada\n✓ \"Volume\" 70%"
+        );
+        let unchanged = json!({"ok": true, "settled": true, "settle_ms": 400, "changed": true,
+            "observation": {"header": {}, "text": "", "kind": "diff", "changed": true,
+                "settled": true, "settle_ms": 400, "loading": false},
+            "steps": [{"summary": "set 1 field · 1 already", "fields": [
+                {"field": "\"Name\"", "shows": "Ada", "already": true}]}]});
+        assert!(
+            show_batch(&unchanged, false, 1)
+                .unwrap()
+                .starts_with("ok set 1 field · 1 already · no element changed"),
         );
     }
 

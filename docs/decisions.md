@@ -4025,3 +4025,21 @@ Typed text stays a count (`type 15 characters into "Email"`), as in the traces (
 **Evidence.** `coredevice::tests::apps_are_asked_for_in_the_stream_that_an_iphone_on_ios_27_answers`: an app service on an in-memory pipe that answers only `streamapplist`, with the phone's own entry for the testbed (bundle id, name, container path and versions as `devicectl` printed them, under the keys idevice reads), in two side-channel messages, `pushing` then `finishStreaming`. With `listapps` it failed after its 2 s; with the stream it passes. Live on the phone (`PHONEDRIVER_IOS_TIER=coredevice`, 19:57 to 19:58): `apps` listed 121 apps with `Testbed  dev.phonedriver.testbed`, the daemon's trace has `apps` at 35 to 45 ms; 5 of 5 rounds of `apps`, `press home`, `launch Testbed` answered `ok launched Testbed`, the testbed's log has 5 `foreground` lines at those times, and `devicectl device info processes` answered in 1 s after each.
 
 **Limits.** Why `listapps` goes unanswered was not found; the phone may still answer it on another iOS version, and the stream is what Xcode 27 uses there. `launch` was not changed: `launchapplication` answered in 39 to 100 ms on the same phone.
+
+## D253. A reply never says `no element changed` when its fields changed or its screen gave no element list (2026-11-29)
+
+**Question.** Two replies on the test iPhone (13 Pro Max, iOS 27.0.1) claimed that nothing changed when something had. `set` answered `ok set 6 fields · 4 already · no element changed` while its own lines said `✓ "Volume" 70%` and `✓ "Date" 3 Mar 2026`. On the no-install tier `press home` answered `ok pressed home · no element changed` in 4 of 10 rounds while the testbed logged `background` each time.
+
+**Choice.** `set` diffs the screen against the one before its first field and leaves out the set fields' own changes (`drop_set`), because each field's line already says what it shows; an empty diff then rendered as `no element changed`. The summary now says it only when no field changed (every line is `=`). After `press home` the screen's read gave no elements (D254), the diff against the testbed had nothing to list, and the frames had changed. A reply whose screen gives no element list now says `the screen changed` there, beside the hint that the screen gives no element list.
+
+**Evidence.** `commands::tests::a_set_whose_only_changes_are_its_fields_does_not_say_no_element_changed` failed with `left: "ok set 2 fields · 1 already · no element changed\n..."` and passes; `an_action_that_drew_a_screen_with_no_element_list_does_not_say_no_element_changed`. Live, no-install tier: 10 rounds of `launch Testbed`, `press home`: before, 6 `new screen` and 4 `no element changed`; after, 8 `new screen` and 2 `the screen changed`.
+
+## D254. One unanswered accessibility request rests the reader 3 s, two in a row 30 s (2026-11-29)
+
+**Question.** Why did the home screen give no element list after `press home`?
+
+**Choice.** During the switch to the home screen one request to the accessibility service timed out (`the accessibility service did not answer a request`, after `ANSWER_WITHIN`), and the reader then left the service alone for 30 s (`TREE_RETRY_AFTER`, D182), so every read in the next 30 s was empty, 3 of the next 3 presses. A first failure now rests the reader 3 s; a second in a row rests it 30 s, as before, for a service that stays silent. Trying again at once was measured first and failed: the retry timed out too, the press took 14.5 s, and the 30 s rest followed.
+
+**Evidence.** `coredevice::tests::a_read_that_failed_once_is_tried_again_soon_and_two_in_a_row_rest_the_service` failed under the old rule (`resting` after one failure) and passes. Live, 10 rounds each: with a 30 s rest after one failure, 4 of 10 home screens had no elements; with an immediate retry, 6 of 10 and presses of 14.5 s; with 3 s, 2 of 10, and one press of 14.3 s.
+
+**Limits.** Why the service leaves a request unanswered during the switch is not known; the request was for the app that was leaving the screen.

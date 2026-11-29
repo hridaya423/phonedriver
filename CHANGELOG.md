@@ -4,6 +4,8 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 ## Unreleased
 
+- **A reply no longer says `no element changed` when something changed** (D253): `set` said it when only its own fields had changed, and an iPhone without the runner said it after `press home` when the home screen gave no element list. Such a screen is now `the screen changed`.
+- **An iPhone without the runner reads the screen again 3 s after one unanswered request** (D254), not 30 s: one request went unanswered while an app left for the home screen, and the next three replies had no elements.
 - **An iPhone without the runner lists and launches apps** (D252): phonedriver asked the app service for `listapps`, which an iPhone on iOS 27.0.1 never answered, so `apps` and `launch` by name failed with `the device's app service is not answering`. It now asks as Xcode's `devicectl` does, in a stream; on that phone the list comes back in about 40 ms.
 - **A tap through the runner on an iPhone holds the finger 30 ms** (D251): XCTest lifted it after about 8 ms, and a SwiftUI switch on iOS 27 ignored about half of those taps, so `set` stopped at the switch. The Simulator's and the no-install tier's taps already held 30 ms.
 - **`doctor` checks that a touch reaches each Simulator it probes** (D246): it swipes down on the home screen, which opens Spotlight, then puts back the app that was in front. When nothing opens it says the touches are not arriving and to shut the Simulator down and boot it, and in a terminal it offers to.
