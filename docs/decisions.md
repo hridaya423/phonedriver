@@ -2986,6 +2986,85 @@ The model never sees what the page showed: after an allow the reply is the tap's
 
 **Reopen if.** A client that declares elicitation and hides it is common enough to ask both places.
 
+
+## D172. A person takes a phone over on the page, and the agent waits for them (2026-11-29)
+
+**Question.** When the agent is stuck (a sign-in, a captcha, a screen it does not understand), how does the person watching on the page use the phone themselves, and what happens to the agent while they do and after?
+
+**Choice.** `Take over` on the page sends the daemon `takeover` (`device`, `on: true`) on the page's own connection. The lease rule:
+
+- **A person's lease is taken at once from any session.** A call the actor is running finishes first; then the lease is the person's, and it does not lapse (an agent's lapses after `LEASE_TTL`, a command line's after `TERMINAL_HOLD`).
+- **While it is held, an agent's call on that device waits** in the daemon before it reaches the device, with the progress line `a person has taken this phone over on the live page; this call waits until they hand it back`. It does not fail and has no limit of its own; the client's own timeout applies. `release`, `forget` and a watcher's `attach` pass.
+- **It ends when the person presses `Hand back`, or when the page that took it closes** (the daemon hands back what a connection had taken when the connection ends), so a closed tab never strands an agent.
+- **After the hand-back, each session's next call that acts does nothing** and fails with `handed_back` (-32030) and `data.screen`, the whole screen as the person left it, because the refs and the screen that call was made against are gone. A call that only looks (`snapshot`, `screenshot`, `find`, `wait`, `check`) runs and replies with the whole screen, because the session's last screen was dropped.
+
+While the page holds the phone, a press and release on the mirrored screen is a tap, a press held is a long press, a drag is a swipe with the path the pointer took and its timing, typing goes to the phone as keystrokes, and Enter, Backspace, Tab and the arrows as keys. Points go as fractions of the screen, which the daemon multiplies by the screen size in points, so the page needs no device geometry. Each input is the daemon's `person` method, which plays it with `Device::gesture`, `text` or `key` and nothing else: no settle, no reply screen, no guard. It runs on a task of its own in `live`, so a two-second drag does not hold up the screen feed.
+
+**The guard does not ask about a person's tap.** The guard exists to get the human's word before a tap that spends money; a tap the human makes is that word. So the boundary that matters is that the agent cannot reach this path: the daemon refuses `takeover`, `person` and `approval_answer` from a connection that greeted as an MCP server, refuses `person` from any session but the one that took the device over, and no MCP tool or CLI verb sends either. A model drives the phone only through those tools and verbs.
+
+**Typed text.** What a person types on the page is masked as an agent's typed text is: a trace keeps only `text_len`, no watcher event carries it, and the `Debug` print of the input says only how many characters. It is not marked secret, because the person types into fields the agent may need to read after (an email address); a password field shows dots on the phone, and the person can type a password there.
+
+**Why.** Waiting is what a person would want from a colleague who reached for the same phone: stop, and pick up where they left off without acting on a stale picture. Failing every call instead would make the agent retry in a loop; letting a waiting call run after the hand-back would tap whatever is now under its old ref. Tying the lease to the page's connection means no timer decides when a person is done.
+
+**Evidence.** `--test watch`: a person's touch reaches the fake device; an agent's tap sent meanwhile is told it waits and does not reach the device; after the hand-back it ends `handed_back` with a screen holding every element, and the next tap runs; a page that closes hands back and a waiting `snapshot` runs; typed text reaches the device as keystrokes and no event or file under the home holds it. `--test guard`: an MCP connection's `takeover`, `person` and `approval_answer` are refused (-32025), a connection that took nothing over cannot touch, no gesture reaches the device, and the page's own tap on Pay does without a question. Breaks run on win-pc: the wait removed fails two tests (the agent's call reaches the actor, is refused `device_busy` at once and is never told it waits: `the daemon said nothing for 10 s` while the test waits for the progress line), the MCP refusal removed fails the guard test (`takeover from an agent's connection: Ok(...)`), the trace's mask removed fails the typing test (`traces/....jsonl holds the typed text`).
+
+**Limits.** A waiting call holds the agent's turn for as long as the person keeps the phone. Two pages cannot both hold one phone: the second `takeover` takes it, and the first page's input is refused. Multi-finger gestures (a pinch) are not offered from a mouse. A physical keyboard's text goes as keystrokes, which some fields on iOS take slower than a paste.
+
+**Reopen if.** Agents commonly time out while a person holds the phone, or a client needs the wait to end on its own.
+
+## D173. The page's inspector reads the screen the agent was last shown, and the touches are drawn from the reply (2026-11-29)
+
+**Question.** Hovering the mirrored screen should outline the element under the pointer and show its line as `snapshot` prints it, and the page should draw where each action touched. Where do the elements and the touches come from without making watching cost the agent?
+
+**Choice.** The tree is the one the agent was last shown, never a new read. When a page watches, each call that acts on a device passes `watched` to the actor, which after the call publishes the session's last screen (`Held::seen`, with the screen's size in points) when its elements differ from the one published before. `Daemon::finish` reads what the actor published and sends the page an `inspect` event when it is a new screen: each element's ref, its bounds in points, its line exactly as `snapshot` prints it, and the command that taps it, `phonedriver tap "<label>"` when no other element on that screen has the same label (and the label holds no quote), else `phonedriver tap @eN`. Secrets are masked in it as in the call's own reply. Hovering on the page looks up the smallest element whose bounds hold the pointer; a click copies its command. Nothing is asked of the device because someone hovered: the page has the tree already.
+
+The touches: a tap's end event carries `at` (D167); a swipe and a drag now also carry `path`, where the first finger went down and came up, in points (`ActionResult.path`, also in the `--json` reply). The page draws a ring that lands and fades for a tap, a ring that fills while it is held for a long press (the summary says `long-pressed`), and a line with a head for a swipe or drag, each for about 700 ms, and nothing under `prefers-reduced-motion` but a still mark that fades.
+
+**Why.** The agent's last screen is what the agent acts on, so it is the right thing to inspect: `tap @e6` copied from the page means what the agent would mean by it. Reading the tree again on hover would put a watcher in the device's path, which D167 forbids.
+
+**Evidence.** `--test watch`: a snapshot sends one `inspect` with `phonedriver tap "One"` for a unique label and `phonedriver tap @eN` for each of two elements labelled `Two`, and a second snapshot of the same screen sends none. A break that never tells the inspector fails it. The secret property reads every event a watcher is sent, `inspect` included: 3 passed.
+
+**Limits.** A page sees the inspector from the first call after it opened (a screen read while no page watched was not kept, so the agent pays nothing for an unwatched inspector). The tree is as old as the agent's last call: a screen the person or the app changed since is outlined as the agent saw it. A scroll's drags are not drawn (they are not in the reply), only taps, long presses, swipes and drags.
+
+**Reopen if.** People want to inspect a phone no agent is driving: that needs a read, which would then be a person's call, made on purpose.
+
+## D174. A page opened later is shown the last 30 calls of each device (2026-11-29)
+
+**Question.** A page opened mid-run saw the devices and later calls, not what the agent had done. Which earlier calls does a new watcher get, and where are they kept?
+
+**Choice.** The daemon keeps the last 30 ended calls of each device in memory, whether or not anyone watches: each is the end event a watcher is sent (D167) with the call's `what` added, masked with that call's secrets when it ended. The `watch` reply holds them as `recent`, oldest first across devices, masked again with every secret the daemon knows by then, and the screens of the inspector (D173) as `inspect`. `live` sends them to the page after the device list, with `kept: true`, and then the questions still open, which round 1's server did not forward (D170 says a page opened later is sent them; the daemon replied with them and `live` dropped them). Thirty is a screen and a half of the run at the page's line height. Calls that act on no device (a `devices` listing) are not kept. Nothing is written to disk: a trace already keeps the whole run (D72).
+
+**Why.** Keeping costs a call one JSON value of its own summary and a lock, next to a call that reads a tree; not keeping makes the page useless to someone who opens it after the agent started, which is the usual order. Masking again at the reply covers a secret typed after a kept call showed the same text.
+
+**Evidence.** `--test watch`: after 35 taps and one failed tap with no page open, a page that opens is given 30 calls, the newest the failure with `what: tap "Nowhere"`, the oldest a `tapped` line. A break that keeps nothing fails it.
+
+**Limits.** Kept calls end with the daemon. A call still running when the page opens is shown when it ends, not when it began.
+
+**Reopen if.** People want the history across daemon restarts: the trace has it.
+
+## D175. The live page is a quiet instrument with one moment of colour (2026-11-29)
+
+**Question.** `phonedriver live` is the part of phonedriver a person looks at for minutes at a time. What does it look like, and what does each state say?
+
+**Choice.** One idea, carried everywhere: a control room for one person that is quiet until it needs you.
+
+- **The phone is the subject.** The focused phone fills the height of the window at the device's own proportions (the canvas takes the stream's size), with a hairline and rounded corners and no drawn bezel. Under it: `Take over` (T) and `Inspect` (I), and while you hold the phone, `Back`, `Home` and a line saying what clicks, drags and keys do.
+- **The run reads like the CLI.** A column beside the phone lists each call in the CLI's monospace voice, `09:28:07  ok tapped @e3 "Text"  896 ms`, newest at the foot, following the end unless you scrolled up (then `New lines below`). A failure is red text on a pale wash with a red rule and its hint under it; a call the guard held reads `held for your answer`, a handed-back call `handed back`, and your answers `you declined: tap "..."`. Calls from before the page opened sit under `Before this page opened` (D174).
+- **The question is the one moment of colour.** When the guard asks, the whole page turns orange (`#f26a1b`, `#b8430a` in dark), the run gives way to one card: who asks, `Tap "Place order · $12.00"?`, the app, what the category means, the screen's details, and `Decline` and `Allow` 56 px tall, 24 px apart, with `D` and `A` as their keys (not Enter, which a person may press for something else). The element is outlined on the phone. Answering shows `Allowed. The agent taps it now.` or `Declined. Nothing was tapped.` at once, and 1.6 s later the page is quiet again with the answer in the run.
+- **A phone that needs its person** gets a calm amber notice over its screen in the error's own words and hint.
+- **Many phones** are a wall of tiles, each a live screen with its state (working, idle, needs you, asks you, yours) and its last line; a click, Enter or a digit focuses one, Esc goes back. A phone that appears while you watch one brings the wall back.
+- **No phone** and **no key** keep the phone's frame as a dashed outline beside the words `doctor` uses, and the command to run.
+- **Motion** only for a touch landing (a ring that settles in 220 ms, a swipe's line drawn in 260 ms, fading by 1.1 s), a new line (4 px rise, 220 ms) and the question's card arriving; all off under `prefers-reduced-motion`.
+- System sans for words, the system monospace for the run, colours as custom properties with a dark set of their own, focus rings that appear at once, a polite live region that announces failures, questions and takeovers but not every line, and the question as an `alertdialog` that takes focus.
+
+**Why.** A person glances at this page from across a room: a phone screen and a quiet log say "all is well", and only the guard's question may change the whole page. The run's lines are the agent's own replies so that a person who reads the CLI recognises them, and one who does not can still follow taps and failures.
+
+**Evidence.** Screenshots of every state at 1440 and 390, light and dark, with the emulator live (`.context/v2/live-shots/`, 17 states, 68 pictures and a sheet per state), and an 19.5 s capture of a scripted MCP client's run with a Pay approval answered with `A` (`live-pay-approval.mp4`). Fixes the shots found: a request-head timeout of 10 s that cut every page's WebSocket (D168's server; now only the head is timed, `--test live a_page_stays_connected_past_the_time_a_request_has_to_arrive`), replayed calls shown twice after a reconnect, the "connecting" label left over a live picture, the empty state pushed below the fold, the keyless text running off a phone's width.
+
+**Limits.** The needs-person state was shot with the daemon's own words fed to the page: the shared emulator may not be given a PIN. The page cannot tell its own takeover from another tab's except by who asked. Pinch is not offered from a mouse.
+
+**Reopen if.** People keep the page open on a phone more than on a desk: the wall's tiles would want a swipe between phones.
+
 ## D176. A launch's first screen is an interruption only when the launch started the app's process (2026-11-29)
 
 **Question.** D150 treats the front window after any `launch` or `open` as an interruption, because a first-run page cannot be told from the page the agent wanted. `launch Chrome --expect 'dismiss:"Share"'` on a Chrome that was already open showed the article it was left on, and the order tapped its Share button three times (`dismissed "Share", "Share", "Share" (standing orders) · orders ran out after 3` on the fake device). How does phonedriver tell a cold start from bringing a running app to the front?

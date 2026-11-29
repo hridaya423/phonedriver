@@ -182,6 +182,12 @@ pub enum Call {
     Health,
     /// A watcher asks to see the device: when nobody holds it, a lease that yields to anyone and the connection.
     Attach,
+    /// A person takes the device over from the live page (decision D172): the lease is theirs at once.
+    Take,
+    /// The person hands the device back: the lease is free, and each session's next call that acts does nothing.
+    HandBack,
+    /// A touch, text or key from the person who took the device over. The guard does not ask: it is their own hand.
+    Person(crate::wire::PersonInput),
     Release,
     /// `Release`, and the session's state on this device is dropped: its last screen, journal and approvals.
     Forget,
@@ -197,6 +203,8 @@ pub struct Job {
     pub share: bool,
     pub display: DisplayMode,
     pub call: Call,
+    /// A page is watching: the screen this call leaves the session with is published for it (`Held::seen`).
+    pub watched: bool,
     /// Where the progress lines of this call go: the connection that sent it.
     pub tell: Option<crate::daemon::progress::Sink>,
     pub reply: oneshot::Sender<(Result<Value, Error>, Phases)>,
@@ -211,6 +219,9 @@ pub struct Held {
     pub terminal: bool,
     pub hidden_display: Option<u32>,
     pub device: Option<Arc<dyn Device>>,
+    /// The screen the last watched call left its session with, and the screen's size in points, for a page's
+    /// inspector (decision D173). Set only while a page watches, so an unwatched call pays nothing for it.
+    pub seen: Option<(Arc<Rendered>, Size)>,
 }
 
 #[derive(Clone)]
@@ -243,6 +254,7 @@ pub fn spawn(
         during: Vec::new(),
         ready: None,
         frame_seq: None,
+        seen: None,
         frames_missed: false,
         animating: Vec::new(),
         change_seen: false,
@@ -310,6 +322,8 @@ struct Lease {
     terminal: bool,
     /// Held for a watcher: any other session takes the device at once, and it stays connected.
     viewer: bool,
+    /// Held by a person on the live page: no other session takes it, and it does not lapse (decision D172).
+    person: bool,
 }
 
 struct Live {
@@ -413,6 +427,7 @@ struct Actor {
     /// The number of the last frame this actor was told of. The frame channel keeps only the newest frame, so a
     /// jump in the numbers means frames went by unseen, and where they drew is not known.
     frame_seq: Option<u64>,
+    seen: Option<(Arc<Rendered>, Size)>,
     frames_missed: bool,
     /// Regions that moved by themselves before the action and still did when its settle ended (D153), for the reply.
     animating: Vec<Rect>,
@@ -464,6 +479,7 @@ mod look;
 mod observe;
 mod ops;
 mod orders;
+mod person;
 pub mod pick;
 mod report;
 pub mod set;
@@ -513,13 +529,17 @@ fn zero() -> Rect {
 impl Actor {
     async fn run(mut self, mut rx: mpsc::Receiver<Job>) {
         loop {
-            let expiry = self.lease.as_ref().map(|l| l.last_call + LEASE_TTL);
+            let expiry = self
+                .lease
+                .as_ref()
+                .filter(|l| !l.person)
+                .map(|l| l.last_call + LEASE_TTL);
             tokio::select! {
                 job = rx.recv() => {
                     let Some(job) = job else { break };
                     let result = crate::daemon::progress::told(
                         job.tell,
-                        self.handle(job.session, job.terminal, job.share, job.display, job.call),
+                        self.handle(job.session, job.terminal, job.share, job.display, job.call, job.watched),
                     )
                     .await;
                     let phases = std::mem::take(&mut self.phases);
@@ -558,6 +578,7 @@ impl Actor {
             terminal: self.lease.as_ref().is_some_and(|l| l.terminal),
             hidden_display: self.live.as_ref().and_then(|l| l.device.hidden_display()),
             device: self.live.as_ref().map(|l| l.device.clone()),
+            seen: self.seen.clone(),
         });
     }
 
@@ -679,10 +700,19 @@ impl Actor {
             last_call: now,
             terminal,
             viewer: false,
+            person: false,
         };
         match &mut self.lease {
             Some(l) if l.session == session => l.last_call = now,
             Some(l) if l.viewer => self.lease = Some(fresh),
+            Some(l) if l.person => {
+                return Err(Error::DeviceBusy {
+                    id: self.id.clone(),
+                    held_by: l.session.clone(),
+                    idle_s: 0,
+                    expires_s: 0,
+                });
+            }
             Some(l) if share => l.last_call = now,
             Some(l) => {
                 let idle = now.saturating_duration_since(l.last_call);
@@ -755,6 +785,7 @@ impl Actor {
         share: bool,
         display: DisplayMode,
         call: Call,
+        watched: bool,
     ) -> Result<Value, Error> {
         if matches!(call, Call::Release | Call::Forget) {
             let left = self.settings_left().await;
@@ -774,6 +805,7 @@ impl Actor {
                     last_call: Instant::now(),
                     terminal: true,
                     viewer: true,
+                    person: false,
                 });
             } else if let Some(l) = self.lease.as_mut().filter(|l| l.session == session) {
                 l.last_call = Instant::now();
@@ -783,6 +815,52 @@ impl Actor {
             }
             self.publish();
             return Ok(json!({"connected": self.live.is_some()}));
+        }
+        match call {
+            Call::Take => {
+                self.lease = Some(Lease {
+                    session,
+                    last_call: Instant::now(),
+                    terminal: false,
+                    viewer: false,
+                    person: true,
+                });
+                self.publish();
+                self.ensure_live(DisplayMode::Main).await?;
+                self.publish();
+                return Ok(json!({"taken": true}));
+            }
+            Call::HandBack => {
+                if self
+                    .lease
+                    .as_ref()
+                    .is_some_and(|l| l.person && l.session == session)
+                {
+                    self.lease = None;
+                }
+                for (name, s) in &mut self.sessions {
+                    if *name != session {
+                        s.set_last(None);
+                        s.handed_back = true;
+                    }
+                }
+                self.publish();
+                return Ok(json!({}));
+            }
+            Call::Person(input) => {
+                if !self
+                    .lease
+                    .as_ref()
+                    .is_some_and(|l| l.person && l.session == session)
+                {
+                    return Err(Error::Refused {
+                        detail: "this page has not taken the phone over".into(),
+                    });
+                }
+                self.ensure_live(DisplayMode::Main).await?;
+                return self.person(input).await.map(|()| json!({}));
+            }
+            _ => {}
         }
         self.acquire(&session, terminal, share)?;
         self.publish();
@@ -796,8 +874,22 @@ impl Actor {
             return Err(e);
         }
         let mut s = self.sessions.remove(&session).unwrap_or_default();
-        let result = self.dispatch(&mut s, call).await;
+        let result = if std::mem::take(&mut s.handed_back) && acts(&call) {
+            self.after_hand_back(&mut s).await
+        } else {
+            self.dispatch(&mut s, call).await
+        };
         self.release_motion();
+        if watched && let Some(last) = &s.last {
+            let fresh = !self
+                .seen
+                .as_ref()
+                .is_some_and(|(seen, _)| seen.elements == last.elements);
+            if fresh {
+                self.seen = Some((Arc::new(last.clone()), self.screen_size()));
+            }
+            self.publish();
+        }
         self.sessions.insert(session, s);
         if let Err(Error::DeviceGone { .. }) = result {
             self.live = None;
@@ -1050,10 +1142,31 @@ impl Actor {
             Call::Page(p) => self.page(p).await?,
             Call::Record(p) => self.record(p).await?,
             Call::Health => self.health().await?,
-            Call::Release | Call::Forget | Call::Attach => json!({}),
+            Call::Release
+            | Call::Forget
+            | Call::Attach
+            | Call::Take
+            | Call::HandBack
+            | Call::Person(_) => json!({}),
         };
         Ok(value)
     }
+}
+
+/// The calls that do something to the device, which after a hand-back must not run against a screen that is gone.
+fn acts(call: &Call) -> bool {
+    matches!(
+        call,
+        Call::Act(_)
+            | Call::Batch(_)
+            | Call::App(_)
+            | Call::Clipboard(_)
+            | Call::Shell(_)
+            | Call::Setting(_)
+            | Call::Page(_)
+            | Call::Files(_)
+            | Call::Checkpoint(_)
+    )
 }
 
 /// A reply that only takes lines away is a window caught while it opens: the old screen is gone and the new one is
@@ -1301,6 +1414,7 @@ fn delivered(s: &Session, summary: String, via: Option<&'static str>) -> ActionR
         fields: Vec::new(),
         stopped: None,
         at: None,
+        path: Vec::new(),
         typed_into: None,
         set_refs: Vec::new(),
         unchanged_repeats: None,

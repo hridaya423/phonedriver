@@ -102,7 +102,12 @@ impl Failure {
     pub fn screen(&self) -> Option<String> {
         let Failure::Rpc(e) = self else { return None };
         let text = e.data["screen"].as_str().filter(|t| !t.is_empty())?;
-        Some(format!("screen now, against what you last saw:\n{text}"))
+        let heading = if e.code == -32030 {
+            "screen now"
+        } else {
+            "screen now, against what you last saw"
+        };
+        Some(format!("{heading}:\n{text}"))
     }
 
     /// `needs_user` is 3, `device_gone` and `no_device` are 4, `needs_approval` is 5, everything else is 1.

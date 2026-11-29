@@ -146,14 +146,16 @@ A `set` that stops answers `act` with the failing field's error, whose `data` al
 
 ### Watch
 
-`watch` (no params) turns the connection into a stream (D167). The reply is `{devices: [DeviceEntry]}` (as `devices`, without `lease_idle_s`); after it the daemon sends notifications until the connection closes, and the connection still answers requests. Every event has `t`, the time in ms since the epoch.
+`watch` (no params) turns the connection into a stream (D167). The reply is `{devices: [DeviceEntry], approvals, recent, inspect}`: `devices` as `devices` returns them, without `lease_idle_s`; `approvals` the questions still open (D170); `recent` the last 30 ended calls of each device, as `action` end events with `what`, oldest first (D174); `inspect` the `inspect` event of each device a watched call last read (D173); after it the daemon sends notifications until the connection closes, and the connection still answers requests. Every event has `t`, the time in ms since the epoch.
 
 | `kind` | Fields |
 |---|---|
-| `action` | `phase: "start"`: `n` (a number shared by the start and the end), `session`, `device` (null when the call failed before a device was chosen), `method`, `what` (`tap "Pay"`, `type 12 characters`, `type a secret`, `batch of 3`). `phase: "end"`: `n`, `session`, `device`, `method`, `ok`, `lines` (the lines the agent got: an action's summary, a batch's step summaries, or `error: ...` and `hint: ...`), `ms`, `at` (`{x, y}` in points, where a tap landed) |
+| `action` | `phase: "start"`: `n` (a number shared by the start and the end), `session`, `device` (null when the call failed before a device was chosen), `method`, `what` (`tap "Pay"`, `type 12 characters`, `type a secret`, `batch of 3`). `phase: "end"`: `n`, `session`, `device`, `method`, `ok`, `lines` (the lines the agent got: an action's summary, a batch's step summaries, or `error: ...` and `hint: ...`), `ms`, `at` (`{x, y}` in points, where a tap landed), `path` (`[{x, y}, {x, y}]`, where a swipe or drag began and ended, D173), `what`, `code` (a failed call's `code_name`) |
+| `inspect` | `device`, `w`, `h` (the screen in points), `elements`: `{ref, b: [x, y, w, h], line, tap}` for the screen the agent was last shown, `line` as `snapshot` prints it and `tap` the command that taps it; sent after a watched call that left a new screen (D173) |
 | `devices` | `devices`: the list, sent when a device or a lease appeared or went (read every 500 ms) |
 | `needs_user` | `device`, `message`, `hint?`: a call came back needing the person (unlock, Trust, a permission) |
 | `lagged` | `missed`: the watcher read too slowly and lost events; a `devices` event follows with the list as it is |
+| `takeover` | `device`, `on`, `session`: a person took the device over on the live page, or handed it back (D172) |
 
 The daemon never waits for a watcher: events go through a bounded channel written without waiting, and only while a watcher is connected.
 
@@ -164,6 +166,10 @@ The daemon never waits for a watcher: events go through a bounded channel writte
 ### Approval on the page
 
 `approval_ask` (`device?`, `label`, `app?`, `category`, `why`, `details`) holds the call until a person answers on a page (D170) and replies `{answer: "allow" | "decline" | "nobody"}`; `nobody` is no page open, every page closed, or ten minutes. Watchers are sent `{kind: "approval", id, device, label, app, category, why, details}` and, when it ends, `{kind: "approval_closed", id}`; the `watch` reply lists the questions still open as `approvals`. `approval_answer` (`id`, `allow`) answers an open question and replies `{answered}`, false when none is open with that id. The id is 128 random bits sent only to watchers. Only the MCP server calls `approval_ask`, and only for a client that did not answer the guard's question itself.
+
+### Takeover
+
+`takeover` (`device?`, `on`) gives the calling session a person's lease on the device (D172) and replies `{device, taken}`. While it is held, every other session's call on that device waits in the daemon and is sent the progress line `a person has taken this phone over on the live page; this call waits until they hand it back`. `on: false`, or the end of the connection that took it, hands it back; each session's next call that acts then fails `handed_back` with the whole screen. `person` (`device?`, `input`) plays one input from the person who holds the lease: `{kind: "touch", path: [[x, y, t_ms], ...]}` with `x` and `y` as fractions of the screen (one point, or two at one place, is a tap), `{kind: "text", text}` (keystrokes), `{kind: "key", key}` (`enter`, `backspace`, `tab`, `escape`, `arrow_up`, ...), `{kind: "button", button}` (`back`, `home`, ...). It replies `{}` once the device took the input; it does not wait for the screen. Both are refused (`refused`) on a connection that greeted as `mcp`, and `person` from any session but the one holding the lease. A trace keeps a `text` input's length only.
 
 ### Errors
 
@@ -196,6 +202,7 @@ JSON-RPC `error` with `code` from the table, `message`, and `data: {code_name, h
 | -32025 | refused (the device answered and did not do what was asked: a setting it would not write, an unknown or read-only setting key, a `pm grant` that changed nothing; the message is the reason; nothing changed) |
 | -32027 | not_as_expected (a `check` with `equals` read another value; `data: {what, shows?, expected}`; nothing was touched, and in a batch no later step ran) |
 | -32029 | not_set (a field of a `set` read back as something else, or is not one `set` can put in a state; `data: {detail}`; the fields before it stay set and the ones after it were not tried, D147) |
+| -32030 | handed_back (a person took the device over on the live page and handed it back since this session's last call; the call did nothing; `data.screen` is the whole screen as they left it, D172) |
 | -32028 | not_picked (a `tap` with `select` opened no picker it can set, or the picker read back another value; `data: {detail}`; the picker is still open and was not confirmed, D122; iOS wheels take each step as it is made, so the detail says where they were left, D126) |
 | -32026 | crashed (the daemon failed partway through the call, a bug: the call may have acted, and the device connects again on the next call; `daemon.log` has the failure) |
 | -32023 | not_focused (a `type` without `into` when the screen shows no focused text field and no keyboard; nothing is typed; `data.fields` lists up to five text fields on screen) |

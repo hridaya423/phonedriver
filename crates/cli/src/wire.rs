@@ -391,6 +391,9 @@ pub struct ActionResult {
     /// Where a tap landed, in points.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub at: Option<phonedriver_core::geometry::Point>,
+    /// Where a swipe or a drag began and ended, in points, for a page to draw (decision D173).
+    #[serde(skip_serializing_if = "Vec::is_empty", default)]
+    pub path: Vec<phonedriver_core::geometry::Point>,
     /// The field a verified `type` went into and whether it replaced the field's text, for a batch's reply to leave
     /// out what that step already said.
     #[serde(skip)]
@@ -974,4 +977,35 @@ pub fn device_line_at(text: &str) -> Option<usize> {
     text.lines()
         .take(3)
         .position(|l| l.starts_with("device ") && l.matches(" · ").count() >= 3)
+}
+
+/// What a person does on the screen of a phone they took over on the live page (decision D172). A touch's points are
+/// fractions of the screen's width and height, so the page need not know the device's size in points.
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum PersonInput {
+    /// One finger: `[x, y, t_ms]` from the moment it went down. Two points at one place are a tap.
+    Touch {
+        path: Vec<[f32; 3]>,
+    },
+    Text {
+        text: String,
+    },
+    Key {
+        key: phonedriver_core::device::Key,
+    },
+    Button {
+        button: phonedriver_core::device::Button,
+    },
+}
+
+impl std::fmt::Debug for PersonInput {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            PersonInput::Touch { path } => write!(f, "Touch({} points)", path.len()),
+            PersonInput::Text { text } => write!(f, "Text({} chars)", text.chars().count()),
+            PersonInput::Key { key } => write!(f, "Key({key:?})"),
+            PersonInput::Button { button } => write!(f, "Button({button:?})"),
+        }
+    }
 }

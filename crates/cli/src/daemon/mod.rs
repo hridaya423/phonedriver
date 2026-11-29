@@ -192,6 +192,9 @@ pub struct Daemon {
     ledger: Arc<ledger::Ledger>,
     scope: Option<Arc<AppScope>>,
     watchers: watch::Watchers,
+    /// The devices a person took over on the live page, and the session that took each (decision D172).
+    taken: Mutex<HashMap<String, String>>,
+    handed: Notify,
     agents: Mutex<std::collections::HashSet<String>>,
     connections: AtomicUsize,
     greeted: AtomicUsize,
@@ -244,6 +247,8 @@ impl Daemon {
             home: config.home,
             scope: app_scope.map(Arc::new),
             watchers: watch::Watchers::default(),
+            taken: Mutex::default(),
+            handed: Notify::new(),
             actors: Mutex::default(),
             told: Mutex::default(),
             orders: Mutex::default(),
@@ -295,8 +300,8 @@ impl Daemon {
         let started = Instant::now();
         let carried = secrets::carried(method, &params);
         self.secrets.with(carried.clone());
-        let seen = (self.watchers.watching() && watch::on_a_device(method))
-            .then(|| watch::Seen::new(self.watchers.next_action()));
+        let seen =
+            watch::on_a_device(method).then(|| watch::Seen::new(self.watchers.next_action()));
         let (mut result, phases, seen) = SEEN
             .scope(
                 std::cell::RefCell::new(seen),
@@ -396,10 +401,28 @@ impl Daemon {
                 let connected = self.view(&id, session, params["attach"] == true).await?;
                 Ok(json!({"device": id, "connected": connected}))
             }
-            "watch" => Ok(json!({
-                "devices": watch::shown(&self.devices().await?),
-                "approvals": self.watchers.open(),
-            })),
+            "watch" => {
+                let secrets = self.secrets.with(Vec::new());
+                let mut recent = self.watchers.recent();
+                secrets::hide_value(&mut recent, &secrets);
+                let ids: Vec<String> = self
+                    .actors
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .keys()
+                    .cloned()
+                    .collect();
+                let inspect: Vec<Value> = ids
+                    .iter()
+                    .filter_map(|id| self.inspected(id, &secrets).map(|(e, _)| e))
+                    .collect();
+                Ok(json!({
+                    "devices": watch::shown(&self.devices().await?),
+                    "approvals": self.watchers.open(),
+                    "recent": recent,
+                    "inspect": inspect,
+                }))
+            }
             "approval_ask" => {
                 let id = self.resolve(params["device"].as_str()).await?;
                 let mut question = params.clone();
@@ -413,6 +436,44 @@ impl Daemon {
                     watch::Answer::Nobody => "nobody",
                 };
                 Ok(json!({"answer": answer}))
+            }
+            "takeover" => {
+                let id = self.resolve(params["device"].as_str()).await?;
+                if params["on"] == false {
+                    self.hand_back(&id, session).await;
+                    return Ok(json!({"device": id, "taken": false}));
+                }
+                self.send(&id, session, false, DisplayMode::Main, Call::Take)
+                    .await?;
+                self.taken
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .insert(id.clone(), session.to_string());
+                self.watchers.tell(
+                    json!({"kind": "takeover", "device": id, "on": true, "session": session}),
+                );
+                Ok(json!({"device": id, "taken": true}))
+            }
+            "person" => {
+                let id = self.resolve(params["device"].as_str()).await?;
+                let input: crate::wire::PersonInput =
+                    serde_json::from_value(params["input"].clone())
+                        .map_err(|e| RpcError::invalid_params(e.to_string()))?;
+                let ours = self
+                    .taken
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .get(&id)
+                    .is_some_and(|s| s == session);
+                if !ours {
+                    return Err(Error::Refused {
+                        detail: "this page has not taken the phone over".into(),
+                    }
+                    .into());
+                }
+                self.send(&id, session, false, DisplayMode::Main, Call::Person(input))
+                    .await?;
+                Ok(json!({}))
             }
             "approval_answer" => Ok(json!({
                 "answered": self.watchers.answer(
@@ -648,9 +709,11 @@ impl Daemon {
             let mut s = s.borrow_mut();
             if let Some(seen) = s.as_mut() {
                 seen.device = Some(device.to_string());
-                seen.told = true;
-                self.watchers
-                    .tell(self.start_event(seen, session, method, params));
+                if self.watchers.watching() {
+                    seen.told = true;
+                    self.watchers
+                        .tell(self.start_event(seen, session, method, params));
+                }
             }
         });
     }
@@ -678,7 +741,8 @@ impl Daemon {
         seen: watch::Seen,
         secrets: &[String],
     ) {
-        if !seen.told {
+        let watching = self.watchers.watching();
+        if watching && !seen.told {
             self.watchers
                 .tell(self.start_event(&seen, session, method, params));
         }
@@ -687,12 +751,30 @@ impl Daemon {
         let mut end = json!({"kind": "action", "phase": "end", "n": seen.n, "session": session,
             "device": seen.device, "method": method, "ok": result.is_ok(), "lines": lines,
             "ms": seen.started.elapsed().as_millis() as u64});
-        if let Ok(v) = result
-            && v["at"].is_object()
-        {
-            end["at"] = v["at"].clone();
+        if let Err(e) = result {
+            end["code"] = e.data["code_name"].clone();
+        }
+        if let Ok(v) = result {
+            for key in ["at", "path"] {
+                if !v[key].is_null() {
+                    end[key] = v[key].clone();
+                }
+            }
+        }
+        if seen.device.is_some() {
+            let mut what = json!(watch::what(method, &trace::sanitize(method, params, true)));
+            secrets::hide_value(&mut what, secrets);
+            end["what"] = what;
+            self.watchers.keep(&end);
         }
         self.watchers.tell(end);
+        if watching
+            && let Some(device) = &seen.device
+            && let Some((event, key)) = self.inspected(device, secrets)
+            && self.watchers.inspect_changed(device, &key)
+        {
+            self.watchers.tell(event);
+        }
         if let Err(e) = result
             && e.code == NEEDS_USER
         {
@@ -702,6 +784,48 @@ impl Daemon {
                 .tell(json!({"kind": "needs_user", "device": seen.device,
                 "message": message, "hint": e.data["hint"]}));
         }
+    }
+
+    /// The screen the agent was last shown on `device`, for a page's inspector (decision D173): each element's bounds
+    /// in points, its line as `snapshot` prints it, and the command that taps it. It reads what the actor published
+    /// and never asks the device. The key tells one published screen from the next.
+    fn inspected(
+        &self,
+        device: &str,
+        secrets: &[String],
+    ) -> Option<(Value, Arc<phonedriver_core::render::Rendered>)> {
+        let (shown, size) = self
+            .actors
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(device)?
+            .held
+            .borrow()
+            .seen
+            .clone()?;
+        let mut labels: HashMap<&str, usize> = HashMap::new();
+        for e in &shown.elements {
+            if let Some(l) = e.label.as_deref().filter(|l| !l.is_empty()) {
+                *labels.entry(l).or_default() += 1;
+            }
+        }
+        let elements: Vec<Value> = shown
+            .elements
+            .iter()
+            .map(|e| {
+                let tap = match e.label.as_deref() {
+                    Some(l) if labels.get(l) == Some(&1) && !l.contains('"') => {
+                        format!("phonedriver tap \"{l}\"")
+                    }
+                    _ => format!("phonedriver tap @{}", e.r#ref),
+                };
+                let b = e.bounds;
+                json!({"ref": e.r#ref.to_string(), "b": [b.x, b.y, b.w, b.h], "line": shown.line(e), "tap": tap})
+            })
+            .collect();
+        let mut event = json!({"kind": "inspect", "device": device, "w": size.w, "h": size.h, "elements": elements});
+        secrets::hide_value(&mut event, secrets);
+        Some((event, shown))
     }
 
     /// A request for a lane (`emulator-5554+a`, or `+a` for the only device) resolves its device and keeps the lane.
@@ -790,6 +914,56 @@ impl Daemon {
         handle.jobs.clone()
     }
 
+    /// Gives a device a person took over back to the agents: their calls that waited go on (decision D172).
+    async fn hand_back(&self, id: &str, session: &str) {
+        let ours = self
+            .taken
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(id)
+            .is_some_and(|s| s == session);
+        if !ours {
+            return;
+        }
+        let _ = self
+            .send(id, session, false, DisplayMode::Main, Call::HandBack)
+            .await;
+        self.taken
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(id);
+        self.handed.notify_waiters();
+        self.watchers
+            .tell(json!({"kind": "takeover", "device": id, "on": false, "session": session}));
+    }
+
+    /// Waits while a person other than `session` has `id` taken over, and says so once.
+    async fn wait_for_the_person(&self, id: &str, session: &str) {
+        let mut said = false;
+        loop {
+            let handed = self.handed.notified();
+            tokio::pin!(handed);
+            handed.as_mut().enable();
+            let held = self
+                .taken
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get(id)
+                .is_some_and(|s| s != session);
+            if !held {
+                return;
+            }
+            if !said {
+                said = true;
+                progress::say(
+                    "a person has taken this phone over on the live page; this call waits until they hand it back"
+                        .into(),
+                );
+            }
+            handed.await;
+        }
+    }
+
     async fn send(
         &self,
         id: &str,
@@ -798,6 +972,17 @@ impl Daemon {
         display: DisplayMode,
         call: Call,
     ) -> Result<Value, Error> {
+        if !matches!(
+            call,
+            Call::Take
+                | Call::HandBack
+                | Call::Person(_)
+                | Call::Attach
+                | Call::Release
+                | Call::Forget
+        ) {
+            self.wait_for_the_person(id, session).await;
+        }
         let (reply, rx) = oneshot::channel();
         let gone = || Error::DeviceGone { id: id.to_string() };
         let display = match lane_of(id) {
@@ -816,6 +1001,7 @@ impl Daemon {
                 share,
                 display,
                 call,
+                watched: self.watchers.watching(),
                 tell: progress::sink(),
                 reply,
             })
@@ -987,6 +1173,7 @@ impl Daemon {
         let mut greeted = false;
         let mut watching: Option<watch::Watching> = None;
         let mut video: Option<(mpsc::Receiver<Value>, AbortOnDrop)> = None;
+        let mut took: Vec<(String, String)> = Vec::new();
         loop {
             let line = tokio::select! {
                 line = lines.next_line() => match line {
@@ -1031,6 +1218,23 @@ impl Daemon {
                     {
                         sessions.push(named.to_string());
                     }
+                    if mcp
+                        && matches!(
+                            req.method.as_str(),
+                            "takeover" | "person" | "approval_answer"
+                        )
+                    {
+                        let refused = RpcError::from(Error::Refused {
+                            detail:
+                                "only the live page takes a phone over or answers its questions"
+                                    .into(),
+                        });
+                        let out = format!("{}\n", rpc::reply(&req.id, Err(refused)));
+                        if write.write_all(out.as_bytes()).await.is_err() {
+                            break;
+                        }
+                        continue;
+                    }
                     let (sink, mut said) = tokio::sync::mpsc::unbounded_channel();
                     let attach = req.params["attach"] == true;
                     let call = progress::told(
@@ -1063,6 +1267,13 @@ impl Daemon {
                         ));
                         video = Some((rx, AbortOnDrop(task)));
                     }
+                    if req.method == "takeover"
+                        && let Ok(r) = &result
+                        && r["taken"] == true
+                        && let Some(device) = r["device"].as_str()
+                    {
+                        took.push((device.to_string(), session.clone()));
+                    }
                     if let (Some(rx), Ok(state)) = (subscribed, &result) {
                         watching = Some(watch::Watching::new(rx, &state["devices"]));
                     }
@@ -1081,6 +1292,9 @@ impl Daemon {
         }
         if greeted {
             self.greeted.fetch_sub(1, Ordering::SeqCst);
+        }
+        for (device, session) in took {
+            self.hand_back(&device, &session).await;
         }
         if mcp {
             for session in sessions {

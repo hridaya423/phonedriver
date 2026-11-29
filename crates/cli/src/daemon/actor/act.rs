@@ -557,6 +557,7 @@ impl Actor {
                 let approved = self
                     .guard_touch(s, &consent, &g, false, None, from_element.as_ref())
                     .await?;
+                let ends = ends_of(&g);
                 let started = self.begin_action();
                 self.watching(device.gesture(g)).await?;
                 let from_text = line
@@ -566,6 +567,7 @@ impl Actor {
                     approved_summary(format!("swiped {}{from_text}", direction.name()), approved);
                 self.finish(s, p.settle, cfg, started, summary, None, None)
                     .await
+                    .map(|r| ActionResult { path: ends, ..r })
             }
             Action::Drag { from, to } => {
                 self.need(
@@ -591,6 +593,10 @@ impl Actor {
                     approved_summary(format!("dragged {} to {}", label(&a), label(&b)), approved);
                 self.finish(s, p.settle, cfg, started, summary, None, None)
                     .await
+                    .map(|r| ActionResult {
+                        path: vec![a.at, b.at],
+                        ..r
+                    })
             }
             Action::Pinch {
                 direction,
@@ -1677,4 +1683,12 @@ impl Actor {
             now = next;
         }
     }
+}
+
+/// Where the first finger of `g` went down and came up.
+fn ends_of(g: &Gesture) -> Vec<Point> {
+    g.fingers
+        .first()
+        .and_then(|f| Some(vec![f.first()?.at, f.last()?.at]))
+        .unwrap_or_default()
 }

@@ -16,6 +16,8 @@ use tokio::sync::{broadcast, oneshot};
 use super::rpc::RpcError;
 
 const EVENTS: usize = 256;
+/// How many ended calls of each device a page opened later is shown (decision D174).
+pub const KEPT: usize = 30;
 /// How long a question on the page stays open before it counts as unanswered.
 const ASK_LIMIT: Duration = Duration::from_secs(10 * 60);
 const GONE_CHECK: Duration = Duration::from_millis(500);
@@ -25,6 +27,10 @@ pub struct Watchers {
     events: broadcast::Sender<Arc<Value>>,
     actions: AtomicU64,
     asked: Mutex<HashMap<String, Asked>>,
+    /// Which published screen each device's watchers were last sent for the inspector.
+    inspected: Mutex<HashMap<String, std::sync::Weak<phonedriver_core::render::Rendered>>>,
+    /// The last `KEPT` ended calls of each device, as a watcher was or would have been told them.
+    kept: Mutex<HashMap<String, std::collections::VecDeque<Value>>>,
 }
 
 struct Asked {
@@ -38,6 +44,8 @@ impl Default for Watchers {
             events: broadcast::channel(EVENTS).0,
             actions: AtomicU64::new(0),
             asked: Mutex::default(),
+            inspected: Mutex::default(),
+            kept: Mutex::default(),
         }
     }
 }
@@ -65,6 +73,41 @@ impl Watchers {
             event["t"] = json!(now_ms());
             let _ = self.events.send(Arc::new(event));
         }
+    }
+
+    /// Whether `shown` is another screen than the one `device`'s watchers were last sent; remembers it.
+    pub fn inspect_changed(
+        &self,
+        device: &str,
+        shown: &Arc<phonedriver_core::render::Rendered>,
+    ) -> bool {
+        let before = self
+            .inspected
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(device.to_string(), Arc::downgrade(shown));
+        !before.is_some_and(|b| std::ptr::eq(b.as_ptr(), Arc::as_ptr(shown)))
+    }
+
+    /// Keeps an ended call for watchers that arrive later, whether or not one watches now.
+    pub fn keep(&self, end: &Value) {
+        let device = end["device"].as_str().unwrap_or_default().to_string();
+        let mut end = end.clone();
+        end["t"] = json!(now_ms());
+        let mut kept = self.kept.lock().unwrap_or_else(|e| e.into_inner());
+        let calls = kept.entry(device).or_default();
+        if calls.len() == KEPT {
+            calls.pop_front();
+        }
+        calls.push_back(end);
+    }
+
+    /// The kept calls of every device, oldest first.
+    pub fn recent(&self) -> Value {
+        let kept = self.kept.lock().unwrap_or_else(|e| e.into_inner());
+        let mut all: Vec<&Value> = kept.values().flatten().collect();
+        all.sort_by_key(|e| e["t"].as_u64().unwrap_or(0));
+        json!(all)
     }
 
     pub fn next_action(&self) -> u64 {

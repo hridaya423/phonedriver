@@ -55,6 +55,8 @@ Three unit tests in `daemon/secrets.rs` cover what the property's fixed secrets 
 
 2026-11-28, `set` (D147, D148, D149): a `set` action carries a secret per field (`secrets::carried`, `Kept::of`, `trace::hide_action`, `Debug` for `SetField`). The property generates it (`Step::Set`: a note and a password, either marked secret, alone or in a batch, in either order) and two fixed sessions cover it. Break run on win-pc: `carried` ignoring `set` failed the check with `step 0 (set): the reply holds the secret Sn0mW4zR8nB3c`. A saved `set` keeps a secret field as `secret: true` with its `value` empty and a `secret_env` the CLI names (`--test replay a_secret_field_of_a_set_is_saved_as_the_variable_it_is_read_from_and_replayed_from_it`). The sync commit is not moved.
 
+2026-11-29, `live2` (D172): text a person types on the live page is a new way text reaches the daemon (`person` with `{kind: "text"}`). It is not marked secret (decision D172 says why): `trace::sanitize` keeps its length only, no watcher event carries it, and `PersonInput`'s `Debug` prints a count. `--test watch text_typed_on_the_page_reaches_the_phone_and_no_event_or_trace_holds_it` checks the device got it as keystrokes and that no event and no file under the home holds it; the break that drops the trace's mask failed it (`traces/....jsonl holds the typed text`). The property does not generate it (no agent call can). The sync commit is not moved.
+
 When you finish a change, run:
 
 ```

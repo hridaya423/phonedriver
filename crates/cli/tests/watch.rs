@@ -404,3 +404,291 @@ async fn a_screen_nobody_reads_does_not_slow_the_agent_down() {
 fn fake_streaming_alone() -> Arc<dyn phonedriver_core::device::Device> {
     streaming().1
 }
+
+/// A device that, like the phone's agent, takes one connection at a time: a second is refused while the first is
+/// still held by anyone in the daemon.
+struct OneConnection {
+    given: std::sync::Mutex<std::sync::Weak<FakeDevice>>,
+}
+
+#[async_trait::async_trait]
+impl phonedriver::daemon::DeviceSource for OneConnection {
+    async fn list(
+        &self,
+    ) -> Result<Vec<phonedriver::daemon::Listed>, phonedriver_core::error::Error> {
+        OneDevice(fake_streaming_alone()).list().await
+    }
+    async fn connect(
+        &self,
+        id: &str,
+    ) -> Result<Arc<dyn phonedriver_core::device::Device>, phonedriver_core::error::Error> {
+        let mut given = self.given.lock().unwrap();
+        if given.upgrade().is_some() {
+            return Err(phonedriver_core::error::Error::Refused {
+                detail: format!("lane {id} is already open from this daemon"),
+            });
+        }
+        let device = Arc::new(FakeDevice::new(vec![tree(&["One", "Two"])]).streaming());
+        *given = Arc::downgrade(&device);
+        Ok(device)
+    }
+}
+
+#[tokio::test]
+async fn a_screen_on_the_page_lets_go_of_a_connection_the_agent_released() {
+    let s = served_with(Arc::new(OneConnection {
+        given: std::sync::Mutex::new(std::sync::Weak::new()),
+    }))
+    .await;
+    s.daemon.call("agent", "snapshot", json!({})).await.unwrap();
+    let mut screen = Conn::open(&s.path).await;
+    let reply = screen.call("video", json!({"device": "fake:1"})).await;
+    assert_eq!(reply["result"]["connected"], true, "{reply}");
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    s.daemon.call("agent", "release", json!({})).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let again = s.daemon.call("agent", "snapshot", json!({})).await;
+    assert!(again.is_ok(), "the next call after a release: {again:?}");
+}
+
+async fn agent_with_progress(path: &std::path::Path) -> Conn {
+    let mut agent = Conn::open(path).await;
+    agent
+        .call(
+            "hello",
+            json!({"version": env!("CARGO_PKG_VERSION"), "client": "cli", "progress": true, "session": "agent"}),
+        )
+        .await;
+    agent
+}
+
+fn touch(x: f64, y: f64) -> Value {
+    json!({"device": "fake:1", "input": {"kind": "touch", "path": [[x, y, 0.0]]}})
+}
+
+#[tokio::test]
+async fn a_person_who_takes_the_phone_over_plays_on_it_and_the_agent_waits_until_they_hand_it_back()
+{
+    let fake = Arc::new(FakeDevice::new(vec![tree(&["One", "Two"])]));
+    let s = served(fake.clone()).await;
+    s.daemon.call("agent", "snapshot", json!({})).await.unwrap();
+    let mut page = Conn::open(&s.path).await;
+    let took = page
+        .call(
+            "takeover",
+            json!({"device": "fake:1", "on": true, "session": "person"}),
+        )
+        .await;
+    assert_eq!(took["result"]["taken"], true, "{took}");
+    let mut p = touch(0.25, 0.5);
+    p["session"] = json!("person");
+    let played = page.call("person", p).await;
+    assert!(played["error"].is_null(), "{played}");
+    let gestures = |f: &FakeDevice| {
+        f.calls()
+            .into_iter()
+            .filter(|c| matches!(c, phonedriver_core::testing::Call::Gesture(_)))
+            .count()
+    };
+    assert_eq!(gestures(&fake), 1);
+    let mut agent = agent_with_progress(&s.path).await;
+    let asked = agent
+        .send(
+            "act",
+            json!({"action": {"kind": "tap", "target": {"text": "Two"}}, "session": "agent"}),
+        )
+        .await;
+    let note = agent.note("progress").await;
+    assert!(
+        note["message"]
+            .as_str()
+            .is_some_and(|m| m.contains("a person has taken this phone over")),
+        "{note}"
+    );
+    let early = tokio::time::timeout(Duration::from_millis(400), agent.line()).await;
+    assert!(
+        early.is_err(),
+        "the agent's call ended while the person had the phone: {early:?}"
+    );
+    assert_eq!(gestures(&fake), 1, "the agent's tap waited");
+    page.call(
+        "takeover",
+        json!({"device": "fake:1", "on": false, "session": "person"}),
+    )
+    .await;
+    let reply = loop {
+        let v = agent.line().await;
+        if v["id"] == json!(asked) {
+            break v;
+        }
+    };
+    assert_eq!(
+        reply["error"]["data"]["code_name"], "handed_back",
+        "{reply}"
+    );
+    let screen = reply["error"]["data"]["screen"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(
+        screen.contains("\"One\"") && screen.contains("\"Two\""),
+        "the whole screen: {screen}"
+    );
+    assert_eq!(
+        gestures(&fake),
+        1,
+        "the call after the hand-back did nothing"
+    );
+    let again = agent
+        .call(
+            "act",
+            json!({"action": {"kind": "tap", "target": {"text": "Two"}}, "session": "agent"}),
+        )
+        .await;
+    assert!(again["error"].is_null(), "{again}");
+    assert_eq!(gestures(&fake), 2);
+}
+
+#[tokio::test]
+async fn a_page_that_closes_hands_the_phone_back() {
+    let s = served(fake(&["One", "Two"])).await;
+    let mut page = Conn::open(&s.path).await;
+    page.call(
+        "takeover",
+        json!({"device": "fake:1", "on": true, "session": "person"}),
+    )
+    .await;
+    let mut agent = agent_with_progress(&s.path).await;
+    let asked = agent.send("snapshot", json!({"session": "agent"})).await;
+    agent.note("progress").await;
+    drop(page);
+    let reply = loop {
+        let v = agent.line().await;
+        if v["id"] == json!(asked) {
+            break v;
+        }
+    };
+    assert!(
+        reply["error"].is_null(),
+        "a snapshot after a hand-back runs: {reply}"
+    );
+}
+
+#[tokio::test]
+async fn text_typed_on_the_page_reaches_the_phone_and_no_event_or_trace_holds_it() {
+    let fake = Arc::new(FakeDevice::new(vec![field_tree("", false)]));
+    let s = served(fake.clone()).await;
+    let mut watcher = Conn::open(&s.path).await;
+    watcher.call("watch", json!({})).await;
+    let mut page = Conn::open(&s.path).await;
+    page.call(
+        "takeover",
+        json!({"device": "fake:1", "on": true, "session": "person"}),
+    )
+    .await;
+    let typed = "Qz7-hunter2-Lw";
+    let r = page
+        .call("person", json!({"device": "fake:1", "session": "person", "input": {"kind": "text", "text": typed}}))
+        .await;
+    assert!(r["error"].is_null(), "{r}");
+    assert!(
+        fake.calls().iter().any(|c| matches!(c, phonedriver_core::testing::Call::Text(phonedriver_core::device::TextInput::Keystrokes(t)) if t == typed)),
+        "{:?}",
+        fake.calls()
+    );
+    page.call(
+        "takeover",
+        json!({"device": "fake:1", "on": false, "session": "person"}),
+    )
+    .await;
+    let ended = watcher.event("takeover").await;
+    assert!(!ended.to_string().contains(typed));
+    let ended = watcher.event("takeover").await;
+    assert_eq!(ended["on"], false, "{ended}");
+    for file in walk(s._home.path()) {
+        let Ok(bytes) = std::fs::read(&file) else {
+            continue;
+        };
+        let text = String::from_utf8_lossy(&bytes).to_string();
+        assert!(
+            !text.contains(typed),
+            "{} holds the typed text",
+            file.display()
+        );
+    }
+}
+
+fn walk(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let mut out = Vec::new();
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            out.extend(walk(&p));
+        } else {
+            out.push(p);
+        }
+    }
+    out
+}
+
+#[tokio::test]
+async fn a_page_is_sent_the_screen_the_agent_was_shown_with_each_elements_line_and_the_command_that_taps_it()
+ {
+    let s = served(fake(&["One", "Two", "Two"])).await;
+    let mut watcher = Conn::open(&s.path).await;
+    watcher.call("watch", json!({})).await;
+    s.daemon.call("agent", "snapshot", json!({})).await.unwrap();
+    let shown = watcher.event("inspect").await;
+    assert_eq!(shown["device"], "fake:1", "{shown}");
+    assert!(shown["w"].as_f64().unwrap() > 0.0, "{shown}");
+    let elements = shown["elements"].as_array().unwrap();
+    let one = elements
+        .iter()
+        .find(|e| e["line"].as_str().unwrap().ends_with("\"One\""))
+        .unwrap_or_else(|| panic!("{shown}"));
+    assert_eq!(one["tap"], "phonedriver tap \"One\"");
+    assert!(one["line"].as_str().unwrap().starts_with('@'), "{one}");
+    assert_eq!(one["b"].as_array().unwrap().len(), 4);
+    let twos: Vec<&Value> = elements
+        .iter()
+        .filter(|e| e["line"].as_str().unwrap().ends_with("\"Two\""))
+        .collect();
+    assert_eq!(twos.len(), 2);
+    for two in twos {
+        assert_eq!(
+            two["tap"],
+            format!("phonedriver tap @{}", two["ref"].as_str().unwrap()),
+            "a label two elements share is tapped by ref"
+        );
+    }
+    s.daemon.call("agent", "snapshot", json!({})).await.unwrap();
+    let again = tokio::time::timeout(Duration::from_millis(400), watcher.event("inspect")).await;
+    assert!(again.is_err(), "the same screen was sent twice: {again:?}");
+}
+
+#[tokio::test]
+async fn a_page_opened_later_is_shown_the_calls_before_it_and_the_screen() {
+    let s = served(fake(&["One", "Two"])).await;
+    for _ in 0..(phonedriver::daemon::watch::KEPT + 5) {
+        s.daemon.call("agent", "act", tap("Two")).await.unwrap();
+    }
+    s.daemon
+        .call("agent", "act", tap("Nowhere"))
+        .await
+        .unwrap_err();
+    let mut late = Conn::open(&s.path).await;
+    let reply = late.call("watch", json!({})).await;
+    let recent = reply["result"]["recent"].as_array().unwrap();
+    assert_eq!(recent.len(), phonedriver::daemon::watch::KEPT, "{reply}");
+    let last = recent.last().unwrap();
+    assert_eq!(last["ok"], false, "{last}");
+    assert_eq!(last["what"], "tap \"Nowhere\"");
+    assert_eq!(last["code"], "not_found", "{last}");
+    assert!(
+        recent[0]["lines"][0]
+            .as_str()
+            .unwrap()
+            .starts_with("tapped"),
+        "{}",
+        recent[0]
+    );
+}

@@ -24,6 +24,10 @@ const PAGE: &str = include_str!("page.html");
 const HEAD_MAX: usize = 8 * 1024;
 const BODY_MAX: usize = 1024;
 const HEAD_WAIT: Duration = Duration::from_secs(10);
+/// Pictures waiting for a page that reads slowly. A queue of 4 made the daemon start again from a keyframe on every
+/// burst of change and put the screen 426 ms (median) to 2 s behind the phone on the emulator (2026-11-29); events go
+/// first among what is ready instead.
+const SCREEN_QUEUE: usize = 32;
 
 struct State {
     key: String,
@@ -97,9 +101,7 @@ pub async fn serve(listener: TcpListener, socket: PathBuf, key: String) -> io::R
             continue;
         }
         let state = state.clone();
-        tokio::spawn(async move {
-            let _ = tokio::time::timeout(HEAD_WAIT, handle(&state, stream, peer)).await;
-        });
+        tokio::spawn(async move { handle(&state, stream, peer).await });
     }
 }
 
@@ -226,9 +228,10 @@ fn refuse(status: u16, why: &str) -> Vec<u8> {
 }
 
 async fn handle(state: &State, mut stream: TcpStream, _peer: SocketAddr) {
-    let request = match read_request(&mut stream).await {
-        Ok(r) => r,
-        Err((status, why)) => {
+    let request = match tokio::time::timeout(HEAD_WAIT, read_request(&mut stream)).await {
+        Err(_) => return,
+        Ok(Ok(r)) => r,
+        Ok(Err((status, why))) => {
             let _ = stream.write_all(&refuse(status, why)).await;
             return;
         }
@@ -329,8 +332,7 @@ async fn watch(state: &State, stream: TcpStream) {
             .await;
         return;
     };
-    let Ok(mut answers) =
-        Client::connect_to_as(&state.socket, &format!("{session}-a"), "live").await
+    let Ok(answers) = Client::connect_to_as(&state.socket, &format!("{session}-a"), "live").await
     else {
         return;
     };
@@ -355,20 +357,33 @@ async fn watch(state: &State, stream: TcpStream) {
             }
         }
     });
-    let (out, mut screens) = tokio::sync::mpsc::channel::<Vec<u8>>(32);
+    let (out, mut screens) = tokio::sync::mpsc::channel::<Vec<u8>>(SCREEN_QUEUE);
+    let person = person(answers, out.clone());
     let mut views: std::collections::HashMap<String, tokio::task::JoinHandle<()>> =
         Default::default();
     let mut numbered = 0u8;
-    let first = json!({"kind": "devices", "devices": state_now["devices"]});
-    if write
-        .write_all(&ws::text(&first.to_string()))
-        .await
-        .is_err()
-    {
-        return;
+    let mut first = vec![json!({"kind": "devices", "devices": state_now["devices"]})];
+    for key in ["recent", "inspect", "approvals"] {
+        for event in state_now[key].as_array().into_iter().flatten() {
+            let mut event = event.clone();
+            if key == "recent" {
+                event["kept"] = json!(true);
+            }
+            first.push(event);
+        }
+    }
+    for event in first {
+        if write
+            .write_all(&ws::text(&event.to_string()))
+            .await
+            .is_err()
+        {
+            return;
+        }
     }
     loop {
         tokio::select! {
+            biased;
             event = told.recv() => {
                 let Some(event) = event else { break };
                 let gone = event["kind"] == "daemon_gone";
@@ -386,12 +401,10 @@ async fn watch(state: &State, stream: TcpStream) {
                 }
                 Some(ws::Frame::Text(text)) => {
                     let Ok(ask) = serde_json::from_str::<Value>(&text) else { continue };
-                    if ask["op"] == "answer"
-                        && let Some(id) = ask["id"].as_str()
-                    {
-                        let _ = answers
-                            .call("approval_answer", json!({"id": id, "allow": ask["allow"] == true}))
-                            .await;
+                    if matches!(ask["op"].as_str(), Some("answer" | "take" | "input")) {
+                        if person.try_send(ask).is_err() {
+                            let _ = out.try_send(ws::text(&json!({"kind": "busy"}).to_string()));
+                        }
                     } else if ask["op"] == "view"
                         && let Some(device) = ask["device"].as_str()
                     {
@@ -423,6 +436,51 @@ async fn watch(state: &State, stream: TcpStream) {
     for (_, task) in views {
         task.abort();
     }
+}
+
+/// What the person does on the page, in order, on a connection of its own, so a long drag never holds up the screen
+/// or the events: answers to questions, taking a phone over and handing it back, and touches, text and keys on it
+/// (decisions D170, D172). The connection closes with the page, and the daemon hands back what it had taken.
+fn person(
+    mut daemon: Client,
+    out: tokio::sync::mpsc::Sender<Vec<u8>>,
+) -> tokio::sync::mpsc::Sender<Value> {
+    let (tx, mut rx) = tokio::sync::mpsc::channel::<Value>(64);
+    tokio::spawn(async move {
+        while let Some(ask) = rx.recv().await {
+            let device = ask["device"].clone();
+            let done = match ask["op"].as_str() {
+                Some("answer") => {
+                    daemon
+                        .call(
+                            "approval_answer",
+                            json!({"id": ask["id"], "allow": ask["allow"] == true}),
+                        )
+                        .await
+                }
+                Some("take") => {
+                    daemon
+                        .call(
+                            "takeover",
+                            json!({"device": device, "on": ask["on"] == true}),
+                        )
+                        .await
+                }
+                _ => {
+                    daemon
+                        .call("person", json!({"device": device, "input": ask["input"]}))
+                        .await
+                }
+            };
+            if let Err(e) = done {
+                let said = json!({"kind": "refused", "device": device, "op": ask["op"], "message": e.message()});
+                if out.send(ws::text(&said.to_string())).await.is_err() {
+                    return;
+                }
+            }
+        }
+    });
+    tx
 }
 
 /// One screen for a page: asks the daemon for it and turns what comes back into frames for the page.
