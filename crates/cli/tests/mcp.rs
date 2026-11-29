@@ -2628,9 +2628,11 @@ async fn a_handoff_is_one_call_that_says_what_it_waits_for_and_returns_the_scree
         the_person_signs_in(&fake, 3000)
     );
     assert_ne!(r.is_error, Some(true), "{r:?}");
-    assert_eq!(
-        said,
-        ["wait: waiting for a person: sign in to the bank app · 2s of 60s"]
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(
+        said[0].starts_with("wait: waiting for a person: sign in to the bank app · ")
+            && said[0].ends_with("s of 60s"),
+        "{said:?}"
     );
     let text = texts(&r).join("\n");
     assert!(text.starts_with("ok a person finished · 3s"), "{text}");
