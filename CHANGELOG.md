@@ -4,6 +4,7 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 ## Unreleased
 
+- **`press back` and `press hide-keyboard` on an iPhone with nothing installed no longer end the daemon** (D267): they read the screen for the app's back button or the keyboard's own key, as the runner does.
 - **`type --into` on an iPhone with nothing installed lands in Settings' search** (D262): an empty field's placeholder is no longer read as text to delete, the backspace that deletes text has its key, and the tap that puts the caret at the end keeps clear of a button inside the field, which started dictation.
 - **An iPhone driven with nothing installed because no runner could be had says so once a session** (D261): the device line ends `nothing installed, the experimental route: \`phonedriver ios setup\` installs the runner`. A session that asked for that tier is not told.
 - **A tap on an iPhone without the runner answers in about 0.9 s, from 1.5 s** (D257): the reply read the screen a third time only to find it unchanged. On that tier a read begun after the screen went still now counts, unless it still shows the screen from before the action.

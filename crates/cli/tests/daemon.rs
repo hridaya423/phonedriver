@@ -6129,6 +6129,35 @@ async fn press_landscape_and_portrait_turn_the_screen_and_an_unknown_key_lists_t
     );
 }
 
+/// On the test iPhone's no-install tier `press back` and `press hide-keyboard` overflowed the daemon's stack:
+/// `button(Back)` called `back()`, whose default calls `button(Back)` (decision D267). Every key a press accepts
+/// answers through the layers every device is wrapped in, with the keyboard shown and hidden.
+#[tokio::test(start_paused = true)]
+async fn every_key_a_press_accepts_answers_through_every_layer() {
+    for shown in [true, false] {
+        let (source, _) = FakeSource::with(vec![ime_tree(shown)]);
+        let (d, _home) = daemon(source);
+        let e = err(&d, "default", "act", press_key("sideways")).await;
+        let keys: Vec<String> = serde_json::from_value(e.data["valid"].clone()).unwrap();
+        assert!(keys.len() > 10, "{keys:?}");
+        for key in keys {
+            let answered = tokio::time::timeout(
+                Duration::from_secs(60),
+                d.call("default", "act", press_key(&key)),
+            )
+            .await;
+            match answered {
+                Ok(Ok(_)) => {}
+                Ok(Err(e)) => assert!(
+                    e.data["code_name"] == "unsupported" || e.data["code_name"] == "user_stopped",
+                    "{key}: {e:?}"
+                ),
+                Err(_) => panic!("{key} did not answer"),
+            }
+        }
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn press_hide_keyboard_hides_a_shown_keyboard_and_says_how() {
     let (source, fake) = FakeSource::with(vec![ime_tree(true), ime_tree(false)]);

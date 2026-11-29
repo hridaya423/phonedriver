@@ -1040,19 +1040,10 @@ impl Device for IosDevice {
         let _busy = Busy::new(&self.activity);
         let reply = self.snapshot(SNAPSHOT_DEPTH).await?;
         match map::hide_keyboard_plan(&reply, self.screen()) {
-            Some(map::HidePlan::Tap(at)) => {
-                self.gesture(phonedriver_core::gesture::tap(at, 1, None))
-                    .await?;
-                Ok(Some("hide-key"))
-            }
-            Some(map::HidePlan::Done(at)) => {
-                self.gesture(phonedriver_core::gesture::tap(at, 1, None))
-                    .await?;
-                Ok(Some("done"))
-            }
-            Some(map::HidePlan::Drag(g)) => {
+            Some(plan) => {
+                let (g, how) = plan.gesture();
                 self.gesture(g).await?;
-                Ok(Some("drag"))
+                Ok(Some(how))
             }
             None => Ok(None),
         }

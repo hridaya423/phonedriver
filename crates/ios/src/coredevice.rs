@@ -20,6 +20,7 @@ use phonedriver_core::device::{
     App, AppId, Button, Capabilities, ClipboardOp, Device, DeviceEvent, DeviceInfo, FrameRef,
     Gesture, Image, ImageFormat, Key, Quality, Result, TextInput, Url,
 };
+use phonedriver_core::element::Role;
 use phonedriver_core::error::{Error, Op};
 use phonedriver_core::geometry::{Rect, Size};
 use phonedriver_core::raw::{RawTree, RawWindow};
@@ -87,13 +88,21 @@ const APP_SERVICE: &str = "com.apple.coredevice.appservice";
 /// screen too, and a tap mapped for the other way up lands somewhere else.
 const DISPLAY_FRESH: Duration = Duration::from_secs(1);
 
-fn button_usage(b: Button) -> Option<u64> {
-    Some(match b {
+/// The consumer-page usage of a button the HID service presses. Back is not one: `back` reads the screen for the
+/// app's own back control, and a `button(Back)` that called it looped with `Device::back`'s default until the stack
+/// overflowed (the test iPhone, `press back` and `press hide-keyboard`, decision D267).
+fn button_usage(b: Button) -> Result<u64> {
+    Ok(match b {
         Button::Home => 0x40,
         Button::Lock => 0x30,
         Button::VolumeUp => 0xE9,
         Button::VolumeDown => 0xEA,
-        _ => return None,
+        _ => {
+            return Err(Error::Unsupported {
+                op: Op::Button,
+                reason: "iOS has no such button",
+            });
+        }
     })
 }
 
@@ -1000,15 +1009,7 @@ impl Device for CoreDevice {
     }
 
     async fn button(&self, b: Button) -> Result<()> {
-        let Some(code) = button_usage(b) else {
-            return match b {
-                Button::Back => self.back().await.map(|_| ()),
-                _ => Err(Error::Unsupported {
-                    op: Op::Button,
-                    reason: "iOS has no such button",
-                }),
-            };
-        };
+        let code = button_usage(b)?;
         let mut indigo = self.indigo.lock().await;
         let lost = |e| transport::classify(&self.info.id, &e);
         indigo
@@ -1020,6 +1021,39 @@ impl Device for CoreDevice {
             .send_button(HID_USAGE_PAGE_CONSUMER, code, ButtonState::Up)
             .await
             .map_err(lost)
+    }
+
+    async fn back(&self) -> Result<Option<&'static str>> {
+        let tree = self.tree().await?;
+        if tree.nodes.iter().any(|n| n.role == Role::Keyboard) {
+            return self.hide_keyboard().await;
+        }
+        match map::back_button(&tree) {
+            Some(at) => {
+                self.gesture(phonedriver_core::gesture::tap(at, 1, None))
+                    .await?;
+                Ok(Some("nav-button"))
+            }
+            None => {
+                self.gesture(map::back_swipe(self.display().screen()))
+                    .await?;
+                Ok(Some("edge-swipe"))
+            }
+        }
+    }
+
+    async fn hide_keyboard(&self) -> Result<Option<&'static str>> {
+        let screen = self.display().screen();
+        let Some(plan) = self
+            .read_elements(screen)
+            .await
+            .and_then(|reply| map::hide_keyboard_plan(&reply, screen))
+        else {
+            return Ok(None);
+        };
+        let (g, how) = plan.gesture();
+        self.gesture(g).await?;
+        Ok(Some(how))
     }
 
     async fn open_url(&self, _url: &Url, _app: Option<&AppId>) -> Result<Option<AppId>> {
@@ -1161,6 +1195,31 @@ async fn list_apps<R: ReadWrite>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_button_is_a_usage_or_unsupported_and_back_is_not_pressed_here() {
+        use Button::*;
+        for b in [
+            Home,
+            Back,
+            Recents,
+            Notifications,
+            Lock,
+            VolumeUp,
+            VolumeDown,
+            Fingerprint,
+            WrongFingerprint,
+            Landscape,
+            Portrait,
+        ] {
+            let pressed = button_usage(b);
+            assert_eq!(
+                pressed.is_ok(),
+                matches!(b, Home | Lock | VolumeUp | VolumeDown),
+                "{b:?}: {pressed:?}"
+            );
+        }
+    }
 
     #[test]
     fn a_read_that_failed_once_is_tried_again_soon_and_two_in_a_row_rest_the_service() {
