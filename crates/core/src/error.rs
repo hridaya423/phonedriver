@@ -268,6 +268,7 @@ pub enum UserAction {
     ApproveSystemPrompt {
         text: String,
     },
+    EnableUiAutomation,
 }
 
 impl UserAction {
@@ -319,6 +320,9 @@ impl UserAction {
             UserAction::ApproveSystemPrompt { text } => {
                 format!("The device shows a prompt only a person may answer: \"{text}\".")
             }
+            UserAction::EnableUiAutomation => {
+                "The runner started on the device and did not answer. After each restart, iOS asks for the device's passcode once (\"Enable UI Automation\") before XCTest may drive it; phonedriver never enters passcodes.".into()
+            }
         }
     }
 
@@ -360,6 +364,9 @@ impl UserAction {
             }
             UserAction::ApproveSystemPrompt { .. } => {
                 "Answer the prompt on the device, then retry."
+            }
+            UserAction::EnableUiAutomation => {
+                "Ask the device's owner to enter its passcode on the \"Enable UI Automation\" prompt, then retry the command. If the prompt is gone, retry and watch the device for it."
             }
         }
         .into()
@@ -1003,6 +1010,7 @@ mod tests {
             UserAction::RegisterDevice,
             UserAction::InstallRunner,
             UserAction::PairForWifi,
+            UserAction::EnableUiAutomation,
             UserAction::ApproveSystemPrompt {
                 text: "Use Face ID?".into(),
             },

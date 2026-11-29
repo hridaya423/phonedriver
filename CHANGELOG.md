@@ -4,6 +4,7 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 ## Unreleased
 
+- **A runner that waits on the iPhone's passcode says so** (D202): after a restart, iOS 27 asks for the device's passcode once ("Enable UI Automation") before XCTest may drive it. A runner left waiting on that prompt used to end in a 60 s timeout with the hint to raise `--timeout`; it now fails with `needs_user` and asks for the owner to enter the passcode. A device runner gets 180 s to start, as a Simulator's does.
 - **`set` on date wheels reports where the wheels stopped** (D189): the change line no longer shows a row the wheel passed on its last turn (`"24" → "2"` for a wheel that stopped at 1).
 - **Actions beside a looping animation settle on the iOS Simulator** (D201): proven live, 20 of 20 taps beside moving stripes settled in a median 966 ms and named the stripes in `animating:`; the iOS testbed gains a `loop` screen.
 - **The strip of unlabeled controls and `wait human` on the iOS Simulator** (D200): proven live with no change; the iOS testbed gains an `icons` screen of five unlabeled buttons.
