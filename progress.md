@@ -5459,3 +5459,12 @@ Phone: iPhone 13 Pro Max, iOS 27.0.1, `ios:00008110-001E04900239801E`, on the Ma
 - **The audit was partly wrong twice**: the fork's 3 s and 8 MB a copy were measured, by `simctl clone` on the quiet Mac mini (`docs/spikes/ios.md` F1: 3.3 s, 7.5 MB); the sentence now says that and adds the boot and the busy host's 36 to 54 s. The no-install tier's 124 ms was measured on Settings (20 reads, above in the `iphone` entry); the later 342 to 350 ms was the testbed's screen in another sitting, now beside it.
 - **Left alone, as the brief said**: `teach` on a phone, the late sheet, the `resume` sentences, `#id` on iOS beyond the changelog's two phrases, `SKILL.md` and `crates/cli/src/mcp.rs`.
 - **Command**: none to run; `git diff 4b10289f` holds no em dash on an added line.
+
+## 2026-11-29: three checks from the release audit, on the Honor X8
+
+Binary of the tree at `2537d1e7` (it has none of this evening's later fixes), CLI, `.context/v2/honor-audit/`.
+
+- **A `set` on the launcher after a daemon restart (seen once in round 2, cause not found): not reproduced.** 20 rounds of `press home`, `daemon stop`, `launch dev.phonedriver.testbed`, `set "Dark theme=on"` (then `off`, alternating). Every `launch` answered `ok launched phonedriver testbed · new screen` with the testbed in front and no `- waiting for device -`; every `set` left `{"ev":"toggle","on":true}` or `false` in the testbed's log. The cause of the one earlier sighting is still unknown.
+- **Android sliders after D213's shared `set_slider`: they land.** After `tap "Form"` (`ok scrolled right 3 times, then tapped @e85 "Form" · new screen`, the testbed still in front), `set "Volume=70%"`, `"Volume=20%"`, `"Brightness=90%"` and `"Volume=50%"` each answered `✓` and the testbed's log ended on 70, 20, the last step of Brightness and 50; `set "Brightness=30%"` on a slider at 30% and a second `set "Volume=50%"` answered `1 already` and logged nothing. Not run on the emulator.
+- **`doctor --device android:<serial>` prints the stop line on a phone**: `ok    stop android:<serial>   Volume Down twice on a phone stops the agent; \`phonedriver resume\` lets it go on`.
+- Seen on the way: each `set` above summarised itself as `no element changed` while its field line showed the change (D253, fixed after this binary was built). This phone uses the three-button bar, so the scroll that looks for a tab says nothing about gesture navigation.
