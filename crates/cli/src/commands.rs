@@ -4692,7 +4692,7 @@ pub(crate) fn show_action(result: &Value, json: bool) -> Result<String, Failure>
         return Ok(out);
     }
     if let Some(n) = r.unchanged_repeats {
-        out.push_str(&format!("\nhint: this action has changed nothing {n} times in a row, so repeating it will not help: `phonedriver screenshot` shows what is on screen, or act on another target"));
+        out.push_str(&format!("\nhint: this action has changed nothing {n} times in a row, so repeating it will not help: `phonedriver screenshot` shows what is on screen, `phonedriver why` saves the last 30 s for a person, or act on another target"));
     } else if r.nochange.is_some() {
     } else if r.settled
         && !r.changed
@@ -5621,7 +5621,7 @@ mod tests {
         assert_eq!(
             hints,
             [
-                "hint: this action has changed nothing 3 times in a row, so repeating it will not help: `phonedriver screenshot` shows what is on screen, or act on another target"
+                "hint: this action has changed nothing 3 times in a row, so repeating it will not help: `phonedriver screenshot` shows what is on screen, `phonedriver why` saves the last 30 s for a person, or act on another target"
             ],
             "{shown}"
         );

@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use base64::Engine;
-use phonedriver_core::device::VideoUnit;
+use phonedriver_core::device::{ClockSample, VideoUnit};
 use serde_json::{Value, json};
 use tokio::sync::{broadcast, watch};
 
@@ -35,6 +35,7 @@ struct Kept {
     bytes: usize,
     calls: VecDeque<Kept1>,
     frames: VecDeque<(Instant, f32)>,
+    clock: Option<watch::Receiver<Option<ClockSample>>>,
 }
 
 struct Kept1 {
@@ -85,6 +86,11 @@ impl Ring {
         }
     }
 
+    /// Where the device's clock is read, for the stream that `restart` began.
+    pub fn clock(&self, clock: watch::Receiver<Option<ClockSample>>) {
+        self.kept().clock = Some(clock);
+    }
+
     /// The changed area of a frame the settle read, in square points.
     pub fn frame(&self, area: f32) {
         self.frame_at(area, Instant::now());
@@ -117,8 +123,9 @@ impl Ring {
         self.kept().bytes
     }
 
-    /// What the ring holds now, with times in milliseconds since the Unix epoch.
-    pub fn export(&self) -> Value {
+    /// What the ring holds now, with times in milliseconds since the Unix epoch. `current` is when a request that
+    /// the device's stream catch up was made, if it did: no picture the screen showed before then is missing.
+    pub fn export(&self, current: Option<Instant>) -> Value {
         let now = Instant::now();
         let mut k = self.kept();
         k.trim(now);
@@ -128,6 +135,16 @@ impl Ring {
         let ms =
             |t: Instant| wall.saturating_sub(now.saturating_duration_since(t).as_millis() as u64);
         let b64 = |d: &[u8]| base64::engine::general_purpose::STANDARD.encode(d);
+        let got: Vec<u64> = k.units.iter().map(|(t, _)| ms(*t)).collect();
+        let pts: Vec<u64> = k.units.iter().map(|(_, u)| u.pts_us).collect();
+        let clock = k
+            .clock
+            .as_ref()
+            .and_then(|c| *c.borrow())
+            .map(|c| (ms(c.sent), c.device_us));
+        let timed = captured(&got, &pts, clock);
+        let at = timed.clone().unwrap_or_else(|| got.clone());
+        let until = current.map(|c| ms(c).saturating_sub(CAUGHT_UP_MS));
         let calls: Vec<Value> = k
             .calls
             .iter()
@@ -135,13 +152,19 @@ impl Ring {
                 let mut v = c.call.clone();
                 v["t0"] = json!(ms(c.began));
                 v["t1"] = json!(ms(c.ended));
+                if let Some(after) = left(&at, timed.is_some(), until, ms(c.ended)) {
+                    v["after"] = after;
+                }
                 v
             })
             .collect();
         let units: Vec<Value> = k
             .units
             .iter()
-            .map(|(t, u)| json!({"t": ms(*t), "pts": u.pts_us, "key": u.keyframe, "data": b64(&u.data)}))
+            .zip(at.iter().zip(&got))
+            .map(|((_, u), (t, got))| {
+                json!({"t": t, "got": got, "pts": u.pts_us, "key": u.keyframe, "data": b64(&u.data)})
+            })
             .collect();
         let frames: Vec<Value> = k
             .frames
@@ -158,10 +181,58 @@ impl Ring {
             "calls": calls,
             "frames": frames,
             "video": if units.is_empty() { Value::Null } else {
-                json!({"config": k.config.as_ref().map(|c| b64(&c.data)), "units": units})
+                json!({"config": k.config.as_ref().map(|c| b64(&c.data)), "units": units,
+                       "timed": timed.is_some(), "until": until})
             },
         })
     }
+}
+
+/// How far behind the screen the agent's encoder may be when it answers a catch-up request at once (`encodedUpTo` in
+/// `Video.java`): a picture shown this long before the request may still be on its way.
+const CAUGHT_UP_MS: u64 = 100;
+/// How far a picture's time may be from when it arrived before its stamps are taken to count another clock, as the
+/// agent judges its encoder's (`CLOCK_LIMIT_US` in `Video.java`).
+const CLOCK_LIMIT_MS: i64 = 60_000;
+
+/// When the device showed each unit, on the daemon's clock, in milliseconds: its `pts` (the device's clock when the
+/// screen showed it) moved by the offset that `clock` read (when a request was sent, the device's clock in its
+/// answer), and never after the unit arrived. The device read its clock after the request was sent, so a picture is
+/// placed at most one round trip early and never late. Observed on the API 37 emulator under load: every picture of
+/// a run arrived 555 to 772 ms after it was shown, so an offset taken from the video's own fastest picture placed
+/// them all that late. `None` without a reading, or when the stamps count another clock.
+fn captured(got: &[u64], pts: &[u64], clock: Option<(u64, u64)>) -> Option<Vec<u64>> {
+    let (sent, device_us) = clock?;
+    let offset = sent as i64 - (device_us / 1000) as i64;
+    let at: Vec<i64> = pts.iter().map(|p| (p / 1000) as i64 + offset).collect();
+    if at
+        .iter()
+        .zip(got)
+        .any(|(a, g)| (a - *g as i64).abs() > CLOCK_LIMIT_MS)
+    {
+        return None;
+    }
+    Some(
+        at.iter()
+            .zip(got)
+            .map(|(a, g)| (*a).clamp(0, *g as i64) as u64)
+            .collect(),
+    )
+}
+
+/// The picture of the screen a call left at `ended`: the last unit shown by then. When no later picture came and the
+/// stream is not known to have caught up past `ended`, the screen may have changed since, so the picture carries how
+/// much older it is than the call's end. Without the device's clock the units are placed by when they arrived, which
+/// can be seconds after the screen showed them, so the picture is marked as untimed.
+fn left(at: &[u64], timed: bool, until: Option<u64>, ended: u64) -> Option<Value> {
+    let unit = at.iter().rposition(|t| *t <= ended)?;
+    let mut after = json!({"unit": unit});
+    if !timed {
+        after["untimed"] = json!(true);
+    } else if unit + 1 == at.len() && until.is_none_or(|u| u < ended) {
+        after["older_ms"] = json!(ended - at[unit]);
+    }
+    Some(after)
 }
 
 impl Kept {
@@ -221,6 +292,7 @@ pub async fn keep_video(ring: Arc<Ring>, mut held: watch::Receiver<Held>) {
             continue;
         };
         ring.restart(&feed.start);
+        ring.clock(feed.clock.clone());
         loop {
             tokio::select! {
                 unit = feed.next.recv() => match unit {
@@ -411,7 +483,15 @@ impl Daemon {
             return Ok(json!({"device": id, "now": 0, "calls": [], "frames": [], "video": null}));
         };
         let device = handle.held.borrow().device.clone();
-        let mut out = handle.why.export();
+        let asked = Instant::now();
+        let current = match &device {
+            Some(d) => matches!(
+                tokio::time::timeout(LOOKUP_WAIT, d.stream_current()).await,
+                Ok(Some(Ok(())))
+            ),
+            None => false,
+        };
+        let mut out = handle.why.export(current.then_some(asked));
         let kept = out["calls"].as_array().cloned().unwrap_or_default();
         let last = kept
             .iter()
@@ -523,6 +603,56 @@ mod tests {
         assert_eq!(k.calls.len(), 1);
         assert_eq!(k.calls[0].call["n"], 2);
         assert_eq!(k.frames.len(), 1);
+    }
+
+    #[test]
+    fn pictures_are_placed_by_the_devices_clock_never_after_they_arrived() {
+        let t = 1_795_968_000_000;
+        let d = 2_000_000_000;
+        let got = [t + 772, t + 1_572, t + 1_675, t + 3_000];
+        let pts = [d, d + 800_000, d + 900_000, d + 3_500_000];
+        assert_eq!(
+            captured(&got, &pts, Some((t, d))),
+            Some(vec![t, t + 800, t + 900, t + 3_000])
+        );
+        assert_eq!(captured(&got, &pts, None), None);
+        assert_eq!(
+            captured(&got, &[0, 1, 2, 3], Some((t, d))),
+            None,
+            "stamps on another clock are not times"
+        );
+    }
+
+    #[test]
+    fn a_calls_picture_is_marked_older_only_when_nothing_after_it_is_known() {
+        let at = [1_000, 1_500, 2_000];
+        assert_eq!(left(&at, true, None, 1_700), Some(json!({"unit": 1})));
+        assert_eq!(
+            left(&at, true, None, 2_300),
+            Some(json!({"unit": 2, "older_ms": 300}))
+        );
+        assert_eq!(
+            left(&at, true, Some(2_400), 2_300),
+            Some(json!({"unit": 2}))
+        );
+        assert_eq!(left(&at, true, None, 900), None);
+        assert_eq!(
+            left(&at, false, None, 1_700),
+            Some(json!({"unit": 1, "untimed": true}))
+        );
+    }
+
+    #[test]
+    fn the_app_under_test_is_the_one_that_crashed_not_the_launcher_left_in_front() {
+        let testbed = json!({"id": "dev.phonedriver.testbed", "name": "phonedriver testbed"});
+        let launcher = json!({"id": "com.google.android.apps.nexuslauncher"});
+        let calls = [
+            json!({"screen": {"app": testbed}}),
+            json!({"crashed": {"app": "dev.phonedriver.testbed", "what": "x"}, "screen": {"app": launcher}}),
+            json!({"screen": {"app": launcher}}),
+            json!({"screen": {"app": launcher}}),
+        ];
+        assert_eq!(under_test(&calls), testbed);
     }
 
     #[test]

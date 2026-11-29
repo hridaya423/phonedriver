@@ -201,3 +201,79 @@ async fn why_answers_while_another_device_hangs_where_it_waited_250_s_on_the_emu
     assert_eq!(kept["calls"].as_array().unwrap().len(), 1, "{kept}");
     assert!(asked.elapsed() < std::time::Duration::from_secs(3));
 }
+
+fn shown_at(config: bool, keyframe: bool, data: &[u8], pts_us: u64) -> VideoUnit {
+    VideoUnit {
+        pts_us,
+        config,
+        keyframe,
+        data: data.to_vec(),
+    }
+}
+
+/// A tap whose screen the device showed 20 ms before the reply, with the picture reaching the daemon 300 ms after
+/// it, as the API 37 emulator's encoder sent it under load, and the device's clock read when the first picture came.
+/// Returns the `why` after that picture and the tap's end.
+async fn picture_after_the_reply(fake: &Arc<FakeDevice>, s: &crate::watch::Served) -> (Value, u64) {
+    s.daemon.call("agent", "snapshot", json!({})).await.unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    let pts = 5_000_000;
+    let read = std::time::Instant::now();
+    fake.set_video_clock(phonedriver_core::device::ClockSample {
+        sent: read,
+        received: read,
+        device_us: pts,
+    });
+    fake.send_video(shown_at(true, false, &[0, 0, 0, 1, 0x67, 1], pts));
+    fake.send_video(shown_at(false, true, &[0, 0, 0, 1, 0x65, 1], pts));
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    s.daemon
+        .call("agent", "act", crate::watch::tap("Two"))
+        .await
+        .unwrap();
+    let before = why(s).await;
+    let key_at = before["video"]["units"][0]["t"].as_u64().unwrap();
+    let t1 = before["calls"][1]["t1"].as_u64().unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    fake.send_video(shown_at(
+        false,
+        false,
+        &[0, 0, 0, 1, 0x41, 2],
+        pts + (t1 - 20 - key_at) * 1000,
+    ));
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    (why(s).await, t1)
+}
+
+#[tokio::test]
+async fn a_steps_picture_is_the_screen_it_left_though_the_video_reached_the_daemon_after_its_reply()
+{
+    let fake = Arc::new(FakeDevice::new(vec![tree(&["One", "Two"])]).streaming());
+    let s = served(fake.clone()).await;
+    let (kept, t1) = picture_after_the_reply(&fake, &s).await;
+    let units = kept["video"]["units"].as_array().unwrap();
+    assert_eq!(units.len(), 2, "{kept}");
+    let placed = units[1]["t"].as_u64().unwrap();
+    assert!(
+        placed <= t1 && placed + 25 >= t1,
+        "the tap's picture is placed at {placed}, the reply at {t1}"
+    );
+    let tap = &kept["calls"][1];
+    assert_eq!(tap["after"]["unit"], 1, "{tap}");
+    let older = tap["after"]["older_ms"].as_u64().unwrap_or(0);
+    assert!(
+        (15..=25).contains(&older),
+        "nothing came after the picture and the stream was never caught up, so it is marked as 20 ms older than the reply: {tap}"
+    );
+}
+
+#[tokio::test]
+async fn a_steps_picture_is_not_marked_once_the_stream_has_caught_up_past_its_end() {
+    let fake = Arc::new(FakeDevice::new(vec![tree(&["One", "Two"])]).streaming());
+    fake.hold_frames(Vec::new());
+    let s = served(fake.clone()).await;
+    let (kept, _) = picture_after_the_reply(&fake, &s).await;
+    let tap = &kept["calls"][1];
+    assert_eq!(tap["after"], json!({"unit": 1}), "{tap}");
+    assert!(kept["video"]["until"].as_u64().unwrap() >= tap["t1"].as_u64().unwrap());
+}
