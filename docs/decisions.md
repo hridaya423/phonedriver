@@ -4014,7 +4014,7 @@ Typed text stays a count (`type 15 characters into "Email"`), as in the traces (
 
 **Evidence.** `map::tests::a_tap_holds_the_finger_down_long_enough_for_a_switch_to_take_it` failed first (`left: [Number(0), Number(80)] right: [Number(30), Number(110)]`). Live on the phone after the change: 10 taps on `Email me`, 10 `switch "Email me"` changes in the replies and 10 alternating `{"ev": "form", "field": "email"}` lines in the testbed's log; each touch now lasts 33 ms; `set` on the form's six fields passed.
 
-**Limits.** A double tap's taps are 80 ms apart from press to press, so the gap between them is now 50 ms. No double-tap target was tried on the phone.
+**Limits.** A double tap's taps are 80 ms apart from press to press, so the gap between them is now 50 ms. On the phone the testbed logged the second press 33 to 34 ms after the first (XCTest started it as the first lifted); iOS took 10 of 10 as a double tap (a word selected and `Copy` offered; a single tap offered none). A long press (800 ms held) and a swipe (408 ms, 33 moves) are not touched by this change.
 
 ## D252. The no-install tier asks for the app list as `devicectl` does, in a stream (2026-11-29)
 
