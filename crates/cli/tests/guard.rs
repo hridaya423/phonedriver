@@ -810,8 +810,132 @@ on_both_protocols!(
     a_client_that_cannot_ask_gets_the_question_for_a_swipe_too,
     autonomous_holds_for_a_batch_and_a_then_chain,
     empty_text_clears_the_field_on_either_protocol,
-    a_malformed_argument_is_named_without_its_value
+    a_malformed_argument_is_named_without_its_value,
+    a_client_that_cannot_ask_is_answered_from_the_page_and_the_tap_runs,
+    declining_on_the_page_taps_nothing_and_the_reply_does_not_hold_the_question,
+    a_held_batch_step_is_answered_from_the_page_and_the_batch_goes_on,
+    a_page_that_closes_before_it_answers_leaves_the_question_to_the_chat
 );
+
+async fn open_page(m: &Mcp2) -> Client {
+    let mut page = Client::connect_to(&m.rig.socket, "page").await.unwrap();
+    page.call("watch", json!({})).await.unwrap();
+    page
+}
+
+async fn question(page: &mut Client) -> Value {
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        loop {
+            let e = page.event().await.unwrap();
+            if e["kind"] == "approval" {
+                return e;
+            }
+        }
+    })
+    .await
+    .expect("the page was shown no question in 10 s")
+}
+
+async fn a_client_that_cannot_ask_is_answered_from_the_page_and_the_tap_runs(v: ProtocolVersion) {
+    let m = mcp(None, v).await;
+    let mut page = open_page(&m).await;
+    let (r, ()) = tokio::join!(m.tap(json!({"target": "Place order"})), async {
+        let q = question(&mut page).await;
+        assert_eq!(q["label"], PLACE_ORDER, "{q}");
+        assert_eq!(q["category"], "payment");
+        assert!(q["why"].as_str().unwrap().contains("spends money"), "{q}");
+        assert!(q["details"].to_string().contains("Total $34.10"), "{q}");
+        assert_eq!(q["device"], "fake:1");
+        let said = page
+            .call("approval_answer", json!({"id": q["id"], "allow": true}))
+            .await
+            .unwrap();
+        assert_eq!(said["answered"], true);
+    });
+    assert_ne!(r.is_error, Some(true), "{r:?}");
+    let t = text(&r);
+    for question in [
+        "spends money",
+        "Needs the human",
+        "Your agent wants",
+        "Category:",
+    ] {
+        assert!(
+            !t.contains(question),
+            "the model was shown `{question}`: {t}"
+        );
+    }
+    assert_eq!(m.rig.gestures(), 1);
+}
+
+async fn declining_on_the_page_taps_nothing_and_the_reply_does_not_hold_the_question(
+    v: ProtocolVersion,
+) {
+    let m = mcp(None, v).await;
+    let mut page = open_page(&m).await;
+    let (r, ()) = tokio::join!(m.tap(json!({"target": "Place order"})), async {
+        let q = question(&mut page).await;
+        page.call("approval_answer", json!({"id": q["id"], "allow": false}))
+            .await
+            .unwrap();
+    });
+    let t = text(&r);
+    assert!(t.contains("The human declined"), "{t}");
+    for question in [
+        "Total $34.10",
+        "spends money",
+        "Category:",
+        PLACE_ORDER,
+        "autonomous",
+    ] {
+        assert!(
+            !t.contains(question),
+            "the model was shown `{question}`: {t}"
+        );
+    }
+    assert_eq!(m.rig.gestures(), 0);
+}
+
+async fn a_held_batch_step_is_answered_from_the_page_and_the_batch_goes_on(v: ProtocolVersion) {
+    let m = mcp(None, v).await;
+    let mut page = open_page(&m).await;
+    let (r, ()) = tokio::join!(m.batch(vec![step("Back"), step("Place order")]), async {
+        let q = question(&mut page).await;
+        page.call("approval_answer", json!({"id": q["id"], "allow": true}))
+            .await
+            .unwrap();
+    });
+    assert_ne!(r.is_error, Some(true), "{r:?}");
+    assert_eq!(m.rig.gestures(), 2, "{}", text(&r));
+    assert!(!text(&r).contains("Category:"), "{}", text(&r));
+}
+
+async fn a_page_that_closes_before_it_answers_leaves_the_question_to_the_chat(v: ProtocolVersion) {
+    let m = mcp(None, v).await;
+    let mut page = open_page(&m).await;
+    let (r, ()) = tokio::join!(m.tap(json!({"target": "Place order"})), async {
+        question(&mut page).await;
+        drop(page);
+    });
+    let t = text(&r);
+    assert!(
+        t.contains("Needs the human's approval; nothing was tapped"),
+        "{t}"
+    );
+    assert!(t.contains("autonomous: true"), "{t}");
+    assert_eq!(m.rig.gestures(), 0);
+}
+
+#[tokio::test]
+async fn nothing_but_an_open_question_can_be_answered_and_each_only_once() {
+    let rig = rig().await;
+    let mut c = Client::connect_to(&rig.socket, "page").await.unwrap();
+    let said = c
+        .call("approval_answer", json!({"id": "00ff", "allow": true}))
+        .await
+        .unwrap();
+    assert_eq!(said["answered"], false);
+}
 
 #[allow(dead_code)]
 const _: &[u8] = PNG;

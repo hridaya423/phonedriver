@@ -1,0 +1,498 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>phonedriver live</title>
+<style>
+:root {
+  --bg: #f6f6f4;
+  --surface: #ffffff;
+  --ink: #1b1c1a;
+  --ink-soft: #5d605a;
+  --line: #deded8;
+  --accent: #0b7a56;
+  --accent-ink: #ffffff;
+  --warn: #a35a00;
+  --bad: #b3261e;
+  --font: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --gutter: 16px;
+  --gap: 16px;
+  --radius: 10px;
+  --card-min: 300px;
+  --screen-w: 180px;
+  --text: 15px;
+  --small: 13px;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #111210;
+    --surface: #1a1c19;
+    --ink: #ecede8;
+    --ink-soft: #9a9d95;
+    --line: #2d302b;
+    --accent: #3ddc97;
+    --accent-ink: #06210f;
+    --warn: #f0b45c;
+    --bad: #ff8a80;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #111210;
+  --surface: #1a1c19;
+  --ink: #ecede8;
+  --ink-soft: #9a9d95;
+  --line: #2d302b;
+  --accent: #3ddc97;
+  --accent-ink: #06210f;
+  --warn: #f0b45c;
+  --bad: #ff8a80;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font: var(--text)/1.45 var(--font);
+}
+header {
+  display: flex;
+  align-items: baseline;
+  gap: var(--gap);
+  padding: 14px var(--gutter);
+  border-bottom: 1px solid var(--line);
+}
+header h1 { margin: 0; font-size: 16px; font-weight: 600; }
+#status { color: var(--ink-soft); font-size: var(--small); }
+#status[data-state="live"]::before { content: "● "; color: var(--accent); }
+#status[data-state="lost"]::before { content: "● "; color: var(--bad); }
+main { padding: var(--gutter); }
+#wall {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(var(--card-min), 1fr));
+  gap: var(--gap);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.device {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 14px;
+  display: grid;
+  gap: 10px;
+  align-content: start;
+}
+.device h2 { margin: 0; font-size: var(--text); font-weight: 600; }
+.device .meta { margin: 0; color: var(--ink-soft); font-size: var(--small); }
+.screen { margin: 0; display: grid; justify-items: center; gap: 6px; }
+.screen canvas {
+  width: var(--screen-w);
+  max-width: 100%;
+  height: auto;
+  aspect-ratio: 9 / 19.5;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: calc(var(--radius) * 1.5);
+}
+.screen canvas[data-shown="true"] { aspect-ratio: auto; }
+.screen figcaption { color: var(--ink-soft); font-size: var(--small); }
+button {
+  font: inherit;
+  color: var(--accent-ink);
+  background: var(--accent);
+  border: 0;
+  border-radius: 8px;
+  padding: 6px 12px;
+  cursor: pointer;
+}
+.ask {
+  margin: 0;
+  padding: 10px 12px;
+  border: 2px solid var(--accent);
+  border-radius: 8px;
+  display: grid;
+  gap: 6px;
+}
+.ask h3 { margin: 0; font-size: var(--text); }
+.ask p { margin: 0; font-size: var(--small); color: var(--ink-soft); }
+.ask ul { margin: 0; padding-left: 18px; font-size: var(--small); }
+.ask .buttons { display: flex; gap: 8px; }
+button.quiet { color: var(--ink); background: transparent; border: 1px solid var(--line); }
+.needs {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--warn);
+  color: var(--warn);
+  font-size: var(--small);
+}
+.run { margin: 0; padding: 0; list-style: none; display: grid; gap: 6px; max-height: 320px; overflow-y: auto; }
+.run li { display: grid; grid-template-columns: auto 1fr auto; gap: 2px 8px; font-size: var(--small); }
+.run time { color: var(--ink-soft); font-family: var(--mono); }
+.run .lines { font-family: var(--mono); overflow-wrap: anywhere; }
+.run li[data-state="pending"] .lines { color: var(--ink-soft); }
+.run li[data-state="failed"] .lines { color: var(--bad); }
+.run .took { color: var(--ink-soft); font-family: var(--mono); }
+.empty { max-width: 56ch; color: var(--ink-soft); }
+.empty h2 { color: var(--ink); font-size: 18px; margin: 0 0 8px; }
+.empty code { font-family: var(--mono); font-size: 0.95em; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+@media (max-width: 480px) {
+  :root { --card-min: 100%; }
+}
+</style>
+</head>
+<body>
+<header>
+  <h1>phonedriver live</h1>
+  <span id="status" role="status">connecting</span>
+</header>
+<main>
+  <ul id="wall" aria-label="Phones"></ul>
+  <section id="empty" class="empty" hidden>
+    <h2>No phone is connected</h2>
+    <p>Connect a device or start an emulator; <code>phonedriver doctor</code> says what is missing (adb, USB debugging, a dropped tunnel). <code>phonedriver boot</code> lists the emulators on this machine.</p>
+  </section>
+  <section id="nokey" class="empty" hidden>
+    <h2>This page needs its key</h2>
+    <p>Open the address <code>phonedriver live</code> printed in your terminal. It ends in <code>#k=</code> and a key that only that terminal shows.</p>
+  </section>
+</main>
+<script>
+"use strict";
+const wall = document.getElementById("wall");
+const status = document.getElementById("status");
+const empty = document.getElementById("empty");
+const nokey = document.getElementById("nokey");
+const cards = new Map();
+const calls = new Map();
+let opened = false;
+
+function setStatus(state, text) {
+  status.dataset.state = state;
+  status.textContent = text;
+}
+
+function clock(t) {
+  return new Date(t).toLocaleTimeString([], { hour12: false });
+}
+
+function card(id) {
+  let c = cards.get(id);
+  if (c) return c;
+  const li = document.createElement("li");
+  li.className = "device";
+  li.dataset.device = id;
+  const h = document.createElement("h2");
+  const meta = document.createElement("p");
+  meta.className = "meta";
+  const needs = document.createElement("p");
+  needs.className = "needs";
+  needs.hidden = true;
+  const run = document.createElement("ol");
+  run.className = "run";
+  run.setAttribute("aria-label", "What the agent did");
+  const figure = document.createElement("figure");
+  figure.className = "screen";
+  const canvas = document.createElement("canvas");
+  canvas.width = 360;
+  canvas.height = 780;
+  canvas.setAttribute("aria-label", "The phone's screen");
+  const caption = document.createElement("figcaption");
+  const show = document.createElement("button");
+  show.type = "button";
+  show.textContent = "Show screen";
+  show.hidden = true;
+  show.onclick = () => view(id, true);
+  figure.append(canvas, caption, show);
+  const asks = document.createElement("div");
+  asks.setAttribute("role", "group");
+  asks.setAttribute("aria-label", "Questions for you");
+  li.append(h, meta, asks, figure, needs, run);
+  wall.append(li);
+  c = { li, h, meta, needs, run, canvas, caption, show, asks, viewing: false };
+  cards.set(id, c);
+  return c;
+}
+
+function devices(list) {
+  const seen = new Set();
+  for (const d of list) {
+    seen.add(d.id);
+    const c = card(d.id);
+    c.li.dataset.gone = "false";
+    c.h.textContent = d.model;
+    const lease = d.leased_by ? "held by " + d.leased_by : "free";
+    c.meta.textContent = [d.id, d.os, lease].filter(Boolean).join(" · ");
+    if (d.connected && !c.viewing) view(d.id, false);
+    c.show.hidden = c.viewing || d.connected === true;
+    if (!c.viewing && !d.connected) c.caption.textContent = "Not connected to this phone";
+  }
+  for (const [id, c] of cards) {
+    if (!seen.has(id)) {
+      c.li.dataset.gone = "true";
+      c.meta.textContent = id + " · disconnected";
+    }
+  }
+  empty.hidden = list.length > 0 || cards.size > 0;
+  nokey.hidden = true;
+}
+
+function action(e) {
+  const c = card(e.device || "");
+  if (!e.device) {
+    c.h.textContent = "Calls before a phone was chosen";
+    c.meta.textContent = "";
+  }
+  empty.hidden = true;
+  if (e.phase === "start") {
+    const li = document.createElement("li");
+    li.dataset.state = "pending";
+    const time = document.createElement("time");
+    time.textContent = clock(e.t);
+    const lines = document.createElement("span");
+    lines.className = "lines";
+    lines.textContent = e.what;
+    li.append(time, lines);
+    c.run.append(li);
+    calls.set(e.n, { li, lines });
+    c.run.scrollTop = c.run.scrollHeight;
+    return;
+  }
+  let call = calls.get(e.n);
+  if (!call) {
+    const li = document.createElement("li");
+    const time = document.createElement("time");
+    time.textContent = clock(e.t);
+    const lines = document.createElement("span");
+    lines.className = "lines";
+    li.append(time, lines);
+    c.run.append(li);
+    call = { li, lines };
+  }
+  calls.delete(e.n);
+  call.li.dataset.state = e.ok ? "done" : "failed";
+  call.lines.textContent = e.lines.join("\n");
+  call.lines.style.whiteSpace = "pre-wrap";
+  const took = document.createElement("span");
+  took.className = "took";
+  took.textContent = e.ms + " ms";
+  call.li.append(took);
+  c.run.scrollTop = c.run.scrollHeight;
+}
+
+function onEvent(e) {
+  if (e.kind === "devices") devices(e.devices);
+  else if (e.kind === "action") action(e);
+  else if (e.kind === "needs_user") {
+    const c = card(e.device || "");
+    c.needs.hidden = false;
+    c.needs.textContent = "Needs you: " + e.message;
+  } else if (e.kind === "approval") {
+    ask(e);
+  } else if (e.kind === "approval_closed") {
+    const box = document.querySelector('[data-ask="' + e.id + '"]');
+    if (box) box.remove();
+  } else if (e.kind === "screen") {
+    const c = card(e.device);
+    if (e.state === "streaming") screens.set(e.no, { card: c, decoder: null, config: null });
+    else {
+      c.viewing = false;
+      c.caption.textContent = e.state === "error" ? e.message : "The screen stopped";
+      c.show.hidden = false;
+    }
+  } else if (e.kind === "daemon_gone") {
+    setStatus("lost", "the daemon stopped");
+  }
+}
+
+function ask(e) {
+  const c = card(e.device || "");
+  if (c.asks.querySelector('[data-ask="' + e.id + '"]')) return;
+  const box = document.createElement("section");
+  box.className = "ask";
+  box.dataset.ask = e.id;
+  box.setAttribute("role", "alertdialog");
+  const h = document.createElement("h3");
+  h.textContent = 'Tap "' + e.label + '"' + (e.app ? " in " + e.app : "") + "?";
+  const why = document.createElement("p");
+  why.textContent = "The agent asks to do this. It " + e.why + ".";
+  const list = document.createElement("ul");
+  for (const d of e.details || []) {
+    const li = document.createElement("li");
+    li.textContent = d;
+    list.append(li);
+  }
+  const buttons = document.createElement("div");
+  buttons.className = "buttons";
+  const answer = (allow) => {
+    socket.send(JSON.stringify({ op: "answer", id: e.id, allow }));
+    box.querySelectorAll("button").forEach((b) => (b.disabled = true));
+  };
+  const allow = document.createElement("button");
+  allow.type = "button";
+  allow.textContent = "Allow";
+  allow.onclick = () => answer(true);
+  const decline = document.createElement("button");
+  decline.type = "button";
+  decline.className = "quiet";
+  decline.textContent = "Decline";
+  decline.onclick = () => answer(false);
+  buttons.append(allow, decline);
+  box.append(h, why, list, buttons);
+  c.asks.append(box);
+  empty.hidden = true;
+  allow.focus();
+}
+
+let socket = null;
+const screens = new Map();
+
+function view(id, attach) {
+  const c = card(id);
+  if (!socket || socket.readyState !== 1) return;
+  c.viewing = true;
+  c.show.hidden = true;
+  c.caption.textContent = "Connecting to the screen";
+  socket.send(JSON.stringify({ op: "view", device: id, attach }));
+}
+
+function codecOf(unit) {
+  for (let i = 0; i + 4 < unit.length; i++) {
+    if (unit[i] === 0 && unit[i + 1] === 0 && (unit[i + 2] === 1 || (unit[i + 2] === 0 && unit[i + 3] === 1))) {
+      const at = i + (unit[i + 2] === 1 ? 3 : 4);
+      if ((unit[at] & 31) === 7) {
+        const hex = (n) => n.toString(16).padStart(2, "0");
+        return "avc1." + hex(unit[at + 1]) + hex(unit[at + 2]) + hex(unit[at + 3]);
+      }
+    }
+  }
+  return "avc1.640028";
+}
+
+function screenOf(no) {
+  return screens.get(no);
+}
+
+function drawn(sc, frame) {
+  const canvas = sc.card.canvas;
+  if (canvas.width !== frame.displayWidth || canvas.height !== frame.displayHeight) {
+    canvas.width = frame.displayWidth;
+    canvas.height = frame.displayHeight;
+  }
+  canvas.dataset.shown = "true";
+  canvas.getContext("2d").drawImage(frame, 0, 0);
+  sc.card.caption.textContent = "";
+}
+
+function decode(sc, flags, pts, data) {
+  if (flags & 8 || flags & 16) {
+    createImageBitmap(new Blob([data], { type: flags & 8 ? "image/jpeg" : "image/png" })).then((bitmap) => {
+      drawn(sc, { displayWidth: bitmap.width, displayHeight: bitmap.height });
+      sc.card.canvas.getContext("2d").drawImage(bitmap, 0, 0);
+      bitmap.close();
+    });
+    return;
+  }
+  if (typeof VideoDecoder === "undefined") {
+    sc.card.caption.textContent = "This browser cannot decode the phone's video";
+    return;
+  }
+  if (flags & 4) {
+    if (sc.decoder && sc.decoder.state !== "closed") sc.decoder.close();
+    sc.decoder = null;
+    sc.config = null;
+  }
+  if (flags & 2) {
+    sc.config = data;
+    return;
+  }
+  if (!sc.decoder) {
+    if (!(flags & 1) || !sc.config) return;
+    sc.decoder = new VideoDecoder({
+      output: (frame) => {
+        drawn(sc, frame);
+        frame.close();
+      },
+      error: () => {
+        sc.decoder = null;
+      },
+    });
+    sc.decoder.configure({
+      codec: codecOf(sc.config),
+      avc: { format: "annexb" },
+      optimizeForLatency: true,
+    });
+  }
+  if (sc.decoder.state !== "configured") return;
+  let chunk = data;
+  if (flags & 1) {
+    chunk = new Uint8Array(sc.config.length + data.length);
+    chunk.set(sc.config, 0);
+    chunk.set(data, sc.config.length);
+  }
+  sc.decoder.decode(new EncodedVideoChunk({ type: flags & 1 ? "key" : "delta", timestamp: pts, data: chunk }));
+}
+
+function onBinary(buffer) {
+  const bytes = new Uint8Array(buffer);
+  const sc = screenOf(bytes[1]);
+  if (!sc || bytes.length < 10) return;
+  const pts = Number(new DataView(buffer).getBigUint64(2));
+  decode(sc, bytes[0], pts, bytes.subarray(10));
+}
+
+function open(token) {
+  const ws = new WebSocket("ws://" + location.host + "/ws?t=" + token);
+  ws.binaryType = "arraybuffer";
+  socket = ws;
+  for (const c of cards.values()) c.viewing = false;
+  ws.onopen = () => {
+    opened = true;
+    setStatus("live", "live");
+  };
+  ws.onmessage = (m) => (typeof m.data === "string" ? onEvent(JSON.parse(m.data)) : onBinary(m.data));
+  ws.onclose = () => {
+    if (!opened) {
+      sessionStorage.removeItem("pd-token");
+      nokey.hidden = false;
+      setStatus("lost", "not connected");
+      return;
+    }
+    setStatus("lost", "reconnecting");
+    setTimeout(() => open(token), 1000);
+  };
+}
+
+async function start() {
+  let token = sessionStorage.getItem("pd-token");
+  const given = /[#&]k=([0-9a-f]+)/.exec(location.hash);
+  if (given) {
+    history.replaceState(null, "", location.pathname);
+    try {
+      const r = await fetch("/session", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ key: given[1] }),
+      });
+      if (r.ok) {
+        token = (await r.json()).token;
+        sessionStorage.setItem("pd-token", token);
+      }
+    } catch (_) {}
+  }
+  if (!token) {
+    nokey.hidden = false;
+    setStatus("lost", "no key");
+    return;
+  }
+  open(token);
+}
+start();
+</script>
+</body>
+</html>

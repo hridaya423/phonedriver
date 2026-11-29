@@ -1640,6 +1640,8 @@ An outside review of 0.1.6 (advisories GHSA-522g-rv3m-hm5j and GHSA-g453-82w6-qq
 
 **Reopen if.** A login flow needs a replayed secret in a field that is neither a password nor a code field and the opt-in is too broad; masking a reformatted value hides something an agent needed to read; the socket folder check refuses a setup that is safe (a shared folder with ACLs).
 
+**Amended 2026-11-28 (D168).** The daemon still has no network listener. `phonedriver live` is a client of the daemon that listens on 127.0.0.1 while a person has asked for it; D168 states what it checks.
+
 ## D106. Only the host that started the iOS runner drives it, the Wi-Fi pairing checks the device, and off a Mac the runner goes through the tunnel (2026-11-21, GHSA-jg7g-xh43-x972, GHSA-mfp4-j74c-44xh)
 
 **Choice.**
@@ -2831,3 +2833,74 @@ See D165: the step is saved and replayed as `wait human`; no terminal stops the 
 **Limits.** A `set` saved on a form whose fields moved is found again by text, as any step is. A slider saved as `50%` is dragged again on replay and read back, not replayed as the same drag.
 
 **Evidence.** `progress.md`, 2026-11-28.
+
+## D167. The daemon pushes what happens to a connection that asks, and never waits for it (2026-11-28)
+
+**Question.** `phonedriver live` (D168) shows a person what an agent does to a phone. The daemon answers one request at a time on each connection. How does it tell a page what happens?
+
+**Choice.** A connection that sends `watch` gets the device list as its reply and then notifications, `{"method": "watch", "params": {"kind": ...}}`, until it closes (`docs/protocol.md`, Watch). The kinds are `action` (a start and an end for each call that acts on a device: its number, session, device, a short `what`, then `ok`, the lines the agent received, the time in ms and where a tap landed), `devices` (the list changed: a device came or went, a lease was taken or ended), `needs_user` (a call came back needing the person) and `lagged`. The events go through one bounded broadcast channel (256) that the call path writes to without waiting, and only when a watcher is connected. A watcher that reads too slowly loses the oldest events, is told how many (`lagged`) and is sent the device list again; a watcher that never reads fills its own socket and blocks nothing but its own connection's task. The device list is polled for a watcher every 500 ms, not pushed by the actors, so nothing in `actor.rs` knows a watcher exists.
+
+**Why.** The rule from the brief: a slow or dead page never delays a tap. A bounded broadcast channel is the structure in which a sender cannot wait. Reading the list on a timer, and the call's own result in `Daemon::call`, cost no change in the action path. A call's lines are made from the reply after its secrets are masked (D70), and the `what` from the request as a trace keeps it (typed text is a length) with the remembered secrets masked, so a typed secret is as hidden here as in a trace.
+
+**Evidence.** `--test watch`: a watcher is told each action's start and end with the line the agent got; a failed call is told with its error and hint; 3,000 calls with a watcher that never reads finish and cost the same per call as without one; a watcher 600 events behind is told it lagged and gets the list; a lease taken and released is told; no event is made when nobody watches. The secret property (`--test secret_property`) reads the watcher's events after every call; it passes, and fails with `the reply holds the secret` when the `what` line is not masked (a tap whose target text is a remembered secret).
+
+**Limits.** Events carry text from the screen (labels the agent tapped, the summary lines), as the agent's own replies do: whoever is watching sees what the agent sees. The list is read every 500 ms while anyone watches, so a device that appears is shown up to half a second later. A call that never ends has a start and no end.
+
+**Reopen if.** A page misses an event it needed (add it to the channel, not the actor), or the poll costs a measurable amount on a daemon with many devices.
+
+## D168. `phonedriver live` listens on 127.0.0.1 only while it runs, and lets in only the page that holds its key (2026-11-28)
+
+**Question.** A person watches a phone in a browser. That needs a listener, which D9 and D105 said the product does not have. What may it be?
+
+**Choice.** `phonedriver live` (a verb of the CLI, not the daemon) binds `127.0.0.1` and no other address, on a port the system picks or `--port` gives, and prints `live at http://127.0.0.1:<port>/#k=<key>`. The key is 128 random bits from the operating system, new for each run, printed on the terminal that started it and nowhere else. The server speaks HTTP/1.1 and WebSocket, written for this on tokio (`live/mod.rs`, `live/ws.rs`; `sha1` for the handshake's accept key is the one new dependency, `getrandom` was already in the tree). The page is one HTML file in the binary.
+
+The threat model, in five lines:
+
+1. **Another account on this machine** can open the port. Without the key it gets a page that has no data and is refused (401) everywhere else; the key is 128 random bits, compared in constant time.
+2. **A web page in the person's browser** can send requests to the port but cannot read the key (it is in the address's fragment, which the browser never sends) and cannot read a reply (no CORS headers are sent). `POST /session` and `/ws` need an `Origin` equal to the page's own (403 otherwise), so a foreign page cannot get a session or open a stream.
+3. **DNS rebinding** makes a foreign name resolve to 127.0.0.1. Every request must have `Host: 127.0.0.1:<port>`; any other host, none, or `localhost` is refused (421) before anything is read.
+4. **The key leaks** (a screenshot of the terminal, shell history). It lasts for this run only, and ends with Ctrl-C. A person who shared it should stop `live`.
+5. **The page makes no request to another origin.** Its script and style are inline in the binary, a Content-Security-Policy of `default-src 'none'` with `connect-src 'self'` says so to the browser, and `Referrer-Policy: no-referrer`, `Cache-Control: no-store` and `nosniff` are on every reply. The page puts everything it was told on the screen with `textContent`.
+
+The page trades the key for a session: it sends `POST /session` with `{"key"}`, is given a random token, removes the key from the address bar, and opens `/ws?t=<token>`. A token is not a cookie, so no request a foreign page makes carries it by itself. Tokens last as long as `live` does. `GET /` returns the static page with no key, because a browser cannot send the fragment; it holds no data. The server only handles `/`, `/session` and `/ws`, and refuses a head over 8 KiB and a body over 1 KiB.
+
+**Why.** The page must be reachable by a browser, and a browser can be made to talk to loopback by any site it visits; each line above is the check against one such path, and each is a test (`--test live`, with the checks switched off the tests fail). A fragment and a token, not a cookie, because the browser sends cookies on a cross-site request (a form post, a WebSocket) without being asked. No `localhost`, because that name is the one a rebinding site is most likely to be able to resolve to a second address.
+
+**Server.** Hand-written, about 450 lines with `ws.rs`, against `hyper` or `axum` with `tokio-tungstenite`: the server answers three paths and one upgrade, and the large crates would add several dependencies for it. Release binary on Windows (`cargo build --release -p phonedriver`, win-pc): 25,538,560 bytes at `main` 03b865de, 26,148,864 with the server, the page, `sha1` and the video feed (D169): +610,304 bytes, 2.4%.
+
+**Limits.** Anyone who has the key can answer an approval and take a phone over (D170, D171): it is the person's. The server speaks plain HTTP: loopback traffic does not leave the machine. A browser extension that can read pages can read the page. `live` does not stop the daemon, and a second `live` has its own key. The page works in a browser that has `WebSocket` and, for the screen (D169), `VideoDecoder`.
+
+**Reopen if.** A person needs to watch from another machine (an ssh tunnel to the port works today: the `Host` must be the same, so the same port), or a browser blocks a loopback page for a reason these checks cause.
+
+## D169. The page decodes the phone's own H.264 stream, and a phone with no stream is shown as a picture a second (2026-11-28)
+
+**Question.** How does the screen reach the page, at what delay, and without costing the agent anything?
+
+**Choice.** An Android device already has an H.264 stream from the agent (architecture 8). `Device::video()` gives a watcher a `VideoFeed`: the parameter sets and every unit since the last keyframe, which decode to the picture on screen now, and a broadcast of the units after. `VideoStream` keeps that in the reader that already runs for the recording (D59) and sends each unit to the channel only while a feed is open. The daemon's `video` method (`docs/protocol.md`, Video) turns a connection into a stream of those units, base64 in JSON lines; `phonedriver live` decodes the base64 and sends the page binary WebSocket frames (a flags byte, the screen's number, the time in microseconds, the unit). The page decodes with `VideoDecoder` (WebCodecs, Annex B, `optimizeForLatency`) and draws on a canvas: no decoding in phonedriver, and the unit is the one the device made, so a keyframe that opens a stream is the one it already holds. A device with no stream (the iOS Simulator today) is read with `screenshot` once a second (JPEG at quality 60) and sent as a picture.
+
+The daemon reads the device that the actor published (`Held::device`) and never asks the actor for anything but one `Attach`, which a person's click sends: it takes a lease for a watcher when nobody holds the device, which every other session takes over at once and which keeps the connection open, so the agent's first call is not a cold start. A phone nobody holds and nobody asked for is not connected: connecting two daemons to one phone ends the first's on-device agent (a `doctor` run did that to other agents' emulators once). A watcher that falls 64 units behind, or whose queue is full, is sent the picture on screen now and the units from there (`RESET` flag), so a stalled tab catches up instead of queueing.
+
+**Why.** Passing the stream through costs the daemon a base64 and a copy, not a decode and an encode, and costs the phone nothing: the stream exists already. A JPEG per frame would encode on the host for every watcher. The feed is a bounded broadcast channel that the reader writes to without waiting, as D167's events are.
+
+**Evidence.** `--test watch`: a watcher is sent the units as the device makes them; a device nobody holds is not connected until a person asks, and then yields to an agent's first call with the stream still open; 500 calls with a screen that nobody reads and 30,000 units sent cost no more per call than without it. `phonedriver-video`: a feed nobody reads does not hold up the stream, is told it lagged, and a new feed's start decodes to the picture the store holds. Measurements on the emulator: see the progress notes of this task.
+
+**Limits.** The picture route is untested on an iOS Simulator (no Mac in this task), and it calls `screenshot` from the watcher's task, which may share the Simulator's runner with the agent's action. WebCodecs needs a browser with `VideoDecoder`; the page says so when it has none. A rotated screen resizes the canvas at the next keyframe. No audio.
+
+**Reopen if.** A watcher costs an agent measurable time on a phone, or a browser's decoder shows corruption after a reset.
+
+## D170. A person answers the approval guard on the page when the client cannot (2026-11-28)
+
+**Question.** The guard (D27) asks the human through MCP elicitation. Codex and Cursor do not show it, so the tap waits for the model to ask in chat. Can the page `phonedriver live` serves be where the human answers?
+
+**Choice.** The MCP server asks the page only when the client has not answered: the client does not declare elicitation, or its elicitation failed. It sends the daemon `approval_ask` with the facts the elicitation holds (the label, the app, the category and what it means, the details), and the daemon puts them on every open page as an `approval` event with a random id that only watchers are told, then holds the call. The page shows the question with `Allow` and `Decline`; its answer goes `page` to `live` to `approval_answer` to the waiting call, which then runs the tap again with `approval: "once"` and the screen's `approved` check (D104), exactly as an elicitation's `Allow` does. A call ends as unanswered, with the reply it had before (`Needs the human's approval; nothing was tapped`, and the question for the model to put in chat), when no page is open, when the last page closes, or after ten minutes. A page opened later is sent the questions still open. The page offers no `Allow for this session`: a person who wants that answers in the chat.
+
+The model never sees what the page showed: after an allow the reply is the tap's own, after a decline it is `The human declined; nothing was tapped.` and the line telling it to stop or ask, with none of the label, the app, the category or the details. Only the `autonomous: true` route, which the chat's answer opens, and an elicitation's Allow, and this answer, can license a guarded tap; an answer to a question that is not open (a wrong id, a second answer) answers nothing.
+
+**Why.** The agent should not wait on a person who cannot be asked, and the question belongs to the person, not the model: the human's word is the one thing the model cannot give itself. The answer travels the path an elicitation's does so that the guard's daemon-side checks (the label and details must still be on screen) apply unchanged. `approval_ask` and `approval_answer` carry no secret text and the trace keeps only the category and the allow bit.
+
+**Evidence.** `--test guard`: a client that cannot ask is answered from the page and the tap runs (the fake device logs it); a decline taps nothing and the reply holds none of `Category:`, the label, `spends money` or `autonomous`; a held batch step is answered from the page and the batch goes on; a page that closes first leaves the question to the chat; each on both protocol versions. The `verify-approval-guard` property (`--test guard_property`) now gives a client that cannot ask a page that answers from the script (allow once or decline): the device sees exactly what the oracle says, and no reply holds the question; a break that makes a page's decline allow fails it (`device saw [Tap(Place)] the promise says []`). `--test live`: the question reaches a page over the WebSocket and its answer reaches the waiting call.
+
+**Limits.** Anyone who holds the page's key can answer (D168): it is the person's. The question is not shown when an elicitation is possible (the client's own prompt is the human's place then). A client that declares elicitation and never shows it waits as before. Ten minutes is a guess; the call is held that long.
+
+**Reopen if.** A client that declares elicitation and hides it is common enough to ask both places.
+

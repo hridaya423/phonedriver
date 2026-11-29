@@ -1,0 +1,480 @@
+//! `phonedriver live`: one page, on this machine only, where a person watches every phone (decision D168).
+//!
+//! The server is a client of the daemon: it holds no device and sits outside the path of every action. It binds
+//! 127.0.0.1, checks `Host` and `Origin` on every request, and lets nothing in without the random key of this run,
+//! which only the terminal that started it printed.
+
+mod ws;
+
+use std::collections::HashSet;
+use std::io;
+use std::net::SocketAddr;
+use std::path::PathBuf;
+use std::process::ExitCode;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use serde_json::{Value, json};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
+
+use crate::client::Client;
+
+const PAGE: &str = include_str!("page.html");
+const HEAD_MAX: usize = 8 * 1024;
+const BODY_MAX: usize = 1024;
+const HEAD_WAIT: Duration = Duration::from_secs(10);
+
+struct State {
+    key: String,
+    host: String,
+    origin: String,
+    socket: PathBuf,
+    tokens: Mutex<HashSet<String>>,
+}
+
+pub fn random_hex() -> String {
+    let mut bytes = [0u8; 16];
+    getrandom::fill(&mut bytes).expect("the operating system's random source");
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn same(a: &str, b: &str) -> bool {
+    a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0u8, |d, (x, y)| d | (x ^ y)) == 0
+}
+
+pub fn run(port: u16) -> ExitCode {
+    let Ok(rt) = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+    else {
+        eprintln!("error: cannot start the async runtime");
+        return ExitCode::from(1);
+    };
+    rt.block_on(async {
+        if let Err(e) = Client::connect_as("live".into(), "live").await {
+            eprintln!("error: {}", e.message());
+            return ExitCode::from(1);
+        }
+        let listener = match TcpListener::bind(("127.0.0.1", port)).await {
+            Ok(l) => l,
+            Err(e) => {
+                eprintln!("error: cannot listen on 127.0.0.1:{port}: {e}");
+                return ExitCode::from(1);
+            }
+        };
+        let key = random_hex();
+        let port = listener.local_addr().map_or(port, |a| a.port());
+        println!("live at http://127.0.0.1:{port}/#k={key}   (this machine only; Ctrl-C to stop)");
+        let served = serve(listener, crate::daemon::socket::socket_path(), key);
+        tokio::select! {
+            r = served => {
+                if let Err(e) = r {
+                    eprintln!("error: {e}");
+                    return ExitCode::from(1);
+                }
+            }
+            _ = tokio::signal::ctrl_c() => {}
+        }
+        ExitCode::SUCCESS
+    })
+}
+
+/// Serves the page on `listener` (a loopback address) until the listener fails.
+pub async fn serve(listener: TcpListener, socket: PathBuf, key: String) -> io::Result<()> {
+    let port = listener.local_addr()?.port();
+    let state = Arc::new(State {
+        key,
+        host: format!("127.0.0.1:{port}"),
+        origin: format!("http://127.0.0.1:{port}"),
+        socket,
+        tokens: Mutex::default(),
+    });
+    loop {
+        let (stream, peer) = listener.accept().await?;
+        if !peer.ip().is_loopback() {
+            continue;
+        }
+        let state = state.clone();
+        tokio::spawn(async move {
+            let _ = tokio::time::timeout(HEAD_WAIT, handle(&state, stream, peer)).await;
+        });
+    }
+}
+
+struct Request {
+    method: String,
+    path: String,
+    query: String,
+    headers: Vec<(String, String)>,
+    body: Vec<u8>,
+}
+
+impl Request {
+    fn header(&self, name: &str) -> Option<&str> {
+        self.headers
+            .iter()
+            .find(|(k, _)| k == name)
+            .map(|(_, v)| v.as_str())
+    }
+
+    fn param(&self, name: &str) -> Option<&str> {
+        self.query.split('&').find_map(|p| {
+            let (k, v) = p.split_once('=')?;
+            (k == name).then_some(v)
+        })
+    }
+}
+
+async fn read_request(stream: &mut TcpStream) -> Result<Request, (u16, &'static str)> {
+    let mut buf = Vec::new();
+    let end = loop {
+        if let Some(at) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+            if at > HEAD_MAX {
+                return Err((431, "the request head is too large"));
+            }
+            break at;
+        }
+        if buf.len() > HEAD_MAX {
+            return Err((431, "the request head is too large"));
+        }
+        let mut chunk = [0u8; 1024];
+        let n = stream
+            .read(&mut chunk)
+            .await
+            .map_err(|_| (400, "the request was not read"))?;
+        if n == 0 {
+            return Err((400, "the request was cut short"));
+        }
+        buf.extend_from_slice(&chunk[..n]);
+    };
+    let head = std::str::from_utf8(&buf[..end]).map_err(|_| (400, "the request is not text"))?;
+    let mut lines = head.split("\r\n");
+    let mut first = lines.next().unwrap_or_default().split(' ');
+    let (Some(method), Some(target), Some(version)) = (first.next(), first.next(), first.next())
+    else {
+        return Err((400, "not an HTTP request"));
+    };
+    if version != "HTTP/1.1" {
+        return Err((400, "only HTTP/1.1 is served"));
+    }
+    let (path, query) = target.split_once('?').unwrap_or((target, ""));
+    let headers: Vec<(String, String)> = lines
+        .filter_map(|l| l.split_once(':'))
+        .map(|(k, v)| (k.trim().to_ascii_lowercase(), v.trim().to_string()))
+        .collect();
+    let mut request = Request {
+        method: method.to_string(),
+        path: path.to_string(),
+        query: query.to_string(),
+        headers,
+        body: buf[end + 4..].to_vec(),
+    };
+    let wanted: usize = request
+        .header("content-length")
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0);
+    if wanted > BODY_MAX {
+        return Err((413, "the body is too large"));
+    }
+    while request.body.len() < wanted {
+        let mut chunk = [0u8; 256];
+        let n = stream
+            .read(&mut chunk)
+            .await
+            .map_err(|_| (400, "the body was not read"))?;
+        if n == 0 {
+            return Err((400, "the body was cut short"));
+        }
+        request.body.extend_from_slice(&chunk[..n]);
+    }
+    request.body.truncate(wanted);
+    Ok(request)
+}
+
+fn respond(status: u16, kind: &str, body: &[u8]) -> Vec<u8> {
+    let reason = match status {
+        101 => "Switching Protocols",
+        200 => "OK",
+        204 => "No Content",
+        400 => "Bad Request",
+        401 => "Unauthorized",
+        403 => "Forbidden",
+        404 => "Not Found",
+        405 => "Method Not Allowed",
+        413 => "Content Too Large",
+        421 => "Misdirected Request",
+        431 => "Request Header Fields Too Large",
+        _ => "Error",
+    };
+    let mut out = format!(
+        "HTTP/1.1 {status} {reason}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\nCross-Origin-Resource-Policy: same-origin\r\nContent-Security-Policy: default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; img-src 'self' blob: data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'\r\nConnection: close\r\n\r\n",
+        body.len()
+    )
+    .into_bytes();
+    out.extend_from_slice(body);
+    out
+}
+
+fn refuse(status: u16, why: &str) -> Vec<u8> {
+    respond(
+        status,
+        "application/json",
+        json!({"error": why}).to_string().as_bytes(),
+    )
+}
+
+async fn handle(state: &State, mut stream: TcpStream, _peer: SocketAddr) {
+    let request = match read_request(&mut stream).await {
+        Ok(r) => r,
+        Err((status, why)) => {
+            let _ = stream.write_all(&refuse(status, why)).await;
+            return;
+        }
+    };
+    if request.header("host") != Some(state.host.as_str()) {
+        let _ = stream
+            .write_all(&refuse(
+                421,
+                "this page answers only at the address `phonedriver live` printed",
+            ))
+            .await;
+        return;
+    }
+    let reply = match (request.method.as_str(), request.path.as_str()) {
+        ("GET", "/") => respond(200, "text/html; charset=utf-8", PAGE.as_bytes()),
+        ("GET", "/favicon.ico") => respond(204, "image/x-icon", b""),
+        ("POST", "/session") => session(state, &request),
+        ("GET", "/ws") => match upgrade(state, &request) {
+            Ok(accepted) => {
+                if stream.write_all(&accepted).await.is_ok() {
+                    watch(state, stream).await;
+                }
+                return;
+            }
+            Err(refused) => refused,
+        },
+        (_, "/" | "/favicon.ico" | "/session" | "/ws") => {
+            refuse(405, "not a method this address takes")
+        }
+        _ => refuse(404, "nothing here"),
+    };
+    let _ = stream.write_all(&reply).await;
+}
+
+fn from_this_page(state: &State, request: &Request) -> bool {
+    request.header("origin") == Some(state.origin.as_str())
+}
+
+fn session(state: &State, request: &Request) -> Vec<u8> {
+    if !from_this_page(state, request) {
+        return refuse(403, "this request did not come from the page");
+    }
+    let given: Value = serde_json::from_slice(&request.body).unwrap_or(Value::Null);
+    if !given["key"].as_str().is_some_and(|k| same(k, &state.key)) {
+        return refuse(401, "the key is missing or wrong");
+    }
+    let token = random_hex();
+    state
+        .tokens
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(token.clone());
+    respond(
+        200,
+        "application/json",
+        json!({"token": token}).to_string().as_bytes(),
+    )
+}
+
+fn upgrade(state: &State, request: &Request) -> Result<Vec<u8>, Vec<u8>> {
+    if !from_this_page(state, request) {
+        return Err(refuse(403, "this request did not come from the page"));
+    }
+    let known = request.param("t").is_some_and(|t| {
+        state
+            .tokens
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .any(|k| same(k, t))
+    });
+    if !known {
+        return Err(refuse(401, "the session is missing or unknown"));
+    }
+    let websocket = request
+        .header("upgrade")
+        .is_some_and(|u| u.eq_ignore_ascii_case("websocket"))
+        && request.header("sec-websocket-version") == Some("13");
+    let Some(key) = request.header("sec-websocket-key").filter(|_| websocket) else {
+        return Err(refuse(400, "not a WebSocket upgrade"));
+    };
+    Ok(format!(
+        "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {}\r\n\r\n",
+        ws::accept_key(key)
+    )
+    .into_bytes())
+}
+
+/// One page's connection: what the daemon tells a watcher goes to the page as text frames, and a screen it asks for
+/// as binary frames: a flags byte (`video::KEYFRAME`, `CONFIG`, `RESET`, 8 for a JPEG, 16 for a PNG), the screen's
+/// number from its `screen` message, the unit's time in microseconds (8 bytes, big endian), then the bytes.
+async fn watch(state: &State, stream: TcpStream) {
+    let (mut read, mut write) = stream.into_split();
+    let session = format!("live-{}", random_hex());
+    let Ok(mut daemon) = Client::connect_to_as(&state.socket, &session, "live").await else {
+        let _ = write
+            .write_all(&ws::text(&json!({"kind": "daemon_gone"}).to_string()))
+            .await;
+        return;
+    };
+    let Ok(mut answers) =
+        Client::connect_to_as(&state.socket, &format!("{session}-a"), "live").await
+    else {
+        return;
+    };
+    let Ok(state_now) = daemon.call("watch", json!({})).await else {
+        return;
+    };
+    let (events, mut told) = tokio::sync::mpsc::channel::<Value>(64);
+    tokio::spawn(async move {
+        while let Ok(event) = daemon.event().await {
+            if events.send(event).await.is_err() {
+                return;
+            }
+        }
+        let _ = events.send(json!({"kind": "daemon_gone"})).await;
+    });
+    let (frames, mut from_page) = tokio::sync::mpsc::channel::<ws::Frame>(8);
+    tokio::spawn(async move {
+        let mut joined = None;
+        while let Ok(frame) = ws::read(&mut read, &mut joined).await {
+            if frames.send(frame).await.is_err() {
+                return;
+            }
+        }
+    });
+    let (out, mut screens) = tokio::sync::mpsc::channel::<Vec<u8>>(32);
+    let mut views: std::collections::HashMap<String, tokio::task::JoinHandle<()>> =
+        Default::default();
+    let mut numbered = 0u8;
+    let first = json!({"kind": "devices", "devices": state_now["devices"]});
+    if write
+        .write_all(&ws::text(&first.to_string()))
+        .await
+        .is_err()
+    {
+        return;
+    }
+    loop {
+        tokio::select! {
+            event = told.recv() => {
+                let Some(event) = event else { break };
+                let gone = event["kind"] == "daemon_gone";
+                if write.write_all(&ws::text(&event.to_string())).await.is_err() || gone {
+                    break;
+                }
+            }
+            bytes = screens.recv() => {
+                let Some(bytes) = bytes else { break };
+                if write.write_all(&bytes).await.is_err() { break }
+            }
+            frame = from_page.recv() => match frame {
+                Some(ws::Frame::Ping(data)) => {
+                    if write.write_all(&ws::pong(&data)).await.is_err() { break }
+                }
+                Some(ws::Frame::Text(text)) => {
+                    let Ok(ask) = serde_json::from_str::<Value>(&text) else { continue };
+                    if ask["op"] == "answer"
+                        && let Some(id) = ask["id"].as_str()
+                    {
+                        let _ = answers
+                            .call("approval_answer", json!({"id": id, "allow": ask["allow"] == true}))
+                            .await;
+                    } else if ask["op"] == "view"
+                        && let Some(device) = ask["device"].as_str()
+                    {
+                        numbered = numbered.wrapping_add(1);
+                        if let Some(old) = views.remove(device) {
+                            old.abort();
+                        }
+                        views.insert(
+                            device.to_string(),
+                            tokio::spawn(view(
+                                state.socket.clone(),
+                                device.to_string(),
+                                session.clone(),
+                                ask["attach"] == true,
+                                numbered,
+                                out.clone(),
+                            )),
+                        );
+                    }
+                }
+                Some(ws::Frame::Close) | None => {
+                    let _ = write.write_all(&ws::close()).await;
+                    break;
+                }
+                Some(_) => {}
+            }
+        }
+    }
+    for (_, task) in views {
+        task.abort();
+    }
+}
+
+/// One screen for a page: asks the daemon for it and turns what comes back into frames for the page.
+async fn view(
+    socket: PathBuf,
+    device: String,
+    session: String,
+    attach: bool,
+    no: u8,
+    out: tokio::sync::mpsc::Sender<Vec<u8>>,
+) {
+    use base64::Engine;
+    let say = |state: &str, message: &str| {
+        ws::text(&json!({"kind": "screen", "device": device, "no": no, "state": state, "message": message}).to_string())
+    };
+    let started = async {
+        let mut daemon = Client::connect_to_as(&socket, &format!("{session}-{no}"), "live").await?;
+        daemon
+            .call("video", json!({"device": device, "attach": attach}))
+            .await?;
+        Ok::<_, crate::client::Failure>(daemon)
+    }
+    .await;
+    let mut daemon = match started {
+        Ok(d) => d,
+        Err(e) => {
+            let _ = out.send(say("error", &e.message())).await;
+            return;
+        }
+    };
+    if out.send(say("streaming", "")).await.is_err() {
+        return;
+    }
+    while let Ok((method, p)) = daemon.notification().await {
+        if method != "video" {
+            continue;
+        }
+        let Some(data) = p["data"]
+            .as_str()
+            .and_then(|d| base64::engine::general_purpose::STANDARD.decode(d).ok())
+        else {
+            continue;
+        };
+        let flags = p["flags"].as_u64().unwrap_or(0) as u8;
+        let mut frame = Vec::with_capacity(10 + data.len());
+        frame.push(flags);
+        frame.push(no);
+        frame.extend_from_slice(&p["pts"].as_u64().unwrap_or(0).to_be_bytes());
+        frame.extend_from_slice(&data);
+        if out.send(ws::binary(&frame)).await.is_err() {
+            return;
+        }
+    }
+    let _ = out.send(say("ended", "")).await;
+}

@@ -151,6 +151,10 @@ impl Device for ScopedDevice {
         self.inner.motion()
     }
 
+    fn video(&self) -> Option<phonedriver_core::device::VideoFeed> {
+        self.inner.video()
+    }
+
     fn frames_follow(&self) -> bool {
         self.inner.frames_follow()
     }

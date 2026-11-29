@@ -972,8 +972,10 @@ impl Mcp {
             return Outcome::Done(self.reply(&globals, first).await);
         };
         let asked = commitment(&label, app.as_deref(), category, &details);
+        let for_page = page_question(&label, app.as_deref(), category, &details);
         let shown = Approved { label, details };
         let prompt = format!("Your agent wants to do this on your phone:\n{asked}\nAllow it?");
+        let mut on_page = false;
         let reply = match channel {
             Channel::Mrtr {
                 can_ask: true,
@@ -997,12 +999,27 @@ impl Mcp {
             {
                 match Self::ask(peer, &prompt).await {
                     Ok(r) => r,
-                    Err(why) => return Outcome::Done(cannot_ask(&asked, &why)),
+                    Err(why) => match self.on_the_page(&globals, for_page).await {
+                        Some(r) => {
+                            on_page = true;
+                            r
+                        }
+                        None => return Outcome::Done(cannot_ask(&asked, &why)),
+                    },
                 }
             }
-            _ => return Outcome::Done(cannot_ask(&asked, "this client cannot ask the human")),
+            _ => match self.on_the_page(&globals, for_page).await {
+                Some(r) => {
+                    on_page = true;
+                    r
+                }
+                None => {
+                    return Outcome::Done(cannot_ask(&asked, "this client cannot ask the human"));
+                }
+            },
         };
         match decision(&reply) {
+            Decision::Declined if on_page => Outcome::Done(declined_on_the_page()),
             Decision::Declined => Outcome::Done(declined_for(&asked)),
             Decision::Dismissed => Outcome::Done(dismissed(Some(&asked))),
             chosen => {
@@ -1076,8 +1093,10 @@ impl Mcp {
                 .and_then(held_step)
                 .map_or(from, |n| from + n - 1);
             let asked = commitment(&label, app.as_deref(), category, &details);
+            let for_page = page_question(&label, app.as_deref(), category, &details);
             let shown = Approved { label, details };
             let prompt = format!("Your agent wants to do this on your phone:\n{asked}\nAllow it?");
+            let mut on_page = false;
             let reply = match &channel {
                 Channel::Mrtr {
                     can_ask: true,
@@ -1101,14 +1120,30 @@ impl Mcp {
                 {
                     match Self::ask(peer, &prompt).await {
                         Ok(r) => r,
-                        Err(why) => return Outcome::Done(cannot_ask(&asked, &why)),
+                        Err(why) => match self.on_the_page(&globals, for_page).await {
+                            Some(r) => {
+                                on_page = true;
+                                r
+                            }
+                            None => return Outcome::Done(cannot_ask(&asked, &why)),
+                        },
                     }
                 }
-                _ => {
-                    return Outcome::Done(cannot_ask(&asked, "this client cannot ask the human"));
-                }
+                _ => match self.on_the_page(&globals, for_page).await {
+                    Some(r) => {
+                        on_page = true;
+                        r
+                    }
+                    None => {
+                        return Outcome::Done(cannot_ask(
+                            &asked,
+                            "this client cannot ask the human",
+                        ));
+                    }
+                },
             };
             match decision(&reply) {
+                Decision::Declined if on_page => return Outcome::Done(declined_on_the_page()),
                 Decision::Declined => return Outcome::Done(declined_for(&asked)),
                 Decision::Dismissed => return Outcome::Done(dismissed(Some(&asked))),
                 Decision::Once => globals.approval = Some(Approval::Once),
@@ -1116,6 +1151,26 @@ impl Mcp {
             }
             globals.approved = Some(shown);
             from = held;
+        }
+    }
+
+    /// The question on the page `phonedriver live` serves, when one is open (decision D170): the answer in the shape
+    /// of an elicitation's, or `None` when no page is open, none answered, or the daemon cannot be asked.
+    async fn on_the_page(
+        &self,
+        globals: &Globals,
+        question: serde_json::Value,
+    ) -> Option<serde_json::Value> {
+        let mut params = question;
+        params["device"] = json!(globals.device);
+        let reply = self
+            .with_client(async |client| client.call("approval_ask", params).await)
+            .await
+            .ok()?;
+        match reply["answer"].as_str()? {
+            "allow" => Some(json!({"action": "accept", "content": {"choice": ALLOW}})),
+            "decline" => Some(json!({"action": "decline"})),
+            _ => None,
         }
     }
 
@@ -1451,6 +1506,28 @@ fn commitment(label: &str, app: Option<&str>, category: Category, details: &[Str
         text.push_str(&one_line(d, PROMPT_DETAIL_CHARS));
     }
     text
+}
+
+/// What the page shows for a question: the same facts the prompt of an elicitation holds, one field each.
+fn page_question(
+    label: &str,
+    app: Option<&str>,
+    category: Category,
+    details: &[String],
+) -> serde_json::Value {
+    json!({
+        "label": one_line(label, PROMPT_LABEL_CHARS),
+        "app": app.map(|a| one_line(a, PROMPT_APP_CHARS)),
+        "category": category.name(),
+        "why": category.what(),
+        "details": details.iter().map(|d| one_line(d, PROMPT_DETAIL_CHARS)).collect::<Vec<_>>(),
+    })
+}
+
+fn declined_on_the_page() -> CallToolResult {
+    text_result(
+        "The human declined; nothing was tapped.\nStop, or ask the user what to do instead.".into(),
+    )
 }
 
 const PROMPT_LABEL_CHARS: usize = 120;

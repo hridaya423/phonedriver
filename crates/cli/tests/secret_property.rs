@@ -118,6 +118,7 @@ enum Step {
     Tap(Field),
     TapNothing,
     TapWhatTheNoteSays,
+    TapTheTextOfASecret,
     Page,
     Notifications {
         waited: bool,
@@ -177,6 +178,7 @@ fn steps() -> impl Strategy<Value = Vec<Step>> {
         1 => Just(Step::Landmark),
         1 => Just(Step::TapNothing),
         1 => Just(Step::TapWhatTheNoteSays),
+        1 => Just(Step::TapTheTextOfASecret),
         2 => Just(Step::Snapshot),
         1 => Just(Step::Tap(Field::Note)),
         1 => Just(Step::Tap(Field::Password)),
@@ -274,11 +276,16 @@ async fn session(steps: &[Step], full: bool, deaf: bool, fails: bool, home: &Pat
     let mut seen = Seen::default();
     let mut secrets: Vec<String> = Vec::new();
     let mut fails = fails;
-    let call = async |method: &str, params: Value| -> (bool, String) {
-        match d.call("s", method, params).await {
+    let mut watcher = d.events();
+    let mut call = async |method: &str, params: Value| -> (bool, String) {
+        let (ok, mut said) = match d.call("s", method, params).await {
             Ok(v) => (true, v.to_string()),
             Err(e) => (false, format!("{e:?}")),
+        };
+        while let Ok(event) = watcher.try_recv() {
+            said.push_str(&format!(" [watcher: {event}]"));
         }
+        (ok, said)
     };
     let _ = call("snapshot", json!({})).await;
     for (i, step) in steps.iter().enumerate() {
@@ -356,6 +363,17 @@ async fn session(steps: &[Step], full: bool, deaf: bool, fails: bool, home: &Pat
                 )
                 .await,
             ),
+            Step::TapTheTextOfASecret => {
+                let text = secrets.last().cloned().unwrap_or_else(|| "Note".into());
+                (
+                    "tap by the text of a secret",
+                    call(
+                        "act",
+                        json!({"action": {"kind": "tap", "target": {"text": text}}}),
+                    )
+                    .await,
+                )
+            }
             Step::TapWhatTheNoteSays => {
                 let (_, shown) = call("snapshot", json!({})).await;
                 let label = shown

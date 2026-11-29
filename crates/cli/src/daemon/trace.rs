@@ -206,7 +206,7 @@ fn hide_action(action: &mut Value, full: bool) {
     }
 }
 
-fn sanitize(method: &str, params: &Value, full: bool) -> Value {
+pub(super) fn sanitize(method: &str, params: &Value, full: bool) -> Value {
     let mut p = params.clone();
     if let Some(o) = p.as_object_mut() {
         o.remove("session");
@@ -245,6 +245,12 @@ fn sanitize(method: &str, params: &Value, full: bool) -> Value {
             if let Some(s) = p.get("set").cloned() {
                 p["set"] = length("text_len", &s);
             }
+        }
+        "approval_ask" => {
+            p = json!({"category": p["category"]});
+        }
+        "approval_answer" => {
+            p = json!({"allow": p["allow"]});
         }
         "mask" => {
             if let Some(s) = p.get("text").cloned() {

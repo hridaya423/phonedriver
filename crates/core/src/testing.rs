@@ -72,6 +72,7 @@ pub struct FakeDevice {
     apps: Mutex<Vec<App>>,
     display: Mutex<Option<Size>>,
     events: broadcast::Sender<DeviceEvent>,
+    video: Option<broadcast::Sender<std::sync::Arc<crate::device::VideoUnit>>>,
     during_tree: Mutex<Vec<DeviceEvent>>,
     frames: watch::Sender<FrameRef>,
     motion: Option<std::sync::Arc<crate::motion::Tracker>>,
@@ -145,6 +146,7 @@ impl FakeDevice {
             apps: Mutex::new(Vec::new()),
             display: Mutex::new(None),
             events: broadcast::channel(64).0,
+            video: None,
             during_tree: Mutex::new(Vec::new()),
             frames: watch::channel(FrameRef::default()).0,
             motion: None,
@@ -242,6 +244,18 @@ impl FakeDevice {
     pub fn on_hidden_display(mut self, id: u32) -> FakeDevice {
         self.hidden = Some(id);
         self
+    }
+
+    /// The same device with an H.264 stream a test feeds with `send_video`.
+    pub fn streaming(mut self) -> FakeDevice {
+        self.video = Some(broadcast::channel(64).0);
+        self
+    }
+
+    pub fn send_video(&self, unit: crate::device::VideoUnit) {
+        if let Some(v) = &self.video {
+            let _ = v.send(std::sync::Arc::new(unit));
+        }
     }
 
     /// The same device under another id, as an Android device is `android:<serial>`.
@@ -515,6 +529,13 @@ impl Device for FakeDevice {
 
     fn motion(&self) -> Option<std::sync::Arc<crate::motion::Tracker>> {
         self.motion.clone()
+    }
+
+    fn video(&self) -> Option<crate::device::VideoFeed> {
+        self.video.as_ref().map(|v| crate::device::VideoFeed {
+            start: Vec::new(),
+            next: v.subscribe(),
+        })
     }
 
     async fn screenshot(&self, _q: Quality) -> Result<Image> {

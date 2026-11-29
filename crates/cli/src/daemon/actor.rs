@@ -180,6 +180,8 @@ pub enum Call {
     Build(BuildParams),
     /// What `doctor` needs: the device answers a tree read, and a frame arrives.
     Health,
+    /// A watcher asks to see the device: when nobody holds it, a lease that yields to anyone and the connection.
+    Attach,
     Release,
     /// `Release`, and the session's state on this device is dropped: its last screen, journal and approvals.
     Forget,
@@ -208,6 +210,7 @@ pub struct Held {
     pub last_call: Option<Instant>,
     pub terminal: bool,
     pub hidden_display: Option<u32>,
+    pub device: Option<Arc<dyn Device>>,
 }
 
 #[derive(Clone)]
@@ -303,6 +306,8 @@ struct Lease {
     session: String,
     last_call: Instant,
     terminal: bool,
+    /// Held for a watcher: any other session takes the device at once, and it stays connected.
+    viewer: bool,
 }
 
 struct Live {
@@ -544,6 +549,7 @@ impl Actor {
             last_call: self.lease.as_ref().map(|l| l.last_call),
             terminal: self.lease.as_ref().is_some_and(|l| l.terminal),
             hidden_display: self.live.as_ref().and_then(|l| l.device.hidden_display()),
+            device: self.live.as_ref().map(|l| l.device.clone()),
         });
     }
 
@@ -664,9 +670,11 @@ impl Actor {
             session: session.to_string(),
             last_call: now,
             terminal,
+            viewer: false,
         };
         match &mut self.lease {
             Some(l) if l.session == session => l.last_call = now,
+            Some(l) if l.viewer => self.lease = Some(fresh),
             Some(l) if share => l.last_call = now,
             Some(l) => {
                 let idle = now.saturating_duration_since(l.last_call);
@@ -750,6 +758,23 @@ impl Actor {
                 return Ok(json!({}));
             }
             return Ok(left);
+        }
+        if matches!(call, Call::Attach) {
+            if self.lease.is_none() {
+                self.lease = Some(Lease {
+                    session: session.clone(),
+                    last_call: Instant::now(),
+                    terminal: true,
+                    viewer: true,
+                });
+            } else if let Some(l) = self.lease.as_mut().filter(|l| l.session == session) {
+                l.last_call = Instant::now();
+            }
+            if self.lease.as_ref().is_some_and(|l| l.session == session) {
+                self.ensure_live(display).await?;
+            }
+            self.publish();
+            return Ok(json!({"connected": self.live.is_some()}));
         }
         self.acquire(&session, terminal, share)?;
         self.publish();
@@ -1017,7 +1042,7 @@ impl Actor {
             Call::Page(p) => self.page(p).await?,
             Call::Record(p) => self.record(p).await?,
             Call::Health => self.health().await?,
-            Call::Release | Call::Forget => json!({}),
+            Call::Release | Call::Forget | Call::Attach => json!({}),
         };
         Ok(value)
     }

@@ -50,6 +50,8 @@ mod human;
 mod init;
 #[path = "lanes.rs"]
 mod lanes;
+#[path = "live.rs"]
+mod live;
 #[path = "logs.rs"]
 mod logs;
 #[path = "mcp.rs"]
@@ -90,3 +92,5 @@ mod sources;
 mod states;
 #[path = "trace.rs"]
 mod trace;
+#[path = "watch.rs"]
+mod watch;

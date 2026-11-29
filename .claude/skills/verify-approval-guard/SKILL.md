@@ -84,6 +84,8 @@ Before a commit that touches the covered files, run at least one break whose are
 
 2026-11-25, round 2 (D129): files are an MCP tool of their own, which calls `guarded` as `clipboard` did. A listing of a physical device's files asks too, with category `files`; its answer for the session is kept in `Session::files_listed`, not in `guard_allowed`, and covers later listings and no transfer (`tests/files.rs`, `on_a_physical_device_a_listing_asks_and_a_session_approval_covers_listings_only`, which a break that lets a transfer through on any `session` approval now fails). The property does not generate listings. Break B5 run on the Mac mini failed four tests as it should. Two things about running a break there: without `ulimit -n 8192` the run fails on `Too many open files` and proves nothing, and the script restores with `git checkout`, so on a copy without `.git` put the file back by hand.
 
+2026-11-28, `live` (D170): a client that cannot ask is answered from the page `phonedriver live` serves, through the daemon's `approval_ask` and `approval_answer`. `guard_property` generates it (a scenario with `page`: the script's answers are allowed once or declined, a session answer counts as allow once, and no reply may hold the question); break: a page's decline answers allow, failed with `device saw [Tap(Place)] the promise says []`. `mcp.rs` (`guarded`, `guarded_batch`, `on_the_page`) changed; the sync commit is not moved.
+
 ## Findings, fixed
 
 F1, F2 and F3 were found at sync commit `4fc2204` and fixed in the commit that follows `55741c4`. Their tests now run by default.
