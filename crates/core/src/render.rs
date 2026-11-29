@@ -570,12 +570,14 @@ impl Rendered {
     }
 
     /// The id a line names a control by, when it has no other name (decision D245): no label and no hint, it takes a
-    /// tap, a long press or text, and no other element has that id. An Android id shows without its `<package>:id/`,
-    /// and only when the package is the app in front: the framework's `android:id/…` and a widget's ids are not names.
+    /// tap, a long press or text, no other element has that id, and it has no spaces, so `#` and it make one target (an
+    /// iOS identifier can be a sentence). An Android id shows without its `<package>:id/`, and only when the package is
+    /// the app in front: the framework's `android:id/…` and a widget's ids are not names.
     pub fn shown_id<'a>(&self, e: &'a Element) -> Option<&'a str> {
         let id = e.id.as_deref()?;
         if e.label.is_some()
             || e.hint.is_some()
+            || id.contains(char::is_whitespace)
             || !e
                 .actions
                 .intersects(Actions::TAP | Actions::LONG_PRESS | Actions::EDIT)
@@ -985,6 +987,38 @@ mod tests {
             text.contains("hint: 4 controls with no label"),
             "the one named by an id is named, another app's id is not shown: {text}"
         );
+    }
+
+    /// An iOS id is the `accessibilityIdentifier` and has no package: shown on the same terms, and only when `#` and
+    /// it make one target (no spaces).
+    #[test]
+    fn an_ios_identifier_names_an_unlabeled_control_the_way_an_android_id_does() {
+        let tree = RawTree::from_ios_json(
+            r#"{"app":{"bundle_id":"dev.phonedriver.testbed","pid":1},"nodes":[
+            {"p":-1,"cls":"XCUIElementTypeApplication","text":"Testbed","b":[0,0,402,874],"f":"vVe"},
+            {"p":0,"cls":"XCUIElementTypeButton","id":"icon.share","a":["tap"],"b":[16,100,60,144],"f":"vVe"},
+            {"p":0,"cls":"XCUIElementTypeButton","id":"icon.star","a":["tap"],"b":[70,100,114,144],"f":"vVe"},
+            {"p":0,"cls":"XCUIElementTypeButton","id":"icon.star","a":["tap"],"b":[124,100,168,144],"f":"vVe"},
+            {"p":0,"cls":"XCUIElementTypeButton","id":"Turn it on","a":["tap"],"b":[178,100,222,144],"f":"vVe"},
+            {"p":0,"cls":"XCUIElementTypeButton","id":"save","text":"Save","a":["tap"],"b":[16,200,386,244],"f":"vVe"}
+        ]}"#,
+        )
+        .unwrap();
+        let nodes = prune(&tree);
+        let refs = RefTable::default().assign(&tree, &nodes);
+        let r = Rendered::build(nodes, &refs, header());
+        let text = r.text(&Filters::default()).unwrap();
+        for line in [
+            "@e1 button #icon.share\n",
+            "@e2 button\n",
+            "@e3 button\n",
+            "@e4 button\n",
+            r#"@e5 button "Save""#,
+        ] {
+            assert!(text.contains(line), "{line:?} in\n{text}");
+        }
+        let share = r.elements.iter().find(|e| e.r#ref.0 == 1).unwrap();
+        assert!(share.has_id("icon.share") && !share.has_id("share"));
     }
 
     #[test]

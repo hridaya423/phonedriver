@@ -5432,3 +5432,10 @@ Phone: iPhone 13 Pro Max, iOS 27.0.1, `ios:00008110-001E04900239801E`, on the Ma
 - **Red under load** (win-pc, a script like `flaky`'s: copies of the test binary at once plus busy loops, pinned to CPUs 0 to 27; `.context/v2/run-ids-ocr-red.log`): the old test, 30 copies at once and 28 busy loops, failed 30 of 30 (each run's median 295 to 411 ms). At 10 copies and 20 loops it passed 30 of 30 (medians 94 to 104 ms).
 - **Green under the same load** (`run-ids-ocr-green-load.log`): the new test 0 failed of 210 (7 rounds of 30 copies, 28 busy loops). `--test all -- ocr::` 6 passed.
 - **Limit**: the unit test does not see the Vision level (Fast); a change to Accurate would show only in `phonedriver-bench ocr` on a Mac. The macOS lines of `recognize` changed (one call in place of two lines) and were not compiled here: the Mac mini was not mine to build on.
+
+## 2026-11-29: `ids` follow-up 3, `#id` on iOS, fixtures only (D245)
+
+- **Measured** (`.context/v2/run-ids-t3b-measure-after.log`, iOS rows): 5 fixtures and the 3 #75 trees carry 0 to 34 identifiers each; none is on a control the rule names (`testbed_form`'s one unlabeled field, `form.name`, has a placeholder). So no iOS snapshot changes.
+- **Red** (win-pc, `.context/v2/run-ids-ios-red.log`): `render::tests::an_ios_identifier_names_an_unlabeled_control_the_way_an_android_id_does` printed `@e1 button #icon.share` (right), the two `icon.star` buttons bare (right), and `@e4 button #Turn it on`, an identifier with spaces that `#` cannot aim at. **Green** (`run-ids-ios-green.log`): an id with a space is not shown; core lib 308 passed, no golden changed.
+- The iOS testbed's five icon buttons get `accessibilityIdentifier("icon.<name>")` (`testbeds/ios/Testbed/Screens.swift`); not built (the Mac mini was not mine to build on).
+- **To see it live on a Simulator**: build and install the iOS testbed with this change, open its `icons` tab, and run `phonedriver snapshot --device ios:<udid>`; the five buttons should print `@eN button #icon.share` to `#icon.crop`. Then `phonedriver tap '#icon.crop' --device ios:<udid>` ten times and count the testbed's `icon` events with `name` `crop` in its log.
