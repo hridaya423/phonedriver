@@ -523,62 +523,7 @@ impl Actor {
                 if !p.settle {
                     return Ok(landed(r));
                 }
-                // MagicOS Settings draws the button's ripple, goes quiet for longer than the quiet window, and only
-                // then starts the next page (Honor X8: the ripple and `no element changed`, then the page). A
-                // Simulator's button draws a press too small to count as a change, and its app may open a sheet
-                // after the quiet window (D246).
-                let device = self.device()?;
-                let wait = if device.info().id.starts_with("sim:") && device.frames_follow() {
-                    PRESSED_LATE_WAIT
-                } else {
-                    LATE_PAGE_WAIT
-                };
-                let r = if ripple_only {
-                    r
-                } else {
-                    let r = self.explain(s, landed(r), at, target).await?;
-                    if wait != PRESSED_LATE_WAIT || r.nochange != Some(nochange::NoChange::Pressed)
-                    {
-                        return Ok(r);
-                    }
-                    r
-                };
-                let again = self.now();
-                let late = Config {
-                    expect_change: Some(wait),
-                    ..cfg
-                };
-                let (st, probe) = self.settle_probing(late, again, true, None).await;
-                match st {
-                    State::Done {
-                        settled,
-                        changed: true,
-                        still_changing,
-                        elapsed,
-                    } => {
-                        let st = State::Done {
-                            settled,
-                            changed: true,
-                            still_changing,
-                            elapsed: elapsed + Duration::from_millis(r.settle_ms.into()),
-                        };
-                        let r = self.report(s, st, probe, summary, None, None, None).await?;
-                        self.explain(s, landed(r), at, target).await
-                    }
-                    st => {
-                        let mut r = r;
-                        if let State::Done { elapsed, .. } = st
-                            && wait == PRESSED_LATE_WAIT
-                        {
-                            r.settle_ms += elapsed.as_millis() as u32;
-                        }
-                        if ripple_only {
-                            self.explain(s, landed(r), at, target).await
-                        } else {
-                            Ok(r)
-                        }
-                    }
-                }
+                Box::pin(self.after_the_press(s, r, ripple_only, cfg, summary, at, target)).await
             }
             Action::Swipe {
                 direction,
@@ -1377,6 +1322,76 @@ impl Actor {
             self.untouched.clear();
         }
         Ok(r)
+    }
+
+    /// What a tap whose only drawing was its press or ripple shows a moment later: a page or sheet that starts late.
+    #[allow(clippy::too_many_arguments)]
+    async fn after_the_press(
+        &mut self,
+        s: &mut Session,
+        r: ActionResult,
+        ripple_only: bool,
+        cfg: Config,
+        summary: String,
+        at: Point,
+        target: Option<Ref>,
+    ) -> Result<ActionResult, Error> {
+        let landed = |r: ActionResult| ActionResult { at: Some(at), ..r };
+        // MagicOS Settings draws the button's ripple, goes quiet for longer than the quiet window, and only
+        // then starts the next page (Honor X8: the ripple and `no element changed`, then the page). A
+        // Simulator's button draws a press too small to count as a change, and its app may open a sheet
+        // after the quiet window (D246).
+        let device = self.device()?;
+        let wait = if device.info().id.starts_with("sim:") && device.frames_follow() {
+            PRESSED_LATE_WAIT
+        } else {
+            LATE_PAGE_WAIT
+        };
+        let r = if ripple_only {
+            r
+        } else {
+            let r = self.explain(s, landed(r), at, target).await?;
+            if wait != PRESSED_LATE_WAIT || r.nochange != Some(nochange::NoChange::Pressed) {
+                return Ok(r);
+            }
+            r
+        };
+        let again = self.now();
+        let late = Config {
+            expect_change: Some(wait),
+            ..cfg
+        };
+        let (st, probe) = self.settle_probing(late, again, true, None).await;
+        match st {
+            State::Done {
+                settled,
+                changed: true,
+                still_changing,
+                elapsed,
+            } => {
+                let st = State::Done {
+                    settled,
+                    changed: true,
+                    still_changing,
+                    elapsed: elapsed + Duration::from_millis(r.settle_ms.into()),
+                };
+                let r = self.report(s, st, probe, summary, None, None, None).await?;
+                self.explain(s, landed(r), at, target).await
+            }
+            st => {
+                let mut r = r;
+                if let State::Done { elapsed, .. } = st
+                    && wait == PRESSED_LATE_WAIT
+                {
+                    r.settle_ms += elapsed.as_millis() as u32;
+                }
+                if ripple_only {
+                    self.explain(s, landed(r), at, target).await
+                } else {
+                    Ok(r)
+                }
+            }
+        }
     }
 
     async fn reason(
