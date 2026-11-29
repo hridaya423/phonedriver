@@ -4385,3 +4385,4 @@ Device as in the entry above. Each command is `phonedriver --device ios:00008110
 - **Step 7, the keyboard comes back: partly seen.** After each `type`, the snapshot said `keyboard shown` and the screenshot showed the on-screen keyboard. A tap on a field after a `type` was not tried.
 - **Step 8, key timing: pass.** `type --mode keys "Hello World"`: `ok typed into @e11 · verified`, `@e11 searchbox "Search" "Hello World" focused`; no doubled letter, no accent menu, Shift on H and W only.
 - **Not done**: steps 9 to 14, the padding fix of step 2, tasks 3 to 5 of the brief.
+- **Whole run** (Mac mini, `cargo test --locked --no-fail-fast -p phonedriver -p phonedriver-ios`): `242 passed; 1 ignored`, `806 passed; 80 ignored`, `197 passed`, `5 passed; 31 ignored`, 0 failed. `cargo clippy --locked -p phonedriver -p phonedriver-ios --all-targets -- -D warnings` clean; `cargo fmt --all --check` clean. The mini had 5.1 GB free after it.
