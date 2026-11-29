@@ -4,6 +4,7 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 ## Unreleased
 
+- **`phonedriver dev`: back on the screen you are editing after each build** (D235): `dev app-debug.apk --path checkout` installs each build once it is written, goes down the saved path and prints what changed on that screen since the last build. A crash on the way names the step and the first line of the app's code; a step that finds nothing prints the screen it met. `--once` does it once for a coding agent and exits 0 when the path arrived.
 - **A tap that puts up a skeleton no longer says `no change` when the encoder is behind** (D208): on Android a reply of no change first waits until the screen stream has caught up, so a skeleton that reached the daemon late is seen and the reply waits for the content.
 - **`launch` and `open` right after an app update are kept** (D207): on Android 17 System UI covers an app it has just updated with an `Updating...` screen and about 2 s later starts the app again from its launcher entry, which replaced a launch or link sent meanwhile. phonedriver now waits for that screen to go before it sends one.
 - **A closed dropdown no longer leaves a row in the Android screen** (D206): a `Spinner` that draws its choice with the dropdown's checkable row read `menu "Plan" "Pro"` over `checkbox "Pro" off`, and agents took the second line for the open menu. The menu line alone says it now.

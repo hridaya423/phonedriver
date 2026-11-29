@@ -6,6 +6,7 @@ pub mod compare;
 pub mod daemon;
 #[cfg(windows)]
 mod detach;
+mod dev;
 pub mod doctor;
 mod init;
 mod ios_wifi;

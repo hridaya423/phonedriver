@@ -4853,3 +4853,11 @@ Still owed:
 2. **The skeleton** holds the settle 9 of 10 on the emulator, not 10 (D208), and 2 taps in 100 beside a shimmer still take over 2 s (D197 stays open).
 3. **The live page:** light mode on a white app; D209's one-time-code case on a device (the testbed has no code field).
 4. **The first Simulator call's cold start** (126 ms of 314 ms) was not looked at.
+
+## 2026-11-29: `dev` task 1, the loop on the fake device (branch `v2/dev`, D235)
+
+- **Changed**: new `crates/cli/src/dev.rs` (the `dev` verb: polling the artifact, the round, the diff in a session of its own, the crash, the lost step, `--once`); `commands.rs` (`Verb::Dev`, `Replay::read` taken out of the `replay` arm, `Replay::stop_at_crash`); `FakeDevice::on_launch` in `crates/core/src/testing.rs`; `chrono` named in the CLI's dependencies (already in the lock through `rmcp`, one line in `Cargo.lock`); tests `crates/cli/tests/dev.rs`.
+- **Red** (win-pc, `cargo test --locked -p phonedriver --test all -- dev::`, `.context/v2/run-dev-t1-red.log`): `0 passed; 3 failed`, `error: unrecognized subcommand 'dev'`.
+- **First green attempt** failed on the diff: the fake's checkout screen has two elements, so one changed button is a new screen to the core diff, and the first line of a full read is the device line: `a new screen: device fake:1 · Fake · FakeOS 1 · 360x800pt · portrait`. Now a full answer is told element by element against the last arrival, and the header skips the device line.
+- **Green** (win-pc, `.context/v2/run-dev-t1-green.log`): `--lib dev::` `3 passed`; `--test all -- dev::` `3 passed` (the watch loop: one install for a build written in four pieces 120 ms apart, `+ button "Free delivery over $30"`, `crashed at step 1: java.lang.NullPointerException: no cart at com.example.Cart.onPay(Cart.kt:88)`, `step 1 of 2 (tap "Cart") failed` with the screen it met, back again, 5 installs for 5 builds). `-- replay:: cli:: mcp:: dx::` `158 passed` after `Replay::read` was taken out.
+- **Not done**: the live run (task 2), `-- <build command>`, `--json`, the checkpoint shortcut (task 3).

@@ -1821,6 +1821,7 @@ dependencies = [
  "assert_cmd",
  "async-trait",
  "base64 0.23.1",
+ "chrono",
  "clap",
  "getrandom 0.3.4",
  "interprocess",

@@ -83,6 +83,7 @@ pub struct FakeDevice {
     on_text: Mutex<Option<TextHook>>,
     text_failures: Mutex<Vec<Error>>,
     on_gesture: Mutex<Option<GestureHook>>,
+    on_launch: Mutex<Option<LaunchHook>>,
     hidden: Option<u32>,
     shot: Mutex<Option<Image>>,
     shot_failures: Mutex<Vec<Error>>,
@@ -114,6 +115,7 @@ type Snapshots = std::collections::BTreeMap<String, Vec<u8>>;
 type FakeSettings = (std::sync::Arc<SettingsIndex>, Vec<(String, String)>);
 type TextHook = Box<dyn Fn(&TextInput) -> Option<Vec<RawTree>> + Send + Sync>;
 type GestureHook = Box<dyn Fn(&Gesture) -> Option<Vec<RawTree>> + Send + Sync>;
+type LaunchHook = Box<dyn Fn(&AppId) -> Option<Vec<RawTree>> + Send + Sync>;
 
 impl FakeDevice {
     /// `tree()` returns these in order, then keeps returning the last one.
@@ -159,6 +161,7 @@ impl FakeDevice {
             on_text: Mutex::new(None),
             text_failures: Mutex::new(Vec::new()),
             on_gesture: Mutex::new(None),
+            on_launch: Mutex::new(None),
             hidden: None,
             shot: Mutex::new(None),
             shot_failures: Mutex::new(Vec::new()),
@@ -237,6 +240,11 @@ impl FakeDevice {
 
     pub fn on_gesture(&self, f: impl Fn(&Gesture) -> Option<Vec<RawTree>> + Send + Sync + 'static) {
         *lock(&self.on_gesture) = Some(Box::new(f));
+    }
+
+    /// The screens a launch of an app shows, as an app started again opens on its first screen.
+    pub fn on_launch(&self, f: impl Fn(&AppId) -> Option<Vec<RawTree>> + Send + Sync + 'static) {
+        *lock(&self.on_launch) = Some(Box::new(f));
     }
 
     /// `tree()` returns this from now on, as a screen that changes while the daemon waits.
@@ -668,6 +676,9 @@ impl Device for FakeDevice {
             .load(std::sync::atomic::Ordering::Relaxed)
         {
             *lock(&self.foreground) = Some(app.clone());
+        }
+        if let Some(trees) = lock(&self.on_launch).as_ref().and_then(|f| f(app)) {
+            *lock(&self.trees) = trees.into_iter().rev().collect();
         }
         self.record(if fresh {
             Call::Relaunch(app.clone())
