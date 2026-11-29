@@ -435,6 +435,9 @@ impl Actor {
                     .guard_tap(s, &consent, &target, found.as_ref(), at)
                     .await?;
                 let started = self.begin_action();
+                if let Some(m) = self.motion() {
+                    m.yield_around(at, TOUCH_RADIUS);
+                }
                 let t = Instant::now();
                 let sent = self
                     .watching(device.gesture(gesture::tap(at, count.unwrap_or(1), long)))

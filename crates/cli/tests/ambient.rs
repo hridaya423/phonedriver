@@ -250,3 +250,18 @@ async fn a_window_change_under_a_playing_clip_is_seen_and_the_wait_is_as_it_was(
     assert!(took >= Duration::from_secs(5), "{took:?} {r}");
     assert_eq!(r["settled"], false, "{r}");
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_tap_on_the_clip_itself_is_never_reported_unchanged() {
+    let (d, fake, _home) = setup(screen("Like", Some("Clip")));
+    started(&d).await;
+    playing(&fake, vec![CLIP], 30_000);
+    tokio::time::sleep(Duration::from_millis(1_000)).await;
+    let (r, _) = act(
+        &d,
+        json!({"action": {"kind": "tap", "target": {"point": {"x": 180.0, "y": 520.0}}}}),
+    )
+    .await;
+    assert_eq!(r["changed"], true, "{r}");
+    assert!(r["settle_ms"].as_u64().unwrap() < 1_000, "{r}");
+}

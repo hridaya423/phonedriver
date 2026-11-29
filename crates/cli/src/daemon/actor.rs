@@ -58,6 +58,9 @@ pub const LEASE_TTL: Duration = Duration::from_secs(600);
 /// ("leased by session default") until the person ran `phonedriver release` (seen in an agent run, 2026-11-12).
 /// The device stays connected, so the terminal's next command is not a cold start.
 pub const TERMINAL_HOLD: Duration = Duration::from_secs(30);
+/// Around a tap, frames are read whole even inside what moves by itself (D153): a control drawn over a video can
+/// change its look and nothing the tree shows. A 48 dp target is about this far across from its middle.
+const TOUCH_RADIUS: f32 = 32.0;
 const TICK: Duration = Duration::from_millis(5);
 const SETTING_LINES: usize = 12;
 const AUDIT_LINES: usize = 20;

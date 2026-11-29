@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use tokio::time::Instant;
 
-use crate::geometry::Rect;
+use crate::geometry::{Point, Rect};
 
 /// A sample that changes again within this long is still moving. It is the settle's own quiet period: a longer gap
 /// already reads as quiet.
@@ -225,6 +225,25 @@ impl Tracker {
             .as_ref()
             .map(|f| f.regions.clone())
             .unwrap_or_default()
+    }
+
+    /// Reads the frames whole within `radius` points of a touch: a control under the finger may change nothing the
+    /// tree shows, and a change drawn there must not be taken for the video it is drawn over.
+    pub fn yield_around(&self, at: Point, radius: f32) {
+        let mut st = self.lock();
+        let s = st.sample_pt;
+        let cols = st.cols;
+        if let Some(f) = st.frozen.as_mut() {
+            for (i, owner) in f.inside.iter_mut().enumerate() {
+                let (x, y) = (
+                    (i % cols) as f32 * s + s / 2.0,
+                    (i / cols) as f32 * s + s / 2.0,
+                );
+                if (x - at.x).hypot(y - at.y) <= radius {
+                    *owner = u16::MAX;
+                }
+            }
+        }
     }
 
     /// Stops leaving the regions out: a window changed, the screen turned, or the call ended.
@@ -694,6 +713,21 @@ mod tests {
         let regions = t.arm_at(ms(at));
         assert_eq!(regions.len(), 1, "{regions:?}");
         assert!(regions[0].y >= 190.0, "{regions:?}");
+    }
+
+    #[test]
+    fn a_touch_inside_a_region_is_read_whole_around_the_finger_only() {
+        let t = Tracker::new();
+        for at in (0..=800).step_by(FRAME as usize) {
+            t.observe_at(&cells(&[video()]), ms(at));
+        }
+        assert_eq!(t.arm_at(ms(825)).len(), 1);
+        t.yield_around(Point { x: 200.0, y: 320.0 }, 40.0);
+        t.observe_at(&cells(&[rect(180.0, 300.0, 40.0, 40.0)]), ms(833));
+        let near = t.take_outside().expect("frozen");
+        assert!(near.area >= 1000.0, "{near:?}");
+        t.observe_at(&cells(&[rect(10.0, 400.0, 40.0, 40.0)]), ms(866));
+        assert_eq!(t.take_outside().map(|o| o.area), Some(0.0));
     }
 
     #[test]

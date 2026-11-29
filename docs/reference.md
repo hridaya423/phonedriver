@@ -578,20 +578,21 @@ After 6 drags on a longer list the hint names the `scroll --until` that looks fu
 A video that autoplays, a carousel that rotates, a shimmer and a looping banner never go quiet, and an action on such a screen used to wait its 5 s and answer `not settled`. phonedriver now notes what was already moving by itself when the action began (a stretch of the screen of 4,096 pt² or more that changed again and again for 400 ms) and waits for everything else:
 
 ```
-$ phonedriver tap "Like"
-ok tapped @e5 "Like" · animating: @e12
-~ @e5 button "Like" → "Liked"
+$ phonedriver tap "Beside"
+ok tapped @e7 "Beside" · animating: 0,142 411x256
+- @e10 @e11 @e12 @e13
++ @e7 button "Beside 1"
++ @e8 button
 ```
 
-`animating: @e12` says that @e12 was moving by itself and the settle did not wait for it. A region no element holds is given as `0,400 360x240`. When the tap changes nothing else, the reply says so, with a hint that a change inside what moves is not watched:
+`animating: 0,142 411x256` says that a stretch of the screen at that place was moving by itself and the settle did not wait for it; the testbed's looping stripes took 5.2 s to settle before and 0.58 s now. When an element holds the region, the reply names it (`animating: @e12`). A tap on the moving part itself is read whole around the finger, so it reports a change even when nothing on the tree moved:
 
 ```
-$ phonedriver tap "Next slide"
-ok tapped @e7 "Next slide" · no change after 528ms · animating: @e12
-hint: nothing changed outside what keeps moving, and a change inside it is not watched: `phonedriver screenshot` shows the picture
+$ phonedriver tap 40,190
+ok tapped at 40,190 · no element changed · animating: 0,142 411x256
 ```
 
-A change in the tree always counts, so a tap that changes a line of the screen says so wherever it is. What it cannot see is a change that stays inside the moving part and changes no line: a drawn control over a video that the video moves under. A new window (a dialog, a menu, the keyboard, another page) lifts the mask, and a burst of change that is not the pattern (a shimmer resolving to content) counts. `snapshot` and `wait settled` do not use it, so `wait settled` on a playing video still says the screen is not still. A phone that is polled for its picture (an iPhone before iOS 27 and the Simulator, while idle) shows no pattern, and its actions wait as before. Decisions D153 to D155.
+A change in the tree always counts, so a tap that changes a line of the screen says so wherever it is. What it cannot see is a change that stays inside the moving part, is not under the finger and changes no line (a carousel's slide replacing the one before while it was already sliding); a tap that changed nothing else then says `no change` with a hint that a change inside what moves is not watched. A new window (a dialog, a menu, the keyboard, another page) lifts the mask, and a burst of change that is not the pattern (a shimmer resolving to content) counts. `snapshot` and `wait settled` do not use it, so `wait settled` on a playing video still says the screen is not still. A phone that is polled for its picture (an iPhone before iOS 27 and the Simulator, while idle) shows no pattern, and its actions wait as before. Decisions D153 to D155.
 
 ### Saving and replaying a run
 
