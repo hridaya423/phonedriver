@@ -411,16 +411,16 @@ fn back_without_a_back_button_swipes_from_the_left_edge() {
     let link = tree(&d)
         .nodes
         .iter()
-        .find(|n| n.label.as_deref() == Some("Details"))
-        .expect("no Details link")
+        .find(|n| n.label.as_deref() == Some("More"))
+        .expect("no More link")
         .bounds
         .center();
     tap(&d, link);
-    testbed::wait_for(&udid, "page details", |e| e["page"] == "#details");
+    testbed::wait_for(&udid, "page details", |e| e["page"] == "details.html");
     std::thread::sleep(Duration::from_millis(700));
     testbed::clear_log(&udid);
     assert_eq!(RT.block_on(d.back()).unwrap(), Some("edge-swipe"));
-    testbed::wait_for(&udid, "page form", |e| e["page"] == "#form");
+    testbed::wait_for(&udid, "page form", |e| e["page"] == "form.html");
 }
 
 #[test]

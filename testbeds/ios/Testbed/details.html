@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Testbed details</title>
+<style>body { font: -apple-system-body; margin: 16px; }</style>
+</head>
+<body>
+<h1>Details</h1>
+<p>A second page, reached by a link, with no back button of its own.</p>
+<script>
+  window.addEventListener("pageshow", () => window.webkit.messageHandlers.putb.postMessage({ page: "details.html" }));
+</script>
+</body>
+</html>

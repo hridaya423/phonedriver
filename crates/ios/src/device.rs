@@ -611,6 +611,13 @@ impl IosDevice {
     /// Whether any app of this Simulator has a WebKit content process: a screen that shows nothing in its middle is
     /// then taken for a page.
     async fn web_content_runs(&self) -> bool {
+        let ps = tokio::process::Command::new("ps")
+            .args(["-axo", "pid=,ppid=,command="])
+            .output()
+            .await;
+        if ps.is_ok_and(|o| map::web_content_in(&String::from_utf8_lossy(&o.stdout), &self.udid)) {
+            return true;
+        }
         simctl(&["spawn", &self.udid, "launchctl", "list"])
             .await
             .map_or(true, |list| list.contains("com.apple.WebKit.WebContent"))

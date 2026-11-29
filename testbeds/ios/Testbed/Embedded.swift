@@ -64,7 +64,7 @@ struct WebForm: UIViewRepresentable {
         let view = WKWebView(frame: .zero, configuration: config)
         view.allowsBackForwardNavigationGestures = true
         if let url = Bundle.main.url(forResource: "form", withExtension: "html") {
-            view.loadFileURL(url, allowingReadAccessTo: url)
+            view.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
         }
         return view
     }
