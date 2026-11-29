@@ -228,6 +228,7 @@ pub fn wait(condition: &WaitCondition, s: &Session) -> Value {
         WaitCondition::Vpn(v) => WaitCondition::Vpn(*v),
         WaitCondition::Log(l) => WaitCondition::Log(l.clone()),
         WaitCondition::Notification(n) => WaitCondition::Notification(n.clone()),
+        WaitCondition::Request(r) => WaitCondition::Request(r.clone()),
         WaitCondition::Human(h) => WaitCondition::Human(HumanCondition {
             what: h.what.clone(),
             until: h.until.as_ref().map(|u| match u {

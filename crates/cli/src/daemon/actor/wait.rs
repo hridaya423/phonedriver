@@ -357,6 +357,7 @@ impl Actor {
                 self.wait_notification(s, &n.pattern, n.app.as_deref(), p.timeout_ms)
                     .await
             }
+            WaitCondition::Request(ref text) => self.wait_request(s, text, p.timeout_ms).await,
         }?;
         step["summary"] = json!(match condition {
             WaitCondition::Log(_) => "a log line matched".to_string(),
@@ -415,6 +416,58 @@ impl Actor {
 
     /// Waits until a VPN network is up or down, reading the platform's connectivity state once a second: the shell
     /// has no way to be told when it changes.
+    /// Waits for a request whose shown path holds `text` to finish, counting the ones that finished since the
+    /// session's last action began, and answers with its line (decision D216).
+    pub(super) async fn wait_request(
+        &mut self,
+        s: &mut Session,
+        text: &str,
+        timeout_ms: Option<u64>,
+    ) -> Result<ActionResult, Error> {
+        let Some(log) = self.device()?.requests() else {
+            return Err(Error::Unsupported {
+                op: Op::Page,
+                reason: "this device's requests cannot be seen; on Android, those of a page in Chrome or in a debug build's web view can",
+            });
+        };
+        let since = s.acted_at.map_or_else(Instant::now, |at| self.base + at);
+        let timeout = timeout_ms.map_or(Config::action().timeout, Duration::from_millis);
+        let started = Instant::now();
+        let mut changes = log.watch();
+        loop {
+            changes.borrow_and_update();
+            let seen = log.since(since);
+            let now = Instant::now();
+            if let Some(line) = seen
+                .iter()
+                .filter(|r| r.finished())
+                .filter(|r| requests::shown(&r.url, &r.page).is_some_and(|p| p.contains(text)))
+                .find_map(|r| r.line(now))
+            {
+                return self.waited(s, line).await;
+            }
+            let left = timeout.saturating_sub(started.elapsed());
+            if left.is_zero() || tokio::time::timeout(left, changes.changed()).await.is_err() {
+                let seen = log.since(since);
+                let now = Instant::now();
+                let running = seen
+                    .iter()
+                    .filter(|r| requests::shown(&r.url, &r.page).is_some_and(|p| p.contains(text)))
+                    .find_map(|r| r.line(now));
+                let seen = match (running, seen.len()) {
+                    (Some(line), _) => line,
+                    (None, 0) => "no request was seen since the last action: requests are seen from a page in Chrome or in a debug build's web view".to_string(),
+                    (None, 1) => "1 other request was seen since the last action".to_string(),
+                    (None, n) => format!("{n} other requests were seen since the last action"),
+                };
+                return Err(Error::Timeout {
+                    waited_ms: started.elapsed().as_millis() as u32,
+                    condition: format!("a request to \"{text}\" to finish; {seen}"),
+                });
+            }
+        }
+    }
+
     pub(super) async fn wait_vpn(
         &mut self,
         s: &mut Session,

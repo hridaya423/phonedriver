@@ -155,6 +155,10 @@ impl Device for ScopedDevice {
         self.inner.stream_current().await
     }
 
+    fn requests(&self) -> Option<Arc<phonedriver_core::requests::Requests>> {
+        self.inner.requests()
+    }
+
     fn video(&self) -> Option<phonedriver_core::device::VideoFeed> {
         self.inner.video()
     }

@@ -4853,3 +4853,10 @@ Still owed:
 2. **The skeleton** holds the settle 9 of 10 on the emulator, not 10 (D208), and 2 taps in 100 beside a shimmer still take over 2 s (D197 stays open).
 3. **The live page:** light mode on a white app; D209's one-time-code case on a device (the testbed has no code field).
 4. **The first Simulator call's cold start** (126 ms of 314 ms) was not looked at.
+
+## 2026-11-29: `xray` task 1, the request behind an action, on the fake device (branch `v2/xray`, D214 to D216)
+
+- **Changed**: `core::requests` (the log `Requests`, `Outcome`, the rule `lines` and the URL rule `shown`); `Device::requests` (default `None`, forwarded by `ScopedDevice`, `FakeDevice::with_requests`); `Actor::with_requests` adds `net` to the reply of `act` and `batch`; `Order::Net` (`--expect net`, `--net`, `expect net`, MCP `expect: ["net"]`), taken out of the interruption orders in `Standing::of`; `WaitCondition::Request` and `Actor::wait_request`; the CLI prints `net <line>` under the summary and drops the no-change hint when a `net` line is there. Docs: D214, D215, D216, architecture 4.6 and 10.1, reference "The request behind a tap", CHANGELOG.
+- **Red** (win-pc, the reply wiring off, `cargo test --locked -p phonedriver --test all -- requests::`; `.context/v2/run-xray-t1-red.log`): `3 passed; 5 failed`, each `left: Null right: Array [String("POST /api/checkout?card=… 422 in 310 ms")]` and the like.
+- **Green** (`run-xray-t1-green.log`, `run-xray-t1-all.log`): `requests::` `8 passed`; `-p phonedriver-core --lib` `306 passed` (5 new in `requests::tests`); `-p phonedriver --lib` `238 passed` (the new `a_failed_request_is_printed_under_the_summary_in_place_of_the_missed_tap_hint`); `--test all` `833 passed; 0 failed; 69 ignored`, no existing test changed.
+- **Not done**: no device sees requests yet (task 2); `logs --net` (task 3); the MCP descriptions do not name `net` yet (task 3, with its token count).

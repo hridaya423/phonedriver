@@ -697,6 +697,20 @@ The label must equal the control's exactly (case, curly quotes and look-alike ch
 
 Every tap an order makes is in the summary line, marked `(standing orders)`, and with `--json` in `dismissed`. It goes through the approval guard like any tap: a button that spends money or deletes is never tapped by an order, and the call returns the same question as a tap on it. Decisions D150 and D151.
 
+### The request behind a tap
+
+On a page whose requests phonedriver can see, a reply names the request that explains what the action did:
+
+```
+$ phonedriver tap "Place order"
+ok tapped "Place order" · no change after 512ms
+net POST /api/checkout 422 in 310 ms
+$ phonedriver wait request:"/api/orders"
+ok GET /api/orders 200 in 96 ms
+```
+
+After each action the reply gains a `net` line for each request that began during it and failed (status 400 or over, or no response), then for each one still running when the screen settled (`net POST /api/checkout still running after 2.1 s`): three at most, then `net +2 more failed`. A tap whose requests all answered gains nothing. `--net` (or `--expect net`, or `phonedriver expect net` for the session; in MCP `expect: ["net"]`) names every request, the slowest first. A line is the method, the path, the status and the time to the response. It never holds a header, a body or a query value (`/search?q=…`), shows the host only when it is not the page's, and masks a secret you typed in the session wherever it is in the path. `wait request:<text>` ends when a request whose path holds the text has answered, counting one that answered since your last action. Decisions D214 to D216.
+
 ### Screens that keep moving
 
 A video that autoplays, a carousel that rotates, a shimmer and a looping banner never go quiet, and an action on such a screen used to wait its 5 s and answer `not settled`. phonedriver now notes what was already moving by itself when the action began (a stretch of the screen of 4,096 pt² or more that changed again and again for 400 ms) and waits for everything else:

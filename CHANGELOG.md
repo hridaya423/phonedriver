@@ -4,6 +4,7 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 ## Unreleased
 
+- **The request behind a tap is in the tap's reply** (D214 to D216): when a request the action made fails or is still running when the screen settles, the reply says so on a `net` line (`net POST /api/checkout 422 in 310 ms`), three at most. `--net` (the `net` standing order) names every request, the slowest first, and `wait request:"/api/orders"` waits for one to answer. A reply with nothing to report is unchanged.
 - **A tap that puts up a skeleton no longer says `no change` when the encoder is behind** (D208): on Android a reply of no change first waits until the screen stream has caught up, so a skeleton that reached the daemon late is seen and the reply waits for the content.
 - **`launch` and `open` right after an app update are kept** (D207): on Android 17 System UI covers an app it has just updated with an `Updating...` screen and about 2 s later starts the app again from its launcher entry, which replaced a launch or link sent meanwhile. phonedriver now waits for that screen to go before it sends one.
 - **A closed dropdown no longer leaves a row in the Android screen** (D206): a `Spinner` that draws its choice with the dropdown's checkable row read `menu "Plan" "Pro"` over `checkbox "Pro" off`, and agents took the second line for the open menu. The menu line alone says it now.

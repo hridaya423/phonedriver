@@ -311,6 +311,8 @@ pub enum WaitCondition {
     Log(LogCondition),
     Notification(NoticeCondition),
     Human(HumanCondition),
+    /// A request of the page whose path holds this text finished since the last action (decision D216).
+    Request(String),
 }
 
 /// A person is asked to do `what` on the device, and the wait ends when `until` holds, or, with none, when the

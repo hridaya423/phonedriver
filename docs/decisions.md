@@ -3532,3 +3532,40 @@ The hardware encoder takes 35 ms where the emulator's took 200 to 1,200; the str
 
 **Limits.** A value one step off is reported as set, with the value on its line: 15 of 100 ended one off. The dead zone, the rate and the inset were measured on the iOS 26.5 Simulator's slider only; the Android sliders run on the fakes and were not re-run live. "One step" is one unit of what the slider shows, not the control's own step, which the tree does not give.
 
+
+## D214. The request behind an action is named in the action's reply, on its own `net` line, only when it explains (2026-11-29)
+
+**Question.** An agent taps "Place order", the screen does not change, and it cannot tell why. The cause is often on the wire: the request came back 422. Where does that fact go, and what does it cost the replies that have nothing to say?
+
+**Choice.** A device that can see the requests of the page in front keeps them in one log (`core::requests::Requests`, the last 256, each with its method, URL, page, start, time and outcome) through `Device::requests`. After an `act` or a `batch`, the actor takes the requests that began between the call's dispatch and its reply, and the reply gains `net`, a list of lines that the CLI prints under the summary line, each as `net <line>`:
+
+- by default only the requests that explain: the failed (status 400 and over, or no response), then the ones still running when the action settled;
+- at most three, then `+N more failed` (or `+N more still running`, or `+N more`);
+- a line is the method, the path, the status and the time to the response: `POST /api/checkout 422 in 310 ms`, `POST /api/checkout still running after 2.1 s`, `GET /api/x failed in 12 ms`. Never a header or a body. The query keeps its keys and drops its values (`/search?q=…`). The host is shown only when it is not the page's, and a user name or password in a URL never. A path is shown with its percent escapes turned back into characters, so a secret typed in the session is the text the daemon masks (D70) wherever it lands in a path; a path over 120 characters is cut at a `/`, so a segment is never cut in two and half a secret never shown. `data:` and `blob:` URLs are left out.
+
+A reply with nothing to say has no `net` field and no added line: zero added characters on the ordinary path. The summary line is left alone: the network's reason has its own line. The hint that a tap with no change may have missed is not given when a `net` line is there, since the line says what happened.
+
+**Why the reply and not a new verb.** The agent already reads the action's reply; a request that failed is the outcome of the action. A separate listing costs a call each time and is only read after the agent suspects the network.
+
+**Evidence.** `--test all -- requests::` on the fake device (`FakeDevice::with_requests`): a 422 among a 200 in the tap's reply with its query value gone; a tap whose requests all answered, and a device that sees none, add no `net`; a request begun before the tap is not in its reply; five failures and a running one give three lines and `+2 more`; a secret typed into a password field and then sent in a path (`/api/reset/hunter22/confirm?pw=hunter22`) reads `POST /api/reset/•••/confirm?pw=… 401 in 80 ms`, in the type's reply and in a later tap's. Red with the reply wiring off: 5 of 8 failed with `left: Null`.
+
+**Limits.** A request is in the reply of the call during which its start was heard, so a request the page sends on a timer after the action settled is in no reply. A call that fails (an error, not a reply) carries no `net` lines. The time is to the response's headers, not to the end of its body.
+
+## D215. `net` is a standing order: every request, the slowest first (2026-11-29)
+
+**Question.** An agent that is debugging a page wants every request of each action, not only the failed ones. How does it ask, for one call or for the session, at the lowest cost in schema tokens?
+
+**Choice.** `net` joins the standing orders (D150): `--expect net` (and its short form `--net`) for one call, `phonedriver expect net` for the session, and in MCP `expect: ["net"]` on the tools that take `expect`, with `keep: true` for the session. Under it the reply names every request of the action, the slowest first (a running one by its time so far), capped at three and `+N more`. It taps nothing: the order is taken out of the orders that look for interruptions.
+
+**Why.** A `net` argument on each of the six tools that take `expect` would cost about 360 characters of the tool list every turn; the list was 23 characters under its budget (D195). The order costs the words in the `expect` description and nothing else, and reaches the session, a call, a batch and a saved run by the paths orders already have.
+
+**Evidence.** `requests::the_net_order_names_every_request_the_slowest_first_for_a_call_or_the_session`: `["GET /api/user 200 in 96 ms", "GET /api/cart 200 in 40 ms"]` for a tap with `expect: ["net"]`, both lines again after `expect` set `net` for the session, and in a `batch`.
+
+## D216. `wait request:"<text>"` waits for a request of the page to finish (2026-11-29)
+
+**Question.** After a tap the agent knows the page will load something and wants to go on when it has. `wait "text"` needs a text the screen will show, and a list can fill with no new text.
+
+**Choice.** `wait request:<text>` (in MCP `condition: "request:<text>"`) ends when a request whose shown path (the same text a `net` line shows, so a query value is never matched) holds the text has had its response or has failed, and replies with its line: `ok GET /api/orders 200 in 96 ms`. A request that finished since the session's last action began counts, so the wait after a tap that already got its answer returns at once. It waits on the log's change signal, not on a timer. On a timeout it names a matching request still running (`GET /api/orders still running after 5.0 s`), or how many other requests were seen, or, when none was, which pages can be seen. A device that sees no requests (iOS) answers `Unsupported`.
+
+**Evidence.** `requests::wait_request_answers_with_a_request_that_finished_since_the_last_action_or_one_that_finishes_later`: `GET /api/orders 200 in 96 ms` at once, `POST /api/later 201 in 900 ms` when its answer comes 700 ms into the wait, and `a request to "/never" to finish; 2 other requests were seen since the last action` after 1 s.
+

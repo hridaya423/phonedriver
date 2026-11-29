@@ -207,6 +207,8 @@ Repeats that change nothing (`Actor::act`): the session remembers the summary of
 
 Crashes (`Actor::act`, decision D58): after any action but `launch` and `open` that ends on a new screen, the daemon asks the device whether the app that was in front crashed since the action began (`Device::logs` with `crashes`; Android reads `logcat -b crash -d` through the agent's shell and keeps the last `FATAL EXCEPTION` block whose `Process:` line names the package). A crash goes into the reply as `crashed: {app, what}`, where `what` is the exception line and the first stack frame in the app's own package. A device that cannot read logs, or a read that fails, leaves the reply as it was. `logs` (daemon method, CLI verb, MCP tool) returns the app's own lines, picked by its uid so they outlive the crashed process, the last 40 by default.
 
+Requests (decisions D214 to D216, `core::requests`): a device that can see the requests of the page in front returns their log from `Device::requests`. After an `act` or a `batch` the actor (`Actor::with_requests`) takes the requests that began since the call was dispatched and adds `net` to the reply: the failed and the still running, at most three and a count, or with the `net` standing order every one, the slowest first. A line is method, path (query keys only, host only when not the page's), status and time. `wait request:<text>` ends on a request whose shown path holds the text and that finished since the session's last action.
+
 At `timeout` (default 5 s for actions, 2 s for `snapshot`) the detector stops with `settled: false` and `still_changing` (the union of recent `changed_box`es). This is a normal reply with the observation attached, not an error: looping video and carousels never settle and the agent still needs to see the screen. Only `wait settled` turns it into the `NotSettled` error.
 
 `snapshot` also waits for quiet (phase 2 only) unless `--no-settle`. The actor watches frames and window events for as long as it holds a device, so a snapshot of a screen that has already been quiet for `quiet` returns at once; only recent activity is replayed into the detector.
@@ -497,7 +499,7 @@ phonedriver open <url>                       deep link or web URL in its handler
 phonedriver apps [install <path> | stop|clear|uninstall <app>]   list launchable apps, or manage one
 phonedriver apps grant|revoke <app> <permission>...              change an app's permissions without launching it
 phonedriver apps notify <app> '<json>' | --file <path>          send the app a push notification (iOS Simulator; D100)
-phonedriver wait <"text"|@ref|gone:"text"|settled|vpn:up|vpn:down|log:"text"|notification:"text"> [--app <app>] [--timeout ms]
+phonedriver wait <"text"|@ref|gone:"text"|settled|vpn:up|vpn:down|log:"text"|notification:"text"|request:"text"> [--app <app>] [--timeout ms]
 phonedriver network                          the device's networks, DNS, VPN owner and always-on VPN (Android)
 phonedriver notifications [--app <app>] [--limit N]   the notifications that are up, newest first (Android; D117)
 phonedriver check <"text"|@ref> [--equals <text>] [--as <name>]   read the value the screen shows for it; touches nothing (D113)

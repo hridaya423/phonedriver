@@ -20,6 +20,7 @@ pub mod prune;
 pub mod raw;
 pub mod refs;
 pub mod render;
+pub mod requests;
 pub mod scope;
 pub mod settings;
 pub mod settle;
