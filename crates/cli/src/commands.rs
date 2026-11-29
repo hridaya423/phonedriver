@@ -4149,7 +4149,7 @@ fn animating_words(animating: &[crate::wire::Animating]) -> String {
     format!(" · animating: {}", named.join(", "))
 }
 
-fn show_action(result: &Value, json: bool) -> Result<String, Failure> {
+pub(crate) fn show_action(result: &Value, json: bool) -> Result<String, Failure> {
     if json {
         return Ok(result.to_string());
     }
