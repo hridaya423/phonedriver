@@ -329,8 +329,7 @@ async fn watch(state: &State, stream: TcpStream) {
             .await;
         return;
     };
-    let Ok(mut answers) =
-        Client::connect_to_as(&state.socket, &format!("{session}-a"), "live").await
+    let Ok(answers) = Client::connect_to_as(&state.socket, &format!("{session}-a"), "live").await
     else {
         return;
     };
@@ -356,6 +355,7 @@ async fn watch(state: &State, stream: TcpStream) {
         }
     });
     let (out, mut screens) = tokio::sync::mpsc::channel::<Vec<u8>>(32);
+    let person = person(answers, out.clone());
     let mut views: std::collections::HashMap<String, tokio::task::JoinHandle<()>> =
         Default::default();
     let mut numbered = 0u8;
@@ -386,12 +386,10 @@ async fn watch(state: &State, stream: TcpStream) {
                 }
                 Some(ws::Frame::Text(text)) => {
                     let Ok(ask) = serde_json::from_str::<Value>(&text) else { continue };
-                    if ask["op"] == "answer"
-                        && let Some(id) = ask["id"].as_str()
-                    {
-                        let _ = answers
-                            .call("approval_answer", json!({"id": id, "allow": ask["allow"] == true}))
-                            .await;
+                    if matches!(ask["op"].as_str(), Some("answer" | "take" | "input")) {
+                        if person.try_send(ask).is_err() {
+                            let _ = out.try_send(ws::text(&json!({"kind": "busy"}).to_string()));
+                        }
                     } else if ask["op"] == "view"
                         && let Some(device) = ask["device"].as_str()
                     {
@@ -423,6 +421,51 @@ async fn watch(state: &State, stream: TcpStream) {
     for (_, task) in views {
         task.abort();
     }
+}
+
+/// What the person does on the page, in order, on a connection of its own, so a long drag never holds up the screen
+/// or the events: answers to questions, taking a phone over and handing it back, and touches, text and keys on it
+/// (decisions D170, D172). The connection closes with the page, and the daemon hands back what it had taken.
+fn person(
+    mut daemon: Client,
+    out: tokio::sync::mpsc::Sender<Vec<u8>>,
+) -> tokio::sync::mpsc::Sender<Value> {
+    let (tx, mut rx) = tokio::sync::mpsc::channel::<Value>(64);
+    tokio::spawn(async move {
+        while let Some(ask) = rx.recv().await {
+            let device = ask["device"].clone();
+            let done = match ask["op"].as_str() {
+                Some("answer") => {
+                    daemon
+                        .call(
+                            "approval_answer",
+                            json!({"id": ask["id"], "allow": ask["allow"] == true}),
+                        )
+                        .await
+                }
+                Some("take") => {
+                    daemon
+                        .call(
+                            "takeover",
+                            json!({"device": device, "on": ask["on"] == true}),
+                        )
+                        .await
+                }
+                _ => {
+                    daemon
+                        .call("person", json!({"device": device, "input": ask["input"]}))
+                        .await
+                }
+            };
+            if let Err(e) = done {
+                let said = json!({"kind": "refused", "device": device, "op": ask["op"], "message": e.message()});
+                if out.send(ws::text(&said.to_string())).await.is_err() {
+                    return;
+                }
+            }
+        }
+    });
+    tx
 }
 
 /// One screen for a page: asks the daemon for it and turns what comes back into frames for the page.

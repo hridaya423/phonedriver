@@ -249,6 +249,11 @@ pub(super) fn sanitize(method: &str, params: &Value, full: bool) -> Value {
         "approval_ask" => {
             p = json!({"category": p["category"]});
         }
+        "person" => {
+            if let Some(t) = p["input"].get("text").cloned() {
+                p["input"]["text"] = length("text_len", &t);
+            }
+        }
         "approval_answer" => {
             p = json!({"allow": p["allow"]});
         }

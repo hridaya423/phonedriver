@@ -42,6 +42,8 @@ pub struct Session {
     pub acted_at: Option<std::time::Duration>,
     /// The human allowed this session to list the names of the files on their phone; it ends with the daemon.
     pub files_listed: bool,
+    /// A person took the device over and handed it back since this session's last call (decision D172).
+    pub handed_back: bool,
 }
 
 /// How many dropped text fields a session remembers.

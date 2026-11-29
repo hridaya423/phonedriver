@@ -532,6 +532,14 @@ pub enum Error {
     /// The fields before it stay set (decision D147).
     #[error("{detail}")]
     NotSet { detail: String },
+    /// A person took the device over on the `phonedriver live` page and handed it back since the session's last call,
+    /// so the screen that call was made against is gone: it did nothing (decision D172).
+    #[error("a person used the phone on the live page and handed it back; this call did nothing")]
+    HandedBack {
+        /// The whole screen as the person left it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        screen: Option<String>,
+    },
 }
 
 fn no_device(
@@ -643,6 +651,7 @@ impl Error {
             Error::NotAsExpected { .. } => -32027,
             Error::NotPicked { .. } => -32028,
             Error::NotSet { .. } => -32029,
+            Error::HandedBack { .. } => -32030,
         }
     }
 
@@ -677,6 +686,7 @@ impl Error {
                 "Reconnect the device, then run `phonedriver devices`.".into()
             }
             Error::NotAsExpected { .. } => "The check did not hold, so no step after it ran.".into(),
+            Error::HandedBack { .. } => "Read the screen below, which is the phone as the person left it, and act on it.".into(),
             Error::NotSet { .. } => "Check the screen below: the fields before this one stay set and the ones after it were not tried. Run `set` again for the rest; a field already as asked is left alone.".into(),
             Error::NotPicked { .. } => "Set it by hand on the screen below, or cancel it: the picker is still open and nothing was confirmed.".into(),
             Error::Crashed { .. } => "Run `phonedriver snapshot` before you repeat the call: it stopped partway and may have acted. The device connects again on the next call; daemon.log has the failure.".into(),
@@ -1182,6 +1192,7 @@ mod tests {
             Error::NotSet {
                 detail: "\"Dark theme\" still shows off after it was tapped".into(),
             },
+            Error::HandedBack { screen: None },
         ];
         v.extend(
             all_user_actions()
@@ -1221,6 +1232,7 @@ mod tests {
             Error::NotAsExpected { .. } => (-32027, "not_as_expected"),
             Error::NotPicked { .. } => (-32028, "not_picked"),
             Error::NotSet { .. } => (-32029, "not_set"),
+            Error::HandedBack { .. } => (-32030, "handed_back"),
         }
     }
 

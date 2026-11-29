@@ -413,7 +413,9 @@ struct OneConnection {
 
 #[async_trait::async_trait]
 impl phonedriver::daemon::DeviceSource for OneConnection {
-    async fn list(&self) -> Result<Vec<phonedriver::daemon::Listed>, phonedriver_core::error::Error> {
+    async fn list(
+        &self,
+    ) -> Result<Vec<phonedriver::daemon::Listed>, phonedriver_core::error::Error> {
         OneDevice(fake_streaming_alone()).list().await
     }
     async fn connect(
@@ -447,4 +449,180 @@ async fn a_screen_on_the_page_lets_go_of_a_connection_the_agent_released() {
     tokio::time::sleep(Duration::from_millis(200)).await;
     let again = s.daemon.call("agent", "snapshot", json!({})).await;
     assert!(again.is_ok(), "the next call after a release: {again:?}");
+}
+
+async fn agent_with_progress(path: &std::path::Path) -> Conn {
+    let mut agent = Conn::open(path).await;
+    agent
+        .call(
+            "hello",
+            json!({"version": env!("CARGO_PKG_VERSION"), "client": "cli", "progress": true, "session": "agent"}),
+        )
+        .await;
+    agent
+}
+
+fn touch(x: f64, y: f64) -> Value {
+    json!({"device": "fake:1", "input": {"kind": "touch", "path": [[x, y, 0.0]]}})
+}
+
+#[tokio::test]
+async fn a_person_who_takes_the_phone_over_plays_on_it_and_the_agent_waits_until_they_hand_it_back()
+{
+    let fake = Arc::new(FakeDevice::new(vec![tree(&["One", "Two"])]));
+    let s = served(fake.clone()).await;
+    s.daemon.call("agent", "snapshot", json!({})).await.unwrap();
+    let mut page = Conn::open(&s.path).await;
+    let took = page
+        .call(
+            "takeover",
+            json!({"device": "fake:1", "on": true, "session": "person"}),
+        )
+        .await;
+    assert_eq!(took["result"]["taken"], true, "{took}");
+    let mut p = touch(0.25, 0.5);
+    p["session"] = json!("person");
+    let played = page.call("person", p).await;
+    assert!(played["error"].is_null(), "{played}");
+    let gestures = |f: &FakeDevice| {
+        f.calls()
+            .into_iter()
+            .filter(|c| matches!(c, phonedriver_core::testing::Call::Gesture(_)))
+            .count()
+    };
+    assert_eq!(gestures(&fake), 1);
+    let mut agent = agent_with_progress(&s.path).await;
+    let asked = agent
+        .send(
+            "act",
+            json!({"action": {"kind": "tap", "target": {"text": "Two"}}, "session": "agent"}),
+        )
+        .await;
+    let note = agent.note("progress").await;
+    assert!(
+        note["message"]
+            .as_str()
+            .is_some_and(|m| m.contains("a person has taken this phone over")),
+        "{note}"
+    );
+    let early = tokio::time::timeout(Duration::from_millis(400), agent.line()).await;
+    assert!(
+        early.is_err(),
+        "the agent's call ended while the person had the phone: {early:?}"
+    );
+    assert_eq!(gestures(&fake), 1, "the agent's tap waited");
+    page.call(
+        "takeover",
+        json!({"device": "fake:1", "on": false, "session": "person"}),
+    )
+    .await;
+    let reply = loop {
+        let v = agent.line().await;
+        if v["id"] == json!(asked) {
+            break v;
+        }
+    };
+    assert_eq!(
+        reply["error"]["data"]["code_name"], "handed_back",
+        "{reply}"
+    );
+    let screen = reply["error"]["data"]["screen"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(
+        screen.contains("\"One\"") && screen.contains("\"Two\""),
+        "the whole screen: {screen}"
+    );
+    assert_eq!(
+        gestures(&fake),
+        1,
+        "the call after the hand-back did nothing"
+    );
+    let again = agent
+        .call(
+            "act",
+            json!({"action": {"kind": "tap", "target": {"text": "Two"}}, "session": "agent"}),
+        )
+        .await;
+    assert!(again["error"].is_null(), "{again}");
+    assert_eq!(gestures(&fake), 2);
+}
+
+#[tokio::test]
+async fn a_page_that_closes_hands_the_phone_back() {
+    let s = served(fake(&["One", "Two"])).await;
+    let mut page = Conn::open(&s.path).await;
+    page.call(
+        "takeover",
+        json!({"device": "fake:1", "on": true, "session": "person"}),
+    )
+    .await;
+    let mut agent = agent_with_progress(&s.path).await;
+    let asked = agent.send("snapshot", json!({"session": "agent"})).await;
+    agent.note("progress").await;
+    drop(page);
+    let reply = loop {
+        let v = agent.line().await;
+        if v["id"] == json!(asked) {
+            break v;
+        }
+    };
+    assert!(
+        reply["error"].is_null(),
+        "a snapshot after a hand-back runs: {reply}"
+    );
+}
+
+#[tokio::test]
+async fn text_typed_on_the_page_reaches_the_phone_and_no_event_or_trace_holds_it() {
+    let fake = Arc::new(FakeDevice::new(vec![field_tree("", false)]));
+    let s = served(fake.clone()).await;
+    let mut watcher = Conn::open(&s.path).await;
+    watcher.call("watch", json!({})).await;
+    let mut page = Conn::open(&s.path).await;
+    page.call(
+        "takeover",
+        json!({"device": "fake:1", "on": true, "session": "person"}),
+    )
+    .await;
+    let typed = "Qz7-hunter2-Lw";
+    let r = page
+        .call("person", json!({"device": "fake:1", "session": "person", "input": {"kind": "text", "text": typed}}))
+        .await;
+    assert!(r["error"].is_null(), "{r}");
+    assert!(
+        fake.calls().iter().any(|c| matches!(c, phonedriver_core::testing::Call::Text(phonedriver_core::device::TextInput::Keystrokes(t)) if t == typed)),
+        "{:?}",
+        fake.calls()
+    );
+    page.call(
+        "takeover",
+        json!({"device": "fake:1", "on": false, "session": "person"}),
+    )
+    .await;
+    let ended = watcher.event("takeover").await;
+    assert!(!ended.to_string().contains(typed));
+    let ended = watcher.event("takeover").await;
+    assert_eq!(ended["on"], false, "{ended}");
+    for file in walk(s._home.path()) {
+        let text = String::from_utf8_lossy(&std::fs::read(&file).unwrap()).to_string();
+        assert!(
+            !text.contains(typed),
+            "{} holds the typed text",
+            file.display()
+        );
+    }
+}
+
+fn walk(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let mut out = Vec::new();
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            out.extend(walk(&p));
+        } else {
+            out.push(p);
+        }
+    }
+    out
 }

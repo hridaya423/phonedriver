@@ -1217,3 +1217,43 @@ async fn a_ref_whose_button_now_says_pay_is_judged_by_what_it_says_now() {
     assert_eq!(data["label"], "Pay $20.00");
     assert_eq!(rig.gestures(), 0);
 }
+
+#[tokio::test]
+async fn an_agent_cannot_take_the_phone_over_and_a_persons_own_tap_on_pay_is_not_asked_about() {
+    let rig = rig().await;
+    let on_pay =
+        json!({"device": "fake:1", "input": {"kind": "touch", "path": [[0.5, 0.53125, 0.0]]}});
+    let mut agent = Client::connect_to_as(&rig.socket, "mcp-agent", "mcp")
+        .await
+        .unwrap();
+    for (method, params) in [
+        ("takeover", json!({"device": "fake:1", "on": true})),
+        ("person", on_pay.clone()),
+        ("approval_answer", json!({"id": "0", "allow": true})),
+    ] {
+        let refused = agent.call(method, params).await;
+        assert!(
+            matches!(&refused, Err(Failure::Rpc(e)) if e.code == -32025),
+            "{method} from an agent's connection: {refused:?}"
+        );
+    }
+    let mut stranger = Client::connect_to(&rig.socket, "stranger").await.unwrap();
+    let refused = stranger.call("person", on_pay.clone()).await;
+    assert!(
+        matches!(&refused, Err(Failure::Rpc(e)) if e.code == -32025),
+        "a touch from a connection that took nothing over: {refused:?}"
+    );
+    assert_eq!(rig.gestures(), 0, "{:?}", rig.fake.calls());
+    let mut page = Client::connect_to_as(&rig.socket, "live-page", "live")
+        .await
+        .unwrap();
+    page.call("takeover", json!({"device": "fake:1", "on": true}))
+        .await
+        .unwrap();
+    page.call("person", on_pay).await.unwrap();
+    assert_eq!(
+        rig.gestures(),
+        1,
+        "the person's own tap on Pay reaches the phone"
+    );
+}

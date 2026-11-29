@@ -182,6 +182,12 @@ pub enum Call {
     Health,
     /// A watcher asks to see the device: when nobody holds it, a lease that yields to anyone and the connection.
     Attach,
+    /// A person takes the device over from the live page (decision D172): the lease is theirs at once.
+    Take,
+    /// The person hands the device back: the lease is free, and each session's next call that acts does nothing.
+    HandBack,
+    /// A touch, text or key from the person who took the device over. The guard does not ask: it is their own hand.
+    Person(crate::wire::PersonInput),
     Release,
     /// `Release`, and the session's state on this device is dropped: its last screen, journal and approvals.
     Forget,
@@ -308,6 +314,8 @@ struct Lease {
     terminal: bool,
     /// Held for a watcher: any other session takes the device at once, and it stays connected.
     viewer: bool,
+    /// Held by a person on the live page: no other session takes it, and it does not lapse (decision D172).
+    person: bool,
 }
 
 struct Live {
@@ -456,6 +464,7 @@ mod look;
 mod observe;
 mod ops;
 mod orders;
+mod person;
 pub mod pick;
 mod report;
 pub mod set;
@@ -505,7 +514,11 @@ fn zero() -> Rect {
 impl Actor {
     async fn run(mut self, mut rx: mpsc::Receiver<Job>) {
         loop {
-            let expiry = self.lease.as_ref().map(|l| l.last_call + LEASE_TTL);
+            let expiry = self
+                .lease
+                .as_ref()
+                .filter(|l| !l.person)
+                .map(|l| l.last_call + LEASE_TTL);
             tokio::select! {
                 job = rx.recv() => {
                     let Some(job) = job else { break };
@@ -671,10 +684,19 @@ impl Actor {
             last_call: now,
             terminal,
             viewer: false,
+            person: false,
         };
         match &mut self.lease {
             Some(l) if l.session == session => l.last_call = now,
             Some(l) if l.viewer => self.lease = Some(fresh),
+            Some(l) if l.person => {
+                return Err(Error::DeviceBusy {
+                    id: self.id.clone(),
+                    held_by: l.session.clone(),
+                    idle_s: 0,
+                    expires_s: 0,
+                });
+            }
             Some(l) if share => l.last_call = now,
             Some(l) => {
                 let idle = now.saturating_duration_since(l.last_call);
@@ -766,6 +788,7 @@ impl Actor {
                     last_call: Instant::now(),
                     terminal: true,
                     viewer: true,
+                    person: false,
                 });
             } else if let Some(l) = self.lease.as_mut().filter(|l| l.session == session) {
                 l.last_call = Instant::now();
@@ -775,6 +798,52 @@ impl Actor {
             }
             self.publish();
             return Ok(json!({"connected": self.live.is_some()}));
+        }
+        match call {
+            Call::Take => {
+                self.lease = Some(Lease {
+                    session,
+                    last_call: Instant::now(),
+                    terminal: false,
+                    viewer: false,
+                    person: true,
+                });
+                self.publish();
+                self.ensure_live(DisplayMode::Main).await?;
+                self.publish();
+                return Ok(json!({"taken": true}));
+            }
+            Call::HandBack => {
+                if self
+                    .lease
+                    .as_ref()
+                    .is_some_and(|l| l.person && l.session == session)
+                {
+                    self.lease = None;
+                }
+                for (name, s) in &mut self.sessions {
+                    if *name != session {
+                        s.set_last(None);
+                        s.handed_back = true;
+                    }
+                }
+                self.publish();
+                return Ok(json!({}));
+            }
+            Call::Person(input) => {
+                if !self
+                    .lease
+                    .as_ref()
+                    .is_some_and(|l| l.person && l.session == session)
+                {
+                    return Err(Error::Refused {
+                        detail: "this page has not taken the phone over".into(),
+                    });
+                }
+                self.ensure_live(DisplayMode::Main).await?;
+                return self.person(input).await.map(|()| json!({}));
+            }
+            _ => {}
         }
         self.acquire(&session, terminal, share)?;
         self.publish();
@@ -788,7 +857,11 @@ impl Actor {
             return Err(e);
         }
         let mut s = self.sessions.remove(&session).unwrap_or_default();
-        let result = self.dispatch(&mut s, call).await;
+        let result = if std::mem::take(&mut s.handed_back) && acts(&call) {
+            self.after_hand_back(&mut s).await
+        } else {
+            self.dispatch(&mut s, call).await
+        };
         self.release_motion();
         self.sessions.insert(session, s);
         if let Err(Error::DeviceGone { .. }) = result {
@@ -1042,10 +1115,31 @@ impl Actor {
             Call::Page(p) => self.page(p).await?,
             Call::Record(p) => self.record(p).await?,
             Call::Health => self.health().await?,
-            Call::Release | Call::Forget | Call::Attach => json!({}),
+            Call::Release
+            | Call::Forget
+            | Call::Attach
+            | Call::Take
+            | Call::HandBack
+            | Call::Person(_) => json!({}),
         };
         Ok(value)
     }
+}
+
+/// The calls that do something to the device, which after a hand-back must not run against a screen that is gone.
+fn acts(call: &Call) -> bool {
+    matches!(
+        call,
+        Call::Act(_)
+            | Call::Batch(_)
+            | Call::App(_)
+            | Call::Clipboard(_)
+            | Call::Shell(_)
+            | Call::Setting(_)
+            | Call::Page(_)
+            | Call::Files(_)
+            | Call::Checkpoint(_)
+    )
 }
 
 /// A reply that only takes lines away is a window caught while it opens: the old screen is gone and the new one is

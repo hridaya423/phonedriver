@@ -192,6 +192,9 @@ pub struct Daemon {
     ledger: Arc<ledger::Ledger>,
     scope: Option<Arc<AppScope>>,
     watchers: watch::Watchers,
+    /// The devices a person took over on the live page, and the session that took each (decision D172).
+    taken: Mutex<HashMap<String, String>>,
+    handed: Notify,
     agents: Mutex<std::collections::HashSet<String>>,
     connections: AtomicUsize,
     greeted: AtomicUsize,
@@ -244,6 +247,8 @@ impl Daemon {
             home: config.home,
             scope: app_scope.map(Arc::new),
             watchers: watch::Watchers::default(),
+            taken: Mutex::default(),
+            handed: Notify::new(),
             actors: Mutex::default(),
             told: Mutex::default(),
             orders: Mutex::default(),
@@ -413,6 +418,44 @@ impl Daemon {
                     watch::Answer::Nobody => "nobody",
                 };
                 Ok(json!({"answer": answer}))
+            }
+            "takeover" => {
+                let id = self.resolve(params["device"].as_str()).await?;
+                if params["on"] == false {
+                    self.hand_back(&id, session).await;
+                    return Ok(json!({"device": id, "taken": false}));
+                }
+                self.send(&id, session, false, DisplayMode::Main, Call::Take)
+                    .await?;
+                self.taken
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .insert(id.clone(), session.to_string());
+                self.watchers.tell(
+                    json!({"kind": "takeover", "device": id, "on": true, "session": session}),
+                );
+                Ok(json!({"device": id, "taken": true}))
+            }
+            "person" => {
+                let id = self.resolve(params["device"].as_str()).await?;
+                let input: crate::wire::PersonInput =
+                    serde_json::from_value(params["input"].clone())
+                        .map_err(|e| RpcError::invalid_params(e.to_string()))?;
+                let ours = self
+                    .taken
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .get(&id)
+                    .is_some_and(|s| s == session);
+                if !ours {
+                    return Err(Error::Refused {
+                        detail: "this page has not taken the phone over".into(),
+                    }
+                    .into());
+                }
+                self.send(&id, session, false, DisplayMode::Main, Call::Person(input))
+                    .await?;
+                Ok(json!({}))
             }
             "approval_answer" => Ok(json!({
                 "answered": self.watchers.answer(
@@ -790,6 +833,56 @@ impl Daemon {
         handle.jobs.clone()
     }
 
+    /// Gives a device a person took over back to the agents: their calls that waited go on (decision D172).
+    async fn hand_back(&self, id: &str, session: &str) {
+        let ours = self
+            .taken
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(id)
+            .is_some_and(|s| s == session);
+        if !ours {
+            return;
+        }
+        let _ = self
+            .send(id, session, false, DisplayMode::Main, Call::HandBack)
+            .await;
+        self.taken
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(id);
+        self.handed.notify_waiters();
+        self.watchers
+            .tell(json!({"kind": "takeover", "device": id, "on": false, "session": session}));
+    }
+
+    /// Waits while a person other than `session` has `id` taken over, and says so once.
+    async fn wait_for_the_person(&self, id: &str, session: &str) {
+        let mut said = false;
+        loop {
+            let handed = self.handed.notified();
+            tokio::pin!(handed);
+            handed.as_mut().enable();
+            let held = self
+                .taken
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get(id)
+                .is_some_and(|s| s != session);
+            if !held {
+                return;
+            }
+            if !said {
+                said = true;
+                progress::say(
+                    "a person has taken this phone over on the live page; this call waits until they hand it back"
+                        .into(),
+                );
+            }
+            handed.await;
+        }
+    }
+
     async fn send(
         &self,
         id: &str,
@@ -798,6 +891,17 @@ impl Daemon {
         display: DisplayMode,
         call: Call,
     ) -> Result<Value, Error> {
+        if !matches!(
+            call,
+            Call::Take
+                | Call::HandBack
+                | Call::Person(_)
+                | Call::Attach
+                | Call::Release
+                | Call::Forget
+        ) {
+            self.wait_for_the_person(id, session).await;
+        }
         let (reply, rx) = oneshot::channel();
         let gone = || Error::DeviceGone { id: id.to_string() };
         let display = match lane_of(id) {
@@ -987,6 +1091,7 @@ impl Daemon {
         let mut greeted = false;
         let mut watching: Option<watch::Watching> = None;
         let mut video: Option<(mpsc::Receiver<Value>, AbortOnDrop)> = None;
+        let mut took: Vec<(String, String)> = Vec::new();
         loop {
             let line = tokio::select! {
                 line = lines.next_line() => match line {
@@ -1031,6 +1136,23 @@ impl Daemon {
                     {
                         sessions.push(named.to_string());
                     }
+                    if mcp
+                        && matches!(
+                            req.method.as_str(),
+                            "takeover" | "person" | "approval_answer"
+                        )
+                    {
+                        let refused = RpcError::from(Error::Refused {
+                            detail:
+                                "only the live page takes a phone over or answers its questions"
+                                    .into(),
+                        });
+                        let out = format!("{}\n", rpc::reply(&req.id, Err(refused)));
+                        if write.write_all(out.as_bytes()).await.is_err() {
+                            break;
+                        }
+                        continue;
+                    }
                     let (sink, mut said) = tokio::sync::mpsc::unbounded_channel();
                     let attach = req.params["attach"] == true;
                     let call = progress::told(
@@ -1063,6 +1185,13 @@ impl Daemon {
                         ));
                         video = Some((rx, AbortOnDrop(task)));
                     }
+                    if req.method == "takeover"
+                        && let Ok(r) = &result
+                        && r["taken"] == true
+                        && let Some(device) = r["device"].as_str()
+                    {
+                        took.push((device.to_string(), session.clone()));
+                    }
                     if let (Some(rx), Ok(state)) = (subscribed, &result) {
                         watching = Some(watch::Watching::new(rx, &state["devices"]));
                     }
@@ -1081,6 +1210,9 @@ impl Daemon {
         }
         if greeted {
             self.greeted.fetch_sub(1, Ordering::SeqCst);
+        }
+        for (device, session) in took {
+            self.hand_back(&device, &session).await;
         }
         if mcp {
             for session in sessions {
