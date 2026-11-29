@@ -1237,8 +1237,15 @@ impl Daemon {
                     }
                     let (sink, mut said) = tokio::sync::mpsc::unbounded_channel();
                     let attach = req.params["attach"] == true;
+                    let watched = self.watchers.watching();
+                    let secrets = if watched {
+                        self.secrets
+                            .with(secrets::carried(&req.method, &req.params))
+                    } else {
+                        Vec::new()
+                    };
                     let call = progress::told(
-                        wants_progress.then_some(sink),
+                        (wants_progress || watched).then_some(sink),
                         self.call(&session, &req.method, req.params),
                     );
                     tokio::pin!(call);
@@ -1246,6 +1253,14 @@ impl Daemon {
                         tokio::select! {
                             result = &mut call => break result,
                             Some(message) = said.recv() => {
+                                if watched {
+                                    let mut told = json!(message);
+                                    secrets::hide_value(&mut told, &secrets);
+                                    self.watchers.tell(json!({"kind": "progress", "session": session, "message": told}));
+                                }
+                                if !wants_progress {
+                                    continue;
+                                }
                                 let note = json!({"jsonrpc": "2.0", "method": "progress", "params": {"message": message}});
                                 if write.write_all(format!("{note}\n").as_bytes()).await.is_err() {
                                     break call.await;

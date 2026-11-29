@@ -150,10 +150,11 @@ A `set` that stops answers `act` with the failing field's error, whose `data` al
 
 | `kind` | Fields |
 |---|---|
-| `action` | `phase: "start"`: `n` (a number shared by the start and the end), `session`, `device` (null when the call failed before a device was chosen), `method`, `what` (`tap "Pay"`, `type 12 characters`, `type a secret`, `batch of 3`). `phase: "end"`: `n`, `session`, `device`, `method`, `ok`, `lines` (the lines the agent got: an action's summary, a batch's step summaries, or `error: ...` and `hint: ...`), `ms`, `at` (`{x, y}` in points, where a tap landed), `path` (`[{x, y}, {x, y}]`, where a swipe or drag began and ended, D173), `what`, `code` (a failed call's `code_name`) |
+| `action` | `phase: "start"`: `n` (a number shared by the start and the end), `session`, `device` (null when the call failed before a device was chosen), `method`, `what` (`tap "Pay"`, `type 12 characters`, `type a secret`, `batch of 3`). `phase: "end"`: `n`, `session`, `device`, `method`, `ok`, `lines` (the lines the agent got: an action's first line as the CLI prints it without `ok`, with its outcome, `tapped @e3 "Text" · new screen` (D198); a batch's step summaries; or `error: ...` and `hint: ...`), `ms`, `at` (`{x, y}` in points, where a tap landed), `path` (`[{x, y}, {x, y}]`, where a swipe or drag began and ended, D173), `what`, `code` (a failed call's `code_name`) |
 | `inspect` | `device`, `w`, `h` (the screen in points), `elements`: `{ref, b: [x, y, w, h], line, tap}` for the screen the agent was last shown, `line` as `snapshot` prints it and `tap` the command that taps it; sent after a watched call that left a new screen (D173) |
 | `devices` | `devices`: the list, sent when a device or a lease appeared or went (read every 500 ms) |
 | `needs_user` | `device`, `message`, `hint?`: a call came back needing the person (unlock, Trust, a permission) |
+| `progress` | `session`, `message`: a progress line of a call still running in that session, as a client that asked for progress lines gets it, masked like the call's text, sent whether or not that client asked (D198) |
 | `lagged` | `missed`: the watcher read too slowly and lost events; a `devices` event follows with the list as it is |
 | `takeover` | `device`, `on`, `session`: a person took the device over on the live page, or handed it back (D172) |
 

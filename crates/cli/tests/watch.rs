@@ -130,7 +130,13 @@ async fn a_watcher_is_told_each_action_as_it_starts_and_as_it_ends_with_the_line
     assert_eq!(ended["phase"], "end", "{ended}");
     assert_eq!(ended["n"], started["n"]);
     assert_eq!(ended["ok"], true);
-    assert_eq!(ended["lines"], json!([got["summary"]]));
+    let line = ended["lines"][0].as_str().unwrap();
+    assert_eq!(line.split(" · ").next(), got["summary"].as_str(), "{ended}");
+    assert!(
+        line.contains(" · "),
+        "the outcome the CLI prints is on the line: {ended}"
+    );
+    assert_eq!(ended["lines"].as_array().unwrap().len(), 1, "{ended}");
     assert!(ended["ms"].is_u64());
     assert!(ended["at"]["x"].is_number(), "{ended}");
 }

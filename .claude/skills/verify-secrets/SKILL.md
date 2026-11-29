@@ -57,6 +57,8 @@ Three unit tests in `daemon/secrets.rs` cover what the property's fixed secrets 
 
 2026-11-29, `live2` (D172): text a person types on the live page is a new way text reaches the daemon (`person` with `{kind: "text"}`). It is not marked secret (decision D172 says why): `trace::sanitize` keeps its length only, no watcher event carries it, and `PersonInput`'s `Debug` prints a count. `--test watch text_typed_on_the_page_reaches_the_phone_and_no_event_or_trace_holds_it` checks the device got it as keystrokes and that no event and no file under the home holds it; the break that drops the trace's mask failed it (`traces/....jsonl holds the typed text`). The property does not generate it (no agent call can). The sync commit is not moved.
 
+2026-11-29, `live3` (D198): two new doors to watchers. A call's progress lines go to every watcher as `{kind: "progress", session, message}`, masked in `Daemon::connection` with `self.secrets.with(secrets::carried(method, params))`, the same list `finish` masks the end event with; the lines are the daemon's own words, and the one that can quote an agent's text (`wait human`'s) is the one D165 already masks for the notification. An action's end event now carries the CLI's first line (`commands::show_action`), whose only text beyond the summary is `NOT verified: <what the screen shows>`, and `finish` masks `lines` after building them as before. The property drives no watcher, so it does not search either door; `--test all secret_property::` passed on win-pc in the whole run. No break was run for these doors. The sync commit is not moved.
+
 When you finish a change, run:
 
 ```

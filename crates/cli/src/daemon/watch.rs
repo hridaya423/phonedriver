@@ -322,6 +322,12 @@ pub fn lines_of(method: &str, result: &Result<Value, RpcError>) -> Vec<String> {
                 }
                 return lines;
             }
+            if method == "act"
+                && let Ok(text) = crate::commands::show_action(v, false)
+                && let Some(head) = text.lines().next()
+            {
+                return vec![head.strip_prefix("ok ").unwrap_or(head).to_string()];
+            }
             vec![v["summary"].as_str().unwrap_or(method).to_string()]
         }
     }
