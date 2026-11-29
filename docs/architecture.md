@@ -147,6 +147,8 @@ Inside a web view, a run of sibling text and links prints as one line with each 
 
 Reading order (task 2.7): siblings print top to bottom by vertical center in 8-point bands, then left to right, because the agent lists a window's views in z order (an app bar comes after the list it overlaps); windows keep the agent's order, topmost first (a dialog before the app under it), except the keyboard window, which prints last.
 
+An id target is `#` and the element's id, the part after `:id/` on Android (`tap '#share'` for `com.example:id/share`), the whole id also accepted. It is read wherever a target is (`parse_target`), and it falls back to the text `#share` when no element has that id, so a label that starts with `#` still works; two elements with the id fail `ambiguous` with both lines (decision D244).
+
 Text-target resolution follows the same rule: `tap "Network & internet"` matches the row whose merged label is that text, so the tap goes to the actionable ancestor, never to an inert text node. If text only matches a non-actionable node, the tap goes to its nearest actionable ancestor; if there is none, to the text's own center.
 
 The keyboard window is one `keyboard` node without its keys (task 3.2): an agent types with `type`, and about sixty key nodes made the first typed character a "new screen" in the diff (more than 60% of refs changed). The same holds on iOS since the agent-experience audit (it measured 26 to 40 `button "q"` lines, about 190 tokens, per keyboard appearance): `ios::map::tidy` keeps only the `Keyboard` node of the window that holds the keyboard, as a child of the application, and drops that window's keys and its Emoji and Dictate buttons. A key is therefore not a tap target by name; `press enter`, `type --submit` and `press hide-keyboard` cover what keys were used for. The node keeps the keyboard's bounds for `under-keyboard`, but it has no line of its own: the header's `keyboard shown` says it is there (decision D87).
@@ -488,7 +490,7 @@ phonedriver snapshot [--diff] [--interactive] [--within @eN] [--pixels] [--max-l
 phonedriver screenshot [-o file] [--marks] [--within <target>] [--unlabeled] [--unexplained]
 phonedriver find <text> [--role R]           refs matching text
 phonedriver expect [<order>...] [--clear]    standing orders for the session (D150, D151); `--expect <order>` on a command gives them to that call
-phonedriver tap <@ref|x,y|"text"> [--role R] [--long [ms]] [--count N]
+phonedriver tap <@ref|#id|x,y|"text"> [--role R] [--long [ms]] [--count N]
 phonedriver type <text> [--into <target>] [--mode paste|set|keys] [--submit]
 phonedriver type --secret [--into <target>]  text from stdin or PHONEDRIVER_SECRET, never argv
 phonedriver clear <target>

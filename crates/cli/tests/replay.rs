@@ -1563,3 +1563,46 @@ async fn a_secret_field_of_a_set_is_saved_as_the_variable_it_is_read_from_and_re
     .await;
     assert!(!ok && shown.contains("must begin"), "{shown}");
 }
+
+/// Icon buttons with ids and no labels, as a React Native `testID` makes them (#74).
+fn icons() -> RawTree {
+    let mut all = vec![
+        r#"{"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"}"#
+            .to_string(),
+    ];
+    for (i, id) in ["share", "edit", "star", "star"].iter().enumerate() {
+        let left = 80 * i as i32;
+        all.push(format!(
+            r#"{{"p":0,"w":1,"cls":"android.widget.ImageButton","id":"com.example:id/{id}","b":[{left},100,{},160],"f":"vVe","a":["tap"]}}"#,
+            left + 60
+        ));
+    }
+    let json = format!(
+        r#"{{"windows":[{{"id":1,"type":"application","package":"com.example","bounds":[0,0,360,800]}}],"nodes":[{}]}}"#,
+        all.join(",")
+    );
+    RawTree::from_android_json(&json, Scale { density: 1.0 }).unwrap()
+}
+
+#[tokio::test]
+async fn an_id_is_a_target_spelled_with_a_hash_as_the_line_shows_it() {
+    let fake = Arc::new(FakeDevice::new(vec![icons(); 40]).lacking(Capabilities::FRAMES));
+    let (home, socket) = served(fake).await;
+    let (tapped, shown) = run(&home, &socket, &["tap", "#edit"]).await;
+    assert!(tapped, "{shown}");
+    assert!(shown.contains("tapped @e2"), "`#edit` is com.example:id/edit: {shown}");
+    let (tapped, shown) = run(&home, &socket, &["tap", "#com.example:id/share"]).await;
+    assert!(tapped, "{shown}");
+    assert!(shown.contains("tapped @e1"), "{shown}");
+    let (tapped, shown) = run(&home, &socket, &["tap", "#star"]).await;
+    assert!(!tapped, "two buttons have the id star: {shown}");
+    assert!(
+        shown.contains("@e3") && shown.contains("@e4"),
+        "the answer names both: {shown}"
+    );
+    let (tapped, shown) = run(&home, &socket, &["tap", "#crop"]).await;
+    assert!(!tapped, "{shown}");
+    assert!(shown.contains("#crop"), "{shown}");
+    let (waited, shown) = run(&home, &socket, &["wait", "#share"]).await;
+    assert!(waited, "{shown}");
+}

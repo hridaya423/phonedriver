@@ -50,4 +50,9 @@
     <item name="send" type="id" />
     <item name="reveal" type="id" />
     <item name="hide" type="id" />
+    <item name="share" type="id" />
+    <item name="edit" type="id" />
+    <item name="delete" type="id" />
+    <item name="camera" type="id" />
+    <item name="crop" type="id" />
 </resources>

@@ -66,8 +66,10 @@ Progress: a client that sends `"progress": true` in `hello` may receive notifica
 
 ```ts
 type Target = {ref: string} | {point: {x: number, y: number}} | {id: string, text?: string, role?: Role} | {text: string, role?: Role}
-// {id}: the one element with that resource name (Android) or accessibility identifier (iOS). When no element
-// or more than one has it, `text` and `role` find the element as a text target does. Saved steps use it.
+// {id}: the one element with that resource name (Android) or accessibility identifier (iOS); on Android the part
+// after `:id/` names it too (`share` for `com.example:id/share`). When no element or more than one has it, `text`
+// and `role` find the element as a text target does; when several have it and the text finds none, the error is
+// `ambiguous` and names them (D244). Saved steps use it, and the CLI and MCP send `#share` as {id: "share", text: "#share"}.
 type Action =
   | {kind: "tap", target: Target, count?: number, long?: number}   // long: hold ms, at most 10000; count taps are 80 ms apart, at most 10
                                                                   // select?: "2026-12-18" | "19:45": the tap opens a date or time picker, which is set, read back and confirmed (D122, D125, D126); not with count or long
