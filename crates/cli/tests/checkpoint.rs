@@ -260,6 +260,39 @@ async fn an_app_on_a_phone_phonedriver_did_not_install_is_not_saved_or_replaced(
     assert!(fake.calls().is_empty(), "{:?}", fake.calls());
 }
 
+/// The Honor X8 (2026-11-29): `checkpoint t3` with no app and the launcher in front answered `no app named
+/// "com.hihonor.android.launcher"` and offered a third-party app, and with nothing in front `no app is in front to save`.
+/// Neither said that a phone cannot be saved whole.
+#[tokio::test]
+async fn a_phone_with_no_app_named_is_refused_as_a_phone_that_cannot_be_saved_whole() {
+    let (d, fake, _home) = setup("android:R5CT123");
+    let save = json!({"action": "save", "name": "x"});
+    let e = refused(&d, "s", "checkpoint", save.clone()).await;
+    assert!(
+        e.message
+            .starts_with("a phone's whole state cannot be saved"),
+        "{}",
+        e.message
+    );
+    ok(
+        &d,
+        "s",
+        "act",
+        json!({"action": {"kind": "launch", "app": "Shop"}}),
+    )
+    .await;
+    let calls = fake.calls().len();
+    let e = refused(&d, "s", "checkpoint", save).await;
+    assert!(
+        e.message
+            .starts_with("a phone's whole state cannot be saved")
+            && e.message.contains("did not install the app in front, Shop"),
+        "{}",
+        e.message
+    );
+    assert_eq!(fake.calls()[calls..], [], "nothing is touched");
+}
+
 fn emulator() -> (Arc<Daemon>, Arc<FakeDevice>, Arc<One>, tempfile::TempDir) {
     let fake = Arc::new(FakeDevice::new(vec![tree(&["Home", "Cart", "Pay"])]).with_snapshots());
     fake.install(&[("com.example.shop", "Shop")]);
