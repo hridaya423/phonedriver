@@ -501,7 +501,7 @@ impl IosDevice {
                 reason: "files cannot be copied to or from a physical iPhone; a Simulator's photo library and an Android device's Pictures and Download folders can",
             });
         }
-        let devices = simctl(&["list", "devices", "-j"]).await?;
+        let devices = crate::simulator::devices_holding(&self.udid).await?;
         crate::simfiles::dcim(&devices, &self.udid).ok_or_else(|| Error::Transport {
             detail: format!(
                 "simctl does not say where the data of Simulator {} is",
@@ -857,23 +857,21 @@ impl Device for IosDevice {
                 detail: "a recording is already running".into(),
             });
         }
-        let mut recorder = tokio::process::Command::new("xcrun")
-            .args([
-                "simctl",
-                "io",
-                &self.udid,
-                "recordVideo",
-                "--codec=h264",
-                "--force",
-            ])
-            .arg(path)
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::piped())
-            .spawn()
-            .map_err(|e| Error::Transport {
-                detail: format!("cannot run xcrun simctl (is Xcode installed?): {e}"),
-            })?;
+        let mut recorder = crate::simulator::xcrun_simctl(&[
+            "io",
+            &self.udid,
+            "recordVideo",
+            "--codec=h264",
+            "--force",
+        ])
+        .arg(path)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .map_err(|e| Error::Transport {
+            detail: format!("cannot run xcrun simctl (is Xcode installed?): {e}"),
+        })?;
         let mut said = BufReader::new(recorder.stderr.take().ok_or_else(|| Error::Transport {
             detail: "the Simulator's recorder has no output to read".into(),
         })?)

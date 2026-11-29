@@ -2,6 +2,9 @@
 
 use phonedriver_core::error::{Error, Op};
 use phonedriver_core::network::{LogWait, LogWaited};
+use std::ffi::{OsStr, OsString};
+use std::path::{Path, PathBuf};
+
 use serde_json::Value;
 use tokio::io::AsyncWriteExt;
 use tokio::process::Command;
@@ -17,17 +20,24 @@ pub struct Simulator {
 }
 
 impl Simulator {
-    /// The booted simulators, in `simctl`'s order.
+    /// The booted simulators of the default set, in `simctl`'s order, then those of the fork set.
     pub async fn list() -> Result<Vec<Simulator>> {
-        let out = simctl(&["list", "devices", "booted", "-j"]).await?;
-        parse_list(&out)
+        let mut all = Vec::new();
+        for out in in_every_set(&["list", "devices", "booted", "-j"]).await? {
+            all.extend(parse_list(&out)?);
+        }
+        Ok(all)
     }
 }
 
 impl Simulator {
     /// The iOS simulators that are shut down and can boot, newest system first.
     pub async fn off() -> Result<Vec<Simulator>> {
-        parse_off(&simctl(&["list", "devices", "available", "-j"]).await?)
+        let mut all = Vec::new();
+        for out in in_every_set(&["list", "devices", "available", "-j"]).await? {
+            all.extend(parse_off(&out)?);
+        }
+        Ok(all)
     }
 
     /// Boots the simulator and returns when it has finished booting.
@@ -90,6 +100,72 @@ fn runtime_name(id: &str) -> String {
     }
 }
 
+static FORK_SET: std::sync::RwLock<Option<PathBuf>> = std::sync::RwLock::new(None);
+
+/// Keeps the copies `fork` makes in the device set `set` (`<home>/sims`), out of the person's own Simulator list
+/// (D159).
+pub fn keep_forks_in(set: PathBuf) {
+    *FORK_SET.write().unwrap_or_else(|e| e.into_inner()) = Some(set);
+}
+
+/// The device set forks are made in, if this process has one.
+pub fn fork_set() -> Option<PathBuf> {
+    FORK_SET.read().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+/// The set that holds `udid` when it is the fork set and not the default one. A device of a set is the folder
+/// `<set>/<udid>` with its `device.plist`.
+pub fn set_of(udid: &str) -> Option<PathBuf> {
+    fork_set().filter(|set| holds(set, udid))
+}
+
+fn holds(set: &Path, udid: &str) -> bool {
+    udid.len() == 36 && set.join(udid).join("device.plist").is_file()
+}
+
+/// `simctl`'s arguments for `args`: `--set <set>` first when one of them is a Simulator of `set`, since `simctl` finds
+/// only the default set's devices without it.
+pub fn simctl_args<S: AsRef<OsStr>>(set: Option<&Path>, args: &[S]) -> Vec<OsString> {
+    let mut out = vec![OsString::from("simctl")];
+    if let Some(set) = set.filter(|set| {
+        args.iter()
+            .any(|a| a.as_ref().to_str().is_some_and(|a| holds(set, a)))
+    }) {
+        out.push("--set".into());
+        out.push(set.into());
+    }
+    out.extend(args.iter().map(|a| a.as_ref().to_os_string()));
+    out
+}
+
+/// `xcrun simctl <args>`, in the fork set when `args` name one of its Simulators.
+pub fn xcrun_simctl<S: AsRef<OsStr>>(args: &[S]) -> Command {
+    let mut cmd = Command::new("xcrun");
+    cmd.args(simctl_args(fork_set().as_deref(), args));
+    cmd
+}
+
+/// `simctl <args>` (a listing) in the default set, then in the fork set when it exists.
+pub async fn in_every_set(args: &[&str]) -> Result<Vec<String>> {
+    let mut outs = vec![simctl(args).await?];
+    if let Some(set) = fork_set().filter(|s| s.is_dir()) {
+        let set = set.to_string_lossy().into_owned();
+        outs.push(simctl(&[&["--set", set.as_str()], args].concat()).await?);
+    }
+    Ok(outs)
+}
+
+/// `simctl list devices -j` of the set that holds `udid`.
+pub async fn devices_holding(udid: &str) -> Result<String> {
+    match set_of(udid) {
+        Some(set) => {
+            let set = set.to_string_lossy().into_owned();
+            simctl(&["--set", set.as_str(), "list", "devices", "-j"]).await
+        }
+        None => simctl(&["list", "devices", "-j"]).await,
+    }
+}
+
 /// Runs `xcrun simctl <args>` and returns its standard output.
 pub async fn simctl(args: &[&str]) -> Result<String> {
     simctl_with_input(args, None).await
@@ -99,10 +175,8 @@ pub async fn simctl(args: &[&str]) -> Result<String> {
 /// because the input may be a secret (`pbcopy`). `pbcopy` reads its input as Mac Roman unless the locale says
 /// UTF-8, and a daemon started without a locale has none.
 pub async fn simctl_with_input(args: &[&str], input: Option<&str>) -> Result<String> {
-    let mut cmd = Command::new("xcrun");
-    cmd.arg("simctl")
-        .args(args)
-        .env("LC_CTYPE", "UTF-8")
+    let mut cmd = xcrun_simctl(args);
+    cmd.env("LC_CTYPE", "UTF-8")
         .stdin(if input.is_some() {
             std::process::Stdio::piped()
         } else {
@@ -418,9 +492,7 @@ pub fn log_stream_command(app_container: Option<&str>) -> std::result::Result<St
 /// The stream's own header lines come before the first line that starts with a date and are not counted.
 pub async fn simctl_follow(args: &[String], req: &LogWait) -> Result<LogWaited> {
     use tokio::io::{AsyncBufReadExt, BufReader};
-    let mut child = Command::new("xcrun")
-        .arg("simctl")
-        .args(args)
+    let mut child = xcrun_simctl(args)
         .env("LC_CTYPE", "UTF-8")
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
@@ -493,7 +565,7 @@ fn examples(root: &std::path::Path) -> String {
 
 /// The folder that holds the system of the Simulator `udid` (its runtime root), from `simctl list`.
 pub async fn runtime_root(udid: &str) -> Result<std::path::PathBuf> {
-    let devices = simctl(&["list", "devices", "-j"]).await?;
+    let devices = devices_holding(udid).await?;
     let runtimes = simctl(&["list", "runtimes", "-j"]).await?;
     root_of(&devices, &runtimes, udid).ok_or_else(|| Error::Transport {
         detail: format!("simctl does not say where the system of Simulator {udid} is"),
@@ -551,10 +623,8 @@ pub async fn simctl_shell(
     args: &[String],
     timeout: std::time::Duration,
 ) -> Result<(i32, String, String, bool)> {
-    let mut cmd = Command::new("xcrun");
-    cmd.arg("simctl")
-        .args(args)
-        .env("LC_CTYPE", "UTF-8")
+    let mut cmd = xcrun_simctl(args);
+    cmd.env("LC_CTYPE", "UTF-8")
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
@@ -677,6 +747,47 @@ pub fn check_push_payload(payload: &str) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_simulator_of_the_fork_set_is_addressed_in_that_set_and_any_other_in_the_default_one() {
+        let set = tempfile::tempdir().unwrap();
+        let fork = "688EE47D-772B-46D8-AA2A-D1AC39C0A476";
+        std::fs::create_dir(set.path().join(fork)).unwrap();
+        std::fs::write(set.path().join(fork).join("device.plist"), "").unwrap();
+        let words = |a: Vec<std::ffi::OsString>| -> Vec<String> {
+            a.into_iter()
+                .map(|w| w.to_string_lossy().into_owned())
+                .collect()
+        };
+        let set_path = set.path().to_string_lossy().into_owned();
+        assert_eq!(
+            words(super::simctl_args(
+                Some(set.path()),
+                &["spawn", fork, "launchctl", "list"]
+            )),
+            [
+                "simctl",
+                "--set",
+                set_path.as_str(),
+                "spawn",
+                fork,
+                "launchctl",
+                "list"
+            ]
+        );
+        let other = "A72FF9D4-E299-44EF-9AD9-805919E77C02";
+        assert_eq!(
+            words(super::simctl_args(
+                Some(set.path()),
+                &["launch", other, "dev.phonedriver.testbed"]
+            )),
+            ["simctl", "launch", other, "dev.phonedriver.testbed"]
+        );
+        assert_eq!(
+            words(super::simctl_args(None, &["listapps", fork])),
+            ["simctl", "listapps", fork]
+        );
+    }
+
     use super::{check_push_payload, privacy_service};
 
     fn why(payload: &str) -> String {

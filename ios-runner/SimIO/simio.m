@@ -3,6 +3,7 @@
 //
 //   simio <udid> <developer dir> touch
 //   simio <udid> <developer dir> frames <pixels per point>
+// The device is looked up in the set at $SIMIO_DEVICE_SET when it is set, otherwise in the default set.
 //
 // It prints {"ok":true,...} once it holds the device, or {"ok":false,"error":...} and exits. In touch mode the
 // first reply also says whether the accessibility translator answers ("axp":true, or false and "why"), and the
@@ -94,8 +95,11 @@ static id PUDevice(NSString *udid, NSString *developer)
         NSClassFromString(@"SimServiceContext"), sel_registerName("sharedServiceContextForDeveloperDir:error:"),
         developer, &error);
     if (!context) PUFail([NSString stringWithFormat:@"no CoreSimulator service: %@", error]);
-    id set = ((id (*)(id, SEL, NSError **))objc_msgSend)(context, sel_registerName("defaultDeviceSetWithError:"),
-                                                         &error);
+    const char *path = getenv("SIMIO_DEVICE_SET");
+    id set = path ? ((id (*)(id, SEL, id, NSError **))objc_msgSend)(context, sel_registerName("deviceSetWithPath:error:"),
+                                                                    @(path), &error)
+                  : ((id (*)(id, SEL, NSError **))objc_msgSend)(context, sel_registerName("defaultDeviceSetWithError:"),
+                                                                &error);
     if (!set) PUFail([NSString stringWithFormat:@"no device set: %@", error]);
     NSUUID *uuid = [[NSUUID alloc] initWithUUIDString:udid];
     id device = uuid ? [PUSend(set, "devicesByUDID") objectForKey:uuid] : nil;

@@ -930,6 +930,11 @@ fn test_without_building(xctestrun: &Path, udid: &str, home: &Path) -> Command {
         .arg(xctestrun)
         .args(["-destination", &format!("id={udid}")])
         .args(["-test-timeouts-enabled", "NO"])
+        .args(crate::simulator::set_of(udid).map(|set| {
+            // xcodebuild finds a device of another set only through this user default, which
+            // IDEiOSSupportCore's Simulator locator reads (Xcode 27); `-userdefault=value` scopes it to this run.
+            format!("-DVTSimulatorSetLocation={}", set.display())
+        }))
         .args(["-collect-test-diagnostics", "never"])
         .arg("-derivedDataPath")
         .arg(logs);

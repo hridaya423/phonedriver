@@ -106,7 +106,11 @@ async fn spawn(
     mode: &[&str],
 ) -> Result<(Child, ChildStdin, Lines<BufReader<ChildStdout>>, Value)> {
     let exe = build(home).await?;
-    let mut child = Command::new(exe)
+    let mut child = Command::new(exe);
+    if let Some(set) = crate::simulator::set_of(udid) {
+        child.env("SIMIO_DEVICE_SET", set);
+    }
+    let mut child = child
         .arg(udid)
         .arg(developer_dir().await?)
         .args(mode)
