@@ -425,8 +425,15 @@ impl Daemon {
                     .iter()
                     .filter_map(|id| self.inspected(id, &secrets).map(|(e, _)| e))
                     .collect();
+                let stopped: Vec<Value> = self
+                    .stops
+                    .all()
+                    .into_iter()
+                    .map(|(device, s)| json!({"kind": "stopped", "device": device, "stopped": true, "on": s.on, "at": s.at}))
+                    .collect();
                 Ok(json!({
                     "devices": watch::shown(&self.devices().await?),
+                    "stopped": stopped,
                     "approvals": self.watchers.open(),
                     "recent": recent,
                     "inspect": inspect,
@@ -1176,6 +1183,7 @@ impl Daemon {
                     lease_idle_s: held.last_call.map(|t| t.elapsed().as_secs()),
                     hidden_display,
                     connected: held.device.is_some(),
+                    stopped: self.stops.get(&l.id),
                 });
             }
         }

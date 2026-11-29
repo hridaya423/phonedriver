@@ -28,6 +28,17 @@ use super::notify::Desk;
 use super::watch::Watchers;
 
 const FILE: &str = "stopped.json";
+
+/// What `devices` and `doctor` say once when a phone whose keys can stop the agent is connected.
+pub const ON_THE_PHONE: &str =
+    "Volume Down twice on a phone stops the agent; `phonedriver resume` lets it go on";
+
+/// A physical Android device: its agent reads the volume keys (decision D239). An emulator has no keys in a person's
+/// hand, and an iPhone's keys cannot be read (decision D240).
+pub fn by_hand(id: &str) -> bool {
+    id.strip_prefix("android:")
+        .is_some_and(|serial| !serial.starts_with("emulator-"))
+}
 const NEED: &str = "stopped";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

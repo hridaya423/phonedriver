@@ -97,6 +97,11 @@ pub struct Scope {
     daemon: Option<String>,
 }
 
+fn stop_check(id: &str) -> Option<Check> {
+    crate::daemon::stop::by_hand(id)
+        .then(|| Check::ok(format!("stop {id}"), crate::daemon::stop::ON_THE_PHONE))
+}
+
 fn physical_id(id: &str) -> bool {
     id.starts_with("ios:") || (id.starts_with("android:") && !id.starts_with("android:emulator-"))
 }
@@ -528,6 +533,7 @@ pub async fn android(adb: &Adb, home: &Path, only: Option<&str>, scope: &mut Sco
         checks.push(state);
         if ready {
             let id = format!("android:{}", d.serial);
+            checks.extend(stop_check(&id));
             match scope.verdict(&id) {
                 Verdict::Probe => checks.extend(agent_checks(&id).await),
                 Verdict::Skip(why) => checks.push(not_probed("agent", &id, &why)),
@@ -1272,6 +1278,18 @@ mod tests {
             Verdict::Skip(why) => why,
             Verdict::Probe => panic!("expected the device to be left alone"),
         }
+    }
+
+    #[test]
+    fn a_physical_android_phone_is_told_that_its_volume_keys_stop_the_agent() {
+        let said = stop_check("android:AS6N6R2223005087").unwrap();
+        assert_eq!(said.status, Status::Ok);
+        assert_eq!(
+            said.detail,
+            "Volume Down twice on a phone stops the agent; `phonedriver resume` lets it go on"
+        );
+        assert!(stop_check("android:emulator-5554").is_none());
+        assert!(stop_check("ios:00008110-001E04900239801E").is_none());
     }
 
     #[test]

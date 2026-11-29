@@ -478,6 +478,9 @@ pub struct DeviceEntry {
     /// The daemon holds a connection to the device, so a watcher can see its screen without opening one.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub connected: bool,
+    /// The person stopped the agent on this device (decision D238).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stopped: Option<crate::daemon::stop::Stop>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

@@ -57,7 +57,7 @@ Progress: a client that sends `"progress": true` in `hello` may receive notifica
 | `clipboard` | `device?, set?: string` | `{text?: string}` (`{}` after a set; `text` is null when the clipboard is empty) |
 | `health` | `device?` | `{id, model, os, frames_ms}` (what `doctor` needs: connects, reads the tree once, then waits up to 1 s for the next frame; `frames_ms` is null when none came or the device has no frame stream) |
 
-`hello` takes `client` (`cli`, `bench` or `mcp`); the daemon ends the leases of every session an `mcp` connection used when it closes. `devices` entries carry `lease_idle_s` beside `leased_by`, and `lease_live: true` while that lease will not lapse for another session (an MCP session's, or a command line's within 30 s of its last call); `DeviceBusy` carries `idle_s` and `expires_s`.
+`hello` takes `client` (`cli`, `bench` or `mcp`); the daemon ends the leases of every session an `mcp` connection used when it closes. `devices` entries carry `stopped: {on, at}` while the person has stopped the agent on the device (D238), and `lease_idle_s` beside `leased_by`, and `lease_live: true` while that lease will not lapse for another session (an MCP session's, or a command line's within 30 s of its last call); `DeviceBusy` carries `idle_s` and `expires_s`.
 
 `device` is omitted when exactly one device is connected or a default is set. Every device method also takes `session` (string, default `"default"`); refs, diff baselines and leases belong to the session, not to the socket connection (architecture section 5).
 
@@ -146,7 +146,7 @@ A `set` that stops answers `act` with the failing field's error, whose `data` al
 
 ### Watch
 
-`watch` (no params) turns the connection into a stream (D167). The reply is `{devices: [DeviceEntry], approvals, recent, inspect}`: `devices` as `devices` returns them, without `lease_idle_s`; `approvals` the questions still open (D170); `recent` the last 30 ended calls of each device, as `action` end events with `what`, oldest first (D174); `inspect` the `inspect` event of each device a watched call last read (D173); after it the daemon sends notifications until the connection closes, and the connection still answers requests. Every event has `t`, the time in ms since the epoch.
+`watch` (no params) turns the connection into a stream (D167). The reply is `{devices: [DeviceEntry], approvals, recent, inspect}`: `devices` as `devices` returns them, without `lease_idle_s`; `approvals` the questions still open (D170); `recent` the last 30 ended calls of each device, as `action` end events with `what`, oldest first (D174); `inspect` the `inspect` event of each device a watched call last read (D173); `stopped` a `stopped` event for each device the person has stopped (D240); after it the daemon sends notifications until the connection closes, and the connection still answers requests. Every event has `t`, the time in ms since the epoch.
 
 | `kind` | Fields |
 |---|---|
@@ -157,6 +157,7 @@ A `set` that stops answers `act` with the failing field's error, whose `data` al
 | `progress` | `session`, `message`: a progress line of a call still running in that session, as a client that asked for progress lines gets it, masked like the call's text, sent whether or not that client asked (D198) |
 | `lagged` | `missed`: the watcher read too slowly and lost events; a `devices` event follows with the list as it is |
 | `takeover` | `device`, `on`, `session`: a person took the device over on the live page, or handed it back (D172) |
+| `stopped` | `device`, `stopped`, and while `stopped` is true `on` (`phone` or `page`) and `at` (`HH:MM:SS`): the person stopped the agent on the device, or a person resumed it (D238, D240) |
 
 The daemon never waits for a watcher: events go through a bounded channel written without waiting, and only while a watcher is connected.
 

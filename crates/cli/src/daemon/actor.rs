@@ -240,6 +240,7 @@ pub struct Handle {
     pub held: watch::Receiver<Held>,
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn spawn(
     id: String,
     source: Arc<dyn DeviceSource>,

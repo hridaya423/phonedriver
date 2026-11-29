@@ -2677,6 +2677,7 @@ fn device_table(result: &Value) -> String {
         return NO_DEVICES.into();
     }
     let any_hidden = devices.iter().any(|d| d.hidden_display.is_some());
+    let by_hand = devices.iter().any(|d| crate::daemon::stop::by_hand(&d.id));
     let mut head = vec!["ID", "MODEL", "OS", "TIER", "LEASE"];
     if any_hidden {
         head.push("DISPLAY");
@@ -2688,10 +2689,18 @@ fn device_table(result: &Value) -> String {
             d.model,
             if d.os.is_empty() { "-".into() } else { d.os },
             d.tier,
-            match (d.leased_by, d.lease_idle_s) {
-                (Some(by), Some(idle)) => format!("{by} (idle {})", span(idle)),
-                (Some(by), None) => by,
-                (None, _) => "-".into(),
+            match (&d.stopped, d.leased_by, d.lease_idle_s) {
+                (Some(s), _, _) => match s.on {
+                    phonedriver_core::error::StoppedOn::Phone => {
+                        format!("stopped on the phone at {}", s.at)
+                    }
+                    phonedriver_core::error::StoppedOn::Page => {
+                        format!("stopped on the live page at {}", s.at)
+                    }
+                },
+                (None, Some(by), Some(idle)) => format!("{by} (idle {})", span(idle)),
+                (None, Some(by), None) => by,
+                (None, None, _) => "-".into(),
             },
         ];
         if any_hidden {
@@ -2702,7 +2711,12 @@ fn device_table(result: &Value) -> String {
         }
         rows.push(row);
     }
-    table(&rows)
+    let shown = table(&rows);
+    if by_hand {
+        format!("{shown}\n{}", crate::daemon::stop::ON_THE_PHONE)
+    } else {
+        shown
+    }
 }
 
 fn table(rows: &[Vec<String>]) -> String {
@@ -4431,6 +4445,33 @@ fn run_daemon(trace: TraceOptions) -> ExitCode {
 #[cfg(test)]
 mod tests {
     use serde_json::json;
+
+    #[test]
+    fn devices_say_a_phone_is_stopped_and_that_its_keys_stop_the_agent() {
+        let entry = |id: &str, stopped: serde_json::Value| {
+            json!({"id": id, "model": "X8", "os": "Android API 33", "tier": "agent", "capabilities": "TREE",
+                   "leased_by": null, "stopped": stopped})
+        };
+        let phone = super::device_table(&json!([entry(
+            "android:AS6N6R2223005087",
+            json!({"on": "phone", "at": "14:02:07"})
+        )]));
+        assert!(
+            phone.contains("stopped on the phone at 14:02:07"),
+            "{phone}"
+        );
+        assert!(
+            phone.ends_with(
+                "\nVolume Down twice on a phone stops the agent; `phonedriver resume` lets it go on"
+            ),
+            "{phone}"
+        );
+        let emulator = super::device_table(&json!([entry(
+            "android:emulator-5554",
+            serde_json::Value::Null
+        )]));
+        assert!(!emulator.contains("Volume Down"), "{emulator}");
+    }
 
     fn burn(depth: u32) -> u32 {
         let block = std::hint::black_box([depth as u8; 64 * 1024]);

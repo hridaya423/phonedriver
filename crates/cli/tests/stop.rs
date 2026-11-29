@@ -436,6 +436,41 @@ proptest! {
     }
 }
 
+#[tokio::test(start_paused = true)]
+async fn the_person_at_the_computer_is_told_once_and_devices_and_watchers_say_it() {
+    let home = tempfile::tempdir().unwrap();
+    let device = Pressed::new(None);
+    let d = daemon_at(device.clone(), home.path());
+    let told = Arc::new(Mutex::new(Vec::new()));
+    let sink = told.clone();
+    d.notify_with(move |n| sink.lock().unwrap().push(n.body.clone()));
+    press_now(&d, &device).await;
+    device.fake.emit(DeviceEvent::Stopped {
+        at: "14:02:08".into(),
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    assert_eq!(
+        *told.lock().unwrap(),
+        [
+            "Fake: you pressed Volume Down twice, so the agent is stopped. Run phonedriver resume to let it go on."
+        ]
+    );
+    let devices = d.call("agent", "devices", json!({})).await.unwrap();
+    assert_eq!(
+        devices[0]["stopped"],
+        json!({"on": "phone", "at": "14:02:07"}),
+        "{devices}"
+    );
+    let watched = d.call("page", "watch", json!({})).await.unwrap();
+    assert_eq!(
+        watched["stopped"],
+        json!([{"kind": "stopped", "device": "fake:1", "stopped": true, "on": "phone", "at": "14:02:07"}])
+    );
+    d.call("person", "resume", json!({})).await.unwrap();
+    let devices = d.call("agent", "devices", json!({})).await.unwrap();
+    assert!(devices[0].get("stopped").is_none(), "{devices}");
+}
+
 #[test]
 fn the_error_of_the_stop_names_where_and_when() {
     let e = Error::UserStopped {

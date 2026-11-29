@@ -363,7 +363,7 @@ async fn watch(state: &State, stream: TcpStream) {
         Default::default();
     let mut numbered = 0u8;
     let mut first = vec![json!({"kind": "devices", "devices": state_now["devices"]})];
-    for key in ["recent", "inspect", "approvals"] {
+    for key in ["recent", "inspect", "approvals", "stopped"] {
         for event in state_now[key].as_array().into_iter().flatten() {
             let mut event = event.clone();
             if key == "recent" {
@@ -401,7 +401,7 @@ async fn watch(state: &State, stream: TcpStream) {
                 }
                 Some(ws::Frame::Text(text)) => {
                     let Ok(ask) = serde_json::from_str::<Value>(&text) else { continue };
-                    if matches!(ask["op"].as_str(), Some("answer" | "take" | "input")) {
+                    if matches!(ask["op"].as_str(), Some("answer" | "take" | "input" | "stop" | "resume")) {
                         if person.try_send(ask).is_err() {
                             let _ = out.try_send(ws::text(&json!({"kind": "busy"}).to_string()));
                         }
@@ -439,8 +439,8 @@ async fn watch(state: &State, stream: TcpStream) {
 }
 
 /// What the person does on the page, in order, on a connection of its own, so a long drag never holds up the screen
-/// or the events: answers to questions, taking a phone over and handing it back, and touches, text and keys on it
-/// (decisions D170, D172). The connection closes with the page, and the daemon hands back what it had taken.
+/// or the events: answers to questions, taking a phone over and handing it back, touches, text and keys on it, and
+/// stopping the agent and letting it go on (decisions D170, D172, D240). The connection closes with the page, and the daemon hands back what it had taken.
 fn person(
     mut daemon: Client,
     out: tokio::sync::mpsc::Sender<Vec<u8>>,
@@ -458,6 +458,12 @@ fn person(
                         )
                         .await
                 }
+                Some("stop") => {
+                    daemon
+                        .call("stop", json!({"device": device, "at": ask["at"]}))
+                        .await
+                }
+                Some("resume") => daemon.call("resume", json!({"device": device})).await,
                 Some("take") => {
                     daemon
                         .call(
