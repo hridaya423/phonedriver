@@ -12,6 +12,9 @@ BREAKS = {
     "B8-debug-prints-a-shell-command": ("crates/core/src/device.rs", 'write!(f, "Shell({} chars)", self.command.chars().count())', 'write!(f, "Shell({})", self.command)'),
     "B9-a-failed-step-leaves-the-old-focus-trusted": ("crates/cli/src/daemon/actor.rs", ".filter(|_| !s.unsure)", ""),
     "B11-the-steps-file-of-a-recording-is-not-masked": ("crates/cli/src/daemon/actor.rs", "taping.step(began, &self.secrets.masked(&result.summary));", "taping.step(began, &result.summary);"),
+    "B12-a-handoff-says-a-secret-in-its-progress-line": ("crates/cli/src/daemon/actor/wait.rs", "self.notices.masked(&h.what)", "h.what"),
+    "B13-the-trace-keeps-what-a-person-typed": ("crates/cli/src/daemon/trace.rs", 'p["input"]["text"] = length("text_len", &t);', "let _ = t;"),
+    "B14-an-end-event-keeps-its-lines-unmasked": ("crates/cli/src/daemon/mod.rs", "secrets::hide_value(&mut lines, secrets);", ""),
     "B10-plain-text-goes-into-a-password-field": ("crates/cli/src/daemon/actor.rs", "                if !secret\n                    && !text.is_empty()\n                    && let Some((f, kind)) = field", "                if false\n                    && let Some((f, kind)) = field"),
 }
 if len(sys.argv) != 2 or sys.argv[1] not in BREAKS:

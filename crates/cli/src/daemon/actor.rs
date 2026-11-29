@@ -835,11 +835,11 @@ impl Actor {
                 return Ok(json!({"taken": true}));
             }
             Call::HandBack => {
-                if self
+                let held = self
                     .lease
                     .as_ref()
-                    .is_some_and(|l| l.person && l.session == session)
-                {
+                    .is_some_and(|l| l.person && l.session == session);
+                if held {
                     self.lease = None;
                 }
                 for (name, s) in &mut self.sessions {
@@ -849,6 +849,9 @@ impl Actor {
                     }
                 }
                 self.publish();
+                if held {
+                    self.remember_what_the_person_typed().await?;
+                }
                 return Ok(json!({}));
             }
             Call::Person(input) => {

@@ -242,6 +242,11 @@ impl Desk {
         })
     }
 
+    /// `text` with every secret the daemon remembers masked, for a line that leaves the daemon by another door.
+    pub fn masked(&self, text: &str) -> String {
+        self.secrets.masked(text)
+    }
+
     pub fn tell(self: &std::sync::Arc<Self>, device: &str, need: String, what: String) {
         let (desk, device) = (self.clone(), device.to_string());
         tokio::spawn(async move {

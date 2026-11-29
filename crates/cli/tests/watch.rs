@@ -623,6 +623,61 @@ async fn text_typed_on_the_page_reaches_the_phone_and_no_event_or_trace_holds_it
     }
 }
 
+fn code_tree(code: &str) -> phonedriver_core::raw::RawTree {
+    let json = format!(
+        r#"{{"windows":[{{"id":1,"type":"application","package":"com.example","bounds":[0,0,360,800]}}],"nodes":[
+        {{"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"}},
+        {{"p":0,"w":1,"cls":"android.widget.EditText","text":"{code}","desc":"Verification code","b":[0,100,360,160],"f":"vVeEF","a":["tap","set_text"]}},
+        {{"p":0,"w":1,"cls":"android.widget.Button","text":"Verify","b":[0,300,360,360],"f":"vVe","a":["tap"]}}]}}"#
+    );
+    phonedriver_core::raw::RawTree::from_android_json(
+        &json,
+        phonedriver_core::geometry::Scale { density: 1.0 },
+    )
+    .unwrap()
+}
+
+#[tokio::test]
+async fn a_code_a_person_typed_while_holding_the_phone_is_in_no_reply_after_the_hand_back() {
+    let fake = Arc::new(FakeDevice::new(vec![code_tree("")]));
+    fake.on_text(|t| {
+        let phonedriver_core::device::TextInput::Keystrokes(code) = t else {
+            return None;
+        };
+        Some(vec![code_tree(code)])
+    });
+    let s = served(fake.clone()).await;
+    let d = &s.daemon;
+    d.call("agent", "snapshot", json!({})).await.unwrap();
+    d.call("page", "takeover", json!({"device": "fake:1", "on": true}))
+        .await
+        .unwrap();
+    d.call(
+        "page",
+        "person",
+        json!({"device": "fake:1", "input": {"kind": "text", "text": "482913"}}),
+    )
+    .await
+    .unwrap();
+    d.call("page", "takeover", json!({"device": "fake:1", "on": false}))
+        .await
+        .unwrap();
+    let handed = d.call("agent", "act", tap("Verify")).await.unwrap_err();
+    let handed = format!("{handed:?}");
+    assert!(handed.contains("Verification code"), "{handed}");
+    assert!(!handed.contains("482913"), "{handed}");
+    let after = d.call("agent", "snapshot", json!({})).await.unwrap();
+    assert!(!after.to_string().contains("482913"), "{after}");
+    for file in walk(s._home.path()) {
+        let text = String::from_utf8_lossy(&std::fs::read(&file).unwrap_or_default()).to_string();
+        assert!(
+            !text.contains("482913"),
+            "{} holds the code",
+            file.display()
+        );
+    }
+}
+
 fn walk(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
     let mut out = Vec::new();
     for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {

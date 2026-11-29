@@ -4,6 +4,8 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 ## Unreleased
 
+- **What a person types on the live page into a password or code field stays hidden** (D209): after the hand-back, the agent's replies, the traces and the page show a one-time code the person typed as `•••`. Before, a code field showed its digits in the agent's next reply.
+- **`wait human` no longer writes a secret into `daemon.log`** (D209): its progress line `waiting for a person: <what>` is masked like the desktop notice. Before, `wait human:"enter <a secret the agent typed>"` put that secret in the daemon's log and in the client's progress line.
 - **`set` on date wheels reports where the wheels stopped** (D189): the change line no longer shows a row the wheel passed on its last turn (`"24" → "2"` for a wheel that stopped at 1).
 - **Actions beside a looping animation settle on the iOS Simulator** (D201): proven live, 20 of 20 taps beside moving stripes settled in a median 966 ms and named the stripes in `animating:`; the iOS testbed gains a `loop` screen.
 - **The strip of unlabeled controls and `wait human` on the iOS Simulator** (D200): proven live with no change; the iOS testbed gains an `icons` screen of five unlabeled buttons.
