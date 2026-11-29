@@ -58,6 +58,8 @@ pub enum Category {
     Install,
     /// A file copied to or from a person's phone (decision D119): asked for every transfer.
     Files,
+    /// The agent let go on after the person stopped it (decisions D238, D255): asked every time.
+    Resume,
 }
 
 impl Category {
@@ -71,6 +73,7 @@ impl Category {
             Category::Delete => "delete",
             Category::Install => "install",
             Category::Files => "files",
+            Category::Resume => "resume",
         }
     }
 
@@ -82,6 +85,7 @@ impl Category {
             Category::Delete => "deletes something",
             Category::Install => "installs or removes an app",
             Category::Files => "copies a file to or from the phone",
+            Category::Resume => "lets the agent act on the phone again after the person stopped it",
         }
     }
 
@@ -718,7 +722,7 @@ impl Error {
             }
             Error::NotAsExpected { .. } => "The check did not hold, so no step after it ran.".into(),
             Error::HandedBack { .. } => "Use the screen below: it is the phone as the person left it.".into(),
-            Error::UserStopped { .. } => "Nothing was sent after the stop. Only the person can allow more: phonedriver resume".into(),
+            Error::UserStopped { .. } => "Stop and tell your user; once they say go on, run `phonedriver resume`. Nothing was sent after the stop.".into(),
             Error::NotSet { .. } => "Check the screen below: the fields before this one stay set and the ones after it were not tried. Run `set` again for the rest; a field already as asked is left alone.".into(),
             Error::NotPicked { .. } => "Set it by hand on the screen below, or cancel it: the picker is still open and nothing was confirmed.".into(),
             Error::Crashed { .. } => "Run `phonedriver snapshot` before you repeat the call: it stopped partway and may have acted. The device connects again on the next call; daemon.log has the failure.".into(),
@@ -1309,7 +1313,7 @@ mod tests {
             assert!(!message.is_empty(), "{e:?}");
             let first = hint.split_whitespace().next().unwrap_or("");
             assert!(
-                VERBS.contains(&first) || name == "user_stopped",
+                VERBS.contains(&first),
                 "hint of {name} starts with {first:?}: {hint}"
             );
         }

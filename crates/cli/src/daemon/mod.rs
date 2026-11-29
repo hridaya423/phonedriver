@@ -475,6 +475,11 @@ impl Daemon {
             }
             "resume" => {
                 let id = self.resolve(params["device"].as_str()).await?;
+                let Some(stopped) = self.stops.get(&id) else {
+                    return Ok(json!({"device": id, "resumed": false}));
+                };
+                let by = resumed_by(&id, &stopped, params)?;
+                self.began(session, method, params, &id);
                 let Some(was) = self.stops.resume(&id) else {
                     return Ok(json!({"device": id, "resumed": false}));
                 };
@@ -494,7 +499,10 @@ impl Daemon {
                         eprintln!("resumed {lane}, and the device was not told: {e}");
                     }
                 }
-                Ok(json!({"device": id, "resumed": true, "on": was.on, "at": was.at}))
+                Ok(
+                    json!({"device": id, "resumed": true, "on": was.on, "at": was.at, "by": by,
+                    "summary": format!("resumed: allowed by {by}")}),
+                )
             }
             "takeover" => {
                 let id = self.resolve(params["device"].as_str()).await?;
@@ -1274,7 +1282,7 @@ impl Daemon {
             let subscribed =
                 (req_is_watch(&line) && watching.is_none()).then(|| self.watchers.subscribe());
             let (id, result) = match rpc::parse(&line) {
-                Ok(req) => {
+                Ok(mut req) => {
                     let session = req.params["session"]
                         .as_str()
                         .unwrap_or("default")
@@ -1290,19 +1298,19 @@ impl Daemon {
                     {
                         sessions.push(named.to_string());
                     }
+                    if mcp && req.method == "resume" {
+                        req.params["how"] = json!(FROM_AN_AGENTS_CLIENT);
+                    }
                     if mcp
                         && matches!(
                             req.method.as_str(),
-                            "takeover" | "person" | "approval_answer" | "resume"
+                            "takeover" | "person" | "approval_answer"
                         )
                     {
-                        let detail = if req.method == "resume" {
-                            "only the person resumes a stopped agent: they run `phonedriver resume` in a terminal or press Resume on the live page"
-                        } else {
-                            "only the live page takes a phone over or answers its questions"
-                        };
                         let refused = RpcError::from(Error::Refused {
-                            detail: detail.into(),
+                            detail:
+                                "only the live page takes a phone over or answers its questions"
+                                    .into(),
                         });
                         let out = format!("{}\n", rpc::reply(&req.id, Err(refused)));
                         if write.write_all(out.as_bytes()).await.is_err() {
@@ -1520,4 +1528,38 @@ fn set_stopped(stop: &Value, reply: &Value) -> RpcError {
         }
     }
     RpcError::new(code, message, data)
+}
+
+const FROM_AN_AGENTS_CLIENT: &str = "mcp";
+
+/// Who let a stopped agent go on (decisions D238, D255). From an agent's MCP client only the person's word does: the
+/// answer to the question the client showed them, which must be about this stop, or the agent's word that the person
+/// said yes. The CLI says whether it ran in a terminal; without one it is an agent passing on the person's word.
+fn resumed_by(id: &str, stopped: &stop::Stop, params: &Value) -> Result<&'static str, Error> {
+    match params["how"].as_str() {
+        Some(FROM_AN_AGENTS_CLIENT) => {}
+        Some("page") => return Ok("the live page"),
+        Some("terminal") => return Ok("a terminal"),
+        _ => return Ok("the agent's word that the person agreed"),
+    }
+    let label = format!("Let the agent use {id} again");
+    let details = vec![stopped.detail()];
+    let approval = serde_json::from_value::<crate::wire::Approval>(params["approval"].clone()).ok();
+    let approved = serde_json::from_value::<crate::wire::Approved>(params["approved"].clone()).ok();
+    match (approval, approved) {
+        (Some(crate::wire::Approval::Autonomous), _) => {
+            Ok("the agent's word that the person agreed")
+        }
+        (Some(crate::wire::Approval::Once | crate::wire::Approval::Session), Some(shown))
+            if shown.label == label && shown.details == details =>
+        {
+            Ok("the person's answer to the agent's question")
+        }
+        _ => Err(Error::NeedsApproval {
+            label,
+            category: phonedriver_core::error::Category::Resume,
+            app: None,
+            details,
+        }),
+    }
 }

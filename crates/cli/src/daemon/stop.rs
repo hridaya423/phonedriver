@@ -1,6 +1,7 @@
 //! The stop a person always has in reach (decisions D238 to D240): Volume Down twice on the phone, or Stop on the live
 //! page. From then on nothing phonedriver sends reaches that device, and every call on it fails with `user_stopped`,
-//! until a person runs `phonedriver resume`. A stop is kept in the home, so it outlives the daemon and the cable.
+//! until the person lets it go on (decision D255): through the agent's client, by their word to the agent, in a
+//! terminal or on the live page. A stop is kept in the home, so it outlives the daemon and the cable.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -30,8 +31,7 @@ use super::watch::Watchers;
 const FILE: &str = "stopped.json";
 
 /// What `devices` and `doctor` say once when a phone whose keys can stop the agent is connected.
-pub const ON_THE_PHONE: &str =
-    "Volume Down twice on a phone stops the agent; `phonedriver resume` lets it go on";
+pub const ON_THE_PHONE: &str = "Volume Down twice on a phone stops the agent; tell the agent to go on, or run `phonedriver resume`";
 
 /// A physical Android device: its agent reads the volume keys (decision D239). An emulator has no keys in a person's
 /// hand, and an iPhone's keys cannot be read (decision D240).
@@ -52,6 +52,14 @@ impl Stop {
         Error::UserStopped {
             on: self.on,
             at: self.at.clone(),
+        }
+    }
+
+    /// How and when, as the person who is asked to let the agent go on reads it.
+    pub fn detail(&self) -> String {
+        match self.on {
+            StoppedOn::Phone => format!("stopped on the phone, Volume Down twice, {}", self.at),
+            StoppedOn::Page => format!("stopped on the live page, {}", self.at),
         }
     }
 }
@@ -141,10 +149,10 @@ impl Stops {
         eprintln!("stopped {id}: {}", stop.error());
         let what = match stop.on {
             StoppedOn::Phone => {
-                "you pressed Volume Down twice, so the agent is stopped. Run phonedriver resume to let it go on."
+                "you pressed Volume Down twice, so the agent is stopped. Tell your agent to go on, or run phonedriver resume."
             }
             StoppedOn::Page => {
-                "the agent is stopped from the live page. Run phonedriver resume to let it go on."
+                "the agent is stopped from the live page. Tell your agent to go on, or run phonedriver resume."
             }
         };
         self.notices.tell(id, NEED.into(), what.into());
