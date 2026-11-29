@@ -224,6 +224,7 @@ async fn a_recording_whose_keyframe_never_comes_starts_from_the_kept_units_after
     .await;
     let began = std::time::Instant::now();
     video.record_start(&path).unwrap();
+    let started = std::time::Instant::now();
     assert!(video.recording());
     assert!(video.record_start(&dir.path().join("second.mp4")).is_err());
     tokio::time::sleep(Duration::from_millis(1100)).await;
@@ -233,7 +234,7 @@ async fn a_recording_whose_keyframe_never_comes_starts_from_the_kept_units_after
     })
     .await;
     tokio::time::sleep(Duration::from_millis(120)).await;
-    let ran_ms = began.elapsed().as_millis() as u64;
+    let ran_ms = started.elapsed().as_millis() as u64;
     let stopped = video
         .record_stop()
         .unwrap()

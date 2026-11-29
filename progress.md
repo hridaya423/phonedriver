@@ -5227,3 +5227,11 @@ phonedriver 0.1.8
 - **Red** (mini): `secret_property::the_sessions` → `D229, a person teaching left the focus in the password field, and the agent types on: the password field was given text that was not marked secret: Ty2mW4zR8nB3c`.
 - **Green** (mini): `-- secret_property:: teach::` → `11 passed`; `PROPTEST_CASES=3000` six times → six `1 passed` (18,000 sessions; before the fix it failed within 2,600).
 
+
+## 2026-11-29: two tests that failed once on GitHub's runners, and a third found beside them (branch `v2/flaky`)
+
+Loops on win-pc (`.flaky/swarm.sh`, local only): many copies of one test binary at once, plus CPU-burning shell loops, the whole swarm pinned to logical CPUs 0 to 27 so four stay free for the emulators another agent uses. Logs in `.context/v2/run-flaky-*.log`.
+
+- **`record::a_recording_whose_keyframe_never_comes_starts_from_the_kept_units_after_a_second`** (video). The test asked for something the code never promised. `record_start` creates the file and writes its config before it stamps the recording's start (`Live::began`), so the video's length counts from after the file exists. The test counted `ran_ms` from before `record_start`, so a slow file creation (Windows under load) came off the video and out of the test's 60 ms margin. A probe in the failing run: `record_start took 130 ms`, the video `2413 ms against 2544`, 131 ms short. The test now counts from the moment `record_start` returns, which is never earlier than `Live::began`; the upper bound still counts from before the call. No margin changed.
+  - Red, the test as it was, 25 copies at a time and 20 busy threads on 28 CPUs: 22 failed of 200 runs of `record::a_recording_` (14 of them this test: `the video is as long as the recording ran, and the kept units 12 µs each: 5670 ms against 5807 to 5808`).
+  - Green, the same load: 0 failed of 200, and 0 of 200 again; 64 copies at a time on 28 CPUs: 0 failed of 256.
