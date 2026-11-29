@@ -706,6 +706,7 @@ impl Device for FakeDevice {
             tokio::time::sleep(shown).await;
             self.push_frame(FrameRef {
                 seq: u64::MAX,
+                shown: None,
                 changed_area_pt2: 10_000.0,
                 changed_box: Some(Rect {
                     x: 0.0,
@@ -1191,6 +1192,7 @@ mod tests {
         let mut frames = fake.frames().unwrap();
         fake.push_frame(FrameRef {
             seq: 7,
+            shown: None,
             changed_area_pt2: 9000.0,
             changed_box: None,
         });

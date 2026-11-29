@@ -139,6 +139,7 @@ fn frame(fake: &FakeDevice, painted: &[(Rect, u8)], previous: &[(Rect, u8)]) {
     tracker.observe(&cells);
     fake.push_frame(FrameRef {
         seq: SEQ.with(|n| n.replace(n.get() + 1)),
+        shown: None,
         changed_area_pt2: area,
         changed_box: (area > 0.0).then(|| {
             painted

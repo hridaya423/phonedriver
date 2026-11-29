@@ -48,6 +48,7 @@ fn frame(over: Rect) -> FrameRef {
     let seq = FRAMES.with(|n| n.replace(n.get() + 1));
     FrameRef {
         seq,
+        shown: None,
         changed_area_pt2: over.w * over.h,
         changed_box: Some(over),
     }

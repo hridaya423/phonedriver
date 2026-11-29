@@ -143,6 +143,7 @@ final class Control {
 
     private static JSONObject answer(JSONObject q) {
         JSONObject reply = Json.put(new JSONObject(), "id", q.optInt("id"));
+        Json.put(reply, "now_us", System.nanoTime() / 1000);
         try {
             JSONObject result = Ops.run(q);
             Json.put(reply, "ok", true);

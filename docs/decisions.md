@@ -4207,3 +4207,20 @@ Amends D238 and D240.
 **Evidence.** `--lib why`: `a_session_of_40_calls_over_90_s_keeps_every_calls_words_and_the_screens_of_the_last_30_s`, `calls_past_the_most_kept_are_counted_with_when_the_session_began`, `frames_older_than_the_span_go_and_calls_older_than_ten_minutes` and `the_report_says_how_many_calls_before_step_1_it_does_not_hold` failed on the old ring (4 failed) and pass. `verify-secrets`: 3,000 cases passed; B1 and a break of the ring's own mask failed as they should.
 
 **Limits.** A call older than 30 s has no element boxes on the page. The memory figure is computed from the calls' structure, not read from a heap profile.
+
+
+## D269. A frame the device showed before the action began is not evidence about it (2026-11-29)
+
+**Question.** In D242's run the sign-up tap that the app ignored replied `still animating after 5889ms`. Nothing on that screen was moving. What moved, and how should a tap whose screen did not change say so however late its frames arrive?
+
+**Cause.** The second pass's file (gate 4) holds every unit the stream received with when the device showed it (D221). During that 6.4 s tap, the units that arrived were 4 to 8 s old: the keyboard opening (122,743 bytes) and the typing of the steps before (25,792 bytes), with settle areas of 6,497 and 14,434 pt². The units the device showed during the tap were the press ripple and caret blinks of about 1.6 KB. The detector took the earlier steps' frames for the tap's own and never saw quiet. On the emulator under load the stream ran 0.8 to 10.5 s behind the screen.
+
+**Choice.**
+- Every agent reply carries `now_us`, the device's `System.nanoTime` in µs, the clock of `pts_us`. The daemon records a clock sample on each reply (sent, received, device time), as it did for `video_barrier` alone.
+- The stream places each decoded frame at the moment the device showed it: the reply's arrival plus the frame's `pts_us` less the reply's `now_us`. The arrival is late by at most the round trip, so the estimate is never earlier than the truth: a frame of the action itself is never dropped. It is capped at now, and none is given when it lands more than 60 s away.
+- `Actor::absorb` drops from the settle detector a frame shown before `begin_action`. It still reaches the frame store and the `why` ring, which place it by the same clock.
+- A Simulator frame has no device time, so nothing changes there; D246's rule for an iOS tap that drew nothing is untouched.
+
+**Evidence.** `--test why`: `a_tap_that_changed_nothing_says_so_though_the_earlier_steps_frames_arrive_during_it_as_still_animating_on_the_emulator` (six seconds of frames shown 4 s before the tap, delivered during it) replied `settle_ms 5009, settled false` on the old actor and passes; `a_screen_that_moves_during_the_tap_still_says_still_animating` (the same frames shown during it) passes on both. Live on emulator-5558, guest load about 5: the loop tab's `Beside` settled 20 of 20 and 19 of 20 (old build 16 of 20: four replies `still animating` at 5 s); the skeleton tab's `Load`, whose content arrives 1.5 s after the tap, said changed 29 of 30 (old build 10 of 10); the settle tab's `Animate` waited out its animation 20 of 20 (`animate_end` before every reply). The sign-up flow (`bench/why-gate.sh`) replied `no change after 1821ms` and `no element changed` on the dead tap in two runs.
+
+**Limits.** The `still animating` of D242 did not come back on the old build on a quiet host today (it said `no element changed`), so the live red is the pass-two file, not a fresh run. One skeleton tap in 30 said `changed: false` on the new build, with the guest's load at 8; it was not traced, so whether a frame was dropped there is not known. On a phone whose reply round trip is long, frames of the first part of a round trip after the action began can be placed later than they were, never earlier; that keeps them.

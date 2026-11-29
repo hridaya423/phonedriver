@@ -188,9 +188,22 @@ impl AndroidDevice {
     }
 
     async fn simple(&self, op: Op, req: Value) -> Result<Value> {
-        self.control
-            .request(op, req, std::time::Duration::ZERO)
-            .await
+        self.timed(op, req, std::time::Duration::ZERO).await
+    }
+
+    /// A request whose answer also reads the device's clock, which places the video's frames on this computer's
+    /// (D221, D269).
+    async fn timed(&self, op: Op, req: Value, runs_for: std::time::Duration) -> Result<Value> {
+        let sent = std::time::Instant::now();
+        let reply = self.control.request(op, req, runs_for).await?;
+        if let Some(device_us) = reply["now_us"].as_u64() {
+            self.video.clock(phonedriver_core::device::ClockSample {
+                sent,
+                received: std::time::Instant::now(),
+                device_us,
+            });
+        }
+        Ok(reply)
     }
 
     async fn video_caught_up(&self, op: Op) -> Result<()> {
@@ -359,13 +372,12 @@ impl Device for AndroidDevice {
             .map(|p| p.t_ms)
             .max()
             .unwrap_or(0);
-        self.control
-            .request(
-                Op::Gesture,
-                map::gesture_request(&g, self.density),
-                std::time::Duration::from_millis(length.into()),
-            )
-            .await?;
+        self.timed(
+            Op::Gesture,
+            map::gesture_request(&g, self.density),
+            std::time::Duration::from_millis(length.into()),
+        )
+        .await?;
         Ok(())
     }
 
@@ -1237,13 +1249,6 @@ where
     let reply = tokio::time::timeout(limit, ask(id))
         .await
         .map_err(|_| gone())??;
-    if let Some(device_us) = reply["now_us"].as_u64() {
-        video.clock(phonedriver_core::device::ClockSample {
-            sent: asked,
-            received: std::time::Instant::now(),
-            device_us,
-        });
-    }
     let behind = std::time::Duration::from_millis(reply["wait_ms"].as_u64().unwrap_or(0));
     let left = limit.saturating_sub(asked.elapsed()) + behind;
     if video.wait_barrier(id, left).await {

@@ -115,6 +115,27 @@ impl Live {
     }
 }
 
+/// How far a picture's time may be from now before its stamp is taken to count another clock, as the agent judges
+/// its encoder's (`CLOCK_LIMIT_US` in `Video.java`).
+const CLOCK_LIMIT: Duration = Duration::from_secs(60);
+
+/// When the device showed a picture stamped `pts_us`, on this computer's clock: the device read its clock before the
+/// answer came, so this is never earlier than the truth, and later by at most that request's round trip. Never after
+/// now. `None` when that is more than a minute from now.
+fn shown_by(clock: ClockSample, pts_us: u64) -> Option<Instant> {
+    let shown = if pts_us >= clock.device_us {
+        clock.received + Duration::from_micros(pts_us - clock.device_us)
+    } else {
+        clock
+            .received
+            .checked_sub(Duration::from_micros(clock.device_us - pts_us))?
+    };
+    let now = Instant::now();
+    (now.saturating_duration_since(shown) <= CLOCK_LIMIT
+        && shown.saturating_duration_since(now) <= CLOCK_LIMIT)
+        .then(|| shown.min(now))
+}
+
 /// Whether the units kept show one picture: a keyframe and after it only the encoder's repeats of it. The agent asks
 /// for a keyframe when the screen stops changing, so a still screen's kept units are this.
 fn still(group: &[Arc<AccessUnit>]) -> bool {
@@ -229,6 +250,7 @@ impl VideoStream {
         let (tx, mut rx) = mpsc::channel::<Item>(QUEUE);
         let (done_tx, done) = watch::channel(false);
         let (passed_tx, passed) = watch::channel(0u64);
+        let (clock, read) = watch::channel(None);
 
         let decoder_store = store.clone();
         std::thread::spawn(move || {
@@ -237,7 +259,8 @@ impl VideoStream {
                     match item {
                         Item::Unit(unit) => match decoder.decode(&unit.data) {
                             Ok(Some(frame)) => {
-                                decoder_store.publish(frame);
+                                let shown = (*read.borrow()).and_then(|c| shown_by(c, unit.pts_us));
+                                decoder_store.publish_shown(frame, shown);
                             }
                             Ok(None) => {}
                             Err(_) => decoder_store.record_decode_error(),
@@ -290,7 +313,7 @@ impl VideoStream {
             passed,
             barriers: AtomicU64::new(0),
             tap,
-            clock: watch::channel(None).0,
+            clock,
         }
     }
 

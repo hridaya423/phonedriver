@@ -57,10 +57,13 @@ pub struct DeviceInfo {
     pub capabilities: Capabilities,
 }
 
-/// The latest decoded frame's sequence number and its change against the previous frame.
+/// The latest decoded frame's sequence number, when it was shown, and its change against the previous frame.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct FrameRef {
     pub seq: u64,
+    /// When the device showed the frame, on this computer's clock, never earlier than it was: `None` when the
+    /// device's clock is not known.
+    pub shown: Option<std::time::Instant>,
     pub changed_area_pt2: f32,
     pub changed_box: Option<Rect>,
 }

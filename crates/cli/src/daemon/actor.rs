@@ -283,6 +283,7 @@ pub fn spawn(
         change_seen: false,
         drawn_idle: false,
         drawn_before: false,
+        action_began: None,
         drew: false,
         untouched: Vec::new(),
         unobserved: None,
@@ -469,6 +470,9 @@ struct Actor {
     drawn_idle: bool,
     /// Whether the screen drew a significant change between the last call's end and this action's start.
     drawn_before: bool,
+    /// When the last action began. A frame the device showed before then is not news to anything that reads frames
+    /// after it (decision D269).
+    action_began: Option<std::time::Instant>,
     /// Whether the last settle saw the screen draw a significant change after its action began.
     drew: bool,
     /// The summaries of the taps in a row, on a Simulator, after which nothing was drawn (D246).
@@ -710,6 +714,15 @@ impl Actor {
                 }
                 self.frame_seq = Some(f.seq);
                 self.why.frame(f.changed_area_pt2);
+                // Observed on the API 37 emulator under load: frames reached the daemon 0.8 to 10.5 s after the
+                // screen showed them, and a tap that changed nothing replied `still animating` on the earlier steps'
+                // frames.
+                if f.shown
+                    .zip(self.action_began)
+                    .is_some_and(|(shown, began)| shown < began)
+                {
+                    return None;
+                }
                 match self.motion().and_then(|m| m.take_outside()) {
                     Some(outside) => Input::Frame {
                         changed_area_pt2: outside.area,

@@ -233,7 +233,7 @@ Two adb `localabstract:` streams to the agent's socket. The host writes one byte
 
 ### Control stream
 
-Frames: `u32 big-endian length` + UTF-8 JSON. Requests carry `id`; replies echo it; events have no `id`.
+Frames: `u32 big-endian length` + UTF-8 JSON. Requests carry `id`; replies echo it and carry `now_us`, the device's `System.nanoTime` in µs when the reply was made, the clock a frame's `pts_us` counts (D269); events have no `id`.
 
 ```json
 → {"id":1,"op":"hello","version":"0.1.0","token":"<64 hex chars written to the agent's stdin at launch>"}

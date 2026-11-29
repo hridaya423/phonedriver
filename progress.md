@@ -5532,3 +5532,11 @@ Binary of the tree at `2537d1e7` (it has none of this evening's later fixes), CL
 - **Measured**: a kept call with its screen, 8.5 KB median (14 elements) to 16 KB (31 elements), estimated from the structure of the calls in `why-shots/pass2/*.html`; about 2 KB without the elements.
 - **Red** (old ring and report, new tests; `.context/v2/run-why3-t1-red.log`): 4 failed. **Green** (`run-why3-t1-green.log`): `--lib why` 13 passed; `--test all -- why:: secret_property:: watch:: live::` 40 passed.
 - **verify-secrets** (win-pc, `run-why3-secrets.log`, `run-why3-secrets-breaks.log`): `PROPTEST_CASES=3000 secret_property::` 3 passed; `--lib secrets` 6 passed; B1 failed (`step 0 (type): the reply holds the secret Ty0mW4zR8nB3c`); the ring's mask removed failed `why::a_secret_is_in_no_part_of_what_is_kept_short_or_long` (`the kept calls hold "k9!"`).
+
+## 2026-11-29: `why3` task 2, a frame shown before the action is not the action's (branch `v2/why3`, D269)
+
+- **Cause** (from `why-shots/pass2/gate4.html`): during the 6.4 s ignored tap the units that arrived were 4 to 8 s old (keyboard 122,743 B, typing 25,792 B; settle areas 6,497 and 14,434 pt²); what the device showed during it was the ripple and caret blinks.
+- **Changed**: every agent reply carries `now_us`; `AndroidDevice::timed` records a clock sample per reply; the stream sets `FrameRef::shown` from it (`stream::shown_by`); `Actor::absorb` skips a frame shown before `begin_action`.
+- **Red** (`run-why3-t2-red.log`): the fake test replied `settle_ms 5009, settled false`. **Green** (`run-why3-t2-green.log`): 308 passed.
+- **Live**, emulator-5558, guest load about 5 (`run-why3-t2-live-quiet.log`, `-skeleton.log`, `-skeleton2.log`, `-quiet-base.log`, `-load3.log`): `Beside` 20/20 and 19/20 settled (old build 16/20); `Load` changed 29/30 (old 10/10; the miss at guest load 8, not traced); `Animate` 20/20 waited out the animation. Lone dead taps with 4 busy loops said `changed: false` on both builds. The sign-up dead tap said `no element changed` on the old build too today, so the live red is the pass-two file.
+

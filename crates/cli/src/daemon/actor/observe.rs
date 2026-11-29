@@ -7,6 +7,7 @@ impl Actor {
     /// lost connection still holds afterwards, so those are kept.
     pub(super) fn begin_action(&mut self) -> Duration {
         self.drawn_before = std::mem::take(&mut self.drawn_idle);
+        self.action_began = Some(std::time::Instant::now());
         self.during.clear();
         self.animating.clear();
         let mut gone = false;
