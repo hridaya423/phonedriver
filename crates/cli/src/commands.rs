@@ -4649,6 +4649,9 @@ pub(crate) fn show_action(result: &Value, json: bool) -> Result<String, Failure>
         head.push_str(" · still loading");
     }
     head.push_str(&animating_words(&r.animating));
+    if r.moving {
+        head.push_str(" · the screen was already changing when the tap began");
+    }
     if r.woke {
         head.push_str(" · woke the screen first");
     }
@@ -5625,6 +5628,34 @@ mod tests {
             [
                 "hint: this action has changed nothing 3 times in a row, so repeating it will not help: `phonedriver screenshot` shows what is on screen, `phonedriver why` saves the last 30 s for a person, or act on another target"
             ],
+            "{shown}"
+        );
+    }
+
+    #[test]
+    fn a_tree_change_nothing_drew_is_listed_under_words_that_do_not_credit_the_tap() {
+        let mut v = action(true, "diff", "+ @e51 group \"Toolbar\"");
+        v["summary"] = json!("tapped @e6 \"B3\"");
+        v["settle_ms"] = json!(501);
+        v["changed"] = json!(false);
+        v["nochange"] = json!({"reason": "undrawn"});
+        let shown = show_action(&v, false).unwrap();
+        assert_eq!(
+            shown,
+            "ok tapped @e6 \"B3\" · nothing was drawn after the tap; the changes below drew nothing\n+ @e51 group \"Toolbar\"",
+        );
+    }
+
+    #[test]
+    fn a_change_on_a_screen_already_moving_says_so() {
+        let mut v = action(true, "full", "@e1 button \"Apps\"");
+        v["summary"] = json!("tapped @e6 \"B3\"");
+        v["settle_ms"] = json!(900);
+        v["moving"] = json!(true);
+        let shown = show_action(&v, false).unwrap();
+        assert_eq!(
+            shown.lines().next().unwrap(),
+            "ok tapped @e6 \"B3\" · new screen · the screen was already changing when the tap began",
             "{shown}"
         );
     }

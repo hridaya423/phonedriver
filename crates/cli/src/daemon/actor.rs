@@ -283,6 +283,8 @@ pub fn spawn(
         change_seen: false,
         drawn_idle: false,
         drawn_before: false,
+        moved_idle_at: None,
+        moving_before: false,
         drew: false,
         untouched: Vec::new(),
         unobserved: None,
@@ -469,6 +471,10 @@ struct Actor {
     drawn_idle: bool,
     /// Whether the screen drew a significant change between the last call's end and this action's start.
     drawn_before: bool,
+    /// When the screen last drew a large change while no call was running.
+    moved_idle_at: Option<Duration>,
+    /// Whether that came within a quiet window of this action's start (decision D260).
+    moving_before: bool,
     /// Whether the last settle saw the screen draw a significant change after its action began.
     drew: bool,
     /// The summaries of the taps in a row, on a Simulator, after which nothing was drawn (D246).
@@ -612,13 +618,17 @@ impl Actor {
                 sig = next_signal(&mut self.live) => {
                     let at = self.now();
                     let input = self.absorb(sig, at);
-                    let significant = match input {
-                        Some(Input::WindowChanged) => true,
-                        Some(Input::Frame { changed_area_pt2, .. }) => {
-                            changed_area_pt2 > Config::action().first_change_area
-                        }
-                        None => false,
+                    let (significant, large) = match input {
+                        Some(Input::WindowChanged) => (true, true),
+                        Some(Input::Frame { changed_area_pt2, .. }) => (
+                            changed_area_pt2 > Config::action().first_change_area,
+                            changed_area_pt2 > Config::action().significant_area,
+                        ),
+                        None => (false, false),
                     };
+                    if large {
+                        self.moved_idle_at = Some(at);
+                    }
                     if significant {
                         self.drawn_idle = true;
                         self.teach_saw_change();
@@ -1549,6 +1559,7 @@ fn delivered(s: &Session, summary: String, via: Option<&'static str>) -> ActionR
         nochange: None,
         unchanged_repeats: None,
         untouched: None,
+        moving: false,
         crashed: None,
         animating: Vec::new(),
         ok: true,

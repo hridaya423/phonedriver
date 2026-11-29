@@ -212,3 +212,51 @@ async fn an_android_device_keeps_its_replies() {
     let three = tap(&d, "B3").await;
     assert!(three.get("untouched").is_none(), "{three}");
 }
+
+/// The app adds an element to its tree and draws nothing, as Settings added a `Toolbar` group (decision D260).
+#[tokio::test(start_paused = true)]
+async fn a_tree_change_with_nothing_drawn_is_shown_and_not_credited_to_the_tap() {
+    let (d, fake, _home) = setup("sim:DEAD");
+    started(&d, &fake).await;
+    fake.set_tree(screen("Toolbar"));
+    let one = tap(&d, "B1").await;
+    assert_eq!(one["changed"], false, "{one}");
+    assert_eq!(one["nochange"], json!({"reason": "undrawn"}), "{one}");
+    assert!(
+        one["observation"]["text"]
+            .as_str()
+            .unwrap()
+            .contains("Toolbar"),
+        "{one}"
+    );
+    tap(&d, "B2").await;
+    let three = tap(&d, "B3").await;
+    assert_eq!(three["untouched"]["taps"], 3, "{three}");
+}
+
+/// The screen draws by itself from before the tap until after it, as Settings on its first launch (decision D260).
+#[tokio::test(start_paused = true)]
+async fn a_tap_on_a_screen_already_changing_says_so_and_leaves_the_count_alone() {
+    let (d, fake, _home) = setup("sim:DEAD");
+    started(&d, &fake).await;
+    tap(&d, "B1").await;
+    tap(&d, "B2").await;
+    let drawing = {
+        let fake = fake.clone();
+        tokio::spawn(async move {
+            fake.set_tree(screen("Settings"));
+            for _ in 0..90 {
+                frame(&fake, 800.0);
+                tokio::time::sleep(Duration::from_millis(16)).await;
+            }
+        })
+    };
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let moving = tap(&d, "B3").await;
+    assert_eq!(moving["moving"], true, "{moving}");
+    assert!(moving.get("untouched").is_none(), "{moving}");
+    drawing.await.unwrap();
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    let next = tap(&d, "B4").await;
+    assert_eq!(next["untouched"]["taps"], 3, "{next}");
+}

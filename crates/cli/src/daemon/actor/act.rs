@@ -1309,8 +1309,21 @@ impl Actor {
             r.observation.changed = false;
             r.nochange = Some(nochange::NoChange::Before);
         }
+        if unseen && r.changed && !self.drawn_before {
+            r.changed = false;
+            r.observation.changed = false;
+            r.nochange = Some(nochange::NoChange::Undrawn);
+        }
         let mut r = self.reason(s, r, at, target).await?;
-        if unseen && !r.changed && matches!(r.nochange, None | Some(nochange::NoChange::Before)) {
+        if simulator && r.changed && self.moving_before {
+            r.moving = true;
+        } else if unseen
+            && !r.changed
+            && matches!(
+                r.nochange,
+                None | Some(nochange::NoChange::Before | nochange::NoChange::Undrawn)
+            )
+        {
             self.untouched.push(r.summary.clone());
             let n = self.untouched.len();
             let apart = self.untouched.iter().any(|t| *t != self.untouched[0]);

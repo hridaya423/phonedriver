@@ -36,6 +36,8 @@ pub enum NoChange {
     NotResponding { said: String },
     /// Nothing was drawn after the tap; the screen had changed before it (decision D246).
     Before,
+    /// Nothing was drawn after the tap or before it, yet the element list changed (decision D260).
+    Undrawn,
 }
 
 impl NoChange {
@@ -64,6 +66,9 @@ impl NoChange {
             NoChange::NotResponding { said } => format!("no change: the system says \"{said}\""),
             NoChange::Before => {
                 "nothing changed after the tap; the screen had changed before it".into()
+            }
+            NoChange::Undrawn => {
+                "nothing was drawn after the tap; the changes below drew nothing".into()
             }
         }
     }
