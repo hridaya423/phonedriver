@@ -1,0 +1,698 @@
+//! The Simulator's accessibility tree as simio reads it through `AXPTranslator` (decision D156), turned into the
+//! runner's snapshot wire (`docs/protocol.md` section 3), so that `map::raw_tree`, the pruning and the rendering are
+//! the code the runner's tree goes through. The tree is the accessibility hierarchy, not XCUI's view hierarchy: what
+//! it lacks is listed in `docs/spikes/ios.md` P4, and `translate` refuses a screen that shows one of those gaps so
+//! that the runner reads it instead.
+
+use serde_json::{Map, Value, json};
+
+const TYPES: [&str; 83] = [
+    "Any",
+    "Other",
+    "Application",
+    "Group",
+    "Window",
+    "Sheet",
+    "Drawer",
+    "Alert",
+    "Dialog",
+    "Button",
+    "RadioButton",
+    "RadioGroup",
+    "CheckBox",
+    "DisclosureTriangle",
+    "PopUpButton",
+    "ComboBox",
+    "MenuButton",
+    "ToolbarButton",
+    "Popover",
+    "Keyboard",
+    "Key",
+    "NavigationBar",
+    "TabBar",
+    "TabGroup",
+    "Toolbar",
+    "StatusBar",
+    "Table",
+    "TableRow",
+    "TableColumn",
+    "Outline",
+    "OutlineRow",
+    "Browser",
+    "CollectionView",
+    "Slider",
+    "PageIndicator",
+    "ProgressIndicator",
+    "ActivityIndicator",
+    "SegmentedControl",
+    "Picker",
+    "PickerWheel",
+    "Switch",
+    "Toggle",
+    "Link",
+    "Image",
+    "Icon",
+    "SearchField",
+    "ScrollView",
+    "ScrollBar",
+    "StaticText",
+    "TextField",
+    "SecureTextField",
+    "DatePicker",
+    "TextView",
+    "Menu",
+    "MenuItem",
+    "MenuBar",
+    "MenuBarItem",
+    "Map",
+    "WebView",
+    "IncrementArrow",
+    "DecrementArrow",
+    "Timeline",
+    "RatingIndicator",
+    "ValueIndicator",
+    "SplitGroup",
+    "Splitter",
+    "RelevanceIndicator",
+    "ColorWell",
+    "HelpTag",
+    "Matte",
+    "DockItem",
+    "Ruler",
+    "RulerMarker",
+    "Grid",
+    "LevelIndicator",
+    "Cell",
+    "LayoutArea",
+    "LayoutItem",
+    "Handle",
+    "Stepper",
+    "Tab",
+    "TouchBar",
+    "StatusItem",
+];
+
+const ANY: i64 = 0;
+const KEYBOARD: i64 = 19;
+const KEY: i64 = 20;
+const NAVIGATION_BAR: i64 = 21;
+const TAB_BAR: i64 = 22;
+const TOOLBAR: i64 = 24;
+const SWITCH: i64 = 40;
+const TOGGLE: i64 = 41;
+const ICON: i64 = 44;
+const STATIC_TEXT: i64 = 48;
+const BUTTON: i64 = 9;
+const WEB_VIEW: i64 = 58;
+
+/// The translator's role number of a text field (`AXTextField`). Safari's address field has element type 0 and this
+/// role, where XCUI calls it a text field.
+const ROLE_TEXT_FIELD: i64 = 15;
+
+/// A switch is 63 by 28 points on the iOS 26 Simulator, centred on its activation point. The runner reports that
+/// control inside the row's own element; the translator reports the row, with the control's centre as the
+/// activation point.
+const SWITCH_W: f64 = 63.0;
+const SWITCH_H: f64 = 28.0;
+
+/// A keyboard has at least this many keys; fewer are not taken for one.
+const KEYS_OF_A_KEYBOARD: usize = 10;
+
+/// The runner's keyboard element starts 7 points above its top row of keys and ends 10 below its bottom row
+/// (iPhone 17 Simulator, iOS 26.5: keys 590 to 806, element 583 to 816), across the screen's width.
+const KEYBOARD_TOP_PAD: f64 = 7.0;
+const KEYBOARD_BOTTOM_PAD: f64 = 10.0;
+
+/// The system alert's box around its text and buttons, in points on each side.
+const ALERT_PADDING: f64 = 16.0;
+
+const SPRINGBOARD: &str = "com.apple.springboard";
+
+/// A screen the translator's tree does not show as the runner's would, so the runner has to read it.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Unfit {
+    /// What was found.
+    Why(&'static str),
+    /// What was found on a read that may only have come too early: the app has not answered with its elements yet.
+    NotYet(&'static str),
+}
+
+/// A tree turned into the runner's wire, and whether the middle of the screen shows nothing, which is how web
+/// content looks (it is not in the tree at all).
+#[derive(Debug)]
+pub struct Translated {
+    pub wire: Value,
+    pub middle_empty: bool,
+}
+
+struct Node {
+    parent: i64,
+    kind: i64,
+    role: i64,
+    label: Option<String>,
+    value: Option<String>,
+    id: Option<String>,
+    hint: Option<String>,
+    frame: [f64; 4],
+    enabled: bool,
+    selected: bool,
+    focused: bool,
+    at: Option<[f64; 2]>,
+}
+
+fn text(v: &Value) -> Option<String> {
+    v.as_str().filter(|s| !s.is_empty()).map(str::to_string)
+}
+
+fn parse(read: &Value) -> Result<Vec<Node>, Unfit> {
+    let nodes = read["nodes"]
+        .as_array()
+        .ok_or(Unfit::Why("the tree has no nodes"))?;
+    let mut out = Vec::with_capacity(nodes.len());
+    for n in nodes {
+        let b = n["b"].as_array().filter(|b| b.len() == 4);
+        let frame = b.map(|b| {
+            [
+                b[0].as_f64().unwrap_or(0.0),
+                b[1].as_f64().unwrap_or(0.0),
+                b[2].as_f64().unwrap_or(0.0),
+                b[3].as_f64().unwrap_or(0.0),
+            ]
+        });
+        out.push(Node {
+            parent: n["p"].as_i64().unwrap_or(-1),
+            kind: n["t"].as_i64().unwrap_or(ANY),
+            role: n["r"].as_i64().unwrap_or(-1),
+            label: text(&n["l"]),
+            value: text(&n["v"]),
+            id: text(&n["i"]),
+            hint: text(&n["h"]),
+            frame: frame.ok_or(Unfit::Why("a node has no frame"))?,
+            enabled: n["e"].as_i64() == Some(1),
+            selected: n["s"].as_i64() == Some(1),
+            focused: n["f"].as_i64() == Some(1),
+            at: n["a"]
+                .as_array()
+                .and_then(|a| Some([a.first()?.as_f64()?, a.get(1)?.as_f64()?])),
+        });
+    }
+    Ok(out)
+}
+
+fn hundredths(v: f64) -> f64 {
+    (v * 100.0).round() / 100.0
+}
+
+fn overlaps(a: [f64; 4], b: [f64; 4]) -> bool {
+    a[0] < b[0] + b[2] && b[0] < a[0] + a[2] && a[1] < b[1] + b[3] && b[1] < a[1] + a[3]
+}
+
+fn type_name(n: &Node) -> &'static str {
+    if n.kind == ANY && n.role == ROLE_TEXT_FIELD {
+        return "TextField";
+    }
+    usize::try_from(n.kind)
+        .ok()
+        .and_then(|k| TYPES.get(k))
+        .copied()
+        .unwrap_or("Other")
+}
+
+/// Why the runner has to read this screen, if it does. Each rule is an observed gap of the translator's tree
+/// (`docs/spikes/ios.md` P4).
+fn unfit(nodes: &[Node]) -> Option<Unfit> {
+    let root = nodes.first()?;
+    if root.parent != -1 || root.frame[2] <= 0.0 || root.frame[3] <= 0.0 {
+        return Some(Unfit::NotYet(
+            "the application has no frame: accessibility is not on in the Simulator yet",
+        ));
+    }
+    if nodes.len() == 1 && root.label.as_deref() != Some(" ") {
+        return Some(Unfit::Why(
+            "the tree holds the application and nothing in it",
+        ));
+    }
+    let screen = root.frame;
+    let has_children = |i: usize| nodes.iter().any(|n| n.parent == i as i64);
+    for (i, n) in nodes.iter().enumerate().skip(1) {
+        if n.kind == WEB_VIEW {
+            return Some(Unfit::Why("a web view"));
+        }
+        let [x, y, w, h] = n.frame;
+        if w > 0.0
+            && h > 0.0
+            && (x < screen[0] - 1.0
+                || y < screen[1] - 1.0
+                || x + w > screen[0] + screen[2] + 1.0
+                || y + h > screen[1] + screen[3] + 1.0)
+        {
+            return Some(Unfit::Why(
+                "an element is cut off by the screen's edge, so the screen scrolls",
+            ));
+        }
+        if matches!(n.kind, TOOLBAR | NAVIGATION_BAR | TAB_BAR) && !has_children(i) {
+            return Some(Unfit::Why("a bar with nothing in it"));
+        }
+    }
+    None
+}
+
+fn middle_empty(nodes: &[Node]) -> bool {
+    let root = nodes[0].frame;
+    let middle = [
+        root[0] + root[2] * 0.2,
+        root[1] + root[3] * 0.3,
+        root[2] * 0.6,
+        root[3] * 0.2,
+    ];
+    !nodes
+        .iter()
+        .skip(1)
+        .any(|n| n.frame[2] > 0.0 && n.frame[3] > 0.0 && overlaps(n.frame, middle))
+}
+
+fn flags(n: &Node, kind: &str, screen: [f64; 4]) -> String {
+    let entry = matches!(
+        kind,
+        "TextField" | "SecureTextField" | "SearchField" | "TextView"
+    );
+    let check = matches!(kind, "Switch" | "Toggle" | "CheckBox");
+    let mut f = String::new();
+    if overlaps(n.frame, screen) {
+        f.push_str("vV");
+    }
+    if n.enabled {
+        f.push('e');
+    }
+    if n.selected {
+        f.push('s');
+    }
+    if n.focused {
+        f.push('F');
+    }
+    if check {
+        f.push('c');
+        if n.value.as_deref() == Some("1") {
+            f.push('C');
+        }
+    }
+    if entry {
+        f.push('E');
+    }
+    if kind == "SecureTextField" {
+        f.push('P');
+    }
+    if matches!(kind, "ScrollView" | "Table" | "CollectionView" | "WebView") {
+        f.push('S');
+    }
+    f
+}
+
+fn tappable(kind: &str) -> bool {
+    matches!(
+        kind,
+        "Button"
+            | "Cell"
+            | "Link"
+            | "Switch"
+            | "Toggle"
+            | "CheckBox"
+            | "RadioButton"
+            | "Tab"
+            | "MenuItem"
+            | "Key"
+            | "Icon"
+            | "TextField"
+            | "SecureTextField"
+            | "SearchField"
+            | "TextView"
+    )
+}
+
+fn wire_node(n: &Node, parent: i64, screen: [f64; 4]) -> Value {
+    let kind = if n.parent == -1 {
+        "Application"
+    } else {
+        type_name(n)
+    };
+    let mut frame = n.frame;
+    if matches!(n.kind, SWITCH | TOGGLE)
+        && let Some([ax, ay]) = n.at
+    {
+        let (cx, cy) = (frame[0] + frame[2] / 2.0, frame[1] + frame[3] / 2.0);
+        if (ax - cx).abs() > 1.0 || (ay - cy).abs() > 1.0 {
+            frame = [ax - SWITCH_W / 2.0, ay - SWITCH_H / 2.0, SWITCH_W, SWITCH_H];
+        }
+    }
+    let mut m = Map::new();
+    m.insert("p".into(), parent.into());
+    m.insert("cls".into(), format!("XCUIElementType{kind}").into());
+    m.insert(
+        "b".into(),
+        json!([
+            hundredths(frame[0]),
+            hundredths(frame[1]),
+            hundredths(frame[0] + frame[2]),
+            hundredths(frame[1] + frame[3])
+        ]),
+    );
+    if let Some(l) = &n.label {
+        m.insert("text".into(), l.clone().into());
+    }
+    if let Some(i) = &n.id {
+        m.insert("id".into(), i.clone().into());
+    }
+    let entry = matches!(
+        kind,
+        "TextField" | "SecureTextField" | "SearchField" | "TextView"
+    );
+    if let Some(v) = &n.value
+        && !(entry && n.hint.as_ref() == Some(v))
+    {
+        m.insert("sd".into(), v.clone().into());
+    }
+    if let Some(h) = &n.hint {
+        m.insert("hint".into(), h.clone().into());
+    }
+    let f = flags(n, kind, screen);
+    if !f.is_empty() {
+        m.insert("f".into(), f.into());
+    }
+    if tappable(kind) {
+        m.insert("a".into(), json!(["tap"]));
+    }
+    Value::Object(m)
+}
+
+fn union(nodes: impl Iterator<Item = [f64; 4]>) -> Option<[f64; 4]> {
+    nodes.fold(None, |acc, f| {
+        Some(match acc {
+            None => f,
+            Some(a) => {
+                let (x0, y0) = (a[0].min(f[0]), a[1].min(f[1]));
+                let (x1, y1) = (
+                    (a[0] + a[2]).max(f[0] + f[2]),
+                    (a[1] + a[3]).max(f[1] + f[3]),
+                );
+                [x0, y0, x1 - x0, y1 - y0]
+            }
+        })
+    })
+}
+
+/// SpringBoard in front with a prompt's text and buttons and no icon: the runner reports the prompt as an
+/// `Alert` window of SpringBoard's own, which the translator's tree does not have.
+fn is_prompt(nodes: &[Node], bundle: &str) -> bool {
+    bundle == SPRINGBOARD
+        && nodes.len() <= 12
+        && nodes.iter().skip(1).all(|n| n.parent == 0)
+        && nodes.iter().any(|n| n.kind == BUTTON)
+        && nodes.iter().any(|n| n.kind == STATIC_TEXT)
+        && !nodes.iter().any(|n| n.kind == ICON)
+}
+
+/// The tree of one read as the runner's snapshot wire, or why the runner has to read this screen.
+pub fn translate(read: &Value) -> Result<Translated, Unfit> {
+    let nodes = parse(read)?;
+    if let Some(why) = unfit(&nodes) {
+        return Err(why);
+    }
+    let bundle = read["app"]["bundle_id"].as_str().unwrap_or_default();
+    let screen = nodes[0].frame;
+    let middle_empty = middle_empty(&nodes);
+
+    if is_prompt(&nodes, bundle) {
+        let body: Vec<&Node> = nodes.iter().skip(1).collect();
+        let bounds = union(body.iter().map(|n| n.frame)).unwrap_or(screen);
+        let title = body
+            .iter()
+            .find(|n| n.kind == STATIC_TEXT)
+            .and_then(|n| n.label.clone());
+        let mut alert = Map::new();
+        alert.insert("p".into(), (-1).into());
+        alert.insert("cls".into(), "XCUIElementTypeAlert".into());
+        alert.insert(
+            "b".into(),
+            json!([
+                hundredths(bounds[0] - ALERT_PADDING),
+                hundredths(bounds[1] - ALERT_PADDING),
+                hundredths(bounds[0] + bounds[2] + ALERT_PADDING),
+                hundredths(bounds[1] + bounds[3] + ALERT_PADDING)
+            ]),
+        );
+        if let Some(t) = title {
+            alert.insert("text".into(), t.into());
+        }
+        alert.insert("f".into(), "vVe".into());
+        let mut part = vec![Value::Object(alert)];
+        part.extend(body.iter().map(|n| wire_node(n, 0, screen)));
+        return Ok(Translated {
+            wire: json!({
+                "app": {"bundle_id": bundle, "pid": read["app"]["pid"]},
+                "nodes": [wire_node(&nodes[0], -1, screen)],
+                "alerts": [part],
+            }),
+            middle_empty,
+        });
+    }
+
+    let keys: Vec<usize> = nodes
+        .iter()
+        .enumerate()
+        .filter(|(_, n)| n.kind == KEY)
+        .map(|(i, _)| i)
+        .collect();
+    let keyboard = (keys.len() >= KEYS_OF_A_KEYBOARD)
+        .then(|| union(keys.iter().map(|&k| nodes[k].frame)))
+        .flatten()
+        .map(|keys| {
+            let top = keys[1] - KEYBOARD_TOP_PAD;
+            [
+                screen[0],
+                top,
+                screen[2],
+                keys[1] + keys[3] + KEYBOARD_BOTTOM_PAD - top,
+            ]
+        });
+    let keys_bottom = keyboard.map_or(0.0, |k| k[1] + k[3] - KEYBOARD_BOTTOM_PAD);
+    let on_keyboard = |n: &Node| {
+        n.kind == KEY || (n.kind == BUTTON && n.parent == 0 && n.frame[1] >= keys_bottom - 5.0)
+    };
+    let mut out: Vec<Value> = Vec::with_capacity(nodes.len() + 1);
+    let mut place = vec![0_i64; nodes.len()];
+    let mut keyboard_at = None;
+    for (i, n) in nodes.iter().enumerate() {
+        if let Some(frame) = keyboard
+            && keyboard_at.is_none()
+            && on_keyboard(n)
+        {
+            keyboard_at = Some(out.len() as i64);
+            let mut k = Map::new();
+            k.insert("p".into(), 0.into());
+            k.insert(
+                "cls".into(),
+                format!("XCUIElementType{}", TYPES[KEYBOARD as usize]).into(),
+            );
+            k.insert(
+                "b".into(),
+                json!([
+                    hundredths(frame[0]),
+                    hundredths(frame[1]),
+                    hundredths(frame[0] + frame[2]),
+                    hundredths(frame[1] + frame[3])
+                ]),
+            );
+            k.insert("f".into(), "vVe".into());
+            out.push(Value::Object(k));
+        }
+        let parent = if n.parent < 0 {
+            -1
+        } else if keyboard_at.is_some() && on_keyboard(n) {
+            keyboard_at.unwrap_or(0)
+        } else {
+            place[n.parent as usize]
+        };
+        place[i] = out.len() as i64;
+        out.push(wire_node(n, parent, screen));
+    }
+    Ok(Translated {
+        wire: json!({
+            "app": {"bundle_id": bundle, "pid": read["app"]["pid"]},
+            "nodes": out,
+        }),
+        middle_empty,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn node(p: i64, t: i64, label: &str, b: [f64; 4]) -> Value {
+        json!({"p": p, "t": t, "r": 0, "l": label, "b": b, "e": 1, "s": 0, "f": 0, "k": 0})
+    }
+
+    fn read(bundle: &str, nodes: Vec<Value>) -> Value {
+        json!({"app": {"bundle_id": bundle, "pid": 1}, "nodes": nodes})
+    }
+
+    fn app() -> Value {
+        node(-1, 1, "App", [0.0, 0.0, 400.0, 800.0])
+    }
+
+    fn cls(wire: &Value) -> Vec<&str> {
+        wire["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|n| {
+                n["cls"]
+                    .as_str()
+                    .unwrap()
+                    .trim_start_matches("XCUIElementType")
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_button_becomes_a_tappable_runner_node_with_its_frame_as_left_top_right_bottom() {
+        let r = read(
+            "a.b",
+            vec![app(), node(0, 9, "OK", [10.0, 20.5, 100.0, 40.0])],
+        );
+        let t = translate(&r).unwrap();
+        let n = &t.wire["nodes"][1];
+        assert_eq!(n["cls"], "XCUIElementTypeButton");
+        assert_eq!(n["b"], json!([10.0, 20.5, 110.0, 60.5]));
+        assert_eq!(n["text"], "OK");
+        assert_eq!(n["a"], json!(["tap"]));
+        assert_eq!(n["f"], "vVe");
+        assert_eq!(t.wire["nodes"][0]["cls"], "XCUIElementTypeApplication");
+    }
+
+    #[test]
+    fn a_field_that_shows_its_placeholder_has_no_value() {
+        let mut field = node(0, 49, "", [10.0, 100.0, 300.0, 30.0]);
+        field["v"] = "Name".into();
+        field["h"] = "Name".into();
+        let t = translate(&read("a.b", vec![app(), field])).unwrap();
+        let n = &t.wire["nodes"][1];
+        assert_eq!(n["hint"], "Name");
+        assert!(n.get("sd").is_none());
+        assert_eq!(n["f"], "vVeE");
+    }
+
+    #[test]
+    fn a_switch_row_takes_the_bounds_of_the_control_around_its_activation_point() {
+        let mut row = node(0, 40, "Dark theme", [16.0, 235.0, 370.0, 28.0]);
+        row["a"] = json!([356.5, 249.0]);
+        row["v"] = "0".into();
+        let t = translate(&read("a.b", vec![app(), row])).unwrap();
+        let n = &t.wire["nodes"][1];
+        assert_eq!(n["b"], json!([325.0, 235.0, 388.0, 263.0]));
+        assert_eq!(n["f"], "vVec");
+    }
+
+    #[test]
+    fn keys_and_the_buttons_under_them_are_put_under_a_keyboard_the_translator_does_not_report() {
+        let mut nodes = vec![app()];
+        for i in 0..12 {
+            nodes.push(node(0, 20, "q", [i as f64 * 30.0, 600.0, 28.0, 50.0]));
+        }
+        nodes.push(node(0, 9, "Emoji", [8.0, 652.0, 70.0, 68.0]));
+        nodes.push(node(0, 9, "Done", [8.0, 300.0, 70.0, 40.0]));
+        let t = translate(&read("a.b", nodes)).unwrap();
+        let classes = cls(&t.wire);
+        assert_eq!(classes[1], "Keyboard");
+        assert_eq!(classes.iter().filter(|c| **c == "Key").count(), 12);
+        assert_eq!(t.wire["nodes"][2]["p"], 1);
+        assert_eq!(t.wire["nodes"][1]["b"], json!([0.0, 593.0, 400.0, 660.0]));
+        let parent_of = |label: &str| {
+            t.wire["nodes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|n| n["text"] == label)
+                .map(|n| n["p"].clone())
+        };
+        assert_eq!(parent_of("Emoji"), Some(json!(1)));
+        assert_eq!(parent_of("Done"), Some(json!(0)));
+    }
+
+    #[test]
+    fn an_address_field_of_type_any_is_a_text_field() {
+        let mut field = node(0, 0, "Address", [10.0, 100.0, 300.0, 30.0]);
+        field["r"] = ROLE_TEXT_FIELD.into();
+        let t = translate(&read("a.b", vec![app(), field])).unwrap();
+        assert_eq!(t.wire["nodes"][1]["cls"], "XCUIElementTypeTextField");
+        assert_eq!(t.wire["nodes"][1]["f"], "vVeE");
+    }
+
+    #[test]
+    fn a_prompt_in_springboard_is_an_alert_of_its_own_and_not_also_in_the_tree() {
+        let nodes = vec![
+            node(-1, 1, " ", [0.0, 0.0, 400.0, 800.0]),
+            node(0, 48, "Allow notifications?", [70.0, 360.0, 260.0, 40.0]),
+            node(0, 9, "Allow", [200.0, 490.0, 140.0, 48.0]),
+        ];
+        let t = translate(&read(SPRINGBOARD, nodes)).unwrap();
+        assert_eq!(cls(&t.wire), ["Application"]);
+        let alert = &t.wire["alerts"][0];
+        assert_eq!(alert[0]["cls"], "XCUIElementTypeAlert");
+        assert_eq!(alert[0]["text"], "Allow notifications?");
+        assert_eq!(alert[1]["p"], 0);
+        assert_eq!(alert[2]["cls"], "XCUIElementTypeButton");
+        let home = vec![
+            node(-1, 1, " ", [0.0, 0.0, 400.0, 800.0]),
+            node(0, 44, "Maps", [20.0, 90.0, 70.0, 90.0]),
+            node(0, 48, "Search", [160.0, 700.0, 80.0, 30.0]),
+            node(0, 9, "Edit", [300.0, 700.0, 80.0, 30.0]),
+        ];
+        let t = translate(&read(SPRINGBOARD, home)).unwrap();
+        assert!(t.wire.get("alerts").is_none());
+    }
+
+    #[test]
+    fn a_screen_the_translator_shows_with_a_gap_is_left_to_the_runner() {
+        let why = |nodes: Vec<Value>| match translate(&read("a.b", nodes)) {
+            Err(Unfit::Why(w) | Unfit::NotYet(w)) => w,
+            Ok(_) => "fit",
+        };
+        assert!(why(vec![app(), node(0, 9, "Row", [0.0, 780.0, 400.0, 52.0])]).contains("cut off"));
+        assert_eq!(
+            why(vec![app(), node(0, 58, "Page", [0.0, 100.0, 400.0, 600.0])]),
+            "a web view"
+        );
+        assert_eq!(
+            why(vec![
+                app(),
+                node(0, 24, "Toolbar", [0.0, 700.0, 400.0, 100.0])
+            ]),
+            "a bar with nothing in it"
+        );
+        assert!(why(vec![app()]).contains("nothing in it"));
+        assert!(
+            why(vec![node(-1, 1, "App", [0.0, 0.0, 0.0, 0.0])]).contains("accessibility is not on")
+        );
+        assert_eq!(
+            why(vec![app(), node(0, 9, "OK", [10.0, 20.0, 100.0, 40.0])]),
+            "fit"
+        );
+    }
+
+    #[test]
+    fn the_middle_of_the_screen_is_empty_when_nothing_is_drawn_there() {
+        let t = translate(&read(
+            "a.b",
+            vec![app(), node(0, 9, "Back", [0.0, 40.0, 80.0, 40.0])],
+        ))
+        .unwrap();
+        assert!(t.middle_empty);
+        let t = translate(&read(
+            "a.b",
+            vec![app(), node(0, 9, "Go", [100.0, 300.0, 200.0, 40.0])],
+        ))
+        .unwrap();
+        assert!(!t.middle_empty);
+    }
+}

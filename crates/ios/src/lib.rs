@@ -1,5 +1,6 @@
 //! iOS devices: simulators through `simctl` and the PhonedriverRunner.
 
+pub mod axp;
 pub mod coredevice;
 pub mod ddi;
 pub mod device;
