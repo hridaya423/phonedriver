@@ -5407,3 +5407,10 @@ Logs in `.context/v2/final-d260/` and `.context/v2/run-deadtaps-*`; Simulator `p
 - **`device_live`** (`final-d260/device_live.log`): 23 passed, 0 failed.
 - **Whole run** (`run-deadtaps-d260-whole.log`): `cargo test --locked --no-fail-fast -p phonedriver -p phonedriver-ios -p phonedriver-core` 1736 passed, 0 failed (273, 930 with 80 ignored, 306, 7, 215, 5 with 33 ignored). Clippy `--workspace --all-targets -D warnings` exit 0. `cargo fmt --all --check` clean.
 - **Cleaned**: `pd-v2-deadtaps-d` deleted, daemons and helpers stopped, the real `simio` in `.home/simio` (`cmp` equal).
+
+## 2026-11-29: `deadtaps` round 5, item 1: the `Quiet 600` miss (D270)
+
+- **Cause** (trace of the miss; a logging build, not committed, `run-deadtaps-i1-trace.log`): the home indicator redraws 40 to 100 ms after most taps (128 to 512 pt²), which puts the tap on the press path; a second small change early in the late wait (the clock at a whole minute) was its first change and ended it 250 ms later, before the sheet.
+- **Made on purpose** (`tick-trace.py`, clock changed by `simctl status_bar` 0.45 s into each `Quiet 1000` tap): 7 of 20 missed before (load 7.5, diagnostic), 0 of 20 after (load 1.7).
+- **Red → green** (win-pc, `run-deadtaps-i1-red.log`): the clock-tick timeline (first settle 330 ms, late wait 370 ms, as live), the 1300 ms sheet, and the loop screen's `moving` beside `animating`; then `nochange:: deadtaps::` 27 passed.
+- **Live after** (`run-deadtaps-i1-after2.log`, load 1.7 to 2.4): `Quiet 300/600/1000` 20 of 20 each; loop screen 40 of 40 taps logged, no `already changing`. Medians before (`-i1-before.log`) → after: `Nothing` 1,388 → 1,463 ms, `Quiet nothing` 1,403 → 1,504 ms, blank 642 → 631 ms.

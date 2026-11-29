@@ -166,8 +166,10 @@ const COLD_CHANGE_WAIT: Duration = Duration::from_millis(2000);
 const LATE_PAGE_WAIT: Duration = Duration::from_millis(600);
 /// How long a Simulator tap that drew only its press waits for what the app shows late. The testbed's sheet that
 /// rises 1000 ms after its button's tap was answered `no change` at 260 to 282 ms, 10 of 10 (iPhone 17 Pro, iOS 26.5;
-/// issue #74: a React Native sheet that opened after the reply).
-const PRESSED_LATE_WAIT: Duration = Duration::from_millis(1000);
+/// issue #74: a React Native sheet that opened after the reply). The wait counts only a change over
+/// `significant_area`, which a rising sheet first draws about 80 ms after its first frame, so it is 100 ms longer
+/// than the 1000 ms that caught that sheet when any change counted (D270).
+const PRESSED_LATE_WAIT: Duration = Duration::from_millis(1100);
 /// All the reads a reply makes after its settle, together: each wait below has its own limit, and a spinner that
 /// became a web view that never filled ran three of them end to end for 16 s.
 const REPORT_WAIT: Duration = WEB_VIEW_WAIT;

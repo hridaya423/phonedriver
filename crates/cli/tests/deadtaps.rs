@@ -303,3 +303,34 @@ async fn a_back_swipe_over_a_web_view_that_changed_nothing_says_what_to_do_inste
     let native = back_on(screen("Home")).await;
     assert!(native.get("nochange").is_none(), "{native}");
 }
+
+/// A region that moves without end, as the testbed's loop screen, is named in `animating`; the reply does not say
+/// again that the screen was already changing (decision D270).
+#[tokio::test(start_paused = true)]
+async fn a_screen_that_never_stops_moving_is_named_animating_and_not_already_changing() {
+    let (d, fake, _home) = setup("sim:DEAD");
+    started(&d, &fake).await;
+    let drawing = {
+        let fake = fake.clone();
+        tokio::spawn(async move {
+            for _ in 0..400 {
+                frame(&fake, 300.0);
+                tokio::time::sleep(Duration::from_millis(16)).await;
+            }
+        })
+    };
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let press = {
+        let fake = fake.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(30)).await;
+            frame(&fake, 460.0);
+        })
+    };
+    let r = tap(&d, "B4").await;
+    press.await.unwrap();
+    drawing.abort();
+    assert!(!r["animating"].as_array().unwrap().is_empty(), "{r}");
+    assert_eq!(r["changed"], true, "{r}");
+    assert!(r.get("moving").is_none(), "{r}");
+}

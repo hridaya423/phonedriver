@@ -1325,7 +1325,7 @@ impl Actor {
         }
         let mut r = self.reason(s, r, at, target).await?;
         if simulator && r.changed && self.moving_before {
-            r.moving = true;
+            r.moving = r.animating.is_empty();
         } else if unseen
             && !r.changed
             && matches!(
@@ -1393,8 +1393,16 @@ impl Actor {
             r
         };
         let again = self.now();
+        // The late wait is for a page or a sheet. On a Simulator the home indicator redraws 40 to 100 ms after a tap
+        // and the status bar's clock turns over, each above `first_change_area`: as the late wait's first change,
+        // either ended it 250 ms later, before a sheet that rose 1 s after the tap (D270).
         let late = Config {
             expect_change: Some(wait),
+            first_change_area: if simulator {
+                cfg.significant_area
+            } else {
+                cfg.first_change_area
+            },
             ..cfg
         };
         let (st, probe) = self.settle_probing(late, again, true, None).await;
