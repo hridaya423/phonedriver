@@ -19,6 +19,7 @@ fn header() -> Header {
             os: "iOS 26.5".into(),
             screen: Size { w: 402.0, h: 874.0 },
             orientation: Orientation::Portrait,
+            notice: None,
         }),
         app: Some(AppLine {
             id: "dev.phonedriver.testbed".into(),

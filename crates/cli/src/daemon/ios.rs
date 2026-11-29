@@ -485,9 +485,11 @@ impl DeviceSource for PhysicalSource {
             .ok_or_else(|| Error::DeviceGone { id: id.to_string() })?;
         let found = found?;
         if self.tier(found.tier) == discovery::Tier::CoreDevice {
-            return Ok(Arc::new(
-                CoreDevice::connect(&attached, &found.model).await?,
-            ));
+            let device = CoreDevice::connect(&attached, &found.model).await?;
+            return Ok(Arc::new(match asked_tier() {
+                Some(_) => device,
+                None => device.chosen(),
+            }));
         }
         if !XCODE {
             phonedriver_ios::setup::mount_cached(&attached, &self.home).await?;
@@ -505,9 +507,11 @@ impl DeviceSource for PhysicalSource {
             );
             let no_install = tier_of(found.tier, asked_tier().as_deref(), false);
             if none_installed && no_install == discovery::Tier::CoreDevice {
-                return Ok(Arc::new(
-                    CoreDevice::connect(&attached, &found.model).await?,
-                ));
+                let device = CoreDevice::connect(&attached, &found.model).await?;
+                return Ok(Arc::new(match asked_tier() {
+                    Some(_) => device,
+                    None => device.chosen(),
+                }));
             }
             return Ok(Arc::new(started?));
         }

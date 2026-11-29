@@ -392,6 +392,11 @@ pub enum Touch {
 #[async_trait]
 pub trait Device: Send + Sync {
     fn info(&self) -> &DeviceInfo;
+    /// What a person and an agent should read once a session about how this device is driven, when that was
+    /// chosen for them rather than asked for (decision D261).
+    fn notice(&self) -> Option<&'static str> {
+        None
+    }
     /// The id of the virtual display this device works on, when it works on one.
     fn hidden_display(&self) -> Option<u32> {
         None

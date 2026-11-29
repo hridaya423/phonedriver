@@ -4,6 +4,7 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 ## Unreleased
 
+- **An iPhone driven with nothing installed because no runner could be had says so once a session** (D261): the device line ends `nothing installed, the experimental route: \`phonedriver ios setup\` installs the runner`. A session that asked for that tier is not told.
 - **A tap on an iPhone without the runner answers in about 0.9 s, from 1.5 s** (D257): the reply read the screen a third time only to find it unchanged. On that tier a read begun after the screen went still now counts, unless it still shows the screen from before the action.
 - **A reply no longer says `no element changed` when something changed** (D253): `set` said it when only its own fields had changed, and an iPhone without the runner said it after `press home` when the home screen gave no element list. Such a screen is now `the screen changed`.
 - **An iPhone without the runner reads the screen again 3 s after one unanswered request** (D254), not 30 s: one request went unanswered while an app left for the home screen, and the next three replies had no elements.

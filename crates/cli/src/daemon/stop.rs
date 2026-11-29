@@ -279,6 +279,9 @@ impl Device for Stoppable {
     fn hidden_display(&self) -> Option<u32> {
         self.inner.hidden_display()
     }
+    fn notice(&self) -> Option<&'static str> {
+        self.inner.notice()
+    }
     async fn tree(&self) -> Result<RawTree> {
         self.inner.tree().await
     }

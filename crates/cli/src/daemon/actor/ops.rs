@@ -1307,11 +1307,12 @@ impl Actor {
         settle: Option<SettleLine>,
     ) -> Rendered {
         *self.shown.lock().unwrap_or_else(|e| e.into_inner()) = Some(tree.clone());
-        let (info, screen, secure_hidden) = match &self.live {
+        let (info, screen, secure_hidden, notice) = match &self.live {
             Some(l) => (
                 l.device.info().clone(),
                 l.screen(),
                 l.device.secure_content_hidden(tree),
+                l.device.notice(),
             ),
             None => return Rendered::build(Vec::new(), &[], Header::default()),
         };
@@ -1359,6 +1360,7 @@ impl Actor {
                 } else {
                     Orientation::Portrait
                 },
+                notice: notice.map(str::to_string),
             }),
             app,
             keyboard,

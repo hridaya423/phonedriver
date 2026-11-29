@@ -5474,3 +5474,11 @@ Binary of the tree at `2537d1e7` (it has none of this evening's later fixes), CL
 - **Why the old test passed either way**: it tapped, and a tap whose reply would say `no element changed` reads the tree once more (D222), which found the new screen. The phone's failures were `press home`, which has no such read.
 - **Test**: `readiness::on_a_live_tree_a_read_that_still_shows_the_screen_from_before_is_read_again` now presses home on a live-tree fake (reads take 350 ms and show the tree as it was when they began) whose old tree stays until 400 ms after the press, frames from 50 to 100 ms.
 - **Red** (mini, the exception taken out in the build tree with `sed`, `run-iphone4-r3-stale-red.log`): `... is_read_again ... FAILED`. **Green** after a sync put it back (`-stale-green.log`): `readiness::` 19 passed.
+
+## 2026-11-29: `iphone4` round 3, task 2: the tier chosen for a person says so (D261)
+
+- **Before**: only `devices` (tier column `coredevice`) and `doctor` said which tier; no reply did.
+- **Changed**: `Device::notice` (default none), `DeviceLine::notice` rendered at the end of the device line; `CoreDevice::chosen` where `daemon/ios.rs` picks the tier with no `PHONEDRIVER_IOS_TIER`; the scope and stop layers pass it on; the fake's `with_notice`.
+- **Red** (`run-iphone4-r3-first.log`): `daemon::a_tier_chosen_...` `left: "device fake:1 · ... · portrait"` (the layers dropped it). **Green** (`run-iphone4-r3-green.log`): `readiness:: daemon::a_tier_chosen app_scope:: stop::` 59 passed; lib `scope stop` 9 passed.
+- **Live** (`run-iphone4-r3-notice.log`): daemon from an empty `HOME` (`security find-identity -v -p codesigning` there: `0 valid identities found`), no tier variable: first `snapshot` line `device ios:… · iPhone14,3 · iOS 27 · 375x812pt · portrait · nothing installed, the experimental route: \`phonedriver ios setup\` installs the runner`; the second call in the session had no device line. Asked with `PHONEDRIVER_IOS_TIER=coredevice`: the line ends at `portrait`. 18 tokens (o200k).
+- This is also checklist step 14 on a Mac account with no certificate, as far as `snapshot` goes: the tier was taken without the variable. `devices` was not run.

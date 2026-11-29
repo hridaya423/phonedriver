@@ -144,6 +144,7 @@ mod tests {
                 os: "Fake 1".into(),
                 screen: Size { w: 400.0, h: 800.0 },
                 orientation: crate::render::Orientation::Portrait,
+                notice: None,
             }),
             ..Header::default()
         };

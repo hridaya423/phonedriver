@@ -7906,3 +7906,48 @@ async fn a_tap_on_text_a_pager_does_not_show_leaves_the_pager_alone() {
     assert!(fake.calls().is_empty(), "{:?}", fake.calls());
     assert_eq!(started.elapsed(), Duration::ZERO);
 }
+
+/// Decision D261: a tier chosen for the person, not asked for, says so on the device line, which a session is shown
+/// once; a device driven as asked adds nothing.
+#[tokio::test]
+async fn a_tier_chosen_for_the_person_says_so_on_the_device_line_and_one_asked_for_does_not() {
+    let notice =
+        "nothing installed, the experimental route: `phonedriver ios setup` installs the runner";
+    for (fake, said) in [
+        (
+            FakeDevice::new(vec![tree(&["One"])]).with_notice(notice),
+            true,
+        ),
+        (FakeDevice::new(vec![tree(&["One"])]), false),
+    ] {
+        let home = tempfile::tempdir().unwrap();
+        let d = Daemon::new(
+            Arc::new(crate::fakes::OneDevice(Arc::new(fake))),
+            Config {
+                home: home.path().to_path_buf(),
+            },
+        );
+        let r = ok(&d, "default", "snapshot", json!({})).await;
+        let first = r["text"]
+            .as_str()
+            .unwrap()
+            .lines()
+            .next()
+            .unwrap()
+            .to_string();
+        assert_eq!(
+            first,
+            if said {
+                format!("device fake:1 · Fake · FakeOS 1 · 360x800pt · portrait · {notice}")
+            } else {
+                "device fake:1 · Fake · FakeOS 1 · 360x800pt · portrait".to_string()
+            }
+        );
+        let r = ok(&d, "default", "act", tap_ref("e1")).await;
+        assert_eq!(
+            r["observation"]["header"]["device"].get("notice").is_some(),
+            said,
+            "{r}"
+        );
+    }
+}
