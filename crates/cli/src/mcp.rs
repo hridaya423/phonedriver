@@ -96,10 +96,10 @@ struct BatchArgs {
     timeout_ms: Option<u64>,
     #[serde(default, deserialize_with = "flag")]
     autonomous: Option<bool>,
-    /// Orders for interruptions: `dismiss:"No thanks"` taps that control; `alerts:allow` or `alerts:deny`.
+    /// Interruptions to handle: `dismiss:"No thanks"`, `alerts:allow`, `alerts:deny`.
     #[serde(default, deserialize_with = "texts")]
     expect: Option<Vec<String>>,
-    /// Keep `expect` for the session.
+    /// For the session.
     #[serde(default, deserialize_with = "flag")]
     keep: Option<bool>,
 }
@@ -280,10 +280,10 @@ struct ReplayArgs {
     any_build: Option<bool>,
     /// A folder: compare each step's screen with the screenshot kept there, and keep one where there is none.
     screens: Option<String>,
-    /// Orders for interruptions: `dismiss:"No thanks"` taps that control; `alerts:allow` or `alerts:deny`.
+    /// Interruptions to handle: `dismiss:"No thanks"`, `alerts:allow`, `alerts:deny`.
     #[serde(default, deserialize_with = "texts")]
     expect: Option<Vec<String>>,
-    /// Keep `expect` for the session.
+    /// For the session.
     #[serde(default, deserialize_with = "flag")]
     keep: Option<bool>,
 }
@@ -340,7 +340,7 @@ struct SnapshotArgs {
     pixels: Option<bool>,
     audit: Option<bool>,
     find: Option<String>,
-    /// The web page in front as text (Chrome; debug-build web views).
+    /// The web page as text (Chrome, debug web views).
     page: Option<bool>,
     notifications: Option<bool>,
 }
@@ -387,17 +387,17 @@ struct TapArgs {
     /// Tap this many times; 2 is a double tap.
     count: Option<u32>,
     long: Option<u32>,
-    /// Set the date or time picker this opens: `2026-12-18` or `19:45`.
+    /// The picker this opens: `2026-12-18` or `19:45`.
     select: Option<String>,
-    /// Texts to tap next, in order (a menu path in one call); stops at the first missing.
+    /// Texts to tap next, in order (a menu path); stops at the first missing.
     #[serde(default, deserialize_with = "texts")]
     then: Option<Vec<String>>,
     #[serde(default, deserialize_with = "flag")]
     autonomous: Option<bool>,
-    /// Orders for interruptions: `dismiss:"No thanks"` taps that control; `alerts:allow` or `alerts:deny`.
+    /// Interruptions to handle: `dismiss:"No thanks"`, `alerts:allow`, `alerts:deny`.
     #[serde(default, deserialize_with = "texts")]
     expect: Option<Vec<String>>,
-    /// Keep `expect` for the session.
+    /// For the session.
     #[serde(default, deserialize_with = "flag")]
     keep: Option<bool>,
 }
@@ -411,20 +411,19 @@ struct TypeArgs {
     into: Option<String>,
     /// `paste` (default; on a hidden display, `set` for an app's own field), `set` (Android: set the field's value) or `keys` (one key at a time, ASCII only on Android).
     mode: Option<String>,
-    /// Then press enter.
     submit: Option<bool>,
     /// With `into`, add to the field's text instead of replacing it.
     append: Option<bool>,
     secret: Option<bool>,
-    /// Texts to tap after typing, in order (pick a suggestion).
+    /// Texts to tap next (a suggestion).
     #[serde(default, deserialize_with = "texts")]
     then: Option<Vec<String>>,
     #[serde(default, deserialize_with = "flag")]
     autonomous: Option<bool>,
-    /// Orders for interruptions: `dismiss:"No thanks"` taps that control; `alerts:allow` or `alerts:deny`.
+    /// Interruptions to handle: `dismiss:"No thanks"`, `alerts:allow`, `alerts:deny`.
     #[serde(default, deserialize_with = "texts")]
     expect: Option<Vec<String>>,
-    /// Keep `expect` for the session.
+    /// For the session.
     #[serde(default, deserialize_with = "flag")]
     keep: Option<bool>,
 }
@@ -440,7 +439,6 @@ struct SwipeArgs {
     #[serde(default)]
     #[schemars(schema_with = "direction")]
     direction: Option<String>,
-    /// Default: the center.
     from: Option<String>,
     to: Option<String>,
     pinch: Option<String>,
@@ -450,10 +448,10 @@ struct SwipeArgs {
     fast: Option<bool>,
     #[serde(default, deserialize_with = "flag")]
     autonomous: Option<bool>,
-    /// Orders for interruptions: `dismiss:"No thanks"` taps that control; `alerts:allow` or `alerts:deny`.
+    /// Interruptions to handle: `dismiss:"No thanks"`, `alerts:allow`, `alerts:deny`.
     #[serde(default, deserialize_with = "texts")]
     expect: Option<Vec<String>>,
-    /// Keep `expect` for the session.
+    /// For the session.
     #[serde(default, deserialize_with = "flag")]
     keep: Option<bool>,
 }
@@ -474,10 +472,10 @@ struct ScrollArgs {
     collect: Option<u32>,
     #[serde(default, deserialize_with = "flag")]
     autonomous: Option<bool>,
-    /// Orders for interruptions: `dismiss:"No thanks"` taps that control; `alerts:allow` or `alerts:deny`.
+    /// Interruptions to handle: `dismiss:"No thanks"`, `alerts:allow`, `alerts:deny`.
     #[serde(default, deserialize_with = "texts")]
     expect: Option<Vec<String>>,
-    /// Keep `expect` for the session.
+    /// For the session.
     #[serde(default, deserialize_with = "flag")]
     keep: Option<bool>,
 }
@@ -489,10 +487,10 @@ struct PressArgs {
     key: String,
     #[serde(default, deserialize_with = "flag")]
     autonomous: Option<bool>,
-    /// Orders for interruptions: `dismiss:"No thanks"` taps that control; `alerts:allow` or `alerts:deny`.
+    /// Interruptions to handle: `dismiss:"No thanks"`, `alerts:allow`, `alerts:deny`.
     #[serde(default, deserialize_with = "texts")]
     expect: Option<Vec<String>>,
-    /// Keep `expect` for the session.
+    /// For the session.
     #[serde(default, deserialize_with = "flag")]
     keep: Option<bool>,
 }
@@ -507,10 +505,10 @@ struct LaunchArgs {
     restart: Option<bool>,
     path: Option<String>,
     vars: Option<std::collections::BTreeMap<String, String>>,
-    /// Orders for interruptions: `dismiss:"No thanks"` taps that control; `alerts:allow` or `alerts:deny`.
+    /// Interruptions to handle: `dismiss:"No thanks"`, `alerts:allow`, `alerts:deny`.
     #[serde(default, deserialize_with = "texts")]
     expect: Option<Vec<String>>,
-    /// Keep `expect` for the session.
+    /// For the session.
     #[serde(default, deserialize_with = "flag")]
     keep: Option<bool>,
 }
@@ -522,12 +520,10 @@ struct WaitArgs {
     condition: Option<String>,
     vpn: Option<String>,
     log: Option<String>,
-    /// Its text; posted since your last action.
+    /// Posted since your last action.
     notification: Option<String>,
-    /// What a person is to do; `condition` shows when done.
     human: Option<String>,
     app: Option<String>,
-    /// Default 5000 (300000 with `human`).
     timeout_ms: Option<u64>,
 }
 
@@ -1894,7 +1890,7 @@ fn bad(message: &str) -> CallToolResult {
 #[tool_router]
 impl Mcp {
     #[tool(
-        description = "List devices (id, model, OS, holder). `use` an id for later calls; `device` on one call overrides, and `<id>+name` is a lane: a screen of your own (Android 13+). `release` ends this session's hold. `boot` starts a simulator or emulator that is off.",
+        description = "List devices. `use` an id for later calls (`device` on one call overrides); `<id>+name` is a lane, a screen of your own (Android 13+). `release` ends your hold. `boot` starts an emulator or simulator.",
         annotations(
             title = "List devices",
             read_only_hint = false,
@@ -1917,7 +1913,7 @@ impl Mcp {
     }
 
     #[tool(
-        description = "Run a device shell command: exit code, output, screen change. For intents, keys, state, and settings where `setting` is unsupported: `input keyevent KEYCODE_MEDIA_PLAY_PAUSE`, `cmd uimode night yes`. Simulator: `simctl ui appearance dark`. No shell on a physical iPhone.",
+        description = "Run a device shell command: exit code, output, screen change. For intents, keys, state, settings `setting` lacks: `cmd uimode night yes`; Simulator: `simctl ui appearance dark`. None on a physical iPhone.",
         annotations(
             title = "Run a shell command",
             read_only_hint = false,
@@ -1947,7 +1943,7 @@ impl Mcp {
     }
 
     #[tool(
-        description = "System settings by key, no screens to tap (Android 17+; elsewhere unsupported: use `shell`). `find` lists keys and accepted values (`dark theme|media volume`); `values` {key: value} writes; `key` reads one; `open` shows the `screen` with that key.",
+        description = "System settings by key, no screens (Android 17+; else `shell`). `find` lists keys and values (`dark theme|media volume`); `values` {key: value} writes; `key` reads one; `open` a key shows its screen.",
         annotations(
             title = "Read or change a setting",
             read_only_hint = false,
@@ -1993,7 +1989,7 @@ impl Mcp {
     }
 
     #[tool(
-        description = "The networks: Wi-Fi, cellular, VPN (its app and user ids), the default, DNS, always-on VPN, lockdown. Android.",
+        description = "Android networks: Wi-Fi, cellular, VPN (app, user), default, DNS, always-on VPN, lockdown.",
         annotations(
             title = "Read the networks",
             read_only_hint = true,
@@ -2005,7 +2001,7 @@ impl Mcp {
     }
 
     #[tool(
-        description = "An app's last log lines and last crash (Android). `app` defaults to the one in front; `grep` keeps lines with these words (`a|b`).",
+        description = "An app's last log lines and crash (Android; `app` default the one in front). `grep` keeps lines with these words (`a|b`).",
         annotations(
             title = "Read an app's logs",
             read_only_hint = true,
@@ -2023,7 +2019,7 @@ impl Mcp {
     }
 
     #[tool(
-        description = "Run a saved steps file in one call; stops at the first failing step and shows the screen. `vars` fills `{{name}}`. `save: true` writes it from this session's actions; as `paths/<app id>/<name>.steps` it is a path `launch` takes.",
+        description = "Run a saved steps file in one call; stops at the first failure. `vars` fills `{{name}}`. `save: true` writes this session's actions to it; as `paths/<app id>/<name>.steps` it is a `launch` path.",
         annotations(
             title = "Replay saved steps",
             read_only_hint = false,
@@ -2099,7 +2095,7 @@ impl Mcp {
     }
 
     #[tool(
-        description = "Files in the phone's Download, Pictures, DCIM (Android; Simulator: DCIM, no push). No argument lists the newest; `push` a name in the user's PHONEDRIVER_FILES folder; `pull` `Download/a.pdf` into it. Answers size and SHA-256, never contents.",
+        description = "The phone's Download, Pictures, DCIM (Simulator: DCIM, no push). No argument lists the newest; `push` a file from the user's PHONEDRIVER_FILES folder; `pull` `Download/a.pdf` into it. Size and SHA-256, never contents.",
         annotations(
             title = "Files",
             read_only_hint = false,
@@ -2144,7 +2140,7 @@ impl Mcp {
     }
 
     #[tool(
-        description = "`action` save as `name` (all of an emulator, else the data of `app`, default the one in front), rewind to put it back, list, rm.",
+        description = "`action` save `name` (a whole emulator, else `app`'s data, default the one in front), rewind to it, list, rm.",
         annotations(
             title = "Checkpoint",
             read_only_hint = false,
@@ -2184,7 +2180,7 @@ impl Mcp {
     }
 
     #[tool(
-        description = "List apps (`name  id`), or `action`: install (file in `app`), stop, clear (data), uninstall, grant / revoke `permissions` (`camera`), notify (push `payload`; iOS Simulator).",
+        description = "List apps (`name  id`), or `action`: install (file in `app`), stop, clear, uninstall, grant, revoke (`permissions`), notify (`payload`, iOS Simulator).",
         annotations(
             title = "Apps",
             read_only_hint = false,
@@ -2208,7 +2204,7 @@ impl Mcp {
     }
 
     #[tool(
-        description = "The screen as lines like `@e4 button \"Save\"`; refs name elements for other tools. `find` lists matching lines (`A|B` for either). `under-keyboard` = hidden by the keyboard. `audit` adds accessibility problems.",
+        description = "The screen as lines like `@e4 button \"Save\"`; refs name elements for other tools. `find` keeps matching lines (`A|B`). `audit` adds accessibility problems.",
         annotations(
             title = "Read the screen",
             read_only_hint = true,
@@ -2249,7 +2245,7 @@ impl Mcp {
     }
 
     #[tool(
-        description = "Image of the screen, for what the snapshot lacks (canvas, map, photo). `marks` boxes tappable elements with @ref. `within` @ref crops to it. Controls with no text: `unlabeled` is one small strip of just them, with refs. `compare`: what changed since your last screenshot, as text. `record` `start`, later `stop`: a video, with the actions done meanwhile (Android, Simulator).",
+        description = "Image of the screen, for what the snapshot lacks (canvas, map, photo). `marks` boxes elements with @refs; `within` @ref crops; `unlabeled`: only controls without text. `compare`: changes since your last, as text. `record` start, later stop: a video (Android, Simulator).",
         annotations(title = "Screenshot", read_only_hint = true, open_world_hint = true)
     )]
     async fn screenshot(&self, Parameters(a): Parameters<ScreenshotArgs>) -> CallToolResult {
@@ -2356,7 +2352,7 @@ impl Mcp {
     }
 
     #[tool(
-        description = "Tap by @ref, text or x,y point (from a screenshot). `long` holds the press that many ms (context menus). The reply is the new screen: read it, and call tools one at a time (they share one screen).",
+        description = "Tap by @ref, text or x,y (from a screenshot). `long` holds that many ms (context menus). The reply is the new screen; call tools one at a time (they share one screen).",
         annotations(
             title = "Tap",
             read_only_hint = false,
@@ -2377,7 +2373,7 @@ impl Mcp {
 
     #[tool(
         name = "type",
-        description = "Put text in a field (replaces its content) and report what it shows; empty text clears. `secret` for any password or code.",
+        description = "Replace a field's text and read it back; empty clears. `secret` for any password or code.",
         annotations(
             title = "Type text",
             read_only_hint = false,
@@ -2417,7 +2413,7 @@ impl Mcp {
     }
 
     #[tool(
-        description = "Scroll toward more content, or until the text or @ref in `until` shows.",
+        description = "Scroll for more, or until `until` (text or @ref) shows.",
         annotations(
             title = "Scroll",
             read_only_hint = false,
@@ -2437,7 +2433,7 @@ impl Mcp {
     }
 
     #[tool(
-        description = "Press home, back, recents, notifications, lock, volume-up, volume-down, enter or hide-keyboard. landscape and portrait turn the screen. fingerprint or wrong-fingerprint answers a fingerprint or Face ID prompt (emulator, Simulator).",
+        description = "Press home, back, recents, notifications, lock, volume-up, volume-down, enter, hide-keyboard, landscape, portrait, or fingerprint or wrong-fingerprint (answers Face ID or fingerprint; emulator, Simulator).",
         annotations(
             title = "Press a key",
             read_only_hint = false,
@@ -2457,7 +2453,7 @@ impl Mcp {
     }
 
     #[tool(
-        description = "Open an app (part of its name, or its id) or a `url` (with `app`: in that app); returns the screen, which is where the app was left unless `restart`. `path` goes down a saved path. `grant` pre-allows permissions (`camera`, `notifications`).",
+        description = "Open an app (part of its name, or id) or a `url` (in `app` if given); returns its screen, as left unless `restart`. `path` follows a saved path; `grant` pre-allows permissions (`camera`).",
         annotations(
             title = "Open an app",
             read_only_hint = false,
@@ -2479,7 +2475,7 @@ impl Mcp {
     }
 
     #[tool(
-        description = "Set form fields in one call, in order. `value`: on/off (switch, checkbox), 50% or a number (slider), 2026-12-18 or 19:45 (picker), else text to type or an option to pick. Each is read back; stops at the first failure. `secret` for a password.",
+        description = "Fill form fields in order, each read back; stops at the first failure. `value`: on/off (switch, checkbox), 50% or a number (slider), 2026-12-18 or 19:45 (picker), text, or an option to pick. `secret` for a password.",
         annotations(
             title = "Set fields",
             read_only_hint = false,
@@ -2499,7 +2495,7 @@ impl Mcp {
     }
 
     #[tool(
-        description = "Run steps in order, one diff back; stops at the first failure. A step is {\"tool\":\"tap\",\"target\":\"@e3\"}: tap, type, swipe, scroll, press, launch, wait or check (reads the value of `target`; with `equals`, stops unless it is that).",
+        description = "Steps in order, one diff back; stops at the first failure. A step: {\"tool\":\"tap\",\"target\":\"@e3\"}; tools tap, type, swipe, scroll, press, launch, wait, check (reads `target`'s value; stops unless it `equals`).",
         annotations(
             title = "Run steps",
             read_only_hint = false,
@@ -2519,7 +2515,7 @@ impl Mcp {
     }
 
     #[tool(
-        description = "Wait for `settled`, a text (`A|B` for either) or @ref to appear, or `gone:<text>`; or `vpn` up or down; or a `log` line (of `app`) written from now on. Or `human`: what a person is to do (password, code, captcha), until `condition` shows.",
+        description = "Wait until `condition`: `settled`, a text (`A|B`) or @ref shows, `gone:<text>`. Or `vpn` up or down, a `log` line (of `app`) from now on. `human`: what a person must do (password, code, captcha) until `condition`.",
         annotations(title = "Wait", read_only_hint = true, open_world_hint = true)
     )]
     async fn wait(&self, Parameters(a): Parameters<WaitArgs>) -> CallToolResult {

@@ -3100,3 +3100,46 @@ The model never sees what the page showed: after an allow the reply is the tap's
 **Evidence.** Fake-device tests in `--test all -- set::` (a thumb-only slider with a 1.3x thumb, a row around the date button, segments as buttons, a menu named `Plan, Free`), `simtree` and `map` unit tests, and `ios_fixture::a_slider_in_a_form_row_is_kept_with_its_value` on the runner's saved tree of the form. Live (debug build): one `set` of `Name=Ada Lovelace`, `Email me=on`, `Volume=70`, `Pro=on`, `Size=Large`, `Date=2026-03-09` answered `✓` for each, and the testbed logged one `form` line for each (`volume` 70, `plan` Pro, `size` Large, `date` 2026-03-09); the same `set` again answered `=` for each with no touch on those six; `set Name=Grace "Email me=off" Colour=Blue Size=Small` stopped at field 3 with `no element matches "Colour"`, `not tried: "Size"`, after setting the first two.
 
 **Limits.** A date wheel (`Birthday=1990-05-01`) is not set: the run took 114 to 120 s and ended `the date wheels show 2026-01-15 and did not take the date`, and one of its steps landed on the testbed's tab bar. This is owed. A segmented control is set by its segment's name (`Pro=on`): SwiftUI gives the control no label, so `Plan=Pro` finds nothing. The slider took one to seven drags. A form with a wheel or a segmented control is read by the runner, which starts on that screen.
+
+## D195. The tool list is cut again, by 1,004 characters, to 7,327 (2026-11-29)
+
+**Problem.** 0.2.0 added `set` (D147), `checkpoint` (D160), standing orders (`expect` and `keep`, D151), `wait`'s `human` (D165) and `screenshot`'s `unlabeled` (D163) to the list D130 had cut to 6,877 characters. It measured 8,331 (name, description and argument schema of each tool, as the budget test counts them), and every turn of every agent re-reads it; measured sessions spend 29k to 57k tokens a turn.
+
+**Decision.** D130's method again, over the whole list: keep what an agent needs to pick a tool and not to err, cut words the schema or the tool's name already says. 7,327 characters; the budget test stands at 7,350. No tool and no argument was removed from the lean schema, and `lean.rs` is unchanged.
+
+| Tool | Before | After | | Tool | Before | After |
+|---|---|---|---|---|---|---|
+| `apps` | 399 | 377 | | `replay` | 436 | 402 |
+| `batch` | 482 | 440 | | `screenshot` | 500 | 395 |
+| `checkpoint` | 268 | 249 | | `scroll` | 329 | 313 |
+| `clipboard` | 97 | 97 | | `set` | 475 | 448 |
+| `devices` | 365 | 317 | | `setting` | 495 | 447 |
+| `files` | 328 | 304 | | `shell` | 358 | 292 |
+| `launch` | 674 | 586 | | `snapshot` | 441 | 372 |
+| `logs` | 215 | 206 | | `swipe` | 316 | 279 |
+| `network` | 150 | 130 | | `tap` | 563 | 505 |
+| `press` | 311 | 285 | | `type` | 484 | 394 |
+| | | | | `wait` | 645 | 489 |
+
+What went:
+
+- **Argument docs that restate the default or the name**: `wait`'s `human` ("What a person is to do", which the tool's description says) and `timeout_ms` ("Default 5000 (300000 with `human`)": the timeout error names the time it waited), `type`'s `submit` ("Then press enter"), `swipe`'s `from` ("Default: the center": the schema says it is optional). The `expect` doc, on `launch` and `batch`, is now `Interruptions to handle: dismiss:"No thanks", alerts:allow, alerts:deny`; `keep` is `For the session.`
+- **Explanations a reply already gives**: `snapshot`'s `under-keyboard = hidden by the keyboard` (the line it marks says so), `replay`'s "and shows the screen", `screenshot`'s "with the actions done meanwhile".
+- **An example that taught nothing**: `shell`'s `input keyevent KEYCODE_MEDIA_PLAY_PAUSE` (`press` covers keys; `cmd uimode night yes` stays as the form of a setting).
+- **Tighter sentences** in every other description. `wait` now names `condition` first ("Wait until `condition`: ..."), which before was named only in the `human` sentence.
+
+**Kept, as D130 kept them.** `tap`'s "call tools one at a time (they share one screen)", `files`' "never contents", `setting`'s `restore` doc, `snapshot`'s `audit`, `notifications` and `page`, and every word the guard test `everything_added_since_0_1_7_is_still_named_in_the_tool_list` asserts.
+
+**Checked with agents.** One `claude -p` turn each (Sonnet 5.5, the subscription, Claude Code 2.1.332 on win-pc, the MCP server of this build, the shared API 37 emulator), one short prompt and nothing about phonedriver in it:
+
+| Prompt | What the agent sent | Device |
+|---|---|---|
+| "Set Name to Ada, turn Dark theme on, and choose the Pro plan" (the testbed's form on screen) | `snapshot`, then `set` with `[{"field":"Name","value":"Ada"},{"field":"Dark theme","value":"on"},{"field":"Plan","value":"Pro"}]` | `ok set 3 fields`; the testbed logged `Name` `Ada`, `dark` `true`, `plan` `Pro` |
+| "Save the testbed's data (dev.phonedriver.testbed) as a checkpoint named fx2, then list the checkpoints" | `checkpoint` `{"action":"save","name":"fx2","app":"dev.phonedriver.testbed"}`, then `{"action":"list"}` | `ok checkpoint "fx2" · phonedriver testbed's data, 4 KB · 0.5 s`, `fx2  phonedriver testbed  just now  4 KB` |
+| "A person has to type their name into the Name field ... hand the phone to them and wait until the field shows Ada" | `snapshot`, then `wait` `{"human":"Type the name Ada into the Name field on the phone.","condition":"Ada","timeout_ms":300000}` | the call was right; the script playing the person failed (it read the screen with `uiautomator dump`, which cannot run while phonedriver's agent holds the accessibility connection), so the wait ran to its timeout and said so with its hint |
+
+Nothing had to be put back.
+
+**Limits.** One run a prompt, one model, one client: the turns show the trimmed list is enough to call these three tools right, not a rate. The count is of characters; tokens were not counted, since a count needs the API's token counter or more agent runs than this pass had (architecture 10.2 measured 2.6 characters a token for this list, which puts the cut near 390 tokens a turn). Claude Code loads a tool's schema on demand (D130), so what a turn there pays is the part of the list it loaded; a client that loads every tool pays all of it.
+
+**Reopen if.** An agent run shows an argument used wrong where a cut doc used to say how.
