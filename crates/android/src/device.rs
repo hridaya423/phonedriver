@@ -1298,6 +1298,11 @@ mod barrier_tests {
     use super::{caught_up, newest_png};
 
     const LIMIT: Duration = Duration::from_millis(300);
+    /// A barrier reaches `passed` through the decoder's own thread, which tokio's paused clock does not wait for, and
+    /// in a fresh stream that thread first starts its decoder. Under load on win-pc the barrier came back in 35 ms at
+    /// p99 and 44 at most (640 runs, 32 busy threads); GitHub's macOS runner once took more than 300. A test that
+    /// expects the barrier to come back waits this long, and returns as soon as it does.
+    const PATIENT: Duration = Duration::from_secs(30);
 
     fn open_stream() -> (DuplexStream, VideoStream) {
         let (agent, host) = tokio::io::duplex(1 << 16);
@@ -1357,7 +1362,7 @@ mod barrier_tests {
             agent
         });
         caught_up(&video, "android:x", LIMIT, |_| async {
-            Ok(json!({"wait_ms": 400}))
+            Ok(json!({"wait_ms": PATIENT.as_millis() as u64}))
         })
         .await
         .unwrap();
@@ -1369,7 +1374,7 @@ mod barrier_tests {
         let (mut agent, video) = open_stream();
         agent.write_all(&header()).await.unwrap();
         agent.write_all(&barrier_packet(1)).await.unwrap();
-        caught_up(&video, "android:x", LIMIT, |_| async { Ok(json!({})) })
+        caught_up(&video, "android:x", PATIENT, |_| async { Ok(json!({})) })
             .await
             .unwrap();
     }
