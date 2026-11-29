@@ -15,12 +15,20 @@ struct FormScreen: View {
     @State private var size = "Medium"
     @State private var date = start
     @State private var birthday = start
+    @State private var alarm = start.addingTimeInterval(9 * 3600)
 
     private static func day(_ value: Date) -> String {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.calendar = Calendar(identifier: .gregorian)
         formatter.dateFormat = "yyyy-MM-dd"
+        return formatter.string(from: value)
+    }
+
+    private static func time(_ value: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "HH:mm"
         return formatter.string(from: value)
     }
 
@@ -52,6 +60,9 @@ struct FormScreen: View {
             DatePicker("Birthday", selection: $birthday, displayedComponents: .date)
                 .datePickerStyle(.wheel)
                 .accessibilityIdentifier("form.birthday")
+            DatePicker("Alarm", selection: $alarm, displayedComponents: .hourAndMinute)
+                .datePickerStyle(.wheel)
+                .accessibilityIdentifier("form.alarm")
         }
         .onChange(of: name) { _, value in log("name", value) }
         .onChange(of: email) { _, value in log("email", value) }
@@ -59,5 +70,6 @@ struct FormScreen: View {
         .onChange(of: size) { _, value in log("size", value) }
         .onChange(of: date) { _, value in log("date", Self.day(value)) }
         .onChange(of: birthday) { _, value in log("birthday", Self.day(value)) }
+        .onChange(of: alarm) { _, value in log("alarm", Self.time(value)) }
     }
 }

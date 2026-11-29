@@ -1462,6 +1462,7 @@ struct Phone {
     /// The first read after a wheel's touch shows the wheel a row before where it stops, as a turning one does.
     turning: bool,
     moved: Option<(&'static str, i32)>,
+    drags: usize,
 }
 
 impl Phone {
@@ -1479,6 +1480,7 @@ impl Phone {
             stuck: false,
             turning: false,
             moved: None,
+            drags: 0,
         }
     }
 
@@ -1494,6 +1496,12 @@ impl Phone {
             "minute" => self.time.1 = step(self.time.1, 60),
             _ => self.time.0 = (self.time.0 % 12) + if rows > 0 { 12 } else { 0 },
         }
+    }
+
+    fn wheel_at(&self, at: Point) -> Option<(&'static str, [f32; 4], String)> {
+        self.wheels().into_iter().find(|(_, b, _)| {
+            (b[0]..b[0] + b[2]).contains(&at.x) && (b[1]..b[1] + b[3]).contains(&at.y)
+        })
     }
 
     fn wheels(&self) -> Vec<(&'static str, [f32; 4], String)> {
@@ -1622,8 +1630,13 @@ impl World for Phone {
         all
     }
 
+    /// A drag that starts on a wheel turns it a row for every 34 points, up for the values after; the daemon
+    /// sizes its drags at 38, as the iOS 26.5 Simulator's wheels moved, so a long drag here overshoots.
     fn drag(&mut self, from: Point, to: Point) {
-        if !self.stuck {
+        if let Some((key, _, _)) = self.wheel_at(from) {
+            self.step(key, ((from.y - to.y) / 34.0).round() as i32);
+            self.drags += 1;
+        } else if !self.stuck {
             self.lift += from.y - to.y;
         }
     }
@@ -1632,9 +1645,7 @@ impl World for Phone {
         if self.tabbar && (600.0..650.0).contains(&at.y) {
             return false;
         }
-        let hit = self.wheels().into_iter().find(|(_, b, _)| {
-            (b[0]..b[0] + b[2]).contains(&at.x) && (b[1]..b[1] + b[3]).contains(&at.y)
-        });
+        let hit = self.wheel_at(at);
         let Some((key, b, _)) = hit else {
             return false;
         };
@@ -1709,8 +1720,10 @@ async fn an_iphones_calendar_is_stepped_by_its_ids_set_through_its_year_wheels_a
         "opened and closed: {taps:?}"
     );
     assert_eq!(
-        taps.iter().filter(|t| *t == "wheel").count(),
-        36 / 3 + 1,
+        taps.iter()
+            .filter(|t| *t == "wheel" || *t == "drag")
+            .count(),
+        3 + 2,
         "{taps:?}"
     );
     assert_eq!(taps.last().unwrap(), "dismiss");
@@ -1727,22 +1740,27 @@ async fn wheels_under_a_bar_that_rose_with_the_keyboard_are_dragged_clear_or_ref
     assert_eq!(rig.world.lock().unwrap().time, (19, 45), "{r}");
     let taps = rig.taps();
     assert!(!taps.iter().any(|t| t == "tabs"), "{taps:?}");
-    assert_eq!(taps.iter().filter(|t| *t == "drag").count(), 1, "{taps:?}");
+    let turned = rig.world.lock().unwrap().drags;
+    assert_eq!(
+        taps.iter().filter(|t| *t == "drag").count(),
+        1 + turned,
+        "{taps:?}"
+    );
 
     let mut phone = Phone::new(english_names(), false);
     (phone.tabbar, phone.stuck) = (true, true);
     let rig = picker(phone);
     let e = rig.select("Time wheel", "19:45").await.unwrap_err();
     assert!(e.contains("a drag did not move them clear"), "{e}");
-    assert_eq!(rig.taps(), ["Time wheel", "drag"]);
+    assert_eq!(rig.taps(), ["drag"]);
 }
 
 #[tokio::test]
-async fn an_iphones_time_wheels_are_stepped_a_row_at_a_time_the_short_way_round() {
+async fn an_iphones_time_wheels_are_turned_the_short_way_round() {
     for (halves, time, steps) in [
-        (false, "19:45", 10 + 20),
-        (false, "00:07", 9 + 2),
-        (true, "23:59", 2 + 6 + 1),
+        (false, "19:45", 2 + 3),
+        (false, "00:07", 2 + 1),
+        (true, "23:59", 1 + 2 + 1),
     ] {
         let rig = picker(Phone::new(english_names(), halves));
         let r = rig.select("Time wheel", time).await.unwrap();
@@ -1775,4 +1793,26 @@ async fn the_reply_after_wheels_shows_where_they_stopped_and_not_a_row_they_pass
     assert_eq!(rig.world.lock().unwrap().time, (19, 45), "{r}");
     let shown = r["observation"]["text"].as_str().unwrap_or_default();
     assert!(shown.contains("→ \"45 minutes\""), "{shown}");
+}
+
+#[tokio::test]
+async fn a_wheel_further_than_a_tap_reaches_is_dragged_there_and_the_rest_tapped() {
+    let rig = picker(Phone::new(english_names(), false));
+    let r = rig.select("Time wheel", "20:59").await.unwrap();
+    assert_eq!(rig.world.lock().unwrap().time, (20, 59), "{r}");
+    let taps = rig.taps();
+    let drags = rig.world.lock().unwrap().drags;
+    assert!((1..=2).contains(&drags), "{drags} drags: {taps:?}");
+    assert!(taps.len() <= 1 + 4, "{taps:?}");
+
+    let rig = picker(Phone::new(german(), false));
+    rig.fake.answer_calendar_names(Some(german()));
+    let r = rig.select("Date Picker", "1990-05-01").await.unwrap();
+    assert_eq!(rig.world.lock().unwrap().date, (1990, 5, 1), "{r}");
+    let taps = rig.taps();
+    let wheel = taps
+        .iter()
+        .filter(|t| *t == "wheel" || *t == "drag")
+        .count();
+    assert!(wheel <= 6, "36 years and 4 months in {wheel}: {taps:?}");
 }
