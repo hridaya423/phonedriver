@@ -5,7 +5,7 @@ use phonedriver_core::calendar::CalendarNames;
 use phonedriver_core::device::{
     App, AppId, AppOp, Button, Capabilities, ClipboardOp, Device, DeviceEvent, DeviceInfo,
     DisplayMode, FrameRef, Gesture, Image, ImageFormat, Key, LogReply, LogRequest, Quality,
-    Recorded, Result, ScreenState, ShellReply, ShellRequest, TextInput, Url, WebPage,
+    Recorded, Result, ScreenState, ShellReply, ShellRequest, TextInput, Touch, Url, WebPage,
 };
 use phonedriver_core::error::{Error, Op};
 use phonedriver_core::files::Shelf;
@@ -552,6 +552,80 @@ impl Device for AndroidDevice {
             run(logs::app_command(&req.app.0, seconds)).await?
         };
         Ok(LogReply { text, crash })
+    }
+
+    async fn touches(&self) -> Result<tokio::sync::mpsc::UnboundedReceiver<Touch>> {
+        if self.hidden_display.is_some() {
+            return Err(Error::Unsupported {
+                op: Op::Teach,
+                reason: "a hidden display has no glass to touch; teach on the device's own screen",
+            });
+        }
+        let listing = self
+            .adb
+            .shell(&self.serial, crate::touches::LIST)
+            .await?
+            .stdout_text();
+        let sizes = self.adb.shell(&self.serial, "wm size").await?.stdout_text();
+        let upright = sizes
+            .lines()
+            .rev()
+            .filter_map(|l| l.split_once("size: ")?.1.trim().split_once('x'))
+            .find_map(|(w, h)| Some((w.parse::<f32>().ok()?, h.parse::<f32>().ok()?)))
+            .map(|(w, h)| (w / self.density, h / self.density))
+            .ok_or_else(|| Error::Transport {
+                detail: format!("`wm size` gave no size: {}", sizes.trim()),
+            })?;
+        let mut reader = crate::touches::Reader::new(&listing, upright);
+        if !reader.has_a_screen() {
+            return Err(Error::Unsupported {
+                op: Op::Teach,
+                reason: "the shell user can read no touchscreen on this device (`getevent -p` lists none with multi-touch positions)",
+            });
+        }
+        let screen = self.info.screen;
+        let mut turned = (screen.w > screen.h) != (upright.0 > upright.1);
+        let mut stream = self
+            .adb
+            .shell_stream(&self.serial, crate::touches::STREAM)
+            .await?;
+        let mut events = self.events.subscribe();
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        tokio::spawn(async move {
+            let read = async {
+                let mut pending = Vec::<u8>::new();
+                while let Ok(Some(packet)) = stream.next().await {
+                    let ShellPacket::Stdout(data) = packet else {
+                        continue;
+                    };
+                    while let Ok(event) = events.try_recv() {
+                        if let DeviceEvent::DisplayChanged { rotation, .. } = event {
+                            turned = rotation != 0;
+                        }
+                    }
+                    pending.extend(data);
+                    while let Some(end) = pending.iter().position(|b| *b == b'\n') {
+                        let line: Vec<u8> = pending.drain(..=end).collect();
+                        let touch = match reader.line(&String::from_utf8_lossy(&line)) {
+                            Some(Touch::Up { .. }) if turned => Touch::Unplaced {
+                                why: "a touch while the screen is turned; touches are read upright only",
+                            },
+                            Some(Touch::Down { .. }) if turned => continue,
+                            Some(touch) => touch,
+                            None => continue,
+                        };
+                        if tx.send(touch).is_err() {
+                            return;
+                        }
+                    }
+                }
+            };
+            tokio::select! {
+                () = tx.closed() => {}
+                () = read => {}
+            }
+        });
+        Ok(rx)
     }
 
     async fn log_wait(&self, req: &LogWait) -> Result<LogWaited> {

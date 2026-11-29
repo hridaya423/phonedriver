@@ -188,15 +188,21 @@ impl Kept {
                 return None;
             }
         }
+        let changed = (!self.unsure).then_some(result.changed);
+        Some(self.done(&result.summary, changed))
+    }
+
+    /// The step in the form `save` writes, with `changed` when it is known.
+    pub fn done(self, summary: &str, changed: Option<bool>) -> Value {
         let mut step = call("act", json!({"action": self.action}));
         if self.secret
             && let Some(action) = step["params"]["action"].as_object_mut()
         {
             action.remove("text");
         }
-        step["summary"] = json!(result.summary);
-        if !self.unsure {
-            step["changed"] = json!(result.changed);
+        step["summary"] = json!(summary);
+        if let Some(changed) = changed {
+            step["changed"] = json!(changed);
         }
         if self.by_position {
             step["by_position"] = json!(true);
@@ -204,7 +210,7 @@ impl Kept {
         if let Some(on) = &self.on {
             step["on"] = json!(on);
         }
-        Some(step)
+        step
     }
 }
 

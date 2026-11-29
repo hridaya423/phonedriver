@@ -7,9 +7,11 @@ use async_trait::async_trait;
 use phonedriver::daemon::progress;
 use phonedriver::daemon::trace::TraceOptions;
 use phonedriver::daemon::{Config, Daemon, DeviceSource, Listed};
-use phonedriver_core::device::{Capabilities, Device, ShellReply, TextInput, WebPage};
+use phonedriver_core::device::{
+    Capabilities, Device, DeviceEvent, ShellReply, TextInput, Touch, WebPage,
+};
 use phonedriver_core::error::Error;
-use phonedriver_core::geometry::Scale;
+use phonedriver_core::geometry::{Point, Scale};
 use phonedriver_core::raw::RawTree;
 use phonedriver_core::requests::Outcome;
 use phonedriver_core::testing::FakeDevice;
@@ -151,6 +153,9 @@ enum Step {
     Requests {
         all: bool,
     },
+    /// A person teaches a flow (decision D229): taps the password field, types a password on the phone itself,
+    /// taps the text that repeats the note, and someone stops the teaching. The daemon is not told it is secret.
+    Teach,
     /// A `set` of a plain note and a password, either of which may be marked secret (decision D147).
     Set {
         note_flagged: bool,
@@ -207,6 +212,7 @@ fn steps() -> impl Strategy<Value = Vec<Step>> {
         1 => any::<bool>().prop_map(|echoes| Step::Handoff { echoes }),
         1 => Just(Step::Takeover),
         1 => any::<bool>().prop_map(|all| Step::Requests { all }),
+        1 => Just(Step::Teach),
         3 => any::<(bool, bool, bool, bool)>().prop_map(
             |(note_flagged, password_flagged, in_batch, password_first)| Step::Set {
                 note_flagged,
@@ -619,6 +625,58 @@ async fn session(steps: &[Step], full: bool, deaf: bool, fails: bool, home: &Pat
                 }
                 ("a person types a password on the page", (true, said))
             }
+            Step::Teach => {
+                let typed = format!("Tt{i}mW4zR8nB3c");
+                by_hand.push(typed.clone());
+                let mut said = call("s", "release", json!({})).await.1;
+                let (lines, mut lines_seen) = tokio::sync::mpsc::unbounded_channel();
+                let teacher = tokio::spawn({
+                    let d = d.clone();
+                    async move {
+                        progress::told(Some(lines), d.call("teacher", "teach", json!({}))).await
+                    }
+                });
+                let touch = async |t: Touch| {
+                    for _ in 0..100 {
+                        if fake.touch(t) {
+                            return;
+                        }
+                        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+                    }
+                };
+                let tap = async |y: f32| {
+                    let at = Point { x: 180.0, y };
+                    touch(Touch::Down { at }).await;
+                    touch(Touch::Up {
+                        from: at,
+                        to: at,
+                        ms: 80,
+                        fingers: 1,
+                    })
+                    .await;
+                    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                };
+                tap(230.0).await;
+                {
+                    let mut s = screen.lock().unwrap();
+                    s.focus = Some(Field::Password);
+                    s.password = typed.clone();
+                    fake.set_tree(s.tree());
+                }
+                fake.emit(DeviceEvent::WindowChanged { package: None });
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                tap(330.0).await;
+                said.push_str(&call("someone", "teach", json!({"stop": true})).await.1);
+                match teacher.await.unwrap() {
+                    Ok(v) => said.push_str(&v.to_string()),
+                    Err(e) => said.push_str(&format!("{e:?}")),
+                }
+                while let Ok(line) = lines_seen.try_recv() {
+                    said.push_str(&format!(" [progress: {line}]"));
+                }
+                said.push_str(&call("teacher", "release", json!({})).await.1);
+                ("a person teaches a flow", (true, said))
+            }
             Step::Set {
                 note_flagged,
                 password_flagged,
@@ -756,7 +814,7 @@ fn typed(flagged: bool, into: Aim, in_batch: bool) -> Step {
 
 #[test]
 fn the_sessions_that_leaked_before_the_fixes_stay_closed() {
-    let found: [(&str, Vec<Step>, bool); 10] = [
+    let found: [(&str, Vec<Step>, bool); 11] = [
         (
             "D165, a person asked in words that repeat a secret, as the progress line says it",
             vec![
@@ -768,6 +826,16 @@ fn the_sessions_that_leaked_before_the_fixes_stay_closed() {
         (
             "D172, a person types a password on the live page, and the agent looks after",
             vec![Step::Takeover, Step::Snapshot, Step::Tap(Field::Note)],
+            false,
+        ),
+        (
+            "D229, a person teaches a flow that taps a text holding a secret and types a password",
+            vec![
+                typed(true, Aim::Note, false),
+                Step::Teach,
+                Step::Snapshot,
+                Step::Journal,
+            ],
             false,
         ),
         (
@@ -910,6 +978,7 @@ fn every_kind_of_step_works_on_the_fake_phone() {
         Step::Takeover,
         Step::Requests { all: true },
         Step::Requests { all: false },
+        Step::Teach,
         Step::Snapshot,
         Step::Journal,
     ];

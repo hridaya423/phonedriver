@@ -9,7 +9,7 @@ use tokio::sync::{broadcast, watch};
 use crate::device::{
     App, AppId, AppOp, Button, Capabilities, ClipboardOp, Device, DeviceEvent, DeviceInfo,
     FrameRef, Gesture, Image, Key, LogReply, LogRequest, Quality, Recorded, Result, ScreenState,
-    ShellReply, ShellRequest, TextInput, Url, WebPage,
+    ShellReply, ShellRequest, TextInput, Touch, Url, WebPage,
 };
 use crate::error::{Error, Op};
 use crate::files::Shelf;
@@ -110,6 +110,7 @@ pub struct FakeDevice {
     app_data: Mutex<Vec<u8>>,
     snapshots: Mutex<Option<Snapshots>>,
     after_load: Mutex<Option<RawTree>>,
+    touches: Mutex<Option<tokio::sync::mpsc::UnboundedSender<Touch>>>,
 }
 
 type Snapshots = std::collections::BTreeMap<String, Vec<u8>>;
@@ -189,7 +190,15 @@ impl FakeDevice {
             app_data: Mutex::new(Vec::new()),
             snapshots: Mutex::new(None),
             after_load: Mutex::new(None),
+            touches: Mutex::new(None),
         }
+    }
+
+    /// A person's touch on the device, for whoever reads `touches()`. False when no one does.
+    pub fn touch(&self, t: Touch) -> bool {
+        lock(&self.touches)
+            .as_ref()
+            .is_some_and(|tx| tx.send(t).is_ok())
     }
 
     /// The same device with a screen it can capture: `screenshot()` returns `image`.
@@ -609,6 +618,12 @@ impl Device for FakeDevice {
 
     fn events(&self) -> broadcast::Receiver<DeviceEvent> {
         self.events.subscribe()
+    }
+
+    async fn touches(&self) -> Result<tokio::sync::mpsc::UnboundedReceiver<Touch>> {
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        *lock(&self.touches) = Some(tx);
+        Ok(rx)
     }
 
     fn frames_follow(&self) -> bool {

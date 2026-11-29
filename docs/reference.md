@@ -983,6 +983,29 @@ hint: The screen it showed is in screens/settings/05.now.png. If that one is rig
 
 Pixels that changed with no text in them (a pressed row, a scroll bar) do not stop a replay; the step's line says how many regions changed. The status bar is left out (its clock, notification icons, battery and signal): the Android agent and the iOS runner report how far down it reaches. A screen that differs is looked at again every quarter second until it has stayed the same for 3 s or 5 s have passed, so a switch still sliding, an app that drew nothing for two seconds or a picture the video encoder has not sharpened yet does not stop the replay; the screen that did stop it is kept beside the kept one as `05.now.png`, and a later replay whose step matches removes it; a screen about to be kept must first look the same twice. A screenshot of another size stops the replay, so keep the screens on the device type the replays run on. Text is read with the recognition of section 9, so on Linux it needs Tesseract. Decision D89.
 
+### Teaching a run by hand
+
+A person who knows the way through an app shows it once on the phone, and the file replays with no model:
+
+```console
+$ phonedriver teach internet --app Settings
+watching sdk_gphone64_x86_64 · do it on the phone, then press Enter here
+  1 tap "Network & internet"
+  2 tap "Internet"
+  3 tap switch "Use Wi‑Fi"
+ok saved internet.steps (4 steps, lands on "Internet")
+$ phonedriver replay internet
+arrived at "Internet" · 5 steps in 30.4 s
+```
+
+Each touch prints as the step it became, as it happens, so a wrong reading shows at once: a tap names what was under the finger by its label and role, as an agent would, and by its position only when nothing there has a name. A drag over a list is a `scroll`, elsewhere a `swipe`, and from the edge `press back`. A touch with two fingers or on nothing is printed with `?` and not saved. Text typed into a field becomes `type {{name:Ada}} --into textbox "Name"`: a blank named after the field, with what was typed as its example, so `replay internet --var name=Grace` types another value. A password, code or card-code field is never read: its step is a secret the replay reads from `PHONEDRIVER_SECRET_1`, as for `save`.
+
+`--app` opens the app on its first screen before watching and makes that `launch` the first step, so the file replays from anywhere; without it the file starts where the person did. `teach` ends with Enter, with `phonedriver teach --stop` from another shell, or after 10 minutes with no touch; Ctrl-C ends it and keeps nothing. While it watches, no agent can drive the phone. The file is an ordinary steps file, ending with the landmark of the screen it ended on, and a name with no extension gets `.steps` (`replay internet` reads `internet.steps`). A guarded tap in it is asked about on every replay, as any. Decision D229.
+
+On Android the touches are read from the device's own touchscreen (`getevent`, as the shell user), so they are a finger on the glass, or on an emulator the mouse in its window. `adb shell input tap` and phonedriver's own taps never reach that stream and are not taught. A control with no label of its own is kept by its app-given id and shown by the label across its row (`tap switch "Use Wi‑Fi"`). Touches are read with the screen upright; a touch while it is turned is printed as unmapped. Decision D230.
+
+On the live page, while you have a phone taken over, `Teach` asks for a name and from then on each click, drag and key you send is a step, shown in the run as it is read. `Save <name>.steps` ends it and writes the file in the folder `phonedriver live` was started in, as the command line would. This works on any phone the page can take over, including an iOS simulator, whose own touches cannot be read. Closing the page while teaching keeps nothing. Decision D231.
+
 #### Replaying runs in GitHub Actions
 
 The repository is also a GitHub Action. It starts an Android emulator on a Linux runner or an iOS Simulator on a macOS runner, installs your app, replays each steps file, and fails the job at the first run that stops. Each run's reply goes in the job summary, and the reply, the screen and the app's logs of a run that stopped go in an artifact, with a video of every run when `record` is `true`:

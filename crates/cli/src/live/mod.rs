@@ -35,6 +35,8 @@ struct State {
     origin: String,
     socket: PathBuf,
     tokens: Mutex<HashSet<String>>,
+    /// Where a flow taught on the page is saved: the folder `live` was started in.
+    folder: PathBuf,
 }
 
 pub fn random_hex() -> String {
@@ -87,6 +89,16 @@ pub fn run(port: u16) -> ExitCode {
 
 /// Serves the page on `listener` (a loopback address) until the listener fails.
 pub async fn serve(listener: TcpListener, socket: PathBuf, key: String) -> io::Result<()> {
+    serve_in(listener, socket, key, std::env::current_dir()?).await
+}
+
+/// `serve`, saving the flows taught on the page in `folder`.
+pub async fn serve_in(
+    listener: TcpListener,
+    socket: PathBuf,
+    key: String,
+    folder: PathBuf,
+) -> io::Result<()> {
     let port = listener.local_addr()?.port();
     let state = Arc::new(State {
         key,
@@ -94,6 +106,7 @@ pub async fn serve(listener: TcpListener, socket: PathBuf, key: String) -> io::R
         origin: format!("http://127.0.0.1:{port}"),
         socket,
         tokens: Mutex::default(),
+        folder,
     });
     loop {
         let (stream, peer) = listener.accept().await?;
@@ -358,7 +371,12 @@ async fn watch(state: &State, stream: TcpStream) {
         }
     });
     let (out, mut screens) = tokio::sync::mpsc::channel::<Vec<u8>>(SCREEN_QUEUE);
-    let person = person(answers, out.clone());
+    let person = person(
+        answers,
+        out.clone(),
+        state.socket.clone(),
+        state.folder.clone(),
+    );
     let mut views: std::collections::HashMap<String, tokio::task::JoinHandle<()>> =
         Default::default();
     let mut numbered = 0u8;
@@ -401,7 +419,7 @@ async fn watch(state: &State, stream: TcpStream) {
                 }
                 Some(ws::Frame::Text(text)) => {
                     let Ok(ask) = serde_json::from_str::<Value>(&text) else { continue };
-                    if matches!(ask["op"].as_str(), Some("answer" | "take" | "input")) {
+                    if matches!(ask["op"].as_str(), Some("answer" | "take" | "input" | "teach")) {
                         if person.try_send(ask).is_err() {
                             let _ = out.try_send(ws::text(&json!({"kind": "busy"}).to_string()));
                         }
@@ -444,12 +462,38 @@ async fn watch(state: &State, stream: TcpStream) {
 fn person(
     mut daemon: Client,
     out: tokio::sync::mpsc::Sender<Vec<u8>>,
+    socket: PathBuf,
+    folder: PathBuf,
 ) -> tokio::sync::mpsc::Sender<Value> {
     let (tx, mut rx) = tokio::sync::mpsc::channel::<Value>(64);
     tokio::spawn(async move {
+        let mut taught: HashSet<String> = HashSet::new();
         while let Some(ask) = rx.recv().await {
             let device = ask["device"].clone();
             let done = match ask["op"].as_str() {
+                Some("teach") if ask["on"] == true => {
+                    let session = daemon.session().to_string();
+                    match teach(
+                        &socket,
+                        &session,
+                        &device,
+                        &ask["name"],
+                        &folder,
+                        out.clone(),
+                    ) {
+                        Ok(()) => {
+                            taught.insert(device.as_str().unwrap_or_default().to_string());
+                            Ok(json!({}))
+                        }
+                        Err(e) => Err(e),
+                    }
+                }
+                Some("teach") => {
+                    taught.remove(device.as_str().unwrap_or_default());
+                    daemon
+                        .call("teach", json!({"device": device, "stop": true}))
+                        .await
+                }
                 Some("answer") => {
                     daemon
                         .call(
@@ -475,12 +519,102 @@ fn person(
             if let Err(e) = done {
                 let said = json!({"kind": "refused", "device": device, "op": ask["op"], "message": e.message()});
                 if out.send(ws::text(&said.to_string())).await.is_err() {
-                    return;
+                    break;
                 }
             }
         }
+        for device in taught {
+            let _ = daemon
+                .call(
+                    "teach",
+                    json!({"device": device, "stop": true, "discard": true}),
+                )
+                .await;
+        }
     });
     tx
+}
+
+/// Starts teaching `device` from the page, in the session that holds it taken over (decision D231): each step goes
+/// to the page as it is read, and when the teaching ends the flow is saved as `<name>.steps` in `folder`, as the
+/// command line saves it, and the page is told where.
+fn teach(
+    socket: &std::path::Path,
+    session: &str,
+    device: &Value,
+    name: &Value,
+    folder: &std::path::Path,
+    out: tokio::sync::mpsc::Sender<Vec<u8>>,
+) -> Result<(), crate::client::Failure> {
+    let name = name
+        .as_str()
+        .map(str::trim)
+        .filter(|n| {
+            !n.is_empty()
+                && n.len() <= 64
+                && n.chars()
+                    .all(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | '.'))
+                && !n.starts_with('.')
+        })
+        .ok_or_else(|| {
+            crate::client::Failure::Local(
+                "a flow is saved under a name of letters, digits, `-`, `_` and `.`".into(),
+            )
+        })?;
+    let file = folder.join(format!("{name}.steps"));
+    let (socket, session, device) = (socket.to_path_buf(), session.to_string(), device.clone());
+    tokio::spawn(async move {
+        let tell = |said: Value| {
+            let out = out.clone();
+            async move {
+                let _ = out.send(ws::text(&said.to_string())).await;
+            }
+        };
+        let mut client = match Client::connect_to_as(&socket, &session, "teach").await {
+            Ok(c) => c,
+            Err(e) => {
+                tell(json!({"kind": "refused", "device": device, "op": "teach", "message": e.message()})).await;
+                return;
+            }
+        };
+        let (lines, mut said) = tokio::sync::mpsc::unbounded_channel::<String>();
+        let forward = {
+            let out = out.clone();
+            let device = device.clone();
+            tokio::spawn(async move {
+                while let Some(line) = said.recv().await {
+                    let e = json!({"kind": "taught", "device": device, "line": line});
+                    let _ = out.send(ws::text(&e.to_string())).await;
+                }
+            })
+        };
+        let with = |mut p: Value| {
+            p["device"] = device.clone();
+            p
+        };
+        let r = client
+            .call_with("teach", with(json!({"page": true})), |line| {
+                let _ = lines.send(line.to_string());
+            })
+            .await;
+        drop(lines);
+        let _ = forward.await;
+        let saved = match r {
+            Ok(r) => {
+                let steps = r["steps"].as_array().cloned().unwrap_or_default();
+                crate::commands::save_taught(&mut client, &with, &file, steps, &r, false).await
+            }
+            Err(e) => Err(e),
+        };
+        tell(match saved {
+            Ok(line) => json!({"kind": "taught", "device": device, "saved": line}),
+            Err(e) => {
+                json!({"kind": "refused", "device": device, "op": "teach", "message": e.message()})
+            }
+        })
+        .await;
+    });
+    Ok(())
 }
 
 /// One screen for a page: asks the daemon for it and turns what comes back into frames for the page.

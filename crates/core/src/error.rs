@@ -211,6 +211,7 @@ pub enum Op {
     Network,
     Notifications,
     Files,
+    Teach,
 }
 
 impl Op {
@@ -238,6 +239,7 @@ impl Op {
             Op::Network => "network",
             Op::Notifications => "notifications",
             Op::Files => "files",
+            Op::Teach => "teach",
         }
     }
 }

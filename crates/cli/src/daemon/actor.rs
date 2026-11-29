@@ -201,6 +201,8 @@ pub enum Call {
     Release,
     /// `Release`, and the session's state on this device is dropped: its last screen, journal and approvals.
     Forget,
+    /// A person shows a flow on the device (decision D229); its reply waits until the teaching ends.
+    Teach(crate::wire::TeachParams),
 }
 
 /// Where an action's time went, in call order: `(phase, ms)`. In microseconds; written into the trace line as milliseconds.
@@ -285,6 +287,7 @@ pub fn spawn(
         settings_store: None,
         scope,
         notices,
+        teaching: None,
     };
     tokio::spawn(actor.run(rx));
     Handle {
@@ -474,6 +477,7 @@ struct Actor {
     settings_store: Option<String>,
     scope: Option<Arc<AppScope>>,
     notices: Arc<super::notify::Desk>,
+    teaching: Option<teach::Teaching>,
 }
 
 macro_rules! own_app_hint {
@@ -493,6 +497,7 @@ mod person;
 pub mod pick;
 mod report;
 pub mod set;
+mod teach;
 mod wait;
 
 async fn next_signal(live: &mut Option<Live>) -> Signal {
@@ -542,18 +547,28 @@ impl Actor {
             let expiry = self
                 .lease
                 .as_ref()
-                .filter(|l| !l.person)
+                .filter(|l| !l.person && self.teaching.is_none())
                 .map(|l| l.last_call + LEASE_TTL);
             tokio::select! {
                 job = rx.recv() => {
                     let Some(job) = job else { break };
+                    let teaches = matches!(&job.call, Call::Teach(p) if !p.stop);
+                    let tell = job.tell.clone();
                     let result = crate::daemon::progress::told(
                         job.tell,
                         self.handle(job.session, job.terminal, job.share, job.display, job.call, job.watched),
                     )
                     .await;
                     let phases = std::mem::take(&mut self.phases);
-                    let _ = job.reply.send((result, phases));
+                    match self.teaching.as_mut().filter(|t| teaches && result.is_ok() && t.reply.is_none()) {
+                        Some(t) => {
+                            t.reply = Some(job.reply);
+                            t.tell = tell;
+                        }
+                        None => {
+                            let _ = job.reply.send((result, phases));
+                        }
+                    }
                 }
                 () = async {
                     match expiry {
@@ -563,8 +578,19 @@ impl Actor {
                 } => self.drop_lease(),
                 sig = next_signal(&mut self.live) => {
                     let at = self.now();
-                    self.absorb(sig, at);
+                    let input = self.absorb(sig, at);
+                    let significant = match input {
+                        Some(Input::WindowChanged) => true,
+                        Some(Input::Frame { changed_area_pt2, .. }) => {
+                            changed_area_pt2 > Config::action().first_change_area
+                        }
+                        None => false,
+                    };
+                    if significant {
+                        self.teach_saw_change();
+                    }
                 }
+                event = teach::next(&mut self.teaching) => self.teach_event(event).await,
             }
             self.publish();
         }
@@ -705,6 +731,14 @@ impl Actor {
 
     fn acquire(&mut self, session: &str, terminal: bool, share: bool) -> Result<(), Error> {
         let now = Instant::now();
+        if let Some(t) = self.teaching.as_ref().filter(|t| t.session != session) {
+            return Err(Error::DeviceBusy {
+                id: self.id.clone(),
+                held_by: t.session.clone(),
+                idle_s: 0,
+                expires_s: 0,
+            });
+        }
         let fresh = Lease {
             session: session.to_string(),
             last_call: now,
@@ -808,6 +842,11 @@ impl Actor {
             }
             return Ok(left);
         }
+        if let Call::Teach(p) = &call
+            && p.stop
+        {
+            return self.teach_end(p.discard, None).await;
+        }
         if matches!(call, Call::Attach) {
             if self.lease.is_none() {
                 self.lease = Some(Lease {
@@ -871,6 +910,9 @@ impl Actor {
                     });
                 }
                 self.ensure_live(DisplayMode::Main).await?;
+                if self.teaching.is_some() {
+                    self.teach_person(&input).await;
+                }
                 return self.person(input).await.map(|()| json!({}));
             }
             _ => {}
@@ -887,7 +929,9 @@ impl Actor {
             return Err(e);
         }
         let mut s = self.sessions.remove(&session).unwrap_or_default();
-        let result = if std::mem::take(&mut s.handed_back) && acts(&call) {
+        let result = if let Call::Teach(p) = &call {
+            self.teach_start(&mut s, &session, p.page).await
+        } else if std::mem::take(&mut s.handed_back) && acts(&call) {
             self.after_hand_back(&mut s).await
         } else {
             self.dispatch(&mut s, call).await
@@ -1176,7 +1220,8 @@ impl Actor {
             | Call::Attach
             | Call::Take
             | Call::HandBack
-            | Call::Person(_) => json!({}),
+            | Call::Person(_)
+            | Call::Teach(_) => json!({}),
         };
         Ok(value)
     }
