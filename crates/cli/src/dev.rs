@@ -267,7 +267,8 @@ impl Dev {
         let folder = g.folder.clone().unwrap_or_else(|| PathBuf::from("."));
         let (app, file) = path_file(&folder, &self.path).map_err(Failure::Local)?;
         let name = paths::named(&file).map_or_else(|| self.path.clone(), |(_, n)| n);
-        let steps = Replay::read(&file, 1, self.vars.clone())?.steps.len();
+        let steps = Replay::read(&file, 1, self.vars.clone())?.steps;
+        let steps = steps.len() + 1 - first_step(&steps);
         let artifact = std::path::absolute(&self.artifact).map_err(|e| {
             Failure::Local(format!("cannot resolve {}: {e}", self.artifact.display()))
         })?;
@@ -376,11 +377,12 @@ impl Loop<'_> {
             with(p)
         };
         let mut replay = Replay::read(self.file, 1, self.vars.to_vec())?;
+        replay.from = first_step(&replay.steps);
         replay.any_build = true;
         replay.stop_at_crash = true;
         let opens = replay
             .steps
-            .first()
+            .get(replay.from - 1)
             .is_some_and(|s| s["method"] == "act" && s["params"]["action"]["kind"] == "launch");
         if !opens {
             let start = json!({"kind": "launch", "app": self.app, "restart": true});
@@ -449,9 +451,9 @@ type Seen = Vec<(String, String)>;
 /// An element as a diff line names it: role, label, value and state, with no ref.
 fn line(e: &Element) -> String {
     let mut out = named(e);
-    if let Some(value) = &e.value {
+    if let Some(value) = phonedriver_core::render::shown_value(e) {
         out.push(' ');
-        out.push_str(&quote(value));
+        out.push_str(&quote(&value));
     }
     for word in phonedriver_core::render::state_words(e) {
         out.push(' ');
@@ -477,6 +479,15 @@ fn compared(before: &Seen, now: &Seen) -> Vec<String> {
         Some(_) => None,
     });
     gone.chain(came).collect()
+}
+
+/// The first step `dev` runs, counted from 1: after the installs a path saved after `apps install` begins with,
+/// since `dev` installs each build itself.
+fn first_step(steps: &[Value]) -> usize {
+    1 + steps
+        .iter()
+        .take_while(|s| s["method"] == "app" && s["params"]["action"] == "install")
+        .count()
 }
 
 /// How a replay that stopped ended: a crash, the system's not-responding dialog, or a step that failed.
@@ -524,6 +535,32 @@ mod tests {
         );
         assert_eq!(read_out("keyboard hidden", &before), ["keyboard hidden"]);
         assert_eq!(without_refs("mail me@example.com"), "mail me@example.com");
+    }
+
+    #[test]
+    fn an_element_is_named_as_the_screen_shows_it() {
+        let switch = Element {
+            r#ref: phonedriver_core::element::Ref(45),
+            role: phonedriver_core::element::Role::Switch,
+            label: Some("Dark theme".into()),
+            value: Some("OFF".into()),
+            hint: None,
+            id: None,
+            bounds: phonedriver_core::geometry::Rect {
+                x: 0.0,
+                y: 0.0,
+                w: 10.0,
+                h: 10.0,
+            },
+            state: phonedriver_core::element::ElementState::CHECKABLE
+                | phonedriver_core::element::ElementState::ENABLED,
+            actions: Default::default(),
+            position: None,
+            collection: None,
+            source: phonedriver_core::element::Source::Tree,
+            children: Vec::new(),
+        };
+        assert_eq!(line(&switch), "switch \"Dark theme\" off");
     }
 
     #[test]

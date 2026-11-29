@@ -359,3 +359,28 @@ async fn dev_names_the_apps_when_two_have_a_path_of_that_name() {
     );
     assert_eq!(installs(&shop.fake), 0, "{shown}");
 }
+
+/// A path saved after `apps install` begins with that install. `dev` installs each build itself, so the path's own
+/// install steps at its start are left out, and the steps keep their numbers in the file.
+#[tokio::test(flavor = "multi_thread")]
+async fn dev_leaves_out_the_install_a_path_was_saved_after() {
+    let shop = shop();
+    let (home, socket) = served(shop.fake.clone()).await;
+    let folder = project();
+    std::fs::write(
+        folder.path().join("paths/com.example/checkout.steps"),
+        format!(
+            "{}\n{TO_CHECKOUT}",
+            r#"{"method":"app","params":{"action":"install","app":null,"path":"C:\\old\\app.apk","permissions":[]}}"#
+        ),
+    )
+    .unwrap();
+    let (code, shown) = once(folder.path(), &home, &socket).await;
+    assert_eq!(code, Some(0), "{shown}");
+    assert_eq!(installs(&shop.fake), 1, "{shown}");
+
+    *shop.first.lock().unwrap() = vec!["Orders"];
+    let (code, shown) = once(folder.path(), &home, &socket).await;
+    assert_eq!(code, Some(1), "{shown}");
+    assert!(shown.contains("step 2 of 3 (tap \"Cart\")"), "{shown}");
+}

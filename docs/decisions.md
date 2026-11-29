@@ -3548,3 +3548,38 @@ The hardware encoder takes 35 ms where the emulator's took 200 to 1,200; the str
 **Evidence.** `dev::dev_lands_back_on_the_edited_screen_after_each_build_and_says_what_changed` (one install for a build written in four pieces 120 ms apart, the diff, the crash line, the lost step and its screen, then back again), `dev::dev_once_does_one_round_and_exits_0_when_the_path_arrived_and_1_when_it_did_not`, `dev::dev_names_the_apps_when_two_have_a_path_of_that_name`, and three unit tests in `dev.rs`.
 
 **Limits.** A guarded tap on the path stops it as any replay without an answer does. The time on each line is the computer's local time, from `chrono`, which was already in the build through `rmcp` and is now named in the CLI's own dependencies.
+
+
+## D236. `dev` on the emulator: back on the form after each edit, the crash named by file and line (2026-11-29)
+
+**Run.** A copy of the Android testbed built under its own package, `dev.phonedriver.devloop` (the shared testbed stayed as it was), on win-pc with its `gradlew.bat`, on `Pixel_API_37` (emulator-5558 for the path, emulator-5554 for the loop). The path was saved by hand: `apps install`, `launch --restart`, `tap Form` (three scrolls of the tab row, then the tap), `save paths/dev.phonedriver.devloop/form.steps`. Then a script started `dev app/build/outputs/apk/debug/app-debug.apk --path form`, and three times changed the `Dark theme` switch's text in `Forms.java` and ran `gradlew.bat assembleDebug`, then planted `cart.length()` on a null `cart` in the form's builder and built again. Nobody touched the emulator.
+
+```console
+watching app/build/outputs/apk/debug/app-debug.apk · path form (3 steps)
+14:40:41 installed (3.4 s) · replayed form (14.3 s)
+  app dev.phonedriver.devloop
+14:41:02 installed (1.3 s) · replayed form (26.3 s)
+  - switch "Dark theme" "OFF" off
+  + switch "Dark mode" off
+14:41:33 installed (1.0 s) · replayed form (22.7 s)
+  - button "Shop"
+  - switch "Dark mode" "OFF" off
+  + button "Wait"
+  + switch "Night theme" off
+14:41:59 installed (2.3 s) · replayed form (25.8 s)
+  - switch "Night theme" "OFF" off
+  + button "Shop"
+  + switch "Dark appearance" off
+14:42:31 installed (2.7 s) · crashed at step 3: java.lang.NullPointerException: Attempt to invoke virtual method 'int java.lang.String.length()' on a null object reference at dev.phonedriver.testbed.Forms.screen(Forms.java:99)
+```
+
+Line 99 of `Forms.java` was the planted `cart.length();`.
+
+**What the run changed.**
+- **A path saved after `apps install` starts with that install** (the journal keeps it, D60), so `dev` installed each build twice. `dev` now starts after the install steps a path begins with, and the steps keep the numbers they have in the file (`dev::dev_leaves_out_the_install_a_path_was_saved_after`).
+- **A removed switch read `"OFF" off` where the added one read `off`**: the line `dev` keeps for a removed element printed the value Android gives a switch. It is now written as the screen writes it, with the value only where the renderer shows one (`shown_value`).
+- **The landmark `save` chose was the `Compose` tab button**: the form has no heading and no text that is not a control, so D118's rule fell to the first labelled element, a tab. The landmark line was edited to `Accept terms`, as the reference says to; a path's landmark is still `save`'s guess.
+
+**Time from the build's file written to the lines printed** (the APK's modification time against the time the line appeared in the log): 28.3, 24.4, 28.7 and 26.9 s. Install took 1.0 to 2.7 s; going down the path 22.7 to 26.3 s; `dev`'s own part is up to 0.6 s of polling and one screen read. Measured by hand on the same emulator afterwards: `launch --restart` 10.0 and 10.6 s (Android's own `am start -W` reported a 4.3 s cold start; `launch Settings --restart` took 13.7 s), `tap Form` with its three scrolls 4.8 and 8.6 s, the landmark's wait 0.1 to 0.2 s. Seven agents were building on win-pc; these are not benchmark numbers (guest `/proc/pressure/io` avg10 0.00 to 0.33).
+
+**Limits.** The tab row scrolls a little differently each time, so the diff also names tab buttons that came into or left view; it is what the screen showed. A label change reads as `-` and `+`: the refs follow an element by its text where Android gives no id, and the testbed's views have none.
