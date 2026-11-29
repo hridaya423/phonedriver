@@ -4419,3 +4419,9 @@ Bug found by the live run and fixed in this commit: after `phonedriver release`,
 | `dismiss:"Show alert"` on an ordinary screen | not tapped | no event | |
 
 - **Labels on iOS 26.5**: `Don’t Allow`, `Allow` (English only, unchanged).
+
+## 2026-11-29: `iosproof2` whole run and what is owed
+
+- **Whole run** (Mac mini, `cargo test --locked --no-fail-fast -p phonedriver -p phonedriver-ios -p phonedriver-core`, no Simulator booted): 1,563 passed (813 + 299 + 242 + 197 + 7 + 5), 0 failed, 112 ignored. `cargo clippy --locked -p phonedriver -p phonedriver-ios -p phonedriver-core --all-targets -- -D warnings`: clean after this commit (it flagged an unread `last` in the slider back-off); `set::` 21 passed after it. `cargo fmt --all --check` clean (MacBook). `target` 2.1 GB.
+- **Left as found**: simulator `pd-v2-iosproof2` deleted (`simctl list devices | grep -c iosproof2` = 0), the testbed's `build` folder removed, daemon stopped.
+- **Not started**: tasks 4 (icon strip and `wait human` on iOS), 5 (settle on a polled device) and 6 (forks out of the person's device list) of the brief; decision number D191 is unused.

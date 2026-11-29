@@ -533,8 +533,7 @@ impl Actor {
             if short != 0.0 && short.abs() < DEAD_ZONE {
                 let back =
                     (at - 2.0 * DEAD_ZONE * short.signum()).clamp(left + 1.0, left + width - 1.0);
-                let (moved, read) = slide(self, s, back, &mut at).await?;
-                last = Some(moved);
+                let (_, read) = slide(self, s, back, &mut at).await?;
                 got = read;
                 to_now = (at + (want - got.0) / gain).clamp(left + 1.0, left + width - 1.0);
             }
