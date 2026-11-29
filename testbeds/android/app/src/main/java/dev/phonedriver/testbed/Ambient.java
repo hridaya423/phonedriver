@@ -1,0 +1,192 @@
+package dev.phonedriver.testbed;
+
+import android.app.Activity;
+import android.content.Context;
+import android.graphics.Canvas;
+import android.graphics.LinearGradient;
+import android.graphics.Paint;
+import android.graphics.Shader;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.Button;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+
+final class Ambient {
+    private static final int STAGE_DP = 240;
+
+    private static float dp(Context c, float v) {
+        return v * c.getResources().getDisplayMetrics().density;
+    }
+
+    private static Button button(Activity a, String id, String label) {
+        Button b = new Button(a);
+        b.setAllCaps(false);
+        b.setText(label);
+        int[] n = {0};
+        b.setOnClickListener(
+                v -> {
+                    n[0]++;
+                    b.setText(label + " " + n[0]);
+                    Events.emit(Events.put(Events.event("click"), "id", id));
+                });
+        return b;
+    }
+
+    private static LinearLayout column(Activity a) {
+        LinearLayout l = new LinearLayout(a);
+        l.setOrientation(LinearLayout.VERTICAL);
+        return l;
+    }
+
+    private abstract static class Moving extends View {
+        Moving(Context c) {
+            super(c);
+            setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            draw2(canvas, (System.nanoTime() / 1_000_000L));
+            postInvalidateOnAnimation();
+        }
+
+        abstract void draw2(Canvas canvas, long ms);
+    }
+
+    private static final class Stripes extends Moving {
+        private final Paint paint = new Paint();
+
+        Stripes(Context c) {
+            super(c);
+        }
+
+        @Override
+        void draw2(Canvas canvas, long ms) {
+            float w = dp(getContext(), 24);
+            float shift = (ms * dp(getContext(), 0.24f)) % (2 * w);
+            canvas.drawColor(0xFFFFFFFF);
+            paint.setColor(0xFF202020);
+            for (float x = -2 * w + shift; x < getWidth(); x += 2 * w) {
+                canvas.drawRect(x, 0, x + w, getHeight(), paint);
+            }
+        }
+    }
+
+    private static final class Marquee extends Moving {
+        private final Paint paint = new Paint();
+        private final int[] colors = {0xFFCC3333, 0xFF33AA55, 0xFF3366CC, 0xFFDDAA22};
+
+        Marquee(Context c) {
+            super(c);
+        }
+
+        @Override
+        void draw2(Canvas canvas, long ms) {
+            float slide = dp(getContext(), 200);
+            float shift = (ms * dp(getContext(), 0.12f)) % (slide * colors.length);
+            for (int i = -1; i <= colors.length; i++) {
+                paint.setColor(colors[(i + colors.length) % colors.length]);
+                float x = i * slide - shift;
+                canvas.drawRect(x, 0, x + slide - dp(getContext(), 8), getHeight(), paint);
+            }
+        }
+    }
+
+    private static final class Shimmer extends Moving {
+        private final Paint paint = new Paint();
+
+        Shimmer(Context c) {
+            super(c);
+        }
+
+        @Override
+        void draw2(Canvas canvas, long ms) {
+            float band = dp(getContext(), 100);
+            float span = getWidth() + band;
+            float at = (ms % 1200) / 1200f * span - band;
+            paint.setShader(new LinearGradient(at, 0, at + band, 0,
+                    new int[] {0xFF707070, 0xFFFFFFFF, 0xFF707070}, new float[] {0f, 0.5f, 1f},
+                    Shader.TileMode.CLAMP));
+            canvas.drawRect(0, 0, getWidth(), getHeight(), paint);
+        }
+    }
+
+    private static FrameLayout stage(Activity a, View moving) {
+        FrameLayout f = new FrameLayout(a);
+        f.addView(moving, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        return f;
+    }
+
+    static View loop(Activity a) {
+        LinearLayout root = column(a);
+        root.addView(button(a, "beside", "Beside"));
+        FrameLayout stage = stage(a, new Stripes(a));
+        Button inside = button(a, "inside", "Inside");
+        inside.setBackgroundColor(0xFFFFFFFF);
+        stage.addView(inside, new FrameLayout.LayoutParams(
+                (int) dp(a, 140), (int) dp(a, 56), Gravity.CENTER));
+        int[] hue = {0};
+        View ghost = new View(a);
+        ghost.setBackgroundColor(0x66FF0000);
+        ghost.setOnClickListener(
+                v -> {
+                    hue[0]++;
+                    ghost.setBackgroundColor(hue[0] % 2 == 0 ? 0x66FF0000 : 0x660000FF);
+                    Events.emit(Events.put(Events.event("click"), "id", "ghost"));
+                });
+        ghost.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        stage.addView(ghost, new FrameLayout.LayoutParams(
+                (int) dp(a, 80), (int) dp(a, 80), Gravity.TOP | Gravity.START));
+        root.addView(stage, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, (int) dp(a, STAGE_DP)));
+        return root;
+    }
+
+    static View carousel(Activity a) {
+        LinearLayout root = column(a);
+        root.addView(button(a, "beside", "Beside"));
+        FrameLayout stage = stage(a, new Marquee(a));
+        Button next = button(a, "next", "Next");
+        next.setBackgroundColor(0xFFFFFFFF);
+        stage.addView(next, new FrameLayout.LayoutParams(
+                (int) dp(a, 120), (int) dp(a, 56), Gravity.CENTER));
+        root.addView(stage, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, (int) dp(a, 160)));
+        return root;
+    }
+
+    static View shimmer(Activity a) {
+        LinearLayout root = column(a);
+        root.addView(button(a, "beside", "Beside"));
+        FrameLayout slot = new FrameLayout(a);
+        slot.addView(new Shimmer(a), new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        root.addView(slot, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, (int) dp(a, 120)));
+        Button load = new Button(a);
+        load.setAllCaps(false);
+        load.setText("Load");
+        load.setOnClickListener(
+                v -> {
+                    Events.emit(Events.put(Events.event("click"), "id", "load"));
+                    v.postDelayed(
+                            () -> {
+                                slot.removeAllViews();
+                                TextView t = new TextView(a);
+                                t.setText("Loaded content");
+                                t.setTextSize(24);
+                                slot.addView(t);
+                                Events.emit(Events.event("skeleton_resolved"));
+                            },
+                            300);
+                });
+        root.addView(load);
+        return root;
+    }
+
+    private Ambient() {}
+}

@@ -2301,6 +2301,7 @@ fn show_batch(result: &Value, json: bool, sent: usize) -> Result<String, Failure
     } else if r.observation.text.is_empty() {
         head.push_str(" · no element changed");
     }
+    head.push_str(&animating_words(&r.animating));
     let mut out = vec![head];
     out.extend(lines);
     if !r.observation.text.is_empty() {
@@ -3845,6 +3846,27 @@ fn show_orders(reply: &Value, cleared: bool, set: bool) -> String {
     }
 }
 
+/// ` · animating: @e12` for what kept moving by itself while the action settled, or nothing (D154).
+fn animating_words(animating: &[crate::wire::Animating]) -> String {
+    if animating.is_empty() {
+        return String::new();
+    }
+    let named: Vec<String> = animating
+        .iter()
+        .map(|a| match a.r#ref {
+            Some(r) => format!("@{r}"),
+            None => format!(
+                "{},{} {}x{}",
+                a.region.x.round(),
+                a.region.y.round(),
+                a.region.w.round(),
+                a.region.h.round()
+            ),
+        })
+        .collect();
+    format!(" · animating: {}", named.join(", "))
+}
+
 fn show_action(result: &Value, json: bool) -> Result<String, Failure> {
     if json {
         return Ok(result.to_string());
@@ -3885,6 +3907,7 @@ fn show_action(result: &Value, json: bool) -> Result<String, Failure> {
     if r.observation.loading && r.observation.kind != Kind::Full {
         head.push_str(" · still loading");
     }
+    head.push_str(&animating_words(&r.animating));
     if r.woke {
         head.push_str(" · woke the screen first");
     }
@@ -3929,6 +3952,8 @@ fn show_action(result: &Value, json: bool) -> Result<String, Failure> {
         && matches!(r.summary.as_str(), "pressed landscape" | "pressed portrait")
     {
         out.push_str("\nhint: the screen did not turn: it was already that way, or the app in front supports one orientation only (an iPhone's home screen, most launchers)");
+    } else if r.settled && !r.changed && !r.animating.is_empty() {
+        out.push_str("\nhint: nothing changed outside what keeps moving, and a change inside it is not watched: `phonedriver screenshot` shows the picture");
     } else if r.settled
         && !r.changed
         && (r.summary.starts_with("tapped") || r.summary.starts_with("long-pressed"))
@@ -4576,6 +4601,48 @@ mod tests {
         let shown = show_shell(&shell, false).unwrap();
         assert!(shown.contains("screen: no change after 250ms"), "{shown}");
         assert!(!shown.contains("tap"), "{shown}");
+    }
+
+    #[test]
+    fn a_reply_names_what_kept_moving_by_itself_by_ref_and_by_region() {
+        let mut v = action(true, "diff", "~ @e1 x → y");
+        v["animating"] =
+            json!([{"ref": "e12", "region": {"x": 0.0, "y": 400.0, "w": 360.0, "h": 240.0}}]);
+        let shown = show_action(&v, false).unwrap();
+        assert_eq!(
+            shown.lines().next().unwrap(),
+            "ok tapped @e1 · animating: @e12"
+        );
+        v["animating"] = json!([
+            {"ref": "e12", "region": {"x": 0.0, "y": 400.0, "w": 360.0, "h": 240.0}},
+            {"region": {"x": 8.4, "y": 40.0, "w": 100.0, "h": 60.0}}
+        ]);
+        let shown = show_action(&v, false).unwrap();
+        assert_eq!(
+            shown.lines().next().unwrap(),
+            "ok tapped @e1 · animating: @e12, 8,40 100x60"
+        );
+        assert!(
+            !show_action(&action(true, "diff", "~ @e1 x → y"), false)
+                .unwrap()
+                .contains("animating")
+        );
+    }
+
+    #[test]
+    fn a_tap_that_changed_nothing_beside_what_moves_says_a_change_inside_it_is_not_watched() {
+        let mut v = action(false, "diff", "");
+        v["animating"] =
+            json!([{"ref": "e12", "region": {"x": 0.0, "y": 400.0, "w": 360.0, "h": 240.0}}]);
+        let shown = show_action(&v, false).unwrap();
+        assert!(
+            shown.starts_with("ok tapped @e1 · no change after 400ms · animating: @e12"),
+            "{shown}"
+        );
+        assert!(
+            shown.contains("a change inside it is not watched"),
+            "{shown}"
+        );
     }
 
     #[test]

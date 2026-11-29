@@ -97,6 +97,24 @@ impl Actor {
             .map(|(bounds, _)| (bounds, tree.nodes.len()))
     }
 
+    /// The regions that were still moving by themselves when the settle ended, each with the element that holds it.
+    /// An indeterminate progress bar is what `loading` already says.
+    fn name_animating(&mut self, rendered: &Rendered) -> Vec<Animating> {
+        std::mem::take(&mut self.animating)
+            .into_iter()
+            .filter_map(|region| {
+                let holder = rendered.covering(region);
+                if holder.is_some_and(|e| e.role == Role::ProgressIndicator) {
+                    return None;
+                }
+                Some(Animating {
+                    r#ref: holder.map(|e| e.r#ref),
+                    region,
+                })
+            })
+            .collect()
+    }
+
     /// Reads the screen after a settle and answers with what changed since the agent last saw it.
     #[allow(clippy::too_many_arguments)]
     pub(super) async fn report(
@@ -282,6 +300,7 @@ impl Actor {
             capture: None,
             empty: false,
         };
+        let animating = self.name_animating(&rendered);
         s.set_last(Some(rendered));
         self.lap("render", render);
         Ok(ActionResult {
@@ -290,6 +309,7 @@ impl Actor {
             typed_into,
             unchanged_repeats: None,
             crashed: None,
+            animating,
             ok: true,
             summary,
             via: via.map(str::to_string),

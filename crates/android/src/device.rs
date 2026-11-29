@@ -291,6 +291,10 @@ impl Device for AndroidDevice {
         Some(self.video.store.subscribe())
     }
 
+    fn motion(&self) -> Option<std::sync::Arc<phonedriver_core::motion::Tracker>> {
+        Some(self.video.store.motion())
+    }
+
     async fn screenshot(&self, _q: Quality) -> Result<Image> {
         let store = &self.video.store;
         if store.latest().is_none() {

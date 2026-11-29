@@ -2646,3 +2646,59 @@ Each reply of the helper carries the request's id and the host reads past replie
 **Evidence.** `cargo test -p phonedriver-ios`: 137 passed (`axp` unit tests, `axp_parity`). The paths for a missing class were not run against an Xcode that lacks one; the `why` text for each missing class is written, and the live run of the default path and of `PHONEDRIVER_SIM_RUNNER=1` is in D156's table.
 
 **Limits.** A missing symbol is found by looking it up, not by an Xcode that lacks it. `doctor` starts a helper of its own to ask.
+
+
+## D153. Motion that was steady before an action is left out of the wait for quiet (2026-11-28)
+
+**Question.** A feed with an autoplaying video, a rotating carousel, a shimmer or a looping banner never goes quiet, so every action on it ran to the 5 s timeout and answered `settled: false`. Can the settle wait for what the action did and not for what was moving anyway?
+
+**Decision.** A tracker (`core::motion::Tracker`) sits behind the frame store and sees every frame, not only the newest one the watch channel keeps. Per thumbnail sample (one per 4 by 4 points, the grid the settle already reads) it keeps when the sample last changed, when its current run of changes began (a gap over 250 ms ends a run) and when the run before ended. When an action begins, the actor freezes what moves by itself from that history. A sample is ambient when:
+
+- it kept changing for 400 ms and changed within the last 250 ms (a video, a marquee, a spinner), or
+- it had two runs within 4 s, the last within 2 s (a shimmer or a sweep, which leaves each sample still between passes), and the samples around it that did this form a region where passes follow one another across at least 400 ms with no gap over 250 ms.
+
+Ambient samples within 2 samples of each other make one region. A region counts when its samples add up to 4,096 pt² or more, so a spinner, a caret and a switch stay with the two thresholds of 4.6, which stand. The mask is the region's samples and one sample around each, not its box: a control drawn over a video that the video does not move under is a hole in it. Up to 16 regions are kept.
+
+From the start of the action's input to the end of the call, the frames the actor feeds the detector carry only the change outside the mask, in the area and box of 4.6. The detector is not changed. Change anywhere else is read as before.
+
+**The mask gives way** to what is not the pattern, so a change made inside a region is not reported as `changed: false`:
+
+- A window event or a display change (a dialog, a menu, the keyboard, a new activity, a rotation) lifts the mask for the rest of that action. The screen then waits as it did before this decision.
+- A frame whose change inside the regions is more than twice the busiest frame of the second before the action, and at least 8 samples, counts whole. A shimmer sweeps a band, and the content that replaces it changes the region in one frame. A looping video that already changes most of its region every frame cannot show a burst.
+- A page that has just changed is not a region. Two page changes a second apart look the same sample by sample as two sweeps, so a sweep region must show passes one after another across 400 ms; a page change is one stretch of change.
+- A tap reads the frames whole within 32 points of where it lands (`Tracker::yield_around`), whatever moves there. A control drawn over a video can change its look and nothing the tree shows, and at the pixel level its change is a change of samples that were already changing. The cost is that a tap inside a region sees that region's own motion near the finger as a change: the reply says `changed: true` and `no element changed`, never `changed: false`. A video that moves most of the finger's disc each frame (more than 4,096 pt² of it) makes that tap wait as before.
+- `changed` in the reply still comes from the tree as well: a tap that changes a line in a region says so through the diff.
+
+**What is not seen.** A change that stays inside the moving samples, changes no line of the tree and is not under a tap: a slide that replaces another while a carousel was already sliding, or what a timer redraws inside a video. The reply then says `changed: false` and `animating:` (D155) names what was not watched, and the hint says so. A change that is only the tree, with no pixel change anywhere, is as before: the tree is read after the settle, not during it.
+
+**A skeleton that was shimmering before the action** is ambient like a video: the reply does not wait for it, and names it. When the content replaces it within the first-change window it is seen, as a burst, and the settle ends on the content once it is quiet. When the content comes later the reply says `animating:` for the skeleton's region and `wait` (which does not use the mask) ends on the content. The tree could say more (a skeleton holds no text, a video holds none either), and a rule on that would make every video without a caption wait; it is not used. A skeleton that appears after the action was not moving before it, so it is not ambient and the reply waits for it as before.
+
+**Devices that poll.** A stream whose frames come further apart than 125 ms on the median in the second before the action cannot show a pattern, and the mask stands down: the iOS Simulator and iOS 26 and older poll every 500 ms while idle, so they are read as before. After an input they poll every 75 ms for 3 s, and a pattern seen in those frames is used in the same way.
+
+**A stalled stream** is not made worse. A stream that stops delivering frames is no sample's motion (the last change must be within 250 ms), and frames the mask removes were never evidence of a stall. A bursty encoder that reads as quiet in the middle of an animation still does, as 4.6 says; the history cannot tell a stalled stream from a quiet screen, because a quiet screen also sends no changes.
+
+**Rejected.** Learning the mask continuously and applying it to every frame: a real animation that runs past 400 ms becomes ambient while it is still the effect of the tap, and the reply settles in the middle of it. The mask is frozen when the action begins. One bounding box per region (the first build): it hides a button drawn over a video. A mask for `snapshot` and `wait settled`: the testbed's flashing area (`a_flashing_area_keeps_the_screen_unsettled_until_it_ends`) must still read as unsettled there, and a person who waits for the screen to be still means still.
+
+**Measured** on the fake clock of `core::motion` (14 scripted cases; 33 ms frames): a tap beside a 96,000 pt² video settles 462 ms after the action begins, where the same frames run to the 5,000 ms timeout; a tap that changes nothing answers at 528 ms with `changed: false`; a control inside the region and a shimmer that resolves are seen. On the API 37 emulator (win-pc, shared with other agents' builds, so not benchmark numbers), testbed tab `loop` (stripes moving across 360 by 240 dp), 20 taps each, wall time of the `phonedriver tap` command: a tap on a button beside it took a median 5,192 ms (worst 5,359) before and 579 ms (worst 616) now, every one `settled: false` before and `settled: true` now; a tap on an opaque button drawn over it, 5,208 (5,278) before and 467 (518) now; a tap on a translucent control drawn over it that changes only its colour, 5,208 (6,773; 8 of 10 unsettled) before and 606 (642) now, `changed: false` in 0 of 20 with 20 of 20 clicks in the testbed's log. A marquee of flat slides never held the settle (634 ms median before, 10 of 10 settled) and the mask changes little there (median 439 ms now, 18 of 20 replies say `animating:`). The testbed's shimmer is not enough to hold the settle in either build, so a shimmer resolving to content is covered by the scripted case only; one of 40 taps beside it ran to 5,014 ms with the mask (0 of 40 without) and I could not reproduce it in 30 more.
+
+## D154. A reply that left something out of the wait says `animating:` (2026-11-28)
+
+**Question.** With D153 the reply to a tap beside a video comes in 400 ms and says `settled`. An agent must be able to tell that from a screen where everything is still, and must know which part of the screen the wait did not watch.
+
+**Decision.** `ActionResult` (and `BatchResult`, from its last step) carries `animating`, a list of `{ref?, region}` for each region of the mask that changed in the last 250 ms before the settle ended. A region that stopped is not listed: the reply is then as for a still screen. The CLI and MCP reply says it after `still loading`: `ok tapped @e5 · animating: @e12`, with the region as `0,400 360x240` when no element holds it. `--json` has `animating: [{"ref": "e12", "region": {x, y, w, h}}]`, and no key when nothing was left out.
+
+**The element** is the smallest listed element whose bounds, with 8 points of slack, hold the region, when the region fills at least a quarter of it (`Rendered::covering`). A region inside something much larger (a list that scrolls) is named by its region, because the ref of a list says nothing about where the motion is. An indeterminate progress bar is not named: `loading` says it already.
+
+**The hint.** A tap that changed nothing while a region was left out no longer says the tap may have missed. It says `nothing changed outside what keeps moving, and a change inside it is not watched: `phonedriver screenshot` shows the picture`. A tap that missed and one that changed only the video look the same to the detector, and the agent has to look.
+
+**Rejected.** Putting `animating` on the header line of every snapshot: a snapshot does not use the mask. Naming the ref of the first element found at the region's centre: it names the page.
+
+## D155. The motion history lives in the frame store, and the actor reads it through `Device::motion` (2026-11-28)
+
+**Question.** The frame channel is a `watch`: it keeps the newest `FrameRef` and drops the rest, and a `FrameRef` has an area and a box, not the samples that changed. Where can the per-sample history be kept so that it sees every frame?
+
+**Decision.** `FrameStore::publish` already compares each frame's thumbnail with the one before and now keeps the samples that changed. It hands them to a `core::motion::Tracker` before it sends the frame's `FrameRef`, so the tracker has seen a frame when the actor is woken for it. The tracker is a field of the store and `Device::motion()` returns it (default `None`; Android, both iOS devices and the app scope wrapper return the store's; the fake has one when a test asks). The actor arms it when an action begins, takes each frame's change outside the mask when the frame signal arrives (the folded change of every frame since the last signal, so a frame the watch dropped is not lost), and releases it when a window event comes and at the end of every call. With no tracker, or nothing frozen, the actor reads the `FrameRef` as before.
+
+**Cost.** One bit per sample per frame (2 to 3 KB on a phone), one pass over the changed samples, and the three `u32` per sample the history holds (about 280 KB on a phone, nearly three times that on a tablet). Measured on win-pc with a 103 by 229 grid, 40% of it changing every frame: 16 µs a frame to record, 30 µs when frozen, 0.4 ms to freeze, once per action (release build; 83 µs, 240 µs and 4 ms in a debug build).
+
+**Rejected.** Keeping the history in the actor from the `FrameRef`s it receives: it sees about one frame in several during a busy settle, and has no samples. Carrying the sample set in `FrameRef`: the type is `Copy` and built by hand in a dozen tests, and the frame channel would then hold a copy of it per subscriber.

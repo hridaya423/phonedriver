@@ -147,6 +147,10 @@ impl Device for ScopedDevice {
         self.inner.frames()
     }
 
+    fn motion(&self) -> Option<Arc<phonedriver_core::motion::Tracker>> {
+        self.inner.motion()
+    }
+
     fn frames_follow(&self) -> bool {
         self.inner.frames_follow()
     }

@@ -45,9 +45,9 @@ use super::shell;
 use super::verify::{Expect, Verdict, Verify};
 use super::{collect, guard, secret_field};
 use crate::wire::{
-    ActParams, Action, ActionResult, AppParams, Approval, Approved, BatchParams, BatchResult,
-    BuildParams, CheckParams, ClipboardParams, Crashed, FindParams, JournalParams, Kind,
-    LogsParams, NotificationsParams, Observation, OnScreen, PageParams, PinchDirection,
+    ActParams, Action, ActionResult, Animating, AppParams, Approval, Approved, BatchParams,
+    BatchResult, BuildParams, CheckParams, ClipboardParams, Crashed, FindParams, JournalParams,
+    Kind, LogsParams, NotificationsParams, Observation, OnScreen, PageParams, PinchDirection,
     RecordAction, RecordParams, ScreenshotParams, ScreenshotResult, SettingParams, ShellParams,
     ShellResult, SnapshotParams, Step, StepFailure, StepResult, Target, TypeMode, VpnState,
     WaitCondition, WaitParams,
@@ -59,6 +59,9 @@ pub const LEASE_TTL: Duration = Duration::from_secs(600);
 /// ("leased by session default") until the person ran `phonedriver release` (seen in an agent run, 2026-11-12).
 /// The device stays connected, so the terminal's next command is not a cold start.
 pub const TERMINAL_HOLD: Duration = Duration::from_secs(30);
+/// Around a tap, frames are read whole even inside what moves by itself (D153): a control drawn over a video can
+/// change its look and nothing the tree shows. A 48 dp target is about this far across from its middle.
+const TOUCH_RADIUS: f32 = 32.0;
 const TICK: Duration = Duration::from_millis(5);
 const SETTING_LINES: usize = 12;
 const AUDIT_LINES: usize = 20;
@@ -235,6 +238,7 @@ pub fn spawn(
         ready: None,
         frame_seq: None,
         frames_missed: false,
+        animating: Vec::new(),
         change_seen: false,
         unobserved: None,
         cold_until: None,
@@ -302,6 +306,7 @@ struct Live {
     display: DisplayMode,
     frames: watch::Receiver<FrameRef>,
     events: broadcast::Receiver<DeviceEvent>,
+    motion: Option<Arc<phonedriver_core::motion::Tracker>>,
     screen: Size,
     ledger_key: tokio::sync::OnceCell<String>,
 }
@@ -398,6 +403,8 @@ struct Actor {
     /// jump in the numbers means frames went by unseen, and where they drew is not known.
     frame_seq: Option<u64>,
     frames_missed: bool,
+    /// Regions that moved by themselves before the action and still did when its settle ended (D153), for the reply.
+    animating: Vec<Rect>,
     change_seen: bool,
     /// When an action was last delivered without waiting for its effects.
     unobserved: Option<Duration>,
@@ -511,6 +518,17 @@ impl Actor {
         }
     }
 
+    fn motion(&self) -> Option<&Arc<phonedriver_core::motion::Tracker>> {
+        self.live.as_ref()?.motion.as_ref()
+    }
+
+    /// Reads frames whole again: a window changed, the screen turned or the call ended (D153).
+    fn release_motion(&self) {
+        if let Some(m) = self.motion() {
+            m.release();
+        }
+    }
+
     fn publish(&self) {
         self.held.send_replace(Held {
             session: self.lease.as_ref().map(|l| l.session.clone()),
@@ -573,18 +591,26 @@ impl Actor {
                     self.frames_missed = true;
                 }
                 self.frame_seq = Some(f.seq);
-                Input::Frame {
-                    changed_area_pt2: f.changed_area_pt2,
-                    changed_box: f.changed_box.unwrap_or_else(zero),
+                match self.motion().and_then(|m| m.take_outside()) {
+                    Some(outside) => Input::Frame {
+                        changed_area_pt2: outside.area,
+                        changed_box: outside.bounds.unwrap_or_else(zero),
+                    },
+                    None => Input::Frame {
+                        changed_area_pt2: f.changed_area_pt2,
+                        changed_box: f.changed_box.unwrap_or_else(zero),
+                    },
                 }
             }
             Signal::Window => {
+                self.release_motion();
                 if !self.power_is_pushed() {
                     self.awake = None;
                 }
                 Input::WindowChanged
             }
             Signal::Display(screen) => {
+                self.release_motion();
                 self.awake = None;
                 if let Some(l) = &mut self.live {
                     l.screen = screen;
@@ -668,6 +694,7 @@ impl Actor {
             .frames()
             .unwrap_or_else(|| watch::channel(FrameRef::default()).1);
         let events = device.events();
+        let motion = device.motion();
         let screen = device.info().screen;
         let names = self.names.clone();
         let kept = self.apps.clone();
@@ -689,6 +716,7 @@ impl Actor {
             display,
             frames,
             events,
+            motion,
             screen,
             ledger_key: tokio::sync::OnceCell::new(),
         });
@@ -727,6 +755,7 @@ impl Actor {
         }
         let mut s = self.sessions.remove(&session).unwrap_or_default();
         let result = self.dispatch(&mut s, call).await;
+        self.release_motion();
         self.sessions.insert(session, s);
         if let Err(Error::DeviceGone { .. }) = result {
             self.live = None;
@@ -1231,6 +1260,7 @@ fn delivered(s: &Session, summary: String, via: Option<&'static str>) -> ActionR
         typed_into: None,
         unchanged_repeats: None,
         crashed: None,
+        animating: Vec::new(),
         ok: true,
         summary,
         via: via.map(str::to_string),

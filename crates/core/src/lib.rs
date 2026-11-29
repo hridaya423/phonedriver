@@ -11,6 +11,7 @@ pub mod files;
 pub mod geometry;
 pub mod gesture;
 pub mod inject;
+pub mod motion;
 pub mod network;
 pub mod notice;
 pub mod ocr;

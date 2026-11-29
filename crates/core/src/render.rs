@@ -264,6 +264,23 @@ impl Rendered {
         Some((bar.1, toward))
     }
 
+    /// The smallest element on a line that holds `region` and that the region fills a quarter of: the video, card or
+    /// banner that moves. `None` when the region is part of something much larger (a list that scrolls).
+    pub fn covering(&self, region: Rect) -> Option<&Element> {
+        const SLACK: f32 = 8.0;
+        let slack = |b: Rect| Rect {
+            x: b.x - SLACK,
+            y: b.y - SLACK,
+            w: b.w + 2.0 * SLACK,
+            h: b.h + 2.0 * SLACK,
+        };
+        self.elements
+            .iter()
+            .filter(|e| self.listed(e) && slack(e.bounds).contains(region))
+            .min_by(|a, b| a.bounds.area().total_cmp(&b.bounds.area()))
+            .filter(|e| region.area() * 4.0 >= e.bounds.area())
+    }
+
     pub fn loading(&self) -> bool {
         self.elements.iter().any(|e| {
             (e.role == Role::ProgressIndicator && !e.state.contains(ElementState::DETERMINATE))
@@ -1533,6 +1550,24 @@ mod tests {
                 .text(&Filters::default())
                 .unwrap()
                 .contains("loading")
+        );
+    }
+
+    #[test]
+    fn the_element_that_holds_a_moving_region_is_the_smallest_one_it_fills() {
+        let r = one(
+            r#"{"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,400,800],"f":"vVe"},
+               {"p":0,"w":1,"cls":"android.widget.ImageView","desc":"Clip","b":[0,400,400,640],"f":"vVe"},
+               {"p":0,"w":1,"cls":"android.widget.TextView","text":"Title","b":[0,700,400,760],"f":"vVe"}"#,
+        );
+        let region = |x, y, w, h| Rect { x, y, w, h };
+        let clip = r.covering(region(4.0, 396.0, 400.0, 248.0)).map(|e| e.role);
+        assert_eq!(clip, Some(Role::Image));
+        assert!(r.covering(region(0.0, 100.0, 100.0, 100.0)).is_none());
+        assert!(
+            r.covering(region(0.0, 0.0, 400.0, 800.0))
+                .map(|e| e.bounds.h)
+                != Some(240.0)
         );
     }
 

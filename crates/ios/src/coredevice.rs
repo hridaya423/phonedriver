@@ -453,6 +453,10 @@ impl Device for CoreDevice {
         Some(self.store.subscribe())
     }
 
+    fn motion(&self) -> Option<Arc<phonedriver_core::motion::Tracker>> {
+        Some(self.store.motion())
+    }
+
     async fn screenshot(&self, _q: Quality) -> Result<Image> {
         if *self.ended.borrow() {
             return Err(Error::DeviceGone {
