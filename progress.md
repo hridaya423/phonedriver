@@ -4386,3 +4386,12 @@ Device as in the entry above. Each command is `phonedriver --device ios:00008110
 - **Step 8, key timing: pass.** `type --mode keys "Hello World"`: `ok typed into @e11 · verified`, `@e11 searchbox "Search" "Hello World" focused`; no doubled letter, no accent menu, Shift on H and W only.
 - **Not done**: steps 9 to 14, the padding fix of step 2, tasks 3 to 5 of the brief.
 - **Whole run** (Mac mini, `cargo test --locked --no-fail-fast -p phonedriver -p phonedriver-ios`): `242 passed; 1 ignored`, `806 passed; 80 ignored`, `197 passed`, `5 passed; 31 ignored`, 0 failed. `cargo clippy --locked -p phonedriver -p phonedriver-ios --all-targets -- -D warnings` clean; `cargo fmt --all --check` clean. The mini had 5.1 GB free after it.
+
+## 2026-11-29: `iphone2` (round 2b), task 1: the black strip (D185)
+
+- **Device**: the test iPhone (iPhone14,3, iOS 27.0.1, cable to the MacBook, Display Zoom on), `PHONEDRIVER_IOS_TIER=coredevice`, debug build of `v2/iphone2` from the Mac mini, private `PHONEDRIVER_HOME`. The app service still did not answer (`xcrun devicectl device info apps --timeout 20`: `Command timeout of 20.0 seconds exceeded`); the testbed was opened from the App Library (`swipe left`, `tap @e8 "Testbed"`).
+- **Found**: `devicectl device info displays`: `LCD` bounds 1125 by 2436 at `pointScale 3`; `Wireless` (the stream's display) 1136 by 2448 at 1. The frame decoded at 1136 by 2464 with the screen at its top left; openh264 already applies the sequence header's crop, so the stream carries none.
+- **Changed**: `Frame::cropped` (video crate) and the CoreDevice decoder crops each frame to the panel's pixels before publishing. D185; D141's Limits.
+- **Red**: `cargo test --locked -p phonedriver-video --lib -- frame_store` (mini): `error[E0599]: no method named cropped`. **Green**: `test result: ok. 4 passed`.
+- **Phone, before**: `screenshot` `home-before.png 379x821`, black strip right and bottom (looked at). **After**: `home-after.png 375x812`, no strip (looked at); `screenshot --marks` `375x812 · 34 marks`, each box on its button (looked at); `screenshot --within B23` `96x73 from 271,549`, B23 centred; `tap 143,585` (B21's middle read off the screenshot): `ok tapped at 143,585 · ~ @e34 text "Last tap: b19" → "Last tap: b21"`, testbed log `{"ev":"touch",...,"x":143.3,"y":585.3}` then `{"ev":"tap","id":"b21"}`.
+- **Not done**: an iPhone without Display Zoom, an iPad, landscape.

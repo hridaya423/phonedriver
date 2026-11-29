@@ -357,7 +357,13 @@ impl CoreDevice {
         let decoder_feedback = feedback.clone();
         let decoder_turn = turn.clone();
         std::thread::spawn(move || {
-            decode(queue, &decoder_store, &decoder_turn, &decoder_feedback);
+            decode(
+                queue,
+                &decoder_store,
+                shown.panel,
+                &decoder_turn,
+                &decoder_feedback,
+            );
         });
 
         let mut tasks = Vec::new();
@@ -761,17 +767,23 @@ enum Feedback {
 }
 
 /// The stream is the panel's picture, the same however the device is held, so each frame is marked with the turns
-/// that make it upright now.
+/// that make it upright now. Its frame can be larger than the panel, padded black on the right and bottom: 1136 by
+/// 2464 for a 1125 by 2436 panel on an iPhone 13 Pro Max with Display Zoom on (2026-11-29).
 fn decode(
     queue: mpsc::Receiver<Vec<u8>>,
     store: &FrameStore,
+    panel: (u32, u32),
     turn: &AtomicU8,
     feedback: &mpsc::UnboundedSender<Feedback>,
 ) {
     decode_stream(
         queue,
         |frame| {
-            store.publish(frame.turned(turn.load(Ordering::Relaxed)));
+            store.publish(
+                frame
+                    .cropped(panel.0, panel.1)
+                    .turned(turn.load(Ordering::Relaxed)),
+            );
         },
         |signal| match signal {
             Signal::Keyframe => {

@@ -2439,7 +2439,7 @@ The same build on the emulator while its host's disk was busy, where drags moved
 
 **Evidence.** `cargo test --locked -p phonedriver-ios --lib -- display touch discovery` on the Mac mini: the reply parses, an external display and the stream's own are left out, a portrait iPhone and a landscape iPad map as Pinky measured, a point off the screen lands on its edge. `phonedriver-video`: a frame turned 1, 2 or 3 quarters has the size and thumbnail of its upright picture.
 
-**Limits.** Run on one iPhone 13 Pro Max (iOS 27.0.1, cable, 2026-11-29) held upright only: the header said 375x812 pt, right for its Display Zoom (`bounds` 1125 by 2436 at 3x, `nativeSize` 1284 by 2778), screenshots were upright, and swipes and 60 taps by ref landed where aimed. The stream's frame is not the panel: it was about 1136 by 2464 for a panel of 1125 by 2436, the picture at the top left with black on the right (11 px) and at the bottom (28 px), so a screenshot is 379x821 with that strip in it, and the motion detector reads the strip as screen. Not fixed yet. Not seen: landscape and upside down (a person has to turn the phone), and how soon after a turn the service answers.
+**Limits.** Run on one iPhone 13 Pro Max (iOS 27.0.1, cable, 2026-11-29) held upright only: the header said 375x812 pt, right for its Display Zoom (`bounds` 1125 by 2436 at 3x, `nativeSize` 1284 by 2778), screenshots were upright, and swipes and 60 taps by ref landed where aimed. The stream's frame is not the panel: it was 1136 by 2464 for a panel of 1125 by 2436, the picture at the top left with black on the right (11 px) and at the bottom (28 px); D185 crops it, and a screenshot is 375x812 with no strip. Not seen: landscape and upside down (a person has to turn the phone), and how soon after a turn the service answers.
 
 **Reopen if.** A tap on a device lands off the element it was aimed at in any orientation.
 
@@ -3019,3 +3019,17 @@ The model never sees what the page showed: after an allow the reply is the tap's
 **Limits.** A release build was not run on the phone, so whether it overflowed 2 MiB is not known. No test reproduces the overflow off a device.
 
 **Reopen if.** A release daemon overflows, or a debug one does with 16 MiB.
+
+## D185. The no-install tier crops the stream's frame to the panel (2026-11-29)
+
+**Question.** On an iPhone 13 Pro Max with Display Zoom on, the stream's frame was 1136 by 2464 pixels for a panel of 1125 by 2436: a screenshot came out 379x821 points with a black strip on the right (4 pt) and at the bottom (9 pt), marks and `--within` were cut from that frame, and change detection read the strip as part of the screen. Where is the screen inside the frame?
+
+**Decision.** At the frame's top left, at the panel's size in pixels from `getdisplayinfo` (D141). The decoder thread crops each frame to it before it is published (`Frame::cropped` in `crates/video/src/frame_store.rs`, `decode` in `crates/ios/src/coredevice.rs`), so the screenshot, `--marks`, `--within`, OCR, the settle thumbnail and the motion mask all see the screen and nothing else. A frame smaller than the panel on either side is a scaled or turned picture and is kept whole. The crop moves rows inside the frame's own buffers; nothing is allocated.
+
+**Why.** The stream carries no crop of its own: openh264 applies the crop of the sequence header, and the frames still came out padded. `devicectl device info displays` lists the stream's display as `Wireless`, 1136 by 2448 at a `pointScale` of 1, so the device draws the panel 1:1 into a frame rounded up past it. The panel's size is the one number both the device and its touch panel agree on (D141 already maps touches by it).
+
+**Evidence.** `cargo test --locked -p phonedriver-video --lib -- frame_store` on the Mac mini: the test that crops a 5 by 3 frame to its top-left 3 by 2 failed to compile before `cropped` existed and passes after. On the phone (the test iPhone, iOS 27.0.1, cable): `screenshot` gave `375x812` (it was `379x821`), with no black on the right or bottom (looked at); `screenshot --marks` drew its 34 boxes on the testbed's buttons (B13's box at x 104 to 184, y 430 to 486 for a frame of x 103.7, y 429.7, 80 by 56; looked at); `screenshot --within B23` was B23 centred in `96x73 from 271,549`; and `tap 143,585`, a point read off the screenshot as B21's middle, was logged by the testbed as `touch ... x 143.3 y 585.3` and `tap b21`.
+
+**Limits.** Seen on one iPhone with Display Zoom on, held upright. An iPhone without Display Zoom, an iPad (whose frame Pinky measured 0.6% off its screen, architecture 7.2) and landscape were not run; if their frames are scaled rather than padded, they are kept whole as before.
+
+**Reopen if.** A screenshot on this tier shows black on an edge the device does not, or cuts off part of the screen.
