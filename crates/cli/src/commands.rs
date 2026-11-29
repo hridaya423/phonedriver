@@ -4178,6 +4178,8 @@ pub(crate) fn show_action(result: &Value, json: bool) -> Result<String, Failure>
                     b.h.round()
                 ));
             }
+        } else if let Some(why) = &r.nochange {
+            head.push_str(&format!(" · {}", why.words(&r.summary)));
         } else if !r.changed {
             head.push_str(&format!(" · no change after {}ms", r.settle_ms));
         } else if r.observation.kind == Kind::Full {
@@ -4229,6 +4231,7 @@ pub(crate) fn show_action(result: &Value, json: bool) -> Result<String, Failure>
     }
     if let Some(n) = r.unchanged_repeats {
         out.push_str(&format!("\nhint: this action has changed nothing {n} times in a row, so repeating it will not help: `phonedriver screenshot` shows what is on screen, or act on another target"));
+    } else if r.nochange.is_some() {
     } else if r.settled
         && !r.changed
         && matches!(r.summary.as_str(), "pressed landscape" | "pressed portrait")
@@ -4845,6 +4848,57 @@ mod tests {
             show_action(&typed, false).unwrap(),
             "ok typed into @e4 · verified"
         );
+    }
+
+    #[test]
+    fn an_unchanged_tap_with_a_reason_says_it_on_the_summary_line_and_drops_the_screenshot_hint() {
+        let said = |changed: bool, summary: &str, why: Value| {
+            let mut a = action(changed, "diff", "");
+            a["summary"] = json!(summary);
+            a["nochange"] = why;
+            show_action(&a, false).unwrap()
+        };
+        let cases = [
+            (
+                false,
+                r#"tapped @e3 "Save""#,
+                json!({"reason": "disabled", "ref": "e3"}),
+                r#"ok tapped @e3 "Save" · no change: it is disabled"#,
+            ),
+            (
+                false,
+                "tapped at 180,230",
+                json!({"reason": "disabled", "ref": "e3"}),
+                "ok tapped at 180,230 · no change: @e3 there is disabled",
+            ),
+            (
+                false,
+                r#"tapped @e4 "Continue""#,
+                json!({"reason": "covered", "by": "e31", "label": "Cookie notice"}),
+                r#"ok tapped @e4 "Continue" · no change: covered by @e31 "Cookie notice", which took the tap"#,
+            ),
+            (
+                true,
+                "tapped @e14",
+                json!({"reason": "drew", "ref": "e14", "area_pt2": 3100.4}),
+                "ok tapped @e14 · no text change, pixels changed in @e14 (3,100 pt²)",
+            ),
+            (
+                true,
+                r#"tapped @e2 "Dead""#,
+                json!({"reason": "pressed"}),
+                r#"ok tapped @e2 "Dead" · no change: the app drew the press and did nothing more"#,
+            ),
+            (
+                false,
+                r#"tapped @e2 "Dead""#,
+                json!({"reason": "not_responding", "said": "Testbed isn't responding"}),
+                r#"ok tapped @e2 "Dead" · no change: the system says "Testbed isn't responding""#,
+            ),
+        ];
+        for (changed, summary, why, want) in cases {
+            assert_eq!(said(changed, summary, why), want);
+        }
     }
 
     #[test]

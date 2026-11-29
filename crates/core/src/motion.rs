@@ -1,7 +1,7 @@
 //! Where the screen keeps moving by itself: a video, a carousel, a looping animation (architecture 4.6, decision
 //! D153). A sample that changed steadily before an action is ambient, and the settle after the action looks past it.
 
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use tokio::time::Instant;
@@ -114,6 +114,41 @@ impl std::fmt::Debug for Cells {
     }
 }
 
+/// A sample counts as changed when its mean luma moves by more than this many levels (architecture 4.6).
+pub const CHANGED_LEVELS: u8 = 12;
+
+/// A frame's thumbnail: the mean luma of each sample, in rows.
+#[derive(Clone, PartialEq)]
+pub struct Picture {
+    pub cols: usize,
+    pub rows: usize,
+    pub sample_pt: f32,
+    pub luma: Vec<u8>,
+}
+
+impl std::fmt::Debug for Picture {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "Picture({}x{} of {}pt)",
+            self.cols, self.rows, self.sample_pt
+        )
+    }
+}
+
+/// What the frames drew since the last `Tracker::arm`, measured against one region (decision D222).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Drawn {
+    /// Area inside the region that differs from the frame the action began on, in square points.
+    pub inside_now: f32,
+    /// Area inside the region that some frame since changed.
+    pub inside_ever: f32,
+    /// Area outside the region, and outside what was moving by itself, that some frame since changed.
+    pub outside_ever: f32,
+    /// How long ago a frame last changed the region.
+    pub inside_quiet: Duration,
+}
+
 /// What changed in a frame outside the regions that were already moving: the area in square points and the box
 /// around it, as the frame store measures a whole frame.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -171,6 +206,8 @@ struct State {
     run: Vec<u32>,
     frames: std::collections::VecDeque<(u32, usize, Option<[usize; 4]>)>,
     frozen: Option<Frozen>,
+    picture: Option<Arc<Picture>>,
+    armed: Option<(u32, Option<Arc<Picture>>)>,
 }
 
 struct Frozen {
@@ -220,6 +257,7 @@ impl Tracker {
 
     pub fn arm_at(&self, at: Duration) -> Vec<Rect> {
         let mut st = self.lock();
+        st.armed = Some((ms(at), st.picture.clone()));
         st.frozen = st.freeze(ms(at));
         st.frozen
             .as_ref()
@@ -244,6 +282,67 @@ impl Tracker {
                 }
             }
         }
+    }
+
+    /// The picture of the newest frame. The frame store shows it before it observes the frame's changed samples.
+    pub fn show(&self, picture: Arc<Picture>) {
+        let mut st = self.lock();
+        if st.cols != picture.cols || st.rows != picture.rows {
+            st.armed = None;
+        }
+        st.picture = Some(picture);
+    }
+
+    /// What the frames drew in and around `region` since the last `arm`. `None` without a picture from before and
+    /// after, when the screen changed size, or when `region` overlaps what was moving by itself.
+    pub fn drawn(&self, region: Rect) -> Option<Drawn> {
+        self.drawn_at(region, self.now())
+    }
+
+    pub fn drawn_at(&self, region: Rect, at: Duration) -> Option<Drawn> {
+        let st = self.lock();
+        let (since, Some(base)) = st.armed.clone()? else {
+            return None;
+        };
+        let now = st.picture.as_ref()?;
+        let n = st.cols * st.rows;
+        if base.luma.len() != n || now.luma.len() != n || st.last.len() != n {
+            return None;
+        }
+        let mine = Cells::of_rect(st.cols, st.rows, st.sample_pt, region);
+        let ambient = |i: usize| {
+            st.frozen
+                .as_ref()
+                .is_some_and(|f| f.inside.get(i).is_some_and(|&r| r != u16::MAX))
+        };
+        let changed_since = |i: usize| st.last[i] != NEVER && st.last[i] >= since;
+        let (mut inside_now, mut inside_ever, mut outside_ever, mut last) = (0, 0, 0, None);
+        for i in 0..n {
+            if mine.has(i) {
+                if ambient(i) {
+                    return None;
+                }
+                if base.luma[i].abs_diff(now.luma[i]) > CHANGED_LEVELS {
+                    inside_now += 1;
+                }
+                if changed_since(i) {
+                    inside_ever += 1;
+                    last = last.max(Some(st.last[i]));
+                }
+            } else if changed_since(i) && !ambient(i) {
+                outside_ever += 1;
+            }
+        }
+        let sample = st.sample_pt * st.sample_pt;
+        let at = ms(at);
+        Some(Drawn {
+            inside_now: inside_now as f32 * sample,
+            inside_ever: inside_ever as f32 * sample,
+            outside_ever: outside_ever as f32 * sample,
+            inside_quiet: Duration::from_millis(
+                last.map_or(at.saturating_sub(since), |l| at.saturating_sub(l)) as u64,
+            ),
+        })
     }
 
     /// Stops leaving the regions out: a window changed, the screen turned, or the call ended.
@@ -291,6 +390,7 @@ impl State {
                 last: vec![NEVER; n],
                 prev: vec![NEVER; n],
                 run: vec![NEVER; n],
+                picture: self.picture.take(),
                 ..State::default()
             };
         }

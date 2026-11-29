@@ -311,6 +311,7 @@ impl Actor {
             path: Vec::new(),
             typed_into,
             set_refs: Vec::new(),
+            nochange: None,
             unchanged_repeats: None,
             crashed: None,
             animating,

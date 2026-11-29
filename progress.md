@@ -4853,3 +4853,10 @@ Still owed:
 2. **The skeleton** holds the settle 9 of 10 on the emulator, not 10 (D208), and 2 taps in 100 beside a shimmer still take over 2 s (D197 stays open).
 3. **The live page:** light mode on a white app; D209's one-time-code case on a device (the testbed has no code field).
 4. **The first Simulator call's cold start** (126 ms of 314 ms) was not looked at.
+
+## 2026-11-29: `nochange` task 1, a tap that changed nothing says why, on the fake device (branch `v2/nochange`, D222, D223)
+
+- **Changed**: `core::nochange` (the five reasons and their tests), `core::motion` (`Picture`, `Tracker::show`, `Tracker::drawn`: the picture at `arm` and the newest one; `CHANGED_LEVELS` moved here from the frame store), `video::frame_store` (its thumbnail is a `Picture`, shown to the tracker each frame), `core::raw` (`RawNode::drawing` from a new `z` key), the Android agent (`z` = `getDrawingOrder`, omitted when 0), `Actor::explain` after a tap's settle and late-page wait, `ActionResult::nochange`, `show_action` (the reason on the summary line, no screenshot hint). Docs: D222, D223, architecture 4.6, protocol (`nochange`, `z`), reference ("Why a tap changed nothing"), CHANGELOG.
+- **Red** (win-pc, the assignment replaced by `let _ =`; `.context/v2/run-nochange-t1-red.log`): `cargo test --locked -p phonedriver --test all -- nochange::` → `4 passed; 5 failed` (not responding, disabled, covered, pressed, drew).
+- **Green** (`run-nochange-t1-green.log`): `9 passed; 0 failed`; `--lib -- an_unchanged_tap_with_a_reason a_tap_that_redraws` 2 passed; `--test all -- daemon:: ambient:: settle:: actions:: set:: expect::` 306 passed; core 301 + 7, video 20 + 32 (`run-nochange-t1-wide.log`); clippy on the three crates clean.
+- **Not done**: live proof (task 2).

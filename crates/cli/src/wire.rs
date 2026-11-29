@@ -433,6 +433,9 @@ pub struct ActionResult {
     /// The rows a `scroll` with `collect` gathered, in the list's order.
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
     pub rows: Vec<String>,
+    /// Why a tap changed nothing the tree shows, when the device showed it (decision D222).
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub nochange: Option<phonedriver_core::nochange::NoChange>,
     /// The fields a `set` did, in order (decision D147).
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
     pub fields: Vec<FieldResult>,

@@ -697,6 +697,23 @@ The label must equal the control's exactly (case, curly quotes and look-alike ch
 
 Every tap an order makes is in the summary line, marked `(standing orders)`, and with `--json` in `dismissed`. It goes through the approval guard like any tap: a button that spends money or deletes is never tapped by an order, and the call returns the same question as a tap on it. Decisions D150 and D151.
 
+### Why a tap changed nothing
+
+A tap that changed no line of the screen says why when the device shows it, on the summary line, in place of `no change after` or `no element changed`:
+
+```
+$ phonedriver tap 180,230
+ok tapped at 180,230 · no change: @e9 there is disabled
+$ phonedriver tap "Covered"
+ok tapped @e10 "Covered" · no change: covered by @e11 "Cookie notice", which took the tap
+$ phonedriver tap "Canvas"
+ok tapped @e14 "Canvas" · no text change, pixels changed in @e14 (3,136 pt²)
+$ phonedriver tap "Dead"
+ok tapped @e8 "Dead" · no change: the app drew the press and did nothing more
+```
+
+Each reason is one fact: the element says it is disabled; a tappable element drawn in front of it holds the tap's point (Android's drawing order; an overlay that takes no taps lets the tap through and is not named); the pixels inside the element differ from before the tap and nothing else on the screen moved, which is a receipt that a canvas, a map or a toggle drawn without text took the tap; the element drew its press and went back, with nothing else moved; the system says the app is not responding. When none can be shown, the reply and its hint are the ones from before. A tap on a disabled element by its label or ref is still refused before it is sent. With `--json` the reason is `nochange`. Decisions D222 and D223.
+
 ### Screens that keep moving
 
 A video that autoplays, a carousel that rotates, a shimmer and a looping banner never go quiet, and an action on such a screen used to wait its 5 s and answer `not settled`. phonedriver now notes what was already moving by itself when the action began (a stretch of the screen of 4,096 pt² or more that changed again and again for 400 ms) and waits for everything else:

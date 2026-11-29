@@ -133,6 +133,7 @@ type ActionResult = {
   changed: boolean,               // pixels or windows changed, or the diff is not empty
   unchanged_repeats?: number,     // from 3: this same action has settled with no change that many times in a row
   crashed?: {app, what},          // the app that was in front crashed during the action; `what` is the exception and the frame that threw it
+  nochange?: {reason: "disabled", ref: string} | {reason: "covered", by: string, label?: string} | {reason: "drew", ref: string, area_pt2: number} | {reason: "pressed"} | {reason: "not_responding", said: string},  // why a settled tap changed nothing the tree shows, when the tree and the frames show it (D222)
   animating?: {ref?: string, region: Rect}[],  // regions that kept moving by themselves before the action and still moved when it ended: the settle did not wait for them (D153); `ref` is the element that holds the region
   woke?: true,                    // the screen was off and the action woke it first
   unlocked?: true,                // a swipe-only lock screen was swiped away first
@@ -273,6 +274,7 @@ Frames: `u32 big-endian length` + UTF-8 JSON. Requests carry `id`; replies echo 
 | `coll`, `item` | `getCollectionInfo`, `getCollectionItemInfo` | list size and row position ("Row 17 of 1000" without scrolling) |
 | `rd` | `getExtras()` key `AccessibilityNodeInfo.roleDescription` | Compose role description (`Switch`, `Checkbox`, `Radio button`, `Tab`, `Button`, `Image`, `Dropdown list`); omitted when absent |
 | `n` | hidden `getSourceNodeId` via reflection | source id for ref continuity (architecture 4.3); omitted when unavailable |
+| `z` | `getDrawingOrder` (API 24) | where the view is drawn among its siblings, the order touches try them in, last first; omitted when 0 (D222) |
 
 `Element.value` comes from `sd`, else `range`, else editable `text`. `scrollable↓` and friends come from the directional scroll actions; when only `scroll_fwd`/`scroll_back` exist, the axis comes from the collection shape (`cols > rows` means horizontal).
 

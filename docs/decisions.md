@@ -3532,3 +3532,37 @@ The hardware encoder takes 35 ms where the emulator's took 200 to 1,200; the str
 
 **Limits.** A value one step off is reported as set, with the value on its line: 15 of 100 ended one off. The dead zone, the rate and the inset were measured on the iOS 26.5 Simulator's slider only; the Android sliders run on the fakes and were not re-run live. "One step" is one unit of what the slider shows, not the control's own step, which the tree does not give.
 
+
+
+## D222. A tap that changed nothing says why, when the tree shows it (2026-11-29)
+
+**Question.** `ok tapped "Save" · no change` is the reply that costs most: the agent cannot tell a dead button from a disabled one or one under a banner, so it takes a screenshot (about 1,450 tokens) and usually taps again. What can the reply say without guessing?
+
+**Choice.** A settled tap whose reply would be `no change after` or `no element changed` reads the tree once more (`Actor::explain`, `core::nochange::explain`) and prints a reason only when one of these tests holds, in this order:
+- **Not responding**: a node's text ends `isn't responding` or `is not responding` (Android's dialog for an app that does not take input). The reply quotes it.
+- **Disabled**: the element tapped (the one named, or the smallest one under a point) lacks `enabled`. A tap on a disabled element by label or ref is still refused before it is sent (`Error::Disabled`), so this is a tap at a point, or an element that turned disabled between the look and the tap.
+- **Covered**: another node that is visible, enabled and has the tap action holds the tap's point, is drawn in front of the element and is neither its ancestor nor its child, and an element on the screen has its frame (the reply names it). "In front" is the higher window layer, then Android's drawing order among siblings (`getDrawingOrder`, a new `z` key on the wire), which accounts for elevation and is the order a touch tries views in; equal orders fall back to the order of the tree. An overlay without the tap action lets a touch through on Android and is not named.
+- **Drew** and **pressed**: D223.
+
+The reason is a field, `nochange`, rendered on the summary line in place of the words it explains, and the screenshot hint is left out. The other replies are unchanged: no field, no words.
+
+**Why not more.** "The button did nothing" is not a fact the tree gives; a dead button and one whose effect is an invisible network call look the same. A reason that is wrong costs more than none, because the agent stops trying, so each reason must be one test on what the device reported.
+
+**Evidence.** `nochange::` on the fake device (9 tests): with the reason not assigned, 5 failed (`not_responding`, `disabled`, `covered`, `pressed`, `drew`) and 4 passed (a press followed by a change, a cover that takes no taps, pixels changed outside the element too, a tap with nothing to show); all 9 pass with it. `commands::tests::an_unchanged_tap_with_a_reason_says_it_on_the_summary_line_and_drops_the_screenshot_hint` fixes the words.
+
+**Limits.** iOS reports no drawing order, so it never says `covered`. The not-responding text is matched in English. A cover with no element line of its own (pruned) is not named and the reply is as before.
+
+
+## D223. Pixels inside the element count as a receipt, and a press that came back says so (2026-11-29)
+
+**Question.** A canvas toggle, a map pin or a drawing app changes pixels and no text, and the reply said `no element changed`, so the agent took a screenshot to check. The settle already measures each frame against the one before. Can the same measure say what changed, and where?
+
+**Choice.** The motion tracker that every frame stream feeds (D155) keeps the newest frame's thumbnail (`Tracker::show`, one mean luma per 4 by 4 points, the samples the settle compares) and, at `arm`, the one the action began on. `Tracker::drawn(region)` answers, since that arm: the area inside the region that differs from the first picture by more than 12 luma levels now, the area inside it that some frame changed, the area outside it (and outside the ambient regions) that some frame changed, and how long the region has been still. For the element tapped:
+- **drew**: the area that differs now is over 128 pt² (the settle's first-change threshold, just above a caret) and the tree's lines did not change. The reply says `no text change, pixels changed in @e14 (3,100 pt²)`.
+- **pressed**: the area that differs now is at most 128 pt² and the area that changed is over it: the element drew its press and came back. The reply says `no change: the app drew the press and did nothing more`.
+
+Both hold only when the area changed outside the element is at most 128 pt², the element has been still for 250 ms, and no ambient region overlaps it. Otherwise the reply is as before.
+
+**Evidence.** See D222's tests: `a_canvas_that_changes_only_pixels_gives_the_area_as_a_receipt` (10,000 pt²), `a_dead_button_that_draws_its_press_says_...`, `pixels_that_change_outside_the_element_too_give_no_reason`.
+
+**Limits.** The status bar's clock changing during the tap, or a caret blinking beside a bigger change, makes the outside test fail and the reply plain. The threshold of 12 levels is the settle's; an encoder that leaves a region a little different after a press would read as `drew`, which the live run in task 2 measures.

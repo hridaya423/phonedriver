@@ -380,6 +380,9 @@ final class Accessibility {
         if (Build.VERSION.SDK_INT >= 30) {
             putText(o, "sd", n.getStateDescription());
         }
+        if (n.getDrawingOrder() != 0) {
+            Json.put(o, "z", n.getDrawingOrder());
+        }
         Rect b = new Rect();
         n.getBoundsInScreen(b);
         Json.put(o, "b", rect(b));

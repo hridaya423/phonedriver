@@ -1,0 +1,287 @@
+//! Decision D222: a tap that changed nothing the tree shows says why, when the tree and the frames show it, and says
+//! nothing more when they do not.
+
+use crate::fakes::OneDevice;
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use phonedriver::daemon::{Config, Daemon};
+use phonedriver_core::device::FrameRef;
+use phonedriver_core::geometry::{Rect, Scale};
+use phonedriver_core::motion::{Cells, Picture};
+use phonedriver_core::raw::RawTree;
+use phonedriver_core::testing::FakeDevice;
+use serde_json::{Value, json};
+
+const COLS: usize = 90;
+const ROWS: usize = 200;
+const FLAT: u8 = 100;
+
+const DEAD: Rect = Rect {
+    x: 0.0,
+    y: 100.0,
+    w: 360.0,
+    h: 60.0,
+};
+const CANVAS: Rect = Rect {
+    x: 100.0,
+    y: 400.0,
+    w: 100.0,
+    h: 100.0,
+};
+const ELSEWHERE: Rect = Rect {
+    x: 0.0,
+    y: 700.0,
+    w: 360.0,
+    h: 60.0,
+};
+
+fn node(cls: &str, text: &str, b: [i32; 4], f: &str, tap: bool, z: u32) -> String {
+    let text = if text.is_empty() {
+        String::new()
+    } else {
+        format!(r#","text":"{text}""#)
+    };
+    let tap = if tap { r#","a":["tap"]"# } else { "" };
+    format!(
+        r#"{{"p":0,"w":1,"cls":"{cls}"{text},"b":[{},{},{},{}],"f":"{f}"{tap},"z":{z}}}"#,
+        b[0], b[1], b[2], b[3]
+    )
+}
+
+/// The testbed's `nochange` tab: a dead button, a disabled one, one under a tappable cover, one under a cover that
+/// takes no taps, and a canvas.
+fn screen(extra: &[String], system: Option<&str>) -> RawTree {
+    let mut nodes = vec![
+        r#"{"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"}"#.to_string(),
+        node("android.widget.Button", "Dead", [0, 100, 360, 160], "vVe", true, 0),
+        node("android.widget.Button", "Disabled", [0, 200, 360, 260], "vV", false, 1),
+        node("android.widget.Button", "Covered", [0, 300, 360, 360], "vVe", true, 2),
+        node("android.view.View", "Cookie notice", [0, 280, 360, 380], "vVe", true, 3),
+        node("android.widget.Button", "Under glass", [0, 560, 360, 620], "vVe", true, 4),
+        node("android.view.View", "", [0, 540, 360, 640], "vVe", false, 5),
+        r#"{"p":0,"w":1,"cls":"android.view.View","desc":"Canvas","b":[100,400,200,500],"f":"vVe","a":["tap"],"z":6}"#.to_string(),
+    ];
+    nodes.extend(extra.iter().cloned());
+    let mut windows = vec![
+        r#"{"id":1,"type":"application","package":"com.example","bounds":[0,0,360,800],"layer":1}"#
+            .to_string(),
+    ];
+    if let Some(said) = system {
+        windows.push(r#"{"id":2,"type":"application","package":"android","bounds":[20,300,340,500],"layer":2}"#.to_string());
+        let at = nodes.len();
+        nodes.push(
+            r#"{"p":-1,"w":2,"cls":"android.widget.FrameLayout","b":[20,300,340,500],"f":"vVe"}"#
+                .to_string(),
+        );
+        nodes.push(format!(
+            r#"{{"p":{at},"w":2,"cls":"android.widget.TextView","text":"{said}","b":[40,320,320,360],"f":"vVe"}}"#
+        ));
+    }
+    let json = format!(
+        r#"{{"windows":[{}],"nodes":[{}]}}"#,
+        windows.join(","),
+        nodes.join(",")
+    );
+    RawTree::from_android_json(&json, Scale { density: 1.0 }).unwrap()
+}
+
+fn setup(first: RawTree) -> (Arc<Daemon>, Arc<FakeDevice>, tempfile::TempDir) {
+    let fake = Arc::new(FakeDevice::new(vec![first]).with_motion());
+    let home = tempfile::tempdir().unwrap();
+    let d = Daemon::new(
+        Arc::new(OneDevice(fake.clone())),
+        Config {
+            home: home.path().to_path_buf(),
+        },
+    );
+    (d, fake, home)
+}
+
+thread_local! {
+    static SEQ: std::cell::Cell<u64> = const { std::cell::Cell::new(1) };
+}
+
+/// The frame store's part: shows the frame's picture to the tracker, then the samples that changed, then the frame.
+fn frame(fake: &FakeDevice, painted: &[(Rect, u8)], previous: &[(Rect, u8)]) {
+    let paint = |list: &[(Rect, u8)]| {
+        let mut luma = vec![FLAT; COLS * ROWS];
+        for (r, level) in list {
+            let cells = Cells::of_rect(COLS, ROWS, 4.0, *r);
+            for (i, l) in luma.iter_mut().enumerate() {
+                if cells.get(i % COLS, i / COLS) {
+                    *l = *level;
+                }
+            }
+        }
+        luma
+    };
+    let (now, before) = (paint(painted), paint(previous));
+    let mut cells = Cells::new(COLS, ROWS, 4.0);
+    for (i, (a, b)) in now.iter().zip(&before).enumerate() {
+        if a.abs_diff(*b) > 12 {
+            cells.set(i % COLS, i / COLS);
+        }
+    }
+    let area = cells.count() as f32 * 16.0;
+    let tracker = fake.tracker().unwrap();
+    tracker.show(Arc::new(Picture {
+        cols: COLS,
+        rows: ROWS,
+        sample_pt: 4.0,
+        luma: now,
+    }));
+    tracker.observe(&cells);
+    fake.push_frame(FrameRef {
+        seq: SEQ.with(|n| n.replace(n.get() + 1)),
+        changed_area_pt2: area,
+        changed_box: (area > 0.0).then(|| {
+            painted
+                .iter()
+                .chain(previous)
+                .map(|(r, _)| *r)
+                .reduce(|a, b| a.union(b))
+                .unwrap()
+        }),
+    });
+}
+
+/// Frames `after` ms into the action: `steps` pictures 33 ms apart, each against the one before.
+fn draws(fake: &Arc<FakeDevice>, after: u64, steps: Vec<Vec<(Rect, u8)>>, next: Option<RawTree>) {
+    let fake = fake.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(after)).await;
+        if let Some(next) = next {
+            fake.set_tree(next);
+        }
+        let mut previous: Vec<(Rect, u8)> = Vec::new();
+        for step in steps {
+            frame(&fake, &step, &previous);
+            previous = step;
+            tokio::time::sleep(Duration::from_millis(33)).await;
+        }
+    });
+}
+
+async fn started(d: &Daemon, fake: &FakeDevice) {
+    frame(fake, &[], &[]);
+    frame(fake, &[], &[]);
+    d.call("default", "snapshot", json!({})).await.unwrap();
+}
+
+async fn tap(d: &Daemon, target: Value) -> Value {
+    d.call(
+        "default",
+        "act",
+        json!({"action": {"kind": "tap", "target": target}}),
+    )
+    .await
+    .unwrap_or_else(|e| panic!("act failed: {e:?}"))
+}
+
+fn press(region: Rect) -> Vec<Vec<(Rect, u8)>> {
+    vec![
+        vec![(region, 140)],
+        vec![(region, 180)],
+        vec![(region, 140)],
+        vec![],
+    ]
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_dead_button_that_draws_its_press_says_the_app_drew_the_press_and_nothing_more() {
+    let (d, fake, _home) = setup(screen(&[], None));
+    started(&d, &fake).await;
+    draws(&fake, 30, press(DEAD), None);
+    let r = tap(&d, json!({"text": "Dead"})).await;
+    assert_eq!(r["nochange"], json!({"reason": "pressed"}), "{r}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_pressed_button_that_then_changes_the_screen_has_no_reason() {
+    let (d, fake, _home) = setup(screen(&[], None));
+    started(&d, &fake).await;
+    let done = node(
+        "android.widget.TextView",
+        "Saved",
+        [0, 700, 360, 760],
+        "vVe",
+        false,
+        9,
+    );
+    draws(&fake, 30, press(DEAD), Some(screen(&[done], None)));
+    let r = tap(&d, json!({"text": "Dead"})).await;
+    assert!(r.get("nochange").is_none(), "{r}");
+    assert!(
+        r["observation"]["text"].as_str().unwrap().contains("Saved"),
+        "{r}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_tap_at_a_disabled_button_says_it_is_disabled() {
+    let (d, fake, _home) = setup(screen(&[], None));
+    started(&d, &fake).await;
+    let r = tap(&d, json!({"point": {"x": 180.0, "y": 230.0}})).await;
+    assert_eq!(r["nochange"]["reason"], "disabled", "{r}");
+    assert!(r["nochange"]["ref"].is_string(), "{r}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_button_under_a_tappable_cover_names_the_cover() {
+    let (d, fake, _home) = setup(screen(&[], None));
+    started(&d, &fake).await;
+    let r = tap(&d, json!({"text": "Covered"})).await;
+    assert_eq!(r["nochange"]["reason"], "covered", "{r}");
+    assert_eq!(r["nochange"]["label"], "Cookie notice", "{r}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_button_under_a_cover_that_takes_no_taps_is_not_covered() {
+    let (d, fake, _home) = setup(screen(&[], None));
+    started(&d, &fake).await;
+    let r = tap(&d, json!({"text": "Under glass"})).await;
+    assert!(r.get("nochange").is_none(), "{r}");
+    assert_eq!(r["changed"], false, "{r}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_canvas_that_changes_only_pixels_gives_the_area_as_a_receipt() {
+    let (d, fake, _home) = setup(screen(&[], None));
+    started(&d, &fake).await;
+    draws(&fake, 30, vec![vec![(CANVAS, 200)]], None);
+    let r = tap(&d, json!({"text": "Canvas"})).await;
+    assert_eq!(r["nochange"]["reason"], "drew", "{r}");
+    assert_eq!(r["nochange"]["area_pt2"], 10_000.0, "{r}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn pixels_that_change_outside_the_element_too_give_no_reason() {
+    let (d, fake, _home) = setup(screen(&[], None));
+    started(&d, &fake).await;
+    draws(&fake, 30, vec![vec![(CANVAS, 200), (ELSEWHERE, 200)]], None);
+    let r = tap(&d, json!({"text": "Canvas"})).await;
+    assert!(r.get("nochange").is_none(), "{r}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_tap_while_the_system_says_the_app_is_not_responding_quotes_it() {
+    let (d, fake, _home) = setup(screen(&[], Some("Testbed isn't responding")));
+    started(&d, &fake).await;
+    let r = tap(&d, json!({"text": "Dead"})).await;
+    assert_eq!(
+        r["nochange"],
+        json!({"reason": "not_responding", "said": "Testbed isn't responding"}),
+        "{r}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_tap_with_nothing_to_show_keeps_the_reply_it_had() {
+    let (d, fake, _home) = setup(screen(&[], None));
+    started(&d, &fake).await;
+    let r = tap(&d, json!({"text": "Dead"})).await;
+    assert!(r.get("nochange").is_none(), "{r}");
+    assert_eq!(r["changed"], false, "{r}");
+}
