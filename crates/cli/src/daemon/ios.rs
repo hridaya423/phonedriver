@@ -79,6 +79,7 @@ pub struct SimSource {
 impl SimSource {
     /// `home` holds the runner build and its logs.
     pub fn new(home: PathBuf) -> SimSource {
+        phonedriver_ios::simulator::keep_forks_in(home.join("sims"));
         SimSource {
             home,
             listed: Arc::default(),
@@ -253,10 +254,11 @@ impl SimSource {
     /// Clones, points each copy at its own apps, boots them together and checks they run their own apps. The system
     /// of the source.
     async fn make(udid: &str, names: &[String], made: &mut Vec<String>) -> Result<String, Error> {
-        let devices = std::path::PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
-            .join("Library/Developer/CoreSimulator/Devices");
+        let devices = phonedriver_ios::simulator::fork_set().ok_or_else(|| Error::Transport {
+            detail: "this daemon has no folder for forks".into(),
+        })?;
         for name in names {
-            let new = simfork::clone(udid, name).await?;
+            let new = simfork::clone(udid, name, &devices).await?;
             made.push(new.clone());
             simfork::repoint(&devices, udid, &new)?;
         }

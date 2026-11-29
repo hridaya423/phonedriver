@@ -201,3 +201,58 @@ struct NavLevel: View {
         .onAppear { Log.event("nav", ["level": level]) }
     }
 }
+
+/// Five icon buttons with no label at all: SwiftUI names an SF Symbol after itself ("Share"), so the image is hidden
+/// from accessibility and the button's label is empty, as an app that never labeled its toolbar would leave it.
+struct IconsScreen: View {
+    private let icons = [
+        ("share", "square.and.arrow.up"), ("edit", "pencil"), ("delete", "trash"), ("camera", "camera"),
+        ("crop", "crop"),
+    ]
+
+    var body: some View {
+        VStack(spacing: 24) {
+            Text("Icons")
+            HStack(spacing: 8) {
+                ForEach(icons, id: \.0) { name, symbol in
+                    Button {
+                        Log.event("icon", ["name": name])
+                    } label: {
+                        Image(systemName: symbol).font(.title2).frame(width: 44, height: 44).accessibilityHidden(true)
+                    }
+                    .accessibilityLabel(Text(verbatim: ""))
+                }
+            }
+        }
+        .padding()
+    }
+}
+
+/// Stripes that move without end across a 360 by 240 point stage, a button beside it and an opaque one drawn over
+/// it, as the Android testbed's `loop` tab: what an action does on a screen that never goes quiet.
+struct LoopScreen: View {
+    var body: some View {
+        VStack(spacing: 16) {
+            Button("Beside") { Log.event("click", ["id": "beside"]) }
+            ZStack {
+                TimelineView(.animation) { context in
+                    Canvas { canvas, size in
+                        let shift = CGFloat(context.date.timeIntervalSinceReferenceDate * 120)
+                            .truncatingRemainder(dividingBy: 40)
+                        var x = -40 + shift
+                        while x < size.width {
+                            canvas.fill(Path(CGRect(x: x, y: 0, width: 20, height: size.height)), with: .color(.orange))
+                            x += 40
+                        }
+                    }
+                }
+                .accessibilityHidden(true)
+                Button("Inside") { Log.event("click", ["id": "inside"]) }
+                    .frame(width: 140, height: 56)
+                    .background(Color.white)
+            }
+            .frame(width: 360, height: 240)
+        }
+        .padding()
+    }
+}

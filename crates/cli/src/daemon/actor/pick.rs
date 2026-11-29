@@ -720,6 +720,10 @@ impl Actor {
                     "the button that confirms the picker left the screen while the picker was set",
                 ));
             };
+            // The screen the last turn of a wheel settled on can show the wheel a row before where it stopped: on the
+            // iOS 26.5 Simulator `set` replied `"24" → "2"` for a wheel that stopped at 1. This read came after the
+            // wheels were read as set, so it is the screen the reply describes.
+            s.set_last(Some(now));
             left.summary = format!(
                 "{}, then set the picker to {want} · it shows no button that confirms it: if it needs one, tap it",
                 left.summary

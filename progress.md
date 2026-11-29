@@ -4649,3 +4649,48 @@ Device as in the entry above. Each command is `phonedriver --device ios:00008110
 - **On the cause**: the tunnel's TCP runs inside the daemon (jktcp); a dropped stream is closed with the daemon alive, but a stopped daemon closes nothing on the phone's side. The daemon I stopped at 09:35 had closed its accessibility session on the 90 s idle timer first, so that alone does not explain this silence. Not settled.
 - **Task 3, what the code shows**: a tap by ref reads the tree in `resolve` (`fresh`), during the settle (`settle_reading` probes), in `report` when no probe is kept, and again in `stabilize` after a change. The settle loop drops a read still in flight when the screen goes quiet; on this tier a dropped read leaves the session mid-message, and the next read opens a new session (D182). That reopen is a likely part of `resolve`'s 599 ms median against a 124 ms read, but it was not measured, so nothing was changed.
 - **Whole run** (Mac mini, `cargo test --locked --no-fail-fast -p phonedriver -p phonedriver-ios -p phonedriver-video`): `243 passed; 1 ignored`, `806 passed; 80 ignored`, `197 passed`, `5 passed; 31 ignored`, `20 passed`, `33 passed`, 0 failed. `cargo clippy --locked -p phonedriver -p phonedriver-ios -p phonedriver-video --all-targets -- -D warnings` clean; `cargo fmt --all --check` clean. The mini had 4.5 GB free after it.
+
+## 2026-11-29: `iosproof3` task 1, forks out of the person's device list (branch `v2/iosproof3`, D191)
+
+- **Changed**: `ios/simulator.rs` (`keep_forks_in`, `fork_set`, `set_of`, `simctl_args`, `xcrun_simctl`, `in_every_set`, `devices_holding`; every `simctl` run goes through `xcrun_simctl`, listings read both sets), `simfork.rs` (`clone` into a set, `entries` of both sets), `simio.rs` and `ios-runner/SimIO/simio.m` (`SIMIO_DEVICE_SET`, `deviceSetWithPath:error:`), `runner.rs` (`-DVTSimulatorSetLocation=<set>` on `xcodebuild test-without-building`), `device.rs` (the recorder and the photo library's listing), `cli/daemon/ios.rs` (`SimSource::new` keeps forks in `<home>/sims`). Docs: D191, D159 amended, reference `fork`, CHANGELOG.
+- **What blocked it before, and what lifts it** (mini, Xcode 27): `xcodebuild test-without-building -destination id=<private-set udid>` → `xcodebuild: error: Unable to find a device matching the provided destination specifier` (also with `DVTSimulatorSetLocation` in the environment, and with `CFFIXED_USER_HOME`). `strings IDEiOSSupportCore` shows `DVTSimulatorSetLocation` beside `Creating/fetching temporary SimDeviceSet at: %@`; with `-DVTSimulatorSetLocation=<set>` on the command line the runner said `PhonedriverRunner listening on 127.0.0.1:27753` 3 s after the start. A one-run `defaults write` also worked (deleted 8 s later; checked absent after).
+- **Red** (mini, `cargo test --locked -p phonedriver-ios --lib -- simulator::tests::a_simulator_of_the_fork_set`, the `--set` push replaced by `let _ = set`): `left: ["simctl", "spawn", "688EE47D-...", "launchctl", "list"]`, `right: ["simctl", "--set", "/var/folders/.../.tmpf6tq77", "spawn", ...]`. **Green**: `-- simulator:: simfork::` 23 passed. (A sync restores a file with its older mtime, so cargo kept the broken build until the file was touched.)
+- **Live** (mini, `pd-v2-iosproof3`, iPhone 17, iOS 26.5, testbed installed; `.context/v2/run-iosproof3-forklive.log`): `fork sim:22857719-... -n 2 --stop` → `ok forked pd-v2-iosproof3 into 2 · 44.1 s`; `xcrun simctl list devices` diffed against the listing before: `no change` while the forks ran and after `fork rm --all` (`ok removed 2 forks`); `simctl --set .home/sims list devices` held both forks, then 0. Fork 1 `tap "B1"` → log `{"ev":"tap","id":"b1","t":1795947398173}` only; fork 2 `tap "B2"` → `{"ev":"tap","id":"b2",...}` only (simio). With `PHONEDRIVER_SIM_RUNNER=1` (`run-iosproof3-forkrunner.log`): a third fork's `tap "B3"` logged `{"ev":"tap","id":"b3"}`, its `xcodebuild` carried `DVTSimulatorSetLocation=/Users/.../.home/sims`, default set `no change` after.
+- **Not done**: a fork of a fork was not tried live (it clones within `<home>/sims`).
+
+## 2026-11-29: `iosproof3` task 2, the icon strip and `wait human` on iOS (D200)
+
+- **Changed**: testbed `IconsScreen` (`-tab icons`, five buttons, image hidden, label empty, each logs `{"ev":"icon","name":...}`); D200, D163's and D165's limits, CHANGELOG. No product code: both features held.
+- **Strip** (mini, `pd-v2-iosproof3`, iPhone 17, iOS 26.5; `.context/v2/run-iosproof3-icons.log`, pictures in `.context/v2/iosproof3-shots/`): `snapshot` → `@e2 button` … `@e6 button` and `hint: 5 controls with no label`; `screenshot --unlabeled` → `ok 5 unlabeled controls · 370x126 px`, `e2 e3 e4 e5 e6`; looked at the strip and `--marks`: 5 of 5 refs agree (share e2, pencil e3, trash e4, camera e5, crop e6), tab bar not in the strip. `tap @e3`, `tap @e6` → `{"ev":"icon","name":"edit"}`, `{"ev":"icon","name":"crop"}`.
+- **wait human** (`run-iosproof3-human.log`): person = a second simio helper in touch mode (`/tmp/pd3-person.py`); `wait 'human:sign in to the bank app' --until gone:Password --timeout 90000` → `ok a person finished · 10s · new screen` and the list's rows; testbed: password `length` 1 → 8, `{"ev":"tab","name":"list"}`; the eight letters: 0 matches in the run's output, `grep -rl` over `.home` empty.
+- **No red test**: nothing failed, so there was nothing to fix; the live runs are the test. Not run: the quiet rule without `--until`, a notification.
+
+| Feature | Held on iOS | Testbed log / reply | Fixed here |
+|---|---|---|---|
+| Forks in `<home>/sims` (simio) | yes after fix | `{"ev":"tap","id":"b1"}` in fork 1 only, `b2` in fork 2 only; default set unchanged | `--set` on every `simctl`, simio's set (D191) |
+| Forks in `<home>/sims` (runner) | yes after fix | `{"ev":"tap","id":"b3"}` | `-DVTSimulatorSetLocation` (D191) |
+| Icon strip | yes | `ok 5 unlabeled controls · 370x126 px`; `{"ev":"icon","name":"edit"}`, `crop` | testbed screen only |
+| `wait human --until` | yes | `ok a person finished · 10s`; `length` 1 → 8, `tab list`; secret in no reply or file | |
+
+## 2026-11-29: `iosproof3` task 3, settle beside a looping animation on the Simulator (D201)
+
+- **Changed**: testbed `LoopScreen` (`-tab loop`: stripes moving across 360x240 pt, `Beside` above, opaque `Inside` over them, each logs `{"ev":"click","id":...}`); D201, D153's paragraph on devices that poll, CHANGELOG. No product code.
+- **Measured** (mini, `pd-v2-iosproof3`; load average 6.6 / 46 / 37 from another agent's build, not benchmark numbers; `.context/v2/run-iosproof3-loop.log`): `tap Beside` x20 median 966 ms, worst 999, `settled: true` 20/20, `animating` named 20/20 (`animating: 16,320 372x252`); `tap Inside` x10 median 852 ms, worst 972, settled 10/10; testbed logged `beside` 21 (one extra tap before the series), `inside` 10. `snapshot` on the screen: `not settled after 2002ms` (no mask there, by design).
+- **Why it holds**: simio follows the screen buffer on every Simulator (`IosDevice::connect`), so the frames are dense enough for `Tracker::freeze`; D153's "the iOS Simulator polls every 500 ms" was the runner's poller, which now only keeps the screen awake while simio follows.
+- **Not done**: a run with the mask off on the Simulator for the before number; the polled case (a Simulator simio cannot follow, a physical iPhone) is unchanged.
+
+| Feature | Held on iOS | Testbed log / reply | Fixed here |
+|---|---|---|---|
+| Settle beside a loop | yes | 20/20 `settled: true`, median 966 ms, `animating:` named | testbed screen only |
+
+## 2026-11-29: `iosproof3` small fix, the change line after date wheels (D189)
+
+- **Changed**: `actor/pick.rs` (`pick`: a picker with no confirm button keeps the read taken after the wheels were set as the session's screen); `tests/pickers.rs` (`World::passing`, `Phone.turning`: the reads of a wheel's touch show it a row before its stop; the test `the_reply_after_wheels_shows_where_they_stopped_and_not_a_row_they_passed`, a `set` of `Time wheel=19:45`); D189's limits, CHANGELOG.
+- **Live repro before** (mini, testbed `form`, `.context/v2/run-iosproof3-wheel.log`): 4 of 4 `set Birthday=...` replied with the passing row (`~ @e54 slider "24" → "2"`, `"1" → "23"`) while a fresh `snapshot` said `1`/`24` and the testbed logged `1990-05-01`/`2001-12-24`.
+- **Red** (mini, `-- pickers::the_reply_after`, with the fake's turning reads at 5): `"text":"~ @e3 slider \"9 o’clock\" → \"19 o’clock\"\n~ @e4 slider \"05 minutes\" → \"46 minutes\""` (the wheel stopped at 45). With 1 to 3 turning reads the fake's settle used them up and the test passed without the fix. **Green**: `-- pickers:: set::` 49 passed.
+- **Live after** (`run-iosproof3-wheel-stack.log`, daemon restarted): 4 of 4 change lines end at the stop (`"1" → "24"`, `"24" → "1"`), matching the snapshot and the testbed log.
+- **My mistake on the way**: two live reruns went to the daemon left running from the build before, so they showed the old reply; a re-read loop added on that evidence was removed. Scripts now run `daemon stop` first.
+
+## 2026-11-29: `iosproof3` check, does the daemon still need `DAEMON_STACK` on the Simulator
+
+- Built with `.thread_stack_size(DAEMON_STACK)` removed (tokio's default 2 MiB workers; `warning: constant DAEMON_STACK is never used`), daemon restarted before each run, testbed `form`, `set Date=<d1> Birthday=<d2>` five times with alternating dates: `run 1..5 exit 0: ok set 2 fields · new screen`, the testbed logged 14 to 20 `form` lines each run, no overflow, nothing about a stack in `daemon.log`. Debug build, mini. The constant stays (the iPhone's XPC case was not checked); no commit for this check.

@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 use phonedriver_core::error::Error;
 use serde_json::Value;
 
-use crate::simulator::{Result, simctl};
+use crate::simulator::{Result, in_every_set, simctl};
 
 const SHUTDOWN_WAIT: Duration = Duration::from_secs(60);
 
@@ -58,8 +58,13 @@ pub fn parse_all(json: &str) -> Result<Vec<Entry>> {
     Ok(out)
 }
 
+/// The devices of the default set, then those of the fork set.
 pub async fn entries() -> Result<Vec<Entry>> {
-    parse_all(&simctl(&["list", "devices", "-j"]).await?)
+    let mut all = Vec::new();
+    for out in in_every_set(&["list", "devices", "-j"]).await? {
+        all.extend(parse_all(&out)?);
+    }
+    Ok(all)
 }
 
 pub async fn entry(udid: &str) -> Result<Option<Entry>> {
@@ -88,10 +93,14 @@ pub async fn shut_down(udid: &str) -> Result<()> {
     }
 }
 
-/// A copy-on-write copy of the shut-down device `udid`, called `name`, in the default device set (the runner's
-/// `xcodebuild` finds no device in another set). Its new id.
-pub async fn clone(udid: &str, name: &str) -> Result<String> {
-    Ok(simctl(&["clone", udid, name]).await?.trim().to_string())
+/// A copy-on-write copy of the shut-down device `udid`, called `name`, in the device set `set`. Its new id.
+pub async fn clone(udid: &str, name: &str, set: &std::path::Path) -> Result<String> {
+    std::fs::create_dir_all(set).map_err(io)?;
+    let set = set.to_string_lossy();
+    Ok(simctl(&["clone", udid, name, &set])
+        .await?
+        .trim()
+        .to_string())
 }
 
 /// The files of a Simulator's data that name where its apps live, as absolute paths holding the device's id. `simctl
@@ -102,7 +111,7 @@ const PATH_FILES: [&str; 2] = ["var/db/lsd", "var/run/launchd_bootstrap.plist"];
 
 /// Points the copy `new` of `source` at its own apps: in every file of `PATH_FILES` (a folder is read one level
 /// deep), the source's id is replaced by the copy's. Both ids are 36 characters, so no offset in a binary store moves.
-/// `devices` is the folder that holds a device's folder: `~/Library/Developer/CoreSimulator/Devices`.
+/// `devices` is the device set that holds the copy's folder.
 pub fn repoint(devices: &std::path::Path, source: &str, new: &str) -> Result<usize> {
     let (from, to) = (source.as_bytes(), new.as_bytes());
     if from.len() != to.len() {
