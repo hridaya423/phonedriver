@@ -1962,6 +1962,33 @@ async fn type_into_a_field_with_text_replaces_it_and_append_keeps_it() {
     assert_eq!(fake.calls()[1], Call::Text(TextInput::Paste("cd".into())));
 }
 
+/// Settings' search field on the test iPhone (13 Pro Max, iOS 27.0.1) draws a Dictate button 17 points wide at its
+/// right edge. The tap that puts the caret at the end before the old text is deleted landed on it, dictation started,
+/// and the paste after it did not land; a tap 4 points left of the drawn button started it too.
+#[tokio::test(start_paused = true)]
+async fn the_tap_that_puts_the_caret_at_the_end_misses_a_button_inside_the_field() {
+    let tree = |value: &str| {
+        let json = format!(
+            r#"{{"windows":[{{"id":1,"type":"application","package":"com.example","bounds":[0,0,360,800]}}],"nodes":[
+            {{"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"}},
+            {{"p":0,"w":1,"cls":"android.widget.EditText","text":"{value}","desc":"Field","b":[0,100,360,160],"f":"vVeEF","a":["tap","set_text"]}},
+            {{"p":0,"w":1,"cls":"android.widget.Button","desc":"Dictate","b":[315,115,333,145],"f":"vVe","a":["tap"]}}]}}"#
+        );
+        RawTree::from_android_json(&json, Scale { density: 1.0 }).unwrap()
+    };
+    let (source, fake) = FakeSource::of(
+        FakeDevice::new(vec![tree("ab"), tree("ab"), tree("cd")]).lacking(Capabilities::TEXT_SET),
+    );
+    let (d, _home) = daemon(source);
+    ok(&d, "default", "snapshot", json!({})).await;
+    ok(&d, "default", "act", type_params("cd", false)).await;
+    let Some(Call::Gesture(g)) = fake.calls().into_iter().next() else {
+        panic!("{:?}", fake.calls());
+    };
+    let at = g.fingers[0][0].at;
+    assert!(at.x < 324.0 - 22.0 && at.x > 200.0, "{at:?}");
+}
+
 #[tokio::test(start_paused = true)]
 async fn typed_text_settles_in_under_a_tap_s_first_change_wait() {
     let (source, _) = FakeSource::with(vec![
