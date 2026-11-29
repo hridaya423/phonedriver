@@ -4,6 +4,7 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 ## Unreleased
 
+- **`set` on date wheels reports where the wheels stopped** (D189): the change line no longer shows a row the wheel passed on its last turn (`"24" → "2"` for a wheel that stopped at 1).
 - **Actions beside a looping animation settle on the iOS Simulator** (D201): proven live, 20 of 20 taps beside moving stripes settled in a median 966 ms and named the stripes in `animating:`; the iOS testbed gains a `loop` screen.
 - **The strip of unlabeled controls and `wait human` on the iOS Simulator** (D200): proven live with no change; the iOS testbed gains an `icons` screen of five unlabeled buttons.
 - **Forks stay out of your Simulator list** (D191): `fork` makes its copies in `sims` under the phonedriver home instead of Xcode's default device set, so `phonedriver fork "iPhone 17" -n 4` no longer adds four devices to Xcode and `simctl list`. The runner and simio both work there.

@@ -4652,3 +4652,15 @@ Device as in the entry above. Each command is `phonedriver --device ios:00008110
 | Feature | Held on iOS | Testbed log / reply | Fixed here |
 |---|---|---|---|
 | Settle beside a loop | yes | 20/20 `settled: true`, median 966 ms, `animating:` named | testbed screen only |
+
+## 2026-11-29: `iosproof3` small fix, the change line after date wheels (D189)
+
+- **Changed**: `actor/pick.rs` (`pick`: a picker with no confirm button keeps the read taken after the wheels were set as the session's screen); `tests/pickers.rs` (`World::passing`, `Phone.turning`: the reads of a wheel's touch show it a row before its stop; the test `the_reply_after_wheels_shows_where_they_stopped_and_not_a_row_they_passed`, a `set` of `Time wheel=19:45`); D189's limits, CHANGELOG.
+- **Live repro before** (mini, testbed `form`, `.context/v2/run-iosproof3-wheel.log`): 4 of 4 `set Birthday=...` replied with the passing row (`~ @e54 slider "24" → "2"`, `"1" → "23"`) while a fresh `snapshot` said `1`/`24` and the testbed logged `1990-05-01`/`2001-12-24`.
+- **Red** (mini, `-- pickers::the_reply_after`, with the fake's turning reads at 5): `"text":"~ @e3 slider \"9 o’clock\" → \"19 o’clock\"\n~ @e4 slider \"05 minutes\" → \"46 minutes\""` (the wheel stopped at 45). With 1 to 3 turning reads the fake's settle used them up and the test passed without the fix. **Green**: `-- pickers:: set::` 49 passed.
+- **Live after** (`run-iosproof3-wheel-stack.log`, daemon restarted): 4 of 4 change lines end at the stop (`"1" → "24"`, `"24" → "1"`), matching the snapshot and the testbed log.
+- **My mistake on the way**: two live reruns went to the daemon left running from the build before, so they showed the old reply; a re-read loop added on that evidence was removed. Scripts now run `daemon stop` first.
+
+## 2026-11-29: `iosproof3` check, does the daemon still need `DAEMON_STACK` on the Simulator
+
+- Built with `.thread_stack_size(DAEMON_STACK)` removed (tokio's default 2 MiB workers; `warning: constant DAEMON_STACK is never used`), daemon restarted before each run, testbed `form`, `set Date=<d1> Birthday=<d2>` five times with alternating dates: `run 1..5 exit 0: ok set 2 fields · new screen`, the testbed logged 14 to 20 `form` lines each run, no overflow, nothing about a stack in `daemon.log`. Debug build, mini. The constant stays (the iPhone's XPC case was not checked); no commit for this check.

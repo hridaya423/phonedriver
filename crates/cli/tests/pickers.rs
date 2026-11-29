@@ -134,6 +134,12 @@ trait World: Send + 'static {
     }
     fn text(&mut self, _text: &str) {}
     fn drag(&mut self, _from: Point, _to: Point) {}
+    /// What the reads of the action that touched a wheel show while it is still turning (the fake's settle and
+    /// observation take five), as on the iOS 26.5 Simulator, where the reply showed `"24" → "2"` and the wheel
+    /// stopped at 1.
+    fn passing(&mut self) -> Option<RawTree> {
+        None
+    }
 }
 
 struct Rig<W> {
@@ -155,6 +161,13 @@ fn picker<W: World>(world: W) -> Rig<W> {
         let mut world = w.lock().unwrap();
         if (from.x - to.x).hypot(from.y - to.y) < 4.0 && world.touch(from) {
             log.lock().unwrap().push("wheel".into());
+            if let Some(turning) = world.passing() {
+                return Some(
+                    std::iter::repeat_n(turning, 5)
+                        .chain([world.tree()])
+                        .collect(),
+                );
+            }
         } else if (from.x - to.x).hypot(from.y - to.y) < 4.0 {
             let hit = world.draw().into_iter().rev().find(|n| {
                 n.tap
@@ -1446,6 +1459,9 @@ struct Phone {
     tabbar: bool,
     lift: f32,
     stuck: bool,
+    /// The first read after a wheel's touch shows the wheel a row before where it stops, as a turning one does.
+    turning: bool,
+    moved: Option<(&'static str, i32)>,
 }
 
 impl Phone {
@@ -1461,6 +1477,22 @@ impl Phone {
             tabbar: false,
             lift: 0.0,
             stuck: false,
+            turning: false,
+            moved: None,
+        }
+    }
+
+    fn step(&mut self, key: &str, rows: i32) {
+        let step = |n: u32, span: u32| (n as i32 + rows).rem_euclid(span as i32) as u32;
+        match key {
+            "year" => self.shown.0 += rows,
+            "month" => self.shown.1 = step(self.shown.1 - 1, 12) + 1,
+            "hour" if self.halves => {
+                self.time.0 = self.time.0 / 12 * 12 + step(self.time.0 % 12, 12);
+            }
+            "hour" => self.time.0 = step(self.time.0, 24),
+            "minute" => self.time.1 = step(self.time.1, 60),
+            _ => self.time.0 = (self.time.0 % 12) + if rows > 0 { 12 } else { 0 },
         }
     }
 
@@ -1613,18 +1645,18 @@ impl World for Phone {
             .min_by(|a, b| (a.1 - dy.abs()).abs().total_cmp(&(b.1 - dy.abs()).abs()))
             .map_or(0, |(k, _)| k as i32)
             * dy.signum() as i32;
-        let step = |n: u32, span: u32| (n as i32 + rows).rem_euclid(span as i32) as u32;
-        match key {
-            "year" => self.shown.0 += rows,
-            "month" => self.shown.1 = step(self.shown.1 - 1, 12) + 1,
-            "hour" if self.halves => {
-                self.time.0 = self.time.0 / 12 * 12 + step(self.time.0 % 12, 12);
-            }
-            "hour" => self.time.0 = step(self.time.0, 24),
-            "minute" => self.time.1 = step(self.time.1, 60),
-            _ => self.time.0 = (self.time.0 % 12) + if rows > 0 { 12 } else { 0 },
-        }
+        self.moved = Some((key, rows.signum()));
+        self.step(key, rows);
         true
+    }
+
+    fn passing(&mut self) -> Option<RawTree> {
+        let (key, back) = self.moved.filter(|_| self.turning)?;
+        let (shown, time) = (self.shown, self.time);
+        self.step(key, -back);
+        let tree = self.tree();
+        (self.shown, self.time) = (shown, time);
+        Some(tree)
     }
 
     fn tap(&mut self, key: &str) {
@@ -1725,4 +1757,22 @@ async fn an_iphones_time_wheels_are_stepped_a_row_at_a_time_the_short_way_round(
             "{r}"
         );
     }
+}
+
+#[tokio::test]
+async fn the_reply_after_wheels_shows_where_they_stopped_and_not_a_row_they_passed() {
+    let mut phone = Phone::new(english_names(), false);
+    phone.turning = true;
+    let rig = picker(phone);
+    rig.daemon.call("s", "snapshot", json!({})).await.unwrap();
+    let set =
+        json!({"kind": "set", "fields": [{"field": {"text": "Time wheel"}, "value": "19:45"}]});
+    let r = rig
+        .daemon
+        .call("s", "act", json!({"action": set}))
+        .await
+        .unwrap();
+    assert_eq!(rig.world.lock().unwrap().time, (19, 45), "{r}");
+    let shown = r["observation"]["text"].as_str().unwrap_or_default();
+    assert!(shown.contains("→ \"45 minutes\""), "{shown}");
 }
