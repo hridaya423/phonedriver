@@ -189,6 +189,7 @@ fn took(since: Instant) -> String {
 fn kind(id: &str) -> &'static str {
     match id.split_once(':').map(|(p, _)| p) {
         Some("sim") => "Simulator",
+        Some("avd") => "emulator",
         Some("android") if id.starts_with("android:emulator-") => "emulator",
         _ => "phone",
     }
@@ -226,7 +227,7 @@ pub async fn sequence(
     let started = Instant::now();
     let mut out = Out { term };
     out.line(&format!("phonedriver {VERSION}"));
-    let listed = match devices(client).await {
+    let mut listed = match devices(client).await {
         Ok(l) => l,
         Err(e) => {
             out.mark(
@@ -237,8 +238,15 @@ pub async fn sequence(
             return e.exit_code();
         }
     };
-    let mut quiet = !listed.is_empty();
-    if listed.is_empty() {
+    let named = |l: &[DeviceEntry]| match device {
+        Some(want) => l
+            .iter()
+            .find(|d| crate::daemon::named(want, &d.id, &d.model))
+            .cloned(),
+        None => l.first().cloned(),
+    };
+    let mut quiet = named(&listed).is_some();
+    if !quiet {
         let tools = machine.tools().await;
         let xcode = tools
             .iter()
@@ -284,26 +292,30 @@ pub async fn sequence(
             }
         }
     }
-    let mut listed = listed;
-    let named = |l: &[DeviceEntry]| match device {
-        Some(want) => l
-            .iter()
-            .find(|d| crate::daemon::named(want, &d.id, &d.model))
-            .cloned(),
-        None => l.first().cloned(),
-    };
-    if named(&listed).is_none() {
-        quiet = false;
+    let mut found = named(&listed);
+    if found.is_none() {
         match boot(client, &mut out, device).await {
-            Ok(Some(l)) => listed = l,
+            Ok(Some((id, l))) => {
+                found = l.iter().find(|d| d.id == id).cloned();
+                listed = l;
+            }
             Ok(None) => {}
             Err(e) => {
-                out.mark("✗", &e.message(), e.hint().as_deref());
-                return e.exit_code();
+                out.mark(
+                    "✗",
+                    &e.message(),
+                    Some("`phonedriver devices` lists the connected ones."),
+                );
+                agents(machine, &mut out);
+                return if device.is_some() {
+                    NO_DEVICE
+                } else {
+                    e.exit_code()
+                };
             }
         }
     }
-    let Some(d) = named(&listed) else {
+    let Some(d) = found else {
         match device {
             Some(want) => out.mark(
                 "✗",
@@ -351,7 +363,12 @@ pub async fn sequence(
         .map(|a| a.name.clone().unwrap_or_else(|| a.id.clone()))
         .unwrap_or_else(|| "no app".into());
     let count = obs.elements.as_ref().map_or(0, Vec::len);
-    let mut fact = format!("{} · {} · {app} · {count} elements", d.model, d.os);
+    let mut fact = format!(
+        "{} · {} · {app} · {}",
+        d.model,
+        d.os,
+        phonedriver_core::render::plural(count as u64, "element")
+    );
     if listed.len() > 1 && device.is_none() {
         fact.push_str(&format!(
             " · 1 of {}, `--device` picks another",
@@ -381,40 +398,53 @@ async fn devices(client: &mut Client) -> Result<Vec<DeviceEntry>, Failure> {
     Ok(serde_json::from_value(r).unwrap_or_default())
 }
 
-/// Starts `name`, or with none the first device `boot` lists as off, which the sources order best first. `None`
-/// when there is nothing to start.
+/// Starts `name`, or with none the first device `boot` lists as off, which the sources order best first: the id it
+/// is listed under once on, and the list. `None` when there is nothing to start.
 async fn boot(
     client: &mut Client,
     out: &mut Out<'_, '_>,
     name: Option<&str>,
-) -> Result<Option<Vec<DeviceEntry>>, Failure> {
-    let off = client.call("boot", json!({})).await?;
-    let pick = off["off"].as_array().and_then(|a| {
-        a.iter()
-            .find(|d| {
-                name.is_none_or(|n| crate::daemon::named(n, &text(d, "id"), &text(d, "model")))
-            })
-            .cloned()
-    });
-    let Some(pick) = pick else {
-        return Ok(None);
+) -> Result<Option<(String, Vec<DeviceEntry>)>, Failure> {
+    let (what, ask) = match name {
+        Some(name) => (name.to_string(), name.to_string()),
+        None => {
+            let off = client.call("boot", json!({})).await?;
+            let Some(best) = off["off"].as_array().and_then(|a| a.first()).cloned() else {
+                return Ok(None);
+            };
+            let id = text(&best, "id");
+            (
+                format!(
+                    "no phone connected, starting {} ({})",
+                    text(&best, "model"),
+                    kind(&id)
+                ),
+                id,
+            )
+        }
     };
-    let id = text(&pick, "id");
     let at = Instant::now();
-    let why = if name.is_some() {
-        ""
-    } else {
-        "no phone connected, "
-    };
     out.part(&format!(
-        "  · {why}starting {} ({})… ",
-        text(&pick, "model"),
-        kind(&id)
+        "  · {}… ",
+        if name.is_some() {
+            format!("starting {what}")
+        } else {
+            what
+        }
     ));
-    let booted = client.call("boot", json!({"name": id})).await;
-    out.line(&took(at));
-    booted?;
-    Ok(Some(devices(client).await?))
+    let booted = match client.call("boot", json!({"name": ask})).await {
+        Ok(b) => b,
+        Err(e) => {
+            out.line("");
+            return Err(e);
+        }
+    };
+    out.line(&if booted["already"] == true {
+        "on already".to_string()
+    } else {
+        took(at)
+    });
+    Ok(Some((text(&booted, "id"), devices(client).await?)))
 }
 
 fn text(v: &Value, key: &str) -> String {

@@ -28,12 +28,12 @@ claude mcp add phonedriver -- npx -y phonedriver mcp      # or add it to Claude 
 $ phonedriver start
 phonedriver 0.2.0
   ✓ Xcode 27.0
-  · no phone connected, starting iPhone 17 (Simulator)… 6.1 s
+  · no phone connected, starting iPhone 17 (Simulator)… 22 s
   ✓ Claude Code knows phonedriver; restart it (added, for every project)
-  ✓ iPhone 17 · iOS 26.5 · SpringBoard · 24 elements · 48 s
+  ✓ iPhone 17 · iOS 26.5 · SpringBoard · 13 elements · 5.0 s
 
   try   phonedriver snapshot
-        phonedriver tap "Settings"
+        phonedriver tap "Maps"
         phonedriver live
 ```
 

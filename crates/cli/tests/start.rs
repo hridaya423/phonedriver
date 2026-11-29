@@ -19,6 +19,7 @@ struct Shelf {
     on: Mutex<bool>,
     booted: Mutex<Vec<String>>,
     broken: bool,
+    renamed: bool,
     device: Arc<dyn Device>,
 }
 
@@ -28,6 +29,7 @@ impl Shelf {
             on: Mutex::new(on),
             booted: Mutex::new(Vec::new()),
             broken: false,
+            renamed: false,
             device: Arc::new(FakeDevice::new(vec![tree(&["Settings", "Photos"])])),
         })
     }
@@ -39,7 +41,12 @@ impl DeviceSource for Shelf {
         Ok(if *self.on.lock().unwrap() {
             vec![Listed {
                 id: "sim:A".into(),
-                model: "iPhone 17".into(),
+                model: if self.renamed {
+                    "sdk_gphone64"
+                } else {
+                    "iPhone 17"
+                }
+                .into(),
                 os: Some("iOS 26.5".into()),
                 tier: "fake".into(),
                 capabilities: Capabilities::all(),
@@ -149,6 +156,26 @@ struct Run {
 }
 
 async fn start(source: Arc<Shelf>, machine: &Scripted, interactive: bool, answers: &str) -> Run {
+    start_in(source, machine, interactive, answers, None).await
+}
+
+async fn start_named(
+    source: Arc<Shelf>,
+    machine: &Scripted,
+    interactive: bool,
+    answers: &str,
+    device: Option<&str>,
+) -> Run {
+    start_in(source, machine, interactive, answers, device).await
+}
+
+async fn start_in(
+    source: Arc<dyn DeviceSource>,
+    machine: &Scripted,
+    interactive: bool,
+    answers: &str,
+    device: Option<&str>,
+) -> Run {
     let served = served_with(source).await;
     let mut client = Client::connect_to(&served.path, "start").await.unwrap();
     let mut out = Vec::new();
@@ -160,7 +187,7 @@ async fn start(source: Arc<Shelf>, machine: &Scripted, interactive: bool, answer
         yes: false,
     };
     let at = Instant::now();
-    let code = sequence(&mut client, machine, &mut term, None).await;
+    let code = sequence(&mut client, machine, &mut term, device).await;
     let took = at.elapsed();
     let text = String::from_utf8(out).unwrap();
     for line in text.replace("[y/N] ", "[y/N]\n").lines() {
@@ -383,4 +410,29 @@ impl DeviceSource for Nothing {
     async fn connect(&self, id: &str) -> Result<Arc<dyn Device>, Error> {
         Err(Error::DeviceGone { id: id.into() })
     }
+}
+
+#[tokio::test]
+async fn a_device_named_while_off_is_started_and_driven_under_the_id_it_comes_up_with() {
+    let shelf = Arc::new(Shelf {
+        renamed: true,
+        ..Arc::into_inner(Shelf::new(false)).unwrap()
+    });
+    let machine = Scripted {
+        agents: vec![("Codex", "already")],
+        ..Scripted::default()
+    };
+    let run = start_named(shelf.clone(), &machine, false, "", Some("iPhone 17")).await;
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert_eq!(*shelf.booted.lock().unwrap(), ["iPhone 17"]);
+    assert!(
+        run.text.contains("  · starting iPhone 17… "),
+        "{}",
+        run.text
+    );
+    assert!(
+        run.text.contains("  ✓ sdk_gphone64 · iOS 26.5 · "),
+        "{}",
+        run.text
+    );
 }

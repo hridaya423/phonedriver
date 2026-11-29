@@ -4878,3 +4878,70 @@ phonedriver 0.1.8
 exit 4
 ```
 - **Not done**: live runs (task 2); the cable phone's Wi-Fi offer and the remembered device (task 3).
+
+## 2026-11-29: `start` task 2, live on the Mac mini and on win-pc (branch `v2/start`)
+
+- **Found live, fixed**: (1) an Android virtual device started by name comes up as `android:emulator-5556` with model `sdk_gphone64_x86_64`, so matching the name after `boot` failed (`✗ no device "Pixel_API_31" is connected or can be started` after `· starting Pixel_API_31 (phone)… 10 s`, `.context/v2/run-start-t2-win-boot.log`): `start` now takes the id the `boot` reply gives. (2) `--device` naming a virtual device that is already on was refused: the name now goes straight to the daemon's `boot`, which answers `already` for it. (3) The tool checks now run whenever the device must be started, also when another device is connected. (4) `1 elements` reads `1 element`; an AVD reads `(emulator)`. Test: `start::a_device_named_while_off_is_started_and_driven_under_the_id_it_comes_up_with` (7 passed on win-pc and the mini).
+- **Mac mini, a Simulator of my own** (`xcrun simctl create pd-v2-start "iPhone 17" iOS-26-5`, no Simulator booted, a fresh `PHONEDRIVER_HOME`, `HOME` a temporary folder with a fake `claude` and an empty `.cursor`, `PATH` without adb; under `script`, so a terminal; `.context/v2/run-start-t2-mac1.log`). Run 1, wall 29.47 s, exit 0:
+
+```
+phonedriver 0.1.8
+  ✓ Xcode 27.0
+  · adb not installed: only Android needs it, and `phonedriver doctor` offers it
+  · starting pd-v2-start (Simulator)… 22 s
+  ✓ Claude Code knows phonedriver; restart it (added, for every project)
+  ✓ Cursor knows phonedriver; restart it (added to ~/.cursor/mcp.json)
+starting the iOS runner on pd-v2-start (the first run builds it; logs are in ~/pd-v2/start-live/pd/runner)
+  ✓ pd-v2-start · iOS 26.5 · SpringBoard · 13 elements · 5.0 s
+
+  try   phonedriver snapshot
+        phonedriver tap "Maps"
+        phonedriver live
+```
+
+  Run 2, wall 0.31 s, exit 0:
+
+```
+phonedriver 0.1.8
+  ✓ Claude Code, Cursor know phonedriver
+  ✓ pd-v2-start · iOS 26.5 · SpringBoard · 13 elements · ready in 0.2 s
+```
+
+  The temporary `.cursor/mcp.json` got `{"mcpServers": {"phonedriver": {"args": ["mcp"], "command": ".../target/debug/phonedriver"}}}`. The runner line is the daemon's progress line on stderr. The mini owner's `~/.claude.json`, `~/.codex/config.toml` and `~/.cursor/mcp.json` hold no `pd-v2/start` entry after the runs. The README and reference examples use these numbers with the line `start` prints for an unnamed boot (`no phone connected, starting iPhone 17 (Simulator)`).
+- **win-pc, emulator-5558 under the lock, a pipe (no terminal)** (`.context/v2/run-start-t2-win-fast.log`; guest io `avg10=0.00 avg60=2.54`, six other agents building on the host, so the times are not benchmarks). Run 1, wall 4.47 s (agents added), exit 0:
+
+```
+phonedriver 0.1.8
+  ✓ Codex knows phonedriver; restart it (added)
+  ✓ Cursor knows phonedriver; restart it (added to ~\.cursor\mcp.json)
+  ✓ sdk_gphone64_x86_64 · Android 17 (API 37) ·
+    com.google.android.apps.nexuslauncher · 20 elements · 1.0 s
+
+  try   phonedriver snapshot
+        phonedriver tap "Sun, Nov 29"
+        phonedriver live
+```
+
+  Runs 2 and 3, wall 161 ms and 156 ms, exit 0:
+
+```
+phonedriver 0.1.8
+  ✓ Codex, Cursor know phonedriver
+  ✓ sdk_gphone64_x86_64 · Android 17 (API 37) ·
+    com.google.android.apps.nexuslauncher · 20 elements · ready in 0.1 s
+```
+
+  **Mistake in this run**: Codex was found in `AppData/Roaming/npm`, and `codex mcp add` wrote to the win-pc owner's real `C:\Users\owner\.codex\config.toml` (it does not follow `USERPROFILE`), adding `[mcp_servers.phonedriver]` with this debug binary. The four lines it appended were removed at once (`grep -c phonedriver` → 0, 95 lines as before); the file after the run is kept at `C:/pd-v2/start-codex-config-after-start.toml`. Later runs set `CODEX_HOME` to the temporary folder and drop the npm folder from `PATH`.
+- **win-pc, my own `Pixel_API_31`, off, named** (`start --device Pixel_API_31`, `.context/v2/run-start-t2-win-boot2.log`), wall 16.5 s, exit 0:
+
+```
+phonedriver 0.1.8
+  ✓ adb server at 127.0.0.1:5037
+  · starting Pixel_API_31 (emulator)… 3.4 s
+  ✓ Cursor knows phonedriver; restart it (added to ~\.cursor\mcp.json)
+  ✓ sdk_gphone64_x86_64 · Android 12 (API 31) · phonedriver testbed · 31
+    elements · 6.9 s
+```
+
+  The AVD came back from its quick-boot snapshot (3.4 s). Two later attempts to boot it again after `emu kill` left a windowed qemu at 0.5 s of CPU for over 15 minutes, never listed by adb (`.context/v2/run-start-t2-win-cold.log`, `run-start-t2-win-boot3.log`), also after its saved snapshot and locks were deleted; `boot` from the ssh session starts the emulator with a window, and this run did not get one up. Those processes were stopped by their `Pixel_API_31` command line; the shared emulators were not touched. The fix in (2) above is proven on the fake device only.
+- **Not done**: a "nothing connected" run on win-pc without `--device`: the shared emulators are always connected there.

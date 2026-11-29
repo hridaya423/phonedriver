@@ -3546,7 +3546,7 @@ Each line is a mark and a fact, kept to 80 columns: `✓` done, `·` noted, `!` 
 
 **Evidence.** `start::` on the fake device and a scripted terminal (`crates/cli/tests/start.rs`, 6 tests: nothing connected, one connected in under 2 s and three lines, a device that does not answer, the adb question refused, no terminal, nothing to start) and `init::start_gives_the_agents_the_server_in_this_home_and_ends_on_what_to_connect` (the real binary in a temporary home with fake `claude` and `codex`), on win-pc and the Mac mini.
 
-**Limits.** With several devices connected and none named, `start` takes the first the daemon lists and says `1 of N, --device picks another`. Exit codes are the other commands': 0 ready, 3 a person must act, 4 no device connected or none to start, 1 otherwise.
+**Limits.** With several devices connected and none named, `start` takes the first the daemon lists and says `1 of N, --device picks another`. Daemon progress lines (`starting the iOS runner on …`) go to stderr as for every command, unindented. Exit codes are the other commands': 0 ready, 3 a person must act, 4 no device connected or none to start, 1 otherwise.
 
 ## D233. `start` asks before anything one-way, and `--yes` answers only the safe questions (2026-11-29)
 
@@ -3561,3 +3561,4 @@ Booting a virtual device, writing an agent's MCP entry (as `init` does) and taki
 **Evidence.** `start::the_adb_question_refused_downloads_nothing_and_it_ends_on_what_to_do` (no download, the sequence boots the Simulator after) and `start::without_a_terminal_it_asks_nothing_and_stops_at_the_question_naming_the_command` (exit 3, nothing booted, no `[y/N]`).
 
 **Limits.** A terminal is a person only by guess: stdin and stdout both being terminals.
+
