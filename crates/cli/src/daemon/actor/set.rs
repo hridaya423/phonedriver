@@ -1,9 +1,11 @@
 //! `set`: put each field of a form in the state its value names, and read each back (decision D147).
 
-use super::pick::{Want, shows as picker_shows};
+use super::pick::{Want, shows as picker_shows, wheels_show};
 use super::*;
 use crate::daemon::check;
 use crate::wire::{FieldResult, PathPoint, SetField, SetStop};
+
+const DEAD_ZONE: f32 = 12.0;
 
 pub fn refusal(fields: &[SetField]) -> Option<String> {
     if fields.is_empty() {
@@ -523,9 +525,20 @@ impl Actor {
         // A UIKit thumb moves further than the finger, by as much as its track is shorter than the element (81% for
         // 70% on the testbed's slider), so each correction uses what the drag before it moved.
         let mut gain = (high - low) / width;
-        for _ in 0..6 {
+        for _ in 0..8 {
+            let mut to_now = to.clamp(left + 1.0, left + width - 1.0);
+            // The iOS 26 slider ignores a drag shorter than about 12 pt (73% stayed 73% under a 10 pt drag and went
+            // to 68% under 20 pt, iPhone 17 Simulator), so a short correction backs the thumb off first.
+            let short = to_now - at;
+            if short != 0.0 && short.abs() < DEAD_ZONE {
+                let back =
+                    (at - 2.0 * DEAD_ZONE * short.signum()).clamp(left + 1.0, left + width - 1.0);
+                let (moved, read) = slide(self, s, back, &mut at).await?;
+                last = Some(moved);
+                got = read;
+                to_now = (at + (want - got.0) / gain).clamp(left + 1.0, left + width - 1.0);
+            }
             let (from, before) = (at, got.0);
-            let to_now = to.clamp(left + 1.0, left + width - 1.0);
             let (moved, read) = slide(self, s, to_now, &mut at).await?;
             last = Some(moved);
             got = read;
@@ -733,7 +746,13 @@ impl Actor {
         sub: impl Fn(Action) -> ActParams,
     ) -> Result<Done, Error> {
         let names = self.device()?.calendar_names(None).await.ok().flatten();
-        let held = self.read_back(s, f, &e).await?;
+        let mut held = self.read_back(s, f, &e).await?;
+        if held.is_none()
+            && let Some(names) = names.as_ref()
+        {
+            let now = self.fresh(s).await?;
+            held = wheels_show(&now, e.bounds, names);
+        }
         if let Some(shown) = held
             .as_deref()
             .filter(|shown| picker_shows(want, shown, names.as_ref()) == Some(true))

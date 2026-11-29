@@ -7,6 +7,7 @@
 use phonedriver_core::calendar::{CalendarNames, digit, fold};
 
 use super::*;
+use crate::wire::PathPoint;
 
 /// A calendar is stepped a month at a time, and each step is a tap that settles. A date further away than a year
 /// goes through the picker's list of years first; this bounds the steps when a picker has no such list.
@@ -21,10 +22,11 @@ const YEAR_PAGES: usize = 60;
 /// (`@e51 shows "Jan"` for `Dec`), and the second did.
 const TRIES: usize = 3;
 
-/// A wheel of an iPhone's picker moves one value when the row above or below its middle is tapped; the rows are
-/// this far apart (iOS 26.5 Simulator: a tap 34 points under the middle of the day wheel took 15 to 16, and the
-/// app logged it).
-const ROW: f32 = 34.0;
+/// A wheel of an iPhone's picker moves to the row that is tapped: one, two or three rows away from its middle,
+/// this far above or below it. The wheel is a drum, so the rows further out are closer together (iOS 26.5
+/// Simulator: taps 32, 59 and 79 points above the middle of the year wheel took 2026 to 2025, 2023 and 2020; a tap
+/// 34 points under the middle of the day wheel took 15 to 16).
+const ROWS: [f32; 3] = [34.0, 59.0, 79.0];
 
 /// How many such taps a picker gets before it is given up on: a minute is at most 30 away, a year can be further.
 const WHEEL_STEPS: usize = 150;
@@ -281,6 +283,79 @@ fn wheels(now: &Rendered, scope: Option<Rect>) -> Vec<&Element> {
     let mut all = if within.is_empty() { all } else { within };
     all.sort_by(|a, b| a.bounds.x.total_cmp(&b.bounds.x));
     all
+}
+
+/// How far the wheels must move up for every row a step taps to be clear of the keyboard and of whatever is drawn
+/// over them (a tab bar that rose with the keyboard), with an x beside the wheels to drag at (a drag on a wheel turns
+/// it) and the top of what covers them. Something
+/// that holds a whole wheel is behind it, and so is the list the wheel scrolls in.
+fn wheels_covered(now: &Rendered, scope: Option<Rect>) -> Option<(f32, f32, f32)> {
+    let reach = ROWS[ROWS.len() - 1];
+    let index = |w: &Element| now.index_of(w.r#ref);
+    let mut clear = now.header.keyboard.map_or(f32::MAX, |k| k.y);
+    let mut lowest = f32::MIN;
+    let (mut left, mut right) = (f32::MAX, f32::MIN);
+    for w in wheels(now, scope) {
+        left = left.min(w.bounds.x);
+        right = right.max(w.bounds.x + w.bounds.w);
+        let Some(wi) = index(w) else { continue };
+        let c = w.bounds.center();
+        let r = reach.min(w.bounds.h / 2.0);
+        lowest = lowest.max(c.y + r);
+        let up = |i: usize| std::iter::successors(now.parents[i], |&p| now.parents[p]);
+        let holder = up(wi)
+            .find(|&a| {
+                let p = &now.elements[a];
+                p.role == Role::List || p.actions.intersects(Actions::SCROLL)
+            })
+            .unwrap_or(wi);
+        for (j, e) in now.elements.iter().enumerate() {
+            let on_top = e.actions.contains(Actions::TAP)
+                && j != holder
+                && !e.bounds.contains(w.bounds)
+                && !up(j).any(|a| a == holder)
+                && (e.bounds.x..=e.bounds.x + e.bounds.w).contains(&c.x)
+                && e.bounds.y < c.y + r
+                && e.bounds.y + e.bounds.h > c.y - r;
+            if on_top {
+                clear = clear.min(e.bounds.y);
+            }
+        }
+    }
+    let screen = now.header.device.as_ref().map_or(right, |d| d.screen.w);
+    let x = if left > 16.0 {
+        left / 2.0
+    } else {
+        (right + screen) / 2.0
+    };
+    let lift = lowest + 8.0 - clear;
+    (lowest > f32::MIN && lift > 0.0).then_some((lift, x, clear))
+}
+
+/// The date the wheels inside `scope` show as `2026-01-15`, when one wheel names a month, one shows a year and one a
+/// day: a date picker with wheels inline in a form has no value of its own to read.
+pub(super) fn wheels_show(now: &Rendered, scope: Rect, names: &CalendarNames) -> Option<String> {
+    let (mut year, mut month, mut day) = (None, None, None);
+    for wheel in wheels(now, Some(scope)) {
+        if !inside(&scope, wheel.bounds.center()) {
+            return None;
+        }
+        let value = wheel.value.as_deref().unwrap_or_default();
+        let named = names
+            .months
+            .iter()
+            .position(|forms| forms.iter().any(|f| fold(f) == fold(value)));
+        let slot = match (named, numbers(value).as_slice()) {
+            (Some(m), _) => (&mut month, m as u32 + 1),
+            (None, [(n, 4)]) => (&mut year, *n),
+            (None, [(n, 1 | 2)]) => (&mut day, *n),
+            _ => return None,
+        };
+        if slot.0.replace(slot.1).is_some() {
+            return None;
+        }
+    }
+    Some(format!("{:04}-{:02}-{:02}", year?, month?, day?))
 }
 
 fn fields(now: &Rendered) -> Vec<&Element> {
@@ -970,9 +1045,11 @@ impl Actor {
         wheel: (Ref, bool, Point),
         text: String,
         forward: bool,
+        rows: u32,
         sub: &impl Fn(Action) -> ActParams,
     ) -> Result<(), Error> {
         let (field, typed, middle) = wheel;
+        let row = ROWS[rows.clamp(1, ROWS.len() as u32) as usize - 1];
         let action = if typed {
             Action::Type {
                 text,
@@ -987,7 +1064,7 @@ impl Actor {
                 target: Target::Point {
                     point: crate::wire::PointJson {
                         x: middle.x,
-                        y: middle.y + if forward { ROW } else { -ROW },
+                        y: middle.y + if forward { row } else { -row },
                     },
                 },
                 count: None,
@@ -1012,7 +1089,7 @@ impl Actor {
         match last {
             Some((wheel, text, forward)) if !wheel.1 && *blind < TRIES => {
                 *blind += 1;
-                self.turn(s, *wheel, text.clone(), *forward, sub).await?;
+                self.turn(s, *wheel, text.clone(), *forward, 1, sub).await?;
                 Ok(true)
             }
             _ => Ok(false),
@@ -1026,26 +1103,66 @@ impl Actor {
     /// a read shows the whole date.
     /// A wheel is stepped by touches a row above and below its middle. With a text field's keyboard still up (a
     /// `set` that typed a name first), those touches landed on the keyboard's keys and its suggestions and typed into
-    /// the field (iPhone 17 Simulator, 2026-11-29), so a keyboard over a wheel is hidden first.
+    /// the field (iPhone 17 Simulator, 2026-11-29), so wheels under the keyboard are moved out from under it first.
     async fn keyboard_off_wheels(
         &mut self,
         s: &mut Session,
         scope: Option<Rect>,
+        sub: &impl Fn(Action) -> ActParams,
     ) -> Result<(), Error> {
+        // The testbed's form kept its keyboard through the drag that hides it, that drag landed on the tab bar
+        // which had risen above the keyboard, and the wheel steps after it went to the Dialogs tab, 296 of them; a
+        // form dragged up scrolled back to its focused field after a few steps (iPhone 17 Simulator, iOS 26.5). So
+        // a native field's editing is ended with return, which a web page could take as a submit, and wheels still
+        // under something are dragged up beside them.
         let now = self.fresh(s).await?;
-        let Some(k) = now.header.keyboard else {
+        let editing = now.elements.iter().find(|e| {
+            e.state.contains(ElementState::FOCUSED)
+                && matches!(e.role, Role::TextField | Role::SearchField)
+                && !now.in_web_view(e.r#ref)
+        });
+        if now.header.keyboard.is_some()
+            && editing.is_some()
+            && wheels_covered(&now, scope).is_some()
+        {
+            Box::pin(self.act_now(
+                s,
+                sub(Action::Press {
+                    key: "enter".into(),
+                }),
+            ))
+            .await?;
+        }
+        let now = self.fresh(s).await?;
+        let Some((lift, x, clear)) = wheels_covered(&now, scope) else {
             return Ok(());
         };
-        if !wheels(&now, scope)
-            .iter()
-            .any(|w| w.bounds.y + w.bounds.h > k.y)
-        {
-            return Ok(());
+        let from = clear - 8.0;
+        let mut path: Vec<PathPoint> = (0..=10u32)
+            .map(|i| PathPoint {
+                x,
+                y: from - lift * i as f32 / 10.0,
+                t_ms: 60 * i,
+            })
+            .collect();
+        path.push(PathPoint {
+            x,
+            y: from - lift,
+            t_ms: 60 * 10 + 200,
+        });
+        Box::pin(self.act_now(
+            s,
+            sub(Action::Gesture {
+                fingers: vec![path],
+            }),
+        ))
+        .await?;
+        let now = self.fresh(s).await?;
+        if wheels_covered(&now, scope).is_some() {
+            return Err(not_picked(
+                "the wheels are under the keyboard or a bar, and a drag did not move them clear; hide the keyboard or scroll them into view",
+            ));
         }
-        let started = self.begin_action();
-        self.device()?.hide_keyboard().await?;
-        self.settle_probing(Config::action(), started, false, None)
-            .await;
         Ok(())
     }
 
@@ -1057,7 +1174,7 @@ impl Actor {
         scope: Option<Rect>,
         sub: &impl Fn(Action) -> ActParams,
     ) -> Result<(), Error> {
-        Box::pin(self.keyboard_off_wheels(s, scope)).await?;
+        Box::pin(self.keyboard_off_wheels(s, scope, sub)).await?;
         #[derive(Clone, Copy, PartialEq)]
         enum Part {
             Month,
@@ -1116,7 +1233,7 @@ impl Actor {
                     None if columns[*a].1.role == Role::TextField => {
                         probed = Some(x(*a));
                         let wheel = (columns[*a].1.r#ref, true, columns[*a].1.bounds.center());
-                        self.turn(s, wheel, "13".to_string(), true, sub).await?;
+                        self.turn(s, wheel, "13".to_string(), true, 1, sub).await?;
                         continue;
                     }
                     None => {}
@@ -1174,25 +1291,40 @@ impl Actor {
             if !off(part) {
                 continue;
             }
-            let (column, text, forward) = match (part, day) {
-                (Part::Year, _) => (year, want.0.to_string(), want.0 > year.2 as i32),
-                (Part::Month, _) => (
-                    month,
-                    names.months[want.1 as usize - 1]
-                        .get(month.3)
-                        .cloned()
-                        .unwrap_or_else(|| want.1.to_string()),
-                    (want.1 + 12 - month.2) % 12 <= 6,
+            let (column, text, forward, rows) = match (part, day) {
+                (Part::Year, _) => (
+                    year,
+                    want.0.to_string(),
+                    want.0 > year.2 as i32,
+                    want.0.abs_diff(year.2 as i32),
                 ),
+                (Part::Month, _) => {
+                    let ahead = (want.1 + 12 - month.2) % 12;
+                    (
+                        month,
+                        names.months[want.1 as usize - 1]
+                            .get(month.3)
+                            .cloned()
+                            .unwrap_or_else(|| want.1.to_string()),
+                        ahead <= 6,
+                        ahead.min(12 - ahead),
+                    )
+                }
                 (Part::Day, Some(day)) => {
                     let to = want.2.unwrap_or(day.2);
-                    (day, to.to_string(), to > day.2)
+                    (day, to.to_string(), to > day.2, to.abs_diff(day.2))
                 }
                 (Part::Day, None) => continue,
             };
+            let reach = ROWS
+                .iter()
+                .take_while(|r| **r + ROWS[0] / 2.0 <= column.1.bounds.h / 2.0)
+                .count()
+                .max(1) as u32;
             let wheel = (column.1.r#ref, typed, column.1.bounds.center());
             last = Some((wheel, text.clone(), forward));
-            self.turn(s, wheel, text, forward, sub).await?;
+            self.turn(s, wheel, text, forward, rows.min(reach), sub)
+                .await?;
         }
         Err(not_picked(format!(
             "the date wheels show {shows} and did not take the date"
@@ -1211,7 +1343,7 @@ impl Actor {
         scope: Option<Rect>,
         sub: &impl Fn(Action) -> ActParams,
     ) -> Result<(), Error> {
-        Box::pin(self.keyboard_off_wheels(s, scope)).await?;
+        Box::pin(self.keyboard_off_wheels(s, scope, sub)).await?;
         let mut shows: String;
         let (mut round, mut left) = (0, None);
         let mut last: Option<((Ref, bool, Point), String, bool)> = None;
@@ -1316,7 +1448,7 @@ impl Actor {
             let wheel = (column.r#ref, typed, column.bounds.center());
             typed_twelve = typed && part == 0 && shown_hour == 12 && !halves.is_empty();
             last = Some((wheel, text.clone(), forward));
-            self.turn(s, wheel, text, forward, sub).await?;
+            self.turn(s, wheel, text, forward, 1, sub).await?;
         }
         Err(not_picked(format!(
             "the time wheels show {shows} and did not take the time"
