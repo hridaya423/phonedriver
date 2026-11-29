@@ -4395,3 +4395,10 @@ Device as in the entry above. Each command is `phonedriver --device ios:00008110
 - **Red**: `cargo test --locked -p phonedriver-video --lib -- frame_store` (mini): `error[E0599]: no method named cropped`. **Green**: `test result: ok. 4 passed`.
 - **Phone, before**: `screenshot` `home-before.png 379x821`, black strip right and bottom (looked at). **After**: `home-after.png 375x812`, no strip (looked at); `screenshot --marks` `375x812 · 34 marks`, each box on its button (looked at); `screenshot --within B23` `96x73 from 271,549`, B23 centred; `tap 143,585` (B21's middle read off the screenshot): `ok tapped at 143,585 · ~ @e34 text "Last tap: b19" → "Last tap: b21"`, testbed log `{"ev":"touch",...,"x":143.3,"y":585.3}` then `{"ev":"tap","id":"b21"}`.
 - **Not done**: an iPhone without Display Zoom, an iPad, landscape.
+
+## 2026-11-29: `iphone2`, a debug build's screenshots froze on the iPhone (build profile)
+
+- **Seen**: on the no-install tier, a debug daemon's screenshots stopped at one frame (the testbed's Taps tab, clock 09:31) while the tree went on to the Text tab and the keyboard; three screenshots over two minutes were the same picture. `sample` of the daemon: the decoder thread was in `decode_stream` in 965 of 967 samples, 916 of them inside openh264's `decode_frame_no_delay`, at 57% CPU on a still screen. An unoptimized openh264 decodes the iPhone's 1136x2464 stream slower than it arrives; past 400 waiting datagrams `receive::Pacing` stops publishing, and the screenshot is the last picture published.
+- **Changed**: `Cargo.toml` builds `openh264-sys2`, `openh264` and `phonedriver-video` at `opt-level = 3` in dev builds.
+- **Proof**: the same commit built with those three at opt-level 3 (`--config profile.dev.package.<name>.opt-level=3` on the mini), daemon restarted: the screenshot showed the Text tab with `pasted1` in the field and the keyboard up, as the tree said (looked at); the daemon at 29% CPU on that still screen.
+- **Not done**: a release build was not run on the phone. A screenshot taken while publishing is skipped still returns the old picture without saying so.
