@@ -98,6 +98,10 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             return "list";
         }
         String t = intent == null ? null : intent.getStringExtra("tab");
+        Uri u = intent == null ? null : intent.getData();
+        if (t == null && u != null && "tab".equals(u.getHost()) && !u.getPathSegments().isEmpty()) {
+            t = u.getPathSegments().get(0);
+        }
         return t == null ? "taps" : t;
     }
 

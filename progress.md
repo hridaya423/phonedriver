@@ -4759,3 +4759,12 @@ State left on the owner's devices: the Honor X8 has the testbed installed and `s
 - **Red** (win-pc, `cargo test --locked -p phonedriver-core --lib a_closed_dropdown`): `FAILED`, `@e14 checkbox "Pro" off`. **Green**: `--lib` 301 passed; `-p phonedriver --test all -- set:: daemon:: pickers::` 302 passed.
 - **Live** (emulator-5554 under the lock, `.context/v2/run-android3-t1-live.log`): 20 rounds `set "Plan=…"`, `snapshot`, `tap "Text me"|"Email me"`: `rounds with a menu row after close: 0 of 20; taps under the menu that landed: 20 of 20`. By hand: `ok tapped @e18 "Free"` / `~ @e13 menu "Plan" "Team" → "Free"`.
 - **Not done**: the Honor X8 was not run (not this agent's device).
+
+## 2026-11-29: `android3` task 2, a launch right after an update is kept (branch `v2/android3`, D207)
+
+- **Found**: the tab change after `adb install -r` is System UI's (`PackageUpdateActivity`, then `clear-task-all` and a start from the launcher entry, `LAUNCH_SINGLE_TASK from uid 10189 (com.android.systemui)`), with phonedriver stopped too. Not the search: its drag of the tab row presses no tab. Logs: `.context/v2/run-android3-t2-red.log`, capture `.context/v2/android3/upd1.json` (local).
+- **Changed**: `Actor::past_update_screen` before `launch` and `open` (`UPDATE_SCREEN`, `UPDATE_WAIT` 5 s); the fake device logs `launch` and `open` in `order()`; the testbed takes `dev.phonedriver.testbed://tab/<name>`. Docs: D207, architecture 4.6, CHANGELOG.
+- **Red** (win-pc, the wait off): `daemon::a_launch_or_link_waits_while_the_system_shows_the_app_it_is_updating` → `the launch went out after 0 reads`. **Green**: `1 passed`; `--test all -- daemon:: set:: expect::` 297 passed.
+- **Live** (emulator-5554 under the lock; `.context/v2/run-android3-t2-livered.log`, `run-android3-t2-live.log`): red with `am start` of the link: `switch set: 0 of 3`. Green with `phonedriver open`: `switch set: 10 of 10; runs with a tab change during the set: 0`, reply `ok set 1 field · no element changed / ✓ "Notify me" on · denied "Don’t allow" (standing orders)`.
+- **Left on the emulator**: the testbed rebuilt from this branch (adds the `tab` link host) is installed; `POST_NOTIFICATIONS` revoked and its user flags cleared; home screen; daemon stopped.
+- **Not done**: a launch from outside phonedriver during the update screen is still replaced (the system's doing); run 1 of 10 logged no prompt answer, not traced.

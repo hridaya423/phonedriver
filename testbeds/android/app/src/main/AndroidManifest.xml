@@ -24,6 +24,7 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="dev.phonedriver.testbed" android:host="list" />
+                <data android:scheme="dev.phonedriver.testbed" android:host="tab" />
             </intent-filter>
         </activity>
         <activity

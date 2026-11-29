@@ -595,6 +595,7 @@ impl Device for FakeDevice {
     }
 
     async fn open_url(&self, url: &Url, app: Option<&AppId>) -> Result<Option<AppId>> {
+        lock(&self.order).push("open");
         self.record(Call::OpenUrl(url.clone(), app.cloned()))?;
         Ok(app.cloned().or_else(|| lock(&self.url_handler).clone()))
     }
@@ -642,6 +643,7 @@ impl Device for FakeDevice {
     }
 
     async fn launch(&self, app: &AppId, fresh: bool) -> Result<()> {
+        lock(&self.order).push("launch");
         let reads = self.launch_reads.load(std::sync::atomic::Ordering::Relaxed);
         if reads > 0 {
             *lock(&self.slow_launch) = Some((reads, app.clone()));

@@ -4007,6 +4007,47 @@ async fn a_launch_behind_a_system_prompt_naming_the_app_says_launched_without_wa
     );
 }
 
+/// API 37's System UI covers an app it has just updated with an `Updating...` screen, then ends the app's task and
+/// starts it from its launcher entry about 2 s later. A launch sent meanwhile was replaced: after `adb install -r`, a
+/// launch of the testbed's form came up on its first tab (emulator, 4 runs of 5).
+#[tokio::test(start_paused = true)]
+async fn a_launch_or_link_waits_while_the_system_shows_the_app_it_is_updating() {
+    let veil = RawTree::from_android_json(
+        r#"{"windows":[{"id":2,"type":"application","package":"com.android.systemui","bounds":[0,0,360,800]}],"nodes":[
+            {"p":-1,"w":2,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"},
+            {"p":0,"w":2,"cls":"android.widget.ProgressBar","id":"com.android.systemui:id/circular_progress_indicator","b":[130,350,230,450],"f":"vVe"},
+            {"p":0,"w":2,"cls":"android.widget.TextView","id":"com.android.systemui:id/package_update_text","text":"Updating...","b":[140,470,220,490],"f":"vVe"}
+        ]}"#,
+        Scale { density: 1.0 },
+    )
+    .unwrap();
+    for (sent, action) in [
+        (
+            "launch",
+            json!({"kind": "launch", "app": "dev.phonedriver.testbed"}),
+        ),
+        (
+            "open",
+            json!({"kind": "open", "url": "dev.phonedriver.testbed://tab/form", "app": "dev.phonedriver.testbed"}),
+        ),
+    ] {
+        let mut trees = vec![veil.clone(); 20];
+        trees.push(tree_of("dev.phonedriver.testbed", &["Notify me"]));
+        let (source, fake) = FakeSource::of(FakeDevice::new(trees));
+        fake.install(&[("dev.phonedriver.testbed", "phonedriver testbed")]);
+        let (d, _home) = daemon(source);
+        let r = ok(&d, "default", "act", act_with(action)).await;
+        let text = r["observation"]["text"].as_str().unwrap_or_default();
+        assert!(
+            text.contains("Notify me") && !text.contains("Updating"),
+            "{sent}: {r}"
+        );
+        let order = fake.order();
+        let before = order.iter().take_while(|o| **o != sent).count();
+        assert!(before >= 20, "the {sent} went out after {before} reads");
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_launch_waits_for_an_app_that_comes_to_the_front_late() {
     let (source, fake) = installed();
