@@ -446,6 +446,17 @@ impl Device for AndroidDevice {
         Ok(())
     }
 
+    async fn running(&self, app: &AppId) -> Result<Option<bool>> {
+        package_name(app)?;
+        let out = self
+            .adb
+            .shell(&self.serial, &format!("pidof {}", app.0))
+            .await?;
+        Ok(Some(
+            !String::from_utf8_lossy(&out.stdout).trim().is_empty(),
+        ))
+    }
+
     async fn grant(&self, app: &AppId, permissions: &[String]) -> Result<()> {
         self.pm_permissions("grant", app, permissions).await
     }

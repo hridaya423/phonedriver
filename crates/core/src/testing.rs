@@ -61,6 +61,7 @@ pub struct FakeDevice {
     clipboard: Mutex<Option<String>>,
     foreground: Mutex<Option<AppId>>,
     url_handler: Mutex<Option<AppId>>,
+    running: Mutex<Vec<AppId>>,
     quits_at_launch: std::sync::atomic::AtomicBool,
     slow_launch: Mutex<Option<(usize, AppId)>>,
     launch_reads: std::sync::atomic::AtomicUsize,
@@ -130,6 +131,7 @@ impl FakeDevice {
             clipboard: Mutex::new(None),
             foreground: Mutex::new(None),
             url_handler: Mutex::new(None),
+            running: Mutex::new(Vec::new()),
             quits_at_launch: Default::default(),
             slow_launch: Mutex::new(None),
             launch_reads: Default::default(),
@@ -275,6 +277,11 @@ impl FakeDevice {
     /// The app `open_url` reports as handling a link that names no app.
     pub fn set_url_handler(&self, app: Option<AppId>) {
         *lock(&self.url_handler) = app;
+    }
+
+    /// The apps that `running` says have a process; every other app starts cold.
+    pub fn set_running(&self, apps: &[&str]) {
+        *lock(&self.running) = apps.iter().map(|a| AppId(a.to_string())).collect();
     }
 
     pub fn with_id(mut self, id: &str) -> FakeDevice {
@@ -644,6 +651,10 @@ impl Device for FakeDevice {
         } else {
             Call::Launch(app.clone())
         })
+    }
+
+    async fn running(&self, app: &AppId) -> Result<Option<bool>> {
+        Ok(Some(lock(&self.running).contains(app)))
     }
 
     async fn grant(&self, app: &AppId, permissions: &[String]) -> Result<()> {

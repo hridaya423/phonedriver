@@ -1212,6 +1212,14 @@ impl Device for IosDevice {
         Ok(map::build(&json))
     }
 
+    async fn running(&self, app: &AppId) -> Result<Option<bool>> {
+        if !matches!(self.host, Host::Simulator) {
+            return Ok(None);
+        }
+        let list = simctl(&["spawn", &self.udid, "launchctl", "list"]).await?;
+        Ok(Some(map::has_process(&list, &app.0)))
+    }
+
     async fn launch(&self, app: &AppId, _fresh: bool) -> Result<()> {
         {
             let _busy = Busy::new(&self.activity);

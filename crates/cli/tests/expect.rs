@@ -203,6 +203,28 @@ async fn without_orders_a_launch_leaves_the_first_run_screen_as_it_was() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_launch_of_an_app_that_was_already_running_taps_no_label_on_its_page() {
+    let rig = rig((&["Article"], &["Share", "Menu"]), first_run());
+    rig.fake.set_running(&[APP]);
+    let r = rig.launch(&["dismiss:\"Share\""]).await.unwrap();
+    assert_eq!(r["summary"], "launched Chrome", "{r}");
+    assert_eq!(rig.taps(), 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_open_in_an_app_that_was_already_running_taps_no_label_on_its_page() {
+    let rig = rig((&["Article"], &["Share", "Menu"]), first_run());
+    rig.fake.set_running(&[APP]);
+    let p = json!({
+        "action": {"kind": "open", "url": "https://example.com", "app": "Chrome"},
+        "expect": ["dismiss:\"Share\""]
+    });
+    let r = rig.ok("act", p).await;
+    assert!(!r["summary"].as_str().unwrap().contains("dismissed"), "{r}");
+    assert_eq!(rig.taps(), 0);
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_label_on_an_ordinary_screen_after_a_tap_is_never_tapped() {
     let rig = rig(
         (&["Home"], &["Open offers"]),

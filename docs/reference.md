@@ -687,7 +687,7 @@ An order is `dismiss:"<label>"` (tap the control with exactly that label) or `al
 An order is tapped only when the screen is an interruption the action did not ask for, and the control is in it:
 
 - a system alert, a dialog window of the app, or a sheet (iOS);
-- the first screen of a `launch` or `open`, where a first-run page is the interruption;
+- the first screen of a `launch` or `open` that started the app, where a first-run page is the interruption; an app that was already running shows the page it was left on, and nothing on it is tapped (Android, and the iOS Simulator; an iPhone cannot tell yet);
 - never when the next step of the batch or path wants that control: the step taps it itself.
 
 The label must equal the control's exactly (case, curly quotes and look-alike characters aside, never part of a label), and the screen must hold one such control. A label on any other screen is not tapped. There are at most three taps per action: a fourth interruption is left, and the summary ends `orders ran out after 3`. `alerts:allow` and `alerts:deny` answer Android's permission dialogs by the dialog's own buttons and an iOS alert by `Allow`, `Allow While Using App`, `Don't Allow` and the like; an alert that is not a permission request (USB debugging, an app that is not responding) is left to you.

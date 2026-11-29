@@ -2540,7 +2540,7 @@ Orders are given per call (`expect` in the wire `act` and `batch` params) and fo
 
 **Why.** The knowledge is the agent's or the person's before the run starts, and the cost is turns (D134). Doing it in the call that met the interruption keeps the chain whole. The launch rule is the one place the tree cannot tell a first-run page from the app's real first screen, so the label the agent named is the evidence; on any later action only a dialog, sheet or alert counts, and there the control must be inside that layer, so a same-named label on the page underneath is not reachable.
 
-**Limits.** An interruption that is a page of the app and arrives after a later action (a "turn on sync" page after a tap) is not one the tree marks, so no order fires on it; the chain stops there as before. Labels are the ones on screen: another language needs its own order. A launch of an app that is already running shows its own screen, and an order whose label is on that screen is tapped. iOS has no live proof yet.
+**Limits.** An interruption that is a page of the app and arrives after a later action (a "turn on sync" page after a tap) is not one the tree marks, so no order fires on it; the chain stops there as before. Labels are the ones on screen: another language needs its own order. A launch of an app that was already running shows the page it was left on, so the front-window rule applies to a cold start only (D176). iOS has no live proof yet.
 
 **Rejected.** Tapping a matching label anywhere on any screen (it would tap "No thanks" on a checkout the agent wanted). A substring match (`dismiss:"No"` would tap `No thanks, ever`). Letting an order skip the guard. Dismissing silently. Writing the dismissals into `save`'s steps (a replay carries the orders, D152).
 
@@ -2977,4 +2977,21 @@ The model never sees what the page showed: after an allow the reply is the tap's
 **Limits.** Anyone who holds the page's key can answer (D168): it is the person's. The question is not shown when an elicitation is possible (the client's own prompt is the human's place then). A client that declares elicitation and never shows it waits as before. Ten minutes is a guess; the call is held that long.
 
 **Reopen if.** A client that declares elicitation and hides it is common enough to ask both places.
+
+## D176. A launch's first screen is an interruption only when the launch started the app's process (2026-11-29)
+
+**Question.** D150 treats the front window after any `launch` or `open` as an interruption, because a first-run page cannot be told from the page the agent wanted. `launch Chrome --expect 'dismiss:"Share"'` on a Chrome that was already open showed the article it was left on, and the order tapped its Share button three times (`dismissed "Share", "Share", "Share" (standing orders) · orders ran out after 3` on the fake device). How does phonedriver tell a cold start from bringing a running app to the front?
+
+**Choice.** `Device::running(app)` says whether the app has a process, asked just before the launch. The front-window rule fires only when it said no, or could not say:
+
+- Android: `pidof <package>` over adb. The agent starts activities through `IActivityManager.startActivity`, which returns a status and not `am start -W`'s `LaunchState`, and `-W` would wait for the first frame on every launch. A WARM start (process alive, activity created again) counts as warm: the process kept the app's state, and a first-run page the person never finished is the page the agent left.
+- iOS Simulator: the Simulator's own `launchctl list`, which lists each running app as `UIKitApplication:<bundle>[...]` with its pid. `simctl launch` prints the same pid whether it started the app or not, so it cannot say.
+- iOS device: not told (`None`), so the rule fires as before. The runner's `XCUIApplication.state` would say, and is not wired.
+- `launch --restart` stops the app first, so it is always cold. An `open` with `--app` asks about that app; an `open` that names none is warm when the app that handled it was already in front, and otherwise is treated as cold, since the handler is known only after the link opened.
+
+**Why.** The page rule is the one place an order taps a label on an ordinary page, so its narrowness is what makes orders safe; a warm launch is the common case once a chain has started the app once. The question costs one adb shell or one `launchctl` on a launch or `open` that carries orders, and is not asked without them, so a launch with no orders is as it was. The trace shows it as `running`.
+
+**Limits.** An iOS device, and an `open` with no `--app` into an app in the background, still take the first screen as an interruption. An app whose process is alive but showing a first-run page (killed by the person mid-onboarding and left in the recents with a service running) is warm, and its first-run page is not dismissed.
+
+**Rejected.** `am start -W` (a wait for the first frame on every launch, and a second start path beside the agent's). Comparing the foreground app before the launch (an app in the background is warm and not in front). Holding the rule to `launch --restart` (an agent's first launch of the day is cold without it, and that is where first-run pages are).
 

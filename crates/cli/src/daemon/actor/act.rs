@@ -238,7 +238,7 @@ impl Actor {
             self.guard_view = None;
         }
         let leaves = matches!(&p.action, Action::Launch { .. } | Action::Open { .. });
-        let standing = Standing::of(&p, leaves, s.last.clone())?;
+        let mut standing = Standing::of(&p, leaves, s.last.clone())?;
         let front = s
             .last
             .as_ref()
@@ -255,8 +255,10 @@ impl Actor {
             });
             (next, arrives)
         });
+        self.warm = (!standing.orders.is_empty()).then_some(false);
         let acted = self.act_now(s, p).await;
         self.ready = None;
+        standing.page = leaves && self.warm.take() != Some(true);
         if let Err(Error::NotReached { scrolls, end, .. }) = &acted {
             let moved = match end {
                 ScrollEnd::Stuck => 0,
@@ -680,6 +682,11 @@ impl Actor {
                 let t = Instant::now();
                 let leaving = device.foreground().await?.filter(|f| *f != found.id);
                 self.lap("foreground", t);
+                if self.warm.is_some() {
+                    let t = Instant::now();
+                    self.warm = Some(!restart && device.running(&found.id).await? == Some(true));
+                    self.lap("running", t);
+                }
                 let started = self.begin_action();
                 if restart {
                     let t = Instant::now();
@@ -791,10 +798,18 @@ impl Actor {
                     None => None,
                 };
                 let leaving = device.foreground().await?;
+                let running = match &target {
+                    Some(app) if self.warm.is_some() => device.running(app).await?,
+                    _ => None,
+                };
                 let started = self.begin_action();
                 let t = Instant::now();
                 let handler = device.open_url(&Url(url.clone()), target.as_ref()).await?;
                 self.lap("open_url", t);
+                if self.warm.is_some() {
+                    self.warm =
+                        Some(running == Some(true) || (handler.is_some() && handler == leaving));
+                }
                 let leaving = leaving.filter(|l| handler.as_ref() != Some(l));
                 let t = Instant::now();
                 self.until_app_content(leaving.as_ref()).await?;
