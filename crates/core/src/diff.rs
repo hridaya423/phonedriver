@@ -115,7 +115,11 @@ pub fn diff_below(prev: &Rendered, next: &Rendered, below: Option<&Rendered>) ->
     }
 }
 
+/// A screen that became cut, or whole again, is told in full: only a full snapshot prints the line that says so.
 pub fn diff(prev: &Rendered, next: &Rendered) -> DiffOrFull {
+    if prev.header.cut != next.header.cut {
+        return DiffOrFull::Full;
+    }
     let was = |e: &&Element| prev.listed(e);
     let listed = |e: &&Element| next.listed(e);
     let before: HashMap<Ref, &Element> = prev

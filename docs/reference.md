@@ -438,6 +438,10 @@ A VPN app asks for consent the first time it starts a connection: a "Connection 
 
 A web view with accessibility off, a Flutter screen or a game gives no list of elements. phonedriver then reads the screenshot's text on the machine the daemon runs on and adds the lines it finds, marked `(ocr)`; `tap "Send"` taps one. `snapshot --pixels` asks for this on any screen. macOS and Windows use the text recognition the system ships. Linux uses Tesseract when the `tesseract` program is on the `PATH` (`apt install tesseract-ocr`); without it, `--pixels` answers that pixels cannot be read and names the package. Decisions D61, D64 and D65.
 
+### Screens nested deeper than the list reaches
+
+XCTest reads at most 62 levels of an iOS app's tree at a time, and React Native nests deeper. The runner reads again below each element on the last level, up to 32 more reads per snapshot, so a screen 120 views deep comes back whole in one snapshot. What those reads do not reach is not listed, and the snapshot ends with `hint: elements nested too deep to read are not listed; \`phonedriver screenshot\` shows them, and \`tap x,y\` taps a point on the picture`. Android has no such limit. Decision D4.
+
 ### What changed between two screenshots
 
 On a screen with no element list, looking again costs a second picture. `compare` answers in text:

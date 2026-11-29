@@ -120,17 +120,29 @@ fn a_tap_lands_on_the_element_center() {
     }
 }
 
-#[test]
-#[ignore]
-fn a_button_forty_views_deep_is_in_the_tree_and_takes_a_tap() {
+fn deep_button_takes_a_tap(levels: &str) {
     let d = device();
     let udid = udid();
-    testbed::launch(&udid, "deep");
-    tap_id(&d, "deep.button");
+    testbed::launch_with(&udid, "deep", &["-levels", levels]);
+    let t = tree(&d);
+    assert!(!t.cut);
+    tap(&d, center_of(&t, "deep.button"));
     let log = testbed::wait_for(&udid, "tap", |e| ev(e, "tap").is_some());
     let taps: Vec<&Value> = log.iter().filter_map(|e| ev(e, "tap")).collect();
     assert_eq!(taps.len(), 1);
     assert_eq!(taps[0]["id"], "deep");
+}
+
+#[test]
+#[ignore]
+fn a_button_forty_views_deep_is_in_the_tree_and_takes_a_tap() {
+    deep_button_takes_a_tap("40");
+}
+
+#[test]
+#[ignore]
+fn a_button_120_views_deep_is_in_the_tree_whole_and_takes_a_tap() {
+    deep_button_takes_a_tap("120");
 }
 
 fn enrolled(udid: &str, on: bool) {

@@ -45,10 +45,17 @@ pub fn install(udid: &str) {
 
 /// Starts the testbed fresh on `tab` and empties its log.
 pub fn launch(udid: &str, tab: &str) {
+    launch_with(udid, tab, &[]);
+}
+
+/// Launches on `tab` with more launch arguments, which the testbed reads as user defaults (`-levels 120`).
+pub fn launch_with(udid: &str, tab: &str, args: &[&str]) {
     let _ = Command::new("xcrun")
         .args(["simctl", "terminate", udid, BUNDLE_ID])
         .output();
-    run(Command::new("xcrun").args(["simctl", "launch", udid, BUNDLE_ID, "-tab", tab]));
+    run(Command::new("xcrun")
+        .args(["simctl", "launch", udid, BUNDLE_ID, "-tab", tab])
+        .args(args));
     std::thread::sleep(Duration::from_millis(1500));
     clear_log(udid);
 }

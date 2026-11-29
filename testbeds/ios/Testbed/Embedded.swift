@@ -80,8 +80,10 @@ struct WebForm: UIViewRepresentable {
 }
 
 struct DeepScreen: View {
+    private let levels = UserDefaults.standard.integer(forKey: "levels")
+
     var body: some View {
-        NestedButton(depth: 40).frame(height: 56).padding()
+        NestedButton(depth: levels > 0 ? levels : 40).frame(height: 56).padding()
     }
 }
 

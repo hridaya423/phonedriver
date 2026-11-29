@@ -1221,6 +1221,7 @@ impl Actor {
             alerts: alerts.into_iter().map(|(_, a)| a).collect(),
             popup: left && right,
             partial: left != right,
+            cut: tree.cut,
         };
         Rendered::build(nodes, &refs, header)
     }

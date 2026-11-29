@@ -38,7 +38,8 @@ use crate::transport::{Link, Services, Tunnel};
 
 /// How many levels of the app's accessibility tree a read asks for. React Native nests views deeper than 30. XCTest
 /// fails the whole read with `kAXErrorIllegalArgument` when it is asked for 63 or more and the screen is that deep
-/// (iOS 26.5 simulator); asked for 62 it returns the screen cut at 62.
+/// (iOS 26.5 simulator); asked for 62 it returns the screen cut at 62, and the runner reads on below what it cut
+/// (decision D4).
 const SNAPSHOT_DEPTH: u32 = 62;
 
 /// Luma pixels per point for settle polls: one sample per 4x4 points, as architecture 4.6 measures change.
@@ -387,19 +388,6 @@ impl IosDevice {
         !matches!(reply, Ok(r) if r["covered"] == false)
     }
 
-    async fn whole_snapshot(&self) -> Result<Value> {
-        let mut depth = SNAPSHOT_DEPTH;
-        let mut reply = self.snapshot(depth).await?;
-        while map::cut_at_depth(&reply, depth) {
-            let Some(next) = map::next_tree_depth(depth) else {
-                break;
-            };
-            depth = next;
-            reply = self.snapshot(depth).await?;
-        }
-        Ok(reply)
-    }
-
     async fn snapshot(&self, max_depth: u32) -> Result<Value> {
         self.activity.used();
         let deadline = Instant::now() + APP_START_WAIT;
@@ -618,7 +606,7 @@ impl Device for IosDevice {
     }
 
     async fn tree(&self) -> Result<RawTree> {
-        let reply = self.whole_snapshot().await?;
+        let reply = self.snapshot(SNAPSHOT_DEPTH).await?;
         let screen = self.follow_orientation(&reply);
         map::raw_tree(&reply, screen)
     }
@@ -1152,7 +1140,7 @@ impl Device for IosDevice {
     }
 
     async fn capture_tree(&self) -> Result<Option<String>> {
-        let mut reply = self.whole_snapshot().await?;
+        let mut reply = self.snapshot(SNAPSHOT_DEPTH).await?;
         if let Some(map) = reply.as_object_mut() {
             map.remove("id");
             map.remove("ok");

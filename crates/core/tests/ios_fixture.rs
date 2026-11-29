@@ -30,6 +30,7 @@ fn header() -> Header {
         alerts: Vec::new(),
         popup: false,
         partial: false,
+        cut: false,
     }
 }
 

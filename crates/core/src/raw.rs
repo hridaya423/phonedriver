@@ -13,6 +13,8 @@ pub struct RawTree {
     pub status_bar: Option<f32>,
     /// Windows of apps outside the app scope that the daemon withheld; empty without a scope (decision D102).
     pub outside: Vec<crate::scope::Outside>,
+    /// Elements nested deeper than the device could read are missing (decision D4).
+    pub cut: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -146,6 +148,8 @@ struct WireTree {
     nodes: Vec<WireNode>,
     #[serde(default)]
     bar: Option<f32>,
+    #[serde(default)]
+    cut: bool,
 }
 
 #[derive(Deserialize)]
@@ -319,6 +323,7 @@ impl RawTree {
             nodes,
             status_bar: wire.bar.map(|b| b / scale.density),
             outside: Vec::new(),
+            cut: wire.cut,
         })
     }
 

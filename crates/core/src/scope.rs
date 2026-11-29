@@ -146,6 +146,7 @@ impl AppScope {
             nodes,
             status_bar: tree.status_bar,
             outside,
+            cut: tree.cut,
         }
     }
 

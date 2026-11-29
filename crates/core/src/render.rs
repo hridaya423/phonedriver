@@ -64,6 +64,9 @@ pub struct Header {
     /// beside a landscape navigation bar looks the same.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub partial: bool,
+    /// Elements nested deeper than the device could read are missing (decision D4).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cut: bool,
 }
 
 /// A screen ready to print: header plus elements with refs, in preorder.
@@ -327,6 +330,9 @@ impl Rendered {
                 out,
                 "\nhint: `phonedriver snapshot --within @{r}` prints @{r} whole"
             );
+        }
+        if self.header.cut {
+            out.push_str("\nhint: elements nested too deep to read are not listed; `phonedriver screenshot` shows them, and `tap x,y` taps a point on the picture");
         }
         if out.starts_with('\n') {
             out.remove(0);
@@ -932,6 +938,7 @@ mod tests {
             alerts: Vec::new(),
             popup: false,
             partial: false,
+            cut: false,
         }
     }
 

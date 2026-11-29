@@ -61,6 +61,7 @@ NS_ASSUME_NONNULL_BEGIN
 
 @protocol XCElementSnapshot <XCUIElementAttributes>
 @property (copy) NSArray<id<XCElementSnapshot>> *children;
+@property (readonly) id<XCAccessibilityElement> accessibilityElement;
 @property BOOL hasKeyboardFocus;
 @end
 

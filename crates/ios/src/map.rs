@@ -17,36 +17,6 @@ pub fn screen_of(reply: &Value) -> Option<Size> {
 
 /// The runner reports one foreground app and no windows, so the app becomes the application window and the
 /// on-screen keyboard, when present, the input-method window the header and reading order look for.
-/// The deepest a tree read goes: XCTest fails a read that asks for more (`SNAPSHOT_DEPTH` in `device.rs` has the
-/// measurement).
-const MAX_TREE_DEPTH: u32 = 62;
-
-/// The depth of the read after one that was cut `depth` levels deep, or none past `MAX_TREE_DEPTH`.
-pub fn next_tree_depth(depth: u32) -> Option<u32> {
-    (depth < MAX_TREE_DEPTH).then(|| (depth * 2).min(MAX_TREE_DEPTH))
-}
-
-/// Whether a snapshot asked for `max_depth` levels holds an element on its last level, whose own
-/// children the runner did not read.
-pub fn cut_at_depth(reply: &Value, max_depth: u32) -> bool {
-    let Some(nodes) = reply["nodes"].as_array() else {
-        return false;
-    };
-    let mut depths: Vec<u32> = Vec::with_capacity(nodes.len());
-    for node in nodes {
-        let depth = node["p"]
-            .as_i64()
-            .and_then(|p| usize::try_from(p).ok())
-            .and_then(|p| depths.get(p))
-            .map_or(0, |d| d + 1);
-        if depth + 1 >= max_depth {
-            return true;
-        }
-        depths.push(depth);
-    }
-    false
-}
-
 pub fn raw_tree(reply: &Value, screen: Size) -> Result<RawTree, Error> {
     let mut wire = reply.clone();
     tidy(&mut wire);
@@ -544,28 +514,6 @@ pub fn devicectl_apps(json: &Value) -> Vec<App> {
 mod tests {
     use super::*;
 
-    fn chain(levels: usize) -> Value {
-        let nodes: Vec<Value> = (0..levels)
-            .map(|i| json!({"cls": "XCUIElementTypeOther", "p": i as i64 - 1, "b": [0, 0, 10, 10]}))
-            .collect();
-        json!({"app": {"bundle_id": "dev.phonedriver.testbed"}, "nodes": nodes})
-    }
-
-    #[test]
-    fn a_cut_read_doubles_its_depth_until_the_deepest_read() {
-        assert_eq!(next_tree_depth(15), Some(30));
-        assert_eq!(next_tree_depth(30), Some(60));
-        assert_eq!(next_tree_depth(60), Some(62));
-        assert_eq!(next_tree_depth(62), None);
-    }
-
-    #[test]
-    fn a_snapshot_with_an_element_on_the_last_level_asked_for_was_cut_there() {
-        assert!(cut_at_depth(&chain(30), 30));
-        assert!(!cut_at_depth(&chain(29), 30));
-        assert!(!cut_at_depth(&chain(0), 30));
-    }
-
     #[test]
     fn hid_takes_an_upright_screen_and_leaves_a_turned_one_to_the_runner() {
         let at = |x, y| {
@@ -656,6 +604,14 @@ mod tests {
         assert_eq!(raw_tree(&reply, SCREEN).unwrap().status_bar, None);
         reply["bar"] = json!(62);
         assert_eq!(raw_tree(&reply, SCREEN).unwrap().status_bar, Some(62.0));
+    }
+
+    #[test]
+    fn a_tree_the_runner_could_not_read_whole_is_marked_cut() {
+        let mut reply: Value = serde_json::from_str(TESTBED_MAIN).unwrap();
+        assert!(!raw_tree(&reply, SCREEN).unwrap().cut);
+        reply["cut"] = json!(true);
+        assert!(raw_tree(&reply, SCREEN).unwrap().cut);
     }
 
     #[test]

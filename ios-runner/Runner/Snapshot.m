@@ -76,8 +76,40 @@ static NSString *PUString(id value)
     return s.length ? s : nil;
 }
 
-static void PUFlatten(id<XCElementSnapshot> s, NSInteger parent, CGRect screen, NSMutableArray *out)
+// XCTest fails a whole read asked for more than 62 levels, so an element on the last level of a read is read again
+// on its own, which reaches 61 levels further. Each such read took 2 to 10 ms on the testbed's deep screen (iOS 26.5
+// Simulator, 60 to 200 levels); 32 of them keep a screen whose every row is cut under about a third of a second.
+// What they do not reach is reported as cut (decision D4).
+static const NSInteger PUMaxReadsBelow = 32;
+
+typedef struct {
+    NSInteger maxDepth;
+    NSInteger reads;
+    BOOL cut;
+} PUWalk;
+
+static id<XCElementSnapshot> PURead(id<XCAccessibilityElement> element, NSInteger maxDepth, NSError **error);
+
+static id<XCElementSnapshot> PUBelow(id<XCElementSnapshot> s, PUWalk *walk)
 {
+    id<XCElementSnapshot> below = nil;
+    if (walk->reads < PUMaxReadsBelow) {
+        walk->reads++;
+        below = PURead(s.accessibilityElement, walk->maxDepth, nil);
+    }
+    if (!below) walk->cut = YES;
+    return below;
+}
+
+static void PUFlatten(id<XCElementSnapshot> s, NSInteger parent, NSInteger level, CGRect screen, PUWalk *walk, NSMutableArray *out)
+{
+    if (level > 0 && level == walk->maxDepth - 1) {
+        id<XCElementSnapshot> below = PUBelow(s, walk);
+        if (below) {
+            s = below;
+            level = 0;
+        }
+    }
     NSInteger index = (NSInteger)out.count;
     XCUIElementType type = s.elementType;
     CGRect f = s.frame;
@@ -111,7 +143,7 @@ static void PUFlatten(id<XCElementSnapshot> s, NSInteger parent, CGRect screen, 
     [out addObject:n];
 
     for (id<XCElementSnapshot> child in s.children) {
-        PUFlatten(child, index, screen, out);
+        PUFlatten(child, index, level + 1, screen, walk, out);
     }
 }
 
@@ -210,6 +242,17 @@ XCUIApplication *PULastApplication(void)
     return PULast;
 }
 
+static id<XCElementSnapshot> PURead(id<XCAccessibilityElement> element, NSInteger maxDepth, NSError **error)
+{
+    NSMutableDictionary *params = [PUClient().defaultParameters mutableCopy];
+    params[@"maxDepth"] = @(maxDepth);
+    id result = [PUClient() requestSnapshotForElement:element attributes:PUAttributes() parameters:params error:error];
+    if (!result) return nil;
+    id<XCElementSnapshot> root = [result valueForKey:@"_rootElementSnapshot"];
+    if (!root && error) *error = PUError(PURunnerErrorFailed, @"snapshot has no root element");
+    return root;
+}
+
 NSDictionary *PUSnapshot(NSInteger maxDepth, NSError **error)
 {
     id<XCAccessibilityElement> element = PUActiveElement(error);
@@ -219,19 +262,14 @@ NSDictionary *PUSnapshot(NSInteger maxDepth, NSError **error)
     if (!app) return nil;
     PULast = app;
 
-    NSMutableDictionary *params = [PUClient().defaultParameters mutableCopy];
-    params[@"maxDepth"] = @(maxDepth);
-    id result = [PUClient() requestSnapshotForElement:element attributes:PUAttributes() parameters:params error:error];
-    if (!result) return nil;
-    id<XCElementSnapshot> root = [result valueForKey:@"_rootElementSnapshot"];
-    if (!root) {
-        if (error) *error = PUError(PURunnerErrorFailed, @"snapshot has no root element");
-        return nil;
-    }
+    id<XCElementSnapshot> root = PURead(element, maxDepth, error);
+    if (!root) return nil;
 
+    PUWalk walk = {.maxDepth = maxDepth};
     NSMutableArray *nodes = [NSMutableArray arrayWithCapacity:256];
-    PUFlatten(root, -1, root.frame, nodes);
+    PUFlatten(root, -1, 0, root.frame, &walk, nodes);
     NSMutableDictionary *reply = [@{@"app": @{@"bundle_id": app.bundleID ?: @"", @"pid": @(pid)}, @"nodes": nodes} mutableCopy];
+    if (walk.cut) reply[@"cut"] = @YES;
     NSArray *alerts = PUSpringboardAlerts();
     if (alerts.count) reply[@"alerts"] = alerts;
     CGFloat bar = PUStatusBarBottom(root.frame.size.width);
