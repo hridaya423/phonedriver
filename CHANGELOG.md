@@ -4,6 +4,7 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 ## Unreleased
 
+- **The live page measured on a real phone** (D210): on an Honor X8 over USB the page is 129 to 135 ms behind the phone at the median (p90 173 to 195), of which phonedriver's part is about 30 ms. The 647 ms measured on the emulator was its software encoder.
 - **What a person types on the live page into a password or code field stays hidden** (D209): after the hand-back, the agent's replies, the traces and the page show a one-time code the person typed as `•••`. Before, a code field showed its digits in the agent's next reply.
 - **`wait human` no longer writes a secret into `daemon.log`** (D209): its progress line `waiting for a person: <what>` is masked like the desktop notice. Before, `wait human:"enter <a secret the agent typed>"` put that secret in the daemon's log and in the client's progress line.
 - **`set` on date wheels reports where the wheels stopped** (D189): the change line no longer shows a row the wheel passed on its last turn (`"24" → "2"` for a wheel that stopped at 1).

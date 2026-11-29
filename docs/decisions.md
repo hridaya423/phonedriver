@@ -3413,3 +3413,24 @@ Found on the way: `wait human`'s progress line, `waiting for a person: <what>`, 
 
 **Reopen if.** People ask to type a secret into a field that is not a password or code field.
 
+## D210. On a phone with a hardware encoder the page is 129 to 135 ms behind the phone (2026-11-29)
+
+**Question.** D199 measured the page 647 ms (median) behind the API 37 emulator and put most of it on the emulator's software encoder. Is the page under 150 ms (median) and 300 ms (p90) behind a real phone?
+
+**Choice.** Yes, with no change. Honor X8 (Android 13, MagicOS) over USB to a MacBook running this branch's `phonedriver` and `live`; the page in headless Chrome on win-pc through an ssh tunnel to the MacBook's loopback port (the listener stayed on 127.0.0.1). D199's method: 30 taps that switch the testbed's tab per run, the click from the testbed's log, a throwaway agent build that logs each frame's presentation time beside the clock it was written at, the page's arrival, decode and paint times; the phone's clock read from a held `adb shell` with `$EPOCHREALTIME` (round trip 3 ms), win-pc's from a held ssh echo (3 ms).
+
+| Run | Click to page, median / p90 | App and compositor | Encoder | Transport (adb, daemon, live, tunnel) | Decode | Paint | MacBook 1-min load | win-pc CPU |
+|---|---|---|---|---|---|---|---|---|
+| 7 | 129 / 195 | 42 / 49 | 36 / 46 | 28 / 58 | 1 / 29 | 23 / 30 | 20.2 then 15.6 | 28% |
+| 10 | 135 / 173 | 29 / 46 | 36 / 47 | 30 / 80 | 1 / 34 | 27 / 34 | 15.4 then 18.4 | 18% |
+
+The hardware encoder takes 35 ms where the emulator's took 200 to 1,200; the stream is 868x1920 at up to 29 frames a second, about 3.4 KB a frame. phonedriver's part, transport, is 23 to 30 ms at the median over every frame of a run. The MacBook's load came from the owner's own work during every run.
+
+**Found on the way.** The first four runs missed the gate (386 / 641, 214 / 502, 413 / 932, then 2,440 / 6,294 ms) and the cause was the measuring harness, not the page. It hashed every decoded frame by drawing it into a small canvas and reading it back, which in a headless Chrome with no GPU converts the whole frame in software: 28 ms of the page's main thread per frame, on top of the page's own draw (21 to 30 ms). At up to 29 frames a second that is more than the main thread has, so decoded frames queued and the "decode" time (decoder output to the main thread) grew to seconds. Hashing a copy of the luma plane (`VideoFrame.copyTo`) costs under 1 ms, and with it the page met the gate. The emulator never showed this because its encoder gave about 20 frames a second. The phone's clock read with `adb shell date` had a 69 ms round trip and was 30 ms off, which had inflated run 1's transport.
+
+**Tried and not kept.** Drawing only the newest decoded frame once per animation frame, so a slow main thread drops frames instead of queueing them. With 20 ms of busy work every 33 ms added to the page it measured 181 / 242 ms against the shipped page's 194 / 272, within the spread between runs, and it changes nothing at the gate. It is the change to make if a page with several phones or a slow machine is seen to fall behind.
+
+**Limits.** One phone, one browser: headless Chrome with software decoding (`FFmpegVideoDecoder`) and a software canvas on a shared 32-core machine. A desktop browser with a GPU draws a frame in far less than 21 ms. The ssh tunnel adds about 2.5 ms each way. The page draws every frame on its main thread; at 29 frames a second of a 868x1920 stream that is 60 to 90% of one core in a GPU-less browser.
+
+**Reopen if.** A page with several phones, or a slow laptop, is seen to fall behind a phone.
+
