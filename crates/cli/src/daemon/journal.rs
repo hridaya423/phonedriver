@@ -119,7 +119,7 @@ impl Kept {
                 .for_each(|f| f.value.clear());
         }
         let mut by_position = false;
-        let mut keep = |t: &mut Target| *t = lasting(t, s, &mut by_position);
+        let mut keep = |t: &mut Target| *t = aimed(t, s, &mut by_position);
         match &mut action {
             Action::Tap { target, .. } | Action::Clear { target } => keep(target),
             Action::Type { into, .. } => into.iter_mut().for_each(keep),
@@ -244,6 +244,41 @@ pub fn wait(condition: &WaitCondition, s: &Session) -> Value {
         }),
     };
     call("wait", json!({"condition": condition}))
+}
+
+/// An action's target as `lasting` keeps it, except that a text or an id the agent aimed by is kept by the element's
+/// whole id when it has one, with that text beside it, as a ref is (decision D244); `#share` as typed is no text. A wait's or a check's text stays
+/// text: `gone:"Loading"` on a status line with an id would wait for the line, not the word, to leave.
+fn aimed(target: &Target, s: &Session, by_position: &mut bool) -> Target {
+    let found = match target {
+        Target::Text { .. } | Target::Id { .. } => s.last.as_ref().and_then(|last| {
+            s.resolve(target, last)
+                .ok()?
+                .element
+                .map(|e| Target::Ref { r#ref: e.r#ref })
+        }),
+        Target::Ref { .. } | Target::Point { .. } => None,
+    };
+    let Some(found) = found else {
+        return lasting(target, s, by_position);
+    };
+    let typed = |given: &str, text: &Option<String>| text.as_deref() == Some(&format!("#{given}"));
+    match (lasting(&found, s, &mut false), target) {
+        (Target::Id { id, .. }, Target::Text { text, role }) => Target::Id {
+            id,
+            text: Some(text.clone()),
+            role: *role,
+        },
+        (Target::Id { id, .. }, Target::Id { id: given, text, role }) if !typed(given, text) => {
+            Target::Id {
+                id,
+                text: text.clone(),
+                role: *role,
+            }
+        }
+        (kept @ Target::Id { .. }, _) => kept,
+        _ => target.clone(),
+    }
 }
 
 /// What finds the element of `target` in a later run, best first: an id the app gave it (with its text beside it,

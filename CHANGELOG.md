@@ -4,6 +4,7 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 ## Unreleased
 
+- **Saved and taught steps keep an element's own id** (D244): a step aimed by text, or by `#id`, is saved by the element's id when no other element on the screen shares it, with the text beside it, so a saved path still runs after the app's words change. Steps files saved before still replay.
 - **An icon button with an id says its id** (D245, #74): a control with no label or hint whose id no other element shares prints `@e14 button #crop` instead of `@e14 button`, and `tap '#crop'` taps it. Every other line is as it was: over 36 measured screens the snapshots cost 5,076 tokens before and after.
 - **An element's id is a target** (D244, #74): `tap '#share'` taps the element whose id is `share` (`com.example:id/share` on Android, a React Native `testID`, an iOS accessibility identifier), and so does every command that takes a target, over MCP too. Two elements with the id answer with both; a `#word` that is no id is still the text it spells. Quote it in a shell, where `#` starts a comment.
 - **`why` shows the screen each step left** (D221, D241, D242): each frame is placed by the phone's own clock, not by when it reached the computer, so a step's picture no longer shows the screen from before it; a picture older than its step is dimmed and says by how much. `why` asks only the device it is about, within 2 s (it had waited 250 s on another emulator that was hung).

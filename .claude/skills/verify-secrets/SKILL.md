@@ -71,6 +71,8 @@ Three unit tests in `daemon/secrets.rs` cover what the property's fixed secrets 
 
 2026-11-29, after `teach` was merged: the property failed once in a whole run on the Mac mini and passed on the next, because it draws new sessions every run and keeps no failing case. 2,000 cases a run found it again in the second run: `Set` (password secret), `Teach`, then a plain `type` into the focused field put plain text into the password field. A person teaching had moved the focus, and the session still trusted the screen it saw before, so the `Type` arm's check read the old focus. A teaching that ends now clears every session's last screen, as a handed-back takeover does (`actor/teach.rs`). The session is the first entry of `the_sessions_that_leaked_before_the_fixes_stay_closed`. A single green run of 256 cases is weak evidence after a change to who can touch the phone: run `PROPTEST_CASES=3000` a few times.
 
+2026-11-29, `ids` (D244): `Kept::of` now resolves an action's text or id target on the last screen and keeps the element's id with the target text the agent gave (`journal::aimed`). It adds an id read from the screen and no text that was not already kept; a secret `type`'s text is still cleared by `Kept::of` and again by `Kept::done` (a hand break that skips the first clear passes, as the second layer catches it). `PROPTEST_CASES=3000 --test all secret_property::` 3 passed, `--lib secrets` 6 passed on win-pc; B1 applied by hand there failed as it should (`step 0 (type): the reply holds the secret Ty0mW4zR8nB3c`). The generators reach the change through `NoteByName` and `PasswordByName`. The sync commit is not moved.
+
 When you finish a change, run:
 
 ```

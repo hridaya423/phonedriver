@@ -1606,3 +1606,70 @@ async fn an_id_is_a_target_spelled_with_a_hash_as_the_line_shows_it() {
     let (waited, shown) = run(&home, &socket, &["wait", "#share"]).await;
     assert!(waited, "{shown}");
 }
+
+fn labelled(save: &str) -> RawTree {
+    let json = format!(
+        r#"{{"windows":[{{"id":1,"type":"application","package":"com.example","bounds":[0,0,360,800]}}],"nodes":[
+        {{"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"}},
+        {{"p":0,"w":1,"cls":"android.widget.Button","id":"com.example:id/save","text":"{save}","b":[0,100,360,160],"f":"vVe","a":["tap"]}},
+        {{"p":0,"w":1,"cls":"android.widget.ImageButton","id":"com.example:id/edit","b":[0,200,60,260],"f":"vVe","a":["tap"]}},
+        {{"p":0,"w":1,"cls":"android.widget.Button","text":"Other","b":[0,300,360,360],"f":"vVe","a":["tap"]}}]}}"#
+    );
+    RawTree::from_android_json(&json, Scale { density: 1.0 }).unwrap()
+}
+
+/// Decision D244: a step is kept by an id of the element's own however the agent aimed at it, so a path outlives a
+/// label that changes with the language.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_step_aimed_by_its_text_is_saved_by_its_own_id_and_replays_after_the_label_changes() {
+    let device = |save: &str| Arc::new(FakeDevice::new(vec![labelled(save); 40]).lacking(Capabilities::FRAMES));
+    let (home, socket) = served(device("Save")).await;
+    let (read, shown) = run(&home, &socket, &["snapshot"]).await;
+    assert!(read && shown.contains("@e2 button #edit"), "{shown}");
+    for target in ["Save", "#edit", "Other"] {
+        let (tapped, shown) = run(&home, &socket, &["tap", target]).await;
+        assert!(tapped, "{target}: {shown}");
+    }
+    let after = home.path().join("after.steps");
+    let (saved, shown) = run(&home, &socket, &["save", after.to_str().unwrap()]).await;
+    assert!(saved, "{shown}");
+    let kept = std::fs::read_to_string(&after).unwrap();
+    let targets: Vec<Value> = kept
+        .lines()
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .filter_map(|s| s["params"]["action"].get("target").cloned())
+        .collect();
+    assert_eq!(
+        targets,
+        vec![
+            json!({"id": "com.example:id/save", "text": "Save"}),
+            json!({"id": "com.example:id/edit"}),
+            json!({"text": "Other", "role": null}),
+        ],
+        "{kept}"
+    );
+
+    let before = home.path().join("before.steps");
+    std::fs::write(
+        &before,
+        [
+            r#"{"method":"act","params":{"action":{"kind":"tap","target":{"text":"Save","role":null},"count":null,"long":null}},"summary":"tapped @e1 \"Save\"","changed":false,"on":{"app":"com.example","over":false}}"#,
+            r#"{"method":"act","params":{"action":{"kind":"tap","target":{"id":"com.example:id/edit"},"count":null,"long":null}},"summary":"tapped @e2","changed":false,"on":{"app":"com.example","over":false}}"#,
+        ]
+        .map(|l| format!("{l}\n"))
+        .concat(),
+    )
+    .unwrap();
+
+    let (home, socket) = served(device("Save")).await;
+    let (replayed, shown) = run(&home, &socket, &["replay", before.to_str().unwrap()]).await;
+    assert!(replayed, "a path saved before the change: {shown}");
+    let (replayed, shown) = run(&home, &socket, &["replay", after.to_str().unwrap()]).await;
+    assert!(replayed, "{shown}");
+
+    let (home, socket) = served(device("Speichern")).await;
+    let (replayed, shown) = run(&home, &socket, &["replay", after.to_str().unwrap()]).await;
+    assert!(replayed, "the id finds the button its label no longer names: {shown}");
+    let (replayed, shown) = run(&home, &socket, &["replay", before.to_str().unwrap()]).await;
+    assert!(!replayed && shown.contains("Save"), "a path kept by text: {shown}");
+}
