@@ -5872,6 +5872,42 @@ async fn scroll_until_keeps_going_while_the_target_is_under_the_toolbar() {
     assert_eq!(fake.calls().len(), 1);
 }
 
+fn screen_sized_toolbar(row_top: i32) -> RawTree {
+    let json = format!(
+        r#"{{"windows":[{{"id":1,"type":"application","package":"com.example","bounds":[0,0,360,800]}}],"nodes":[
+        {{"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"}},
+        {{"p":0,"w":1,"cls":"androidx.recyclerview.widget.RecyclerView","b":[0,0,360,800],"f":"vVeS","a":["scroll_down"]}},
+        {{"p":1,"w":1,"cls":"android.widget.Button","text":"Display","b":[0,{row_top},360,{}],"f":"vVe","a":["tap"]}},
+        {{"p":0,"w":1,"cls":"androidx.appcompat.widget.Toolbar","desc":"Toolbar","b":[0,0,360,800],"f":"vVe"}}]}}"#,
+        row_top + 40
+    );
+    RawTree::from_android_json(&json, Scale { density: 1.0 }).unwrap()
+}
+
+/// iOS 27 Settings on an iPhone 13 Pro Max (2026-11-29): the floating search bar's container is a `Toolbar` the size of
+/// the screen, and every row was refused as under it.
+#[tokio::test(start_paused = true)]
+async fn a_toolbar_the_size_of_the_screen_covers_no_row() {
+    let (source, fake) = FakeSource::with(vec![screen_sized_toolbar(400)]);
+    let (d, _home) = daemon(source);
+    ok(&d, "default", "snapshot", json!({})).await;
+    ok(&d, "default", "act", tap_text("Display")).await;
+    assert_eq!(fake.calls().len(), 1, "{:?}", fake.calls());
+    let r = ok(
+        &d,
+        "default",
+        "act",
+        scroll(json!({"until": {"text": "Display"}})),
+    )
+    .await;
+    assert!(
+        r["summary"].as_str().unwrap().contains("already on screen"),
+        "{}",
+        r["summary"]
+    );
+    assert_eq!(fake.calls().len(), 1, "{:?}", fake.calls());
+}
+
 /// Chrome on the API 37 emulator showing a page with a fixed bottom bar (`position: fixed`, like Instagram's tab bar),
 /// scrolled by `scroll` CSS pixels: 0 leaves the sixth row of tiles under the bar, 17 shows a 15 pt strip of it above
 /// the bar, 68 shows its upper half.

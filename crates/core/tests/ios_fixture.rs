@@ -154,3 +154,25 @@ fn a_slider_in_a_form_row_is_kept_with_its_value() {
     assert!(text.contains(r#"button "Pro""#), "{text}");
     assert!(text.contains(r#"slider "January""#), "{text}");
 }
+
+#[test]
+fn a_toolbar_as_large_as_the_list_does_not_cover_the_rows_in_it() {
+    let tree =
+        RawTree::from_ios_json(include_str!("fixtures/ios/settings_autolock_ios27.json")).unwrap();
+    let nodes = prune(&tree);
+    let refs = RefTable::default().assign(&tree, &nodes);
+    let mut header = header();
+    if let Some(d) = header.device.as_mut() {
+        d.screen = Size { w: 375.0, h: 812.0 };
+    }
+    let page = Rendered::build(nodes, &refs, header);
+    for label in ["Never", "5 minutes", "30 seconds"] {
+        let i = page
+            .elements
+            .iter()
+            .position(|e| e.label.as_deref() == Some(label) && e.role == Role::Cell)
+            .unwrap_or_else(|| panic!("no cell {label}"));
+        let by = page.covered_by(i).map(|(b, _)| b.label.clone());
+        assert_eq!(by, None, "{label} is in plain view");
+    }
+}
