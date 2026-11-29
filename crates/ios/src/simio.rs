@@ -17,7 +17,12 @@ const SOURCE: &str = include_str!("../../../ios-runner/SimIO/simio.m");
 
 pub type Result<T> = std::result::Result<T, Error>;
 
+/// SimulatorKit's words when the HID client's device has gone (Xcode 27).
+const LOST_DEVICE: &str = "Mach port invalid";
+
 pub struct SimIo {
+    home: PathBuf,
+    udid: String,
     _child: Child,
     stdin: ChildStdin,
     stdout: Lines<BufReader<ChildStdout>>,
@@ -226,6 +231,8 @@ impl SimIo {
                 .to_string())
         };
         Ok(SimIo {
+            home: home.to_path_buf(),
+            udid: udid.to_string(),
             _child: child,
             stdin,
             stdout,
@@ -261,9 +268,22 @@ impl SimIo {
 
     /// Presses and releases the hardware button `name`: `home` or `lock`.
     pub async fn button(&mut self, name: &str) -> Result<()> {
-        self.ask(json!({"op": "button", "name": name}))
-            .await
-            .map(|_| ())
+        self.hid(json!({"op": "button", "name": name})).await
+    }
+
+    /// Sends a touch or a button press, through a new helper when the Simulator's HID client has lost its device.
+    /// Observed on an iPhone 17 Pro Simulator (iOS 26.5) shut down and booted again while the daemon held it: the
+    /// client simio made at start answered every touch and press "Mach port invalid, device disconnected" until simio
+    /// was started again, and a new simio's touch reached the app (decision D247).
+    async fn hid(&mut self, request: Value) -> Result<()> {
+        match self.ask(request.clone()).await {
+            Err(Error::Transport { detail }) if detail.contains(LOST_DEVICE) => {
+                let (child, stdin, stdout, _) = spawn(&self.home, &self.udid, &["touch"]).await?;
+                (self._child, self.stdin, self.stdout) = (child, stdin, stdout);
+                self.ask(request).await.map(|_| ())
+            }
+            r => r.map(|_| ()),
+        }
     }
 
     /// The screen as a PNG at one pixel per point: its width, height and bytes.
@@ -284,7 +304,7 @@ impl SimIo {
     /// Plays one finger's path, in portrait points: down at the first point, through the others at their times, up
     /// at the last.
     pub async fn touch(&mut self, path: &[TimedPoint]) -> Result<()> {
-        self.ask(request(path)).await.map(|_| ())
+        self.hid(request(path)).await
     }
 }
 
@@ -311,6 +331,44 @@ fn request(path: &[TimedPoint]) -> Value {
 mod tests {
     use super::*;
     use phonedriver_core::geometry::Point;
+
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn a_hid_client_that_lost_its_simulator_is_replaced_and_the_touch_sent_again() {
+        use std::os::unix::fs::PermissionsExt;
+        let home = tempfile::tempdir().unwrap();
+        let dir = home.path().join("simio").join(hash());
+        std::fs::create_dir_all(&dir).unwrap();
+        let exe = dir.join("simio");
+        std::fs::write(
+            &exe,
+            r#"#!/bin/bash
+starts=$(( $(cat "$(dirname "$0")/starts" 2>/dev/null || echo 0) + 1 ))
+echo $starts > "$(dirname "$0")/starts"
+echo '{"ok":true,"axp":true,"screen":{"w":402,"h":874,"scale":3}}'
+while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -E 's/.*"id":([0-9]+).*/\1/')
+  if [ "$starts" = 1 ]; then
+    echo "{\"id\":$id,\"ok\":false,\"error\":\"Mach port invalid, device disconnected\"}"
+  else
+    echo "{\"id\":$id,\"ok\":true}"
+  fi
+done
+"#,
+        )
+        .unwrap();
+        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let at = TimedPoint {
+            at: Point { x: 10.0, y: 20.0 },
+            t_ms: 0,
+        };
+        let mut io = SimIo::start(home.path(), "5579D6B5-9313-4094-ABE1-71415FFCB940")
+            .await
+            .unwrap();
+        io.touch(&[at, at]).await.unwrap();
+        io.button("home").await.unwrap();
+        assert_eq!(std::fs::read_to_string(dir.join("starts")).unwrap().trim(), "2");
+    }
 
     #[test]
     fn a_picture_and_a_lock_state_are_read_and_a_picture_whose_size_does_not_match_is_dropped() {
