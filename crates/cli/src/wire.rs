@@ -384,6 +384,9 @@ pub struct ActionResult {
     /// Where a tap landed, in points.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub at: Option<phonedriver_core::geometry::Point>,
+    /// Where a swipe or a drag began and ended, in points, for a page to draw (decision D173).
+    #[serde(skip_serializing_if = "Vec::is_empty", default)]
+    pub path: Vec<phonedriver_core::geometry::Point>,
     /// The field a verified `type` went into and whether it replaced the field's text, for a batch's reply to leave
     /// out what that step already said.
     #[serde(skip)]

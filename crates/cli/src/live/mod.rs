@@ -359,13 +359,24 @@ async fn watch(state: &State, stream: TcpStream) {
     let mut views: std::collections::HashMap<String, tokio::task::JoinHandle<()>> =
         Default::default();
     let mut numbered = 0u8;
-    let first = json!({"kind": "devices", "devices": state_now["devices"]});
-    if write
-        .write_all(&ws::text(&first.to_string()))
-        .await
-        .is_err()
-    {
-        return;
+    let mut first = vec![json!({"kind": "devices", "devices": state_now["devices"]})];
+    for key in ["recent", "inspect", "approvals"] {
+        for event in state_now[key].as_array().into_iter().flatten() {
+            let mut event = event.clone();
+            if key == "recent" {
+                event["kept"] = json!(true);
+            }
+            first.push(event);
+        }
+    }
+    for event in first {
+        if write
+            .write_all(&ws::text(&event.to_string()))
+            .await
+            .is_err()
+        {
+            return;
+        }
     }
     loop {
         tokio::select! {

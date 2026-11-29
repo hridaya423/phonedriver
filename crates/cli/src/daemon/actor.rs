@@ -203,6 +203,8 @@ pub struct Job {
     pub share: bool,
     pub display: DisplayMode,
     pub call: Call,
+    /// A page is watching: the screen this call leaves the session with is published for it (`Held::seen`).
+    pub watched: bool,
     /// Where the progress lines of this call go: the connection that sent it.
     pub tell: Option<crate::daemon::progress::Sink>,
     pub reply: oneshot::Sender<(Result<Value, Error>, Phases)>,
@@ -217,6 +219,9 @@ pub struct Held {
     pub terminal: bool,
     pub hidden_display: Option<u32>,
     pub device: Option<Arc<dyn Device>>,
+    /// The screen the last watched call left its session with, and the screen's size in points, for a page's
+    /// inspector (decision D173). Set only while a page watches, so an unwatched call pays nothing for it.
+    pub seen: Option<(Arc<Rendered>, Size)>,
 }
 
 #[derive(Clone)]
@@ -249,6 +254,7 @@ pub fn spawn(
         during: Vec::new(),
         ready: None,
         frame_seq: None,
+        seen: None,
         frames_missed: false,
         animating: Vec::new(),
         change_seen: false,
@@ -419,6 +425,7 @@ struct Actor {
     /// The number of the last frame this actor was told of. The frame channel keeps only the newest frame, so a
     /// jump in the numbers means frames went by unseen, and where they drew is not known.
     frame_seq: Option<u64>,
+    seen: Option<(Arc<Rendered>, Size)>,
     frames_missed: bool,
     /// Regions that moved by themselves before the action and still did when its settle ended (D153), for the reply.
     animating: Vec<Rect>,
@@ -524,7 +531,7 @@ impl Actor {
                     let Some(job) = job else { break };
                     let result = crate::daemon::progress::told(
                         job.tell,
-                        self.handle(job.session, job.terminal, job.share, job.display, job.call),
+                        self.handle(job.session, job.terminal, job.share, job.display, job.call, job.watched),
                     )
                     .await;
                     let phases = std::mem::take(&mut self.phases);
@@ -563,6 +570,7 @@ impl Actor {
             terminal: self.lease.as_ref().is_some_and(|l| l.terminal),
             hidden_display: self.live.as_ref().and_then(|l| l.device.hidden_display()),
             device: self.live.as_ref().map(|l| l.device.clone()),
+            seen: self.seen.clone(),
         });
     }
 
@@ -769,6 +777,7 @@ impl Actor {
         share: bool,
         display: DisplayMode,
         call: Call,
+        watched: bool,
     ) -> Result<Value, Error> {
         if matches!(call, Call::Release | Call::Forget) {
             let left = self.settings_left().await;
@@ -863,6 +872,16 @@ impl Actor {
             self.dispatch(&mut s, call).await
         };
         self.release_motion();
+        if watched && let Some(last) = &s.last {
+            let fresh = !self
+                .seen
+                .as_ref()
+                .is_some_and(|(seen, _)| seen.elements == last.elements);
+            if fresh {
+                self.seen = Some((Arc::new(last.clone()), self.screen_size()));
+            }
+            self.publish();
+        }
         self.sessions.insert(session, s);
         if let Err(Error::DeviceGone { .. }) = result {
             self.live = None;
@@ -1387,6 +1406,7 @@ fn delivered(s: &Session, summary: String, via: Option<&'static str>) -> ActionR
         fields: Vec::new(),
         stopped: None,
         at: None,
+        path: Vec::new(),
         typed_into: None,
         set_refs: Vec::new(),
         unchanged_repeats: None,

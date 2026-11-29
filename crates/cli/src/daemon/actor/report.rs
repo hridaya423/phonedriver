@@ -308,6 +308,7 @@ impl Actor {
             fields: Vec::new(),
             stopped: None,
             at: None,
+            path: Vec::new(),
             typed_into,
             set_refs: Vec::new(),
             unchanged_repeats: None,

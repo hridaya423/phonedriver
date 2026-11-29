@@ -3003,3 +3003,33 @@ While the page holds the phone, a press and release on the mirrored screen is a 
 **Limits.** A waiting call holds the agent's turn for as long as the person keeps the phone. Two pages cannot both hold one phone: the second `takeover` takes it, and the first page's input is refused. Multi-finger gestures (a pinch) are not offered from a mouse. A physical keyboard's text goes as keystrokes, which some fields on iOS take slower than a paste.
 
 **Reopen if.** Agents commonly time out while a person holds the phone, or a client needs the wait to end on its own.
+
+## D173. The page's inspector reads the screen the agent was last shown, and the touches are drawn from the reply (2026-11-29)
+
+**Question.** Hovering the mirrored screen should outline the element under the pointer and show its line as `snapshot` prints it, and the page should draw where each action touched. Where do the elements and the touches come from without making watching cost the agent?
+
+**Choice.** The tree is the one the agent was last shown, never a new read. When a page watches, each call that acts on a device passes `watched` to the actor, which after the call publishes the session's last screen (`Held::seen`, with the screen's size in points) when its elements differ from the one published before. `Daemon::finish` reads what the actor published and sends the page an `inspect` event when it is a new screen: each element's ref, its bounds in points, its line exactly as `snapshot` prints it, and the command that taps it, `phonedriver tap "<label>"` when no other element on that screen has the same label (and the label holds no quote), else `phonedriver tap @eN`. Secrets are masked in it as in the call's own reply. Hovering on the page looks up the smallest element whose bounds hold the pointer; a click copies its command. Nothing is asked of the device because someone hovered: the page has the tree already.
+
+The touches: a tap's end event carries `at` (D167); a swipe and a drag now also carry `path`, where the first finger went down and came up, in points (`ActionResult.path`, also in the `--json` reply). The page draws a ring that lands and fades for a tap, a ring that fills while it is held for a long press (the summary says `long-pressed`), and a line with a head for a swipe or drag, each for about 700 ms, and nothing under `prefers-reduced-motion` but a still mark that fades.
+
+**Why.** The agent's last screen is what the agent acts on, so it is the right thing to inspect: `tap @e6` copied from the page means what the agent would mean by it. Reading the tree again on hover would put a watcher in the device's path, which D167 forbids.
+
+**Evidence.** `--test watch`: a snapshot sends one `inspect` with `phonedriver tap "One"` for a unique label and `phonedriver tap @eN` for each of two elements labelled `Two`, and a second snapshot of the same screen sends none. A break that never tells the inspector fails it. The secret property reads every event a watcher is sent, `inspect` included: 3 passed.
+
+**Limits.** A page sees the inspector from the first call after it opened (a screen read while no page watched was not kept, so the agent pays nothing for an unwatched inspector). The tree is as old as the agent's last call: a screen the person or the app changed since is outlined as the agent saw it. A scroll's drags are not drawn (they are not in the reply), only taps, long presses, swipes and drags.
+
+**Reopen if.** People want to inspect a phone no agent is driving: that needs a read, which would then be a person's call, made on purpose.
+
+## D174. A page opened later is shown the last 30 calls of each device (2026-11-29)
+
+**Question.** A page opened mid-run saw the devices and later calls, not what the agent had done. Which earlier calls does a new watcher get, and where are they kept?
+
+**Choice.** The daemon keeps the last 30 ended calls of each device in memory, whether or not anyone watches: each is the end event a watcher is sent (D167) with the call's `what` added, masked with that call's secrets when it ended. The `watch` reply holds them as `recent`, oldest first across devices, masked again with every secret the daemon knows by then, and the screens of the inspector (D173) as `inspect`. `live` sends them to the page after the device list, with `kept: true`, and then the questions still open, which round 1's server did not forward (D170 says a page opened later is sent them; the daemon replied with them and `live` dropped them). Thirty is a screen and a half of the run at the page's line height. Calls that act on no device (a `devices` listing) are not kept. Nothing is written to disk: a trace already keeps the whole run (D72).
+
+**Why.** Keeping costs a call one JSON value of its own summary and a lock, next to a call that reads a tree; not keeping makes the page useless to someone who opens it after the agent started, which is the usual order. Masking again at the reply covers a secret typed after a kept call showed the same text.
+
+**Evidence.** `--test watch`: after 35 taps and one failed tap with no page open, a page that opens is given 30 calls, the newest the failure with `what: tap "Nowhere"`, the oldest a `tapped` line. A break that keeps nothing fails it.
+
+**Limits.** Kept calls end with the daemon. A call still running when the page opens is shown when it ends, not when it began.
+
+**Reopen if.** People want the history across daemon restarts: the trace has it.

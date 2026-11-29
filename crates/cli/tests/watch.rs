@@ -626,3 +626,66 @@ fn walk(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
     }
     out
 }
+
+#[tokio::test]
+async fn a_page_is_sent_the_screen_the_agent_was_shown_with_each_elements_line_and_the_command_that_taps_it()
+ {
+    let s = served(fake(&["One", "Two", "Two"])).await;
+    let mut watcher = Conn::open(&s.path).await;
+    watcher.call("watch", json!({})).await;
+    s.daemon.call("agent", "snapshot", json!({})).await.unwrap();
+    let shown = watcher.event("inspect").await;
+    assert_eq!(shown["device"], "fake:1", "{shown}");
+    assert!(shown["w"].as_f64().unwrap() > 0.0, "{shown}");
+    let elements = shown["elements"].as_array().unwrap();
+    let one = elements
+        .iter()
+        .find(|e| e["line"].as_str().unwrap().ends_with("\"One\""))
+        .unwrap_or_else(|| panic!("{shown}"));
+    assert_eq!(one["tap"], "phonedriver tap \"One\"");
+    assert!(one["line"].as_str().unwrap().starts_with('@'), "{one}");
+    assert_eq!(one["b"].as_array().unwrap().len(), 4);
+    let twos: Vec<&Value> = elements
+        .iter()
+        .filter(|e| e["line"].as_str().unwrap().ends_with("\"Two\""))
+        .collect();
+    assert_eq!(twos.len(), 2);
+    for two in twos {
+        assert_eq!(
+            two["tap"],
+            format!("phonedriver tap @{}", two["ref"].as_str().unwrap()),
+            "a label two elements share is tapped by ref"
+        );
+    }
+    s.daemon.call("agent", "snapshot", json!({})).await.unwrap();
+    let again = tokio::time::timeout(Duration::from_millis(400), watcher.event("inspect")).await;
+    assert!(again.is_err(), "the same screen was sent twice: {again:?}");
+}
+
+#[tokio::test]
+async fn a_page_opened_later_is_shown_the_calls_before_it_and_the_screen() {
+    let s = served(fake(&["One", "Two"])).await;
+    for _ in 0..(phonedriver::daemon::watch::KEPT + 5) {
+        s.daemon.call("agent", "act", tap("Two")).await.unwrap();
+    }
+    s.daemon
+        .call("agent", "act", tap("Nowhere"))
+        .await
+        .unwrap_err();
+    let mut late = Conn::open(&s.path).await;
+    let reply = late.call("watch", json!({})).await;
+    let recent = reply["result"]["recent"].as_array().unwrap();
+    assert_eq!(recent.len(), phonedriver::daemon::watch::KEPT, "{reply}");
+    let last = recent.last().unwrap();
+    assert_eq!(last["ok"], false, "{last}");
+    assert_eq!(last["what"], "tap \"Nowhere\"");
+    assert_eq!(
+        recent[0]["lines"][0]
+            .as_str()
+            .unwrap()
+            .starts_with("tapped"),
+        true,
+        "{}",
+        recent[0]
+    );
+}

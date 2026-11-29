@@ -146,11 +146,12 @@ A `set` that stops answers `act` with the failing field's error, whose `data` al
 
 ### Watch
 
-`watch` (no params) turns the connection into a stream (D167). The reply is `{devices: [DeviceEntry]}` (as `devices`, without `lease_idle_s`); after it the daemon sends notifications until the connection closes, and the connection still answers requests. Every event has `t`, the time in ms since the epoch.
+`watch` (no params) turns the connection into a stream (D167). The reply is `{devices: [DeviceEntry], approvals, recent, inspect}`: `devices` as `devices` returns them, without `lease_idle_s`; `approvals` the questions still open (D170); `recent` the last 30 ended calls of each device, as `action` end events with `what`, oldest first (D174); `inspect` the `inspect` event of each device a watched call last read (D173); after it the daemon sends notifications until the connection closes, and the connection still answers requests. Every event has `t`, the time in ms since the epoch.
 
 | `kind` | Fields |
 |---|---|
-| `action` | `phase: "start"`: `n` (a number shared by the start and the end), `session`, `device` (null when the call failed before a device was chosen), `method`, `what` (`tap "Pay"`, `type 12 characters`, `type a secret`, `batch of 3`). `phase: "end"`: `n`, `session`, `device`, `method`, `ok`, `lines` (the lines the agent got: an action's summary, a batch's step summaries, or `error: ...` and `hint: ...`), `ms`, `at` (`{x, y}` in points, where a tap landed) |
+| `action` | `phase: "start"`: `n` (a number shared by the start and the end), `session`, `device` (null when the call failed before a device was chosen), `method`, `what` (`tap "Pay"`, `type 12 characters`, `type a secret`, `batch of 3`). `phase: "end"`: `n`, `session`, `device`, `method`, `ok`, `lines` (the lines the agent got: an action's summary, a batch's step summaries, or `error: ...` and `hint: ...`), `ms`, `at` (`{x, y}` in points, where a tap landed), `path` (`[{x, y}, {x, y}]`, where a swipe or drag began and ended, D173), `what` |
+| `inspect` | `device`, `w`, `h` (the screen in points), `elements`: `{ref, b: [x, y, w, h], line, tap}` for the screen the agent was last shown, `line` as `snapshot` prints it and `tap` the command that taps it; sent after a watched call that left a new screen (D173) |
 | `devices` | `devices`: the list, sent when a device or a lease appeared or went (read every 500 ms) |
 | `needs_user` | `device`, `message`, `hint?`: a call came back needing the person (unlock, Trust, a permission) |
 | `lagged` | `missed`: the watcher read too slowly and lost events; a `devices` event follows with the list as it is |
