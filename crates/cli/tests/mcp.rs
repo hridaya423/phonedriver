@@ -187,6 +187,7 @@ async fn tools_list_is_the_tools_with_short_descriptions_and_the_cli_required_ar
         ("wait", vec![]),
         ("batch", vec!["steps"]),
         ("checkpoint", vec!["action"]),
+        ("set", vec!["fields"]),
         ("clipboard", vec![]),
         ("files", vec![]),
         ("shell", vec!["command"]),
@@ -592,8 +593,8 @@ async fn the_tool_list_every_turn_re_reads_fits_a_budget_and_hides_what_agents_n
         })
         .sum();
     assert!(
-        total < 7_950,
-        "what a model reads of tools/list is {total} characters (6,371 in 0.1.7 and 7,383 before the cuts of decision D130; 6,877 with every tool since, `files` among them; in 0.2.0 `unlabeled` added 94 (D163), the standing orders 428 (D151: `expect` on `launch` and `batch`, `keep` on `launch`), `checkpoint` 275 (D160) and `wait`'s `human` 219 (D165), 7,893 in all); every turn re-reads it, so raise this only for a tool or argument worth its cost"
+        total < 8_450,
+        "what a model reads of tools/list is {total} characters (6,371 in 0.1.7 and 7,383 before the cuts of decision D130; 6,877 with every tool since, `files` among them; in 0.2.0 `unlabeled` added 94 (D163), the standing orders 428 (D151: `expect` on `launch` and `batch`, `keep` on `launch`), `checkpoint` 275 (D160), `wait`'s `human` 219 (D165) and `set` 489 (D147), 8,382 in all); every turn re-reads it, so raise this only for a tool or argument worth its cost"
     );
     for t in &tools {
         let text = serde_json::to_string(&*t.input_schema).unwrap();
@@ -2751,4 +2752,101 @@ async fn wait_takes_a_human_with_a_condition_and_nothing_else_beside_it() {
         .call("wait", json!({"human": "sign in", "vpn": "up"}))
         .await;
     assert_eq!(r.is_error, Some(true), "{r:?}");
+}
+
+fn typed_into_the_field() -> Arc<phonedriver_core::testing::FakeDevice> {
+    use phonedriver_core::device::TextInput;
+    let fake = Arc::new(phonedriver_core::testing::FakeDevice::new(vec![
+        field_tree("", false),
+    ]));
+    fake.on_text(|t| {
+        let (TextInput::Paste(text)
+        | TextInput::PasteSecret(text)
+        | TextInput::SetValue(text)
+        | TextInput::SetSecret(text)
+        | TextInput::Keystrokes(text)) = t;
+        Some(vec![field_tree(text, false)])
+    });
+    fake
+}
+
+#[tokio::test]
+async fn set_over_mcp_replies_with_one_receipt_line_per_field() {
+    let rig = rig_with(typed_into_the_field()).await;
+    rig.call("snapshot", json!({})).await;
+    let r = rig
+        .call(
+            "set",
+            json!({"fields": [{"field": "Field", "value": "Ada Lovelace"}]}),
+        )
+        .await;
+    assert_ne!(r.is_error, Some(true), "{r:?}");
+    let text = texts(&r).join("\n");
+    assert!(text.starts_with("ok set 1 field"), "{text}");
+    assert!(text.contains("\n✓ \"Field\" Ada Lovelace"), "{text}");
+    let again = rig
+        .call(
+            "set",
+            json!({"fields": [{"field": "Field", "value": "Ada Lovelace"}]}),
+        )
+        .await;
+    let text = texts(&again).join("\n");
+    assert!(text.starts_with("ok set 1 field · 1 already"), "{text}");
+    assert!(text.contains("\n= \"Field\" Ada Lovelace"), "{text}");
+}
+
+#[tokio::test]
+async fn a_set_step_of_a_batch_over_mcp_prints_its_fields_under_its_number() {
+    let rig = rig_with(typed_into_the_field()).await;
+    rig.call("snapshot", json!({})).await;
+    let r = rig
+        .call(
+            "batch",
+            json!({"steps": [
+                {"tool": "set", "fields": [{"field": "Field", "value": "Ada"}]},
+                {"tool": "press", "key": "enter"},
+            ]}),
+        )
+        .await;
+    assert_ne!(r.is_error, Some(true), "{r:?}");
+    let text = texts(&r).join("\n");
+    assert!(text.starts_with("ok 2 steps"), "{text}");
+    assert!(
+        text.contains("\n1. set 1 field\n   ✓ \"Field\" Ada"),
+        "{text}"
+    );
+    assert!(text.contains("\n2. pressed enter"), "{text}");
+}
+
+#[tokio::test]
+async fn a_secret_set_over_mcp_reaches_no_reply_no_trace_and_no_file() {
+    let rig = rig_with(typed_into_the_field()).await;
+    rig.call("snapshot", json!({})).await;
+    let r = rig
+        .call(
+            "set",
+            json!({"fields": [{"field": "Field", "value": "hunter2-hunter2", "secret": true}]}),
+        )
+        .await;
+    assert_ne!(r.is_error, Some(true), "{r:?}");
+    let all = serde_json::to_string(&r).unwrap();
+    assert!(!all.contains("hunter2"), "{all}");
+    let bad = rig
+        .call(
+            "set",
+            json!({"fields": [{"field": "Nothing", "value": "hunter2-hunter2", "secret": true}]}),
+        )
+        .await;
+    assert!(!serde_json::to_string(&bad).unwrap().contains("hunter2"));
+    for f in files(rig.home.path()) {
+        if f.extension().is_some_and(|e| e == "sock") {
+            continue;
+        }
+        let text = std::fs::read(&f).unwrap();
+        assert!(
+            !String::from_utf8_lossy(&text).contains("hunter2"),
+            "{} holds the secret",
+            f.display()
+        );
+    }
 }

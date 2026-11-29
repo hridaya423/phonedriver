@@ -1,0 +1,737 @@
+//! `set`: put each field of a form in the state its value names, and read each back (decision D147).
+
+use super::pick::{Want, shows as picker_shows};
+use super::*;
+use crate::daemon::check;
+use crate::wire::{FieldResult, PathPoint, SetField, SetStop};
+
+pub fn refusal(fields: &[SetField]) -> Option<String> {
+    if fields.is_empty() {
+        return Some("a set needs at least one field".into());
+    }
+    fields
+        .iter()
+        .position(|f| matches!(f.field, Target::Point { .. }))
+        .map(|i| {
+            format!(
+                "field {} is a point, and a field is an element named by its text or its ref; nothing was touched",
+                i + 1
+            )
+        })
+}
+
+fn name(target: &Target) -> String {
+    match target {
+        Target::Ref { r#ref } => format!("@{ref}"),
+        Target::Text { text, .. }
+        | Target::Id {
+            text: Some(text), ..
+        } => quote(text),
+        Target::Id { id, .. } => quote(id),
+        Target::Point { .. } => "a point".into(),
+    }
+}
+
+fn shows(text: &str) -> String {
+    if text.is_empty() {
+        "(empty)".into()
+    } else {
+        text.to_string()
+    }
+}
+
+fn on_off(on: bool) -> &'static str {
+    if on { "on" } else { "off" }
+}
+
+type Done = (FieldResult, Option<ActionResult>, Option<Ref>);
+
+enum Way {
+    Text(Element),
+    Toggle(Element),
+    Slider(Element),
+    Choose(Element),
+    Dropdown(Element),
+    Picker(Element, Want),
+}
+
+enum Goal {
+    Share(f32),
+    Number(f32),
+}
+
+fn amount(v: f32) -> String {
+    if (v - v.round()).abs() < 0.05 {
+        format!("{}", v.round() as i64)
+    } else {
+        format!("{v:.1}")
+    }
+}
+
+fn reading(e: &Element) -> Option<(f32, bool)> {
+    let text = e.value.as_deref()?.trim();
+    let (number, percent) = match text.strip_suffix('%') {
+        Some(n) => (n.trim(), true),
+        None => (text, false),
+    };
+    number.parse().ok().map(|v| (v, percent))
+}
+
+fn goal(text: &str) -> Option<Goal> {
+    let text = text.trim();
+    match text.strip_suffix('%') {
+        Some(n) => n.trim().parse().ok().map(Goal::Share),
+        None => text.parse().ok().map(Goal::Number),
+    }
+}
+
+impl Actor {
+    pub(super) async fn set(
+        &mut self,
+        s: &mut Session,
+        p: ActParams,
+        fields: Vec<SetField>,
+    ) -> Result<ActionResult, Error> {
+        let baseline = s.last.clone();
+        let mut done: Vec<FieldResult> = Vec::new();
+        let mut last: Option<ActionResult> = None;
+        let mut set_refs = Vec::new();
+        let mut stopped = None;
+        for (i, f) in fields.iter().enumerate() {
+            match self.set_field(s, &p, f).await {
+                Ok((field, acted, at)) => {
+                    done.push(field);
+                    set_refs.extend(at);
+                    if let Some(acted) = acted {
+                        last = Some(acted);
+                    }
+                }
+                Err(e @ Error::DeviceGone { .. }) => return Err(e),
+                Err(e) => {
+                    stopped = Some(StepFailure {
+                        step: i + 1,
+                        error: e.to_rpc(),
+                        set: Some(SetStop {
+                            done: done.clone(),
+                            field: name(&f.field),
+                            not_tried: fields[i + 1..].iter().map(|f| name(&f.field)).collect(),
+                        }),
+                    });
+                    break;
+                }
+            }
+        }
+        let touched = last.is_some();
+        let mut result = self
+            .closing(s, baseline, last, Vec::new(), &set_refs, false)
+            .await?;
+        result.typed_into = None;
+        result.verified = None;
+        result.unverified = None;
+        result.via = None;
+        result.set_refs = set_refs;
+        if !touched && stopped.is_none() {
+            result.changed = false;
+            result.settled = true;
+            result.observation.changed = !result.observation.text.is_empty();
+        }
+        result.ok = stopped.is_none();
+        let already = done.iter().filter(|f| f.already).count();
+        result.summary = match &stopped {
+            Some(_) => format!(
+                "set {} of {}",
+                done.len(),
+                plural(fields.len() as u64, "field")
+            ),
+            None if already > 0 => format!(
+                "set {} · {already} already",
+                plural(fields.len() as u64, "field")
+            ),
+            None => format!("set {}", plural(fields.len() as u64, "field")),
+        };
+        result.fields = if stopped.is_none() { done } else { Vec::new() };
+        result.stopped = stopped;
+        Ok(result)
+    }
+
+    async fn set_field(
+        &mut self,
+        s: &mut Session,
+        p: &ActParams,
+        f: &SetField,
+    ) -> Result<Done, Error> {
+        let label = name(&f.field);
+        let mut cfg = Config::action();
+        if let Some(t) = p.timeout_ms {
+            cfg.timeout = Duration::from_millis(t);
+        }
+        let sub = |action: Action| ActParams {
+            action,
+            approval: p.approval,
+            approved: p.approved.clone(),
+            ask: p.ask.clone(),
+            settle: true,
+            timeout_ms: p.timeout_ms,
+            expect_change_ms: p.expect_change_ms,
+            secret_field_only: p.secret_field_only && f.secret,
+            on: None,
+            next: None,
+            expect: Vec::new(),
+        };
+        let now = self.fresh(s).await?;
+        let found = match s.resolve_read(&f.field, &now) {
+            Err(Error::Ambiguous { .. }) => s.resolve_field(&f.field, &now),
+            other => other,
+        };
+        let gone = match (&found, &f.field) {
+            (Err(Error::StaleRef { r#ref, .. }), _) => s.gone_field(*r#ref).is_some(),
+            (Err(Error::NotFound { .. }), Target::Text { text, .. }) => {
+                s.gone_field_named(text).is_some()
+            }
+            _ => false,
+        };
+        let (found, now) = match found {
+            Err(Error::NotFound {
+                similar, scrolls, ..
+            }) if !gone && similar.is_empty() && !scrolls.is_empty() => {
+                let consent = Consent {
+                    approval: p.approval,
+                    ask: p.ask.clone(),
+                    approved: p.approved.clone(),
+                };
+                let (r, _) = self.look_for(s, &consent, cfg, &f.field).await?;
+                (Ok(r), self.fresh(s).await?)
+            }
+            other => (other, now),
+        };
+        if gone {
+            return self.set_text(s, f, &label, None, &f.field, sub).await;
+        }
+        let element = found?.element.ok_or_else(unreachable_state)?;
+        match self.way(s, &now, element, &f.value, &label)? {
+            Way::Text(field) => {
+                let target = Target::Ref { r#ref: field.r#ref };
+                self.set_text(s, f, &label, Some(field), &target, sub).await
+            }
+            Way::Toggle(e) => self.set_toggle(s, f, &label, e, sub).await,
+            Way::Slider(e) => self.set_slider(s, f, &label, e, sub).await,
+            Way::Choose(e) => self.set_choose(s, f, &label, e, sub).await,
+            Way::Dropdown(e) => self.set_dropdown(s, f, &label, e, sub).await,
+            Way::Picker(e, want) => self.set_picker(s, f, &label, e, want, sub).await,
+        }
+    }
+
+    fn way(
+        &self,
+        _s: &Session,
+        now: &Rendered,
+        e: Element,
+        value: &str,
+        label: &str,
+    ) -> Result<Way, Error> {
+        if e.role.is_text_entry() {
+            return Ok(Way::Text(e));
+        }
+        if let Some(inner) = text_entry_within(now, e.r#ref) {
+            return Ok(Way::Text(inner));
+        }
+        if e.role == Role::Slider {
+            return Ok(Way::Slider(e));
+        }
+        if e.state.contains(ElementState::CHECKABLE)
+            || matches!(e.role, Role::Switch | Role::Checkbox | Role::Radio)
+        {
+            return Ok(Way::Toggle(e));
+        }
+        let onoff = matches!(value, "on" | "off");
+        if matches!(e.role, Role::Tab | Role::MenuItem) || (onoff && e.role == Role::Cell) {
+            return Ok(Way::Choose(e));
+        }
+        if e.role == Role::Menu {
+            return Ok(Way::Dropdown(e));
+        }
+        if matches!(e.role, Role::Button | Role::Cell | Role::Link | Role::Other) {
+            return Ok(match Want::parse(value) {
+                Ok(want) => Way::Picker(e, want),
+                Err(_) => Way::Dropdown(e),
+            });
+        }
+        Err(Error::NotSet {
+            detail: format!(
+                "{label} is a {}, which `set` cannot put in a state",
+                e.role.name()
+            ),
+        })
+    }
+
+    async fn set_text(
+        &mut self,
+        s: &mut Session,
+        f: &SetField,
+        label: &str,
+        field: Option<Element>,
+        into: &Target,
+        sub: impl Fn(Action) -> ActParams,
+    ) -> Result<Done, Error> {
+        let secure = f.secret || field.as_ref().is_some_and(is_secure);
+        if let Some(held) = field
+            .as_ref()
+            .filter(|e| !secure && !is_secure(e))
+            .and_then(|e| e.value.clone().or(Some(String::new())))
+            .filter(|held| *held == f.value)
+        {
+            let result = FieldResult {
+                field: label.to_string(),
+                shows: shows(&held),
+                already: true,
+            };
+            return Ok((result, None, field.map(|e| e.r#ref)));
+        }
+        let typed = self
+            .act_now(
+                s,
+                sub(Action::Type {
+                    text: f.value.clone(),
+                    into: Some(into.clone()),
+                    mode: None,
+                    secret: f.secret,
+                    submit: false,
+                    append: false,
+                }),
+            )
+            .await?;
+        if typed.verified == Some(false) {
+            let (seen, hint) = typed
+                .unverified
+                .as_ref()
+                .map(|u| (u.shows.clone(), u.hint.clone()))
+                .unwrap_or_default();
+            return Err(Error::NotSet {
+                detail: format!("{label} shows {seen} after the text was typed into it; {hint}"),
+            });
+        }
+        let shown = if secure {
+            "•••".to_string()
+        } else {
+            typed
+                .typed_into
+                .and_then(|(r, _)| {
+                    s.last
+                        .as_ref()
+                        .and_then(|l| l.index_of(r).map(|i| l.elements[i].value.clone()))
+                        .flatten()
+                })
+                .unwrap_or_else(|| f.value.clone())
+        };
+        let result = FieldResult {
+            field: label.to_string(),
+            shows: shows(&shown),
+            already: false,
+        };
+        let at = field.map(|e| e.r#ref).or(typed.typed_into.map(|(r, _)| r));
+        Ok((result, Some(typed), at))
+    }
+
+    async fn set_toggle(
+        &mut self,
+        s: &mut Session,
+        f: &SetField,
+        label: &str,
+        e: Element,
+        sub: impl Fn(Action) -> ActParams,
+    ) -> Result<Done, Error> {
+        let want = match f.value.as_str() {
+            "on" => true,
+            "off" => false,
+            other => {
+                return Err(Error::NotSet {
+                    detail: format!(
+                        "{label} is a {}: its value is `on` or `off`, not {}",
+                        e.role.name(),
+                        quote(other)
+                    ),
+                });
+            }
+        };
+        if e.state.contains(ElementState::CHECKED) == want {
+            let result = FieldResult {
+                field: label.to_string(),
+                shows: on_off(want).into(),
+                already: true,
+            };
+            return Ok((result, None, Some(e.r#ref)));
+        }
+        if e.role == Role::Radio && !want {
+            return Err(Error::NotSet {
+                detail: format!(
+                    "{label} is a radio button, and a radio button is not turned off: set another one in its group to `on`"
+                ),
+            });
+        }
+        let tapped = self
+            .act_now(
+                s,
+                sub(Action::Tap {
+                    target: Target::Ref { r#ref: e.r#ref },
+                    count: None,
+                    long: None,
+                    select: None,
+                }),
+            )
+            .await?;
+        let now = self.fresh(s).await?;
+        let on = now
+            .index_of(e.r#ref)
+            .map(|i| now.elements[i].state.contains(ElementState::CHECKED));
+        if on != Some(want) {
+            let detail = match on {
+                Some(on) => format!("{label} still shows {} after it was tapped", on_off(on)),
+                None => format!("{label} left the screen when it was tapped"),
+            };
+            return Err(Error::NotSet { detail });
+        }
+        let result = FieldResult {
+            field: label.to_string(),
+            shows: on_off(want).into(),
+            already: false,
+        };
+        Ok((result, Some(tapped), Some(e.r#ref)))
+    }
+
+    async fn set_slider(
+        &mut self,
+        s: &mut Session,
+        f: &SetField,
+        label: &str,
+        e: Element,
+        sub: impl Fn(Action) -> ActParams,
+    ) -> Result<Done, Error> {
+        let Some(goal) = goal(&f.value) else {
+            return Err(Error::NotSet {
+                detail: format!(
+                    "{label} is a slider: its value is a share like `50%` or a number, not {}",
+                    quote(&f.value)
+                ),
+            });
+        };
+        let Some((shown, percent)) = reading(&e) else {
+            return Err(Error::NotSet {
+                detail: format!(
+                    "{label} is a slider that shows no value, so it cannot be read back"
+                ),
+            });
+        };
+        let met = |got: f32, percent: bool| match goal {
+            Goal::Share(p) => percent && (got - p).abs() < 0.5,
+            Goal::Number(n) => (got - n).abs() < 0.5,
+        };
+        let say =
+            |got: f32, percent: bool| format!("{}{}", amount(got), if percent { "%" } else { "" });
+        if met(shown, percent) {
+            let result = FieldResult {
+                field: label.to_string(),
+                shows: say(shown, percent),
+                already: true,
+            };
+            return Ok((result, None, Some(e.r#ref)));
+        }
+        let (left, width) = (e.bounds.x, e.bounds.w);
+        let y = e.bounds.y + e.bounds.h / 2.0;
+        let mut at = left + width / 2.0;
+        let mut last: Option<ActionResult> = None;
+        let slide = async |this: &mut Actor, s: &mut Session, to: f32, at: &mut f32| {
+            let from = *at;
+            let path = (0..=6u32)
+                .map(|i| PathPoint {
+                    x: from + (to - from) * i as f32 / 6.0,
+                    y,
+                    t_ms: 40 * i,
+                })
+                .collect();
+            let moved = this
+                .act_now(
+                    s,
+                    sub(Action::Gesture {
+                        fingers: vec![path],
+                    }),
+                )
+                .await?;
+            *at = to;
+            let now = this.fresh(s).await?;
+            let read = now
+                .index_of(e.r#ref)
+                .and_then(|i| reading(&now.elements[i]));
+            match read {
+                Some(read) => Ok((moved, read)),
+                None => Err(Error::NotSet {
+                    detail: format!("{label} left the screen when it was moved"),
+                }),
+            }
+        };
+        let (target, ends) = match goal {
+            Goal::Share(p) => (left + p.clamp(0.0, 100.0) / 100.0 * width, None),
+            Goal::Number(n) if percent => (left + n.clamp(0.0, 100.0) / 100.0 * width, None),
+            Goal::Number(n) => {
+                let (_, (low, _)) = slide(self, s, left + 1.0, &mut at).await?;
+                let (moved, (high, _)) = slide(self, s, left + width - 1.0, &mut at).await?;
+                last = Some(moved);
+                if high <= low || n < low - 0.5 || n > high + 0.5 {
+                    return Err(Error::NotSet {
+                        detail: format!(
+                            "{label} runs from {} to {}, and {} is outside it",
+                            amount(low),
+                            amount(high),
+                            amount(n)
+                        ),
+                    });
+                }
+                (left + (n - low) / (high - low) * width, Some((low, high)))
+            }
+        };
+        let mut to = target;
+        let mut got = (shown, percent);
+        for _ in 0..4 {
+            let (moved, read) =
+                slide(self, s, to.clamp(left + 1.0, left + width - 1.0), &mut at).await?;
+            last = Some(moved);
+            got = read;
+            if met(got.0, got.1) || matches!(goal, Goal::Share(_)) && !got.1 {
+                break;
+            }
+            let (low, high) = ends.unwrap_or((0.0, 100.0));
+            let want = match goal {
+                Goal::Share(p) | Goal::Number(p) => p,
+            };
+            to += (want - got.0) / (high - low) * width;
+        }
+        if !met(got.0, got.1) && !(matches!(goal, Goal::Share(_)) && !got.1) {
+            return Err(Error::NotSet {
+                detail: format!(
+                    "{label} shows {} after it was moved to {}",
+                    say(got.0, got.1),
+                    quote(&f.value)
+                ),
+            });
+        }
+        let result = FieldResult {
+            field: label.to_string(),
+            shows: say(got.0, got.1),
+            already: false,
+        };
+        Ok((result, last, Some(e.r#ref)))
+    }
+
+    async fn set_choose(
+        &mut self,
+        s: &mut Session,
+        f: &SetField,
+        label: &str,
+        e: Element,
+        sub: impl Fn(Action) -> ActParams,
+    ) -> Result<Done, Error> {
+        let want = match f.value.as_str() {
+            "on" => true,
+            "off" => false,
+            other => {
+                return Err(Error::NotSet {
+                    detail: format!(
+                        "{label} is a {}: its value is `on` to choose it, not {}",
+                        e.role.name(),
+                        quote(other)
+                    ),
+                });
+            }
+        };
+        let chosen = |e: &Element| {
+            e.state
+                .intersects(ElementState::SELECTED | ElementState::CHECKED)
+        };
+        if chosen(&e) == want {
+            let result = FieldResult {
+                field: label.to_string(),
+                shows: on_off(want).into(),
+                already: true,
+            };
+            return Ok((result, None, Some(e.r#ref)));
+        }
+        if !want {
+            return Err(Error::NotSet {
+                detail: format!(
+                    "{label} is a {} and is not turned off: choose another one beside it with `on`",
+                    e.role.name()
+                ),
+            });
+        }
+        let tapped = self
+            .act_now(
+                s,
+                sub(Action::Tap {
+                    target: Target::Ref { r#ref: e.r#ref },
+                    count: None,
+                    long: None,
+                    select: None,
+                }),
+            )
+            .await?;
+        let now = self.fresh(s).await?;
+        match now.index_of(e.r#ref).map(|i| chosen(&now.elements[i])) {
+            Some(true) => {}
+            Some(false) => {
+                return Err(Error::NotSet {
+                    detail: format!("{label} is still not chosen after it was tapped"),
+                });
+            }
+            None => {
+                return Err(Error::NotSet {
+                    detail: format!("{label} left the screen when it was tapped"),
+                });
+            }
+        }
+        let result = FieldResult {
+            field: label.to_string(),
+            shows: "on".into(),
+            already: false,
+        };
+        Ok((result, Some(tapped), Some(e.r#ref)))
+    }
+
+    async fn read_back(
+        &mut self,
+        s: &mut Session,
+        f: &SetField,
+        e: &Element,
+    ) -> Result<Option<String>, Error> {
+        let now = self.fresh(s).await?;
+        let i = match now.index_of(e.r#ref) {
+            Some(i) => i,
+            None => match s.resolve_read(&f.field, &now).ok().and_then(|r| r.element) {
+                Some(found) => now.index_of(found.r#ref).ok_or_else(unreachable_state)?,
+                None => return Ok(None),
+            },
+        };
+        Ok(check::read(&now, i, None).ok().and_then(|r| r.value))
+    }
+
+    async fn set_dropdown(
+        &mut self,
+        s: &mut Session,
+        f: &SetField,
+        label: &str,
+        e: Element,
+        sub: impl Fn(Action) -> ActParams,
+    ) -> Result<Done, Error> {
+        let held = self.read_back(s, f, &e).await?;
+        let same = |shown: &str| {
+            check::Reading {
+                name: String::new(),
+                value: Some(shown.to_string()),
+            }
+            .equals(&f.value)
+        };
+        if let Some(shown) = held.as_deref().filter(|shown| same(shown)) {
+            let result = FieldResult {
+                field: label.to_string(),
+                shows: shows(shown),
+                already: true,
+            };
+            return Ok((result, None, Some(e.r#ref)));
+        }
+        let tap = |r: Ref| {
+            sub(Action::Tap {
+                target: Target::Ref { r#ref: r },
+                count: None,
+                long: None,
+                select: None,
+            })
+        };
+        self.act_now(s, tap(e.r#ref)).await?;
+        let now = self.fresh(s).await?;
+        let option = s
+            .resolve(
+                &Target::Text {
+                    text: f.value.clone(),
+                    role: None,
+                },
+                &now,
+            )?
+            .element
+            .ok_or_else(unreachable_state)?;
+        let chosen = self.act_now(s, tap(option.r#ref)).await?;
+        match self.read_back(s, f, &e).await? {
+            Some(shown) if same(&shown) => {
+                let result = FieldResult {
+                    field: label.to_string(),
+                    shows: shows(&shown),
+                    already: false,
+                };
+                Ok((result, Some(chosen), Some(e.r#ref)))
+            }
+            Some(shown) => Err(Error::NotSet {
+                detail: format!(
+                    "{label} shows {} after {} was chosen",
+                    quote(&shown),
+                    quote(&f.value)
+                ),
+            }),
+            None => Err(Error::NotSet {
+                detail: format!(
+                    "{label} left the screen or shows no value after {} was chosen",
+                    quote(&f.value)
+                ),
+            }),
+        }
+    }
+
+    async fn set_picker(
+        &mut self,
+        s: &mut Session,
+        f: &SetField,
+        label: &str,
+        e: Element,
+        want: Want,
+        sub: impl Fn(Action) -> ActParams,
+    ) -> Result<Done, Error> {
+        let names = self.device()?.calendar_names(None).await.ok().flatten();
+        let held = self.read_back(s, f, &e).await?;
+        if let Some(shown) = held
+            .as_deref()
+            .filter(|shown| picker_shows(want, shown, names.as_ref()) == Some(true))
+        {
+            let result = FieldResult {
+                field: label.to_string(),
+                shows: shows(shown),
+                already: true,
+            };
+            return Ok((result, None, Some(e.r#ref)));
+        }
+        let picked = self
+            .act_now(
+                s,
+                sub(Action::Tap {
+                    target: Target::Ref { r#ref: e.r#ref },
+                    count: None,
+                    long: None,
+                    select: Some(f.value.clone()),
+                }),
+            )
+            .await?;
+        let after = self.read_back(s, f, &e).await?;
+        if let Some(shown) = after
+            .as_deref()
+            .filter(|shown| picker_shows(want, shown, names.as_ref()) == Some(false))
+        {
+            return Err(Error::NotSet {
+                detail: format!(
+                    "{label} shows {} after the picker was set to {want}",
+                    quote(shown)
+                ),
+            });
+        }
+        let result = FieldResult {
+            field: label.to_string(),
+            shows: shows(&after.unwrap_or_else(|| want.to_string())),
+            already: false,
+        };
+        Ok((result, Some(picked), Some(e.r#ref)))
+    }
+}

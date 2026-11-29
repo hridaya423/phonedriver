@@ -12,7 +12,7 @@ use phonedriver_core::device::{
     FrameRef, Gesture, Key, LogRequest, Quality, ScreenState, ShellRequest, TextInput, TimedPoint,
     Url,
 };
-use phonedriver_core::diff::{Change, DiffOrFull, Field, diff, drop_echo};
+use phonedriver_core::diff::{Change, DiffOrFull, Field, diff, drop_echo, drop_set};
 use phonedriver_core::element::{Actions, Element, ElementState, Ref, Role, Source};
 use phonedriver_core::error::{Category, Direction, Error, Op, ScrollEnd, UserAction};
 use phonedriver_core::geometry::{Point, Rect, Size};
@@ -453,6 +453,7 @@ mod ops;
 mod orders;
 pub mod pick;
 mod report;
+pub mod set;
 mod wait;
 
 async fn next_signal(live: &mut Option<Live>) -> Signal {
@@ -1264,8 +1265,11 @@ fn scroll_container(now: &Rendered, direction: Direction) -> Option<&Element> {
 fn delivered(s: &Session, summary: String, via: Option<&'static str>) -> ActionResult {
     ActionResult {
         rows: Vec::new(),
+        fields: Vec::new(),
+        stopped: None,
         at: None,
         typed_into: None,
+        set_refs: Vec::new(),
         unchanged_repeats: None,
         crashed: None,
         animating: Vec::new(),

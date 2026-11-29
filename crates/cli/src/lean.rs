@@ -20,6 +20,7 @@ const HIDDEN: &[(&str, &[&str])] = &[
     ("press", &["autonomous", "expect", "keep"]),
     ("shell", &["grep", "head", "settle", "force", "secret"]),
     ("batch", &["timeout_ms", "autonomous", "keep"]),
+    ("set", &["timeout_ms", "autonomous"]),
     ("setting", &["force", "value"]),
     ("logs", &["head", "since"]),
     (

@@ -574,6 +574,45 @@ phonedriver batch 'tap "Checkout"' 'check "Total" --equals "€24.99"' 'tap "Pay
 
 Over MCP it is a `batch` step: `{"tool":"check","target":"Total","equals":"€24.99"}`. A check is saved by `save` and replayed, so a saved run can prove a value and not only that a text is somewhere on the screen. A value that looks like an instruction to an agent is marked `(ai-instruction)`, as a snapshot line is. Decision D113.
 
+### Filling a form
+
+`phonedriver set` puts the fields of a form in the state their values name, in one call. A field is the text beside it or an `@ref`, and the first `=` splits the pair:
+
+```
+$ phonedriver set "Name=Ada Lovelace" "Dark theme=on" "Accept terms=on"
+ok set 3 fields · 1 already
+✓ "Name" Ada Lovelace
+= "Dark theme" on
+✓ "Accept terms" on
+```
+
+`✓` is a field it set and `=` one that already held the value, which it did not touch. Each line is what the screen shows after, read back, so a switch that did not turn says so and the call fails. Running the same `set` again sends no input at all. The fields are done in the order given, and the first one that fails ends the call; the fields before it stay set:
+
+```
+$ phonedriver set "Name=Ada" "Dark theme=on" "Acept terms=on" "Email=ada@example.com"
+error: set stopped at field 3 of 4, "Acept terms": no element matches "Acept terms"
+✓ "Name" Ada
+✓ "Dark theme" on
+not tried: "Email"
+hint: Use one of these instead: @e4 checkbox "Accept terms" off
+```
+
+A field below the fold is scrolled to as a `tap` scrolls to text, and a text field under the keyboard is reached as `type --into` reaches it. The approval guard asks about each tap `set` makes as it does for a `batch` step. A password goes in with `--secret`, which reads it from stdin or `PHONEDRIVER_SECRET` and sets that field last: `echo -n "$PW" | phonedriver set "Email=ada@example.com" --secret Password`. Over MCP the tool `set` takes `fields`, an ordered list of `{field, value, secret?}`, and a `batch` takes a `{"tool": "set", "fields": [...]}` step. `--json` prints the per-field results as `steps[0].fields`.
+
+`save` keeps a `set` as one step, with a field's `{{blank}}` filled by `--var` on `replay` as in any step. A field set with `--secret` is saved without its text and with a `secret_env` of its own (`PHONEDRIVER_SECRET_1`, `_2`, in order), which `replay` reads from the environment as it does for a typed secret. A `set` replayed on a form that already holds its values is a good replay and sends no input (D149).
+
+| Field | Value | What `set` does |
+|---|---|---|
+| A text field | any text | types it, replacing what is there, and checks the field shows it |
+| A switch or checkbox | `on` or `off` | taps it when its state differs, then reads its state |
+| A radio button | `on` | taps it when it is not chosen. `off` on a chosen one is refused: choose another in its group |
+| A tab | `on` | taps it when it is not selected, then reads that it is |
+| A slider | `50%` or a number | drags to that share of the track, or to that number, and reads the number back |
+| A date or time button | `2026-12-18` or `19:45` | sets the picker as `tap --select` does, and reads the button's text |
+| A dropdown | the option's text | taps it open, taps that option, and reads what the dropdown shows |
+
+An Android slider shows a percentage whatever its range, so on Android `Volume=50` and `Volume=50%` are the same. A slider that shows a plain number is dragged to both ends first, so a number outside them (`Brightness=70` on a track of 0 to 10) fails with the ends in the message. `50%` of a slider that shows a plain number is dragged there and the line shows the number read. A dropdown option that is not on the open list fails with the options it shows.
+
 ### Dates and times
 
 A field that opens a date or time picker is set in one call: the tap opens the picker, `--select` sets it, reads the value back from the picker and confirms. When the picker is already open, send `--select` to the button that confirms it (`tap "OK" --select 07:30`): the picker is set first and the button is tapped once.

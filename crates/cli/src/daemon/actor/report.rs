@@ -305,8 +305,11 @@ impl Actor {
         self.lap("render", render);
         Ok(ActionResult {
             rows: Vec::new(),
+            fields: Vec::new(),
+            stopped: None,
             at: None,
             typed_into,
+            set_refs: Vec::new(),
             unchanged_repeats: None,
             crashed: None,
             animating,

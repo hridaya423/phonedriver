@@ -53,6 +53,8 @@ Three unit tests in `daemon/secrets.rs` cover what the property's fixed secrets 
 
 2026-11-28, `wait human` (D165): a person's turn is a new reply path whose words come from the agent (`what`) and leave by a second door, the desktop notification (`daemon/notify.rs`, masked with `Secrets::masked`). The property generates it (`Step::Handoff`, `what` repeating every earlier secret, a notice sink searched with the reply). A hand-made break that leaves the notification's text unmasked failed it on the win-pc build (`step 1 (wait human): the reply holds the secret Ty0mW4zR8nB3c`); it is not in `breaks.py`. What a person types into a password, code or card-code field is masked in the handoff's reply and remembered (`actor/wait.rs`; tests in `tests/human.rs`, module `handoff`): the fake phone here has no such typing, so the property does not generate it. The sync commit is not moved.
 
+2026-11-28, `set` (D147, D148, D149): a `set` action carries a secret per field (`secrets::carried`, `Kept::of`, `trace::hide_action`, `Debug` for `SetField`). The property generates it (`Step::Set`: a note and a password, either marked secret, alone or in a batch, in either order) and two fixed sessions cover it. Break run on win-pc: `carried` ignoring `set` failed the check with `step 0 (set): the reply holds the secret Sn0mW4zR8nB3c`. A saved `set` keeps a secret field as `secret: true` with its `value` empty and a `secret_env` the CLI names (`--test replay a_secret_field_of_a_set_is_saved_as_the_variable_it_is_read_from_and_replayed_from_it`). The sync commit is not moved.
+
 When you finish a change, run:
 
 ```

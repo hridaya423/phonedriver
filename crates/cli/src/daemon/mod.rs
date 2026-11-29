@@ -539,9 +539,13 @@ impl Daemon {
                     p.borrow_mut()
                         .push(("device", looked.elapsed().as_micros() as u32))
                 });
-                Ok(self
+                let reply = self
                     .send(&id?, session, common.share, common.display, call)
-                    .await?)
+                    .await?;
+                match (method, reply.get("stopped")) {
+                    ("act", Some(stop)) => Err(set_stopped(stop, &reply)),
+                    _ => Ok(reply),
+                }
             }
             _ => Err(RpcError::new(
                 rpc::METHOD_NOT_FOUND,
@@ -996,4 +1000,22 @@ fn act_error(e: &serde_json::Error, params: &Value) -> RpcError {
         "the {kind} action is malformed: {}",
         crate::wire::malformed_reason(e)
     ))
+}
+
+/// The reply of a `set` that stopped, as the error of the field it could not set: its code and message, and in
+/// `data` where it stopped (`set`) and the screen after it.
+fn set_stopped(stop: &Value, reply: &Value) -> RpcError {
+    let code = stop["error"]["code"].as_i64().unwrap_or(-32603) as i32;
+    let message = stop["error"]["message"].as_str().unwrap_or_default();
+    let mut data = stop["error"]["data"].clone();
+    if let Some(data) = data.as_object_mut() {
+        data.insert("set".into(), stop["set"].clone());
+        if let Some(screen) = reply["observation"]["text"]
+            .as_str()
+            .filter(|text| !text.is_empty())
+        {
+            data.insert("screen".into(), json!(screen));
+        }
+    }
+    RpcError::new(code, message, data)
 }

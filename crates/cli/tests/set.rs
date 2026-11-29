@@ -1,0 +1,781 @@
+use crate::fakes;
+
+use std::sync::{Arc, Mutex};
+
+use fakes::OneDevice;
+use phonedriver::daemon::rpc::RpcError;
+use phonedriver::daemon::{Config, Daemon};
+use phonedriver_core::device::TextInput;
+use phonedriver_core::geometry::{Point, Scale};
+use phonedriver_core::raw::RawTree;
+use phonedriver_core::testing::{Call, FakeDevice};
+use serde_json::{Value, json};
+
+const FIELD: &str = "android.widget.EditText";
+const SWITCH: &str = "android.widget.Switch";
+const BOX: &str = "android.widget.CheckBox";
+const SLIDER: &str = "android.widget.SeekBar";
+const SPINNER: &str = "android.widget.Spinner";
+const TAB: &str = "com.google.android.material.tabs.TabLayout$TabView";
+const RADIO: &str = "android.widget.RadioButton";
+const BUTTON: &str = "android.widget.Button";
+const TEXT: &str = "android.widget.TextView";
+
+const MONTHS: [&str; 12] = [
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
+];
+
+#[derive(Clone)]
+struct N {
+    key: String,
+    class: &'static str,
+    label: String,
+    value: String,
+    flags: String,
+    at: [f32; 4],
+    range: Option<(f32, f32, f32, &'static str)>,
+    id: &'static str,
+}
+
+fn n(key: impl Into<String>, class: &'static str, at: [f32; 4]) -> N {
+    let key = key.into();
+    N {
+        label: key.clone(),
+        key,
+        class,
+        value: String::new(),
+        flags: String::new(),
+        at,
+        range: None,
+        id: "",
+    }
+}
+
+impl N {
+    fn label(mut self, label: impl Into<String>) -> N {
+        self.label = label.into();
+        self
+    }
+    fn value(mut self, value: impl Into<String>) -> N {
+        self.value = value.into();
+        self
+    }
+    fn flags(mut self, flags: &str) -> N {
+        self.flags = flags.into();
+        self
+    }
+    fn id(mut self, id: &'static str) -> N {
+        self.id = id;
+        self
+    }
+    fn on(self, on: bool) -> N {
+        self.flags(if on { "cC" } else { "c" })
+    }
+}
+
+fn drawn(nodes: &[N]) -> RawTree {
+    let mut all = vec![
+        json!({"p": -1, "w": 1, "cls": "android.widget.FrameLayout", "b": [0, 0, 360, 800], "f": "vVe"}),
+    ];
+    for n in nodes {
+        let [x, y, w, h] = n.at;
+        let mut one = json!({"p": 0, "w": 1, "cls": n.class, "b": [x, y, x + w, y + h], "f": format!("vVe{}", n.flags), "a": ["tap"]});
+        if n.class == FIELD {
+            one["desc"] = json!(n.label);
+            one["text"] = json!(n.value);
+            one["a"] = json!(["tap", "set_text"]);
+        } else {
+            one["text"] = json!(n.label);
+            if !n.value.is_empty() {
+                one["sd"] = json!(n.value);
+            }
+        }
+        if let Some((cur, min, max, kind)) = n.range {
+            one["range"] = json!({"cur": cur, "min": min, "max": max, "type": kind});
+        }
+        if !n.id.is_empty() {
+            one["id"] = json!(n.id);
+        }
+        all.push(one);
+    }
+    let whole = json!({
+        "windows": [{"id": 1, "type": "application", "package": "com.example", "bounds": [0, 0, 360, 800]}],
+        "nodes": all,
+    });
+    RawTree::from_android_json(&whole.to_string(), Scale { density: 1.0 }).unwrap()
+}
+
+const PLANS: [&str; 3] = ["Free", "Pro", "Team"];
+const DANGER: [&str; 2] = ["Keep", "Delete account"];
+
+struct Form {
+    name: String,
+    email: String,
+    focus: Option<&'static str>,
+    dark: bool,
+    terms: bool,
+    volume: f32,
+    brightness: f32,
+    plan: &'static str,
+    danger: &'static str,
+    open: Option<&'static str>,
+    yearly: bool,
+    text_me: bool,
+    date: (i32, u32, u32),
+    calendar: Option<(i32, u32, (i32, u32, u32))>,
+    stubborn: Vec<&'static str>,
+    refuses_text: bool,
+}
+
+fn top(i: usize) -> f32 {
+    60.0 + 60.0 * i as f32
+}
+
+fn row(i: usize) -> [f32; 4] {
+    [0.0, top(i), 360.0, 50.0]
+}
+
+fn days_in(year: i32, month: u32) -> u32 {
+    match month {
+        2 if year % 4 == 0 && (year % 100 != 0 || year % 400 == 0) => 29,
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        _ => 31,
+    }
+}
+
+impl Form {
+    fn new() -> Form {
+        Form {
+            name: String::new(),
+            email: String::new(),
+            focus: None,
+            dark: false,
+            terms: false,
+            volume: 30.0,
+            brightness: 3.0,
+            plan: "Free",
+            danger: "Keep",
+            open: None,
+            yearly: false,
+            text_me: false,
+            date: (2026, 1, 15),
+            calendar: None,
+            stubborn: Vec::new(),
+            refuses_text: false,
+        }
+    }
+
+    fn draw(&self) -> Vec<N> {
+        if let Some((year, month, chosen)) = self.calendar {
+            let mut all = vec![
+                n("year", BUTTON, [10.0, 240.0, 140.0, 48.0])
+                    .label(format!("{} {year}", MONTHS[month as usize - 1]))
+                    .id("android:id/date_picker_header_year"),
+                n("back", BUTTON, [250.0, 240.0, 48.0, 48.0])
+                    .label("Previous month")
+                    .id("android:id/prev"),
+                n("forward", BUTTON, [300.0, 240.0, 48.0, 48.0])
+                    .label("Next month")
+                    .id("android:id/next"),
+            ];
+            for day in 1..=days_in(year, month) {
+                let i = day - 1;
+                let on = (year, month, day) == chosen;
+                all.push(
+                    n(
+                        format!("day {day}"),
+                        BUTTON,
+                        [
+                            12.0 + 48.0 * (i % 7) as f32,
+                            300.0 + 48.0 * (i / 7) as f32,
+                            48.0,
+                            48.0,
+                        ],
+                    )
+                    .label(format!("{day:02} {} {year}", MONTHS[month as usize - 1]))
+                    .flags(if on { "s" } else { "" }),
+                );
+            }
+            all.push(
+                n("cancel", BUTTON, [150.0, 700.0, 100.0, 48.0])
+                    .label("Cancel")
+                    .id("android:id/button2"),
+            );
+            all.push(
+                n("confirm", BUTTON, [260.0, 700.0, 90.0, 48.0])
+                    .label("OK")
+                    .id("android:id/button1"),
+            );
+            return all;
+        }
+        let focused = |key: &str| if self.focus == Some(key) { "F" } else { "" };
+        let mut all = vec![
+            n("name", FIELD, row(0))
+                .label("Name")
+                .value(self.name.clone())
+                .flags(&format!("E{}", focused("name"))),
+            n("email", FIELD, row(1))
+                .label("Email")
+                .value(self.email.clone())
+                .flags(&format!("E{}", focused("email"))),
+            n("dark", SWITCH, row(2)).label("Dark theme").on(self.dark),
+            n("terms", BOX, row(3)).label("Accept terms").on(self.terms),
+        ];
+        let mut volume = n("volume", SLIDER, row(4)).label("Volume");
+        volume.range = Some((self.volume, 0.0, 100.0, "percent"));
+        let mut brightness = n("brightness", SLIDER, row(5)).label("Brightness");
+        brightness.range = Some((self.brightness, 0.0, 10.0, "int"));
+        all.push(volume);
+        all.push(brightness);
+        all.push(n("plan", SPINNER, row(6)).label("Plan").value(self.plan));
+        all.push(
+            n("danger", SPINNER, row(7))
+                .label("Account")
+                .value(self.danger),
+        );
+        all.push(
+            n("monthly", TAB, [0.0, top(8), 180.0, 50.0])
+                .label("Monthly")
+                .flags(if self.yearly { "" } else { "s" }),
+        );
+        all.push(
+            n("yearly", TAB, [180.0, top(8), 180.0, 50.0])
+                .label("Yearly")
+                .flags(if self.yearly { "s" } else { "" }),
+        );
+        all.push(
+            n("email_me", RADIO, [0.0, top(9), 180.0, 50.0])
+                .label("Email me")
+                .on(!self.text_me),
+        );
+        all.push(
+            n("text_me", RADIO, [180.0, top(9), 180.0, 50.0])
+                .label("Text me")
+                .on(self.text_me),
+        );
+        let (y, m, d) = self.date;
+        all.push(
+            n("date", BUTTON, row(10))
+                .label("Date")
+                .value(format!("{d} {} {y}", MONTHS[m as usize - 1])),
+        );
+        if let Some(menu) = self.open {
+            let (from, options): (usize, &[&str]) = match menu {
+                "plan" => (6, &PLANS),
+                _ => (7, &DANGER),
+            };
+            for (k, option) in options.iter().enumerate() {
+                all.push(
+                    n(
+                        format!("option {option}"),
+                        TEXT,
+                        [60.0, top(from) + 50.0 + 50.0 * k as f32, 200.0, 50.0],
+                    )
+                    .label(*option),
+                );
+            }
+        }
+        all
+    }
+
+    fn tree(&self) -> RawTree {
+        drawn(&self.draw())
+    }
+
+    fn tap(&mut self, key: &str) {
+        if let Some(option) = key.strip_prefix("option ") {
+            match self.open.take() {
+                Some("plan") => self.plan = PLANS.into_iter().find(|p| *p == option).unwrap(),
+                _ => self.danger = DANGER.into_iter().find(|p| *p == option).unwrap(),
+            }
+            return;
+        }
+        self.open = None;
+        if let Some((year, month, chosen)) = self.calendar {
+            let step = |by: i32| {
+                let at = year * 12 + month as i32 - 1 + by;
+                (at.div_euclid(12), at.rem_euclid(12) as u32 + 1)
+            };
+            match key {
+                "back" => {
+                    let (y, m) = step(-1);
+                    self.calendar = Some((y, m, chosen));
+                }
+                "forward" => {
+                    let (y, m) = step(1);
+                    self.calendar = Some((y, m, chosen));
+                }
+                "confirm" => {
+                    self.date = chosen;
+                    self.calendar = None;
+                }
+                "cancel" => self.calendar = None,
+                _ => {
+                    if let Some(day) = key.strip_prefix("day ") {
+                        self.calendar = Some((year, month, (year, month, day.parse().unwrap())));
+                    }
+                }
+            }
+            return;
+        }
+        match key {
+            "name" => self.focus = Some("name"),
+            "email" => self.focus = Some("email"),
+            "dark" if !self.stubborn.contains(&"dark") => self.dark = !self.dark,
+            "terms" if !self.stubborn.contains(&"terms") => self.terms = !self.terms,
+            "plan" => self.open = Some("plan"),
+            "danger" => self.open = Some("danger"),
+            "monthly" => self.yearly = false,
+            "yearly" => self.yearly = true,
+            "email_me" => self.text_me = false,
+            "text_me" => self.text_me = true,
+            "date" => self.calendar = Some((self.date.0, self.date.1, self.date)),
+            _ => {}
+        }
+    }
+
+    fn slide(&mut self, key: &str, at: Point) {
+        let share = (at.x / 360.0).clamp(0.0, 1.0);
+        match key {
+            "volume" => self.volume = (share * 100.0).round(),
+            _ => self.brightness = (share * 10.0).round(),
+        }
+    }
+
+    fn text(&mut self, text: &str) {
+        if self.refuses_text {
+            return;
+        }
+        match self.focus {
+            Some("name") => self.name = text.into(),
+            Some("email") => self.email = text.into(),
+            _ => {}
+        }
+    }
+}
+
+struct Rig {
+    daemon: Arc<Daemon>,
+    form: Arc<Mutex<Form>>,
+    taps: Arc<Mutex<Vec<String>>>,
+    fake: Arc<FakeDevice>,
+    _home: tempfile::TempDir,
+}
+
+fn rig(form: Form) -> Rig {
+    let form = Arc::new(Mutex::new(form));
+    let taps = Arc::new(Mutex::new(Vec::new()));
+    let fake = Arc::new(FakeDevice::new(vec![form.lock().unwrap().tree()]));
+    let (f, log) = (form.clone(), taps.clone());
+    fake.on_gesture(move |g| {
+        let path = g.fingers.first()?;
+        let to = path.last()?.at;
+        let mut form = f.lock().unwrap();
+        let hit = form
+            .draw()
+            .into_iter()
+            .rev()
+            .find(|n| {
+                (n.at[0]..n.at[0] + n.at[2]).contains(&to.x)
+                    && (n.at[1]..n.at[1] + n.at[3]).contains(&to.y)
+            })
+            .map(|n| n.key);
+        match hit {
+            Some(key) if key == "volume" || key == "brightness" => {
+                log.lock().unwrap().push(format!("slide {key}"));
+                form.slide(&key, to);
+            }
+            Some(key) => {
+                log.lock().unwrap().push(key.clone());
+                form.tap(&key);
+            }
+            None => log.lock().unwrap().push(format!("{},{}", to.x, to.y)),
+        }
+        Some(vec![form.tree()])
+    });
+    let f = form.clone();
+    fake.on_text(move |t| {
+        let (TextInput::Paste(text)
+        | TextInput::PasteSecret(text)
+        | TextInput::SetValue(text)
+        | TextInput::SetSecret(text)
+        | TextInput::Keystrokes(text)) = t;
+        let mut form = f.lock().unwrap();
+        form.text(text);
+        Some(vec![form.tree()])
+    });
+    let home = tempfile::tempdir().unwrap();
+    let daemon = Daemon::new(
+        Arc::new(OneDevice(fake.clone())),
+        Config {
+            home: home.path().to_path_buf(),
+        },
+    );
+    Rig {
+        daemon,
+        form,
+        taps,
+        fake,
+        _home: home,
+    }
+}
+
+fn pairs(fields: &[(&str, &str)]) -> Value {
+    json!({"kind": "set", "fields": fields.iter().map(|(f, v)| json!({"field": {"text": f}, "value": v})).collect::<Vec<_>>()})
+}
+
+impl Rig {
+    async fn set(&self, fields: &[(&str, &str)]) -> Result<Value, RpcError> {
+        self.daemon.call("s", "snapshot", json!({})).await.unwrap();
+        self.daemon
+            .call("s", "act", json!({"action": pairs(fields)}))
+            .await
+    }
+
+    async fn batched(&self, fields: &[(&str, &str)], approval: Option<&str>) -> Value {
+        self.daemon.call("s", "snapshot", json!({})).await.unwrap();
+        let mut params = json!({"steps": [pairs(fields)]});
+        if let Some(a) = approval {
+            params["approval"] = json!(a);
+        }
+        self.daemon.call("s", "batch", params).await.unwrap()
+    }
+
+    fn inputs(&self) -> usize {
+        self.fake
+            .calls()
+            .iter()
+            .filter(|c| matches!(c, Call::Gesture(_) | Call::Text(_)))
+            .count()
+    }
+
+    fn taps(&self) -> Vec<String> {
+        self.taps.lock().unwrap().clone()
+    }
+}
+
+fn line(field: &str, shows: &str) -> Value {
+    json!({"field": format!("\"{field}\""), "shows": shows})
+}
+
+fn already(field: &str, shows: &str) -> Value {
+    json!({"field": format!("\"{field}\""), "shows": shows, "already": true})
+}
+
+#[tokio::test]
+async fn a_set_types_a_text_field_and_turns_a_switch_and_a_checkbox_on_and_reads_each_back() {
+    let rig = rig(Form::new());
+    let r = rig
+        .set(&[
+            ("Name", "Ada Lovelace"),
+            ("Dark theme", "on"),
+            ("Accept terms", "on"),
+        ])
+        .await
+        .unwrap();
+    assert_eq!(
+        r["fields"],
+        json!([
+            line("Name", "Ada Lovelace"),
+            line("Dark theme", "on"),
+            line("Accept terms", "on")
+        ]),
+        "{r}"
+    );
+    let form = rig.form.lock().unwrap();
+    assert_eq!(form.name, "Ada Lovelace");
+    assert!(form.dark && form.terms);
+    assert_eq!(rig.taps(), ["name", "dark", "terms"]);
+}
+
+#[tokio::test]
+async fn a_second_set_of_the_same_values_sends_no_input_at_all() {
+    let rig = rig(Form::new());
+    let asked = [
+        ("Name", "Ada Lovelace"),
+        ("Dark theme", "on"),
+        ("Accept terms", "on"),
+    ];
+    rig.set(&asked).await.unwrap();
+    let before = rig.inputs();
+    let again = rig.set(&asked).await.unwrap();
+    assert_eq!(
+        again["fields"],
+        json!([
+            already("Name", "Ada Lovelace"),
+            already("Dark theme", "on"),
+            already("Accept terms", "on")
+        ]),
+        "{again}"
+    );
+    assert_eq!(rig.inputs(), before, "{:?}", rig.fake.calls());
+}
+
+#[tokio::test]
+async fn a_switch_is_tapped_only_when_it_is_not_in_the_state_asked() {
+    let rig = rig(Form::new());
+    rig.set(&[("Dark theme", "on")]).await.unwrap();
+    let r = rig.set(&[("Dark theme", "off")]).await.unwrap();
+    assert_eq!(r["fields"][0]["shows"], "off", "{r}");
+    assert_eq!(r["fields"][0].get("already"), None, "{r}");
+    let r = rig.set(&[("Dark theme", "off")]).await.unwrap();
+    assert_eq!(r["fields"][0]["already"], true, "{r}");
+    assert_eq!(rig.taps(), ["dark", "dark"]);
+}
+
+#[tokio::test]
+async fn a_set_stops_at_the_first_field_that_is_not_on_the_screen_and_names_the_closest_one() {
+    let rig = rig(Form::new());
+    let r = rig
+        .batched(
+            &[
+                ("Name", "Ada"),
+                ("Dark theme", "on"),
+                ("Acept terms", "on"),
+                ("Email", "ada@example.com"),
+            ],
+            None,
+        )
+        .await;
+    assert_eq!(r["ok"], false, "{r}");
+    let failed = &r["failed"];
+    assert_eq!(failed["step"], 1, "{r}");
+    assert_eq!(failed["error"]["code"], -32007, "{r}");
+    assert!(
+        failed["error"]["data"]["similar"][0]
+            .as_str()
+            .is_some_and(|line| line.contains("\"Accept terms\"")),
+        "{r}"
+    );
+    assert_eq!(
+        failed["set"],
+        json!({
+            "done": [line("Name", "Ada"), line("Dark theme", "on")],
+            "field": "\"Acept terms\"",
+            "not_tried": ["\"Email\""],
+        }),
+        "{r}"
+    );
+    let form = rig.form.lock().unwrap();
+    assert_eq!(form.name, "Ada");
+    assert!(form.dark);
+    assert_eq!(form.email, "", "the field after the failure was tried");
+    assert_eq!(rig.taps(), ["name", "dark"]);
+}
+
+#[tokio::test]
+async fn a_switch_that_does_not_change_is_a_failure_that_says_what_it_shows() {
+    let mut form = Form::new();
+    form.stubborn.push("dark");
+    let rig = rig(form);
+    let e = rig
+        .set(&[("Name", "Ada"), ("Dark theme", "on")])
+        .await
+        .unwrap_err();
+    assert_eq!(e.code, -32029, "{e:?}");
+    assert!(
+        e.message.contains("\"Dark theme\"") && e.message.contains("still shows off"),
+        "{e:?}"
+    );
+    assert_eq!(rig.form.lock().unwrap().name, "Ada");
+}
+
+#[tokio::test]
+async fn a_text_field_that_keeps_other_text_is_a_failure_that_says_what_it_shows() {
+    let mut form = Form::new();
+    form.refuses_text = true;
+    let rig = rig(form);
+    let e = rig.set(&[("Name", "Ada")]).await.unwrap_err();
+    assert_eq!(e.code, -32029, "{e:?}");
+    assert!(e.message.contains("\"Name\""), "{e:?}");
+}
+
+#[tokio::test]
+async fn text_given_as_a_secret_is_typed_and_never_comes_back_in_the_reply() {
+    let rig = rig(Form::new());
+    rig.daemon.call("s", "snapshot", json!({})).await.unwrap();
+    let action = json!({"kind": "set", "fields": [
+        {"field": {"text": "Name"}, "value": "hunter2-hunter2", "secret": true},
+    ]});
+    let r = rig
+        .daemon
+        .call("s", "act", json!({"action": action}))
+        .await
+        .unwrap();
+    assert!(!r.to_string().contains("hunter2"), "{r}");
+    assert_eq!(rig.form.lock().unwrap().name, "hunter2-hunter2");
+    assert!(
+        rig.fake
+            .calls()
+            .iter()
+            .any(|c| matches!(c, Call::Text(TextInput::PasteSecret(_)))),
+        "{:?}",
+        rig.fake.calls()
+    );
+}
+
+#[tokio::test]
+async fn a_set_with_no_fields_or_a_field_that_is_a_point_is_refused_before_anything_is_touched() {
+    let rig = rig(Form::new());
+    let e = rig
+        .daemon
+        .call("s", "act", json!({"action": {"kind": "set", "fields": []}}))
+        .await
+        .unwrap_err();
+    assert_eq!(e.code, -32602, "{e:?}");
+    let point =
+        json!({"kind": "set", "fields": [{"field": {"point": {"x": 1, "y": 2}}, "value": "on"}]});
+    let e = rig
+        .daemon
+        .call("s", "act", json!({"action": point}))
+        .await
+        .unwrap_err();
+    assert_eq!(e.code, -32602, "{e:?}");
+    assert_eq!(rig.inputs(), 0);
+}
+
+#[tokio::test]
+async fn a_slider_is_dragged_to_a_share_of_its_track_and_read_back() {
+    let rig = rig(Form::new());
+    let r = rig.set(&[("Volume", "50%")]).await.unwrap();
+    assert_eq!(r["fields"], json!([line("Volume", "50%")]), "{r}");
+    assert_eq!(rig.form.lock().unwrap().volume, 50.0);
+    let before = rig.inputs();
+    let again = rig.set(&[("Volume", "50%")]).await.unwrap();
+    assert_eq!(
+        again["fields"],
+        json!([already("Volume", "50%")]),
+        "{again}"
+    );
+    assert_eq!(rig.inputs(), before);
+}
+
+#[tokio::test]
+async fn a_slider_that_shows_a_plain_number_is_set_to_that_number_after_its_ends_are_read() {
+    let rig = rig(Form::new());
+    let r = rig.set(&[("Brightness", "7")]).await.unwrap();
+    assert_eq!(r["fields"], json!([line("Brightness", "7")]), "{r}");
+    assert_eq!(rig.form.lock().unwrap().brightness, 7.0);
+    assert!(rig.taps().len() <= 5, "{:?}", rig.taps());
+    let before = rig.inputs();
+    let again = rig.set(&[("Brightness", "7")]).await.unwrap();
+    assert_eq!(
+        again["fields"],
+        json!([already("Brightness", "7")]),
+        "{again}"
+    );
+    assert_eq!(rig.inputs(), before);
+}
+
+#[tokio::test]
+async fn a_number_beyond_the_ends_of_a_slider_is_a_failure_that_names_them() {
+    let rig = rig(Form::new());
+    let e = rig.set(&[("Brightness", "70")]).await.unwrap_err();
+    assert_eq!(e.code, -32029, "{e:?}");
+    assert!(
+        e.message.contains("0 to 10") && e.message.contains("\"Brightness\""),
+        "{e:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_dropdown_is_opened_the_option_with_that_text_chosen_and_the_field_read_back() {
+    let rig = rig(Form::new());
+    let r = rig.set(&[("Plan", "Pro")]).await.unwrap();
+    assert_eq!(r["fields"], json!([line("Plan", "Pro")]), "{r}");
+    assert_eq!(rig.taps(), ["plan", "option Pro"]);
+    let before = rig.inputs();
+    let again = rig.set(&[("Plan", "Pro")]).await.unwrap();
+    assert_eq!(again["fields"], json!([already("Plan", "Pro")]), "{again}");
+    assert_eq!(rig.inputs(), before);
+}
+
+#[tokio::test]
+async fn a_dropdown_with_no_such_option_fails_with_the_options_it_shows() {
+    let rig = rig(Form::new());
+    let e = rig.set(&[("Plan", "Gold")]).await.unwrap_err();
+    assert_eq!(e.code, -32007, "{e:?}");
+    let shown = format!("{e:?}");
+    assert!(shown.contains("Pro") && shown.contains("Free"), "{shown}");
+}
+
+#[tokio::test]
+async fn a_tab_and_a_radio_button_are_chosen_with_on_and_left_alone_when_they_are() {
+    let rig = rig(Form::new());
+    let r = rig
+        .set(&[("Yearly", "on"), ("Text me", "on"), ("Email me", "off")])
+        .await
+        .unwrap();
+    assert_eq!(
+        r["fields"],
+        json!([
+            line("Yearly", "on"),
+            line("Text me", "on"),
+            already("Email me", "off")
+        ]),
+        "{r}"
+    );
+    let e = rig.set(&[("Text me", "off")]).await.unwrap_err();
+    assert_eq!(e.code, -32029, "{e:?}");
+    assert!(e.message.contains("radio"), "{e:?}");
+}
+
+#[tokio::test]
+async fn a_date_picker_is_set_by_the_picker_code_and_a_date_it_already_shows_is_not_touched() {
+    let rig = rig(Form::new());
+    let r = rig.set(&[("Date", "2026-12-18")]).await.unwrap();
+    assert_eq!(
+        r["fields"],
+        json!([line("Date", "18 December 2026")]),
+        "{r}"
+    );
+    assert_eq!(rig.form.lock().unwrap().date, (2026, 12, 18));
+    let taps = rig.taps();
+    assert_eq!(taps.first().unwrap(), "date", "{taps:?}");
+    assert_eq!(taps.last().unwrap(), "confirm", "{taps:?}");
+    let before = rig.inputs();
+    let again = rig.set(&[("Date", "2026-12-18")]).await.unwrap();
+    assert_eq!(
+        again["fields"],
+        json!([already("Date", "18 December 2026")]),
+        "{again}"
+    );
+    assert_eq!(rig.inputs(), before);
+}
+
+#[tokio::test]
+async fn a_tap_the_guard_holds_stops_the_set_and_a_set_cannot_go_around_it() {
+    let rig = rig(Form::new());
+    let r = rig
+        .batched(&[("Name", "Ada"), ("Account", "Delete account")], None)
+        .await;
+    assert_eq!(r["ok"], false, "{r}");
+    assert_eq!(r["failed"]["error"]["code"], -32019, "{r}");
+    assert_eq!(
+        r["failed"]["set"]["done"],
+        json!([line("Name", "Ada")]),
+        "{r}"
+    );
+    assert_eq!(rig.form.lock().unwrap().danger, "Keep");
+    assert!(!rig.taps().contains(&"option Delete account".to_string()));
+    let r = rig
+        .batched(
+            &[("Name", "Ada"), ("Account", "Delete account")],
+            Some("autonomous"),
+        )
+        .await;
+    assert_eq!(r["ok"], true, "{r}");
+    assert_eq!(rig.form.lock().unwrap().danger, "Delete account");
+}

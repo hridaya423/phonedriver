@@ -25,8 +25,8 @@ use phonedriver_core::scope::AppScope;
 use crate::paths;
 use crate::variables;
 use crate::wire::{
-    ActionResult, Approval, BatchResult, DeviceEntry, Kind, Observation, ScreenshotResult,
-    ShellResult, VERSION,
+    ActionResult, Approval, BatchResult, DeviceEntry, FieldResult, Kind, Observation,
+    ScreenshotResult, ShellResult, VERSION,
 };
 
 fn usage() -> String {
@@ -58,6 +58,16 @@ Exit codes:
 
 When something goes wrong, see Debugging in docs/reference.md (https://github.com/hridaya423/phonedriver/blob/main/docs/reference.md#debugging): traces, daemon.log and the runner log.
 Settings by environment variable are in its Environment variables table (PHONEDRIVER_HOME, PHONEDRIVER_TEAM, ...).";
+
+const SET_VALUES: &str = "Values:
+  on, off            a switch or a checkbox
+  50% or 50          a slider: that far along its track, or that number
+  2026-12-18, 19:45  a date or a time picker (24-hour)
+  anything else      the text to type into a field, or the option to choose from a dropdown
+  A radio button or a tab takes `on`.
+
+Example:
+  phonedriver set \"Name=Ada Lovelace\" \"Dark theme=on\" \"Volume=50%\" \"Plan=Pro\"";
 
 #[derive(Parser)]
 #[command(
@@ -503,6 +513,20 @@ pub(crate) enum Verb {
         #[arg(long)]
         secret: bool,
         /// With `--submit`, send a form that spends money or cannot be undone without asking the human. Only when the user has granted full autonomy.
+        #[arg(long)]
+        autonomous: bool,
+    },
+    /// Put each field of a form in the state its value names, in order, and read each back. Stops at the first field
+    /// that fails; the ones before it stay set. A field that already holds its value is not touched.
+    #[command(after_help = SET_VALUES)]
+    Set {
+        /// One `field=value` each: the field is the text beside it or an `@ref`, and the first `=` splits.
+        #[arg(required_unless_present = "secret")]
+        fields: Vec<String>,
+        /// A field whose value is read from stdin or PHONEDRIVER_SECRET, never from arguments; set last.
+        #[arg(long, value_name = "FIELD")]
+        secret: Option<String>,
+        /// Run it even when it taps a payment or another held action, without asking the human. Only when the user has granted full autonomy.
         #[arg(long)]
         autonomous: bool,
     },
@@ -1071,6 +1095,9 @@ fn guard_override(verb: &Verb, given: Option<Approval>, env: Option<&str>) -> Op
         } | Verb::Clear {
             autonomous: true,
             ..
+        } | Verb::Set {
+            autonomous: true,
+            ..
         } | Verb::Press {
             autonomous: true,
             ..
@@ -1103,6 +1130,7 @@ fn guard_env() -> Option<String> {
 /// The text of a `type --secret`, read before any connection is made so a usage error types nothing.
 fn secret_text(verb: &Verb) -> Result<Option<String>, String> {
     let (text, secret) = match verb {
+        Verb::Set { secret, .. } => return secret.as_ref().map(|_| read_secret()).transpose(),
         Verb::Type { text, secret, .. } => (text, secret),
         Verb::Shell {
             command, secret, ..
@@ -1115,26 +1143,37 @@ fn secret_text(verb: &Verb) -> Result<Option<String>, String> {
         ),
         (false, None) if matches!(verb, Verb::Shell { .. }) => Err("shell needs a command\nexample: phonedriver shell \"cmd uimode night yes\"".into()),
         (false, None) => Err("type needs the text to type\nexample: phonedriver type \"hello\" --into @e3".into()),
-        (true, None) => {
-            let text = match std::env::var("PHONEDRIVER_SECRET") {
-                Ok(t) => t,
-                Err(_) => {
-                    let mut buf = String::new();
-                    std::io::stdin()
-                        .read_to_string(&mut buf)
-                        .map_err(|e| format!("cannot read the secret from stdin: {e}"))?;
-                    buf
-                }
-            };
-            let text = text
-                .strip_suffix("\r\n")
-                .or_else(|| text.strip_suffix('\n'))
-                .unwrap_or(&text)
-                .to_string();
-            Ok(Some(text))
-        }
+        (true, None) => read_secret().map(Some),
         (false, Some(_)) => Ok(None),
     }
+}
+
+fn read_secret() -> Result<String, String> {
+    let text = match std::env::var("PHONEDRIVER_SECRET") {
+        Ok(t) => t,
+        Err(_) => {
+            let mut buf = String::new();
+            std::io::stdin()
+                .read_to_string(&mut buf)
+                .map_err(|e| format!("cannot read the secret from stdin: {e}"))?;
+            buf
+        }
+    };
+    Ok(text
+        .strip_suffix("\r\n")
+        .or_else(|| text.strip_suffix('\n'))
+        .unwrap_or(&text)
+        .to_string())
+}
+
+fn set_target(field: &str) -> Result<Value, Failure> {
+    let target = parse_target(field);
+    if target.get("point").is_some() {
+        return Err(Failure::Local(format!(
+            "`{field}` is a point, and a field is an element named by its text or its ref"
+        )));
+    }
+    Ok(target)
 }
 
 pub fn parse_target(s: &str) -> Value {
@@ -1699,6 +1738,10 @@ pub(crate) async fn execute_with(
             let r = client.call("setting", with(p)).await?;
             show_setting(&r, &args.join(" "), g.json)
         }
+        verb @ Verb::Set { .. } => {
+            let step = step_json(&verb, secret.as_deref())?;
+            run_batch(client, vec![step], g).await
+        }
         Verb::Batch { steps } => {
             let steps = steps
                 .iter()
@@ -2164,6 +2207,25 @@ pub(crate) fn step_json(verb: &Verb, secret: Option<&str>) -> Result<Value, Fail
             }
             a
         }
+        Verb::Set {
+            fields,
+            secret: named,
+            ..
+        } => {
+            let mut all = Vec::new();
+            for pair in fields {
+                let (field, value) = pair.split_once('=').ok_or_else(|| {
+                    Failure::Local(format!(
+                        "`{pair}` is not `field=value`: name the field, then `=`, then the value\nexample: phonedriver set \"Name=Ada Lovelace\" \"Dark theme=on\""
+                    ))
+                })?;
+                all.push(json!({"field": set_target(field)?, "value": value}));
+            }
+            if let Some(field) = named {
+                all.push(json!({"field": set_target(field)?, "value": secret.unwrap_or_default(), "secret": true}));
+            }
+            json!({"kind": "set", "fields": all})
+        }
         Verb::Clear { target, .. } => json!({"kind": "clear", "target": parse_target(target)}),
         Verb::Press { key, .. } => json!({"kind": "press", "key": key}),
         Verb::Back => json!({"kind": "press", "key": "back"}),
@@ -2278,6 +2340,15 @@ fn parse_step_line(line: &str) -> Result<Value, String> {
     if matches!(&verb, Verb::Type { secret: true, .. }) {
         return Err("secret text cannot go in a batch; run `type --secret` on its own".into());
     }
+    if matches!(
+        &verb,
+        Verb::Set {
+            secret: Some(_),
+            ..
+        }
+    ) {
+        return Err("secret text cannot go in a batch; run `set --secret` on its own".into());
+    }
     let mut step = step_json(&verb, None).map_err(|f| f.message())?;
     if let Some(ms) = cli.timeout.filter(|_| waits) {
         step["timeout_ms"] = json!(ms);
@@ -2327,8 +2398,13 @@ pub(crate) async fn run_batch(
 fn show_batch(result: &Value, json: bool, sent: usize) -> Result<String, Failure> {
     let r: BatchResult = decode(result)?;
     let total = result["steps"].as_array().map_or(0, Vec::len);
+    let alone = sent == 1;
     let mut lines = Vec::new();
     for (i, s) in r.steps.iter().enumerate() {
+        if alone && !s.fields.is_empty() {
+            lines.extend(s.fields.iter().map(FieldResult::line));
+            continue;
+        }
         let verified = match (&s.verified, &s.unverified) {
             (Some(true), _) => " · verified".to_string(),
             (Some(false), Some(u)) => format!(" · NOT verified: {}", u.shows),
@@ -2337,6 +2413,7 @@ fn show_batch(result: &Value, json: bool, sent: usize) -> Result<String, Failure
         };
         lines.push(format!("{}. {}{verified}", i + 1, s.summary));
         lines.extend(s.rows.iter().map(|row| format!("   {row}")));
+        lines.extend(s.fields.iter().map(|f| format!("   {}", f.line())));
         if let Some(u) = &s.unverified {
             lines.push(format!("   hint: {}", u.hint));
         }
@@ -2344,10 +2421,37 @@ fn show_batch(result: &Value, json: bool, sent: usize) -> Result<String, Failure
     if let Some(f) = &r.failed {
         let code = f.error["code"].as_i64().unwrap_or(-32603) as i32;
         let message = f.error["message"].as_str().unwrap_or_default();
-        let mut text = format!("step {} of {sent} failed: {message}", f.step);
+        let mut text = match &f.set {
+            Some(set) => {
+                let at = set.done.len() + 1;
+                let of = at + set.not_tried.len();
+                let stopped = format!(
+                    "set stopped at field {at} of {of}, {}: {message}",
+                    set.field
+                );
+                if alone {
+                    stopped
+                } else {
+                    format!("step {} of {sent} failed: {stopped}", f.step)
+                }
+            }
+            None => format!("step {} of {sent} failed: {message}", f.step),
+        };
         for l in &lines {
             text.push('\n');
             text.push_str(l);
+        }
+        if let Some(set) = &f.set {
+            let indent = if alone { "" } else { "   " };
+            for field in &set.done {
+                text.push_str(&format!("\n{indent}{}", field.line()));
+            }
+            if !set.not_tried.is_empty() {
+                text.push_str(&format!(
+                    "\n{indent}not tried: {}",
+                    set.not_tried.join(", ")
+                ));
+            }
         }
         if !r.observation.text.is_empty() {
             text.push_str("\nscreen now, against what you last saw:\n");
@@ -2364,7 +2468,10 @@ fn show_batch(result: &Value, json: bool, sent: usize) -> Result<String, Failure
     if json {
         return Ok(result.to_string());
     }
-    let mut head = format!("ok {}", plural(total as u64, "step"));
+    let mut head = match r.steps.as_slice() {
+        [only] if alone && !only.fields.is_empty() => format!("ok {}", only.summary),
+        _ => format!("ok {}", plural(total as u64, "step")),
+    };
     if !r.settled {
         head.push_str(&format!(" · not settled after {}ms", r.settle_ms));
     } else if !r.changed {
@@ -2667,29 +2774,45 @@ impl NoSecret {
     }
 }
 
-/// The action of a saved step with the secret it names filled in from this process's environment, and that secret. A
-/// `type` that is not a secret is returned as it is.
-fn with_secret(action: &Value) -> Result<(Value, Option<String>), NoSecret> {
-    let mut action = action.clone();
-    if action["kind"] != "type" || action["secret"] != true {
-        return Ok((action, None));
-    }
-    let name = action["secret_env"]
-        .as_str()
-        .ok_or(NoSecret::NoVariable)?
-        .to_string();
+/// The text a saved secret names: the value of the environment variable `name`, which must begin with the prefix a
+/// replay may read.
+fn secret_from_env(name: Option<&str>) -> Result<String, NoSecret> {
+    let name = name.ok_or(NoSecret::NoVariable)?.to_string();
     if !name.starts_with(variables::SECRET_PREFIX) {
         return Err(NoSecret::NotAllowed(name));
     }
-    let text = std::env::var(&name)
+    std::env::var(&name)
         .ok()
         .filter(|t| !t.is_empty())
-        .ok_or(NoSecret::Unset(name))?;
-    if let Some(fields) = action.as_object_mut() {
-        fields.remove("secret_env");
-        fields.insert("text".into(), json!(text));
+        .ok_or(NoSecret::Unset(name))
+}
+
+/// The action of a saved step with each secret it names filled in from this process's environment, and those
+/// secrets. A `type` that is not a secret is returned as it is, and so is a `set` with no secret field.
+fn with_secret(action: &Value) -> Result<(Value, Vec<String>), NoSecret> {
+    let mut action = action.clone();
+    let mut found = Vec::new();
+    if action["kind"] == "type" && action["secret"] == true {
+        let text = secret_from_env(action["secret_env"].as_str())?;
+        if let Some(fields) = action.as_object_mut() {
+            fields.remove("secret_env");
+            fields.insert("text".into(), json!(text));
+        }
+        found.push(text);
     }
-    Ok((action, Some(text)))
+    if action["kind"] == "set"
+        && let Some(fields) = action["fields"].as_array_mut()
+    {
+        for field in fields.iter_mut().filter(|f| f["secret"] == true) {
+            let text = secret_from_env(field["secret_env"].as_str())?;
+            if let Some(one) = field.as_object_mut() {
+                one.remove("secret_env");
+                one.insert("value".into(), json!(text));
+            }
+            found.push(text);
+        }
+    }
+    Ok((action, found))
 }
 
 /// The parameters of a saved step that is not an action, without the `device` and `share` the file may hold: a step
@@ -2770,6 +2893,17 @@ fn name_secrets(steps: &mut [Value]) {
             n += 1;
             action["secret_env"] = json!(format!("{}{n}", variables::SECRET_PREFIX));
         }
+        if action["kind"] == "set"
+            && let Some(fields) = action["fields"].as_array_mut()
+        {
+            for field in fields
+                .iter_mut()
+                .filter(|f| f["secret"] == true && f["secret_env"].is_null())
+            {
+                n += 1;
+                field["secret_env"] = json!(format!("{}{n}", variables::SECRET_PREFIX));
+            }
+        }
     }
 }
 
@@ -2806,7 +2940,14 @@ pub(crate) fn show_saved(path: &str, steps: &[Value], over: bool) -> String {
     }
     let names: Vec<&str> = steps
         .iter()
-        .filter_map(|s| s["params"]["action"]["secret_env"].as_str())
+        .flat_map(|s| {
+            let action = &s["params"]["action"];
+            let fields = action["fields"].as_array().into_iter().flatten();
+            action["secret_env"]
+                .as_str()
+                .into_iter()
+                .chain(fields.filter_map(|f| f["secret_env"].as_str()))
+        })
         .collect();
     if !names.is_empty() {
         out.push_str(&format!(
@@ -2956,6 +3097,31 @@ impl Replay {
                 _ => String::new(),
             };
         match step["method"].as_str().unwrap_or_default() {
+            "act" if action["kind"] == "set" => {
+                let fields: Vec<String> = action["fields"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|f| {
+                        let name = match (
+                            f["field"]["text"].as_str(),
+                            f["field"]["id"].as_str(),
+                            f["field"]["point"].as_object(),
+                        ) {
+                            (Some(text), ..) => text.to_string(),
+                            (None, Some(id), _) => id.to_string(),
+                            (None, None, Some(p)) => format!("{},{}", p["x"], p["y"]),
+                            _ => String::new(),
+                        };
+                        match (f["secret_env"].as_str(), f["value"].as_str()) {
+                            (Some(var), _) => format!("\"{name}=${var}\""),
+                            (None, Some(value)) => format!("\"{name}={value}\""),
+                            (None, None) => format!("\"{name}\""),
+                        }
+                    })
+                    .collect();
+                format!("set {}", fields.join(" "))
+            }
             "act" => {
                 let kind = action["kind"].as_str().unwrap_or("act");
                 let what = ["app", "url", "key", "direction"]
@@ -3159,7 +3325,7 @@ impl Replay {
                 (Some(what), _) => Err(refused(what)),
                 (None, Some("act")) => match with_secret(&step["params"]["action"]) {
                     Ok((action, secret)) => {
-                        let field_only = secret.is_some().then_some(!any_field);
+                        let field_only = (!secret.is_empty()).then_some(!any_field);
                         typed.extend(secret);
                         let next = self
                             .screens
@@ -3214,9 +3380,15 @@ impl Replay {
                 None => Ok(r),
             });
             let outcome = match outcome {
-                Ok(r) if step["changed"] == true && r["changed"] == false => Err(refused(
-                    "it changed nothing this time; when it was saved it changed the screen",
-                )),
+                Ok(r)
+                    if step["changed"] == true
+                        && r["changed"] == false
+                        && step["params"]["action"]["kind"] != "set" =>
+                {
+                    Err(refused(
+                        "it changed nothing this time; when it was saved it changed the screen",
+                    ))
+                }
                 other => other,
             };
             let mut line = match outcome {
@@ -4996,5 +5168,72 @@ mod tests {
             show_fork("fork_rm", &json!({"removed": ["sim:A", "sim:B"]})),
             "ok removed 2 forks\nsim:A\nsim:B"
         );
+    }
+
+    #[test]
+    fn a_set_line_is_one_step_with_a_field_for_each_pair_split_at_its_first_equals() {
+        let step = parse_step_line(r#"set "Name=Ada Lovelace" "Query=a=b" @e5=on"#).unwrap();
+        assert_eq!(
+            step,
+            json!({"kind": "set", "fields": [
+                {"field": {"text": "Name"}, "value": "Ada Lovelace"},
+                {"field": {"text": "Query"}, "value": "a=b"},
+                {"field": {"ref": "e5"}, "value": "on"},
+            ]})
+        );
+        assert!(
+            parse_step_line("set Name")
+                .unwrap_err()
+                .contains("not `field=value`")
+        );
+        assert!(
+            parse_step_line("set 10,20=on")
+                .unwrap_err()
+                .contains("point")
+        );
+        assert!(
+            parse_step_line("set --secret Password")
+                .unwrap_err()
+                .contains("on its own")
+        );
+    }
+
+    #[test]
+    fn a_set_prints_a_receipt_a_line_and_a_stopped_one_says_where_and_what_was_not_tried() {
+        let done = json!({"ok": true, "settled": true, "settle_ms": 300, "changed": true,
+            "observation": {"header": {}, "text": "~ @e9 button \"Save\" enabled", "kind": "diff", "changed": true,
+                "settled": true, "settle_ms": 300, "loading": false},
+            "steps": [{"summary": "set 2 fields · 1 already", "fields": [
+                {"field": "\"Name\"", "shows": "Ada"},
+                {"field": "\"Dark theme\"", "shows": "on", "already": true}]}]});
+        let text = show_batch(&done, false, 1).unwrap();
+        assert_eq!(
+            text,
+            "ok set 2 fields · 1 already\n✓ \"Name\" Ada\n= \"Dark theme\" on\n~ @e9 button \"Save\" enabled"
+        );
+        let in_a_batch = show_batch(&done, false, 2).unwrap();
+        assert!(
+            in_a_batch.contains(
+                "\n1. set 2 fields · 1 already\n   ✓ \"Name\" Ada\n   = \"Dark theme\" on"
+            ),
+            "{in_a_batch}"
+        );
+        let stopped = json!({"ok": false, "settled": true, "settle_ms": 0, "changed": true,
+            "observation": {"header": {}, "text": "", "kind": "diff", "changed": true, "settled": true,
+                "settle_ms": 0, "loading": false},
+            "steps": [],
+            "failed": {"step": 1,
+                "error": {"code": -32007, "message": "no element matches \"Date\"", "data": {"hint": "Use one of these instead: @e4"}},
+                "set": {"done": [{"field": "\"Name\"", "shows": "Ada"}], "field": "\"Date\"",
+                    "not_tried": ["\"Volume\"", "\"Plan\""]}}});
+        let Err(Failure::Rpc(e)) = show_batch(&stopped, false, 1) else {
+            panic!("a stopped set is a failure")
+        };
+        assert_eq!(e.code, -32007);
+        assert_eq!(
+            e.message,
+            "set stopped at field 2 of 4, \"Date\": no element matches \"Date\"\n✓ \"Name\" Ada\nnot tried: \"Volume\", \"Plan\""
+        );
+        assert_eq!(e.data["step"], 1);
     }
 }

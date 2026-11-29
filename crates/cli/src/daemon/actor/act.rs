@@ -267,7 +267,7 @@ impl Actor {
                 s.journal.push(step);
             }
         }
-        if acted.is_err() {
+        if acted.is_err() || acted.as_ref().is_ok_and(|r| r.stopped.is_some()) {
             self.awake = None;
             s.unsure = true;
         }
@@ -275,7 +275,9 @@ impl Actor {
         if let Some(taping) = &mut self.recording {
             taping.step(began, &self.secrets.masked(&result.summary), result.at);
         }
-        s.journal.push(kept.step(&result));
+        if let Some(step) = kept.step(&result) {
+            s.journal.push(step);
+        }
         result.woke = woke;
         result.unlocked = unlocked;
         result = match self.obey(s, result, standing).await {
@@ -313,6 +315,9 @@ impl Actor {
         s: &mut Session,
         p: ActParams,
     ) -> Result<ActionResult, Error> {
+        if let Action::Set { fields } = p.action.clone() {
+            return Box::pin(self.set(s, p, fields)).await;
+        }
         if let Action::Tap {
             target,
             select: Some(value),
@@ -926,6 +931,7 @@ impl Actor {
                 )
                 .await
             }
+            Action::Set { .. } => unreachable!("a set returns before this match"),
             Action::Type {
                 text,
                 into,

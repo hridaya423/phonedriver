@@ -138,6 +138,68 @@ pub enum Action {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         collect: Option<u32>,
     },
+    /// Put each field in the state its value names, in order, and read each back (decision D147).
+    Set {
+        fields: Vec<SetField>,
+    },
+}
+
+/// One field of a `set`: the element, as a tap names it, and the value it should hold (decision D147). A `secret`
+/// value is typed as `type` types a secret, and `Debug` leaves it out.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SetField {
+    pub field: Target,
+    pub value: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub secret: bool,
+}
+
+impl std::fmt::Debug for SetField {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if self.secret {
+            write!(f, "SetField({:?}, secret)", self.field)
+        } else {
+            write!(
+                f,
+                "SetField({:?}, {} chars)",
+                self.field,
+                self.value.chars().count()
+            )
+        }
+    }
+}
+
+/// What a field of a `set` shows once it is done: its name as the request gave it and the value read back from
+/// the screen, and whether it already held it, so nothing was touched.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FieldResult {
+    pub field: String,
+    pub shows: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub already: bool,
+}
+
+impl FieldResult {
+    /// `✓ "Name" Ada Lovelace`, or with `=` for a field that was already so.
+    pub fn line(&self) -> String {
+        format!(
+            "{} {} {}",
+            if self.already { "=" } else { "✓" },
+            self.field,
+            self.shows
+        )
+    }
+}
+
+/// Where a `set` stopped: the fields it did, the one it could not, and the ones after it that it did not try. The
+/// field's position is `done.len() + 1`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SetStop {
+    pub done: Vec<FieldResult>,
+    pub field: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub not_tried: Vec<String>,
 }
 
 pub const MAX_TAP_COUNT: u32 = 10;
@@ -146,6 +208,9 @@ pub const MAX_LONG_PRESS_MS: u32 = 10_000;
 impl Action {
     /// Why the daemon will not run this action, when its parameters alone say so.
     pub fn refusal(&self) -> Option<String> {
+        if let Action::Set { fields } = self {
+            return crate::daemon::actor::set::refusal(fields);
+        }
         let Action::Tap {
             count,
             long,
@@ -208,6 +273,7 @@ impl std::fmt::Debug for Action {
                 f,
                 "Scroll({direction:?}, until {until:?}, collect {collect:?})"
             ),
+            Action::Set { fields } => write!(f, "Set({fields:?})"),
         }
     }
 }
@@ -322,6 +388,9 @@ pub struct ActionResult {
     /// out what that step already said.
     #[serde(skip)]
     pub typed_into: Option<(phonedriver_core::element::Ref, bool)>,
+    /// The fields a `set` read back itself, for a batch's reply to leave out the changes it already said.
+    #[serde(skip)]
+    pub set_refs: Vec<phonedriver_core::element::Ref>,
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub via: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none", default)]
@@ -354,6 +423,12 @@ pub struct ActionResult {
     /// The rows a `scroll` with `collect` gathered, in the list's order.
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
     pub rows: Vec<String>,
+    /// The fields a `set` did, in order (decision D147).
+    #[serde(skip_serializing_if = "Vec::is_empty", default)]
+    pub fields: Vec<FieldResult>,
+    /// A `set` that stopped: the error of the field it could not set, and where it stopped.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub stopped: Option<StepFailure>,
     pub observation: Observation,
 }
 
@@ -825,6 +900,8 @@ pub struct StepResult {
     pub dismissed: Vec<Dismissed>,
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
     pub rows: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty", default)]
+    pub fields: Vec<FieldResult>,
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub verified: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none", default)]
@@ -836,6 +913,9 @@ pub struct StepResult {
 pub struct StepFailure {
     pub step: usize,
     pub error: serde_json::Value,
+    /// A `set` step: the fields it set, the one it could not, and the ones it did not try.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub set: Option<SetStop>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

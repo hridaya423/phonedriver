@@ -2751,3 +2751,83 @@ From the start of the action's input to the end of the call, the frames the acto
 ## D166. A saved handoff replays as a handoff
 
 See D165: the step is saved and replayed as `wait human`; no terminal stops the replay at it.
+
+## D147. `set` puts a form's fields in the state their values name, in one call (2026-11-28)
+
+**Question.** An agent fills a form one call per field: a `tap` or `type` for a text field, a `tap` for a switch, a `tap` with `select` for a picker. Each call is a model turn, and in recorded sessions a turn costs 29,000 to 57,000 tokens (`turns-dominate-tokens`, measured 2026-11-26). `batch` already puts calls together, but the agent must pick the verb for each field before it has seen what the field is, and a `batch` that runs twice taps every switch twice.
+
+**Decision.** `phonedriver set "Name=Ada Lovelace" "Dark theme=on"` takes the fields as `field=value` pairs (the first `=` splits, so a value may hold one; the field is the text beside it or an `@ref`, as for `tap`). The MCP tool `set` takes `fields`, an ordered list of `{field, value, secret?}`: an array and not an object, because JSON objects do not promise an order and a form is filled top to bottom. The daemon reads the screen once for each field, finds the element as a text target is found (a switch inside a row of the same name is the switch, as `check` reads it; a text field wins over a label of the same name, as `type --into` has it), and does what its role calls for. This task builds text fields, switches and checkboxes; D148 adds the rest.
+
+- **Idempotent.** A field already as asked is not touched and its line starts with `=`. Running the same `set` twice sends no input the second time. This is also what makes the approval guard cheap to satisfy (D149): a `set` that stopped for the human's word is run again from its first field and passes the ones it did before without touching them.
+- **A receipt, never an echo.** Each line is what the screen shows after the field was set: `✓ "Name" Ada Lovelace`, `= "Dark theme" on`. A switch that still shows `off` after its tap is not set, and the reply says that in the screen's words (`"Dark theme" still shows off after it was tapped`). A text field is typed into by the code `type` uses, verification included, so a field that kept other text fails with what it shows. A secret field's line shows `•••`.
+- **It stops at the first field that fails**, as `batch` does. The fields before it stay set. The reply names the field, why in the error's own words (a field that is not on the screen is `no element matches`, with the closest labels), and the fields it did not try:
+  ```
+  set stopped at field 3 of 5, "Acept terms": no element matches "Acept terms"
+  ✓ "Name" Ada
+  ✓ "Dark theme" on
+  not tried: "Email", "Plan"
+  ```
+  The exit code and the error's `data` are the failing field's own (`not_found` is 1 with its `similar` lines, `needs_approval` is 5 with its `label`). A value the element cannot take is the new error `not_set` (-32029).
+- **It is built from what exists.** A field off the screen is scrolled to by the look a `tap` has (D140). A text field the keyboard pushed out of its list is brought back as `type --into` brings it back (the `Type` action does it). Every touch goes through `act_now`, so the approval guard (D27, D31), the app scope and the secret masking apply to each as they do to a `batch` step. Typing is `Action::Type` and a switch is `Action::Tap`; there is no second implementation of either.
+- **One reply.** `set` is an action (`{"kind": "set", "fields": [...]}`), so a `batch` takes it as a step and `save` records it as one step. The reply is `ok set 5 fields · 1 already`, a line a field, and then what else changed on the screen: the diff leaves out the state and value changes of the fields the receipts already say. The CLI and MCP `set` are a `batch` of one step, which is how the guard holds and resumes a `set` with no code of its own.
+- **Secrets.** On the command line a value never goes in `fields`: `set "Email=a@example.com" --secret Password` reads the password from stdin or `PHONEDRIVER_SECRET` as `type --secret` does, and the field it names is set last. A `batch` on the command line refuses it, as for `type`. Over MCP a field carries `secret: true` as a `type` step of a `batch` does (D85), and the daemon masks it in every reply, error and trace (D70).
+
+**Rejected.**
+- *An object `{"Name": "Ada"}` for MCP:* the order is the form's, and a duplicate label (two `Email` fields) cannot be written twice.
+- *One verb per kind (`toggle`, `choose`, `fill`):* the agent would again have to know what each field is before it has seen the screen, which is the turn this saves.
+- *Returning every field as the diff of the screen:* the diff repeats each value the line already says, so a six-field form answered with twelve lines.
+- *Continuing after a failed field:* a form is filled in an order, and the next field may be on a screen the failed one was meant to open.
+
+**Limits.** Fields are set top to bottom as given; `set` does not reorder them. Android and iOS share the code through the `Device` port; nothing here was run on iOS.
+
+**Evidence.** `progress.md`, 2026-11-28.
+
+## D148. `set` takes sliders, radio buttons, tabs, dropdowns and pickers, and says each one's value in one table (2026-11-28)
+
+**Question.** D147 set text fields, switches and checkboxes. A form also has a volume slider, a plan chosen from a dropdown, a date, a tab or a radio button for the billing period. The agent should write each as `field=value` without knowing which of these it is.
+
+**Decision.** The value says what to do, and the element's role says how. `set` reads the field from one fresh screen and picks the way by role first and by the value second:
+
+| Field | Value | What `set` does |
+|---|---|---|
+| A text field | any text | types it, replacing what is there, and checks the field shows it |
+| A switch or checkbox | `on` or `off` | taps it when its state differs, then reads its state |
+| A radio button | `on` | taps it when it is not chosen. `off` on one that is chosen is refused: choose another in its group |
+| A tab, or a list row that is chosen | `on` | taps it when it is not selected, then reads that it is. `off` is refused as for a radio button |
+| A slider | `50%` or a number | drags to that share of the track, or to that number, and reads the number back |
+| A date or time button | `2026-12-18` or `19:45` | the code behind `tap --select` (D122, D125, D126, D135), then the button's own text is read back |
+| A dropdown | the option's text | taps it open, taps the option with that text, and reads what the dropdown shows |
+
+- **Slider.** A slider shows a number or a percentage (`range` in the Android tree) and nothing else the model can use: the element has no minimum or maximum. A percentage slider is dragged to `value / 100` of its width. A slider that shows a plain number is dragged to both ends to read them, then to the place `(value - min) / (max - min)` names, and the drag is repeated up to three times by the miss until the number read equals the one asked (within 0.5). A number outside the ends is `not_set` with the ends in the message (`runs from 0 to 10, and 70 is outside it`). A share asked of a slider that shows a plain number (`50%` of a 0 to 10 track) is dragged there and the receipt shows the number read, which `set` cannot compare with the share. A slider that shows no value fails: there is nothing to read back.
+- **Dropdown.** The field's value is read the way `check` reads it. If it already equals the option, nothing is touched (`=`). Otherwise the field is tapped, the screen is read, the option is the element whose text is the value, and it is tapped. A value that is no option on the open list fails with the closest option texts, and the list stays open. A dropdown whose current value cannot be read is opened every time.
+- **Picker.** A button whose value reads as a date or time is set through `tap --select`, which opens the picker, sets it, confirms it and checks what the picker showed (`pick`). Before that, the button's own text is compared with the value in the device's month names (`calendar_names`) and not touched when it says the same; after it, the text is compared again, and a button that now says another day fails. A button whose text names no date (`Choose a date`) cannot be compared, so it is always opened and the picker's own check is what is trusted.
+- **The guard** (D27, D31). A switch, checkbox or radio button is not a tap the guard holds, so a form of those never asks. The option of a dropdown, a picker's confirm button and a slider's drag are taps like any other: `Delete account` chosen from a dropdown is held, with the fields before it set, and the same `set` approved is run again from its first field and passes the ones it did before.
+- **The next field's screen is a new screen.** Every field is found on a fresh read, so a dropdown that changes the form below it (choosing a country adds a state) is followed.
+
+**Rejected.**
+- *A `kind` argument per field:* the agent would write what it is, and it has not read the screen.
+- *Tapping the end of a slider's track to read its ends:* a tap on a slider that is a button as well (a rating bar) can be a vote. A drag to the end is the same gesture a person makes.
+- *Typing into a dropdown to filter it:* some open a search box and most do not, and the option still has to be tapped.
+
+**Limits.** Sliders, dropdowns, radio buttons and the date picker were run on the API 37 emulator against the testbed's `form` screen (`progress.md`). An Android `SeekBar` reports its value as a percentage of its range whatever its range is (a 0 to 10 bar at 3 shows `30%`), so on Android a bare number and a share mean the same and the bar is set to that share (`Brightness=70%` set progress 7 of 10; the drag landed on 5, then 6, then 7 as the miss was corrected). The number of a bar with a range of its own is not readable from the tree, so `set` cannot say `7` of it; an Android slider drawn in Compose that takes no touch away from its thumb (a custom track) can read a number that is not where the drag ended, and then `set` says what it shows. A dropdown that opens a screen of its own (a country list a hundred rows long) is read from the rows on the screen, not scrolled. An iOS `UIPickerView` wheel or a segmented control has not been run: they reach the same code through the `Device` port and no more is claimed.
+
+**Evidence.** `progress.md`, 2026-11-28.
+
+## D149. A `set` is saved as one step, and a replay of it is one that may find nothing to do (2026-11-28)
+
+**Question.** `save` writes what a session did as steps, and `replay` runs them again, with `{{blanks}}` filled (D98) and a typed secret read from a variable (D98, D105). A `set` is one action with several fields, some of which may be secret. How is it kept and run?
+
+**Decision.**
+- **One step.** A `set` that worked is one saved step, `{"kind": "set", "fields": [{"field", "value", "secret?"}]}`, and `save` prints it as `set "Name=Ada Lovelace" "Dark theme=on"`. A `set` that stopped is kept as the fields it set and nothing when it set none, so a replay does not start with the field that failed. Each field's target is made to outlive its ref as any other target is (`lasting`).
+- **Blanks.** `{{name}}` in a field's text or value is filled by `--var name=value` as in every other step, so `"Name={{who}}"` names a form a replay fills with a different person each time. A replay with a blank that has no value is refused before any step runs, naming it.
+- **Secrets.** A field typed with `--secret` or `secret: true` is saved with `secret: true`, an empty `value` and a `secret_env`, one variable for each such field (`PHONEDRIVER_SECRET_1`, `_2`, numbered in order across the file with the `type` steps). A replay reads each from the environment under the same rules as a typed secret: the name must begin `PHONEDRIVER_SECRET_`, and a variable that is not set refuses the step with the name to set. The text goes only into a password or one-time-code field unless `PHONEDRIVER_REPLAY_SECRET_ANY_FIELD=1` (D105), and every secret read is masked in the replay's output.
+- **A replay that finds nothing to do is a good replay.** A saved step that changed the screen is refused when it changes nothing in a replay (`it changed nothing this time`), because a tap that did nothing is a path that has gone wrong. A `set` is idempotent by design (D147): a form already as asked is the expected outcome of running it twice, so that check is not applied to a `set`. Its own check applies instead: each field is read back, and a field that does not hold the value fails the step with what it shows.
+
+**Rejected.**
+- *Saving each field as its own `tap` or `type` step:* the replay would lose the read-back and the `already`, and a second run would tap every switch again.
+- *A secret field's value in the file, masked:* a file holds no secret text (D98).
+- *One variable for all the secret fields of a `set`:* two fields rarely hold one secret, and a `type` step beside it would then share a name with a field it has nothing to do with.
+
+**Limits.** A `set` saved on a form whose fields moved is found again by text, as any step is. A slider saved as `50%` is dragged again on replay and read back, not replayed as the same drag.
+
+**Evidence.** `progress.md`, 2026-11-28.

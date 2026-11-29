@@ -140,6 +140,13 @@ enum Step {
     Setting {
         restore: bool,
     },
+    /// A `set` of a plain note and a password, either of which may be marked secret (decision D147).
+    Set {
+        note_flagged: bool,
+        password_flagged: bool,
+        in_batch: bool,
+        password_first: bool,
+    },
 }
 
 fn steps() -> impl Strategy<Value = Vec<Step>> {
@@ -186,6 +193,14 @@ fn steps() -> impl Strategy<Value = Vec<Step>> {
         1 => any::<bool>().prop_map(|restore| Step::Setting { restore }),
         1 => Just(Step::Files),
         1 => any::<bool>().prop_map(|echoes| Step::Handoff { echoes }),
+        3 => any::<(bool, bool, bool, bool)>().prop_map(
+            |(note_flagged, password_flagged, in_batch, password_first)| Step::Set {
+                note_flagged,
+                password_flagged,
+                in_batch,
+                password_first,
+            }
+        ),
     ];
     prop::collection::vec(step, 1..7)
 }
@@ -486,6 +501,35 @@ async fn session(steps: &[Step], full: bool, deaf: bool, fails: bool, home: &Pat
                 }
                 ("type", said)
             }
+            Step::Set {
+                note_flagged,
+                password_flagged,
+                in_batch,
+                password_first,
+            } => {
+                let note = format!("Sn{i}mW4zR8nB3c");
+                let password = format!("Sp{i}mW4zR8nB3c");
+                if *note_flagged {
+                    secrets.push(note.clone());
+                }
+                if *password_flagged {
+                    secrets.push(password.clone());
+                }
+                let mut fields = vec![
+                    json!({"field": {"text": "Note"}, "value": note, "secret": note_flagged}),
+                    json!({"field": {"text": "Password"}, "value": password, "secret": password_flagged}),
+                ];
+                if *password_first {
+                    fields.reverse();
+                }
+                let action = json!({"kind": "set", "fields": fields});
+                let said = if *in_batch {
+                    call("batch", json!({"steps": [action]})).await
+                } else {
+                    call("act", json!({"action": action})).await
+                };
+                ("set", said)
+            }
         };
         let on_disk: Vec<(PathBuf, String)> = files(home)
             .into_iter()
@@ -582,7 +626,7 @@ fn typed(flagged: bool, into: Aim, in_batch: bool) -> Step {
 
 #[test]
 fn the_sessions_that_leaked_before_the_fixes_stay_closed() {
-    let found: [(&str, Vec<Step>, bool); 6] = [
+    let found: [(&str, Vec<Step>, bool); 8] = [
         (
             "a check of a field that shows the secret, right and wrong",
             vec![
@@ -622,6 +666,33 @@ fn the_sessions_that_leaked_before_the_fixes_stay_closed() {
                 typed(true, Aim::Note, false),
                 Step::TapWhatTheNoteSays,
                 Step::RecordStop,
+            ],
+            false,
+        ),
+        (
+            "D147, a set whose password is secret and whose note shows it back",
+            vec![
+                Step::Set {
+                    note_flagged: true,
+                    password_flagged: true,
+                    in_batch: true,
+                    password_first: false,
+                },
+                Step::Snapshot,
+                Step::Journal,
+            ],
+            false,
+        ),
+        (
+            "D147, a set of a password that is not marked secret",
+            vec![
+                Step::Set {
+                    note_flagged: false,
+                    password_flagged: false,
+                    in_batch: false,
+                    password_first: true,
+                },
+                Step::Snapshot,
             ],
             false,
         ),
