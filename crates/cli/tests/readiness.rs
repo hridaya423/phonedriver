@@ -567,3 +567,66 @@ async fn a_batch_step_before_a_tap_does_not_wait_for_a_ticking_text_either() {
         "{times:?}"
     );
 }
+
+/// The test iPhone (13 Pro Max, iOS 27.0.1, no runner) read its tree in about 350 ms, and a tap by ref read it three
+/// times: to place the ref, once the frames went still, and once more only to find the same tree.
+#[tokio::test(start_paused = true)]
+async fn on_a_live_tree_a_tap_does_not_read_again_the_still_screen_it_read_after_the_frames_stopped()
+ {
+    let fake = Arc::new(
+        FakeDevice::new(vec![tree(&["One", "Two"])]).with_live_tree(Duration::from_millis(350)),
+    );
+    let home = tempfile::tempdir().unwrap();
+    let d = Daemon::new(
+        Arc::new(OneDevice(fake.clone())),
+        Config {
+            home: home.path().to_path_buf(),
+        },
+    );
+    seen(&d).await;
+    let before = fake.tree_reads();
+    let next = fake.clone();
+    fake.on_gesture(move |_| {
+        arrives(&next, tree(&["One", "Two", "Three"]), Some(THIRD_ROW), 50);
+        None
+    });
+    let (r, _) = act(
+        &d,
+        json!({"action": {"kind": "tap", "target": {"text": "Two"}}}),
+    )
+    .await;
+    assert!(
+        r["observation"]["text"].as_str().unwrap().contains("Three"),
+        "{r}"
+    );
+    assert_eq!(fake.tree_reads() - before, 2, "{r}");
+}
+
+/// On the test iPhone a read begun after the frames of `press home` went still could still give the app that left,
+/// and the reply said `no element changed` in 4 of 10 presses.
+#[tokio::test(start_paused = true)]
+async fn on_a_live_tree_a_read_that_still_shows_the_screen_from_before_is_read_again() {
+    let fake = Arc::new(
+        FakeDevice::new(vec![tree(&["One", "Two"])]).with_live_tree(Duration::from_millis(350)),
+    );
+    let home = tempfile::tempdir().unwrap();
+    let d = Daemon::new(
+        Arc::new(OneDevice(fake.clone())),
+        Config {
+            home: home.path().to_path_buf(),
+        },
+    );
+    seen(&d).await;
+    let next = fake.clone();
+    fake.on_gesture(move |_| {
+        moving(&next, BANNER, 50, 100);
+        Some(vec![tree(&["One", "Two"]), tree(&["Three", "Four"])])
+    });
+    let (r, _) = act(
+        &d,
+        json!({"action": {"kind": "tap", "target": {"text": "Two"}}}),
+    )
+    .await;
+    let text = r["observation"]["text"].as_str().unwrap();
+    assert!(text.contains("Three"), "{r}");
+}

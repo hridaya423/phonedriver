@@ -1064,6 +1064,11 @@ impl Actor {
         })
     }
 
+    fn live_tree(&self) -> bool {
+        self.device()
+            .is_ok_and(|d| d.info().capabilities.contains(Capabilities::LIVE_TREE))
+    }
+
     fn need(&self, cap: Capabilities, op: Op, reason: &'static str) -> Result<(), Error> {
         let device = self.device()?;
         if device.info().capabilities.contains(cap) {

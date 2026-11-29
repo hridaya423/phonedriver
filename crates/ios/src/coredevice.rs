@@ -55,6 +55,7 @@ const TREE_WITHIN_WIFI: Duration = Duration::from_secs(8);
 /// After the accessibility service failed it is left alone this long (Pinky's 30 s): an iPad left every new
 /// connection unanswered for minutes while its screen and input worked.
 const TREE_RETRY_AFTER: Duration = Duration::from_secs(30);
+const TREE_RETRY_SOON: Duration = Duration::from_secs(3);
 /// The accessibility session is closed after this long without a read (Pinky's 90 s): while one is open the device
 /// keeps its accessibility runtime up and builds a tree of up to 1.7 MB after every change, and an idle phone turned
 /// sluggish.
@@ -111,6 +112,8 @@ struct Reader {
     session: Option<rax::Session<Socket>>,
     used: Instant,
     failed: Option<Instant>,
+    /// Reads in a row that failed.
+    failures: u32,
     /// Bundle ids by process, `None` for a process that is no listed app.
     bundles: std::collections::HashMap<u64, Option<String>>,
     springboard: Option<u64>,
@@ -122,8 +125,27 @@ impl Reader {
     fn fail(&mut self) {
         self.session = None;
         self.failed = Some(Instant::now());
+        self.failures += 1;
         self.bundles.clear();
         self.springboard = None;
+    }
+
+    fn answered(&mut self) {
+        self.used = Instant::now();
+        self.failed = None;
+        self.failures = 0;
+    }
+
+    /// Whether the service is left alone for now: after two failed reads in a row. One request went unanswered
+    /// while the app in front left for the home screen, and the next read 1 s later was answered (the test iPhone,
+    /// iOS 27.0.1); resting after that one left every read empty for 30 s.
+    fn resting(&self) -> bool {
+        let rest = if self.failures > 1 {
+            TREE_RETRY_AFTER
+        } else {
+            TREE_RETRY_SOON
+        };
+        self.failed.is_some_and(|at| at.elapsed() < rest)
     }
 }
 
@@ -256,6 +278,7 @@ impl CoreDevice {
         .union(Capabilities::APPS)
         .union(Capabilities::LAUNCH)
         .union(Capabilities::TREE)
+        .union(Capabilities::LIVE_TREE)
         .union(Capabilities::FOREGROUND);
 
     /// Opens the tunnel, starts the stream and connects the services. The work runs on a blocking thread under
@@ -408,6 +431,7 @@ impl CoreDevice {
             session: None,
             used: Instant::now(),
             failed: None,
+            failures: 0,
             bundles: std::collections::HashMap::new(),
             springboard: None,
         }));
@@ -556,10 +580,7 @@ impl CoreDevice {
     /// no longer needs, and the rest of that answer read as the next message ended the session with "not a message
     /// header" (iPhone 13 Pro Max, 2026-11-29).
     async fn session<'a>(&self, reader: &'a mut Reader) -> Option<&'a mut rax::Session<Socket>> {
-        if reader
-            .failed
-            .is_some_and(|at| at.elapsed() < TREE_RETRY_AFTER)
-        {
+        if reader.resting() {
             return None;
         }
         if reader.session.as_ref().is_some_and(|s| s.interrupted()) {
@@ -653,8 +674,7 @@ impl CoreDevice {
         };
         match read.await {
             Ok(mut reply) => {
-                reader.used = Instant::now();
-                reader.failed = None;
+                reader.answered();
                 if let Some(Some(bundle)) = reader.bundles.get(&front.pid) {
                     reply["app"] = serde_json::json!({ "bundle_id": bundle });
                 }
@@ -1125,6 +1145,31 @@ async fn list_apps<R: ReadWrite>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_read_that_failed_once_is_tried_again_soon_and_two_in_a_row_rest_the_service() {
+        let mut reader = Reader {
+            session: None,
+            used: Instant::now(),
+            failed: None,
+            failures: 0,
+            bundles: Default::default(),
+            springboard: None,
+        };
+        reader.fail();
+        assert!(reader.resting());
+        reader.failed = Some(Instant::now() - TREE_RETRY_SOON);
+        assert!(
+            !reader.resting(),
+            "one request the device left unanswered while an app left the screen"
+        );
+        reader.fail();
+        assert!(reader.resting());
+        reader.failed = Some(Instant::now() - TREE_RETRY_SOON);
+        assert!(reader.resting());
+        reader.answered();
+        assert!(!reader.resting());
+    }
 
     async fn app_service_that_answers_only_the_stream(mut phone: tokio::io::DuplexStream) {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};

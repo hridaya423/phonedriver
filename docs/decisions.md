@@ -4024,7 +4024,7 @@ Typed text stays a count (`type 15 characters into "Email"`), as in the traces (
 
 **Evidence.** `map::tests::a_tap_holds_the_finger_down_long_enough_for_a_switch_to_take_it` failed first (`left: [Number(0), Number(80)] right: [Number(30), Number(110)]`). Live on the phone after the change: 10 taps on `Email me`, 10 `switch "Email me"` changes in the replies and 10 alternating `{"ev": "form", "field": "email"}` lines in the testbed's log; each touch now lasts 33 ms; `set` on the form's six fields passed.
 
-**Limits.** A double tap's taps are 80 ms apart from press to press, so the gap between them is now 50 ms. No double-tap target was tried on the phone.
+**Limits.** A double tap's taps are 80 ms apart from press to press, so the gap between them is now 50 ms. On the phone the testbed logged the second press 33 to 34 ms after the first (XCTest started it as the first lifted); iOS took 10 of 10 as a double tap (a word selected and `Copy` offered; a single tap offered none). A long press (800 ms held) and a swipe (408 ms, 33 moves) are not touched by this change.
 
 ## D252. The no-install tier asks for the app list as `devicectl` does, in a stream (2026-11-29)
 
@@ -4101,3 +4101,31 @@ The golden `captured_honor_wikipedia_main` changed as the table says (its header
 **Evidence.** `--lib render::tests::an_id_names_a_control_that_has_no_other_name_and_no_other_control_shares`: before, every one of the five unlabeled buttons and the field printed bare and the hint counted 5; after, `@e1 button #share` and `@e8 textbox #note`; another app's `com.other:id/crop`, two buttons sharing `star` and one with `android:id/icon` bare; the field with a hint and the scrolling group without an id; the hint counts 4. Live on emulator-5554 (`.context/v2/run-ids-live5.log`), the testbed's icon tab printed `@e8 button #share` to `@e12 button #crop` beside `@e13 button "Done"`, and `tap '#crop'` 10 times gave 10 `{"ev":"icon","name":"crop"}` in its log; the launcher printed as before the change.
 
 **Limits.** An id a framework gives a control (`switchWidget` on a switch with no label of its own) shows as its name although it says little; none of the 36 trees had one that passed the rule. An id is a developer's word, often English, and is printed as given. A screen where two icon buttons share an id shows neither.
+
+## D253. A reply never says `no element changed` when its fields changed or its screen gave no element list (2026-11-29)
+
+**Question.** Two replies on the test iPhone (13 Pro Max, iOS 27.0.1) claimed that nothing changed when something had. `set` answered `ok set 6 fields · 4 already · no element changed` while its own lines said `✓ "Volume" 70%` and `✓ "Date" 3 Mar 2026`. On the no-install tier `press home` answered `ok pressed home · no element changed` in 4 of 10 rounds while the testbed logged `background` each time.
+
+**Choice.** `set` diffs the screen against the one before its first field and leaves out the set fields' own changes (`drop_set`), because each field's line already says what it shows; an empty diff then rendered as `no element changed`. The summary now says it only when no field changed (every line is `=`). After `press home` the screen's read gave no elements (D254), the diff against the testbed had nothing to list, and the frames had changed. A reply whose screen gives no element list now says `the screen changed` there, beside the hint that the screen gives no element list.
+
+**Evidence.** `commands::tests::a_set_whose_only_changes_are_its_fields_does_not_say_no_element_changed` failed with `left: "ok set 2 fields · 1 already · no element changed\n..."` and passes; `an_action_that_drew_a_screen_with_no_element_list_does_not_say_no_element_changed`. Live, no-install tier: 10 rounds of `launch Testbed`, `press home`: before, 6 `new screen` and 4 `no element changed`; after, 8 `new screen` and 2 `the screen changed`.
+
+## D254. One unanswered accessibility request rests the reader 3 s, two in a row 30 s (2026-11-29)
+
+**Question.** Why did the home screen give no element list after `press home`?
+
+**Choice.** During the switch to the home screen one request to the accessibility service timed out (`the accessibility service did not answer a request`, after `ANSWER_WITHIN`), and the reader then left the service alone for 30 s (`TREE_RETRY_AFTER`, D182), so every read in the next 30 s was empty, 3 of the next 3 presses. A first failure now rests the reader 3 s; a second in a row rests it 30 s, as before, for a service that stays silent. Trying again at once was measured first and failed: the retry timed out too, the press took 14.5 s, and the 30 s rest followed.
+
+**Evidence.** `coredevice::tests::a_read_that_failed_once_is_tried_again_soon_and_two_in_a_row_rest_the_service` failed under the old rule (`resting` after one failure) and passes. Live, 10 rounds each: with a 30 s rest after one failure, 4 of 10 home screens had no elements; with an immediate retry, 6 of 10 and presses of 14.5 s; with 3 s, 2 of 10, and one press of 14.3 s.
+
+**Limits.** Why the service leaves a request unanswered during the switch is not known; the request was for the app that was leaving the screen.
+
+## D257. On a live tree a read begun after the frames went still needs no second read, unless it still shows the screen from before (2026-11-29)
+
+**Question.** A tap by ref on the test iPhone (13 Pro Max, iOS 27.0.1, no runner) took 1,547 ms at the median of 20. It read the tree three times, about 350 ms each: to place the ref, once after the frames went still, and once more (`stabilize`) only to find the same tree. Which of those reads tells the reply nothing new?
+
+**Choice.** A new capability, `LIVE_TREE`, says a tree read asks the app's views as they are when it begins; the CoreDevice tier has it, Android and the runner do not (Android's tree is a cache its events fill, and lags the pixels). On such a device the report takes a read that began after the frames went still (the settle's probe, or its own read after a settled settle) as agreed, and makes no `stabilize` read, when that read shows a change from the screen before the action. When it shows the screen from before, it reads again as before: with no such guard, 4 of 10 `press home` replies said `no element changed`, because a read after the home screen's frames still gave the app that had left.
+
+**Evidence.** `readiness::on_a_live_tree_a_tap_does_not_read_again_the_still_screen_it_read_after_the_frames_stopped` (a fake whose reads take 350 ms and show the screen as it was when they began) counted 4 reads first, 3 with the early-read timing of the phone, and 2 with the change. `readiness::on_a_live_tree_a_read_that_still_shows_the_screen_from_before_is_read_again` passes with and without the guard on the fake, because the report's later waits pick up the new tree there; the guard was proven on the phone. Live, 20 taps by ref on the testbed: median 913 ms (838 to 1,472; MacBook load 38 to 59), 20 of 20 in the testbed's log in order, no `stabilize` phase; a run at load 64 gave 1,346 ms with each read slower. 10 of 10 `press home` answered `new screen` with the guard.
+
+**Limits.** SpringBoard's alert walk still costs about 85 ms of each read (one visible node when nothing is over the app) and was not made cheaper; it is what shows a system alert: the testbed's notification request read as `app com.apple.springboard` with `"Testbed" Would Like to Send You Notifications`, `Don’t Allow` and `Allow`.

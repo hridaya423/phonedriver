@@ -97,6 +97,7 @@ pub struct FakeDevice {
     logs: Mutex<Option<LogReply>>,
     log_lines: Mutex<Option<Vec<String>>>,
     log_wait_takes: Mutex<Duration>,
+    tree_takes: Duration,
     networks: Mutex<Vec<NetworkView>>,
     notices: Mutex<Vec<Notices>>,
     names: Mutex<Option<crate::calendar::CalendarNames>>,
@@ -130,7 +131,9 @@ impl FakeDevice {
                 os: "FakeOS 1".into(),
                 screen: Size { w: 360.0, h: 800.0 },
                 density: 3.0,
-                capabilities: Capabilities::all() - Capabilities::SCREENSHOT,
+                capabilities: Capabilities::all()
+                    - Capabilities::SCREENSHOT
+                    - Capabilities::LIVE_TREE,
             },
             trees: Mutex::new(trees.into_iter().rev().collect()),
             calls: Mutex::new(Vec::new()),
@@ -178,6 +181,7 @@ impl FakeDevice {
             logs: Mutex::new(None),
             log_lines: Mutex::new(None),
             log_wait_takes: Mutex::new(Duration::ZERO),
+            tree_takes: Duration::ZERO,
             networks: Mutex::new(Vec::new()),
             notices: Mutex::new(Vec::new()),
             names: Mutex::new(Some(english_names())),
@@ -421,6 +425,14 @@ impl FakeDevice {
     }
 
     /// How long a `log_wait` takes before it answers.
+    /// Reads its tree as the iOS accessibility service does: the screen as it is when the read begins, `takes`
+    /// later.
+    pub fn with_live_tree(mut self, takes: Duration) -> FakeDevice {
+        self.info.capabilities |= Capabilities::LIVE_TREE;
+        self.tree_takes = takes;
+        self
+    }
+
     pub fn log_wait_takes(&self, took: Duration) {
         *lock(&self.log_wait_takes) = took;
     }
@@ -571,14 +583,20 @@ impl Device for FakeDevice {
             let _ = self.events.send(event);
         }
 
-        let mut trees = lock(&self.trees);
-        match trees.len() {
-            0 => Err(Error::Transport {
-                detail: "FakeDevice has no tree scripted".into(),
-            }),
-            1 => Ok(trees[0].clone()),
-            _ => Ok(trees.pop().unwrap_or_default()),
+        let read = {
+            let mut trees = lock(&self.trees);
+            match trees.len() {
+                0 => Err(Error::Transport {
+                    detail: "FakeDevice has no tree scripted".into(),
+                }),
+                1 => Ok(trees[0].clone()),
+                _ => Ok(trees.pop().unwrap_or_default()),
+            }
+        };
+        if !self.tree_takes.is_zero() {
+            tokio::time::sleep(self.tree_takes).await;
         }
+        read
     }
 
     fn frames(&self) -> Option<watch::Receiver<FrameRef>> {

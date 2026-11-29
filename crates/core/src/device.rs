@@ -38,6 +38,10 @@ bitflags! {
         const SHELL = 1 << 15;
         /// The device sends `DeviceEvent::Locked` whenever its screen turns on or off or its lock state changes.
         const POWER_EVENTS = 1 << 16;
+        /// A tree read asks the app's views as they are when it begins, so one begun after the screen went still
+        /// shows the still screen (iOS's accessibility service). Android's tree is a cache its events fill, and can
+        /// lag the pixels.
+        const LIVE_TREE = 1 << 17;
     }
 }
 

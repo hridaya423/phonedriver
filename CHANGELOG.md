@@ -4,6 +4,9 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 ## Unreleased
 
+- **A tap on an iPhone without the runner answers in about 0.9 s, from 1.5 s** (D257): the reply read the screen a third time only to find it unchanged. On that tier a read begun after the screen went still now counts, unless it still shows the screen from before the action.
+- **A reply no longer says `no element changed` when something changed** (D253): `set` said it when only its own fields had changed, and an iPhone without the runner said it after `press home` when the home screen gave no element list. Such a screen is now `the screen changed`.
+- **An iPhone without the runner reads the screen again 3 s after one unanswered request** (D254), not 30 s: one request went unanswered while an app left for the home screen, and the next three replies had no elements.
 - **An iPhone without the runner lists and launches apps** (D252): phonedriver asked the app service for `listapps`, which an iPhone on iOS 27.0.1 never answered, so `apps` and `launch` by name failed with `the device's app service is not answering`. It now asks as Xcode's `devicectl` does, in a stream; on that phone the list comes back in about 40 ms.
 - **A tap through the runner on an iPhone holds the finger 30 ms** (D251): XCTest lifted it after about 8 ms, and a SwiftUI switch on iOS 27 ignored about half of those taps, so `set` stopped at the switch. The Simulator's and the no-install tier's taps already held 30 ms.
 - **A sheet that opens up to a second after a Simulator tap is in the reply** (D246): a tap that drew only its press watches the screen up to 1 s more for a change. A sheet that rose 1 s after its button's tap was answered `no change` 10 of 10 before, and is in the reply 10 of 10 now. A press that nothing follows says `no change: the app drew the press and nothing after it`.
