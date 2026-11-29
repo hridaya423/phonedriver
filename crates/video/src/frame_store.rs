@@ -57,6 +57,30 @@ impl Frame {
         self
     }
 
+    /// The top-left `width` by `height` pixels, for a stream whose frame is padded past the picture. A frame that
+    /// is smaller on either side is a scaled or turned picture and is kept whole.
+    pub fn cropped(mut self, width: u32, height: u32) -> Frame {
+        if width > self.width
+            || height > self.height
+            || (width, height) == (self.width, self.height)
+        {
+            return self;
+        }
+        let keep = |plane: &mut Vec<u8>, from: usize, to: usize, rows: usize| {
+            for row in 1..rows {
+                plane.copy_within(row * from..row * from + to, row * to);
+            }
+            plane.truncate(rows * to);
+        };
+        let (fw, w, h) = (self.width as usize, width as usize, height as usize);
+        keep(&mut self.y, fw, w, h);
+        keep(&mut self.u, fw.div_ceil(2), w.div_ceil(2), h.div_ceil(2));
+        keep(&mut self.v, fw.div_ceil(2), w.div_ceil(2), h.div_ceil(2));
+        self.width = width;
+        self.height = height;
+        self
+    }
+
     /// Width and height as shown, after any pending turns.
     pub fn display_size(&self) -> (u32, u32) {
         match self.turns % 2 {
@@ -363,6 +387,37 @@ mod tests {
         assert_eq!((turned.width, turned.height), (5, 3));
         assert_eq!(turned.y[..5], [12, 9, 6, 3, 0]);
         assert_eq!((turned.u.len(), turned.v.len()), (6, 6));
+    }
+
+    /// An iPhone 13 Pro Max with Display Zoom on streams a 1136 by 2464 frame whose top-left 1125 by 2436 pixels
+    /// are the screen; the rest is black.
+    #[test]
+    fn a_frame_padded_past_the_screen_keeps_only_its_top_left() {
+        let frame = Frame::from_i420(
+            5,
+            3,
+            (0..15).collect(),
+            (20..26).collect(),
+            (30..36).collect(),
+        );
+        let cropped = frame.clone().cropped(3, 2);
+        assert_eq!((cropped.width, cropped.height), (3, 2));
+        assert_eq!(cropped.y, [0, 1, 2, 5, 6, 7]);
+        assert_eq!(cropped.u, [20, 21]);
+        assert_eq!(cropped.v, [30, 31]);
+        let wide = frame.clone().cropped(5, 2);
+        assert_eq!(
+            (wide.width, wide.height, &wide.y[..]),
+            (5, 2, &(0..10).collect::<Vec<u8>>()[..])
+        );
+        for larger in [(6, 3), (5, 4), (8, 8)] {
+            let kept = frame.clone().cropped(larger.0, larger.1);
+            assert_eq!(
+                (kept.width, kept.height, &kept.y),
+                (5, 3, &frame.y),
+                "{larger:?}"
+            );
+        }
     }
 
     #[test]
