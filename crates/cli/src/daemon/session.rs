@@ -298,15 +298,25 @@ impl Session {
                     query: id.clone(),
                     matches: many.iter().map(|&i| now.line(&now.elements[i])).collect(),
                 };
+                let typed = text.as_deref() == Some(&format!("#{id}"));
                 match (with.as_slice(), text) {
                     ([one], _) => Ok(element_at(now, *one)),
-                    ([], Some(text)) => self.resolve(
-                        &Target::Text {
-                            text: text.clone(),
-                            role: *role,
-                        },
-                        now,
-                    ),
+                    ([], Some(text)) => self
+                        .resolve(
+                            &Target::Text {
+                                text: text.clone(),
+                                role: *role,
+                            },
+                            now,
+                        )
+                        .map_err(|mut e| {
+                            if let Error::NotFound { scrolls, .. } = &mut e
+                                && typed
+                            {
+                                scrolls.clear();
+                            }
+                            e
+                        }),
                     (many, Some(text)) => self
                         .resolve(
                             &Target::Text {

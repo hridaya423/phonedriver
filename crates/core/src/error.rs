@@ -434,7 +434,7 @@ pub enum Error {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         screen: Option<String>,
     },
-    #[error("no element matches \"{query}\"")]
+    #[error("{}", not_found(query))]
     NotFound {
         query: String,
         similar: Vec<ElementLine>,
@@ -613,6 +613,17 @@ pub fn can_be_started(off: &[DeviceSummary]) -> String {
     match off.len().saturating_sub(6) {
         0 => shown,
         more => format!("{shown} and {more} more"),
+    }
+}
+
+/// `#share` is both an id and a text (decision D244), so a miss names both readings (D259).
+fn not_found(query: &str) -> String {
+    match query
+        .strip_prefix('#')
+        .filter(|id| !id.is_empty() && !id.contains(char::is_whitespace))
+    {
+        Some(id) => format!("no element has the id \"{id}\", and no text \"{query}\" is on screen"),
+        None => format!("no element matches \"{query}\""),
     }
 }
 

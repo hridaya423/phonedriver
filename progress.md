@@ -5439,3 +5439,8 @@ Phone: iPhone 13 Pro Max, iOS 27.0.1, `ios:00008110-001E04900239801E`, on the Ma
 - **Red** (win-pc, `.context/v2/run-ids-ios-red.log`): `render::tests::an_ios_identifier_names_an_unlabeled_control_the_way_an_android_id_does` printed `@e1 button #icon.share` (right), the two `icon.star` buttons bare (right), and `@e4 button #Turn it on`, an identifier with spaces that `#` cannot aim at. **Green** (`run-ids-ios-green.log`): an id with a space is not shown; core lib 308 passed, no golden changed.
 - The iOS testbed's five icon buttons get `accessibilityIdentifier("icon.<name>")` (`testbeds/ios/Testbed/Screens.swift`); not built (the Mac mini was not mine to build on).
 - **To see it live on a Simulator**: build and install the iOS testbed with this change, open its `icons` tab, and run `phonedriver snapshot --device ios:<udid>`; the five buttons should print `@eN button #icon.share` to `#icon.crop`. Then `phonedriver tap '#icon.crop' --device ios:<udid>` ten times and count the testbed's `icon` events with `name` `crop` in its log.
+
+## 2026-11-29: `ids` follow-up 1a, `#word` found nowhere answers at once (D259)
+
+- **Red** (win-pc, `.context/v2/run-ids-f1-hash-red.log`): `replay::a_hash_word_that_is_no_id_and_no_text_scrolls_nothing_and_names_both_readings` gave `error: no element matches "#nothing"`, `hint: Scrolled down to the end without finding it. The screen is where that left it.`
+- **Green** (`run-ids-f1-hash-green.log`): `--test all -- replay::` 38 passed. `Session::resolve` drops the ways to scroll from the not-found error of a typed `#word` (text `#<id>`), so the tap does not search; `Error::NotFound`'s message names both readings when the query is a `#word`.
