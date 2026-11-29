@@ -120,6 +120,19 @@ fn a_tap_lands_on_the_element_center() {
     }
 }
 
+#[test]
+#[ignore]
+fn a_button_forty_views_deep_is_in_the_tree_and_takes_a_tap() {
+    let d = device();
+    let udid = udid();
+    testbed::launch(&udid, "deep");
+    tap_id(&d, "deep.button");
+    let log = testbed::wait_for(&udid, "tap", |e| ev(e, "tap").is_some());
+    let taps: Vec<&Value> = log.iter().filter_map(|e| ev(e, "tap")).collect();
+    assert_eq!(taps.len(), 1);
+    assert_eq!(taps[0]["id"], "deep");
+}
+
 fn enrolled(udid: &str, on: bool) {
     const STATE: &str = "com.apple.BiometricKit.enrollmentChanged";
     let value = if on { "1" } else { "0" };

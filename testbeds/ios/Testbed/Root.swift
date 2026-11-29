@@ -24,6 +24,7 @@ enum Tab: String, CaseIterable, Identifiable {
 final class AppModel: ObservableObject {
     @Published private(set) var tab: Tab = .taps
     @Published var pickers = false
+    @Published var deep = false
 
     func select(_ tab: Tab) {
         self.tab = tab
@@ -38,6 +39,8 @@ struct RootView: View {
         VStack(spacing: 0) {
             if model.pickers {
                 PickersScreen().frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if model.deep {
+                DeepScreen().frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 screen.frame(maxWidth: .infinity, maxHeight: .infinity)
             }

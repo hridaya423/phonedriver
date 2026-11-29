@@ -17,9 +17,9 @@ pub fn screen_of(reply: &Value) -> Option<Size> {
 
 /// The runner reports one foreground app and no windows, so the app becomes the application window and the
 /// on-screen keyboard, when present, the input-method window the header and reading order look for.
-/// The deepest a tree read goes. Each read that was cut asks for twice the depth, so a tree this deep costs four
-/// reads.
-const MAX_TREE_DEPTH: u32 = 240;
+/// The deepest a tree read goes: XCTest fails a read that asks for more (`SNAPSHOT_DEPTH` in `device.rs` has the
+/// measurement).
+const MAX_TREE_DEPTH: u32 = 62;
 
 /// The depth of the read after one that was cut `depth` levels deep, or none past `MAX_TREE_DEPTH`.
 pub fn next_tree_depth(depth: u32) -> Option<u32> {
@@ -553,11 +553,10 @@ mod tests {
 
     #[test]
     fn a_cut_read_doubles_its_depth_until_the_deepest_read() {
+        assert_eq!(next_tree_depth(15), Some(30));
         assert_eq!(next_tree_depth(30), Some(60));
-        assert_eq!(next_tree_depth(60), Some(120));
-        assert_eq!(next_tree_depth(120), Some(240));
-        assert_eq!(next_tree_depth(240), None);
-        assert_eq!(next_tree_depth(200), Some(240));
+        assert_eq!(next_tree_depth(60), Some(62));
+        assert_eq!(next_tree_depth(62), None);
     }
 
     #[test]

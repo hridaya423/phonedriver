@@ -36,6 +36,11 @@ use crate::simulator::{
 };
 use crate::transport::{Link, Services, Tunnel};
 
+/// How many levels of the app's accessibility tree a read asks for. React Native nests views deeper than 30. XCTest
+/// fails the whole read with `kAXErrorIllegalArgument` when it is asked for 63 or more and the screen is that deep
+/// (iOS 26.5 simulator); asked for 62 it returns the screen cut at 62.
+const SNAPSHOT_DEPTH: u32 = 62;
+
 /// Luma pixels per point for settle polls: one sample per 4x4 points, as architecture 4.6 measures change.
 const POLL_SCALE: f32 = 0.25;
 /// After an input or a visible change, settle polls back to back for this long; after that, at `IDLE_POLL`.
@@ -59,11 +64,6 @@ const EVENT_BACKLOG: usize = 16;
 /// Settings (iOS 26.5 Simulator, every launch).
 const APP_START_WAIT: Duration = Duration::from_secs(5);
 const APP_START_RETRY: Duration = Duration::from_millis(100);
-/// The levels a tree read asks the runner for first, as D4 measured it. A React Native screen under native tabs, a
-/// screen stack and a SwiftUI host puts a SwiftUI list's rows below level 30: read 30 deep, every row came back as a
-/// cell with no text, while Accessibility Inspector read each row's label (iOS 27.2 Simulator, 2026-11-29). A read
-/// that reaches its last level is read again deeper (`map::next_tree_depth`).
-const TREE_DEPTH: u32 = 30;
 /// Characters per second for paste mode. A synthesized Cmd+V does not paste text another app put on the
 /// pasteboard (observed on the iOS 26.5 Simulator), so paste types through the runner's text input at a speed
 /// that still entered 102 mixed characters exactly in 267 ms; keys mode types at the runner's default 60. Not through
@@ -388,7 +388,7 @@ impl IosDevice {
     }
 
     async fn whole_snapshot(&self) -> Result<Value> {
-        let mut depth = TREE_DEPTH;
+        let mut depth = SNAPSHOT_DEPTH;
         let mut reply = self.snapshot(depth).await?;
         while map::cut_at_depth(&reply, depth) {
             let Some(next) = map::next_tree_depth(depth) else {
@@ -812,7 +812,7 @@ impl Device for IosDevice {
 
     async fn hide_keyboard(&self) -> Result<Option<&'static str>> {
         let _busy = Busy::new(&self.activity);
-        let reply = self.snapshot(TREE_DEPTH).await?;
+        let reply = self.snapshot(SNAPSHOT_DEPTH).await?;
         match map::hide_keyboard_plan(&reply, self.screen()) {
             Some(map::HidePlan::Tap(at)) => {
                 self.gesture(phonedriver_core::gesture::tap(at, 1, None))
