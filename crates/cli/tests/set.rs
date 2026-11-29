@@ -88,9 +88,18 @@ fn drawn(nodes: &[N]) -> RawTree {
     let mut all = vec![
         json!({"p": -1, "w": 1, "cls": "android.widget.FrameLayout", "b": [0, 0, 360, 800], "f": "vVe"}),
     ];
+    let dialog = nodes.iter().any(|n| n.key.starts_with("dialog "));
+    if dialog {
+        all.push(json!({"p": -1, "w": 2, "cls": "android.widget.FrameLayout", "b": [30, 300, 330, 520], "f": "vVe"}));
+    }
     for n in nodes {
         let [x, y, w, h] = n.at;
-        let mut one = json!({"p": 0, "w": 1, "cls": n.class, "b": [x, y, x + w, y + h], "f": format!("vVe{}", n.flags), "a": ["tap"]});
+        let (parent, window) = if n.key.starts_with("dialog ") {
+            (1, 2)
+        } else {
+            (0, 1)
+        };
+        let mut one = json!({"p": parent, "w": window, "cls": n.class, "b": [x, y, x + w, y + h], "f": format!("vVe{}", n.flags), "a": ["tap"]});
         if n.class == FIELD {
             one["desc"] = json!(n.label);
             one["text"] = json!(n.value);
@@ -109,8 +118,17 @@ fn drawn(nodes: &[N]) -> RawTree {
         }
         all.push(one);
     }
+    let mut windows = vec![
+        json!({"id": 1, "type": "application", "package": "com.example", "bounds": [0, 0, 360, 800]}),
+    ];
+    if dialog {
+        windows.insert(
+            0,
+            json!({"id": 2, "type": "application", "package": "com.example", "bounds": [30, 300, 330, 520]}),
+        );
+    }
     let whole = json!({
-        "windows": [{"id": 1, "type": "application", "package": "com.example", "bounds": [0, 0, 360, 800]}],
+        "windows": windows,
         "nodes": all,
     });
     RawTree::from_android_json(&whole.to_string(), Scale { density: 1.0 }).unwrap()
@@ -135,6 +153,10 @@ struct Form {
     date: (i32, u32, u32),
     calendar: Option<(i32, u32, (i32, u32, u32))>,
     stubborn: Vec<&'static str>,
+    /// A switch whose turning on raises the app's dialog, as a notification switch asks before it holds.
+    asks: Option<&'static str>,
+    asking: bool,
+    dialog_button: &'static str,
     refuses_text: bool,
 }
 
@@ -173,6 +195,9 @@ impl Form {
             date: (2026, 1, 15),
             calendar: None,
             stubborn: Vec::new(),
+            asks: None,
+            asking: false,
+            dialog_button: "Not now",
             refuses_text: false,
         }
     }
@@ -271,6 +296,14 @@ impl Form {
                 .label("Date")
                 .value(format!("{d} {} {y}", MONTHS[m as usize - 1])),
         );
+        if self.asking {
+            all.push(
+                n("dialog title", TEXT, [40.0, 320.0, 280.0, 50.0]).label("Allow notifications?"),
+            );
+            all.push(
+                n("dialog not now", BUTTON, [40.0, 440.0, 130.0, 50.0]).label(self.dialog_button),
+            );
+        }
         if let Some(menu) = self.open {
             let (from, options): (usize, &[&str]) = match menu {
                 "plan" => (6, &PLANS),
@@ -329,6 +362,13 @@ impl Form {
                 }
             }
             return;
+        }
+        if self.asking {
+            self.asking = key != "dialog not now";
+            return;
+        }
+        if self.asks == Some(key) {
+            self.asking = true;
         }
         match key {
             "name" => self.focus = Some("name"),
@@ -778,4 +818,77 @@ async fn a_tap_the_guard_holds_stops_the_set_and_a_set_cannot_go_around_it() {
         .await;
     assert_eq!(r["ok"], true, "{r}");
     assert_eq!(rig.form.lock().unwrap().danger, "Delete account");
+}
+
+#[tokio::test]
+async fn a_dialog_a_fields_tap_raised_is_dismissed_by_the_calls_orders_and_the_set_goes_on() {
+    let mut form = Form::new();
+    form.asks = Some("dark");
+    let rig = rig(form);
+    rig.daemon.call("s", "snapshot", json!({})).await.unwrap();
+    let r = rig
+        .daemon
+        .call(
+            "s",
+            "act",
+            json!({
+                "action": pairs(&[("Dark theme", "on"), ("Accept terms", "on")]),
+                "expect": ["dismiss:\"Not now\""]
+            }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(r["summary"], "set 2 fields", "{r}");
+    assert_eq!(
+        r["fields"],
+        json!([
+            {"field": "\"Dark theme\"", "shows": "on", "dismissed": [{"label": "Not now", "did": "dismissed"}]},
+            line("Accept terms", "on")
+        ]),
+        "{r}"
+    );
+    assert_eq!(rig.taps(), ["dark", "dialog not now", "terms"]);
+    let form = rig.form.lock().unwrap();
+    assert!(form.dark && form.terms && !form.asking);
+}
+
+#[tokio::test]
+async fn without_orders_a_dialog_a_fields_tap_raised_stops_the_set() {
+    let mut form = Form::new();
+    form.asks = Some("dark");
+    let rig = rig(form);
+    let e = rig
+        .set(&[("Dark theme", "on"), ("Accept terms", "on")])
+        .await
+        .expect_err("the dialog takes the tap on the next field");
+    assert_eq!(e.data["set"]["field"], "\"Accept terms\"");
+    assert_eq!(rig.taps(), ["dark", "terms"]);
+}
+
+#[tokio::test]
+async fn an_order_between_fields_never_taps_what_the_guard_would_ask_about() {
+    let mut form = Form::new();
+    form.asks = Some("dark");
+    form.dialog_button = "Delete account";
+    let rig = rig(form);
+    rig.daemon.call("s", "snapshot", json!({})).await.unwrap();
+    let r = rig
+        .daemon
+        .call(
+            "s",
+            "batch",
+            json!({
+                "steps": [pairs(&[("Dark theme", "on"), ("Accept terms", "on")])],
+                "expect": ["dismiss:\"Delete account\""]
+            }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(r["failed"]["error"]["code"], -32019, "{r}");
+    assert_eq!(
+        r["failed"]["set"]["done"],
+        json!([line("Dark theme", "on")]),
+        "{r}"
+    );
+    assert_eq!(rig.taps(), ["dark"]);
 }

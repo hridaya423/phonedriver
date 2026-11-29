@@ -239,6 +239,9 @@ impl Actor {
         }
         let leaves = matches!(&p.action, Action::Launch { .. } | Action::Open { .. });
         let mut standing = Standing::of(&p, leaves, s.last.clone())?;
+        if matches!(p.action, Action::Set { .. }) {
+            standing.orders.clear();
+        }
         let front = s
             .last
             .as_ref()

@@ -40,24 +40,7 @@ struct Dismissals {
 }
 
 fn said(done: &[Dismissed], ran_out: bool, failed: Option<String>) -> String {
-    let mut out = String::new();
-    let mut last = "";
-    for d in done {
-        if d.did != last {
-            if !out.is_empty() {
-                out.push_str(", ");
-            }
-            out.push_str(&d.did);
-            out.push(' ');
-            last = &d.did;
-        } else {
-            out.push_str(", ");
-        }
-        out.push_str(&quote(&d.label));
-    }
-    if !out.is_empty() {
-        out.push_str(" (standing orders)");
-    }
+    let mut out = Dismissed::phrase(done);
     if ran_out {
         out.push_str(&format!(" · orders ran out after {MOST}"));
     }
@@ -145,6 +128,25 @@ impl Actor {
         all.append(&mut r.dismissed);
         r.dismissed = all;
         Ok(Some(r))
+    }
+
+    /// The orders run between two fields of a `set` as between two steps of a `batch`: the next field is the next
+    /// target, and the page rule is off (D178). The error of a dismissal tap stops the `set` there.
+    pub(super) async fn between_fields(
+        &mut self,
+        s: &mut Session,
+        st: &Standing,
+    ) -> Result<(Vec<Dismissed>, Option<ActionResult>), Error> {
+        let Dismissals {
+            done,
+            failed,
+            latest,
+            ..
+        } = self.dismiss_all(s, st).await?;
+        match failed {
+            Some(detail) => Err(Error::Refused { detail }),
+            None => Ok((done, latest)),
+        }
     }
 
     async fn dismiss_all(&mut self, s: &mut Session, st: &Standing) -> Result<Dismissals, Error> {

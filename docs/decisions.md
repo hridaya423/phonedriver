@@ -3009,3 +3009,15 @@ The model never sees what the page showed: after an allow the reply is the tap's
 
 **Rejected.** Keeping the rule armed for the whole chain (an ordinary page later in the chain would have its label tapped). Waiting after every cold launch for a second page.
 
+## D178. A `set` obeys the call's standing orders between its fields (2026-11-29)
+
+**Question.** Each touch of a `set` went through `act_now` with no orders (D147), so a dialog or permission prompt that a field's tap raised stopped the `set` at the next field: on the fake device a switch whose turning on raises the app's dialog left the next field's tap to the dialog, and the `set` ended `"Accept terms" still shows off after it was tapped` with `+ @e15 button "Not now"` on its screen, even with `dismiss:"Not now"` in the call. Should orders apply inside a `set`?
+
+**Choice.** Yes, as between a `batch`'s steps: after each field is set (or found already set), the call's orders, the session's first (D151), read the screen once with the page rule off (`Actor::between_fields`, the same `dismiss_all` as `obey`), with the next field as the next target, so an interruption that holds the next field is left to it. Each tap is named on that field's receipt line, `✓ "Dark theme" on · dismissed "Not now" (standing orders)`, and in the field's `dismissed` with `--json`. A dismissal the approval guard holds, or one that fails, stops the `set` there as a field's failure would: the field it followed is in `done`, the next field is the one not reached. The `act` that carries the `set` runs no orders after it, since the `set` ran them after its last field.
+
+**Why.** A form whose switch asks for a permission is the common case (notifications, location), and the `set` exists to save the turns that a stop costs. The rule is the batch's, so an agent that knows one knows the other, and nothing on an ordinary screen is tapped.
+
+**Limits.** The orders look once after each field: a prompt that comes up after that look stops the next field as before. The fields' own taps still carry no orders; a dismissal happens between fields, never inside one (a dropdown's open list is not an interruption to it).
+
+**Rejected.** Orders on each touch inside a field (a dropdown's option list or a date picker would be read as interruptions between the field's own taps).
+
