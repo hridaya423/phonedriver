@@ -169,7 +169,7 @@ struct State {
     last: Vec<u32>,
     prev: Vec<u32>,
     run: Vec<u32>,
-    frames: std::collections::VecDeque<(u32, usize)>,
+    frames: std::collections::VecDeque<(u32, usize, Option<[usize; 4]>)>,
     frozen: Option<Frozen>,
 }
 
@@ -295,8 +295,14 @@ impl State {
             };
         }
         let mut count = 0;
+        let mut boxed: Option<[usize; 4]> = None;
         for i in changed.ones() {
             count += 1;
+            let (c, r) = (i % self.cols, i / self.cols);
+            boxed = Some(match boxed {
+                None => [c, r, c, r],
+                Some([c0, r0, c1, r1]) => [c0.min(c), r0.min(r), c1.max(c), r1.max(r)],
+            });
             let last = self.last[i];
             if last == NEVER {
                 self.run[i] = at;
@@ -306,11 +312,11 @@ impl State {
             }
             self.last[i] = at;
         }
-        self.frames.push_back((at, count));
+        self.frames.push_back((at, count, boxed));
         while self
             .frames
             .front()
-            .is_some_and(|(t, _)| at.saturating_sub(*t) > RECUR)
+            .is_some_and(|(t, _, _)| at.saturating_sub(*t) > RECUR)
         {
             self.frames.pop_front();
         }
@@ -369,11 +375,33 @@ impl State {
     fn region_of_sweeps(&self, members: &[usize], now: u32) -> bool {
         let mut lasts: Vec<u32> = members.iter().map(|&i| self.last[i]).collect();
         lasts.sort_unstable();
-        lasts
-            .last()
-            .is_some_and(|l| now.saturating_sub(*l) <= RUN_GAP)
+        let cols = self.cols;
+        let (mut c0, mut r0, mut c1, mut r1) = (usize::MAX, usize::MAX, 0, 0);
+        for &i in members {
+            (c0, r0) = (c0.min(i % cols), r0.min(i / cols));
+            (c1, r1) = (c1.max(i % cols), r1.max(i / cols));
+        }
+        let area = [c0, r0, c1, r1];
+        lasts.last().is_some_and(|l| !self.paused(area, *l, now))
             && lasts[lasts.len() - 1] - lasts[0] >= HELD
-            && lasts.windows(2).all(|w| w[1] - w[0] <= RUN_GAP)
+            && lasts.windows(2).all(|w| !self.paused(area, w[0], w[1]))
+    }
+
+    /// Whether the region (`area`, its box in samples) rested between two of its changes: a frame came more than
+    /// `RUN_GAP` after the first and changed nothing inside the box, or the two are further apart than `BASELINE`. A
+    /// gap with no such frame in it is the stream's, not the sweep's: the API 37 emulator showed a shimmer at about 8
+    /// frames a second, with single gaps of 300 to 900 ms between the frames that touched it (D197).
+    fn paused(&self, area: [usize; 4], from: u32, to: u32) -> bool {
+        let [c0, r0, c1, r1] = area;
+        let outside = |b: &Option<[usize; 4]>| {
+            b.is_none_or(|[bc0, br0, bc1, br1]| bc1 < c0 || bc0 > c1 || br1 < r0 || br0 > r1)
+        };
+        to - from > BASELINE
+            || (to - from > RUN_GAP
+                && self
+                    .frames
+                    .iter()
+                    .any(|(t, _, b)| *t > from + RUN_GAP && *t < to && outside(b)))
     }
 
     fn freeze(&self, now: u32) -> Option<Frozen> {
@@ -381,7 +409,8 @@ impl State {
             return None;
         }
         let since = now.saturating_sub(BASELINE);
-        let recent: Vec<&(u32, usize)> = self.frames.iter().filter(|(t, _)| *t >= since).collect();
+        let recent: Vec<&(u32, usize, Option<[usize; 4]>)> =
+            self.frames.iter().filter(|(t, _, _)| *t >= since).collect();
         if recent.len() < MIN_FRAMES {
             return None;
         }
@@ -443,7 +472,7 @@ impl State {
                 h: (r1 - r0) as f32 * s,
             });
         }
-        let peak = recent.iter().map(|(_, n)| *n).max().unwrap_or(0);
+        let peak = recent.iter().map(|(_, n, _)| *n).max().unwrap_or(0);
         Some(Frozen {
             moved: vec![None; regions.len()],
             inside,
@@ -695,6 +724,30 @@ mod tests {
         let (settled, changed, elapsed) = seen.expect("done");
         assert!(settled && changed, "settled {settled} changed {changed}");
         assert!(elapsed < ms(1_500), "{elapsed:?}");
+    }
+
+    /// The API 37 emulator's stream showed a shimmer at about 8 frames a second with single gaps of 300 to 900 ms
+    /// between the frames that touched it (D197); the sweep must still read as one.
+    #[test]
+    fn a_shimmer_seen_through_a_stream_with_gaps_is_ambient() {
+        let band = |at: u64| {
+            rect(
+                (((at * 2 / 5) % 480) as f32 - 80.0).max(0.0),
+                200.0,
+                80.0,
+                240.0,
+            )
+        };
+        let gaps = [90, 100, 110, 420, 95, 105, 680, 100, 85, 900, 110, 95];
+        let t = Tracker::new();
+        let (mut at, mut k) = (0, 0);
+        while at < 4_000 {
+            t.observe_at(&cells(&[band(at)]), ms(at));
+            at += gaps[k % gaps.len()];
+            k += 1;
+        }
+        let last = at - gaps[(k - 1) % gaps.len()];
+        assert!(!t.arm_at(ms(last + 60)).is_empty());
     }
 
     #[test]
