@@ -245,6 +245,15 @@ impl Requests {
         });
     }
 
+    /// Drops a request that is still running: one that ended with no response and no failure to say how it went.
+    pub fn forget(&self, id: &str) {
+        self.change(|kept| {
+            let before = kept.len();
+            kept.retain(|r| r.id != id || r.outcome != Outcome::Running);
+            kept.len() != before
+        });
+    }
+
     /// Every request that began at `since` or later, oldest first.
     pub fn since(&self, since: Instant) -> Vec<Request> {
         self.kept
