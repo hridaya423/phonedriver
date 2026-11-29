@@ -296,13 +296,15 @@ async fn a_recording_starts_at_the_first_keyframe_after_its_start_and_holds_noth
     .await;
     let began = std::time::Instant::now();
     video.record_start(&path).unwrap();
+    let started = std::time::Instant::now();
     tokio::time::sleep(Duration::from_millis(200)).await;
     agent.write_all(&FIXTURE[offset_after(1)..]).await.unwrap();
-    until("the stream after the start", || {
-        video.store.latest().is_some_and(|f| f.seq >= 20 + 59)
-    })
+    until(
+        "the 29 pictures before the start and the 59 after it",
+        || video.store.latest().is_some_and(|f| f.seq >= 29 + 59),
+    )
     .await;
-    let ran_ms = began.elapsed().as_millis() as u64;
+    let ran_ms = started.elapsed().as_millis() as u64;
     let stopped = video.record_stop().unwrap().expect("a recording");
     let wall_ms = began.elapsed().as_millis() as u64;
     let (_, units) = fixture_units().await;
