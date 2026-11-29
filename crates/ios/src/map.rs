@@ -641,6 +641,14 @@ mod tests {
     }
 
     #[test]
+    fn a_tree_the_runner_could_not_read_whole_is_marked_cut() {
+        let mut reply: Value = serde_json::from_str(TESTBED_MAIN).unwrap();
+        assert!(!raw_tree(&reply, SCREEN).unwrap().cut);
+        reply["cut"] = json!(true);
+        assert!(raw_tree(&reply, SCREEN).unwrap().cut);
+    }
+
+    #[test]
     fn a_prompt_of_springboard_in_front_is_listed_once() {
         let prompt = |parent: i64| {
             json!([

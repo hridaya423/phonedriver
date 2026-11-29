@@ -380,6 +380,30 @@ async fn snapshot_returns_the_rendered_text_of_the_fake_tree() {
 }
 
 #[tokio::test]
+async fn a_screen_read_in_part_says_so_in_full_and_a_whole_one_pays_nothing() {
+    const CUT: &str = "\nhint: elements nested too deep to read are not listed; `phonedriver screenshot` shows them, and `tap x,y` taps a point on the picture";
+    let (source, fake) = FakeSource::with(vec![tree(&["One", "Two"])]);
+    let (d, _home) = daemon(source);
+    let whole = ok(&d, "default", "snapshot", json!({})).await;
+    assert!(!whole["text"].as_str().unwrap().contains("hint"), "{whole}");
+    let mut cut = tree(&["One", "Two"]);
+    cut.cut = true;
+    fake.set_tree(cut);
+    let tapped = ok(&d, "default", "act", tap_ref("e1")).await;
+    assert_eq!(tapped["observation"]["kind"], "full", "{tapped}");
+    assert!(
+        tapped["observation"]["text"]
+            .as_str()
+            .unwrap()
+            .ends_with(CUT),
+        "{tapped}"
+    );
+    let again = ok(&d, "default", "snapshot", json!({})).await;
+    assert!(again["text"].as_str().unwrap().ends_with(CUT), "{again}");
+    assert_eq!(again["header"]["cut"], true, "{again}");
+}
+
+#[tokio::test]
 async fn act_tap_resolves_the_ref_on_a_fresh_tree_and_taps_its_center_in_points() {
     let (source, fake) = FakeSource::with(vec![tree(&["One", "Two", "Three"])]);
     let (d, _home) = daemon(source);

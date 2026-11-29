@@ -898,9 +898,7 @@ impl Device for CoreDevice {
                     h: screen.h,
                 },
             }],
-            nodes: Vec::new(),
-            status_bar: None,
-            outside: Vec::new(),
+            ..RawTree::default()
         })
     }
 
