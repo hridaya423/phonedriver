@@ -164,6 +164,10 @@ const COLD_APP_WINDOW: Duration = Duration::from_secs(30);
 const COLD_CHANGE_WAIT: Duration = Duration::from_millis(2000);
 /// How long a tap whose frames changed but whose elements did not waits for a page that starts late.
 const LATE_PAGE_WAIT: Duration = Duration::from_millis(600);
+/// How long a Simulator tap that drew only its press waits for what the app shows late. The testbed's sheet that
+/// rises 1000 ms after its button's tap was answered `no change` at 260 to 282 ms, 10 of 10 (iPhone 17 Pro, iOS 26.5;
+/// issue #74: a React Native sheet that opened after the reply).
+const PRESSED_LATE_WAIT: Duration = Duration::from_millis(1000);
 /// All the reads a reply makes after its settle, together: each wait below has its own limit, and a spinner that
 /// became a web view that never filled ran three of them end to end for 16 s.
 const REPORT_WAIT: Duration = WEB_VIEW_WAIT;

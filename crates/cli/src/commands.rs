@@ -4691,8 +4691,8 @@ pub(crate) fn show_action(result: &Value, json: bool) -> Result<String, Failure>
         out.push_str(EMPTY_SCREEN);
         return Ok(out);
     }
-    if let Some(n) = r.untouched {
-        out.push_str(&format!("\nhint: none of the last {n} taps changed anything, so the Simulator may not be delivering touches: `phonedriver doctor` checks"));
+    if let Some(u) = &r.untouched {
+        out.push_str(&format!("\nhint: none of the last {} taps changed anything, so the Simulator may not be delivering touches: run `phonedriver doctor --device {}` to check", u.taps, u.device));
     } else if let Some(n) = r.unchanged_repeats {
         out.push_str(&format!("\nhint: this action has changed nothing {n} times in a row, so repeating it will not help: `phonedriver screenshot` shows what is on screen, `phonedriver why` saves the last 30 s for a person, or act on another target"));
     } else if r.nochange.is_some() {
@@ -5380,7 +5380,7 @@ mod tests {
                 true,
                 r#"tapped @e2 "Dead""#,
                 json!({"reason": "pressed"}),
-                r#"ok tapped @e2 "Dead" · no change: the app drew the press and did nothing more"#,
+                r#"ok tapped @e2 "Dead" · no change: the app drew the press and nothing after it"#,
             ),
             (
                 false,
@@ -5637,7 +5637,7 @@ mod tests {
         v["settle_ms"] = json!(501);
         v["changed"] = json!(false);
         v["nochange"] = json!({"reason": "before"});
-        v["untouched"] = json!(3);
+        v["untouched"] = json!({"taps": 3, "device": "sim:ABCD"});
         let shown = show_action(&v, false).unwrap();
         assert_eq!(
             shown.lines().next().unwrap(),
@@ -5648,7 +5648,7 @@ mod tests {
         assert_eq!(
             hints,
             [
-                "hint: none of the last 3 taps changed anything, so the Simulator may not be delivering touches: `phonedriver doctor` checks"
+                "hint: none of the last 3 taps changed anything, so the Simulator may not be delivering touches: run `phonedriver doctor --device sim:ABCD` to check"
             ],
             "{shown}"
         );

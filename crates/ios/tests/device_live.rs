@@ -33,21 +33,21 @@ fn home() -> PathBuf {
 }
 
 fn device() -> Arc<IosDevice> {
-    DEVICE
-        .get_or_init(|| {
-            let udid = udid();
-            testbed::install(&udid);
-            RT.block_on(async {
-                let sim = Simulator::list()
-                    .await
-                    .unwrap()
-                    .into_iter()
-                    .find(|s| s.udid == udid)
-                    .expect("simulator not booted");
-                Arc::new(IosDevice::connect(&sim, &home()).await.unwrap())
-            })
-        })
-        .clone()
+    DEVICE.get_or_init(connect).clone()
+}
+
+fn connect() -> Arc<IosDevice> {
+    let udid = udid();
+    testbed::install(&udid);
+    RT.block_on(async {
+        let sim = Simulator::list()
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|s| s.udid == udid)
+            .expect("simulator not booted");
+        Arc::new(IosDevice::connect(&sim, &home()).await.unwrap())
+    })
 }
 
 fn tree(d: &IosDevice) -> RawTree {
@@ -161,7 +161,9 @@ fn enrolled(udid: &str, on: bool) {
 #[test]
 #[ignore]
 fn a_face_id_prompt_is_failed_by_the_wrong_face_and_passed_by_the_right_one() {
-    let d = device();
+    // Its own device: reading the system's prompt hands this device's reads to the runner for good (D250), and the
+    // other tests read through simio.
+    let d = connect();
     let udid = udid();
     enrolled(&udid, false);
     testbed::launch(&udid, "dialogs");

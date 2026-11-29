@@ -417,9 +417,9 @@ pub struct ActionResult {
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub unchanged_repeats: Option<u32>,
     /// How many taps in a row, on a Simulator, nothing was drawn after, from the third on, when they were not all the
-    /// same tap (decision D246).
+    /// same tap (decision D246), and the device, which `doctor` probes only when named (decision D249).
     #[serde(skip_serializing_if = "Option::is_none", default)]
-    pub untouched: Option<u32>,
+    pub untouched: Option<Untouched>,
     /// The app that was in front crashed during the action.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub crashed: Option<Crashed>,
@@ -458,6 +458,12 @@ pub struct Animating {
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub r#ref: Option<Ref>,
     pub region: Rect,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Untouched {
+    pub taps: u32,
+    pub device: String,
 }
 
 /// `what` is the exception and the frame that threw it.

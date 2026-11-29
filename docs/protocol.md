@@ -135,7 +135,7 @@ type ActionResult = {
   unchanged_repeats?: number,     // from 3: this same action has settled with no change that many times in a row
   crashed?: {app, what},          // the app that was in front crashed during the action; `what` is the exception and the frame that threw it
   nochange?: {reason: "disabled", ref: string} | {reason: "covered", by: string, label?: string} | {reason: "drew", ref: string, area_pt2: number} | {reason: "pressed"} | {reason: "not_responding", said: string} | {reason: "before"},  // why a settled tap changed nothing the tree shows, when the tree and the frames show it (D222); `before`: nothing was drawn after the tap on a Simulator and the screen had changed before it (D246)
-  untouched?: number,  // taps in a row on a Simulator that nothing was drawn after, from the third, when not all the same tap (D246)
+  untouched?: {taps: number, device: string},  // taps in a row on a Simulator that nothing was drawn after, from the third, when not all the same tap (D246), and the device `doctor --device` checks (D249)
   animating?: {ref?: string, region: Rect}[],  // regions that kept moving by themselves before the action and still moved when it ended: the settle did not wait for them (D153); `ref` is the element that holds the region
   woke?: true,                    // the screen was off and the action woke it first
   unlocked?: true,                // a swipe-only lock screen was swiped away first

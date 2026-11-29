@@ -60,7 +60,7 @@ impl NoChange {
                 "no text change, pixels changed in @{ref} ({} pt²)",
                 grouped(area_pt2.round() as u64)
             ),
-            NoChange::Pressed => "no change: the app drew the press and did nothing more".into(),
+            NoChange::Pressed => "no change: the app drew the press and nothing after it".into(),
             NoChange::NotResponding { said } => format!("no change: the system says \"{said}\""),
             NoChange::Before => {
                 "nothing changed after the tap; the screen had changed before it".into()

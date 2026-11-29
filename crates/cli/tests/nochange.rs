@@ -88,7 +88,11 @@ fn screen(extra: &[String], system: Option<&str>) -> RawTree {
 }
 
 fn setup(first: RawTree) -> (Arc<Daemon>, Arc<FakeDevice>, tempfile::TempDir) {
-    let fake = Arc::new(FakeDevice::new(vec![first]).with_motion());
+    setup_on(first, "fake:1".into())
+}
+
+fn setup_on(first: RawTree, id: String) -> (Arc<Daemon>, Arc<FakeDevice>, tempfile::TempDir) {
+    let fake = Arc::new(FakeDevice::new(vec![first]).with_motion().with_id(&id));
     let home = tempfile::tempdir().unwrap();
     let d = Daemon::new(
         Arc::new(OneDevice(fake.clone())),
@@ -194,6 +198,65 @@ async fn a_dead_button_that_draws_its_press_says_the_app_drew_the_press_and_noth
     let (d, fake, _home) = setup(screen(&[], None));
     started(&d, &fake).await;
     draws(&fake, 30, press(DEAD), None);
+    let r = tap(&d, json!({"text": "Dead"})).await;
+    assert_eq!(r["nochange"], json!({"reason": "pressed"}), "{r}");
+}
+
+/// A sheet that starts to rise 1000 ms into the tap, after the button drew its press and the screen went quiet, as
+/// the iOS testbed's `Sheet 1000` (decision D246, amended).
+fn sheet_after_the_press(fake: &Arc<FakeDevice>) {
+    let sheet = node(
+        "android.widget.TextView",
+        "Delayed sheet",
+        [0, 700, 360, 760],
+        "vVe",
+        false,
+        9,
+    );
+    draws(fake, 30, press(DEAD), None);
+    draws(
+        fake,
+        1000,
+        vec![
+            vec![(ELSEWHERE, 140)],
+            vec![(ELSEWHERE, 180)],
+            vec![(ELSEWHERE, 180)],
+        ],
+        Some(screen(&[sheet], None)),
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn on_a_simulator_a_sheet_that_rises_a_second_after_the_press_is_in_the_reply() {
+    let (d, fake, _home) = setup_on(screen(&[], None), "sim:SHEET".into());
+    started(&d, &fake).await;
+    sheet_after_the_press(&fake);
+    let r = tap(&d, json!({"text": "Dead"})).await;
+    assert!(r.get("nochange").is_none(), "{r}");
+    assert!(
+        r["observation"]["text"]
+            .as_str()
+            .unwrap()
+            .contains("Delayed sheet"),
+        "{r}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn on_a_simulator_a_press_that_nothing_follows_says_how_long_it_watched() {
+    let (d, fake, _home) = setup_on(screen(&[], None), "sim:SHEET".into());
+    started(&d, &fake).await;
+    draws(&fake, 30, press(DEAD), None);
+    let r = tap(&d, json!({"text": "Dead"})).await;
+    assert_eq!(r["nochange"], json!({"reason": "pressed"}), "{r}");
+    assert!(r["settle_ms"].as_u64().unwrap() >= 1000, "{r}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn elsewhere_a_press_that_nothing_follows_in_the_window_says_so_without_promising_more() {
+    let (d, fake, _home) = setup(screen(&[], None));
+    started(&d, &fake).await;
+    sheet_after_the_press(&fake);
     let r = tap(&d, json!({"text": "Dead"})).await;
     assert_eq!(r["nochange"], json!({"reason": "pressed"}), "{r}");
 }
