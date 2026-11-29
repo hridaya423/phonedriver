@@ -4,6 +4,7 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 ## Unreleased
 
+- **A permission prompt a switch asks for no longer stops a `set` with standing orders** (D196): Android shows it about a second after the tap, after the one look between fields; that look now stays open for up to 1 s after a switch or checkbox the `set` turned. On the emulator, `set "Notify me=on" "Name=Ada" --expect alerts:deny` answered the prompt and set the name in 7 of 8 runs.
 - **The tool list every turn re-reads is 1,004 characters shorter** (D195): 8,331 to 7,327 characters, back under 0.1.8's list plus the five 0.2.0 tools and arguments. No tool or argument was removed; descriptions say the same in fewer words. One real agent turn each for `set`, `checkpoint` and `wait` with `human` called them right on the first try.
 - **`set` fills an iOS form** (D187): a switch, a slider, a segment (`Pro=on`), a menu picker and a compact date picker are set and read back on the Simulator, and a second run touches nothing. Before, only text fields and switches were. Date wheels are not set yet.
 - **Fixed: a tap on a switch on the iOS Simulator did not toggle it** (D186): the finger was lifted 0.1 ms after it landed, which a `UISwitch` ignores. A tap now holds it 30 ms; 20 of 20 taps on the testbed's switch toggle, with and without the runner.

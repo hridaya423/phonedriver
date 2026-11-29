@@ -3025,7 +3025,7 @@ The model never sees what the page showed: after an allow the reply is the tap's
 
 **Why.** A form whose switch asks for a permission is the common case (notifications, location), and the `set` exists to save the turns that a stop costs. The rule is the batch's, so an agent that knows one knows the other, and nothing on an ordinary screen is tapped.
 
-**Limits.** The orders look once after each field: a prompt that comes up after that look stops the next field as before. The fields' own taps still carry no orders; a dismissal happens between fields, never inside one (a dropdown's open list is not an interruption to it).
+**Limits.** The orders look once after each field: a prompt that comes up after that look stops the next field as before (D196 keeps the look open for 1 s after a switch the `set` turned). The fields' own taps still carry no orders; a dismissal happens between fields, never inside one (a dropdown's open list is not an interruption to it).
 
 **Rejected.** Orders on each touch inside a field (a dropdown's option list or a date picker would be read as interruptions between the field's own taps).
 
@@ -3143,3 +3143,19 @@ Nothing had to be put back.
 **Limits.** One run a prompt, one model, one client: the turns show the trimmed list is enough to call these three tools right, not a rate. The count is of characters; tokens were not counted, since a count needs the API's token counter or more agent runs than this pass had (architecture 10.2 measured 2.6 characters a token for this list, which puts the cut near 390 tokens a turn). Claude Code loads a tool's schema on demand (D130), so what a turn there pays is the part of the list it loaded; a client that loads every tool pays all of it.
 
 **Reopen if.** An agent run shows an argument used wrong where a cut doc used to say how.
+
+## D196. After a switch it turned, a `set` keeps looking for a prompt for up to 1 s (2026-11-29)
+
+**Problem.** D178 was proven on the fake device only. On the API 37 emulator, with a testbed switch that asks for `POST_NOTIFICATIONS` when turned on, `set "Notify me=on" "Name=Ada" --expect alerts:deny` still stopped: `set stopped at field 2 of 2, "Name": ... the screen moved away from the field`, with `alert com.google.android.permissioncontroller: "Allow phonedriver testbed to send you notifications?"` on screen. Five taps on the switch timed from logcat: `ActivityTaskManager: START` 6 to 60 ms after the testbed logged the switch, `Displayed ...GrantPermissionsActivity` 0.93 to 1.19 s after it, while the tap's own settle ended at about 0.5 s (`no change after 501ms`). The one look between fields came before the prompt, and the prompt took the next field's tap.
+
+**Decision.** When the field before the look was a switch, checkbox or radio button that the `set` turned (value `on` or `off`, and the field was not already so), and the call carries orders, the look between fields reads the screen again every `TREE_STEP` (100 ms) until an order fires, a dismissal fails, or `LATE_PROMPT_WAIT` (1 s from the first look) has passed. A dismissal it makes is named on the switch's line as D178's are, and goes through `act_now` with the `set`'s consent, so the approval guard holds a guarded button as before.
+
+**Why reads, not window events.** The first version waited for a window change (`next_change`) and passed on the fake device; on the emulator its one run stopped at `Name`. Reading the tree, as D177's spinner wait does, does not depend on the device reporting the prompt's window. One run each is no comparison; reads are kept for that reason, not for a measured rate.
+
+**Evidence.** Fake device: `set::a_prompt_a_switch_raises_after_its_tap_settled_is_dismissed_before_the_next_field` (a dialog 900 ms after the switch's tap) failed before (`dismissed` null, taps `dark`, `terms`) and passes after; `set::a_late_dialog_between_fields_never_has_its_guarded_button_tapped_by_an_order` returns -32019 with only `dark` on the device. Emulator (debug build, guest `avg10` 0.00 to 0.18): 7 of 8 runs. The first run after the change stopped at `Name` as before, and nothing recorded why (it followed another agent's use of the emulator); the 7 after it, with a log line for each look, all read `ok set 2 fields / ✓ "Notify me" on · denied "Don’t allow" (standing orders) / ✓ "Name" Ada`, the testbed's log `{"ev":"form","field":"notify","value":true} {"ev":"permission","granted":false} {"ev":"form","field":"Name","value":"Ada"}` each time; the look that found the prompt began 0.13 to 0.47 s into the 1 s. The same `set` again: `ok set 2 fields · 2 already`, and the testbed logged nothing.
+
+**Cost.** Up to 1 s for each switch a `set` turns while it carries orders and no prompt comes. A `set` with no orders, and a field already as asked, pay nothing.
+
+**Limits.** A prompt slower than 1 s after the first look still stops the next field, as in D178. Text fields, sliders, dropdowns and pickers keep the single look: none raised a prompt in these runs. One emulator; no physical phone and no iOS run.
+
+**Rejected.** A longer wait for every field (each text field would pay it). Sending the next field again after it failed, as D177 does for a step: the next field's tap may already have landed on the prompt.

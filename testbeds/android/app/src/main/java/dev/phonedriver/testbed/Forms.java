@@ -1,5 +1,6 @@
 package dev.phonedriver.testbed;
 
+import android.Manifest;
 import android.app.Activity;
 import android.app.DatePickerDialog;
 import android.text.Editable;
@@ -21,7 +22,7 @@ import android.widget.Switch;
 
 import java.util.Locale;
 
-/** A form with one control of each kind a `set` fills; each change is one `form` event with the field and value. */
+/** A form with one control of each kind a `set` fills; each change is one `form` event with the field and value. "Notify me" asks for POST_NOTIFICATIONS when turned on; the answer is a `permission` event. */
 final class Forms {
     private static void log(String field, Object value) {
         Events.emit(Events.put(Events.put(Events.event("form"), "field", field), "value", value));
@@ -152,6 +153,16 @@ final class Forms {
                                 15)
                         .show());
         root.addView(date);
+
+        Switch notify = new Switch(a);
+        notify.setText("Notify me");
+        notify.setOnCheckedChangeListener((v, on) -> {
+            log("notify", on);
+            if (on) {
+                a.requestPermissions(new String[] {Manifest.permission.POST_NOTIFICATIONS}, 2);
+            }
+        });
+        root.addView(notify);
         for (int i = 0; i < root.getChildCount(); i++) {
             ViewGroup.LayoutParams lp = root.getChildAt(i).getLayoutParams();
             lp.width = ViewGroup.LayoutParams.MATCH_PARENT;

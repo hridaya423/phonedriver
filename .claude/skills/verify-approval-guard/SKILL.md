@@ -41,6 +41,8 @@ Support code: `crates/cli/tests/support/guard_rig.rs` (screens `checkout()` and 
 
 2026-11-29, D178 (`set` and standing orders): between two fields of a `set` the call's orders run through `Actor::between_fields` (`actor/set.rs`, `actor/orders.rs`), whose taps go through `act_now` with the `set`'s own consent, as `obey`'s do; a held dismissal stops the `set` with the guard's error and `set.done`. `--test set an_order_between_fields_never_taps_what_the_guard_would_ask_about` (a dialog whose button is `Delete account`, ordered dismissed): -32019, only the field's own tap on the device. Break: `orders.approval = Some(Approval::Autonomous)` in `set` failed it (`left: Null right: -32019`). `--test all -- set:: expect:: guard:: guard_property::` (win-pc, `--skip a_date_picker`, which overflows its stack on Windows at `dc0d3b98` too): 127 passed. The sync commit is not moved.
 
+2026-11-29, D196 (a late prompt between fields): after a switch a `set` turned, `Actor::between_fields` runs `dismiss_all` again every `TREE_STEP` for up to `LATE_PROMPT_WAIT`, with the same `Standing` and so the `set`'s consent. `--test set a_late_dialog_between_fields_never_has_its_guarded_button_tapped_by_an_order` (a `Delete account` dialog 900 ms after the switch's tap, ordered dismissed): -32019, only `dark` on the device. Break: `orders.approval = Some(Approval::Autonomous)` in `set` failed it and `an_order_between_fields_never_taps_what_the_guard_would_ask_about` (`left: Null right: -32019`). `--test all -- set:: expect:: guard:: guard_property::` (win-pc, `--skip a_date_picker`): 133 passed. The sync commit is not moved.
+
 When you finish a change, run:
 
 ```
