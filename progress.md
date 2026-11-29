@@ -5227,3 +5227,36 @@ phonedriver 0.1.8
 - **Red** (mini): `secret_property::the_sessions` → `D229, a person teaching left the focus in the password field, and the agent types on: the password field was given text that was not marked secret: Ty2mW4zR8nB3c`.
 - **Green** (mini): `-- secret_property:: teach::` → `11 passed`; `PROPTEST_CASES=3000` six times → six `1 passed` (18,000 sessions; before the fix it failed within 2,600).
 
+
+## 2026-11-29: `ids` task 1, what ids real screens carry and what each way of showing them costs (branch `v2/ids`, #74)
+
+- **Method**: a throwaway program (`crates/core/examples/ids_measure.rs`, not committed) renders each raw tree as `snapshot` does and counts, over the lines that are an element's own (`@eN …` at the start), the ids, their length with `<app>:id/` dropped when the package is the screen's app, the lines with no label, the ids that only repeat the label (one holds the other, letters and digits only, any case), and the tokens each rule adds as ` #id` on a line. Tokens are characters / 4, the repository's estimate. Trees: 8 live on emulator-5554 (debug build, guest load 100 to 167 after a system server restart, see below: `snapshot --save-fixture`), the 21 Android and 5 iOS fixtures in `crates/core/tests/fixtures`, and the three iOS trees of #75 (`.context/v2/pr75-fixtures`). Logs: `.context/v2/run-ids-measure1.log`, `run-ids-measure2.log`, `run-ids-measure-show.log`, `run-ids-measure-live.log`, `run-ids-capture*.log`.
+- **Rules**: A every line with an id; B a line with no label; C B plus a line whose label another line repeats; D nothing on the line. R is B made exact by what the trees showed: no label and no hint, the element takes a tap, a long press or text, the id is the only one of its spelling on the screen, and it is not `android:id/…`.
+
+| screen | tokens | ids on own lines | no label | repeat label | A | B | C | D | R |
+|---|---|---|---|---|---|---|---|---|---|
+| Settings main (live) | 176 | 3 | 1 | 0 | +18 | +8 | +8 | 0 | 0 |
+| Settings, Network & internet (live) | 144 | 4 | 2 | 0 | +17 | +7 | +7 | 0 | 0 |
+| Settings, Display & touch (live) | 193 | 9 (5 ids) | 2 | 0 | +38 | +7 | +11 | 0 | 0 |
+| testbed taps (live) | 170 | 25 | 0 | 24 | +29 | 0 | 0 | 0 | 0 |
+| testbed text (live) | 83 | 4 | 3 | 1 | +8 | +7 | +7 | 0 | 0 |
+| testbed list (live) | 142 | 1 | 1 | 0 | +1 | +1 | +1 | 0 | 0 |
+| testbed form (live) | 128 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| testbed icons (live) | 97 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| Chrome, fixed bar (fixture) | 223 | 7 | 2 | 0 | +27 | +4 | +4 | 0 | +2 |
+| Chrome, Wikipedia, Honor (fixture) | 297 | 10 | 4 | 2 | +38 | +15 | +15 | 0 | +13 |
+| Clock alarms (fixture) | 120 | 7 (4 ids, 3 shared) | 2 | 0 | +15 | +3 | +7 | 0 | 0 |
+| handmade Settings (fixture) | 123 | 5 | 1 | 0 | +18 | +3 | +7 | 0 | 0 |
+| permission and VPN dialogs (fixtures) | 67, 90 | 4, 4 | 0 | 0 | +28, +18 | 0 | 0 | 0 | 0 |
+| iOS testbed main (fixture) | 182 | 34 | 0 | 33 | +84 | 0 | 0 | 0 | 0 |
+| iOS testbed form (fixture) | 169 | 13 | 1 | 10 | +36 | +2 | +2 | 0 | 0 |
+| iOS Settings auto-lock, iOS 27 (fixture) | 107 | 9 | 0 | 2 | +13 | 0 | 0 | 0 | 0 |
+| iOS Safari form (fixture) | 185 | 5 | 0 | 2 | +20 | 0 | 0 | 0 | 0 |
+| #75 deep trees, 30, 100, 120 levels | 70 to 77 | 9 to 10 | 0 | 9 to 10 | +24 to +27 | 0 | 0 | 0 | 0 |
+| **all 36 trees** | **5,076** | | | | **+650** | **+92** | **+104** | **0** | **+19** |
+
+- **What the ids are.** On the iOS testbed 43 of 47 ids repeat the label (`tab.taps` beside `"Taps"`); on Android framework screens they name a slot: `android:id/title` on many rows, `switchWidget`, `recycler_view`, `content_parent`, `main_content_scrollable_container` (34 characters, 8 tokens, on a group that only scrolls). Mean length 3 to 26 characters after the package is dropped. Shared ids are few (Clock's `onoff` and `arrow` on each alarm, Display's `android:id/title` five times) and cannot aim. The lines B adds where R does not are containers that only scroll and text fields whose hint already names them (`textbox hint "plain"` beside `plain`). The 19 tokens R adds are on unlabeled controls only: Chrome's toolbar (`#toolbar`), and Wikipedia's two `button collapsed` lines, which become `#main-menu-input` and `#minerva-user-menu-checkbox`: the menu and the account menu, which today take a screenshot to tell apart.
+- **C over B** adds ids to the second of two rows with one label (Settings' `"Dark theme"` row and its switch; Clock's two `"Expand alarm"` buttons, whose id is shared and cannot aim). Inside a session a ref already aims at either, and a saved step keeps the id without its being shown (D67), so C pays 12 more tokens for nothing an agent uses.
+- **What an agent can aim at today.** `tap`, `type --into`, `clear`, `swipe --from`, `drag`, `scroll --in/--until`, `wait`, `set`, `screenshot --within` take a target through `parse_target` (`crates/cli/src/commands.rs`), which knows `@eN`, `x,y` and text; MCP tools hand their strings to the same function. None takes an id: `#tab-map` is the text "#tab-map". `find` searches labels and hints only. Saved steps and `replay` take `{id, text?, role?}` (D67, `wire::Target::Id`, resolved in `Session::resolve`), and the id must equal the element's whole id, so a short `tab-map` finds no Android `com.app:id/tab-map`. A step is kept by id only when the agent used a ref (`journal::lasting`); a tap by text stays text even when the element has an id of its own. A taught touch keeps its label first and the id only when there is no label (`teach::named`).
+- **Live, not planned**: `launch com.android.chrome --restart` on emulator-5554 ended with `device android:emulator-5554 disconnected`; the guest's load was 167 and `Can't find service: window` for about 10 s, then the launcher came back and the daemon had to be stopped once. No Chrome or Play Store screen was taken live; the three Chrome fixtures stand in.
+- **Choice for task 3**: R (B made exact). It adds nothing to 33 of 36 trees, and on the other three only names to controls that had none.
