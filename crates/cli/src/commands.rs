@@ -746,6 +746,16 @@ pub(crate) enum Verb {
     },
     /// Give up this session's lease on the device.
     Release,
+    /// Write what happened on the device in the last 30 seconds as one file to open or attach to a bug: the screen's
+    /// video, each call with its reply, the screen it saw and where it touched, and the steps as text.
+    Why {
+        /// The file to write; `why-<date>-<time>.html` (UTC) in the current folder by default.
+        #[arg(short, long)]
+        output: Option<PathBuf>,
+        /// Print only the steps to paste into an issue, and write no file.
+        #[arg(long)]
+        text: bool,
+    },
     /// Run the daemon in the foreground or detached; `daemon stop` ends the running one.
     Daemon {
         #[command(subcommand)]
@@ -1918,6 +1928,30 @@ pub(crate) async fn execute_with(
                 return Ok(r.to_string());
             }
             Ok(show_orders(&r, clear, !orders.is_empty()))
+        }
+        Verb::Why { output, text } => {
+            let d = client.call("why", with(json!({}))).await?;
+            if d["calls"].as_array().is_none_or(Vec::is_empty) {
+                return Err(Failure::Local(format!(
+                    "nothing was kept for {}: the daemon keeps a device's last 30 s while it holds the device, so run `phonedriver why` within 30 s of what went wrong",
+                    d["device"].as_str().unwrap_or("the device")
+                )));
+            }
+            if text {
+                return Ok(crate::why::report(&d).trim_end().to_string());
+            }
+            let path = output.unwrap_or_else(|| {
+                PathBuf::from(crate::why::default_name(d["now"].as_u64().unwrap_or(0)))
+            });
+            let bytes = crate::why::write(&path, &d)
+                .map_err(|e| Failure::Local(format!("cannot write {}: {e}", path.display())))?;
+            if g.json {
+                return Ok(json!({"path": path, "bytes": bytes, "seconds": crate::why::span_s(&d),
+                    "calls": d["calls"].as_array().map_or(0, Vec::len), "crashes": crate::why::crashes(&d),
+                    "video": !d["video"].is_null()})
+                .to_string());
+            }
+            Ok(crate::why::wrote(&path, &d, bytes))
         }
         Verb::Release => {
             let r = client.call("release", with(json!({}))).await?;

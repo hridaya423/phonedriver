@@ -11,9 +11,9 @@ use phonedriver_core::device::VideoUnit;
 use serde_json::{Value, json};
 use tokio::sync::{broadcast, watch};
 
-use super::{Daemon, DeviceSource};
 use super::actor::Held;
 use super::rpc::RpcError;
+use super::{Daemon, DeviceSource};
 
 /// How far back the ring reaches. Video reaches further, to the keyframe the oldest kept picture decodes from.
 pub const SPAN: Duration = Duration::from_secs(30);
@@ -290,6 +290,36 @@ pub fn screen(
 
 const BUILD_WAIT: Duration = Duration::from_secs(2);
 
+/// The app the kept calls were about: the one that crashed, else the one most of their screens showed.
+fn under_test(calls: &[Value]) -> Value {
+    if let Some(app) = calls
+        .iter()
+        .rev()
+        .find_map(|c| c["crashed"]["app"].as_str())
+    {
+        let name = calls
+            .iter()
+            .find(|c| c["screen"]["app"]["id"] == app)
+            .map(|c| c["screen"]["app"]["name"].clone())
+            .unwrap_or_default();
+        return json!({"id": app, "name": name});
+    }
+    let mut seen: Vec<(&Value, usize)> = Vec::new();
+    for app in calls
+        .iter()
+        .map(|c| &c["screen"]["app"])
+        .filter(|a| a["id"].is_string())
+    {
+        match seen.iter_mut().find(|(a, _)| a["id"] == app["id"]) {
+            Some((_, n)) => *n += 1,
+            None => seen.push((app, 1)),
+        }
+    }
+    seen.iter()
+        .max_by_key(|(_, n)| *n)
+        .map_or(Value::Null, |(a, _)| (*a).clone())
+}
+
 impl Daemon {
     /// Keeps a call that ended on a device, as a watcher was told it, with the screen it left (D218).
     pub(super) fn remember(
@@ -365,11 +395,14 @@ impl Daemon {
             return Ok(json!({"device": id, "now": 0, "calls": [], "frames": [], "video": null}));
         };
         let mut out = handle.why.export();
-        let last = out["calls"]
-            .as_array()
-            .and_then(|c| c.iter().rev().find(|c| c["screen"].is_object()))
+        let kept = out["calls"].as_array().cloned().unwrap_or_default();
+        let last = kept
+            .iter()
+            .rev()
+            .find(|c| c["screen"].is_object())
             .map(|c| c["screen"].clone())
             .unwrap_or_default();
+        out["app"] = under_test(&kept);
         out["device"] = json!(id);
         let listed = self.source.list().await.ok().and_then(|l| {
             l.into_iter()
@@ -385,9 +418,8 @@ impl Daemon {
             .map(str::to_string)
             .or_else(|| listed.as_ref().and_then(|d| d.os.clone()))
             .map_or(Value::Null, Value::from);
-        out["app"] = last["app"].clone();
         let device = handle.held.borrow().device.clone();
-        if let (Some(device), Some(app)) = (device, last["app"]["id"].as_str()) {
+        if let (Some(device), Some(app)) = (device, out["app"]["id"].as_str()) {
             let app = phonedriver_core::device::AppId(app.to_string());
             if let Ok(Ok(Some(build))) =
                 tokio::time::timeout(BUILD_WAIT, device.app_build(&app)).await

@@ -275,7 +275,7 @@ pub fn what(method: &str, params: &Value) -> String {
         }
         for key in ["target", "into", "app", "key", "url", "direction"] {
             if let Some(w) = words(&a[key]) {
-                out.push(' ');
+                out.push_str(if key == "into" { " into " } else { " " });
                 out.push_str(&w);
                 break;
             }

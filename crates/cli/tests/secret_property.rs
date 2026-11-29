@@ -625,6 +625,16 @@ async fn session(steps: &[Step], full: bool, deaf: bool, fails: bool, home: &Pat
             ));
         }
     }
+    if let Ok(kept) = d.call("person", "why", json!({})).await {
+        let file = phonedriver::why::page(&kept);
+        let kept = kept.to_string();
+        for secret in secrets.iter().chain(&by_hand) {
+            if kept.contains(secret.as_str()) || file.contains(secret.as_str()) {
+                seen.leaks
+                    .push(format!("the file `why` writes holds the secret {secret}"));
+            }
+        }
+    }
     let debug = format!("{:?}", fake.calls());
     for secret in secrets.iter().chain(&by_hand) {
         if debug.contains(secret.as_str()) {
