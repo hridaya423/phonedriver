@@ -1,6 +1,9 @@
 //! A person's touches, read from the device's own input devices with `getevent` as the shell user (decision D230).
 //! `input tap` and the agent's own injected touches never reach this stream: only the touchscreen's events do (on
-//! the emulator, the console's `event mouse`, which is how its window's mouse arrives).
+//! the emulator, the console's `event mouse`, which is how its window's mouse arrives). Both multi-touch protocols
+//! of the kernel's `multi-touch-protocol.rst` are read (D256): B, whose fingers are slots and whose lift is a
+//! tracking id of -1 (the emulator), and A, whose every frame lists the fingers down as blocks each closed by
+//! `SYN_MT_REPORT`, and whose lift is a frame with none (the Honor X8's `input_mt_wrapper`).
 
 use std::collections::HashMap;
 
@@ -9,6 +12,10 @@ use phonedriver_core::geometry::Point;
 
 const EV_SYN: u16 = 0;
 const EV_ABS: u16 = 3;
+const SYN_REPORT: u16 = 0;
+const SYN_MT_REPORT: u16 = 2;
+const ABS_X: u16 = 0;
+const ABS_Y: u16 = 1;
 const ABS_MT_SLOT: u16 = 0x2f;
 const ABS_MT_POSITION_X: u16 = 0x35;
 const ABS_MT_POSITION_Y: u16 = 0x36;
@@ -34,18 +41,39 @@ impl Range {
     }
 }
 
-/// The touchscreens in a `getevent -p` listing: each device that reports multi-touch positions, with their ranges.
-fn screens(listing: &str) -> HashMap<String, (Range, Range)> {
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Screen {
+    x: Range,
+    y: Range,
+    /// Protocol B: the device reports `ABS_MT_SLOT`.
+    slots: bool,
+}
+
+/// The touchscreens in a `getevent -p` listing: each device that reports multi-touch positions, with their ranges;
+/// and whether a device reports single-touch positions only.
+fn screens(listing: &str) -> (HashMap<String, Screen>, bool) {
     let mut found = HashMap::new();
+    let mut single = false;
     let mut device: Option<String> = None;
     let mut axes: HashMap<u16, Range> = HashMap::new();
     let mut close = |device: &Option<String>, axes: &HashMap<u16, Range>| {
-        if let (Some(d), Some(x), Some(y)) = (
+        let has = |code| axes.contains_key(&code);
+        match (
             device,
             axes.get(&ABS_MT_POSITION_X),
             axes.get(&ABS_MT_POSITION_Y),
         ) {
-            found.insert(d.clone(), (*x, *y));
+            (Some(d), Some(x), Some(y)) => {
+                found.insert(
+                    d.clone(),
+                    Screen {
+                        x: *x,
+                        y: *y,
+                        slots: has(ABS_MT_SLOT),
+                    },
+                );
+            }
+            _ => single |= has(ABS_X) && has(ABS_Y),
         }
     };
     for line in listing.lines() {
@@ -79,18 +107,32 @@ fn screens(listing: &str) -> HashMap<String, (Range, Range)> {
         }
     }
     close(&device, &axes);
-    found
+    (found, single)
 }
+
+/// Why a device with touch positions gives no touch to read, said before watching starts.
+pub const SINGLE_TOUCH: &str = "this device's touchscreen sends single-touch positions (`ABS_X`, `ABS_Y` and `BTN_TOUCH`, no `ABS_MT_POSITION_X`), which teach does not read; teach it from the live page's takeover";
+
+/// Said once when a touchscreen has sent events for this long with no touch read from them.
+const UNREAD_AFTER: f64 = 3.0;
+pub const UNREAD: &str = "teach could read none of this panel's touches in 3 s (end with Enter, then teach from the live page's takeover)";
 
 /// One touchscreen's fingers, followed through its events, turned into `Touch`es in points.
 pub struct Reader {
-    screens: HashMap<String, (Range, Range)>,
+    screens: HashMap<String, Screen>,
+    single: bool,
     size: (f32, f32),
     slot: usize,
     /// Where each slot's finger is, kept after it lifts: the next touch in that slot sends only what changed.
     places: HashMap<usize, (i64, i64)>,
     fingers: std::collections::BTreeSet<usize>,
+    /// Protocol A: the block being read, and the fingers of the frame so far.
+    block: (Option<i64>, Option<i64>),
+    frame: Vec<(i64, i64)>,
     down: Option<Down>,
+    /// When the first frame came while no touch had ended yet; `None` once one has, or once `UNREAD` was said.
+    unread_since: Option<f64>,
+    read_one: bool,
 }
 
 struct Down {
@@ -103,18 +145,31 @@ struct Down {
 impl Reader {
     /// `size` is the screen upright, in points.
     pub fn new(listing: &str, size: (f32, f32)) -> Reader {
+        let (screens, single) = screens(listing);
         Reader {
-            screens: screens(listing),
+            screens,
+            single,
             size,
             slot: 0,
             places: HashMap::new(),
             fingers: std::collections::BTreeSet::new(),
+            block: (None, None),
+            frame: Vec::new(),
             down: None,
+            unread_since: None,
+            read_one: false,
         }
     }
 
-    pub fn has_a_screen(&self) -> bool {
-        !self.screens.is_empty()
+    /// Why no touch can be read from this device, when none can.
+    pub fn unreadable(&self) -> Option<&'static str> {
+        match (self.screens.is_empty(), self.single) {
+            (false, _) => None,
+            (true, true) => Some(SINGLE_TOUCH),
+            (true, false) => Some(
+                "the shell user can read no touchscreen on this device (`getevent -p` lists none with touch positions)",
+            ),
+        }
     }
 
     /// Reads one line of `getevent -t` (`[   52863.998204] /dev/input/event2: 0003 0035 00003fff`), and says the
@@ -123,11 +178,28 @@ impl Reader {
         let (time, rest) = line.trim().strip_prefix('[')?.split_once(']')?;
         let at: f64 = time.trim().parse().ok()?;
         let (device, codes) = rest.trim().split_once(": ")?;
-        let (x, y) = *self.screens.get(device.trim())?;
+        let screen = *self.screens.get(device.trim())?;
+        let (x, y) = (screen.x, screen.y);
         let mut words = codes.split_whitespace();
         let kind = u16::from_str_radix(words.next()?, 16).ok()?;
         let code = u16::from_str_radix(words.next()?, 16).ok()?;
         let value = u32::from_str_radix(words.next()?, 16).ok()? as i32 as i64;
+        if (kind, code) == (EV_SYN, SYN_REPORT) {
+            return self.frame(at, screen);
+        }
+        if !screen.slots {
+            match (kind, code) {
+                (EV_ABS, ABS_MT_POSITION_X) => self.block.0 = Some(value),
+                (EV_ABS, ABS_MT_POSITION_Y) => self.block.1 = Some(value),
+                (EV_SYN, SYN_MT_REPORT) => {
+                    if let (Some(px), Some(py)) = std::mem::take(&mut self.block) {
+                        self.frame.push((px, py));
+                    }
+                }
+                _ => {}
+            }
+            return None;
+        }
         let place = self.places.entry(self.slot).or_insert((x.now, y.now));
         match (kind, code) {
             (EV_ABS, ABS_MT_SLOT) => self.slot = value.max(0) as usize,
@@ -139,19 +211,44 @@ impl Reader {
             }
             (EV_ABS, ABS_MT_POSITION_X) => place.0 = value,
             (EV_ABS, ABS_MT_POSITION_Y) => place.1 = value,
-            (EV_SYN, 0) => return self.report(at, x, y),
             _ => {}
         }
         None
     }
 
-    fn report(&mut self, at: f64, x: Range, y: Range) -> Option<Touch> {
-        let first = self.fingers.first().and_then(|slot| self.places.get(slot));
-        let point = first.map(|&(px, py)| Point {
-            x: x.share(px) * self.size.0,
-            y: y.share(py) * self.size.1,
+    /// The end of one frame of events: where the first finger is and how many are down.
+    fn frame(&mut self, at: f64, screen: Screen) -> Option<Touch> {
+        let (first, count) = if screen.slots {
+            let first = self.fingers.first().and_then(|slot| self.places.get(slot));
+            (first.copied(), self.fingers.len())
+        } else {
+            let frame = std::mem::take(&mut self.frame);
+            (frame.first().copied(), frame.len())
+        };
+        let point = first.map(|(px, py)| Point {
+            x: screen.x.share(px) * self.size.0,
+            y: screen.y.share(py) * self.size.1,
         });
-        let count = self.fingers.len() as u8;
+        let touch = self.report(at, point, count as u8);
+        if matches!(touch, Some(Touch::Up { .. })) {
+            self.read_one = true;
+        }
+        touch.or_else(|| self.unread(at))
+    }
+
+    fn unread(&mut self, at: f64) -> Option<Touch> {
+        if self.read_one {
+            return None;
+        }
+        let since = *self.unread_since.get_or_insert(at);
+        if at - since < UNREAD_AFTER {
+            return None;
+        }
+        self.read_one = true;
+        Some(Touch::Unplaced { why: UNREAD })
+    }
+
+    fn report(&mut self, at: f64, point: Option<Point>, count: u8) -> Option<Touch> {
         match (&mut self.down, point) {
             (None, Some(p)) => {
                 self.down = Some(Down {
@@ -208,14 +305,23 @@ add device 12: /dev/input/event1
 
     #[test]
     fn the_listing_names_the_touchscreen_and_its_ranges() {
-        let s = screens(LISTING);
-        assert_eq!(s.len(), 1);
+        let (s, single) = screens(LISTING);
+        assert_eq!((s.len(), single), (1, false));
         let full = Range {
             min: 0,
             max: 32767,
             now: 0,
         };
-        assert_eq!(s["/dev/input/event2"], (full, full));
+        assert_eq!(
+            s["/dev/input/event2"],
+            Screen {
+                x: full,
+                y: full,
+                slots: true
+            }
+        );
+        let (honor, _) = screens(HONOR_LISTING);
+        assert!(!honor["/dev/input/event5"].slots);
     }
 
     #[test]
@@ -322,5 +428,140 @@ add device 12: /dev/input/event1
         assert_eq!((from.x, from.y.round()), (0.0, 923.0));
         assert_eq!((to.x, to.y), (0.0, 0.0));
         assert_eq!((ms, fingers), (300, 2));
+    }
+
+    const HONOR_LISTING: &str = include_str!("../tests/fixtures/honor_x8_getevent_p.txt");
+
+    /// The Honor X8 (TFY-LX2, Android 13), 1080x2388 px at density 3: the owner's first six touches of a recording
+    /// of `getevent -lt /dev/input/event5`, written as `getevent -t` prints them.
+    #[test]
+    fn the_honor_x8s_protocol_a_touches_are_read_where_the_testbed_saw_them() {
+        let mut r = Reader::new(HONOR_LISTING, (360.0, 796.0));
+        let got: Vec<Touch> = include_str!("../tests/fixtures/honor_x8_touches.txt")
+            .lines()
+            .filter_map(|l| r.line(l))
+            .collect();
+        let ups: Vec<(Point, Point, u32, u8)> = got
+            .iter()
+            .filter_map(|t| match *t {
+                Touch::Up {
+                    from,
+                    to,
+                    ms,
+                    fingers,
+                } => Some((from, to, ms, fingers)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(got.len(), 12, "{got:?}");
+        assert_eq!(
+            ups.iter().map(|u| (u.2, u.3)).collect::<Vec<_>>(),
+            [(364, 2), (51, 1), (45, 1), (64, 1), (60, 1), (129, 1)]
+        );
+        let near = |p: Point, x: f32, y: f32| (p.x - x).abs() < 1.0 && (p.y - y).abs() < 1.0;
+        assert!(near(ups[2].0, 216.0, 183.3), "b2 at {:?}", ups[2].0);
+        assert!(near(ups[3].0, 134.7, 274.0), "b5 at {:?}", ups[3].0);
+        assert!(near(ups[1].0, 47.0, 59.4), "the Taps tab at {:?}", ups[1].0);
+        assert!(
+            near(ups[4].0, 135.1, 41.4),
+            "the Text tab at {:?}",
+            ups[4].0
+        );
+        assert!(
+            near(ups[5].0, 233.2, 623.6) && near(ups[5].1, 272.6, 363.1),
+            "the swipe {ups:?}"
+        );
+    }
+
+    const PROTOCOL_A: &str = "add device 1: /dev/input/event5
+  name:     \"a protocol A panel\"
+  events:
+    ABS (0003): 0035  : value 0, min 0, max 1079, fuzz 0, flat 0, resolution 0
+                0036  : value 0, min 0, max 2387, fuzz 0, flat 0, resolution 0
+";
+
+    fn read_a(lines: &str) -> Vec<Touch> {
+        let mut r = Reader::new(PROTOCOL_A, (360.0, 796.0));
+        lines.lines().filter_map(|l| r.line(l)).collect()
+    }
+
+    /// Written from the kernel's `multi-touch-protocol.rst`, protocol A: two blocks in one frame are two fingers.
+    #[test]
+    fn two_fingers_in_one_protocol_a_frame_are_counted() {
+        let got = read_a(
+            "[   1.000] /dev/input/event5: 0003 0035 00000100
+[   1.000] /dev/input/event5: 0003 0036 00000200
+[   1.000] /dev/input/event5: 0000 0002 00000000
+[   1.000] /dev/input/event5: 0000 0000 00000000
+[   1.050] /dev/input/event5: 0003 0035 00000100
+[   1.050] /dev/input/event5: 0003 0036 00000200
+[   1.050] /dev/input/event5: 0000 0002 00000000
+[   1.050] /dev/input/event5: 0003 0035 00000300
+[   1.050] /dev/input/event5: 0003 0036 00000400
+[   1.050] /dev/input/event5: 0000 0002 00000000
+[   1.050] /dev/input/event5: 0000 0000 00000000
+[   1.100] /dev/input/event5: 0000 0002 00000000
+[   1.100] /dev/input/event5: 0000 0000 00000000",
+        );
+        let [Touch::Down { .. }, Touch::Up { ms, fingers, .. }] = got[..] else {
+            panic!("{got:?}")
+        };
+        assert_eq!((ms, fingers), (100, 2));
+    }
+
+    /// A protocol A panel need not send tracking ids; this one sends none, and lifts with a bare `SYN_REPORT`.
+    #[test]
+    fn a_protocol_a_panel_with_no_tracking_id_is_read() {
+        let got = read_a(
+            "[   2.000] /dev/input/event5: 0003 0035 0000021b
+[   2.000] /dev/input/event5: 0003 0036 0000047a
+[   2.000] /dev/input/event5: 0000 0002 00000000
+[   2.000] /dev/input/event5: 0000 0000 00000000
+[   2.040] /dev/input/event5: 0000 0000 00000000",
+        );
+        let [
+            Touch::Down { at },
+            Touch::Up {
+                from, ms, fingers, ..
+            },
+        ] = got[..]
+        else {
+            panic!("{got:?}")
+        };
+        assert_eq!((from, ms, fingers), (at, 40, 1));
+        assert!(
+            (at.x - 180.0).abs() < 0.5 && (at.y - 382.2).abs() < 0.5,
+            "{at:?}"
+        );
+    }
+
+    #[test]
+    fn a_single_touch_panel_is_refused_by_what_it_sends() {
+        let listing = "add device 3: /dev/input/event3
+  name:     \"single-touch panel\"
+  events:
+    KEY (0001): 014a
+    ABS (0003): 0000  : value 0, min 0, max 4095, fuzz 0, flat 0, resolution 0
+                0001  : value 0, min 0, max 4095, fuzz 0, flat 0, resolution 0
+";
+        assert_eq!(
+            Reader::new(listing, (360.0, 796.0)).unreadable(),
+            Some(SINGLE_TOUCH)
+        );
+        assert_eq!(Reader::new(LISTING, (411.4, 923.4)).unreadable(), None);
+        assert!(Reader::new("", (1.0, 1.0)).unreadable().is_some());
+    }
+
+    #[test]
+    fn events_that_make_no_touch_for_3_s_are_said_once() {
+        let frames: String = (0..40)
+            .map(|i| {
+                let t = 1.0 + f64::from(i) * 0.1;
+                format!(
+                    "[   {t:.3}] /dev/input/event2: 0003 0035 00000100\n[   {t:.3}] /dev/input/event2: 0000 0000 00000000\n"
+                )
+            })
+            .collect();
+        assert_eq!(read(&frames), [Touch::Unplaced { why: UNREAD }]);
     }
 }
