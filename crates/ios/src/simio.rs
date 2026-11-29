@@ -284,10 +284,21 @@ impl SimIo {
     }
 }
 
+/// A path whose points all share one time is a tap, and its lift is moved to [`crate::touch::TAP_HOLD_MS`]: a
+/// `UISwitch` ignores a touch whose lift comes 0.1 ms after its press (iPhone 17 Simulator, iOS 26.5).
 fn request(path: &[TimedPoint]) -> Value {
+    let tap = path.iter().all(|p| p.t_ms == path[0].t_ms);
     let points: Vec<Value> = path
         .iter()
-        .map(|p| json!({"x": p.at.x, "y": p.at.y, "t_ms": p.t_ms}))
+        .enumerate()
+        .map(|(i, p)| {
+            let t_ms = if tap && i > 0 && i + 1 == path.len() {
+                p.t_ms + crate::touch::TAP_HOLD_MS
+            } else {
+                p.t_ms
+            };
+            json!({"x": p.at.x, "y": p.at.y, "t_ms": t_ms})
+        })
         .collect();
     json!({"op": "touch", "path": points})
 }
@@ -317,8 +328,20 @@ mod tests {
             t_ms,
         };
         assert_eq!(
-            request(&[at(10.0, 20.5, 0), at(10.0, 20.5, 0)]),
-            json!({"op": "touch", "path": [{"x": 10.0, "y": 20.5, "t_ms": 0}, {"x": 10.0, "y": 20.5, "t_ms": 0}]})
+            request(&[at(10.0, 20.5, 0), at(10.0, 20.5, 40)]),
+            json!({"op": "touch", "path": [{"x": 10.0, "y": 20.5, "t_ms": 0}, {"x": 10.0, "y": 20.5, "t_ms": 40}]})
+        );
+    }
+
+    #[test]
+    fn a_tap_holds_the_finger_down_long_enough_for_a_switch_to_take_it() {
+        let at = |t_ms| TimedPoint {
+            at: Point { x: 356.0, y: 249.0 },
+            t_ms,
+        };
+        assert_eq!(
+            request(&[at(0), at(0)])["path"][1]["t_ms"],
+            json!(crate::touch::TAP_HOLD_MS)
         );
     }
 }

@@ -2978,3 +2978,15 @@ The model never sees what the page showed: after an allow the reply is the tap's
 
 **Reopen if.** A client that declares elicitation and hides it is common enough to ask both places.
 
+
+## D186. A tap through simio holds the finger down 30 ms, so a switch takes it (2026-11-29)
+
+**Question.** `tap "Dark theme"` on the iOS testbed answered `no change after 502ms` and the switch stayed off, by text and by ref, with the runner forced and without it. Where does the tap go wrong?
+
+**Choice.** A path whose points all share one time (a tap) is sent to simio with its lift 30 ms after its press, `touch::TAP_HOLD_MS`, the hold the CoreDevice tier already used. Longer paths are sent as they are.
+
+**Why.** The tap landed where it should. Both trees give the switch the control's own frame, 325,235 63x28 on the iPhone 17 Simulator (the runner's from the inner `XCUIElementTypeSwitch`, simio's from 63 by 28 around the activation point), and the testbed logged the touch at 356.7,249, the control's centre. What was wrong was its length: simio sent the press and the lift back to back, and the testbed's `touch` lines put them 0.1 ms apart (`uptime` 118598.729327 and 118598.729430). A button takes such a touch; a `UISwitch` does not. A gesture held 30 ms at the same point toggled it at once, and 100 ms did too. Both paths missed for the same reason because the forced runner still sends one finger's touches through simio (D93); the runner reads the tree.
+
+**Evidence.** `simio::tests::a_tap_holds_the_finger_down_long_enough_for_a_switch_to_take_it` failed (`left: Number(0)`, `right: Number(30)`) and passes. iPhone 17 Simulator, iOS 26.5, a debug build: 20 of 20 `tap "Dark theme"` and 20 of 20 `tap @e2` toggled with simio reading the tree, and 20 of 20 each with `PHONEDRIVER_SIM_RUNNER=1`; every reply said `~ @e2 switch "Dark theme" off → on` or `on → off`, and the testbed's log held 20 `toggle` lines per run. In Settings, Keyboards, `tap "Auto-Capitalisation"` said `on → off` and a second tap `off → on`.
+
+**Limits.** A tap the runner plays through XCTest (several fingers, a turned app, a point under a notification banner, or a Simulator where simio could not start) was not tried on a switch. Each tap on a Simulator now takes 30 ms longer.
