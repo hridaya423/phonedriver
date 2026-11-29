@@ -272,6 +272,11 @@ impl Actor {
             self.on_screen(s, on).await?;
         }
         let kept = Kept::of(&p.action, s);
+        let before = s
+            .last
+            .as_ref()
+            .filter(|_| !s.unsure)
+            .map(|last| json!(last.elements));
         self.ready = p.next.take().map(|next| {
             let arrives = s.last.as_ref().filter(|_| !s.unsure).is_some_and(|last| {
                 matches!(s.resolve(&next.target, last), Err(Error::NotFound { .. }))
@@ -302,7 +307,7 @@ impl Actor {
             taping.step(began, &self.secrets.masked(&result.summary), result.at);
         }
         if let Some(step) = kept.step(&result) {
-            s.journal.push(step);
+            s.journal.push_act(step, before);
         }
         result.woke = woke;
         result.unlocked = unlocked;

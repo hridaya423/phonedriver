@@ -2353,7 +2353,8 @@ async fn a_path_is_saved_named_by_launch_and_gone_down_with_the_tools_there_are(
         "One", "Two",
     ])]));
     fake.install(&[("com.example", "Example")]);
-    let rig = rig_with(fake).await;
+    fake.on_gesture(|_| Some(vec![tree(&["One", "Two", "Sent"])]));
+    let rig = rig_with(fake.clone()).await;
     rig.call("snapshot", json!({})).await;
     rig.call("tap", json!({"target": "Two"})).await;
     let file = "paths/com.example/two.steps";
@@ -2361,22 +2362,23 @@ async fn a_path_is_saved_named_by_launch_and_gone_down_with_the_tools_there_are(
         .call("replay", json!({"file": file, "save": true}))
         .await;
     assert_eq!(r.is_error, Some(false), "{r:?}");
-    assert!(texts(&r)[0].contains("\"One\""), "{r:?}");
+    assert!(texts(&r)[0].contains("\"Sent\""), "{r:?}");
     assert!(rig.home.path().join(file).exists());
 
     let r = rig.call("launch", json!({"app": "com.example"})).await;
     let shown = texts(&r).join("\n");
     assert!(
-        shown.contains("paths: two → \"One\" · launch with path <name> arrives on exactly that screen in one call"),
+        shown.contains("paths: two → \"Sent\" · launch with path <name> arrives on exactly that screen in one call"),
         "{shown}"
     );
 
+    fake.set_tree(tree(&["One", "Two"]));
     let r = rig
         .call("launch", json!({"app": "Example", "path": "two"}))
         .await;
     let shown = texts(&r).join("\n");
     assert_eq!(r.is_error, Some(false), "{shown}");
-    assert!(shown.starts_with("arrived at \"One\""), "{shown}");
+    assert!(shown.starts_with("arrived at \"Sent\""), "{shown}");
     let r = rig
         .call(
             "launch",
@@ -2385,10 +2387,11 @@ async fn a_path_is_saved_named_by_launch_and_gone_down_with_the_tools_there_are(
         .await;
     assert_eq!(r.is_error, Some(true), "{r:?}");
 
+    fake.set_tree(tree(&["One", "Two"]));
     let r = rig.call("replay", json!({"file": file})).await;
     let shown = texts(&r).join("\n");
     assert_eq!(r.is_error, Some(false), "{shown}");
-    assert!(shown.starts_with("arrived at \"One\""), "{shown}");
+    assert!(shown.starts_with("arrived at \"Sent\""), "{shown}");
     assert!(shown.contains("\"Two\""), "{shown}");
 }
 

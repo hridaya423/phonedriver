@@ -50,6 +50,9 @@ pub const MAX: usize = 500;
 pub struct Journal {
     steps: Vec<Value>,
     over: bool,
+    /// The elements of the screen the last action was aimed at, which the landmark of a saved path must not be
+    /// found on (decision D263).
+    before: Option<Value>,
 }
 
 impl Journal {
@@ -61,14 +64,30 @@ impl Journal {
         }
     }
 
-    /// The steps so far, and whether more were done than are kept. The journal starts again empty.
+    /// An action's step, with the elements of the screen it was aimed at.
+    pub fn push_act(&mut self, step: Value, before: Option<Value>) {
+        self.push(step);
+        if before.is_some() {
+            self.before = before;
+        }
+    }
+
+    /// The steps so far, whether more were done than are kept, and `before`. The journal starts again empty.
     pub fn take(&mut self) -> Value {
-        json!({"steps": std::mem::take(&mut self.steps), "over": std::mem::take(&mut self.over)})
+        let mut taken = json!({"steps": std::mem::take(&mut self.steps), "over": std::mem::take(&mut self.over)});
+        if let Some(before) = self.before.take() {
+            taken["before"] = before;
+        }
+        taken
     }
 
     /// The same as `take`, leaving the steps in the journal.
     pub fn peek(&self) -> Value {
-        json!({"steps": self.steps, "over": self.over})
+        let mut peeked = json!({"steps": self.steps, "over": self.over});
+        if let Some(before) = &self.before {
+            peeked["before"] = before.clone();
+        }
+        peeked
     }
 
     /// Removes the first `n` steps, the ones a client has stored after a `peek`.

@@ -130,7 +130,7 @@ pub struct Reader {
     block: (Option<i64>, Option<i64>),
     frame: Vec<(i64, i64)>,
     down: Option<Down>,
-    /// When the first frame came while no touch had ended yet; `None` once one has, or once `UNREAD` was said.
+    /// When the first frame came while no touch had begun yet.
     unread_since: Option<f64>,
     read_one: bool,
 }
@@ -230,7 +230,7 @@ impl Reader {
             y: screen.y.share(py) * self.size.1,
         });
         let touch = self.report(at, point, count as u8);
-        if matches!(touch, Some(Touch::Up { .. })) {
+        if touch.is_some() {
             self.read_one = true;
         }
         touch.or_else(|| self.unread(at))
@@ -563,5 +563,24 @@ add device 12: /dev/input/event1
             })
             .collect();
         assert_eq!(read(&frames), [Touch::Unplaced { why: UNREAD }]);
+    }
+
+    #[test]
+    fn a_first_touch_held_still_for_4_s_is_not_called_unread() {
+        let mut frames = String::from("[   1.000] /dev/input/event2: 0003 0039 00000001\n");
+        for i in 0..40 {
+            let t = 1.0 + f64::from(i) * 0.1;
+            frames.push_str(&format!(
+                "[   {t:.3}] /dev/input/event2: 0003 003a 00000400\n[   {t:.3}] /dev/input/event2: 0000 0000 00000000\n"
+            ));
+        }
+        frames.push_str(
+            "[   5.100] /dev/input/event2: 0003 0039 ffffffff\n[   5.100] /dev/input/event2: 0000 0000 00000000\n",
+        );
+        let got = read(&frames);
+        assert!(
+            matches!(got[..], [Touch::Down { .. }, Touch::Up { ms: 4100, .. }]),
+            "{got:?}"
+        );
     }
 }
