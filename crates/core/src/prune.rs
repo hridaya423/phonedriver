@@ -106,7 +106,12 @@ pub fn prune(tree: &RawTree) -> Vec<Node> {
             if !child.actions.is_empty() {
                 continue;
             }
-            if clipped[d].is_some() && child.label.is_some() && !child.role.is_text_entry() {
+            // An iOS form row (`XCUIElementTypeCell`) holds its slider, which XCTest reports with no action.
+            if clipped[d].is_some()
+                && child.label.is_some()
+                && !child.role.is_text_entry()
+                && child.role != Role::Slider
+            {
                 absorbed_by[d] = Some(i);
                 merged[i].push(d);
             }
@@ -591,7 +596,9 @@ fn fold_wrappers(mut nodes: Vec<Node>) -> Vec<Node> {
                 continue;
             }
             if let [c] = kids[i][..]
-                && (tappable(&nodes[c]) || nodes[c].role.is_text_entry())
+                && (tappable(&nodes[c])
+                    || nodes[c].role.is_text_entry()
+                    || nodes[c].role == Role::Slider)
             {
                 drop[i] = true;
             }

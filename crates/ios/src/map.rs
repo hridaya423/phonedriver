@@ -129,7 +129,8 @@ fn scroll_position(n: &Value) -> Option<(bool, u32, f32)> {
 /// has no scroll actions in XCUI, but its indicator says where it is, so the indicator becomes `scroll_up` and
 /// `scroll_down` (or left and right) on its owner and `N pages` as its value. A toggle row is a labeled switch the
 /// width of the row holding an unlabeled switch, the control itself (Settings and SwiftUI `Toggle`); a tap at the row's center does not toggle it, so the row takes
-/// the inner switch's bounds and the inner switch goes.
+/// the inner switch's bounds and the inner switch goes. A SwiftUI menu `Picker` in a form is a button `Size, Medium` the
+/// width of its row that opens only under its value, so it takes the bounds of its text `Medium`.
 fn tidy(reply: &mut Value) {
     // Seen on an iOS 26.5 simulator, 2026-11-16: with SpringBoard itself in front, its permission prompt is in the
     // app's tree and in `alerts` both, so each button was listed twice and `tap "Don’t Allow"` matched two elements.
@@ -175,6 +176,15 @@ fn tidy(reply: &mut Value) {
         {
             nodes[p]["b"] = nodes[i]["b"].clone();
             drop[i] = true;
+        }
+        if let Some(p) = parent(&nodes[i])
+            && nodes[i]["cls"] == "XCUIElementTypeStaticText"
+            && nodes[p]["cls"] == "XCUIElementTypeButton"
+            && let (Some(value), Some(name)) =
+                (nodes[i]["text"].as_str(), nodes[p]["text"].as_str())
+            && name.ends_with(&format!(", {value}"))
+        {
+            nodes[p]["b"] = nodes[i]["b"].clone();
         }
     }
     if let Some(k) = nodes
@@ -872,6 +882,23 @@ mod tests {
         assert_eq!(switches[0].bounds.center(), Point { x: 336.5, y: 198.0 });
         assert_eq!(tree.nodes.len(), 4);
         assert_eq!(tree.nodes[3].parent, Some(0));
+    }
+
+    #[test]
+    fn a_menu_picker_that_spans_its_row_takes_the_bounds_of_the_text_that_shows_its_value() {
+        let reply = json!({"app": {"bundle_id": "x", "pid": 1}, "nodes": [
+            {"p": -1, "cls": "XCUIElementTypeApplication", "b": [0, 0, 402, 874], "f": "vVe"},
+            {"p": 0, "cls": "XCUIElementTypeButton", "id": "form.size", "text": "Size, Medium", "a": ["tap"], "f": "vVe", "b": [32, 332, 370, 366.33]},
+            {"p": 1, "cls": "XCUIElementTypeStaticText", "text": "Medium", "f": "vVe", "b": [292, 339, 353.67, 359.33]}
+        ]});
+        let tree = raw_tree(&reply, SCREEN).unwrap();
+        let menu = tree.nodes.iter().find(|n| n.role == Role::Button).unwrap();
+        assert_eq!(menu.label.as_deref(), Some("Size, Medium"));
+        assert!(
+            (menu.bounds.center().x - 322.84).abs() < 0.01,
+            "{:?}",
+            menu.bounds
+        );
     }
 
     #[test]

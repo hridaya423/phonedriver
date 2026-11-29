@@ -4322,8 +4322,12 @@ fn apps_under_test(list: Option<&str>) -> Vec<String> {
         .collect()
 }
 
+/// A debug build's `set` of an iOS date overflowed tokio's 2 MiB worker stack (iPhone 17 Simulator, 2026-11-29).
+const DAEMON_STACK: usize = 16 * 1024 * 1024;
+
 fn run_daemon(trace: TraceOptions) -> ExitCode {
     let Ok(rt) = tokio::runtime::Builder::new_multi_thread()
+        .thread_stack_size(DAEMON_STACK)
         .enable_all()
         .build()
     else {

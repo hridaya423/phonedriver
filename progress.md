@@ -4357,3 +4357,40 @@ Cost to the agent: 30 `phonedriver tap` calls timed by wall clock, with no page 
 Pay gate from an MCP client that cannot elicit, against the testbed checkout screen (log: `{"ev":"order","total":"12.00"}`): with the page open and answering Allow, the reply said `approved by the human`, the tap ran and the testbed log held exactly one `order` event. With no page connected, the reply was the refusal `nothing was tapped (this client cannot ask the human)` and the log stayed at one event. Not proven live: a Decline pressed on the page (tests/guard.rs covers it with the fake device; the live Decline click never found a dialog because its page had gone).
 
 Bug found by the live run and fixed in this commit: after `phonedriver release`, the page's screen feed still held the old connection, so the phone's agent refused the next one (`lane ... is already open from this daemon`) and every tap failed. `video.rs` now stops the feed when the actor publishes a different device. The failing run is the reproduction; no test was written for it (the fake device has no lane limit).
+
+## 2026-11-29: `iosproof` task 1, a tap on an iOS switch toggles it (branch `v2/iosproof`, D186)
+
+- **Changed**: `crates/ios/src/simio.rs` `request` holds a tap's finger down `touch::TAP_HOLD_MS` (30 ms); D186, architecture 7.3, CHANGELOG.
+- **Where the tap went** (Mac mini, simulator `pd-v2-iosproof`, iPhone 17, iOS 26.5, created for this run): both trees give `Dark theme` the bounds `325,235 63x28` (`--json snapshot`, runner-less and `PHONEDRIVER_SIM_RUNNER=1`); the testbed logged the touch at `356.7,249`, the control's centre, with press and lift 0.1 ms apart (`uptime` 118598.729327 / 118598.729430). `gesture` held 30 ms and 100 ms at that point toggled it (`{"ev": "toggle", "on": true}`).
+- **Red**: `cargo test --locked -p phonedriver-ios --lib simio`: `a_tap_holds_the_finger_down_long_enough_for_a_switch_to_take_it` failed, `left: Number(0) right: Number(30)`. **Green**: `3 passed`.
+- **Live** (debug build): `tap "Dark theme"` x 20 and `tap @e2` x 20, runner-less and with the runner forced: 80 of 80 replies `~ @e2 switch "Dark theme" off → on` / `on → off`, the testbed log `20` toggle lines per run of 20. Before the fix: `ok tapped @e2 "Dark theme" · no change after 502ms`, no toggle line. Settings, General, Keyboard: `tap "Auto-Capitalisation"` `on → off`, then `off → on` (left as found).
+- **Android**: untouched (the change is in `crates/ios` only); the fake-device suites run in the whole run at the end.
+- **Not tried**: a switch tapped through the runner's XCTest gesture (two fingers, a turned app, under a banner, no simio).
+
+## 2026-11-29: `iosproof` task 2, `set` on iOS (D187)
+
+- **Changed**: testbed `form` screen (`testbeds/ios/Testbed/Form.swift`, launched with `-tab form`; `Extra` in `Root.swift` replaces the `pickers` flag); `simtree.rs` (slider `0.3` → `30%`, segmented control without segments and picker wheels → runner, a button pressed away from its centre takes bounds around its activation point); `map.rs` (a menu button `Size, Medium` takes its value text's bounds); `core/prune.rs` (a slider is not folded into its row, a row holding only a slider is dropped); `actor/set.rs` (`control_within`, a button with `on`/`off` is chosen, a slider drag starts at its thumb and corrects by the measured gain, the read-back goes through the inner control and reads with the field's name); `check.rs` (a comma is a separator); `actor/pick.rs` (`keyboard_off_wheels`); `commands.rs` (daemon workers 16 MiB). D187, D148 amended, architecture 7.3, CHANGELOG.
+- **Red → green**: `simtree` 2 failed (`left: String("0.3")`, the wheel/segment test) → 10 passed; `ios_fixture::a_slider_in_a_form_row_is_kept_with_its_value` failed → 6 passed; `set::a_slider_that_moves_only_under_its_thumb...` failed (`"Volume" shows 54% after it was moved to "70%"`) → passed; `set::a_row_named_for_the_field...` failed (taps `["date_row"]`) → passed; `set::a_segment_is_chosen...` failed → passed; `set::a_menu_that_names_its_value...` failed (`shows ", Pro"`) → passed; `map::a_menu_picker...` failed (`left: 201.0`) → passed. `--test all -- set:: pickers:: check`: 57 passed. Logs: `.context/v2/run-iosproof-*.log`.
+- **Live** (mini, `pd-v2-iosproof`, debug build), `set "Name=Ada Lovelace" "Email me=on" "Volume=70" "Pro=on" "Size=Large" "Date=2026-03-09" "Birthday=1990-05-01"`:
+
+| Field kind | Held on iOS | Testbed log / failure | Fixed here |
+|---|---|---|---|
+| text field `Name` | yes | `{"field":"name","value":"Ada Lovelace"}` | |
+| switch `Email me` | yes | `{"field":"email","value":true}` | D186 |
+| slider `Volume=70` | yes | `{"field":"volume","value":70}` | thumb start, gain, both trees |
+| segment `Pro=on` | yes | `{"field":"plan","value":"Pro"}` | button chosen with `on`; simio → runner |
+| menu `Size=Large` | yes | `{"field":"size","value":"Large"}` | bounds, read-back, comma |
+| compact date `Date=2026-03-09` | yes | `{"field":"date","value":"2026-03-09"}` | row's one control, daemon stack |
+| date wheel `Birthday=1990-05-01` | **no** | `the date wheels show 2026-01-15 and did not take the date` after 114 to 120 s; a step hit the tab bar | keyboard hidden first; the rest owed |
+
+  Second run of the same `set`: `=` for the six, two touches in all (the Birthday attempt). `set Name=Grace "Email me=off" Colour=Blue Size=Small`: `set stopped at field 3 of 4, "Colour": no element matches "Colour"`, `not tried: "Size"`, log `name` Grace and `email` false.
+- **Before any fix**, the same screen: only `Name` and `Email me` set; `Volume` `shows 30% after it was moved`, `Plan` `no element matches`, `Size` `no element matches "Large"`, `Date` crashed the daemon (`tokio-rt-worker has overflowed its stack`), and the wheel steps typed `Tttt…` and keyboard suggestions into `Name`.
+- **Owed**: date wheels in `set` (and likely `tap --select` on wheels below a form); `Plan=Pro` by the control's name (SwiftUI gives it none); tasks 3 to 6 of the brief were not started.
+- **Whole run** (Mac mini, `cargo test --locked --no-fail-fast -p phonedriver -p phonedriver-ios -p phonedriver-core`): 1,557 passed, 0 failed, 112 ignored; `cargo clippy --locked -p phonedriver -p phonedriver-ios -p phonedriver-core --all-targets -- -D warnings` clean; `cargo fmt --all --check` clean (MacBook). The simulator `pd-v2-iosproof` was deleted before the run.
+
+### Merge of v2/iosproof into v0.2.0, and the stack overflow it showed on Windows (2026-11-29)
+
+- Merged D186 (a tap through simio holds 30 ms, so an iOS switch toggles) and D187 (`set` fills an iOS form).
+- The first whole run on win-pc failed: `set::a_date_picker_is_set_by_the_picker_code_and_a_date_it_already_shows_is_not_touched` ended the test binary with `has overflowed its stack` (`STATUS_STACK_OVERFLOW`). The branch had met the same overflow in the daemon on the Simulator and answered it with a 16 MiB worker stack, which a test thread does not get. Cause: `set_field` awaited each field's work inline, so one future held the text, toggle, slider, choice, dropdown and picker futures and the picker's `act_now` inside it. Each is now boxed, as the picker code already boxes its own steps.
+- Proof: `pdv2 win run base 'cargo test --locked -p phonedriver --test all'` went from the overflow to `787 passed; 0 failed`; the mini gives `810 passed; 0 failed`, clippy clean. Whole run before the fix, other targets: win-pc lib 235, core 298, android 102, video 32; mini lib 242, ios 196 and 5.
+- Not proven: that the 16 MiB daemon stack (`DAEMON_STACK` in `commands.rs`) is still needed now the futures are boxed. Owed: set an iOS date on the Simulator with it removed.

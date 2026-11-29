@@ -77,6 +77,18 @@ fn reading(e: &Element) -> Option<(f32, bool)> {
     number.parse().ok().map(|v| (v, percent))
 }
 
+/// The one button inside a row that only names it: an iOS form's `cell "Date"` around `button "Date Picker"`.
+fn control_within(now: &Rendered, row: &Element) -> Option<Element> {
+    if !matches!(row.role, Role::Cell | Role::Other | Role::Button) || row.value.is_some() {
+        return None;
+    }
+    let [c] = now.elements[now.index_of(row.r#ref)?].children[..] else {
+        return None;
+    };
+    let inner = &now.elements[c];
+    (inner.role == Role::Button && inner.children.is_empty()).then(|| inner.clone())
+}
+
 fn goal(text: &str) -> Option<Goal> {
     let text = text.trim();
     match text.strip_suffix('%') {
@@ -98,7 +110,7 @@ impl Actor {
         let mut set_refs = Vec::new();
         let mut stopped = None;
         for (i, f) in fields.iter().enumerate() {
-            match self.set_field(s, &p, f).await {
+            match Box::pin(self.set_field(s, &p, f)).await {
                 Ok((field, acted, at)) => {
                     done.push(field);
                     set_refs.extend(at);
@@ -205,19 +217,19 @@ impl Actor {
             other => (other, now),
         };
         if gone {
-            return self.set_text(s, f, &label, None, &f.field, sub).await;
+            return Box::pin(self.set_text(s, f, &label, None, &f.field, sub)).await;
         }
         let element = found?.element.ok_or_else(unreachable_state)?;
         match self.way(s, &now, element, &f.value, &label)? {
             Way::Text(field) => {
                 let target = Target::Ref { r#ref: field.r#ref };
-                self.set_text(s, f, &label, Some(field), &target, sub).await
+                Box::pin(self.set_text(s, f, &label, Some(field), &target, sub)).await
             }
-            Way::Toggle(e) => self.set_toggle(s, f, &label, e, sub).await,
-            Way::Slider(e) => self.set_slider(s, f, &label, e, sub).await,
-            Way::Choose(e) => self.set_choose(s, f, &label, e, sub).await,
-            Way::Dropdown(e) => self.set_dropdown(s, f, &label, e, sub).await,
-            Way::Picker(e, want) => self.set_picker(s, f, &label, e, want, sub).await,
+            Way::Toggle(e) => Box::pin(self.set_toggle(s, f, &label, e, sub)).await,
+            Way::Slider(e) => Box::pin(self.set_slider(s, f, &label, e, sub)).await,
+            Way::Choose(e) => Box::pin(self.set_choose(s, f, &label, e, sub)).await,
+            Way::Dropdown(e) => Box::pin(self.set_dropdown(s, f, &label, e, sub)).await,
+            Way::Picker(e, want) => Box::pin(self.set_picker(s, f, &label, e, want, sub)).await,
         }
     }
 
@@ -235,6 +247,9 @@ impl Actor {
         if let Some(inner) = text_entry_within(now, e.r#ref) {
             return Ok(Way::Text(inner));
         }
+        if let Some(inner) = control_within(now, &e) {
+            return self.way(_s, now, inner, value, label);
+        }
         if e.role == Role::Slider {
             return Ok(Way::Slider(e));
         }
@@ -244,7 +259,9 @@ impl Actor {
             return Ok(Way::Toggle(e));
         }
         let onoff = matches!(value, "on" | "off");
-        if matches!(e.role, Role::Tab | Role::MenuItem) || (onoff && e.role == Role::Cell) {
+        if matches!(e.role, Role::Tab | Role::MenuItem)
+            || (onoff && matches!(e.role, Role::Cell | Role::Button))
+        {
             return Ok(Way::Choose(e));
         }
         if e.role == Role::Menu {
@@ -437,7 +454,11 @@ impl Actor {
         }
         let (left, width) = (e.bounds.x, e.bounds.w);
         let y = e.bounds.y + e.bounds.h / 2.0;
-        let mut at = left + width / 2.0;
+        let mut at = if percent {
+            left + shown.clamp(0.0, 100.0) / 100.0 * width
+        } else {
+            left + width / 2.0
+        };
         let mut last: Option<ActionResult> = None;
         let slide = async |this: &mut Actor, s: &mut Session, to: f32, at: &mut f32| {
             let from = *at;
@@ -462,7 +483,12 @@ impl Actor {
                 .index_of(e.r#ref)
                 .and_then(|i| reading(&now.elements[i]));
             match read {
-                Some(read) => Ok((moved, read)),
+                Some(read) => {
+                    if read.1 {
+                        *at = left + read.0.clamp(0.0, 100.0) / 100.0 * width;
+                    }
+                    Ok((moved, read))
+                }
                 None => Err(Error::NotSet {
                     detail: format!("{label} left the screen when it was moved"),
                 }),
@@ -490,19 +516,27 @@ impl Actor {
         };
         let mut to = target;
         let mut got = (shown, percent);
-        for _ in 0..4 {
-            let (moved, read) =
-                slide(self, s, to.clamp(left + 1.0, left + width - 1.0), &mut at).await?;
+        let (low, high) = ends.unwrap_or((0.0, 100.0));
+        let want = match goal {
+            Goal::Share(p) | Goal::Number(p) => p,
+        };
+        // A UIKit thumb moves further than the finger, by as much as its track is shorter than the element (81% for
+        // 70% on the testbed's slider), so each correction uses what the drag before it moved.
+        let mut gain = (high - low) / width;
+        for _ in 0..6 {
+            let (from, before) = (at, got.0);
+            let to_now = to.clamp(left + 1.0, left + width - 1.0);
+            let (moved, read) = slide(self, s, to_now, &mut at).await?;
             last = Some(moved);
             got = read;
             if met(got.0, got.1) || matches!(goal, Goal::Share(_)) && !got.1 {
                 break;
             }
-            let (low, high) = ends.unwrap_or((0.0, 100.0));
-            let want = match goal {
-                Goal::Share(p) | Goal::Number(p) => p,
-            };
-            to += (want - got.0) / (high - low) * width;
+            let step = (got.0 - before) / (to_now - from);
+            if (to_now - from).abs() > 1.0 && step > 0.0 {
+                gain = step;
+            }
+            to = at + (want - got.0) / gain;
         }
         if !met(got.0, got.1) && !(matches!(goal, Goal::Share(_)) && !got.1) {
             return Err(Error::NotSet {
@@ -605,11 +639,18 @@ impl Actor {
         let i = match now.index_of(e.r#ref) {
             Some(i) => i,
             None => match s.resolve_read(&f.field, &now).ok().and_then(|r| r.element) {
-                Some(found) => now.index_of(found.r#ref).ok_or_else(unreachable_state)?,
+                Some(found) => {
+                    let found = control_within(&now, &found).unwrap_or(found);
+                    now.index_of(found.r#ref).ok_or_else(unreachable_state)?
+                }
                 None => return Ok(None),
             },
         };
-        Ok(check::read(&now, i, None).ok().and_then(|r| r.value))
+        let asked = match &f.field {
+            Target::Text { text, .. } => Some(text.as_str()),
+            _ => None,
+        };
+        Ok(check::read(&now, i, asked).ok().and_then(|r| r.value))
     }
 
     async fn set_dropdown(
@@ -704,17 +745,16 @@ impl Actor {
             };
             return Ok((result, None, Some(e.r#ref)));
         }
-        let picked = self
-            .act_now(
-                s,
-                sub(Action::Tap {
-                    target: Target::Ref { r#ref: e.r#ref },
-                    count: None,
-                    long: None,
-                    select: Some(f.value.clone()),
-                }),
-            )
-            .await?;
+        let picked = Box::pin(self.act_now(
+            s,
+            sub(Action::Tap {
+                target: Target::Ref { r#ref: e.r#ref },
+                count: None,
+                long: None,
+                select: Some(f.value.clone()),
+            }),
+        ))
+        .await?;
         let after = self.read_back(s, f, &e).await?;
         if let Some(shown) = after
             .as_deref()

@@ -46,6 +46,7 @@ struct N {
     at: [f32; 4],
     range: Option<(f32, f32, f32, &'static str)>,
     id: &'static str,
+    within: Option<&'static str>,
 }
 
 fn n(key: impl Into<String>, class: &'static str, at: [f32; 4]) -> N {
@@ -59,6 +60,7 @@ fn n(key: impl Into<String>, class: &'static str, at: [f32; 4]) -> N {
         at,
         range: None,
         id: "",
+        within: None,
     }
 }
 
@@ -79,6 +81,10 @@ impl N {
         self.id = id;
         self
     }
+    fn within(mut self, key: &'static str) -> N {
+        self.within = Some(key);
+        self
+    }
     fn on(self, on: bool) -> N {
         self.flags(if on { "cC" } else { "c" })
     }
@@ -90,7 +96,11 @@ fn drawn(nodes: &[N]) -> RawTree {
     ];
     for n in nodes {
         let [x, y, w, h] = n.at;
-        let mut one = json!({"p": 0, "w": 1, "cls": n.class, "b": [x, y, x + w, y + h], "f": format!("vVe{}", n.flags), "a": ["tap"]});
+        let p = n
+            .within
+            .and_then(|k| nodes.iter().position(|o| o.key == k))
+            .map_or(0, |i| i + 1);
+        let mut one = json!({"p": p, "w": 1, "cls": n.class, "b": [x, y, x + w, y + h], "f": format!("vVe{}", n.flags), "a": ["tap"]});
         if n.class == FIELD {
             one["desc"] = json!(n.label);
             one["text"] = json!(n.value);
@@ -136,6 +146,15 @@ struct Form {
     calendar: Option<(i32, u32, (i32, u32, u32))>,
     stubborn: Vec<&'static str>,
     refuses_text: bool,
+    /// A UIKit slider moves only under a drag that starts on its thumb, and its thumb moves further than the finger
+    /// (its track is shorter than the element); Android's jumps to the finger.
+    thumb_only: bool,
+    /// The date button sits in a row of the field's name, as an iOS form puts it (`cell "Date"`).
+    date_in_row: bool,
+    /// The billing period is an iOS segmented control: buttons, one of them selected.
+    segments: bool,
+    /// The plan is a SwiftUI menu in a form: a row "Plan" around a button "Plan, Free" that has no value.
+    menu_in_row: bool,
 }
 
 fn top(i: usize) -> f32 {
@@ -174,6 +193,10 @@ impl Form {
             calendar: None,
             stubborn: Vec::new(),
             refuses_text: false,
+            thumb_only: false,
+            date_in_row: false,
+            segments: false,
+            menu_in_row: false,
         }
     }
 
@@ -239,19 +262,29 @@ impl Form {
         brightness.range = Some((self.brightness, 0.0, 10.0, "int"));
         all.push(volume);
         all.push(brightness);
-        all.push(n("plan", SPINNER, row(6)).label("Plan").value(self.plan));
+        if self.menu_in_row {
+            all.push(n("plan_row", "android.widget.LinearLayout", row(6)).label("Plan"));
+            all.push(
+                n("plan", BUTTON, [200.0, top(6), 160.0, 50.0])
+                    .label(format!("Plan, {}", self.plan))
+                    .within("plan_row"),
+            );
+        } else {
+            all.push(n("plan", SPINNER, row(6)).label("Plan").value(self.plan));
+        }
         all.push(
             n("danger", SPINNER, row(7))
                 .label("Account")
                 .value(self.danger),
         );
+        let tab = if self.segments { BUTTON } else { TAB };
         all.push(
-            n("monthly", TAB, [0.0, top(8), 180.0, 50.0])
+            n("monthly", tab, [0.0, top(8), 180.0, 50.0])
                 .label("Monthly")
                 .flags(if self.yearly { "" } else { "s" }),
         );
         all.push(
-            n("yearly", TAB, [180.0, top(8), 180.0, 50.0])
+            n("yearly", tab, [180.0, top(8), 180.0, 50.0])
                 .label("Yearly")
                 .flags(if self.yearly { "s" } else { "" }),
         );
@@ -266,11 +299,18 @@ impl Form {
                 .on(self.text_me),
         );
         let (y, m, d) = self.date;
-        all.push(
-            n("date", BUTTON, row(10))
-                .label("Date")
-                .value(format!("{d} {} {y}", MONTHS[m as usize - 1])),
-        );
+        let shown = format!("{d} {} {y}", MONTHS[m as usize - 1]);
+        if self.date_in_row {
+            all.push(n("date_row", "android.widget.LinearLayout", row(10)).label("Date"));
+            all.push(
+                n("date", BUTTON, [240.0, top(10), 120.0, 50.0])
+                    .label("Date Picker")
+                    .value(shown)
+                    .within("date_row"),
+            );
+        } else {
+            all.push(n("date", BUTTON, row(10)).label("Date").value(shown));
+        }
         if let Some(menu) = self.open {
             let (from, options): (usize, &[&str]) = match menu {
                 "plan" => (6, &PLANS),
@@ -346,8 +386,20 @@ impl Form {
         }
     }
 
-    fn slide(&mut self, key: &str, at: Point) {
-        let share = (at.x / 360.0).clamp(0.0, 1.0);
+    fn slide(&mut self, key: &str, from: Point, at: Point) {
+        let thumb = 360.0
+            * match key {
+                "volume" => self.volume / 100.0,
+                _ => self.brightness / 10.0,
+            };
+        if self.thumb_only && (from.x - thumb).abs() > 20.0 {
+            return;
+        }
+        let share = if self.thumb_only {
+            ((self.volume / 100.0 * 360.0 + 1.3 * (at.x - from.x)) / 360.0).clamp(0.0, 1.0)
+        } else {
+            (at.x / 360.0).clamp(0.0, 1.0)
+        };
         match key {
             "volume" => self.volume = (share * 100.0).round(),
             _ => self.brightness = (share * 10.0).round(),
@@ -381,7 +433,7 @@ fn rig(form: Form) -> Rig {
     let (f, log) = (form.clone(), taps.clone());
     fake.on_gesture(move |g| {
         let path = g.fingers.first()?;
-        let to = path.last()?.at;
+        let (from, to) = (path.first()?.at, path.last()?.at);
         let mut form = f.lock().unwrap();
         let hit = form
             .draw()
@@ -395,7 +447,7 @@ fn rig(form: Form) -> Rig {
         match hit {
             Some(key) if key == "volume" || key == "brightness" => {
                 log.lock().unwrap().push(format!("slide {key}"));
-                form.slide(&key, to);
+                form.slide(&key, from, to);
             }
             Some(key) => {
                 log.lock().unwrap().push(key.clone());
@@ -660,6 +712,58 @@ async fn a_slider_is_dragged_to_a_share_of_its_track_and_read_back() {
         "{again}"
     );
     assert_eq!(rig.inputs(), before);
+}
+
+#[tokio::test]
+async fn a_slider_that_moves_only_under_its_thumb_is_dragged_from_where_its_value_puts_the_thumb() {
+    let mut form = Form::new();
+    form.thumb_only = true;
+    let rig = rig(form);
+    let r = rig.set(&[("Volume", "70%")]).await.unwrap();
+    assert_eq!(r["fields"], json!([line("Volume", "70%")]), "{r}");
+    assert_eq!(rig.form.lock().unwrap().volume, 70.0);
+}
+
+#[tokio::test]
+async fn a_menu_that_names_its_value_after_its_label_is_chosen_and_read_back() {
+    let mut form = Form::new();
+    form.menu_in_row = true;
+    let rig = rig(form);
+    let r = rig.set(&[("Plan", "Pro")]).await.unwrap();
+    assert_eq!(r["fields"], json!([line("Plan", "Pro")]), "{r}");
+    let before = rig.inputs();
+    let again = rig.set(&[("Plan", "Pro")]).await.unwrap();
+    assert_eq!(again["fields"], json!([already("Plan", "Pro")]), "{again}");
+    assert_eq!(rig.inputs(), before);
+}
+
+#[tokio::test]
+async fn a_segment_is_chosen_with_on_and_left_alone_when_it_is() {
+    let mut form = Form::new();
+    form.segments = true;
+    let rig = rig(form);
+    let r = rig.set(&[("Yearly", "on")]).await.unwrap();
+    assert_eq!(r["fields"], json!([line("Yearly", "on")]), "{r}");
+    assert!(rig.form.lock().unwrap().yearly);
+    let before = rig.inputs();
+    rig.set(&[("Yearly", "on")]).await.unwrap();
+    assert_eq!(rig.inputs(), before);
+}
+
+#[tokio::test]
+async fn a_row_named_for_the_field_is_set_through_the_one_control_inside_it() {
+    let mut form = Form::new();
+    form.date_in_row = true;
+    let rig = rig(form);
+    let r = rig.set(&[("Date", "2026-12-18")]).await;
+    assert!(r.is_ok(), "{r:?} {:?}", rig.taps());
+    assert_eq!(rig.form.lock().unwrap().date, (2026, 12, 18));
+    assert_eq!(
+        rig.taps().first().map(String::as_str),
+        Some("date"),
+        "{:?}",
+        rig.taps()
+    );
 }
 
 #[tokio::test]

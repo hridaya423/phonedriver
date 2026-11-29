@@ -21,9 +21,21 @@ enum Tab: String, CaseIterable, Identifiable {
     }
 }
 
+/// Screens with no tab, opened with `-tab <name>` at launch.
+enum Extra: String {
+    case pickers, form
+
+    @ViewBuilder var screen: some View {
+        switch self {
+        case .pickers: PickersScreen()
+        case .form: FormScreen()
+        }
+    }
+}
+
 final class AppModel: ObservableObject {
     @Published private(set) var tab: Tab = .taps
-    @Published var pickers = false
+    @Published var extra: Extra?
 
     func select(_ tab: Tab) {
         self.tab = tab
@@ -36,8 +48,8 @@ struct RootView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if model.pickers {
-                PickersScreen().frame(maxWidth: .infinity, maxHeight: .infinity)
+            if let extra = model.extra {
+                extra.screen.frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 screen.frame(maxWidth: .infinity, maxHeight: .infinity)
             }

@@ -1024,6 +1024,31 @@ impl Actor {
     /// it counted as one month back and took the year to 2030 for 2031-12-31, which was confirmed and logged by
     /// the app (API 37 emulator, first live run). So a column that is off is set again, round after round, until
     /// a read shows the whole date.
+    /// A wheel is stepped by touches a row above and below its middle. With a text field's keyboard still up (a
+    /// `set` that typed a name first), those touches landed on the keyboard's keys and its suggestions and typed into
+    /// the field (iPhone 17 Simulator, 2026-11-29), so a keyboard over a wheel is hidden first.
+    async fn keyboard_off_wheels(
+        &mut self,
+        s: &mut Session,
+        scope: Option<Rect>,
+    ) -> Result<(), Error> {
+        let now = self.fresh(s).await?;
+        let Some(k) = now.header.keyboard else {
+            return Ok(());
+        };
+        if !wheels(&now, scope)
+            .iter()
+            .any(|w| w.bounds.y + w.bounds.h > k.y)
+        {
+            return Ok(());
+        }
+        let started = self.begin_action();
+        self.device()?.hide_keyboard().await?;
+        self.settle_probing(Config::action(), started, false, None)
+            .await;
+        Ok(())
+    }
+
     async fn wheel_date(
         &mut self,
         s: &mut Session,
@@ -1032,6 +1057,7 @@ impl Actor {
         scope: Option<Rect>,
         sub: &impl Fn(Action) -> ActParams,
     ) -> Result<(), Error> {
+        Box::pin(self.keyboard_off_wheels(s, scope)).await?;
         #[derive(Clone, Copy, PartialEq)]
         enum Part {
             Month,
@@ -1185,6 +1211,7 @@ impl Actor {
         scope: Option<Rect>,
         sub: &impl Fn(Action) -> ActParams,
     ) -> Result<(), Error> {
+        Box::pin(self.keyboard_off_wheels(s, scope)).await?;
         let mut shows: String;
         let (mut round, mut left) = (0, None);
         let mut last: Option<((Ref, bool, Point), String, bool)> = None;

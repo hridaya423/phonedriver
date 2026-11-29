@@ -2889,6 +2889,8 @@ See D165: the step is saved and replayed as `wait human`; no terminal stops the 
 
 **Evidence.** `progress.md`, 2026-11-28.
 
+**Amended by D187** (2026-11-29): run on the iOS Simulator; a slider, a segment, a menu and a compact date picker are set there, a date wheel is not yet.
+
 ## D149. A `set` is saved as one step, and a replay of it is one that may find nothing to do (2026-11-28)
 
 **Question.** `save` writes what a session did as steps, and `replay` runs them again, with `{{blanks}}` filled (D98) and a typed secret read from a variable (D98, D105). A `set` is one action with several fields, some of which may be secret. How is it kept and run?
@@ -2978,3 +2980,33 @@ The model never sees what the page showed: after an allow the reply is the tap's
 
 **Reopen if.** A client that declares elicitation and hides it is common enough to ask both places.
 
+
+## D186. A tap through simio holds the finger down 30 ms, so a switch takes it (2026-11-29)
+
+**Question.** `tap "Dark theme"` on the iOS testbed answered `no change after 502ms` and the switch stayed off, by text and by ref, with the runner forced and without it. Where does the tap go wrong?
+
+**Choice.** A path whose points all share one time (a tap) is sent to simio with its lift 30 ms after its press, `touch::TAP_HOLD_MS`, the hold the CoreDevice tier already used. Longer paths are sent as they are.
+
+**Why.** The tap landed where it should. Both trees give the switch the control's own frame, 325,235 63x28 on the iPhone 17 Simulator (the runner's from the inner `XCUIElementTypeSwitch`, simio's from 63 by 28 around the activation point), and the testbed logged the touch at 356.7,249, the control's centre. What was wrong was its length: simio sent the press and the lift back to back, and the testbed's `touch` lines put them 0.1 ms apart (`uptime` 118598.729327 and 118598.729430). A button takes such a touch; a `UISwitch` does not. A gesture held 30 ms at the same point toggled it at once, and 100 ms did too. Both paths missed for the same reason because the forced runner still sends one finger's touches through simio (D93); the runner reads the tree.
+
+**Evidence.** `simio::tests::a_tap_holds_the_finger_down_long_enough_for_a_switch_to_take_it` failed (`left: Number(0)`, `right: Number(30)`) and passes. iPhone 17 Simulator, iOS 26.5, a debug build: 20 of 20 `tap "Dark theme"` and 20 of 20 `tap @e2` toggled with simio reading the tree, and 20 of 20 each with `PHONEDRIVER_SIM_RUNNER=1`; every reply said `~ @e2 switch "Dark theme" off → on` or `on → off`, and the testbed's log held 20 `toggle` lines per run. In Settings, Keyboards, `tap "Auto-Capitalisation"` said `on → off` and a second tap `off → on`.
+
+**Limits.** A tap the runner plays through XCTest (several fingers, a turned app, a point under a notification banner, or a Simulator where simio could not start) was not tried on a switch. Each tap on a Simulator now takes 30 ms longer.
+
+## D187. `set` on iOS: a form row's one control, a segment, a slider under its thumb, and a menu named `Size, Medium` (2026-11-29)
+
+**Question.** D147 and D148 were proven on Android only. Does `set` fill an iOS form?
+
+**What the run found** (the testbed's new `form` screen, `testbeds/ios/Testbed/Form.swift`: a text field, a `Toggle`, a `Slider`, a segmented `Picker`, a menu `Picker`, a compact `DatePicker` and a wheel `DatePicker`, each logging `{"ev":"form","field":...,"value":...}`; iPhone 17 Simulator, iOS 26.5). Before the fixes only the text field and the switch were set. Each fix below was written after the failure it names:
+- **The translator's tree** (D156) left out the segmented control's segments, gave each date wheel its row on a looping wheel as its value (`5005` for day 15, `4992` for January, `2025` for 2026) and a slider's value as a fraction (`0.3`). A segmented control with no segments and any picker wheel now leave the screen to the runner; a slider's fraction shows as the runner's `30%`.
+- **The runner's tree** gives a form's slider no action, and the pruning folded it into its unlabeled row: the snapshot said `cell "Volume"` with no slider. A slider is no longer folded into a row, and a row that holds only a slider is dropped.
+- **A form row is named for its field and holds the control.** `set Date=...` matched `cell "Date"`, opened nothing, and the picker code went on to the wheels further down. A row (cell, group or button) with no value whose one child is a button is now set through that button.
+- **A menu `Picker`** is a button `Size, Medium` as wide as its row that opens only under `Medium`. A tap at its centre did nothing. The button takes the bounds of the text that shows its value (runner) or bounds around the translator's activation point (simio), as a switch row takes its switch's (D186). Its value is read as the text after its name: `check` now trims a comma, which is how iOS joins a name and a value.
+- **A segment** is a button that is `selected`. `Pro=on` took it for a dropdown, tapped it and looked for an option named `on`. A button given `on` or `off` is now chosen as a tab is.
+- **A UIKit slider** moves only under a drag that starts on its thumb, and its thumb moves further than the finger (81% for a drag aimed at 70%). The drag now starts where the value puts the thumb, starts again there after each read, and each correction uses how far the drag before it moved the value.
+- **A keyboard over a wheel.** With the keyboard still up from `Name`, the touches that step a wheel landed on the keyboard's keys and its suggestions and typed into `Name`. The keyboard is hidden first when it covers a wheel.
+- **The daemon's stack.** A debug build's daemon overflowed tokio's 2 MiB worker stack on `set Date=...`; its workers now have 16 MiB, as the CLI's main thread has.
+
+**Evidence.** Fake-device tests in `--test all -- set::` (a thumb-only slider with a 1.3x thumb, a row around the date button, segments as buttons, a menu named `Plan, Free`), `simtree` and `map` unit tests, and `ios_fixture::a_slider_in_a_form_row_is_kept_with_its_value` on the runner's saved tree of the form. Live (debug build): one `set` of `Name=Ada Lovelace`, `Email me=on`, `Volume=70`, `Pro=on`, `Size=Large`, `Date=2026-03-09` answered `✓` for each, and the testbed logged one `form` line for each (`volume` 70, `plan` Pro, `size` Large, `date` 2026-03-09); the same `set` again answered `=` for each with no touch on those six; `set Name=Grace "Email me=off" Colour=Blue Size=Small` stopped at field 3 with `no element matches "Colour"`, `not tried: "Size"`, after setting the first two.
+
+**Limits.** A date wheel (`Birthday=1990-05-01`) is not set: the run took 114 to 120 s and ended `the date wheels show 2026-01-15 and did not take the date`, and one of its steps landed on the testbed's tab bar. This is owed. A segmented control is set by its segment's name (`Pro=on`): SwiftUI gives the control no label, so `Plan=Pro` finds nothing. The slider took one to seven drags. A form with a wheel or a segmented control is read by the runner, which starts on that screen.
