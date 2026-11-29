@@ -278,6 +278,7 @@ impl CoreDevice {
         .union(Capabilities::APPS)
         .union(Capabilities::LAUNCH)
         .union(Capabilities::TREE)
+        .union(Capabilities::LIVE_TREE)
         .union(Capabilities::FOREGROUND);
 
     /// Opens the tunnel, starts the stream and connects the services. The work runs on a blocking thread under

@@ -136,7 +136,16 @@ impl Actor {
             None => (self.device()?.tree().await?, false, None),
         };
         self.lap("tree", t);
-        let agreed = ready || (agreed && !tree.loading() && !tree.web_view_pending());
+        // A live tree read begun after the frames went still is of the still screen, unless it still shows the screen
+        // from before the action: on the test iPhone (iOS 27.0.1) a read after `press home` could give the app that
+        // had left.
+        let still = matches!(st, State::Done { settled: true, .. }) && self.live_tree() && {
+            let now = self.build(s, &tree, None);
+            s.last
+                .as_ref()
+                .is_some_and(|prev| shows_a_change(prev, &now))
+        };
+        let agreed = ready || ((agreed || still) && !tree.loading() && !tree.web_view_pending());
         if !agreed
             && (matches!(st, State::Done { changed: true, .. })
                 || verify.is_some()
@@ -330,5 +339,12 @@ impl Actor {
             dismissed: Vec::new(),
             observation,
         })
+    }
+}
+
+fn shows_a_change(prev: &Rendered, now: &Rendered) -> bool {
+    match diff(prev, now) {
+        DiffOrFull::Full => true,
+        DiffOrFull::Diff(changes) => !changes.is_empty(),
     }
 }
