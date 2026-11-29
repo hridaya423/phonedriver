@@ -15,13 +15,17 @@ use super::actor::Held;
 use super::rpc::RpcError;
 use super::{Daemon, DeviceSource};
 
-/// How far back the ring reaches. Video reaches further, to the keyframe the oldest kept picture decodes from.
+/// How far back the ring's video, frame measurements and the screens calls left reach. Video reaches further, to the
+/// keyframe the oldest kept picture decodes from.
 pub const SPAN: Duration = Duration::from_secs(30);
+/// How far back the calls' words reach (D268). A call without its screen holds about 2 KB, so the most calls cost
+/// about 2 MB; with the screen it left, one held 8.5 to 16 KB on the testbed's screens of 14 to 31 elements.
+pub const CALL_SPAN: Duration = Duration::from_secs(600);
 /// The most video bytes kept per device. The agent's encoder is capped at 8 Mbit/s with a keyframe at least every
 /// 10 s, so 40 s of a screen that never stops moving is 40 MB; past this the oldest keyframe group goes.
 pub const VIDEO_BYTES: usize = 48 << 20;
 /// The most calls kept per device, whatever their age.
-pub const CALLS: usize = 300;
+pub const CALLS: usize = 1000;
 /// The most frame measurements kept per device: 30 s at 60 frames a second, with room.
 const FRAMES: usize = 4096;
 
@@ -36,6 +40,12 @@ struct Kept {
     calls: VecDeque<Kept1>,
     frames: VecDeque<(Instant, f32)>,
     clock: Option<watch::Receiver<Option<ClockSample>>>,
+    /// The calls at the front that no longer hold the elements of the screen they left. The last call keeps them, so
+    /// the screen at the end is always known.
+    bare: usize,
+    /// The calls on this device that are no longer kept, and when the first call on it began.
+    earlier: u64,
+    first: Option<Instant>,
 }
 
 struct Kept1 {
@@ -107,8 +117,9 @@ impl Ring {
 
     pub fn call(&self, began: Instant, ended: Instant, call: Value, secrets: Vec<String>) {
         let mut k = self.kept();
+        k.first.get_or_insert(began);
         if k.calls.len() == CALLS {
-            k.calls.pop_front();
+            k.drop_call();
         }
         k.calls.push_back(Kept1 {
             began,
@@ -178,6 +189,8 @@ impl Ring {
         super::secrets::hide_value(&mut calls, &secrets);
         json!({
             "now": wall,
+            "earlier": k.earlier,
+            "since": k.first.map(ms),
             "calls": calls,
             "frames": frames,
             "video": if units.is_empty() { Value::Null } else {
@@ -237,11 +250,20 @@ fn left(at: &[u64], timed: bool, until: Option<u64>, ended: u64) -> Option<Value
 
 impl Kept {
     fn trim(&mut self, now: Instant) {
+        if let Some(cutoff) = now.checked_sub(CALL_SPAN) {
+            while self.calls.front().is_some_and(|c| c.ended < cutoff) {
+                self.drop_call();
+            }
+        }
         let Some(cutoff) = now.checked_sub(SPAN) else {
             return;
         };
-        while self.calls.front().is_some_and(|c| c.ended < cutoff) {
-            self.calls.pop_front();
+        while self.bare + 1 < self.calls.len() && self.calls[self.bare].ended < cutoff {
+            let call = &mut self.calls[self.bare].call;
+            if let Some(screen) = call.get_mut("screen").and_then(Value::as_object_mut) {
+                screen.remove("elements");
+            }
+            self.bare += 1;
         }
         while self.frames.front().is_some_and(|(t, _)| *t < cutoff) {
             self.frames.pop_front();
@@ -259,6 +281,13 @@ impl Kept {
             while self.units.front().is_some_and(|(_, u)| !u.keyframe) {
                 self.drop_front();
             }
+        }
+    }
+
+    fn drop_call(&mut self) {
+        if self.calls.pop_front().is_some() {
+            self.earlier += 1;
+            self.bare = self.bare.saturating_sub(1);
         }
     }
 
@@ -591,7 +620,7 @@ mod tests {
     }
 
     #[test]
-    fn calls_and_frames_older_than_the_span_go() {
+    fn frames_older_than_the_span_go_and_calls_older_than_ten_minutes() {
         let ring = Ring::default();
         let t0 = Instant::now();
         let s = |n: u64| t0 + Duration::from_secs(n);
@@ -599,10 +628,70 @@ mod tests {
         ring.frame_at(500.0, s(1));
         ring.call(s(20), s(21), json!({"n": 2}), Vec::new());
         ring.frame_at(9000.0, s(32));
+        ring.call(s(602), s(603), json!({"n": 3}), Vec::new());
+        assert_eq!(ring.export(None)["earlier"], 1);
         let k = ring.kept();
-        assert_eq!(k.calls.len(), 1);
+        assert_eq!(k.calls.len(), 2);
         assert_eq!(k.calls[0].call["n"], 2);
-        assert_eq!(k.frames.len(), 1);
+        assert_eq!(k.frames.len(), 0);
+    }
+
+    fn pictured(i: u64) -> Value {
+        json!({"n": i, "what": format!("tap \"{i}\""), "lines": [format!("tapped {i}")],
+               "screen": {"w": 360, "h": 800, "elements": [{"ref": "e1", "b": [0, 0, 1, 1], "line": "x"}],
+                          "app": {"id": "com.example"}}})
+    }
+
+    #[test]
+    fn a_session_of_40_calls_over_90_s_keeps_every_calls_words_and_the_screens_of_the_last_30_s() {
+        let ring = Ring::default();
+        let now = Instant::now();
+        for i in 0..40u64 {
+            let ended = now - Duration::from_millis(90_000 - i * 2_250);
+            ring.call(
+                ended - Duration::from_millis(500),
+                ended,
+                pictured(i),
+                Vec::new(),
+            );
+        }
+        let out = ring.export(None);
+        let calls = out["calls"].as_array().unwrap();
+        assert_eq!(calls.len(), 40, "{out}");
+        assert!(
+            calls
+                .iter()
+                .all(|c| c["lines"][0].is_string() && c["screen"]["app"]["id"] == "com.example")
+        );
+        let screens: Vec<u64> = calls
+            .iter()
+            .filter(|c| c["screen"]["elements"].is_array())
+            .map(|c| c["n"].as_u64().unwrap())
+            .collect();
+        assert_eq!(screens, (27..40).collect::<Vec<_>>());
+        assert_eq!(out["earlier"], 0);
+        assert_eq!(out["since"], calls[0]["t0"]);
+    }
+
+    #[test]
+    fn calls_past_the_most_kept_are_counted_with_when_the_session_began() {
+        let ring = Ring::default();
+        let now = Instant::now();
+        for i in 0..1040u64 {
+            let ended = now - Duration::from_millis(60_000 - i * 50);
+            ring.call(
+                ended - Duration::from_millis(20),
+                ended,
+                pictured(i),
+                Vec::new(),
+            );
+        }
+        let out = ring.export(None);
+        let calls = out["calls"].as_array().unwrap();
+        assert_eq!(calls.len(), 1000);
+        assert_eq!(calls[0]["n"], 40);
+        assert_eq!(out["earlier"], 40);
+        assert!(out["since"].as_u64().unwrap() + 1_900 < calls[0]["t0"].as_u64().unwrap());
     }
 
     #[test]

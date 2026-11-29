@@ -116,6 +116,16 @@ pub fn report(d: &Value) -> String {
             clock(last["t1"].as_u64().unwrap_or(0))
         ));
     }
+    if let (Some(n), Some(since)) = (
+        d["earlier"].as_u64().filter(|n| *n > 0),
+        d["since"].as_u64(),
+    ) {
+        out.push_str(&format!(
+            "Not shown: the {n} {} on this device before step 1, from {} UTC; step 1 is not where it began.\n",
+            if n == 1 { "call" } else { "calls" },
+            clock(since)
+        ));
+    }
     out.push_str("\nSteps (phonedriver calls and what each replied):\n");
     let mut n = 0;
     for call in c
@@ -249,6 +259,16 @@ mod tests {
         assert!(text.contains("1. tap \"Create account\"\n   → tapped @e6 \"Create account\" · no change after 500ms\n     ~ @e5 checkbox \"I accept\" off → on\n2. tap \"Boom\""), "{text}");
         assert!(text.contains("   ✕ dev.phonedriver.testbed crashed: java.lang.IllegalStateException: planted at Buggy.boom"), "{text}");
         assert!(!text.contains("1. snapshot"), "{text}");
+    }
+
+    #[test]
+    fn the_report_says_how_many_calls_before_step_1_it_does_not_hold() {
+        let mut d = kept();
+        d["earlier"] = json!(12);
+        d["since"] = json!(1_764_425_400_000u64);
+        assert!(report(&d).contains("When: 2025-11-29, 14:12:03 to 14:12:33 UTC\nNot shown: the 12 calls on this device before step 1, from 14:10:00 UTC; step 1 is not where it began.\n\nSteps"), "{}", report(&d));
+        d["earlier"] = json!(0);
+        assert!(!report(&d).contains("Not shown"));
     }
 
     #[test]

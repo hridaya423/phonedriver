@@ -4192,3 +4192,18 @@ Amends D238 and D240.
 **Evidence.** Red first: `touch::the_backspace_that_empties_a_field_before_typing_has_a_key` (`left: None, right: Some((42, false))`), `daemon::the_tap_that_puts_the_caret_at_the_end_misses_a_button_inside_the_field` (`Point { x: 311.0, y: 130.0 }` on a button at 315 to 333), and `rax::tests::a_value_comes_from_its_description_then_itself_then_the_identifier_and_a_placeholder_is_none` (`left: (Some("Search"), "Search")`); all green with the changes. On the phone, taps at x 343 and 310 started dictation and one at 297 did not (screenshots looked at). With the new build, from Settings: the snapshot printed `searchbox hint "Search"`; `type wifi --into @e10` answered `ok typed into @e10 · verified` with `searchbox "wifi" focused`; `type bluetooth --into @e10` on that text answered `verified` with `"bluetooth"`; `clipboard` read back empty, as it was before.
 
 **Limits.** `type wifi --into @e10 --mode keys` over `bluetooth` emptied the field and typed the keys, and iOS capitalized the first one: the reply said `NOT verified: @e10 shows "Wifi"` with the hint that the field may reformat what it receives, which is what happened. A field whose real text equals its placeholder reads as empty, and `--into` then pastes after that text instead of replacing it. The 22 points are Apple's guideline and were seen on this one button; a control that takes touches further out is still hit.
+
+## D268. A `why` file keeps ten minutes of calls and says what came before its first step (2026-11-29)
+
+**Question.** D242's second reader could not state the ignored tap's condition: the run took 40 s, and the 30 s ring had dropped the rejected tap that came first. The file did not say anything was missing, so the reader wrote steps that started in the middle as if they were the start. What should a file hold, and say, about what came before it?
+
+**Measured.** One kept call with the screen it left, the structure of the calls in the second pass's files (32 bytes per JSON value, string bytes, map entries): 8.5 KB median on the testbed's 14-element screens, 16 KB on its 31-element ones; a 150-element screen would be about 75 KB. Without the screen's elements a call is about 2 KB. The words are cheap and the screen is not.
+
+**Choice.**
+- The ring keeps each call's words (what, its reply's lines, its changes, crash, settle) for 10 minutes, at most 1,000 calls: about 2 MB at the most. The elements of the screen a call left are kept for 30 s, as the video is, except the last call's, so the screen at the end is always known; a call keeps its screen's app and alerts, which name the app under test and a "keeps stopping" dialog.
+- The ring counts the calls on the device it no longer keeps and remembers when the first one began. The text's head and the page's say so when any are missing: `Not shown: the 12 calls on this device before step 1, from 14:10:00 UTC; step 1 is not where it began.`
+- A step older than the video shows its words and the page's no-picture line (D221). The kept calls carry their secrets as before, so a call kept longer is masked as before.
+
+**Evidence.** `--lib why`: `a_session_of_40_calls_over_90_s_keeps_every_calls_words_and_the_screens_of_the_last_30_s`, `calls_past_the_most_kept_are_counted_with_when_the_session_began`, `frames_older_than_the_span_go_and_calls_older_than_ten_minutes` and `the_report_says_how_many_calls_before_step_1_it_does_not_hold` failed on the old ring (4 failed) and pass. `verify-secrets`: 3,000 cases passed; B1 and a break of the ring's own mask failed as they should.
+
+**Limits.** A call older than 30 s has no element boxes on the page. The memory figure is computed from the calls' structure, not read from a heap profile.

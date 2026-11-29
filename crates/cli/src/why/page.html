@@ -328,9 +328,10 @@ function trouble(c) {
   const hung = alerts.find((t) => /isn't responding|keeps stopping|has stopped/.test(t));
   return hung ? { head: hung, detail: "a system dialog over the app" } : null;
 }
+function drawn(s) { return s && s.elements ? s : null; }
 function sawOf(i) {
-  for (let j = i - 1; j >= 0; j--) if (calls[j].screen) return calls[j].screen;
-  return calls[i] && calls[i].screen;
+  for (let j = i - 1; j >= 0; j--) if (drawn(calls[j].screen)) return calls[j].screen;
+  return calls[i] && drawn(calls[i].screen);
 }
 function touchesOf(c) {
   if (c.at) return [c.at];
@@ -517,7 +518,7 @@ function show(t, final) {
 function wire() {
   glass.dataset.wire = "";
   const c = callAt(at);
-  const s = c >= 0 ? calls[c].screen || sawOf(c) : null;
+  const s = c >= 0 ? drawn(calls[c].screen) || sawOf(c) : null;
   const cv = $("wire");
   const [g, w, h] = sized(cv);
   g.fillStyle = "#101012"; g.fillRect(0, 0, w, h);
@@ -544,7 +545,7 @@ function callAt(t) {
 function draw(i) {
   const c = calls[i];
   const saw = sawOf(i);
-  const s = c.screen || saw;
+  const s = drawn(c.screen) || saw;
   if (s) document.documentElement.style.setProperty("--aspect", (s.w / s.h).toFixed(4));
   let svg = "";
   if (s) {
