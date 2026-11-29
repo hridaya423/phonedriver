@@ -4,6 +4,7 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 ## Unreleased
 
+- **A sheet that opens up to a second after a Simulator tap is in the reply** (D246): a tap that drew only its press watches the screen up to 1 s more for a change. A sheet that rose 1 s after its button's tap was answered `no change` 10 of 10 before, and is in the reply 10 of 10 now. A press that nothing follows says `no change: the app drew the press and nothing after it`.
 - **Face ID's prompt on a Simulator is read** (D250): the Simulator's own accessibility read showed only the status bar while the prompt was up, so `Face Not Recognised` and its buttons were missing from the screen. Such a screen is now read through XCTest, which shows the prompt.
 - **The hint about touches that may not arrive names the Simulator** (D249): it says `run \`phonedriver doctor --device sim:<udid>\` to check`, since a plain `doctor` does not probe a Simulator that the agent's own session holds and answered `not probed`.
 - **`doctor` checks that a touch reaches each Simulator it probes** (D246): it swipes down on the home screen, which opens Spotlight, then puts back the app that was in front. When nothing opens it says the touches are not arriving and to shut the Simulator down and boot it, and in a terminal it offers to.

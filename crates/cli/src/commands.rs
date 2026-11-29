@@ -5380,7 +5380,7 @@ mod tests {
                 true,
                 r#"tapped @e2 "Dead""#,
                 json!({"reason": "pressed"}),
-                r#"ok tapped @e2 "Dead" · no change: the app drew the press and did nothing more"#,
+                r#"ok tapped @e2 "Dead" · no change: the app drew the press and nothing after it"#,
             ),
             (
                 false,

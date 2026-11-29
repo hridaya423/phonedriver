@@ -523,14 +523,29 @@ impl Actor {
                 if !p.settle {
                     return Ok(landed(r));
                 }
-                if !ripple_only {
-                    return self.explain(s, landed(r), at, target).await;
-                }
                 // MagicOS Settings draws the button's ripple, goes quiet for longer than the quiet window, and only
-                // then starts the next page (Honor X8: the ripple and `no element changed`, then the page).
+                // then starts the next page (Honor X8: the ripple and `no element changed`, then the page). A
+                // Simulator's button draws a press too small to count as a change, and its app may open a sheet
+                // after the quiet window (D246).
+                let device = self.device()?;
+                let wait = if device.info().id.starts_with("sim:") && device.frames_follow() {
+                    PRESSED_LATE_WAIT
+                } else {
+                    LATE_PAGE_WAIT
+                };
+                let r = if ripple_only {
+                    r
+                } else {
+                    let r = self.explain(s, landed(r), at, target).await?;
+                    if wait != PRESSED_LATE_WAIT || r.nochange != Some(nochange::NoChange::Pressed)
+                    {
+                        return Ok(r);
+                    }
+                    r
+                };
                 let again = self.now();
                 let late = Config {
-                    expect_change: Some(LATE_PAGE_WAIT),
+                    expect_change: Some(wait),
                     ..cfg
                 };
                 let (st, probe) = self.settle_probing(late, again, true, None).await;
@@ -550,7 +565,19 @@ impl Actor {
                         let r = self.report(s, st, probe, summary, None, None, None).await?;
                         self.explain(s, landed(r), at, target).await
                     }
-                    _ => self.explain(s, landed(r), at, target).await,
+                    st => {
+                        let mut r = r;
+                        if let State::Done { elapsed, .. } = st
+                            && wait == PRESSED_LATE_WAIT
+                        {
+                            r.settle_ms += elapsed.as_millis() as u32;
+                        }
+                        if ripple_only {
+                            self.explain(s, landed(r), at, target).await
+                        } else {
+                            Ok(r)
+                        }
+                    }
                 }
             }
             Action::Swipe {

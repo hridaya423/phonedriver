@@ -5279,3 +5279,11 @@ phonedriver 0.1.8
 - **Changed**: `simtree::translate` refuses SpringBoard with nothing below the top 60 points (`STATUS_BAR_BOTTOM`); the live test connects its own device (`connect()`), since a refusal hands a device to the runner for good.
 - **Red** (`run-deadtaps-f2-red.log`): `springboard_with_nothing_below_its_status_bar_is_left_to_the_runner` `left: None`. **Green** (`-f2-green.log`): `simtree::` 14 passed; the live test 5 of 5 passed.
 - **Suite** (`run-deadtaps-f2-suite2.log`): `device_live::` 22 passed, 1 failed, `back_without_a_back_button_swipes_from_the_left_edge` (`device_live.rs:415`, failed before). With the shared device the Face ID handover had moved every later test to the runner; now only the test's own device hands over, and the shared one hands over later for D187's `an element is cut off by the screen's edge`.
+
+## 2026-11-29: `deadtaps` follow-up 3, a sheet that rises after the reply (issue #74, D246 amended)
+
+- **Testbed**: `testbeds/ios/Testbed/Sheets.swift`, `-tab sheets`: `Sheet 0/300/600/1000` (system `.sheet`), `Panel 300/600/1000` (slides up), `Nothing`. Installed on `pd-v2-deadtaps-d` only.
+- **Before** (`run-deadtaps-f3-before.log`, `.context/v2/deadtaps/sheets.py`, 10 taps each, a fresh launch before each): 0, 300, 600 ms caught 10 of 10 (replies 943 to 1,363 ms); 1000 ms missed 10 of 10 for both kinds (replies at 260 to 282 ms, `no change: the app drew the press and did nothing more`, the snapshot 1.5 s later showed the sheet). `Nothing`, 20 taps: median 961 ms.
+- **Changed**: `PRESSED_LATE_WAIT` (actor.rs) and the tap's late wait in act.rs (one block: a Simulator's `pressed` tap takes the ripple path's second settle with 1000 ms, and `settle_ms` counts the time watched); `NoChange::Pressed`'s words.
+- **Red** (`run-deadtaps-f3-red.log`): `nochange::on_a_simulator_a_sheet_that_rises_a_second_after_the_press_is_in_the_reply` FAILED; `commands::tests::an_unchanged_tap_with_a_reason...` on the old words. **Green** (`-f3-green2.log`): `nochange:: deadtaps::` 18 passed; `commands::tests` 43 passed.
+- **After** (`run-deadtaps-f3-after.log`): Sheet 0/300/600/1000 and Panel 300/600 in the reply 10 of 10; Panel 1000 9 of 10, and in the tenth round the panel was in neither the reply nor the snapshot after it. `Nothing`: median 1,366 ms (+405 ms).
