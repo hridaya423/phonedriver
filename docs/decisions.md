@@ -3033,3 +3033,26 @@ The touches: a tap's end event carries `at` (D167); a swipe and a drag now also 
 **Limits.** Kept calls end with the daemon. A call still running when the page opens is shown when it ends, not when it began.
 
 **Reopen if.** People want the history across daemon restarts: the trace has it.
+
+## D175. The live page is a quiet instrument with one moment of colour (2026-11-29)
+
+**Question.** `phonedriver live` is the part of phonedriver a person looks at for minutes at a time. What does it look like, and what does each state say?
+
+**Choice.** One idea, carried everywhere: a control room for one person that is quiet until it needs you.
+
+- **The phone is the subject.** The focused phone fills the height of the window at the device's own proportions (the canvas takes the stream's size), with a hairline and rounded corners and no drawn bezel. Under it: `Take over` (T) and `Inspect` (I), and while you hold the phone, `Back`, `Home` and a line saying what clicks, drags and keys do.
+- **The run reads like the CLI.** A column beside the phone lists each call in the CLI's monospace voice, `09:28:07  ok tapped @e3 "Text"  896 ms`, newest at the foot, following the end unless you scrolled up (then `New lines below`). A failure is red text on a pale wash with a red rule and its hint under it; a call the guard held reads `held for your answer`, a handed-back call `handed back`, and your answers `you declined: tap "..."`. Calls from before the page opened sit under `Before this page opened` (D174).
+- **The question is the one moment of colour.** When the guard asks, the whole page turns orange (`#f26a1b`, `#b8430a` in dark), the run gives way to one card: who asks, `Tap "Place order · $12.00"?`, the app, what the category means, the screen's details, and `Decline` and `Allow` 56 px tall, 24 px apart, with `D` and `A` as their keys (not Enter, which a person may press for something else). The element is outlined on the phone. Answering shows `Allowed. The agent taps it now.` or `Declined. Nothing was tapped.` at once, and 1.6 s later the page is quiet again with the answer in the run.
+- **A phone that needs its person** gets a calm amber notice over its screen in the error's own words and hint.
+- **Many phones** are a wall of tiles, each a live screen with its state (working, idle, needs you, asks you, yours) and its last line; a click, Enter or a digit focuses one, Esc goes back. A phone that appears while you watch one brings the wall back.
+- **No phone** and **no key** keep the phone's frame as a dashed outline beside the words `doctor` uses, and the command to run.
+- **Motion** only for a touch landing (a ring that settles in 220 ms, a swipe's line drawn in 260 ms, fading by 1.1 s), a new line (4 px rise, 220 ms) and the question's card arriving; all off under `prefers-reduced-motion`.
+- System sans for words, the system monospace for the run, colours as custom properties with a dark set of their own, focus rings that appear at once, a polite live region that announces failures, questions and takeovers but not every line, and the question as an `alertdialog` that takes focus.
+
+**Why.** A person glances at this page from across a room: a phone screen and a quiet log say "all is well", and only the guard's question may change the whole page. The run's lines are the agent's own replies so that a person who reads the CLI recognises them, and one who does not can still follow taps and failures.
+
+**Evidence.** Screenshots of every state at 1440 and 390, light and dark, with the emulator live (`.context/v2/live-shots/`, 17 states, 68 pictures and a sheet per state), and an 19.5 s capture of a scripted MCP client's run with a Pay approval answered with `A` (`live-pay-approval.mp4`). Fixes the shots found: a request-head timeout of 10 s that cut every page's WebSocket (D168's server; now only the head is timed, `--test live a_page_stays_connected_past_the_time_a_request_has_to_arrive`), replayed calls shown twice after a reconnect, the "connecting" label left over a live picture, the empty state pushed below the fold, the keyless text running off a phone's width.
+
+**Limits.** The needs-person state was shot with the daemon's own words fed to the page: the shared emulator may not be given a PIN. The page cannot tell its own takeover from another tab's except by who asked. Pinch is not offered from a mouse.
+
+**Reopen if.** People keep the page open on a phone more than on a desk: the wall's tiles would want a swipe between phones.

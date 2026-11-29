@@ -679,12 +679,12 @@ async fn a_page_opened_later_is_shown_the_calls_before_it_and_the_screen() {
     let last = recent.last().unwrap();
     assert_eq!(last["ok"], false, "{last}");
     assert_eq!(last["what"], "tap \"Nowhere\"");
-    assert_eq!(
+    assert_eq!(last["code"], "not_found", "{last}");
+    assert!(
         recent[0]["lines"][0]
             .as_str()
             .unwrap()
             .starts_with("tapped"),
-        true,
         "{}",
         recent[0]
     );

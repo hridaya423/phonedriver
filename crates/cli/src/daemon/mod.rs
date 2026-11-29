@@ -751,6 +751,9 @@ impl Daemon {
         let mut end = json!({"kind": "action", "phase": "end", "n": seen.n, "session": session,
             "device": seen.device, "method": method, "ok": result.is_ok(), "lines": lines,
             "ms": seen.started.elapsed().as_millis() as u64});
+        if let Err(e) = result {
+            end["code"] = e.data["code_name"].clone();
+        }
         if let Ok(v) = result {
             for key in ["at", "path"] {
                 if !v[key].is_null() {

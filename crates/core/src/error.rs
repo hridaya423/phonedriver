@@ -686,7 +686,7 @@ impl Error {
                 "Reconnect the device, then run `phonedriver devices`.".into()
             }
             Error::NotAsExpected { .. } => "The check did not hold, so no step after it ran.".into(),
-            Error::HandedBack { .. } => "Read the screen below, which is the phone as the person left it, and act on it.".into(),
+            Error::HandedBack { .. } => "Use the screen below: it is the phone as the person left it.".into(),
             Error::NotSet { .. } => "Check the screen below: the fields before this one stay set and the ones after it were not tried. Run `set` again for the rest; a field already as asked is left alone.".into(),
             Error::NotPicked { .. } => "Set it by hand on the screen below, or cancel it: the picker is still open and nothing was confirmed.".into(),
             Error::Crashed { .. } => "Run `phonedriver snapshot` before you repeat the call: it stopped partway and may have acted. The device connects again on the next call; daemon.log has the failure.".into(),

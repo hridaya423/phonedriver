@@ -337,3 +337,28 @@ async fn a_question_reaches_the_page_and_its_answer_reaches_the_waiting_call() {
     };
     assert_eq!(closed["id"], asked["id"]);
 }
+
+#[tokio::test]
+async fn a_page_stays_connected_past_the_time_a_request_has_to_arrive() {
+    let s = served(fake(&["One", "Two"])).await;
+    let addr = page(s.path.clone()).await;
+    let t = token(addr).await;
+    let mut stream = TcpStream::connect(addr).await.unwrap();
+    stream
+        .write_all(upgrade(&t, &good_host(addr), Some(&good_origin(addr))).as_bytes())
+        .await
+        .unwrap();
+    let mut head = Vec::new();
+    while !head.ends_with(b"\r\n\r\n") {
+        head.push(stream.read_u8().await.unwrap());
+    }
+    assert_eq!(frame(&mut stream).await["kind"], "devices");
+    tokio::time::sleep(std::time::Duration::from_secs(11)).await;
+    s.daemon.call("agent", "act", tap("Two")).await.unwrap();
+    loop {
+        let e = frame(&mut stream).await;
+        if e["kind"] == "action" && e["phase"] == "end" {
+            break;
+        }
+    }
+}

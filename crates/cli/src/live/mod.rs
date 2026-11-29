@@ -24,6 +24,10 @@ const PAGE: &str = include_str!("page.html");
 const HEAD_MAX: usize = 8 * 1024;
 const BODY_MAX: usize = 1024;
 const HEAD_WAIT: Duration = Duration::from_secs(10);
+/// Pictures waiting for a page that reads slowly. A queue of 4 made the daemon start again from a keyframe on every
+/// burst of change and put the screen 426 ms (median) to 2 s behind the phone on the emulator (2026-11-29); events go
+/// first among what is ready instead.
+const SCREEN_QUEUE: usize = 32;
 
 struct State {
     key: String,
@@ -97,9 +101,7 @@ pub async fn serve(listener: TcpListener, socket: PathBuf, key: String) -> io::R
             continue;
         }
         let state = state.clone();
-        tokio::spawn(async move {
-            let _ = tokio::time::timeout(HEAD_WAIT, handle(&state, stream, peer)).await;
-        });
+        tokio::spawn(async move { handle(&state, stream, peer).await });
     }
 }
 
@@ -226,9 +228,10 @@ fn refuse(status: u16, why: &str) -> Vec<u8> {
 }
 
 async fn handle(state: &State, mut stream: TcpStream, _peer: SocketAddr) {
-    let request = match read_request(&mut stream).await {
-        Ok(r) => r,
-        Err((status, why)) => {
+    let request = match tokio::time::timeout(HEAD_WAIT, read_request(&mut stream)).await {
+        Err(_) => return,
+        Ok(Ok(r)) => r,
+        Ok(Err((status, why))) => {
             let _ = stream.write_all(&refuse(status, why)).await;
             return;
         }
@@ -354,7 +357,7 @@ async fn watch(state: &State, stream: TcpStream) {
             }
         }
     });
-    let (out, mut screens) = tokio::sync::mpsc::channel::<Vec<u8>>(32);
+    let (out, mut screens) = tokio::sync::mpsc::channel::<Vec<u8>>(SCREEN_QUEUE);
     let person = person(answers, out.clone());
     let mut views: std::collections::HashMap<String, tokio::task::JoinHandle<()>> =
         Default::default();
@@ -380,6 +383,7 @@ async fn watch(state: &State, stream: TcpStream) {
     }
     loop {
         tokio::select! {
+            biased;
             event = told.recv() => {
                 let Some(event) = event else { break };
                 let gone = event["kind"] == "daemon_gone";
