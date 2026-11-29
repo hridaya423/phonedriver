@@ -5468,3 +5468,9 @@ Binary of the tree at `2537d1e7` (it has none of this evening's later fixes), CL
 - **Android sliders after D213's shared `set_slider`: they land.** After `tap "Form"` (`ok scrolled right 3 times, then tapped @e85 "Form" · new screen`, the testbed still in front), `set "Volume=70%"`, `"Volume=20%"`, `"Brightness=90%"` and `"Volume=50%"` each answered `✓` and the testbed's log ended on 70, 20, the last step of Brightness and 50; `set "Brightness=30%"` on a slider at 30% and a second `set "Volume=50%"` answered `1 already` and logged nothing. Not run on the emulator.
 - **`doctor --device android:<serial>` prints the stop line on a phone**: `ok    stop android:<serial>   Volume Down twice on a phone stops the agent; \`phonedriver resume\` lets it go on`.
 - Seen on the way: each `set` above summarised itself as `no element changed` while its field line showed the change (D253, fixed after this binary was built). This phone uses the three-button bar, so the scroll that looks for a tab says nothing about gesture navigation.
+
+## 2026-11-29: `iphone4` round 3, task 1: a fake-device test for D257's stale-read exception
+
+- **Why the old test passed either way**: it tapped, and a tap whose reply would say `no element changed` reads the tree once more (D222), which found the new screen. The phone's failures were `press home`, which has no such read.
+- **Test**: `readiness::on_a_live_tree_a_read_that_still_shows_the_screen_from_before_is_read_again` now presses home on a live-tree fake (reads take 350 ms and show the tree as it was when they began) whose old tree stays until 400 ms after the press, frames from 50 to 100 ms.
+- **Red** (mini, the exception taken out in the build tree with `sed`, `run-iphone4-r3-stale-red.log`): `... is_read_again ... FAILED`. **Green** after a sync put it back (`-stale-green.log`): `readiness::` 19 passed.
