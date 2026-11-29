@@ -4751,3 +4751,11 @@ Owed, in the order it should be picked up:
 4. **Not started, by design:** the wave-2 features and the Opus exploration (device probes, the runner-less Simulator path for web views, scrolling lists and typing).
 
 State left on the owner's devices: the Honor X8 has the testbed installed and `stay_on_while_plugged_in` set (was 0); the iPhone's Auto-Lock is Never (was 30 seconds). Both at the owner's word; both to be put back when the owner says.
+
+## 2026-11-29: `android3` task 1, a closed dropdown leaves no row (branch `v2/android3`, D206)
+
+- **Found**: the row is the `Spinner`'s own closed view, a `CheckedTextView` drawn with the dropdown's row layout, not a popup left in the window list (captured: one application window, no list). `snapshot --save-fixture testbed_form_closed` after `set "Plan=Pro"` → `@e13 menu "Plan" "Pro"` / `@e19 checkbox "Pro" off`.
+- **Changed**: `prune::drop_echoes` also drops a leaf that repeats its menu's value; fixture `crates/core/tests/fixtures/android/testbed_form_closed.{json,png}`; D206, architecture 4.4, CHANGELOG.
+- **Red** (win-pc, `cargo test --locked -p phonedriver-core --lib a_closed_dropdown`): `FAILED`, `@e14 checkbox "Pro" off`. **Green**: `--lib` 301 passed; `-p phonedriver --test all -- set:: daemon:: pickers::` 302 passed.
+- **Live** (emulator-5554 under the lock, `.context/v2/run-android3-t1-live.log`): 20 rounds `set "Plan=…"`, `snapshot`, `tap "Text me"|"Email me"`: `rounds with a menu row after close: 0 of 20; taps under the menu that landed: 20 of 20`. By hand: `ok tapped @e18 "Free"` / `~ @e13 menu "Plan" "Team" → "Free"`.
+- **Not done**: the Honor X8 was not run (not this agent's device).
