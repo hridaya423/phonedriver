@@ -102,6 +102,9 @@ const SWITCH: i64 = 40;
 const TOGGLE: i64 = 41;
 const ICON: i64 = 44;
 const STATIC_TEXT: i64 = 48;
+const SLIDER: i64 = 33;
+const SEGMENTED_CONTROL: i64 = 37;
+const PICKER_WHEEL: i64 = 39;
 const BUTTON: i64 = 9;
 const WEB_VIEW: i64 = 58;
 
@@ -253,6 +256,15 @@ fn unfit(nodes: &[Node]) -> Option<Unfit> {
         if matches!(n.kind, TOOLBAR | NAVIGATION_BAR | TAB_BAR) && !has_children(i) {
             return Some(Unfit::Why("a bar with nothing in it"));
         }
+        if n.kind == SEGMENTED_CONTROL && !has_children(i) {
+            return Some(Unfit::Why("a segmented control without its segments"));
+        }
+        // A date wheel's value is its row on a wheel that loops (5005 for day 15, 4992 for January), not its text.
+        if n.kind == PICKER_WHEEL {
+            return Some(Unfit::Why(
+                "a picker wheel, whose value the translator gives as a row number",
+            ));
+        }
     }
     None
 }
@@ -329,6 +341,14 @@ fn tappable(kind: &str) -> bool {
     )
 }
 
+/// The translator gives a slider's value as a fraction of its track (`0.3`); XCTest and VoiceOver say `30%`.
+fn shown_value(kind: i64, v: &str) -> String {
+    match v.parse::<f64>() {
+        Ok(f) if kind == SLIDER && (0.0..=1.0).contains(&f) => format!("{}%", (f * 100.0).round()),
+        _ => v.to_string(),
+    }
+}
+
 fn wire_node(n: &Node, parent: i64, screen: [f64; 4]) -> Value {
     let kind = if n.parent == -1 {
         "Application"
@@ -342,6 +362,16 @@ fn wire_node(n: &Node, parent: i64, screen: [f64; 4]) -> Value {
         let (cx, cy) = (frame[0] + frame[2] / 2.0, frame[1] + frame[3] / 2.0);
         if (ax - cx).abs() > 1.0 || (ay - cy).abs() > 1.0 {
             frame = [ax - SWITCH_W / 2.0, ay - SWITCH_H / 2.0, SWITCH_W, SWITCH_H];
+        }
+    }
+    // A SwiftUI menu `Picker` in a form is a button the width of its row that opens only under its value, where the
+    // translator puts its activation point.
+    if n.kind == BUTTON
+        && let Some([ax, _]) = n.at
+    {
+        let half = (ax - frame[0]).min(frame[0] + frame[2] - ax);
+        if half > 0.0 && (ax - (frame[0] + frame[2] / 2.0)).abs() > 1.0 {
+            frame = [ax - half, frame[1], 2.0 * half, frame[3]];
         }
     }
     let mut m = Map::new();
@@ -369,7 +399,7 @@ fn wire_node(n: &Node, parent: i64, screen: [f64; 4]) -> Value {
     if let Some(v) = &n.value
         && !(entry && n.hint.as_ref() == Some(v))
     {
-        m.insert("sd".into(), v.clone().into());
+        m.insert("sd".into(), shown_value(n.kind, v).into());
     }
     if let Some(h) = &n.hint {
         m.insert("hint".into(), h.clone().into());
@@ -678,6 +708,37 @@ mod tests {
             why(vec![app(), node(0, 9, "OK", [10.0, 20.0, 100.0, 40.0])]),
             "fit"
         );
+    }
+
+    #[test]
+    fn a_button_pressed_away_from_its_centre_takes_bounds_around_its_activation_point() {
+        let mut menu = node(0, 9, "Size, Medium", [32.0, 332.0, 338.0, 34.0]);
+        menu["a"] = json!([325.0, 349.0]);
+        let mut tab = node(0, 9, "Taps", [0.0, 700.0, 44.0, 44.0]);
+        tab["a"] = json!([22.0, 722.0]);
+        let t = translate(&read("a.b", vec![app(), menu, tab])).unwrap();
+        assert_eq!(t.wire["nodes"][1]["b"], json!([280.0, 332.0, 370.0, 366.0]));
+        assert_eq!(t.wire["nodes"][2]["b"], json!([0.0, 700.0, 44.0, 744.0]));
+    }
+
+    #[test]
+    fn a_slider_shows_its_fraction_as_the_percentage_the_runner_shows() {
+        let mut slider = node(0, 33, "Volume", [32.0, 216.0, 338.0, 31.0]);
+        slider["v"] = "0.3".into();
+        let t = translate(&read("a.b", vec![app(), slider])).unwrap();
+        assert_eq!(t.wire["nodes"][1]["sd"], "30%");
+    }
+
+    #[test]
+    fn segments_the_translator_leaves_out_and_wheels_it_counts_in_rows_are_left_to_the_runner() {
+        let why = |nodes: Vec<Value>| match translate(&read("a.b", nodes)) {
+            Err(Unfit::Why(w) | Unfit::NotYet(w)) => w,
+            Ok(_) => "fit",
+        };
+        assert!(why(vec![app(), node(0, 37, "", [32.0, 277.0, 338.0, 31.0])]).contains("segment"));
+        let mut wheel = node(0, 39, "", [59.0, 441.5, 49.0, 291.0]);
+        wheel["v"] = "5005".into();
+        assert!(why(vec![app(), wheel]).contains("wheel"));
     }
 
     #[test]

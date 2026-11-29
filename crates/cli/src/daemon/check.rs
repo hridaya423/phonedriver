@@ -106,7 +106,8 @@ enum Beside {
     Nothing,
 }
 
-const SEPARATORS: &[char] = &[':', '·', '-', '\u{2013}', '\u{2014}', '=', '|'];
+/// iOS joins a control's name and its value with a comma (`Size, Medium`).
+const SEPARATORS: &[char] = &[':', '·', '-', '\u{2013}', '\u{2014}', '=', '|', ','];
 
 fn beside(label: &str, text: &str) -> Beside {
     let want = fold(text);

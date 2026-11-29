@@ -51,8 +51,8 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         window.rootViewController = host
         window.makeKeyAndVisible()
         self.window = window
-        if UserDefaults.standard.string(forKey: "tab") == "pickers" {
-            model.pickers = true
+        if let name = UserDefaults.standard.string(forKey: "tab"), let extra = Extra(rawValue: name) {
+            model.extra = extra
         } else if let name = UserDefaults.standard.string(forKey: "tab"), let tab = Tab(rawValue: name) {
             model.select(tab)
         }

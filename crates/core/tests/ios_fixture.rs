@@ -146,3 +146,11 @@ fn a_web_group_that_only_holds_one_link_does_not_split_the_line_the_link_is_part
         "the row is split: {text}"
     );
 }
+
+#[test]
+fn a_slider_in_a_form_row_is_kept_with_its_value() {
+    let text = render(include_str!("fixtures/ios/testbed_form.json"));
+    assert!(text.contains(r#"slider "Volume" "30%""#), "{text}");
+    assert!(text.contains(r#"button "Pro""#), "{text}");
+    assert!(text.contains(r#"slider "January""#), "{text}");
+}
