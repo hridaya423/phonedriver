@@ -4768,3 +4768,13 @@ State left on the owner's devices: the Honor X8 has the testbed installed and `s
 - **Live** (emulator-5554 under the lock; `.context/v2/run-android3-t2-livered.log`, `run-android3-t2-live.log`): red with `am start` of the link: `switch set: 0 of 3`. Green with `phonedriver open`: `switch set: 10 of 10; runs with a tab change during the set: 0`, reply `ok set 1 field · no element changed / ✓ "Notify me" on · denied "Don’t allow" (standing orders)`.
 - **Left on the emulator**: the testbed rebuilt from this branch (adds the `tab` link host) is installed; `POST_NOTIFICATIONS` revoked and its user flags cleared; home screen; daemon stopped.
 - **Not done**: a launch from outside phonedriver during the update screen is still replaced (the system's doing); run 1 of 10 logged no prompt answer, not traced.
+
+## 2026-11-29: `android3` task 3, the skeleton and the 5 s tap (branch `v2/android3`, D208)
+
+- **Testbed**: tab `skeleton` (link `dev.phonedriver.testbed://tab/skeleton`, not in the tab row): `Load` puts a shimmering skeleton up, `Loaded content` replaces it 1,500 ms later, logged `click load` and `skeleton_resolved`. Installed on emulator-5554.
+- **Found**: not the mask; the encoder falls behind when the shimmer starts. Red on the current build (`.context/v2/run-android3-t3-red.log`): `Load replies with the content: 6 of 10` (3 `no change after 500ms`, 1 `no element changed`).
+- **Changed**: `Device::stream_current` (Android: the video barrier), forwarded by `ScopedDevice`; the settle checks it before a `changed: false` ending and `Detector::reopen` takes the flushed frames; the fake's `hold_frames`. Docs: D208, D197's Limits, CHANGELOG.
+- **Red** (fake, confirmation off): `a_tap_waits_for_frames_the_stream_has_not_delivered_yet` FAILED, `settle_ms 500`. **Green**: `--test all` 816 passed.
+- **Live, first version** (every quiet ending checked; `run-android3-t3-green.log`): `Load` 10 of 10, but taps of `Beside` 4.2 to 8.2 s and unsettled; stopped after 69 and narrowed.
+- **Live, committed version** (`run-android3-t3-green2.log`): `Load replies with the content: 9 of 10`; `Beside` `taps 100 median 672 p90 1336 max 3151 over 2s 2 unsettled 0 animating 24`, 100 clicks. Before: `median 636 p90 1302 max 2702 over 2s 2 unsettled 0`.
+- **Not done**: the gate of 10 of 10 (one mid-shimmer gap still reads as quiet); the two taps over 2 s were not traced, so D197's question stays open.

@@ -161,6 +161,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             case "loop": screen = Ambient.loop(this); break;
             case "carousel": screen = Ambient.carousel(this); break;
             case "shimmer": screen = Ambient.shimmer(this); break;
+            case "skeleton": screen = Ambient.skeleton(this); break;
             case "compose": screen = ComposeScreen.create(this); break;
             case "latefocus": screen = Screens.lateFocus(this); break;
             case "pickers": screen = Pickers.screen(this); break;

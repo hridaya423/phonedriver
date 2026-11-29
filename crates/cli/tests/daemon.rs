@@ -623,6 +623,34 @@ async fn a_settled_tap_reads_the_tree_while_the_screen_is_quiet_not_after_it() {
     );
 }
 
+/// The API 37 emulator's encoder fell behind a skeleton that a tap put up: its frames came after the 500 ms the
+/// first change is waited for, and the reply said `no change` with the content still to come (3 of 10 taps).
+#[tokio::test(start_paused = true)]
+async fn a_tap_waits_for_frames_the_stream_has_not_delivered_yet() {
+    let (source, fake) = FakeSource::with(vec![tree(&["Load"])]);
+    let (d, _home) = daemon(source);
+    ok(&d, "default", "snapshot", json!({})).await;
+    fake.hold_frames(vec![big_frame(1)]);
+    let shown = fake.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(600)).await;
+        for seq in 2..=12 {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            shown.push_frame(big_frame(seq));
+        }
+        shown.set_trees(vec![tree(&["Load", "Loaded content"])]);
+        shown.push_frame(big_frame(13));
+    });
+    let r = ok(&d, "default", "act", tap_point(10.0, 10.0)).await;
+    assert!(
+        r["observation"]["text"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("Loaded content"),
+        "{r}"
+    );
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_tap_whose_frame_never_arrives_is_seen_changing_by_the_tree_before_the_500_ms_window_ends()
  {

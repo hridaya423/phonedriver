@@ -146,8 +146,39 @@ impl Actor {
         let mut reads: Vec<Read> = Vec::new();
         let mut inflight: Option<Inflight> = None;
         let mut probed_at = Duration::ZERO;
+        let stream = self.device().ok();
+        let mut confirmed: Option<Option<Duration>> = None;
         loop {
             let st = det.poll(self.now());
+            // The API 37 emulator's software encoder fell behind a skeleton that a tap put up: its first frame came
+            // after the 500 ms a first change is waited for, and 3 taps of 10 replied `no change` with the content
+            // still to come. Confirming every quiet against the stream also made 66 taps beside a shimmer the mask
+            // did not freeze run past the timeout, so only a reply of no change is confirmed.
+            if matches!(
+                st,
+                State::Done {
+                    settled: true,
+                    changed: false,
+                    ..
+                }
+            ) && confirmed != Some(det.last_significant())
+                && let Some(device) = &stream
+            {
+                confirmed = Some(det.last_significant());
+                if device.stream_current().await.is_some() {
+                    det.reopen();
+                    while let Ok(sig) =
+                        tokio::time::timeout(Duration::ZERO, next_signal(&mut self.live)).await
+                    {
+                        let at = self.now();
+                        if let Some(input) = self.absorb(sig, at) {
+                            det.feed(input, at);
+                            note(&mut drawn, &mut unseen, input, at, floor);
+                        }
+                    }
+                    continue;
+                }
+            }
             if matches!(st, State::Done { .. }) {
                 let last = det.last_significant();
                 let settled = matches!(

@@ -295,6 +295,10 @@ impl Device for AndroidDevice {
         Some(self.video.store.motion())
     }
 
+    async fn stream_current(&self) -> Option<Result<()>> {
+        Some(self.video_caught_up(Op::Screenshot).await)
+    }
+
     fn video(&self) -> Option<phonedriver_core::device::VideoFeed> {
         Some(self.video.feed())
     }

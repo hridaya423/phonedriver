@@ -117,6 +117,11 @@ impl Detector {
         self.last_significant = Some(self.last_significant.map_or(at, |t| t.max(at)));
     }
 
+    /// Takes back a `Done`, so that what the stream delivers late is still fed in.
+    pub fn reopen(&mut self) {
+        self.result = None;
+    }
+
     pub fn last_significant(&self) -> Option<Duration> {
         self.last_significant
     }

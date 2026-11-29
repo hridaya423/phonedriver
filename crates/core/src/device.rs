@@ -366,6 +366,11 @@ pub trait Device: Send + Sync {
     fn motion(&self) -> Option<std::sync::Arc<crate::motion::Tracker>> {
         None
     }
+    /// Waits until `frames()` has delivered what the screen showed when this was called. `None` when the device
+    /// cannot tell, and its stream is taken as current.
+    async fn stream_current(&self) -> Option<Result<()>> {
+        None
+    }
     /// Whether `frames()` follows the screen as it is drawn, so a change made during an input shows when it happens.
     fn frames_follow(&self) -> bool {
         self.info().capabilities.contains(Capabilities::FRAMES)
