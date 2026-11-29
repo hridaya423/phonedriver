@@ -37,6 +37,8 @@ pub(super) struct Teaching {
     down: Option<Screen>,
     /// The last step and the screen it was done on, until a read shows whether it changed the screen.
     open: Option<(usize, Rendered)>,
+    /// The screen the last step with a screen was done on, for the landmark to be told from (D263).
+    before: Option<Rendered>,
     typing: Option<Typing>,
     blanks: BTreeSet<String>,
     last_touch: Instant,
@@ -129,6 +131,7 @@ impl Actor {
             touches,
             reply: None,
             tell: None,
+            before: None,
             steps: Vec::new(),
             unmapped: 0,
             seen: Some(screen),
@@ -173,6 +176,9 @@ impl Actor {
             let mut done = json!({"steps": std::mem::take(&mut t.steps), "unmapped": t.unmapped, "over": false});
             if let Some(why) = why {
                 done["ended"] = json!(why);
+            }
+            if let Some(before) = t.before.take() {
+                done["before"] = json!(before.elements);
             }
             Ok(done)
         };
@@ -327,6 +333,9 @@ impl Actor {
         let Some(t) = &mut self.teaching else { return };
         t.steps.push(step);
         let n = t.steps.len();
+        if let Some(screen) = &on {
+            t.before = Some(screen.clone());
+        }
         t.open = on.map(|screen| (n - 1, screen));
         self.tell(format!("{n:>3} {line}"));
     }

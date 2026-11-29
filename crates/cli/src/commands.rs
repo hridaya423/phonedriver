@@ -1720,7 +1720,8 @@ pub(crate) async fn execute_with(
             if !steps.is_empty() {
                 let done = steps.len();
                 if let Some((app, _)) = paths::named(&file) {
-                    steps.push(arrival(client, &with, &file, &app, &steps).await?);
+                    let before = r["before"].as_array().map(Vec::as_slice);
+                    steps.push(arrival(client, &with, &file, &app, &steps, before).await?);
                     if let Some(dir) = file.parent() {
                         std::fs::create_dir_all(dir).map_err(cannot)?;
                     }
@@ -2251,18 +2252,22 @@ pub(crate) async fn save_taught(
     }
     name_secrets(&mut steps);
     let done = steps.len();
+    let before = r["before"].as_array().map(Vec::as_slice);
     let landmark = match paths::named(&file) {
-        Some((app, _)) => Some(arrival(client, with, &file, &app, &steps).await?),
+        Some((app, _)) => Some(arrival(client, with, &file, &app, &steps, before).await?),
         None => {
             let screen = client
                 .call("snapshot", with(json!({"elements": true})))
                 .await?;
-            paths::landmark(screen["elements"].as_array().map_or(&[][..], Vec::as_slice))
+            paths::landmark_after(
+                screen["elements"].as_array().map_or(&[][..], Vec::as_slice),
+                before,
+            )
         }
     };
-    let lands = landmark.as_ref().and_then(paths::arrival).map_or_else(
+    let lands = landmark.as_ref().and_then(paths::lands_on).map_or_else(
         || ", no text on the last screen to land on".to_string(),
-        |text| format!(", lands on {text:?}"),
+        |text| format!(", lands on {text}"),
     );
     steps.extend(landmark);
     if let Some(dir) = file.parent().filter(|d| !d.as_os_str().is_empty()) {
@@ -3307,9 +3312,9 @@ pub(crate) fn show_saved(path: &str, steps: &[Value], over: bool) -> String {
             "\nthe file holds one step a line: delete the line of a step that was a detour",
         );
     }
-    if let Some(text) = steps.last().and_then(paths::arrival) {
+    if let Some(text) = steps.last().and_then(paths::lands_on) {
         out.push_str(&format!(
-            "\nit is a path: the last step waits for {text:?}, the screen this run ended on, and `launch` names the path. Edit that line if another text tells the screen better."
+            "\nit is a path: the last step waits for {text}, the screen this run ended on, and `launch` names the path. Edit that line if another text tells the screen better."
         ));
     }
     let by_position = count("by_position");
@@ -3421,6 +3426,7 @@ async fn arrival(
     file: &std::path::Path,
     app: &str,
     steps: &[Value],
+    before: Option<&[Value]>,
 ) -> Result<Value, Failure> {
     let screen = client
         .call("snapshot", with(json!({"elements": true})))
@@ -3434,7 +3440,11 @@ async fn arrival(
             apps.join(", ")
         )));
     }
-    paths::landmark(screen["elements"].as_array().map_or(&[][..], Vec::as_slice)).ok_or_else(|| {
+    paths::landmark_after(
+        screen["elements"].as_array().map_or(&[][..], Vec::as_slice),
+        before,
+    )
+    .ok_or_else(|| {
         Failure::Local(format!(
             "{} was not saved: a path ends by waiting for the screen it arrived on, and this screen shows no text to tell it by. End the run on a screen with a title, or save it outside {}/ as plain steps.",
             file.display(),
@@ -3914,6 +3924,9 @@ impl Replay {
             let mut out = json!({"ok": true, "steps": ran, "verified": verified, "ms": ms});
             if let Some((text, _)) = &landed {
                 out["arrived"] = json!(text);
+                if self.steps[total - 1]["also_before"] == true {
+                    out["also_before"] = json!(true);
+                }
             }
             if let Some(run) = &self.run {
                 out["run"] = json!(run);
@@ -3936,8 +3949,15 @@ impl Replay {
         if self.screens.is_none()
             && let Some((text, screen)) = &landed
         {
+            let landed = if self.steps[total - 1]["also_before"] == true {
+                format!(
+                    "ended on {text:?}, which the screen before the last step showed too, so it is no sign the last step worked"
+                )
+            } else {
+                format!("arrived at {text:?}")
+            };
             return Ok(format!(
-                "arrived at {text:?} · {} in {:.1} s{checked}{run}\n{screen}",
+                "{landed} · {} in {:.1} s{checked}{run}\n{screen}",
                 plural(ran, "step"),
                 ms as f64 / 1000.0
             ));

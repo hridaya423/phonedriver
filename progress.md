@@ -5526,6 +5526,13 @@ Binary of the tree at `2537d1e7` (it has none of this evening's later fixes), CL
 - One `press home` at 21:53:4x answered `device … disconnected`; a fresh daemon pressed it at 21:53:48. Phone left on its home screen, daemon stopped, clipboard empty as before.
 - **Gates** (round 3, on the mini): `cargo test --locked --no-fail-fast -p phonedriver -p phonedriver-ios -p phonedriver-core`: 931, 307, 274, 215, 7, 5 passed, 0 failed (`run-iphone4-r3-gate-test.log`); `cargo clippy --locked --workspace --all-targets -- -D warnings` clean; `cargo fmt --all --check` clean (`run-iphone4-r3-gate-lint.log`).
 
+## 2026-11-29: `teach` follow-up, the landmark is what the last step brought up (D263)
+
+- **Cause**: not a stale read (`teach` and `save` read the screen after the run ends); D118's rule took the first labelled element when the screen had no heading or plain text, and on the testbed's Text tab that is the "Taps" tab button every screen shows.
+- **Changed**: the daemon's `teach` and `journal` replies carry `before`, the elements of the screen the last action was aimed at (`actor/teach.rs`, `journal.rs`, `actor/act.rs`); `paths::landmark_after` prefers a label `before` did not show and marks a fallback `also_before`; `save`, `teach` and `replay` word that fallback (`commands.rs`). `touches.rs`: a touch that went down counts as read for the 3 s warning.
+- **Red** (win-pc, the merged code, `.context/v2/run-teach-d263-red.log`, `-red2.log`): `lands on "Taps"`; a last tap that changed the screen and missed the tab `arrived at "Taps" · 3 steps`; `save paths/...` `left: "Taps", right: "Clear"`; the held touch gave `Unplaced` between `Down` and `Up`. **Green** (`-green.log`, `-fix.log`): `replay:: teach::` 48, `--lib paths` 7, `touches` 11; then `mcp:: replay:: teach:: secret_property:: guard_property::` 153 passed.
+- **Live** (emulator-5554, `-live.log`, `-live-replay.log`): `lands on "Send"`; 3 of 3 `arrived at "Send"` (3.6, 2.6, 2.9 s), testbed b1, b2, text each time. The first attempt was at io pressure 10.9 (agent not ready in 10 s) and is not counted.
+
 ## 2026-11-29: `why3` task 1, ten minutes of calls and what came before them (branch `v2/why3`, D268)
 
 - **Changed**: `daemon/why.rs` keeps calls for 10 minutes or 1,000 (`CALL_SPAN`, `CALLS`), strips the elements of a call's screen after 30 s except the last call's, counts dropped calls (`earlier`) and keeps when the first began (`since`); `why.rs` prints `Not shown: the N calls on this device before step 1, from HH:MM:SS UTC; step 1 is not where it began.`; the page draws boxes only from screens that kept their elements.
