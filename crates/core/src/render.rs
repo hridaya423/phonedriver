@@ -570,8 +570,8 @@ impl Rendered {
     }
 
     /// The id a line names a control by, when it has no other name (decision D245): no label and no hint, it takes a
-    /// tap, a long press or text, no other element has that id, and it is not the framework's `android:id/…`. The
-    /// app's own `<package>:id/` is dropped.
+    /// tap, a long press or text, and no other element has that id. An Android id shows without its `<package>:id/`,
+    /// and only when the package is the app in front: the framework's `android:id/…` and a widget's ids are not names.
     pub fn shown_id<'a>(&self, e: &'a Element) -> Option<&'a str> {
         let id = e.id.as_deref()?;
         if e.label.is_some()
@@ -579,7 +579,6 @@ impl Rendered {
             || !e
                 .actions
                 .intersects(Actions::TAP | Actions::LONG_PRESS | Actions::EDIT)
-            || id.starts_with("android:id/")
             || self
                 .elements
                 .iter()
@@ -589,11 +588,13 @@ impl Rendered {
         {
             return None;
         }
-        let app = self.header.app.as_ref().map(|a| a.id.as_str());
-        Some(
-            app.and_then(|a| id.strip_prefix(a)?.strip_prefix(":id/"))
-                .unwrap_or(id),
-        )
+        match id.split_once(":id/") {
+            Some((package, name)) => {
+                (package != "android" && self.header.app.as_ref().is_some_and(|a| a.id == package))
+                    .then_some(name)
+            }
+            None => Some(id),
+        }
     }
 
     /// Resolves a text target to the element an action should hit (architecture 4.4).
@@ -970,7 +971,7 @@ mod tests {
         let text = r.text(&Filters::default()).unwrap();
         for line in [
             "@e1 button #share",
-            "@e2 button #com.other:id/crop",
+            "@e2 button\n",
             "@e3 button\n",
             "@e4 button\n",
             "@e5 button\n",
@@ -982,8 +983,8 @@ mod tests {
             assert!(text.contains(line), "{line:?} in\n{text}");
         }
         assert!(
-            text.contains("hint: 3 controls with no label"),
-            "the two named by an id are named: {text}"
+            text.contains("hint: 4 controls with no label"),
+            "the one named by an id is named, another app's id is not shown: {text}"
         );
     }
 

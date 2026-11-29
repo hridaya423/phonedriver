@@ -4,7 +4,7 @@ expression: text
 ---
 device android:emulator-5554 · Pixel 9 · Android 17 · 360x800pt · portrait
 app com.android.settings (Settings)
-@e1 button #com.android.chrome:id/toolbar
+@e1 button
   @e2 button "Open the homepage"
   @e3 textbox "en.wikipedia.org/wiki/Main_Page" selected
   @e4 button "See 19 tabs"
