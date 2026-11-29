@@ -28,6 +28,8 @@ export const COMPARE: [string, string][] = [
   ["mobile-mcp", "phonedriver vs mobile-mcp"],
   ["phone-harness", "phonedriver vs phone-harness"],
   ["appium", "phonedriver vs Appium"],
+  ["maestro", "phonedriver vs Maestro"],
+  ["zerotap", "phonedriver vs zerotap"],
   ["simulator-use", "phonedriver vs simulator-use"],
   ["argent", "phonedriver vs Argent"],
   ["agent-device", "phonedriver vs agent-device"],

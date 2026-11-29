@@ -4,7 +4,7 @@ nav: No telemetry
 seo: Does phonedriver send telemetry? No, and a test proves it
 meta: phonedriver sends zero telemetry. Every network connection it makes, the macOS sandbox test that kills any stray socket, and how other tools compare.
 description: Zero telemetry, enforced by a sandbox test that SIGKILLs the process if it opens an unexpected socket. Every connection phonedriver makes—and how to verify it yourself.
-updated: 2026-11-21
+updated: 2026-11-29
 ---
 
 An agent driving your phone sees your messages, photos, and banking screens. Calling home with usage analytics in a tool like that feels wrong, so phonedriver sends **zero telemetry**—no install ID, no usage pings, no crash reports, no update checks. It isn't a toggle; it's a rule enforced in CI. After the first download of the binary it talks to your device and to nothing else, with the exceptions for iPhones listed below.
@@ -52,9 +52,10 @@ Keep in mind: screen text and screenshots returned by phonedriver still go to yo
 | Tool | Telemetry |
 |---|---|
 | **phonedriver** | None |
-| mobile-mcp | Anonymous usage telemetry via PostHog & Scarf, on by default (`MOBILEMCP_DISABLE_TELEMETRY=1` opts out) |
-| phone-harness 0.3.3 | Sends scripts, outputs, and helper calls to PostHog by default (`DO_NOT_TRACK=1` opts out; undocumented in 0.3.3 README) |
-| adb | None |
+| [mobile-mcp](/compare/mobile-mcp/) | Anonymous usage telemetry via PostHog & Scarf, on by default (`MOBILEMCP_DISABLE_TELEMETRY=1` opts out) |
+| [phone-harness 0.3.3](/compare/phone-harness/) | Sends scripts, outputs, and helper calls to PostHog by default (`DO_NOT_TRACK=1` opts out; undocumented in 0.3.3 README) |
+| [Argent](/compare/argent/) | Usage telemetry on by default (`argent telemetry disable` opts out) |
+| [adb](/compare/adb/) | None |
 
 ## Verify it yourself
 
@@ -74,3 +75,17 @@ sandbox-exec -f /tmp/local-only.sb phonedriver snapshot
 ```
 
 The same rule holds for this website: no cookies, no analytics, no third-party scripts.
+
+## Questions
+
+### Does phonedriver connect to the internet after install?
+
+Only when mounting an iOS developer disk image on a physical iPhone (Apple's signing server), or once if you explicitly approve `ios setup --download-ddi` or `doctor --install-adb`. On Android and the iOS Simulator, every call after the first binary download stays local.
+
+### Are passwords or OTP codes written to phonedriver logs?
+
+No. Text passed with `--secret` (or MCP `secret: true`) is masked as `•••` in daemon logs, traces, errors, replies, and screen comparisons, and stripped from saved `.steps` replay files.
+
+### Does phonedriver send my phone screen to an LLM?
+
+phonedriver itself never talks to an LLM API. It returns screen text or screenshots over stdio to your local MCP client (such as Claude Code, Codex, or Cursor), which sends them to whatever model provider you configured.

@@ -25,7 +25,7 @@ import {
 } from "@/lib/bench";
 import { JOBS } from "@/lib/data";
 import { meta } from "@/lib/meta";
-import { AUTHOR, PUBLISHER, REPO, TODAY, raw, url } from "@/lib/site";
+import { AUTHOR, PUBLISHED, PUBLISHER, REPO, TODAY, raw, url } from "@/lib/site";
 import "../charts.css";
 
 const THREE: Harness[] = ["phonedriver", "phone-harness", "mobile-mcp"];
@@ -36,8 +36,8 @@ export function generateMetadata() {
   const read = op("tree_list");
   return meta({
     path: "/benchmarks/",
-    title: `phonedriver benchmarks: ${fewer} fewer tokens, ${ratio(read.adb / read.phonedriver)} faster than adb`,
-    description: `Nine real phone jobs with Claude Sonnet 5.5: phonedriver used ${fewer} fewer tokens than mobile-mcp. Speed against adb, and the iOS Simulator against simulator-use, agent-device and Argent. Raw data.`,
+    title: `phonedriver benchmarks: ${fewer} fewer tokens, ${ratio(read.adb / read.phonedriver)} faster`,
+    description: `Nine phone jobs with Claude Sonnet 5.5: phonedriver used ${fewer} fewer tokens than mobile-mcp. Android speed vs adb, iOS Simulator vs 3 tools, raw data.`,
     og: "/og/benchmarks.png",
     md: true,
   });
@@ -159,7 +159,9 @@ export default function Benchmarks() {
       "@type": "TechArticle",
       headline: "phonedriver benchmarks: real phone jobs, speed and raw data",
       url: url("/benchmarks/"),
+      datePublished: PUBLISHED,
       dateModified: TODAY,
+      image: url("/og/benchmarks.png"),
       author: AUTHOR,
       publisher: PUBLISHER,
       inLanguage: "en",
@@ -182,6 +184,9 @@ export default function Benchmarks() {
           where adb takes {fmt(read.adb)} ms. On the iOS Simulator, in simulator-use&apos;s own benchmark, phonedriver was the fastest of four tools{" "}
           {simWins === SIM_STEPS.length ? "at every step" : `at ${simWins} of ${SIM_STEPS.length} steps`}; simulator-use typed faster by hiding the on-screen
           keyboard, which phonedriver keeps up as a phone does. Every number, what was thrown away and the raw data are below.
+        </p>
+        <p className="byline">
+          <a href="https://github.com/hridaya423">Hridya Agrawal</a> · Last updated <time dateTime={TODAY}>{TODAY}</time>
         </p>
         <ul className="jump">
           <li>
@@ -232,7 +237,7 @@ export default function Benchmarks() {
                     return (
                       <tr key={h} className={h === "phonedriver" ? "us" : undefined}>
                         <th scope="row">
-                          {h} <span>{VERSIONS[h]}</span>
+                          {h === "phonedriver" ? h : <Link href={`/compare/${h}/`}>{h}</Link>} <span>{VERSIONS[h]}</span>
                         </th>
                         <td className="tk-bar">
                           <i style={{ "--f": t.tokens / most } as React.CSSProperties} />
@@ -250,7 +255,7 @@ export default function Benchmarks() {
               </table>
             </div>
             <p>
-              adb ran only the two jobs where any route is allowed: {adb.passed} of {adb.runs} runs with {tokens(adb.tokens)} tokens. phonedriver&apos;s sum for the
+              <Link href="/compare/adb/">adb</Link> ran only the two jobs where any route is allowed: {adb.passed} of {adb.runs} runs with {tokens(adb.tokens)} tokens. phonedriver&apos;s sum for the
               same two jobs is {tokens(mixed)}.
             </p>
 
@@ -261,7 +266,7 @@ export default function Benchmarks() {
                 const max = Math.max(...cells.map(([, c]) => c.tokens));
                 return (
                   <div className="mblock" key={task}>
-                    <h3>{info[0]}</h3>
+                    <h4>{info[0]}</h4>
                     <p>{info[1]}.</p>
                     {cells.map(([h, c]) => (
                       <div className={h === "phonedriver" ? "mrow us" : "mrow"} key={h}>
@@ -487,7 +492,7 @@ export default function Benchmarks() {
                   {sim.tools.map((t) => (
                     <tr key={t.tool}>
                       <th scope="row">
-                        {t.name} <span>{t.version.replace(/^phonedriver /, "")}</span>
+                        {t.tool === "phonedriver" ? t.name : <Link href={`/compare/${t.tool}/`}>{t.name}</Link>} <span>{t.version.replace(/^phonedriver /, "")}</span>
                       </th>
                       {SIM_STEPS.map(([k]) => (
                         <td key={k} className={t.tool === "phonedriver" ? "us" : undefined}>

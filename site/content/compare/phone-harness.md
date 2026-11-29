@@ -1,7 +1,7 @@
 ---
 title: phonedriver vs phone-harness
-seo: phonedriver vs phone-harness: a faster phone-harness alternative
-updated: 2026-11-20
+seo: phonedriver vs phone-harness: speed, tokens and iOS paths
+updated: 2026-11-29
 meta: phonedriver vs phone-harness 0.3.3: 27/27 vs 14/18 passed on nine phone jobs, 4.4x faster wall time, Unicode typing, zero telemetry, and iPhone Mirroring.
 description: phonedriver passed 27/27 runs in 306 s where phone-harness 0.3.3 passed 14/18 in 1,360.5 s—yet phone-harness still won two jobs on tokens and drives iPhones without Xcode.
 ---
@@ -52,3 +52,17 @@ phone-harness lost four of its 18 runs: **0/2 on `relay-code`** (because `uiauto
 ## Use which
 
 Pick **phonedriver** for speed, MCP integration, Unicode typing, settled diffs, payment approvals, and zero telemetry. Pick **phone-harness** if you want to drive an iPhone through macOS iPhone Mirroring without setting up Xcode or an Apple signing certificate (trading off multi-touch, icon-only controls, and phone unlocking while mirrored).
+
+## Questions
+
+### Why did phone-harness beat phonedriver on two of the nine jobs?
+
+On jobs where `uiautomator dump` did not time out (`clock-settings` and `messages-pin-archive`), phone-harness's thin CLI wrapper avoided per-turn MCP tool schema overhead and finished in slightly fewer tokens (79,931 vs. 95,962 and 42,452 vs. 45,240).
+
+### Does phone-harness need Xcode for a real iPhone?
+
+No. phone-harness drives a physical iPhone through macOS iPhone Mirroring and Vision OCR, avoiding Xcode signing setup. phonedriver builds an XCTest runner (from Xcode on macOS, or via a signed release IPA on Windows) so it reads the real accessibility tree and supports multi-touch.
+
+### Does phone-harness send telemetry?
+
+In `phone-harness 0.3.3` (checked 5 November 2026 at commit `4bebff1`), telemetry to PostHog was enabled by default and could be disabled with `DO_NOT_TRACK=1`. phonedriver sends zero telemetry ([no telemetry](/docs/no-telemetry/)).

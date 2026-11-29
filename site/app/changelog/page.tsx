@@ -2,7 +2,6 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Html, JsonLd } from "@/components/Bits";
 import { PageTop } from "@/components/PageTop";
-import { crumbsLd } from "@/lib/ld";
 import { render } from "@/lib/md";
 import { meta } from "@/lib/meta";
 import { AUTHOR, LATEST, PUBLISHER, RELEASED, REPO, ROOT, VERSION, url } from "@/lib/site";
@@ -14,7 +13,8 @@ export const metadata = meta({
 });
 
 const SOURCE = readFileSync(join(ROOT, "CHANGELOG.md"), "utf8");
-const BODY = SOURCE.slice(SOURCE.indexOf("\n## "));
+const RELEASED_AT = SOURCE.search(/\n## \d/);
+const BODY = SOURCE.slice(RELEASED_AT >= 0 ? RELEASED_AT : SOURCE.indexOf("\n## "));
 
 export default function Changelog() {
   return (
@@ -30,14 +30,11 @@ export default function Changelog() {
             inLanguage: "en",
             datePublished: RELEASED,
             dateModified: LATEST,
+            image: url("/og/default.png"),
             author: AUTHOR,
             publisher: PUBLISHER,
             about: { "@id": url("/#software") },
           },
-          crumbsLd([
-            ["Home", "/"],
-            ["Changelog", "/changelog/"],
-          ]),
         ]}
       />
       <PageTop

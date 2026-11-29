@@ -1,7 +1,7 @@
 ---
 title: phonedriver vs mobile-mcp
-seo: phonedriver vs mobile-mcp: an alternative with 6.9x fewer tokens
-updated: 2026-11-20
+seo: phonedriver vs mobile-mcp: 6.9x fewer tokens on mobile jobs
+updated: 2026-11-29
 meta: Two MCP servers for Android and iOS compared: 6.9x fewer tokens on nine real phone jobs, settled diffs, approval prompts, telemetry, and cloud support.
 description: Two accessibility-first MCP servers for Android and iOS. On nine real phone jobs, mobile-mcp used 6.9x the tokens of phonedriver—and still has cloud features phonedriver doesn't.
 ---

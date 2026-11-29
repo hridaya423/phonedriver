@@ -1,9 +1,10 @@
 ---
 title: How to read a web page on Android as text with phonedriver page
+seo: Read a web page on Android as text with phonedriver page
 nav: Read a web page
 meta: phonedriver page prints the whole web page in front on an Android phone as text in one call, from Chrome or a debug build's web view, with no scrolling.
 description: phonedriver page prints the web page in front on an Android phone as text, whole and in one call, from Chrome or a debug build's web view. How to narrow it, how it works in MCP, and what it cannot read.
-updated: 2026-11-20
+updated: 2026-11-29
 date: 2026-11-18
 ---
 
@@ -45,4 +46,18 @@ On an Android 17 emulator, the mobile Wikipedia article on Ada Lovelace (83 line
 - A page's fixed bottom bar, such as a site's tab bar in Chrome, counts as covering what is under it. A tap on something partly under the bar goes to the part that shows, and one fully under it fails with `covered_by: "page's bar"` instead of tapping the bar.
 - iOS has no equivalent yet.
 
-The design is decision D71 in [the repository]({{REPO}}/blob/main/docs/decisions.md).
+The design is decision D71 in [the repository]({{REPO}}/blob/main/docs/decisions.md). Works on any [Android emulator](/docs/android-emulator/) or [real Android phone](/docs/android-phone/) connected to [Claude Code](/docs/claude-code/) or another MCP client.
+
+## Questions
+
+### Which Android browsers and WebViews work with phonedriver page?
+
+Chrome on Android and any WebView inside an Android debug build (or an app that enabled WebView debugging). Release apps with WebView debugging turned off fall back to `phonedriver snapshot`.
+
+### Does phonedriver page work on iPhone or the iOS Simulator?
+
+Not yet. `phonedriver page` currently works on Android only; on iOS, agents read web content with `snapshot` and scroll.
+
+### Does phonedriver page open a network port on my computer?
+
+No. It reads Chrome or the debug WebView through the debugging socket already on the phone over your existing adb connection, keeping all traffic local ([no telemetry](/docs/no-telemetry/)).

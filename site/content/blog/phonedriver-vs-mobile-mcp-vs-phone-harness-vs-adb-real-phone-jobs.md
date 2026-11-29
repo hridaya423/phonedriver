@@ -1,6 +1,6 @@
 ---
 title: "phonedriver vs mobile-mcp vs phone-harness vs adb: benchmarked on real phone jobs"
-seo: phonedriver vs mobile-mcp vs phone-harness vs adb on real phone jobs
+seo: phonedriver vs mobile-mcp, phone-harness and adb benchmark
 short: Benchmarked on real phone jobs
 meta: Nine real Android jobs run with Claude Sonnet 5.5 across phonedriver, mobile-mcp, phone-harness, and adb—why context compounding creates a 6.9x token gap.
 description: Nine jobs only a phone can do, run across four tools and checked against the phone's own databases. 27/27 for phonedriver at 6.9x fewer tokens than mobile-mcp, plus where it lost.
@@ -8,7 +8,7 @@ date: 2026-11-07
 label: BENCHMARK
 short_card: phonedriver vs mobile-mcp vs phone-harness vs adb on real phone jobs
 card_sub: Nine jobs, 6.9x fewer tokens than mobile-mcp, and the two jobs phone-harness won.
-updated: 2026-11-20
+updated: 2026-11-29
 ---
 
 Micro-benchmarks are dangerously easy to admire. Shaving 200 milliseconds off a tap looks lovely in a chart and barely registers when an LLM spends three seconds thinking between moves.
@@ -48,9 +48,9 @@ I also built a `batch` verb and added a stern sentence in the MCP instructions t
 
 ## Where phonedriver lost, and what tripped the others
 
-- **phone-harness beat phonedriver on two jobs:** `clock-settings` (79,931 vs. 95,962 tokens) and `messages-pin-archive` (42,452 vs. 45,240), and nearly tied `photos-crop` (65,703 vs. 61,477). Its overall total only climbs because 4 of its 18 runs failed—including a `qa-signup` run that hit the 10-minute wall (601 s, 421k tokens) and 0/2 on `relay-code`, where `uiautomator dump` choked on Contacts with `"could not get idle state"`.
-- **mobile-mcp beat phonedriver on wall time on `log-code`** (22 s vs. 31 s). It passed 17 of 18 runs—leaving `"Always use secure connections"` off in one `chrome-prefs` run—but multi-step settings screens got expensive fast (`chrome-prefs` alone crossed 1.05M tokens).
-- **Raw adb doesn't need any of us for shell work.** On the two mixed jobs (`wakelock-restrict` and `log-code`), adb passed 4/4 in 203,751 tokens vs. phonedriver's 92,737. When a job *does* have a shell shortcut (like setting an alarm), raw adb clears it in two calls and 18k tokens.
+- **[phone-harness](/compare/phone-harness/) beat phonedriver on two jobs:** `clock-settings` (79,931 vs. 95,962 tokens) and `messages-pin-archive` (42,452 vs. 45,240), and nearly tied `photos-crop` (65,703 vs. 61,477). Its overall total only climbs because 4 of its 18 runs failed—including a `qa-signup` run that hit the 10-minute wall (601 s, 421k tokens) and 0/2 on `relay-code`, where `uiautomator dump` choked on Contacts with `"could not get idle state"`.
+- **[mobile-mcp](/compare/mobile-mcp/) beat phonedriver on wall time on `log-code`** (22 s vs. 31 s). It passed 17 of 18 runs—leaving `"Always use secure connections"` off in one `chrome-prefs` run—but multi-step settings screens got expensive fast (`chrome-prefs` alone crossed 1.05M tokens).
+- **[Raw adb](/compare/adb/) doesn't need any of us for shell work.** On the two mixed jobs (`wakelock-restrict` and `log-code`), adb passed 4/4 in 203,751 tokens vs. phonedriver's 92,737. When a job *does* have a shell shortcut (like setting an alarm), raw adb clears it in two calls and 18k tokens.
 
 <span id="known-biases-stated-now"></span>
 

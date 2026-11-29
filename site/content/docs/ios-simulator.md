@@ -4,7 +4,7 @@ nav: iOS Simulator
 meta: Boot an iPhone Simulator on a Mac with Xcode and let an AI agent drive it with phonedriver—native Simulator input, display-buffer settling, and app installs.
 description: Boot an iOS Simulator on a Mac with Xcode and hand it to your agent. Covers the auto-built runner, 0.1.5 native Simulator input, and simctl shell shortcuts.
 seo: How to let an AI agent control the iOS Simulator over MCP
-updated: 2026-11-21
+updated: 2026-11-29
 ---
 
 Boot an iOS Simulator on a Mac with Xcode, wire up phonedriver, and your agent can drive iOS apps immediately—no `idb`, no WebDriverAgent setup, no separate downloads. It reads the screen as text through an XCTest runner that phonedriver builds for you, and its taps go to the Simulator's own touch input.
@@ -59,7 +59,7 @@ A Simulator's programs run on your Mac as your Mac user and can read and write y
 
 ## Speed
 
-As of 0.1.5, single-finger gestures use native Simulator input and settle directly off the Simulator's display buffer, skipping XCTest's ~240 ms event confirmation. On simulator-use's own benchmark a tap with its reply takes **316 ms** and a read **29 ms**, the fastest of four tools ([the benchmark](/benchmarks/#simulator)). Typing, multi-finger taps, apps on their side and taps under a notification banner still go through the XCTest runner, which is exact ([D93]({{REPO}}/blob/main/docs/decisions.md)).
+As of 0.1.5, single-finger gestures use native Simulator input and settle directly off the Simulator's display buffer, skipping XCTest's ~240 ms event confirmation. On simulator-use's own benchmark a tap with its reply takes **316 ms** and a read **29 ms**, the fastest of four tools ([the benchmark](/benchmarks/#simulator); side-by-sides against [simulator-use](/compare/simulator-use/), [agent-device](/compare/agent-device/), and [Argent](/compare/argent/)). Typing, multi-finger taps, apps on their side and taps under a notification banner still go through the XCTest runner, which is exact ([D93]({{REPO}}/blob/main/docs/decisions.md)).
 
 ## Troubleshooting
 

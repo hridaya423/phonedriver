@@ -39,6 +39,7 @@ export function Footer() {
             </a>
             <a href={GLAMA}>Glama MCP</a>
             <a href={`${REPO}/blob/main/LICENSE`}>License: AGPL-3.0</a>
+            <a href={`${REPO}/blob/main/SECURITY.md`}>Security</a>
             <a href={`${REPO}/blob/main/docs/decisions.md`}>Design decisions</a>
             <a href="/llms.txt">llms.txt</a>
             <a href="/blog/feed.xml">RSS</a>

@@ -1,14 +1,14 @@
 ---
 title: How to replay an agent's run in CI with GitHub Actions
-seo: Replay an AI agent's mobile app run in GitHub Actions on an Android emulator or iOS Simulator
+seo: Replay mobile app tests in GitHub Actions | phonedriver
 nav: Replay in CI
 description: Save what an agent did on your app as a steps file, replay it with no model, and run the files on every commit with the phonedriver GitHub Action on an Android emulator or an iOS Simulator.
-meta: Save an agent's run on your app as a steps file and replay it on every commit with the phonedriver GitHub Action, on an Android emulator or the iOS Simulator.
-updated: 2026-11-22
+meta: Save an agent's run on your app as a steps file and replay it without a model on every commit in GitHub Actions on Android or iOS.
+updated: 2026-11-29
 date: 2026-11-17
 ---
 
-An agent that finds its way through your app once has written a test, if you keep what it did. `phonedriver save` writes the session's steps to a file, `phonedriver replay` runs them again with no model, and the phonedriver GitHub Action replays the files on an emulator or a Simulator on every commit.
+An agent that finds its way through your app once has written a test, if you keep what it did. `phonedriver save` writes the session's steps to a file, `phonedriver replay` runs them again with no model, and the phonedriver GitHub Action replays the files on an [Android emulator](/docs/android-emulator/) or an [iOS Simulator](/docs/ios-simulator/) on every commit. See [testing your mobile app](/docs/test-a-mobile-app/) for the full QA loop before saving.
 
 ## Save a run
 
@@ -137,3 +137,17 @@ The outputs `passed` and `failed` count the runs.
 - A replay finds each element again by its text. A run saved on one language or screen size can miss on another; save the run on the device size and language CI uses.
 - The Action runs the Android emulator only on Linux runners, which have hardware acceleration; GitHub's macOS runners cannot run it.
 - A step that waited on something outside the app (an email, a push notification) has nothing to wait on in CI.
+
+## Questions
+
+### Does phonedriver replay call an LLM or use API tokens in CI?
+
+No. `phonedriver replay` executes the saved `.steps` file locally with no model and no API key, finding each element again by its text and role and stopping at the first step that fails or changes.
+
+### Are passwords stored in saved .steps files?
+
+Never. Text typed with `--secret` is replaced in the `.steps` file by an environment variable name such as `$PHONEDRIVER_SECRET_1`, which you pass from GitHub Actions secrets at replay time.
+
+### When should I use phonedriver replay vs Maestro or Appium in CI?
+
+Use `phonedriver replay` when an AI agent already explored a flow and you want to lock it down as a zero-model regression check with one command. For large hand-written test suites or cloud device farms, see [phonedriver vs Maestro](/compare/maestro/) and [phonedriver vs Appium](/compare/appium/).

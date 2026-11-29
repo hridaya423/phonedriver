@@ -2,7 +2,8 @@
 title: How to control a real iPhone or iPad with phonedriver
 nav: Real iPhone
 description: Plug in an iPhone or iPad, run phonedriver ios setup once (from a Mac or from Windows), and optionally unplug the cable over Wi-Fi. Tested on iPhone 13 Pro Max, 14 Plus, 16e, and iPad Pro.
-updated: 2026-11-21
+meta: Control a real iPhone or iPad from Claude Code or Codex over USB or Wi-Fi, from a Mac or Windows, signed with a free Apple ID.
+updated: 2026-11-29
 seo: How to let an AI agent control a real iPhone or iPad over MCP
 ---
 

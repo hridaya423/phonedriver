@@ -17,7 +17,7 @@
 
 .mgrid{display:grid;grid-template-columns:minmax(0,1fr);gap:0 64px;border-top:1px solid var(--line2);margin:28px 0}
 .mblock{padding:22px 0 20px;border-bottom:1px solid var(--line);min-width:0}
-.mblock h3{margin:0 0 4px;font-size:17px}
+.mblock h3,.mblock h4{margin:0 0 4px;font-size:17px;line-height:1.25;font-weight:700;letter-spacing:-.04em}
 .mblock>p{margin:0 0 14px;font-size:15px;line-height:1.5;color:var(--t2);max-width:44em}
 .mblock>p:last-child{margin:12px 0 0}
 .mrow{display:grid;grid-template-columns:7.6em minmax(0,1fr) auto;gap:4px 14px;align-items:center;margin:6px 0;font:500 13px/1.2 var(--jb);letter-spacing:-.02em;color:var(--t3)}

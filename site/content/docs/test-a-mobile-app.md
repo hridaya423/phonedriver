@@ -4,7 +4,7 @@ seo: How to have Claude Code test an Android or iOS app on a device
 nav: Test your app
 description: Install a build on an emulator, Simulator, or phone, let Claude Code or Codex hunt for bugs, and save working flows as zero-model CI replay tests.
 meta: Install a build on an emulator, simulator or phone, ask an agent to test it and report bugs, then save working flows as deterministic replay tests.
-updated: 2026-11-20
+updated: 2026-11-29
 date: 2026-11-14
 ---
 
@@ -44,7 +44,7 @@ app com.android.settings (Settings)
   @e4 button "Network & internet" "Mobile, Wi‑Fi, hotspot"
 ```
 
-If your buttons and inputs show up with clean labels, the agent flies through them in text. If a WebView or custom canvas comes back sparse or empty, phonedriver falls back to OCR (`text "Web form" (ocr)`) and screenshots automatically.
+If your buttons and inputs show up with clean labels, the agent flies through them in text. If a WebView or custom canvas comes back sparse or empty, phonedriver falls back to OCR (`text "Web form" (ocr)`) and screenshots automatically. On Android, [phonedriver page](/docs/read-a-web-page/) reads a Chrome tab or debug WebView whole in one call.
 
 ## Ask for a bug hunt
 
@@ -95,7 +95,7 @@ I haven't personally tested a React Native, Expo, or Flutter app yet, because ph
 
 :::receipts Benchmark numbers & limits
 - **Planted-bug benchmark (10 November 2026, Claude Sonnet 5.5, Android emulator):** `qa-signup` (email banner drops last char; Create ignores tap after rejected submit) passed **3/3** at **121,854** median tokens (mobile-mcp: 2/2, 549k; phone-harness: 1/2). `qa-shop` (stale total after Decrease; `SAVE10` subtracts flat 10.00) passed **3/3** at **92,570** tokens (mobile-mcp: 2/2, 473k; phone-harness: 2/2). Full method on [benchmarks](/benchmarks/#jobs).
-- **Limits:** `FLAG_SECURE` screens produce black screenshots (text still reads); a tap alone takes 450 to 530 ms on a real iPhone against 29 to 39 ms on an Android emulator, so a long iPhone flow is slower; a saved replay repeats the exact steps one agent took, found again by their text, and doesn't self-heal like a live agent—for suites your team writes and reviews as code on cloud device farms, see [phonedriver vs Appium](/compare/appium/).
+- **Limits:** `FLAG_SECURE` screens produce black screenshots (text still reads); a tap alone takes 450 to 530 ms on a real iPhone against 29 to 39 ms on an Android emulator, so a long iPhone flow is slower; a saved replay repeats the exact steps one agent took, found again by their text, and doesn't self-heal like a live agent. For suites your team writes and reviews as code or YAML on cloud device farms, see [phonedriver vs Appium](/compare/appium/) and [phonedriver vs Maestro](/compare/maestro/).
 :::
 
 ## Questions

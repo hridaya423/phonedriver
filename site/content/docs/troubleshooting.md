@@ -4,7 +4,7 @@ nav: Troubleshooting
 meta: Start with phonedriver doctor, check daemon logs and traces, decode exit codes 0–5, and fix the most common Android and iOS snags.
 description: Start with phonedriver doctor, inspect daemon logs and traces, decode exit codes, and fix common snags like UiAutomation conflicts and empty WebViews.
 seo: phonedriver troubleshooting: doctor, exit codes, common errors
-updated: 2026-11-21
+updated: 2026-11-29
 ---
 
 ## Start with doctor
@@ -45,7 +45,7 @@ phonedriver doctor
 
 **`NOT verified` after `type`.** The reply tells you what ended up in the field—often a character cap, input filter, or a webpage that swapped out its search input mid-tap. Follow the hint in the reply.
 
-**Sparse or empty screen text.** Custom canvases and some WebViews expose empty accessibility trees. phonedriver falls back to OCR (`text "Web form" (ocr)`) and pixel inspection for web checkboxes automatically.
+**Sparse or empty screen text.** Custom canvases and some WebViews expose empty accessibility trees. phonedriver falls back to OCR (`text "Web form" (ocr)`) and pixel inspection for web checkboxes automatically; for Chrome or a debug WebView on Android, [phonedriver page](/docs/read-a-web-page/) reads the full web page text in one call.
 
 **`text recognition on Linux uses Tesseract, which is not installed`.** Reading text from a screenshot (a screen with no element list, `snapshot --pixels`, `compare`) uses Tesseract on Linux, which the system does not ship: `apt install tesseract-ocr`. macOS and Windows use the text recognition the system ships.
 
@@ -57,4 +57,18 @@ phonedriver doctor
 
 ## Still stuck?
 
-[Open an issue]({{REPO}}/issues) with your `phonedriver doctor` output and the relevant trace lines (`--secret` text is never recorded in them).
+[Open an issue]({{REPO}}/issues) with your `phonedriver doctor` output and the relevant trace lines (`--secret` text is never recorded in them). For CI runner issues, see [replay in CI](/docs/replay-in-ci/).
+
+## Questions
+
+### How do I fix "another UiAutomation client" on Android?
+
+Android allows only one active `UiAutomation` client per device. Stop any competing tool (such as `mobile-mcp` or Appium UiAutomator2), or run `phonedriver daemon stop` when you need plain `adb shell uiautomator dump` again.
+
+### What does exit code 5 mean in phonedriver?
+
+Exit code `5` means the [approval guard](/docs/approval-guard/) held an action because the target button spends money, deletes an account, or matches an extra `PHONEDRIVER_ASK` category. Ask the human to confirm instead of retrying automatically.
+
+### How do I reset a stuck phonedriver daemon or iOS runner?
+
+Run `phonedriver daemon stop` to shut down the local daemon and any XCTest runners it started, then run `phonedriver doctor` to verify the device connection cleanly.

@@ -3,10 +3,12 @@ title: How to use phonedriver with Claude Code
 seo: How to let Claude Code control an Android phone or iPhone
 nav: Claude Code
 description: Add phonedriver to Claude Code in one command, connect a phone or simulator, and ask it to drive apps in plain English.
-updated: 2026-11-28
+updated: 2026-11-29
 ---
 
-Claude Code is phonedriver's home turf—every benchmark and demo on this site runs through it. Wire it up with `npx -y phonedriver init` (or `claude mcp add` below), connect a phone, and talk to it normally.
+Claude Code is phonedriver's home turf: every benchmark and demo on this site runs through it. Wire it up with `npx -y phonedriver init` (or `claude mcp add` below), connect a phone, and talk to it normally.
+
+phonedriver goes the opposite direction from Anthropic's `claude remote-control`: instead of using your phone to steer Claude Code on your laptop, Claude Code reads and controls your Android phone, iPhone, emulator, or Simulator directly over MCP.
 
 ## Add the server
 
@@ -86,9 +88,13 @@ Nineteen tools (`devices`, `apps`, `snapshot`, `screenshot`, `tap`, `type`, `swi
 
 ## Questions
 
+### How is phonedriver different from Claude Code Remote Control?
+
+Anthropic's `claude remote-control` lets you steer a Claude Code session on your computer from the Claude mobile app. phonedriver does the opposite: it gives Claude Code on your computer MCP tools to read screens, tap, type, and test apps on an Android phone, iPhone, emulator, or Simulator.
+
 ### Can Claude Code control an iPhone?
 
-Yes, from a Mac with Xcode. Boot the iOS Simulator and it works immediately; for a physical iPhone or iPad, plug it in and run `phonedriver ios setup` once, then `phonedriver ios wifi on` if you want to drop the cable ([iPhone guide](/docs/iphone/)).
+Yes. Boot the iOS Simulator on a Mac with Xcode and it works immediately. A physical iPhone or iPad works from a Mac (`phonedriver ios setup`) or from Windows signed with a free Apple ID, and wirelessly after `phonedriver ios wifi on` ([iPhone guide](/docs/iphone/)).
 
 ### Does Claude Code need screenshots to use the phone?
 

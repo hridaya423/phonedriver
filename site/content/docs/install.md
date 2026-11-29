@@ -2,7 +2,7 @@
 title: How to install phonedriver
 nav: Install
 description: Set up phonedriver in one command with npx, Homebrew, a plugin, or a single prompt pasted into your agent—then check your machine with phonedriver doctor.
-updated: 2026-11-21
+updated: 2026-11-29
 seo: Install phonedriver: npx, Homebrew, plugin or one prompt
 ---
 
@@ -130,3 +130,17 @@ Wire up your client—[Claude Code](/docs/claude-code/), [Codex](/docs/codex/), 
 | `PHONEDRIVER_SECRET` | none | Secret input for `type --secret` when not piping on stdin. |
 | `PHONEDRIVER_TRACE_FULL`, `PHONEDRIVER_TRACE_SCREENS` | off | Include full screen text or screenshots inside local traces. |
 | `ADB_SERVER_SOCKET` | `tcp:127.0.0.1:5037` | Target `adb` server address (handy for SSH tunnels). |
+
+## Questions
+
+### What does npx -y phonedriver init change on my machine?
+
+It checks which supported agents are installed (Claude Code, Codex, Cursor, VS Code, Gemini CLI), adds the `phonedriver` MCP server entry without overwriting existing config, and runs `phonedriver doctor`. Pass `--dry-run` first to preview every file it would touch.
+
+### Should I use phonedriver init or the Claude Code plugin?
+
+Pick one, not both. Using `npx -y phonedriver init` and the plugin at the same time registers all 19 MCP tools twice.
+
+### Does npx -y phonedriver require internet access on every run?
+
+No. The first run for a version downloads the platform binary from GitHub Releases, verifies its SHA-256 checksum, and caches it locally. Every later run stays offline ([no telemetry](/docs/no-telemetry/)).

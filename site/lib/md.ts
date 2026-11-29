@@ -165,7 +165,12 @@ export function front(text: string): { meta: Record<string, string>; body: strin
   return { meta, body: text.slice(end + 5) };
 }
 
-export const plain = (s: string) => s.replace(/\[([^\]]+)\]\(([^)]+)\)/g, "$1").replace(/`/g, "");
+export const plain = (s: string) =>
+  s
+    .replace(/\[([^\]]+)\]\(([^)]+)\)/g, "$1")
+    .replace(/\*\*([^*]+)\*\*/g, "$1")
+    .replace(/(?<![\w*])\*([^*\s][^*]*?)\*(?![\w*])/g, "$1")
+    .replace(/`/g, "");
 
 /** Keeps hyphenated names such as phone-harness on one line. */
 export const unbroken = (s: string): string => s.replace(/(\w)-(?=\w)/g, "$1\u2011");

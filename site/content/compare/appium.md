@@ -1,7 +1,7 @@
 ---
 title: phonedriver vs Appium and Appium MCP
 seo: phonedriver vs Appium MCP: an Appium alternative for AI agents
-updated: 2026-11-20
+updated: 2026-11-29
 meta: Appium shines for scripted CI suites and device farms; phonedriver is built for AI agents exploring screens. Architecture and iOS WDA timings compared.
 description: Appium is the industry standard for scripted mobile test suites and device farms. phonedriver is built for an AI agent deciding each step from the screen. Here is how they split.
 date: 2026-11-14
@@ -41,6 +41,12 @@ I have measured one direct comparison against Appium's stack: reading an iOS scr
 Against default-ish WDA (only depth capped), phonedriver's runner is 8x to 19x faster; against fully tuned WDA, it is right at **2.0x** ([details in how phonedriver works](/blog/how-phonedriver-works/#ios-my-own-runner)).
 
 What I have **not** measured: Appium's Android UiAutomator2 server (which is also resident on the device, making it the fair speed rival to phonedriver's 12.7 ms list read), or Appium MCP on the nine-job token benchmark. The 170x figure on this site is strictly against one-shot `adb shell uiautomator dump`, not Appium.
+
+:::receipts How we compared
+- **Author & disclosure:** Written by the author of phonedriver. No affiliate links or sponsorships.
+- **Measured setup:** iPhone 17 Simulator (iOS 26.5, Xcode 27.0), WebDriverAgent `16.15.3` vs. phonedriver's XCTest runner, 50 runs per screen. Tuned WDA used `snapshotMaxDepth=30`, idle waits off, and `visible,accessible,hittable` excluded.
+- **Scope:** Feature table reflects public Appium and Appium MCP documentation as of November 2026; Android UiAutomator2 and full Appium MCP agent runs are not benchmarked here.
+:::
 
 ## Use which
 

@@ -3,7 +3,7 @@ title: How to run device commands with the phonedriver shell
 nav: Shell
 meta: Run a setting, intent, or dumpsys command in one call with phonedriver shell and get back exit code, output, and the screen diff.
 description: Toggle settings, fire Android intents, or run simctl in one call—returning exit code, trimmed output, and what changed on screen.
-updated: 2026-11-21
+updated: 2026-11-29
 ---
 
 Sometimes tapping through four menus to flip dark mode is silly when one command does it in 200 ms. `phonedriver shell` runs a command on the device and hands back its exit code, output (capped at 40 lines; narrow with `--grep` or `--head`), and the settled screen diff:
@@ -61,4 +61,18 @@ A command that needs a shell, or a program the Simulator does not have (`ls`, `g
 
 ## One safety note
 
-The [approval guard](/docs/approval-guard/) inspects taps, not shell commands, so raw `input tap` via `shell` bypasses it. Destructive device commands are guarded separately on physical devices. Design notes live in decisions D21 and D108 in [the repository]({{REPO}}/blob/main/docs/decisions.md); measurements in `docs/bench/history/shell.md`.
+The [approval guard](/docs/approval-guard/) inspects taps, not shell commands, so raw `input tap` via `shell` bypasses it. Destructive device commands are guarded separately on physical devices. Design notes live in decisions D21 and D108 in [the repository]({{REPO}}/blob/main/docs/decisions.md); measurements in `docs/bench/history/shell.md`. See also [Android emulator](/docs/android-emulator/), [iOS Simulator](/docs/ios-simulator/), and [phonedriver vs adb](/compare/adb/).
+
+## Questions
+
+### Does phonedriver shell work on a physical iPhone or iPad?
+
+No. Physical iOS devices do not expose a device shell; `phonedriver shell` works on Android phones, Android emulators, and the iOS Simulator.
+
+### Can an agent run arbitrary host commands on my Mac through phonedriver shell?
+
+Not by default. On the iOS Simulator, `phonedriver shell` restricts `simctl` and Simulator programs to commands that stay inside the Simulator and touch no Mac files. Lifting those guardrails requires starting the daemon with `PHONEDRIVER_HOST_SHELL=1`.
+
+### Why use phonedriver shell instead of running adb shell directly?
+
+On Android, `phonedriver shell` runs inside the resident helper already connected to the device rather than spawning a new `adb` process, and it automatically settles and returns the screen diff when a command changes what is on screen.

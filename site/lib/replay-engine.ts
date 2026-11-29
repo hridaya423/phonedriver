@@ -59,11 +59,19 @@ export function mountReplay(el: HTMLElement): () => void {
     const k = Math.min(1, Math.max(0, (t - s[i].t) / (s[i + 1].t - s[i].t)));
     return i + k * k * (3 - 2 * k);
   };
+  const warm = () => {
+    for (const v of videos) {
+      if (v.preload === "none") {
+        v.preload = "auto";
+        if (v.readyState === 0) v.load();
+      }
+    }
+  };
   const paint = (seek: boolean) => {
     const p = passes[pass];
     const video = videos[pass];
     const at = Math.min(t, p.length - 60);
-    if (seek || Math.abs(video.currentTime * 1000 - at) > DRIFT) video.currentTime = at / 1000;
+    if (video.readyState >= 1 && (seek || Math.abs(video.currentTime * 1000 - at) > DRIFT)) video.currentTime = at / 1000;
     const halted = pass === 2 && t >= p.steps[stops].t + SEEN;
     const over = t >= p.length;
     const state = rows.map((_, i) => {
@@ -147,6 +155,7 @@ export function mountReplay(el: HTMLElement): () => void {
   const pick = (e: Event) => {
     const target = e.target as HTMLElement;
     if (target.closest(".rp-play")) {
+      warm();
       wanted = !wanted;
       sync();
       return;
@@ -154,6 +163,7 @@ export function mountReplay(el: HTMLElement): () => void {
     const tab = target.closest<HTMLElement>("button[data-run]");
     const step = target.closest<HTMLElement>("button[data-step]");
     if (!tab && !step) return;
+    warm();
     if (tab) start(Number(tab.dataset.run));
     else start(pass, passes[pass].steps[Math.min(Number(step!.dataset.step), pass === 2 ? stops : rows.length - 1)].t);
     wanted = true;
@@ -187,9 +197,19 @@ export function mountReplay(el: HTMLElement): () => void {
 
   const ro = new ResizeObserver(measure);
   ro.observe(way);
+  const near = new IntersectionObserver(
+    ([e]) => {
+      if (!e.isIntersecting) return;
+      warm();
+      near.disconnect();
+    },
+    { rootMargin: "300px" },
+  );
+  near.observe(el);
   const io = new IntersectionObserver(
     ([e]) => {
       seen = e.isIntersecting;
+      if (seen) warm();
       sync();
     },
     { threshold: 0.15 },
@@ -204,6 +224,7 @@ export function mountReplay(el: HTMLElement): () => void {
     off?.();
     run(false);
     ro.disconnect();
+    near.disconnect();
     io.disconnect();
     el.removeEventListener("click", pick);
     el.removeEventListener("life", sync);

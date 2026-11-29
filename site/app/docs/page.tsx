@@ -15,7 +15,7 @@ export const metadata = meta({
 const GROUPS: [string, string[]][] = [
   ["Start", ["install", "claude-code", "codex", "vs-code", "cursor-and-mcp-clients"]],
   ["Connect a phone", ["android-emulator", "android-phone", "ios-simulator", "iphone"]],
-  ["Put it to work", ["test-a-mobile-app"]],
+  ["Put it to work", ["test-a-mobile-app", "replay-in-ci", "read-a-web-page"]],
   ["Run it safely", ["approval-guard", "no-telemetry", "shell", "troubleshooting"]],
 ];
 

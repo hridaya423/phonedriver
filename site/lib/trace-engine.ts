@@ -36,9 +36,15 @@ export function mountTrace(el: HTMLElement): () => void {
     el.dataset.step = String(n);
     plates();
   };
+  const warm = () => {
+    if (video.preload === "none") {
+      video.preload = "auto";
+      if (video.readyState === 0) video.load();
+    }
+  };
   const rest = () => {
     video.pause();
-    video.currentTime = (tapped + SEEN) / 1000;
+    if (video.readyState >= 1) video.currentTime = (tapped + SEEN) / 1000;
     stream.style.setProperty("--p", "1");
     set(5);
   };
@@ -81,10 +87,11 @@ export function mountTrace(el: HTMLElement): () => void {
     }
   };
   const run = () => {
+    warm();
     if (reduce) return rest();
     off?.();
     video.pause();
-    video.currentTime = Math.max(0, tapped - 150) / 1000;
+    if (video.readyState >= 1) video.currentTime = Math.max(0, tapped - 150) / 1000;
     stream.style.setProperty("--p", "0");
     step = -1;
     t0 = performance.now();
@@ -136,6 +143,15 @@ export function mountTrace(el: HTMLElement): () => void {
   });
   ro.observe(stream);
   ro.observe(stack);
+  const near = new IntersectionObserver(
+    ([e]) => {
+      if (!e.isIntersecting) return;
+      warm();
+      near.disconnect();
+    },
+    { rootMargin: "300px" },
+  );
+  near.observe(el);
   let shimmer: (() => void) | null = null;
   const io = new IntersectionObserver(([e]) => {
     if (e.isIntersecting && !shimmer && !reduce) shimmer = onFrame(idle);
@@ -152,6 +168,7 @@ export function mountTrace(el: HTMLElement): () => void {
   return () => {
     off?.();
     shimmer?.();
+    near.disconnect();
     io.disconnect();
     ro.disconnect();
     play.removeEventListener("click", run);

@@ -51,7 +51,13 @@ export default async function Post({ params }: Props) {
           <h1>{m.title}</h1>
           <p className="lede">{m.description}</p>
           <p className="byline">
-            <a href="https://github.com/hridaya423">Hridya Agrawal</a> · {m.date}{m.updated ? `, updated ${m.updated}` : ""} · {Math.max(1, Math.round(n / 220))} min read
+            <a href="https://github.com/hridaya423">Hridya Agrawal</a> · <time dateTime={m.date}>{m.date}</time>
+            {m.updated ? (
+              <>
+                , updated <time dateTime={m.updated}>{m.updated}</time>
+              </>
+            ) : null}{" "}
+            · {Math.max(1, Math.round(n / 220))} min read
           </p>
           <nav className="toc" aria-label="In this post">
             <ol>

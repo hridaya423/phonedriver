@@ -52,10 +52,18 @@ export function mountLanes(el: HTMLElement): () => void {
   let seen = false;
   let off: (() => void) | null = null;
 
+  const warm = () => {
+    for (const l of lanes) {
+      if (l.video.preload === "none") {
+        l.video.preload = "auto";
+        if (l.video.readyState === 0) l.video.load();
+      }
+    }
+  };
   const paint = (seek: boolean) => {
     for (const l of lanes) {
       const at = Math.min(t, length - 60) / 1000;
-      if (seek || Math.abs(l.video.currentTime * 1000 - Math.min(t, length - 60)) > DRIFT) l.video.currentTime = at;
+      if (l.video.readyState >= 1 && (seek || Math.abs(l.video.currentTime * 1000 - Math.min(t, length - 60)) > DRIFT)) l.video.currentTime = at;
       let step: Step | null = null;
       for (const s of l.steps) if (s.t0 <= t) step = s;
       const busy = !!step && t < step.t1;
@@ -119,11 +127,13 @@ export function mountLanes(el: HTMLElement): () => void {
     }
   };
   const toggle = () => {
+    warm();
     wanted = !wanted;
     if (wanted && t >= length) t = 0;
     sync();
   };
   const seek = () => {
+    warm();
     t = Number(scrub.value);
     rest = 0;
     held = performance.now() + IDLE;
@@ -175,9 +185,19 @@ export function mountLanes(el: HTMLElement): () => void {
 
   const ro = new ResizeObserver(deal);
   ro.observe(stage);
+  const near = new IntersectionObserver(
+    ([e]) => {
+      if (!e.isIntersecting) return;
+      warm();
+      near.disconnect();
+    },
+    { rootMargin: "300px" },
+  );
+  near.observe(el);
   const io = new IntersectionObserver(
     ([e]) => {
       seen = e.isIntersecting;
+      if (seen) warm();
       sync();
     },
     { threshold: 0.15 },
@@ -193,6 +213,7 @@ export function mountLanes(el: HTMLElement): () => void {
     off?.();
     run(false);
     ro.disconnect();
+    near.disconnect();
     io.disconnect();
     play.removeEventListener("click", toggle);
     scrub.removeEventListener("input", seek);

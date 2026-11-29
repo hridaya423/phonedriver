@@ -48,7 +48,7 @@ export default function Blog() {
               const m = page("blog", s).meta;
               return (
                 <Link className="row dated fig" href={`/blog/${s}/`} key={s} {...(i ? {} : { "data-land": "", "data-at": ".93" })}>
-                  <span className="lab">{m.date}</span>
+                  <time className="lab" dateTime={m.date}>{m.date}</time>
                   <div>
                     <h2>
                       <span>{unbroken(m.title)}</span>
