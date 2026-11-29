@@ -6,11 +6,12 @@ use std::sync::atomic::{AtomicU8, AtomicU32, Ordering};
 use std::time::Duration;
 
 use async_trait::async_trait;
+use futures::TryStreamExt;
 use idevice::core_device::KeyboardUsage;
 use idevice::core_device::{
-    AppServiceClient, ButtonState, CallInfoBlob, DisplayServiceClient, IndigoHidClient,
-    MainKeyboardService, ReportBlock, RtpPacket, UniversalHidServiceClient, build_frame_ack,
-    build_keyframe_request, build_liveness, build_rctl, build_screen_audio_offer,
+    AppListEntry, AppServiceClient, ButtonState, CallInfoBlob, DisplayServiceClient,
+    IndigoHidClient, MainKeyboardService, ReportBlock, RtpPacket, UniversalHidServiceClient,
+    build_frame_ack, build_keyframe_request, build_liveness, build_rctl, build_screen_audio_offer,
     build_screen_video_offer, build_start_audio_parameters, build_start_video_parameters, is_rtcp,
 };
 use idevice::tcp::handle::UdpSocketHandle;
@@ -595,7 +596,7 @@ impl CoreDevice {
         };
         let Ok(listed) = self
             .on_apps(|mut apps| async move {
-                let answer = apps.list_apps(true, true, true, true, true).await;
+                let answer = list_apps(&mut apps, true).await;
                 (apps, answer)
             })
             .await
@@ -1063,7 +1064,7 @@ impl Device for CoreDevice {
     async fn apps(&self) -> Result<Vec<App>> {
         let listed = self
             .on_apps(|mut apps| async move {
-                let answer = apps.list_apps(false, true, false, false, true).await;
+                let answer = list_apps(&mut apps, false).await;
                 (apps, answer)
             })
             .await?;
@@ -1109,9 +1110,102 @@ impl Device for CoreDevice {
     }
 }
 
+/// The device's apps; `every` adds app clips, hidden and internal apps. They are asked for as `devicectl device info
+/// apps` asks, in a stream: an iPhone 13 Pro Max on iOS 27.0.1 never answered `listapps` and answered
+/// `streamapplist` in about 40 ms (D252).
+async fn list_apps<R: ReadWrite>(
+    apps: &mut AppServiceClient<R>,
+    every: bool,
+) -> std::result::Result<Vec<AppListEntry>, IdeviceError> {
+    apps.stream_apps(every, true, every, every, true)
+        .try_collect()
+        .await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    async fn app_service_that_answers_only_the_stream(mut phone: tokio::io::DuplexStream) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let asked = b"com.apple.coredevice.feature.streamapplist";
+        let mut heard = Vec::new();
+        let mut buf = [0u8; 4096];
+        while !heard.windows(asked.len()).any(|w| w == asked) {
+            match phone.read(&mut buf).await {
+                Ok(0) | Err(_) => return,
+                Ok(n) => heard.extend_from_slice(&buf[..n]),
+            }
+        }
+        let testbed = plist::Value::Dictionary(plist::Dictionary::from_iter([
+            (
+                "bundleIdentifier".to_string(),
+                plist::Value::from("dev.phonedriver.testbed"),
+            ),
+            ("name".to_string(), plist::Value::from("Testbed")),
+            (
+                "path".to_string(),
+                plist::Value::from(
+                    "/private/var/containers/Bundle/Application/87E2FDC0-D162-4C9B-8071-1DFFC3E37BF1/Testbed.app",
+                ),
+            ),
+            ("bundleVersion".to_string(), plist::Value::from("1")),
+            ("version".to_string(), plist::Value::from("1.0")),
+            ("isRemovable".to_string(), plist::Value::Boolean(true)),
+            ("isFirstParty".to_string(), plist::Value::Boolean(false)),
+            ("isDeveloperApp".to_string(), plist::Value::Boolean(true)),
+            ("isInternal".to_string(), plist::Value::Boolean(false)),
+            ("isHidden".to_string(), plist::Value::Boolean(false)),
+            ("isAppClip".to_string(), plist::Value::Boolean(false)),
+        ]));
+        let status = |status: plist::Value| {
+            plist::Value::Dictionary(plist::Dictionary::from_iter([(
+                "CoreDevice.XPCMessageKey.sideChannelStatus".to_string(),
+                status,
+            )]))
+        };
+        let pushing = status(plist::Value::Dictionary(plist::Dictionary::from_iter([(
+            "pushing".to_string(),
+            plist::Value::Dictionary(plist::Dictionary::from_iter([(
+                "elements".to_string(),
+                plist::Value::Array(vec![testbed]),
+            )])),
+        )])));
+        let finished = status(plist::Value::Dictionary(plist::Dictionary::from_iter([(
+            "finishStreaming".to_string(),
+            plist::Value::Boolean(true),
+        )])));
+        for (id, reply) in [pushing, finished].into_iter().enumerate() {
+            let message = idevice::xpc::XPCMessage {
+                flags: 0x101,
+                message: Some(reply.into()),
+                message_id: Some(id as u64),
+            }
+            .encode(id as u64)
+            .unwrap();
+            let mut frame = (message.len() as u32).to_be_bytes()[1..].to_vec();
+            frame.extend_from_slice(&[0, 0, 0, 0, 0, 1]);
+            frame.extend_from_slice(&message);
+            phone.write_all(&frame).await.unwrap();
+        }
+        let _ = phone.read(&mut buf).await;
+    }
+
+    #[tokio::test]
+    async fn apps_are_asked_for_in_the_stream_that_an_iphone_on_ios_27_answers() {
+        let (ours, phone) = tokio::io::duplex(1 << 16);
+        tokio::spawn(app_service_that_answers_only_the_stream(phone));
+        let mut apps = AppServiceClient::new(ours).await.unwrap();
+        let listed = tokio::time::timeout(Duration::from_secs(2), list_apps(&mut apps, false))
+            .await
+            .expect("this app service answers `streamapplist` only, as an iPhone 13 Pro Max on iOS 27.0.1 did")
+            .unwrap();
+        let listed: Vec<(&str, &str)> = listed
+            .iter()
+            .map(|a| (a.bundle_identifier.as_str(), a.name.as_str()))
+            .collect();
+        assert_eq!(listed, [("dev.phonedriver.testbed", "Testbed")]);
+    }
 
     async fn answers(n: u32) -> (u32, std::result::Result<u32, &'static str>) {
         (n, Ok(n))
