@@ -53,6 +53,8 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         self.window = window
         if UserDefaults.standard.string(forKey: "tab") == "pickers" {
             model.pickers = true
+        } else if UserDefaults.standard.string(forKey: "tab") == "deep" {
+            model.deep = true
         } else if let name = UserDefaults.standard.string(forKey: "tab"), let tab = Tab(rawValue: name) {
             model.select(tab)
         }

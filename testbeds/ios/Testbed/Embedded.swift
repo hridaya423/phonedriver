@@ -78,3 +78,44 @@ struct WebForm: UIViewRepresentable {
         }
     }
 }
+
+struct DeepScreen: View {
+    var body: some View {
+        NestedButton(depth: 40).frame(height: 56).padding()
+    }
+}
+
+// A plain UIView is a level of the accessibility tree only when it has an identifier.
+struct NestedButton: UIViewRepresentable {
+    let depth: Int
+
+    func makeUIView(context: Context) -> UIView {
+        let root = UIView()
+        var parent = root
+        for level in 0..<depth {
+            let child = UIView()
+            child.accessibilityIdentifier = "deep.level\(level)"
+            pin(child, in: parent)
+            parent = child
+        }
+        let button = UIButton(type: .system)
+        button.setTitle("Deep button", for: .normal)
+        button.accessibilityIdentifier = "deep.button"
+        button.addAction(UIAction { _ in Log.event("tap", ["id": "deep"]) }, for: .touchUpInside)
+        pin(button, in: parent)
+        return root
+    }
+
+    func updateUIView(_ view: UIView, context: Context) {}
+
+    private func pin(_ child: UIView, in parent: UIView) {
+        child.translatesAutoresizingMaskIntoConstraints = false
+        parent.addSubview(child)
+        NSLayoutConstraint.activate([
+            child.topAnchor.constraint(equalTo: parent.topAnchor),
+            child.bottomAnchor.constraint(equalTo: parent.bottomAnchor),
+            child.leadingAnchor.constraint(equalTo: parent.leadingAnchor),
+            child.trailingAnchor.constraint(equalTo: parent.trailingAnchor),
+        ])
+    }
+}

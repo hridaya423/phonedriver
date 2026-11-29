@@ -13,7 +13,7 @@
 
 static NSString *const PURunnerVersion = @"0.2.0";
 static const uint16_t PUDefaultPort = 27753;
-static const NSInteger PUDefaultMaxDepth = 30;
+static const NSInteger PUDefaultMaxDepth = 100;
 
 @interface PhonedriverRunnerTests : XCTestCase
 @property (nonatomic, nullable) NSString *issue;

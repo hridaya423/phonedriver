@@ -55,6 +55,8 @@ Each decision records the choice, the alternatives it beat, and the evidence tha
 
 **Re-measured (2026-11-05, task 5.6, M4, `docs/bench/history/m4.md`).** Runner p50 21.5 to 21.9 ms (List) and 24.1 to 24.4 ms (Settings), 2.04x to 2.08x of 5.3's fully tuned WDA; on the Taps tab as 5.3 measured it (59 nodes) 12.6 to 12.7 ms in three series, 2.06x. WDA itself was not re-measured (its checkout went with spike I4 and the mini had 2 GB free). The Taps tab now has a toggle (62 nodes, 13.1 to 13.6 ms), so future comparisons need WDA re-measured on the new screen. The decision stands.
 
+**Amended 2026-11-29 (#74): the daemon asks for depth 100, not 30.** Depth 30 was the smallest round value that kept every stock-app tree complete (`docs/spikes/ios.md`), but React Native nests a screen deeper: on a React Native 0.88 app (iPhone 17 Pro simulator, iOS 26.5) depth 30 returned 43 to 54 nodes with 1 to 7 identifiers on three screens, and depth 60 or 100 returned 106 to 174 nodes with 20 to 36, the same set at both depths; the time grew only with the nodes that 30 had dropped (21 to 24 ms to 35 to 54 ms). The testbed's `deep` screen holds a button under 40 identified views: at 30 it is missing from the tree, at 100 it is found and its tap lands (`device_live::a_button_forty_views_deep_is_in_the_tree_and_takes_a_tap`). On the Taps (62 nodes) and List (150 nodes) tabs, depth 100 returns the same nodes as 30 in the same time, so the comparison above is unchanged; the bench keeps sending 30 to stay comparable with WDA's tuned depth.
+
 ## D5. Logical points as the only public coordinate space
 
 **Choice.** iOS points, Android dp, top-left origin, current orientation. Screenshots default to 1 px per point.

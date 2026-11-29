@@ -36,6 +36,9 @@ use crate::simulator::{
 };
 use crate::transport::{Link, Services, Tunnel};
 
+/// How many levels of the app's accessibility tree a read asks for. React Native nests views deeper than 30.
+const SNAPSHOT_DEPTH: u32 = 100;
+
 /// Luma pixels per point for settle polls: one sample per 4x4 points, as architecture 4.6 measures change.
 const POLL_SCALE: f32 = 0.25;
 /// After an input or a visible change, settle polls back to back for this long; after that, at `IDLE_POLL`.
@@ -600,7 +603,7 @@ impl Device for IosDevice {
     }
 
     async fn tree(&self) -> Result<RawTree> {
-        let reply = self.snapshot(30).await?;
+        let reply = self.snapshot(SNAPSHOT_DEPTH).await?;
         let screen = self.follow_orientation(&reply);
         map::raw_tree(&reply, screen)
     }
@@ -794,7 +797,7 @@ impl Device for IosDevice {
 
     async fn hide_keyboard(&self) -> Result<Option<&'static str>> {
         let _busy = Busy::new(&self.activity);
-        let reply = self.snapshot(30).await?;
+        let reply = self.snapshot(SNAPSHOT_DEPTH).await?;
         match map::hide_keyboard_plan(&reply, self.screen()) {
             Some(map::HidePlan::Tap(at)) => {
                 self.gesture(phonedriver_core::gesture::tap(at, 1, None))
@@ -1134,7 +1137,7 @@ impl Device for IosDevice {
     }
 
     async fn capture_tree(&self) -> Result<Option<String>> {
-        let mut reply = self.snapshot(30).await?;
+        let mut reply = self.snapshot(SNAPSHOT_DEPTH).await?;
         if let Some(map) = reply.as_object_mut() {
             map.remove("id");
             map.remove("ok");
