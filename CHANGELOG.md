@@ -4,6 +4,7 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 ## Unreleased
 
+- **An iPhone without the runner lists and launches apps** (D252): phonedriver asked the app service for `listapps`, which an iPhone on iOS 27.0.1 never answered, so `apps` and `launch` by name failed with `the device's app service is not answering`. It now asks as Xcode's `devicectl` does, in a stream; on that phone the list comes back in about 40 ms.
 - **A tap through the runner on an iPhone holds the finger 30 ms** (D251): XCTest lifted it after about 8 ms, and a SwiftUI switch on iOS 27 ignored about half of those taps, so `set` stopped at the switch. The Simulator's and the no-install tier's taps already held 30 ms.
 - **`doctor` checks that a touch reaches each Simulator it probes** (D246): it swipes down on the home screen, which opens Spotlight, then puts back the app that was in front. When nothing opens it says the touches are not arriving and to shut the Simulator down and boot it, and in a terminal it offers to.
 - **Touches on a Simulator that was shut down and booted under a running daemon land again** (D247): the touch helper's connection outlived the boot, and every tap and `press home` failed with `Mach port invalid, device disconnected` until the Simulator was rebooted once more. phonedriver now starts a new helper and sends the touch again.
