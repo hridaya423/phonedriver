@@ -4089,3 +4089,35 @@ The owner passed on an AEO audit of phonedriver (an @spreadjam checklist run by 
 - **verify-secrets** (win-pc, `cargo --locked test -p phonedriver --test all secret_property::`): `Step::Set` added (a note and a password, either marked secret, alone or in a batch, in either order) and two fixed sessions; `3 passed`, `coverage: ... 231 secrets`. `cargo test --lib secrets`: `6 passed`. Break: `secrets::carried` ignoring `set` failed with `step 0 (set): the reply holds the secret Sn0mW4zR8nB3c` and the trace file holding it; the file was put back. A plain text set into the password field is refused as `type` is (`-32020`), which the second fixed session covers.
 - **verify-approval-guard** (win-pc, `cargo --locked test -p phonedriver --test all guard`): `84 passed`, `guard_property` included. New tests: a `set` whose field is the `Place order` button stops with `-32019` and no gesture, and runs with `autonomous`; over MCP, on both protocols, a decline taps nothing and an allow taps once with one question asked. Break: the sub-actions of `set` carrying `autonomous` failed those three tests and `set::a_tap_the_guard_holds_stops_the_set_and_a_set_cannot_go_around_it`; the file was put back.
 - **Not done**: the live proof on the emulator (task 4). The sync commits of both skills are not moved (their notes say why).
+
+## 2026-11-29: `set` run live on the emulator (D147 to D149, branch `v2/set`, task 4 of 4)
+
+- **Testbed**: a `form` tab (`testbeds/android/.../Forms.java`, listed in `MainActivity`): `Name`, `Password`, a `Dark theme` switch, an `Accept terms` checkbox, `Volume` (0 to 100) and `Brightness` (0 to 10) sliders, a `Plan` dropdown (Free, Pro, Team), `Email me` and `Text me` radio buttons and a `Date` button that opens a date picker. Each change is one `PUTB` line `{"ev":"form","field":...,"value":...}`. Built on win-pc (`./gradlew.bat --no-daemon -q assembleDebug`) and installed with `adb install -r` on `emulator-5554` while holding the lock (12 minutes). The installed testbed has the new tab; its other tabs are as they were, and it was left on its first tab. Opening it needs `am force-stop` first: `am start --es tab form` on a running activity showed `taps`.
+- **Every kind set and read back** (`phonedriver --device emulator-5554 set "Name=Ada Lovelace" "Dark theme=on" "Accept terms=on" "Volume=50%" "Brightness=70%" "Plan=Pro" "Text me=on" "Date=2026-12-18"`, 13.3 s on a cold session):
+  ```
+  ok set 8 fields
+  ✓ "Name" Ada Lovelace    ✓ "Dark theme" on    ✓ "Accept terms" on    ✓ "Volume" 50%
+  ✓ "Brightness" 70%       ✓ "Plan" Pro         ✓ "Text me" on         ✓ "Date" 2026-12-18
+  ```
+  The testbed's log (`adb logcat -d -s PUTB:I`) for that call, in order: `{"ev":"form","field":"Name","value":"Ada Lovelace"}`, `dark true`, `terms true`, `Volume 50`, `Brightness 5`, `Brightness 6`, `Brightness 7`, `plan Pro`, `contact Text me`, `date 2026-12-18`. The slider reached 7 on the third drag; the two before it are the misses `set` corrected from what it read back.
+- **A second run sends nothing**: the same command: `ok set 8 fields · 8 already · no change after 0ms`, every line `=`, 0.25 s, and the log after `logcat -c` is empty (no `PUTB` line at all).
+- **A missing third field**: `set "Name=Grace" "Dark theme=off" "Acept terms=on" "Volume=10%"` exits 1:
+  ```
+  set stopped at field 3 of 4, "Acept terms": no element matches "Acept terms"
+  ✓ "Name" Grace
+  ✓ "Dark theme" off
+  not tried: "Volume"
+  hint: Use one of these instead: @e35 checkbox "Accept terms" on
+  ```
+  The log has `Name ""` and `Name Grace` (the field is emptied before it is typed), `dark false`, and no `Volume` line.
+- **One `set` against separate calls** (same six fields, from the same starting state; the six are `Name`, `Dark theme`, `Accept terms`, `Plan`, `Email me`, `Date`; the slider is left out of the separate calls because dragging it by hand needs coordinates from a snapshot):
+
+  | | Calls | Wall time | Reply bytes |
+  |---|---|---|---|
+  | `set` with six fields | 1 | 6,563 ms | 207 |
+  | `type`, `tap` x 5 (the dropdown is two), `tap --select` | 7 | 7,339 ms | 695 |
+
+  The log of the separate calls is the same seven lines as `set`'s. Not a benchmark: another agent had held the emulator before this run and `head -1 /proc/pressure/io` read `avg10=0.03` in the guest, but win-pc itself was not checked; the date picker is 3.7 s of each side. The wall time barely differs; what the separate side costs is six more model turns, which this run does not measure (`turns-dominate-tokens`).
+- **Android sliders** report a percentage whatever their range, so `Brightness=7` would mean 7%; D148 now says so.
+- **Whole run** (win-pc, after the testbed and docs): 703 passed and 1 failed in `phonedriver` (the progress-tick MCP test again, which passed alone 3 of 3 afterwards), everything else passed; clippy `-D warnings` and `fmt --check` clean; `target` is 1.9 GB. Nothing was run on iOS: `set` goes through the `Device` port and the shared actor code, and the iOS pieces it uses (switch `value`, the wheels of `UIDatePicker`, `UISlider`'s percentage) were not exercised.
+- **Left as found**: daemon stopped (`phonedriver release`, `daemon stop`), emulator unlocked, the testbed on its first tab.

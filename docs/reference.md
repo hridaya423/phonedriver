@@ -550,7 +550,7 @@ A field below the fold is scrolled to as a `tap` scrolls to text, and a text fie
 | A date or time button | `2026-12-18` or `19:45` | sets the picker as `tap --select` does, and reads the button's text |
 | A dropdown | the option's text | taps it open, taps that option, and reads what the dropdown shows |
 
-A slider that shows a plain number is dragged to both ends first, so a number outside them (`Brightness=70` on a track of 0 to 10) fails with the ends in the message. `50%` of a slider that shows a plain number is dragged there and the line shows the number read. A dropdown option that is not on the open list fails with the options it shows.
+An Android slider shows a percentage whatever its range, so on Android `Volume=50` and `Volume=50%` are the same. A slider that shows a plain number is dragged to both ends first, so a number outside them (`Brightness=70` on a track of 0 to 10) fails with the ends in the message. `50%` of a slider that shows a plain number is dragged there and the line shows the number read. A dropdown option that is not on the open list fails with the options it shows.
 
 ### Dates and times
 
