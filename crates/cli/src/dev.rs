@@ -91,8 +91,11 @@ async fn settled<T: PartialEq>(
             since = Instant::now();
             continue;
         }
-        if seen.is_some() && seen.as_ref() != last && since.elapsed() >= QUIET {
-            return seen.expect("checked above");
+        if seen.as_ref() != last
+            && since.elapsed() >= QUIET
+            && let Some(settled) = seen.take()
+        {
+            return settled;
         }
     }
 }
