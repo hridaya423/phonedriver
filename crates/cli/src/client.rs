@@ -55,7 +55,8 @@ pub fn can_ask_a_person() -> bool {
 /// The session goes in too: the daemon registers the session named in `hello` as an agent's, and the calls that
 /// follow carry this client's session, so the two must match.
 fn hello(kind: &str, session: &str) -> Value {
-    let progress = kind == "mcp" || kind == "cli" && std::io::stderr().is_terminal();
+    let progress =
+        kind == "mcp" || kind == "teach" || kind == "cli" && std::io::stderr().is_terminal();
     json!({"version": VERSION, "client": kind, "progress": progress, "session": session, "app_scope": app_scope()})
 }
 
@@ -217,6 +218,28 @@ impl Client {
     pub async fn call(&mut self, method: &str, mut params: Value) -> Result<Value, Failure> {
         params["session"] = Value::String(self.session.clone());
         Ok(self.call_raw(method, params).await?)
+    }
+
+    /// `call`, handing each progress line of the call to `progress`.
+    pub async fn call_with(
+        &mut self,
+        method: &str,
+        mut params: Value,
+        progress: impl FnMut(&str),
+    ) -> Result<Value, Failure> {
+        params["session"] = Value::String(self.session.clone());
+        let id = self.next;
+        self.next += 1;
+        let request = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
+        self.write
+            .write_all(format!("{request}\n").as_bytes())
+            .await
+            .map_err(|e| lost(format!("lost the daemon: {e}")))?;
+        Ok(read_reply(&mut self.read, id, progress).await?)
+    }
+
+    pub fn session(&self) -> &str {
+        &self.session
     }
 
     /// The next event of a connection that sent `watch`, in the shape the daemon pushed it.

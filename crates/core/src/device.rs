@@ -3,7 +3,7 @@ use std::fmt;
 use async_trait::async_trait;
 use bitflags::bitflags;
 use serde::{Deserialize, Serialize};
-use tokio::sync::{broadcast, watch};
+use tokio::sync::{broadcast, mpsc, watch};
 
 use crate::calendar::CalendarNames;
 use crate::error::{DeviceId, Error, Op};
@@ -351,6 +351,23 @@ pub fn lane_of(id: &str) -> (&str, Option<&str>) {
     }
 }
 
+/// A person's finger on the glass, in points of the screen as it is turned now (decision D229).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Touch {
+    /// The first finger went down here.
+    Down { at: Point },
+    /// The last finger left. The touch began at `from` and ended at `to` after `ms`; `fingers` is the most that
+    /// were down at once.
+    Up {
+        from: Point,
+        to: Point,
+        ms: u32,
+        fingers: u8,
+    },
+    /// The device read a touch it could not place on the screen, and says why.
+    Unplaced { why: &'static str },
+}
+
 /// The seam between the domain and each platform (architecture 4.8).
 #[async_trait]
 pub trait Device: Send + Sync {
@@ -444,6 +461,13 @@ pub trait Device: Send + Sync {
         Err(Error::Unsupported {
             op: Op::Logs,
             reason: "this device's log cannot be followed; Android devices and the iOS Simulator can",
+        })
+    }
+    /// The touches a person makes on the device itself, from now until the receiver is dropped (decision D230).
+    async fn touches(&self) -> Result<mpsc::UnboundedReceiver<Touch>> {
+        Err(Error::Unsupported {
+            op: Op::Teach,
+            reason: "this device's own touches cannot be read; on Android they can, and on any device the live page's takeover can teach",
         })
     }
     /// The networks the device is on, their DNS, and always-on VPN state, as the platform reports them.

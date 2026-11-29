@@ -515,7 +515,7 @@ impl Daemon {
             "release" | "snapshot" | "screenshot" | "act" | "wait" | "check" | "batch" | "find"
             | "apps" | "app" | "clipboard" | "health" | "shell" | "setting" | "logs"
             | "network" | "notifications" | "page" | "record" | "journal" | "build" | "files"
-            | "checkpoint" => {
+            | "checkpoint" | "teach" => {
                 let common: Common = serde_json::from_value(if params.is_null() {
                     json!({})
                 } else {
@@ -541,6 +541,7 @@ impl Daemon {
                     "app" => Call::App(rpc::params(params)?),
                     "health" => Call::Health,
                     "journal" => Call::Journal(rpc::params(params)?),
+                    "teach" => Call::Teach(rpc::params(params)?),
                     "build" => Call::Build(rpc::params(params)?),
                     "clipboard" => Call::Clipboard(rpc::params(params)?),
                     "shell" => {
@@ -980,6 +981,7 @@ impl Daemon {
                 | Call::Attach
                 | Call::Release
                 | Call::Forget
+                | Call::Teach(crate::wire::TeachParams { stop: true, .. })
         ) {
             self.wait_for_the_person(id, session).await;
         }

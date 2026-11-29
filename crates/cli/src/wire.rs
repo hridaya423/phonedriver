@@ -611,6 +611,20 @@ pub struct JournalParams {
     pub drop: Option<usize>,
 }
 
+/// `teach` (decision D229): watch a person show a flow on the device and answer, when it ends, with its steps in
+/// the form `journal` gives them. `stop` ends the teaching on the device from any session; `discard` with it drops
+/// what was taught.
+#[derive(Debug, Default, Deserialize)]
+pub struct TeachParams {
+    #[serde(default)]
+    pub stop: bool,
+    #[serde(default)]
+    pub discard: bool,
+    /// The touches come from the live page's takeover, so a device that cannot give its own may be taught.
+    #[serde(default)]
+    pub page: bool,
+}
+
 /// An app's recent log lines (`docs/protocol.md`, `logs`). `app` defaults to the one in front.
 #[derive(Debug, Deserialize)]
 pub struct LogsParams {

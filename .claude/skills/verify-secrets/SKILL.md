@@ -61,6 +61,8 @@ Three unit tests in `daemon/secrets.rs` cover what the property's fixed secrets 
 
 2026-11-29, `live4` (D209): the property now reaches both doors the record above left open. Every call runs inside a progress sink (`progress::told`), and the lines it receives are searched with the reply: they are the text the calling client, `daemon.log` and the watchers get. Its first run failed: `wait human`'s line `waiting for a person: <what>` was unmasked (`step 1 (wait human): the reply holds the secret Ty0mW4zR8nB3c`), now masked in `actor/wait.rs` with `Desk::masked`. `Step::Takeover` has a person take the phone over, touch the password field, type a password the daemon is not told is secret, and hand back; that text is searched everywhere the secrets are, and the password field may take it. At the hand-back the daemon remembers what a person left in a password, code or card-code field (`typed_secrets`, shared with `wait human`). Breaks B12 to B14 below, run on win-pc: B12 and B13 fail the property, B14 passes (a second layer). The watcher's own mask of a progress line in `Daemon::connection` is a second layer too: the line is masked before it reaches it, and the property, which runs in process, does not open a socket. `--test all secret_property::` 3 passed, `--lib secrets` 6 passed. The sync commit is not moved.
 
+2026-11-29, `teach` (D229): a person's touches become steps, and a new door: each step is sent as a line to the call that began the teaching, through the connection and not through `Daemon::call`'s mask. The property generates it (`Step::Teach`: a person taps the password field, types a password on the phone itself, which the daemon is not told is secret, taps the text that shows the note, and another session stops the teaching; the teaching's reply, its lines and the stop's reply are searched). Its first run failed: `step 1 (a person teaches a flow): the reply holds the secret Ty0mW4zR8nB3c`, a line `tap "Ty0mW4zR8nB3c"` quoting the note's label. Lines are now masked in `actor/teach.rs` (`tell`). Break B15 run on win-pc failed the property as it should. A taught password step keeps no text (`Kept::done`, the same path as `Kept::step`). `--test all secret_property::` 3 passed, `--lib secrets` 6 passed. The sync commit is not moved.
+
 When you finish a change, run:
 
 ```
@@ -115,6 +117,7 @@ The script writes the file back with a new modification time, which is what make
 | B12 `wait human`'s progress line keeps the agent's words (`actor/wait.rs`) | property, fixed sessions |
 | B13 the trace keeps what a person typed on the live page (`trace.rs`) | property, fixed sessions |
 | B14 an action's end event keeps its `lines` unmasked (`mod.rs`) | nothing: the reply the lines are made from is masked first |
+| B15 a taught step's line keeps a label that shows a secret (`actor/teach.rs`) | property, fixed sessions |
 
 Before a commit that touches the covered files, run at least one break in the area you changed and confirm it still fails. A check that cannot fail is dead.
 

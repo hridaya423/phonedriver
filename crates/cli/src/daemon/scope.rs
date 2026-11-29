@@ -163,6 +163,12 @@ impl Device for ScopedDevice {
         self.inner.frames_follow()
     }
 
+    async fn touches(
+        &self,
+    ) -> Result<tokio::sync::mpsc::UnboundedReceiver<phonedriver_core::device::Touch>> {
+        self.inner.touches().await
+    }
+
     async fn screenshot(&self, q: Quality) -> Result<Image> {
         if !self.windows_known() {
             return Err(refused(format!(

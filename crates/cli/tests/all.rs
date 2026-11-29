@@ -90,6 +90,8 @@ mod shell;
 mod sources;
 #[path = "states.rs"]
 mod states;
+#[path = "teach.rs"]
+mod teach;
 #[path = "trace.rs"]
 mod trace;
 #[path = "watch.rs"]

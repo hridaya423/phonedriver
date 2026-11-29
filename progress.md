@@ -4853,3 +4853,11 @@ Still owed:
 2. **The skeleton** holds the settle 9 of 10 on the emulator, not 10 (D208), and 2 taps in 100 beside a shimmer still take over 2 s (D197 stays open).
 3. **The live page:** light mode on a white app; D209's one-time-code case on a device (the testbed has no code field).
 4. **The first Simulator call's cold start** (126 ms of 314 ms) was not looked at.
+
+## 2026-11-29: `teach` task 1, touches become steps on the fake device (branch `v2/teach`, D229)
+
+- **Changed**: `core::device::Touch` and `Device::touches` (default `unsupported`, `Op::Teach`); `FakeDevice::touch`; `ScopedDevice` passes it on. `daemon/actor/teach.rs`: the teaching is actor state (`Actor::teaching`); the run loop parks the `teach` call's reply until `teach --stop`, keeps serving other jobs, marks the screen stale on a window change or a large repaint and reads it at the next finger down or 300 ms after the last change. A touch is read against that screen (tap, long press, scroll, swipe, back, home, keyboard, unmapped); typed text is a `{{label:typed}}` blank or a secret `type`; a step is `Kept::of(..).done(..)` (`journal.rs`: `step` now calls `done`). `acquire` refuses every other session while teaching; the lease does not lapse. CLI: `teach <file> [--app A]`, `teach --stop`, Enter and Ctrl-C (`commands.rs` `teach`, `Client::call_with`, `hello` asks for progress for kind `teach`); `replay internet` reads `internet.steps`.
+- **Red** (win-pc, the `teach` route removed, `cargo test --locked -p phonedriver --test all -- teach::`): `0 passed; 5 failed` (`the teaching is still on`). **Green**: `5 passed` (`.context/v2/run-teach-t1green.log`).
+- **Secrets** (verify-secrets): `Step::Teach` added to the property. First run: `step 1 (a person teaches a flow): the reply holds the secret Ty0mW4zR8nB3c`, the step line quoting the note's label, sent by the connection outside `Daemon::call`'s mask. Lines are masked in `tell`. After: `secret_property::` 3 passed, `--lib secrets` 6 passed. Break B15 `EXIT 101` with the same line.
+- **Around it** (win-pc): `-- teach:: replay:: guard:: watch:: human:: secret_property::` 149 passed; `--lib` 238 passed; `cargo clippy --locked -p phonedriver -p phonedriver-core --all-targets -- -D warnings` clean.
+- **Not done**: the CLI verb is proven only live (task 2); no fake test drives the CLI's Enter or Ctrl-C.

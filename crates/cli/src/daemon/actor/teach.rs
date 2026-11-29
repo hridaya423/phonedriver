@@ -1,0 +1,787 @@
+use std::collections::BTreeSet;
+use std::hash::{Hash, Hasher};
+
+use phonedriver_core::device::Touch;
+
+use super::*;
+use crate::daemon::progress::Sink;
+use crate::wire::{PersonInput, PointJson};
+
+/// A finger that moved less than this many points touched one place.
+const SLOP: f32 = 12.0;
+/// A touch held this long in one place is a long press (Android's long-press timeout is 400 to 500 ms).
+const LONG_MS: u32 = 500;
+/// A swipe that starts this close to a side of the screen is the system's back gesture, and from this close to its
+/// bottom, the home gesture.
+const EDGE: f32 = 24.0;
+/// After a change the screen is read again once it has been still this long, so what a person typed is seen before
+/// a key that takes the screen away.
+const QUIET: Duration = Duration::from_millis(300);
+/// Teaching ends by itself after this long with no touch, so a terminal that was closed does not keep the device.
+const IDLE: Duration = LEASE_TTL;
+/// A blank is named after its field's label, cut to this many characters.
+const BLANK_CHARS: usize = 24;
+
+/// A person showing a flow on a device (decision D229). The call that began it gets its reply when it ends.
+pub(super) struct Teaching {
+    pub session: String,
+    touches: Option<mpsc::UnboundedReceiver<Touch>>,
+    pub reply: Option<oneshot::Sender<(Result<Value, Error>, Phases)>>,
+    pub tell: Option<Sink>,
+    steps: Vec<Value>,
+    unmapped: u32,
+    seen: Option<Screen>,
+    /// The screen changed after `seen` was read, last at this moment.
+    stale: Option<Instant>,
+    /// The screen as it was when the finger went down.
+    down: Option<Screen>,
+    /// The last step and the screen it was done on, until a read shows whether it changed the screen.
+    open: Option<(usize, Rendered)>,
+    typing: Option<Typing>,
+    blanks: BTreeSet<String>,
+    last_touch: Instant,
+}
+
+#[derive(Clone)]
+struct Screen {
+    now: Rendered,
+    /// A sum of what each password, code or card-code field held: their text is compared and never kept.
+    sums: HashMap<Ref, u64>,
+}
+
+/// A field whose text a person is changing: named on the screen before they began.
+struct Typing {
+    field: Ref,
+    into: Target,
+    secret: bool,
+    value: String,
+    label: String,
+    on: Rendered,
+}
+
+pub(super) enum Event {
+    Touch(Option<Touch>),
+    Quiet,
+    Idle,
+}
+
+/// What the teaching waits for next: a touch, the screen going still after a change, or too long with no touch.
+pub(super) async fn next(teaching: &mut Option<Teaching>) -> Event {
+    let Some(t) = teaching else {
+        return pending().await;
+    };
+    let quiet = t.stale.map(|at| at + QUIET);
+    let idle = t.last_touch + IDLE;
+    tokio::select! {
+        touch = async {
+            match t.touches.as_mut() {
+                Some(rx) => rx.recv().await,
+                None => pending().await,
+            }
+        } => Event::Touch(touch),
+        () = async {
+            match quiet {
+                Some(at) => tokio::time::sleep_until(at).await,
+                None => pending().await,
+            }
+        } => Event::Quiet,
+        () = tokio::time::sleep_until(idle) => Event::Idle,
+    }
+}
+
+/// What a touch was, read against the screen under it.
+#[derive(Debug, PartialEq)]
+enum Reading {
+    Step(Action, String),
+    Typing,
+    Unmapped(String),
+}
+
+impl Actor {
+    /// Begins watching the device for a person's touches (decision D229). With `page`, the touches come from the
+    /// live page's takeover and the device need not give its own.
+    pub(super) async fn teach_start(
+        &mut self,
+        s: &mut Session,
+        session: &str,
+        page: bool,
+    ) -> Result<Value, Error> {
+        if let Some(t) = &self.teaching {
+            return Err(Error::Refused {
+                detail: format!(
+                    "this device is already being taught (session {}); `phonedriver teach --stop` ends that first",
+                    t.session
+                ),
+            });
+        }
+        let device = self.device()?;
+        let touches = match device.touches().await {
+            Ok(rx) => Some(rx),
+            Err(_) if page => None,
+            Err(e) => return Err(e),
+        };
+        let tree = device.tree().await?;
+        let now = self.build(s, &tree, None);
+        let screen = self.screen_of(now);
+        crate::daemon::progress::say(format!("watching {}", device.info().model));
+        self.teaching = Some(Teaching {
+            session: session.to_string(),
+            touches,
+            reply: None,
+            tell: None,
+            steps: Vec::new(),
+            unmapped: 0,
+            seen: Some(screen),
+            stale: None,
+            down: None,
+            open: None,
+            typing: None,
+            blanks: BTreeSet::new(),
+            last_touch: Instant::now(),
+        });
+        Ok(json!({}))
+    }
+
+    /// Ends the teaching: reads the screen a last time and answers the call that began it with the steps, or with
+    /// nothing when `discard`. `why` says why it ended when no one asked.
+    pub(super) async fn teach_end(
+        &mut self,
+        discard: bool,
+        why: Option<&str>,
+    ) -> Result<Value, Error> {
+        if self.teaching.is_none() {
+            return Err(Error::Refused {
+                detail: format!("nothing is being taught on {}", self.id),
+            });
+        }
+        if !discard {
+            self.teach_read().await;
+            self.flush_typing();
+        }
+        let Some(mut t) = self.teaching.take() else {
+            return Ok(json!({}));
+        };
+        let count = t.steps.len();
+        let answer = if discard {
+            Err(Error::Refused {
+                detail: "the teaching was stopped and nothing was kept".into(),
+            })
+        } else {
+            let mut done = json!({"steps": std::mem::take(&mut t.steps), "unmapped": t.unmapped, "over": false});
+            if let Some(why) = why {
+                done["ended"] = json!(why);
+            }
+            Ok(done)
+        };
+        if let Some(reply) = t.reply.take() {
+            let _ = reply.send((answer, Vec::new()));
+        }
+        if let Some(l) = self.lease.as_mut().filter(|l| l.session == t.session) {
+            l.last_call = Instant::now();
+        }
+        Ok(json!({"stopped": true, "steps": count}))
+    }
+
+    pub(super) async fn teach_event(&mut self, event: Event) {
+        match event {
+            Event::Touch(Some(Touch::Down { at })) => self.teach_down(at).await,
+            Event::Touch(Some(Touch::Up {
+                from,
+                to,
+                ms,
+                fingers,
+            })) => self.teach_up(from, to, ms, fingers),
+            Event::Touch(Some(Touch::Unplaced { why })) => self.unmapped(why.to_string()),
+            Event::Touch(None) => {
+                if let Some(t) = &mut self.teaching {
+                    t.touches = None;
+                }
+                self.tell("the device stopped sending its touches; `phonedriver teach --stop` keeps what was taught".into());
+            }
+            Event::Quiet => self.teach_read().await,
+            Event::Idle => {
+                let _ = self.teach_end(false, Some("no touch for 10 minutes")).await;
+            }
+        }
+    }
+
+    /// A significant change of the screen while teaching: it is read again once it is still.
+    pub(super) fn teach_saw_change(&mut self) {
+        if let Some(t) = &mut self.teaching {
+            t.stale = Some(Instant::now());
+        }
+    }
+
+    /// A touch from the live page's takeover, while teaching: the same as one from the glass.
+    pub(super) async fn teach_person(&mut self, input: &PersonInput) {
+        let PersonInput::Touch { path } = input else {
+            return;
+        };
+        let (Some(first), Some(last)) = (path.first(), path.last()) else {
+            return;
+        };
+        let screen = self.screen_size();
+        let at = |p: &[f32; 3]| Point {
+            x: p[0].clamp(0.0, 1.0) * screen.w,
+            y: p[1].clamp(0.0, 1.0) * screen.h,
+        };
+        self.teach_down(at(first)).await;
+        let ms = (last[2] - first[2]).max(0.0) as u32;
+        self.teach_up(at(first), at(last), ms, 1);
+    }
+
+    fn screen_of(&self, now: Rendered) -> Screen {
+        let sums = now
+            .elements
+            .iter()
+            .filter(|e| secret_field::kind(e).is_some())
+            .map(|e| {
+                let mut h = std::collections::hash_map::DefaultHasher::new();
+                e.value.hash(&mut h);
+                (e.r#ref, h.finish())
+            })
+            .collect();
+        Screen { now, sums }
+    }
+
+    /// Sends a line to the call that began the teaching. A step can quote a label that shows a secret, and these
+    /// lines leave by the connection, not by `Daemon::call`'s mask (found by the secrets property).
+    fn tell(&self, line: String) {
+        if let Some(sink) = self.teaching.as_ref().and_then(|t| t.tell.as_ref()) {
+            let _ = sink.send(self.secrets.masked(&line));
+        }
+    }
+
+    fn unmapped(&mut self, why: String) {
+        if let Some(t) = &mut self.teaching {
+            t.unmapped += 1;
+        }
+        self.tell(format!("  ? {why}; not saved"));
+    }
+
+    async fn teach_down(&mut self, at: Point) {
+        let Some(t) = &mut self.teaching else { return };
+        t.last_touch = Instant::now();
+        if t.stale.is_some() || t.seen.is_none() {
+            self.teach_read().await;
+        }
+        let Some(t) = &mut self.teaching else { return };
+        t.down = t.seen.clone();
+        let leaves_field = match (&t.typing, &t.seen) {
+            (Some(typing), Some(seen)) => {
+                !on_keyboard(&seen.now, at)
+                    && !seen
+                        .now
+                        .index_of(typing.field)
+                        .is_some_and(|i| holds(&seen.now.elements[i].bounds, at))
+            }
+            _ => false,
+        };
+        if leaves_field {
+            self.flush_typing();
+        }
+    }
+
+    fn teach_up(&mut self, from: Point, to: Point, ms: u32, fingers: u8) {
+        let screen = self.screen_size();
+        let Some(t) = &mut self.teaching else { return };
+        let Some(down) = t.down.take() else {
+            self.unmapped(format!(
+                "a touch at {:.0},{:.0}: the screen under it was not read",
+                from.x, from.y
+            ));
+            return;
+        };
+        if fingers > 1 {
+            self.unmapped(format!(
+                "a touch with {fingers} fingers at {:.0},{:.0}",
+                from.x, from.y
+            ));
+            return;
+        }
+        let session = t.session.clone();
+        let mut s = self.sessions.remove(&session).unwrap_or_default();
+        let reading = read(&s, &down.now, screen, from, to, ms);
+        match reading {
+            Reading::Typing => {}
+            Reading::Unmapped(why) => {
+                self.sessions.insert(session, s);
+                self.unmapped(why);
+                return;
+            }
+            Reading::Step(action, line) => {
+                s.set_last(Some(down.now.clone()));
+                let step = Kept::of(&action, &s).done(&line, None);
+                self.sessions.insert(session, s);
+                self.push(step, line, Some(down.now));
+                return;
+            }
+        }
+        self.sessions.insert(session, s);
+    }
+
+    fn push(&mut self, step: Value, line: String, on: Option<Rendered>) {
+        let Some(t) = &mut self.teaching else { return };
+        t.steps.push(step);
+        let n = t.steps.len();
+        t.open = on.map(|screen| (n - 1, screen));
+        self.tell(format!("{n:>3} {line}"));
+    }
+
+    /// Reads the screen: what a person typed since the last read, and whether the last step changed the screen.
+    async fn teach_read(&mut self) {
+        let Some(t) = &mut self.teaching else { return };
+        t.stale = None;
+        let session = t.session.clone();
+        let tree = match self.device() {
+            Ok(device) => device.tree().await,
+            Err(e) => Err(e),
+        };
+        let tree = match tree {
+            Ok(tree) => tree,
+            Err(e) => {
+                self.tell(format!("  ? the screen could not be read: {e}"));
+                if let Some(t) = &mut self.teaching {
+                    t.seen = None;
+                }
+                return;
+            }
+        };
+        let mut s = self.sessions.remove(&session).unwrap_or_default();
+        let now = self.build(&mut s, &tree, None);
+        let screen = self.screen_of(now);
+        let typed = self
+            .teaching
+            .as_ref()
+            .and_then(|t| t.seen.as_ref())
+            .map(|before| typed_into(&s, before, &screen));
+        self.sessions.insert(session, s);
+        for typing in typed.into_iter().flatten() {
+            let same = self
+                .teaching
+                .as_ref()
+                .and_then(|t| t.typing.as_ref())
+                .is_some_and(|t| t.field == typing.field);
+            if same {
+                if let Some(t) = self.teaching.as_mut().and_then(|t| t.typing.as_mut()) {
+                    t.value = typing.value;
+                }
+            } else {
+                self.flush_typing();
+                if let Some(t) = &mut self.teaching {
+                    t.typing = Some(typing);
+                }
+            }
+        }
+        let gone = self.teaching.as_ref().is_some_and(|t| {
+            t.typing
+                .as_ref()
+                .is_some_and(|typing| screen.now.index_of(typing.field).is_none())
+        });
+        if gone {
+            self.flush_typing();
+        }
+        let mut screen = screen;
+        self.secrets
+            .with(super::wait::typed_secrets(&mut screen.now));
+        let Some(t) = &mut self.teaching else { return };
+        if let Some((i, before)) = t.open.take() {
+            let changed = match diff(&before, &screen.now) {
+                DiffOrFull::Full => true,
+                DiffOrFull::Diff(changes) => !changes.is_empty(),
+            };
+            t.steps[i]["changed"] = json!(changed);
+        }
+        t.seen = Some(screen);
+    }
+
+    /// Saves the text a person typed into a field as a step: a blank with what they typed as its example, or, in a
+    /// password, code or card-code field, a secret a replay asks for.
+    fn flush_typing(&mut self) {
+        let Some(t) = &mut self.teaching else { return };
+        let Some(typing) = t.typing.take() else {
+            return;
+        };
+        let (action, line) = if typing.secret {
+            (
+                Action::Type {
+                    text: String::new(),
+                    into: Some(typing.into.clone()),
+                    mode: None,
+                    secret: true,
+                    submit: false,
+                    append: false,
+                },
+                format!("type secret --into{}", shown(&typing.into)),
+            )
+        } else if typing.value.is_empty() {
+            (
+                Action::Clear {
+                    target: typing.into.clone(),
+                },
+                format!("clear{}", shown(&typing.into)),
+            )
+        } else {
+            let name = blank_name(&typing.label, &mut t.blanks);
+            let text = if typing.value.contains("}}") {
+                format!("{{{{{name}}}}}")
+            } else {
+                format!("{{{{{name}:{}}}}}", typing.value)
+            };
+            let line = format!("type {text} --into{}", shown(&typing.into));
+            (
+                Action::Type {
+                    text,
+                    into: Some(typing.into.clone()),
+                    mode: None,
+                    secret: false,
+                    submit: false,
+                    append: false,
+                },
+                line,
+            )
+        };
+        let session = t.session.clone();
+        let mut s = self.sessions.remove(&session).unwrap_or_default();
+        s.set_last(Some(typing.on));
+        let step = Kept::of(&action, &s).done(&line, None);
+        self.sessions.insert(session, s);
+        self.push(step, line, None);
+    }
+}
+
+/// The fields whose text changed between two reads of one screen, each named as on the screen before.
+fn typed_into(s: &Session, before: &Screen, after: &Screen) -> Vec<Typing> {
+    after
+        .now
+        .elements
+        .iter()
+        .filter(|e| e.role.is_text_entry() || e.actions.contains(Actions::EDIT))
+        .filter_map(|e| {
+            let was = &before.now.elements[before.now.index_of(e.r#ref)?];
+            let secret = secret_field::kind(e).is_some();
+            let changed = if secret {
+                before.sums.get(&e.r#ref) != after.sums.get(&e.r#ref)
+            } else {
+                was.value != e.value
+            };
+            if !changed {
+                return None;
+            }
+            let into = named(s, &before.now, was).unwrap_or(Target::Point { point: center(was) });
+            Some(Typing {
+                field: e.r#ref,
+                into,
+                secret,
+                value: if secret {
+                    String::new()
+                } else {
+                    e.value.clone().unwrap_or_default()
+                },
+                label: was
+                    .label
+                    .clone()
+                    .or_else(|| was.hint.clone())
+                    .unwrap_or_default(),
+                on: before.now.clone(),
+            })
+        })
+        .collect()
+}
+
+/// What a touch from `from` to `to` that lasted `ms` was, on the screen `now` it began on.
+fn read(s: &Session, now: &Rendered, screen: Size, from: Point, to: Point, ms: u32) -> Reading {
+    let (dx, dy) = (to.x - from.x, to.y - from.y);
+    if on_keyboard(now, from) {
+        return Reading::Typing;
+    }
+    if dx.hypot(dy) < SLOP {
+        let Some(e) = receiver(now, from) else {
+            return Reading::Unmapped(format!(
+                "a touch at {:.0},{:.0}, where the screen showed nothing",
+                from.x, from.y
+            ));
+        };
+        let target = name(s, now, e, from);
+        let long = (ms >= LONG_MS).then_some(ms / 100 * 100);
+        let verb = if long.is_some() { "long-press" } else { "tap" };
+        let line = format!("{verb}{}", shown(&target));
+        return Reading::Step(
+            Action::Tap {
+                target,
+                count: None,
+                long,
+                select: None,
+            },
+            line,
+        );
+    }
+    let across = dx.abs() > dy.abs();
+    let press =
+        |key: &str| Reading::Step(Action::Press { key: key.into() }, format!("press {key}"));
+    if across && (from.x < EDGE || from.x > screen.w - EDGE) {
+        return press("back");
+    }
+    if !across && dy < 0.0 && from.y > screen.h - EDGE {
+        return press("home");
+    }
+    let finger = match (across, dx < 0.0, dy < 0.0) {
+        (true, true, _) => Direction::Left,
+        (true, false, _) => Direction::Right,
+        (false, _, true) => Direction::Up,
+        (false, _, false) => Direction::Down,
+    };
+    if let Some(list) = scrolls(now, from, finger.opposite()) {
+        let direction = finger.opposite();
+        let within = (!largest(now, list)).then(|| named(s, now, list)).flatten();
+        let line = format!(
+            "scroll {}{}",
+            direction.name(),
+            within
+                .as_ref()
+                .map(|w| format!(" --in{}", shown(w)))
+                .unwrap_or_default()
+        );
+        return Reading::Step(
+            Action::Scroll {
+                direction,
+                within,
+                until: None,
+                max: None,
+                collect: None,
+            },
+            line,
+        );
+    }
+    let start = match receiver(now, from) {
+        Some(e) => name(s, now, e, from),
+        None => Target::Point {
+            point: PointJson {
+                x: from.x,
+                y: from.y,
+            },
+        },
+    };
+    let span = if across { screen.w } else { screen.h };
+    let distance = ((dx.hypot(dy) / span.max(1.0)).clamp(0.05, 1.0) * 100.0).round() / 100.0;
+    let line = format!(
+        "swipe {} --from{} --distance {distance}",
+        finger.name(),
+        shown(&start)
+    );
+    Reading::Step(
+        Action::Swipe {
+            direction: finger,
+            from: Some(start),
+            distance: Some(distance),
+            fast: ms < 250,
+        },
+        line,
+    )
+}
+
+fn holds(r: &Rect, at: Point) -> bool {
+    r.w > 0.0 && at.x >= r.x && at.x <= r.x + r.w && at.y >= r.y && at.y <= r.y + r.h
+}
+
+fn area(e: &Element) -> f32 {
+    e.bounds.w * e.bounds.h
+}
+
+fn center(e: &Element) -> PointJson {
+    PointJson {
+        x: e.bounds.x + e.bounds.w / 2.0,
+        y: e.bounds.y + e.bounds.h / 2.0,
+    }
+}
+
+fn on_keyboard(now: &Rendered, at: Point) -> bool {
+    now.elements
+        .iter()
+        .any(|e| e.role == Role::Keyboard && holds(&e.bounds, at))
+}
+
+fn takes_touch(e: &Element) -> bool {
+    e.actions
+        .intersects(Actions::TAP | Actions::LONG_PRESS | Actions::EDIT)
+        || matches!(
+            e.role,
+            Role::Button
+                | Role::Link
+                | Role::Switch
+                | Role::Checkbox
+                | Role::Radio
+                | Role::Tab
+                | Role::MenuItem
+        )
+        || e.role.is_text_entry()
+}
+
+/// The element a touch at `at` went to: the smallest that holds the point and takes a touch, else the smallest
+/// labelled one, else the smallest at all.
+fn receiver(now: &Rendered, at: Point) -> Option<&Element> {
+    let mut under: Vec<&Element> = now
+        .elements
+        .iter()
+        .filter(|e| holds(&e.bounds, at))
+        .collect();
+    under.sort_by(|a, b| area(a).total_cmp(&area(b)));
+    under
+        .iter()
+        .find(|e| takes_touch(e))
+        .or_else(|| under.iter().find(|e| e.label.is_some()))
+        .or_else(|| under.first())
+        .copied()
+}
+
+/// The element that scrolls `way` under `at`, the smallest of them.
+fn scrolls(now: &Rendered, at: Point, way: Direction) -> Option<&Element> {
+    let flag = scroll_flag(way);
+    now.elements
+        .iter()
+        .filter(|e| e.actions.contains(flag) && holds(&e.bounds, at))
+        .min_by(|a, b| area(a).total_cmp(&area(b)))
+}
+
+fn scroll_flag(way: Direction) -> Actions {
+    match way {
+        Direction::Up => Actions::SCROLL_UP,
+        Direction::Down => Actions::SCROLL_DOWN,
+        Direction::Left => Actions::SCROLL_LEFT,
+        Direction::Right => Actions::SCROLL_RIGHT,
+    }
+}
+
+/// Whether `list` is the largest element that scrolls, the one `scroll` takes when it is named none.
+fn largest(now: &Rendered, list: &Element) -> bool {
+    now.elements
+        .iter()
+        .filter(|e| e.actions.intersects(Actions::SCROLL))
+        .max_by(|a, b| area(a).total_cmp(&area(b)))
+        .is_some_and(|big| big.r#ref == list.r#ref)
+}
+
+/// How a step names `e`, as an agent would have: its label or hint with its role, else an id the app gave it, else
+/// a labelled element inside it under the finger, and only when nothing there has a name, the point itself.
+fn name(s: &Session, now: &Rendered, e: &Element, at: Point) -> Target {
+    if let Some(t) = named(s, now, e) {
+        return t;
+    }
+    let mut inside: Vec<&Element> = now
+        .elements
+        .iter()
+        .filter(|c| c.label.is_some() && holds(&c.bounds, at) && area(c) < area(e))
+        .collect();
+    inside.sort_by(|a, b| area(a).total_cmp(&area(b)));
+    inside
+        .into_iter()
+        .find_map(|c| named(s, now, c))
+        .unwrap_or(Target::Point {
+            point: PointJson { x: at.x, y: at.y },
+        })
+}
+
+/// A name that finds `e` and nothing else on `now`: its label or a hint with its role, else its app-given id.
+fn named(s: &Session, now: &Rendered, e: &Element) -> Option<Target> {
+    let finds = |t: &Target| {
+        s.resolve(t, now)
+            .is_ok_and(|found| found.element.is_some_and(|f| f.r#ref == e.r#ref))
+    };
+    let texts = e
+        .label
+        .as_deref()
+        .into_iter()
+        .chain(e.hint.as_deref().into_iter().flat_map(|h| h.split(" · ")))
+        .map(str::trim)
+        .filter(|t| !t.is_empty());
+    for text in texts {
+        let t = Target::Text {
+            text: text.to_string(),
+            role: Some(e.role),
+        };
+        if finds(&t) {
+            return Some(t);
+        }
+    }
+    let id = e.id.clone().filter(|id| !id.starts_with("android:id/"))?;
+    finds(&Target::Id {
+        id: id.clone(),
+        text: None,
+        role: None,
+    })
+    .then(|| Target::Id {
+        id,
+        text: e.label.clone(),
+        role: Some(e.role),
+    })
+}
+
+/// A target as a step line shows it: ` switch "Wi-Fi"`, ` "Network & internet"`, ` 120,400`.
+fn shown(t: &Target) -> String {
+    let quoted = |text: &str, role: &Option<Role>| match role {
+        Some(
+            r @ (Role::Switch
+            | Role::Checkbox
+            | Role::Radio
+            | Role::Tab
+            | Role::TextField
+            | Role::SearchField
+            | Role::SecureField
+            | Role::Slider
+            | Role::Link),
+        ) => format!(" {} {text:?}", r.name()),
+        _ => format!(" {text:?}"),
+    };
+    match t {
+        Target::Text { text, role } => quoted(text, role),
+        Target::Id {
+            text: Some(text),
+            role,
+            ..
+        } => quoted(text, role),
+        Target::Id { id, .. } => format!(" {id}"),
+        Target::Point { point } => format!(" {:.0},{:.0}", point.x, point.y),
+        Target::Ref { r#ref } => format!(" @e{}", r#ref.0),
+    }
+}
+
+/// The name of a blank for text typed into a field with this label: `name` for "Name", `e_mail` for "E-mail",
+/// `text` when the label gives nothing, and a number after a name already taken.
+fn blank_name(label: &str, used: &mut BTreeSet<String>) -> String {
+    let words: String = label
+        .to_lowercase()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { ' ' })
+        .collect();
+    let mut base = words.split_whitespace().collect::<Vec<_>>().join("_");
+    base.truncate(BLANK_CHARS);
+    let base = base.trim_end_matches('_').to_string();
+    let base = if base.is_empty() || base == crate::variables::RUN {
+        "text".to_string()
+    } else {
+        base
+    };
+    let mut name = base.clone();
+    let mut n = 2;
+    while used.contains(&name) {
+        name = format!("{base}{n}");
+        n += 1;
+    }
+    used.insert(name.clone());
+    name
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_blank_is_named_after_its_label_once() {
+        let mut used = BTreeSet::new();
+        assert_eq!(blank_name("Name", &mut used), "name");
+        assert_eq!(blank_name("Name", &mut used), "name2");
+        assert_eq!(blank_name("E-mail address", &mut used), "e_mail_address");
+        assert_eq!(blank_name("", &mut used), "text");
+        assert_eq!(blank_name("run", &mut used), "text2");
+    }
+}
