@@ -4377,3 +4377,11 @@ Device as in the entry above. Each command is `phonedriver --device ios:00008110
 - **Step 5, keyboard in the tree: pass after the fix.** Before: 30 keys listed as buttons, no `keyboard shown` (raw: type 20, pid of Settings, screen frames, host view with traits `25769803776` after them). After D183: `keyboard shown`, `@e11 searchbox "Search" focused`, keys folded into the keyboard; `screenshot --marks` put its 10 marks on the search field and its buttons, none at the top left (looked at).
 - **Tests**: red then green on the Mac mini, `cargo test --locked -p phonedriver-ios --lib`: `197 passed` (logs `.context/v2/run-iphone-*.log`).
 - **Seen and not reproduced**: none. **Not done**: step 2's padding, landscape (a person), steps 6 to 14.
+
+## 2026-11-29: `iphone` (round 2), checklist steps 6 to 8 (findings, nothing fixed)
+
+- **Clipboard**: read first (`clipboard`: empty), set to `mine` with `clipboard set mine` on this tier (no hands for step 6's "by hand"), put back to empty at the end (`clipboard set ""`, read back empty).
+- **Step 6, paste: fails in Settings.** Settings' search field focused, keyboard up: `type wifi` replied `ok typed into @e11 · NOT verified: @e11 shows "Search"` in 7.43 s wall clock, with the hint `the field kept the first 6 of 10 characters: it limits its length (maxLength)`, which is wrong (it compared the placeholder). The screenshot after it showed an empty field and no "Allow Paste" prompt, and decoding damage on the keyboard (a corrupted frame of the stream). `clipboard` afterwards: `mine`; the Mac's clipboard was not replaced (1,665 characters of its own). The third-party field (the testbed's Text tab) was not tried: turns ran out. D144's Limits say so.
+- **Step 7, the keyboard comes back: partly seen.** After each `type`, the snapshot said `keyboard shown` and the screenshot showed the on-screen keyboard. A tap on a field after a `type` was not tried.
+- **Step 8, key timing: pass.** `type --mode keys "Hello World"`: `ok typed into @e11 · verified`, `@e11 searchbox "Search" "Hello World" focused`; no doubled letter, no accent menu, Shift on H and W only.
+- **Not done**: steps 9 to 14, the padding fix of step 2, tasks 3 to 5 of the brief.
