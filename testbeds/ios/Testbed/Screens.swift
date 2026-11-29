@@ -109,11 +109,13 @@ struct BusyScreen: View {
 
 struct DialogsScreen: View {
     @State private var alert = false
+    @State private var sheet = false
     @State private var biometric = "Not asked"
 
     var body: some View {
         VStack(spacing: 24) {
             Button("Show alert") { alert = true }.accessibilityIdentifier("dialogs.alert")
+            Button("Show sheet") { sheet = true }.accessibilityIdentifier("dialogs.sheet")
             Button("Request notifications") {
                 UNUserNotificationCenter.current().requestAuthorization(options: [.alert]) { granted, _ in
                     Log.event("permission", ["name": "notifications", "granted": granted])
@@ -151,6 +153,20 @@ struct DialogsScreen: View {
             }
             .accessibilityIdentifier("dialogs.biometric")
             Text(biometric).accessibilityIdentifier("dialogs.biometric_result")
+        }
+        .sheet(isPresented: $sheet) {
+            VStack(spacing: 24) {
+                Text("Try the new layout?")
+                Button("Not now") {
+                    Log.event("sheet", ["choice": "not now"])
+                    sheet = false
+                }
+                Button("Try it") {
+                    Log.event("sheet", ["choice": "try"])
+                    sheet = false
+                }
+            }
+            .presentationDetents([.medium])
         }
         .alert("Testbed alert", isPresented: $alert) {
             Button("OK") { Log.event("dialog", ["choice": "ok"]) }

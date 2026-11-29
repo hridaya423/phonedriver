@@ -4403,3 +4403,19 @@ Bug found by the live run and fixed in this commit: after `phonedriver release`,
 - **Red** (mini): `an_iphones_calendar_...` `left: 38 right: 13`; `a_slider_that_ignores_a_short_drag_...` failed with the back-off off; `wheels_under_a_bar_...` with the cover check off: 30 wheel steps, no drag. **Green**: `--test all -- set:: pickers::` 45 passed.
 - **Live** (`pd-v2-iosproof2`, iPhone 17, iOS 26.5): the seven-field `set` answered `ok set 7 fields` in 28.8 s (before: stopped at Birthday after 173 to 180 s); Birthday 19 log lines in 10.6 s; the same `set` again `7 already` in 2.4 s with an empty testbed log; `tap "Birthday" --select 2001-12-24` 9.3 s, logged. Slider `Volume=70`: 7 or 8 drags, logged `70`.
 - **Owed**: time wheels still one row per tap; the diff line after a wheel can show a passing value; a fake form with inline wheels for `set`.
+
+## 2026-11-29: `iosproof2` task 3, standing orders on iOS (D190)
+
+- **Changed**: `ios/simtree.rs` (`prompt_shaped`; an app's flat prompt-shaped tree goes to the runner), `core/orders.rs` (a screen with `PopoverDismissRegion` is a dialog), testbed `Show sheet` (`Screens.swift`); D190, CHANGELOG.
+- **Red → green** (mini): `simtree::...an_apps_alert_without_the_alert_around_it_goes_to_the_runner` FAILED → 12 passed; `orders::...an_ios_sheet_is_a_dialog_by_the_region_that_closes_it` FAILED (`orders.rs:595`) → 12 passed.
+
+| Case | Held on iOS | Testbed log / reply | Fixed here |
+|---|---|---|---|
+| `alerts:deny`, notification prompt | yes | `{"ev":"permission","granted":false}`, `denied "Don’t Allow" (standing orders)` | |
+| `alerts:allow`, same prompt after reinstall | yes | `granted: true`, `allowed "Allow" (standing orders)` | |
+| `dismiss:"Cancel"` on the app's alert | yes after fix | `{"choice":"cancel","ev":"dialog"}` | alert shape → runner |
+| `expect 'dismiss:"Cancel"'` for the session | yes | `{"choice":"cancel","ev":"dialog"}` | |
+| `dismiss:"Not now"` on a sheet | yes after fix | `{"choice":"not now","ev":"sheet"}` | `PopoverDismissRegion` → dialog |
+| `dismiss:"Show alert"` on an ordinary screen | not tapped | no event | |
+
+- **Labels on iOS 26.5**: `Don’t Allow`, `Allow` (English only, unchanged).
