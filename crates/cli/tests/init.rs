@@ -326,3 +326,40 @@ fn a_skill_that_cannot_be_written_fails_the_run_and_says_why() {
     let out = String::from_utf8(out.get_output().stdout.clone()).unwrap();
     assert!(out.contains("· skill failed: cannot write "), "{out}");
 }
+
+#[test]
+fn start_gives_the_agents_the_server_in_this_home_and_ends_on_what_to_connect() {
+    let m = Machine::new().with_every_agent();
+    let run = |args: &[&str]| {
+        let mut c = Command::cargo_bin("phonedriver").unwrap();
+        c.args(args)
+            .env_clear()
+            .env("HOME", m.0.path())
+            .env("PATH", m.path("bin"))
+            .env("PHONEDRIVER_HOME", m.path("pd"))
+            .env("PHONEDRIVER_NPX", "1")
+            .env("ADB_SERVER_SOCKET", "tcp:127.0.0.1:1");
+        c.output().unwrap()
+    };
+    let out = run(&["start"]);
+    run(&["daemon", "stop"]);
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert_eq!(out.status.code(), Some(4), "{text}");
+    assert_eq!(
+        fs::read_to_string(m.path("claude.log")).unwrap(),
+        "mcp add --scope user phonedriver -- npx -y phonedriver mcp\n"
+    );
+    assert_eq!(
+        json(&m.path(".cursor/mcp.json"))["mcpServers"]["phonedriver"]["command"],
+        "npx"
+    );
+    for line in [
+        "  ✗ adb server cannot reach ADB_SERVER_SOCKET=tcp:127.0.0.1:1",
+        "  ✗ no phone connected, and none to start",
+        "  ✓ Claude Code knows phonedriver; restart it (added, for every project)",
+        "  ✓ Cursor knows phonedriver; restart it (added to ~/.cursor/mcp.json)",
+    ] {
+        assert!(text.contains(line), "no {line:?} in:\n{text}");
+    }
+    assert!(text.lines().all(|l| l.chars().count() <= 80), "{text}");
+}

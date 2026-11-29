@@ -36,14 +36,26 @@ Ask it to test your signup form. Change a setting buried three screens deep. Fin
 ## Start
 
 ```sh
-npx -y phonedriver init
+npx -y phonedriver start
 ```
 
-This adds phonedriver to the agents it finds on your machine: Claude Code, Codex, Cursor, VS Code and Gemini CLI. It then checks adb, Xcode and your devices and says what to fix. An agent that already has it is left alone; `--dry-run` shows what it would do.
+```console
+phonedriver 0.2.0
+  ✓ Xcode 27.0
+  · no phone connected, starting iPhone 17 (Simulator)… 22 s
+  ✓ Claude Code knows phonedriver; restart it (added, for every project)
+  ✓ iPhone 17 · iOS 26.5 · SpringBoard · 13 elements · 5.0 s
+
+  try   phonedriver snapshot
+        phonedriver tap "Maps"
+        phonedriver live
+```
+
+One command ends on a phone that answers, or on the one thing you must do. It finds what is connected, and with nothing connected starts a Simulator on a Mac or an Android emulator elsewhere. It checks adb and Xcode, adds phonedriver to the agents it finds on your machine (Claude Code, Codex, Cursor, VS Code and Gemini CLI), and reads the screen once. An agent that already has phonedriver is left alone. Anything that downloads, pairs or changes a setting is asked first, and the answer defaults to no. Run again with everything set up, it says so in three lines.
 
 <p><img alt="Claude Code" src="https://img.shields.io/badge/Claude%20Code-161512?style=flat-square&logo=claude&logoColor=white"> <img alt="Codex" src="https://img.shields.io/badge/Codex-161512?style=flat-square"> <img alt="Cursor" src="https://img.shields.io/badge/Cursor-161512?style=flat-square&logo=cursor&logoColor=white"> <img alt="VS Code" src="https://img.shields.io/badge/VS%20Code-161512?style=flat-square"> <img alt="GitHub Copilot" src="https://img.shields.io/badge/GitHub%20Copilot-161512?style=flat-square&logo=githubcopilot&logoColor=white"> <img alt="Gemini CLI" src="https://img.shields.io/badge/Gemini%20CLI-161512?style=flat-square&logo=googlegemini&logoColor=white"> <img alt="Windsurf" src="https://img.shields.io/badge/Windsurf-161512?style=flat-square&logo=windsurf&logoColor=white"> <img alt="Zed" src="https://img.shields.io/badge/Zed-161512?style=flat-square&logo=zedindustries&logoColor=white"> <img alt="Cline" src="https://img.shields.io/badge/Cline-161512?style=flat-square&logo=cline&logoColor=white"> <img alt="opencode" src="https://img.shields.io/badge/opencode-161512?style=flat-square&logo=opencode&logoColor=white"></p>
 
-Start an Android emulator or the iOS Simulator, or plug in an Android phone with USB debugging on. With nothing connected, the error names what phonedriver can start, and `phonedriver boot "iPhone 17"` starts it. Then give your agent a job that only a phone can do:
+To use a phone instead, plug in an Android phone with USB debugging on, or an iPhone with Developer Mode on, before `start`; `start` offers to keep it on Wi-Fi. `--device <name>` starts or picks one device, and the device `start` last drove is the default when several are connected. Then give your agent a job that only a phone can do:
 
 > Open my app and test signup. Try invalid inputs. Report each bug with steps to reproduce it.
 
@@ -51,7 +63,7 @@ Start an Android emulator or the iOS Simulator, or plug in an Android phone with
 
 The second one is the demo above. phonedriver stops at Buy with GPay and asks you.
 
-The first run downloads one binary for your machine (macOS, Linux or Windows) and caches it. `phonedriver doctor` checks the setup again at any time.
+The first run downloads one binary for your machine (macOS, Linux or Windows) and caches it. `phonedriver doctor` checks the setup again at any time, and `phonedriver init` adds phonedriver to your agents alone (`--dry-run` shows what it would change).
 
 ### Plugins
 

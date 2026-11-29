@@ -7,7 +7,7 @@ pub mod daemon;
 #[cfg(windows)]
 mod detach;
 pub mod doctor;
-mod init;
+pub mod init;
 mod ios_wifi;
 mod lean;
 pub mod live;
@@ -15,6 +15,7 @@ pub mod mcp;
 pub mod ocr;
 mod paths;
 mod private;
+pub mod start;
 mod variables;
 pub mod wire;
 #[cfg(feature = "android")]

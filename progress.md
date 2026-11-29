@@ -4906,3 +4906,139 @@ Still owed:
 - **Tokens**: the canvas part about 14 image tokens (104 × 104 / 750) against 506 for the screen (411 × 923 / 750).
 - **Left on the emulators**: my testbed build (with the `nochange` tab) installed on both emulator-5554 and emulator-5558; home screen; daemon stopped.
 - **Whole run** (win-pc, `cargo test --locked --no-fail-fast -p phonedriver -p phonedriver-core -p phonedriver-android -p phonedriver-video`; `.context/v2/run-nochange-whole.log`): lib 238 passed (1 ignored), `--test all` 835 passed 0 failed 69 ignored, android 102 + 17, core 301, ios fixture 7, video 23 + 32. `cargo clippy --locked --workspace --all-targets -- -D warnings` clean after two `!Range::contains` in the new test helper; `cargo fmt --all --check` clean. The task 3 commit was amended with those two fixes and a test initializer it missed.
+
+## 2026-11-29: `start` task 1, the sequence on the fake device (branch `v2/start`, D232, D233)
+
+- **Changed**: `phonedriver start [--yes]` (`crates/cli/src/start.rs`): the device list; with nothing connected, `doctor::tools` (adb server and Xcode, moved out of `doctor::android` and `doctor::ios`) and `doctor::adb_need` (D146's offer, moved out of `offer_adb`); `boot` of the first device listed as off, or the `--device` one; `init::agents` (moved out of `init::run`); one snapshot, with `doctor::checks` for the device only when it fails. `doctor`, `init`, `boot` print as before; their tests untouched. Docs: D232, D233, architecture 10.1, reference (Install, `start`), CHANGELOG.
+- **Red** (win-pc, `cargo test --locked -p phonedriver --test all -- start::`, `.context/v2/run-start-t1-first.log`): `4 passed; 2 failed`: `wider than 80: "    download Android SDK Platform-Tools 37.0.3 from Google. Install it? [y/N]   · Nothing was downloaded."` (the scripted terminal does not echo the answer's newline; the test now counts one) and the agent line wrapping mid-sentence (reworded to `✓ Claude Code knows phonedriver; restart it (added, for every project)`).
+- **Green**: win-pc `start::` 6 passed; the Mac mini `-- start:: init::` 21 passed, with `init::start_gives_the_agents_the_server_in_this_home_and_ends_on_what_to_connect` (the real binary, `HOME` and `PHONEDRIVER_HOME` in a temporary folder, fake `claude` and `codex`); `cargo clippy --locked --workspace --all-targets -- -D warnings` clean on win-pc.
+- **The binary in a temporary home on the mini** (no adb, no Xcode on `PATH`, a fake `claude`, an empty `.cursor`):
+
+```
+phonedriver 0.1.8
+  ✗ adb server cannot reach ADB_SERVER_SOCKET=tcp:127.0.0.1:1: connection error:
+    cannot reach the adb server at 127.0.0.1:1: Connection refused (os error
+    61). Start it with `adb start-server`, or check the SSH tunnel if
+    ADB_SERVER_SOCKET is set
+    fix: Open the tunnel that ADB_SERVER_SOCKET points at (for example `ssh -N -L
+         5038:127.0.0.1:5037 <host>`), or unset it to use the local adb.
+  ✗ xcode xcodebuild does not run
+    fix: Install Xcode, open it once, then run `sudo xcode-select -s ...`.
+  ✗ no phone connected, and none to start
+    fix: Connect a phone with USB debugging on (Android) or Developer Mode on ...
+  ✓ Claude Code knows phonedriver; restart it (added, for every project)
+  ✓ Cursor knows phonedriver; restart it (added to ~/.cursor/mcp.json)
+exit 4
+```
+- **Not done**: live runs (task 2); the cable phone's Wi-Fi offer and the remembered device (task 3).
+
+## 2026-11-29: `start` task 2, live on the Mac mini and on win-pc (branch `v2/start`)
+
+- **Found live, fixed**: (1) an Android virtual device started by name comes up as `android:emulator-5556` with model `sdk_gphone64_x86_64`, so matching the name after `boot` failed (`✗ no device "Pixel_API_31" is connected or can be started` after `· starting Pixel_API_31 (phone)… 10 s`, `.context/v2/run-start-t2-win-boot.log`): `start` now takes the id the `boot` reply gives. (2) `--device` naming a virtual device that is already on was refused: the name now goes straight to the daemon's `boot`, which answers `already` for it. (3) The tool checks now run whenever the device must be started, also when another device is connected. (4) `1 elements` reads `1 element`; an AVD reads `(emulator)`. Test: `start::a_device_named_while_off_is_started_and_driven_under_the_id_it_comes_up_with` (7 passed on win-pc and the mini).
+- **Mac mini, a Simulator of my own** (`xcrun simctl create pd-v2-start "iPhone 17" iOS-26-5`, no Simulator booted, a fresh `PHONEDRIVER_HOME`, `HOME` a temporary folder with a fake `claude` and an empty `.cursor`, `PATH` without adb; under `script`, so a terminal; `.context/v2/run-start-t2-mac1.log`). Run 1, wall 29.47 s, exit 0:
+
+```
+phonedriver 0.1.8
+  ✓ Xcode 27.0
+  · adb not installed: only Android needs it, and `phonedriver doctor` offers it
+  · starting pd-v2-start (Simulator)… 22 s
+  ✓ Claude Code knows phonedriver; restart it (added, for every project)
+  ✓ Cursor knows phonedriver; restart it (added to ~/.cursor/mcp.json)
+starting the iOS runner on pd-v2-start (the first run builds it; logs are in ~/pd-v2/start-live/pd/runner)
+  ✓ pd-v2-start · iOS 26.5 · SpringBoard · 13 elements · 5.0 s
+
+  try   phonedriver snapshot
+        phonedriver tap "Maps"
+        phonedriver live
+```
+
+  Run 2, wall 0.31 s, exit 0:
+
+```
+phonedriver 0.1.8
+  ✓ Claude Code, Cursor know phonedriver
+  ✓ pd-v2-start · iOS 26.5 · SpringBoard · 13 elements · ready in 0.2 s
+```
+
+  The temporary `.cursor/mcp.json` got `{"mcpServers": {"phonedriver": {"args": ["mcp"], "command": ".../target/debug/phonedriver"}}}`. The runner line is the daemon's progress line on stderr. The mini owner's `~/.claude.json`, `~/.codex/config.toml` and `~/.cursor/mcp.json` hold no `pd-v2/start` entry after the runs. The README and reference examples use these numbers with the line `start` prints for an unnamed boot (`no phone connected, starting iPhone 17 (Simulator)`).
+- **win-pc, emulator-5558 under the lock, a pipe (no terminal)** (`.context/v2/run-start-t2-win-fast.log`; guest io `avg10=0.00 avg60=2.54`, six other agents building on the host, so the times are not benchmarks). Run 1, wall 4.47 s (agents added), exit 0:
+
+```
+phonedriver 0.1.8
+  ✓ Codex knows phonedriver; restart it (added)
+  ✓ Cursor knows phonedriver; restart it (added to ~\.cursor\mcp.json)
+  ✓ sdk_gphone64_x86_64 · Android 17 (API 37) ·
+    com.google.android.apps.nexuslauncher · 20 elements · 1.0 s
+
+  try   phonedriver snapshot
+        phonedriver tap "Sun, Nov 29"
+        phonedriver live
+```
+
+  Runs 2 and 3, wall 161 ms and 156 ms, exit 0:
+
+```
+phonedriver 0.1.8
+  ✓ Codex, Cursor know phonedriver
+  ✓ sdk_gphone64_x86_64 · Android 17 (API 37) ·
+    com.google.android.apps.nexuslauncher · 20 elements · ready in 0.1 s
+```
+
+  **Mistake in this run**: Codex was found in `AppData/Roaming/npm`, and `codex mcp add` wrote to the win-pc owner's real `C:\Users\owner\.codex\config.toml` (it does not follow `USERPROFILE`), adding `[mcp_servers.phonedriver]` with this debug binary. The four lines it appended were removed at once (`grep -c phonedriver` → 0, 95 lines as before); the file after the run is kept at `C:/pd-v2/start-codex-config-after-start.toml`. Later runs set `CODEX_HOME` to the temporary folder and drop the npm folder from `PATH`.
+- **win-pc, my own `Pixel_API_31`, off, named** (`start --device Pixel_API_31`, `.context/v2/run-start-t2-win-boot2.log`), wall 16.5 s, exit 0:
+
+```
+phonedriver 0.1.8
+  ✓ adb server at 127.0.0.1:5037
+  · starting Pixel_API_31 (emulator)… 3.4 s
+  ✓ Cursor knows phonedriver; restart it (added to ~\.cursor\mcp.json)
+  ✓ sdk_gphone64_x86_64 · Android 12 (API 31) · phonedriver testbed · 31
+    elements · 6.9 s
+```
+
+  The AVD came back from its quick-boot snapshot (3.4 s). Two later attempts to boot it again after `emu kill` left a windowed qemu at 0.5 s of CPU for over 15 minutes, never listed by adb (`.context/v2/run-start-t2-win-cold.log`, `run-start-t2-win-boot3.log`), also after its saved snapshot and locks were deleted; `boot` from the ssh session starts the emulator with a window, and this run did not get one up. Those processes were stopped by their `Pixel_API_31` command line; the shared emulators were not touched. The fix in (2) above is proven on the fake device only.
+- **Not done**: a "nothing connected" run on win-pc without `--device`: the shared emulators are always connected there.
+
+## 2026-11-29: `start` task 3, the cable phone's Wi-Fi offer, the remembered device, the README (branch `v2/start`, D234)
+
+- **Changed**: after the snapshot answers, a cable iPhone (not in `<home>/ios-wifi`) is offered `ios wifi on`, an Android 11+ phone on USB `pair`; the answer goes to `<home>/start-wifi` and is not asked again; `--yes` answers the iPhone question only; without a terminal a `·` line names the command and `start` goes on. `start` writes `<home>/default-device`; the daemon takes it when a call names no device and several that can be driven are connected (`Daemon::device_for`'s choice, `daemon/mod.rs`). README's Start section is `npx -y phonedriver start` with the mini run's numbers, keeping the binary download, `doctor`, `init --dry-run` and the left-alone agents. Docs: D234, reference (the questions table, `default-device`, `start-wifi`), CHANGELOG.
+- **Red** (the Mac mini, the offer and the daemon's choice disabled in the build tree only, `.context/v2/run-start-t3-red.log`): `device_choice::with_several_devices_the_one_start_last_drove_is_the_default`, `start::a_cable_phone_is_offered_wi_fi_once_and_the_answer_is_kept`, `start::a_refused_wi_fi_offer_is_kept_and_no_terminal_only_names_the_command` FAILED, `14 passed; 3 failed`.
+- **Green**: mini `-- start:: init:: device_choice::` 32 passed.
+- **Whole run** (`.context/v2/run-start-whole-win.log`, `run-start-whole-mini.log`): win-pc lib 237, `--test all` 835 passed 0 failed 69 ignored, android 102 and 17, core 301, ios fixture 7, video 20 and 32; clippy `--workspace --all-targets -D warnings` clean; `cargo fmt --all --check` clean. Mac mini (`-p phonedriver -p phonedriver-ios`): lib 244, `--test all` 859 passed 0 failed 80 ignored, ios 206 and 5; clippy for both packages clean.
+- **Not done**: no physical phone was offered Wi-Fi live (none is this agent's); Linux (task 4).
+
+## 2026-11-29: `start` task 4, Linux (branch `v2/start`)
+
+- **Where**: win-pc's WSL Ubuntu, `~/.cargo/bin/cargo build --locked -p phonedriver` into `~/pd-start-target` (1 min 12 s), a temporary `HOME`, `PHONEDRIVER_HOME` and `CODEX_HOME`, `PATH=/usr/bin:/bin` (no adb), an empty `.cursor`. Script: `.context/v2/run-start-t4-linux*.log`.
+- **Found**: with no adb, the daemon's `devices` call fails on Linux (`✗ the daemon did not answer: connection error: no adb server is running and no adb is installed ...`, exit 1): on a Mac the Simulator source answers and hides it (D146's Limits). **Changed**: an error reply to the device list counts as an empty list; the tool checks then say why. Red with the line removed on the mini: `start::a_device_list_that_cannot_be_read_goes_on_to_the_adb_question` FAILED; green: `start::` 10 passed.
+- **Live after the fix**, no terminal, exit 3:
+
+```
+phonedriver 0.1.8
+  ? adb is not installed, and only the person can accept Google's terms for it.
+    fix: Ask them, then run `phonedriver doctor --install-adb`. phonedriver can
+         download Android SDK Platform-Tools 37.0.3 from Google
+         (https://dl.google.com/android/repository/platform-tools_r37.0.3-linux.zip,
+         9.6 MB) into /tmp/tmp.WebH2nf2Fp/pd/platform-tools. Installing it means
+         you accept Google's Android SDK License Agreement:
+         https://developer.android.com/studio/terms
+```
+
+  In a terminal (`script`, answer `n` from a file, so the answer is not echoed after `[y/N]`), exit 4, wall 273 ms:
+
+```
+phonedriver 0.1.8
+  ? adb is not installed. Android needs it; iOS does not. phonedriver can
+    download Android SDK Platform-Tools 37.0.3 from Google
+    (https://dl.google.com/android/repository/platform-tools_r37.0.3-linux.zip,
+    9.6 MB) into /tmp/tmp.WebH2nf2Fp/pd/platform-tools. Installing it means you
+    accept Google's Android SDK License Agreement:
+    https://developer.android.com/studio/terms Install it? [y/N]   · Nothing was downloaded.
+  ✗ no phone connected, and none to start
+    fix: Connect a phone with USB debugging on (Android) or Developer Mode on
+         (iPhone), or create a Simulator in Xcode or an emulator in Android
+         Studio, then run `phonedriver start` again.
+  ✓ Cursor knows phonedriver; restart it (added to ~/.cursor/mcp.json)
+```
+
+- **What differs from macOS**: no Xcode line, so the adb question is asked (on a Mac with Xcode it is a `·` note); the device list fails without adb (fixed above); Google publishes Linux Platform-Tools for x86-64 only. A long URL is one word and runs past 80 columns. Not run: a Linux machine with an emulator or a phone (WSL has no KVM here).

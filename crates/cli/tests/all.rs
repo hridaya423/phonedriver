@@ -92,6 +92,8 @@ mod settle;
 mod shell;
 #[path = "sources.rs"]
 mod sources;
+#[path = "start.rs"]
+mod start;
 #[path = "states.rs"]
 mod states;
 #[path = "trace.rs"]

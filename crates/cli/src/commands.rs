@@ -149,6 +149,18 @@ const UNUSED_GLOBALS: &[(&str, &[&str])] = &[
     ("doctor", ALL_GLOBALS),
     ("pair", ALL_GLOBALS),
     (
+        "start",
+        &[
+            "session",
+            "json",
+            "no_settle",
+            "timeout",
+            "expect_change",
+            "share",
+            "display",
+        ],
+    ),
+    (
         "untether",
         &[
             "session",
@@ -813,6 +825,14 @@ pub(crate) enum Verb {
         #[arg(long)]
         skill: bool,
     },
+    /// From nothing to a phone that answers, in one command.
+    ///
+    /// Finds the connected devices; with none, starts the one `boot` lists first (a Simulator on a Mac, an Android virtual device elsewhere). Then the checks of `doctor`, the agents of `init`, and one snapshot. Anything that downloads, pairs, signs or changes a setting is asked first, with a default of no; without a terminal nothing is asked and `start` stops at the first question, naming the command that answers it.
+    Start {
+        /// Answer yes to the questions that are safe to answer for the person (see docs/reference.md); never to a download.
+        #[arg(long)]
+        yes: bool,
+    },
     /// Say what changed between two screenshots, as text.
     ///
     /// With one file, the screen now is compared with it. Prints `same`, or the regions whose pixels differ and the text that differs in them (`~ "Save" → "Saved" at 130,208`), with the point to tap. Text is read from the pictures, so it works for any app.
@@ -933,6 +953,7 @@ pub fn run(cli: Cli) -> ExitCode {
             register_only,
             skill,
         } => crate::init::run(&socket::home(), dry_run, register_only, skill),
+        Verb::Start { yes } => crate::start::run(&socket::home(), cli.device.as_deref(), yes),
         Verb::Skill => {
             print!("{}", crate::init::SKILL);
             ExitCode::SUCCESS
@@ -1985,6 +2006,7 @@ pub(crate) async fn execute_with(
         Verb::Daemon { .. }
         | Verb::Doctor { .. }
         | Verb::Init { .. }
+        | Verb::Start { .. }
         | Verb::Ios { .. }
         | Verb::Live { .. }
         | Verb::Mcp

@@ -883,8 +883,11 @@ impl Daemon {
                         .iter()
                         .filter(|l| self.source.blocker(&l.id).is_none())
                         .collect();
-                    match ready.as_slice() {
-                        [one] => Ok(one.id.clone()),
+                    let remembered = crate::start::remembered(&self.home)
+                        .filter(|id| ready.iter().any(|l| l.id == *id));
+                    match (ready.as_slice(), remembered) {
+                        ([one], _) => Ok(one.id.clone()),
+                        (_, Some(id)) => Ok(id),
                         _ => Err(Error::AmbiguousDevice {
                             connected: summaries(),
                         }),

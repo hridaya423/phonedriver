@@ -230,37 +230,78 @@ pub fn run(home: &Path, only: Option<&str>, all_devices: bool, install_adb: bool
     rt.block_on(offer_adb(home, install_adb));
     #[cfg(not(feature = "android"))]
     let _ = install_adb;
-    let checks = rt.block_on(async {
-        let scope = &mut Scope::ask(only, all_devices).await;
-        #[cfg(feature = "android")]
-        let mut checks = android(&Adb::from_env(home), home, only, scope).await;
-        #[cfg(not(feature = "android"))]
-        let mut checks = Vec::new();
-        checks.extend(ios(home, only, scope).await);
-        checks.extend(physical(home, only, scope).await);
-        checks.extend(socket_permissions(&socket::socket_path()));
-        if let Some(why) = &scope.daemon {
-            checks.push(Check::bad(
-                Status::Warn,
-                "daemon",
-                format!("did not answer: {why}"),
-                "Run `phonedriver daemon` in a terminal and read what it prints; no device was probed.",
-            ));
-        }
-        if scope.hidden_count > 0 {
-            checks.push(Check::ok(
-                "device list",
-                format!(
-                    "{} {} hidden by the device list and not probed",
-                    scope.hidden_count,
-                    if scope.hidden_count == 1 { "device" } else { "devices" }
-                ),
-            ));
-        }
-        checks
-    });
+    let checks = rt.block_on(checks(home, only, all_devices));
     print!("{}", render(&checks));
     !checks.iter().any(|c| c.status == Status::Fail)
+}
+
+/// Every check `doctor` prints, in its order.
+pub async fn checks(home: &Path, only: Option<&str>, all_devices: bool) -> Vec<Check> {
+    let scope = &mut Scope::ask(only, all_devices).await;
+    #[cfg(feature = "android")]
+    let mut checks = android(&Adb::from_env(home), home, only, scope).await;
+    #[cfg(not(feature = "android"))]
+    let mut checks = Vec::new();
+    checks.extend(ios(home, only, scope).await);
+    checks.extend(physical(home, only, scope).await);
+    checks.extend(socket_permissions(&socket::socket_path()));
+    if let Some(why) = &scope.daemon {
+        checks.push(Check::bad(
+            Status::Warn,
+            "daemon",
+            format!("did not answer: {why}"),
+            "Run `phonedriver daemon` in a terminal and read what it prints; no device was probed.",
+        ));
+    }
+    if scope.hidden_count > 0 {
+        checks.push(Check::ok(
+            "device list",
+            format!(
+                "{} {} hidden by the device list and not probed",
+                scope.hidden_count,
+                if scope.hidden_count == 1 {
+                    "device"
+                } else {
+                    "devices"
+                }
+            ),
+        ));
+    }
+    checks
+}
+
+/// The machine's own tools, before any device: the adb server and, on a Mac, Xcode.
+pub async fn tools(home: &Path) -> Vec<Check> {
+    let mut checks = Vec::new();
+    #[cfg(feature = "android")]
+    checks.push(adb_check(&Adb::from_env(home), home).await.0);
+    #[cfg(not(feature = "android"))]
+    let _ = home;
+    checks.extend(xcode_check().await);
+    checks
+}
+
+/// What adb needs on this machine.
+#[cfg(feature = "android")]
+pub enum AdbNeed {
+    Installed(std::path::PathBuf),
+    Answers,
+    /// None is installed or answers and `ADB_SERVER_SOCKET` is unset; Google's Platform-Tools offer, when Google
+    /// publishes them for this machine.
+    Missing(Option<String>),
+}
+
+#[cfg(feature = "android")]
+pub async fn adb_need(home: &Path) -> AdbNeed {
+    if let Some(adb) = phonedriver_android::avd::adb(&|k| std::env::var_os(k), home) {
+        return AdbNeed::Installed(adb);
+    }
+    if std::env::var_os("ADB_SERVER_SOCKET").is_some()
+        || Adb::from_env(home).version().await.is_ok()
+    {
+        return AdbNeed::Answers;
+    }
+    AdbNeed::Missing(phonedriver_android::platform_tools::offer(home))
 }
 
 /// With no adb installed and no server answering, offers Google's Platform-Tools: asked in a terminal, or downloaded
@@ -269,27 +310,26 @@ pub fn run(home: &Path, only: Option<&str>, all_devices: bool, install_adb: bool
 async fn offer_adb(home: &Path, install: bool) {
     use phonedriver_android::platform_tools;
     use std::io::{IsTerminal, Write};
-    if let Some(adb) = phonedriver_android::avd::adb(&|k| std::env::var_os(k), home) {
-        if install {
-            println!(
-                "adb is already installed at {}; nothing was downloaded.\n",
-                adb.display()
-            );
+    let offer = match adb_need(home).await {
+        AdbNeed::Installed(adb) => {
+            if install {
+                println!(
+                    "adb is already installed at {}; nothing was downloaded.\n",
+                    adb.display()
+                );
+            }
+            return;
         }
-        return;
-    }
-    if std::env::var_os("ADB_SERVER_SOCKET").is_some()
-        || Adb::from_env(home).version().await.is_ok()
-    {
-        return;
-    }
-    let Some(offer) = platform_tools::offer(home) else {
-        if install {
-            println!(
-                "Google publishes no Platform-Tools for this machine; install your system's adb package.\n"
-            );
+        AdbNeed::Answers => return,
+        AdbNeed::Missing(None) => {
+            if install {
+                println!(
+                    "Google publishes no Platform-Tools for this machine; install your system's adb package.\n"
+                );
+            }
+            return;
         }
-        return;
+        AdbNeed::Missing(Some(offer)) => offer,
     };
     if install {
         println!("{offer}");
@@ -321,28 +361,8 @@ pub async fn ios(home: &Path, only: Option<&str>, scope: &Scope) -> Vec<Check> {
     if !cfg!(target_os = "macos") {
         return Vec::new();
     }
-    let mut checks = Vec::new();
-    let xcode = tokio::process::Command::new("xcodebuild")
-        .arg("-version")
-        .output()
-        .await;
-    let xcode_ok = match xcode {
-        Ok(out) if out.status.success() => {
-            let v = String::from_utf8_lossy(&out.stdout);
-            checks.push(Check::ok("xcode", v.lines().collect::<Vec<_>>().join(", ")));
-            true
-        }
-        _ => {
-            checks.push(Check::bad(
-                Status::Fail,
-                "xcode",
-                "xcodebuild does not run",
-                "Install Xcode, open it once, then run `sudo xcode-select -s /Applications/Xcode.app/Contents/Developer`.",
-            ));
-            false
-        }
-    };
-    if !xcode_ok {
+    let mut checks: Vec<Check> = xcode_check().await.into_iter().collect();
+    if checks.iter().any(|c| c.status != Status::Ok) {
         return checks;
     }
     let sims = match phonedriver_ios::simulator::Simulator::list().await {
@@ -426,6 +446,28 @@ pub async fn ios(home: &Path, only: Option<&str>, scope: &Scope) -> Vec<Check> {
     checks
 }
 
+async fn xcode_check() -> Option<Check> {
+    if !cfg!(target_os = "macos") {
+        return None;
+    }
+    let xcode = tokio::process::Command::new("xcodebuild")
+        .arg("-version")
+        .output()
+        .await;
+    Some(match xcode {
+        Ok(out) if out.status.success() => {
+            let v = String::from_utf8_lossy(&out.stdout);
+            Check::ok("xcode", v.lines().collect::<Vec<_>>().join(", "))
+        }
+        _ => Check::bad(
+            Status::Fail,
+            "xcode",
+            "xcodebuild does not run",
+            "Install Xcode, open it once, then run `sudo xcode-select -s /Applications/Xcode.app/Contents/Developer`.",
+        ),
+    })
+}
+
 fn left_alone(label: &str, ids: impl Iterator<Item = String>, scope: &Scope) -> Vec<Check> {
     ids.filter_map(|id| match scope.verdict(&id) {
         Verdict::Skip(why) => Some(not_probed(label, &id, &why)),
@@ -438,16 +480,9 @@ fn left_alone(label: &str, ids: impl Iterator<Item = String>, scope: &Scope) -> 
 /// the daemon, which deploys the agent and holds UiAutomation, so the probe must not start a second agent.
 #[cfg(feature = "android")]
 pub async fn android(adb: &Adb, home: &Path, only: Option<&str>, scope: &mut Scope) -> Vec<Check> {
-    let configured = std::env::var("ADB_SERVER_SOCKET").ok();
-    let version = adb.version().await;
-    let installed = phonedriver_android::avd::adb(&|k| std::env::var_os(k), home).is_some();
-    let mut checks = vec![adb_server(
-        adb.addr(),
-        configured.as_deref(),
-        &version,
-        installed,
-    )];
-    if version.is_err() {
+    let (server, up) = adb_check(adb, home).await;
+    let mut checks = vec![server];
+    if !up {
         return checks;
     }
     let devices = match adb.devices().await {
@@ -535,6 +570,16 @@ pub async fn android(adb: &Adb, home: &Path, only: Option<&str>, scope: &mut Sco
         }
     }
     checks
+}
+
+/// The adb server's check, and whether it answered.
+#[cfg(feature = "android")]
+async fn adb_check(adb: &Adb, home: &Path) -> (Check, bool) {
+    let configured = std::env::var("ADB_SERVER_SOCKET").ok();
+    let version = adb.version().await;
+    let installed = phonedriver_android::avd::adb(&|k| std::env::var_os(k), home).is_some();
+    let check = adb_server(adb.addr(), configured.as_deref(), &version, installed);
+    (check, version.is_ok())
 }
 
 #[cfg(feature = "android")]

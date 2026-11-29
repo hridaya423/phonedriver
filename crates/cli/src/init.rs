@@ -33,7 +33,7 @@ pub struct Server {
 impl Server {
     /// Through `npx` when that is how this process was started (the npm launcher sets `PHONEDRIVER_NPX`), so the
     /// agent follows new releases; otherwise this binary, by name when that name on `PATH` is this file.
-    fn here() -> Server {
+    pub(crate) fn here() -> Server {
         if std::env::var_os("PHONEDRIVER_NPX").is_some() {
             let npx = ["npx", "-y", NAME, "mcp"].map(String::from);
             return if cfg!(windows) {
@@ -75,7 +75,7 @@ impl Server {
         entry
     }
 
-    fn to_paste(&self, key: &str) -> String {
+    pub(crate) fn to_paste(&self, key: &str) -> String {
         let args = serde_json::to_string(&self.args)
             .unwrap_or_default()
             .replace(",", ", ");
@@ -108,7 +108,7 @@ fn on_path(program: &str) -> Option<PathBuf> {
 
 /// What one agent's line says.
 #[derive(Debug, PartialEq)]
-enum Outcome {
+pub enum Outcome {
     NotFound,
     Did(String),
     Already,
@@ -281,37 +281,7 @@ fn with_skill(skills: &Path, dry_run: bool) -> Result<String, String> {
 pub fn run(home: &Path, dry_run: bool, register_only: bool, skill: bool) -> ExitCode {
     let server = Server::here();
     let user = std::env::home_dir().unwrap_or_default();
-    let agents = [
-        ("Claude Code", claude(&server, dry_run), CLAUDE_SKILLS),
-        ("Codex", codex(&server, dry_run), SHARED_SKILLS),
-        (
-            "Cursor",
-            file_agent(
-                user.join(".cursor"),
-                "mcp.json",
-                "mcpServers",
-                &server,
-                dry_run,
-            ),
-            SHARED_SKILLS,
-        ),
-        (
-            "VS Code",
-            file_agent(vs_code_user(&user), "mcp.json", "servers", &server, dry_run),
-            COPILOT_SKILLS,
-        ),
-        (
-            "Gemini CLI",
-            file_agent(
-                user.join(".gemini"),
-                "settings.json",
-                "mcpServers",
-                &server,
-                dry_run,
-            ),
-            SHARED_SKILLS,
-        ),
-    ];
+    let agents = agents(&server, dry_run);
     let mut skill_failed = false;
     for (name, outcome, skills) in &agents {
         let mut line = match outcome {
@@ -353,6 +323,42 @@ pub fn run(home: &Path, dry_run: bool, register_only: bool, skill: bool) -> Exit
     } else {
         ExitCode::SUCCESS
     }
+}
+
+/// Adds the server to each agent found on this machine: its name, what became of it, and where it reads skills.
+pub fn agents(server: &Server, dry_run: bool) -> [(&'static str, Outcome, &'static str); 5] {
+    let user = std::env::home_dir().unwrap_or_default();
+    [
+        ("Claude Code", claude(server, dry_run), CLAUDE_SKILLS),
+        ("Codex", codex(server, dry_run), SHARED_SKILLS),
+        (
+            "Cursor",
+            file_agent(
+                user.join(".cursor"),
+                "mcp.json",
+                "mcpServers",
+                server,
+                dry_run,
+            ),
+            SHARED_SKILLS,
+        ),
+        (
+            "VS Code",
+            file_agent(vs_code_user(&user), "mcp.json", "servers", server, dry_run),
+            COPILOT_SKILLS,
+        ),
+        (
+            "Gemini CLI",
+            file_agent(
+                user.join(".gemini"),
+                "settings.json",
+                "mcpServers",
+                server,
+                dry_run,
+            ),
+            SHARED_SKILLS,
+        ),
+    ]
 }
 
 #[cfg(test)]

@@ -14,6 +14,45 @@ npx -y phonedriver --version                              # try it
 claude mcp add phonedriver -- npx -y phonedriver mcp      # or add it to Claude Code by hand
 ```
 
+### One command: `start`
+
+`phonedriver start` takes a machine from nothing to a phone that answers, or stops at the one thing you must do. It runs the existing commands in order and prints one line each, a mark and the fact: `✓` done, `·` noted, `!` a warning, `✗` a failure with `fix:` under it, `?` a question.
+
+1. The device list. With a device connected, the next step is 4.
+2. `doctor`'s checks of adb and Xcode, and its offer to download adb when none is installed (asked only where there is no Xcode: on a Mac only Android needs adb).
+3. `boot` of the first device that can be started: a Simulator on a Mac, an Android virtual device elsewhere. `--device <name>` starts that one.
+4. `init`'s agents: each agent found gets the server, as `init --register-only` does.
+5. One snapshot. When it fails, `doctor`'s checks of that device follow with their fixes.
+
+```console
+$ phonedriver start
+phonedriver 0.2.0
+  ✓ Xcode 27.0
+  · no phone connected, starting iPhone 17 (Simulator)… 22 s
+  ✓ Claude Code knows phonedriver; restart it (added, for every project)
+  ✓ iPhone 17 · iOS 26.5 · SpringBoard · 13 elements · 5.0 s
+
+  try   phonedriver snapshot
+        phonedriver tap "Maps"
+        phonedriver live
+```
+
+With a device connected and every agent already set up, `start` says so in three lines, the last with the time it took.
+
+Anything that downloads, pairs, signs or changes a setting is asked first, `[y/N]`, one question at a time; anything but yes does nothing. Without a terminal (an agent running it) nothing is asked: `start` stops at the first question with exit code 3 and names the command that answers it, for example `phonedriver doctor --install-adb` after the person accepts Google's terms. `--yes` answers only the questions listed as safe below; it never answers a download. Exit codes are the other commands': 0 ready, 3 a person must act, 4 no device connected or none to start. Decisions D232 and D233.
+
+The questions `start` asks:
+
+| Question | When | `--yes` | Without a terminal |
+|---|---|---|---|
+| Install adb (Google's Platform-Tools, D146) | no adb and no working Xcode | never | stops, exit 3, names `phonedriver doctor --install-adb` |
+| Keep an iPhone on Wi-Fi (`ios wifi on`, D47) | an iPhone on the cable, the first time `start` sees it | yes | a `·` line names the command; `start` goes on |
+| Keep an Android phone on Wi-Fi (`pair`) | an Android 11 or later phone on USB, the first time | never: a person scans the QR code | a `·` line names the command; `start` goes on |
+
+The Wi-Fi offer is a convenience, not a step to a phone that answers, so without a terminal it does not stop `start`. A person's answer to it is kept per phone in `<home>/start-wifi` (one `<id> yes|no` line each) and not asked again; delete the line to be asked again. `ios wifi off` takes an iPhone off Wi-Fi.
+
+`start` keeps the id of the device it ended on in `<home>/default-device` (`<home>` is `PHONEDRIVER_HOME`, else `~/.phonedriver`). With several devices connected, a command that names none takes that device when it is one of them; `--device` and `PHONEDRIVER_DEVICE` always win. Delete the file to clear it; the next `start` writes it again. Decision D234.
+
 `init` looks for five agents and prints one line for each:
 
 ```console

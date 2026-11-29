@@ -140,3 +140,15 @@ async fn an_unknown_action_still_says_to_stop_the_old_daemon_and_how() {
         e.message
     );
 }
+
+#[tokio::test]
+async fn with_several_devices_the_one_start_last_drove_is_the_default() {
+    let (d, home) = daemon(&["sim:A", "sim:B"], &[]);
+    std::fs::write(home.path().join("default-device"), "sim:B\n").unwrap();
+    let e = d.call("s", "snapshot", json!({})).await.unwrap_err();
+    assert_eq!(e.code, -32003, "{e:?}");
+    assert_eq!(e.message, "device sim:B disconnected");
+    std::fs::write(home.path().join("default-device"), "sim:C\n").unwrap();
+    let e = d.call("s", "snapshot", json!({})).await.unwrap_err();
+    assert_eq!(e.code, -32002, "{e:?}");
+}
