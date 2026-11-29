@@ -110,7 +110,17 @@ final class Ambient {
             paint.setShader(new LinearGradient(at, 0, at + band, 0,
                     new int[] {0xFF707070, 0xFFFFFFFF, 0xFF707070}, new float[] {0f, 0.5f, 1f},
                     Shader.TileMode.CLAMP));
-            canvas.drawRect(0, 0, getWidth(), getHeight(), paint);
+            float pad = dp(getContext(), 16);
+            float card = dp(getContext(), 110);
+            float avatar = dp(getContext(), 56);
+            float line = dp(getContext(), 14);
+            for (float top = pad; top + card <= getHeight(); top += card) {
+                canvas.drawCircle(pad + avatar / 2, top + avatar / 2, avatar / 2, paint);
+                float x = pad * 2 + avatar;
+                canvas.drawRect(x, top + line / 2, getWidth() - pad, top + line * 1.5f, paint);
+                canvas.drawRect(x, top + line * 2.5f, getWidth() - pad * 4, top + line * 3.5f, paint);
+                canvas.drawRect(pad, top + avatar + line, getWidth() - pad, top + avatar + line * 2, paint);
+            }
         }
     }
 
@@ -166,7 +176,7 @@ final class Ambient {
         slot.addView(new Shimmer(a), new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         root.addView(slot, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, (int) dp(a, 120)));
+                ViewGroup.LayoutParams.MATCH_PARENT, (int) dp(a, 360)));
         Button load = new Button(a);
         load.setAllCaps(false);
         load.setText("Load");

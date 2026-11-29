@@ -131,18 +131,28 @@ impl Actor {
     }
 
     /// The orders run between two fields of a `set` as between two steps of a `batch`: the next field is the next
-    /// target, and the page rule is off (D178). The error of a dismissal tap stops the `set` there.
+    /// target, and the page rule is off (D178). After a switch the `set` toggled (`toggled`) the look stays open for a
+    /// window that comes up late, as a permission prompt does, up to `LATE_PROMPT_WAIT` (D196). The error of a
+    /// dismissal tap stops the `set` there.
     pub(super) async fn between_fields(
         &mut self,
         s: &mut Session,
         st: &Standing,
+        toggled: bool,
     ) -> Result<(Vec<Dismissed>, Option<ActionResult>), Error> {
+        let mut looked = self.dismiss_all(s, st).await?;
+        let until = Instant::now() + LATE_PROMPT_WAIT;
+        while toggled && looked.done.is_empty() && looked.failed.is_none() && Instant::now() < until
+        {
+            tokio::time::sleep(TREE_STEP).await;
+            looked = self.dismiss_all(s, st).await?;
+        }
         let Dismissals {
             done,
             failed,
             latest,
             ..
-        } = self.dismiss_all(s, st).await?;
+        } = looked;
         match failed {
             Some(detail) => Err(Error::Refused { detail }),
             None => Ok((done, latest)),

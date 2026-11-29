@@ -980,6 +980,73 @@ async fn a_dialog_a_fields_tap_raised_is_dismissed_by_the_calls_orders_and_the_s
     assert!(form.dark && form.terms && !form.asking);
 }
 
+fn late_dialog(rig: &Rig) {
+    let (form, fake) = (rig.form.clone(), rig.fake.clone());
+    tokio::spawn(async move {
+        while !form.lock().unwrap().dark {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(900)).await;
+        let tree = {
+            let mut f = form.lock().unwrap();
+            f.asking = true;
+            f.tree()
+        };
+        fake.set_tree(tree);
+        fake.emit(phonedriver_core::device::DeviceEvent::WindowChanged { package: None });
+    });
+}
+
+/// On the API 37 emulator the permission prompt a switch asks for is displayed 0.93 to 1.19 s after the tap, after
+/// the tap's settle has ended: the look between fields came too early for it (D196).
+#[tokio::test]
+async fn a_prompt_a_switch_raises_after_its_tap_settled_is_dismissed_before_the_next_field() {
+    let rig = rig(Form::new());
+    late_dialog(&rig);
+    rig.daemon.call("s", "snapshot", json!({})).await.unwrap();
+    let r = rig
+        .daemon
+        .call(
+            "s",
+            "act",
+            json!({
+                "action": pairs(&[("Dark theme", "on"), ("Accept terms", "on")]),
+                "expect": ["dismiss:\"Not now\""]
+            }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        r["fields"][0]["dismissed"],
+        json!([{"label": "Not now", "did": "dismissed"}]),
+        "{r}"
+    );
+    assert_eq!(rig.taps(), ["dark", "dialog not now", "terms"]);
+}
+
+#[tokio::test]
+async fn a_late_dialog_between_fields_never_has_its_guarded_button_tapped_by_an_order() {
+    let mut form = Form::new();
+    form.dialog_button = "Delete account";
+    let rig = rig(form);
+    late_dialog(&rig);
+    rig.daemon.call("s", "snapshot", json!({})).await.unwrap();
+    let r = rig
+        .daemon
+        .call(
+            "s",
+            "batch",
+            json!({
+                "steps": [pairs(&[("Dark theme", "on"), ("Accept terms", "on")])],
+                "expect": ["dismiss:\"Delete account\""]
+            }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(r["failed"]["error"]["code"], -32019, "{r}");
+    assert_eq!(rig.taps(), ["dark"]);
+}
+
 #[tokio::test]
 async fn without_orders_a_dialog_a_fields_tap_raised_stops_the_set() {
     let mut form = Form::new();

@@ -119,6 +119,10 @@ const BRING_BACK_DRAGS: u32 = 4;
 const SCREEN_KIND_WAIT: Duration = Duration::from_secs(1);
 const TREE_STABLE_WAIT: Duration = Duration::from_secs(1);
 const LOADING_WAIT: Duration = Duration::from_secs(4);
+/// How long the look between two fields of a `set` stays open after a switch it toggled. Android's permission prompt
+/// is displayed 0.93 to 1.19 s after the tap that asks for it (5 of 5, API 37 emulator), after that tap's settle ended
+/// at about 0.5 s, so the look that followed the settle saw the form and the prompt took the next field's tap (D196).
+const LATE_PROMPT_WAIT: Duration = Duration::from_secs(1);
 /// How long a reply waits for a tree that lists elements. A read right after an app starts can list none (observed
 /// on the first launch after a daemon restart: a header and no lines), and the reply must carry the screen.
 const CONTENT_WAIT: Duration = Duration::from_secs(2);

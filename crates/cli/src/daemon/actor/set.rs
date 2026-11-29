@@ -116,12 +116,13 @@ impl Actor {
             match Box::pin(self.set_field(s, &p, f)).await {
                 Ok((mut field, acted, at)) => {
                     set_refs.extend(at);
+                    let toggled = acted.is_some() && matches!(f.value.as_str(), "on" | "off");
                     if let Some(acted) = acted {
                         last = Some(acted);
                     }
                     if !orders.orders.is_empty() {
                         orders.next = fields.get(i + 1).map(|f| f.field.clone());
-                        match self.between_fields(s, &orders).await {
+                        match self.between_fields(s, &orders, toggled).await {
                             Ok((dismissed, acted)) => {
                                 field.dismissed = dismissed;
                                 if let Some(acted) = acted {

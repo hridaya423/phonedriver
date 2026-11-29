@@ -3104,7 +3104,7 @@ The touches: a tap's end event carries `at` (D167); a swipe and a drag now also 
 
 **Why.** A form whose switch asks for a permission is the common case (notifications, location), and the `set` exists to save the turns that a stop costs. The rule is the batch's, so an agent that knows one knows the other, and nothing on an ordinary screen is tapped.
 
-**Limits.** The orders look once after each field: a prompt that comes up after that look stops the next field as before. The fields' own taps still carry no orders; a dismissal happens between fields, never inside one (a dropdown's open list is not an interruption to it).
+**Limits.** The orders look once after each field: a prompt that comes up after that look stops the next field as before (D196 keeps the look open for 1 s after a switch the `set` turned). The fields' own taps still carry no orders; a dismissal happens between fields, never inside one (a dropdown's open list is not an interruption to it).
 
 **Rejected.** Orders on each touch inside a field (a dropdown's option list or a date picker would be read as interruptions between the field's own taps).
 
@@ -3279,3 +3279,76 @@ The touches: a tap's end event carries `at` (D167); a swipe and a drag now also 
 **Measured** (Mac mini, iPhone 17, iOS 26.5, 2026-11-29, wall time of `phonedriver --json tap`; another agent was building on the mini, load average 6.6 to 46, so these are not benchmark numbers; `.context/v2/run-iosproof3-loop.log`): `tap Beside` 20 times, median 966 ms, worst 999, 20 of 20 `settled: true`, each naming the stripes (`animating: 16,320 372x252`); `tap Inside` 10 times, median 852 ms, worst 972, 10 of 10 settled. The testbed logged 21 `beside` and 10 `inside`. A reply names `animating:` only when the mask froze a region (D154), which `Tracker::freeze` does only when the frames of the second before were 125 ms apart or less on the median, so the frames were close enough. `snapshot` on the same screen still says `not settled after 2002ms`, as D153 means it to.
 
 **Limits.** No run with the mask off was made on the Simulator, so the time it saves there is not measured; on Android it was 5,192 ms against 579. A Simulator whose screen simio cannot follow, and a physical iPhone, still poll, and the mask stands down on them as D153 says.
+
+## D195. The tool list is cut again, by 1,004 characters, to 7,327 (2026-11-29)
+
+**Problem.** 0.2.0 added `set` (D147), `checkpoint` (D160), standing orders (`expect` and `keep`, D151), `wait`'s `human` (D165) and `screenshot`'s `unlabeled` (D163) to the list D130 had cut to 6,877 characters. It measured 8,331 (name, description and argument schema of each tool, as the budget test counts them), and every turn of every agent re-reads it; measured sessions spend 29k to 57k tokens a turn.
+
+**Decision.** D130's method again, over the whole list: keep what an agent needs to pick a tool and not to err, cut words the schema or the tool's name already says. 7,327 characters; the budget test stands at 7,350. No tool and no argument was removed from the lean schema, and `lean.rs` is unchanged.
+
+| Tool | Before | After | | Tool | Before | After |
+|---|---|---|---|---|---|---|
+| `apps` | 399 | 377 | | `replay` | 436 | 402 |
+| `batch` | 482 | 440 | | `screenshot` | 500 | 395 |
+| `checkpoint` | 268 | 249 | | `scroll` | 329 | 313 |
+| `clipboard` | 97 | 97 | | `set` | 475 | 448 |
+| `devices` | 365 | 317 | | `setting` | 495 | 447 |
+| `files` | 328 | 304 | | `shell` | 358 | 292 |
+| `launch` | 674 | 586 | | `snapshot` | 441 | 372 |
+| `logs` | 215 | 206 | | `swipe` | 316 | 279 |
+| `network` | 150 | 130 | | `tap` | 563 | 505 |
+| `press` | 311 | 285 | | `type` | 484 | 394 |
+| | | | | `wait` | 645 | 489 |
+
+What went:
+
+- **Argument docs that restate the default or the name**: `wait`'s `human` ("What a person is to do", which the tool's description says) and `timeout_ms` ("Default 5000 (300000 with `human`)": the timeout error names the time it waited), `type`'s `submit` ("Then press enter"), `swipe`'s `from` ("Default: the center": the schema says it is optional). The `expect` doc, on `launch` and `batch`, is now `Interruptions to handle: dismiss:"No thanks", alerts:allow, alerts:deny`; `keep` is `For the session.`
+- **Explanations a reply already gives**: `snapshot`'s `under-keyboard = hidden by the keyboard` (the line it marks says so), `replay`'s "and shows the screen", `screenshot`'s "with the actions done meanwhile".
+- **An example that taught nothing**: `shell`'s `input keyevent KEYCODE_MEDIA_PLAY_PAUSE` (`press` covers keys; `cmd uimode night yes` stays as the form of a setting).
+- **Tighter sentences** in every other description. `wait` now names `condition` first ("Wait until `condition`: ..."), which before was named only in the `human` sentence.
+
+**Kept, as D130 kept them.** `tap`'s "call tools one at a time (they share one screen)", `files`' "never contents", `setting`'s `restore` doc, `snapshot`'s `audit`, `notifications` and `page`, and every word the guard test `everything_added_since_0_1_7_is_still_named_in_the_tool_list` asserts.
+
+**Checked with agents.** One `claude -p` turn each (Sonnet 5.5, the subscription, Claude Code 2.1.332 on win-pc, the MCP server of this build, the shared API 37 emulator), one short prompt and nothing about phonedriver in it:
+
+| Prompt | What the agent sent | Device |
+|---|---|---|
+| "Set Name to Ada, turn Dark theme on, and choose the Pro plan" (the testbed's form on screen) | `snapshot`, then `set` with `[{"field":"Name","value":"Ada"},{"field":"Dark theme","value":"on"},{"field":"Plan","value":"Pro"}]` | `ok set 3 fields`; the testbed logged `Name` `Ada`, `dark` `true`, `plan` `Pro` |
+| "Save the testbed's data (dev.phonedriver.testbed) as a checkpoint named fx2, then list the checkpoints" | `checkpoint` `{"action":"save","name":"fx2","app":"dev.phonedriver.testbed"}`, then `{"action":"list"}` | `ok checkpoint "fx2" · phonedriver testbed's data, 4 KB · 0.5 s`, `fx2  phonedriver testbed  just now  4 KB` |
+| "A person has to type their name into the Name field ... hand the phone to them and wait until the field shows Ada" | `snapshot`, then `wait` `{"human":"Type the name Ada into the Name field on the phone.","condition":"Ada","timeout_ms":300000}` | the call was right; the script playing the person failed (it read the screen with `uiautomator dump`, which cannot run while phonedriver's agent holds the accessibility connection), so the wait ran to its timeout and said so with its hint |
+
+Nothing had to be put back.
+
+**Limits.** One run a prompt, one model, one client: the turns show the trimmed list is enough to call these three tools right, not a rate. The count is of characters; tokens were not counted, since a count needs the API's token counter or more agent runs than this pass had (architecture 10.2 measured 2.6 characters a token for this list, which puts the cut near 390 tokens a turn). Claude Code loads a tool's schema on demand (D130), so what a turn there pays is the part of the list it loaded; a client that loads every tool pays all of it.
+
+**Reopen if.** An agent run shows an argument used wrong where a cut doc used to say how.
+
+## D196. After a switch it turned, a `set` keeps looking for a prompt for up to 1 s (2026-11-29)
+
+**Problem.** D178 was proven on the fake device only. On the API 37 emulator, with a testbed switch that asks for `POST_NOTIFICATIONS` when turned on, `set "Notify me=on" "Name=Ada" --expect alerts:deny` still stopped: `set stopped at field 2 of 2, "Name": ... the screen moved away from the field`, with `alert com.google.android.permissioncontroller: "Allow phonedriver testbed to send you notifications?"` on screen. Five taps on the switch timed from logcat: `ActivityTaskManager: START` 6 to 60 ms after the testbed logged the switch, `Displayed ...GrantPermissionsActivity` 0.93 to 1.19 s after it, while the tap's own settle ended at about 0.5 s (`no change after 501ms`). The one look between fields came before the prompt, and the prompt took the next field's tap.
+
+**Decision.** When the field before the look was a switch, checkbox or radio button that the `set` turned (value `on` or `off`, and the field was not already so), and the call carries orders, the look between fields reads the screen again every `TREE_STEP` (100 ms) until an order fires, a dismissal fails, or `LATE_PROMPT_WAIT` (1 s from the first look) has passed. A dismissal it makes is named on the switch's line as D178's are, and goes through `act_now` with the `set`'s consent, so the approval guard holds a guarded button as before.
+
+**Why reads, not window events.** The first version waited for a window change (`next_change`) and passed on the fake device; on the emulator its one run stopped at `Name`. Reading the tree, as D177's spinner wait does, does not depend on the device reporting the prompt's window. One run each is no comparison; reads are kept for that reason, not for a measured rate.
+
+**Evidence.** Fake device: `set::a_prompt_a_switch_raises_after_its_tap_settled_is_dismissed_before_the_next_field` (a dialog 900 ms after the switch's tap) failed before (`dismissed` null, taps `dark`, `terms`) and passes after; `set::a_late_dialog_between_fields_never_has_its_guarded_button_tapped_by_an_order` returns -32019 with only `dark` on the device. Emulator (debug build, guest `avg10` 0.00 to 0.18): 7 of 8 runs. The first run after the change stopped at `Name` as before, and nothing recorded why (it followed another agent's use of the emulator); the 7 after it, with a log line for each look, all read `ok set 2 fields / ✓ "Notify me" on · denied "Don’t allow" (standing orders) / ✓ "Name" Ada`, the testbed's log `{"ev":"form","field":"notify","value":true} {"ev":"permission","granted":false} {"ev":"form","field":"Name","value":"Ada"}` each time; the look that found the prompt began 0.13 to 0.47 s into the 1 s. The same `set` again: `ok set 2 fields · 2 already`, and the testbed logged nothing.
+
+**Cost.** Up to 1 s for each switch a `set` turns while it carries orders and no prompt comes. A `set` with no orders, and a field already as asked, pay nothing.
+
+**Limits.** A prompt slower than 1 s after the first look still stops the next field, as in D178. Text fields, sliders, dropdowns and pickers keep the single look: none raised a prompt in these runs. One emulator; no physical phone and no iOS run.
+
+**Rejected.** A longer wait for every field (each text field would pay it). Sending the next field again after it failed, as D177 does for a step: the next field's tap may already have landed on the prompt.
+
+## D197. A gap in the screen stream is not a pause in a sweep (2026-11-29)
+
+**Problem.** Round 1 saw one tap in 40 beside the testbed's shimmer run to the 5 s timeout with the motion mask on, and its reply named no `animating` region: the mask had not frozen. 200 taps of `Beside` on the API 37 emulator (debug build, win-pc, guest `avg10` 0.00 at start and end) reproduced the part that matters: the mask froze on 2 of 200 (round 1's replies named the region nearly every time), the settle then waited on the shimmer itself, `settle_ms` median 748, p90 1,644, max 4,582. None ran to 5 s, so the timeout itself did not recur in 200.
+
+**Cause, from the frames.** A log line in `Tracker::freeze` on 50 taps: 6 to 10 frames in the second before each tap (median gap 67 to 136 ms; in 2 of 30 over `SPARSE_GAP`, so the mask stood down by design), 994 to 3,491 samples sweeping, and the sweep region refused by `region_of_sweeps` in all but 1: the times the region's samples last changed held only 3 to 14 distinct values across 0.9 to 1.9 s, with a largest gap of 279 to 918 ms, over `RUN_GAP` (250 ms); in 4 of 20 the newest was also over 250 ms old. The stream had sent no frame in those gaps. The rule took the stream's silence for the sweep resting, the region was not frozen, and a tap waited for the shimmer's own quiet moments, which a shimmer never promises; round 1's 5 s tap is that case at its worst.
+
+**Decision.** `region_of_sweeps` counts a gap between two of the region's change times as a pause only when a frame came more than `RUN_GAP` after the first and changed nothing inside the region's box (`State::paused`; each kept frame now carries the box of its changed samples), or the gap is over `BASELINE` (1 s). The same rule judges the newest change against the time of the action. A video beside two page changes still shows the pause (its frames fall in the gap outside the page's box), so `two_page_changes_a_second_apart_beside_a_video_are_not_ambient` holds.
+
+**Evidence.** Red: `motion::tests::a_shimmer_seen_through_a_stream_with_gaps_is_ambient` (a band sampled at gaps of 85 to 900 ms, median 100) found no region (`arm_at` empty; largest gap 515 ms); green with the change, `phonedriver-core --lib` 299 passed, `--test all -- ambient:: settle` 25 passed. Live, 200 taps of `Beside` after the change: the mask froze on 65 of 200, `settle_ms` median 623, p90 1,456, max 3,355, 0 unsettled, 0 `changed: false`, 200 clicks in the testbed's log.
+
+**The testbed's skeleton.** The `shimmer` tab now draws three skeleton cards (an avatar and three bars each, 360 dp tall) under the sweep. It still does not hold the settle on this emulator: `wait settled`, which uses no mask, answered in 0, 598 and 1,542 ms, because a stream with gaps of several hundred ms reads as quiet between frames (D153's "bursty encoder" limit), whatever is drawn. So the resolve was proven as far as this stream allows: 10 of 10 taps of `Load` replied `settled: true` with `Loaded content` in the screen (`settle_ms` 367 to 2,435, median 600), the testbed logging `click load` then `skeleton_resolved` each time; the mask was frozen in 1 of those 10 (564 ms).
+
+**Limits.** 135 of 200 taps still had no mask after the change; the 2 in 30 over `SPARSE_GAP` explain some, and the rest were not traced. A shimmer resolving under a frozen mask is proven live once, and by the scripted case. The 5 s tap of round 1 was not caught again in 400 taps, so its link to this cause is inferred from its missing `animating`, not observed. Timings are from a host other agents used; not benchmark numbers.
