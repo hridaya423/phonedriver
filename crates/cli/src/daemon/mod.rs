@@ -28,6 +28,7 @@ pub mod session;
 pub mod shell;
 pub mod socket;
 pub mod sources;
+pub mod stop;
 pub mod trace;
 pub mod verify;
 pub mod video;
@@ -191,7 +192,8 @@ pub struct Daemon {
     notices: Arc<notify::Desk>,
     ledger: Arc<ledger::Ledger>,
     scope: Option<Arc<AppScope>>,
-    watchers: watch::Watchers,
+    watchers: Arc<watch::Watchers>,
+    stops: Arc<stop::Stops>,
     /// The devices a person took over on the live page, and the session that took each (decision D172).
     taken: Mutex<HashMap<String, String>>,
     handed: Notify,
@@ -237,8 +239,15 @@ impl Daemon {
         trace::clean_older_than(&config.home.join("traces"), TRACE_MAX_AGE);
         let source = Arc::new(policy::Gated::new(source, policy));
         let secrets = Arc::<secrets::Secrets>::default();
+        let notices = notify::Desk::new(source.clone(), secrets.clone());
+        let watchers = Arc::new(watch::Watchers::default());
         Arc::new(Daemon {
-            notices: notify::Desk::new(source.clone(), secrets.clone()),
+            stops: Arc::new(stop::Stops::load(
+                &config.home,
+                notices.clone(),
+                watchers.clone(),
+            )),
+            notices,
             source,
             traces: Traces::new(config.home.join("traces"), trace),
             ledger: Arc::new(
@@ -246,7 +255,7 @@ impl Daemon {
             ),
             home: config.home,
             scope: app_scope.map(Arc::new),
-            watchers: watch::Watchers::default(),
+            watchers,
             taken: Mutex::default(),
             handed: Notify::new(),
             actors: Mutex::default(),
@@ -436,6 +445,47 @@ impl Daemon {
                     watch::Answer::Nobody => "nobody",
                 };
                 Ok(json!({"answer": answer}))
+            }
+            "stop" => {
+                let id = self.resolve(params["device"].as_str()).await?;
+                let at: String = params["at"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .chars()
+                    .filter(|c| c.is_ascii_digit() || *c == ':')
+                    .take(8)
+                    .collect();
+                let stopped = self.stops.stop(
+                    &id,
+                    stop::Stop {
+                        on: phonedriver_core::error::StoppedOn::Page,
+                        at,
+                    },
+                );
+                Ok(json!({"device": id, "stopped": true, "already": !stopped}))
+            }
+            "resume" => {
+                let id = self.resolve(params["device"].as_str()).await?;
+                let Some(was) = self.stops.resume(&id) else {
+                    return Ok(json!({"device": id, "resumed": false}));
+                };
+                let lanes: Vec<String> = self
+                    .actors
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .keys()
+                    .filter(|a| lane_of(a).0 == lane_of(&id).0)
+                    .cloned()
+                    .collect();
+                for lane in lanes {
+                    if let Err(e) = self
+                        .send(&lane, session, false, DisplayMode::Main, Call::Resume)
+                        .await
+                    {
+                        eprintln!("resumed {lane}, and the device was not told: {e}");
+                    }
+                }
+                Ok(json!({"device": id, "resumed": true, "on": was.on, "at": was.at}))
             }
             "takeover" => {
                 let id = self.resolve(params["device"].as_str()).await?;
@@ -904,6 +954,7 @@ impl Daemon {
                 self.ledger.clone(),
                 self.scope.clone(),
                 self.notices.clone(),
+                self.stops.clone(),
             )
         };
         let mut actors = self.actors.lock().unwrap_or_else(|e| e.into_inner());
@@ -982,6 +1033,12 @@ impl Daemon {
                 | Call::Forget
         ) {
             self.wait_for_the_person(id, session).await;
+        }
+        if !matches!(
+            call,
+            Call::Release | Call::Forget | Call::Attach | Call::HandBack | Call::Resume
+        ) {
+            self.stops.check(id)?;
         }
         let (reply, rx) = oneshot::channel();
         let gone = || Error::DeviceGone { id: id.to_string() };
@@ -1221,13 +1278,16 @@ impl Daemon {
                     if mcp
                         && matches!(
                             req.method.as_str(),
-                            "takeover" | "person" | "approval_answer"
+                            "takeover" | "person" | "approval_answer" | "resume"
                         )
                     {
+                        let detail = if req.method == "resume" {
+                            "only the person resumes a stopped agent: they run `phonedriver resume` in a terminal or press Resume on the live page"
+                        } else {
+                            "only the live page takes a phone over or answers its questions"
+                        };
                         let refused = RpcError::from(Error::Refused {
-                            detail:
-                                "only the live page takes a phone over or answers its questions"
-                                    .into(),
+                            detail: detail.into(),
                         });
                         let out = format!("{}\n", rpc::reply(&req.id, Err(refused)));
                         if write.write_all(out.as_bytes()).await.is_err() {

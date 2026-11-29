@@ -168,6 +168,9 @@ fn hide_text(t: &mut Value, full: bool) {
 }
 
 fn hide_condition(condition: &mut Value, full: bool) {
+    if !condition.is_object() {
+        return;
+    }
     for key in ["appears", "gone"] {
         hide_text(&mut condition[key], full);
     }
@@ -324,6 +327,12 @@ mod wait_tests {
     use serde_json::json;
 
     use super::sanitize;
+
+    #[test]
+    fn a_malformed_condition_in_a_batch_is_traced_as_it_came() {
+        let params = json!({"steps": [{"kind": "wait", "condition": "settled"}]});
+        assert_eq!(sanitize("batch", &params, false), params);
+    }
 
     #[test]
     fn a_log_wait_is_traced_by_the_length_of_its_pattern_unless_the_trace_is_full() {

@@ -172,6 +172,10 @@ The daemon never waits for a watcher: events go through a bounded channel writte
 
 `takeover` (`device?`, `on`) gives the calling session a person's lease on the device (D172) and replies `{device, taken}`. While it is held, every other session's call on that device waits in the daemon and is sent the progress line `a person has taken this phone over on the live page; this call waits until they hand it back`. `on: false`, or the end of the connection that took it, hands it back; each session's next call that acts then fails `handed_back` with the whole screen. `person` (`device?`, `input`) plays one input from the person who holds the lease: `{kind: "touch", path: [[x, y, t_ms], ...]}` with `x` and `y` as fractions of the screen (one point, or two at one place, is a tap), `{kind: "text", text}` (keystrokes), `{kind: "key", key}` (`enter`, `backspace`, `tab`, `escape`, `arrow_up`, ...), `{kind: "button", button}` (`back`, `home`, ...). It replies `{}` once the device took the input; it does not wait for the screen. Both are refused (`refused`) on a connection that greeted as `mcp`, and `person` from any session but the one holding the lease. A trace keeps a `text` input's length only.
 
+### Stop
+
+`stop` (`device?`, `at`) stops the agent on the device from the live page (D238, D240) and replies `{device, stopped: true, already}`; `at` is the page's clock, `HH:MM:SS`. A device stops by itself when the person presses Volume Down twice on it (D239). From then on every call on the device fails `user_stopped`, except `release`, a watcher's `video` and `resume`. `resume` (`device?`) lifts it and replies `{device, resumed: true, on: "phone" | "page", at}`, or `{device, resumed: false}` when the device was not stopped; it is refused (`refused`) on a connection that greeted as `mcp`. Watchers are sent `{kind: "stopped", device, stopped: true, on, at}` and `{kind: "stopped", device, stopped: false}`.
+
 ### Errors
 
 JSON-RPC `error` with `code` from the table, `message`, and `data: {code_name, hint, ...variant fields}` (architecture 4.7).
@@ -203,6 +207,7 @@ JSON-RPC `error` with `code` from the table, `message`, and `data: {code_name, h
 | -32025 | refused (the device answered and did not do what was asked: a setting it would not write, an unknown or read-only setting key, a `pm grant` that changed nothing; the message is the reason; nothing changed) |
 | -32027 | not_as_expected (a `check` with `equals` read another value; `data: {what, shows?, expected}`; nothing was touched, and in a batch no later step ran) |
 | -32029 | not_set (a field of a `set` read back as something else, or is not one `set` can put in a state; `data: {detail}`; the fields before it stay set and the ones after it were not tried, D147) |
+| -32031 | user_stopped (the person stopped the agent on this device: Volume Down twice on the phone, or Stop on the live page; `data.on` `phone` or `page`, `data.at` the time on that clock; nothing was sent after the stop, and nothing is until a person runs `phonedriver resume`, D238) |
 | -32030 | handed_back (a person took the device over on the live page and handed it back since this session's last call; the call did nothing; `data.screen` is the whole screen as they left it, D172) |
 | -32028 | not_picked (a `tap` with `select` opened no picker it can set, or the picker read back another value; `data: {detail}`; the picker is still open and was not confirmed, D122; iOS wheels take each step as it is made, so the detail says where they were left, D126) |
 | -32026 | crashed (the daemon failed partway through the call, a bug: the call may have acted, and the device connects again on the next call; `daemon.log` has the failure) |

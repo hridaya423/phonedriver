@@ -1,0 +1,450 @@
+//! The stop a person always has in reach (decisions D238 to D240): Volume Down twice on the phone, or Stop on the live
+//! page. From then on nothing phonedriver sends reaches that device, and every call on it fails with `user_stopped`,
+//! until a person runs `phonedriver resume`. A stop is kept in the home, so it outlives the daemon and the cable.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+use async_trait::async_trait;
+use phonedriver_core::calendar::CalendarNames;
+use phonedriver_core::device::{
+    App, AppId, AppOp, Button, ClipboardOp, Device, DeviceEvent, DeviceInfo, FrameRef, Gesture,
+    Image, Key, LogReply, LogRequest, Quality, Recorded, Result, ScreenState, ShellReply,
+    ShellRequest, TextInput, Url, VideoFeed, WebPage, lane_of,
+};
+use phonedriver_core::error::{Error, StoppedOn};
+use phonedriver_core::files::{Listing, Shelf};
+use phonedriver_core::geometry::Size;
+use phonedriver_core::network::{LogWait, LogWaited, NetworkView};
+use phonedriver_core::notice::Notices;
+use phonedriver_core::raw::RawTree;
+use phonedriver_core::settings::{SettingOp, SettingReply};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use tokio::sync::{broadcast, watch};
+
+use super::notify::Desk;
+use super::watch::Watchers;
+
+const FILE: &str = "stopped.json";
+const NEED: &str = "stopped";
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Stop {
+    pub on: StoppedOn,
+    pub at: String,
+}
+
+impl Stop {
+    pub fn error(&self) -> Error {
+        Error::UserStopped {
+            on: self.on,
+            at: self.at.clone(),
+        }
+    }
+}
+
+pub struct Stops {
+    path: PathBuf,
+    held: Mutex<HashMap<String, Stop>>,
+    /// A receiver of each connected device's events, read before every check: a stop the device has sent counts
+    /// from the moment it was sent, not from when a task got round to it.
+    heard: Mutex<HashMap<String, Vec<broadcast::Receiver<DeviceEvent>>>>,
+    changed: watch::Sender<u64>,
+    notices: Arc<Desk>,
+    watchers: Arc<Watchers>,
+}
+
+fn device(id: &str) -> &str {
+    lane_of(id).0
+}
+
+impl Stops {
+    pub fn load(home: &Path, notices: Arc<Desk>, watchers: Arc<Watchers>) -> Stops {
+        let path = home.join(FILE);
+        let held = std::fs::read(&path)
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default();
+        Stops {
+            path,
+            held: Mutex::new(held),
+            heard: Mutex::default(),
+            changed: watch::channel(0).0,
+            notices,
+            watchers,
+        }
+    }
+
+    /// Changes each time a device is stopped or resumed.
+    pub fn changes(&self) -> watch::Receiver<u64> {
+        self.changed.subscribe()
+    }
+
+    /// The stop in force on `id`'s device, counting one the device has sent and nobody has read yet.
+    pub fn get(&self, id: &str) -> Option<Stop> {
+        let id = device(id);
+        self.drain(id);
+        self.held
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(id)
+            .cloned()
+    }
+
+    pub fn check(&self, id: &str) -> std::result::Result<(), Error> {
+        match self.get(id) {
+            Some(stop) => Err(stop.error()),
+            None => Ok(()),
+        }
+    }
+
+    /// Every device stopped now, by id.
+    pub fn all(&self) -> HashMap<String, Stop> {
+        let ids: Vec<String> = self
+            .heard
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .keys()
+            .cloned()
+            .collect();
+        for id in ids {
+            self.drain(&id);
+        }
+        self.held.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// Stops `id`'s device; a device already stopped keeps its first stop. True when this stopped it.
+    pub fn stop(&self, id: &str, stop: Stop) -> bool {
+        let id = device(id);
+        {
+            let mut held = self.held.lock().unwrap_or_else(|e| e.into_inner());
+            if held.contains_key(id) {
+                return false;
+            }
+            held.insert(id.to_string(), stop.clone());
+            self.save(&held);
+        }
+        self.changed.send_modify(|n| *n += 1);
+        eprintln!("stopped {id}: {}", stop.error());
+        let what = match stop.on {
+            StoppedOn::Phone => {
+                "you pressed Volume Down twice, so the agent is stopped. Run phonedriver resume to let it go on."
+            }
+            StoppedOn::Page => {
+                "the agent is stopped from the live page. Run phonedriver resume to let it go on."
+            }
+        };
+        self.notices.tell(id, NEED.into(), what.into());
+        self.watchers.tell(
+            json!({"kind": "stopped", "device": id, "stopped": true, "on": stop.on, "at": stop.at}),
+        );
+        true
+    }
+
+    /// Lifts the stop on `id`'s device, and returns it; `None` when it was not stopped.
+    pub fn resume(&self, id: &str) -> Option<Stop> {
+        let id = device(id);
+        self.drain(id);
+        let was = {
+            let mut held = self.held.lock().unwrap_or_else(|e| e.into_inner());
+            let was = held.remove(id)?;
+            self.save(&held);
+            was
+        };
+        self.changed.send_modify(|n| *n += 1);
+        eprintln!("resumed {id}");
+        self.notices.notifier.done(id, NEED);
+        self.watchers
+            .tell(json!({"kind": "stopped", "device": id, "stopped": false}));
+        Some(was)
+    }
+
+    /// Listens to a device that has just connected: a stop it sends is kept at once, even while nothing is asked of it.
+    pub fn hear(self: &Arc<Self>, id: &str, connected: &dyn Device) {
+        let id = device(id).to_string();
+        self.heard
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .entry(id.clone())
+            .or_default()
+            .push(connected.events());
+        let mut events = connected.events();
+        let stops = Arc::downgrade(self);
+        tokio::spawn(async move {
+            loop {
+                match events.recv().await {
+                    Ok(DeviceEvent::Stopped { at }) => {
+                        let Some(stops) = stops.upgrade() else { return };
+                        stops.stop(
+                            &id,
+                            Stop {
+                                on: StoppedOn::Phone,
+                                at,
+                            },
+                        );
+                    }
+                    Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {}
+                    Err(broadcast::error::RecvError::Closed) => return,
+                }
+            }
+        });
+    }
+
+    fn drain(&self, id: &str) {
+        let mut seen = Vec::new();
+        if let Some(receivers) = self
+            .heard
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get_mut(id)
+        {
+            receivers.retain_mut(|rx| {
+                loop {
+                    match rx.try_recv() {
+                        Ok(DeviceEvent::Stopped { at }) => seen.push(at),
+                        Ok(_) | Err(broadcast::error::TryRecvError::Lagged(_)) => {}
+                        Err(broadcast::error::TryRecvError::Empty) => return true,
+                        Err(broadcast::error::TryRecvError::Closed) => return false,
+                    }
+                }
+            });
+        }
+        for at in seen {
+            self.stop(
+                id,
+                Stop {
+                    on: StoppedOn::Phone,
+                    at,
+                },
+            );
+        }
+    }
+
+    fn save(&self, held: &HashMap<String, Stop>) {
+        let written = if held.is_empty() {
+            match std::fs::remove_file(&self.path) {
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+                other => other,
+            }
+        } else {
+            let bytes = serde_json::to_vec(held).unwrap_or_default();
+            crate::private::write(&self.path, &bytes)
+        };
+        if let Err(e) = written {
+            eprintln!("could not keep the stop in {}: {e}", self.path.display());
+        }
+    }
+}
+
+/// A device that refuses every input once its device is stopped. Reads go on, so a call that was running can still
+/// say what the screen shows.
+pub struct Stoppable {
+    inner: Arc<dyn Device>,
+    stops: Arc<Stops>,
+    id: String,
+}
+
+impl Stoppable {
+    pub fn new(inner: Arc<dyn Device>, stops: Arc<Stops>, id: &str) -> Stoppable {
+        Stoppable {
+            inner,
+            stops,
+            id: id.to_string(),
+        }
+    }
+
+    fn gate(&self) -> Result<()> {
+        self.stops.check(&self.id)
+    }
+}
+
+#[async_trait]
+impl Device for Stoppable {
+    fn info(&self) -> &DeviceInfo {
+        self.inner.info()
+    }
+    fn hidden_display(&self) -> Option<u32> {
+        self.inner.hidden_display()
+    }
+    async fn tree(&self) -> Result<RawTree> {
+        self.inner.tree().await
+    }
+    fn frames(&self) -> Option<watch::Receiver<FrameRef>> {
+        self.inner.frames()
+    }
+    fn motion(&self) -> Option<Arc<phonedriver_core::motion::Tracker>> {
+        self.inner.motion()
+    }
+    async fn stream_current(&self) -> Option<Result<()>> {
+        self.inner.stream_current().await
+    }
+    fn frames_follow(&self) -> bool {
+        self.inner.frames_follow()
+    }
+    async fn screenshot(&self, q: Quality) -> Result<Image> {
+        self.inner.screenshot(q).await
+    }
+    fn events(&self) -> broadcast::Receiver<DeviceEvent> {
+        self.inner.events()
+    }
+    fn video(&self) -> Option<VideoFeed> {
+        self.inner.video()
+    }
+    async fn gesture(&self, g: Gesture) -> Result<()> {
+        self.gate()?;
+        self.inner.gesture(g).await
+    }
+    async fn key(&self, k: Key) -> Result<()> {
+        self.gate()?;
+        self.inner.key(k).await
+    }
+    async fn button(&self, b: Button) -> Result<()> {
+        self.gate()?;
+        self.inner.button(b).await
+    }
+    async fn open_url(&self, url: &Url, app: Option<&AppId>) -> Result<Option<AppId>> {
+        self.gate()?;
+        self.inner.open_url(url, app).await
+    }
+    async fn text(&self, t: TextInput) -> Result<()> {
+        self.gate()?;
+        self.inner.text(t).await
+    }
+    async fn clipboard(&self, op: ClipboardOp) -> Result<Option<String>> {
+        if matches!(op, ClipboardOp::Set(_)) {
+            self.gate()?;
+        }
+        self.inner.clipboard(op).await
+    }
+    async fn apps(&self) -> Result<Vec<App>> {
+        self.inner.apps().await
+    }
+    async fn launch(&self, app: &AppId, fresh: bool) -> Result<()> {
+        self.gate()?;
+        self.inner.launch(app, fresh).await
+    }
+    async fn foreground(&self) -> Result<Option<AppId>> {
+        self.inner.foreground().await
+    }
+    async fn running(&self, app: &AppId) -> Result<Option<bool>> {
+        self.inner.running(app).await
+    }
+    async fn grant(&self, app: &AppId, permissions: &[String]) -> Result<()> {
+        self.gate()?;
+        self.inner.grant(app, permissions).await
+    }
+    async fn revoke(&self, app: &AppId, permissions: &[String]) -> Result<()> {
+        self.gate()?;
+        self.inner.revoke(app, permissions).await
+    }
+    async fn push(&self, app: &AppId, payload: &str) -> Result<()> {
+        self.gate()?;
+        self.inner.push(app, payload).await
+    }
+    async fn record_start(&self, path: &Path) -> Result<()> {
+        self.inner.record_start(path).await
+    }
+    async fn record_stop(&self) -> Result<Option<Recorded>> {
+        self.inner.record_stop().await
+    }
+    async fn logs(&self, req: &LogRequest) -> Result<LogReply> {
+        self.inner.logs(req).await
+    }
+    async fn log_wait(&self, req: &LogWait) -> Result<LogWaited> {
+        self.inner.log_wait(req).await
+    }
+    async fn network(&self) -> Result<NetworkView> {
+        self.inner.network().await
+    }
+    async fn file_push(&self, to: Shelf, name: &str, bytes: &[u8]) -> Result<String> {
+        self.gate()?;
+        self.inner.file_push(to, name, bytes).await
+    }
+    async fn file_pull(&self, path: &str, limit: u64) -> Result<Vec<u8>> {
+        self.inner.file_pull(path, limit).await
+    }
+    async fn file_list(&self, folder: Option<&str>) -> Result<Listing> {
+        self.inner.file_list(folder).await
+    }
+    async fn calendar_names(&self, app: Option<&AppId>) -> Result<Option<CalendarNames>> {
+        self.inner.calendar_names(app).await
+    }
+    async fn notifications(&self) -> Result<Notices> {
+        self.gate()?;
+        self.inner.notifications().await
+    }
+    async fn page(&self, app: Option<&AppId>) -> Result<WebPage> {
+        self.inner.page(app).await
+    }
+    async fn setting(&self, op: SettingOp) -> Result<SettingReply> {
+        self.gate()?;
+        self.inner.setting(op).await
+    }
+    async fn install(&self, path: &Path) -> Result<Vec<AppId>> {
+        self.gate()?;
+        self.inner.install(path).await
+    }
+    async fn installed_at(&self, app: &AppId) -> Result<Option<String>> {
+        self.inner.installed_at(app).await
+    }
+    async fn app_build(&self, app: &AppId) -> Result<Option<String>> {
+        self.inner.app_build(app).await
+    }
+    async fn hardware_serial(&self) -> Result<Option<String>> {
+        self.inner.hardware_serial().await
+    }
+    async fn app_op(&self, op: AppOp, app: &AppId) -> Result<()> {
+        self.gate()?;
+        self.inner.app_op(op, app).await
+    }
+    async fn snapshot_save(&self, name: &str) -> Result<Option<u64>> {
+        self.inner.snapshot_save(name).await
+    }
+    async fn snapshot_load(&self, name: &str) -> Result<()> {
+        self.gate()?;
+        self.inner.snapshot_load(name).await
+    }
+    async fn snapshot_delete(&self, name: &str) -> Result<()> {
+        self.inner.snapshot_delete(name).await
+    }
+    async fn app_data_save(&self, app: &AppId, dest: &Path) -> Result<u64> {
+        self.inner.app_data_save(app, dest).await
+    }
+    async fn app_data_restore(&self, app: &AppId, from: &Path) -> Result<()> {
+        self.gate()?;
+        self.inner.app_data_restore(app, from).await
+    }
+    async fn shell(&self, req: &ShellRequest) -> Result<ShellReply> {
+        self.gate()?;
+        self.inner.shell(req).await
+    }
+    async fn screen_state(&self) -> Result<ScreenState> {
+        self.inner.screen_state().await
+    }
+    async fn wake(&self) -> Result<()> {
+        self.gate()?;
+        self.inner.wake().await
+    }
+    fn current_screen(&self) -> Option<Size> {
+        self.inner.current_screen()
+    }
+    fn secure_content_hidden(&self, tree: &RawTree) -> bool {
+        self.inner.secure_content_hidden(tree)
+    }
+    async fn capture_tree(&self) -> Result<Option<String>> {
+        self.inner.capture_tree().await
+    }
+    async fn back(&self) -> Result<Option<&'static str>> {
+        self.gate()?;
+        self.inner.back().await
+    }
+    async fn hide_keyboard(&self) -> Result<Option<&'static str>> {
+        self.gate()?;
+        self.inner.hide_keyboard().await
+    }
+    async fn resume(&self) -> Result<()> {
+        self.inner.resume().await
+    }
+}

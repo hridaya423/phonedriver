@@ -199,6 +199,8 @@ pub enum Call {
     Release,
     /// `Release`, and the session's state on this device is dropped: its last screen, journal and approvals.
     Forget,
+    /// A person lifted the stop (decision D238): the device is told it may take input again.
+    Resume,
 }
 
 /// Where an action's time went, in call order: `(phase, ms)`. In microseconds; written into the trace line as milliseconds.
@@ -246,6 +248,7 @@ pub fn spawn(
     ledger: Arc<Ledger>,
     scope: Option<Arc<AppScope>>,
     notices: Arc<super::notify::Desk>,
+    stops: Arc<super::stop::Stops>,
 ) -> Handle {
     let (tx, rx) = mpsc::channel(32);
     let (held, seen) = watch::channel(Held::default());
@@ -283,6 +286,7 @@ pub fn spawn(
         settings_store: None,
         scope,
         notices,
+        stops,
     };
     tokio::spawn(actor.run(rx));
     Handle {
@@ -406,6 +410,7 @@ enum Signal {
     Display(Size),
     Power,
     Gone,
+    Stopped,
 }
 
 /// On a device that does not push its power state, a screen found on and unlocked stays that way for this long
@@ -472,6 +477,7 @@ struct Actor {
     settings_store: Option<String>,
     scope: Option<Arc<AppScope>>,
     notices: Arc<super::notify::Desk>,
+    stops: Arc<super::stop::Stops>,
 }
 
 macro_rules! own_app_hint {
@@ -507,6 +513,7 @@ async fn next_signal(live: &mut Option<Live>) -> Signal {
             Ok(DeviceEvent::DisplayChanged { screen, .. }) => Signal::Display(screen),
             Ok(DeviceEvent::Gone | DeviceEvent::DensityChanged) => Signal::Gone,
             Ok(DeviceEvent::Locked(_)) => Signal::Power,
+            Ok(DeviceEvent::Stopped { .. }) => Signal::Stopped,
             Err(broadcast::error::RecvError::Closed) => pending().await,
         },
     }
@@ -536,6 +543,7 @@ fn zero() -> Rect {
 
 impl Actor {
     async fn run(mut self, mut rx: mpsc::Receiver<Job>) {
+        let mut stops = self.stops.changes();
         loop {
             let expiry = self
                 .lease
@@ -563,6 +571,10 @@ impl Actor {
                     let at = self.now();
                     self.absorb(sig, at);
                 }
+                Ok(()) = stops.changed() => {}
+            }
+            if self.stops.get(&self.id).is_some() {
+                self.lease = None;
             }
             self.publish();
         }
@@ -678,6 +690,10 @@ impl Actor {
                 self.awake = None;
                 return None;
             }
+            Signal::Stopped => {
+                self.lease = None;
+                return None;
+            }
         };
         let significant = match input {
             Input::WindowChanged => true,
@@ -753,6 +769,12 @@ impl Actor {
         if let Some(scope) = &self.scope {
             device = Arc::new(ScopedDevice::new(device, scope.clone()));
         }
+        self.stops.hear(&self.id, &*device);
+        let device: Arc<dyn Device> = Arc::new(super::stop::Stoppable::new(
+            device,
+            self.stops.clone(),
+            &self.id,
+        ));
         let frames = device
             .frames()
             .unwrap_or_else(|| watch::channel(FrameRef::default()).1);
@@ -805,6 +827,12 @@ impl Actor {
                 return Ok(json!({}));
             }
             return Ok(left);
+        }
+        if matches!(call, Call::Resume) {
+            if let Some(device) = self.live.as_ref().map(|l| l.device.clone()) {
+                device.resume().await?;
+            }
+            return Ok(json!({}));
         }
         if matches!(call, Call::Attach) {
             if self.lease.is_none() {
@@ -1157,6 +1185,7 @@ impl Actor {
             | Call::Forget
             | Call::Attach
             | Call::Take
+            | Call::Resume
             | Call::HandBack
             | Call::Person(_) => json!({}),
         };

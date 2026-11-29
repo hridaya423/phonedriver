@@ -4,6 +4,9 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 ## Unreleased
 
+- **The person holding the phone can stop the agent** (D238): Volume Down twice on the phone, or Stop on the live page. A batch that was running answers with the steps it did and that it was stopped; every later call on that phone fails `user_stopped` (exit 3) and nothing reaches the phone until the person runs `phonedriver resume` in a terminal. An agent cannot resume itself, and the stop outlives a daemon restart and a reconnected cable.
+- **A malformed `wait` condition in a batch no longer crashes the call while it is traced**: a condition sent as a string (`"settled"`) made the trace panic.
+
 - **A tap that puts up a skeleton no longer says `no change` when the encoder is behind** (D208): on Android a reply of no change first waits until the screen stream has caught up, so a skeleton that reached the daemon late is seen and the reply waits for the content.
 - **`launch` and `open` right after an app update are kept** (D207): on Android 17 System UI covers an app it has just updated with an `Updating...` screen and about 2 s later starts the app again from its launcher entry, which replaced a launch or link sent meanwhile. phonedriver now waits for that screen to go before it sends one.
 - **A closed dropdown no longer leaves a row in the Android screen** (D206): a `Spinner` that draws its choice with the dropdown's checkable row read `menu "Plan" "Pro"` over `checkbox "Pro" off`, and agents took the second line for the open menu. The menu line alone says it now.

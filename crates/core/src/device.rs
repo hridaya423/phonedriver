@@ -124,6 +124,11 @@ pub enum DeviceEvent {
     DensityChanged,
     Locked(bool),
     Gone,
+    /// The person pressed Volume Down twice within 400 ms on the device (decision D238). The device takes no more
+    /// input until `resume`; `at` is the device's own clock, `HH:MM:SS`.
+    Stopped {
+        at: String,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -612,5 +617,10 @@ pub trait Device: Send + Sync {
     async fn hide_keyboard(&self) -> Result<Option<&'static str>> {
         self.back().await?;
         Ok(Some("back"))
+    }
+
+    /// The person allowed input again after a `DeviceEvent::Stopped` (decision D238).
+    async fn resume(&self) -> Result<()> {
+        Ok(())
     }
 }

@@ -52,7 +52,7 @@ Exit codes:
   0  done
   1  the command failed (the message says why)
   2  the command line is wrong
-  3  a person must act on the device (unlock, trust, allow); the message says what
+  3  a person must act on the device (unlock, trust, allow, or resume an agent they stopped); the message says what
   4  no device matches, or it was disconnected
   5  the action spends money or cannot be undone and the human has not approved it; ask them, then add --autonomous
 
@@ -141,6 +141,17 @@ const UNUSED_GLOBALS: &[(&str, &[&str])] = &[
     ("clipboard", &["no_settle", "timeout", "expect_change"]),
     ("files", &["no_settle", "timeout", "expect_change"]),
     ("release", &["no_settle", "timeout", "expect_change"]),
+    (
+        "resume",
+        &[
+            "session",
+            "no_settle",
+            "timeout",
+            "expect_change",
+            "share",
+            "display",
+        ],
+    ),
     ("daemon", ALL_GLOBALS),
     ("doctor", ALL_GLOBALS),
     ("pair", ALL_GLOBALS),
@@ -746,6 +757,9 @@ pub(crate) enum Verb {
     },
     /// Give up this session's lease on the device.
     Release,
+    /// Let the agent use the device again after the person stopped it (Volume Down twice on the phone, or Stop on the
+    /// live page). Only a person at a terminal can run it.
+    Resume,
     /// Run the daemon in the foreground or detached; `daemon stop` ends the running one.
     Daemon {
         #[command(subcommand)]
@@ -1207,6 +1221,13 @@ async fn execute(
     session: &str,
     g: &Globals,
 ) -> Result<String, Failure> {
+    if matches!(verb, Verb::Resume)
+        && !(std::io::stdin().is_terminal() && std::io::stderr().is_terminal())
+    {
+        return Err(Failure::Local(
+            "only the person resumes a stopped agent, and this command has no terminal: they run `phonedriver resume` in a terminal of their own, or press Resume on the live page".into(),
+        ));
+    }
     let mut client = Client::connect(session.to_string()).await?;
     let out = execute_with(&mut client, verb, secret, g).await?;
     if g.json {
@@ -1940,6 +1961,24 @@ pub(crate) async fn execute_with(
                     "released\nsettings phonedriver changed and has not put back: {}\n`setting restore` writes them back; leave them when the change was the task",
                     left.join(", ")
                 )
+            })
+        }
+        Verb::Resume => {
+            let r = client.call("resume", with(json!({}))).await?;
+            if g.json {
+                return Ok(r.to_string());
+            }
+            let device = r["device"].as_str().unwrap_or_default();
+            Ok(if r["resumed"] == true {
+                let at = r["at"].as_str().unwrap_or_default();
+                let place = if r["on"] == "page" {
+                    "on the live page"
+                } else {
+                    "on the phone"
+                };
+                format!("resumed {device}: the agent may use it again (stopped {place} at {at})")
+            } else {
+                format!("nothing to resume: {device} was not stopped")
             })
         }
         #[cfg(feature = "android")]
