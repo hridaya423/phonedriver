@@ -2978,3 +2978,15 @@ The model never sees what the page showed: after an allow the reply is the tap's
 
 **Reopen if.** A client that declares elicitation and hides it is common enough to ask both places.
 
+
+## D184. The daemon's worker threads get a 16 MB stack (2026-11-29)
+
+**Question.** A debug build's daemon died with `thread 'tokio-rt-worker' has overflowed its stack` on an iPhone driven with nothing installed: once on `press home`, once in a tap, once more in each of two runs of 20 taps under lldb. Is something recursing?
+
+**Decision.** No recursion was found: the overflowing frame was the stack probe of idevice's `Http2Client::send_inner`, an XPC send at the bottom of the actor's poll, and lldb could not unwind past it. Tokio gives each worker 2 MiB; `run_daemon` now asks for 16 MiB (`DAEMON_WORKER_STACK`), the size commit `4c9cc4fa` gave the main thread for the same reason (a debug build overflowed Windows' 1 MB). The memory is reserved, not used, until a thread needs it.
+
+**Evidence.** Before: 3 crashes in about 100 taps and presses on the test iPhone (iPhone 13 Pro Max, iOS 27.0.1). After: 60 taps by ref on the testbed and every later call of the device run, no crash; the testbed's log holds the 60 taps in order.
+
+**Limits.** A release build was not run on the phone, so whether it overflowed 2 MiB is not known. No test reproduces the overflow off a device.
+
+**Reopen if.** A release daemon overflows, or a debug one does with 16 MiB.

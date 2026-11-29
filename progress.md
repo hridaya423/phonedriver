@@ -4357,3 +4357,11 @@ Cost to the agent: 30 `phonedriver tap` calls timed by wall clock, with no page 
 Pay gate from an MCP client that cannot elicit, against the testbed checkout screen (log: `{"ev":"order","total":"12.00"}`): with the page open and answering Allow, the reply said `approved by the human`, the tap ran and the testbed log held exactly one `order` event. With no page connected, the reply was the refusal `nothing was tapped (this client cannot ask the human)` and the log stayed at one event. Not proven live: a Decline pressed on the page (tests/guard.rs covers it with the fake device; the live Decline click never found a dialog because its page had gone).
 
 Bug found by the live run and fixed in this commit: after `phonedriver release`, the page's screen feed still held the old connection, so the phone's agent refused the next one (`lane ... is already open from this daemon`) and every tap failed. `video.rs` now stops the feed when the actor publishes a different device. The failing run is the reproduction; no test was written for it (the fake device has no lane limit).
+
+## 2026-11-29: `iphone` (round 2), the daemon's worker stack (D184)
+
+- **Device**: the test iPhone, iPhone 13 Pro Max (iPhone14,3), iOS 27.0.1 (24A446), on the cable to the MacBook, Display Zoom on (375x812 pt at 3x). phonedriver: debug build of `v2/iphone` built on the Mac mini (`pdv2 mini run iphone 'cargo build --locked -p phonedriver'`), run on the MacBook with a private `PHONEDRIVER_HOME` and `PHONEDRIVER_IOS_TIER=coredevice`.
+- **Failure**: `daemon.log`: `thread 'tokio-rt-worker' (325762) has overflowed its stack` / `fatal runtime error: stack overflow, aborting`, the CLI `error: the daemon closed the connection`. Three times in about 100 calls. Under `lldb -p <daemon> -k "bt all"` the crashing thread's only frame was `idevice::xpc::http2::Http2Client<...>::send_inner::{closure#0} + 36` (`EXC_BAD_ACCESS code=2`, the stack probe).
+- **Changed**: `crates/cli/src/commands.rs` `run_daemon` sets `thread_stack_size(16 MiB)`. D184.
+- **After**: 60 taps by ref on the testbed's Taps tab in one daemon (`fails=0 in 108 s`), the testbed's `putb.log` read with `devicectl device copy from`: `60 match` (b0 to b19 three times, in order, once each).
+- **Not done**: a release build on the phone; no test off a device.

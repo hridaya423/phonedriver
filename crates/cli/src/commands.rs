@@ -4322,8 +4322,13 @@ fn apps_under_test(list: Option<&str>) -> Vec<String> {
         .collect()
 }
 
+/// Each of the daemon's worker threads. Tokio gives 2 MiB, and a debug build's daemon overflowed it inside an XPC
+/// send about once in 20 taps on an iOS 27 iPhone driven with nothing installed (2026-11-29).
+const DAEMON_WORKER_STACK: usize = 16 * 1024 * 1024;
+
 fn run_daemon(trace: TraceOptions) -> ExitCode {
     let Ok(rt) = tokio::runtime::Builder::new_multi_thread()
+        .thread_stack_size(DAEMON_WORKER_STACK)
         .enable_all()
         .build()
     else {
