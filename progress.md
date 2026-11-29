@@ -4627,3 +4627,17 @@ Device as in the entry above. Each command is `phonedriver --device ios:00008110
 - **Red** (mini, `cargo test --locked -p phonedriver-ios --lib -- simulator::tests::a_simulator_of_the_fork_set`, the `--set` push replaced by `let _ = set`): `left: ["simctl", "spawn", "688EE47D-...", "launchctl", "list"]`, `right: ["simctl", "--set", "/var/folders/.../.tmpf6tq77", "spawn", ...]`. **Green**: `-- simulator:: simfork::` 23 passed. (A sync restores a file with its older mtime, so cargo kept the broken build until the file was touched.)
 - **Live** (mini, `pd-v2-iosproof3`, iPhone 17, iOS 26.5, testbed installed; `.context/v2/run-iosproof3-forklive.log`): `fork sim:22857719-... -n 2 --stop` → `ok forked pd-v2-iosproof3 into 2 · 44.1 s`; `xcrun simctl list devices` diffed against the listing before: `no change` while the forks ran and after `fork rm --all` (`ok removed 2 forks`); `simctl --set .home/sims list devices` held both forks, then 0. Fork 1 `tap "B1"` → log `{"ev":"tap","id":"b1","t":1795947398173}` only; fork 2 `tap "B2"` → `{"ev":"tap","id":"b2",...}` only (simio). With `PHONEDRIVER_SIM_RUNNER=1` (`run-iosproof3-forkrunner.log`): a third fork's `tap "B3"` logged `{"ev":"tap","id":"b3"}`, its `xcodebuild` carried `DVTSimulatorSetLocation=/Users/.../.home/sims`, default set `no change` after.
 - **Not done**: a fork of a fork was not tried live (it clones within `<home>/sims`).
+
+## 2026-11-29: `iosproof3` task 2, the icon strip and `wait human` on iOS (D200)
+
+- **Changed**: testbed `IconsScreen` (`-tab icons`, five buttons, image hidden, label empty, each logs `{"ev":"icon","name":...}`); D200, D163's and D165's limits, CHANGELOG. No product code: both features held.
+- **Strip** (mini, `pd-v2-iosproof3`, iPhone 17, iOS 26.5; `.context/v2/run-iosproof3-icons.log`, pictures in `.context/v2/iosproof3-shots/`): `snapshot` → `@e2 button` … `@e6 button` and `hint: 5 controls with no label`; `screenshot --unlabeled` → `ok 5 unlabeled controls · 370x126 px`, `e2 e3 e4 e5 e6`; looked at the strip and `--marks`: 5 of 5 refs agree (share e2, pencil e3, trash e4, camera e5, crop e6), tab bar not in the strip. `tap @e3`, `tap @e6` → `{"ev":"icon","name":"edit"}`, `{"ev":"icon","name":"crop"}`.
+- **wait human** (`run-iosproof3-human.log`): person = a second simio helper in touch mode (`/tmp/pd3-person.py`); `wait 'human:sign in to the bank app' --until gone:Password --timeout 90000` → `ok a person finished · 10s · new screen` and the list's rows; testbed: password `length` 1 → 8, `{"ev":"tab","name":"list"}`; the eight letters: 0 matches in the run's output, `grep -rl` over `.home` empty.
+- **No red test**: nothing failed, so there was nothing to fix; the live runs are the test. Not run: the quiet rule without `--until`, a notification.
+
+| Feature | Held on iOS | Testbed log / reply | Fixed here |
+|---|---|---|---|
+| Forks in `<home>/sims` (simio) | yes after fix | `{"ev":"tap","id":"b1"}` in fork 1 only, `b2` in fork 2 only; default set unchanged | `--set` on every `simctl`, simio's set (D191) |
+| Forks in `<home>/sims` (runner) | yes after fix | `{"ev":"tap","id":"b3"}` | `-DVTSimulatorSetLocation` (D191) |
+| Icon strip | yes | `ok 5 unlabeled controls · 370x126 px`; `{"ev":"icon","name":"edit"}`, `crop` | testbed screen only |
+| `wait human --until` | yes | `ok a person finished · 10s`; `length` 1 → 8, `tab list`; secret in no reply or file | |

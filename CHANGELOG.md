@@ -4,6 +4,7 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 ## Unreleased
 
+- **The strip of unlabeled controls and `wait human` on the iOS Simulator** (D200): proven live with no change; the iOS testbed gains an `icons` screen of five unlabeled buttons.
 - **Forks stay out of your Simulator list** (D191): `fork` makes its copies in `sims` under the phonedriver home instead of Xcode's default device set, so `phonedriver fork "iPhone 17" -n 4` no longer adds four devices to Xcode and `simctl list`. The runner and simio both work there.
 - **Standing orders on the iOS Simulator** (D190): `alerts:allow` and `alerts:deny` answer the notification prompt, and `dismiss:` taps a button in an app's own alert and in a sheet. Before, an app's alert and a sheet read as an ordinary screen through simio, so `dismiss:"Cancel"` left them up. A label on an ordinary screen is still not tapped.
 - **Date wheels in `set` and `tap --select` on iOS** (D189): `set Birthday=1990-05-01` on a form with wheels went 177 s and failed with its steps on the tab bar; it now takes about 11 s, and a second run reads the wheels and touches nothing. A tap two or three rows from a wheel's middle moves it that many rows, the keyboard of a field typed before the wheels is closed with return, and wheels still covered fail at once with what covers them. A slider that ignores a short drag is backed off and corrected, so `Volume=70` no longer stops at 73%.

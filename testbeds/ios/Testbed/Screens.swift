@@ -201,3 +201,29 @@ struct NavLevel: View {
         .onAppear { Log.event("nav", ["level": level]) }
     }
 }
+
+/// Five icon buttons with no label at all: SwiftUI names an SF Symbol after itself ("Share"), so the image is hidden
+/// from accessibility and the button's label is empty, as an app that never labeled its toolbar would leave it.
+struct IconsScreen: View {
+    private let icons = [
+        ("share", "square.and.arrow.up"), ("edit", "pencil"), ("delete", "trash"), ("camera", "camera"),
+        ("crop", "crop"),
+    ]
+
+    var body: some View {
+        VStack(spacing: 24) {
+            Text("Icons")
+            HStack(spacing: 8) {
+                ForEach(icons, id: \.0) { name, symbol in
+                    Button {
+                        Log.event("icon", ["name": name])
+                    } label: {
+                        Image(systemName: symbol).font(.title2).frame(width: 44, height: 44).accessibilityHidden(true)
+                    }
+                    .accessibilityLabel(Text(verbatim: ""))
+                }
+            }
+        }
+        .padding()
+    }
+}
