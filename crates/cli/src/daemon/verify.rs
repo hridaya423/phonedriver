@@ -181,7 +181,10 @@ impl Verify {
         let typed = self.typed();
         let hint = if self.plus_left_over(value) {
             "the field kept a `+` from before, so the first digits read as a country code: clear the field (type an empty text into it), then type again".to_string()
-        } else if value.is_empty() && !typed.is_empty() {
+        } else if !typed.is_empty()
+            && (value.is_empty()
+                || matches!(&self.expect, Expect::Appended { before, .. } if value == before))
+        {
             let other = match self.mode {
                 Some("keys") => "",
                 _ => "; `--mode keys` types key by key",
@@ -370,6 +373,18 @@ mod tests {
         });
         assert_eq!(v.judge(&view(Some("abcd")), false), None);
         assert!(v.judge(&view(Some("ab")), false).is_some());
+    }
+
+    /// Settings' search field on an iPhone (iOS 27.0.1) reads its placeholder as its value, before and after a
+    /// paste that put nothing in: the field took none of the text, it did not cut it to a length.
+    #[test]
+    fn an_append_that_left_the_field_as_it_was_took_none_of_the_text() {
+        let v = verify(Expect::Appended {
+            before: "Search".into(),
+            text: "wifi".into(),
+        });
+        let bad = v.judge(&view(Some("Search")), false).unwrap();
+        assert!(bad.hint.contains("took none"), "{}", bad.hint);
     }
 
     #[test]
