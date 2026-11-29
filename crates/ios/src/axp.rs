@@ -1,698 +1,663 @@
-//! The Simulator's accessibility tree as simio reads it through `AXPTranslator` (decision D156), turned into the
-//! runner's snapshot wire (`docs/protocol.md` section 3), so that `map::raw_tree`, the pruning and the rendering are
-//! the code the runner's tree goes through. The tree is the accessibility hierarchy, not XCUI's view hierarchy: what
-//! it lacks is listed in `docs/spikes/ios.md` P4, and `translate` refuses a screen that shows one of those gaps so
-//! that the runner reads it instead.
+//! The keyed archives `com.apple.accessibility.axAuditDaemon.remoteAXService` speaks (decision D143): requests as
+//! `AXPTranslatorRequest`, answers and pushes as `AXPTranslatorResponse`.
+//!
+//! The classes, their keys and the attribute numbers are as DIYgod/pinky (Apache-2.0, commit `f7b64a5e`, `axp.go`
+//! and `rax.go`) read them from an iPhone on iOS 27.0.1.
 
-use serde_json::{Map, Value, json};
+use plist::{Dictionary, Uid, Value};
 
-const TYPES: [&str; 83] = [
-    "Any",
-    "Other",
-    "Application",
-    "Group",
-    "Window",
-    "Sheet",
-    "Drawer",
-    "Alert",
-    "Dialog",
-    "Button",
-    "RadioButton",
-    "RadioGroup",
-    "CheckBox",
-    "DisclosureTriangle",
-    "PopUpButton",
-    "ComboBox",
-    "MenuButton",
-    "ToolbarButton",
-    "Popover",
-    "Keyboard",
-    "Key",
-    "NavigationBar",
-    "TabBar",
-    "TabGroup",
-    "Toolbar",
-    "StatusBar",
-    "Table",
-    "TableRow",
-    "TableColumn",
-    "Outline",
-    "OutlineRow",
-    "Browser",
-    "CollectionView",
-    "Slider",
-    "PageIndicator",
-    "ProgressIndicator",
-    "ActivityIndicator",
-    "SegmentedControl",
-    "Picker",
-    "PickerWheel",
-    "Switch",
-    "Toggle",
-    "Link",
-    "Image",
-    "Icon",
-    "SearchField",
-    "ScrollView",
-    "ScrollBar",
-    "StaticText",
-    "TextField",
-    "SecureTextField",
-    "DatePicker",
-    "TextView",
-    "Menu",
-    "MenuItem",
-    "MenuBar",
-    "MenuBarItem",
-    "Map",
-    "WebView",
-    "IncrementArrow",
-    "DecrementArrow",
-    "Timeline",
-    "RatingIndicator",
-    "ValueIndicator",
-    "SplitGroup",
-    "Splitter",
-    "RelevanceIndicator",
-    "ColorWell",
-    "HelpTag",
-    "Matte",
-    "DockItem",
-    "Ruler",
-    "RulerMarker",
-    "Grid",
-    "LevelIndicator",
-    "Cell",
-    "LayoutArea",
-    "LayoutItem",
-    "Handle",
-    "Stepper",
-    "Tab",
-    "TouchBar",
-    "StatusItem",
-];
-
-const ANY: i64 = 0;
-const KEYBOARD: i64 = 19;
-const KEY: i64 = 20;
-const NAVIGATION_BAR: i64 = 21;
-const TAB_BAR: i64 = 22;
-const TOOLBAR: i64 = 24;
-const SWITCH: i64 = 40;
-const TOGGLE: i64 = 41;
-const ICON: i64 = 44;
-const STATIC_TEXT: i64 = 48;
-const BUTTON: i64 = 9;
-const WEB_VIEW: i64 = 58;
-
-/// The translator's role number of a text field (`AXTextField`). Safari's address field has element type 0 and this
-/// role, where XCUI calls it a text field.
-const ROLE_TEXT_FIELD: i64 = 15;
-
-/// A switch is 63 by 28 points on the iOS 26 Simulator, centred on its activation point. The runner reports that
-/// control inside the row's own element; the translator reports the row, with the control's centre as the
-/// activation point.
-const SWITCH_W: f64 = 63.0;
-const SWITCH_H: f64 = 28.0;
-
-/// A keyboard has at least this many keys; fewer are not taken for one.
-const KEYS_OF_A_KEYBOARD: usize = 10;
-
-/// The runner's keyboard element starts 7 points above its top row of keys and ends 10 below its bottom row
-/// (iPhone 17 Simulator, iOS 26.5: keys 590 to 806, element 583 to 816), across the screen's width.
-const KEYBOARD_TOP_PAD: f64 = 7.0;
-const KEYBOARD_BOTTOM_PAD: f64 = 10.0;
-
-/// The system alert's box around its text and buttons, in points on each side.
-const ALERT_PADDING: f64 = 16.0;
-
-const SPRINGBOARD: &str = "com.apple.springboard";
-
-/// A screen the translator's tree does not show as the runner's would, so the runner has to read it.
-#[derive(Debug, PartialEq, Eq)]
-pub enum Unfit {
-    /// What was found.
-    Why(&'static str),
-    /// What was found on a read that may only have come too early: the app has not answered with its elements yet.
-    NotYet(&'static str),
+/// One element on the device. Pinky found the pair of process and object the same in walks, pushes and later
+/// sessions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Element {
+    pub pid: u64,
+    pub object: u64,
+    pub application: bool,
 }
 
-/// A tree turned into the runner's wire, and whether the middle of the screen shows nothing, which is how web
-/// content looks (it is not in the tree at all).
-#[derive(Debug)]
-pub struct Translated {
-    pub wire: Value,
-    pub middle_empty: bool,
+/// What an archive holds, as far as the service uses it.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Ax {
+    Null,
+    Bool(bool),
+    Int(i64),
+    Real(f64),
+    Text(String),
+    Data(Vec<u8>),
+    List(Vec<Ax>),
+    Map(Vec<(Ax, Ax)>),
+    /// An `NSValue`: a rectangle as `x, y, w, h`, a point as `x, y`, a range as `location, length`.
+    Numbers(Vec<f64>),
+    Element(Element),
+    Response(Box<Response>),
+    /// An object of a class this reader does not know, by its class name.
+    Other(String),
 }
 
-struct Node {
-    parent: i64,
-    kind: i64,
-    role: i64,
-    label: Option<String>,
-    value: Option<String>,
-    id: Option<String>,
-    hint: Option<String>,
-    frame: [f64; 4],
-    enabled: bool,
-    selected: bool,
-    focused: bool,
-    at: Option<[f64; 2]>,
+#[derive(Debug, Clone, PartialEq)]
+pub struct Response {
+    /// The type of the request this answers; 11 for a tree the device sends unasked.
+    pub request: u64,
+    pub attribute: u64,
+    pub result: Ax,
+    pub about: Option<Element>,
+    pub notification: u64,
+    pub error: i64,
 }
 
-fn text(v: &Value) -> Option<String> {
-    v.as_str().filter(|s| !s.is_empty()).map(str::to_string)
-}
-
-fn parse(read: &Value) -> Result<Vec<Node>, Unfit> {
-    let nodes = read["nodes"]
-        .as_array()
-        .ok_or(Unfit::Why("the tree has no nodes"))?;
-    let mut out = Vec::with_capacity(nodes.len());
-    for n in nodes {
-        let b = n["b"].as_array().filter(|b| b.len() == 4);
-        let frame = b.map(|b| {
-            [
-                b[0].as_f64().unwrap_or(0.0),
-                b[1].as_f64().unwrap_or(0.0),
-                b[2].as_f64().unwrap_or(0.0),
-                b[3].as_f64().unwrap_or(0.0),
-            ]
-        });
-        out.push(Node {
-            parent: n["p"].as_i64().unwrap_or(-1),
-            kind: n["t"].as_i64().unwrap_or(ANY),
-            role: n["r"].as_i64().unwrap_or(-1),
-            label: text(&n["l"]),
-            value: text(&n["v"]),
-            id: text(&n["i"]),
-            hint: text(&n["h"]),
-            frame: frame.ok_or(Unfit::Why("a node has no frame"))?,
-            enabled: n["e"].as_i64() == Some(1),
-            selected: n["s"].as_i64() == Some(1),
-            focused: n["f"].as_i64() == Some(1),
-            at: n["a"]
-                .as_array()
-                .and_then(|a| Some([a.first()?.as_f64()?, a.get(1)?.as_f64()?])),
-        });
-    }
-    Ok(out)
-}
-
-fn hundredths(v: f64) -> f64 {
-    (v * 100.0).round() / 100.0
-}
-
-fn overlaps(a: [f64; 4], b: [f64; 4]) -> bool {
-    a[0] < b[0] + b[2] && b[0] < a[0] + a[2] && a[1] < b[1] + b[3] && b[1] < a[1] + a[3]
-}
-
-fn type_name(n: &Node) -> &'static str {
-    if n.kind == ANY && n.role == ROLE_TEXT_FIELD {
-        return "TextField";
-    }
-    usize::try_from(n.kind)
-        .ok()
-        .and_then(|k| TYPES.get(k))
-        .copied()
-        .unwrap_or("Other")
-}
-
-/// Why the runner has to read this screen, if it does. Each rule is an observed gap of the translator's tree
-/// (`docs/spikes/ios.md` P4).
-fn unfit(nodes: &[Node]) -> Option<Unfit> {
-    let root = nodes.first()?;
-    if root.parent != -1 || root.frame[2] <= 0.0 || root.frame[3] <= 0.0 {
-        return Some(Unfit::NotYet(
-            "the application has no frame: accessibility is not on in the Simulator yet",
-        ));
-    }
-    if nodes.len() == 1 && root.label.as_deref() != Some(" ") {
-        return Some(Unfit::Why(
-            "the tree holds the application and nothing in it",
-        ));
-    }
-    let screen = root.frame;
-    let has_children = |i: usize| nodes.iter().any(|n| n.parent == i as i64);
-    for (i, n) in nodes.iter().enumerate().skip(1) {
-        if n.kind == WEB_VIEW {
-            return Some(Unfit::Why("a web view"));
-        }
-        let [x, y, w, h] = n.frame;
-        if w > 0.0
-            && h > 0.0
-            && (x < screen[0] - 1.0
-                || y < screen[1] - 1.0
-                || x + w > screen[0] + screen[2] + 1.0
-                || y + h > screen[1] + screen[3] + 1.0)
-        {
-            return Some(Unfit::Why(
-                "an element is cut off by the screen's edge, so the screen scrolls",
-            ));
-        }
-        if matches!(n.kind, TOOLBAR | NAVIGATION_BAR | TAB_BAR) && !has_children(i) {
-            return Some(Unfit::Why("a bar with nothing in it"));
+impl Ax {
+    pub fn text(&self) -> Option<&str> {
+        match self {
+            Ax::Text(s) => Some(s),
+            _ => None,
         }
     }
-    None
-}
 
-fn middle_empty(nodes: &[Node]) -> bool {
-    let root = nodes[0].frame;
-    let middle = [
-        root[0] + root[2] * 0.2,
-        root[1] + root[3] * 0.3,
-        root[2] * 0.6,
-        root[3] * 0.2,
-    ];
-    !nodes
-        .iter()
-        .skip(1)
-        .any(|n| n.frame[2] > 0.0 && n.frame[3] > 0.0 && overlaps(n.frame, middle))
-}
-
-fn flags(n: &Node, kind: &str, screen: [f64; 4]) -> String {
-    let entry = matches!(
-        kind,
-        "TextField" | "SecureTextField" | "SearchField" | "TextView"
-    );
-    let check = matches!(kind, "Switch" | "Toggle" | "CheckBox");
-    let mut f = String::new();
-    if overlaps(n.frame, screen) {
-        f.push_str("vV");
-    }
-    if n.enabled {
-        f.push('e');
-    }
-    if n.selected {
-        f.push('s');
-    }
-    if n.focused {
-        f.push('F');
-    }
-    if check {
-        f.push('c');
-        if n.value.as_deref() == Some("1") {
-            f.push('C');
+    pub fn number(&self) -> Option<f64> {
+        match *self {
+            Ax::Int(n) => Some(n as f64),
+            Ax::Real(n) => Some(n),
+            Ax::Bool(b) => Some(f64::from(u8::from(b))),
+            _ => None,
         }
     }
-    if entry {
-        f.push('E');
-    }
-    if kind == "SecureTextField" {
-        f.push('P');
-    }
-    if matches!(kind, "ScrollView" | "Table" | "CollectionView" | "WebView") {
-        f.push('S');
-    }
-    f
-}
 
-fn tappable(kind: &str) -> bool {
-    matches!(
-        kind,
-        "Button"
-            | "Cell"
-            | "Link"
-            | "Switch"
-            | "Toggle"
-            | "CheckBox"
-            | "RadioButton"
-            | "Tab"
-            | "MenuItem"
-            | "Key"
-            | "Icon"
-            | "TextField"
-            | "SecureTextField"
-            | "SearchField"
-            | "TextView"
-    )
-}
-
-fn wire_node(n: &Node, parent: i64, screen: [f64; 4]) -> Value {
-    let kind = if n.parent == -1 {
-        "Application"
-    } else {
-        type_name(n)
-    };
-    let mut frame = n.frame;
-    if matches!(n.kind, SWITCH | TOGGLE)
-        && let Some([ax, ay]) = n.at
-    {
-        let (cx, cy) = (frame[0] + frame[2] / 2.0, frame[1] + frame[3] / 2.0);
-        if (ax - cx).abs() > 1.0 || (ay - cy).abs() > 1.0 {
-            frame = [ax - SWITCH_W / 2.0, ay - SWITCH_H / 2.0, SWITCH_W, SWITCH_H];
+    pub fn unsigned(&self) -> u64 {
+        match *self {
+            Ax::Int(n) => n as u64,
+            Ax::Bool(b) => u64::from(b),
+            _ => 0,
         }
     }
-    let mut m = Map::new();
-    m.insert("p".into(), parent.into());
-    m.insert("cls".into(), format!("XCUIElementType{kind}").into());
-    m.insert(
-        "b".into(),
-        json!([
-            hundredths(frame[0]),
-            hundredths(frame[1]),
-            hundredths(frame[0] + frame[2]),
-            hundredths(frame[1] + frame[3])
-        ]),
-    );
-    if let Some(l) = &n.label {
-        m.insert("text".into(), l.clone().into());
-    }
-    if let Some(i) = &n.id {
-        m.insert("id".into(), i.clone().into());
-    }
-    let entry = matches!(
-        kind,
-        "TextField" | "SecureTextField" | "SearchField" | "TextView"
-    );
-    if let Some(v) = &n.value
-        && !(entry && n.hint.as_ref() == Some(v))
-    {
-        m.insert("sd".into(), v.clone().into());
-    }
-    if let Some(h) = &n.hint {
-        m.insert("hint".into(), h.clone().into());
-    }
-    let f = flags(n, kind, screen);
-    if !f.is_empty() {
-        m.insert("f".into(), f.into());
-    }
-    if tappable(kind) {
-        m.insert("a".into(), json!(["tap"]));
-    }
-    Value::Object(m)
-}
 
-fn union(nodes: impl Iterator<Item = [f64; 4]>) -> Option<[f64; 4]> {
-    nodes.fold(None, |acc, f| {
-        Some(match acc {
-            None => f,
-            Some(a) => {
-                let (x0, y0) = (a[0].min(f[0]), a[1].min(f[1]));
-                let (x1, y1) = (
-                    (a[0] + a[2]).max(f[0] + f[2]),
-                    (a[1] + a[3]).max(f[1] + f[3]),
-                );
-                [x0, y0, x1 - x0, y1 - y0]
-            }
-        })
-    })
-}
-
-/// SpringBoard in front with a prompt's text and buttons and no icon: the runner reports the prompt as an
-/// `Alert` window of SpringBoard's own, which the translator's tree does not have.
-fn is_prompt(nodes: &[Node], bundle: &str) -> bool {
-    bundle == SPRINGBOARD
-        && nodes.len() <= 12
-        && nodes.iter().skip(1).all(|n| n.parent == 0)
-        && nodes.iter().any(|n| n.kind == BUTTON)
-        && nodes.iter().any(|n| n.kind == STATIC_TEXT)
-        && !nodes.iter().any(|n| n.kind == ICON)
-}
-
-/// The tree of one read as the runner's snapshot wire, or why the runner has to read this screen.
-pub fn translate(read: &Value) -> Result<Translated, Unfit> {
-    let nodes = parse(read)?;
-    if let Some(why) = unfit(&nodes) {
-        return Err(why);
-    }
-    let bundle = read["app"]["bundle_id"].as_str().unwrap_or_default();
-    let screen = nodes[0].frame;
-    let middle_empty = middle_empty(&nodes);
-
-    if is_prompt(&nodes, bundle) {
-        let body: Vec<&Node> = nodes.iter().skip(1).collect();
-        let bounds = union(body.iter().map(|n| n.frame)).unwrap_or(screen);
-        let title = body
-            .iter()
-            .find(|n| n.kind == STATIC_TEXT)
-            .and_then(|n| n.label.clone());
-        let mut alert = Map::new();
-        alert.insert("p".into(), (-1).into());
-        alert.insert("cls".into(), "XCUIElementTypeAlert".into());
-        alert.insert(
-            "b".into(),
-            json!([
-                hundredths(bounds[0] - ALERT_PADDING),
-                hundredths(bounds[1] - ALERT_PADDING),
-                hundredths(bounds[0] + bounds[2] + ALERT_PADDING),
-                hundredths(bounds[1] + bounds[3] + ALERT_PADDING)
-            ]),
-        );
-        if let Some(t) = title {
-            alert.insert("text".into(), t.into());
+    pub fn list(&self) -> &[Ax] {
+        match self {
+            Ax::List(items) => items,
+            _ => &[],
         }
-        alert.insert("f".into(), "vVe".into());
-        let mut part = vec![Value::Object(alert)];
-        part.extend(body.iter().map(|n| wire_node(n, 0, screen)));
-        return Ok(Translated {
-            wire: json!({
-                "app": {"bundle_id": bundle, "pid": read["app"]["pid"]},
-                "nodes": [wire_node(&nodes[0], -1, screen)],
-                "alerts": [part],
-            }),
-            middle_empty,
-        });
     }
 
-    let keys: Vec<usize> = nodes
-        .iter()
-        .enumerate()
-        .filter(|(_, n)| n.kind == KEY)
-        .map(|(i, _)| i)
-        .collect();
-    let keyboard = (keys.len() >= KEYS_OF_A_KEYBOARD)
-        .then(|| union(keys.iter().map(|&k| nodes[k].frame)))
-        .flatten()
-        .map(|keys| {
-            let top = keys[1] - KEYBOARD_TOP_PAD;
-            [
-                screen[0],
-                top,
-                screen[2],
-                keys[1] + keys[3] + KEYBOARD_BOTTOM_PAD - top,
-            ]
-        });
-    let keys_bottom = keyboard.map_or(0.0, |k| k[1] + k[3] - KEYBOARD_BOTTOM_PAD);
-    let on_keyboard = |n: &Node| {
-        n.kind == KEY || (n.kind == BUTTON && n.parent == 0 && n.frame[1] >= keys_bottom - 5.0)
-    };
-    let mut out: Vec<Value> = Vec::with_capacity(nodes.len() + 1);
-    let mut place = vec![0_i64; nodes.len()];
-    let mut keyboard_at = None;
-    for (i, n) in nodes.iter().enumerate() {
-        if let Some(frame) = keyboard
-            && keyboard_at.is_none()
-            && on_keyboard(n)
-        {
-            keyboard_at = Some(out.len() as i64);
-            let mut k = Map::new();
-            k.insert("p".into(), 0.into());
-            k.insert(
-                "cls".into(),
-                format!("XCUIElementType{}", TYPES[KEYBOARD as usize]).into(),
-            );
-            k.insert(
-                "b".into(),
-                json!([
-                    hundredths(frame[0]),
-                    hundredths(frame[1]),
-                    hundredths(frame[0] + frame[2]),
-                    hundredths(frame[1] + frame[3])
-                ]),
-            );
-            k.insert("f".into(), "vVe".into());
-            out.push(Value::Object(k));
-        }
-        let parent = if n.parent < 0 {
-            -1
-        } else if keyboard_at.is_some() && on_keyboard(n) {
-            keyboard_at.unwrap_or(0)
-        } else {
-            place[n.parent as usize]
+    /// The value under `key` of a dictionary, whose keys come as text or as numbers.
+    pub fn get(&self, key: &str) -> Option<&Ax> {
+        let Ax::Map(entries) = self else {
+            return None;
         };
-        place[i] = out.len() as i64;
-        out.push(wire_node(n, parent, screen));
+        entries
+            .iter()
+            .find(|(k, _)| match k {
+                Ax::Text(s) => s == key,
+                Ax::Int(n) => n.to_string() == key,
+                _ => false,
+            })
+            .map(|(_, v)| v)
     }
-    Ok(Translated {
-        wire: json!({
-            "app": {"bundle_id": bundle, "pid": read["app"]["pid"]},
-            "nodes": out,
-        }),
-        middle_empty,
-    })
+}
+
+/// A value to archive: what the requests and the DTX arguments of the session are made of.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Plain<'a> {
+    Bool(bool),
+    Int(u64),
+    Text(&'a str),
+    Data(Vec<u8>),
+    Array(Vec<Plain<'a>>),
+    Dictionary(Vec<(&'a str, Plain<'a>)>),
+}
+
+struct Archive {
+    objects: Vec<Value>,
+}
+
+fn uid(index: usize) -> Value {
+    Value::Uid(Uid::new(index as u64))
+}
+
+impl Archive {
+    fn new() -> Archive {
+        Archive {
+            objects: vec![Value::String("$null".into())],
+        }
+    }
+
+    fn add(&mut self, object: Value) -> Value {
+        self.objects.push(object);
+        uid(self.objects.len() - 1)
+    }
+
+    fn class(&mut self, name: &str) -> Value {
+        let mut class = Dictionary::new();
+        class.insert("$classname".into(), name.into());
+        class.insert(
+            "$classes".into(),
+            Value::Array(vec![name.into(), "NSObject".into()]),
+        );
+        let class = Value::Dictionary(class);
+        match self.objects.iter().position(|o| *o == class) {
+            Some(at) => uid(at),
+            None => self.add(class),
+        }
+    }
+
+    fn plain(&mut self, value: &Plain) -> Value {
+        let object = match value {
+            Plain::Bool(b) => Value::Boolean(*b),
+            Plain::Int(n) => Value::Integer((*n).into()),
+            Plain::Text(s) => Value::String((*s).into()),
+            Plain::Data(bytes) => Value::Data(bytes.clone()),
+            Plain::Array(items) => {
+                let items = items.iter().map(|item| self.plain(item)).collect();
+                let mut array = Dictionary::new();
+                array.insert("NS.objects".into(), Value::Array(items));
+                array.insert("$class".into(), self.class("NSArray"));
+                Value::Dictionary(array)
+            }
+            Plain::Dictionary(entries) => {
+                let keys = entries
+                    .iter()
+                    .map(|(key, _)| self.add(Value::String((*key).into())))
+                    .collect();
+                let values = entries.iter().map(|(_, v)| self.plain(v)).collect();
+                let mut dictionary = Dictionary::new();
+                dictionary.insert("NS.keys".into(), Value::Array(keys));
+                dictionary.insert("NS.objects".into(), Value::Array(values));
+                dictionary.insert("$class".into(), self.class("NSDictionary"));
+                Value::Dictionary(dictionary)
+            }
+        };
+        self.add(object)
+    }
+
+    fn finish(self, root: Value) -> Vec<u8> {
+        let mut top = Dictionary::new();
+        top.insert("$archiver".into(), "NSKeyedArchiver".into());
+        top.insert("$version".into(), 100_000.into());
+        let mut names = Dictionary::new();
+        names.insert("root".into(), root);
+        top.insert("$top".into(), Value::Dictionary(names));
+        top.insert("$objects".into(), Value::Array(self.objects));
+        let mut out = Vec::new();
+        Value::Dictionary(top)
+            .to_writer_binary(&mut out)
+            .expect("a Vec takes every write");
+        out
+    }
+}
+
+/// The archive of one plain value, as a DTX argument or payload carries it.
+pub fn archive(value: &Plain) -> Vec<u8> {
+    let mut archive = Archive::new();
+    let root = archive.plain(value);
+    archive.finish(root)
+}
+
+/// The archive of an `AXPTranslatorRequest` of type `kind`, as Xcode's cached-tree client (type 2) sends it.
+pub fn request(
+    kind: u64,
+    attribute: u64,
+    about: Option<Element>,
+    parameters: Option<&Plain>,
+) -> Vec<u8> {
+    let mut archive = Archive::new();
+    let root = archive.add(Value::Boolean(false));
+    let mut request = Dictionary::new();
+    request.insert("requestType".into(), kind.into());
+    request.insert("attributeType".into(), attribute.into());
+    request.insert("actionType".into(), 0.into());
+    request.insert("clientType".into(), 2.into());
+    let translation = match about {
+        Some(element) => {
+            let mut object = Dictionary::new();
+            object.insert("pid".into(), element.pid.into());
+            object.insert("objectID".into(), archive.add(element.object.into()));
+            object.insert("isApplicationElement".into(), element.application.into());
+            object.insert("didPopuldateAppInfo".into(), false.into());
+            object.insert("bridgeDelegateToken".into(), uid(0));
+            object.insert("rawElementData".into(), uid(0));
+            object.insert("$class".into(), archive.class("AXPTranslationObject"));
+            archive.add(Value::Dictionary(object))
+        }
+        None => uid(0),
+    };
+    request.insert("translation".into(), translation);
+    let parameters = match parameters {
+        Some(parameters) => archive.plain(parameters),
+        None => uid(0),
+    };
+    request.insert("parameters".into(), parameters);
+    request.insert("$class".into(), archive.class("AXPTranslatorRequest"));
+    archive.objects[1] = Value::Dictionary(request);
+    archive.finish(root)
+}
+
+/// Pinky's bound on how deep an archive's objects may nest: an object can name itself.
+const DEPTH: usize = 200;
+
+struct Reader<'a> {
+    objects: &'a [Value],
+}
+
+impl Reader<'_> {
+    fn value(&self, value: &Value, depth: usize) -> Ax {
+        if depth > DEPTH {
+            return Ax::Null;
+        }
+        match value {
+            Value::Uid(uid) => match uid.get() {
+                0 => Ax::Null,
+                at => self
+                    .objects
+                    .get(at as usize)
+                    .map_or(Ax::Null, |object| self.value(object, depth + 1)),
+            },
+            Value::Boolean(b) => Ax::Bool(*b),
+            Value::Integer(n) => Ax::Int(
+                n.as_signed()
+                    .or_else(|| n.as_unsigned().map(|n| n as i64))
+                    .unwrap_or_default(),
+            ),
+            Value::Real(n) => Ax::Real(*n),
+            Value::String(s) => Ax::Text(s.clone()),
+            Value::Data(bytes) => Ax::Data(bytes.clone()),
+            Value::Dictionary(fields) => self.instance(fields, depth),
+            _ => Ax::Null,
+        }
+    }
+
+    fn instance(&self, fields: &Dictionary, depth: usize) -> Ax {
+        let class = fields
+            .get("$class")
+            .and_then(Value::as_uid)
+            .and_then(|uid| self.objects.get(uid.get() as usize))
+            .and_then(Value::as_dictionary)
+            .and_then(|class| class.get("$classname"))
+            .and_then(Value::as_string)
+            .unwrap_or_default();
+        let field = |key: &str| {
+            fields
+                .get(key)
+                .map_or(Ax::Null, |value| self.value(value, depth + 1))
+        };
+        let items = |key: &str| -> Vec<Ax> {
+            fields
+                .get(key)
+                .and_then(Value::as_array)
+                .map(|items| items.iter().map(|v| self.value(v, depth + 1)).collect())
+                .unwrap_or_default()
+        };
+        match class {
+            "AXPTranslatorResponse" => Ax::Response(Box::new(Response {
+                request: field("associatedRequestType").unsigned(),
+                attribute: field("attribute").unsigned(),
+                result: field("resultData"),
+                about: match field("associatedTranslationObject") {
+                    Ax::Element(element) => Some(element),
+                    _ => None,
+                },
+                notification: field("notification").unsigned(),
+                error: field("error").unsigned() as i64,
+            })),
+            "AXPTranslationObject" => Ax::Element(Element {
+                pid: field("pid").unsigned(),
+                object: field("objectID").unsigned(),
+                application: field("isApplicationElement") == Ax::Bool(true),
+            }),
+            "NSDictionary" | "NSMutableDictionary" => Ax::Map(
+                items("NS.keys")
+                    .into_iter()
+                    .zip(items("NS.objects"))
+                    .collect(),
+            ),
+            "NSArray"
+            | "NSMutableArray"
+            | "NSSet"
+            | "NSMutableSet"
+            | "NSOrderedSet"
+            | "NSMutableOrderedSet" => Ax::List(items("NS.objects")),
+            "NSString" | "NSMutableString" => field("NS.string"),
+            "NSAttributedString" | "NSMutableAttributedString" => field("NSString"),
+            "NSData" | "NSMutableData" => field("NS.data"),
+            "NSValue" => {
+                let written = ["NS.rectval", "NS.pointval"]
+                    .iter()
+                    .find_map(|key| fields.get(key).map(|v| self.value(v, depth + 1)));
+                match written {
+                    Some(Ax::Text(text)) => Ax::Numbers(numbers(&text)),
+                    _ => Ax::Numbers(
+                        ["NS.rangeval.location", "NS.rangeval.length"]
+                            .iter()
+                            .filter_map(|key| field(key).number())
+                            .collect(),
+                    ),
+                }
+            }
+            other => Ax::Other(other.to_string()),
+        }
+    }
+}
+
+/// The numbers of `{{16, 200}, {361, 44}}`, in the order written.
+fn numbers(text: &str) -> Vec<f64> {
+    text.split(|c: char| !(c.is_ascii_digit() || matches!(c, '.' | '-' | '+' | 'e' | 'E')))
+        .filter_map(|part| part.parse().ok())
+        .collect()
+}
+
+/// Reads a keyed archive. `None` when the bytes are not one.
+pub fn read(bytes: &[u8]) -> Option<Ax> {
+    let top = Value::from_reader(std::io::Cursor::new(bytes)).ok()?;
+    let top = top.as_dictionary()?;
+    let objects = top.get("$objects")?.as_array()?;
+    let root = top.get("$top")?.as_dictionary()?.get("root")?;
+    Some(Reader { objects }.value(root, 0))
+}
+
+#[cfg(any(test, feature = "testing"))]
+pub mod fake {
+    //! Archives as the device writes them, for a phone that is not there.
+
+    use super::*;
+
+    /// What a fake phone answers with.
+    #[derive(Debug, Clone, PartialEq)]
+    pub enum Sent {
+        Null,
+        Bool(bool),
+        Int(i64),
+        Text(String),
+        Rect([f64; 4]),
+        Element(Element),
+        List(Vec<Sent>),
+        /// A dictionary keyed by numbers, as an answer to a request for several attributes is.
+        Attributes(Vec<(u64, Sent)>),
+        Named(Vec<(String, Sent)>),
+        Response(Box<SentResponse>),
+    }
+
+    #[derive(Debug, Clone, PartialEq)]
+    pub struct SentResponse {
+        pub request: u64,
+        pub result: Sent,
+        pub about: Option<Element>,
+    }
+
+    fn put(archive: &mut Archive, sent: &Sent) -> Value {
+        let object = match sent {
+            Sent::Null => return uid(0),
+            Sent::Bool(b) => Value::Boolean(*b),
+            Sent::Int(n) => Value::Integer((*n).into()),
+            Sent::Text(s) => Value::String(s.clone()),
+            Sent::Rect([x, y, w, h]) => {
+                let text = archive.add(Value::String(format!("{{{{{x}, {y}}}, {{{w}, {h}}}}}")));
+                let mut value = Dictionary::new();
+                value.insert("NS.special".into(), 3.into());
+                value.insert("NS.rectval".into(), text);
+                value.insert("$class".into(), archive.class("NSValue"));
+                Value::Dictionary(value)
+            }
+            Sent::Element(element) => {
+                let mut object = Dictionary::new();
+                object.insert("pid".into(), element.pid.into());
+                object.insert("objectID".into(), archive.add(element.object.into()));
+                object.insert("isApplicationElement".into(), element.application.into());
+                object.insert("$class".into(), archive.class("AXPTranslationObject"));
+                Value::Dictionary(object)
+            }
+            Sent::List(items) => {
+                let items = items.iter().map(|item| put(archive, item)).collect();
+                let mut array = Dictionary::new();
+                array.insert("NS.objects".into(), Value::Array(items));
+                array.insert("$class".into(), archive.class("NSArray"));
+                Value::Dictionary(array)
+            }
+            Sent::Attributes(entries) => {
+                let keys = entries
+                    .iter()
+                    .map(|(key, _)| archive.add((*key).into()))
+                    .collect();
+                dictionary(archive, keys, entries.iter().map(|(_, v)| v))
+            }
+            Sent::Named(entries) => {
+                let keys = entries
+                    .iter()
+                    .map(|(key, _)| archive.add(Value::String(key.clone())))
+                    .collect();
+                dictionary(archive, keys, entries.iter().map(|(_, v)| v))
+            }
+            Sent::Response(response) => {
+                let mut object = Dictionary::new();
+                object.insert("associatedRequestType".into(), response.request.into());
+                object.insert("attribute".into(), 0.into());
+                object.insert("notification".into(), 0.into());
+                object.insert("error".into(), 0.into());
+                object.insert("resultData".into(), put(archive, &response.result));
+                let about = match response.about {
+                    Some(element) => put(archive, &Sent::Element(element)),
+                    None => uid(0),
+                };
+                object.insert("associatedTranslationObject".into(), about);
+                object.insert("$class".into(), archive.class("AXPTranslatorResponse"));
+                Value::Dictionary(object)
+            }
+        };
+        archive.add(object)
+    }
+
+    fn dictionary<'a>(
+        archive: &mut Archive,
+        keys: Vec<Value>,
+        values: impl Iterator<Item = &'a Sent>,
+    ) -> Value {
+        let values = values.map(|v| put(archive, v)).collect();
+        let mut dictionary = Dictionary::new();
+        dictionary.insert("NS.keys".into(), Value::Array(keys));
+        dictionary.insert("NS.objects".into(), Value::Array(values));
+        dictionary.insert("$class".into(), archive.class("NSMutableDictionary"));
+        Value::Dictionary(dictionary)
+    }
+
+    pub fn response(response: SentResponse) -> Vec<u8> {
+        let mut archive = Archive::new();
+        let root = put(&mut archive, &Sent::Response(Box::new(response)));
+        archive.finish(root)
+    }
 }
 
 #[cfg(test)]
 mod tests {
+    use super::fake::{Sent, SentResponse};
     use super::*;
 
-    fn node(p: i64, t: i64, label: &str, b: [f64; 4]) -> Value {
-        json!({"p": p, "t": t, "r": 0, "l": label, "b": b, "e": 1, "s": 0, "f": 0, "k": 0})
+    fn objects(archive: &[u8]) -> (Vec<Value>, Value) {
+        let top = Value::from_reader(std::io::Cursor::new(archive)).unwrap();
+        let top = top.as_dictionary().unwrap();
+        assert_eq!(top["$archiver"].as_string(), Some("NSKeyedArchiver"));
+        assert_eq!(top["$version"].as_unsigned_integer(), Some(100_000));
+        (
+            top["$objects"].as_array().unwrap().clone(),
+            top["$top"].as_dictionary().unwrap()["root"].clone(),
+        )
     }
 
-    fn read(bundle: &str, nodes: Vec<Value>) -> Value {
-        json!({"app": {"bundle_id": bundle, "pid": 1}, "nodes": nodes})
+    fn class_of(objects: &[Value], object: &Value) -> String {
+        let class = object.as_dictionary().unwrap()["$class"].as_uid().unwrap();
+        objects[class.get() as usize].as_dictionary().unwrap()["$classname"]
+            .as_string()
+            .unwrap()
+            .to_string()
     }
 
-    fn app() -> Value {
-        node(-1, 1, "App", [0.0, 0.0, 400.0, 800.0])
+    #[test]
+    fn a_request_for_the_app_in_front_names_no_element_and_no_parameters() {
+        let (objects, root) = objects(&request(4, 0, None, None));
+        assert_eq!(objects[0].as_string(), Some("$null"));
+        assert_eq!(root, uid(1));
+        let request = objects[1].as_dictionary().unwrap();
+        assert_eq!(request["requestType"].as_unsigned_integer(), Some(4));
+        assert_eq!(request["attributeType"].as_unsigned_integer(), Some(0));
+        assert_eq!(request["actionType"].as_unsigned_integer(), Some(0));
+        assert_eq!(request["clientType"].as_unsigned_integer(), Some(2));
+        assert_eq!(request["translation"], uid(0));
+        assert_eq!(request["parameters"], uid(0));
+        assert_eq!(class_of(&objects, &objects[1]), "AXPTranslatorRequest");
     }
 
-    fn cls(wire: &Value) -> Vec<&str> {
-        wire["nodes"]
+    #[test]
+    fn a_request_for_attributes_names_the_element_and_the_list() {
+        let element = Element {
+            pid: 412,
+            object: 0xFFFF_FFFF_0000_0001,
+            application: false,
+        };
+        let wanted = Plain::Dictionary(vec![(
+            "attributes",
+            Plain::Array(vec![Plain::Int(8), Plain::Int(21)]),
+        )]);
+        let (objects, _) = objects(&request(5, 0, Some(element), Some(&wanted)));
+        let at = |v: &Value| objects[v.as_uid().unwrap().get() as usize].clone();
+        let request = objects[1].as_dictionary().unwrap();
+
+        let translation = at(&request["translation"]);
+        assert_eq!(class_of(&objects, &translation), "AXPTranslationObject");
+        let translation = translation.as_dictionary().unwrap();
+        assert_eq!(translation["pid"].as_unsigned_integer(), Some(412));
+        assert_eq!(
+            at(&translation["objectID"]).as_unsigned_integer(),
+            Some(0xFFFF_FFFF_0000_0001)
+        );
+        assert_eq!(
+            translation["isApplicationElement"].as_boolean(),
+            Some(false)
+        );
+        assert_eq!(translation["didPopuldateAppInfo"].as_boolean(), Some(false));
+        assert_eq!(translation["bridgeDelegateToken"], uid(0));
+        assert_eq!(translation["rawElementData"], uid(0));
+
+        let parameters = at(&request["parameters"]);
+        assert_eq!(class_of(&objects, &parameters), "NSDictionary");
+        let parameters = parameters.as_dictionary().unwrap();
+        let keys = parameters["NS.keys"].as_array().unwrap();
+        assert_eq!(at(&keys[0]).as_string(), Some("attributes"));
+        let list = at(&parameters["NS.objects"].as_array().unwrap()[0]);
+        assert_eq!(class_of(&objects, &list), "NSArray");
+        let numbers: Vec<u64> = list.as_dictionary().unwrap()["NS.objects"]
             .as_array()
             .unwrap()
             .iter()
-            .map(|n| {
-                n["cls"]
-                    .as_str()
-                    .unwrap()
-                    .trim_start_matches("XCUIElementType")
-            })
-            .collect()
+            .map(|n| at(n).as_unsigned_integer().unwrap())
+            .collect();
+        assert_eq!(numbers, [8, 21]);
     }
 
     #[test]
-    fn a_button_becomes_a_tappable_runner_node_with_its_frame_as_left_top_right_bottom() {
-        let r = read(
-            "a.b",
-            vec![app(), node(0, 9, "OK", [10.0, 20.5, 100.0, 40.0])],
+    fn a_plain_value_is_the_root_of_its_archive() {
+        let (objects, root) = objects(&archive(&Plain::Bool(true)));
+        assert_eq!(objects[root.as_uid().unwrap().get() as usize], true.into());
+        assert_eq!(read(&archive(&Plain::Int(7))), Some(Ax::Int(7)));
+        assert_eq!(
+            read(&archive(&Plain::Text("deviceAPIVersion"))),
+            Some(Ax::Text("deviceAPIVersion".into()))
         );
-        let t = translate(&r).unwrap();
-        let n = &t.wire["nodes"][1];
-        assert_eq!(n["cls"], "XCUIElementTypeButton");
-        assert_eq!(n["b"], json!([10.0, 20.5, 110.0, 60.5]));
-        assert_eq!(n["text"], "OK");
-        assert_eq!(n["a"], json!(["tap"]));
-        assert_eq!(n["f"], "vVe");
-        assert_eq!(t.wire["nodes"][0]["cls"], "XCUIElementTypeApplication");
-    }
-
-    #[test]
-    fn a_field_that_shows_its_placeholder_has_no_value() {
-        let mut field = node(0, 49, "", [10.0, 100.0, 300.0, 30.0]);
-        field["v"] = "Name".into();
-        field["h"] = "Name".into();
-        let t = translate(&read("a.b", vec![app(), field])).unwrap();
-        let n = &t.wire["nodes"][1];
-        assert_eq!(n["hint"], "Name");
-        assert!(n.get("sd").is_none());
-        assert_eq!(n["f"], "vVeE");
-    }
-
-    #[test]
-    fn a_switch_row_takes_the_bounds_of_the_control_around_its_activation_point() {
-        let mut row = node(0, 40, "Dark theme", [16.0, 235.0, 370.0, 28.0]);
-        row["a"] = json!([356.5, 249.0]);
-        row["v"] = "0".into();
-        let t = translate(&read("a.b", vec![app(), row])).unwrap();
-        let n = &t.wire["nodes"][1];
-        assert_eq!(n["b"], json!([325.0, 235.0, 388.0, 263.0]));
-        assert_eq!(n["f"], "vVec");
-    }
-
-    #[test]
-    fn keys_and_the_buttons_under_them_are_put_under_a_keyboard_the_translator_does_not_report() {
-        let mut nodes = vec![app()];
-        for i in 0..12 {
-            nodes.push(node(0, 20, "q", [i as f64 * 30.0, 600.0, 28.0, 50.0]));
-        }
-        nodes.push(node(0, 9, "Emoji", [8.0, 652.0, 70.0, 68.0]));
-        nodes.push(node(0, 9, "Done", [8.0, 300.0, 70.0, 40.0]));
-        let t = translate(&read("a.b", nodes)).unwrap();
-        let classes = cls(&t.wire);
-        assert_eq!(classes[1], "Keyboard");
-        assert_eq!(classes.iter().filter(|c| **c == "Key").count(), 12);
-        assert_eq!(t.wire["nodes"][2]["p"], 1);
-        assert_eq!(t.wire["nodes"][1]["b"], json!([0.0, 593.0, 400.0, 660.0]));
-        let parent_of = |label: &str| {
-            t.wire["nodes"]
-                .as_array()
+        assert_eq!(
+            read(&archive(&Plain::Data(vec![1, 2, 3]))),
+            Some(Ax::Data(vec![1, 2, 3]))
+        );
+        let capabilities =
+            Plain::Dictionary(vec![("com.apple.private.DTXConnection", Plain::Int(1))]);
+        assert_eq!(
+            read(&archive(&capabilities))
                 .unwrap()
-                .iter()
-                .find(|n| n["text"] == label)
-                .map(|n| n["p"].clone())
-        };
-        assert_eq!(parent_of("Emoji"), Some(json!(1)));
-        assert_eq!(parent_of("Done"), Some(json!(0)));
-    }
-
-    #[test]
-    fn an_address_field_of_type_any_is_a_text_field() {
-        let mut field = node(0, 0, "Address", [10.0, 100.0, 300.0, 30.0]);
-        field["r"] = ROLE_TEXT_FIELD.into();
-        let t = translate(&read("a.b", vec![app(), field])).unwrap();
-        assert_eq!(t.wire["nodes"][1]["cls"], "XCUIElementTypeTextField");
-        assert_eq!(t.wire["nodes"][1]["f"], "vVeE");
-    }
-
-    #[test]
-    fn a_prompt_in_springboard_is_an_alert_of_its_own_and_not_also_in_the_tree() {
-        let nodes = vec![
-            node(-1, 1, " ", [0.0, 0.0, 400.0, 800.0]),
-            node(0, 48, "Allow notifications?", [70.0, 360.0, 260.0, 40.0]),
-            node(0, 9, "Allow", [200.0, 490.0, 140.0, 48.0]),
-        ];
-        let t = translate(&read(SPRINGBOARD, nodes)).unwrap();
-        assert_eq!(cls(&t.wire), ["Application"]);
-        let alert = &t.wire["alerts"][0];
-        assert_eq!(alert[0]["cls"], "XCUIElementTypeAlert");
-        assert_eq!(alert[0]["text"], "Allow notifications?");
-        assert_eq!(alert[1]["p"], 0);
-        assert_eq!(alert[2]["cls"], "XCUIElementTypeButton");
-        let home = vec![
-            node(-1, 1, " ", [0.0, 0.0, 400.0, 800.0]),
-            node(0, 44, "Maps", [20.0, 90.0, 70.0, 90.0]),
-            node(0, 48, "Search", [160.0, 700.0, 80.0, 30.0]),
-            node(0, 9, "Edit", [300.0, 700.0, 80.0, 30.0]),
-        ];
-        let t = translate(&read(SPRINGBOARD, home)).unwrap();
-        assert!(t.wire.get("alerts").is_none());
-    }
-
-    #[test]
-    fn a_screen_the_translator_shows_with_a_gap_is_left_to_the_runner() {
-        let why = |nodes: Vec<Value>| match translate(&read("a.b", nodes)) {
-            Err(Unfit::Why(w) | Unfit::NotYet(w)) => w,
-            Ok(_) => "fit",
-        };
-        assert!(why(vec![app(), node(0, 9, "Row", [0.0, 780.0, 400.0, 52.0])]).contains("cut off"));
-        assert_eq!(
-            why(vec![app(), node(0, 58, "Page", [0.0, 100.0, 400.0, 600.0])]),
-            "a web view"
+                .get("com.apple.private.DTXConnection"),
+            Some(&Ax::Int(1))
         );
-        assert_eq!(
-            why(vec![
-                app(),
-                node(0, 24, "Toolbar", [0.0, 700.0, 400.0, 100.0])
+    }
+
+    #[test]
+    fn an_answer_reads_back_with_its_element_and_its_attributes_by_number() {
+        let button = Element {
+            pid: 412,
+            object: 77,
+            application: false,
+        };
+        let sent = fake::response(SentResponse {
+            request: 5,
+            about: Some(button),
+            result: Sent::Attributes(vec![
+                (33, Sent::Text("Wi-Fi".into())),
+                (21, Sent::Rect([16.0, 200.5, 361.0, 44.0])),
+                (27, Sent::Bool(true)),
+                (61, Sent::Int(9)),
+                (8, Sent::List(vec![Sent::Element(button)])),
+                (53, Sent::Null),
             ]),
-            "a bar with nothing in it"
-        );
-        assert!(why(vec![app()]).contains("nothing in it"));
-        assert!(
-            why(vec![node(-1, 1, "App", [0.0, 0.0, 0.0, 0.0])]).contains("accessibility is not on")
-        );
+        });
+        let Some(Ax::Response(answer)) = read(&sent) else {
+            panic!("not a response");
+        };
+        assert_eq!((answer.request, answer.about), (5, Some(button)));
+        assert_eq!(answer.result.get("33"), Some(&Ax::Text("Wi-Fi".into())));
         assert_eq!(
-            why(vec![app(), node(0, 9, "OK", [10.0, 20.0, 100.0, 40.0])]),
-            "fit"
+            answer.result.get("21"),
+            Some(&Ax::Numbers(vec![16.0, 200.5, 361.0, 44.0]))
+        );
+        assert_eq!(answer.result.get("27"), Some(&Ax::Bool(true)));
+        assert_eq!(answer.result.get("61").map(Ax::unsigned), Some(9));
+        assert_eq!(
+            answer.result.get("8").unwrap().list(),
+            [Ax::Element(button)]
+        );
+        assert_eq!(answer.result.get("53"), Some(&Ax::Null));
+        assert_eq!(answer.result.get("9"), None);
+    }
+
+    #[test]
+    fn text_classes_and_unknown_ones_read_as_text_and_as_their_name() {
+        let mut archive = Archive::new();
+        let text = archive.add(Value::String("General".into()));
+        let mut attributed = Dictionary::new();
+        attributed.insert("NSString".into(), text);
+        attributed.insert("$class".into(), archive.class("NSAttributedString"));
+        let attributed = archive.add(Value::Dictionary(attributed));
+        let mut odd = Dictionary::new();
+        odd.insert("$class".into(), archive.class("AXPSomethingNew"));
+        let odd = archive.add(Value::Dictionary(odd));
+        let mut list = Dictionary::new();
+        list.insert("NS.objects".into(), Value::Array(vec![attributed, odd]));
+        list.insert("$class".into(), archive.class("NSArray"));
+        let root = archive.add(Value::Dictionary(list));
+        assert_eq!(
+            read(&archive.finish(root)),
+            Some(Ax::List(vec![
+                Ax::Text("General".into()),
+                Ax::Other("AXPSomethingNew".into())
+            ]))
         );
     }
 
     #[test]
-    fn the_middle_of_the_screen_is_empty_when_nothing_is_drawn_there() {
-        let t = translate(&read(
-            "a.b",
-            vec![app(), node(0, 9, "Back", [0.0, 40.0, 80.0, 40.0])],
-        ))
-        .unwrap();
-        assert!(t.middle_empty);
-        let t = translate(&read(
-            "a.b",
-            vec![app(), node(0, 9, "Go", [100.0, 300.0, 200.0, 40.0])],
-        ))
-        .unwrap();
-        assert!(!t.middle_empty);
+    fn an_object_that_holds_itself_ends_instead_of_going_on() {
+        let mut archive = Archive::new();
+        let mut list = Dictionary::new();
+        list.insert("NS.objects".into(), Value::Array(vec![uid(1)]));
+        list.insert("$class".into(), uid(2));
+        let root = archive.add(Value::Dictionary(list));
+        archive.class("NSArray");
+        let mut read = read(&archive.finish(root)).unwrap();
+        let mut depth = 0;
+        while let Ax::List(mut items) = read {
+            read = items.pop().unwrap();
+            depth += 1;
+        }
+        assert_eq!(read, Ax::Null);
+        assert!(depth <= DEPTH, "{depth}");
+    }
+
+    #[test]
+    fn bytes_that_are_no_archive_read_as_nothing() {
+        assert_eq!(read(b"not a plist"), None);
+        let mut out = Vec::new();
+        Value::String("bare".into())
+            .to_writer_binary(&mut out)
+            .unwrap();
+        assert_eq!(read(&out), None);
     }
 }

@@ -2,19 +2,18 @@
 //! (architecture 7.2).
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicU32, Ordering};
 use std::time::Duration;
 
 use async_trait::async_trait;
 use idevice::ReadWrite;
+use idevice::core_device::KeyboardUsage;
 use idevice::core_device::{
     AppServiceClient, ButtonState, CallInfoBlob, DisplayServiceClient, IndigoHidClient,
-    MainKeyboardService, PasteboardServiceClient, ReportBlock, RtpPacket,
-    UniversalHidServiceClient, build_frame_ack, build_keyframe_request, build_liveness, build_rctl,
-    build_screen_audio_offer, build_screen_video_offer, build_start_audio_parameters,
-    build_start_video_parameters, is_rtcp,
+    MainKeyboardService, ReportBlock, RtpPacket, UniversalHidServiceClient, build_frame_ack,
+    build_keyframe_request, build_liveness, build_rctl, build_screen_audio_offer,
+    build_screen_video_offer, build_start_audio_parameters, build_start_video_parameters, is_rtcp,
 };
-use idevice::core_device::{GENERAL_PASTEBOARD, KeyboardUsage};
 use idevice::tcp::handle::UdpSocketHandle;
 use phonedriver_core::device::{
     App, AppId, Button, Capabilities, ClipboardOp, Device, DeviceEvent, DeviceInfo, FrameRef,
@@ -30,9 +29,13 @@ use tokio::sync::{Mutex, broadcast, mpsc, watch};
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
-use crate::offer;
+use crate::display::{self, Display, DisplayInfo};
+use crate::pasteboard::{self, Held, Pasteboard};
+use crate::rax;
 use crate::touch::{self, MOD_GUI, MOD_SHIFT, USAGE_V};
+use crate::transport::Link;
 use crate::transport::{self, Attached, Tunnel};
+use crate::{map, offer};
 
 type Socket = Box<dyn ReadWrite>;
 
@@ -44,6 +47,33 @@ const EVENT_BACKLOG: usize = 16;
 const DATAGRAM_QUEUE: usize = 512;
 const KEY_HOLD: Duration = Duration::from_millis(25);
 const HID_USAGE_PAGE_CONSUMER: u64 = 0x0C;
+/// What a read of the element tree may take before it returns what it has: DIYgod/pinky's limits, set after walks
+/// of 0.2 to 0.3 s on a cable and 1.7 to 2.3 s over Wi-Fi, where each element is a round trip.
+const TREE_WITHIN_CABLE: Duration = Duration::from_secs(4);
+const TREE_WITHIN_WIFI: Duration = Duration::from_secs(8);
+/// After the accessibility service failed it is left alone this long (Pinky's 30 s): an iPad left every new
+/// connection unanswered for minutes while its screen and input worked.
+const TREE_RETRY_AFTER: Duration = Duration::from_secs(30);
+/// The accessibility session is closed after this long without a read (Pinky's 90 s): while one is open the device
+/// keeps its accessibility runtime up and builds a tree of up to 1.7 MB after every change, and an idle phone turned
+/// sluggish.
+const TREE_IDLE: Duration = Duration::from_secs(90);
+/// iOS attaches a new keyboard on its own time and says nothing when it is done; a Shift sent before that stays
+/// latched (Pinky and pymobiledevice3 both wait 300 ms).
+const KEYBOARD_ATTACH: Duration = Duration::from_millis(300);
+/// A full read of the pasteboard stalls for about a minute when an app lists a type it cannot produce
+/// (pymobiledevice3 saw it with Notes); Pinky gives it 3 s.
+const HOLD_WITHIN: Duration = Duration::from_secs(3);
+/// How long a paste may take to show in the focused field before the clipboard is put back anyway, and how long
+/// to wait when the field cannot be read (Pinky's 1.5 s and 0.5 s; it saw pastes confirmed in 0.1 to 0.36 s).
+const PASTE_SHOWS_WITHIN: Duration = Duration::from_millis(1500);
+const PASTE_UNSEEN_WAIT: Duration = Duration::from_millis(500);
+const PASTE_LOOK_EVERY: Duration = Duration::from_millis(100);
+const SPRINGBOARD: &str = "/SpringBoard.app/SpringBoard";
+
+/// A gesture is sent in the frame of a display that was read no longer ago than this: an iPad turns its home
+/// screen too, and a tap mapped for the other way up lands somewhere else.
+const DISPLAY_FRESH: Duration = Duration::from_secs(1);
 
 fn button_usage(b: Button) -> Option<u64> {
     Some(match b {
@@ -59,20 +89,50 @@ struct Keyboard {
     service: Option<MainKeyboardService>,
 }
 
+/// The display as it was last read, and when.
+struct Shown {
+    display: Display,
+    at: Instant,
+}
+
+/// The accessibility session and what it has learned of the device's processes.
+struct Reader {
+    session: Option<rax::Session<Socket>>,
+    used: Instant,
+    failed: Option<Instant>,
+    /// Bundle ids by process, `None` for a process that is no listed app.
+    bundles: std::collections::HashMap<u64, Option<String>>,
+    springboard: Option<u64>,
+}
+
+impl Reader {
+    /// Drops the session, whose next answer could be the one that came late, and what it knew of the device's
+    /// processes, since a request for a process that is gone is never answered.
+    fn fail(&mut self) {
+        self.session = None;
+        self.failed = Some(Instant::now());
+        self.bundles.clear();
+        self.springboard = None;
+    }
+}
+
 pub struct CoreDevice {
     info: DeviceInfo,
-    screen: Size,
-    density: f32,
+    reader: Arc<Mutex<Reader>>,
+    tree_within: Duration,
+    shown: std::sync::Mutex<Shown>,
+    turn: Arc<AtomicU8>,
+    display_info: Mutex<DisplayInfo<Socket>>,
     store: Arc<FrameStore>,
     hid: Mutex<UniversalHidServiceClient<Socket>>,
     keyboard: Mutex<Keyboard>,
     indigo: Mutex<IndigoHidClient<Socket>>,
-    pasteboard: Mutex<PasteboardServiceClient<Socket>>,
+    pasteboard: Mutex<Option<Pasteboard<Socket>>>,
     apps: Mutex<AppServiceClient<Socket>>,
     events: broadcast::Sender<DeviceEvent>,
     ended: watch::Receiver<bool>,
     tasks: Vec<JoinHandle<()>>,
-    _tunnel: Tunnel,
+    tunnel: Tunnel,
     _display: DisplayServiceClient<Socket>,
 }
 
@@ -109,7 +169,9 @@ impl CoreDevice {
         .union(Capabilities::TEXT_KEYS)
         .union(Capabilities::CLIPBOARD)
         .union(Capabilities::APPS)
-        .union(Capabilities::LAUNCH);
+        .union(Capabilities::LAUNCH)
+        .union(Capabilities::TREE)
+        .union(Capabilities::FOREGROUND);
 
     /// Opens the tunnel, starts the stream and connects the services. The work runs on a blocking thread under
     /// `Handle::block_on` because rustc cannot prove the `Send` bound of idevice's `RsdService` futures for the
@@ -190,15 +252,19 @@ impl CoreDevice {
         let indigo = transport::rsd_client::<IndigoHidClient<Socket>>(adapter, rsd)
             .await
             .map_err(lost)?;
-        let pasteboard = transport::rsd_client::<PasteboardServiceClient<Socket>>(adapter, rsd)
-            .await
-            .map_err(lost)?;
         let apps = transport::rsd_client::<AppServiceClient<Socket>>(adapter, rsd)
             .await
             .map_err(lost)?;
 
-        let density = if model.starts_with("iPad") { 2.0 } else { 3.0 };
-        let store = Arc::new(FrameStore::new(density));
+        let stream = transport::rsd_stream(adapter, rsd, display::SERVICE)
+            .await
+            .map_err(lost)?;
+        let mut display_info = DisplayInfo::new(stream).await.map_err(lost)?;
+        let shown = display_info.read().await.map_err(lost)?.ok_or_else(|| {
+            stream_error("display info", "the device named no display of its own")
+        })?;
+        let turn = Arc::new(AtomicU8::new(shown.turn));
+        let store = Arc::new(FrameStore::new(shown.scale));
         let (events, _) = broadcast::channel(EVENT_BACKLOG);
         let (ended_tx, ended) = watch::channel(false);
         let (datagrams, queue) = mpsc::channel::<Vec<u8>>(DATAGRAM_QUEUE);
@@ -208,8 +274,9 @@ impl CoreDevice {
 
         let decoder_store = store.clone();
         let decoder_feedback = feedback.clone();
+        let decoder_turn = turn.clone();
         std::thread::spawn(move || {
-            decode(queue, &decoder_store, &decoder_feedback);
+            decode(queue, &decoder_store, &decoder_turn, &decoder_feedback);
         });
 
         let mut tasks = Vec::new();
@@ -249,6 +316,28 @@ impl CoreDevice {
             wanted,
         )));
 
+        let reader = Arc::new(Mutex::new(Reader {
+            session: None,
+            used: Instant::now(),
+            failed: None,
+            bundles: std::collections::HashMap::new(),
+            springboard: None,
+        }));
+        {
+            let reader = reader.clone();
+            tasks.push(tokio::spawn(async move {
+                loop {
+                    tokio::time::sleep(TREE_IDLE / 3).await;
+                    let mut reader = reader.lock().await;
+                    if reader.used.elapsed() >= TREE_IDLE
+                        && let Some(session) = reader.session.take()
+                    {
+                        session.close().await;
+                    }
+                }
+            }));
+        }
+
         let mut first = store.subscribe();
         tokio::time::timeout(FIRST_FRAME_WAIT, first.wait_for(|f| f.seq > 0))
             .await
@@ -257,43 +346,263 @@ impl CoreDevice {
                 condition: "the first video frame".into(),
             })?
             .map_err(|_| Error::DeviceGone { id: id.clone() })?;
-        let frame = store
-            .latest()
-            .ok_or_else(|| Error::DeviceGone { id: id.clone() })?;
-        let (shown_w, shown_h) = frame.display_size();
-        let screen = Size {
-            w: shown_w as f32 / density,
-            h: shown_h as f32 / density,
-        };
         Ok(CoreDevice {
             info: DeviceInfo {
                 id,
                 model: model.to_string(),
                 os: "iOS 27".into(),
-                screen,
-                density,
+                screen: shown.screen(),
+                density: shown.scale,
                 capabilities: Self::CAPABILITIES,
             },
-            screen,
-            density,
+            reader,
+            tree_within: match device.link {
+                Link::Usb { .. } => TREE_WITHIN_CABLE,
+                Link::Network { .. } => TREE_WITHIN_WIFI,
+            },
+            shown: std::sync::Mutex::new(Shown {
+                display: shown,
+                at: Instant::now(),
+            }),
+            turn,
+            display_info: Mutex::new(display_info),
             store,
             hid: Mutex::new(hid),
             keyboard: Mutex::new(Keyboard { service: None }),
             indigo: Mutex::new(indigo),
-            pasteboard: Mutex::new(pasteboard),
+            pasteboard: Mutex::new(None),
             apps: Mutex::new(apps),
             events,
             ended,
             tasks,
-            _tunnel: tunnel,
+            tunnel,
             _display: display,
         })
+    }
+
+    /// The connection to the pasteboard service, made now when there is none.
+    async fn dialed<'a>(
+        &self,
+        slot: &'a mut Option<Pasteboard<Socket>>,
+    ) -> Result<&'a mut Pasteboard<Socket>> {
+        if slot.is_none() {
+            let lost = |e| transport::classify(&self.info.id, &e);
+            let mut adapter = self.tunnel.adapter.clone();
+            let stream = transport::rsd_stream(&mut adapter, &self.tunnel.rsd, pasteboard::SERVICE)
+                .await
+                .map_err(lost)?;
+            *slot = Some(Pasteboard::new(stream).await.map_err(lost)?);
+        }
+        Ok(slot.as_mut().expect("made above"))
+    }
+
+    /// What the pasteboard holds, to put back after a paste. The device closes a connection that sat idle
+    /// (Pinky's notes), so a failed read dials once more; one that still fails, or takes too long, leaves the
+    /// pasteboard to be emptied after the paste, and its connection is dropped with the answer still to come.
+    async fn hold(&self, slot: &mut Option<Pasteboard<Socket>>) -> Held {
+        for _ in 0..2 {
+            let Ok(pasteboard) = self.dialed(slot).await else {
+                break;
+            };
+            match tokio::time::timeout(HOLD_WITHIN, pasteboard.hold()).await {
+                Ok(Ok(held)) => return held,
+                Ok(Err(_)) => *slot = None,
+                Err(_) => {
+                    *slot = None;
+                    break;
+                }
+            }
+        }
+        Held::NotReadOut
+    }
+
+    /// What the focused field holds, when the accessibility service can say.
+    async fn focused_value(&self) -> Option<String> {
+        let mut reader = self.reader.lock().await;
+        let session = self.session(&mut reader).await?;
+        match session.focused_value().await {
+            Ok(value) => {
+                reader.used = Instant::now();
+                value
+            }
+            Err(_) => {
+                reader.fail();
+                None
+            }
+        }
+    }
+
+    /// Waits for a paste to show in the focused field, which held `before`: the clipboard must not be put back
+    /// before the app has read it, or the person's own clipboard is what gets pasted.
+    async fn until_pasted(&self, before: Option<String>) {
+        if before.is_none() {
+            tokio::time::sleep(PASTE_UNSEEN_WAIT).await;
+            return;
+        }
+        let started = Instant::now();
+        while started.elapsed() < PASTE_SHOWS_WITHIN {
+            tokio::time::sleep(PASTE_LOOK_EVERY).await;
+            if self.focused_value().await != before {
+                return;
+            }
+        }
+    }
+
+    /// Removes the virtual keyboard after the keys of one call: while one is attached iOS takes the device to have a
+    /// hardware keyboard and hides the one on screen, for the person too.
+    async fn put_keyboard_away(&self) {
+        let mut keyboard = self.keyboard.lock().await;
+        if let Some(mut service) = keyboard.service.take() {
+            let _ = self
+                .hid
+                .lock()
+                .await
+                .remove_main_keyboard(&mut service)
+                .await;
+        }
+    }
+
+    /// The open accessibility session, opened now when there is none and the service has not just failed. It rides
+    /// the tunnel the stream is on: a second tunnel stopped the stream's frames (seen 2026-11-06 on an iPad).
+    async fn session<'a>(&self, reader: &'a mut Reader) -> Option<&'a mut rax::Session<Socket>> {
+        if reader
+            .failed
+            .is_some_and(|at| at.elapsed() < TREE_RETRY_AFTER)
+        {
+            return None;
+        }
+        if reader.session.is_none() {
+            let mut adapter = self.tunnel.adapter.clone();
+            let opened =
+                match transport::rsd_stream(&mut adapter, &self.tunnel.rsd, rax::SERVICE).await {
+                    Ok(stream) => rax::Session::open(stream).await.ok(),
+                    Err(_) => None,
+                };
+            match opened {
+                Some(session) => reader.session = Some(session),
+                None => reader.fail(),
+            }
+        }
+        reader.session.as_mut()
+    }
+
+    /// Looks `pid` up among the device's processes and apps, once, and SpringBoard with it.
+    async fn learn(&self, reader: &mut Reader, pid: u64) {
+        if reader.bundles.contains_key(&pid) && reader.springboard.is_some() {
+            return;
+        }
+        let mut apps = self.apps.lock().await;
+        let (Ok(processes), Ok(listed)) = (
+            apps.list_processes().await,
+            apps.list_apps(true, true, true, true, true).await,
+        ) else {
+            return;
+        };
+        let folders: Vec<(String, String)> = listed
+            .into_iter()
+            .map(|a| (a.path, a.bundle_identifier))
+            .collect();
+        let executable = |pid: u64| {
+            processes
+                .iter()
+                .find(|p| u64::from(p.pid) == pid)
+                .and_then(|p| p.executable_url.as_ref())
+                .map(|url| url.relative.as_str())
+        };
+        let bundle = executable(pid)
+            .and_then(|at| rax::bundle_of(at, &folders))
+            .map(str::to_string);
+        reader.bundles.insert(pid, bundle);
+        reader.springboard = processes
+            .iter()
+            .find(|p| {
+                p.executable_url
+                    .as_ref()
+                    .is_some_and(|url| url.relative.ends_with(SPRINGBOARD))
+            })
+            .map(|p| u64::from(p.pid));
+    }
+
+    /// A snapshot as the runner replies with one: the app in front, and what SpringBoard shows over it as alerts.
+    async fn read_elements(&self, screen: Size) -> Option<serde_json::Value> {
+        let mut reader = self.reader.lock().await;
+        let until = std::time::Instant::now() + self.tree_within;
+        let session = self.session(&mut reader).await?;
+        let Ok(front) = session.front().await else {
+            reader.fail();
+            return None;
+        };
+        self.learn(&mut reader, front.pid).await;
+        let springboard = reader.springboard.filter(|pid| *pid != front.pid);
+        let session = reader.session.as_mut()?;
+        let read = async {
+            let app = session.walk(front, until).await?;
+            let mut reply = serde_json::json!({ "nodes": rax::nodes(&app, screen, false) });
+            if let Some(pid) = springboard
+                && let Some(over) = session.application(pid).await?
+            {
+                let over = session.walk(over, until).await?;
+                reply["alerts"] = rax::alerts(&rax::nodes(&over, screen, true)).into();
+            }
+            Ok::<_, std::io::Error>(reply)
+        };
+        match read.await {
+            Ok(mut reply) => {
+                reader.used = Instant::now();
+                reader.failed = None;
+                if let Some(Some(bundle)) = reader.bundles.get(&front.pid) {
+                    reply["app"] = serde_json::json!({ "bundle_id": bundle });
+                }
+                Some(reply)
+            }
+            Err(_) => {
+                reader.fail();
+                None
+            }
+        }
     }
 
     fn lost(&self, e: impl std::fmt::Display) -> Error {
         Error::Transport {
             detail: format!("{}: {e}", self.info.id),
         }
+    }
+
+    fn display(&self) -> Display {
+        self.shown.lock().expect("no panic holds it").display
+    }
+
+    /// Reads which way up the device is, unless it was read within `within`. A turn since the last read changes
+    /// how frames are shown and where touches go, and the session hears of it as a display change.
+    async fn look_at_display(&self, within: Duration) -> Result<Display> {
+        {
+            let shown = self.shown.lock().expect("no panic holds it");
+            if shown.at.elapsed() < within {
+                return Ok(shown.display);
+            }
+        }
+        let read = self
+            .display_info
+            .lock()
+            .await
+            .read()
+            .await
+            .map_err(|e| transport::classify(&self.info.id, &e))?;
+        let mut shown = self.shown.lock().expect("no panic holds it");
+        let now = read.unwrap_or(shown.display);
+        let turned = now != shown.display;
+        *shown = Shown {
+            display: now,
+            at: Instant::now(),
+        };
+        if turned {
+            self.turn.store(now.turn, Ordering::Relaxed);
+            let _ = self.events.send(DeviceEvent::DisplayChanged {
+                screen: now.screen(),
+                rotation: now.turn,
+            });
+        }
+        Ok(now)
     }
 
     /// Presses the usages one report at a time, in order, and releases them in reverse: a modifier sent in the
@@ -303,6 +612,7 @@ impl CoreDevice {
         let mut hid = self.hid.lock().await;
         if keyboard.service.is_none() {
             keyboard.service = Some(hid.create_main_keyboard().await.map_err(|e| self.lost(e))?);
+            tokio::time::sleep(KEYBOARD_ATTACH).await;
         }
         let service = keyboard.service.as_mut().expect("created above");
         let keys: Vec<KeyboardUsage> = usages
@@ -324,15 +634,18 @@ enum Feedback {
     FrameDecoded(u32),
 }
 
+/// The stream is the panel's picture, the same however the device is held, so each frame is marked with the turns
+/// that make it upright now.
 fn decode(
     queue: mpsc::Receiver<Vec<u8>>,
     store: &FrameStore,
+    turn: &AtomicU8,
     feedback: &mpsc::UnboundedSender<Feedback>,
 ) {
     decode_stream(
         queue,
         |frame| {
-            store.publish(frame.turned_cw());
+            store.publish(frame.turned(turn.load(Ordering::Relaxed)));
         },
         |signal| match signal {
             Signal::Keyframe => {
@@ -424,8 +737,16 @@ impl Device for CoreDevice {
         })
     }
 
-    /// No tree without the runner: one window and no nodes, so the session reads the screen with OCR.
+    /// The elements the accessibility service lists (decision D143). When it does not answer, as DIYgod/pinky saw
+    /// on an iPad in every session of one day and on an iPhone for minutes at a time, the tree is one window and no
+    /// nodes, and the session reads the screen with OCR as it did before.
     async fn tree(&self) -> Result<RawTree> {
+        let screen = self.look_at_display(Duration::ZERO).await?.screen();
+        if let Some(reply) = self.read_elements(screen).await
+            && let Ok(tree) = map::raw_tree(&reply, screen)
+        {
+            return Ok(tree);
+        }
         Ok(RawTree {
             windows: vec![RawWindow {
                 id: 0,
@@ -435,8 +756,8 @@ impl Device for CoreDevice {
                 bounds: Rect {
                     x: 0.0,
                     y: 0.0,
-                    w: self.screen.w,
-                    h: self.screen.h,
+                    w: screen.w,
+                    h: screen.h,
                 },
             }],
             nodes: Vec::new(),
@@ -446,7 +767,7 @@ impl Device for CoreDevice {
     }
 
     fn current_screen(&self) -> Option<Size> {
-        Some(self.screen)
+        Some(self.display().screen())
     }
 
     fn frames(&self) -> Option<watch::Receiver<FrameRef>> {
@@ -466,7 +787,7 @@ impl Device for CoreDevice {
         let frame = self.store.latest().ok_or_else(|| Error::Transport {
             detail: "no video frame".into(),
         })?;
-        let scale = 1.0 / self.density;
+        let scale = 1.0 / self.display().scale;
         let (shown_w, shown_h) = frame.display_size();
         let (width, height) = scaled_size(shown_w, shown_h, scale);
         let bytes = tokio::task::spawn_blocking(move || encode_png(&frame, scale))
@@ -486,7 +807,8 @@ impl Device for CoreDevice {
     }
 
     async fn gesture(&self, g: Gesture) -> Result<()> {
-        let steps = touch::schedule(&g, self.screen);
+        let display = self.look_at_display(DISPLAY_FRESH).await?;
+        let steps = touch::schedule(&g, &display);
         let start = Instant::now();
         let mut hid = self.hid.lock().await;
         for step in steps {
@@ -499,7 +821,9 @@ impl Device for CoreDevice {
     }
 
     async fn key(&self, k: Key) -> Result<()> {
-        self.press_usages(&[touch::key_usage(k)]).await
+        let pressed = self.press_usages(&[touch::key_usage(k)]).await;
+        self.put_keyboard_away().await;
+        pressed
     }
 
     async fn button(&self, b: Button) -> Result<()> {
@@ -535,27 +859,45 @@ impl Device for CoreDevice {
     async fn text(&self, t: TextInput) -> Result<()> {
         match t {
             TextInput::Paste(text) | TextInput::PasteSecret(text) => {
-                self.pasteboard
-                    .lock()
+                let mut slot = self.pasteboard.lock().await;
+                let held = self.hold(&mut slot).await;
+                let before = self.focused_value().await;
+                let lost = |e| transport::classify(&self.info.id, &e);
+                self.dialed(&mut slot)
+                    .await?
+                    .set_text(&text)
                     .await
-                    .set_text(&text, GENERAL_PASTEBOARD)
-                    .await
-                    .map_err(|e| transport::classify(&self.info.id, &e))?;
-                self.press_usages(&[MOD_GUI, USAGE_V]).await
+                    .map_err(lost)?;
+                let pasted = self.press_usages(&[MOD_GUI, USAGE_V]).await;
+                self.put_keyboard_away().await;
+                self.until_pasted(before).await;
+                if let Some(pasteboard) = slot.as_mut()
+                    && pasteboard.put_back(&held).await.is_err()
+                {
+                    *slot = None;
+                }
+                pasted
             }
             TextInput::Keystrokes(text) => {
+                let mut typed = Ok(());
                 for c in text.chars() {
-                    let (usage, shift) = touch::char_usage(c).ok_or(Error::Unsupported {
-                        op: Op::Text,
-                        reason: "keystrokes type US-layout characters only; paste other text",
-                    })?;
-                    if shift {
-                        self.press_usages(&[MOD_SHIFT, usage]).await?;
-                    } else {
-                        self.press_usages(&[usage]).await?;
+                    let Some((usage, shift)) = touch::char_usage(c) else {
+                        typed = Err(Error::Unsupported {
+                            op: Op::Text,
+                            reason: "keystrokes type US-layout characters only; paste other text",
+                        });
+                        break;
+                    };
+                    typed = match shift {
+                        true => self.press_usages(&[MOD_SHIFT, usage]).await,
+                        false => self.press_usages(&[usage]).await,
+                    };
+                    if typed.is_err() {
+                        break;
                     }
                 }
-                Ok(())
+                self.put_keyboard_away().await;
+                typed
             }
             TextInput::SetValue(_) | TextInput::SetSecret(_) => Err(Error::Unsupported {
                 op: Op::Text,
@@ -565,22 +907,21 @@ impl Device for CoreDevice {
     }
 
     async fn clipboard(&self, op: ClipboardOp) -> Result<Option<String>> {
-        let mut pasteboard = self.pasteboard.lock().await;
+        let mut slot = self.pasteboard.lock().await;
         let lost = |e| transport::classify(&self.info.id, &e);
-        match op {
-            ClipboardOp::Set(text) => {
-                pasteboard
-                    .set_text(&text, GENERAL_PASTEBOARD)
-                    .await
-                    .map_err(lost)?;
-                Ok(None)
+        for last in [false, true] {
+            let pasteboard = self.dialed(&mut slot).await?;
+            let done = match &op {
+                ClipboardOp::Set(text) => pasteboard.set_text(text).await.map(|()| None),
+                ClipboardOp::Get => pasteboard.text().await,
+            };
+            match done {
+                Ok(text) => return Ok(text),
+                Err(e) if last => return Err(lost(e)),
+                Err(_) => *slot = None,
             }
-            ClipboardOp::Get => Ok(pasteboard
-                .get(GENERAL_PASTEBOARD)
-                .await
-                .map_err(lost)?
-                .text()),
         }
+        Ok(None)
     }
 
     async fn apps(&self) -> Result<Vec<App>> {
@@ -614,6 +955,19 @@ impl Device for CoreDevice {
     }
 
     async fn foreground(&self) -> Result<Option<AppId>> {
-        Ok(None)
+        let mut reader = self.reader.lock().await;
+        let Some(session) = self.session(&mut reader).await else {
+            return Ok(None);
+        };
+        let front = match session.front().await {
+            Ok(front) => front,
+            Err(_) => {
+                reader.fail();
+                return Ok(None);
+            }
+        };
+        reader.used = Instant::now();
+        self.learn(&mut reader, front.pid).await;
+        Ok(reader.bundles.get(&front.pid).cloned().flatten().map(AppId))
     }
 }

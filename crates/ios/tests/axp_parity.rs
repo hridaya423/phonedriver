@@ -7,8 +7,8 @@ use phonedriver_core::geometry::Size;
 use phonedriver_core::prune::prune;
 use phonedriver_core::refs::RefTable;
 use phonedriver_core::render::{Filters, Header, Rendered};
-use phonedriver_ios::axp::{self, Unfit};
 use phonedriver_ios::map;
+use phonedriver_ios::simtree::{self, Unfit};
 use serde_json::Value;
 
 const SCREEN: Size = Size { w: 402.0, h: 874.0 };
@@ -51,7 +51,7 @@ fn without_refs(text: &str) -> String {
 }
 
 fn by_axp(name: &str) -> Result<(String, Vec<String>, bool), Unfit> {
-    axp::translate(&fixture(name, "axp")).map(|t| rendered(&t.wire))
+    simtree::translate(&fixture(name, "axp")).map(|t| rendered(&t.wire))
 }
 
 fn by_runner(name: &str) -> (String, Vec<String>, bool) {
@@ -94,7 +94,8 @@ fn settings_is_left_to_the_runner_because_its_list_scrolls_and_the_translator_sh
 #[test]
 fn a_web_page_is_left_to_the_runner_because_nothing_in_it_is_in_the_tree() {
     for name in ["safari", "web"] {
-        let t = axp::translate(&fixture(name, "axp")).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        let t =
+            simtree::translate(&fixture(name, "axp")).unwrap_or_else(|e| panic!("{name}: {e:?}"));
         assert!(
             t.middle_empty,
             "{name}: the middle of the screen is not empty"

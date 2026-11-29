@@ -28,7 +28,8 @@ pub struct Frame {
     pub(crate) y: Vec<u8>,
     pub(crate) u: Vec<u8>,
     pub(crate) v: Vec<u8>,
-    pub(crate) turned: bool,
+    /// Quarter turns clockwise still to be made before the picture is shown.
+    pub(crate) turns: u8,
 }
 
 impl Frame {
@@ -45,35 +46,36 @@ impl Frame {
             y,
             u,
             v,
-            turned: false,
+            turns: 0,
         }
     }
 
-    /// Marks the planes as a picture that is shown a quarter turn clockwise, without moving a pixel: the turn
-    /// costs 115 ms for an iPad picture in an unoptimized build, and only a screenshot needs it.
-    pub fn turned_cw(mut self) -> Frame {
-        self.turned = !self.turned;
+    /// Marks the planes as a picture that is shown `quarters` quarter turns clockwise, without moving a pixel: one
+    /// turn costs 115 ms for an iPad picture in an unoptimized build, and only a screenshot needs it.
+    pub fn turned(mut self, quarters: u8) -> Frame {
+        self.turns = (self.turns + quarters) % 4;
         self
     }
 
-    /// Width and height as shown, after any pending quarter turn.
+    /// Width and height as shown, after any pending turns.
     pub fn display_size(&self) -> (u32, u32) {
-        if self.turned {
-            (self.height, self.width)
-        } else {
-            (self.width, self.height)
+        match self.turns % 2 {
+            0 => (self.width, self.height),
+            _ => (self.height, self.width),
         }
     }
 
-    /// The picture with any pending quarter turn applied.
+    /// The picture with any pending turns applied.
     pub fn upright(&self) -> std::borrow::Cow<'_, Frame> {
-        if self.turned {
-            let mut out = self.rotated_cw();
-            out.seq = self.seq;
-            std::borrow::Cow::Owned(out)
-        } else {
-            std::borrow::Cow::Borrowed(self)
+        if self.turns == 0 {
+            return std::borrow::Cow::Borrowed(self);
         }
+        let mut out = self.rotated_cw();
+        for _ in 1..self.turns {
+            out = out.rotated_cw();
+        }
+        out.seq = self.seq;
+        std::borrow::Cow::Owned(out)
     }
 
     /// The picture turned a quarter turn clockwise: the left edge becomes the top.
@@ -176,7 +178,10 @@ impl FrameStore {
     fn thumb(&self, frame: &Frame) -> Thumb {
         let (w, h) = (frame.width as usize, frame.height as usize);
         let b = self.block(frame);
-        let (shown_w, shown_h) = if frame.turned { (h, w) } else { (w, h) };
+        let (shown_w, shown_h) = match frame.turns % 2 {
+            0 => (w, h),
+            _ => (h, w),
+        };
         let (cols, rows) = (shown_w / b, shown_h / b);
         let mut samples = vec![0u8; cols * rows];
         let area = (b * b) as u32;
@@ -190,14 +195,13 @@ impl FrameStore {
         for ty in 0..rows {
             for tx in 0..cols {
                 let mut sum = 0u32;
-                if frame.turned {
-                    for dx in 0..b {
-                        sum += row_sum(h - 1 - (tx * b + dx), ty * b);
-                    }
-                } else {
-                    for dy in 0..b {
-                        sum += row_sum(ty * b + dy, tx * b);
-                    }
+                for d in 0..b {
+                    sum += match frame.turns {
+                        0 => row_sum(ty * b + d, tx * b),
+                        1 => row_sum(h - 1 - (tx * b + d), ty * b),
+                        2 => row_sum(h - 1 - (ty * b + d), w - (tx + 1) * b),
+                        _ => row_sum(tx * b + d, w - (ty + 1) * b),
+                    };
                 }
                 samples[ty * cols + tx] = (sum / area) as u8;
             }
@@ -386,17 +390,24 @@ mod tests {
             vec![140; (w * h / 4) as usize],
         );
         let stored = Frame::from_i420(w, h, y, u, v);
-        let lazy = stored.clone().turned_cw();
-        let eager = stored.rotated_cw();
-        assert_eq!(lazy.display_size(), (h, w));
         let store = FrameStore::new(1.0);
-        let (a, b) = (store.thumb(&lazy), store.thumb(&eager));
-        assert_eq!((a.cols, a.rows), (b.cols, b.rows));
-        assert_eq!(a.samples, b.samples);
-        let up = lazy.upright();
-        assert_eq!(
-            (up.width, up.height, &up.y),
-            (eager.width, eager.height, &eager.y)
-        );
+        let mut eager = stored.clone();
+        for quarters in 1..=3u8 {
+            eager = eager.rotated_cw();
+            let lazy = stored.clone().turned(quarters);
+            assert_eq!(lazy.display_size(), (eager.width, eager.height));
+            let (a, b) = (store.thumb(&lazy), store.thumb(&eager));
+            assert_eq!((a.cols, a.rows), (b.cols, b.rows), "{quarters} quarters");
+            assert_eq!(a.samples, b.samples, "{quarters} quarters");
+            let up = lazy.upright();
+            assert_eq!(
+                (up.width, up.height, &up.y),
+                (eager.width, eager.height, &eager.y),
+                "{quarters} quarters"
+            );
+        }
+        let whole = stored.clone().turned(3).turned(1);
+        assert_eq!(whole.display_size(), (w, h));
+        assert_eq!(whole.upright().y, stored.y);
     }
 }

@@ -250,7 +250,7 @@ impl SimIo {
         }
     }
 
-    /// The frontmost app's tree as the accessibility translator gives it (`axp::translate` reads it).
+    /// The frontmost app's tree as the accessibility translator gives it (`simtree::translate` reads it).
     pub async fn tree(&mut self) -> Result<Value> {
         self.ask(json!({"op": "tree"})).await
     }

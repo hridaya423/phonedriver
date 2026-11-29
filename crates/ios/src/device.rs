@@ -27,10 +27,10 @@ use tokio::time::Instant;
 use idevice::provider::IdeviceProvider;
 use idevice::services::installation_proxy::InstallationProxyClient;
 
-use crate::axp;
 use crate::map;
 use crate::runner::Runner;
 use crate::simio::{Frames, Seen, SimIo};
+use crate::simtree;
 use crate::simulator::{
     PHYSICAL_PUSH, Simulator, check_push_payload, log_stream_command, privacy_service, shell_args,
     simctl, simctl_follow, simctl_shell, simctl_with_input, spawn_args,
@@ -584,8 +584,8 @@ impl IosDevice {
         let deadline = Instant::now() + self.reads.ready_wait;
         loop {
             let read = simio.lock().await.tree().await?;
-            return match axp::translate(&read) {
-                Err(axp::Unfit::NotYet(_)) if Instant::now() < deadline => {
+            return match simtree::translate(&read) {
+                Err(simtree::Unfit::NotYet(_)) if Instant::now() < deadline => {
                     tokio::time::sleep(APP_START_RETRY).await;
                     continue;
                 }
@@ -594,7 +594,7 @@ impl IosDevice {
                     Ok(None)
                 }
                 Ok(t) => Ok(Some(t.wire)),
-                Err(axp::Unfit::Why(why) | axp::Unfit::NotYet(why)) => {
+                Err(simtree::Unfit::Why(why) | simtree::Unfit::NotYet(why)) => {
                     self.hand_over(why);
                     Ok(None)
                 }
