@@ -11,6 +11,7 @@ use phonedriver_core::device::{Capabilities, Device, ShellReply, TextInput, WebP
 use phonedriver_core::error::Error;
 use phonedriver_core::geometry::Scale;
 use phonedriver_core::raw::RawTree;
+use phonedriver_core::requests::Outcome;
 use phonedriver_core::testing::FakeDevice;
 use proptest::prelude::*;
 use serde_json::{Value, json};
@@ -145,6 +146,11 @@ enum Step {
     /// A person takes the phone over on the live page, types a password into the password field and hands it
     /// back (decision D172). The daemon is not told it is secret.
     Takeover,
+    /// A tap during which the page sends every earlier secret in a path segment and a query value, then `logs`
+    /// with `net` and `wait request:`; `all` asks for every request (decisions D214 to D216).
+    Requests {
+        all: bool,
+    },
     /// A `set` of a plain note and a password, either of which may be marked secret (decision D147).
     Set {
         note_flagged: bool,
@@ -200,6 +206,7 @@ fn steps() -> impl Strategy<Value = Vec<Step>> {
         1 => Just(Step::Files),
         1 => any::<bool>().prop_map(|echoes| Step::Handoff { echoes }),
         1 => Just(Step::Takeover),
+        1 => any::<bool>().prop_map(|all| Step::Requests { all }),
         3 => any::<(bool, bool, bool, bool)>().prop_map(
             |(note_flagged, password_flagged, in_batch, password_first)| Step::Set {
                 note_flagged,
@@ -210,6 +217,16 @@ fn steps() -> impl Strategy<Value = Vec<Step>> {
         ),
     ];
     prop::collection::vec(step, 1..7)
+}
+
+/// `text` as a page puts it in a URL: every byte but a letter or a digit as `%XX`.
+fn escaped(text: &str) -> String {
+    text.bytes()
+        .map(|b| match b {
+            b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' => (b as char).to_string(),
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
 }
 
 fn files(dir: &Path) -> Vec<PathBuf> {
@@ -246,11 +263,24 @@ async fn session(steps: &[Step], full: bool, deaf: bool, fails: bool, home: &Pat
         ..Screen::default()
     }));
     let fake = Arc::new(
-        FakeDevice::new(vec![screen.lock().unwrap().tree()]).lacking(Capabilities::FRAMES),
+        FakeDevice::new(vec![screen.lock().unwrap().tree()])
+            .lacking(Capabilities::FRAMES)
+            .with_requests(),
     );
     fake.with_recorder();
     let s = screen.clone();
+    let sent: Arc<Mutex<Vec<String>>> = Arc::default();
+    let (queued, requests) = (sent.clone(), fake.request_log());
     fake.on_gesture(move |g| {
+        for (n, url) in queued.lock().unwrap().drain(..).enumerate() {
+            let id = format!("r{n}");
+            requests.began(&id, "POST", &url, "https://form.example/");
+            requests.ended(
+                &id,
+                Outcome::Status(500),
+                std::time::Duration::from_millis(5),
+            );
+        }
         let mut s = s.lock().unwrap();
         let y = g.fingers.first()?.first()?.at.y;
         s.focus = match y {
@@ -423,6 +453,33 @@ async fn session(steps: &[Step], full: bool, deaf: bool, fails: bool, home: &Pat
                 "record stop",
                 call("s", "record", json!({"action": "stop"})).await,
             ),
+            Step::Requests { all } => {
+                *sent.lock().unwrap() = secrets
+                    .iter()
+                    .map(|s| {
+                        let s = escaped(s);
+                        format!("https://form.example/api/{s}/x?token={s}")
+                    })
+                    .collect();
+                let expect: &[&str] = if *all { &["net"] } else { &[] };
+                let (tapped, mut said) = call(
+                    "s",
+                    "act",
+                    json!({"action": {"kind": "tap", "target": {"point": {"x": 180, "y": 600}}}, "expect": expect}),
+                )
+                .await;
+                for (method, params) in [
+                    ("logs", json!({"net": true})),
+                    (
+                        "wait",
+                        json!({"condition": {"request": "api"}, "timeout_ms": 100}),
+                    ),
+                ] {
+                    said.push(' ');
+                    said.push_str(&call("s", method, params).await.1);
+                }
+                ("requests", (tapped, said))
+            }
             Step::Page => {
                 fake.show_page(WebPage {
                     title: "What you entered".into(),
@@ -851,6 +908,8 @@ fn every_kind_of_step_works_on_the_fake_phone() {
         Step::Handoff { echoes: true },
         Step::Handoff { echoes: false },
         Step::Takeover,
+        Step::Requests { all: true },
+        Step::Requests { all: false },
         Step::Snapshot,
         Step::Journal,
     ];

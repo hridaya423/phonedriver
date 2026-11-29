@@ -1,12 +1,17 @@
 //! Reads the web page in front through the DevTools socket Chrome and debuggable web views open on the device
-//! (decision D71). Read only: one fixed script is evaluated, and nothing is clicked or typed through it.
+//! (decision D71), and follows the requests it makes (decision D217). Read only: one fixed script is evaluated, the
+//! network events are listened to, and nothing is clicked, typed or changed through it.
 
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use phonedriver_core::device::{AppId, Result, WebPage};
 use phonedriver_core::error::Error;
+use phonedriver_core::requests::{Outcome, Requests};
 use serde_json::{Value, json};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+use tokio::time::Instant;
 
 use crate::adb::Adb;
 use crate::device::package_name;
@@ -122,26 +127,39 @@ async fn message<S: AsyncRead + Unpin>(s: &mut S) -> Result<String> {
     }
 }
 
+async fn upgrade<S: AsyncRead + AsyncWrite + Unpin>(s: &mut S, ws_path: &str) -> Result<()> {
+    let upgrade = format!(
+        "GET {ws_path} HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: cGhvbmVkcml2ZXItcGFnZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n"
+    );
+    s.write_all(upgrade.as_bytes())
+        .await
+        .map_err(|_| broken("closed"))?;
+    let head = read_head(s).await?;
+    if !head.starts_with("HTTP/1.1 101") {
+        return Err(broken("refused the connection"));
+    }
+    Ok(())
+}
+
+async fn send<S: AsyncWrite + Unpin>(s: &mut S, call: &Value) -> Result<()> {
+    let mut mask = [0; 4];
+    getrandom::fill(&mut mask).map_err(|_| broken("could not be written to"))?;
+    s.write_all(&frame(&call.to_string(), mask))
+        .await
+        .map_err(|_| broken("closed"))
+}
+
 async fn evaluate<S: AsyncRead + AsyncWrite + Unpin>(
     s: &mut S,
     ws_path: &str,
     script: &str,
 ) -> Result<Value> {
-    let closed = |_| broken("closed");
-    let upgrade = format!(
-        "GET {ws_path} HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: cGhvbmVkcml2ZXItcGFnZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n"
-    );
-    s.write_all(upgrade.as_bytes()).await.map_err(closed)?;
-    let head = read_head(s).await?;
-    if !head.starts_with("HTTP/1.1 101") {
-        return Err(broken("refused the connection"));
-    }
-    let mut mask = [0; 4];
-    getrandom::fill(&mut mask).map_err(|_| broken("could not be written to"))?;
-    let call = json!({"id": 1, "method": "Runtime.evaluate", "params": {"expression": script, "returnByValue": true}});
-    s.write_all(&frame(&call.to_string(), mask))
-        .await
-        .map_err(closed)?;
+    upgrade(s, ws_path).await?;
+    send(
+        s,
+        &json!({"id": 1, "method": "Runtime.evaluate", "params": {"expression": script, "returnByValue": true}}),
+    )
+    .await?;
     loop {
         let reply: Value = serde_json::from_str(&message(s).await?)
             .map_err(|_| broken("did not answer in JSON"))?;
@@ -247,6 +265,209 @@ pub async fn page(adb: &Adb, serial: &str, front: &AppId) -> Result<WebPage> {
         })?
 }
 
+/// A page's requests are followed for this long after the last screen read that showed its web view.
+const FOLLOW_IDLE: Duration = Duration::from_secs(300);
+/// How often the followed socket is asked for its pages, to follow one that opened since.
+const RELIST: Duration = Duration::from_secs(2);
+/// After a web view whose socket could not be found, how long before it is looked for again: a release build's
+/// web view has none, and every screen read would otherwise run a shell command.
+const RETRY: Duration = Duration::from_secs(5);
+
+struct Followed {
+    app: String,
+    tried: Instant,
+    seen: Arc<Mutex<Instant>>,
+    task: tokio::task::JoinHandle<()>,
+}
+
+impl Drop for Followed {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+/// Follows the requests of the web page an app shows, into one log for the device.
+#[derive(Default)]
+pub struct Follower {
+    requests: Arc<Requests>,
+    state: Mutex<Option<Followed>>,
+}
+
+impl Follower {
+    pub fn requests(&self) -> Arc<Requests> {
+        self.requests.clone()
+    }
+
+    /// A screen read showed a web view of `app`: its requests are followed from now on, if they are not already.
+    pub fn saw(&self, adb: &Adb, serial: &str, app: &str) {
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(f) = state.as_ref().filter(|f| f.app == app) {
+            if !f.task.is_finished() {
+                *f.seen.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now();
+                return;
+            }
+            if f.tried.elapsed() < RETRY {
+                return;
+            }
+        }
+        let seen = Arc::new(Mutex::new(Instant::now()));
+        let task = tokio::spawn(follow(
+            adb.clone(),
+            serial.to_string(),
+            AppId(app.to_string()),
+            self.requests.clone(),
+            seen.clone(),
+        ));
+        *state = Some(Followed {
+            app: app.to_string(),
+            tried: Instant::now(),
+            seen,
+            task,
+        });
+    }
+}
+
+async fn follow(
+    adb: Adb,
+    serial: String,
+    app: AppId,
+    requests: Arc<Requests>,
+    seen: Arc<Mutex<Instant>>,
+) {
+    let Ok(Some(socket)) = socket_of(&adb, &serial, &app).await else {
+        return;
+    };
+    let mut readers = tokio::task::JoinSet::new();
+    let mut attached = HashSet::new();
+    while seen.lock().unwrap_or_else(|e| e.into_inner()).elapsed() < FOLLOW_IDLE {
+        while let Some(Ok(done)) = readers.try_join_next() {
+            attached.remove(&done);
+        }
+        let Ok(Ok(targets)) =
+            tokio::time::timeout(ANSWER_WAIT, get(&adb, &serial, &socket, "/json")).await
+        else {
+            return;
+        };
+        for page in targets
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|t| t["type"] == "page" && shown(t) != Some(false))
+            .take(TABS_ASKED)
+        {
+            let (Some(id), Some(path)) = (page["id"].as_str(), ws_path(page)) else {
+                continue;
+            };
+            if attached.insert(id.to_string()) {
+                readers.spawn(listen(
+                    adb.clone(),
+                    serial.clone(),
+                    socket.clone(),
+                    id.to_string(),
+                    path,
+                    requests.clone(),
+                ));
+            }
+        }
+        tokio::time::sleep(RELIST).await;
+    }
+}
+
+/// Listens to one page's network events until its connection closes; answers the page's id.
+async fn listen(
+    adb: Adb,
+    serial: String,
+    socket: String,
+    page: String,
+    path: String,
+    requests: Arc<Requests>,
+) -> String {
+    let Ok(mut s) = adb.open_abstract(&serial, &socket).await else {
+        return page;
+    };
+    if upgrade(&mut s, &path).await.is_err()
+        || send(
+            &mut s,
+            &json!({"id": 1, "method": "Network.enable", "params": {}}),
+        )
+        .await
+        .is_err()
+    {
+        return page;
+    }
+    let mut events = Events::new(&page, requests);
+    while let Ok(text) = message(&mut s).await {
+        if let Ok(event) = serde_json::from_str::<Value>(&text) {
+            events.take(&event);
+        }
+    }
+    page
+}
+
+/// The network events of one page, kept in the device's log. A request's time is the page's own clock from its
+/// start to its response or failure.
+struct Events {
+    page: String,
+    requests: Arc<Requests>,
+    started: HashMap<String, f64>,
+}
+
+impl Events {
+    fn new(page: &str, requests: Arc<Requests>) -> Events {
+        Events {
+            page: page.to_string(),
+            requests,
+            started: HashMap::new(),
+        }
+    }
+
+    fn take(&mut self, event: &Value) {
+        let p = &event["params"];
+        let Some(request) = p["requestId"].as_str() else {
+            return;
+        };
+        let id = format!("{}/{request}", self.page);
+        let at = p["timestamp"].as_f64().unwrap_or_default();
+        let took = |started: &HashMap<String, f64>| {
+            Duration::from_secs_f64((at - started.get(&id).copied().unwrap_or(at)).max(0.0))
+        };
+        match event["method"].as_str() {
+            Some("Network.requestWillBeSent") => {
+                self.started.entry(id.clone()).or_insert(at);
+                self.requests.began(
+                    &id,
+                    p["request"]["method"].as_str().unwrap_or("GET"),
+                    p["request"]["url"].as_str().unwrap_or_default(),
+                    p["documentURL"].as_str().unwrap_or_default(),
+                );
+            }
+            Some("Network.responseReceived") => {
+                let status = p["response"]["status"].as_u64().unwrap_or_default();
+                self.requests.ended(
+                    &id,
+                    Outcome::Status(u16::try_from(status).unwrap_or(u16::MAX)),
+                    took(&self.started),
+                );
+                self.started.remove(&id);
+            }
+            Some("Network.loadingFailed") => {
+                let outcome = if p["canceled"] == true {
+                    Outcome::Canceled
+                } else {
+                    Outcome::Failed
+                };
+                self.requests.ended(&id, outcome, took(&self.started));
+                self.started.remove(&id);
+            }
+            Some("Network.loadingFinished") => {
+                self.requests.forget(&id);
+                self.started.remove(&id);
+            }
+            _ => {}
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -339,6 +560,44 @@ mod tests {
         let sent: Value = serde_json::from_str(&server.await.unwrap()).unwrap();
         assert_eq!(sent["method"], "Runtime.evaluate");
         assert_eq!(sent["params"]["expression"], "document.title");
+    }
+
+    #[tokio::test]
+    async fn network_events_become_requests_with_the_pages_own_times() {
+        let log = Arc::new(Requests::default());
+        let mut events = Events::new("P1", log.clone());
+        let start = Instant::now();
+        let sent = |id: &str, method: &str, url: &str, at: f64| {
+            json!({"method": "Network.requestWillBeSent", "params": {"requestId": id, "timestamp": at,
+                "documentURL": "http://127.0.0.1:4000/", "request": {"method": method, "url": url}}})
+        };
+        for event in [
+            sent("1", "POST", "http://127.0.0.1:4000/api/address", 10.0),
+            json!({"method": "Network.dataReceived", "params": {"requestId": "1", "timestamp": 10.1}}),
+            json!({"method": "Network.responseReceived", "params": {"requestId": "1", "timestamp": 10.31, "response": {"status": 422}}}),
+            json!({"method": "Network.loadingFinished", "params": {"requestId": "1", "timestamp": 10.32}}),
+            sent("2", "GET", "http://127.0.0.1:4000/api/ping", 11.0),
+            sent("3", "GET", "http://127.0.0.1:1/x", 11.0),
+            json!({"method": "Network.loadingFailed", "params": {"requestId": "3", "timestamp": 11.012, "canceled": false, "errorText": "net::ERR_CONNECTION_REFUSED"}}),
+            sent("4", "GET", "http://127.0.0.1:4000/cached", 12.0),
+            json!({"method": "Network.loadingFinished", "params": {"requestId": "4", "timestamp": 12.0}}),
+        ] {
+            events.take(&event);
+        }
+        let now = Instant::now();
+        let lines: Vec<String> = log
+            .since(start)
+            .iter()
+            .filter_map(|r| r.line(now))
+            .collect();
+        assert_eq!(
+            lines,
+            [
+                "POST /api/address 422 in 310 ms",
+                "GET /api/ping still running after 0 ms",
+                "GET 127.0.0.1:1/x failed in 12 ms"
+            ]
+        );
     }
 
     #[test]

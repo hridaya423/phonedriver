@@ -311,6 +311,8 @@ pub enum WaitCondition {
     Log(LogCondition),
     Notification(NoticeCondition),
     Human(HumanCondition),
+    /// A request of the page whose path holds this text finished since the last action (decision D216).
+    Request(String),
 }
 
 /// A person is asked to do `what` on the device, and the wait ends when `until` holds, or, with none, when the
@@ -620,6 +622,12 @@ pub struct LogsParams {
     pub head: Option<usize>,
     /// How far back to read, in seconds; default 60.
     pub since_s: Option<u64>,
+    /// The web page's requests seen in this session instead of the app's log lines (decision D214).
+    #[serde(default)]
+    pub net: bool,
+    /// With `net`, only the requests that failed.
+    #[serde(default)]
+    pub failed: bool,
 }
 
 /// The notifications the device shows (`docs/protocol.md`, `notifications`).

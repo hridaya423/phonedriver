@@ -366,6 +366,11 @@ pub trait Device: Send + Sync {
     fn motion(&self) -> Option<std::sync::Arc<crate::motion::Tracker>> {
         None
     }
+    /// The requests the page in front made, as its browser reported them (decision D214); `None` on a device that
+    /// cannot see any.
+    fn requests(&self) -> Option<std::sync::Arc<crate::requests::Requests>> {
+        None
+    }
     /// Waits until `frames()` has delivered what the screen showed when this was called. `None` when the device
     /// cannot tell, and its stream is taken as current.
     async fn stream_current(&self) -> Option<Result<()>> {

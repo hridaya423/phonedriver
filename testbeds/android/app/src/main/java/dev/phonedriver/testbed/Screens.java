@@ -31,7 +31,7 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 final class Screens {
-    private static int id(Context c, String name) {
+    static int id(Context c, String name) {
         return c.getResources().getIdentifier(name, "id", c.getPackageName());
     }
 

@@ -101,9 +101,13 @@ pub struct Cli {
     /// How long to wait for an action's first visible change, in milliseconds (default 500).
     #[arg(long, global = true)]
     expect_change: Option<u64>,
-    /// A standing order for this command, repeatable: `dismiss:"No thanks"` taps the control with exactly that label when it interrupts (a dialog, a sheet, a system alert, the first screen of a launch); `alerts:allow`, `alerts:deny` or `alerts:stop` says what to do with a permission alert. Each is named in the reply. `phonedriver expect` keeps orders for the session.
+    /// A standing order for this command, repeatable: `dismiss:"No thanks"` taps the control with exactly that label when it interrupts (a dialog, a sheet, a system alert, the first screen of a launch); `alerts:allow`, `alerts:deny` or `alerts:stop` says what to do with a permission alert; `net` names every request the page made. Each is named in the reply. `phonedriver expect` keeps orders for the session.
     #[arg(long, global = true, action = clap::ArgAction::Append, value_name = "ORDER")]
     expect: Vec<String>,
+    /// Name every request the page made during the action in the reply, the slowest first, not only the failed and
+    /// the unfinished ones (`--expect net`; Chrome and debug web views on Android).
+    #[arg(long, global = true)]
+    net: bool,
     /// Use a device that another session holds the lease on.
     #[arg(long, global = true)]
     share: bool,
@@ -193,6 +197,7 @@ fn ignored_here(id: &'static str) -> clap::Arg {
         "no_settle" => "no-settle",
         "expect_change" => "expect-change",
         "expect" => "expect",
+        "net" => "net",
         "device" => "device",
         "session" => "session",
         "json" => "json",
@@ -202,7 +207,7 @@ fn ignored_here(id: &'static str) -> clap::Arg {
     };
     let arg = clap::Arg::new(id).long(long).hide(true);
     match id {
-        "json" | "no_settle" | "share" => arg.action(clap::ArgAction::SetTrue),
+        "json" | "no_settle" | "share" | "net" => arg.action(clap::ArgAction::SetTrue),
         "display" => arg.num_args(1).value_parser(["main", "hidden"]),
         "expect" => arg.num_args(1).action(clap::ArgAction::Append),
         _ => arg.num_args(1),
@@ -230,7 +235,11 @@ pub fn command() -> clap::Command {
         .filter(|n| !TAKES_EXPECT.contains(&n.as_str()))
         .collect();
     for name in names {
-        cmd = cmd.mut_subcommand(name, |s| s.arg(ignored_here("expect")));
+        cmd = cmd.mut_subcommand(name, |s| {
+            let own = s.get_arguments().any(|a| a.get_id() == "net");
+            let s = s.arg(ignored_here("expect"));
+            if own { s } else { s.arg(ignored_here("net")) }
+        });
     }
     cmd.build();
     cmd.mut_subcommands(own_options_only)
@@ -612,6 +621,12 @@ pub(crate) enum Verb {
         /// Read this many seconds back (default 60).
         #[arg(long)]
         since: Option<u64>,
+        /// List the web page's requests seen in this session, newest last, instead of log lines.
+        #[arg(long)]
+        net: bool,
+        /// With `--net`, only the requests that failed.
+        #[arg(long, requires = "net")]
+        failed: bool,
     },
     /// Print the device's networks: which are up and by what (Wi-Fi, cellular, VPN), the default one, the app and
     /// user ids a VPN carries, DNS, and always-on VPN state (Android).
@@ -700,12 +715,13 @@ pub(crate) enum Verb {
     Home,
     /// Wait for `settled`, for a text or `@ref` to appear, for `gone:<text>` (or `gone:@ref`) to leave the screen,
     /// for `vpn:up` or `vpn:down`, for `log:<text>` (`A|B` for either) to appear in a log line written from now on,
-    /// for `notification:<text>`: a notification posted since this session's last action, or for a person:
+    /// for `notification:<text>`: a notification posted since this session's last action, for `request:<text>`: a
+    /// request of the page whose path holds the text finished since the last action, or for a person:
     /// `human:"sign in" --until "Accounts"` tells them (a notification on this computer), sends the device nothing
     /// and ends when the text shows.
     Wait {
         /// `settled`, a text or `@ref` to appear, `gone:<text>` (or `gone:@ref`) to leave, `vpn:up`, `vpn:down`,
-        /// `log:<text>`, `notification:<text>` or `human:<what the person is to do>`.
+        /// `log:<text>`, `notification:<text>`, `request:<text>` or `human:<what the person is to do>`.
         condition: String,
         /// With `log:` or `notification:`, only this app's: its name or id.
         #[arg(long)]
@@ -987,7 +1003,11 @@ pub fn run(cli: Cli) -> ExitCode {
                 no_settle: cli.no_settle,
                 timeout: cli.timeout,
                 expect_change: cli.expect_change,
-                expect: cli.expect,
+                expect: cli
+                    .expect
+                    .into_iter()
+                    .chain(cli.net.then(|| "net".to_string()))
+                    .collect(),
                 share: cli.share,
                 display: display_mode(&cli.display),
                 approval: None,
@@ -1673,15 +1693,22 @@ pub(crate) async fn execute_with(
             grep,
             head,
             since,
+            net,
+            failed,
         } => {
             let r = client
                 .call(
                     "logs",
-                    with(json!({"app": app, "grep": grep, "head": head, "since_s": since})),
+                    with(
+                        json!({"app": app, "grep": grep, "head": head, "since_s": since, "net": net, "failed": failed}),
+                    ),
                 )
                 .await?;
             if g.json {
                 return Ok(r.to_string());
+            }
+            if net {
+                return Ok(show_requests(&r, failed));
             }
             Ok(show_logs(&r, since.unwrap_or(60)))
         }
@@ -2091,6 +2118,9 @@ fn wait_condition(condition: &str, app: Option<&str>) -> Value {
     if let Some(pattern) = condition.strip_prefix("notification:") {
         return json!({"notification": {"pattern": pattern, "app": app}});
     }
+    if let Some(text) = condition.strip_prefix("request:") {
+        return json!({"request": text.trim_matches('"')});
+    }
     match condition.strip_prefix("gone:") {
         Some(rest) => json!({"gone": parse_target(rest)}),
         None if condition == "settled" => json!({"settled": true}),
@@ -2409,7 +2439,7 @@ fn show_batch(result: &Value, json: bool, sent: usize) -> Result<String, Failure
     let r: BatchResult = decode(result)?;
     let total = result["steps"].as_array().map_or(0, Vec::len);
     let alone = sent == 1;
-    let mut lines = Vec::new();
+    let mut lines = net_lines(result);
     for (i, s) in r.steps.iter().enumerate() {
         if alone && !s.fields.is_empty() {
             lines.extend(s.fields.iter().map(FieldResult::line));
@@ -3179,6 +3209,9 @@ impl Replay {
                 if let Some(pattern) = c["notification"]["pattern"].as_str() {
                     return format!("wait notification:{pattern}");
                 }
+                if let Some(text) = c["request"].as_str() {
+                    return format!("wait request:{text}");
+                }
                 if let Some(what) = c["human"]["what"].as_str() {
                     return format!("wait for a person: {what}");
                 }
@@ -3854,6 +3887,32 @@ pub(crate) fn show_logs(result: &Value, seconds: u64) -> String {
     out.join("\n")
 }
 
+/// `logs --net`: how many earlier requests were left out, then a line each, newest last.
+pub(crate) fn show_requests(result: &Value, failed: bool) -> String {
+    let lines: Vec<&str> = result["requests"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    if lines.is_empty() {
+        let what = if failed {
+            "no request failed"
+        } else {
+            "no requests were seen"
+        };
+        return format!(
+            "{what} in this session; requests are seen from a page in Chrome or in a debug build's web view (Android)"
+        );
+    }
+    let mut out = Vec::new();
+    if let Some(n) = result["omitted"].as_u64().filter(|n| *n > 0) {
+        out.push(format!("… {n} earlier requests (set head to 0 for all)"));
+    }
+    out.extend(lines.iter().map(|l| l.to_string()));
+    out.join("\n")
+}
+
 /// `notifications`: a line each, newest first, and how many more there are.
 pub(crate) fn show_notifications(result: &Value) -> String {
     let mut lines: Vec<String> = result["lines"]
@@ -4149,6 +4208,17 @@ fn animating_words(animating: &[crate::wire::Animating]) -> String {
     format!(" · animating: {}", named.join(", "))
 }
 
+/// A reply's requests, each as `net <method> <path> <status> in <time>` (decision D214).
+fn net_lines(result: &Value) -> Vec<String> {
+    result["net"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(|line| format!("net {line}"))
+        .collect()
+}
+
 pub(crate) fn show_action(result: &Value, json: bool) -> Result<String, Failure> {
     if json {
         return Ok(result.to_string());
@@ -4197,6 +4267,11 @@ pub(crate) fn show_action(result: &Value, json: bool) -> Result<String, Failure>
         head.push_str(" · swiped the lock screen away first");
     }
     let mut out = head;
+    let net = net_lines(result);
+    for line in &net {
+        out.push('\n');
+        out.push_str(line);
+    }
     for row in &r.rows {
         out.push_str("\n  ");
         out.push_str(row);
@@ -4238,10 +4313,11 @@ pub(crate) fn show_action(result: &Value, json: bool) -> Result<String, Failure>
         out.push_str("\nhint: nothing changed outside what keeps moving, and a change inside it is not watched: `phonedriver screenshot` shows the picture");
     } else if r.settled
         && !r.changed
+        && net.is_empty()
         && (r.summary.starts_with("tapped") || r.summary.starts_with("long-pressed"))
     {
         out.push_str("\nhint: nothing changed; the tap may have missed, or changed only what the element list does not show (a web checkbox): `phonedriver screenshot` shows the picture");
-    } else if r.settled && !r.changed && r.summary != "screen settled" {
+    } else if r.settled && !r.changed && net.is_empty() && r.summary != "screen settled" {
         out.push_str(
             "\nhint: nothing changed on screen: `phonedriver screenshot` shows the picture",
         );
@@ -5090,6 +5166,16 @@ mod tests {
         assert!(
             shown.contains("\ncrashed: com.example stopped during this action: java.lang.IllegalStateException: boom at com.example.Main.onClick(Main.kt:12)\nhint: `phonedriver logs com.example` prints its last log lines"),
             "{shown}"
+        );
+    }
+
+    #[test]
+    fn a_failed_request_is_printed_under_the_summary_in_place_of_the_missed_tap_hint() {
+        let mut v = action(false, "diff", "");
+        v["net"] = json!(["POST /api/checkout 422 in 310 ms"]);
+        assert_eq!(
+            show_action(&v, false).unwrap(),
+            "ok tapped @e1 · no change after 400ms\nnet POST /api/checkout 422 in 310 ms"
         );
     }
 

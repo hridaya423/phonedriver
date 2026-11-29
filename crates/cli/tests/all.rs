@@ -74,6 +74,8 @@ mod readiness;
 mod record;
 #[path = "replay.rs"]
 mod replay;
+#[path = "requests.rs"]
+mod requests;
 #[path = "support/rig.rs"]
 mod rig;
 #[path = "secret_property.rs"]

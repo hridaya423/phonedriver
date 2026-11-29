@@ -24,6 +24,7 @@ use phonedriver_core::raw::{NodeFlags, RawTree};
 use phonedriver_core::render::{
     AppLine, DeviceLine, Filters, Header, Orientation, Rendered, SettleLine, plural, quote,
 };
+use phonedriver_core::requests;
 use phonedriver_core::scope::AppScope;
 use phonedriver_core::settings::{SettingOp, SettingReply};
 use phonedriver_core::settle::{Config, Detector, Input, State};
@@ -1016,7 +1017,21 @@ impl Actor {
         journal
     }
 
+    /// `reply` with a `net` line for each request since `began` that explains the outcome, or for each one with
+    /// `all` (decision D214).
+    fn with_requests(&self, mut reply: Value, began: Instant, all: bool) -> Value {
+        let Some(log) = self.device().ok().and_then(|d| d.requests()) else {
+            return reply;
+        };
+        let lines = requests::lines(&log.since(began), all, Instant::now());
+        if !lines.is_empty() {
+            reply["net"] = json!(lines);
+        }
+        reply
+    }
+
     async fn dispatch(&mut self, s: &mut Session, call: Call) -> Result<Value, Error> {
+        s.opened.get_or_insert_with(Instant::now);
         let value = match call {
             Call::Snapshot(p) => {
                 let mut seen = self.snapshot(s, p).await?;
@@ -1025,12 +1040,13 @@ impl Actor {
             }
             Call::Screenshot(p) => to_value(self.screenshot(s, p).await?),
             Call::Act(p) => {
+                let (began, all) = (Instant::now(), every_request(&p.expect));
                 let mut done = match self.act(s, p).await {
                     Ok(done) => done,
                     Err(e) => return Err(self.with_screen(s, e).await),
                 };
                 done.observation.empty = nothing_to_act_on(s);
-                to_value(done)
+                self.with_requests(to_value(done), began, all)
             }
             Call::Wait(p) => {
                 let mut done = self.wait(s, p).await?;
@@ -1046,9 +1062,10 @@ impl Actor {
                 to_value(done)
             }
             Call::Batch(p) => {
+                let (began, all) = (Instant::now(), every_request(&p.expect));
                 let mut done = self.batch(s, p).await?;
                 done.observation.empty = nothing_to_act_on(s);
-                to_value(done)
+                self.with_requests(to_value(done), began, all)
             }
             Call::Find(p) => {
                 let now = self.fresh(s).await?;
@@ -1738,6 +1755,12 @@ fn field_empty(now: Option<&Rendered>, field: Option<Ref>) -> bool {
     now.zip(field)
         .and_then(|(n, r)| n.index_of(r).map(|i| &n.elements[i]))
         .is_none_or(|e| e.value.as_deref().is_none_or(str::is_empty))
+}
+
+/// The call's orders ask for every request in the reply, not only the ones that explain it (decision D215).
+fn every_request(expect: &[String]) -> bool {
+    phonedriver_core::orders::Order::parse_all(expect)
+        .is_ok_and(|orders| orders.contains(&phonedriver_core::orders::Order::Net))
 }
 
 #[cfg(test)]

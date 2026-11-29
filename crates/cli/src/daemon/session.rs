@@ -44,6 +44,8 @@ pub struct Session {
     pub files_listed: bool,
     /// A person took the device over and handed it back since this session's last call (decision D172).
     pub handed_back: bool,
+    /// When this session first called on the device: `logs --net` lists the requests seen since.
+    pub opened: Option<tokio::time::Instant>,
 }
 
 /// How many dropped text fields a session remembers.

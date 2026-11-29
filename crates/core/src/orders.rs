@@ -24,6 +24,8 @@ pub enum Order {
     /// Tap the control with exactly this label when it interrupts.
     Dismiss(String),
     Alerts(AlertOrder),
+    /// Every request the page made during the action goes in its reply, not only the failed ones (decision D215).
+    Net,
 }
 
 impl Order {
@@ -32,6 +34,9 @@ impl Order {
         let text = text.trim();
         let (kind, rest) = text.split_once(':').unwrap_or((text, ""));
         let rest = rest.trim();
+        if text == "net" {
+            return Ok(Order::Net);
+        }
         match kind.trim() {
             "dismiss" => {
                 let label = rest
@@ -54,7 +59,7 @@ impl Order {
                 )),
             },
             _ => Err(format!(
-                "`{text}` is not a standing order; use dismiss:\"<label>\" or alerts:allow|deny|stop"
+                "`{text}` is not a standing order; use dismiss:\"<label>\", alerts:allow|deny|stop or net"
             )),
         }
     }
@@ -71,6 +76,7 @@ impl fmt::Display for Order {
             Order::Alerts(AlertOrder::Allow) => f.write_str("alerts:allow"),
             Order::Alerts(AlertOrder::Deny) => f.write_str("alerts:deny"),
             Order::Alerts(AlertOrder::Stop) => f.write_str("alerts:stop"),
+            Order::Net => f.write_str("net"),
         }
     }
 }
@@ -275,7 +281,7 @@ pub fn pick(
     }
     let alerts = orders.iter().rev().find_map(|o| match o {
         Order::Alerts(a) => Some(*a),
-        Order::Dismiss(_) => None,
+        Order::Dismiss(_) | Order::Net => None,
     });
     if layer == Layer::Alert && alerts == Some(AlertOrder::Stop) {
         return None;

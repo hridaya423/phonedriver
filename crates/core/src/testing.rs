@@ -78,6 +78,7 @@ pub struct FakeDevice {
     frames: watch::Sender<FrameRef>,
     held: Mutex<Option<Vec<FrameRef>>>,
     motion: Option<std::sync::Arc<crate::motion::Tracker>>,
+    requests: Option<std::sync::Arc<crate::requests::Requests>>,
     shell: Mutex<ShellReply>,
     page: Mutex<Option<WebPage>>,
     on_text: Mutex<Option<TextHook>>,
@@ -154,6 +155,7 @@ impl FakeDevice {
             frames: watch::channel(FrameRef::default()).0,
             held: Mutex::new(None),
             motion: None,
+            requests: None,
             shell: Mutex::new(ShellReply::default()),
             page: Mutex::new(None),
             on_text: Mutex::new(None),
@@ -497,6 +499,18 @@ impl FakeDevice {
         self
     }
 
+    /// The same device with a page whose requests it sees: tests add them to `request_log()`.
+    pub fn with_requests(mut self) -> FakeDevice {
+        self.requests = Some(std::sync::Arc::default());
+        self
+    }
+
+    pub fn request_log(&self) -> std::sync::Arc<crate::requests::Requests> {
+        self.requests
+            .clone()
+            .expect("a device made `with_requests`")
+    }
+
     pub fn tracker(&self) -> Option<std::sync::Arc<crate::motion::Tracker>> {
         self.motion.clone()
     }
@@ -545,6 +559,10 @@ impl Device for FakeDevice {
 
     fn frames(&self) -> Option<watch::Receiver<FrameRef>> {
         Some(self.frames.subscribe())
+    }
+
+    fn requests(&self) -> Option<std::sync::Arc<crate::requests::Requests>> {
+        self.requests.clone()
     }
 
     fn motion(&self) -> Option<std::sync::Arc<crate::motion::Tracker>> {

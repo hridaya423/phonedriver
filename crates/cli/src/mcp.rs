@@ -228,6 +228,10 @@ struct LogsArgs {
     head: Option<u32>,
     /// Read this many seconds back; default 60.
     since: Option<u64>,
+    #[serde(default, deserialize_with = "flag")]
+    net: Option<bool>,
+    #[serde(default, deserialize_with = "flag")]
+    failed: Option<bool>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -2066,6 +2070,8 @@ impl Mcp {
             grep: a.grep,
             head: a.head.map(|h| h as usize),
             since: a.since,
+            net: a.net.unwrap_or(false),
+            failed: a.failed.unwrap_or(false),
         };
         self.run(a.device, verb, None).await
     }
@@ -2646,7 +2652,7 @@ impl Waits {
 /// The saved paths go after this, the first sentence: with them last, after "System settings: `setting` first", a
 /// small model went to `setting` for a Settings page a path ended on.
 const LEAD: &str = "Operate an Android or iOS device.";
-const INSTRUCTIONS: &str = "Operate an Android or iOS device. System settings: `setting` first; `shell` where it is unsupported. App UI: `launch` takes an app name (no `devices` or `apps` first) and returns the screen; act on its @refs, and each action returns what changed (`snapshot` only to see the whole screen again). Notifications: `snapshot` with `notifications`. A path of taps you can predict goes in one `tap` with `then`: name every step you expect, even on screens you have not seen; a missing text stops there and returns that screen, so a wrong guess costs one call. Interruptions you can predict (a cold app's \"No thanks\", a permission prompt): give `expect` on `launch` or `batch`, with `keep` for the session; each tap it makes is named in the reply. Send calls one at a time on the shared screen. If an error needs the user to act on the device, say so and go on when they are done. Passwords, payments, sending and deleting need the user's word for this task. A refusal naming the app scope is by design: `press back` or `home`, `launch` an app in scope, never work around it.";
+const INSTRUCTIONS: &str = "Operate an Android or iOS device. System settings: `setting` first; `shell` where it is unsupported. App UI: `launch` takes an app name (no `devices` or `apps` first) and returns the screen; act on its @refs, and each action returns what changed (`snapshot` only to see the whole screen again). Notifications: `snapshot` with `notifications`. A path of taps you can predict goes in one `tap` with `then`: name every step you expect, even on screens you have not seen; a missing text stops there and returns that screen, so a wrong guess costs one call. Interruptions you can predict (a cold app's \"No thanks\", a permission prompt): give `expect` on `launch` or `batch`, with `keep` for the session; each tap it makes is named in the reply. A reply's `net` lines are web requests that failed or still ran; `wait` `request:<path>` waits for one, `logs` `net: true` lists them. Send calls one at a time on the shared screen. If an error needs the user to act on the device, say so and go on when they are done. Passwords, payments, sending and deleting need the user's word for this task. A refusal naming the app scope is by design: `press back` or `home`, `launch` an app in scope, never work around it.";
 
 #[tool_handler]
 impl ServerHandler for Mcp {

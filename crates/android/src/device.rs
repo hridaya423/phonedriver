@@ -52,6 +52,7 @@ pub struct AndroidDevice {
     log: AgentLog,
     _launched: std::sync::Arc<Launched>,
     settings: tokio::sync::OnceCell<std::sync::Arc<SettingsIndex>>,
+    net: devtools::Follower,
 }
 
 impl AndroidDevice {
@@ -106,6 +107,7 @@ impl AndroidDevice {
             log,
             _launched: launched,
             settings: tokio::sync::OnceCell::new(),
+            net: devtools::Follower::default(),
         })
     }
 
@@ -284,7 +286,15 @@ impl Device for AndroidDevice {
 
     async fn tree(&self) -> Result<RawTree> {
         let reply = self.simple(Op::Tree, json!({"op": "tree"})).await?;
-        map::raw_tree(&reply, self.density)
+        let tree = map::raw_tree(&reply, self.density)?;
+        if let Some(app) = web_view_app(&tree) {
+            self.net.saw(&self.adb, &self.serial, &app);
+        }
+        Ok(tree)
+    }
+
+    fn requests(&self) -> Option<std::sync::Arc<phonedriver_core::requests::Requests>> {
+        Some(self.net.requests())
     }
 
     fn frames(&self) -> Option<watch::Receiver<FrameRef>> {
@@ -1077,6 +1087,19 @@ pub(crate) fn barrier_request(number: u64) -> Value {
 
 /// The newest frame as PNG once `barrier` has passed. The frame on hand is encoded while the barrier travels, and
 /// encoded again only when a newer one arrived meanwhile, so a screenshot costs the slower of the two, not both.
+/// The app whose web view a screen read shows, if one does.
+fn web_view_app(tree: &RawTree) -> Option<String> {
+    let node = tree
+        .nodes
+        .iter()
+        .find(|n| n.class == "android.webkit.WebView")?;
+    tree.windows
+        .iter()
+        .find(|w| w.id == node.window)?
+        .package
+        .clone()
+}
+
 async fn newest_png(
     store: &FrameStore,
     barrier: impl std::future::Future<Output = Result<()>>,

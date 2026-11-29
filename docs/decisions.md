@@ -3532,3 +3532,54 @@ The hardware encoder takes 35 ms where the emulator's took 200 to 1,200; the str
 
 **Limits.** A value one step off is reported as set, with the value on its line: 15 of 100 ended one off. The dead zone, the rate and the inset were measured on the iOS 26.5 Simulator's slider only; the Android sliders run on the fakes and were not re-run live. "One step" is one unit of what the slider shows, not the control's own step, which the tree does not give.
 
+
+## D214. The request behind an action is named in the action's reply, on its own `net` line, only when it explains (2026-11-29)
+
+**Question.** An agent taps "Place order", the screen does not change, and it cannot tell why. The cause is often on the wire: the request came back 422. Where does that fact go, and what does it cost the replies that have nothing to say?
+
+**Choice.** A device that can see the requests of the page in front keeps them in one log (`core::requests::Requests`, the last 256, each with its method, URL, page, start, time and outcome) through `Device::requests`. After an `act` or a `batch`, the actor takes the requests that began between the call's dispatch and its reply, and the reply gains `net`, a list of lines that the CLI prints under the summary line, each as `net <line>`:
+
+- by default only the requests that explain: the failed (status 400 and over, or no response), then the ones still running when the action settled;
+- at most three, then `+N more failed` (or `+N more still running`, or `+N more`);
+- a line is the method, the path, the status and the time to the response: `POST /api/checkout 422 in 310 ms`, `POST /api/checkout still running after 2.1 s`, `GET /api/x failed in 12 ms`. Never a header or a body. The query keeps its keys and drops its values (`/search?q=…`). The host is shown only when it is not the page's, and a user name or password in a URL never. A path is shown with its percent escapes turned back into characters, so a secret typed in the session is the text the daemon masks (D70) wherever it lands in a path; a path over 120 characters is cut at a `/`, so a segment is never cut in two and half a secret never shown. `data:` and `blob:` URLs are left out.
+
+A reply with nothing to say has no `net` field and no added line: zero added characters on the ordinary path. The summary line is left alone: the network's reason has its own line. The hint that a tap with no change may have missed is not given when a `net` line is there, since the line says what happened.
+
+**Why the reply and not a new verb.** The agent already reads the action's reply; a request that failed is the outcome of the action. A separate listing costs a call each time and is only read after the agent suspects the network.
+
+**Evidence.** `--test all -- requests::` on the fake device (`FakeDevice::with_requests`): a 422 among a 200 in the tap's reply with its query value gone; a tap whose requests all answered, and a device that sees none, add no `net`; a request begun before the tap is not in its reply; five failures and a running one give three lines and `+2 more`; a secret typed into a password field and then sent in a path (`/api/reset/hunter22/confirm?pw=hunter22`) reads `POST /api/reset/•••/confirm?pw=… 401 in 80 ms`, in the type's reply and in a later tap's. Red with the reply wiring off: 5 of 8 failed with `left: Null`.
+
+**Limits.** A request is in the reply of the call during which its start was heard, so a request the page sends on a timer after the action settled is in no reply. A call that fails (an error, not a reply) carries no `net` lines. The time is to the response's headers, not to the end of its body.
+
+## D215. `net` is a standing order: every request, the slowest first (2026-11-29)
+
+**Question.** An agent that is debugging a page wants every request of each action, not only the failed ones. How does it ask, for one call or for the session, at the lowest cost in schema tokens?
+
+**Choice.** `net` joins the standing orders (D150): `--expect net` (and its short form `--net`) for one call, `phonedriver expect net` for the session, and in MCP `expect: ["net"]` on the tools that take `expect`, with `keep: true` for the session. Under it the reply names every request of the action, the slowest first (a running one by its time so far), capped at three and `+N more`. It taps nothing: the order is taken out of the orders that look for interruptions.
+
+**Why.** A `net` argument on each of the six tools that take `expect` would cost about 360 characters of the tool list every turn; the list was 23 characters under its budget (D195). The order costs the words in the `expect` description and nothing else, and reaches the session, a call, a batch and a saved run by the paths orders already have.
+
+**Evidence.** `requests::the_net_order_names_every_request_the_slowest_first_for_a_call_or_the_session`: `["GET /api/user 200 in 96 ms", "GET /api/cart 200 in 40 ms"]` for a tap with `expect: ["net"]`, both lines again after `expect` set `net` for the session, and in a `batch`.
+
+## D216. `wait request:"<text>"` waits for a request of the page to finish (2026-11-29)
+
+**Question.** After a tap the agent knows the page will load something and wants to go on when it has. `wait "text"` needs a text the screen will show, and a list can fill with no new text.
+
+**Choice.** `wait request:<text>` (in MCP `condition: "request:<text>"`) ends when a request whose shown path (the same text a `net` line shows, so a query value is never matched) holds the text has had its response or has failed, and replies with its line: `ok GET /api/orders 200 in 96 ms`. A request that finished since the session's last action began counts, so the wait after a tap that already got its answer returns at once. It waits on the log's change signal, not on a timer. On a timeout it names a matching request still running (`GET /api/orders still running after 5.0 s`), or how many other requests were seen, or, when none was, which pages can be seen. A device that sees no requests (iOS) answers `Unsupported`.
+
+**Listing.** `logs --net` (MCP `logs` with `net: true`, an argument left out of the tool list like `head`) lists the requests seen since the session's first call on the device (`Session::opened`), newest last, the last 40 by default; `--failed` keeps the failed. It is `logs` because that is where an agent already looks for what an app did; no tool was added.
+
+**Agent-facing words.** The MCP `instructions` gain one sentence, after the one on standing orders: "A reply's `net` lines are web requests that failed or still ran; `wait` `request:<path>` waits for one, `logs` `net: true` lists them." It is 135 characters, about 35 tokens at 3.9 characters a token and 52 at the 2.6 the token audit measured for schemas. The tool list (the budget test, 7,350) is unchanged: `net` and `failed` on `logs` are hidden, `request:` is a value of `wait`'s `condition`, and the `net` order is a value of `expect`.
+
+**Evidence.** `requests::logs_net_lists_the_sessions_requests_newest_last_and_failed_keeps_the_failures` (a request from before the session's first call left out; `head` and `failed`) failed with the listing switched off and passes. `requests::wait_request_answers_with_a_request_that_finished_since_the_last_action_or_one_that_finishes_later`: `GET /api/orders 200 in 96 ms` at once, `POST /api/later 201 in 900 ms` when its answer comes 700 ms into the wait, and `a request to "/never" to finish; 2 other requests were seen since the last action` after 1 s.
+
+## D217. On Android the requests come from the page's DevTools socket, followed while its web view is on screen (2026-11-29)
+
+**Question.** Where does an Android device hear of a page's requests, with no proxy, no certificate and nothing leaving the machine (D9)?
+
+**Choice.** From the DevTools socket phonedriver already reads pages through (D71): Chrome's and that of a web view in a debug build (or one that turned web debugging on). `devtools::Follower` keeps one log per device. Each screen read that holds an `android.webkit.WebView` (Chrome's page is one too) names the app it belongs to; when that app is not followed yet, a task finds its socket (`socket_of`), lists its shown pages, and opens one DevTools connection per page with `Network.enable` and nothing else. `Network.requestWillBeSent` starts a request (a second one for the same id is a redirect), `responseReceived` ends it with its status, `loadingFailed` as failed or canceled, and a `loadingFinished` with no response before it drops the request, since nothing says how it went. Times are the page's own clock from the start to the response. The task asks for the socket's pages every 2 s to follow a tab or web view that opened since, and ends 5 minutes after the last screen read that showed the web view, or when another app's web view is seen. A web view with no socket (a release build) is looked for again after 5 s at the earliest, so screen reads do not each run a shell command.
+
+**Reach, stated.** A native screen, a release build's web view, and requests an app makes outside its web view (its own HTTP client, React Native, Flutter) are not seen, and nothing is printed for them: no `net` line and no claim. iOS sees none (`wait request:` answers that the device's requests cannot be seen). The requests of the first moments after a web view first shows are missed until the connection is open (a shell command, an HTTP read and a WebSocket upgrade over adb).
+
+**Evidence.** `devtools::tests::network_events_become_requests_with_the_pages_own_times` (a 422 after 310 ms on the page's clock, a request never answered, a refused connection to another port shown with its host, a cached load with no response dropped) failed with `left: []` with the events ignored. Live on `emulator-5558` (Pixel API 37, debug build, the testbed's new `net` screen: a page served from a server inside the testbed on 127.0.0.1; guest io pressure `avg10=0.68`, seven agents on the host, so times are not benchmarks): `Save address` 10 of 10 replies `net POST /api/address 422 in 6 ms` to `17 ms`, and the testbed logged 10 `{"ev":"net","method":"POST","path":"\/api\/address","status":422}`; `Sync now` (answers after 4 s) `net POST /api/sync still running after 985 ms`, then `wait request:sync` `ok POST /api/sync 200 in 4.0 s`; `Refresh feed` `net GET /api/feed 500 in 7 ms`; `Ping server` (never answers) `net GET /api/ping still running after 987 ms`; a secret typed into the page's code field and sent in a path and a query, `net GET /api/code/•••?code=… 401 in 22 ms`; 20 taps on the native `taps` screen, 20 of 20 `ok`, 20 tap events in the testbed's log, 0 `net` lines.
+

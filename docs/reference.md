@@ -549,7 +549,7 @@ Died
 
 It is the text a person can read on the page, in reading order, with blank lines dropped. A long page is cut at a line end before 8,000 characters and the reply says how much is left; `--all` prints everything. `--grep "a|b"` keeps the lines with one of the words and the two lines after each, because a page often puts a label and its value on separate lines. In MCP it is `snapshot` with `page: true`, with `find` for the words; MCP has no `all`, so a long page is narrowed with `find`.
 
-It works for Chrome and for a web view inside an app that is a debug build (or that turned web debugging on), because it reads through the debugging socket those open. Any other app answers that it has no page that can be read. It only reads: taps and typing still go through the screen, so the approval guard sees them. iOS has no equivalent yet. Decision D71.
+It works for Chrome and for a web view inside an app that is a debug build (or that turned web debugging on), because it reads through the debugging socket those open. Any other app answers that it has no page that can be read. The same pages, and only they, have their requests named in replies (see "The request behind a tap"). It only reads: taps and typing still go through the screen, so the approval guard sees them. iOS has no equivalent yet. Decision D71.
 
 ### Reading a value
 
@@ -696,6 +696,31 @@ The label must equal the control's exactly (case, curly quotes and look-alike ch
 `phonedriver save` writes the orders in force (the session's, and its own `--expect`) onto each step of the file, so `replay` and `launch --path` meet the same interruptions the same way; a replay may also be given `--expect`. The dismissals themselves are not steps. Decision D152.
 
 Every tap an order makes is in the summary line, marked `(standing orders)`, and with `--json` in `dismissed`. It goes through the approval guard like any tap: a button that spends money or deletes is never tapped by an order, and the call returns the same question as a tap on it. Decisions D150 and D151.
+
+### The request behind a tap
+
+On a page whose requests phonedriver can see, a reply names the request that explains what the action did:
+
+```
+$ phonedriver tap "Place order"
+ok tapped "Place order" · no change after 512ms
+net POST /api/checkout 422 in 310 ms
+$ phonedriver wait request:"/api/orders"
+ok GET /api/orders 200 in 96 ms
+```
+
+After each action the reply gains a `net` line for each request that began during it and failed (status 400 or over, or no response), then for each one still running when the screen settled (`net POST /api/checkout still running after 2.1 s`): three at most, then `net +2 more failed`. A tap whose requests all answered gains nothing. `--net` (or `--expect net`, or `phonedriver expect net` for the session; in MCP `expect: ["net"]`) names every request, the slowest first. A line is the method, the path, the status and the time to the response. It never holds a header, a body or a query value (`/search?q=…`), shows the host only when it is not the page's, and masks a secret you typed in the session wherever it is in the path. `wait request:<text>` ends when a request whose path holds the text has answered, counting one that answered since your last action. Decisions D214 to D216.
+
+`phonedriver logs --net` lists the requests seen since the session's first command on the device, newest last, the last 40 (`--head 0` for all); `--failed` keeps the failed ones. In MCP it is `logs` with `net: true` (and `failed: true`).
+
+```
+$ phonedriver logs --net --failed
+POST /api/address 422 in 11 ms
+GET /api/feed 500 in 7 ms
+GET /api/ping still running after 41.2 s
+```
+
+Which requests are seen: on Android, those of a page in Chrome and of a web view in an app that is a debug build (or that turned web debugging on), read from the same debugging socket as `page` (D217). They are followed from the first screen read that shows the web view, so a request sent in the first moments after a page first appears may be missed. A native screen, a release build's web view, and an app's own requests outside its web view are not seen, and nothing is printed for them. iOS sees no requests yet: `wait request:` and `logs --net` answer that they cannot. `phonedriver doctor` says the same on each Android device's `requests` line.
 
 ### Screens that keep moving
 
