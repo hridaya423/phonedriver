@@ -4,6 +4,7 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 ## Unreleased
 
+- **`set` on an iOS slider lands within one step** (D213): drags slow to a stop before they lift, start on the thumb's real track and allow for the slider's dead zone; 100 of 100 sets of 0 to 100% on the iOS Simulator ended within one step (85 exact) and the line names the value reached, where 16 of 50 did before. The testbed's 7-field form takes 19.4 s, from 24.3.
 - **iOS picker wheels move many rows a touch** (D212): a wheel further than three rows from its value is dragged most of the way and the rest tapped, so 2026 to 1990 on a year wheel takes 7 to 11 touches and about 7 s, where it took 20 and 12 s; a wheel is read twice before its value is taken, and time wheels at the bottom of a form under a tab bar are moved clear instead of refused.
 - **`set` on date wheels reports where the wheels stopped** (D189): the change line no longer shows a row the wheel passed on its last turn (`"24" → "2"` for a wheel that stopped at 1).
 - **Actions beside a looping animation settle on the iOS Simulator** (D201): proven live, 20 of 20 taps beside moving stripes settled in a median 966 ms and named the stripes in `animating:`; the iOS testbed gains a `loop` screen.

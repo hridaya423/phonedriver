@@ -45,7 +45,7 @@ const DRAG_EDGE: f32 = 20.0;
 /// How long after an iPhone's wheels first show the value they are read again before it is taken. A read can catch a
 /// wheel on a row it is passing: `set Alarm=09:00` answered `✓` while the testbed logged 08:00, 1 of 40 sets on the
 /// iOS 26.5 Simulator.
-const WHEEL_STOP_WAIT: Duration = Duration::from_millis(300);
+pub(super) const WHEEL_STOP_WAIT: Duration = Duration::from_millis(300);
 
 /// A column of a picker with wheels as `turn` moves it.
 #[derive(Debug, Clone, Copy)]
@@ -92,22 +92,32 @@ fn wheel_drag(c: Column, forward: bool, rows: u32) -> Action {
     } else {
         from + length
     };
+    let x = c.middle.x;
+    Action::Gesture {
+        fingers: vec![eased(Point { x, y: from }, Point { x, y: to })],
+    }
+}
+
+/// A drag that slows to a stop before it lifts, so what it drags does not run on after the finger: a wheel or an
+/// iOS 26 slider flings on by as fast as the finger was moving (D212, D213).
+pub(super) fn eased(from: Point, to: Point) -> Vec<PathPoint> {
     let n = 30u32;
     let mut path: Vec<PathPoint> = (0..=n)
-        .map(|i| PathPoint {
-            x: c.middle.x,
-            y: from + (to - from) * (1.0 - (1.0 - i as f32 / n as f32).powi(3)),
-            t_ms: DRAG_MS * i / n,
+        .map(|i| {
+            let k = 1.0 - (1.0 - i as f32 / n as f32).powi(3);
+            PathPoint {
+                x: from.x + (to.x - from.x) * k,
+                y: from.y + (to.y - from.y) * k,
+                t_ms: DRAG_MS * i / n,
+            }
         })
         .collect();
     path.push(PathPoint {
-        x: c.middle.x,
-        y: to,
+        x: to.x,
+        y: to.y,
         t_ms: DRAG_MS + 60,
     });
-    Action::Gesture {
-        fingers: vec![path],
-    }
+    path
 }
 
 /// What `select` asks for: `2026-12-18` or `19:45`.

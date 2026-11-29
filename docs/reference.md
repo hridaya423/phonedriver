@@ -607,7 +607,7 @@ A field below the fold is scrolled to as a `tap` scrolls to text, and a text fie
 | A switch or checkbox | `on` or `off` | taps it when its state differs, then reads its state |
 | A radio button | `on` | taps it when it is not chosen. `off` on a chosen one is refused: choose another in its group |
 | A tab | `on` | taps it when it is not selected, then reads that it is |
-| A slider | `50%` or a number | drags to that share of the track, or to that number, and reads the number back |
+| A slider | `50%` or a number | drags to that share of the track, or to that number, reads the number back and corrects; a value within one step of the one asked is set, and the line shows the value it reached |
 | A date or time button | `2026-12-18` or `19:45` | sets the picker as `tap --select` does, and reads the button's text |
 | A dropdown | the option's text | taps it open, taps that option, and reads what the dropdown shows |
 
