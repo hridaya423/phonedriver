@@ -145,6 +145,19 @@ pub fn explain(
     (d.inside_ever > noise()).then_some(NoChange::Pressed)
 }
 
+/// Whether a tap went to an element the app made tappable and enabled: its target, or else the smallest element
+/// under its point. Blank space and a point with nothing under it are not one.
+pub fn on_a_control(rendered: &Rendered, target: Option<Ref>, at: Point) -> bool {
+    let found = match target {
+        Some(r) => rendered.index_of(r),
+        None => under(rendered, at),
+    };
+    found.is_some_and(|i| {
+        let e = &rendered.elements[i];
+        e.actions.contains(Actions::TAP) && e.state.contains(ElementState::ENABLED)
+    })
+}
+
 /// The smallest element on the screen whose frame holds `at`.
 fn under(rendered: &Rendered, at: Point) -> Option<usize> {
     (0..rendered.elements.len())

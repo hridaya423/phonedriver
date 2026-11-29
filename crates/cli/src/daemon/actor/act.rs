@@ -1341,8 +1341,11 @@ impl Actor {
         // then starts the next page (Honor X8: the ripple and `no element changed`, then the page). A
         // Simulator's button draws a press too small to count as a change, and its app may open a sheet
         // after the quiet window (D246).
+        // A control that draws no press (a React Native `Pressable` without feedback) waits as long in all as one
+        // that draws it: its first window ran to `expect_change`, a press's ended `quiet` after the press (D258).
         let device = self.device()?;
-        let wait = if device.info().id.starts_with("sim:") && device.frames_follow() {
+        let simulator = device.info().id.starts_with("sim:") && device.frames_follow();
+        let mut wait = if simulator {
             PRESSED_LATE_WAIT
         } else {
             LATE_PAGE_WAIT
@@ -1351,7 +1354,18 @@ impl Actor {
             r
         } else {
             let r = self.explain(s, landed(r), at, target).await?;
-            if wait != PRESSED_LATE_WAIT || r.nochange != Some(nochange::NoChange::Pressed) {
+            let drew_nothing = r.settled
+                && !r.changed
+                && r.nochange.is_none()
+                && !self.drew
+                && s.last
+                    .as_ref()
+                    .is_some_and(|l| nochange::on_a_control(l, target, at));
+            if drew_nothing {
+                let first = cfg.expect_change.unwrap_or_default();
+                wait = PRESSED_LATE_WAIT.saturating_sub(first.saturating_sub(cfg.quiet));
+            }
+            if !simulator || !(r.nochange == Some(nochange::NoChange::Pressed) || drew_nothing) {
                 return Ok(r);
             }
             r
@@ -1381,7 +1395,7 @@ impl Actor {
             st => {
                 let mut r = r;
                 if let State::Done { elapsed, .. } = st
-                    && wait == PRESSED_LATE_WAIT
+                    && simulator
                 {
                     r.settle_ms += elapsed.as_millis() as u32;
                 }

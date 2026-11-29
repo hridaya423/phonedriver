@@ -4,6 +4,7 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 ## Unreleased
 
+- **A late sheet behind a control that draws no press is in the reply** (D258): on a Simulator, a tap on a button, link or other control after which nothing was drawn at all now waits as long as a tap that drew its press, about 1.3 s, so a React Native sheet that mounts after its JS round trip is reported. A tap on blank space keeps its 0.5 s.
 - **An iPhone without the runner lists and launches apps** (D252): phonedriver asked the app service for `listapps`, which an iPhone on iOS 27.0.1 never answered, so `apps` and `launch` by name failed with `the device's app service is not answering`. It now asks as Xcode's `devicectl` does, in a stream; on that phone the list comes back in about 40 ms.
 - **A tap through the runner on an iPhone holds the finger 30 ms** (D251): XCTest lifted it after about 8 ms, and a SwiftUI switch on iOS 27 ignored about half of those taps, so `set` stopped at the switch. The Simulator's and the no-install tier's taps already held 30 ms.
 - **A sheet that opens up to a second after a Simulator tap is in the reply** (D246): a tap that drew only its press watches the screen up to 1 s more for a change. A sheet that rose 1 s after its button's tap was answered `no change` 10 of 10 before, and is in the reply 10 of 10 now. A press that nothing follows says `no change: the app drew the press and nothing after it`.

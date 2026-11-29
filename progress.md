@@ -5355,3 +5355,11 @@ Phone: iPhone 13 Pro Max, iOS 27.0.1, `ios:00008110-001E04900239801E`, on the Ma
 - **Dropped touches** (`run-deadtaps-f-dropped.log`): 20 taps, `new screen` 0, listed changes 0, suspicion from tap 3: `hint: none of the last 3 taps changed anything, so the Simulator may not be delivering touches: run \`phonedriver doctor --device sim:9D1C…434E\` to check`.
 - **Healthy** (`run-deadtaps-f-healthy.log`): 52 taps on the testbed and Settings, 52 `ok tapped`, suspicion 0, `pressed` 0 (none of them took the new wait). A first run started on the `sheets` screen left from the measurement and found no `B0`; the testbed was restarted and the gate run again.
 - **Cleaned**: `pd-v2-deadtaps-d` deleted, daemons stopped, the real `simio` in `.home/simio`.
+
+## 2026-11-29: `deadtaps` last follow-up 1, a control that draws no press (D258)
+
+- **Testbed**: `Quiet 300/600/1000` and `Quiet nothing` on the `sheets` screen (`Sheets.swift`, `quiet(_:_:)`: text, tap gesture, button trait, no highlight).
+- **Before** (`run-deadtaps-g1-before.log`, `pd-v2-deadtaps-e`, `.context/v2/deadtaps/sheets2.py`): `Quiet 300` 10 of 10 in the reply, `Quiet 600` 6 of 10, `Quiet 1000` 9 of 10; every miss `no change after 500`-`507ms`. Do-nothing taps, 20 each, median: `Nothing` (press) 1,379 ms, `Quiet nothing` 636 ms, blank `200,130` 623 ms.
+- **Changed**: `nochange::on_a_control` (core); in `Actor::after_the_press` (act.rs) a Simulator tap on a control that drew nothing waits `PRESSED_LATE_WAIT − (expect_change − quiet)` and counts it in `settle_ms`.
+- **Red** (win-pc, `run-deadtaps-g1-red.log`; the mini was at 3.7 GB): two of the three new `nochange::` tests FAILED, the blank-space one passed. **Green** (`-g1-green.log`): `nochange:: deadtaps::` 21 passed.
+- **After** (`run-deadtaps-g1-after.log`): `Quiet 300/600/1000` 10 of 10 each; medians `Nothing` 1,349, `Quiet nothing` 1,392 (`no change after 1258ms`), blank 625 ms.
