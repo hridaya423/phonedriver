@@ -4,6 +4,7 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 ## Unreleased
 
+- **The hint about touches that may not arrive names the Simulator** (D249): it says `run \`phonedriver doctor --device sim:<udid>\` to check`, since a plain `doctor` does not probe a Simulator that the agent's own session holds and answered `not probed`.
 - **`doctor` checks that a touch reaches each Simulator it probes** (D246): it swipes down on the home screen, which opens Spotlight, then puts back the app that was in front. When nothing opens it says the touches are not arriving and to shut the Simulator down and boot it, and in a terminal it offers to.
 - **Touches on a Simulator that was shut down and booted under a running daemon land again** (D247): the touch helper's connection outlived the boot, and every tap and `press home` failed with `Mach port invalid, device disconnected` until the Simulator was rebooted once more. phonedriver now starts a new helper and sends the touch again.
 - **A tap on a Simulator that nothing was drawn after never says `new screen`** (D246): the Simulator's screen buffer is read as it is drawn, so a change that came before the tap is reported as `nothing changed after the tap; the screen had changed before it`, and from the third tap in a row on different elements that drew nothing the reply says the Simulator may not be delivering touches and that `phonedriver doctor` checks. Issue #74 had `ok tapped` and `new screen` from a Simulator whose touches went nowhere.

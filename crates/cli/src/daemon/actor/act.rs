@@ -1342,7 +1342,10 @@ impl Actor {
             self.untouched.push(r.summary.clone());
             let n = self.untouched.len();
             let apart = self.untouched.iter().any(|t| *t != self.untouched[0]);
-            r.untouched = (n >= UNTOUCHED_TAPS && apart).then_some(n as u32);
+            r.untouched = (n >= UNTOUCHED_TAPS && apart).then(|| crate::wire::Untouched {
+                taps: n as u32,
+                device: device.info().id.clone(),
+            });
         } else {
             self.untouched.clear();
         }

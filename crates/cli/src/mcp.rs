@@ -1823,6 +1823,10 @@ fn for_mcp(hint: &str) -> String {
             "ask the user to run phonedriver release in a terminal",
         ),
         ("Run `phonedriver ", "Call `"),
+        (
+            "run `phonedriver doctor",
+            "ask the user to run `phonedriver doctor",
+        ),
     ];
     let mut out = hint.to_string();
     for (from, to) in PHRASES {
@@ -1836,7 +1840,9 @@ fn for_mcp(hint: &str) -> String {
         let mut words = inner.split_whitespace();
         let tool = words.next().unwrap_or_default().to_string();
         let rest: Vec<&str> = words.collect();
-        let shown = if tool == "scroll" && !rest.is_empty() {
+        let shown = if tool == "doctor" {
+            format!("phonedriver {inner}")
+        } else if tool == "scroll" && !rest.is_empty() {
             let args = rest.join(" ");
             format!(
                 "`scroll` {}",
@@ -3100,6 +3106,10 @@ mod tests {
             (
                 "Connect a device or start an emulator; `phonedriver doctor` says what is missing (adb, USB debugging, a dropped tunnel).",
                 "Connect a device or start an emulator; ask the user to run phonedriver doctor to see what is missing (adb, USB debugging, a dropped tunnel).",
+            ),
+            (
+                "none of the last 3 taps changed anything, so the Simulator may not be delivering touches: run `phonedriver doctor --device sim:ABCD` to check",
+                "none of the last 3 taps changed anything, so the Simulator may not be delivering touches: ask the user to run phonedriver doctor --device sim:ABCD to check",
             ),
             (
                 "nothing changed; the tap may have missed, or changed only what the element list does not show (a web checkbox): `phonedriver screenshot` shows the picture",

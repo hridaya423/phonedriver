@@ -168,9 +168,13 @@ async fn three_taps_on_different_elements_that_draw_nothing_name_the_suspicion_o
     let three = tap(&d, "B3").await;
     assert!(one.get("untouched").is_none(), "{one}");
     assert!(two.get("untouched").is_none(), "{two}");
-    assert_eq!(three["untouched"], 3, "{three}");
+    assert_eq!(
+        three["untouched"],
+        json!({"taps": 3, "device": "sim:DEAD"}),
+        "{three}"
+    );
     let four = tap(&d, "B4").await;
-    assert_eq!(four["untouched"], 4, "{four}");
+    assert_eq!(four["untouched"]["taps"], 4, "{four}");
 }
 
 #[tokio::test(start_paused = true)]
