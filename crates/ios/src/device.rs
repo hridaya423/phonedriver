@@ -36,8 +36,10 @@ use crate::simulator::{
 };
 use crate::transport::{Link, Services, Tunnel};
 
-/// How many levels of the app's accessibility tree a read asks for. React Native nests views deeper than 30.
-const SNAPSHOT_DEPTH: u32 = 100;
+/// How many levels of the app's accessibility tree a read asks for. React Native nests views deeper than 30. XCTest
+/// fails the whole read with `kAXErrorIllegalArgument` when it is asked for 63 or more and the screen is that deep
+/// (iOS 26.5 simulator); asked for 62 it returns the screen cut at 62.
+const SNAPSHOT_DEPTH: u32 = 62;
 
 /// Luma pixels per point for settle polls: one sample per 4x4 points, as architecture 4.6 measures change.
 const POLL_SCALE: f32 = 0.25;
