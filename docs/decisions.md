@@ -3564,7 +3564,7 @@ The hardware encoder takes 35 ms where the emulator's took 200 to 1,200; the str
 
 **Evidence** (win-pc, debug build, guest io avg10 0.00 to 1.91; `.context/v2/run-teach-t2-internet4.log`, `-form3.log`). Taught with console touches: `1 tap "Network & internet"`, `2 tap "Internet"`, `3 tap switch "Use Wi‑Fi"`; three replays from the launcher each `arrived at "Internet" · 5 steps` in 30.4, 31.0 and 31.9 s, and `dumpsys wifi` read disabled, enabled, disabled, enabled. The testbed form: `tap textbox "Name"`, `type {{name:Ada}} --into textbox "Name"`, `tap password "Password"`, `type secret --into password "Password"`, `tap switch "Dark theme"`; replayed with `--var name=Grace` and another password: `arrived at "Taps" · 6 steps in 5.3 s, 2 typed texts verified`, the testbed logged `Name "Grace"`, `Password "len 13"`, `dark true`. Neither password was in any of 24 files (the home, the steps file, the outputs).
 
-**Limits.** Touches are read upright only. Multi-touch protocol A and single-touch devices (`ABS_X` with `BTN_TOUCH`) are not read. A physical phone was not tried (task 4 lists what it needs). The 30 s replays of the Settings path are the same taps an agent would make; where the time goes was not looked at.
+**Limits.** Touches are read upright only. Multi-touch protocol A and single-touch devices (`ABS_X` with `BTN_TOUCH`) are not read. A physical phone was not tried; `docs/spikes/touch-capture.md` lists what it needs and how to check it. The 30 s replays of the Settings path are the same taps an agent would make; where the time goes was not looked at.
 
 ## D231. The live page teaches from its takeover and saves the flow beside where `live` runs (2026-11-29)
 

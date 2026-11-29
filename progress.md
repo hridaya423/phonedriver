@@ -4877,3 +4877,8 @@ Still owed:
 - **Red** (win-pc, the `teach` op not routed): `live::a_flow_taught_from_the_page_is_saved_from_its_takeover_clicks` failed (`the page was told nothing for 10 s`, `.context/v2/run-teach-t3-red.log`). **Green**: `-- live:: teach::` 17 passed (`-t3-green.log`).
 - **Guard** (verify-approval-guard): `teach::a_taught_tap_on_pay_is_asked_about_on_every_replay`: a taught tap on `Place order · $34.10` replayed twice with no approval is -32019 with no gesture each time, `once` taps once, the next is held again. Break: `guard_tap` passing a found element unasked failed it (`a taught Pay is held`, `-t3-guard-break.log`); restored, it passes. `-- guard:: guard_property:: teach:: live:: secret_property::` 116 passed (`-t3-guardprop.log`).
 - **Not done**: the page's button was proved over the WebSocket and not looked at in a browser; the page's teach was not run against the emulator.
+
+## 2026-11-29: `teach` task 4, what a physical Android phone needs (docs only)
+
+- **Written**: `docs/spikes/touch-capture.md`: the emulator's P11 results, the five things a phone needs (shell in group `input` with SELinux read on `input_device`, protocol B, ranges, one positioned device, upright), and the commands and expected output to prove it on the Honor. D230's limit points to it.
+- **Not done**: not run on any phone (none is this branch's).
