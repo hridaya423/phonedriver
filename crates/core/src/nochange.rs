@@ -38,6 +38,9 @@ pub enum NoChange {
     Before,
     /// Nothing was drawn after the tap or before it, yet the element list changed (decision D260).
     Undrawn,
+    /// `back` sent an edge swipe over a web view, which on an iOS 26.5 Simulator does not go back from it (decision
+    /// D260).
+    WebBack,
 }
 
 impl NoChange {
@@ -70,6 +73,7 @@ impl NoChange {
             NoChange::Undrawn => {
                 "nothing was drawn after the tap; the changes below drew nothing".into()
             }
+            NoChange::WebBack => "no change: a web view on an iOS Simulator does not go back from this swipe; tap a link on the page that leads back, or open the previous page's address".into(),
         }
     }
 }

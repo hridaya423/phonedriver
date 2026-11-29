@@ -1071,18 +1071,22 @@ impl Device for IosDevice {
         if tree.nodes.iter().any(|n| n.role == Role::Keyboard) {
             return self.hide_keyboard().await;
         }
-        match map::back_button(&tree) {
-            Some(at) => {
-                self.gesture(Gesture {
-                    fingers: vec![vec![
-                        phonedriver_core::device::TimedPoint { at, t_ms: 0 },
-                        phonedriver_core::device::TimedPoint { at, t_ms: 0 },
-                    ]],
-                })
-                .await?;
+        let press = |at| Gesture {
+            fingers: vec![vec![
+                phonedriver_core::device::TimedPoint { at, t_ms: 0 },
+                phonedriver_core::device::TimedPoint { at, t_ms: 0 },
+            ]],
+        };
+        match (map::back_button(&tree), map::page_back(&tree)) {
+            (Some(at), _) => {
+                self.gesture(press(at)).await?;
                 Ok(Some("nav-button"))
             }
-            None => {
+            (None, Some(at)) => {
+                self.gesture(press(at)).await?;
+                Ok(Some("page-back"))
+            }
+            (None, None) => {
                 self.gesture(map::back_swipe(self.screen())).await?;
                 Ok(Some("edge-swipe"))
             }

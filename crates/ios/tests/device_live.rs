@@ -403,7 +403,7 @@ fn back_taps_the_nav_bar_back_button() {
 
 #[test]
 #[ignore]
-fn back_without_a_back_button_swipes_from_the_left_edge() {
+fn back_on_a_web_page_without_its_own_back_link_swipes_and_the_page_stays() {
     let d = device();
     let udid = udid();
     testbed::launch(&udid, "web");
@@ -420,7 +420,18 @@ fn back_without_a_back_button_swipes_from_the_left_edge() {
     std::thread::sleep(Duration::from_millis(700));
     testbed::clear_log(&udid);
     assert_eq!(RT.block_on(d.back()).unwrap(), Some("edge-swipe"));
-    testbed::wait_for(&udid, "page form", |e| e["page"] == "form.html");
+    testbed::wait_for(&udid, "the swipe's lift", |e| {
+        e["ev"] == "touch" && e["phase"] == "ended"
+    });
+    std::thread::sleep(Duration::from_millis(2000));
+    let pages: Vec<Value> = testbed::read_log(&udid)
+        .into_iter()
+        .filter(|e| e.get("page").is_some())
+        .collect();
+    assert!(
+        pages.is_empty(),
+        "the web view went back from the edge swipe, which D260 says it does not on an iOS 26.5 Simulator: {pages:?}"
+    );
 }
 
 #[test]

@@ -331,6 +331,35 @@ pub fn back_button(tree: &RawTree) -> Option<Point> {
         .map(|n| n.bounds.center())
 }
 
+/// A link or button inside a web view that the page names `Back` or `Go back`, arrows aside: a page's own way back,
+/// since a web view on an iOS 26.5 Simulator does not go back from the edge swipe (decision D260).
+pub fn page_back(tree: &RawTree) -> Option<Point> {
+    let in_web_view = |mut i: usize| {
+        while let Some(p) = tree.nodes[i].parent {
+            if tree.nodes[p].role == Role::WebView {
+                return true;
+            }
+            i = p;
+        }
+        false
+    };
+    tree.nodes
+        .iter()
+        .enumerate()
+        .find(|(i, n)| {
+            matches!(n.role, Role::Link | Role::Button)
+                && n.bounds.area() > 0.0
+                && n.label.as_deref().is_some_and(|l| {
+                    let l = l
+                        .trim_matches(|c: char| !c.is_alphanumeric())
+                        .to_lowercase();
+                    l == "back" || l == "go back"
+                })
+                && in_web_view(*i)
+        })
+        .map(|(_, n)| n.bounds.center())
+}
+
 /// How to close the on-screen keyboard.
 #[derive(Debug, Clone, PartialEq)]
 pub enum HidePlan {
@@ -1059,6 +1088,28 @@ mod tests {
             gesture_request(&tap)["pointers"][0]["path"],
             json!([{"x": 200.0, "y": 180.0, "t_ms": 0}, {"x": 200.0, "y": 180.0, "t_ms": crate::touch::TAP_HOLD_MS}])
         );
+    }
+
+    #[test]
+    fn a_page_back_link_is_a_link_or_button_named_back_inside_a_web_view() {
+        let reply = json!({"app": {"bundle_id": "x", "pid": 1}, "nodes": [
+            {"p": -1, "cls": "XCUIElementTypeApplication", "b": [0, 0, 402, 874], "f": "vVe"},
+            {"p": 0, "cls": "XCUIElementTypeButton", "text": "Back", "a": ["tap"], "b": [0, 800, 60, 840], "f": "vVe"},
+            {"p": 0, "cls": "XCUIElementTypeWebView", "b": [0, 62, 402, 780], "f": "vVe"},
+            {"p": 2, "cls": "XCUIElementTypeLink", "text": "Details", "a": ["tap"], "b": [16, 100, 80, 120], "f": "vVe"},
+            {"p": 2, "cls": "XCUIElementTypeLink", "text": "\u{2039} Back", "a": ["tap"], "b": [16, 200, 80, 220], "f": "vVe"}
+        ]});
+        assert_eq!(
+            page_back(&raw_tree(&reply, SCREEN).unwrap()),
+            Some(Point { x: 48.0, y: 210.0 })
+        );
+        let none = json!({"app": {"bundle_id": "x", "pid": 1}, "nodes": [
+            {"p": -1, "cls": "XCUIElementTypeApplication", "b": [0, 0, 402, 874], "f": "vVe"},
+            {"p": 0, "cls": "XCUIElementTypeButton", "text": "Back", "a": ["tap"], "b": [0, 800, 60, 840], "f": "vVe"},
+            {"p": 0, "cls": "XCUIElementTypeWebView", "b": [0, 62, 402, 780], "f": "vVe"},
+            {"p": 2, "cls": "XCUIElementTypeLink", "text": "Backpacks", "a": ["tap"], "b": [16, 100, 80, 120], "f": "vVe"}
+        ]});
+        assert_eq!(page_back(&raw_tree(&none, SCREEN).unwrap()), None);
     }
 
     #[test]

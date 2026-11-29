@@ -618,6 +618,8 @@ It is the text a person can read on the page, in reading order, with blank lines
 
 It works for Chrome and for a web view inside an app that is a debug build (or that turned web debugging on), because it reads through the debugging socket those open. Any other app answers that it has no page that can be read. The same pages, and only they, have their requests named in replies (see "The request behind a tap"). It only reads: taps and typing still go through the screen, so the approval guard sees them. iOS has no equivalent yet. Decision D71.
 
+On an iPhone or iPad, `press back` taps the navigation bar's back button when there is one. Otherwise, on a web page, it taps the page's own link or button named `Back` or `Go back` (`via page-back`). With neither, it sends the left-edge swipe (`via edge-swipe`). On an iOS 26.5 Simulator, a web view does not go back from that swipe, nor from slower, longer, denser or held variants of it (decision D260). When the swipe over a web view changes nothing, the reply says so in one line: `ok pressed back via edge-swipe · no change: a web view on an iOS Simulator does not go back from this swipe; tap a link on the page that leads back, or open the previous page's address`. Nothing is known yet about a real iPhone.
+
 ### Reading a value
 
 `phonedriver check "Total"` reads what the screen shows for a label and touches nothing:

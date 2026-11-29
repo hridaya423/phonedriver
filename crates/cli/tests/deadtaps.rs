@@ -260,3 +260,46 @@ async fn a_tap_on_a_screen_already_changing_says_so_and_leaves_the_count_alone()
     let next = tap(&d, "B4").await;
     assert_eq!(next["untouched"]["taps"], 3, "{next}");
 }
+
+fn web_page() -> RawTree {
+    let json = r#"{"windows":[{"id":1,"type":"application","package":"com.example","bounds":[0,0,360,800],"layer":1}],"nodes":[
+        {"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"},
+        {"p":0,"w":1,"cls":"android.webkit.WebView","text":"Details","b":[0,0,360,700],"f":"vVe"},
+        {"p":1,"w":1,"cls":"android.widget.TextView","text":"A second page","b":[0,20,360,60],"f":"vVe"}]}"#;
+    RawTree::from_android_json(json, Scale { density: 1.0 }).unwrap()
+}
+
+async fn back_on(first: RawTree) -> Value {
+    let fake = Arc::new(
+        FakeDevice::new(vec![first])
+            .with_motion()
+            .with_id("sim:DEAD")
+            .with_back_via("edge-swipe"),
+    );
+    let home = tempfile::tempdir().unwrap();
+    let d = Daemon::new(
+        Arc::new(OneDevice(fake.clone())),
+        Config {
+            home: home.path().to_path_buf(),
+        },
+    );
+    started(&d, &fake).await;
+    d.call(
+        "default",
+        "act",
+        json!({"action": {"kind": "press", "key": "back"}}),
+    )
+    .await
+    .unwrap()
+}
+
+/// `back` with no back button sends an edge swipe, which a web view on an iOS 26.5 Simulator does not go back from
+/// (decision D260).
+#[tokio::test(start_paused = true)]
+async fn a_back_swipe_over_a_web_view_that_changed_nothing_says_what_to_do_instead() {
+    let r = back_on(web_page()).await;
+    assert_eq!(r["summary"], "pressed back via edge-swipe", "{r}");
+    assert_eq!(r["nochange"], json!({"reason": "web_back"}), "{r}");
+    let native = back_on(screen("Home")).await;
+    assert!(native.get("nochange").is_none(), "{native}");
+}

@@ -903,6 +903,10 @@ impl Actor {
                 } else {
                     None
                 };
+                let web = s
+                    .last
+                    .as_ref()
+                    .is_some_and(|r| r.elements.iter().any(|e| e.role == Role::WebView));
                 let started = self.begin_action();
                 let via = self.watching(press(&*device, &key)).await?;
                 let summary = match via {
@@ -910,8 +914,13 @@ impl Actor {
                     None => format!("pressed {key}"),
                 };
                 let summary = approved_summary(summary, approved);
-                self.finish(s, p.settle, cfg, started, summary, via, None)
-                    .await
+                let mut r = self
+                    .finish(s, p.settle, cfg, started, summary, via, None)
+                    .await?;
+                if web && via == Some("edge-swipe") && r.settled && !r.changed {
+                    r.nochange = Some(nochange::NoChange::WebBack);
+                }
+                Ok(r)
             }
             Action::Clear { target } => {
                 self.need(
