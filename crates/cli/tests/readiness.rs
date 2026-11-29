@@ -603,7 +603,8 @@ async fn on_a_live_tree_a_tap_does_not_read_again_the_still_screen_it_read_after
 }
 
 /// On the test iPhone a read begun after the frames of `press home` went still could still give the app that left,
-/// and the reply said `no element changed` in 4 of 10 presses.
+/// and the reply said `no element changed` in 4 of 10 presses. Here the old screen stays in the tree until 400 ms
+/// after the press, past the frames (50 to 100 ms) and past the start of the one read after them.
 #[tokio::test(start_paused = true)]
 async fn on_a_live_tree_a_read_that_still_shows_the_screen_from_before_is_read_again() {
     let fake = Arc::new(
@@ -617,16 +618,11 @@ async fn on_a_live_tree_a_read_that_still_shows_the_screen_from_before_is_read_a
         },
     );
     seen(&d).await;
-    let next = fake.clone();
-    fake.on_gesture(move |_| {
-        moving(&next, BANNER, 50, 100);
-        Some(vec![tree(&["One", "Two"]), tree(&["Three", "Four"])])
-    });
-    let (r, _) = act(
-        &d,
-        json!({"action": {"kind": "tap", "target": {"text": "Two"}}}),
-    )
-    .await;
-    let text = r["observation"]["text"].as_str().unwrap();
-    assert!(text.contains("Three"), "{r}");
+    moving(&fake, BANNER, 50, 100);
+    arrives(&fake, tree(&["Three", "Four"]), None, 400);
+    let (r, _) = act(&d, json!({"action": {"kind": "press", "key": "home"}})).await;
+    assert!(
+        r["observation"]["text"].as_str().unwrap().contains("Three"),
+        "{r}"
+    );
 }

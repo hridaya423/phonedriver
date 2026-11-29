@@ -27,6 +27,8 @@ pub struct DeviceLine {
     pub os: String,
     pub screen: Size,
     pub orientation: Orientation,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notice: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -482,6 +484,10 @@ impl Rendered {
                 d.screen.w,
                 d.screen.h
             ));
+            if let Some(notice) = &d.notice {
+                let at = lines.len() - 1;
+                lines[at].push_str(&format!(" · {}", one_line(notice)));
+            }
         }
         let mut parts = Vec::new();
         if let Some(a) = &h.app {
@@ -1018,6 +1024,7 @@ mod tests {
                 os: "Android 17".into(),
                 screen: Size { w: 360.0, h: 800.0 },
                 orientation: Orientation::Portrait,
+                notice: None,
             }),
             app: Some(AppLine {
                 id: "com.android.settings".into(),

@@ -225,6 +225,7 @@ impl<C> Quiet<C> {
 
 pub struct CoreDevice {
     info: DeviceInfo,
+    notice: Option<&'static str>,
     reader: Arc<Mutex<Reader>>,
     tree_within: Duration,
     shown: std::sync::Mutex<Shown>,
@@ -265,7 +266,17 @@ fn stream_error(what: &str, e: impl std::fmt::Display) -> Error {
     }
 }
 
+/// The line a session on this tier reads once when the tier was chosen for it (decision D261).
+pub const CHOSEN: &str =
+    "nothing installed, the experimental route: `phonedriver ios setup` installs the runner";
+
 impl CoreDevice {
+    /// Marks the tier as chosen for the person, because no runner could be had, rather than asked for.
+    pub fn chosen(mut self) -> CoreDevice {
+        self.notice = Some(CHOSEN);
+        self
+    }
+
     pub const CAPABILITIES: Capabilities = Capabilities::FRAMES
         .union(Capabilities::SCREENSHOT)
         .union(Capabilities::GESTURE)
@@ -459,6 +470,7 @@ impl CoreDevice {
             })?
             .map_err(|_| Error::DeviceGone { id: id.clone() })?;
         Ok(CoreDevice {
+            notice: None,
             info: DeviceInfo {
                 id,
                 model: model.to_string(),
@@ -887,6 +899,10 @@ impl Drop for CoreDevice {
 impl Device for CoreDevice {
     fn info(&self) -> &DeviceInfo {
         &self.info
+    }
+
+    fn notice(&self) -> Option<&'static str> {
+        self.notice
     }
 
     async fn push(&self, _app: &AppId, _payload: &str) -> Result<()> {

@@ -98,6 +98,7 @@ pub struct FakeDevice {
     log_lines: Mutex<Option<Vec<String>>>,
     log_wait_takes: Mutex<Duration>,
     tree_takes: Duration,
+    notice: Option<&'static str>,
     networks: Mutex<Vec<NetworkView>>,
     notices: Mutex<Vec<Notices>>,
     names: Mutex<Option<crate::calendar::CalendarNames>>,
@@ -182,6 +183,7 @@ impl FakeDevice {
             log_lines: Mutex::new(None),
             log_wait_takes: Mutex::new(Duration::ZERO),
             tree_takes: Duration::ZERO,
+            notice: None,
             networks: Mutex::new(Vec::new()),
             notices: Mutex::new(Vec::new()),
             names: Mutex::new(Some(english_names())),
@@ -433,6 +435,11 @@ impl FakeDevice {
         self
     }
 
+    pub fn with_notice(mut self, notice: &'static str) -> FakeDevice {
+        self.notice = Some(notice);
+        self
+    }
+
     pub fn log_wait_takes(&self, took: Duration) {
         *lock(&self.log_wait_takes) = took;
     }
@@ -573,6 +580,10 @@ impl Device for FakeDevice {
 
     fn current_screen(&self) -> Option<Size> {
         *lock(&self.display)
+    }
+
+    fn notice(&self) -> Option<&'static str> {
+        self.notice
     }
 
     async fn tree(&self) -> Result<RawTree> {

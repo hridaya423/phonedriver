@@ -5499,3 +5499,29 @@ Binary of the tree at `2537d1e7` (it has none of this evening's later fixes), CL
 - **Not shown on the phone**: a swipe, a scroll, typed text, `press back`, the refusal of a single-touch screen and the 3 s line (those two are tested from written event streams).
 - **Changelog**: the merge of `v2/teach` (8124f4db) kept both sides of three entries the claims pass had narrowed, so the older, wider wording of D231, D238 and D239 stood beside the narrowed one. The three older entries are removed; the two `teach` entries are worded from the run above. `.context/v2/resolve-appends.sh` now refuses a changelog with two entries of one title.
 
+## 2026-11-29: `iphone4` round 3, task 1: a fake-device test for D257's stale-read exception
+
+- **Why the old test passed either way**: it tapped, and a tap whose reply would say `no element changed` reads the tree once more (D222), which found the new screen. The phone's failures were `press home`, which has no such read.
+- **Test**: `readiness::on_a_live_tree_a_read_that_still_shows_the_screen_from_before_is_read_again` now presses home on a live-tree fake (reads take 350 ms and show the tree as it was when they began) whose old tree stays until 400 ms after the press, frames from 50 to 100 ms.
+- **Red** (mini, the exception taken out in the build tree with `sed`, `run-iphone4-r3-stale-red.log`): `... is_read_again ... FAILED`. **Green** after a sync put it back (`-stale-green.log`): `readiness::` 19 passed.
+
+## 2026-11-29: `iphone4` round 3, task 2: the tier chosen for a person says so (D261)
+
+- **Before**: only `devices` (tier column `coredevice`) and `doctor` said which tier; no reply did.
+- **Changed**: `Device::notice` (default none), `DeviceLine::notice` rendered at the end of the device line; `CoreDevice::chosen` where `daemon/ios.rs` picks the tier with no `PHONEDRIVER_IOS_TIER`; the scope and stop layers pass it on; the fake's `with_notice`.
+- **Red** (`run-iphone4-r3-first.log`): `daemon::a_tier_chosen_...` `left: "device fake:1 · ... · portrait"` (the layers dropped it). **Green** (`run-iphone4-r3-green.log`): `readiness:: daemon::a_tier_chosen app_scope:: stop::` 59 passed; lib `scope stop` 9 passed.
+- **Live** (`run-iphone4-r3-notice.log`): daemon from an empty `HOME` (`security find-identity -v -p codesigning` there: `0 valid identities found`), no tier variable: first `snapshot` line `device ios:… · iPhone14,3 · iOS 27 · 375x812pt · portrait · nothing installed, the experimental route: \`phonedriver ios setup\` installs the runner`; the second call in the session had no device line. Asked with `PHONEDRIVER_IOS_TIER=coredevice`: the line ends at `portrait`. 18 tokens (o200k).
+- This is also checklist step 14 on a Mac account with no certificate, as far as `snapshot` goes: the tier was taken without the variable. `devices` was not run.
+
+## 2026-11-29: `iphone4` round 3, task 3: `type --into` in Settings' search on the no-install tier (D262)
+
+- **Cause, traced on the test iPhone (13 Pro Max, iOS 27.0.1)**: the empty search field reads value `Search` with placeholder `Search`, so `--into` deleted 6 characters. (1) The backspace had no key on this tier: the US-layout error. (2) The caret tap 4 points inside the right edge hit Dictate: dictation started and the paste did not land. A tap in the field's middle then a paste: `ok typed into @e13 · verified`.
+- **Changed**: `rax::nodes` drops a text field's value equal to its placeholder; `act::end_of_text` stops the caret tap 4 points left of where a control in the field's right half takes touches (22 points from its center); `touch::char_usage` maps `\u{8}` to Backspace.
+- **Red** (`run-iphone4-r3-first.log`, `-caret-red.log`, `-placeholder-red.log`): `left: None right: Some((42, false))`; `Point { x: 311.0, y: 130.0 }`; `left: (Some(String("Search")), String("Search"))`. **Green** (`-green.log`, `-caret-green.log`, `-placeholder-green.log`): `type_into` and the caret test 5 passed; `phonedriver-ios --lib rax:: touch::` 28 passed.
+- **Live** (`run-iphone4-r3-type-live.log`, screenshots looked at): taps at x 343 and 310 started dictation, 297 did not. New build: `searchbox hint "Search"`; `type wifi --into @e10` → `verified`, `"wifi" focused`; `type bluetooth --into @e10` → `verified`; `--mode keys` → `NOT verified: @e10 shows "Wifi"` (iOS capitalized it; the reply says so). Clipboard empty before and after; search closed; phone on the home screen.
+
+## 2026-11-29: `iphone4` round 3, task 4: the long no-install session, stopped before it began
+
+- **Not run.** Before the first timed call the no-install tier could not read the Testbed on the test iPhone (13 Pro Max, iOS 27.0.1): from 21:45:49 to 21:53:22 every read of it took about 7 s (`tree` 7016 to 7104 ms in the trace) and fell back to OCR, on its List tab and its Taps tab, after the 30 s rest, with a fresh daemon, and with the Testbed's process ended and launched again. Settings read in 342 ms in the middle of it, `devicectl device info processes` answered in 1 to 2 s throughout, and the runner tier read the Testbed at 21:53:10. So the developer services did not go silent (not F11 as the release audit defines it); the accessibility service stopped answering for one app on this route. Cause not known.
+- One `press home` at 21:53:4x answered `device … disconnected`; a fresh daemon pressed it at 21:53:48. Phone left on its home screen, daemon stopped, clipboard empty as before.
+- **Gates** (round 3, on the mini): `cargo test --locked --no-fail-fast -p phonedriver -p phonedriver-ios -p phonedriver-core`: 931, 307, 274, 215, 7, 5 passed, 0 failed (`run-iphone4-r3-gate-test.log`); `cargo clippy --locked --workspace --all-targets -- -D warnings` clean; `cargo fmt --all --check` clean (`run-iphone4-r3-gate-lint.log`).

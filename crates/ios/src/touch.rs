@@ -110,6 +110,7 @@ pub fn char_usage(c: char) -> Option<(u16, bool)> {
         ')' => (0x27, true),
         '\n' => (0x28, false),
         '\t' => (0x2B, false),
+        '\u{8}' => (0x2A, false),
         ' ' => (0x2C, false),
         '-' => (0x2D, false),
         '_' => (0x2D, true),
@@ -142,6 +143,14 @@ mod tests {
     use phonedriver_core::device::TimedPoint;
 
     use super::*;
+
+    #[test]
+    fn the_backspace_that_empties_a_field_before_typing_has_a_key() {
+        assert_eq!(
+            char_usage('\u{8}'),
+            Some((key_usage(Key::Backspace), false))
+        );
+    }
 
     const SCREEN: &Display = &Display {
         panel: (1000, 2000),

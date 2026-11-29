@@ -1117,7 +1117,7 @@ impl Actor {
                 if let Some(at) = tap_at {
                     let at = match (&field, wipe && !can_set) {
                         (Some(f), true) => Point {
-                            x: f.bounds.x + f.bounds.w - 4.0,
+                            x: end_of_text(f, s.last.as_ref()),
                             y: at.y,
                         },
                         _ => at,
@@ -1815,6 +1815,22 @@ impl Actor {
             now = next;
         }
     }
+}
+
+/// Where a tap puts the caret after a field's text: 4 points inside its right edge, or 4 points left of where the
+/// first element drawn in the field's right half takes touches. On iOS a control takes them 22 points out from its
+/// center (Apple's 44-point target), past what it draws: Settings' search on iOS 27 draws Dictate 17 points wide at
+/// its right edge, and taps 11 points right of it and 4 points left of it started dictation (decision D262).
+fn end_of_text(field: &Element, now: Option<&Rendered>) -> f32 {
+    let middle = field.bounds.center().x;
+    now.into_iter()
+        .flat_map(|n| &n.elements)
+        .filter(|e| {
+            e.r#ref != field.r#ref && e.bounds.x > middle && field.bounds.contains(e.bounds)
+        })
+        .map(|e| e.bounds.x.min(e.bounds.center().x - 22.0))
+        .fold(field.bounds.x + field.bounds.w, f32::min)
+        - 4.0
 }
 
 /// Where the first finger of `g` went down and came up.

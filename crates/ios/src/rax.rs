@@ -664,11 +664,13 @@ pub fn nodes(walked: &Walked, screen: Size, skip_status_bar: bool) -> Vec<Value>
             "b": [x, y, x + w, y + h],
             "f": flags,
         });
+        let hint = text_of(a.get(PLACEHOLDER));
+        let value = value.filter(|v| !(text_entry && hint.as_ref() == Some(v)));
         for (key, text) in [
             ("text", r.label.clone()),
             ("id", id),
             ("sd", value),
-            ("hint", text_of(a.get(PLACEHOLDER))),
+            ("hint", hint),
         ] {
             if let Some(text) = text {
                 n[key] = text.into();
@@ -1215,7 +1217,8 @@ mod tests {
     }
 
     #[test]
-    fn a_value_comes_from_its_description_then_itself_then_the_identifier() {
+    fn a_value_comes_from_its_description_then_itself_then_the_identifier_and_a_placeholder_is_none()
+     {
         let made = nodes(
             &walked(vec![
                 (APP, None, vec![(61, Sent::Int(2))]),
@@ -1241,6 +1244,15 @@ mod tests {
                     Some(0),
                     vec![(61, Sent::Int(33)), (53, Sent::Int(1))],
                 ),
+                (
+                    el(5),
+                    Some(0),
+                    vec![
+                        (61, Sent::Int(45)),
+                        (53, text("Search")),
+                        (42, text("Search")),
+                    ],
+                ),
             ]),
             SCREEN,
             false,
@@ -1251,6 +1263,11 @@ mod tests {
             (&json!("StandardInputView"), &json!("144"))
         );
         assert_eq!(made[3]["sd"], "1");
+        assert_eq!(
+            (made[4].get("sd"), &made[4]["hint"]),
+            (None, &json!("Search")),
+            "an empty field reports its placeholder as its value too (Settings' search, iOS 27)"
+        );
     }
 
     #[test]

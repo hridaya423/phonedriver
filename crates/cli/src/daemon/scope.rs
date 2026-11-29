@@ -139,6 +139,10 @@ impl Device for ScopedDevice {
         self.inner.hidden_display()
     }
 
+    fn notice(&self) -> Option<&'static str> {
+        self.inner.notice()
+    }
+
     async fn tree(&self) -> Result<RawTree> {
         self.seen().await
     }
