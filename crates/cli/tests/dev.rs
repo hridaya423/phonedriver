@@ -384,3 +384,254 @@ async fn dev_leaves_out_the_install_a_path_was_saved_after() {
     assert_eq!(code, Some(1), "{shown}");
     assert!(shown.contains("step 2 of 3 (tap \"Cart\")"), "{shown}");
 }
+
+/// A build script that copies `src/version.txt` to `app.apk`, and fails with an error line when the source says
+/// `broken`.
+fn build_script(folder: &Path) -> PathBuf {
+    std::fs::create_dir_all(folder.join("src")).unwrap();
+    std::fs::write(folder.join("src/version.txt"), "1").unwrap();
+    std::fs::write(folder.join(".gitignore"), "app.apk\n").unwrap();
+    let git = std::process::Command::new("git")
+        .args(["init", "-q"])
+        .current_dir(folder)
+        .status()
+        .unwrap();
+    assert!(git.success());
+    if cfg!(windows) {
+        let script = folder.join("build.bat");
+        std::fs::write(
+            &script,
+            "@echo off\r\nfindstr /c:broken src\\version.txt >nul && (echo compiling Cart.kt & echo error: Cart.kt:88: unresolved reference: total 1>&2 & exit /b 1)\r\ncopy /y src\\version.txt app.apk >nul\r\n",
+        )
+        .unwrap();
+        script
+    } else {
+        let script = folder.join("build.sh");
+        std::fs::write(
+            &script,
+            "#!/bin/sh\nif grep -q broken src/version.txt; then echo compiling Cart.kt; echo 'error: Cart.kt:88: unresolved reference: total' >&2; exit 1; fi\ncp src/version.txt app.apk\n",
+        )
+        .unwrap();
+        #[cfg(unix)]
+        {
+            let mut perms = std::fs::metadata(&script).unwrap().permissions();
+            std::os::unix::fs::PermissionsExt::set_mode(&mut perms, 0o755);
+            std::fs::set_permissions(&script, perms).unwrap();
+        }
+        script
+    }
+}
+
+/// Decision D237. Given the build command after `--`, `dev` watches the folder it runs in, as git sees it, builds on
+/// each change and goes on when the build works; a build that fails prints its last lines and installs nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn dev_with_a_build_command_builds_on_each_change_and_prints_a_failed_build() {
+    let shop = shop();
+    let (home, socket) = served(shop.fake.clone()).await;
+    let folder = project();
+    let at = folder.path().to_path_buf();
+    std::fs::remove_file(at.join("app.apk")).unwrap();
+    let script = build_script(&at);
+    let mut c = phonedriver(&at, &home, &socket);
+    c.args(["dev", "app.apk", "--path", "checkout", "--"])
+        .arg(&script)
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::inherit());
+    let mut child = c.spawn().unwrap();
+    let out = std::io::BufReader::new(child.stdout.take().unwrap());
+    let (tx, lines) = mpsc::channel();
+    std::thread::spawn(move || {
+        for line in out.lines().map_while(Result::ok) {
+            let _ = tx.send(line);
+        }
+    });
+    let dev = Watching { child, lines };
+
+    let first = tokio::task::block_in_place(|| dev.until("replayed checkout"));
+    let line = first
+        .iter()
+        .find(|l| l.contains("replayed checkout"))
+        .unwrap();
+    assert!(line.contains(" built ("), "{first:#?}");
+    assert_eq!(installs(&shop.fake), 1);
+
+    *shop.checkout.lock().unwrap() = vec!["Place order"];
+    std::fs::write(at.join("src/version.txt"), "2").unwrap();
+    let second = tokio::task::block_in_place(|| dev.until("replayed checkout"));
+    assert!(
+        second.iter().any(|l| l.contains("\"Place order\"")),
+        "{second:#?}"
+    );
+    assert_eq!(installs(&shop.fake), 2);
+
+    std::fs::write(at.join("src/version.txt"), "broken").unwrap();
+    let third = tokio::task::block_in_place(|| dev.until("build failed"));
+    assert!(
+        third
+            .iter()
+            .any(|l| l == "  error: Cart.kt:88: unresolved reference: total"),
+        "{third:#?}"
+    );
+    assert_eq!(installs(&shop.fake), 2, "a failed build installs nothing");
+
+    std::fs::write(at.join("src/version.txt"), "3").unwrap();
+    tokio::task::block_in_place(|| dev.until("replayed checkout"));
+    assert_eq!(installs(&shop.fake), 3);
+}
+
+/// `--json` gives a round's facts as data, one object a line.
+#[tokio::test(flavor = "multi_thread")]
+async fn dev_json_gives_each_round_as_one_object() {
+    let shop = shop();
+    let (home, socket) = served(shop.fake.clone()).await;
+    let folder = project();
+    let run = |json: bool| {
+        let mut c = phonedriver(folder.path(), &home, &socket);
+        c.args(["dev", "app.apk", "--path", "checkout", "--once"]);
+        if json {
+            c.arg("--json");
+        }
+        c
+    };
+    let out = run(false).output().unwrap();
+    assert!(out.status.success());
+    *shop.checkout.lock().unwrap() = vec!["Place order"];
+    let mut c = run(true);
+    let out = tokio::task::spawn_blocking(move || c.output().unwrap())
+        .await
+        .unwrap();
+    assert!(out.status.success());
+    let text = String::from_utf8_lossy(&out.stdout);
+    let round: serde_json::Value = serde_json::from_str(text.trim()).unwrap();
+    assert_eq!(round["arrived"], true, "{round}");
+    assert_eq!(round["path"], "checkout", "{round}");
+    assert!(round["installed_ms"].is_u64(), "{round}");
+    assert!(round["path_ms"].is_u64(), "{round}");
+    let changes = round["changes"].as_array().unwrap();
+    assert!(
+        changes
+            .iter()
+            .any(|c| c.as_str().unwrap().contains("\"Place order\"")),
+        "{round}"
+    );
+
+    shop.fake.answer_logs(LogReply {
+        text: String::new(),
+        crash: Some(
+            "java.lang.IllegalStateException: boom at com.example.Cart.onPay(Cart.kt:12)".into(),
+        ),
+    });
+    let mut c = run(true);
+    let out = tokio::task::spawn_blocking(move || c.output().unwrap())
+        .await
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let round: serde_json::Value =
+        serde_json::from_str(String::from_utf8_lossy(&out.stdout).trim()).unwrap();
+    assert_eq!(round["arrived"], false, "{round}");
+    assert_eq!(round["crashed"]["step"], 1, "{round}");
+    assert_eq!(
+        round["crashed"]["what"],
+        "java.lang.IllegalStateException: boom at com.example.Cart.onPay(Cart.kt:12)",
+        "{round}"
+    );
+}
+
+/// Decision D160 in the loop: a checkpoint of the app's data saved under the path's name is put back after each
+/// install, so the path starts from that state (signed in, a cart filled) instead of making it again, and the line
+/// says so.
+#[tokio::test(flavor = "multi_thread")]
+async fn dev_rewinds_to_the_checkpoint_named_as_the_path_and_says_so() {
+    let shop = shop();
+    shop.fake.set_app_data(b"signed in, 2 in the cart");
+    let (home, socket) = served(shop.fake.clone()).await;
+    let folder = project();
+    let mut c = phonedriver(folder.path(), &home, &socket);
+    c.args(["launch", "com.example"]);
+    assert!(c.output().unwrap().status.success());
+    let mut c = phonedriver(folder.path(), &home, &socket);
+    c.args(["checkpoint", "checkout", "--app", "com.example"]);
+    let out = c.output().unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    shop.fake.set_app_data(b"signed out");
+
+    std::fs::write(
+        folder.path().join("paths/com.example/checkout.steps"),
+        format!(
+            "{}\n{TO_CHECKOUT}",
+            r#"{"method":"act","params":{"action":{"kind":"launch","app":"com.example","restart":true}},"summary":"restarted Shop"}"#
+        ),
+    )
+    .unwrap();
+    let (code, shown) = once(folder.path(), &home, &socket).await;
+    assert_eq!(code, Some(0), "{shown}");
+    assert!(
+        shown.contains(" · rewound to \"checkout\" (") && shown.contains("replayed checkout"),
+        "{shown}"
+    );
+    let calls = shop.fake.calls();
+    let restored = calls
+        .iter()
+        .position(|c| matches!(c, Call::DataRestore(_)))
+        .unwrap();
+    let starts = calls[restored..]
+        .iter()
+        .filter(|c| matches!(c, Call::Launch(_) | Call::Relaunch(_)))
+        .count();
+    assert_eq!(
+        starts, 1,
+        "the rewind started the app; the path's own launch is not run again: {calls:?}"
+    );
+    assert_eq!(shop.fake.app_data(), b"signed in, 2 in the cart");
+    let calls = shop.fake.calls();
+    let installed = calls
+        .iter()
+        .position(|c| matches!(c, Call::Install(_)))
+        .unwrap();
+    let restored = calls
+        .iter()
+        .position(|c| matches!(c, Call::DataRestore(_)))
+        .unwrap();
+    assert!(installed < restored, "{calls:?}");
+}
+
+/// A watch starts with the screen's header even when an earlier round, of `--once` or of another watch, left a
+/// screen to compare with: what changed since then is not what the person starting it asked to see.
+#[tokio::test(flavor = "multi_thread")]
+async fn dev_watching_starts_with_the_screens_header_after_an_earlier_round() {
+    let shop = shop();
+    let (home, socket) = served(shop.fake.clone()).await;
+    let folder = project();
+    let (code, shown) = once(folder.path(), &home, &socket).await;
+    assert_eq!(code, Some(0), "{shown}");
+    *shop.checkout.lock().unwrap() = vec!["Place order"];
+
+    let mut c = phonedriver(folder.path(), &home, &socket);
+    c.args(["dev", "app.apk", "--path", "checkout"])
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::inherit());
+    let mut child = c.spawn().unwrap();
+    let out = std::io::BufReader::new(child.stdout.take().unwrap());
+    let (tx, lines) = mpsc::channel();
+    std::thread::spawn(move || {
+        for line in out.lines().map_while(Result::ok) {
+            let _ = tx.send(line);
+        }
+    });
+    let dev = Watching { child, lines };
+    let first = tokio::task::block_in_place(|| dev.until("replayed checkout"));
+    let at = first
+        .iter()
+        .position(|l| l.contains("replayed checkout"))
+        .unwrap();
+    assert_eq!(
+        first.get(at + 1).map(String::as_str),
+        Some("  app com.example (Shop)"),
+        "{first:#?}"
+    );
+    assert_eq!(first.len(), at + 2, "{first:#?}");
+}

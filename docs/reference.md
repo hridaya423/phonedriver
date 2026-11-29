@@ -840,7 +840,24 @@ A build is taken once the file (an `.apk`, or a Simulator `.app` folder) has sto
 
 A path saved right after `apps install` starts with that install; `dev` installs each build itself and starts after it. On a screen with no heading, check the landmark `save` chose (the last line of the file): it may be a tab or a button that every screen has.
 
-`--once` does one round and exits: 0 when the path arrived, 1 when it did not. A coding agent runs it after its own build.
+Give the build command after `--` and `dev` watches your sources instead, as git sees them (`.gitignore` applies), and builds on each change:
+
+```console
+$ phonedriver dev app/build/outputs/apk/debug/app-debug.apk --path checkout -- ./gradlew assembleDebug
+watching this folder, building with `./gradlew assembleDebug` · path checkout (4 steps)
+15:00:35 built (12.7 s) installed (1.5 s) · replayed checkout (2.2 s)
+  - switch "Dark theme" off
+  + switch "Dark mode" off
+15:02:21 build failed (exit 1, 2.1 s)
+  ...
+  C:\shop\app\src\main\java\com\example\shop\Cart.java:95: error: ';' expected
+```
+
+A failed build prints its last 12 lines and installs nothing.
+
+To skip signing in on every round, save the path from the screen the app opens on when signed in, and save the app's data under the path's name: `phonedriver checkpoint checkout --app com.example.shop`. `dev` then puts that data back after each install (`rewound to "checkout" (0.6 s)`) and goes down the path from there. A checkpoint of a whole emulator is not used, since it holds the old build.
+
+`--once` does one round and exits: 0 when the path arrived, 1 when it did not. A coding agent runs it after its own build: `./gradlew assembleDebug && phonedriver dev app-debug.apk --path checkout --once`. `--json` prints each round as one object: `arrived`, `installed_ms`, `path_ms`, and `changes`, `crashed`, `stopped` or `build_failed`.
 
 #### Variables in a saved run
 

@@ -605,6 +605,11 @@ pub(crate) enum Verb {
         /// A value for a blank of the path, as `replay --var`.
         #[arg(long = "var", value_name = "NAME=VALUE", value_parser = parse_var)]
         vars: Vec<(String, String)>,
+        /// The build command, after `--`: `dev app-debug.apk --path checkout -- ./gradlew assembleDebug`. With it,
+        /// `dev` watches the files git lists in this folder and runs the command on each change; a build that
+        /// fails prints its last lines and installs nothing.
+        #[arg(last = true, value_name = "BUILD")]
+        build: Vec<String>,
     },
     /// Record the screen to an MP4 file (Android and the iOS Simulator): `record start`, the actions to show, then `record stop`, which
     /// prints the file and, beside it, a `.steps.jsonl` file of the actions done meanwhile with their times.
@@ -1018,6 +1023,7 @@ pub fn run(cli: Cli) -> ExitCode {
                 path,
                 once,
                 vars,
+                build,
             } = verb
             {
                 let dev = crate::dev::Dev {
@@ -1025,6 +1031,7 @@ pub fn run(cli: Cli) -> ExitCode {
                     path,
                     once,
                     vars,
+                    build,
                 };
                 return rt.block_on(dev.run(&cli.session, &globals));
             }
