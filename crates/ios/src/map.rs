@@ -286,11 +286,21 @@ pub fn hid_reaches(path: &[TimedPoint], screen: Size) -> bool {
     !path.is_empty() && screen.w < screen.h
 }
 
+/// A path whose points all share one time is a tap, and its lift is moved to [`crate::touch::TAP_HOLD_MS`]: XCTest
+/// then lifts about 8 ms after the press, and a SwiftUI `Toggle` took 3 of 7 such taps (iPhone 13 Pro Max,
+/// iOS 27.0.1).
 pub fn gesture_request(g: &Gesture) -> Value {
     let pointers: Vec<Value> = g
         .fingers
         .iter()
-        .map(|path| json!({"path": for_xctest(path)}))
+        .map(|path| {
+            let mut points = for_xctest(path);
+            if points.len() > 1 && path.iter().all(|p| p.t_ms == path[0].t_ms) {
+                let last = points.len() - 1;
+                points[last]["t_ms"] = json!(path[0].t_ms + crate::touch::TAP_HOLD_MS);
+            }
+            json!({"path": points})
+        })
         .collect();
     json!({"op": "gesture", "pointers": pointers})
 }
@@ -955,6 +965,30 @@ mod tests {
     }
 
     #[test]
+    fn a_tap_holds_the_finger_down_long_enough_for_a_switch_to_take_it() {
+        let at = |t_ms| TimedPoint {
+            at: Point { x: 313.7, y: 160.0 },
+            t_ms,
+        };
+        let request = gesture_request(&Gesture {
+            fingers: vec![vec![at(0), at(0)], vec![at(80), at(80)]],
+        });
+        let lifts: Vec<&Value> = request["pointers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| &p["path"][1]["t_ms"])
+            .collect();
+        assert_eq!(
+            lifts,
+            [
+                &json!(crate::touch::TAP_HOLD_MS),
+                &json!(80 + crate::touch::TAP_HOLD_MS)
+            ]
+        );
+    }
+
+    #[test]
     fn a_scroll_goes_to_xctest_as_one_straight_move_and_a_still_hold_that_wiggles() {
         let area = phonedriver_core::geometry::Rect {
             x: 0.0,
@@ -985,7 +1019,7 @@ mod tests {
         };
         assert_eq!(
             gesture_request(&tap)["pointers"][0]["path"],
-            json!([{"x": 200.0, "y": 180.0, "t_ms": 0}, {"x": 200.0, "y": 180.0, "t_ms": 0}])
+            json!([{"x": 200.0, "y": 180.0, "t_ms": 0}, {"x": 200.0, "y": 180.0, "t_ms": crate::touch::TAP_HOLD_MS}])
         );
     }
 
