@@ -111,11 +111,11 @@ impl Failure {
         Some(format!("{heading}:\n{text}"))
     }
 
-    /// `needs_user` is 3, `device_gone` and `no_device` are 4, `needs_approval` is 5, everything else is 1.
+    /// `needs_user` and `user_stopped` are 3, `device_gone` and `no_device` are 4, `needs_approval` is 5, everything else is 1.
     pub fn exit_code(&self) -> u8 {
         match self {
             Failure::Rpc(e) => match e.code {
-                -32005 => 3,
+                -32005 | -32031 => 3,
                 -32019 => 5,
                 -32003 | -32001 => 4,
                 _ => 1,

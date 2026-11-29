@@ -25,8 +25,9 @@ impl Actor {
         let mut cold = false;
         for (i, raw) in p.steps.iter().enumerate() {
             let step = Step::parse(raw).map_err(|_| unreachable_state())?;
-            let result = match step {
-                Step::Act(action) => {
+            let result = match (self.stops.check(&self.id), step) {
+                (Err(stopped), _) => Err(stopped),
+                (Ok(()), Step::Act(action)) => {
                     let next = p
                         .steps
                         .get(i + 1)
@@ -77,11 +78,14 @@ impl Actor {
                     }
                     acted
                 }
-                Step::Check(check) => self.check(s, check).await,
-                Step::Wait {
-                    condition,
-                    timeout_ms,
-                } => {
+                (Ok(()), Step::Check(check)) => self.check(s, check).await,
+                (
+                    Ok(()),
+                    Step::Wait {
+                        condition,
+                        timeout_ms,
+                    },
+                ) => {
                     self.wait(
                         s,
                         WaitParams {

@@ -3,10 +3,19 @@ package dev.phonedriver.agent;
 import org.json.JSONObject;
 
 final class Ops {
+    private static final java.util.Set<String> ACTS = new java.util.HashSet<>(java.util.Arrays.asList(
+            "gesture", "key", "text", "clipboard_set", "launch", "open_url", "notifications", "shell", "wake"));
+
     static JSONObject run(JSONObject q) throws Exception {
         String op = q.getString("op");
         JSONObject r = new JSONObject();
+        if (ACTS.contains(op)) {
+            Stop.refuseIfStopped();
+        }
         switch (op) {
+            case "resume":
+                Stop.resume();
+                return r;
             case "tree":
                 return Accessibility.tree();
             case "gesture":

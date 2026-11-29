@@ -117,7 +117,11 @@ impl Actor {
         let mut stopped = None;
         let mut orders = Standing::of(&p, false, None)?;
         for (i, f) in fields.iter().enumerate() {
-            match Box::pin(self.set_field(s, &p, f)).await {
+            let attempt = match self.stops.check(&self.id) {
+                Ok(()) => Box::pin(self.set_field(s, &p, f)).await,
+                Err(e) => Err(e),
+            };
+            match attempt {
                 Ok((mut field, acted, at)) => {
                     set_refs.extend(at);
                     let toggled = acted.is_some() && matches!(f.value.as_str(), "on" | "off");

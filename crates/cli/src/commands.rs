@@ -52,7 +52,7 @@ Exit codes:
   0  done
   1  the command failed (the message says why)
   2  the command line is wrong
-  3  a person must act on the device (unlock, trust, allow); the message says what
+  3  a person must act on the device (unlock, trust, allow, or resume an agent they stopped); the message says what
   4  no device matches, or it was disconnected
   5  the action spends money or cannot be undone and the human has not approved it; ask them, then add --autonomous
 
@@ -145,6 +145,17 @@ const UNUSED_GLOBALS: &[(&str, &[&str])] = &[
     ("clipboard", &["no_settle", "timeout", "expect_change"]),
     ("files", &["no_settle", "timeout", "expect_change"]),
     ("release", &["no_settle", "timeout", "expect_change"]),
+    (
+        "resume",
+        &[
+            "session",
+            "no_settle",
+            "timeout",
+            "expect_change",
+            "share",
+            "display",
+        ],
+    ),
     ("daemon", ALL_GLOBALS),
     ("doctor", ALL_GLOBALS),
     ("pair", ALL_GLOBALS),
@@ -815,6 +826,9 @@ pub(crate) enum Verb {
     },
     /// Give up this session's lease on the device.
     Release,
+    /// Let the agent use the device again after the person stopped it (Volume Down twice on the phone, or Stop on the
+    /// live page). Only a person at a terminal can run it.
+    Resume,
     /// Run the daemon in the foreground or detached; `daemon stop` ends the running one.
     Daemon {
         #[command(subcommand)]
@@ -1306,6 +1320,13 @@ async fn execute(
     session: &str,
     g: &Globals,
 ) -> Result<String, Failure> {
+    if matches!(verb, Verb::Resume)
+        && !(std::io::stdin().is_terminal() && std::io::stderr().is_terminal())
+    {
+        return Err(Failure::Local(
+            "only the person resumes a stopped agent, and this command has no terminal: they run `phonedriver resume` in a terminal of their own, or press Resume on the live page".into(),
+        ));
+    }
     let mut client = Client::connect(session.to_string()).await?;
     let out = execute_with(&mut client, verb, secret, g).await?;
     if g.json {
@@ -2035,6 +2056,24 @@ pub(crate) async fn execute_with(
                     "released\nsettings phonedriver changed and has not put back: {}\n`setting restore` writes them back; leave them when the change was the task",
                     left.join(", ")
                 )
+            })
+        }
+        Verb::Resume => {
+            let r = client.call("resume", with(json!({}))).await?;
+            if g.json {
+                return Ok(r.to_string());
+            }
+            let device = r["device"].as_str().unwrap_or_default();
+            Ok(if r["resumed"] == true {
+                let at = r["at"].as_str().unwrap_or_default();
+                let place = if r["on"] == "page" {
+                    "on the live page"
+                } else {
+                    "on the phone"
+                };
+                format!("resumed {device}: the agent may use it again (stopped {place} at {at})")
+            } else {
+                format!("nothing to resume: {device} was not stopped")
             })
         }
         #[cfg(feature = "android")]
@@ -2902,6 +2941,7 @@ fn device_table(result: &Value) -> String {
         return NO_DEVICES.into();
     }
     let any_hidden = devices.iter().any(|d| d.hidden_display.is_some());
+    let by_hand = devices.iter().any(|d| crate::daemon::stop::by_hand(&d.id));
     let mut head = vec!["ID", "MODEL", "OS", "TIER", "LEASE"];
     if any_hidden {
         head.push("DISPLAY");
@@ -2913,10 +2953,18 @@ fn device_table(result: &Value) -> String {
             d.model,
             if d.os.is_empty() { "-".into() } else { d.os },
             d.tier,
-            match (d.leased_by, d.lease_idle_s) {
-                (Some(by), Some(idle)) => format!("{by} (idle {})", span(idle)),
-                (Some(by), None) => by,
-                (None, _) => "-".into(),
+            match (&d.stopped, d.leased_by, d.lease_idle_s) {
+                (Some(s), _, _) => match s.on {
+                    phonedriver_core::error::StoppedOn::Phone => {
+                        format!("stopped on the phone at {}", s.at)
+                    }
+                    phonedriver_core::error::StoppedOn::Page => {
+                        format!("stopped on the live page at {}", s.at)
+                    }
+                },
+                (None, Some(by), Some(idle)) => format!("{by} (idle {})", span(idle)),
+                (None, Some(by), None) => by,
+                (None, None, _) => "-".into(),
             },
         ];
         if any_hidden {
@@ -2927,7 +2975,12 @@ fn device_table(result: &Value) -> String {
         }
         rows.push(row);
     }
-    table(&rows)
+    let shown = table(&rows);
+    if by_hand {
+        format!("{shown}\n{}", crate::daemon::stop::ON_THE_PHONE)
+    } else {
+        shown
+    }
 }
 
 fn table(rows: &[Vec<String>]) -> String {
@@ -4770,6 +4823,33 @@ fn run_daemon(trace: TraceOptions) -> ExitCode {
 #[cfg(test)]
 mod tests {
     use serde_json::json;
+
+    #[test]
+    fn devices_say_a_phone_is_stopped_and_that_its_keys_stop_the_agent() {
+        let entry = |id: &str, stopped: serde_json::Value| {
+            json!({"id": id, "model": "X8", "os": "Android API 33", "tier": "agent", "capabilities": "TREE",
+                   "leased_by": null, "stopped": stopped})
+        };
+        let phone = super::device_table(&json!([entry(
+            "android:AS6N6R2223005087",
+            json!({"on": "phone", "at": "14:02:07"})
+        )]));
+        assert!(
+            phone.contains("stopped on the phone at 14:02:07"),
+            "{phone}"
+        );
+        assert!(
+            phone.ends_with(
+                "\nVolume Down twice on a phone stops the agent; `phonedriver resume` lets it go on"
+            ),
+            "{phone}"
+        );
+        let emulator = super::device_table(&json!([entry(
+            "android:emulator-5554",
+            serde_json::Value::Null
+        )]));
+        assert!(!emulator.contains("Volume Down"), "{emulator}");
+    }
 
     fn burn(depth: u32) -> u32 {
         let block = std::hint::black_box([depth as u8; 64 * 1024]);

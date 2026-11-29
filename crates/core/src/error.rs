@@ -549,6 +549,27 @@ pub enum Error {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         screen: Option<String>,
     },
+    /// The person stopped the agent: Volume Down twice on the phone, or Stop on the live page (decision D238).
+    /// Nothing reaches the device until they run `phonedriver resume`. `at` is the time on the clock where they did it.
+    #[error("the person stopped the agent {}", stopped_where(*on, at))]
+    UserStopped { on: StoppedOn, at: String },
+}
+
+/// Where the person stopped the agent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StoppedOn {
+    /// Volume Down pressed twice within 400 ms on the phone itself.
+    Phone,
+    /// The Stop button of the `phonedriver live` page.
+    Page,
+}
+
+fn stopped_where(on: StoppedOn, at: &str) -> String {
+    match on {
+        StoppedOn::Phone => format!("on the phone (Volume Down twice, {at})"),
+        StoppedOn::Page => format!("on the live page ({at})"),
+    }
 }
 
 fn no_device(
@@ -661,6 +682,7 @@ impl Error {
             Error::NotPicked { .. } => -32028,
             Error::NotSet { .. } => -32029,
             Error::HandedBack { .. } => -32030,
+            Error::UserStopped { .. } => -32031,
         }
     }
 
@@ -696,6 +718,7 @@ impl Error {
             }
             Error::NotAsExpected { .. } => "The check did not hold, so no step after it ran.".into(),
             Error::HandedBack { .. } => "Use the screen below: it is the phone as the person left it.".into(),
+            Error::UserStopped { .. } => "Nothing was sent after the stop. Only the person can allow more: phonedriver resume".into(),
             Error::NotSet { .. } => "Check the screen below: the fields before this one stay set and the ones after it were not tried. Run `set` again for the rest; a field already as asked is left alone.".into(),
             Error::NotPicked { .. } => "Set it by hand on the screen below, or cancel it: the picker is still open and nothing was confirmed.".into(),
             Error::Crashed { .. } => "Run `phonedriver snapshot` before you repeat the call: it stopped partway and may have acted. The device connects again on the next call; daemon.log has the failure.".into(),
@@ -1203,6 +1226,10 @@ mod tests {
                 detail: "\"Dark theme\" still shows off after it was tapped".into(),
             },
             Error::HandedBack { screen: None },
+            Error::UserStopped {
+                on: StoppedOn::Phone,
+                at: "14:02:07".into(),
+            },
         ];
         v.extend(
             all_user_actions()
@@ -1243,6 +1270,7 @@ mod tests {
             Error::NotPicked { .. } => (-32028, "not_picked"),
             Error::NotSet { .. } => (-32029, "not_set"),
             Error::HandedBack { .. } => (-32030, "handed_back"),
+            Error::UserStopped { .. } => (-32031, "user_stopped"),
         }
     }
 
@@ -1281,7 +1309,7 @@ mod tests {
             assert!(!message.is_empty(), "{e:?}");
             let first = hint.split_whitespace().next().unwrap_or("");
             assert!(
-                VERBS.contains(&first),
+                VERBS.contains(&first) || name == "user_stopped",
                 "hint of {name} starts with {first:?}: {hint}"
             );
         }

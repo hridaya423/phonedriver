@@ -98,6 +98,8 @@ mod sources;
 mod start;
 #[path = "states.rs"]
 mod states;
+#[path = "stop.rs"]
+mod stop;
 #[path = "teach.rs"]
 mod teach;
 #[path = "trace.rs"]

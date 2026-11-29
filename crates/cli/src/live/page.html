@@ -374,6 +374,8 @@ body[data-view="none"] #wall { display: none; }
 .tool.take[aria-pressed="true"] { background: var(--took); border-color: var(--took); color: #fff; }
 .tool.take[aria-pressed="true"] kbd { border-color: rgba(255, 255, 255, 0.5); }
 .tool[hidden] { display: none; }
+.tool.stop { color: var(--negative); }
+.tool.stop[aria-pressed="true"] { background: var(--negative); border-color: var(--negative); color: var(--paper); }
 .how { flex-basis: 100%; text-align: center; color: var(--ink-2); font-size: var(--t-small); margin: 2px 0 0; }
 .how:empty { display: none; }
 
@@ -817,6 +819,9 @@ function phone(id) {
   const take = el("button", "tool take");
   take.type = "button";
   take.setAttribute("aria-pressed", "false");
+  const stop = el("button", "tool stop");
+  stop.type = "button";
+  stop.setAttribute("aria-pressed", "false");
   const inspect = el("button", "tool");
   inspect.type = "button";
   inspect.setAttribute("aria-pressed", "false");
@@ -831,7 +836,7 @@ function phone(id) {
   teachKey.type = "button";
   teachKey.hidden = true;
   const how = el("p", "how");
-  dock.append(take, inspect, backKey, homeKey, teachKey, how);
+  dock.append(take, stop, inspect, backKey, homeKey, teachKey, how);
   const runbox = el("section", "runbox");
   const runHead = el("header", "runhead");
   const runTitle = el("h2", "", "The run");
@@ -848,12 +853,17 @@ function phone(id) {
   runbox.append(runHead, run, jump);
   li.append(top, stage, dock, runbox);
   wall.append(li);
-  p = { id, li, name, meta, key, word, on, tick, detail, lastline, stage, device, screen, canvas, wait, waitText, show, boxes, target, svg, notice, tip, take, inspect, backKey, homeKey, teachKey, how, run, none, jump, who, tally,
+  p = { id, li, name, meta, key, word, on, tick, detail, lastline, stage, device, screen, canvas, wait, waitText, show, boxes, target, svg, notice, tip, take, stop, inspect, backKey, homeKey, teachKey, how, run, none, jump, who, tally,
     viewing: false, connected: false, size: null, elements: [], inspecting: false, yours: false, pending: [], keptDivider: null, info: null,
     running: 0, count: 0, failed: 0, lastT: 0, lastSaid: "", lastFailed: null, startedAt: 0, doing: "", progress: "", held: null, boxFor: null };
   phones.set(id, p);
   show.onclick = (e) => { e.stopPropagation(); view(id, true); };
   take.onclick = (e) => { e.stopPropagation(); takeOver(p, !p.yours); };
+  stop.onclick = (e) => {
+    e.stopPropagation();
+    if (p.stopped) send({ op: "resume", device: id });
+    else send({ op: "stop", device: id, at: new Date().toTimeString().slice(0, 8) });
+  };
   inspect.onclick = (e) => { e.stopPropagation(); setInspect(p, !p.inspecting); };
   backKey.onclick = () => send({ op: "input", device: id, input: { kind: "button", button: "back" } });
   homeKey.onclick = () => send({ op: "input", device: id, input: { kind: "button", button: "home" } });
@@ -890,6 +900,8 @@ function atBottom(run) { return run.scrollHeight - run.scrollTop - run.clientHei
 function paintTools(p) {
   p.take.innerHTML = p.yours ? "Hand back <kbd>Esc</kbd>" : "Take over <kbd>T</kbd>";
   p.take.setAttribute("aria-pressed", String(p.yours));
+  p.stop.textContent = p.stopped ? "Resume the agent" : "Stop the agent";
+  p.stop.setAttribute("aria-pressed", String(!!p.stopped));
   p.backKey.hidden = p.homeKey.hidden = !p.yours;
   p.teachKey.hidden = !p.yours && !p.teaching;
   p.teachKey.textContent = p.teaching ? "Save " + p.teaching + ".steps" : "Teach";
@@ -931,6 +943,7 @@ function activity(p) {
   if (p.needs) { a = "needs"; word = "The phone needs you"; on = ""; tick = ""; detail = p.needs; }
   else if (p.running && p.progress.startsWith(PERSON)) { a = "needs"; word = "The phone needs you"; on = ""; tick = ""; detail = p.progress.slice(PERSON.length); }
   if (question && question.device === p.id) { a = "asks"; word = "Your agent is asking you"; on = ""; tick = ""; detail = 'Tap "' + question.label + '"?'; }
+  if (p.stopped) { a = "needs"; word = "The agent is stopped"; on = ""; tick = ""; detail = stoppedWhere(p.stopped) + ". Nothing reaches the phone until you resume."; }
   if (p.yours) { a = "yours"; word = "You have the phone"; on = ""; tick = ""; detail = "The agent's calls wait until you hand it back."; }
   else if (p.takenElsewhere) { a = "yours"; word = "A person has the phone"; on = ""; tick = ""; detail = "Taken over on another page. The agent's calls wait."; }
   p.li.dataset.activity = a;
@@ -1493,6 +1506,31 @@ function settle(id) {
   roomDirty = 8;
 }
 
+function stoppedWhere(e) {
+  return (e.on === "page" ? "Stopped on this page at " : "Stopped on the phone (Volume Down twice) at ") + e.at;
+}
+
+function stopped(e) {
+  const p = phone(e.device);
+  const was = !!p.stopped;
+  p.stopped = e.stopped ? e : null;
+  if (p.stopped) {
+    p.notice.replaceChildren(el("strong", "", "The agent is stopped"), el("span", "", stoppedWhere(e)), el("span", "fix", "Nothing reaches the phone until you resume."));
+    p.notice.hidden = false;
+  } else if (!p.needs) {
+    p.notice.hidden = true;
+  }
+  if (was !== !!p.stopped) {
+    const r = row(p, e.t || Date.now());
+    r.li.dataset.state = "you";
+    r.line.textContent = p.stopped ? stoppedWhere(e) + ". The agent's calls are refused." : "The agent may go on.";
+    append(p, r.li, true);
+    say(p.stopped ? "The agent is stopped" : "The agent may go on");
+  }
+  paintTools(p);
+  layout();
+}
+
 function takeover(e) {
   const p = phone(e.device);
   if (e.on) {
@@ -1522,6 +1560,7 @@ function onEvent(e) {
     case "approval_closed": closed(e); break;
     case "takeover": takeover(e); break;
     case "taught": taught(e); break;
+    case "stopped": stopped(e); break;
     case "refused": {
       const p = phone(e.device || "");
       if (e.op === "take") { p.asked = false; p.yours = false; paintTools(p); }

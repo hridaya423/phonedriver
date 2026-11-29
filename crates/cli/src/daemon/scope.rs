@@ -417,6 +417,50 @@ impl Device for ScopedDevice {
         )))
     }
 
+    async fn calendar_names(
+        &self,
+        app: Option<&AppId>,
+    ) -> Result<Option<phonedriver_core::calendar::CalendarNames>> {
+        self.inner.calendar_names(app).await
+    }
+
+    async fn app_build(&self, app: &AppId) -> Result<Option<String>> {
+        self.inner.app_build(app).await
+    }
+
+    async fn snapshot_save(&self, _name: &str) -> Result<Option<u64>> {
+        Err(Error::Unsupported {
+            op: phonedriver_core::error::Op::App,
+            reason: "under an app scope a checkpoint holds one app's data, never the whole device",
+        })
+    }
+
+    async fn snapshot_load(&self, _name: &str) -> Result<()> {
+        Err(refused(format!(
+            "putting the whole device back is refused under an app scope ({}): it replaces every app's data, not only the scope's. {}",
+            self.scope.list(),
+            self.lift()
+        )))
+    }
+
+    async fn snapshot_delete(&self, name: &str) -> Result<()> {
+        self.inner.snapshot_delete(name).await
+    }
+
+    async fn app_data_save(&self, app: &AppId, dest: &Path) -> Result<u64> {
+        self.in_scope(app, "this checkpoint")?;
+        self.inner.app_data_save(app, dest).await
+    }
+
+    async fn app_data_restore(&self, app: &AppId, from: &Path) -> Result<()> {
+        self.in_scope(app, "this checkpoint")?;
+        self.inner.app_data_restore(app, from).await
+    }
+
+    async fn resume(&self) -> Result<()> {
+        self.inner.resume().await
+    }
+
     async fn screen_state(&self) -> Result<ScreenState> {
         self.inner.screen_state().await
     }

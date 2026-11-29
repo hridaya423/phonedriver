@@ -20,6 +20,7 @@ final class Input {
     private static final int FINISH = InputManager.INJECT_INPUT_EVENT_MODE_WAIT_FOR_FINISH;
 
     private static void inject(InputEvent e, int mode) {
+        Stop.refuseIfStopped();
         InputManager.setDisplayId(e, Hidden.displayId());
         if (!ServiceManager.getInputManager().injectInputEvent(e, mode)) {
             throw new IllegalStateException("the system rejected an input event");
@@ -100,8 +101,9 @@ final class Input {
         int lastT = times.last();
         for (int t : times) {
             long wait = start + t - SystemClock.uptimeMillis();
-            if (wait > 0) {
-                SystemClock.sleep(wait);
+            if (wait > 0 ? Stop.waitUnlessStopped(wait) : Stop.stopped) {
+                lift(active, downTime);
+                Stop.refuseIfStopped();
             }
             for (Pointer p : ps) {
                 if (p.t[0] != t) {
@@ -149,7 +151,31 @@ final class Input {
         }
     }
 
+    /** Takes every finger still down off the glass, past the stop: it ends what was already there. */
+    private static void lift(List<Pointer> active, long downTime) {
+        if (active.isEmpty()) {
+            return;
+        }
+        MotionEvent ev = motion(MotionEvent.ACTION_CANCEL, active, downTime);
+        try {
+            InputManager.setDisplayId(ev, Hidden.displayId());
+            ServiceManager.getInputManager().injectInputEvent(ev, FINISH);
+        } finally {
+            ev.recycle();
+        }
+        active.clear();
+    }
+
     private static void send(int action, List<Pointer> active, long downTime, boolean finish) {
+        MotionEvent ev = motion(action, active, downTime);
+        try {
+            inject(ev, finish ? FINISH : ASYNC);
+        } finally {
+            ev.recycle();
+        }
+    }
+
+    private static MotionEvent motion(int action, List<Pointer> active, long downTime) {
         int n = active.size();
         MotionEvent.PointerProperties[] props = new MotionEvent.PointerProperties[n];
         MotionEvent.PointerCoords[] coords = new MotionEvent.PointerCoords[n];
@@ -164,13 +190,8 @@ final class Input {
             coords[i].pressure = action == MotionEvent.ACTION_UP ? 0f : 1f;
             coords[i].size = 1f;
         }
-        MotionEvent ev = MotionEvent.obtain(downTime, SystemClock.uptimeMillis(), action, n, props, coords,
+        return MotionEvent.obtain(downTime, SystemClock.uptimeMillis(), action, n, props, coords,
                 0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0);
-        try {
-            inject(ev, finish ? FINISH : ASYNC);
-        } finally {
-            ev.recycle();
-        }
     }
 
     static void keys(String text) {

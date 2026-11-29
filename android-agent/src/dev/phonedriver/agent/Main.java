@@ -58,6 +58,7 @@ public final class Main {
             System.exit(4);
         }
         Monitor.start();
+        Stop.start();
         LocalServerSocket server = new LocalServerSocket(socketName);
         System.out.println("ready");
         System.out.flush();

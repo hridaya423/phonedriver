@@ -58,7 +58,7 @@ Progress: a client that sends `"progress": true` in `hello` may receive notifica
 | `clipboard` | `device?, set?: string` | `{text?: string}` (`{}` after a set; `text` is null when the clipboard is empty) |
 | `health` | `device?` | `{id, model, os, frames_ms}` (what `doctor` needs: connects, reads the tree once, then waits up to 1 s for the next frame; `frames_ms` is null when none came or the device has no frame stream) |
 
-`hello` takes `client` (`cli`, `bench` or `mcp`); the daemon ends the leases of every session an `mcp` connection used when it closes. `devices` entries carry `lease_idle_s` beside `leased_by`, and `lease_live: true` while that lease will not lapse for another session (an MCP session's, or a command line's within 30 s of its last call); `DeviceBusy` carries `idle_s` and `expires_s`.
+`hello` takes `client` (`cli`, `bench` or `mcp`); the daemon ends the leases of every session an `mcp` connection used when it closes. `devices` entries carry `stopped: {on, at}` while the person has stopped the agent on the device (D238), and `lease_idle_s` beside `leased_by`, and `lease_live: true` while that lease will not lapse for another session (an MCP session's, or a command line's within 30 s of its last call); `DeviceBusy` carries `idle_s` and `expires_s`.
 
 `device` is omitted when exactly one device is connected or a default is set. Every device method also takes `session` (string, default `"default"`); refs, diff baselines and leases belong to the session, not to the socket connection (architecture section 5).
 
@@ -148,7 +148,7 @@ A `set` that stops answers `act` with the failing field's error, whose `data` al
 
 ### Watch
 
-`watch` (no params) turns the connection into a stream (D167). The reply is `{devices: [DeviceEntry], approvals, recent, inspect}`: `devices` as `devices` returns them, without `lease_idle_s`; `approvals` the questions still open (D170); `recent` the last 30 ended calls of each device, as `action` end events with `what`, oldest first (D174); `inspect` the `inspect` event of each device a watched call last read (D173); after it the daemon sends notifications until the connection closes, and the connection still answers requests. Every event has `t`, the time in ms since the epoch.
+`watch` (no params) turns the connection into a stream (D167). The reply is `{devices: [DeviceEntry], approvals, recent, inspect}`: `devices` as `devices` returns them, without `lease_idle_s`; `approvals` the questions still open (D170); `recent` the last 30 ended calls of each device, as `action` end events with `what`, oldest first (D174); `inspect` the `inspect` event of each device a watched call last read (D173); `stopped` a `stopped` event for each device the person has stopped (D240); after it the daemon sends notifications until the connection closes, and the connection still answers requests. Every event has `t`, the time in ms since the epoch.
 
 | `kind` | Fields |
 |---|---|
@@ -159,6 +159,7 @@ A `set` that stops answers `act` with the failing field's error, whose `data` al
 | `progress` | `session`, `message`: a progress line of a call still running in that session, as a client that asked for progress lines gets it, masked like the call's text, sent whether or not that client asked (D198) |
 | `lagged` | `missed`: the watcher read too slowly and lost events; a `devices` event follows with the list as it is |
 | `takeover` | `device`, `on`, `session`: a person took the device over on the live page, or handed it back (D172) |
+| `stopped` | `device`, `stopped`, and while `stopped` is true `on` (`phone` or `page`) and `at` (`HH:MM:SS`): the person stopped the agent on the device, or a person resumed it (D238, D240) |
 
 The daemon never waits for a watcher: events go through a bounded channel written without waiting, and only while a watcher is connected.
 
@@ -173,6 +174,12 @@ The daemon never waits for a watcher: events go through a bounded channel writte
 ### Takeover
 
 `takeover` (`device?`, `on`) gives the calling session a person's lease on the device (D172) and replies `{device, taken}`. While it is held, every other session's call on that device waits in the daemon and is sent the progress line `a person has taken this phone over on the live page; this call waits until they hand it back`. `on: false`, or the end of the connection that took it, hands it back; each session's next call that acts then fails `handed_back` with the whole screen. `person` (`device?`, `input`) plays one input from the person who holds the lease: `{kind: "touch", path: [[x, y, t_ms], ...]}` with `x` and `y` as fractions of the screen (one point, or two at one place, is a tap), `{kind: "text", text}` (keystrokes), `{kind: "key", key}` (`enter`, `backspace`, `tab`, `escape`, `arrow_up`, ...), `{kind: "button", button}` (`back`, `home`, ...). It replies `{}` once the device took the input; it does not wait for the screen. Both are refused (`refused`) on a connection that greeted as `mcp`, and `person` from any session but the one holding the lease. A trace keeps a `text` input's length only.
+
+### Stop
+
+The agent pushes `{"ev": "stopped", "at": "HH:MM:SS"}` on every control stream when the person presses Volume Down twice (D239), and from then on answers every op that acts `ok: false` with `the person stopped the agent at HH:MM:SS`; the op `resume` clears it.
+
+`stop` (`device?`, `at`) stops the agent on the device from the live page (D238, D240) and replies `{device, stopped: true, already}`; `at` is the page's clock, `HH:MM:SS`. A device stops by itself when the person presses Volume Down twice on it (D239). From then on every call on the device fails `user_stopped`, except `release`, a watcher's `video` and `resume`. `resume` (`device?`) lifts it and replies `{device, resumed: true, on: "phone" | "page", at}`, or `{device, resumed: false}` when the device was not stopped; it is refused (`refused`) on a connection that greeted as `mcp`. Watchers are sent `{kind: "stopped", device, stopped: true, on, at}` and `{kind: "stopped", device, stopped: false}`.
 
 ### Errors
 
@@ -205,6 +212,7 @@ JSON-RPC `error` with `code` from the table, `message`, and `data: {code_name, h
 | -32025 | refused (the device answered and did not do what was asked: a setting it would not write, an unknown or read-only setting key, a `pm grant` that changed nothing; the message is the reason; nothing changed) |
 | -32027 | not_as_expected (a `check` with `equals` read another value; `data: {what, shows?, expected}`; nothing was touched, and in a batch no later step ran) |
 | -32029 | not_set (a field of a `set` read back as something else, or is not one `set` can put in a state; `data: {detail}`; the fields before it stay set and the ones after it were not tried, D147) |
+| -32031 | user_stopped (the person stopped the agent on this device: Volume Down twice on the phone, or Stop on the live page; `data.on` `phone` or `page`, `data.at` the time on that clock; nothing was sent after the stop, and nothing is until a person runs `phonedriver resume`, D238) |
 | -32030 | handed_back (a person took the device over on the live page and handed it back since this session's last call; the call did nothing; `data.screen` is the whole screen as they left it, D172) |
 | -32028 | not_picked (a `tap` with `select` opened no picker it can set, or the picker read back another value; `data: {detail}`; the picker is still open and was not confirmed, D122; iOS wheels take each step as it is made, so the detail says where they were left, D126) |
 | -32026 | crashed (the daemon failed partway through the call, a bug: the call may have acted, and the device connects again on the next call; `daemon.log` has the failure) |

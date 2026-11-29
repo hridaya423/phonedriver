@@ -133,13 +133,23 @@ fn setup_as(
         ("com.android.chrome", "Chrome"),
     ]);
     let home = tempfile::tempdir().unwrap();
-    let d = Daemon::start(
+    let d = daemon(id, &fake, home.path(), scope);
+    (d, fake, home)
+}
+
+fn daemon(
+    id: &'static str,
+    fake: &Arc<FakeDevice>,
+    home: &Path,
+    scope: Option<&str>,
+) -> Arc<Daemon> {
+    Daemon::start(
         Arc::new(One {
             id,
             fake: fake.clone(),
         }),
         Config {
-            home: home.path().to_path_buf(),
+            home: home.to_path_buf(),
         },
         TraceOptions {
             full: true,
@@ -148,8 +158,7 @@ fn setup_as(
         Vec::new(),
         phonedriver::daemon::policy::Policy::default(),
         scope.map(|s| AppScope::parse(s).unwrap().unwrap()),
-    );
-    (d, fake, home)
+    )
 }
 
 fn setup(trees: Vec<RawTree>) -> (Arc<Daemon>, Arc<FakeDevice>, tempfile::TempDir) {
@@ -921,5 +930,88 @@ async fn on_an_iphone_back_and_hiding_the_keyboard_are_refused_while_another_app
             .any(|c| matches!(c, Call::Button(phonedriver_core::device::Button::Back))),
         "{:?}",
         fake.calls()
+    );
+}
+
+#[tokio::test]
+async fn a_checkpoint_under_a_scope_holds_an_app_of_the_scope_and_never_the_whole_device() {
+    const EMULATOR: &str = "android:emulator-5556";
+    let fake = Arc::new(
+        FakeDevice::new(vec![mine(&["Save"])])
+            .lacking(Capabilities::FRAMES)
+            .with_id(EMULATOR)
+            .with_snapshots(),
+    );
+    fake.install(&[("com.mine", "Mine"), ("com.chat", "Chat")]);
+    let home = tempfile::tempdir().unwrap();
+    let whole = json!({"action": "save", "name": "whole"});
+
+    let open = daemon(EMULATOR, &fake, home.path(), None);
+    let saved = ok(&open, "checkpoint", whole).await;
+    assert!(
+        saved["summary"]
+            .as_str()
+            .unwrap()
+            .contains("the whole device"),
+        "{saved}"
+    );
+    drop(open);
+
+    let d = daemon(EMULATOR, &fake, home.path(), Some("com.mine"));
+    ok(&d, "act", act(json!({"kind": "launch", "app": "Mine"}))).await;
+    fake.set_app_data(b"signed-in");
+    let saved = ok(&d, "checkpoint", json!({"action": "save", "name": "mine"})).await;
+    assert!(
+        saved["summary"]
+            .as_str()
+            .unwrap()
+            .contains("Mine's data, 9 B"),
+        "{saved}"
+    );
+    let e = err(
+        &d,
+        "checkpoint",
+        json!({"action": "save", "name": "chat", "app": "com.chat"}),
+    )
+    .await;
+    assert_eq!(e.code, -32025, "{e:?}");
+    let e = err(
+        &d,
+        "checkpoint",
+        json!({"action": "rewind", "name": "whole"}),
+    )
+    .await;
+    assert_eq!(e.code, -32025, "{e:?}");
+    assert!(e.message.contains("app scope (com.mine)"), "{}", e.message);
+    ok(&d, "checkpoint", json!({"action": "rm", "name": "whole"})).await;
+
+    let calls = fake.calls();
+    let snapshots: Vec<&Call> = calls
+        .iter()
+        .filter(|c| {
+            matches!(
+                c,
+                Call::SnapshotSave(_) | Call::SnapshotLoad(_) | Call::SnapshotDelete(_)
+            )
+        })
+        .collect();
+    assert!(
+        matches!(
+            snapshots[..],
+            [Call::SnapshotSave(_), Call::SnapshotDelete(_)]
+        ),
+        "{calls:?}"
+    );
+    assert!(
+        !calls
+            .iter()
+            .any(|c| matches!(c, Call::DataSave(a) if a.0 == "com.chat")),
+        "{calls:?}"
+    );
+    assert!(
+        calls.contains(&Call::DataSave(phonedriver_core::device::AppId(
+            "com.mine".into()
+        ))),
+        "{calls:?}"
     );
 }

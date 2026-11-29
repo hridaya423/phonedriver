@@ -440,3 +440,52 @@ async fn a_flow_taught_from_the_page_is_saved_from_its_takeover_clicks() {
         json!({"text": "Two", "role": "button"})
     );
 }
+
+#[tokio::test]
+async fn the_pages_stop_and_resume_reach_the_daemon_and_a_page_that_opens_later_is_told() {
+    let s = served(fake(&["One"])).await;
+    let addr = page(s.path.clone()).await;
+    let t = token(addr).await;
+    let open = async || {
+        let mut stream = TcpStream::connect(addr).await.unwrap();
+        stream
+            .write_all(upgrade(&t, &good_host(addr), Some(&good_origin(addr))).as_bytes())
+            .await
+            .unwrap();
+        let mut head = Vec::new();
+        while !head.ends_with(b"\r\n\r\n") {
+            head.push(stream.read_u8().await.unwrap());
+        }
+        assert_eq!(frame(&mut stream).await["kind"], "devices");
+        stream
+    };
+    let stopped = async |stream: &mut TcpStream| loop {
+        let e = frame(stream).await;
+        if e["kind"] == "stopped" {
+            break e;
+        }
+    };
+    let mut stream = open().await;
+    let stop = json!({"op": "stop", "device": "fake:1", "at": "09:15:00"}).to_string();
+    stream.write_all(&masked_text(&stop)).await.unwrap();
+    let e = stopped(&mut stream).await;
+    assert_eq!(e["stopped"], true, "{e}");
+    assert_eq!(e["on"], "page");
+    let refused = s.daemon.call("agent", "act", tap("One")).await.unwrap_err();
+    assert_eq!(
+        refused.message,
+        "the person stopped the agent on the live page (09:15:00)"
+    );
+    let mut later = open().await;
+    assert_eq!(stopped(&mut later).await["at"], "09:15:00");
+    let resume = json!({"op": "resume", "device": "fake:1"}).to_string();
+    stream.write_all(&masked_text(&resume)).await.unwrap();
+    assert_eq!(stopped(&mut stream).await["stopped"], false);
+    s.daemon.call("agent", "act", tap("One")).await.unwrap();
+    let html = get("/", Some(&good_host(addr)), "");
+    let served = send(addr, html).await;
+    assert!(
+        served.body.contains("Stop the agent"),
+        "the page has no Stop button"
+    );
+}

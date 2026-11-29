@@ -23,7 +23,7 @@ impl Actor {
                         self.awake = None;
                     }
                     DeviceEvent::Gone | DeviceEvent::DensityChanged => gone = true,
-                    DeviceEvent::WindowChanged { .. } => {}
+                    DeviceEvent::WindowChanged { .. } | DeviceEvent::Stopped { .. } => {}
                 }
             }
         }
