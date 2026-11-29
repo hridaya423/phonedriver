@@ -404,3 +404,47 @@ async fn a_screen_nobody_reads_does_not_slow_the_agent_down() {
 fn fake_streaming_alone() -> Arc<dyn phonedriver_core::device::Device> {
     streaming().1
 }
+
+/// A device that, like the phone's agent, takes one connection at a time: a second is refused while the first is
+/// still held by anyone in the daemon.
+struct OneConnection {
+    given: std::sync::Mutex<std::sync::Weak<FakeDevice>>,
+}
+
+#[async_trait::async_trait]
+impl phonedriver::daemon::DeviceSource for OneConnection {
+    async fn list(&self) -> Result<Vec<phonedriver::daemon::Listed>, phonedriver_core::error::Error> {
+        OneDevice(fake_streaming_alone()).list().await
+    }
+    async fn connect(
+        &self,
+        id: &str,
+    ) -> Result<Arc<dyn phonedriver_core::device::Device>, phonedriver_core::error::Error> {
+        let mut given = self.given.lock().unwrap();
+        if given.upgrade().is_some() {
+            return Err(phonedriver_core::error::Error::Refused {
+                detail: format!("lane {id} is already open from this daemon"),
+            });
+        }
+        let device = Arc::new(FakeDevice::new(vec![tree(&["One", "Two"])]).streaming());
+        *given = Arc::downgrade(&device);
+        Ok(device)
+    }
+}
+
+#[tokio::test]
+async fn a_screen_on_the_page_lets_go_of_a_connection_the_agent_released() {
+    let s = served_with(Arc::new(OneConnection {
+        given: std::sync::Mutex::new(std::sync::Weak::new()),
+    }))
+    .await;
+    s.daemon.call("agent", "snapshot", json!({})).await.unwrap();
+    let mut screen = Conn::open(&s.path).await;
+    let reply = screen.call("video", json!({"device": "fake:1"})).await;
+    assert_eq!(reply["result"]["connected"], true, "{reply}");
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    s.daemon.call("agent", "release", json!({})).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let again = s.daemon.call("agent", "snapshot", json!({})).await;
+    assert!(again.is_ok(), "the next call after a release: {again:?}");
+}
