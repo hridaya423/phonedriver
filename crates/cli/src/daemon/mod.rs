@@ -337,7 +337,30 @@ impl Daemon {
                 let connected = self.view(&id, session, params["attach"] == true).await?;
                 Ok(json!({"device": id, "connected": connected}))
             }
-            "watch" => Ok(json!({"devices": watch::shown(&self.devices().await?)})),
+            "watch" => Ok(json!({
+                "devices": watch::shown(&self.devices().await?),
+                "approvals": self.watchers.open(),
+            })),
+            "approval_ask" => {
+                let id = self.resolve(params["device"].as_str()).await?;
+                let mut question = params.clone();
+                if let Some(o) = question.as_object_mut() {
+                    o.remove("session");
+                    o.remove("device");
+                }
+                let answer = match self.watchers.ask(&id, question).await {
+                    watch::Answer::Allow => "allow",
+                    watch::Answer::Decline => "decline",
+                    watch::Answer::Nobody => "nobody",
+                };
+                Ok(json!({"answer": answer}))
+            }
+            "approval_answer" => Ok(json!({
+                "answered": self.watchers.answer(
+                    params["id"].as_str().unwrap_or_default(),
+                    params["allow"] == true,
+                )
+            })),
             "shutdown" => {
                 self.shutdown();
                 Ok(json!({"pid": std::process::id()}))

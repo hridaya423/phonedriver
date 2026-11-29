@@ -150,6 +150,10 @@ The daemon never waits for a watcher: events go through a bounded channel writte
 
 `video` (`device?`, `attach?`) turns the connection into a stream of one device's screen (D169). The reply is `{device, connected}`: `connected` is whether the daemon holds a connection to the device. With `attach: true` and nobody holding the device, the daemon takes a lease for the watcher (it yields at once to any other session) and connects. After the reply the daemon pushes `video` notifications, `{"method": "video", "params": {device, flags, data, seq?, pts?, w?, h?}}`, until the connection closes; `data` is base64. `flags` adds: 1 a keyframe, 2 a parameter-set unit (Annex B SPS and PPS, which a decoder needs in front of the next keyframe), 4 reset (the first unit of a new start: drop the decoder), 8 `data` is a JPEG, 16 a PNG (a device with no stream, once a second, with `w` and `h`). A stream sent at 1/2/4 is the device's H.264 as it made it, `pts` in microseconds. A watcher that falls behind is sent the picture now and the units from there, flagged 4. While no connection to the device is held, nothing is sent.
 
+### Approval on the page
+
+`approval_ask` (`device?`, `label`, `app?`, `category`, `why`, `details`) holds the call until a person answers on a page (D170) and replies `{answer: "allow" | "decline" | "nobody"}`; `nobody` is no page open, every page closed, or ten minutes. Watchers are sent `{kind: "approval", id, device, label, app, category, why, details}` and, when it ends, `{kind: "approval_closed", id}`; the `watch` reply lists the questions still open as `approvals`. `approval_answer` (`id`, `allow`) answers an open question and replies `{answered}`, false when none is open with that id. The id is 128 random bits sent only to watchers. Only the MCP server calls `approval_ask`, and only for a client that did not answer the guard's question itself.
+
 ### Errors
 
 JSON-RPC `error` with `code` from the table, `message`, and `data: {code_name, hint, ...variant fields}` (architecture 4.7).

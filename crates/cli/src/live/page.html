@@ -109,6 +109,19 @@ button {
   padding: 6px 12px;
   cursor: pointer;
 }
+.ask {
+  margin: 0;
+  padding: 10px 12px;
+  border: 2px solid var(--accent);
+  border-radius: 8px;
+  display: grid;
+  gap: 6px;
+}
+.ask h3 { margin: 0; font-size: var(--text); }
+.ask p { margin: 0; font-size: var(--small); color: var(--ink-soft); }
+.ask ul { margin: 0; padding-left: 18px; font-size: var(--small); }
+.ask .buttons { display: flex; gap: 8px; }
+button.quiet { color: var(--ink); background: transparent; border: 1px solid var(--line); }
 .needs {
   margin: 0;
   padding: 8px 10px;
@@ -196,9 +209,12 @@ function card(id) {
   show.hidden = true;
   show.onclick = () => view(id, true);
   figure.append(canvas, caption, show);
-  li.append(h, meta, figure, needs, run);
+  const asks = document.createElement("div");
+  asks.setAttribute("role", "group");
+  asks.setAttribute("aria-label", "Questions for you");
+  li.append(h, meta, asks, figure, needs, run);
   wall.append(li);
-  c = { li, h, meta, needs, run, canvas, caption, show, viewing: false };
+  c = { li, h, meta, needs, run, canvas, caption, show, asks, viewing: false };
   cards.set(id, c);
   return c;
 }
@@ -276,6 +292,11 @@ function onEvent(e) {
     const c = card(e.device || "");
     c.needs.hidden = false;
     c.needs.textContent = "Needs you: " + e.message;
+  } else if (e.kind === "approval") {
+    ask(e);
+  } else if (e.kind === "approval_closed") {
+    const box = document.querySelector('[data-ask="' + e.id + '"]');
+    if (box) box.remove();
   } else if (e.kind === "screen") {
     const c = card(e.device);
     if (e.state === "streaming") screens.set(e.no, { card: c, decoder: null, config: null });
@@ -287,6 +308,45 @@ function onEvent(e) {
   } else if (e.kind === "daemon_gone") {
     setStatus("lost", "the daemon stopped");
   }
+}
+
+function ask(e) {
+  const c = card(e.device || "");
+  if (c.asks.querySelector('[data-ask="' + e.id + '"]')) return;
+  const box = document.createElement("section");
+  box.className = "ask";
+  box.dataset.ask = e.id;
+  box.setAttribute("role", "alertdialog");
+  const h = document.createElement("h3");
+  h.textContent = 'Tap "' + e.label + '"' + (e.app ? " in " + e.app : "") + "?";
+  const why = document.createElement("p");
+  why.textContent = "The agent asks to do this. It " + e.why + ".";
+  const list = document.createElement("ul");
+  for (const d of e.details || []) {
+    const li = document.createElement("li");
+    li.textContent = d;
+    list.append(li);
+  }
+  const buttons = document.createElement("div");
+  buttons.className = "buttons";
+  const answer = (allow) => {
+    socket.send(JSON.stringify({ op: "answer", id: e.id, allow }));
+    box.querySelectorAll("button").forEach((b) => (b.disabled = true));
+  };
+  const allow = document.createElement("button");
+  allow.type = "button";
+  allow.textContent = "Allow";
+  allow.onclick = () => answer(true);
+  const decline = document.createElement("button");
+  decline.type = "button";
+  decline.className = "quiet";
+  decline.textContent = "Decline";
+  decline.onclick = () => answer(false);
+  buttons.append(allow, decline);
+  box.append(h, why, list, buttons);
+  c.asks.append(box);
+  empty.hidden = true;
+  allow.focus();
 }
 
 let socket = null;

@@ -278,3 +278,62 @@ async fn a_page_with_a_session_is_told_the_devices_and_then_what_the_agent_does(
         told[1]
     );
 }
+
+fn masked_text(text: &str) -> Vec<u8> {
+    let mask = [0x12u8, 0x34, 0x56, 0x78];
+    let mut out = vec![0x81, 0x80 | text.len() as u8];
+    assert!(text.len() < 126);
+    out.extend_from_slice(&mask);
+    out.extend(text.bytes().enumerate().map(|(i, b)| b ^ mask[i % 4]));
+    out
+}
+
+#[tokio::test]
+async fn a_question_reaches_the_page_and_its_answer_reaches_the_waiting_call() {
+    let s = served(fake(&["One"])).await;
+    let addr = page(s.path.clone()).await;
+    let t = token(addr).await;
+    let mut stream = TcpStream::connect(addr).await.unwrap();
+    stream
+        .write_all(upgrade(&t, &good_host(addr), Some(&good_origin(addr))).as_bytes())
+        .await
+        .unwrap();
+    let mut head = Vec::new();
+    while !head.ends_with(b"\r\n\r\n") {
+        head.push(stream.read_u8().await.unwrap());
+    }
+    assert_eq!(frame(&mut stream).await["kind"], "devices");
+    let daemon = s.daemon.clone();
+    let waiting = tokio::spawn(async move {
+        daemon
+            .call(
+                "mcp-1",
+                "approval_ask",
+                json!({"label": "Pay €49", "category": "payment", "why": "spends money", "details": ["Total €49"]}),
+            )
+            .await
+            .unwrap()
+    });
+    let asked = loop {
+        let e = frame(&mut stream).await;
+        if e["kind"] == "approval" {
+            break e;
+        }
+    };
+    assert_eq!(asked["label"], "Pay €49");
+    assert_eq!(asked["device"], "fake:1");
+    let answer = json!({"op": "answer", "id": asked["id"], "allow": true}).to_string();
+    stream.write_all(&masked_text(&answer)).await.unwrap();
+    let got = tokio::time::timeout(Duration::from_secs(10), waiting)
+        .await
+        .expect("the call was not answered")
+        .unwrap();
+    assert_eq!(got["answer"], "allow");
+    let closed = loop {
+        let e = frame(&mut stream).await;
+        if e["kind"] == "approval_closed" {
+            break e;
+        }
+    };
+    assert_eq!(closed["id"], asked["id"]);
+}

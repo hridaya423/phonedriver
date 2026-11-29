@@ -2499,3 +2499,19 @@ The daemon reads the device that the actor published (`Held::device`) and never 
 
 **Reopen if.** A watcher costs an agent measurable time on a phone, or a browser's decoder shows corruption after a reset.
 
+## D170. A person answers the approval guard on the page when the client cannot (2026-11-28)
+
+**Question.** The guard (D27) asks the human through MCP elicitation. Codex and Cursor do not show it, so the tap waits for the model to ask in chat. Can the page `phonedriver live` serves be where the human answers?
+
+**Choice.** The MCP server asks the page only when the client has not answered: the client does not declare elicitation, or its elicitation failed. It sends the daemon `approval_ask` with the facts the elicitation holds (the label, the app, the category and what it means, the details), and the daemon puts them on every open page as an `approval` event with a random id that only watchers are told, then holds the call. The page shows the question with `Allow` and `Decline`; its answer goes `page` to `live` to `approval_answer` to the waiting call, which then runs the tap again with `approval: "once"` and the screen's `approved` check (D104), exactly as an elicitation's `Allow` does. A call ends as unanswered, with the reply it had before (`Needs the human's approval; nothing was tapped`, and the question for the model to put in chat), when no page is open, when the last page closes, or after ten minutes. A page opened later is sent the questions still open. The page offers no `Allow for this session`: a person who wants that answers in the chat.
+
+The model never sees what the page showed: after an allow the reply is the tap's own, after a decline it is `The human declined; nothing was tapped.` and the line telling it to stop or ask, with none of the label, the app, the category or the details. Only the `autonomous: true` route, which the chat's answer opens, and an elicitation's Allow, and this answer, can license a guarded tap; an answer to a question that is not open (a wrong id, a second answer) answers nothing.
+
+**Why.** The agent should not wait on a person who cannot be asked, and the question belongs to the person, not the model: the human's word is the one thing the model cannot give itself. The answer travels the path an elicitation's does so that the guard's daemon-side checks (the label and details must still be on screen) apply unchanged. `approval_ask` and `approval_answer` carry no secret text and the trace keeps only the category and the allow bit.
+
+**Evidence.** `--test guard`: a client that cannot ask is answered from the page and the tap runs (the fake device logs it); a decline taps nothing and the reply holds none of `Category:`, the label, `spends money` or `autonomous`; a held batch step is answered from the page and the batch goes on; a page that closes first leaves the question to the chat; each on both protocol versions. The `verify-approval-guard` property (`--test guard_property`) now gives a client that cannot ask a page that answers from the script (allow once or decline): the device sees exactly what the oracle says, and no reply holds the question; a break that makes a page's decline allow fails it (`device saw [Tap(Place)] the promise says []`). `--test live`: the question reaches a page over the WebSocket and its answer reaches the waiting call.
+
+**Limits.** Anyone who holds the page's key can answer (D168): it is the person's. The question is not shown when an elicitation is possible (the client's own prompt is the human's place then). A client that declares elicitation and never shows it waits as before. Ten minutes is a guess; the call is held that long.
+
+**Reopen if.** A client that declares elicitation and hides it is common enough to ask both places.
+

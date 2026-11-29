@@ -329,6 +329,11 @@ async fn watch(state: &State, stream: TcpStream) {
             .await;
         return;
     };
+    let Ok(mut answers) =
+        Client::connect_to_as(&state.socket, &format!("{session}-a"), "live").await
+    else {
+        return;
+    };
     let Ok(state_now) = daemon.call("watch", json!({})).await else {
         return;
     };
@@ -381,7 +386,13 @@ async fn watch(state: &State, stream: TcpStream) {
                 }
                 Some(ws::Frame::Text(text)) => {
                     let Ok(ask) = serde_json::from_str::<Value>(&text) else { continue };
-                    if ask["op"] == "view"
+                    if ask["op"] == "answer"
+                        && let Some(id) = ask["id"].as_str()
+                    {
+                        let _ = answers
+                            .call("approval_answer", json!({"id": id, "allow": ask["allow"] == true}))
+                            .await;
+                    } else if ask["op"] == "view"
                         && let Some(device) = ask["device"].as_str()
                     {
                         numbered = numbered.wrapping_add(1);

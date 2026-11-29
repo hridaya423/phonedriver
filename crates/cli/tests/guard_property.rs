@@ -321,6 +321,18 @@ async fn world(
     ask: &[Category],
     answers: &[Ans],
 ) -> World {
+    world_with_page(version, can_ask, false, ask, answers).await
+}
+
+/// With `page`, a page of `phonedriver live` is open and answers the questions a client that cannot ask leaves
+/// unanswered, from the same script: it can allow once or decline, and nothing else (decision D170).
+async fn world_with_page(
+    version: ProtocolVersion,
+    can_ask: bool,
+    page: bool,
+    ask: &[Category],
+    answers: &[Ans],
+) -> World {
     let rig = rig().await;
     let (client_io, server_io) = tokio::io::duplex(1 << 20);
     let server = rig.mcp().asking(ask.to_vec());
@@ -346,6 +358,34 @@ async fn world(
     .serve_with_lifecycle(client_io, lifecycle)
     .await
     .unwrap();
+    if page {
+        let mut watcher = phonedriver::client::Client::connect_to(&rig.socket, "page")
+            .await
+            .unwrap();
+        watcher.call("watch", json!({})).await.unwrap();
+        let (answers, prompts) = (answers.clone(), prompts.clone());
+        tokio::spawn(async move {
+            while let Ok(e) = watcher.event().await {
+                if e["kind"] != "approval" {
+                    continue;
+                }
+                prompts.lock().unwrap().push(format!(
+                    "Tap \"{}\". Category: {} ({}).",
+                    e["label"].as_str().unwrap_or("?"),
+                    e["category"].as_str().unwrap_or("?"),
+                    e["why"].as_str().unwrap_or("?"),
+                ));
+                let allow = answers
+                    .lock()
+                    .unwrap()
+                    .pop_front()
+                    .is_some_and(|a| a.licenses());
+                let _ = watcher
+                    .call("approval_answer", json!({"id": e["id"], "allow": allow}))
+                    .await;
+            }
+        });
+    }
     let w = World {
         rig,
         client,
@@ -447,11 +487,13 @@ fn name(c: Category) -> &'static str {
 async fn the_session_of_calls(
     mrtr: bool,
     can_ask: bool,
+    page: bool,
     ask: Vec<Category>,
     answers: Vec<Ans>,
     calls: Vec<Item>,
 ) -> Result<(), String> {
-    let w = world(version(mrtr), can_ask, &ask, &answers).await;
+    let page = page && !can_ask;
+    let w = world_with_page(version(mrtr), can_ask, page, &ask, &answers).await;
     let mut model = Model {
         session: vec![],
         ask: ask.clone(),
@@ -480,18 +522,31 @@ async fn the_session_of_calls(
                     }
                     Run::Held(ev, at) => {
                         expected_events.extend(ev);
-                        if !can_ask {
+                        if !can_ask && !page {
                             break;
                         }
                         let cat = steps[at].category().unwrap();
                         expected_prompts.push((steps[at].label().to_string(), name(cat)));
-                        let a = queue.pop_front().unwrap_or(Ans::Decline);
+                        let mut a = queue.pop_front().unwrap_or(Ans::Decline);
                         if !a.licenses() {
                             break;
+                        }
+                        if page {
+                            a = Ans::Allow;
                         }
                         license = Some((at, a));
                         from = at;
                     }
+                }
+            }
+        }
+        if page {
+            for question in ["Category:", "Your agent wants", "spends money"] {
+                if text(&r).contains(question) {
+                    return Err(format!(
+                        "after call {n} {call:?}: the model was shown `{question}`: {}",
+                        text(&r)
+                    ));
                 }
             }
         }
@@ -541,12 +596,13 @@ async fn the_session_of_calls(
     Ok(())
 }
 
-type Scenario = (bool, bool, Vec<Category>, Vec<Ans>, Vec<Item>);
+type Scenario = (bool, bool, bool, Vec<Category>, Vec<Ans>, Vec<Item>);
 
 fn scenario() -> impl Strategy<Value = Scenario> {
     (
         any::<bool>(),
-        prop::bool::weighted(0.85),
+        prop::bool::weighted(0.6),
+        prop::bool::weighted(0.6),
         ask_set(),
         proptest::collection::vec(ans(), 0..=14),
         proptest::collection::vec(item(), 1..=3),
@@ -555,15 +611,15 @@ fn scenario() -> impl Strategy<Value = Scenario> {
 
 async fn all_at_once(scenarios: Vec<Scenario>) -> Result<(), String> {
     let mut running = tokio::task::JoinSet::new();
-    for (mrtr, can_ask, ask, answers, calls) in scenarios {
+    for (mrtr, can_ask, page, ask, answers, calls) in scenarios {
         running.spawn(async move {
-            the_session_of_calls(mrtr, can_ask, ask.clone(), answers.clone(), calls.clone())
+            the_session_of_calls(mrtr, can_ask, page, ask.clone(), answers.clone(), calls.clone())
                 .await
                 .map_err(|why| {
                     format!(
                         "protocol {}, client {}, ask {ask:?}, answers {answers:?}\ncalls {calls:?}\n{why}",
                         if mrtr { "2026-07-28" } else { "2025-11-25" },
-                        if can_ask { "answers prompts" } else { "cannot ask" },
+                        if can_ask { "answers prompts" } else if page { "cannot ask, a page answers" } else { "cannot ask" },
                     )
                 })
         });
@@ -829,6 +885,15 @@ fn every_answer_to_every_kind_of_held_input_on_both_protocols() {
                 scenarios.push((
                     mrtr,
                     true,
+                    false,
+                    ask.clone(),
+                    vec![a, a, a],
+                    vec![item.clone(), item.clone()],
+                ));
+                scenarios.push((
+                    mrtr,
+                    false,
+                    true,
                     ask.clone(),
                     vec![a, a, a],
                     vec![item.clone(), item.clone()],
@@ -836,6 +901,7 @@ fn every_answer_to_every_kind_of_held_input_on_both_protocols() {
             }
             scenarios.push((
                 mrtr,
+                false,
                 false,
                 ask.clone(),
                 vec![],
