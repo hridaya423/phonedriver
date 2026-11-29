@@ -256,6 +256,10 @@ impl Device for ScopedDevice {
         self.inner.foreground().await
     }
 
+    async fn running(&self, app: &AppId) -> Result<Option<bool>> {
+        self.inner.running(app).await
+    }
+
     async fn grant(&self, app: &AppId, permissions: &[String]) -> Result<()> {
         self.in_scope(app, "this change")?;
         self.inner.grant(app, permissions).await

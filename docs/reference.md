@@ -597,7 +597,7 @@ not tried: "Email"
 hint: Use one of these instead: @e4 checkbox "Accept terms" off
 ```
 
-A field below the fold is scrolled to as a `tap` scrolls to text, and a text field under the keyboard is reached as `type --into` reaches it. The approval guard asks about each tap `set` makes as it does for a `batch` step. A password goes in with `--secret`, which reads it from stdin or `PHONEDRIVER_SECRET` and sets that field last: `echo -n "$PW" | phonedriver set "Email=ada@example.com" --secret Password`. Over MCP the tool `set` takes `fields`, an ordered list of `{field, value, secret?}`, and a `batch` takes a `{"tool": "set", "fields": [...]}` step. `--json` prints the per-field results as `steps[0].fields`.
+A field below the fold is scrolled to as a `tap` scrolls to text, and a text field under the keyboard is reached as `type --into` reaches it. The approval guard asks about each tap `set` makes as it does for a `batch` step. Standing orders (`--expect`, or the session's) run between fields as between a batch's steps, so a dialog or permission prompt that a field's tap raised is dismissed before the next field and named on that field's line: `✓ "Notifications" on · dismissed "Not now" (standing orders)` (D178). A password goes in with `--secret`, which reads it from stdin or `PHONEDRIVER_SECRET` and sets that field last: `echo -n "$PW" | phonedriver set "Email=ada@example.com" --secret Password`. Over MCP the tool `set` takes `fields`, an ordered list of `{field, value, secret?}`, and a `batch` takes a `{"tool": "set", "fields": [...]}` step. `--json` prints the per-field results as `steps[0].fields`.
 
 `save` keeps a `set` as one step, with a field's `{{blank}}` filled by `--var` on `replay` as in any step. A field set with `--secret` is saved without its text and with a `secret_env` of its own (`PHONEDRIVER_SECRET_1`, `_2`, in order), which `replay` reads from the environment as it does for a typed secret. A `set` replayed on a form that already holds its values is a good replay and sends no input (D149).
 
@@ -687,8 +687,9 @@ An order is `dismiss:"<label>"` (tap the control with exactly that label) or `al
 An order is tapped only when the screen is an interruption the action did not ask for, and the control is in it:
 
 - a system alert, a dialog window of the app, or a sheet (iOS);
-- the first screen of a `launch` or `open`, where a first-run page is the interruption;
+- the first screen of a `launch` or `open` that started the app, where a first-run page is the interruption; an app that was already running shows the page it was left on, and nothing on it is tapped (Android, and the iOS Simulator; an iPhone cannot tell yet);
 - never when the next step of the batch or path wants that control: the step taps it itself.
+- in a `batch` or `then` chain that began with a launch that started the app, at a step that cannot find its target: a first-run page that came up late is dismissed and the step tried again, `dismissed "No thanks" (standing orders), then tapped @e96 "Search Google or type URL"`;
 
 The label must equal the control's exactly (case, curly quotes and look-alike characters aside, never part of a label), and the screen must hold one such control. A label on any other screen is not tapped. There are at most three taps per action: a fourth interruption is left, and the summary ends `orders ran out after 3`. `alerts:allow` and `alerts:deny` answer Android's permission dialogs by the dialog's own buttons and an iOS alert by `Allow`, `Allow While Using App`, `Don't Allow` and the like; an alert that is not a permission request (USB debugging, an app that is not responding) is left to you.
 

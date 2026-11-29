@@ -2542,7 +2542,7 @@ Orders are given per call (`expect` in the wire `act` and `batch` params) and fo
 
 **Why.** The knowledge is the agent's or the person's before the run starts, and the cost is turns (D134). Doing it in the call that met the interruption keeps the chain whole. The launch rule is the one place the tree cannot tell a first-run page from the app's real first screen, so the label the agent named is the evidence; on any later action only a dialog, sheet or alert counts, and there the control must be inside that layer, so a same-named label on the page underneath is not reachable.
 
-**Limits.** An interruption that is a page of the app and arrives after a later action (a "turn on sync" page after a tap) is not one the tree marks, so no order fires on it; the chain stops there as before. Labels are the ones on screen: another language needs its own order. A launch of an app that is already running shows its own screen, and an order whose label is on that screen is tapped. iOS has no live proof yet.
+**Limits.** An interruption that is a page of the app and arrives after a later action (a "turn on sync" page after a tap) is not one the tree marks, so no order fires on it; the chain stops there as before, except in a chain that began with a cold launch, where a page that came up late is caught at the next step that misses its target (D177). Labels are the ones on screen: another language needs its own order. A launch of an app that was already running shows the page it was left on, so the front-window rule applies to a cold start only (D176). iOS has no live proof yet.
 
 **Rejected.** Tapping a matching label anywhere on any screen (it would tap "No thanks" on a checkout the agent wanted). A substring match (`dismiss:"No"` would tap `No thanks, ever`). Letting an order skip the guard. Dismissing silently. Writing the dismissals into `save`'s steps (a replay carries the orders, D152).
 
@@ -2985,6 +2985,49 @@ The model never sees what the page showed: after an allow the reply is the tap's
 **Limits.** Anyone who holds the page's key can answer (D168): it is the person's. The question is not shown when an elicitation is possible (the client's own prompt is the human's place then). A client that declares elicitation and never shows it waits as before. Ten minutes is a guess; the call is held that long.
 
 **Reopen if.** A client that declares elicitation and hides it is common enough to ask both places.
+
+## D176. A launch's first screen is an interruption only when the launch started the app's process (2026-11-29)
+
+**Question.** D150 treats the front window after any `launch` or `open` as an interruption, because a first-run page cannot be told from the page the agent wanted. `launch Chrome --expect 'dismiss:"Share"'` on a Chrome that was already open showed the article it was left on, and the order tapped its Share button three times (`dismissed "Share", "Share", "Share" (standing orders) · orders ran out after 3` on the fake device). How does phonedriver tell a cold start from bringing a running app to the front?
+
+**Choice.** `Device::running(app)` says whether the app has a process, asked just before the launch. The front-window rule fires only when it said no, or could not say:
+
+- Android: `pidof <package>` over adb. The agent starts activities through `IActivityManager.startActivity`, which returns a status and not `am start -W`'s `LaunchState`, and `-W` would wait for the first frame on every launch. A WARM start (process alive, activity created again) counts as warm: the process kept the app's state, and a first-run page the person never finished is the page the agent left.
+- iOS Simulator: the Simulator's own `launchctl list`, which lists each running app as `UIKitApplication:<bundle>[...]` with its pid. `simctl launch` prints the same pid whether it started the app or not, so it cannot say.
+- iOS device: not told (`None`), so the rule fires as before. The runner's `XCUIApplication.state` would say, and is not wired.
+- `launch --restart` stops the app first, so it is always cold. An `open` with `--app` asks about that app; an `open` that names none is warm when the app that handled it was already in front, and otherwise is treated as cold, since the handler is known only after the link opened.
+
+**Why.** The page rule is the one place an order taps a label on an ordinary page, so its narrowness is what makes orders safe; a warm launch is the common case once a chain has started the app once. The question costs one adb shell or one `launchctl` on a launch or `open` that carries orders, and is not asked without them, so a launch with no orders is as it was. The trace shows it as `running`.
+
+**Limits.** An iOS device, and an `open` with no `--app` into an app in the background, still take the first screen as an interruption. An app whose process is alive but showing a first-run page (killed by the person mid-onboarding and left in the recents with a service running) is warm, and its first-run page is not dismissed.
+
+**Rejected.** `am start -W` (a wait for the first frame on every launch, and a second start path beside the agent's). Comparing the foreground app before the launch (an app in the background is warm and not in front). Holding the rule to `launch --restart` (an agent's first launch of the day is cold without it, and that is where first-run pages are).
+
+## D177. In a chain that began with a cold launch, a step that cannot find its target lets the orders look once more (2026-11-29)
+
+**Question.** Round 1 left a limit: a first-run page that arrives after the launch settled, or after the first dismissal, is not caught. Is that real, and should the page rule (D150, D176) stay armed past the launch?
+
+**Evidence.** 20 cold Chrome chains on the API 37 emulator (`batch 'launch Chrome' 'tap "Search Google or type URL"' 'type example.com --submit'` with `dismiss:"Stay signed out"`, `dismiss:"No thanks"`, `alerts:deny`, after `pm clear`): 18 reached step 3. In one the launch settled in 263 ms, before Chrome drew its first page, and no order fired; in the other the second page (`Chrome notifications make things easier`, `No thanks`) came up after the first dismissal had settled. Both stopped at step 2 with `no element matches "Search Google or type URL"`, and the error's own screen showed the first-run page with the order's label on it. Round 1's 10 of 10 had the same chain; the misses depend on how fast Chrome draws. With the look below and no spinner wait, a second run of 20 reached step 3 in 16: in all four misses the launch had waited its 4 s (`LOADING_WAIT`) on Chrome's progress spinner and replied `launched Chrome` with the screen `· loading` and one `progress`, and the look at step 2 still saw the spinner.
+
+**Choice.** In a `batch` (and so a `then` chain), after a `launch` or `open` that started its app with orders in force (D176), the page rule stays armed until a step with a target finds it. While armed, a step whose target is not found (`not_found`, or a look that scrolled and did not reach it) first waits while the screen is loading (a progress indicator or an empty web view, up to `LOADING_WAIT`, 4 s), then reads it once with the page rule, the step's own target as the next target; if the spinner ended or an order fired (up to three, as D150), the step is sent again, once, and its summary leads with what was dismissed: `dismissed "No thanks" (standing orders), then tapped @e96 "Search Google or type URL"`, with the dismissal in that step's `dismissed`. If no order fires, the step fails as before. A step that found its target disarms the chain, and a warm launch never arms it.
+
+**Why.** The chain's next target is the evidence that the app reached the page the agent wanted, so until it is found the screen in front may still be the app's first run. Looking only after the miss costs nothing on a chain that works, and the miss is the moment the late page has had longest to appear. A wait for the page after the launch was rejected: nothing on screen says how long to wait, and it would slow every cold chain that has no late page.
+
+**Limits.** One look per step: a page that comes up after that look still stops the chain. A single `launch` call has no next target and is not armed beyond its own settle. `launch --path` and `replay` send each step as its own call, so they are not armed either.
+
+**Rejected.** Keeping the rule armed for the whole chain (an ordinary page later in the chain would have its label tapped). Waiting after every cold launch for a second page.
+
+## D178. A `set` obeys the call's standing orders between its fields (2026-11-29)
+
+**Question.** Each touch of a `set` went through `act_now` with no orders (D147), so a dialog or permission prompt that a field's tap raised stopped the `set` at the next field: on the fake device a switch whose turning on raises the app's dialog left the next field's tap to the dialog, and the `set` ended `"Accept terms" still shows off after it was tapped` with `+ @e15 button "Not now"` on its screen, even with `dismiss:"Not now"` in the call. Should orders apply inside a `set`?
+
+**Choice.** Yes, as between a `batch`'s steps: after each field is set (or found already set), the call's orders, the session's first (D151), read the screen once with the page rule off (`Actor::between_fields`, the same `dismiss_all` as `obey`), with the next field as the next target, so an interruption that holds the next field is left to it. Each tap is named on that field's receipt line, `✓ "Dark theme" on · dismissed "Not now" (standing orders)`, and in the field's `dismissed` with `--json`. A dismissal the approval guard holds, or one that fails, stops the `set` there as a field's failure would: the field it followed is in `done`, the next field is the one not reached. The `act` that carries the `set` runs no orders after it, since the `set` ran them after its last field.
+
+**Why.** A form whose switch asks for a permission is the common case (notifications, location), and the `set` exists to save the turns that a stop costs. The rule is the batch's, so an agent that knows one knows the other, and nothing on an ordinary screen is tapped.
+
+**Limits.** The orders look once after each field: a prompt that comes up after that look stops the next field as before. The fields' own taps still carry no orders; a dismissal happens between fields, never inside one (a dropdown's open list is not an interruption to it).
+
+**Rejected.** Orders on each touch inside a field (a dropdown's option list or a date picker would be read as interruptions between the field's own taps).
 
 
 ## D182. The no-install tier keeps reading when a device service stalls (2026-11-29)

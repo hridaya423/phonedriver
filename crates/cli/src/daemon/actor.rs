@@ -248,6 +248,8 @@ pub fn spawn(
         change_seen: false,
         unobserved: None,
         cold_until: None,
+        warm: None,
+        started_cold: false,
         awake: None,
         phases: Vec::new(),
         shown: Mutex::new(None),
@@ -419,6 +421,12 @@ struct Actor {
     unobserved: Option<Duration>,
     /// Until when the app a launch started may still be too busy to react within the usual first-change window.
     cold_until: Option<Duration>,
+    /// `Some` while a call with standing orders runs; a `launch` or `open` then sets it to whether the app it brought
+    /// to the front already had a process, so its first screen is the page it was left on (D176).
+    warm: Option<bool>,
+    /// The last `launch` or `open` started its app with standing orders in force: its first-run pages may still be
+    /// coming, so a `batch` keeps the page rule for its next target (D177).
+    started_cold: bool,
     /// When `prepare` last found the screen on and unlocked; cleared by any window or display event.
     awake: Option<Duration>,
     /// The screen the guard judges a touch on: the newest fresh read, and when it was made.

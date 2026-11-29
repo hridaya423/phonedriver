@@ -428,6 +428,21 @@ pub fn url_handler(url: &str, simulator: bool) -> Option<AppId> {
         .then(|| AppId("com.apple.mobilesafari".into()))
 }
 
+/// Whether a Simulator's `launchctl list` holds a process of `bundle`: a line `<pid>\t<status>\tUIKitApplication:
+/// <bundle>[<id>]...`, where an app that is not running has `-` for its pid or no line.
+pub fn has_process(launchctl: &str, bundle: &str) -> bool {
+    launchctl.lines().any(|line| {
+        let mut fields = line.split('\t');
+        let pid = fields.next().unwrap_or_default();
+        let label = fields.nth(1).unwrap_or_default();
+        pid.parse::<u32>().is_ok()
+            && label
+                .strip_prefix("UIKitApplication:")
+                .and_then(|l| l.strip_prefix(bundle))
+                .is_some_and(|rest| rest.starts_with('['))
+    })
+}
+
 /// iOS's interactive pop: a drag from the left edge to past the middle.
 pub fn back_swipe(screen: Size) -> Gesture {
     let y = screen.h / 2.0;
@@ -523,6 +538,15 @@ pub fn devicectl_apps(json: &Value) -> Vec<App> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_simulator_app_has_a_process_only_with_a_pid_on_its_own_line() {
+        let list = "35127\t0\tUIKitApplication:dev.phonedriver.testbed[c5f8][rb-legacy]\n-\t0\tUIKitApplication:com.apple.mobilesafari[1a2b][rb-legacy]\n34749\t0\tUIKitApplication:com.apple.Spotlight[8fb3][rb-legacy]\n";
+        assert!(has_process(list, "dev.phonedriver.testbed"));
+        assert!(!has_process(list, "com.apple.mobilesafari"));
+        assert!(!has_process(list, "dev.phonedriver"));
+        assert!(!has_process(list, "com.apple.Maps"));
+    }
 
     #[test]
     fn hid_takes_an_upright_screen_and_leaves_a_turned_one_to_the_runner() {

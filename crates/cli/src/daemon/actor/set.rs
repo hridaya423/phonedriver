@@ -109,14 +109,46 @@ impl Actor {
         let mut last: Option<ActionResult> = None;
         let mut set_refs = Vec::new();
         let mut stopped = None;
+        let mut orders = Standing::of(&p, false, None)?;
         for (i, f) in fields.iter().enumerate() {
             match Box::pin(self.set_field(s, &p, f)).await {
-                Ok((field, acted, at)) => {
-                    done.push(field);
+                Ok((mut field, acted, at)) => {
                     set_refs.extend(at);
                     if let Some(acted) = acted {
                         last = Some(acted);
                     }
+                    if !orders.orders.is_empty() {
+                        orders.next = fields.get(i + 1).map(|f| f.field.clone());
+                        match self.between_fields(s, &orders).await {
+                            Ok((dismissed, acted)) => {
+                                field.dismissed = dismissed;
+                                if let Some(acted) = acted {
+                                    last = Some(acted);
+                                }
+                            }
+                            Err(e @ Error::DeviceGone { .. }) => return Err(e),
+                            Err(e) => {
+                                done.push(field);
+                                let next = fields.get(i + 1).unwrap_or(f);
+                                stopped = Some(StepFailure {
+                                    step: done.len() + 1,
+                                    error: e.to_rpc(),
+                                    set: Some(SetStop {
+                                        done: done.clone(),
+                                        field: name(&next.field),
+                                        not_tried: fields
+                                            .get(i + 2..)
+                                            .unwrap_or_default()
+                                            .iter()
+                                            .map(|f| name(&f.field))
+                                            .collect(),
+                                    }),
+                                });
+                                break;
+                            }
+                        }
+                    }
+                    done.push(field);
                 }
                 Err(e @ Error::DeviceGone { .. }) => return Err(e),
                 Err(e) => {
@@ -301,6 +333,7 @@ impl Actor {
                 field: label.to_string(),
                 shows: shows(&held),
                 already: true,
+                dismissed: Vec::new(),
             };
             return Ok((result, None, field.map(|e| e.r#ref)));
         }
@@ -343,6 +376,7 @@ impl Actor {
             field: label.to_string(),
             shows: shows(&shown),
             already: false,
+            dismissed: Vec::new(),
         };
         let at = field.map(|e| e.r#ref).or(typed.typed_into.map(|(r, _)| r));
         Ok((result, Some(typed), at))
@@ -374,6 +408,7 @@ impl Actor {
                 field: label.to_string(),
                 shows: on_off(want).into(),
                 already: true,
+                dismissed: Vec::new(),
             };
             return Ok((result, None, Some(e.r#ref)));
         }
@@ -409,6 +444,7 @@ impl Actor {
             field: label.to_string(),
             shows: on_off(want).into(),
             already: false,
+            dismissed: Vec::new(),
         };
         Ok((result, Some(tapped), Some(e.r#ref)))
     }
@@ -447,6 +483,7 @@ impl Actor {
                 field: label.to_string(),
                 shows: say(shown, percent),
                 already: true,
+                dismissed: Vec::new(),
             };
             return Ok((result, None, Some(e.r#ref)));
         }
@@ -548,6 +585,7 @@ impl Actor {
             field: label.to_string(),
             shows: say(got.0, got.1),
             already: false,
+            dismissed: Vec::new(),
         };
         Ok((result, last, Some(e.r#ref)))
     }
@@ -582,6 +620,7 @@ impl Actor {
                 field: label.to_string(),
                 shows: on_off(want).into(),
                 already: true,
+                dismissed: Vec::new(),
             };
             return Ok((result, None, Some(e.r#ref)));
         }
@@ -621,6 +660,7 @@ impl Actor {
             field: label.to_string(),
             shows: "on".into(),
             already: false,
+            dismissed: Vec::new(),
         };
         Ok((result, Some(tapped), Some(e.r#ref)))
     }
@@ -670,6 +710,7 @@ impl Actor {
                 field: label.to_string(),
                 shows: shows(shown),
                 already: true,
+                dismissed: Vec::new(),
             };
             return Ok((result, None, Some(e.r#ref)));
         }
@@ -700,6 +741,7 @@ impl Actor {
                     field: label.to_string(),
                     shows: shows(&shown),
                     already: false,
+                    dismissed: Vec::new(),
                 };
                 Ok((result, Some(chosen), Some(e.r#ref)))
             }
@@ -738,6 +780,7 @@ impl Actor {
                 field: label.to_string(),
                 shows: shows(shown),
                 already: true,
+                dismissed: Vec::new(),
             };
             return Ok((result, None, Some(e.r#ref)));
         }
@@ -767,6 +810,7 @@ impl Actor {
             field: label.to_string(),
             shows: shows(&after.unwrap_or_else(|| want.to_string())),
             already: false,
+            dismissed: Vec::new(),
         };
         Ok((result, Some(picked), Some(e.r#ref)))
     }

@@ -387,6 +387,11 @@ pub trait Device: Send + Sync {
     /// Brings `app` to the front. With `fresh` it opens on its first screen, whatever screens its task still holds.
     async fn launch(&self, app: &AppId, fresh: bool) -> Result<()>;
     async fn foreground(&self) -> Result<Option<AppId>>;
+    /// Whether `app` has a process now, so a launch can tell a cold start from bringing a running app to the
+    /// front. `None` when the platform cannot tell.
+    async fn running(&self, _app: &AppId) -> Result<Option<bool>> {
+        Ok(None)
+    }
     /// Grants runtime permissions to an installed app, before it is launched.
     async fn grant(&self, _app: &AppId, _permissions: &[String]) -> Result<()> {
         Err(Error::Unsupported {

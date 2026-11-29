@@ -178,17 +178,24 @@ pub struct FieldResult {
     pub shows: String,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub already: bool,
+    /// What the standing orders tapped after this field was set and before the next (D178).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dismissed: Vec<Dismissed>,
 }
 
 impl FieldResult {
-    /// `✓ "Name" Ada Lovelace`, or with `=` for a field that was already so.
+    /// `✓ "Name" Ada Lovelace`, or with `=` for a field that was already so, and what the orders dismissed after it.
     pub fn line(&self) -> String {
-        format!(
+        let mut line = format!(
             "{} {} {}",
             if self.already { "=" } else { "✓" },
             self.field,
             self.shows
-        )
+        );
+        if !self.dismissed.is_empty() {
+            line.push_str(&format!(" · {}", Dismissed::phrase(&self.dismissed)));
+        }
+        line
     }
 }
 
@@ -692,7 +699,7 @@ pub struct Approved {
     pub details: Vec<String>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 pub struct ActParams {
     pub action: Action,
     #[serde(default)]
@@ -738,6 +745,31 @@ pub struct ExpectParams {
 pub struct Dismissed {
     pub label: String,
     pub did: String,
+}
+
+impl Dismissed {
+    /// `dismissed "Stay signed out", "No thanks", allowed "Allow" (standing orders)`, or nothing for none.
+    pub fn phrase(done: &[Dismissed]) -> String {
+        let mut out = String::new();
+        let mut last = "";
+        for d in done {
+            if d.did != last {
+                if !out.is_empty() {
+                    out.push_str(", ");
+                }
+                out.push_str(&d.did);
+                out.push(' ');
+                last = &d.did;
+            } else {
+                out.push_str(", ");
+            }
+            out.push_str(&phonedriver_core::render::quote(&d.label));
+        }
+        if !out.is_empty() {
+            out.push_str(" (standing orders)");
+        }
+        out
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
