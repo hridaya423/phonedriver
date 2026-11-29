@@ -552,7 +552,7 @@ A pixel `x,y` of a part is the point `152+x,440+y`. Text, labeled buttons and ro
 
 ### Controls with no label
 
-A toolbar of bare icons, a crop handle or a custom button has no text, so the snapshot says `@e14 button` and nothing more. `screenshot --unlabeled` answers what they are with one small picture instead of the whole screen:
+A toolbar of bare icons, a crop handle or a custom button has no text, so the snapshot says `@e14 button` and nothing more. When the app gave it an id that no other element on the screen has, the line shows that instead (`@e14 button #crop`), and `tap '#crop'` taps it (decision D245). `screenshot --unlabeled` answers what they are with one small picture instead of the whole screen:
 
 ```console
 $ phonedriver screenshot --unlabeled
@@ -560,7 +560,7 @@ ok 3 unlabeled controls · 196x72 px · /…/tmp/…/01J….png
 e14 e15 e19
 ```
 
-The picture is each of those controls cut from one capture, side by side, each in a frame with its ref beside the frame, so `e14` in the picture is the ref of `tap @e14`. A control is shown with 4 points around it, and one larger than 96 points is shown by its middle 96. A row ends at 400 pixels and the next tile starts a new row. With none on the screen there is no picture, only `ok no unlabeled controls on this screen`. `--within <target>` keeps the controls inside that element. A snapshot that has such controls ends with one line that says how many and names the flag. A switch, checkbox, radio button, slider or text field is not counted: its role word already says what it is. In MCP it is `screenshot` with `unlabeled`.
+The picture is each of those controls cut from one capture, side by side, each in a frame with its ref beside the frame, so `e14` in the picture is the ref of `tap @e14`. A control is shown with 4 points around it, and one larger than 96 points is shown by its middle 96. A row ends at 400 pixels and the next tile starts a new row. With none on the screen there is no picture, only `ok no unlabeled controls on this screen`. `--within <target>` keeps the controls inside that element. A snapshot that has such controls ends with one line that says how many and names the flag; a control whose line shows its id is not counted there. A switch, checkbox, radio button, slider or text field is not counted: its role word already says what it is. In MCP it is `screenshot` with `unlabeled`.
 
 ### Screens too deep or too large to read whole
 

@@ -3978,3 +3978,28 @@ Typed text stays a count (`type 15 characters into "Email"`), as in the traces (
 **Evidence.** `--lib a_hash_names_an_element_by_its_id_and_keeps_the_text_for_a_label_that_starts_with_one`: `left: {"text":"#tab-map"} right: {"id":"tab-map","text":"#tab-map"}` before, passes after. `--test all -- replay::an_id_is_a_target_spelled_with_a_hash_as_the_line_shows_it` (four icon buttons with ids and no labels, two sharing `star`): `error: no element matches "#edit"` before; after, `#edit` and `#com.example:id/share` tap their buttons, `#star` fails naming `@e3` and `@e4`, `#crop` fails naming `#crop`, `wait '#share'` passes. The live proof on the emulator's testbed is in `progress.md`.
 
 **Limits.** `find` searches labels and hints, not ids. Over the command line `#` must be quoted. An id that only a framework gives (`switchWidget`, `recycler_view`) aims as well as any id, and is as fragile as the layout that gave it.
+
+## D245. A line shows an id only where it is a control's one name (2026-11-29)
+
+**Question.** Issue #74: a control with no label prints as `@e14 button` although the developer named it, and the reporter's suggestion was "an opt-in flag, or only when the id differs from the label". Which ids earn their tokens on the line an agent reads on every turn?
+
+**Measured** (progress, `ids` task 1; 36 trees: 8 live on emulator-5554, the 20 Android and 5 iOS fixtures, the three iOS trees of #75; tokens are characters / 4, the repository's estimate). Showing every id (A) costs +650 tokens over 5,076, mostly ids that repeat their label: on the iOS testbed 43 of 47 (`tab.taps` beside `"Taps"`). The id only on an unlabeled line (B) costs +92, the id also where two lines share a label (C) +104. What B adds that names nothing an agent lacks: containers that only scroll (`#main_content_scrollable_container`, 8 tokens) and text fields whose hint already names them. What C adds over B aims at nothing new: inside a session a ref already tells the two lines apart, and a saved step keeps the id without its being shown (D67).
+
+**Choice.** Rule R, B made exact by those trees. An element prints its id where its label would be (` #main-menu-input`) when it has no label and no hint, takes a tap, a long press or text, no other element on the screen has that id, and the id is not `android:id/…`. On Android the app's own `<package>:id/` is dropped, so the line shows the spelling `tap` takes (D244); an id of another package is printed whole. A control named that way is no longer counted in the closing `hint: N controls with no label`, since the line now says what it is; `screenshot --unlabeled` still shows it. `--json` is unchanged: it always had `id`.
+
+**Before and after**, the rendered snapshot as `snapshot` prints it (`Rendered::text`), the same 36 trees:
+
+| screen | before | after | what changed |
+|---|---|---|---|
+| Settings main, Network & internet, Display (live) | 176, 144, 193 | 176, 144, 193 | nothing |
+| testbed taps, text, list, form, icons (live, before the icons had ids) | 170, 83, 142, 128, 97 | the same | nothing |
+| Chrome fixed bar, half, strip (fixtures) | 223, 222, 229 | 225, 224, 231 | `@e1 button #toolbar` (+2 each) |
+| Chrome, Wikipedia, Honor (fixture) | 297 | 291 | `#main-menu-input` and `#minerva-user-menu-checkbox` on the two `button collapsed` lines, and the line `hint: 2 controls with no label` gone (-6) |
+| the 16 other Android fixtures, the 5 iOS fixtures, the 3 #75 trees | 2,972 | 2,972 | nothing |
+| **all 36 trees** | **5,076** | **5,076** | |
+
+The golden `captured_honor_wikipedia_main` changed as the table says (its header names Settings as the app, so the toolbar prints `#com.android.chrome:id/toolbar` there). No other golden changed.
+
+**Evidence.** `--lib render::tests::an_id_names_a_control_that_has_no_other_name_and_no_other_control_shares`: before, every one of the five unlabeled buttons and the field printed bare and the hint counted 5; after, `@e1 button #share`, `@e2 button #com.other:id/crop`, `@e8 textbox #note`, two buttons sharing `star` and one with `android:id/icon` bare, the field with a hint and the scrolling group without an id, and the hint counts 3. The live testbed's icon tab is in `progress.md`.
+
+**Limits.** An id a framework gives a control (`switchWidget` on a switch with no label of its own) shows as its name although it says little; none of the 36 trees had one that passed the rule. An id is a developer's word, often English, and is printed as given. A screen where two icon buttons share an id shows neither.

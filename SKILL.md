@@ -29,6 +29,7 @@ On the command line a parameter is a flag (`--select 19:45`, `--collect 60`, `--
 
 - Text targets match a whole label, or whole words of a short one. A settings row and its switch often share a label (`button "Dark theme"` holds `switch "Dark theme"`): tap the switch's ref.
 - `[free @e15]` inside a line of web text is a link: `tap @e15`.
+- `button #share` is a control with no label, named by its id: `tap '#share'` (quoted, or a shell drops it).
 - `alert <package>: "<question>"` in the header is a system dialog, and its buttons are in the list.
 - `under-keyboard` lines are behind the keyboard; `tap` hides it first.
 - A screen with no lines (a map, a game, a drawing): `screenshot` with `marks`, and look at the image before tapping a point.

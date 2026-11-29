@@ -4,6 +4,7 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 ## Unreleased
 
+- **An icon button with an id says its id** (D245, #74): a control with no label or hint whose id no other element shares prints `@e14 button #crop` instead of `@e14 button`, and `tap '#crop'` taps it. Every other line is as it was: over 36 measured screens the snapshots cost 5,076 tokens before and after.
 - **An element's id is a target** (D244, #74): `tap '#share'` taps the element whose id is `share` (`com.example:id/share` on Android, a React Native `testID`, an iOS accessibility identifier), and so does every command that takes a target, over MCP too. Two elements with the id answer with both; a `#word` that is no id is still the text it spells. Quote it in a shell, where `#` starts a comment.
 - **`why` shows the screen each step left** (D221, D241, D242): each frame is placed by the phone's own clock, not by when it reached the computer, so a step's picture no longer shows the screen from before it; a picture older than its step is dimmed and says by how much. `why` asks only the device it is about, within 2 s (it had waited 250 s on another emulator that was hung).
 - **Fixed: after a person taught a flow, plain text could be typed into a password field**: the person's touches had moved the focus and the agent's session still trusted the screen it saw before. A teaching that ends now makes every session read the screen again.
