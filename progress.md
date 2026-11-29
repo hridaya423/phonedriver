@@ -4882,3 +4882,7 @@ Still owed:
 
 - **Written**: `docs/spikes/touch-capture.md`: the emulator's P11 results, the five things a phone needs (shell in group `input` with SELinux read on `input_device`, protocol B, ranges, one positioned device, upright), and the commands and expected output to prove it on the Honor. D230's limit points to it.
 - **Not done**: not run on any phone (none is this branch's).
+
+## 2026-11-29: `teach`, the whole run (win-pc, `.context/v2/run-teach-whole.log`)
+
+`cargo test --locked --no-fail-fast -p phonedriver -p phonedriver-core -p phonedriver-android -p phonedriver-video`: lib 238, `--test all` 834 (69 ignored), android lib 107 and all 17, core 301 and ios_fixture 7, video 20 and 32; none failed. `cargo clippy --locked --workspace --all-targets -- -D warnings` first found two lints in the android crate (`double_ended_iterator_last`, `manual_pattern_char_comparison`), fixed in the commit that records this run; then clean, android lib 107 passed again. `cargo fmt --all --check` clean. Daemon stopped, both emulators free, `target/` left on win-pc.

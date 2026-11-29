@@ -559,9 +559,9 @@ impl Device for AndroidDevice {
         let sizes = self.adb.shell(&self.serial, "wm size").await?.stdout_text();
         let upright = sizes
             .lines()
+            .rev()
             .filter_map(|l| l.split_once("size: ")?.1.trim().split_once('x'))
-            .filter_map(|(w, h)| Some((w.parse::<f32>().ok()?, h.parse::<f32>().ok()?)))
-            .last()
+            .find_map(|(w, h)| Some((w.parse::<f32>().ok()?, h.parse::<f32>().ok()?)))
             .map(|(w, h)| (w / self.density, h / self.density))
             .ok_or_else(|| Error::Transport {
                 detail: format!("`wm size` gave no size: {}", sizes.trim()),

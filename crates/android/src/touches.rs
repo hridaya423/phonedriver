@@ -61,7 +61,7 @@ fn screens(listing: &str) -> HashMap<String, (Range, Range)> {
             continue;
         };
         let code = head
-            .rsplit(|c: char| c == ' ' || c == ':')
+            .rsplit([' ', ':'])
             .find(|w| !w.is_empty())
             .and_then(|w| u16::from_str_radix(w, 16).ok());
         let field = |name: &str| {
