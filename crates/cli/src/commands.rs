@@ -1747,7 +1747,7 @@ pub(crate) async fn execute_with(
                 return Ok(r.to_string());
             }
             Ok(format!(
-                "ok stopped the teaching · {} go to the shell that began it",
+                "ok stopped the teaching · {} for the shell that began it",
                 plural(r["steps"].as_u64().unwrap_or(0), "step")
             ))
         }
