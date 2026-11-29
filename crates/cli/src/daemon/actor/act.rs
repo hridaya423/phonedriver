@@ -95,6 +95,26 @@ impl Actor {
         Ok((woke, unlocked))
     }
 
+    /// Waits while System UI shows the screen it puts over an app it has just updated (API 37). About 2 s after an
+    /// `adb install -r` it ends that app's task and starts the app from its launcher entry, which replaced what a
+    /// launch or link sent meanwhile had opened (the testbed's form came up on its first tab, 4 runs of 5).
+    async fn past_update_screen(&self) -> Result<(), Error> {
+        let device = self.device()?;
+        let started = Instant::now();
+        while started.elapsed() < UPDATE_WAIT {
+            let tree = device.tree().await?;
+            if !tree
+                .nodes
+                .iter()
+                .any(|n| n.resource_id.as_deref() == Some(UPDATE_SCREEN))
+            {
+                break;
+            }
+            tokio::time::sleep(TREE_STEP).await;
+        }
+        Ok(())
+    }
+
     pub(super) async fn until_app_content(&self, leaving: Option<&AppId>) -> Result<(), Error> {
         let device = self.device()?;
         // Observed on API 26 and 37: input sent as soon as the screen is on and unlocked is rejected
@@ -689,6 +709,7 @@ impl Actor {
                     .expect_change_ms
                     .map(Duration::from_millis)
                     .or(Config::launch().expect_change);
+                self.past_update_screen().await?;
                 let t = Instant::now();
                 let leaving = device.foreground().await?.filter(|f| *f != found.id);
                 self.lap("foreground", t);
@@ -807,6 +828,7 @@ impl Actor {
                     Some(name) => Some(self.find_app(&device.apps().await?, name)?.id.clone()),
                     None => None,
                 };
+                self.past_update_screen().await?;
                 let leaving = device.foreground().await?;
                 let running = match &target {
                     Some(app) if self.warm.is_some() => device.running(app).await?,

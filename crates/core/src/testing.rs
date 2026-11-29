@@ -76,6 +76,7 @@ pub struct FakeDevice {
     video: Option<broadcast::Sender<std::sync::Arc<crate::device::VideoUnit>>>,
     during_tree: Mutex<Vec<DeviceEvent>>,
     frames: watch::Sender<FrameRef>,
+    held: Mutex<Option<Vec<FrameRef>>>,
     motion: Option<std::sync::Arc<crate::motion::Tracker>>,
     shell: Mutex<ShellReply>,
     page: Mutex<Option<WebPage>>,
@@ -151,6 +152,7 @@ impl FakeDevice {
             video: None,
             during_tree: Mutex::new(Vec::new()),
             frames: watch::channel(FrameRef::default()).0,
+            held: Mutex::new(None),
             motion: None,
             shell: Mutex::new(ShellReply::default()),
             page: Mutex::new(None),
@@ -463,6 +465,12 @@ impl FakeDevice {
         self.frames.send_replace(frame);
     }
 
+    /// Frames the stream has not delivered yet, as from an encoder that is behind the screen. The device can then
+    /// say whether its stream is current, and saying so delivers them.
+    pub fn hold_frames(&self, frames: Vec<FrameRef>) {
+        *lock(&self.held) = Some(frames);
+    }
+
     /// The fake can save and put back its whole state, as an emulator can.
     pub fn with_snapshots(self) -> FakeDevice {
         *lock(&self.snapshots) = Some(Default::default());
@@ -543,6 +551,14 @@ impl Device for FakeDevice {
         self.motion.clone()
     }
 
+    async fn stream_current(&self) -> Option<Result<()>> {
+        let held = lock(&self.held).as_mut().map(std::mem::take)?;
+        for f in held {
+            self.frames.send_replace(f);
+        }
+        Some(Ok(()))
+    }
+
     fn video(&self) -> Option<crate::device::VideoFeed> {
         self.video.as_ref().map(|v| crate::device::VideoFeed {
             start: Vec::new(),
@@ -595,6 +611,7 @@ impl Device for FakeDevice {
     }
 
     async fn open_url(&self, url: &Url, app: Option<&AppId>) -> Result<Option<AppId>> {
+        lock(&self.order).push("open");
         self.record(Call::OpenUrl(url.clone(), app.cloned()))?;
         Ok(app.cloned().or_else(|| lock(&self.url_handler).clone()))
     }
@@ -642,6 +659,7 @@ impl Device for FakeDevice {
     }
 
     async fn launch(&self, app: &AppId, fresh: bool) -> Result<()> {
+        lock(&self.order).push("launch");
         let reads = self.launch_reads.load(std::sync::atomic::Ordering::Relaxed);
         if reads > 0 {
             *lock(&self.slow_launch) = Some((reads, app.clone()));

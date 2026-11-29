@@ -4751,3 +4751,30 @@ Owed, in the order it should be picked up:
 4. **Not started, by design:** the wave-2 features and the Opus exploration (device probes, the runner-less Simulator path for web views, scrolling lists and typing).
 
 State left on the owner's devices: the Honor X8 has the testbed installed and `stay_on_while_plugged_in` set (was 0); the iPhone's Auto-Lock is Never (was 30 seconds). Both at the owner's word; both to be put back when the owner says.
+
+## 2026-11-29: `android3` task 1, a closed dropdown leaves no row (branch `v2/android3`, D206)
+
+- **Found**: the row is the `Spinner`'s own closed view, a `CheckedTextView` drawn with the dropdown's row layout, not a popup left in the window list (captured: one application window, no list). `snapshot --save-fixture testbed_form_closed` after `set "Plan=Pro"` → `@e13 menu "Plan" "Pro"` / `@e19 checkbox "Pro" off`.
+- **Changed**: `prune::drop_echoes` also drops a leaf that repeats its menu's value; fixture `crates/core/tests/fixtures/android/testbed_form_closed.{json,png}`; D206, architecture 4.4, CHANGELOG.
+- **Red** (win-pc, `cargo test --locked -p phonedriver-core --lib a_closed_dropdown`): `FAILED`, `@e14 checkbox "Pro" off`. **Green**: `--lib` 301 passed; `-p phonedriver --test all -- set:: daemon:: pickers::` 302 passed.
+- **Live** (emulator-5554 under the lock, `.context/v2/run-android3-t1-live.log`): 20 rounds `set "Plan=…"`, `snapshot`, `tap "Text me"|"Email me"`: `rounds with a menu row after close: 0 of 20; taps under the menu that landed: 20 of 20`. By hand: `ok tapped @e18 "Free"` / `~ @e13 menu "Plan" "Team" → "Free"`.
+- **Not done**: the Honor X8 was not run (not this agent's device).
+
+## 2026-11-29: `android3` task 2, a launch right after an update is kept (branch `v2/android3`, D207)
+
+- **Found**: the tab change after `adb install -r` is System UI's (`PackageUpdateActivity`, then `clear-task-all` and a start from the launcher entry, `LAUNCH_SINGLE_TASK from uid 10189 (com.android.systemui)`), with phonedriver stopped too. Not the search: its drag of the tab row presses no tab. Logs: `.context/v2/run-android3-t2-red.log`, capture `.context/v2/android3/upd1.json` (local).
+- **Changed**: `Actor::past_update_screen` before `launch` and `open` (`UPDATE_SCREEN`, `UPDATE_WAIT` 5 s); the fake device logs `launch` and `open` in `order()`; the testbed takes `dev.phonedriver.testbed://tab/<name>`. Docs: D207, architecture 4.6, CHANGELOG.
+- **Red** (win-pc, the wait off): `daemon::a_launch_or_link_waits_while_the_system_shows_the_app_it_is_updating` → `the launch went out after 0 reads`. **Green**: `1 passed`; `--test all -- daemon:: set:: expect::` 297 passed.
+- **Live** (emulator-5554 under the lock; `.context/v2/run-android3-t2-livered.log`, `run-android3-t2-live.log`): red with `am start` of the link: `switch set: 0 of 3`. Green with `phonedriver open`: `switch set: 10 of 10; runs with a tab change during the set: 0`, reply `ok set 1 field · no element changed / ✓ "Notify me" on · denied "Don’t allow" (standing orders)`.
+- **Left on the emulator**: the testbed rebuilt from this branch (adds the `tab` link host) is installed; `POST_NOTIFICATIONS` revoked and its user flags cleared; home screen; daemon stopped.
+- **Not done**: a launch from outside phonedriver during the update screen is still replaced (the system's doing); run 1 of 10 logged no prompt answer, not traced.
+
+## 2026-11-29: `android3` task 3, the skeleton and the 5 s tap (branch `v2/android3`, D208)
+
+- **Testbed**: tab `skeleton` (link `dev.phonedriver.testbed://tab/skeleton`, not in the tab row): `Load` puts a shimmering skeleton up, `Loaded content` replaces it 1,500 ms later, logged `click load` and `skeleton_resolved`. Installed on emulator-5554.
+- **Found**: not the mask; the encoder falls behind when the shimmer starts. Red on the current build (`.context/v2/run-android3-t3-red.log`): `Load replies with the content: 6 of 10` (3 `no change after 500ms`, 1 `no element changed`).
+- **Changed**: `Device::stream_current` (Android: the video barrier), forwarded by `ScopedDevice`; the settle checks it before a `changed: false` ending and `Detector::reopen` takes the flushed frames; the fake's `hold_frames`. Docs: D208, D197's Limits, CHANGELOG.
+- **Red** (fake, confirmation off): `a_tap_waits_for_frames_the_stream_has_not_delivered_yet` FAILED, `settle_ms 500`. **Green**: `--test all` 816 passed.
+- **Live, first version** (every quiet ending checked; `run-android3-t3-green.log`): `Load` 10 of 10, but taps of `Beside` 4.2 to 8.2 s and unsettled; stopped after 69 and narrowed.
+- **Live, committed version** (`run-android3-t3-green2.log`): `Load replies with the content: 9 of 10`; `Beside` `taps 100 median 672 p90 1336 max 3151 over 2s 2 unsettled 0 animating 24`, 100 clicks. Before: `median 636 p90 1302 max 2702 over 2s 2 unsettled 0`.
+- **Not done**: the gate of 10 of 10 (one mid-shimmer gap still reads as quiet); the two taps over 2 s were not traced, so D197's question stays open.

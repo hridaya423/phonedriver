@@ -428,7 +428,9 @@ fn web_forms(mut nodes: Vec<Node>) -> Vec<Node> {
 
 /// A leaf with no action that only repeats its parent's label (MagicOS Settings nests a toolbar named "Settings" in an
 /// app bar named "Settings") says nothing new, and neither does a text inside a field that repeats what the field holds
-/// (Safari puts the text typed into a page's search field in a text of its own).
+/// (Safari puts the text typed into a page's search field in a text of its own), and neither does the row a closed
+/// dropdown draws to show its choice (an Android `Spinner` whose adapter draws the dropdown's own checkable row there:
+/// the testbed's and MagicOS's read `checkbox "Pro" off` inside `menu "Plan" "Pro"`).
 fn drop_echoes(nodes: Vec<Node>) -> Vec<Node> {
     let mut has_child = vec![false; nodes.len()];
     for n in &nodes {
@@ -448,7 +450,8 @@ fn drop_echoes(nodes: Vec<Node>) -> Vec<Node> {
                 && n.parent.is_some_and(|p| {
                     let parent = &nodes[p];
                     (parent.label == n.label && parent.actions.is_empty())
-                        || (parent.role.is_text_entry() && parent.value == n.label)
+                        || ((parent.role.is_text_entry() || parent.role == Role::Menu)
+                            && parent.value == n.label)
                 })
         })
         .collect();

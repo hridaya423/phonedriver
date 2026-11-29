@@ -169,6 +169,35 @@ final class Ambient {
         return root;
     }
 
+    static View skeleton(Activity a) {
+        LinearLayout root = column(a);
+        FrameLayout slot = new FrameLayout(a);
+        Button load = new Button(a);
+        load.setAllCaps(false);
+        load.setText("Load");
+        load.setOnClickListener(
+                v -> {
+                    Events.emit(Events.put(Events.event("click"), "id", "load"));
+                    slot.removeAllViews();
+                    slot.addView(new Shimmer(a), new FrameLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+                    v.postDelayed(
+                            () -> {
+                                slot.removeAllViews();
+                                TextView t = new TextView(a);
+                                t.setText("Loaded content");
+                                t.setTextSize(24);
+                                slot.addView(t);
+                                Events.emit(Events.event("skeleton_resolved"));
+                            },
+                            1500);
+                });
+        root.addView(load);
+        root.addView(slot, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, (int) dp(a, 360)));
+        return root;
+    }
+
     static View shimmer(Activity a) {
         LinearLayout root = column(a);
         root.addView(button(a, "beside", "Beside"));

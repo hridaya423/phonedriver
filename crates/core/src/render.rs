@@ -1140,6 +1140,17 @@ mod tests {
     }
 
     #[test]
+    fn a_closed_dropdown_is_one_menu_and_not_a_checkbox_of_its_value() {
+        let text = captured(include_str!(
+            "../tests/fixtures/android/testbed_form_closed.json"
+        ))
+        .text(&Filters::default())
+        .unwrap();
+        assert!(text.contains(r#"menu "Plan" "Pro""#), "{text}");
+        assert!(!text.contains(r#"checkbox "Pro""#), "{text}");
+    }
+
+    #[test]
     fn captured_testbed_busy() {
         golden(
             "captured_testbed_busy",

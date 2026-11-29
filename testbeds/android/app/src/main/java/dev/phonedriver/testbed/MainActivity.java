@@ -98,6 +98,10 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             return "list";
         }
         String t = intent == null ? null : intent.getStringExtra("tab");
+        Uri u = intent == null ? null : intent.getData();
+        if (t == null && u != null && "tab".equals(u.getHost()) && !u.getPathSegments().isEmpty()) {
+            t = u.getPathSegments().get(0);
+        }
         return t == null ? "taps" : t;
     }
 
@@ -157,6 +161,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             case "loop": screen = Ambient.loop(this); break;
             case "carousel": screen = Ambient.carousel(this); break;
             case "shimmer": screen = Ambient.shimmer(this); break;
+            case "skeleton": screen = Ambient.skeleton(this); break;
             case "compose": screen = ComposeScreen.create(this); break;
             case "latefocus": screen = Screens.lateFocus(this); break;
             case "pickers": screen = Pickers.screen(this); break;

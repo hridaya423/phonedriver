@@ -144,6 +144,10 @@ const FOCUS_STEP: Duration = Duration::from_millis(30);
 const SEARCH_WAIT: Duration = Duration::from_millis(1500);
 const WEB_VIEW_WAIT: Duration = Duration::from_secs(10);
 const LEAVE_WAIT: Duration = Duration::from_millis(2500);
+/// The view id of the `Updating...` text on the screen System UI puts over an app it has just updated (API 37).
+const UPDATE_SCREEN: &str = "com.android.systemui:id/package_update_text";
+/// That screen stayed about 2 s after `adb install -r` returned on the API 37 emulator.
+const UPDATE_WAIT: Duration = Duration::from_secs(5);
 /// Observed on the API 37 emulator, bench task files-new-folder: Files was launched twice, the launcher was still in
 /// front 2.8 s and 3.0 s later, and Files came to the front about 7 s after the second launch. Each reply said "it may
 /// have quit at start", and the agent spent four more calls on `am start` and `dumpsys` to find it.

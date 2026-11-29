@@ -151,6 +151,10 @@ impl Device for ScopedDevice {
         self.inner.motion()
     }
 
+    async fn stream_current(&self) -> Option<Result<()>> {
+        self.inner.stream_current().await
+    }
+
     fn video(&self) -> Option<phonedriver_core::device::VideoFeed> {
         self.inner.video()
     }
