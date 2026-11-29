@@ -6698,7 +6698,10 @@ async fn an_install_that_replaces_an_app_records_nothing() {
     fake.set_installs(&[]);
     let (d, home) = daemon(source);
     let r = install_apk(&d).await;
-    assert_eq!(r["summary"], "installed (it replaced an app already there)");
+    assert_eq!(
+        r["summary"],
+        "installed (it replaced an app already there, which phonedriver counts as its own only if it installed that one; if not, `apps clear`, `uninstall` and `checkpoint` refuse it until phonedriver installs it where none is, or it is listed in PHONEDRIVER_APPS_UNDER_TEST)"
+    );
     assert!(!home.path().join("installed.json").exists());
 }
 

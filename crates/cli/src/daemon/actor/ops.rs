@@ -19,6 +19,7 @@ impl Actor {
             let added = device.install(std::path::Path::new(&path)).await?;
             self.forget_apps();
             let summary = match added.as_slice() {
+                [] if self.physical() => "installed (it replaced an app already there, which phonedriver counts as its own only if it installed that one; if not, `apps clear`, `uninstall` and `checkpoint` refuse it until phonedriver installs it where none is, or it is listed in PHONEDRIVER_APPS_UNDER_TEST)".to_string(),
                 [] => "installed (it replaced an app already there)".to_string(),
                 [id] => {
                     if self.physical() {
