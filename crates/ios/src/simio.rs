@@ -367,7 +367,10 @@ done
             .unwrap();
         io.touch(&[at, at]).await.unwrap();
         io.button("home").await.unwrap();
-        assert_eq!(std::fs::read_to_string(dir.join("starts")).unwrap().trim(), "2");
+        assert_eq!(
+            std::fs::read_to_string(dir.join("starts")).unwrap().trim(),
+            "2"
+        );
     }
 
     #[test]
