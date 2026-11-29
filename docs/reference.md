@@ -806,6 +806,8 @@ ok tapped @e8 "Dead" · no change: the app drew the press and did nothing more
 
 Each reason is one fact: the element says it is disabled; a tappable element drawn in front of it holds the tap's point (Android's drawing order; an overlay that takes no taps lets the tap through and is not named); the pixels inside the element differ from before the tap and nothing else on the screen moved, which is a receipt that a canvas, a map or a toggle drawn without text took the tap; the element drew its press and went back, with nothing else moved; the system says the app is not responding. When none can be shown, the reply and its hint are the ones from before. A tap on a disabled element by its label or ref is still refused before it is sent. With `--json` the reason is `nochange`. Decisions D222 and D223.
 
+On a Simulator a tap is also checked against its screen buffer, which phonedriver reads as it is drawn. A tap after which nothing was drawn never claims the change that came before it: `ok tapped at 100,300 · nothing changed after the tap; the screen had changed before it`, then that screen. When three taps in a row on different elements drew nothing, the reply ends `hint: none of the last 3 taps changed anything, so the Simulator may not be delivering touches: \`phonedriver doctor\` checks`. With `--json` the count is `untouched`. Decision D246.
+
 ### Screens that keep moving
 
 A video that autoplays, a carousel that rotates, a shimmer and a looping banner never go quiet, and an action on such a screen used to wait its 5 s and answer `not settled`. phonedriver now notes what was already moving by itself when the action began (a stretch of the screen of 4,096 pt² or more that changed again and again for 400 ms) and waits for everything else:

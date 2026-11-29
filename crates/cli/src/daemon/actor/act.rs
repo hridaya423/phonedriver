@@ -1319,7 +1319,9 @@ impl Actor {
     /// A tap moves input focus a moment after it is sent. Observed on the testbed's sign-up form (API 37 emulators,
     /// 3 of 6 runs, and twice in benchmark pass 9): the field was emptied, the paste that followed at once went
     /// nowhere, and the reply said "NOT verified: shows no text". With the focus read first, 0 of 8.
-    /// Adds why a settled tap changed nothing the tree shows, when the tree and the frames show it (decision D222).
+    /// Adds why a settled tap changed nothing the tree shows, when the tree and the frames show it (decision D222). On a
+    /// Simulator, whose frames are its screen buffer, a tap after which nothing was drawn claims no change, and taps in
+    /// a row on different elements after which nothing was drawn say touches may not be arriving (decision D246).
     async fn explain(
         &mut self,
         s: &Session,
@@ -1327,6 +1329,36 @@ impl Actor {
         at: Point,
         target: Option<Ref>,
     ) -> Result<ActionResult, Error> {
+        let device = self.device()?;
+        let simulator = device.info().id.starts_with("sim:") && device.frames_follow();
+        let unseen = simulator && r.settled && !self.drew && r.verified.is_none();
+        if unseen && r.changed && self.drawn_before {
+            r.changed = false;
+            r.observation.changed = false;
+            r.nochange = Some(nochange::NoChange::Before);
+        }
+        let mut r = self.reason(s, r, at, target).await?;
+        if unseen && !r.changed && matches!(r.nochange, None | Some(nochange::NoChange::Before)) {
+            self.untouched.push(r.summary.clone());
+            let n = self.untouched.len();
+            let apart = self.untouched.iter().any(|t| *t != self.untouched[0]);
+            r.untouched = (n >= UNTOUCHED_TAPS && apart).then_some(n as u32);
+        } else {
+            self.untouched.clear();
+        }
+        Ok(r)
+    }
+
+    async fn reason(
+        &mut self,
+        s: &Session,
+        mut r: ActionResult,
+        at: Point,
+        target: Option<Ref>,
+    ) -> Result<ActionResult, Error> {
+        if r.nochange.is_some() {
+            return Ok(r);
+        }
         let reply = match (r.changed, r.observation.text.is_empty()) {
             _ if !r.settled || r.observation.kind != Kind::Diff || r.verified.is_some() => {
                 return Ok(r);

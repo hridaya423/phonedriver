@@ -14,6 +14,8 @@ mod cli;
 mod coverage;
 #[path = "daemon.rs"]
 mod daemon;
+#[path = "deadtaps.rs"]
+mod deadtaps;
 #[path = "dev.rs"]
 mod dev;
 #[path = "device_choice.rs"]

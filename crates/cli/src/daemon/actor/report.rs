@@ -286,6 +286,7 @@ impl Actor {
             }) => (settled, changed, elapsed.as_millis() as u32, still_changing),
             _ => (false, false, 0, None),
         };
+        self.drew = changed_signal;
         let changed = changed_signal || kind == Kind::Full || !text.is_empty() || echoed;
         let observation = Observation {
             header: rendered.header.clone(),
@@ -313,6 +314,7 @@ impl Actor {
             set_refs: Vec::new(),
             nochange: None,
             unchanged_repeats: None,
+            untouched: None,
             crashed: None,
             animating,
             ok: true,

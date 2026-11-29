@@ -76,6 +76,8 @@ const NOTICES_LISTED: u32 = 20;
 const NOTICE_LOOK_BACK: Duration = Duration::from_secs(120);
 const LOG_LINE_CHARS: usize = 400;
 /// Added to an action's own time when its crash log is read, for the action's preparation before the clock started.
+/// The taps in a row after which nothing was drawn, on different elements, that make a Simulator suspect (D246).
+const UNTOUCHED_TAPS: usize = 3;
 const CRASH_MARGIN: Duration = Duration::from_secs(2);
 const SETTING_LINES_OF_MANY: usize = 4;
 const SETTING_SCREENS_NEAR: usize = 4;
@@ -275,6 +277,10 @@ pub fn spawn(
         frames_missed: false,
         animating: Vec::new(),
         change_seen: false,
+        drawn_idle: false,
+        drawn_before: false,
+        drew: false,
+        untouched: Vec::new(),
         unobserved: None,
         cold_until: None,
         warm: None,
@@ -455,6 +461,14 @@ struct Actor {
     /// Regions that moved by themselves before the action and still did when its settle ended (D153), for the reply.
     animating: Vec<Rect>,
     change_seen: bool,
+    /// Whether the screen drew a change while no call was running, since the last action began.
+    drawn_idle: bool,
+    /// Whether the screen drew a significant change between the last call's end and this action's start.
+    drawn_before: bool,
+    /// Whether the last settle saw the screen draw a significant change after its action began.
+    drew: bool,
+    /// The summaries of the taps in a row, on a Simulator, after which nothing was drawn (D246).
+    untouched: Vec<String>,
     /// When an action was last delivered without waiting for its effects.
     unobserved: Option<Duration>,
     /// Until when the app a launch started may still be too busy to react within the usual first-change window.
@@ -602,6 +616,7 @@ impl Actor {
                         None => false,
                     };
                     if significant {
+                        self.drawn_idle = true;
                         self.teach_saw_change();
                     }
                 }
@@ -1529,6 +1544,7 @@ fn delivered(s: &Session, summary: String, via: Option<&'static str>) -> ActionR
         set_refs: Vec::new(),
         nochange: None,
         unchanged_repeats: None,
+        untouched: None,
         crashed: None,
         animating: Vec::new(),
         ok: true,

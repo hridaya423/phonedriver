@@ -3963,3 +3963,22 @@ Typed text stays a count (`type 15 characters into "Email"`), as in the traces (
 - No picture contradicted a step's text, and neither reader was misled by a picture, which was the failure of D220.
 
 **Result.** Not met as written: a person following either reader's steps literally would reproduce the dropped letter and would not reproduce the ignored tap, because neither puts the rejected tap first. What remains is in the text and the window, not the pictures: under load the dead tap replies `still animating` rather than `no element changed`, which both readers distrusted, and a run longer than 30 s loses its first steps.
+
+
+## D246. On a Simulator, a tap after which nothing was drawn claims no change, and taps in a row that drew nothing name the suspicion (2026-11-29)
+
+**Question.** Issue #74: on an iPhone 17 Pro Simulator every tap went nowhere while the replies said `ok tapped @e6 ...` and sometimes `new screen`. What does a tap's reply rest on, and what can it say without guessing?
+
+**What it rested on.** `simio` answers ok once the Simulator's HID client took the message (`sendWithMessage:...completion:` called back without an error); nothing says an app received a touch. The daemon then waits for the screen to settle on the frames (on a Simulator, `simio frames` reads its screen buffer, so a frame is a redraw) and diffs the tree it reads against the last screen the session was shown. That diff holds everything that changed since that screen, not since the tap. With a `simio` built to drop every touch (iPhone 17 Pro, iOS 26.5): taps on a still screen answered `no change after 501ms`, right; after Settings and then the testbed were brought up outside phonedriver, a dropped tap at a point answered `ok tapped at 100,300 · new screen`, and on the home screen just after `press home` one answered `no element changed`.
+
+**Choice.** On a device whose id is `sim:` and whose frames follow its screen:
+- A settled tap after which no frame changed more than the settle's first-change area (128 pt²), whose tree nonetheless differs from the session's last screen, and before which the screen drew while no call was running, says `nothing changed after the tap; the screen had changed before it`, then the screen or its changes as before. `changed` is false and `nochange` is `{reason: "before"}`.
+- The actor counts the taps in a row after which nothing was drawn (no reason from D222, or `before`). From the third, when they were not all the same tap, the reply's hint is `none of the last 3 taps changed anything, so the Simulator may not be delivering touches: \`phonedriver doctor\` checks` (field `untouched`). The same tap again and again is an app that ignores it, which `unchanged_repeats` already says. A tap that draws, or a D222 reason, ends the count.
+
+**Why only the Simulator.** Its frames are its screen buffer, read every 16 ms, so "nothing was drawn" is a fact. The Android emulator's encoder has delivered a tap's first frame after the 500 ms the settle waits (D155's note in `settle_reading`), so there the same test would call a slow redraw "nothing".
+
+**Cost.** An ordinary session pays nothing: both fields are left out when not set. The hint replaces the one it would have had (35 tokens, o200k) with 28; `before` replaces ` · new screen` (3 tokens) with 13.
+
+**Evidence.** `deadtaps::` on the fake device: with no code, 2 of 6 failed (the change before the tap answered `"changed":true` with `+ @e6 text "Settings"`; no `untouched` on the third tap); all 6 pass with it, and `nochange::` 9 still pass. Live on `pd-v2-deadtaps-a` (iPhone 17 Pro, iOS 26.5) with the dropping `simio`: 20 taps at points, with Settings and the testbed brought to the front outside phonedriver before every fifth, `new screen` 0, listed changes 0, `changed before it` 4, the suspicion from tap 3 on. With the real `simio`: 52 taps on the testbed and Settings, 0 suspicion lines, 0 `changed before it`.
+
+**Limits.** A tap whose only effect is smaller than 128 pt² on screen (a caret in a field already focused) and that comes after the screen drew by itself reads as `before`. A tap on a Simulator whose touches arrive at an element that takes none, three times on different elements, prints the suspicion; `doctor` then says the touches arrive.
