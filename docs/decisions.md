@@ -2477,9 +2477,25 @@ The page trades the key for a session: it sends `POST /session` with `{"key"}`, 
 
 **Why.** The page must be reachable by a browser, and a browser can be made to talk to loopback by any site it visits; each line above is the check against one such path, and each is a test (`--test live`, with the checks switched off the tests fail). A fragment and a token, not a cookie, because the browser sends cookies on a cross-site request (a form post, a WebSocket) without being asked. No `localhost`, because that name is the one a rebinding site is most likely to be able to resolve to a second address.
 
-**Server.** Hand-written, about 300 lines with `ws.rs`, against `hyper` or `axum` with `tokio-tungstenite`: the server answers three paths and one upgrade, and the large crates would add several dependencies for it. Binary size is measured in the progress notes.
+**Server.** Hand-written, about 450 lines with `ws.rs`, against `hyper` or `axum` with `tokio-tungstenite`: the server answers three paths and one upgrade, and the large crates would add several dependencies for it. Release binary on Windows (`cargo build --release -p phonedriver`, win-pc): 25,538,560 bytes at `main` 03b865de, 26,148,864 with the server, the page, `sha1` and the video feed (D169): +610,304 bytes, 2.4%.
 
 **Limits.** Anyone who has the key can answer an approval and take a phone over (D170, D171): it is the person's. The server speaks plain HTTP: loopback traffic does not leave the machine. A browser extension that can read pages can read the page. `live` does not stop the daemon, and a second `live` has its own key. The page works in a browser that has `WebSocket` and, for the screen (D169), `VideoDecoder`.
 
 **Reopen if.** A person needs to watch from another machine (an ssh tunnel to the port works today: the `Host` must be the same, so the same port), or a browser blocks a loopback page for a reason these checks cause.
+
+## D169. The page decodes the phone's own H.264 stream, and a phone with no stream is shown as a picture a second (2026-11-28)
+
+**Question.** How does the screen reach the page, at what delay, and without costing the agent anything?
+
+**Choice.** An Android device already has an H.264 stream from the agent (architecture 8). `Device::video()` gives a watcher a `VideoFeed`: the parameter sets and every unit since the last keyframe, which decode to the picture on screen now, and a broadcast of the units after. `VideoStream` keeps that in the reader that already runs for the recording (D59) and sends each unit to the channel only while a feed is open. The daemon's `video` method (`docs/protocol.md`, Video) turns a connection into a stream of those units, base64 in JSON lines; `phonedriver live` decodes the base64 and sends the page binary WebSocket frames (a flags byte, the screen's number, the time in microseconds, the unit). The page decodes with `VideoDecoder` (WebCodecs, Annex B, `optimizeForLatency`) and draws on a canvas: no decoding in phonedriver, and the unit is the one the device made, so a keyframe that opens a stream is the one it already holds. A device with no stream (the iOS Simulator today) is read with `screenshot` once a second (JPEG at quality 60) and sent as a picture.
+
+The daemon reads the device that the actor published (`Held::device`) and never asks the actor for anything but one `Attach`, which a person's click sends: it takes a lease for a watcher when nobody holds the device, which every other session takes over at once and which keeps the connection open, so the agent's first call is not a cold start. A phone nobody holds and nobody asked for is not connected: connecting two daemons to one phone ends the first's on-device agent (a `doctor` run did that to other agents' emulators once). A watcher that falls 64 units behind, or whose queue is full, is sent the picture on screen now and the units from there (`RESET` flag), so a stalled tab catches up instead of queueing.
+
+**Why.** Passing the stream through costs the daemon a base64 and a copy, not a decode and an encode, and costs the phone nothing: the stream exists already. A JPEG per frame would encode on the host for every watcher. The feed is a bounded broadcast channel that the reader writes to without waiting, as D167's events are.
+
+**Evidence.** `--test watch`: a watcher is sent the units as the device makes them; a device nobody holds is not connected until a person asks, and then yields to an agent's first call with the stream still open; 500 calls with a screen that nobody reads and 30,000 units sent cost no more per call than without it. `phonedriver-video`: a feed nobody reads does not hold up the stream, is told it lagged, and a new feed's start decodes to the picture the store holds. Measurements on the emulator: see the progress notes of this task.
+
+**Limits.** The picture route is untested on an iOS Simulator (no Mac in this task), and it calls `screenshot` from the watcher's task, which may share the Simulator's runner with the agent's action. WebCodecs needs a browser with `VideoDecoder`; the page says so when it has none. A rotated screen resizes the canvas at the next keyframe. No audio.
+
+**Reopen if.** A watcher costs an agent measurable time on a phone, or a browser's decoder shows corruption after a reset.
 

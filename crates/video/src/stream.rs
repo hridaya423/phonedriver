@@ -6,8 +6,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use phonedriver_core::device::{VideoFeed, VideoUnit};
 use tokio::io::AsyncRead;
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{broadcast, mpsc, watch};
 use tokio::task::JoinHandle;
 
 use crate::frame_store::FrameStore;
@@ -30,6 +31,8 @@ const KEYFRAME_WAIT_US: u64 = 1_000_000;
 /// How long after a picture the agent's encoder repeats it while the screen stands still
 /// (`KEY_REPEAT_PREVIOUS_FRAME_AFTER`), and how much later than the one before each repeat is stamped.
 const REPEAT_US: u64 = 100_000;
+/// Units a watcher may fall behind by before it is told it lagged: about two seconds of a changing screen.
+const FEED_UNITS: usize = 64;
 
 enum Item {
     Unit(Arc<AccessUnit>),
@@ -121,19 +124,45 @@ fn still(group: &[Arc<AccessUnit>]) -> bool {
             .all(|w| w[1].pts_us.checked_sub(w[0].pts_us) == Some(REPEAT_US))
 }
 
-/// What the reader keeps of the stream so a recording can start at any moment: the parameter sets and every unit
-/// since the last keyframe (the agent sends one every 10 s), which together decode to the picture now on screen.
-#[derive(Default)]
+/// What the reader keeps of the stream so a recording or a watcher can start at any moment: the parameter sets and
+/// every unit since the last keyframe (the agent sends one every 10 s), which together decode to the picture now on
+/// screen.
 struct Tap {
     header: Option<CodecHeader>,
     config: Option<Arc<AccessUnit>>,
     group: Vec<Arc<AccessUnit>>,
     live: Option<Live>,
     ended: Option<io::Result<Stopped>>,
+    feed: broadcast::Sender<Arc<VideoUnit>>,
+}
+
+impl Default for Tap {
+    fn default() -> Tap {
+        Tap {
+            header: None,
+            config: None,
+            group: Vec::new(),
+            live: None,
+            ended: None,
+            feed: broadcast::channel(FEED_UNITS).0,
+        }
+    }
+}
+
+fn shared(unit: &AccessUnit) -> Arc<VideoUnit> {
+    Arc::new(VideoUnit {
+        pts_us: unit.pts_us,
+        config: unit.config,
+        keyframe: unit.keyframe,
+        data: unit.data.clone(),
+    })
 }
 
 impl Tap {
     fn unit(&mut self, unit: &Arc<AccessUnit>) {
+        if self.feed.receiver_count() > 0 {
+            let _ = self.feed.send(shared(unit));
+        }
         if unit.config {
             self.config = Some(unit.clone());
             self.group.clear();
@@ -313,6 +342,20 @@ impl VideoStream {
         let mut tap = self.tap();
         tap.end(None);
         tap.ended.take().transpose()
+    }
+
+    /// The stream for a watcher, from the picture now on screen on. Sending to it never waits.
+    pub fn feed(&self) -> VideoFeed {
+        let tap = self.tap();
+        VideoFeed {
+            start: tap
+                .config
+                .iter()
+                .chain(&tap.group)
+                .map(|u| shared(u))
+                .collect(),
+            next: tap.feed.subscribe(),
+        }
     }
 
     pub fn recording(&self) -> bool {

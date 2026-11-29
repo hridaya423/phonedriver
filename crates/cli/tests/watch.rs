@@ -267,3 +267,140 @@ async fn watch_is_not_something_an_unwatched_daemon_pays_for() {
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert!(!s.daemon.watched());
 }
+
+fn streaming() -> (Arc<FakeDevice>, Arc<dyn phonedriver_core::device::Device>) {
+    let fake = Arc::new(FakeDevice::new(vec![tree(&["One", "Two"])]).streaming());
+    (fake.clone(), fake)
+}
+
+fn unit(
+    pts: u64,
+    config: bool,
+    keyframe: bool,
+    data: &[u8],
+) -> phonedriver_core::device::VideoUnit {
+    phonedriver_core::device::VideoUnit {
+        pts_us: pts,
+        config,
+        keyframe,
+        data: data.to_vec(),
+    }
+}
+
+impl Conn {
+    async fn note(&mut self, method: &str) -> Value {
+        loop {
+            let v = self.line().await;
+            if v["method"] == method {
+                return v["params"].clone();
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_watcher_is_sent_the_devices_h264_units_as_the_device_makes_them() {
+    let (fake, device) = streaming();
+    let s = served(device).await;
+    s.daemon.call("agent", "snapshot", json!({})).await.unwrap();
+    let mut screen = Conn::open(&s.path).await;
+    let reply = screen.call("video", json!({"device": "fake:1"})).await;
+    assert_eq!(reply["result"]["device"], "fake:1", "{reply}");
+    assert_eq!(reply["result"]["connected"], true);
+    let feeder = tokio::spawn({
+        let fake = fake.clone();
+        async move {
+            loop {
+                fake.send_video(unit(0, true, false, &[0, 0, 0, 1, 0x67, 1, 2]));
+                fake.send_video(unit(10, false, true, &[0, 0, 0, 1, 0x65, 9]));
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        }
+    });
+    let config = screen.note("video").await;
+    assert_eq!(config["flags"], 2, "{config}");
+    let key = screen.note("video").await;
+    feeder.abort();
+    assert_eq!(key["flags"], 1);
+    assert_eq!(key["pts"], 10);
+    assert_eq!(key["data"], "AAAAAWUJ");
+}
+
+#[tokio::test]
+async fn a_device_nobody_holds_is_connected_only_when_a_person_asks_and_then_yields_to_an_agent() {
+    let (fake, device) = streaming();
+    let s = served(device).await;
+    let mut screen = Conn::open(&s.path).await;
+    let looked = screen.call("video", json!({"device": "fake:1"})).await;
+    assert_eq!(looked["result"]["connected"], false, "{looked}");
+    drop(screen);
+    let mut asked = Conn::open(&s.path).await;
+    let reply = asked
+        .call("video", json!({"device": "fake:1", "attach": true}))
+        .await;
+    assert_eq!(reply["result"]["connected"], true, "{reply}");
+    let list = s.daemon.call("agent", "devices", json!({})).await.unwrap();
+    assert_eq!(list[0]["connected"], true);
+    s.daemon.call("agent", "act", tap("Two")).await.unwrap();
+    let feeder = tokio::spawn({
+        let fake = fake.clone();
+        async move {
+            loop {
+                fake.send_video(unit(5, false, true, &[1]));
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        }
+    });
+    let got = asked.note("video").await;
+    feeder.abort();
+    assert_eq!(got["pts"], 5, "{got}");
+}
+
+#[tokio::test]
+async fn a_screen_nobody_reads_does_not_slow_the_agent_down() {
+    let (fake, device) = streaming();
+    let s = served(device).await;
+    s.daemon.call("agent", "snapshot", json!({})).await.unwrap();
+    let mut asleep = Conn::open(&s.path).await;
+    asleep.call("video", json!({"device": "fake:1"})).await;
+    let flood = tokio::spawn({
+        let fake = fake.clone();
+        async move {
+            for i in 0..30_000u64 {
+                fake.send_video(unit(i, false, i % 50 == 0, &[7u8; 2000]));
+                if i % 100 == 0 {
+                    tokio::task::yield_now().await;
+                }
+            }
+        }
+    });
+    let began = Instant::now();
+    for _ in 0..500 {
+        s.daemon.call("agent", "snapshot", json!({})).await.unwrap();
+    }
+    flood.await.unwrap();
+    let with = began.elapsed() / 500;
+    let quiet = served(fake_streaming_alone()).await;
+    quiet
+        .daemon
+        .call("agent", "snapshot", json!({}))
+        .await
+        .unwrap();
+    let began = Instant::now();
+    for _ in 0..500 {
+        quiet
+            .daemon
+            .call("agent", "snapshot", json!({}))
+            .await
+            .unwrap();
+    }
+    let without = began.elapsed() / 500;
+    assert!(
+        with < without * 3 + Duration::from_micros(500),
+        "per call: {with:?} with a screen nobody reads, {without:?} without"
+    );
+}
+
+fn fake_streaming_alone() -> Arc<dyn phonedriver_core::device::Device> {
+    streaming().1
+}

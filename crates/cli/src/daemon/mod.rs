@@ -27,6 +27,7 @@ pub mod socket;
 pub mod sources;
 pub mod trace;
 pub mod verify;
+pub mod video;
 pub mod watch;
 
 use std::collections::HashMap;
@@ -331,6 +332,11 @@ impl Daemon {
                 Ok(json!({"version": VERSION, "pid": std::process::id()}))
             }
             "mask" => Ok(json!({"text": params["text"]})),
+            "video" => {
+                let id = self.resolve(params["device"].as_str()).await?;
+                let connected = self.view(&id, session, params["attach"] == true).await?;
+                Ok(json!({"device": id, "connected": connected}))
+            }
             "watch" => Ok(json!({"devices": watch::shown(&self.devices().await?)})),
             "shutdown" => {
                 self.shutdown();
@@ -765,6 +771,7 @@ impl Daemon {
                     leased_by: held.session,
                     lease_idle_s: held.last_call.map(|t| t.elapsed().as_secs()),
                     hidden_display,
+                    connected: held.device.is_some(),
                 });
             }
         }
@@ -818,12 +825,19 @@ impl Daemon {
         let mut sessions: Vec<String> = Vec::new();
         let mut greeted = false;
         let mut watching: Option<watch::Watching> = None;
+        let mut video: Option<(mpsc::Receiver<Value>, AbortOnDrop)> = None;
         loop {
             let line = tokio::select! {
                 line = lines.next_line() => match line {
                     Ok(Some(line)) => line,
                     _ => break,
                 },
+                note = async { video.as_mut().unwrap().0.recv().await }, if video.is_some() => {
+                    let Some(note) = note else { video = None; continue };
+                    let note = json!({"jsonrpc": "2.0", "method": "video", "params": note});
+                    if write.write_all(format!("{note}\n").as_bytes()).await.is_err() { break }
+                    continue;
+                }
                 events = async { watching.as_mut().unwrap().next(|| self.watch_devices()).await }, if watching.is_some() => {
                     let mut dead = false;
                     for event in events {
@@ -857,6 +871,7 @@ impl Daemon {
                         sessions.push(named.to_string());
                     }
                     let mut said = progress::subscribe();
+                    let attach = req.params["attach"] == true;
                     let call = self.call(&session, &req.method, req.params);
                     tokio::pin!(call);
                     let result = loop {
@@ -870,6 +885,20 @@ impl Daemon {
                             }
                         }
                     };
+                    if req.method == "video"
+                        && video.is_none()
+                        && let Ok(started) = &result
+                        && let Some(device) = started["device"].as_str()
+                    {
+                        let (tx, rx) = mpsc::channel(VIDEO_QUEUE);
+                        let task = tokio::spawn(self.clone().stream_video(
+                            device.to_string(),
+                            session.clone(),
+                            attach,
+                            tx,
+                        ));
+                        video = Some((rx, AbortOnDrop(task)));
+                    }
                     if let (Some(rx), Ok(state)) = (subscribed, &result) {
                         watching = Some(watch::Watching::new(rx, &state["devices"]));
                     }
@@ -949,6 +978,16 @@ impl Daemon {
             }
         }
         replies
+    }
+}
+
+const VIDEO_QUEUE: usize = 32;
+
+struct AbortOnDrop(tokio::task::JoinHandle<()>);
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
     }
 }
 

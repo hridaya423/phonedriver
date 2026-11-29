@@ -317,7 +317,9 @@ fn upgrade(state: &State, request: &Request) -> Result<Vec<u8>, Vec<u8>> {
     .into_bytes())
 }
 
-/// One page's connection: what the daemon tells a watcher goes to the page as text frames.
+/// One page's connection: what the daemon tells a watcher goes to the page as text frames, and a screen it asks for
+/// as binary frames: a flags byte (`video::KEYFRAME`, `CONFIG`, `RESET`, 8 for a JPEG, 16 for a PNG), the screen's
+/// number from its `screen` message, the unit's time in microseconds (8 bytes, big endian), then the bytes.
 async fn watch(state: &State, stream: TcpStream) {
     let (mut read, mut write) = stream.into_split();
     let session = format!("live-{}", random_hex());
@@ -348,6 +350,10 @@ async fn watch(state: &State, stream: TcpStream) {
             }
         }
     });
+    let (out, mut screens) = tokio::sync::mpsc::channel::<Vec<u8>>(32);
+    let mut views: std::collections::HashMap<String, tokio::task::JoinHandle<()>> =
+        Default::default();
+    let mut numbered = 0u8;
     let first = json!({"kind": "devices", "devices": state_now["devices"]});
     if write
         .write_all(&ws::text(&first.to_string()))
@@ -365,9 +371,35 @@ async fn watch(state: &State, stream: TcpStream) {
                     break;
                 }
             }
+            bytes = screens.recv() => {
+                let Some(bytes) = bytes else { break };
+                if write.write_all(&bytes).await.is_err() { break }
+            }
             frame = from_page.recv() => match frame {
                 Some(ws::Frame::Ping(data)) => {
                     if write.write_all(&ws::pong(&data)).await.is_err() { break }
+                }
+                Some(ws::Frame::Text(text)) => {
+                    let Ok(ask) = serde_json::from_str::<Value>(&text) else { continue };
+                    if ask["op"] == "view"
+                        && let Some(device) = ask["device"].as_str()
+                    {
+                        numbered = numbered.wrapping_add(1);
+                        if let Some(old) = views.remove(device) {
+                            old.abort();
+                        }
+                        views.insert(
+                            device.to_string(),
+                            tokio::spawn(view(
+                                state.socket.clone(),
+                                device.to_string(),
+                                session.clone(),
+                                ask["attach"] == true,
+                                numbered,
+                                out.clone(),
+                            )),
+                        );
+                    }
                 }
                 Some(ws::Frame::Close) | None => {
                     let _ = write.write_all(&ws::close()).await;
@@ -377,4 +409,61 @@ async fn watch(state: &State, stream: TcpStream) {
             }
         }
     }
+    for (_, task) in views {
+        task.abort();
+    }
+}
+
+/// One screen for a page: asks the daemon for it and turns what comes back into frames for the page.
+async fn view(
+    socket: PathBuf,
+    device: String,
+    session: String,
+    attach: bool,
+    no: u8,
+    out: tokio::sync::mpsc::Sender<Vec<u8>>,
+) {
+    use base64::Engine;
+    let say = |state: &str, message: &str| {
+        ws::text(&json!({"kind": "screen", "device": device, "no": no, "state": state, "message": message}).to_string())
+    };
+    let started = async {
+        let mut daemon = Client::connect_to_as(&socket, &format!("{session}-{no}"), "live").await?;
+        daemon
+            .call("video", json!({"device": device, "attach": attach}))
+            .await?;
+        Ok::<_, crate::client::Failure>(daemon)
+    }
+    .await;
+    let mut daemon = match started {
+        Ok(d) => d,
+        Err(e) => {
+            let _ = out.send(say("error", &e.message())).await;
+            return;
+        }
+    };
+    if out.send(say("streaming", "")).await.is_err() {
+        return;
+    }
+    while let Ok((method, p)) = daemon.notification().await {
+        if method != "video" {
+            continue;
+        }
+        let Some(data) = p["data"]
+            .as_str()
+            .and_then(|d| base64::engine::general_purpose::STANDARD.decode(d).ok())
+        else {
+            continue;
+        };
+        let flags = p["flags"].as_u64().unwrap_or(0) as u8;
+        let mut frame = Vec::with_capacity(10 + data.len());
+        frame.push(flags);
+        frame.push(no);
+        frame.extend_from_slice(&p["pts"].as_u64().unwrap_or(0).to_be_bytes());
+        frame.extend_from_slice(&data);
+        if out.send(ws::binary(&frame)).await.is_err() {
+            return;
+        }
+    }
+    let _ = out.send(say("ended", "")).await;
 }

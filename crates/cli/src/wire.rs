@@ -353,6 +353,9 @@ pub struct DeviceEntry {
     /// The virtual display the live device works on, when it works on one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hidden_display: Option<u32>,
+    /// The daemon holds a connection to the device, so a watcher can see its screen without opening one.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub connected: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

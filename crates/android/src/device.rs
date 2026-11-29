@@ -277,6 +277,10 @@ impl Device for AndroidDevice {
         Some(self.video.store.subscribe())
     }
 
+    fn video(&self) -> Option<phonedriver_core::device::VideoFeed> {
+        Some(self.video.feed())
+    }
+
     async fn screenshot(&self, _q: Quality) -> Result<Image> {
         let store = &self.video.store;
         if store.latest().is_none() {

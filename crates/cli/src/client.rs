@@ -204,6 +204,16 @@ impl Client {
     /// The next event of a connection that sent `watch`, in the shape the daemon pushed it.
     pub async fn event(&mut self) -> Result<Value, Failure> {
         loop {
+            let (method, params) = self.notification().await?;
+            if method == "watch" {
+                return Ok(params);
+            }
+        }
+    }
+
+    /// The next notification the daemon pushed: its method and params.
+    pub async fn notification(&mut self) -> Result<(String, Value), Failure> {
+        loop {
             let mut line = String::new();
             let n = self
                 .read
@@ -215,8 +225,8 @@ impl Client {
             }
             let v: Value = serde_json::from_str(&line)
                 .map_err(|e| Failure::Local(format!("the daemon sent bad JSON: {e}")))?;
-            if v["method"] == "watch" {
-                return Ok(v["params"].clone());
+            if let Some(method) = v["method"].as_str() {
+                return Ok((method.to_string(), v["params"].clone()));
             }
         }
     }

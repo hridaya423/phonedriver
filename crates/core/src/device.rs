@@ -61,6 +61,24 @@ pub struct FrameRef {
     pub changed_box: Option<Rect>,
 }
 
+/// One access unit of a device's H.264 stream as its agent sent it, in Annex B: a `config` unit holds the parameter
+/// sets the pictures after it need.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VideoUnit {
+    pub pts_us: u64,
+    pub config: bool,
+    pub keyframe: bool,
+    pub data: Vec<u8>,
+}
+
+/// A device's H.264 stream from now on: `start` (the last parameter sets and every unit since the last keyframe)
+/// decodes to the picture on screen, and `next` carries the units after it. A receiver that falls behind is told it
+/// lagged and starts again from a new feed; the stream never waits for it.
+pub struct VideoFeed {
+    pub start: Vec<std::sync::Arc<VideoUnit>>,
+    pub next: broadcast::Receiver<std::sync::Arc<VideoUnit>>,
+}
+
 /// Screenshot quality, 0 to 100.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Quality(pub u8);
@@ -350,6 +368,10 @@ pub trait Device: Send + Sync {
     }
     async fn screenshot(&self, q: Quality) -> Result<Image>;
     fn events(&self) -> broadcast::Receiver<DeviceEvent>;
+    /// The encoded stream, for a watcher that decodes it itself. `None` when the device sends no H.264.
+    fn video(&self) -> Option<VideoFeed> {
+        None
+    }
     async fn gesture(&self, g: Gesture) -> Result<()>;
     async fn key(&self, k: Key) -> Result<()>;
     async fn button(&self, b: Button) -> Result<()>;

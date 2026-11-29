@@ -132,6 +132,10 @@ pub fn text(s: &str) -> Vec<u8> {
     frame(0x1, s.as_bytes())
 }
 
+pub fn binary(data: &[u8]) -> Vec<u8> {
+    frame(0x2, data)
+}
+
 pub fn pong(data: &[u8]) -> Vec<u8> {
     frame(0xA, data)
 }

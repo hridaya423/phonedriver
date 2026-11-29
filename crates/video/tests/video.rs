@@ -296,3 +296,31 @@ async fn a_barrier_does_not_pass_for_a_stream_that_has_ended() {
     let id = stream.next_barrier();
     assert!(!stream.wait_barrier(id, Duration::from_millis(200)).await);
 }
+
+#[tokio::test]
+async fn a_watcher_that_never_reads_does_not_hold_up_the_stream_and_is_told_it_lagged() {
+    use tokio::io::AsyncWriteExt;
+    let (mut agent, host) = tokio::io::duplex(1 << 20);
+    let stream = VideoStream::spawn(host, FrameStore::new(DENSITY));
+    let mut asleep = stream.feed();
+    assert!(asleep.start.is_empty());
+    agent.write_all(FIXTURE).await.unwrap();
+    agent.write_all(&FIXTURE[12..]).await.unwrap();
+    drop(agent);
+    stream.finished().await;
+    assert_eq!(stream.store.latest().unwrap().seq, 118);
+    assert!(matches!(
+        asleep.next.recv().await,
+        Err(tokio::sync::broadcast::error::RecvError::Lagged(_))
+    ));
+    let late = stream.feed();
+    assert!(late.start[0].config, "{:?}", late.start[0].pts_us);
+    assert!(late.start[1].keyframe);
+    let mut decoder = Decoder::new().unwrap();
+    let mut shown = None;
+    for unit in &late.start {
+        shown = decoder.decode(&unit.data).unwrap().or(shown);
+    }
+    let png = |f: &Frame| encode_png(f, 1.0).unwrap();
+    assert_eq!(png(&shown.unwrap()), png(&stream.store.latest().unwrap()));
+}

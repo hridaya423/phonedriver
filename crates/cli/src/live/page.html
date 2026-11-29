@@ -88,6 +88,27 @@ main { padding: var(--gutter); }
 }
 .device h2 { margin: 0; font-size: var(--text); font-weight: 600; }
 .device .meta { margin: 0; color: var(--ink-soft); font-size: var(--small); }
+.screen { margin: 0; display: grid; justify-items: center; gap: 6px; }
+.screen canvas {
+  width: var(--screen-w);
+  max-width: 100%;
+  height: auto;
+  aspect-ratio: 9 / 19.5;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: calc(var(--radius) * 1.5);
+}
+.screen canvas[data-shown="true"] { aspect-ratio: auto; }
+.screen figcaption { color: var(--ink-soft); font-size: var(--small); }
+button {
+  font: inherit;
+  color: var(--accent-ink);
+  background: var(--accent);
+  border: 0;
+  border-radius: 8px;
+  padding: 6px 12px;
+  cursor: pointer;
+}
 .needs {
   margin: 0;
   padding: 8px 10px;
@@ -162,9 +183,22 @@ function card(id) {
   const run = document.createElement("ol");
   run.className = "run";
   run.setAttribute("aria-label", "What the agent did");
-  li.append(h, meta, needs, run);
+  const figure = document.createElement("figure");
+  figure.className = "screen";
+  const canvas = document.createElement("canvas");
+  canvas.width = 360;
+  canvas.height = 780;
+  canvas.setAttribute("aria-label", "The phone's screen");
+  const caption = document.createElement("figcaption");
+  const show = document.createElement("button");
+  show.type = "button";
+  show.textContent = "Show screen";
+  show.hidden = true;
+  show.onclick = () => view(id, true);
+  figure.append(canvas, caption, show);
+  li.append(h, meta, figure, needs, run);
   wall.append(li);
-  c = { li, h, meta, needs, run };
+  c = { li, h, meta, needs, run, canvas, caption, show, viewing: false };
   cards.set(id, c);
   return c;
 }
@@ -178,6 +212,9 @@ function devices(list) {
     c.h.textContent = d.model;
     const lease = d.leased_by ? "held by " + d.leased_by : "free";
     c.meta.textContent = [d.id, d.os, lease].filter(Boolean).join(" · ");
+    if (d.connected && !c.viewing) view(d.id, false);
+    c.show.hidden = c.viewing || d.connected === true;
+    if (!c.viewing && !d.connected) c.caption.textContent = "Not connected to this phone";
   }
   for (const [id, c] of cards) {
     if (!seen.has(id)) {
@@ -239,18 +276,126 @@ function onEvent(e) {
     const c = card(e.device || "");
     c.needs.hidden = false;
     c.needs.textContent = "Needs you: " + e.message;
+  } else if (e.kind === "screen") {
+    const c = card(e.device);
+    if (e.state === "streaming") screens.set(e.no, { card: c, decoder: null, config: null });
+    else {
+      c.viewing = false;
+      c.caption.textContent = e.state === "error" ? e.message : "The screen stopped";
+      c.show.hidden = false;
+    }
   } else if (e.kind === "daemon_gone") {
     setStatus("lost", "the daemon stopped");
   }
 }
 
+let socket = null;
+const screens = new Map();
+
+function view(id, attach) {
+  const c = card(id);
+  if (!socket || socket.readyState !== 1) return;
+  c.viewing = true;
+  c.show.hidden = true;
+  c.caption.textContent = "Connecting to the screen";
+  socket.send(JSON.stringify({ op: "view", device: id, attach }));
+}
+
+function codecOf(unit) {
+  for (let i = 0; i + 4 < unit.length; i++) {
+    if (unit[i] === 0 && unit[i + 1] === 0 && (unit[i + 2] === 1 || (unit[i + 2] === 0 && unit[i + 3] === 1))) {
+      const at = i + (unit[i + 2] === 1 ? 3 : 4);
+      if ((unit[at] & 31) === 7) {
+        const hex = (n) => n.toString(16).padStart(2, "0");
+        return "avc1." + hex(unit[at + 1]) + hex(unit[at + 2]) + hex(unit[at + 3]);
+      }
+    }
+  }
+  return "avc1.640028";
+}
+
+function screenOf(no) {
+  return screens.get(no);
+}
+
+function drawn(sc, frame) {
+  const canvas = sc.card.canvas;
+  if (canvas.width !== frame.displayWidth || canvas.height !== frame.displayHeight) {
+    canvas.width = frame.displayWidth;
+    canvas.height = frame.displayHeight;
+  }
+  canvas.dataset.shown = "true";
+  canvas.getContext("2d").drawImage(frame, 0, 0);
+  sc.card.caption.textContent = "";
+}
+
+function decode(sc, flags, pts, data) {
+  if (flags & 8 || flags & 16) {
+    createImageBitmap(new Blob([data], { type: flags & 8 ? "image/jpeg" : "image/png" })).then((bitmap) => {
+      drawn(sc, { displayWidth: bitmap.width, displayHeight: bitmap.height });
+      sc.card.canvas.getContext("2d").drawImage(bitmap, 0, 0);
+      bitmap.close();
+    });
+    return;
+  }
+  if (typeof VideoDecoder === "undefined") {
+    sc.card.caption.textContent = "This browser cannot decode the phone's video";
+    return;
+  }
+  if (flags & 4) {
+    if (sc.decoder && sc.decoder.state !== "closed") sc.decoder.close();
+    sc.decoder = null;
+    sc.config = null;
+  }
+  if (flags & 2) {
+    sc.config = data;
+    return;
+  }
+  if (!sc.decoder) {
+    if (!(flags & 1) || !sc.config) return;
+    sc.decoder = new VideoDecoder({
+      output: (frame) => {
+        drawn(sc, frame);
+        frame.close();
+      },
+      error: () => {
+        sc.decoder = null;
+      },
+    });
+    sc.decoder.configure({
+      codec: codecOf(sc.config),
+      avc: { format: "annexb" },
+      optimizeForLatency: true,
+    });
+  }
+  if (sc.decoder.state !== "configured") return;
+  let chunk = data;
+  if (flags & 1) {
+    chunk = new Uint8Array(sc.config.length + data.length);
+    chunk.set(sc.config, 0);
+    chunk.set(data, sc.config.length);
+  }
+  sc.decoder.decode(new EncodedVideoChunk({ type: flags & 1 ? "key" : "delta", timestamp: pts, data: chunk }));
+}
+
+function onBinary(buffer) {
+  const bytes = new Uint8Array(buffer);
+  const sc = screenOf(bytes[1]);
+  if (!sc || bytes.length < 10) return;
+  const pts = Number(new DataView(buffer).getBigUint64(2));
+  decode(sc, bytes[0], pts, bytes.subarray(10));
+}
+
 function open(token) {
   const ws = new WebSocket("ws://" + location.host + "/ws?t=" + token);
+  ws.binaryType = "arraybuffer";
+  socket = ws;
+  for (const c of cards.values()) c.viewing = false;
   ws.onopen = () => {
     opened = true;
     setStatus("live", "live");
   };
-  ws.onmessage = (m) => onEvent(JSON.parse(m.data));
+  ws.onmessage = (m) => (typeof m.data === "string" ? onEvent(JSON.parse(m.data)) : onBinary(m.data));
   ws.onclose = () => {
     if (!opened) {
       sessionStorage.removeItem("pd-token");
