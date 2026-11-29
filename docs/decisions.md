@@ -3532,3 +3532,32 @@ The hardware encoder takes 35 ms where the emulator's took 200 to 1,200; the str
 
 **Limits.** A value one step off is reported as set, with the value on its line: 15 of 100 ended one off. The dead zone, the rate and the inset were measured on the iOS 26.5 Simulator's slider only; the Android sliders run on the fakes and were not re-run live. "One step" is one unit of what the slider shows, not the control's own step, which the tree does not give.
 
+
+
+## D232. `phonedriver start` is the existing commands in order, and the snapshot is its device probe (2026-11-29)
+
+**Question.** A new user ran `init`, then `doctor`, then `boot`, perhaps `pair` or `ios setup`, reading between each. Can one command take a machine from nothing to a phone that answers, without a second implementation of any check?
+
+**Choice.** `start` (`crates/cli/src/start.rs`) runs, in order: the daemon's device list; with nothing connected, `doctor::tools` (the adb server and Xcode checks `doctor` prints, moved out of `doctor::android` and `doctor::ios` unchanged) and `doctor`'s adb offer (D146, now `doctor::adb_need`); `boot` of the first device the daemon lists as off (the sources list the best first: Simulators, then Android virtual devices), or of the one `--device` names; `init::agents`, the code `init` runs, so each agent found gets the server; then one snapshot of the device. The snapshot is the device probe: it deploys the agent or starts the runner, and when it answers there is nothing more to learn. When it fails, `doctor::checks` for that device runs and its lines that are not ok print with their fixes. `doctor`, `init`, `boot`, `pair` and `ios setup` print what they printed before; their tests are untouched.
+
+Each line is a mark and a fact, kept to 80 columns: `✓` done, `·` noted, `!` a warning, `✗` a failure with `fix:` under it, `?` a question. A step that takes a second or more carries its time. With a device connected and every agent already set up, the output is three lines: the version, the agents, and the device with the screen's app, its element count and `ready in` the whole time. Otherwise the `try` lines follow, with a label from the screen to tap.
+
+**Why.** Setup is the second most common complaint in the trackers of comparable tools. Running `doctor`'s device probe and then a snapshot would start the agent twice over and cost about a second on the path that should be instant; the snapshot proves more than the probe does. A machine with a device connected needs no tool check, so it runs none.
+
+**Evidence.** `start::` on the fake device and a scripted terminal (`crates/cli/tests/start.rs`, 6 tests: nothing connected, one connected in under 2 s and three lines, a device that does not answer, the adb question refused, no terminal, nothing to start) and `init::start_gives_the_agents_the_server_in_this_home_and_ends_on_what_to_connect` (the real binary in a temporary home with fake `claude` and `codex`), on win-pc and the Mac mini.
+
+**Limits.** With several devices connected and none named, `start` takes the first the daemon lists and says `1 of N, --device picks another`. Exit codes are the other commands': 0 ready, 3 a person must act, 4 no device connected or none to start, 1 otherwise.
+
+## D233. `start` asks before anything one-way, and `--yes` answers only the safe questions (2026-11-29)
+
+**Choice.** A step that downloads, pairs, installs on a physical device, signs or changes a setting is asked about in the terminal, `[y/N]`, one question at a time; anything but `y` or `yes` does nothing and the sequence goes on. With no terminal on stdin and stdout nothing is asked: `start` prints the question as `?` with the command that answers it and exits 3, before any later step runs. `--yes` answers only the questions this decision lists as safe; a download is never one of them. The questions:
+
+- **adb is missing** (D146): asked only where Xcode is not working, since on a Mac only Android needs adb; there `start` notes `adb not installed` and goes on. Not safe for `--yes`: Google's terms are the person's to accept. Without a terminal the line names `phonedriver doctor --install-adb`.
+
+Booting a virtual device, writing an agent's MCP entry (as `init` does) and taking a snapshot are not asked: each is undone by the person in one step and touches nothing outside this machine.
+
+**Why.** D146 settled that phonedriver never accepts a third party's terms for the person. An agent that runs `start` has no one to ask, so the useful thing is to stop where a person is needed and say what to run once they agree.
+
+**Evidence.** `start::the_adb_question_refused_downloads_nothing_and_it_ends_on_what_to_do` (no download, the sequence boots the Simulator after) and `start::without_a_terminal_it_asks_nothing_and_stops_at_the_question_naming_the_command` (exit 3, nothing booted, no `[y/N]`).
+
+**Limits.** A terminal is a person only by guess: stdin and stdout both being terminals.

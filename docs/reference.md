@@ -14,6 +14,33 @@ npx -y phonedriver --version                              # try it
 claude mcp add phonedriver -- npx -y phonedriver mcp      # or add it to Claude Code by hand
 ```
 
+### One command: `start`
+
+`phonedriver start` takes a machine from nothing to a phone that answers, or stops at the one thing you must do. It runs the existing commands in order and prints one line each, a mark and the fact: `✓` done, `·` noted, `!` a warning, `✗` a failure with `fix:` under it, `?` a question.
+
+1. The device list. With a device connected, the next step is 4.
+2. `doctor`'s checks of adb and Xcode, and its offer to download adb when none is installed (asked only where there is no Xcode: on a Mac only Android needs adb).
+3. `boot` of the first device that can be started: a Simulator on a Mac, an Android virtual device elsewhere. `--device <name>` starts that one.
+4. `init`'s agents: each agent found gets the server, as `init --register-only` does.
+5. One snapshot. When it fails, `doctor`'s checks of that device follow with their fixes.
+
+```console
+$ phonedriver start
+phonedriver 0.2.0
+  ✓ Xcode 27.0
+  · no phone connected, starting iPhone 17 (Simulator)… 6.1 s
+  ✓ Claude Code knows phonedriver; restart it (added, for every project)
+  ✓ iPhone 17 · iOS 26.5 · SpringBoard · 24 elements · 48 s
+
+  try   phonedriver snapshot
+        phonedriver tap "Settings"
+        phonedriver live
+```
+
+With a device connected and every agent already set up, `start` says so in three lines, the last with the time it took.
+
+Anything that downloads, pairs, signs or changes a setting is asked first, `[y/N]`, one question at a time; anything but yes does nothing. Without a terminal (an agent running it) nothing is asked: `start` stops at the first question with exit code 3 and names the command that answers it, for example `phonedriver doctor --install-adb` after the person accepts Google's terms. `--yes` answers only the questions listed as safe below; it never answers a download. Exit codes are the other commands': 0 ready, 3 a person must act, 4 no device connected or none to start. Decisions D232 and D233.
+
 `init` looks for five agents and prints one line for each:
 
 ```console

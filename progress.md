@@ -4853,3 +4853,28 @@ Still owed:
 2. **The skeleton** holds the settle 9 of 10 on the emulator, not 10 (D208), and 2 taps in 100 beside a shimmer still take over 2 s (D197 stays open).
 3. **The live page:** light mode on a white app; D209's one-time-code case on a device (the testbed has no code field).
 4. **The first Simulator call's cold start** (126 ms of 314 ms) was not looked at.
+
+## 2026-11-29: `start` task 1, the sequence on the fake device (branch `v2/start`, D232, D233)
+
+- **Changed**: `phonedriver start [--yes]` (`crates/cli/src/start.rs`): the device list; with nothing connected, `doctor::tools` (adb server and Xcode, moved out of `doctor::android` and `doctor::ios`) and `doctor::adb_need` (D146's offer, moved out of `offer_adb`); `boot` of the first device listed as off, or the `--device` one; `init::agents` (moved out of `init::run`); one snapshot, with `doctor::checks` for the device only when it fails. `doctor`, `init`, `boot` print as before; their tests untouched. Docs: D232, D233, architecture 10.1, reference (Install, `start`), CHANGELOG.
+- **Red** (win-pc, `cargo test --locked -p phonedriver --test all -- start::`, `.context/v2/run-start-t1-first.log`): `4 passed; 2 failed`: `wider than 80: "    download Android SDK Platform-Tools 37.0.3 from Google. Install it? [y/N]   · Nothing was downloaded."` (the scripted terminal does not echo the answer's newline; the test now counts one) and the agent line wrapping mid-sentence (reworded to `✓ Claude Code knows phonedriver; restart it (added, for every project)`).
+- **Green**: win-pc `start::` 6 passed; the Mac mini `-- start:: init::` 21 passed, with `init::start_gives_the_agents_the_server_in_this_home_and_ends_on_what_to_connect` (the real binary, `HOME` and `PHONEDRIVER_HOME` in a temporary folder, fake `claude` and `codex`); `cargo clippy --locked --workspace --all-targets -- -D warnings` clean on win-pc.
+- **The binary in a temporary home on the mini** (no adb, no Xcode on `PATH`, a fake `claude`, an empty `.cursor`):
+
+```
+phonedriver 0.1.8
+  ✗ adb server cannot reach ADB_SERVER_SOCKET=tcp:127.0.0.1:1: connection error:
+    cannot reach the adb server at 127.0.0.1:1: Connection refused (os error
+    61). Start it with `adb start-server`, or check the SSH tunnel if
+    ADB_SERVER_SOCKET is set
+    fix: Open the tunnel that ADB_SERVER_SOCKET points at (for example `ssh -N -L
+         5038:127.0.0.1:5037 <host>`), or unset it to use the local adb.
+  ✗ xcode xcodebuild does not run
+    fix: Install Xcode, open it once, then run `sudo xcode-select -s ...`.
+  ✗ no phone connected, and none to start
+    fix: Connect a phone with USB debugging on (Android) or Developer Mode on ...
+  ✓ Claude Code knows phonedriver; restart it (added, for every project)
+  ✓ Cursor knows phonedriver; restart it (added to ~/.cursor/mcp.json)
+exit 4
+```
+- **Not done**: live runs (task 2); the cable phone's Wi-Fi offer and the remembered device (task 3).

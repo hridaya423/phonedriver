@@ -470,6 +470,7 @@ For canvases, games, WebViews without accessibility, and CoreDevice devices with
 ### 10.1 CLI verbs
 
 ```
+phonedriver start [--yes]                    from nothing to a phone that answers: devices, boot, doctor's checks, init's agents, one snapshot (D232, D233)
 phonedriver devices                          list devices, tier, capabilities, leases
 phonedriver boot [name]                      start an iOS simulator or an Android virtual device that is off; without a name, list them (decisions D77, D79)
 phonedriver fork [device] [-n N] [--stop]    copy a Simulator into N devices of their own; `fork list`, `fork rm <id>...|--all` (D159)
