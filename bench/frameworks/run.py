@@ -48,6 +48,7 @@ class Run:
         self.app = APPS[a.app]
         self.name = a.app
         self.n = a.n
+        self.replays = a.replays
         self.out = a.out
         os.makedirs(os.path.join(self.out, "screens"), exist_ok=True)
         self.replies = open(os.path.join(self.out, "replies.log"), "a", encoding="utf-8")
@@ -368,7 +369,7 @@ class Run:
                  reply.splitlines()[:10])
         good = 0
         fails = []
-        for _ in range(3):
+        for _ in range(self.replays):
             self.clear_log()
             rc, reply = self.pd_call("replay", steps)
             ev = self.events()
@@ -377,7 +378,7 @@ class Run:
             good += int(ok)
             if not ok:
                 fails.append(" / ".join(reply.splitlines()[:3]))
-        self.row("replay the flow", good, 3, "", fails)
+        self.row("replay the flow", good, self.replays, "", fails)
         self.launch()
         self.tab("Sheet")
         self.pd_call("--no-settle", "tap", "Sheet in 1000 ms")
@@ -415,6 +416,7 @@ def main():
     p.add_argument("--app", choices=sorted(APPS), required=True)
     p.add_argument("--out", required=True)
     p.add_argument("--n", type=int, default=20)
+    p.add_argument("--replays", type=int, default=3)
     p.add_argument("--only", default="screens,taps,form,list,sheets,deep,flows,web")
     a = p.parse_args()
     r = Run(a)
