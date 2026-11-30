@@ -440,6 +440,11 @@ pub trait Device: Send + Sync {
         None
     }
     async fn gesture(&self, g: Gesture) -> Result<()>;
+    /// A scroll: a drag after which the list rests where the finger held still before the lift. A device whose
+    /// `gesture` already stops it there plays it as a gesture.
+    async fn scroll(&self, g: Gesture) -> Result<()> {
+        self.gesture(g).await
+    }
     async fn key(&self, k: Key) -> Result<()>;
     async fn button(&self, b: Button) -> Result<()>;
     /// Opens `url`, in `app` when given, and returns the app that handles it when the platform says which.

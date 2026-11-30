@@ -3622,6 +3622,31 @@ fn is_fling(call: &Call) -> bool {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_scroll_reaches_the_device_as_a_scroll_and_a_swipe_or_a_far_fling_as_a_gesture() {
+    let (source, fake) = FakeSource::with(vec![list_tree(&["Row 0", "Row 1"])]);
+    let (d, _home) = daemon(source);
+    let _ = err(
+        &d,
+        "default",
+        "act",
+        scroll(json!({"until": {"text": "Row 500"}})),
+    )
+    .await;
+    assert!(fake.calls().iter().all(is_fling), "{:?}", fake.calls());
+    assert_eq!(fake.scrolls(), 0, "a fling keeps its speed");
+    ok(&d, "default", "act", scroll(json!({}))).await;
+    assert_eq!(fake.scrolls(), 1);
+    ok(
+        &d,
+        "default",
+        "act",
+        json!({"action": {"kind": "swipe", "direction": "up"}}),
+    )
+    .await;
+    assert_eq!(fake.scrolls(), 1, "a swipe is a gesture");
+}
+
+#[tokio::test(start_paused = true)]
 async fn scroll_until_a_far_numbered_row_flings_on_a_device_with_a_frame_stream() {
     let (source, fake) = FakeSource::with(vec![list_tree(&["Row 0", "Row 1"])]);
     let (d, _home) = daemon(source);

@@ -332,6 +332,10 @@ impl Device for Stoppable {
         self.gate()?;
         self.inner.gesture(g).await
     }
+    async fn scroll(&self, g: Gesture) -> Result<()> {
+        self.gate()?;
+        self.inner.scroll(g).await
+    }
     async fn key(&self, k: Key) -> Result<()> {
         self.gate()?;
         self.inner.key(k).await

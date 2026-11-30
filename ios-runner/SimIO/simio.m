@@ -171,8 +171,9 @@ static NSDictionary *PUTouch(NSArray *path)
         mach_wait_until(start + (uint64_t)(t * 1e6 * base.denom / base.numer));
         CGPoint ratio = CGPointMake(x * PUScale / PUPixels.width, y * PUScale / PUPixels.height);
         NSString *failure = nil;
-        // A point held still is sent again, so the app sees the finger stop before the lift; a tap's lift at the
-        // same moment and place as its press is not a move.
+        // A point held still is sent again, though UIKit does not count it as a move (a scroll that must stop sends
+        // its held points half a point apart, D300); a tap's lift at the same moment and place as its press is not a
+        // move.
         if (!(CGPointEqualToPoint(ratio, last) && t == lastT)) failure = PUDeliver(PUTouchMessage(ratio, PUDown));
         if (!failure && i + 1 == path.count) failure = PUDeliver(PUTouchMessage(ratio, PUUp));
         if (failure) return @{@"ok": @NO, @"error": failure};

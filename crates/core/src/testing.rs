@@ -94,6 +94,7 @@ pub struct FakeDevice {
     shot_failures: Mutex<Vec<Error>>,
     after_shot: Mutex<Option<Vec<RawTree>>>,
     order: Mutex<Vec<&'static str>>,
+    scrolls: std::sync::atomic::AtomicUsize,
     settings: Mutex<Option<FakeSettings>>,
     files: Mutex<std::collections::BTreeMap<String, Vec<u8>>>,
     file_times: Mutex<std::collections::BTreeMap<String, u64>>,
@@ -183,6 +184,7 @@ impl FakeDevice {
             shot_failures: Mutex::new(Vec::new()),
             after_shot: Mutex::new(None),
             order: Mutex::new(Vec::new()),
+            scrolls: Default::default(),
             settings: Mutex::new(None),
             files: Mutex::default(),
             file_times: Mutex::default(),
@@ -528,6 +530,11 @@ impl FakeDevice {
         lock(&self.calls).clone()
     }
 
+    /// How many of the gestures were played as scrolls (`Device::scroll`); each is also in `calls`.
+    pub fn scrolls(&self) -> usize {
+        self.scrolls.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
     pub fn emit(&self, event: DeviceEvent) {
         let _ = self.events.send(event);
     }
@@ -709,6 +716,12 @@ impl Device for FakeDevice {
             *lock(&self.trees) = trees.into_iter().rev().collect();
         }
         self.record(Call::Gesture(g))
+    }
+
+    async fn scroll(&self, g: Gesture) -> Result<()> {
+        self.scrolls
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        self.gesture(g).await
     }
 
     async fn key(&self, k: Key) -> Result<()> {
