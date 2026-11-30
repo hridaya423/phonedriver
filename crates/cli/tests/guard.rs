@@ -472,6 +472,7 @@ async fn mcp_serving(
     let (client_io, server_io) = tokio::io::duplex(1 << 20);
     let mut server = rig.mcp().asking(ask);
     if let Some(f) = &folder {
+        rig.fake.install(&[("com.example", "Example")]);
         let runs = phonedriver::expose::read(f.path(), "com.example").unwrap();
         server = server
             .in_folder(f.path().into())

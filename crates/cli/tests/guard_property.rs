@@ -361,6 +361,7 @@ async fn world_with_page(
     let (client_io, server_io) = tokio::io::duplex(1 << 20);
     let mut server = rig.mcp().asking(ask.to_vec());
     if let Some(folder) = &runs {
+        rig.fake.install(&[("com.example", "Example")]);
         let exposed = phonedriver::expose::read(folder.path(), "com.example").unwrap();
         server = server
             .in_folder(folder.path().into())

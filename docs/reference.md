@@ -951,17 +951,27 @@ The line in the file is `{"method":"act","params":{"action":{"kind":"type","secr
 
 #### An app's saved runs as tools (experimental)
 
-`phonedriver expose <app id>` is the MCP server of `phonedriver mcp` with one more tool for each run saved under `paths/<app id>/` in the folder it starts in. A run that takes an agent ten calls by hand is one call, with its blanks as named arguments:
+`phonedriver expose <app id>` is the MCP server of `phonedriver mcp` with one more tool for each run saved under `paths/<app id>/` in the folder it starts in. An agent picks a run from its tool list and goes down it in one call, its blanks named arguments:
 
 ```console
 $ phonedriver expose dev.phonedriver.testbed --list
 3 tools from paths/dev.phonedriver.testbed, beside phonedriver's own tools:
 
-add_item(title)
-  title: like "Milk"
-  4 steps: launch dev.phonedriver.testbed, tap "List", type "<title>" into "New item", tap "Add" → "Milk"
-  paths/dev.phonedriver.testbed/add-item.steps
-...
+open_row(row)
+  row: like "40"
+  5 steps: launch dev.phonedriver.testbed, tap "List", scroll down "Row <row>", tap "Row <row>" → "Taps"
+  paths/dev.phonedriver.testbed/open_row.steps
+
+sign_up(email)
+  email: like "ada@example.com"
+  8 steps: launch dev.phonedriver.testbed, tap "Signup", …, tap "Create account" → "Create your account". Needs PHONEDRIVER_SECRET_1, PHONEDRIVER_SECRET_2 set where this server runs
+  paths/dev.phonedriver.testbed/sign_up.steps
+
+write_notes(first, second)
+  first: like "hello"
+  second: like "two lines"
+  6 steps: launch dev.phonedriver.testbed, tap "Text", …, tap "Send" → "Taps"
+  paths/dev.phonedriver.testbed/write_notes.steps
 ```
 
 Wire it in place of `phonedriver mcp`, since it carries every ordinary tool too. Claude Code, from the folder that holds `paths/`:
@@ -974,26 +984,30 @@ Any other host: `{"command": "phonedriver", "args": ["expose", "dev.phonedriver.
 
 The tools come from the files and nothing else: a tool is named after its file (`sign-up.steps` is `sign_up`), each blank (`{{title:Milk}}`) is a required string argument whose description is its example, and the description is one line built from the steps, where the run arrives, and the variable each secret step reads. `--list` prints them and exits. A folder that cannot be tools is refused before the server starts, naming the file and why: no saved runs (with the `save` command that makes one), a name that is not letters, digits and `_` or starts with a digit, a name an ordinary tool or another file already has, a blank named `from`, `any_build` or `screen`, or a secret step whose variable does not begin `PHONEDRIVER_SECRET_`.
 
-A call replays the file with its arguments as the blanks, as `replay` does: the build check, the screen check before each step, typed text verified, the landmark. It answers in one line:
+A call replays the file with its arguments as the blanks, as `replay` does, and opens the app first when the file does not, as `launch` with a path does: the build check, the screen check before each step, typed text verified, the landmark. It answers in one line:
 
 ```
-arrived at "Milk" · 4 steps in 3.1 s, 1 typed text verified
+ended on "Create your account", which the screen before the last step showed too, so it is no sign the last step worked · 8 steps in 14.4 s, 3 typed texts verified
 ```
 
-`screen: true` adds the whole screen. A run with no landmark ends `ran 4 steps in 3.1 s; last: tap "Add"`.
+That is `sign_up` with `email: "grace@example.com"` on an emulator, 163 characters; `launch` with the same path answered the same line and the whole screen, 722. `screen: true` adds the screen here too. A run whose landmark is new on its last screen says `arrived at "Wi-Fi" · 2 steps in 0.4 s`, and one with no landmark ends `ran 2 steps in 0.8 s; last: <its last step>`.
 
 When the app has drifted, the reply is the step that failed and why, the steps that ran, the screen now, and the way on:
 
 ```
-error: step 3 of 4 (tap "List") failed: no element matches "List"
-1. restarted Testbed
-2. tapped "Lists"
+step 2 of 5 (tap "Lists") failed: no element matches "Lists"
+1. restarted phonedriver testbed
 screen now:
+app dev.phonedriver.testbed (phonedriver testbed)
+@e1 group scrollable→
+  @e2 button "Taps"
+  @e3 button "Text"
+  @e4 button "List"
 ...
-hint: Finish step 3 by hand with the tools here, then call add_item with from: 4 for the 1 step left.
+hint: Finish step 2 by hand with the tools here, then call open_row_old with from: 3 for the 3 steps left.
 ```
 
-The agent does that step with `tap` and calls the same tool with `from: 4`. When the last step failed, the hint says nothing is left. A run saved on another build stops before step 1, names both builds, and says to call again with `any_build: true`.
+That is a copy of `open_row` saved when the tab was called `Lists`. The agent taps `List` and calls `open_row_old` with `from: 3` and its `row`, and the testbed logged the tap on row 55. When the last step failed, the hint says nothing is left. A run saved on another build stops before step 1, names both builds, and says to call again with `any_build: true`.
 
 A secret is never an argument. A step that types one reads its variable (`PHONEDRIVER_SECRET_1`) from the server's environment, as `replay` does, so set it in the server's `env`. A call checks every variable its steps need before the first step, and one that is not set fails with its name and runs nothing. A tap the approval guard asks about (D27) is asked through this server as through `phonedriver mcp`: an Allow runs that step alone, the run goes on from it, and the approval covers no other tap. Decisions D305 to D307.
 

@@ -30,6 +30,8 @@ const NAME_CHARS: usize = 64;
 #[derive(Debug)]
 pub struct Run {
     pub(crate) name: String,
+    /// The app a call opens before step 1, when the run does not open it itself (as `launch` with a path does).
+    open_first: Option<String>,
     /// The file as a person finds it: `paths/<app id>/<file>`.
     pub(crate) shown: String,
     file: PathBuf,
@@ -100,7 +102,7 @@ pub fn read(folder: &Path, app: &str) -> Result<Vec<Run>, String> {
             paths::DIR,
             file.file_name().unwrap_or_default().to_string_lossy()
         );
-        let run = Run::read(file, shown)?;
+        let run = Run::read(file, shown, app)?;
         if ordinary.contains(&run.name) {
             return Err(format!(
                 "{}: {} is already a tool of this server; rename the file",
@@ -157,7 +159,7 @@ fn tool_name(stem: &str) -> Option<String> {
 }
 
 impl Run {
-    fn read(file: PathBuf, shown: String) -> Result<Run, String> {
+    fn read(file: PathBuf, shown: String, app: &str) -> Result<Run, String> {
         let stem = file
             .file_stem()
             .and_then(|s| s.to_str())
@@ -188,8 +190,10 @@ impl Run {
         }
         let secrets = secrets(&steps).map_err(|why| format!("{shown}: {why}"))?;
         let description = describe(&steps, &blanks, &secrets);
+        let opens = paths::opens(&text);
         Ok(Run {
             name,
+            open_first: (!opens).then(|| app.to_string()),
             shown,
             file,
             steps,
@@ -318,6 +322,16 @@ impl Run {
     ) -> Result<String, Failure> {
         let total = self.steps.len();
         let approved = g.approval.is_some();
+        if let Some(app) = self.open_first.as_ref().filter(|_| from == 1 && !approved) {
+            let open = Verb::Launch {
+                app: app.clone(),
+                grant: Vec::new(),
+                restart: false,
+                path: None,
+                vars: Vec::new(),
+            };
+            Box::pin(execute_with(client, open, None, g)).await?;
+        }
         let mut parts = Vec::new();
         if approved {
             parts.push(Box::pin(self.part(client, call, from, Some(from), g)).await?);

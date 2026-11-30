@@ -5908,3 +5908,8 @@ One sitting on the mini, load 1.7 to 4.0, no other `cargo` or `rustc` at any ste
 - **Changed**: `phonedriver expose <app> --list` prints each tool (name and arguments, each example, the description, the file) and exits without a device; no runs exits 2 with the `save` command. Reference "An app's saved runs as tools (experimental)", changelog line, architecture 10.2, D305 to D307. A step in a description is cut at 50 characters (40 cut `into "Field"` off a secret step).
 - **Red** (win-pc): `expose::list_prints_each_tool_with_its_arguments_examples_description_and_file` failed, `unexpected argument '--list'`. **Green**: `--test all -- expose:: cli:: dx::` 47 passed, `--lib` 275 passed.
 - **Not done**: the reference's `add_item` listing and drift reply are written to the shape the tests check, not copied from a live run; task 4 replaces them with the emulator's.
+
+## 2026-11-30: `expose` task 4 (part), a run without its launch opens the app first (D305)
+
+- **Found live** (emulator-5554): runs saved after a throwaway `save` began on the app's tab bar, so a tool worked only with the app already in front; `launch` with a path opens it first (D131).
+- **Red** (win-pc): `expose::a_run_that_does_not_open_its_app_has_it_opened_first` failed, `left: 0 right: 1` launches. **Green**: `--test all -- expose:: guard:: guard_property:: secret_property::an_exposed` 118 passed; the exposed fixtures install `com.example` on their fakes, since the launch finds the app by the device's list.

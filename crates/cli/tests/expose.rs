@@ -510,6 +510,7 @@ async fn a_secret_is_read_from_the_servers_environment_and_a_call_without_it_run
         30,
     ));
     let fake = Arc::new(FakeDevice::new(trees));
+    fake.install(&[("com.example", "Example")]);
     let (home, socket) = daemon(fake.clone()).await;
     let folder = folder_with(&[(
         "login.steps",
@@ -639,4 +640,39 @@ fn list_prints_each_tool_with_its_arguments_examples_description_and_file() {
         String::from_utf8_lossy(&out.stderr)
             .contains("phonedriver save paths/com.example/<name>.steps")
     );
+}
+
+/// Decision D305, as D131 does for `launch` with a path: a run saved without its app's launch has the app opened
+/// first, so the tool works from any screen; a run that launches it is opened once.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_run_that_does_not_open_its_app_has_it_opened_first() {
+    for (file, opened) in [
+        (steps(&[TAP_NETWORK, WIFI_LANDMARK]), 1),
+        (
+            steps(&[
+                &OPENS.replace("1.0 (1)", "2.0 (2)"),
+                TAP_NETWORK,
+                WIFI_LANDMARK,
+            ]),
+            1,
+        ),
+    ] {
+        let fake = settings();
+        fake.set_app_build("2.0 (2)");
+        let folder = folder_with(&[("wifi.steps", file)]);
+        let rig = exposed(fake.clone(), folder.path()).await;
+        let r = rig.call("wifi", json!({})).await;
+        assert_ne!(r.is_error, Some(true), "{}", text(&r));
+        let calls = fake.calls();
+        let launches = calls
+            .iter()
+            .filter(|c| matches!(c, Call::Launch(_) | Call::Relaunch(_)))
+            .count();
+        let first = calls
+            .iter()
+            .position(|c| matches!(c, Call::Launch(_) | Call::Relaunch(_)));
+        let tapped = calls.iter().position(|c| matches!(c, Call::Gesture(_)));
+        assert_eq!(launches, opened, "{calls:?}");
+        assert!(first < tapped, "{calls:?}");
+    }
 }

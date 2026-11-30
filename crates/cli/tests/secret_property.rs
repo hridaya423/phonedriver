@@ -1169,6 +1169,7 @@ async fn exposed_session(
     let fake = Arc::new(
         FakeDevice::new(vec![screen.lock().unwrap().tree()]).lacking(Capabilities::FRAMES),
     );
+    fake.install(&[("com.example", "Example")]);
     let s = screen.clone();
     fake.on_gesture(move |g| {
         let mut s = s.lock().unwrap();
