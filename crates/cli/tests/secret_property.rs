@@ -42,7 +42,16 @@ struct Screen {
     note: String,
     password: String,
     password_took: Vec<String>,
-    deaf: bool,
+    ears: Ears,
+}
+
+/// What the fields take: everything, nothing, or (as a Flutter app's on Android, D278) everything but a paste.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+enum Ears {
+    #[default]
+    All,
+    Deaf,
+    NoPaste,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -74,7 +83,12 @@ impl Screen {
     }
 
     fn take(&mut self, text: &TextInput) {
-        let Some(field) = self.focus.filter(|_| !self.deaf) else {
+        let pasted = matches!(text, TextInput::Paste(_) | TextInput::PasteSecret(_));
+        let Some(field) = self.focus.filter(|_| match self.ears {
+            Ears::All => true,
+            Ears::Deaf => false,
+            Ears::NoPaste => !pasted,
+        }) else {
             return;
         };
         let (TextInput::SetValue(t)
@@ -263,9 +277,9 @@ struct Seen {
     leaks: Vec<String>,
 }
 
-async fn session(steps: &[Step], full: bool, deaf: bool, fails: bool, home: &Path) -> Seen {
+async fn session(steps: &[Step], full: bool, ears: Ears, fails: bool, home: &Path) -> Seen {
     let screen = Arc::new(Mutex::new(Screen {
-        deaf,
+        ears,
         ..Screen::default()
     }));
     let fake = Arc::new(
@@ -796,10 +810,10 @@ proptest! {
 
     #[test]
     fn a_secret_reaches_no_reply_error_or_file_and_plain_text_no_password_field(
-        steps in steps(), full in any::<bool>(), deaf in prop::bool::weighted(0.15), fails in prop::bool::weighted(0.15),
+        steps in steps(), full in any::<bool>(), ears in prop_oneof![7 => Just(Ears::All), 2 => Just(Ears::Deaf), 2 => Just(Ears::NoPaste)], fails in prop::bool::weighted(0.15),
     ) {
         let home = tempfile::tempdir().unwrap();
-        let seen = run(session(&steps, full, deaf, fails, home.path()));
+        let seen = run(session(&steps, full, ears, fails, home.path()));
         {
             let mut c = COVERAGE.lock().unwrap();
             c.0 += seen.typed_ok;
@@ -808,7 +822,7 @@ proptest! {
             c.3 += seen.secrets;
             eprintln!("coverage: {} types that worked, {} that were refused or failed, {} shell commands, {} secrets", c.0, c.1, c.2, c.3);
         }
-        prop_assert!(seen.leaks.is_empty(), "\n{}\nsteps: {steps:?}, full trace {full}, deaf fields {deaf}, failing device {fails}", seen.leaks.join("\n"));
+        prop_assert!(seen.leaks.is_empty(), "\n{}\nsteps: {steps:?}, full trace {full}, fields {ears:?}, failing device {fails}", seen.leaks.join("\n"));
     }
 }
 
@@ -943,7 +957,7 @@ fn the_sessions_that_leaked_before_the_fixes_stay_closed() {
     ];
     for (name, steps, fails) in found {
         let home = tempfile::tempdir().unwrap();
-        let seen = run(session(&steps, true, false, fails, home.path()));
+        let seen = run(session(&steps, true, Ears::All, fails, home.path()));
         assert!(seen.leaks.is_empty(), "{name}:\n{}", seen.leaks.join("\n"));
     }
 }
@@ -1006,7 +1020,7 @@ fn every_kind_of_step_works_on_the_fake_phone() {
         Step::Snapshot,
         Step::Journal,
     ];
-    let seen = run(session(&steps, true, false, false, home.path()));
+    let seen = run(session(&steps, true, Ears::All, false, home.path()));
     assert_eq!(
         (
             seen.typed_ok,
@@ -1034,7 +1048,7 @@ fn survey() {
         let seen = run(session(
             &steps,
             n % 2 == 0,
-            n % 7 == 0,
+            [Ears::All, Ears::Deaf, Ears::NoPaste][n % 3],
             n % 5 == 0,
             home.path(),
         ));

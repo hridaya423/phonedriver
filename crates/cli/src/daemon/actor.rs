@@ -1862,10 +1862,19 @@ fn approved_summary(summary: String, note: Option<&str>) -> String {
     }
 }
 
-fn field_empty(now: Option<&Rendered>, field: Option<Ref>) -> bool {
+/// The field never shows its text, so what was typed into it reads as neither landed nor not (D278).
+fn hides_text(now: Option<&Rendered>, field: Option<Ref>) -> bool {
+    now.zip(field).is_some_and(|(n, r)| {
+        n.index_of(r)
+            .is_some_and(|i| n.elements[i].state.contains(ElementState::HIDES_TEXT))
+    })
+}
+
+/// The field shows `text` and nothing else, or is gone.
+fn field_shows(now: Option<&Rendered>, field: Option<Ref>, text: &str) -> bool {
     now.zip(field)
         .and_then(|(n, r)| n.index_of(r).map(|i| &n.elements[i]))
-        .is_none_or(|e| e.value.as_deref().is_none_or(str::is_empty))
+        .is_none_or(|e| e.value.as_deref().unwrap_or_default() == text)
 }
 
 /// The field offers to have its text set and is not in a web page, whose fields keep paste and keys.

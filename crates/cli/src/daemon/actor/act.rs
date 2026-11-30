@@ -1252,17 +1252,32 @@ impl Actor {
                     mode: Some(mode_name(mode)),
                     submitted: submit,
                 };
-                let again = !chosen && !secure && !submit && replace && !text.is_empty();
+                let again = !chosen && !submit && !text.is_empty();
                 let rekey = again
+                    && !secure
+                    && replace
                     && field_ref.is_some_and(|r| s.last.as_ref().is_some_and(|l| l.in_web_view(r)));
-                // Observed in a Flutter app on the API 37 emulator (D273): a paste into a `TextField` left it empty 4
-                // of 4 times, and setting the text landed and read back. Flutter offers setting a field's text only
-                // once the field has focus, so the field is judged as the reply read it.
+                // Observed in a Flutter app on the API 37 emulator (D273, D278): a paste into a `TextField` changed
+                // nothing (4 of 4 into an empty field; also into a password field and after the text a field held),
+                // and setting the text landed and read back. Flutter offers setting a field's text only once the field has
+                // focus, so the field is judged as the reply read it. A secret is set with the sensitive flag and
+                // never typed key by key; a secret is not added to a password field's text, which reads as dots.
+                let left = if replace {
+                    String::new()
+                } else {
+                    before.clone()
+                };
                 let retry = if rekey {
                     Some((TextInput::Keystrokes(text.clone()), TypeMode::Keys))
                 } else {
-                    (again && mode == TypeMode::Paste && can_set)
-                        .then(|| (TextInput::SetValue(text.clone()), TypeMode::Set))
+                    let whole = format!("{left}{text}");
+                    let input = if secure {
+                        TextInput::SetSecret(whole)
+                    } else {
+                        TextInput::SetValue(whole)
+                    };
+                    (again && mode == TypeMode::Paste && can_set && (replace || !secure))
+                        .then_some((input, TypeMode::Set))
                 };
                 let cfg = if submit || p.expect_change_ms.is_some() {
                     cfg
@@ -1294,14 +1309,15 @@ impl Actor {
                     first.summary.push_str(KEYBOARD_STAYED);
                 }
                 let Some((input, mode)) = retry.filter(|(_, mode)| {
-                    first.verified == Some(false)
-                        && field_empty(s.last.as_ref(), field_ref)
+                    (first.verified == Some(false)
+                        || (first.verified.is_none() && hides_text(s.last.as_ref(), field_ref)))
+                        && field_shows(s.last.as_ref(), field_ref, &left)
                         && (*mode == TypeMode::Keys || takes_text(s.last.as_ref(), field_ref))
                 }) else {
                     return Ok(first);
                 };
                 let started = self.begin_action();
-                device.text(input).await?;
+                device.text(input).await.map_err(|e| withhold(e, secure))?;
                 let verify = Verify {
                     mode: Some(mode_name(mode)),
                     ..verify

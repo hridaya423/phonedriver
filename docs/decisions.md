@@ -4239,6 +4239,28 @@ Amends D238 and D240.
 
 **Limits.** `--append`, `--submit` and `--secret` are not retried: a Flutter password field offers no way to set it and got no text. A field that shows no text whatever it holds is set once more, to the same text.
 
+## D278. A secret and an appended text that a field ignored as a paste are set, and a field that never shows its text is not called unverified (2026-11-30, extends D273)
+
+**Question.** On the Flutter testbed (D271) `type --secret --into Password` and `type " Lovelace" --append` each landed 0 of 1, and the password field took no text at all. D273 had followed a paste that left a field empty with setting the text, but only for plain text that replaces the field.
+
+**What each field offers.** Read on the API 37 emulator with Flutter 3.50 (`snapshot --save-fixture` before and after the tap, and the app's log):
+- *The paste key* (`KEYCODE_PASTE`, the agent's paste): Flutter ignores it in every text field. `type --secret --mode paste --into Password`: no text event in the log.
+- *Set-text* (`ACTION_SET_TEXT`): offered only once the field has focus, by the password field as by the others (`vVeEP` with `[tap]` before the tap, `vVeEFP` with `[tap, set_text]` after). The default `type --secret` with this change: the log said `{"field":"password","len":8}`.
+- *Keys* (the agent's key events): land in Flutter's fields (`--mode keys` into Name, D273), but a key event shows a password's characters as they are typed and an input method may learn them, so a secret is never sent that way.
+- *What the field shows:* Flutter's password node never holds its text, not even as dots, and never marks its hint as shown. A native password field shows its text as dots, and marks its hint as shown when it is empty (React Native's: `vVeEPh` with its hint as its text).
+
+**Choice.**
+- The retry after a paste that changed nothing (D273) also covers a secret, sent as `SetSecret` (the agent's set path with the sensitive flag, never keys), and an append, set as what the field held and the new text when the field still shows only what it held. A secret is not appended this way, since a password field's text reads as dots. As in D273, a second try that does not confirm answers as the first did, and an error from it is withheld as the first input's is.
+- A password field with a hint, no text and no hint marked as shown never shows its text (`ElementState::HIDES_TEXT`). What was typed into it is neither confirmed nor refuted: the reply has `verified: null` instead of `false`, the retry is still sent, and `set` takes such a field with `•••` instead of stopping at it. A native empty field marks its hint as shown, so it is not taken for one.
+
+**Rejected.**
+- *The paste action on the node (`ACTION_PASTE`) after the key:* not tried. The agent does not report it among a node's actions, and set-text, which every focused Flutter field offers, already lands.
+- *Keys for a secret:* above.
+
+**Evidence.** `daemon::a_password_field_that_ignores_a_paste_gets_the_secret_set_and_never_typed` (the paste, then `SetSecret`, never keys; `verified: null`; a `set` of the field shows `•••`; the secret in no reply) and `daemon::an_append_that_a_field_ignores_sets_the_text_it_held_and_the_new_text` failed first and pass; `prune::tests::a_password_field_that_shows_neither_its_text_nor_its_hint_as_shown_hides_its_text` on both apps' Form fixtures. `verify-secrets`: the fake phone gained fields that ignore a paste and take the rest; `PROPTEST_CASES=3000 secret_property::` passed three times on win-pc, and B1, B9 and B10 fail it. Live counts are in `progress.md`.
+
+**Limits.** A password field drawn by another toolkit that shows nothing and marks nothing is taken as Flutter's: what is typed there is not confirmed either way. An append into a field that already holds text the agent cannot read is not retried.
+
 ## D279. `set` takes the control beside a label that takes no touch, and measures a slider whose node is its thumb (2026-11-30, extends D113 and D148)
 
 **Question.** React Native and Flutter write a form's switch, slider and picker with a `Text` beside them and no name of their own, and the framework testbeds (D271) set 1 of 6 and 3 of 7 of their Form fields by name. React Native: `set "Notifications=on"` answered `"Notifications" is a text, which \`set\` cannot put in a state`; the screen has `text "Notifications"` with `switch #notify off` to its right, `text "Volume 3"` over `slider "30%"`, and `text "Fruit"` over `menu "Apple"`, all children of one view. By ref the picker changed, and `set` then answered `@e470 left the screen or shows no value after "Banana" was chosen`: React Native's `Picker` is a new element with a new ref after a choice, the same `Spinner` at the same place. Flutter: `set "Volume=70%"` found `cell "Volume 3"`, took it for a dropdown, tapped it and answered `no element matches "70%"`. Its slider is a `SeekBar` whose content description is its share (`30%`, no state description, no range) and whose bounds are its thumb, 48 by 48 points.

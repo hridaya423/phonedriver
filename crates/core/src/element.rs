@@ -205,6 +205,10 @@ bitflags! {
         const PASSWORD = 1 << 7;
         /// A progress indicator that shows an amount (a timer's track), not work on its way.
         const DETERMINATE = 1 << 8;
+        /// A password field that never shows its text, not even as dots: no text, a hint, and not marked as showing
+        /// the hint. Flutter's on Android (3.50, API 37), where a native field shows its text as dots or flags its
+        /// hint as shown (D278).
+        const HIDES_TEXT = 1 << 9;
     }
 }
 

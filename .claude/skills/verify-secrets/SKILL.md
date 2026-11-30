@@ -17,7 +17,7 @@ The oracle shares no code with the daemon. It is two string searches: every secr
 
 ## Coverage record
 
-All checks are in `crates/cli/tests/secret_property.rs`. The fake phone there (`Screen`) has a note field that shows its text and a password field that shows bullets; a tap moves the focus; `deaf` fields ignore text; a failing device rejects one `text` call with a message that prints the text back; a shell command can print every earlier secret back, and so can the web page `page` reads.
+All checks are in `crates/cli/tests/secret_property.rs`. The fake phone there (`Screen`) has a note field that shows its text and a password field that shows bullets; a tap moves the focus; `Ears::Deaf` fields ignore text and `Ears::NoPaste` fields ignore a paste and take the rest, as a Flutter app's do on Android; a failing device rejects one `text` call with a message that prints the text back; a shell command can print every earlier secret back, and so can the web page `page` reads.
 
 | Check | What it drives | Code it covers |
 |---|---|---|
@@ -77,6 +77,8 @@ Three unit tests in `daemon/secrets.rs` cover what the property's fixed secrets 
 
 2026-11-30, the break scripts: B9, B10 and B11 no longer applied (`AssertionError: (..., 0)`). The actor's split into modules (`10cc7364`) moved the `Type` arm's focus lookup, the plain-text refusal and the recording's step out of `actor.rs` into `actor/act.rs`, and `Taping::step` gained the tap's point (`result.at`). They now patch the same lines in `actor/act.rs`. Run on win-pc: B9 and B10 fail the property with `the password field was given text that was not marked secret`, B11 with `step 2 (tap the label): rec0.mp4.steps.jsonl holds the secret`; with the code restored, `secret_property::` 3 passed.
 
+2026-11-30, D278: the `Type` arm's retry after a paste that changed nothing (D273) now also covers a secret, sent as `SetSecret` (the agent's set path, with the sensitive flag; never keystrokes), and an `--append`, set as what the field held and the new text; a secret is not appended this way. The retry's own device error is withheld as the first input's is. The fake phone gained fields that ignore a paste and take the rest (`Ears::NoPaste`, as Flutter's on Android), so the property drives the retry where it lands, beside `Ears::Deaf`, where it does not. `PROPTEST_CASES=3000 --test all secret_property::` passed 3 times on win-pc; B10 failed the property and the fixed sessions (`the password field was given text that was not marked secret`), B9 the fixed sessions (F3), B1 both (`step 0 (type): the reply holds the secret`). That a secret is never sent key by key is held by `daemon::a_password_field_that_ignores_a_paste_gets_the_secret_set_and_never_typed`, which lists the exact inputs: the oracle cannot see which way text was sent. The sync commit is not moved.
+
 When you finish a change, run:
 
 ```
@@ -98,7 +100,7 @@ A failure prints one line per leak and the shrunk session, for example:
 
 ```
 step 1 (snapshot): the reply holds the secret Ty0mW4zR8nB3c: {"changed":true,…
-steps: [Type { flagged: true, into: Note, … }, Snapshot], full trace false, deaf fields false, failing device false
+steps: [Type { flagged: true, into: Note, … }, Snapshot], full trace false, fields All, failing device false
 ```
 
 Read it as: step 0 typed a secret into the note field, step 1 took a snapshot, and the snapshot's reply printed the secret. `Ty<n>…` is the text typed at step n; `login --token Sh<n>…` is the shell command of step n. `flagged` is `secret: true`. `into` is how the field was named: `Note` and `Password` by ref, `NoteByName` and `PasswordByName` by label, `Focused` with no target.
