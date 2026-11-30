@@ -1447,6 +1447,7 @@ impl Actor {
                     && watches
                 {
                     r.settle_ms += elapsed.as_millis() as u32;
+                    r.observation.settle_ms = r.settle_ms;
                 }
                 if ripple_only {
                     self.explain(s, landed(r), at, target).await

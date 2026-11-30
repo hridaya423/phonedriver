@@ -472,6 +472,14 @@ async fn on_android_a_control_that_drew_nothing_says_how_long_it_watched() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn on_android_the_observation_counts_the_time_watched_as_the_reply_does() {
+    let (d, fake, _home) = setup_on(screen(&[], None), EMULATOR.into());
+    started(&d, &fake).await;
+    let r = tap(&d, json!({"text": "Dead"})).await;
+    assert_eq!(r["observation"]["settle_ms"], r["settle_ms"], "{r}");
+}
+
+#[tokio::test(start_paused = true)]
 async fn on_android_a_press_that_nothing_follows_says_how_long_it_watched() {
     let (d, fake, _home) = setup_on(screen(&[], None), EMULATOR.into());
     started(&d, &fake).await;
