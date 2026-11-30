@@ -81,6 +81,8 @@ pub struct FakeDevice {
     app_lists: std::sync::atomic::AtomicUsize,
     apps: Mutex<Vec<App>>,
     display: Mutex<Option<Size>>,
+    zones: Mutex<Vec<Rect>>,
+    zone_reads: std::sync::atomic::AtomicUsize,
     events: broadcast::Sender<DeviceEvent>,
     video: Option<broadcast::Sender<std::sync::Arc<crate::device::VideoUnit>>>,
     video_clock: watch::Sender<Option<crate::device::ClockSample>>,
@@ -102,12 +104,14 @@ pub struct FakeDevice {
     shot_failures: Mutex<Vec<Error>>,
     after_shot: Mutex<Option<Vec<RawTree>>>,
     order: Mutex<Vec<&'static str>>,
+    scrolls: std::sync::atomic::AtomicUsize,
     settings: Mutex<Option<FakeSettings>>,
     files: Mutex<std::collections::BTreeMap<String, Vec<u8>>>,
     file_times: Mutex<std::collections::BTreeMap<String, u64>>,
     logs: Mutex<Option<LogReply>>,
     log_lines: Mutex<Option<Vec<String>>>,
     log_wait_takes: Mutex<Duration>,
+    launch_lasts: Mutex<Duration>,
     tree_takes: Duration,
     notice: Option<&'static str>,
     networks: Mutex<Vec<NetworkView>>,
@@ -171,6 +175,8 @@ impl FakeDevice {
             }),
             apps: Mutex::new(Vec::new()),
             display: Mutex::new(None),
+            zones: Mutex::new(Vec::new()),
+            zone_reads: Default::default(),
             events: broadcast::channel(64).0,
             video: None,
             video_clock: watch::channel(None).0,
@@ -192,12 +198,14 @@ impl FakeDevice {
             shot_failures: Mutex::new(Vec::new()),
             after_shot: Mutex::new(None),
             order: Mutex::new(Vec::new()),
+            scrolls: Default::default(),
             settings: Mutex::new(None),
             files: Mutex::default(),
             file_times: Mutex::default(),
             logs: Mutex::new(None),
             log_lines: Mutex::new(None),
             log_wait_takes: Mutex::new(Duration::ZERO),
+            launch_lasts: Mutex::new(Duration::ZERO),
             tree_takes: Duration::ZERO,
             notice: None,
             networks: Mutex::new(Vec::new()),
@@ -368,6 +376,16 @@ impl FakeDevice {
         self
     }
 
+    /// The system gesture areas `gesture_zones()` reports from now on, as a phone on gesture navigation does.
+    pub fn set_gesture_zones(&self, zones: &[Rect]) {
+        *lock(&self.zones) = zones.to_vec();
+    }
+
+    /// How many times `gesture_zones()` was read.
+    pub fn gesture_zone_reads(&self) -> usize {
+        self.zone_reads.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
     /// The screen size `current_screen()` reports from now on, as a device that follows its own rotation does.
     pub fn rotate_to(&self, screen: Size) {
         *lock(&self.display) = Some(screen);
@@ -474,6 +492,11 @@ impl FakeDevice {
         self
     }
 
+    /// `launch` returns this long after it is called, as `simctl launch` returns after the app's first frames.
+    pub fn launch_lasts(&self, took: Duration) {
+        *lock(&self.launch_lasts) = took;
+    }
+
     pub fn log_wait_takes(&self, took: Duration) {
         *lock(&self.log_wait_takes) = took;
     }
@@ -529,6 +552,11 @@ impl FakeDevice {
 
     pub fn calls(&self) -> Vec<Call> {
         lock(&self.calls).clone()
+    }
+
+    /// How many of the gestures were played as scrolls (`Device::scroll`); each is also in `calls`.
+    pub fn scrolls(&self) -> usize {
+        self.scrolls.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     pub fn emit(&self, event: DeviceEvent) {
@@ -622,6 +650,11 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 impl Device for FakeDevice {
     fn info(&self) -> &DeviceInfo {
         &self.info
+    }
+    async fn gesture_zones(&self) -> Vec<Rect> {
+        self.zone_reads
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        lock(&self.zones).clone()
     }
 
     fn hidden_display(&self) -> Option<u32> {
@@ -747,6 +780,12 @@ impl Device for FakeDevice {
         self.record(Call::Gesture(g))
     }
 
+    async fn scroll(&self, g: Gesture) -> Result<()> {
+        self.scrolls
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        self.gesture(g).await
+    }
+
     async fn key(&self, k: Key) -> Result<()> {
         self.record(Call::Key(k))
     }
@@ -820,6 +859,10 @@ impl Device for FakeDevice {
 
     async fn launch(&self, app: &AppId, fresh: bool) -> Result<()> {
         lock(&self.order).push("launch");
+        let lasts = *lock(&self.launch_lasts);
+        if !lasts.is_zero() {
+            tokio::time::sleep(lasts).await;
+        }
         let reads = self.launch_reads.load(std::sync::atomic::Ordering::Relaxed);
         if reads > 0 {
             *lock(&self.slow_launch) = Some((reads, app.clone()));

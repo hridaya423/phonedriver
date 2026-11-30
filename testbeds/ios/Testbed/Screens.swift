@@ -72,11 +72,77 @@ struct ListScreen: View {
     var body: some View {
         List(0..<1000, id: \.self) { i in
             Text("Row \(i)")
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+                .onTapGesture { Log.event("row", ["n": i]) }
                 .accessibilityIdentifier("list.row.\(i)")
                 .onAppear { visible.appear(i) }
                 .onDisappear { visible.disappear(i) }
         }
         .accessibilityIdentifier("list.table")
+    }
+}
+
+/// A thousand rows whose labels are made-up words, no two alike, so a `tap` on one off screen finds nothing close
+/// to it on screen and looks for it (D140). Row i's word is the three syllables of (i * 104729) mod 70^3.
+struct WordsScreen: View {
+    static func word(_ i: Int) -> String {
+        let consonants = Array("bdfgklmnprstvz"), vowels = Array("aeiou")
+        var n = i * 104729 % 343000
+        var out = ""
+        for _ in 0..<3 {
+            out.append(consonants[n % 70 / 5])
+            out.append(vowels[n % 5])
+            n /= 70
+        }
+        return out.prefix(1).uppercased() + out.dropFirst()
+    }
+
+    var body: some View {
+        List(0..<1000, id: \.self) { i in
+            Text(Self.word(i))
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+                .onTapGesture { Log.event("row", ["n": i]) }
+                .accessibilityIdentifier("words.row.\(i)")
+        }
+        .accessibilityIdentifier("words.table")
+    }
+}
+
+/// Fields for `type` (D304): one the keyboard corrects, one it does not, one that rewrites what is typed in capitals,
+/// a second plain field that can hold the same text as the first, and a secure one, which logs only its length.
+struct TypingScreen: View {
+    @State private var plain = ""
+    @State private var exact = ""
+    @State private var code = ""
+    @State private var twin = ""
+    @State private var secret = ""
+
+    var body: some View {
+        Form {
+            TextField("Plain", text: $plain).accessibilityIdentifier("typing.plain")
+            TextField("Exact", text: $exact)
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.never)
+                .accessibilityIdentifier("typing.exact")
+            TextField("Caps", text: $code).accessibilityIdentifier("typing.code")
+            TextField("Twin", text: $twin).accessibilityIdentifier("typing.twin")
+            SecureField("Secret", text: $secret).accessibilityIdentifier("typing.secret")
+        }
+        .onChange(of: plain) { _, value in Log.event("text", ["field": "plain", "value": value]) }
+        .onChange(of: exact) { _, value in Log.event("text", ["field": "exact", "value": value]) }
+        .onChange(of: code) { _, value in
+            let upper = value.uppercased()
+            if upper != value {
+                code = upper
+            } else {
+                Log.event("text", ["field": "code", "value": value])
+            }
+        }
+        .onChange(of: twin) { _, value in Log.event("text", ["field": "twin", "value": value]) }
+        .onChange(of: secret) { _, value in Log.event("text", ["field": "secret", "length": value.count]) }
+        .onSubmit { Log.event("submit", [:]) }
     }
 }
 
@@ -203,7 +269,8 @@ struct NavLevel: View {
 }
 
 /// Five icon buttons with no label at all: SwiftUI names an SF Symbol after itself ("Share"), so the image is hidden
-/// from accessibility and the button's label is empty, as an app that never labeled its toolbar would leave it.
+/// from accessibility and the button's label is empty, as an app that never labeled its toolbar would leave it. Each
+/// has an identifier, `icon.share` and so on, as a React Native `testID` gives one.
 struct IconsScreen: View {
     private let icons = [
         ("share", "square.and.arrow.up"), ("edit", "pencil"), ("delete", "trash"), ("camera", "camera"),
@@ -221,6 +288,7 @@ struct IconsScreen: View {
                         Image(systemName: symbol).font(.title2).frame(width: 44, height: 44).accessibilityHidden(true)
                     }
                     .accessibilityLabel(Text(verbatim: ""))
+                    .accessibilityIdentifier("icon.\(name)")
                 }
             }
         }

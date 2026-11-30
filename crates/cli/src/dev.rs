@@ -478,8 +478,11 @@ impl Dev {
         }
         if let Some(sources_now) = baseline.as_mut() {
             loop {
-                say(&on.built(&self.build, &folder).await?);
+                let round = on.built(&self.build, &folder).await?;
+                // Observed on Windows under load (2026-11-30, 3 of 11 runs): with the round printed first, a file
+                // saved on seeing it was read into this baseline and never built.
                 *sources_now = sources(&folder).unwrap_or_default();
+                say(&round);
                 *sources_now =
                     settled(SOURCES_POLL, Some(&*sources_now), || sources(&folder).ok()).await;
             }

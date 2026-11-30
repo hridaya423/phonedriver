@@ -13,7 +13,7 @@ use phonedriver_core::device::{
 };
 use phonedriver_core::error::Error;
 use phonedriver_core::files::Shelf;
-use phonedriver_core::geometry::Size;
+use phonedriver_core::geometry::{Rect, Size};
 use phonedriver_core::network::{LogWait, LogWaited, NetworkView};
 use phonedriver_core::notice::Notices;
 use phonedriver_core::raw::RawTree;
@@ -202,9 +202,17 @@ impl Device for ScopedDevice {
         self.inner.events()
     }
 
+    async fn gesture_zones(&self) -> Vec<Rect> {
+        self.inner.gesture_zones().await
+    }
     async fn gesture(&self, g: Gesture) -> Result<()> {
         self.clear("a touch").await?;
         self.inner.gesture(g).await
+    }
+
+    async fn scroll(&self, g: Gesture) -> Result<()> {
+        self.clear("a touch").await?;
+        self.inner.scroll(g).await
     }
 
     async fn key(&self, k: Key) -> Result<()> {

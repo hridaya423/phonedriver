@@ -159,6 +159,19 @@ def to_level1(pd):
     pd.call("tap", "Open level 1")
 
 
+def to_runner(pd):
+    fresh(pd.udid, "form")
+    pd.call("snapshot")
+
+
+def home_from_contacts(pd):
+    simctl("terminate", pd.udid, "com.apple.MobileAddressBook")
+    simctl("launch", pd.udid, "com.apple.MobileAddressBook")
+    time.sleep(3)
+    pd.call("snapshot")
+    return pd.call("press", "home")
+
+
 def back_round(pd):
     to_level1(pd)
     return pd.call("press", "back")
@@ -180,6 +193,7 @@ OPS = {
     "first call": (setup_tab("taps"), first_call),
     "snapshot via runner": (lambda pd: (fresh(pd.udid, "form"), pd.call("snapshot"), setup_tab("taps")(pd)), lambda pd: pd.call("snapshot")),
     "tap via runner": (lambda pd: (fresh(pd.udid, "form"), pd.call("snapshot"), setup_tab("taps")(pd)), alternate(("tap", "B3"), ("tap", "B4"))),
+    "press home": (to_runner, home_from_contacts),
     "search scroll": (lambda pd: None, each(setup_tab("list"), "scroll", "down", "--until", "Row 60")),
 }
 
@@ -241,6 +255,8 @@ def corpus_flows(u):
 def corpus(a):
     pd = Pd(a.phonedriver, a.udid)
     os.makedirs(a.out, exist_ok=True)
+    # A daemon left by another build would answer for this one (seen 2026-11-30, D300's first corpus).
+    pd.stop()
     pd.call("snapshot")
     for n in range(1, a.rounds + 1):
         ld = quiet()

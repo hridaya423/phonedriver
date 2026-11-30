@@ -89,6 +89,10 @@ Three unit tests in `daemon/secrets.rs` cover what the property's fixed secrets 
 
 2026-11-30, `speed-ios` (D285 to D287): with `PHONEDRIVER_TRACE_FULL=1` a Simulator's daemon writes `ax <ms> simio <op> <n> ms` and `ax <ms> runner <op> <n> ms` to `daemon.log` through `rax::log`, one line per request (`SimIo::ask`, `runner::Client::request`). A line holds the request's `op` (`tree`, `touch`, `snapshot`, `type`, …) and a duration, never its text or its reply. None of the covered files changed (`git diff --stat 4810ba8` over them is the same as before this branch). `--test all secret_property::` and `--lib secrets` ran in the whole run on the Mac mini. No break was run. The sync commit is not moved.
 
+2026-11-30, `speed-ios` run 3: the property now also drives a phone that cannot set a field's value, as an iPhone cannot (`keys`, 3 sessions in 10; the `survey` every third). On it the `Type` arm empties a field that holds text with backspaces sent as keys (`TextInput::Keystrokes`) before the text, which no session reached before: the fake phone could set values, so it was always emptied with `SetValue("")`. The fake screen now treats a backspace as deleting the last character, as a phone does, and a run of backspaces alone is not counted as text the password field took; the coverage line counts the fields emptied this way. Run on the Mac mini (`run-speed-ios-r3-secrets.log`): 256 cases passed (8 fields emptied with backspaces, 3 of them the password field); `PROPTEST_CASES=3000` passed twice; with every session keys-only, passed (11 emptied, 5 the password field); `--lib secrets` 6 passed. B1 failed as it should (`step 0 (type): the reply holds the secret Ty0mW4zR8nB3c`). B10 had stopped applying when `actor.rs` was split (its guard is in `actor/act.rs` now); with that path it failed as it should (`the password field was given text that was not marked secret`). B9's text now occurs in seven places and B11's in none, so both need their patches written again; they were not run. No leak found. The sync commit is not moved: no covered file changed.
+
+2026-11-30, `speed-ios` run 4: B9 and B11 written again for the split actor, both in `actor/act.rs`: B9 drops the `unsure` filter from the `Type` arm's focused-field lookup (`s.last.as_ref().filter(|_| !s.unsure).and_then(focused)`), B11 hands `taping.step` the summary unmasked. Run on the Mac mini (`run-speed-ios-b9-b11.log`): B9 failed `the_sessions_that_leaked_before_the_fixes_stay_closed` at F3 and passed the property, as the table says; B11 failed the same test at F5; B1 failed both, `step 0 (type): the reply holds the secret Ty0mW4zR8nB3c`; the clean tree passed 3. No covered file changed (D304 was not taken), so the sync commit is not moved.
+
 When you finish a change, run:
 
 ```
@@ -137,9 +141,9 @@ The script writes the file back with a new modification time, which is what make
 | B6 the trace keeps a secret command | property |
 | B7 `Debug` prints typed text (`device.rs`) | property, fixed sessions |
 | B8 `Debug` prints a shell command | property |
-| B9 a failed step leaves the old focus trusted (`actor.rs`) | fixed sessions only |
+| B9 a failed step leaves the old focus trusted (`actor/act.rs`) | fixed sessions only |
 | B10 plain text goes into a password field | property, fixed sessions |
-| B11 the steps file of a recording is not masked (`actor.rs`) | fixed sessions |
+| B11 the steps file of a recording is not masked (`actor/act.rs`) | fixed sessions |
 | B12 `wait human`'s progress line keeps the agent's words (`actor/wait.rs`) | property, fixed sessions |
 | B13 the trace keeps what a person typed on the live page (`trace.rs`) | property, fixed sessions |
 | B14 an action's end event keeps its `lines` unmasked (`mod.rs`) | nothing: the reply the lines are made from is masked first |

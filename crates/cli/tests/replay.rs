@@ -2022,6 +2022,30 @@ async fn what_why_writes_names_no_device_id_and_no_folder_of_this_computer() {
     );
 }
 
+/// Decision D259: a `#word` that is no element's id and no text on screen is answered at once with both readings,
+/// with nothing scrolled: an id a scroll could bring on screen is a list row's, which its rows share.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_hash_word_that_is_no_id_and_no_text_scrolls_nothing_and_names_both_readings() {
+    let fake = scrolling_list();
+    let (home, socket) = served(fake.clone()).await;
+    let (read, shown) = run(&home, &socket, &["snapshot"]).await;
+    assert!(read, "{shown}");
+    let (tapped, shown) = run(&home, &socket, &["tap", "#nothing"]).await;
+    assert!(!tapped, "{shown}");
+    assert!(
+        shown.contains(r##"no element has the id "nothing", and no text "#nothing" is on screen"##),
+        "{shown}"
+    );
+    let gestures = fake
+        .calls()
+        .iter()
+        .filter(|c| matches!(c, phonedriver_core::testing::Call::Gesture(_)))
+        .count();
+    assert_eq!(gestures, 0, "{shown}");
+    let (tapped, shown) = run(&home, &socket, &["tap", "Email"]).await;
+    assert!(tapped, "a text still looks down the list: {shown}");
+}
+
 /// A tap whose reply named no change (`no element changed`: only its press drew) is saved without demanding a change,
 /// and replays whether or not it draws; a tap whose reply named an element that changed still demands one (D299).
 #[tokio::test(flavor = "multi_thread")]
