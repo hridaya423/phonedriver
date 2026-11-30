@@ -5538,3 +5538,21 @@ Binary of the tree at `2537d1e7` (it has none of this evening's later fixes), CL
   - "Email me" on the form screen (opened with `devicectl … launch -- -tab form`): 10 of 10, touches at 314, 160.
   - Settings' Airplane Mode reads x 268 to 359; read, not turned.
 
+## 2026-11-30: `iphone4` round 4, task 2: the 30-minute session, before and after
+
+`python3 session30.py <out> 30` on the no-install tier, the same script both times (launch the Testbed, its Taps tab, snapshots, three B taps, `set "Dark theme=on"` and `=off`, `press home`, `devicectl device info processes` after each step); `session30_report.py` against the Testbed's own log. The mini's 1-minute load stayed under 4 throughout the second session (highest 3.51, logged each minute). The first start of the second session ran on the form screen I had left open for D276 (15 of its first 40 steps failed for that reason); it was stopped and is not counted.
+
+| | Before (23:18 to 23:48) | After D274 and D276 (01:08 to 01:38) |
+|---|---|---|
+| Steps, failed | 754, 120 | 1,053, 0 |
+| Replies from the picture | 180 (Testbed 143, no app named 37) | 0 |
+| Wedges (`press home` over 8 s, service silent) | 19 of 58 | 0 of 81 |
+| `press home` median, max | 3,212 ms, 14,651 ms | 3,262 ms, 4,471 ms |
+| Longest stretch unread | 26.9 s | 0 s |
+| `set` changes claimed / toggles logged | 0 / 0 (58 of 58 `=on` failed, each said so) | 162 / 162 |
+| Touches the Testbed logged that no sent tap explains | 0 of 228 | 0 of 486 |
+| `devicectl … processes` answered | 754 of 754, median 220 ms | 1,053 of 1,053, median 229 ms |
+
+In the after session the exchange log had 0 unanswered requests, 0 sessions that did not open, 0 walks stopped on notification 3, and one session for the whole run. 243 B taps were sent and the Testbed logged 243.
+
+**Round 4 gates** (on the mini, final tree `0907fa1a` plus this entry): `cargo test --locked --no-fail-fast -p phonedriver -p phonedriver-ios -p phonedriver-core`: 274, 933, 307, 7, 222, 5 passed, 0 failed (`run-iphone4-r4-gate-test.log`). `cargo clippy --locked -p phonedriver -p phonedriver-ios -p phonedriver-core --all-targets -- -D warnings`: no warnings; `cargo fmt --all --check`: clean (`run-iphone4-r4-gate-lint.log`). Phone left on its home screen, daemon stopped, clipboard empty as before.
