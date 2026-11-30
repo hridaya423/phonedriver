@@ -362,46 +362,6 @@ async fn a_tap_whose_frames_are_still_in_the_encoder_when_the_stream_says_curren
     assert_eq!(r["changed"], true, "{r}");
 }
 
-/// The native testbed's `Sheet 600` (decision D297): the press drew at once and went quiet, the sheet's first frames
-/// were still in the encoder when that quiet ended, and the tree read then held the sheet's title and not its button,
-/// which was still below the screen's edge.
-#[tokio::test]
-async fn a_tap_whose_change_is_still_in_the_encoder_waits_for_the_rest_of_it() {
-    let fake = Arc::new(FakeDevice::new(vec![tree(&["One", "Two"])]));
-    let s = served(fake.clone()).await;
-    s.daemon.call("agent", "snapshot", json!({})).await.unwrap();
-    let g = 1_152_752_700;
-    fake.push_frame(stamped(1, g - 2_000_000, 0.0));
-    fake.stuck_frames(
-        g + 400_000,
-        vec![
-            stamped(3, g + 300_000, 30_000.0),
-            stamped(4, g + 400_000, 30_000.0),
-        ],
-        std::time::Duration::from_millis(200),
-    );
-    let later = fake.clone();
-    tokio::spawn(async move {
-        tokio::time::sleep(std::time::Duration::from_millis(30)).await;
-        later.set_tree(tree(&["One", "Two", "Sheet"]));
-        later.push_frame(stamped(2, g + 40_000, 20_000.0));
-        tokio::time::sleep(std::time::Duration::from_millis(470)).await;
-        later.set_tree(tree(&["One", "Two", "Sheet", "Close sheet"]));
-    });
-    let r = s
-        .daemon
-        .call("agent", "act", crate::watch::tap("Two"))
-        .await
-        .unwrap();
-    assert!(
-        r["observation"]["text"]
-            .as_str()
-            .unwrap()
-            .contains("Close sheet"),
-        "{r}"
-    );
-}
-
 #[tokio::test]
 async fn a_stream_without_the_devices_clock_answers_at_once_as_before() {
     let fake = Arc::new(FakeDevice::new(vec![tree(&["One", "Two"])]));

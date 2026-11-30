@@ -163,30 +163,22 @@ impl Actor {
         let stream = self.device().ok();
         let mut confirmed: Option<Option<Duration>> = None;
         let mut presented: Option<(u64, Duration)> = None;
-        let mut change_confirmed = false;
         loop {
             let st = det.poll(self.now());
             // The API 37 emulator's software encoder fell behind a skeleton that a tap put up: its first frame came
             // after the 500 ms a first change is waited for, and 3 taps of 10 replied `no change` with the content
             // still to come. Confirming every quiet against the stream also made 66 taps beside a shimmer the mask
-            // did not freeze run past the timeout, so a change is confirmed once per action: the testbed's sheet
-            // that rose 600 ms after its button went quiet with the press while its first frames were still in the
-            // encoder, and the reply held the sheet's title without its button, 1 tap of 30 (decision D297).
-            let confirm = match st {
+            // did not freeze run past the timeout, so only a reply of no change is confirmed.
+            if matches!(
+                st,
                 State::Done {
                     settled: true,
                     changed: false,
                     ..
-                } => confirmed != Some(det.last_significant()),
-                State::Done {
-                    settled: true,
-                    changed: true,
-                    ..
-                } => cfg.expect_change.is_some() && !change_confirmed,
-                _ => false,
-            };
-            if confirm && let Some(device) = &stream {
-                change_confirmed |= det.last_significant().is_some();
+                }
+            ) && confirmed != Some(det.last_significant())
+                && let Some(device) = &stream
+            {
                 confirmed = Some(det.last_significant());
                 let asked = self.now();
                 if let Some(current) = device.stream_current().await {
@@ -214,8 +206,14 @@ impl Actor {
             // The stream can say it is current while the encoder still holds frames the device presented: on the API
             // 37 emulator a tap's own frame, shown 133 ms after it, arrived 306 ms after the reply said `no change`
             // (decision D284).
-            if matches!(st, State::Done { settled: true, .. })
-                && let Some((t, until)) = presented
+            if matches!(
+                st,
+                State::Done {
+                    settled: true,
+                    changed: false,
+                    ..
+                }
+            ) && let Some((t, until)) = presented
                 && let Some(to) = self.shown_to.filter(|to| *to < t)
             {
                 let now = self.now();
