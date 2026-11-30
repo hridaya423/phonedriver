@@ -287,7 +287,7 @@ fn frames_for_six_seconds(
         for seq in 1..=100u64 {
             fake.push_frame(phonedriver_core::device::FrameRef {
                 seq,
-                shown: shown(),
+                shown_by: shown(),
                 changed_area_pt2: 20_000.0,
                 changed_box: Some(phonedriver_core::geometry::Rect {
                     x: 0.0,

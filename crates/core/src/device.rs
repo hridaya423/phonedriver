@@ -61,9 +61,9 @@ pub struct DeviceInfo {
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct FrameRef {
     pub seq: u64,
-    /// When the device showed the frame, on this computer's clock, never earlier than it was: `None` when the
-    /// device's clock is not known.
-    pub shown: Option<std::time::Instant>,
+    /// No later than this, on this computer's clock, the device showed the frame: when an answer came whose device
+    /// clock had already passed the frame's (decision D269). `None` while no answer has.
+    pub shown_by: Option<std::time::Instant>,
     pub changed_area_pt2: f32,
     pub changed_box: Option<Rect>,
 }

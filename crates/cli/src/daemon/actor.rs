@@ -717,9 +717,9 @@ impl Actor {
                 // Observed on the API 37 emulator under load: frames reached the daemon 0.8 to 10.5 s after the
                 // screen showed them, and a tap that changed nothing replied `still animating` on the earlier steps'
                 // frames.
-                if f.shown
+                if f.shown_by
                     .zip(self.action_began)
-                    .is_some_and(|(shown, began)| shown < began)
+                    .is_some_and(|(shown_by, began)| shown_by < began)
                 {
                     return None;
                 }

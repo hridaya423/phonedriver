@@ -1,5 +1,6 @@
 //! The pipeline from an agent video stream to the frame store.
 
+use std::collections::VecDeque;
 use std::io;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -115,25 +116,22 @@ impl Live {
     }
 }
 
-/// How far a picture's time may be from now before its stamp is taken to count another clock, as the agent judges
-/// its encoder's (`CLOCK_LIMIT_US` in `Video.java`).
-const CLOCK_LIMIT: Duration = Duration::from_secs(60);
+/// How far behind an answer's device clock a picture's stamp may be before it is taken to count another clock, as the
+/// agent judges its encoder's (`CLOCK_LIMIT_US` in `Video.java`).
+const CLOCK_LIMIT_US: u64 = 60_000_000;
+/// The answers' clock readings a stream keeps to bound when its pictures were shown.
+const REPLIES: usize = 256;
 
-/// When the device showed a picture stamped `pts_us`, on this computer's clock: the device read its clock before the
-/// answer came, so this is never earlier than the truth, and later by at most that request's round trip. Never after
-/// now. `None` when that is more than a minute from now.
-fn shown_by(clock: ClockSample, pts_us: u64) -> Option<Instant> {
-    let shown = if pts_us >= clock.device_us {
-        clock.received + Duration::from_micros(pts_us - clock.device_us)
-    } else {
-        clock
-            .received
-            .checked_sub(Duration::from_micros(clock.device_us - pts_us))?
-    };
-    let now = Instant::now();
-    (now.saturating_duration_since(shown) <= CLOCK_LIMIT
-        && shown.saturating_duration_since(now) <= CLOCK_LIMIT)
-        .then(|| shown.min(now))
+/// No later than when the device showed a picture stamped `pts_us`: when the first kept answer whose device clock had
+/// gone past the stamp arrived. It compares the device's clock only with itself, so it holds whatever the rates
+/// of the two clocks, a step in either, or the device's wall clock. `None` while no answer has passed the stamp, or
+/// when the stamp is more than a minute behind that answer.
+fn shown_by(replies: &VecDeque<ClockSample>, pts_us: u64) -> Option<Instant> {
+    replies
+        .iter()
+        .find(|r| r.device_us > pts_us)
+        .filter(|r| r.device_us - pts_us <= CLOCK_LIMIT_US)
+        .map(|r| r.received)
 }
 
 /// Whether the units kept show one picture: a keyframe and after it only the encoder's repeats of it. The agent asks
@@ -238,6 +236,7 @@ pub struct VideoStream {
     barriers: AtomicU64,
     tap: Arc<Mutex<Tap>>,
     clock: watch::Sender<Option<ClockSample>>,
+    replies: Arc<Mutex<VecDeque<ClockSample>>>,
 }
 
 impl VideoStream {
@@ -250,7 +249,9 @@ impl VideoStream {
         let (tx, mut rx) = mpsc::channel::<Item>(QUEUE);
         let (done_tx, done) = watch::channel(false);
         let (passed_tx, passed) = watch::channel(0u64);
-        let (clock, read) = watch::channel(None);
+        let clock = watch::channel(None).0;
+        let replies = Arc::new(Mutex::new(VecDeque::new()));
+        let read = replies.clone();
 
         let decoder_store = store.clone();
         std::thread::spawn(move || {
@@ -259,8 +260,11 @@ impl VideoStream {
                     match item {
                         Item::Unit(unit) => match decoder.decode(&unit.data) {
                             Ok(Some(frame)) => {
-                                let shown = (*read.borrow()).and_then(|c| shown_by(c, unit.pts_us));
-                                decoder_store.publish_shown(frame, shown);
+                                let by = shown_by(
+                                    &read.lock().unwrap_or_else(|e| e.into_inner()),
+                                    unit.pts_us,
+                                );
+                                decoder_store.publish_shown(frame, by);
                             }
                             Ok(None) => {}
                             Err(_) => decoder_store.record_decode_error(),
@@ -314,6 +318,7 @@ impl VideoStream {
             barriers: AtomicU64::new(0),
             tap,
             clock,
+            replies,
         }
     }
 
@@ -387,6 +392,11 @@ impl VideoStream {
     /// A reading of the clock the units' time stamps count, for watchers that place them on this computer's clock.
     pub fn clock(&self, sample: ClockSample) {
         self.clock.send_replace(Some(sample));
+        let mut replies = self.replies.lock().unwrap_or_else(|e| e.into_inner());
+        if replies.len() == REPLIES {
+            replies.pop_front();
+        }
+        replies.push_back(sample);
     }
 
     pub fn recording(&self) -> bool {
@@ -423,5 +433,98 @@ impl VideoStream {
 impl Drop for VideoStream {
     fn drop(&mut self) {
         self.reader.abort();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn reply(received: Instant, device_us: u64) -> ClockSample {
+        ClockSample {
+            sent: received,
+            received,
+            device_us,
+        }
+    }
+
+    fn ms(n: u64) -> Duration {
+        Duration::from_millis(n)
+    }
+
+    #[test]
+    fn a_picture_is_shown_by_the_first_answer_whose_device_clock_had_passed_it() {
+        let t = Instant::now();
+        let replies: VecDeque<_> = [
+            reply(t, 10_000_000),
+            reply(t + ms(500), 10_500_000),
+            reply(t + ms(900), 10_900_000),
+        ]
+        .into();
+        assert_eq!(shown_by(&replies, 9_000_000), Some(t));
+        assert_eq!(shown_by(&replies, 10_400_000), Some(t + ms(500)));
+        assert_eq!(shown_by(&replies, 10_899_999), Some(t + ms(900)));
+        assert_eq!(
+            shown_by(&replies, 10_900_000),
+            None,
+            "no answer has gone past it yet"
+        );
+    }
+
+    /// The bound never reads the device's clock as this computer's: on a device whose clock runs at half or twice
+    /// this computer's rate, stalls, or jumps ahead (an emulator paused and resumed), a picture shown after an action
+    /// began has a stamp past every answer that came before it, so only an answer that came after can bound it.
+    #[test]
+    fn a_picture_shown_after_the_action_began_is_never_bounded_before_it_whatever_the_device_clock_does()
+     {
+        let t = Instant::now();
+        let began = t + ms(5_000);
+        type DeviceClock = fn(u64) -> u64;
+        let clocks: [(&str, DeviceClock); 5] = [
+            ("same rate", |h| 1_000_000 + h * 1_000),
+            ("half rate", |h| 1_000_000 + h * 500),
+            ("twice the rate", |h| 1_000_000 + h * 2_000),
+            ("stalled for 4 s", |h| {
+                1_000_000 + h.min(1_000) * 1_000 + h.saturating_sub(5_000) * 1_000
+            }),
+            ("jumped 10 s ahead at 2 s", |h| {
+                1_000_000 + h * 1_000 + if h >= 2_000 { 10_000_000 } else { 0 }
+            }),
+        ];
+        for (name, device) in clocks {
+            let replies: VecDeque<_> = (0..=100u64)
+                .map(|i| i * 100)
+                .map(|h| reply(t + ms(h), device(h)))
+                .collect();
+            for shown in (5_000..10_000u64).step_by(50) {
+                if let Some(by) = shown_by(&replies, device(shown)) {
+                    assert!(
+                        by >= began,
+                        "{name}: a picture shown at {shown} ms was bounded before the action"
+                    );
+                }
+            }
+            let before = device(500);
+            assert!(
+                shown_by(&replies, before).is_some_and(|by| by < began),
+                "{name}: a picture shown before an answer that came before the action is before it"
+            );
+        }
+    }
+
+    #[test]
+    fn a_stamp_on_another_clock_and_a_stream_with_no_answer_yet_bound_nothing() {
+        let t = Instant::now();
+        let replies: VecDeque<_> = [reply(t, 500_000_000_000)].into();
+        assert_eq!(
+            shown_by(&replies, 33_000),
+            None,
+            "an encoder counting from 0"
+        );
+        assert_eq!(
+            shown_by(&VecDeque::new(), 33_000),
+            None,
+            "a new stream: a reconnect or a new daemon"
+        );
     }
 }

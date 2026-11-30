@@ -289,8 +289,12 @@ impl FrameStore {
         self.publish_shown(frame, None)
     }
 
-    /// Publishes a frame the device showed at `shown`, on this computer's clock.
-    pub fn publish_shown(&self, mut frame: Frame, shown: Option<std::time::Instant>) -> FrameRef {
+    /// Publishes a frame the device showed no later than `shown_by`, on this computer's clock.
+    pub fn publish_shown(
+        &self,
+        mut frame: Frame,
+        shown_by: Option<std::time::Instant>,
+    ) -> FrameRef {
         let thumb = Arc::new(self.thumb(&frame));
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         let (changed_area_pt2, changed_box, cells) = match &inner.thumb {
@@ -301,7 +305,7 @@ impl FrameStore {
         frame.seq = inner.seq;
         let r = FrameRef {
             seq: inner.seq,
-            shown,
+            shown_by,
             changed_area_pt2,
             changed_box,
         };

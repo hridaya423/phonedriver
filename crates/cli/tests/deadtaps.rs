@@ -92,7 +92,7 @@ fn frame(fake: &FakeDevice, rows_pt: f32) {
     let area = cells.count() as f32 * 16.0;
     fake.push_frame(FrameRef {
         seq: SEQ.with(|n| n.replace(n.get() + 1)),
-        shown: None,
+        shown_by: None,
         changed_area_pt2: area,
         changed_box: (area > 0.0).then_some(changed),
     });

@@ -967,7 +967,7 @@ async fn point_taps_in_a_row_read_the_screen_once_until_the_screen_is_reshaped()
     assert_eq!(rig.fake.tree_reads(), 1);
     rig.fake.push_frame(FrameRef {
         seq: 1,
-        shown: None,
+        shown_by: None,
         changed_area_pt2: 10_000.0,
         changed_box: None,
     });
@@ -976,7 +976,7 @@ async fn point_taps_in_a_row_read_the_screen_once_until_the_screen_is_reshaped()
     assert_eq!(rig.fake.tree_reads(), 1);
     rig.fake.push_frame(FrameRef {
         seq: 2,
-        shown: None,
+        shown_by: None,
         changed_area_pt2: 1_000_000.0,
         changed_box: None,
     });
