@@ -5969,3 +5969,10 @@ Commands and results:
 Surprises: emulator-5554 ran with its System UI not answering for most of the day, and its system server restarted at 12:49. The orchestrator restarted it and raised the emulators' priority. A sync of an older tree, then a newer one, keeps the files' old times, so cargo kept the older crate: touch the sources after such a sync.
 
 Open: iOS areas (steps in D264), API 29 (unread).
+
+## 2026-11-30: `dev` builds a file saved on seeing the round (found by a test that timed out under load)
+
+- **What was wrong.** `dev -- <build>` printed a round and then read its baseline of sources. A file saved between the two was read into the baseline and never built. On win-pc at 100% CPU, `dev::dev_with_a_build_command_builds_on_each_change_and_prints_a_failed_build` failed 3 of 11 runs: `no line with "build failed" in 20 s: []` (`.context/v2/run-ids-win.log`, and two repeat runs of 5 and 6).
+- **Change.** `crates/cli/src/dev.rs`: the baseline is read before the round is printed.
+- **Proof.** The same test, 12 runs in a row on win-pc with builds of other trees running: 12 passed, 11.9 to 14.2 s each; `dev::` 8 passed.
+- **Not fixed, and D237's Limits corrected to say so.** A file saved while the build, install or replay runs is still taken as built. Telling the build's own outputs from edits needs a rule of its own.

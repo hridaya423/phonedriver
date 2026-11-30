@@ -3752,7 +3752,7 @@ Line 99 of `Forms.java` was the planted `cart.length();`.
 
 **What that run changed.** Its first round compared with the last screen of task 2's run and printed fourteen lines, half of them only the old way of writing a switch; a watch now starts with the header. After the rewind the path's own `launch --restart` started the app a second time (about 10 s on that emulator); it is now left out. Both have tests: `dev::dev_watching_starts_with_the_screens_header_after_an_earlier_round` and the start count in `dev::dev_rewinds_to_the_checkpoint_named_as_the_path_and_says_so`; neither was run live again.
 
-**Limits.** The build form needs git. A build is started at most once at a time; edits made while it runs start the next one when it ends. Builds are run with the command's own output hidden until it fails.
+**Limits.** The build form needs git. A build is started at most once at a time. A file saved while a round runs (the build, the install and the replay) starts nothing: the sources are read again when the round ends, and that reading takes the file as built, so it is built with the next save. This sentence said until 2026-11-30 that such edits start the next build; they never did. Since that day the sources are read before the round is printed, so a file saved on seeing the round is built (before, the save could land between the print and the reading: `dev::dev_with_a_build_command_builds_on_each_change_and_prints_a_failed_build` waited 20 s for a build that never started in 3 of 11 runs on win-pc under load, and passed 12 of 12 after). Builds are run with the command's own output hidden until it fails.
 
 ## D229. A person shows a flow once, and each touch becomes the step an agent would have sent (2026-11-29)
 
