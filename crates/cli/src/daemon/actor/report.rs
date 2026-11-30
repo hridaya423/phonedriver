@@ -321,9 +321,14 @@ impl Actor {
             path: Vec::new(),
             typed_into,
             set_refs: Vec::new(),
-            nochange: None,
+            nochange: self
+                .behind_us
+                .take()
+                .filter(|_| !changed)
+                .map(|us| nochange::NoChange::Behind { ms: us / 1000 }),
             unchanged_repeats: None,
             untouched: None,
+            moving: false,
             crashed: None,
             animating,
             ok: true,

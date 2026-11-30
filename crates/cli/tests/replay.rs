@@ -320,9 +320,13 @@ async fn an_element_is_saved_by_an_id_of_its_own_with_its_text_beside_it() {
 
 /// A daemon on its own socket for the `phonedriver` binary to talk to, as `cli.rs` serves one.
 async fn served(fake: Arc<FakeDevice>) -> (tempfile::TempDir, PathBuf) {
+    served_from(Arc::new(One(fake))).await
+}
+
+async fn served_from(source: Arc<dyn DeviceSource>) -> (tempfile::TempDir, PathBuf) {
     let home = tempfile::tempdir().unwrap();
     let daemon = Daemon::new(
-        Arc::new(One(fake)),
+        source,
         Config {
             home: home.path().to_path_buf(),
         },
@@ -1687,10 +1691,13 @@ async fn a_step_aimed_by_its_text_is_saved_by_its_own_id_and_replays_after_the_l
 
 /// The Honor X8's teaching ended on the testbed's Text tab and was saved to land on "Taps", the tab button every
 /// screen shows, so a replay whose last tap did nothing still said it arrived (decision D263). A flow taught onto a
-/// tab lands on what only that tab shows.
+/// tab lands on what only that tab shows. Each touch waits for the step teach printed for the one before; the
+/// daemon runs here and the CLI in its own process on the real clock, so a paused clock cannot stand in for them.
+/// The replays wait 1 s for the landmark, not the saved 5 s: what is checked is which text it waits for.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_flow_taught_onto_a_tab_lands_on_what_only_that_tab_shows_and_a_dropped_last_tap_does_not_arrive()
  {
+    use assert_cmd::cargo::CommandCargoExt;
     use phonedriver_core::device::{DeviceEvent, Touch};
     use phonedriver_core::geometry::Point;
 
@@ -1701,10 +1708,38 @@ async fn a_flow_taught_onto_a_tab_lands_on_what_only_that_tab_shows_and_a_droppe
     let home = Arc::new(home);
     let file = home.path().join("tabs.steps");
     let path = file.to_str().unwrap().to_string();
-    let teacher = tokio::spawn({
-        let (home, socket, path) = (home.clone(), socket.clone(), path.clone());
-        async move { run(&home, &socket, &["teach", &path]).await }
+    let mut teacher = std::process::Command::cargo_bin("phonedriver").unwrap();
+    teacher
+        .env("PHONEDRIVER_HOME", home.path())
+        .env("PHONEDRIVER_SOCKET", &socket)
+        .env_remove("PHONEDRIVER_SESSION")
+        .env_remove("PHONEDRIVER_DEVICE")
+        .env_remove("PHONEDRIVER_SECRET")
+        .args(["teach", &path])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped());
+    let mut teacher = teacher.spawn().unwrap();
+    let (said, mut lines) = tokio::sync::mpsc::unbounded_channel::<String>();
+    let out = teacher.stdout.take().unwrap();
+    std::thread::spawn(move || {
+        for line in std::io::BufRead::lines(std::io::BufReader::new(out)).map_while(Result::ok) {
+            if said.send(line).is_err() {
+                break;
+            }
+        }
     });
+    let mut printed = Vec::new();
+    let mut until = async |want: &str| loop {
+        let line = tokio::time::timeout(std::time::Duration::from_secs(30), lines.recv())
+            .await
+            .ok()
+            .flatten()
+            .unwrap_or_else(|| panic!("teach never printed {want:?}: {printed:?}"));
+        printed.push(line.clone());
+        if line.contains(want) {
+            return;
+        }
+    };
     let tap = |y: f32| {
         let at = Point { x: 180.0, y };
         (
@@ -1717,31 +1752,36 @@ async fn a_flow_taught_onto_a_tab_lands_on_what_only_that_tab_shows_and_a_droppe
             },
         )
     };
+    until("watching").await;
     let (down, up) = tap(330.0);
-    for _ in 0..500 {
-        if fake.touch(down) {
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-    }
-    assert!(fake.touch(up), "the daemon never read the device's touches");
-    tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+    assert!(fake.touch(down) && fake.touch(up));
+    until("  1 tap \"b1\"").await;
     let (down, up) = tap(230.0);
     assert!(fake.touch(down));
     fake.set_tree(text());
     fake.emit(DeviceEvent::WindowChanged { package: None });
     assert!(fake.touch(up));
-    tokio::time::sleep(std::time::Duration::from_millis(800)).await;
+    until("  2 tap \"Text\"").await;
     let (stopped, said) = run(&home, &socket, &["teach", "--stop"]).await;
     assert!(stopped, "{said}");
-    let (taught, said) = teacher.await.unwrap();
-    assert!(taught, "{said}");
+    until("ok saved").await;
+    drop(until);
+    let taught = tokio::task::spawn_blocking(move || teacher.wait().unwrap())
+        .await
+        .unwrap();
+    let said = printed.join("\n");
+    assert!(taught.success(), "{said}");
     let mut wrong = Vec::new();
     let saved = std::fs::read_to_string(&file).unwrap();
     let last: Value = serde_json::from_str(saved.lines().last().unwrap()).unwrap();
     if last["params"]["condition"]["appears"]["text"] != "Clear" {
         wrong.push(format!("taught: {said}"));
     }
+    std::fs::write(
+        &file,
+        saved.replace("\"timeout_ms\":5000", "\"timeout_ms\":1000"),
+    )
+    .unwrap();
 
     fake.set_tree(taps());
     let (replayed, said) = run(&home, &socket, &["replay", &path]).await;
@@ -1804,5 +1844,180 @@ async fn a_saved_path_that_ends_on_a_tab_lands_on_what_only_that_tab_shows() {
     assert_eq!(
         last["params"]["condition"]["appears"]["text"], "Clear",
         "{text}"
+    );
+}
+
+/// Four readers of a `why` file each wrote the steps to the ignored tap without the rejected tap it needs, so `why`
+/// hands over the run (decision D275): beside its page, the steps `save` would write from the last launch of the app
+/// in front with `--restart`, and the line that replays them. The agent's own `save` afterwards still gets them all.
+#[tokio::test(flavor = "multi_thread")]
+async fn why_writes_the_steps_save_would_from_the_last_restart_and_the_agents_save_still_gets_every_step()
+ {
+    let (fake, _form) = login();
+    fake.install(&[("com.example", "Example")]);
+    fake.set_app_build("4.37.1 (437001)");
+    let (home, socket) = served(fake.clone()).await;
+    for args in [
+        &["tap", "Dark theme"][..],
+        &["launch", "com.example", "--restart"],
+        &["type", "Ada", "--into", "Name"],
+        &["tap", "Dark theme"],
+    ] {
+        let (ok, shown) = run(&home, &socket, args).await;
+        assert!(ok, "{args:?}: {shown}");
+    }
+    let (ok, shown) = run_env(
+        &home,
+        &socket,
+        &[("PHONEDRIVER_SECRET", "hunter2-hunter2")],
+        &["type", "--secret", "--into", "Password"],
+    )
+    .await;
+    assert!(ok, "{shown}");
+
+    let page = home.path().join("run.html");
+    let (ok, shown) = run(&home, &socket, &["why", "-o", page.to_str().unwrap()]).await;
+    assert!(ok, "{shown}");
+    let handed = std::fs::read_to_string(home.path().join("run.steps")).unwrap();
+    let html = std::fs::read_to_string(&page).unwrap();
+    let text_page = home.path().join("text.html");
+    let (ok, text) = run(
+        &home,
+        &socket,
+        &["why", "--text", "-o", text_page.to_str().unwrap()],
+    )
+    .await;
+    assert!(ok, "{text}");
+    assert!(
+        text.contains("To see it again: phonedriver replay text.steps\n"),
+        "{text}"
+    );
+    assert!(
+        text.contains("text.steps holds every step of this run"),
+        "{text}"
+    );
+    assert!(text.contains("from the launch of"), "{text}");
+    assert!(
+        text.contains("set PHONEDRIVER_SECRET_1 before replaying"),
+        "{text}"
+    );
+    assert!(
+        html.contains("To see it again: phonedriver replay"),
+        "the page ends with the line too"
+    );
+
+    let saved_file = home.path().join("saved.steps");
+    let (ok, shown) = run(&home, &socket, &["save", saved_file.to_str().unwrap()]).await;
+    assert!(ok, "{shown}");
+    let saved = std::fs::read_to_string(&saved_file).unwrap();
+    let lines: Vec<&str> = saved.lines().collect();
+    assert_eq!(
+        lines.len(),
+        5,
+        "save gets the tap before the launch too:\n{saved}"
+    );
+    let from_launch: String = lines[1..].iter().map(|l| format!("{l}\n")).collect();
+    assert_eq!(
+        handed, from_launch,
+        "why's steps are save's from the launch on"
+    );
+    assert!(handed.contains("4.37.1 (437001)"), "{handed}");
+    for kept in [&handed, &saved, &html, &text] {
+        assert!(!kept.contains("hunter2"), "{kept}");
+    }
+}
+
+/// A device listed under its own id, as an Android phone is `android:<serial>`.
+struct Itself(Arc<FakeDevice>);
+
+#[async_trait]
+impl DeviceSource for Itself {
+    async fn list(&self) -> Result<Vec<Listed>, Error> {
+        let info = self.0.info();
+        Ok(vec![Listed {
+            id: info.id.clone(),
+            model: info.model.clone(),
+            os: Some(info.os.clone()),
+            tier: "fake".into(),
+            capabilities: info.capabilities,
+        }])
+    }
+    async fn connect(&self, _id: &str) -> Result<Arc<dyn Device>, Error> {
+        Ok(self.0.clone())
+    }
+}
+
+/// A `why` report is handed to someone else, so what it writes names the steps file by its name and carries the
+/// device's model and OS, never its id or a folder of this computer (decision D292). The Honor X8's page held the
+/// steps file's absolute path twice and the phone's serial in its header.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_why_writes_names_no_device_id_and_no_folder_of_this_computer() {
+    const ID: &str = "android:SERIALq7w3x9";
+    let fake = Arc::new(FakeDevice::new(vec![field("")]).with_id(ID));
+    fake.install(&[("com.example", "Example")]);
+    fake.with_recorder();
+    let (home, socket) = served_from(Arc::new(Itself(fake.clone()))).await;
+    for args in [
+        &["launch", "com.example", "--restart"][..],
+        &["tap", "Field"],
+        &["record", "start"],
+    ] {
+        let (ok, shown) = run(&home, &socket, args).await;
+        assert!(ok, "{args:?}: {shown}");
+    }
+    fake.lose_recording();
+    let (stopped, shown) = run(&home, &socket, &["record", "stop"]).await;
+    assert!(!stopped, "{shown}");
+
+    let away = tempfile::tempdir().unwrap();
+    let out = away.path().join("OUTFOLDERk2v8");
+    std::fs::create_dir(&out).unwrap();
+    let page = out.join("run.html");
+    let (ok, shown) = run(&home, &socket, &["why", "-o", page.to_str().unwrap()]).await;
+    assert!(ok, "{shown}");
+    let html = std::fs::read_to_string(&page).unwrap();
+    let steps = std::fs::read_to_string(out.join("run.steps")).unwrap();
+    let mut c = Command::cargo_bin("phonedriver").unwrap();
+    c.env("PHONEDRIVER_HOME", home.path())
+        .env("PHONEDRIVER_SOCKET", &socket)
+        .env_remove("PHONEDRIVER_SESSION")
+        .env_remove("PHONEDRIVER_DEVICE")
+        .args([
+            "why",
+            "--text",
+            "-o",
+            out.join("text.html").to_str().unwrap(),
+        ]);
+    let done = tokio::task::spawn_blocking(move || c.output().unwrap())
+        .await
+        .unwrap();
+    assert!(done.status.success());
+    let text = String::from_utf8_lossy(&done.stdout).to_string();
+
+    assert!(text.starts_with("Device: Fake, FakeOS 1\n"), "{text}");
+    assert!(
+        text.contains("To see it again: phonedriver replay text.steps\n"),
+        "{text}"
+    );
+    assert!(
+        html.contains("To see it again: phonedriver replay run.steps"),
+        "{html}"
+    );
+    let home_path = home.path().to_string_lossy().to_string();
+    for (what, kept) in [
+        ("page", &html),
+        ("text block", &text),
+        ("steps file", &steps),
+    ] {
+        for private in [ID, "SERIALq7w3x9", "OUTFOLDERk2v8", home_path.as_str()] {
+            assert!(
+                !kept.contains(private),
+                "the {what} holds {private}:\n{kept}"
+            );
+        }
+    }
+    assert!(
+        shown.contains("run.steps"),
+        "the terminal says where the steps went: {shown}"
     );
 }

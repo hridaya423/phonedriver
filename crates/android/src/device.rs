@@ -188,9 +188,22 @@ impl AndroidDevice {
     }
 
     async fn simple(&self, op: Op, req: Value) -> Result<Value> {
-        self.control
-            .request(op, req, std::time::Duration::ZERO)
-            .await
+        self.timed(op, req, std::time::Duration::ZERO).await
+    }
+
+    /// A request whose answer also reads the device's clock, which places the video's frames on this computer's
+    /// (D221, D269).
+    async fn timed(&self, op: Op, req: Value, runs_for: std::time::Duration) -> Result<Value> {
+        let sent = std::time::Instant::now();
+        let reply = self.control.request(op, req, runs_for).await?;
+        if let Some(device_us) = reply["now_us"].as_u64() {
+            self.video.clock(phonedriver_core::device::ClockSample {
+                sent,
+                received: std::time::Instant::now(),
+                device_us,
+            });
+        }
+        Ok(reply)
     }
 
     async fn video_caught_up(&self, op: Op) -> Result<()> {
@@ -198,6 +211,7 @@ impl AndroidDevice {
             self.simple(op, barrier_request(number))
         })
         .await
+        .map(|_| ())
     }
 
     async fn press(&self, op: Op, keycode: i32) -> Result<()> {
@@ -305,8 +319,16 @@ impl Device for AndroidDevice {
         Some(self.video.store.motion())
     }
 
-    async fn stream_current(&self) -> Option<Result<()>> {
-        Some(self.video_caught_up(Op::Screenshot).await)
+    async fn stream_current(&self) -> Option<Result<Option<u64>>> {
+        Some(
+            caught_up(&self.video, &self.info.id, BARRIER_WAIT, |number| {
+                let mut req = barrier_request(number);
+                req["presented"] = json!(true);
+                self.simple(Op::Screenshot, req)
+            })
+            .await
+            .map(|reply| reply["drawn_us"].as_u64()),
+        )
     }
 
     fn video(&self) -> Option<phonedriver_core::device::VideoFeed> {
@@ -359,13 +381,12 @@ impl Device for AndroidDevice {
             .map(|p| p.t_ms)
             .max()
             .unwrap_or(0);
-        self.control
-            .request(
-                Op::Gesture,
-                map::gesture_request(&g, self.density),
-                std::time::Duration::from_millis(length.into()),
-            )
-            .await?;
+        self.timed(
+            Op::Gesture,
+            map::gesture_request(&g, self.density),
+            std::time::Duration::from_millis(length.into()),
+        )
+        .await?;
         Ok(())
     }
 
@@ -1227,7 +1248,7 @@ async fn caught_up<F>(
     device: &str,
     limit: std::time::Duration,
     ask: impl FnOnce(u64) -> F,
-) -> Result<()>
+) -> Result<Value>
 where
     F: std::future::Future<Output = Result<Value>>,
 {
@@ -1237,17 +1258,10 @@ where
     let reply = tokio::time::timeout(limit, ask(id))
         .await
         .map_err(|_| gone())??;
-    if let Some(device_us) = reply["now_us"].as_u64() {
-        video.clock(phonedriver_core::device::ClockSample {
-            sent: asked,
-            received: std::time::Instant::now(),
-            device_us,
-        });
-    }
     let behind = std::time::Duration::from_millis(reply["wait_ms"].as_u64().unwrap_or(0));
     let left = limit.saturating_sub(asked.elapsed()) + behind;
     if video.wait_barrier(id, left).await {
-        Ok(())
+        Ok(reply)
     } else {
         Err(gone())
     }

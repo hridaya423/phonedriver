@@ -155,7 +155,7 @@ impl Device for ScopedDevice {
         self.inner.motion()
     }
 
-    async fn stream_current(&self) -> Option<Result<()>> {
+    async fn stream_current(&self) -> Option<Result<Option<u64>>> {
         self.inner.stream_current().await
     }
 
@@ -169,6 +169,14 @@ impl Device for ScopedDevice {
 
     fn frames_follow(&self) -> bool {
         self.inner.frames_follow()
+    }
+
+    fn system_bars(&self) -> Vec<phonedriver_core::geometry::Rect> {
+        self.inner.system_bars()
+    }
+
+    fn web_page_lags(&self) -> bool {
+        self.inner.web_page_lags()
     }
 
     async fn touches(

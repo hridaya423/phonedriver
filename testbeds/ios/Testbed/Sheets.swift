@@ -1,7 +1,8 @@
 import SwiftUI
 
 /// A sheet that comes up a while after its button is tapped, as a React Native sheet does after its JS round trip:
-/// the system's `.sheet` and a panel that slides up from the bottom, each after 0 to 1000 ms. `Nothing` changes nothing.
+/// the system's `.sheet` and a panel that slides up from the bottom, each after 0 to 1000 ms, and the sheet from a control
+/// that draws no press. `Nothing` and `Quiet nothing` change nothing.
 struct SheetsScreen: View {
     @State private var sheet = false
     @State private var panel = false
@@ -21,6 +22,12 @@ struct SheetsScreen: View {
                 }
                 Button("Nothing") { Log.event("tap", ["id": "nothing"]) }
                     .accessibilityIdentifier("sheets.nothing")
+                ForEach([300, 600, 1000], id: \.self) { ms in
+                    quiet("Quiet \(String(ms))") { later(ms, "quiet") { sheet = true } }
+                        .accessibilityIdentifier("sheets.quiet\(ms)")
+                }
+                quiet("Quiet nothing") { Log.event("tap", ["id": "quiet_nothing"]) }
+                    .accessibilityIdentifier("sheets.quiet_nothing")
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             if panel {
@@ -42,6 +49,16 @@ struct SheetsScreen: View {
             }
             .presentationDetents([.medium])
         }
+    }
+
+    /// A control that draws nothing when pressed, as a React Native `Pressable` without feedback.
+    private func quiet(_ title: String, _ action: @escaping () -> Void) -> some View {
+        Text(title)
+            .foregroundStyle(Color.accentColor)
+            .padding(.vertical, 4)
+            .contentShape(Rectangle())
+            .onTapGesture(perform: action)
+            .accessibilityAddTraits(.isButton)
     }
 
     private func later(_ ms: Int, _ kind: String, _ show: @escaping () -> Void) {

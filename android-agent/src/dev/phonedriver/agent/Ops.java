@@ -57,7 +57,14 @@ final class Ops {
                 Video.requestSyncFrame();
                 return r;
             case "video_barrier":
-                return r.put("now_us", System.nanoTime() / 1000).put("wait_ms", Video.requestBarrier(q.getLong("barrier")));
+                r.put("wait_ms", Video.requestBarrier(q.getLong("barrier")));
+                if (q.optBoolean("presented") && Lane.here().videoTimed) {
+                    long drawn = Accessibility.lastPresentedUs();
+                    if (drawn > 0) {
+                        r.put("drawn_us", drawn);
+                    }
+                }
+                return r;
             case "wake":
                 if (!Hidden.active()) {
                     Accessibility.allowKick();

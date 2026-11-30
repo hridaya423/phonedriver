@@ -427,6 +427,10 @@ pub struct ActionResult {
     /// quiet (D153).
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
     pub animating: Vec<Animating>,
+    /// On a Simulator, the screen was drawing a large change by itself when the action began, so the change the reply
+    /// shows may not be the action's (decision D260).
+    #[serde(skip_serializing_if = "std::ops::Not::not", default)]
+    pub moving: bool,
     /// The screen was off and the action woke it first.
     #[serde(skip_serializing_if = "std::ops::Not::not", default)]
     pub woke: bool,

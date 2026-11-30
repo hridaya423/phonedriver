@@ -147,6 +147,7 @@ impl AppScope {
             status_bar: tree.status_bar,
             outside,
             cut: tree.cut,
+            unread: tree.unread,
         }
     }
 

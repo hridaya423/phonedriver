@@ -63,6 +63,10 @@ impl Rect {
         }
     }
 
+    pub fn contains_point(&self, p: Point) -> bool {
+        p.x >= self.x && p.y >= self.y && p.x <= self.x + self.w && p.y <= self.y + self.h
+    }
+
     pub fn contains(&self, other: Rect) -> bool {
         other.x >= self.x
             && other.y >= self.y

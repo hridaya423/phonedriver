@@ -45,6 +45,8 @@ Support code: `crates/cli/tests/support/guard_rig.rs` (screens `checkout()` and 
 
 2026-11-29, `teach` (D229 to D231): a person's touches become steps, and a taught flow is replayed through `act` as any saved flow, so the guard holds a taught Pay as it holds an agent's. `actor.rs` changed (the teaching state, `acquire` refusing other sessions while a person teaches, `Call::Teach` in the no-op list) and `commands.rs` (the `teach` verb and `save_taught`); neither changes which taps are held or what an answer covers, and teaching itself sends no input to the device. The property does not generate teaching; `--test all teach::a_taught_tap_on_pay_is_asked_about_on_every_replay` does: a taught tap on `Place order · $34.10`, replayed twice with no approval, is -32019 with no gesture each time, `approval: once` taps once, and the next replay is held again. Break run on win-pc: `guard_tap` passing a found element unasked failed it (`a taught Pay is held`). `--test all -- guard:: guard_property:: teach:: live:: secret_property::`: 116 passed. The sync commit is not moved.
 
+2026-11-30, D291: `actor.rs`'s signal branch, while teaching, reads queued touches before marking the screen changed. Teaching sends no input to the device and holds no approval, so what is held and what an answer covers are unchanged. The whole run on the Mac mini includes `guard::` and `guard_property::`. The sync commit is not moved.
+
 When you finish a change, run:
 
 ```

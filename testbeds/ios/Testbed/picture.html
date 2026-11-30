@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; }
+  canvas { display: block; width: 100%; height: 100%; }
+</style>
+</head>
+<body>
+<canvas id="picture"></canvas>
+<script>
+  const canvas = document.getElementById("picture");
+  const scale = window.devicePixelRatio || 1;
+  canvas.width = innerWidth * scale;
+  canvas.height = innerHeight * scale;
+  const g = canvas.getContext("2d");
+  g.scale(scale, scale);
+  g.fillStyle = "#e8eef7";
+  g.fillRect(0, 0, innerWidth, innerHeight);
+  g.fillStyle = "#3366cc";
+  g.beginPath();
+  g.arc(innerWidth / 2, innerHeight / 3, 60, 0, Math.PI * 2);
+  g.fill();
+  g.fillStyle = "#1a1a1a";
+  g.font = "24px -apple-system";
+  g.fillText("Drawn, not text", 40, innerHeight / 3 + 120);
+  window.addEventListener("pageshow", () => window.webkit.messageHandlers.putb.postMessage({ page: "picture.html" }));
+</script>
+</body>
+</html>

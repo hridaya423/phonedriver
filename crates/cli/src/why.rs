@@ -89,15 +89,14 @@ pub fn report(d: &Value) -> String {
         .filter(|s| !s.is_empty())
         .collect::<Vec<_>>()
         .join(", ");
-    let id = text(&d["device"]);
-    out.push_str(&format!(
-        "Device: {}{id}\n",
-        if device.is_empty() {
-            String::new()
-        } else {
-            format!("{device} · ")
-        }
-    ));
+    let device = if device.is_empty() {
+        platform(&text(&d["device"]))
+    } else {
+        device
+    };
+    if !device.is_empty() {
+        out.push_str(&format!("Device: {device}\n"));
+    }
     if let Some(app) = d["app"]["id"].as_str() {
         let build = d["build"]
             .as_str()
@@ -114,6 +113,16 @@ pub fn report(d: &Value) -> String {
             "When: {y:04}-{m:02}-{day:02}, {} to {} UTC\n",
             clock(first["t0"].as_u64().unwrap_or(0)),
             clock(last["t1"].as_u64().unwrap_or(0))
+        ));
+    }
+    if let (Some(n), Some(since)) = (
+        d["earlier"].as_u64().filter(|n| *n > 0),
+        d["since"].as_u64(),
+    ) {
+        out.push_str(&format!(
+            "Not shown: the {n} {} on this device before step 1, from {} UTC; step 1 is not where it began.\n",
+            if n == 1 { "call" } else { "calls" },
+            clock(since)
         ));
     }
     out.push_str("\nSteps (phonedriver calls and what each replied):\n");
@@ -168,7 +177,115 @@ pub fn report(d: &Value) -> String {
             out.push_str(&format!("  … {} more\n", shown.len() - SCREEN_LINES));
         }
     }
+    let replay = &d["replay"];
+    if let Some(file) = replay["file"].as_str() {
+        let n = replay["steps"].as_u64().unwrap_or(0);
+        let app = app_named(d);
+        let name = std::path::Path::new(file)
+            .file_name()
+            .map_or(file.into(), |n| n.to_string_lossy());
+        let steps = phonedriver_core::render::plural(n, "step");
+        out.push_str(&format!("\nTo see it again: phonedriver replay {name}\n"));
+        out.push_str(&if replay["from_launch"] == true {
+            format!(
+                "{name} holds every step of this run, in order, from the launch of {app} with --restart ({steps}); replaying it needs no model; run it from the folder that holds the file.\n"
+            )
+        } else {
+            format!(
+                "{name} holds every step of this run that was kept, in order ({steps}); replaying it needs no model; run it from the folder that holds the file. No launch of {app} with --restart is among them, so start where the first one started.\n"
+            )
+        });
+        for note in replay["notes"].as_array().into_iter().flatten() {
+            out.push_str(&format!("{}\n", note.as_str().unwrap_or_default()));
+        }
+    }
     out
+}
+
+/// `android` of `android:emulator-5554`.
+fn platform(id: &str) -> String {
+    id.split_once(':').map_or(id, |(p, _)| p).to_string()
+}
+
+/// `d` as a report handed to someone else may hold it (decision D292): the device by its model, its OS and its
+/// platform, never its id, and each of `folders`, this computer's, by the words given with it. A serial under 4
+/// characters (a test's `fake:1`) is left, as it would take digits out of every line. The video is left as it is: its
+/// pictures are base64, where an id is only ever there by chance.
+pub fn shared(d: &Value, folders: &[(String, &str)]) -> Value {
+    let id = d["device"].as_str().unwrap_or_default().to_string();
+    let serial = id
+        .split_once(':')
+        .map_or(id.as_str(), |(_, s)| s)
+        .split('+')
+        .next()
+        .unwrap_or_default();
+    let sep = std::path::MAIN_SEPARATOR;
+    let mut masks: Vec<(String, String)> = folders
+        .iter()
+        .filter(|(f, _)| !f.is_empty())
+        .map(|(f, words)| (format!("{f}{sep}"), format!("{words}{sep}")))
+        .collect();
+    if !id.is_empty() {
+        masks.push((id.clone(), "<device>".into()));
+    }
+    if serial.len() >= 4 && serial != id {
+        masks.push((serial.to_string(), "<device>".into()));
+    }
+    masks.sort_by_key(|(m, _)| std::cmp::Reverse(m.len()));
+    let mut d = d.clone();
+    let video = d["video"].take();
+    d["device"] = Value::from(platform(&id));
+    mask(&mut d, &masks, folders);
+    d["video"] = video;
+    d
+}
+
+fn mask(v: &mut Value, masks: &[(String, String)], folders: &[(String, &str)]) {
+    match v {
+        Value::String(s) => {
+            if let Some((_, words)) = folders.iter().find(|(f, _)| f == s) {
+                *s = (*words).to_string();
+            }
+            for (m, words) in masks {
+                if s.contains(m.as_str()) {
+                    *s = s.replace(m.as_str(), words);
+                }
+            }
+        }
+        Value::Array(a) => a.iter_mut().for_each(|v| mask(v, masks, folders)),
+        Value::Object(o) => o.values_mut().for_each(|v| mask(v, masks, folders)),
+        _ => {}
+    }
+}
+
+fn app_named(d: &Value) -> String {
+    match (d["app"]["name"].as_str(), d["app"]["id"].as_str()) {
+        (Some(name), Some(id)) => format!("{name} ({id})"),
+        (None, Some(id)) => id.to_string(),
+        _ => "the app".to_string(),
+    }
+}
+
+/// The steps that replay this run, in the form `save` writes: from the last launch with `--restart` of the app in
+/// front, or every kept step when there is none, and which of the two (decision D275).
+pub fn replay_steps(d: &Value) -> (Vec<Value>, bool) {
+    let steps: Vec<Value> = d["steps"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|s| s["step"].clone())
+        .collect();
+    let app = [&d["app"]["id"], &d["app"]["name"]];
+    let cold = steps.iter().rposition(|s| {
+        let a = &s["params"]["action"];
+        a["kind"] == "launch"
+            && a["restart"] == true
+            && app.iter().any(|x| x.is_string() && **x == a["app"])
+    });
+    match cold {
+        Some(i) => (steps[i..].to_vec(), true),
+        None => (steps, false),
+    }
 }
 
 /// The page with `d` and its report inside it. `<` is escaped in the data, so no text from the phone can end the
@@ -187,8 +304,8 @@ pub fn write(path: &Path, d: &Value) -> std::io::Result<u64> {
     Ok(html.len() as u64)
 }
 
-/// `wrote why-2026-11-29-1412.html (31 s, 9 calls, 1 crash) · 4.1 MB`
-pub fn wrote(path: &Path, d: &Value, bytes: u64) -> String {
+/// `wrote why-2026-11-29-1412.html and why-2026-11-29-1412.steps (31 s, 9 calls, 1 crash) · 4.1 MB`
+pub fn wrote(path: &Path, steps: Option<&Path>, d: &Value, bytes: u64) -> String {
     let n = calls(d).len();
     let crashes = crashes(d);
     let mut parts = vec![
@@ -209,8 +326,9 @@ pub fn wrote(path: &Path, d: &Value, bytes: u64) -> String {
     } else {
         format!("{} kB", bytes.div_ceil(1000))
     };
+    let steps = steps.map_or(String::new(), |s| format!(" and {}", s.display()));
     format!(
-        "ok wrote {} ({}) · {size}",
+        "ok wrote {}{steps} ({}) · {size}",
         path.display(),
         parts.join(", ")
     )
@@ -245,10 +363,20 @@ mod tests {
     #[test]
     fn the_report_numbers_the_steps_in_the_clis_words_with_the_device_app_and_build() {
         let text = report(&kept());
-        assert!(text.starts_with("Device: sdk_gphone64_x86_64, Android API 37 · android:emulator-5554\nApp: phonedriver testbed (dev.phonedriver.testbed), build 1.0 (1)\nWhen: 2025-11-29, 14:12:03 to 14:12:33 UTC\n"), "{text}");
+        assert!(text.starts_with("Device: sdk_gphone64_x86_64, Android API 37\nApp: phonedriver testbed (dev.phonedriver.testbed), build 1.0 (1)\nWhen: 2025-11-29, 14:12:03 to 14:12:33 UTC\n"), "{text}");
         assert!(text.contains("1. tap \"Create account\"\n   → tapped @e6 \"Create account\" · no change after 500ms\n     ~ @e5 checkbox \"I accept\" off → on\n2. tap \"Boom\""), "{text}");
         assert!(text.contains("   ✕ dev.phonedriver.testbed crashed: java.lang.IllegalStateException: planted at Buggy.boom"), "{text}");
         assert!(!text.contains("1. snapshot"), "{text}");
+    }
+
+    #[test]
+    fn the_report_says_how_many_calls_before_step_1_it_does_not_hold() {
+        let mut d = kept();
+        d["earlier"] = json!(12);
+        d["since"] = json!(1_764_425_400_000u64);
+        assert!(report(&d).contains("When: 2025-11-29, 14:12:03 to 14:12:33 UTC\nNot shown: the 12 calls on this device before step 1, from 14:10:00 UTC; step 1 is not where it began.\n\nSteps"), "{}", report(&d));
+        d["earlier"] = json!(0);
+        assert!(!report(&d).contains("Not shown"));
     }
 
     #[test]
@@ -270,7 +398,7 @@ mod tests {
     fn the_summary_line_counts_seconds_calls_and_crashes() {
         let d = kept();
         assert_eq!(
-            wrote(Path::new("why-2025-11-29-1412.html"), &d, 4_100_000),
+            wrote(Path::new("why-2025-11-29-1412.html"), None, &d, 4_100_000),
             "ok wrote why-2025-11-29-1412.html (31 s, 3 calls, 1 crash, no video) · 4.1 MB"
         );
         assert_eq!(default_name(1_764_425_554_000), "why-2025-11-29-1412.html");

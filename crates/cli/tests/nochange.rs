@@ -139,6 +139,8 @@ fn frame(fake: &FakeDevice, painted: &[(Rect, u8)], previous: &[(Rect, u8)]) {
     tracker.observe(&cells);
     fake.push_frame(FrameRef {
         seq: SEQ.with(|n| n.replace(n.get() + 1)),
+        shown_by: None,
+        device_us: None,
         changed_area_pt2: area,
         changed_box: (area > 0.0).then(|| {
             painted
@@ -240,6 +242,121 @@ async fn on_a_simulator_a_sheet_that_rises_a_second_after_the_press_is_in_the_re
             .contains("Delayed sheet"),
         "{r}"
     );
+}
+
+/// A sheet that starts to rise 900 ms into a tap that drew nothing at all, as the iOS testbed's `Quiet 600` behind
+/// a control without press feedback (decision D258).
+fn sheet_after_nothing(fake: &Arc<FakeDevice>) {
+    let sheet = node(
+        "android.widget.TextView",
+        "Delayed sheet",
+        [0, 700, 360, 760],
+        "vVe",
+        false,
+        9,
+    );
+    draws(
+        fake,
+        900,
+        vec![
+            vec![(ELSEWHERE, 140)],
+            vec![(ELSEWHERE, 180)],
+            vec![(ELSEWHERE, 180)],
+        ],
+        Some(screen(&[sheet], None)),
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn on_a_simulator_a_control_that_draws_no_press_waits_for_its_late_sheet() {
+    let (d, fake, _home) = setup_on(screen(&[], None), "sim:SHEET".into());
+    started(&d, &fake).await;
+    sheet_after_nothing(&fake);
+    let r = tap(&d, json!({"text": "Dead"})).await;
+    assert!(
+        r["observation"]["text"]
+            .as_str()
+            .unwrap()
+            .contains("Delayed sheet"),
+        "{r}"
+    );
+}
+
+/// The home indicator redraws 80 ms into a tap on a control that draws no press, the status bar's clock turns over at
+/// 450 ms, and the control's sheet rises at 900 ms: the testbed's `Quiet 600` answered at 707 ms without its sheet so
+/// (decision D270).
+#[tokio::test(start_paused = true)]
+async fn on_a_simulator_a_clock_tick_during_the_tap_does_not_end_the_wait_for_its_late_sheet() {
+    let fake = Arc::new(
+        FakeDevice::new(vec![screen(&[], None)])
+            .with_motion()
+            .with_id("sim:SHEET")
+            .with_system_bars(vec![
+                Rect {
+                    x: 0.0,
+                    y: 0.0,
+                    w: 360.0,
+                    h: 40.0,
+                },
+                Rect {
+                    x: 0.0,
+                    y: 766.0,
+                    w: 360.0,
+                    h: 34.0,
+                },
+            ]),
+    );
+    let home = tempfile::tempdir().unwrap();
+    let d = Daemon::new(
+        Arc::new(OneDevice(fake.clone())),
+        Config {
+            home: home.path().to_path_buf(),
+        },
+    );
+    started(&d, &fake).await;
+    let indicator = Rect {
+        x: 116.0,
+        y: 784.0,
+        w: 128.0,
+        h: 8.0,
+    };
+    draws(&fake, 80, vec![vec![(indicator, 140)]], None);
+    let clock = Rect {
+        x: 20.0,
+        y: 14.0,
+        w: 50.0,
+        h: 20.0,
+    };
+    draws(&fake, 450, vec![vec![(clock, 140)]], None);
+    sheet_after_nothing(&fake);
+    let r = tap(&d, json!({"text": "Dead"})).await;
+    assert!(
+        r["observation"]["text"]
+            .as_str()
+            .unwrap()
+            .contains("Delayed sheet"),
+        "{r}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn on_a_simulator_a_tap_on_blank_space_keeps_its_timing() {
+    let (d, fake, _home) = setup_on(screen(&[], None), "sim:SHEET".into());
+    started(&d, &fake).await;
+    sheet_after_nothing(&fake);
+    let r = tap(&d, json!({"point": {"x": 180.0, "y": 730.0}})).await;
+    assert_eq!(r["changed"], false, "{r}");
+    assert!(r["settle_ms"].as_u64().unwrap() < 700, "{r}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn on_a_simulator_a_control_that_drew_nothing_says_how_long_it_watched() {
+    let (d, fake, _home) = setup_on(screen(&[], None), "sim:SHEET".into());
+    started(&d, &fake).await;
+    let r = tap(&d, json!({"text": "Dead"})).await;
+    assert_eq!(r["changed"], false, "{r}");
+    assert!(r.get("nochange").is_none(), "{r}");
+    assert!(r["settle_ms"].as_u64().unwrap() >= 1200, "{r}");
 }
 
 #[tokio::test(start_paused = true)]

@@ -284,6 +284,7 @@ final class Video {
         long lag = now - ptsUs;
         boolean timed = lag >= 0 && lag < CLOCK_LIMIT_US;
         lane.videoLagUs = timed ? lag : 0;
+        lane.videoTimed = timed;
         boolean repeat = ptsUs - wrotePtsUs == REPEAT_US;
         if (!repeat) {
             unsettled = !keyframe;

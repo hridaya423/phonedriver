@@ -36,6 +36,13 @@ pub enum NoChange {
     NotResponding { said: String },
     /// Nothing was drawn after the tap; the screen had changed before it (decision D246).
     Before,
+    /// Nothing was drawn after the tap or before it, yet the element list changed (decision D260).
+    Undrawn,
+    /// `back` sent an edge swipe over a web view and the page did not go back (decisions D260, D270).
+    WebBack,
+    /// The video had not caught up with the device when the settle answered: by `ms` at least, by the device's clock
+    /// when it said what it had presented, else by how long it did not answer the request to catch up (decision D284).
+    Behind { ms: u64 },
 }
 
 impl NoChange {
@@ -65,6 +72,14 @@ impl NoChange {
             NoChange::Before => {
                 "nothing changed after the tap; the screen had changed before it".into()
             }
+            NoChange::Undrawn => {
+                "nothing was drawn after the tap; the changes below drew nothing".into()
+            }
+            NoChange::WebBack => "no change: the page did not go back from the edge swipe; tap a link on the page that leads back, or open the previous page's address".into(),
+            NoChange::Behind { ms } => format!(
+                "no change seen, but the video was at least {} ms behind the phone",
+                grouped(*ms)
+            ),
         }
     }
 }
@@ -143,6 +158,19 @@ pub fn explain(
         });
     }
     (d.inside_ever > noise()).then_some(NoChange::Pressed)
+}
+
+/// Whether a tap went to an element the app made tappable and enabled: its target, or else the smallest element
+/// under its point. Blank space and a point with nothing under it are not one.
+pub fn on_a_control(rendered: &Rendered, target: Option<Ref>, at: Point) -> bool {
+    let found = match target {
+        Some(r) => rendered.index_of(r),
+        None => under(rendered, at),
+    };
+    found.is_some_and(|i| {
+        let e = &rendered.elements[i];
+        e.actions.contains(Actions::TAP) && e.state.contains(ElementState::ENABLED)
+    })
 }
 
 /// The smallest element on the screen whose frame holds `at`.

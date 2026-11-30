@@ -54,8 +54,17 @@ pub enum Call {
     Page(Option<AppId>),
 }
 
+struct Stuck {
+    drawn_us: u64,
+    frames: Vec<FrameRef>,
+    after: std::time::Duration,
+}
+
 pub struct FakeDevice {
     info: DeviceInfo,
+    back_via: Option<&'static str>,
+    bars: Vec<Rect>,
+    web_page_lags: bool,
     trees: Mutex<Vec<RawTree>>,
     calls: Mutex<Vec<Call>>,
     clipboard: Mutex<Option<String>>,
@@ -78,6 +87,8 @@ pub struct FakeDevice {
     during_tree: Mutex<Vec<DeviceEvent>>,
     frames: watch::Sender<FrameRef>,
     held: Mutex<Option<Vec<FrameRef>>>,
+    stuck: Mutex<Option<Stuck>>,
+    unanswered: Mutex<Option<std::time::Duration>>,
     motion: Option<std::sync::Arc<crate::motion::Tracker>>,
     requests: Option<std::sync::Arc<crate::requests::Requests>>,
     shell: Mutex<ShellReply>,
@@ -126,6 +137,9 @@ impl FakeDevice {
     /// `tree()` returns these in order, then keeps returning the last one.
     pub fn new(trees: Vec<RawTree>) -> FakeDevice {
         FakeDevice {
+            back_via: None,
+            bars: Vec::new(),
+            web_page_lags: false,
             info: DeviceInfo {
                 id: "fake:1".into(),
                 model: "Fake".into(),
@@ -163,6 +177,8 @@ impl FakeDevice {
             during_tree: Mutex::new(Vec::new()),
             frames: watch::channel(FrameRef::default()).0,
             held: Mutex::new(None),
+            stuck: Mutex::new(None),
+            unanswered: Mutex::new(None),
             motion: None,
             requests: None,
             shell: Mutex::new(ShellReply::default()),
@@ -321,6 +337,24 @@ impl FakeDevice {
     /// The apps that `running` says have a process; every other app starts cold.
     pub fn set_running(&self, apps: &[&str]) {
         *lock(&self.running) = apps.iter().map(|a| AppId(a.to_string())).collect();
+    }
+
+    /// `back` answers that it went back this way, as an iPhone's `edge-swipe`.
+    pub fn with_back_via(mut self, via: &'static str) -> FakeDevice {
+        self.back_via = Some(via);
+        self
+    }
+
+    /// What `system_bars` answers: the status bar and the home indicator of a phone.
+    pub fn with_system_bars(mut self, bars: Vec<Rect>) -> FakeDevice {
+        self.bars = bars;
+        self
+    }
+
+    /// A device whose web pages reach the tree after their web views, as an iOS Simulator read through the runner.
+    pub fn with_web_page_lag(mut self) -> FakeDevice {
+        self.web_page_lags = true;
+        self
     }
 
     pub fn with_id(mut self, id: &str) -> FakeDevice {
@@ -516,6 +550,22 @@ impl FakeDevice {
         *lock(&self.held) = Some(frames);
     }
 
+    /// Frames still inside the encoder when the stream says it is current, as on a stalled emulator (decision D284):
+    /// the device says it last presented a frame at `drawn_us`, and the frames arrive `after` that answer.
+    pub fn stuck_frames(&self, drawn_us: u64, frames: Vec<FrameRef>, after: std::time::Duration) {
+        *lock(&self.stuck) = Some(Stuck {
+            drawn_us,
+            frames,
+            after,
+        });
+    }
+
+    /// The next request for the stream to catch up goes unanswered for `waited` and fails, as when an emulator's
+    /// agent stalls (decision D284).
+    pub fn catch_up_unanswered(&self, waited: std::time::Duration) {
+        *lock(&self.unanswered) = Some(waited);
+    }
+
     /// The fake can save and put back its whole state, as an emulator can.
     pub fn with_snapshots(self) -> FakeDevice {
         *lock(&self.snapshots) = Some(Default::default());
@@ -622,12 +672,29 @@ impl Device for FakeDevice {
         self.motion.clone()
     }
 
-    async fn stream_current(&self) -> Option<Result<()>> {
+    async fn stream_current(&self) -> Option<Result<Option<u64>>> {
+        let unanswered = lock(&self.unanswered).take();
+        if let Some(waited) = unanswered {
+            tokio::time::sleep(waited).await;
+            return Some(Err(Error::DeviceGone {
+                id: self.info.id.clone(),
+            }));
+        }
+        if let Some(stuck) = lock(&self.stuck).take() {
+            let frames = self.frames.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(stuck.after);
+                for f in stuck.frames {
+                    frames.send_replace(f);
+                }
+            });
+            return Some(Ok(Some(stuck.drawn_us)));
+        }
         let held = lock(&self.held).as_mut().map(std::mem::take)?;
         for f in held {
             self.frames.send_replace(f);
         }
-        Some(Ok(()))
+        Some(Ok(None))
     }
 
     fn video(&self) -> Option<crate::device::VideoFeed> {
@@ -688,6 +755,19 @@ impl Device for FakeDevice {
         self.record(Call::Button(b))
     }
 
+    fn system_bars(&self) -> Vec<Rect> {
+        self.bars.clone()
+    }
+
+    fn web_page_lags(&self) -> bool {
+        self.web_page_lags
+    }
+
+    async fn back(&self) -> Result<Option<&'static str>> {
+        self.record(Call::Button(Button::Back))?;
+        Ok(self.back_via)
+    }
+
     async fn open_url(&self, url: &Url, app: Option<&AppId>) -> Result<Option<AppId>> {
         lock(&self.order).push("open");
         self.record(Call::OpenUrl(url.clone(), app.cloned()))?;
@@ -706,6 +786,8 @@ impl Device for FakeDevice {
             tokio::time::sleep(shown).await;
             self.push_frame(FrameRef {
                 seq: u64::MAX,
+                shown_by: None,
+                device_us: None,
                 changed_area_pt2: 10_000.0,
                 changed_box: Some(Rect {
                     x: 0.0,
@@ -1191,6 +1273,8 @@ mod tests {
         let mut frames = fake.frames().unwrap();
         fake.push_frame(FrameRef {
             seq: 7,
+            shown_by: None,
+            device_us: None,
             changed_area_pt2: 9000.0,
             changed_box: None,
         });

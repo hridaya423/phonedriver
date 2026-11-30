@@ -44,7 +44,8 @@ fn setup(id: &str) -> (Arc<Daemon>, Arc<FakeDevice>, tempfile::TempDir) {
     let fake = Arc::new(
         FakeDevice::new(vec![screen("Home")])
             .with_motion()
-            .with_id(id),
+            .with_id(id)
+            .with_system_bars(vec![STATUS_BAR]),
     );
     let home = tempfile::tempdir().unwrap();
     let d = Daemon::new(
@@ -61,16 +62,30 @@ thread_local! {
 }
 
 const COLS: usize = 90;
+
+const STATUS_BAR: Rect = Rect {
+    x: 0.0,
+    y: 0.0,
+    w: 360.0,
+    h: 40.0,
+};
 const ROWS: usize = 200;
 
 /// The frame store's part: shows a picture whose rows above `rows_pt` points changed to the tracker, then the frame.
 fn frame(fake: &FakeDevice, rows_pt: f32) {
-    let changed = Rect {
-        x: 0.0,
-        y: 0.0,
-        w: 360.0,
-        h: rows_pt,
-    };
+    frame_of(
+        fake,
+        Rect {
+            x: 0.0,
+            y: 0.0,
+            w: 360.0,
+            h: rows_pt,
+        },
+    );
+}
+
+/// A frame in which `changed` changed.
+fn frame_of(fake: &FakeDevice, changed: Rect) {
     let cells = Cells::of_rect(COLS, ROWS, 4.0, changed);
     let level = SEQ.with(|n| (n.get() * 40 % 200) as u8);
     let tracker = fake.tracker().unwrap();
@@ -92,6 +107,8 @@ fn frame(fake: &FakeDevice, rows_pt: f32) {
     let area = cells.count() as f32 * 16.0;
     fake.push_frame(FrameRef {
         seq: SEQ.with(|n| n.replace(n.get() + 1)),
+        shown_by: None,
+        device_us: None,
         changed_area_pt2: area,
         changed_box: (area > 0.0).then_some(changed),
     });
@@ -211,4 +228,292 @@ async fn an_android_device_keeps_its_replies() {
     tap(&d, "B2").await;
     let three = tap(&d, "B3").await;
     assert!(three.get("untouched").is_none(), "{three}");
+}
+
+/// The app adds an element to its tree and draws nothing, as Settings added a `Toolbar` group (decision D260).
+#[tokio::test(start_paused = true)]
+async fn a_tree_change_with_nothing_drawn_is_shown_and_not_credited_to_the_tap() {
+    let (d, fake, _home) = setup("sim:DEAD");
+    started(&d, &fake).await;
+    fake.set_tree(screen("Toolbar"));
+    let one = tap(&d, "B1").await;
+    assert_eq!(one["changed"], false, "{one}");
+    assert_eq!(one["nochange"], json!({"reason": "undrawn"}), "{one}");
+    assert!(
+        one["observation"]["text"]
+            .as_str()
+            .unwrap()
+            .contains("Toolbar"),
+        "{one}"
+    );
+    tap(&d, "B2").await;
+    let three = tap(&d, "B3").await;
+    assert_eq!(three["untouched"]["taps"], 3, "{three}");
+}
+
+/// The screen draws by itself from before the tap until after it, as Settings on its first launch (decision D260).
+#[tokio::test(start_paused = true)]
+async fn a_tap_on_a_screen_already_changing_says_so_and_leaves_the_count_alone() {
+    let (d, fake, _home) = setup("sim:DEAD");
+    started(&d, &fake).await;
+    tap(&d, "B1").await;
+    tap(&d, "B2").await;
+    let drawing = {
+        let fake = fake.clone();
+        tokio::spawn(async move {
+            fake.set_tree(screen("Settings"));
+            for _ in 0..90 {
+                frame(&fake, 800.0);
+                tokio::time::sleep(Duration::from_millis(16)).await;
+            }
+        })
+    };
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let moving = tap(&d, "B3").await;
+    assert_eq!(moving["moving"], true, "{moving}");
+    assert!(moving.get("untouched").is_none(), "{moving}");
+    drawing.await.unwrap();
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    let next = tap(&d, "B4").await;
+    assert_eq!(next["untouched"]["taps"], 3, "{next}");
+}
+
+fn web_page() -> RawTree {
+    let json = r#"{"windows":[{"id":1,"type":"application","package":"com.example","bounds":[0,0,360,800],"layer":1}],"nodes":[
+        {"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"},
+        {"p":0,"w":1,"cls":"android.webkit.WebView","text":"Details","b":[0,0,360,700],"f":"vVe"},
+        {"p":1,"w":1,"cls":"android.widget.TextView","text":"A second page","b":[0,20,360,60],"f":"vVe"}]}"#;
+    RawTree::from_android_json(json, Scale { density: 1.0 }).unwrap()
+}
+
+async fn back_on(first: RawTree) -> Value {
+    let fake = Arc::new(
+        FakeDevice::new(vec![first])
+            .with_motion()
+            .with_id("sim:DEAD")
+            .with_back_via("edge-swipe"),
+    );
+    let home = tempfile::tempdir().unwrap();
+    let d = Daemon::new(
+        Arc::new(OneDevice(fake.clone())),
+        Config {
+            home: home.path().to_path_buf(),
+        },
+    );
+    started(&d, &fake).await;
+    d.call(
+        "default",
+        "act",
+        json!({"action": {"kind": "press", "key": "back"}}),
+    )
+    .await
+    .unwrap()
+}
+
+/// `back` with no back button sends an edge swipe, which a web view on an iOS 26.5 Simulator does not go back from
+/// (decision D260).
+#[tokio::test(start_paused = true)]
+async fn a_back_swipe_over_a_web_view_that_changed_nothing_says_what_to_do_instead() {
+    let r = back_on(web_page()).await;
+    assert_eq!(r["summary"], "pressed back via edge-swipe", "{r}");
+    assert_eq!(r["nochange"], json!({"reason": "web_back"}), "{r}");
+    let native = back_on(screen("Home")).await;
+    assert!(native.get("nochange").is_none(), "{native}");
+}
+
+/// A region that moves without end, as the testbed's loop screen, is named in `animating`; the reply does not say
+/// again that the screen was already changing (decision D270).
+#[tokio::test(start_paused = true)]
+async fn a_screen_that_never_stops_moving_is_named_animating_and_not_already_changing() {
+    let (d, fake, _home) = setup("sim:DEAD");
+    started(&d, &fake).await;
+    let drawing = {
+        let fake = fake.clone();
+        tokio::spawn(async move {
+            for _ in 0..400 {
+                frame(&fake, 300.0);
+                tokio::time::sleep(Duration::from_millis(16)).await;
+            }
+        })
+    };
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let press = {
+        let fake = fake.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(30)).await;
+            frame(&fake, 460.0);
+        })
+    };
+    let r = tap(&d, "B4").await;
+    press.await.unwrap();
+    drawing.abort();
+    assert!(!r["animating"].as_array().unwrap().is_empty(), "{r}");
+    assert_eq!(r["changed"], true, "{r}");
+    assert!(r.get("moving").is_none(), "{r}");
+}
+
+/// The status bar's clock turns over during a tap the Simulator dropped: run 2's tap 2 of D270's final gates answered
+/// `no element changed` so (decision D277).
+#[tokio::test(start_paused = true)]
+async fn a_change_wholly_inside_the_status_bar_is_not_the_taps() {
+    let (d, fake, _home) = setup("sim:DEAD");
+    started(&d, &fake).await;
+    let tick = fake.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        frame(&tick, 32.0);
+    });
+    let r = tap(&d, "B1").await;
+    assert_eq!(r["changed"], false, "{r}");
+}
+
+/// A tap in the status bar is answered by what is drawn there (decision D277).
+#[tokio::test(start_paused = true)]
+async fn a_tap_in_the_status_bar_counts_what_it_draws_there() {
+    let (d, fake, _home) = setup("sim:DEAD");
+    started(&d, &fake).await;
+    let tick = fake.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(60)).await;
+        frame(&tick, 32.0);
+    });
+    let r = d
+        .call(
+            "default",
+            "act",
+            json!({"action": {"kind": "tap", "target": {"point": {"x": 180.0, "y": 20.0}}}}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(r["changed"], true, "{r}");
+}
+
+/// A tap whose only drawing is a navigation title at y 32 to 56, with `bars` as the device's.
+async fn title_tap(bars: Vec<Rect>) -> Value {
+    let fake = Arc::new(
+        FakeDevice::new(vec![screen("Home")])
+            .with_motion()
+            .with_id("sim:IPAD")
+            .with_system_bars(bars),
+    );
+    let home = tempfile::tempdir().unwrap();
+    let d = Daemon::new(
+        Arc::new(OneDevice(fake.clone())),
+        Config {
+            home: home.path().to_path_buf(),
+        },
+    );
+    started(&d, &fake).await;
+    let title = fake.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(80)).await;
+        title.set_tree(screen("Renamed"));
+        frame_of(
+            &title,
+            Rect {
+                x: 100.0,
+                y: 32.0,
+                w: 160.0,
+                h: 24.0,
+            },
+        );
+    });
+    tap(&d, "B1").await
+}
+
+/// An iPad's status bar is 24 points and its navigation bar starts under it: a tap that changes only the title is
+/// the app's answer, drawn and credited (decision D283).
+#[tokio::test(start_paused = true)]
+async fn a_tap_that_changes_only_a_title_under_an_ipad_s_status_bar_is_credited() {
+    let ipad = Rect {
+        x: 0.0,
+        y: 0.0,
+        w: 360.0,
+        h: 24.0,
+    };
+    let r = title_tap(vec![ipad]).await;
+    assert_eq!(r["changed"], true, "{r}");
+    assert!(r.get("nochange").is_none(), "{r}");
+}
+
+fn web_screen(readable: bool) -> RawTree {
+    let field = if readable { r#""text":"Name","# } else { "" };
+    let json = format!(
+        r#"{{"windows":[{{"id":1,"type":"application","package":"com.example","bounds":[0,0,360,800],"layer":1}}],"nodes":[
+        {{"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"}},
+        {{"p":0,"w":1,"cls":"android.webkit.WebView","b":[0,40,360,700],"f":"vVe"}},
+        {{"p":1,"w":1,"cls":"android.widget.EditText",{field}"b":[16,100,344,140],"f":"vVe","a":["tap"]}},
+        {{"p":0,"w":1,"cls":"android.widget.Button","text":"Taps","b":[0,740,90,800],"f":"vVe","a":["tap"]}}]}}"#
+    );
+    RawTree::from_android_json(&json, Scale { density: 1.0 }).unwrap()
+}
+
+fn web_setup(id: &str, lags: bool) -> (Arc<Daemon>, Arc<FakeDevice>, tempfile::TempDir) {
+    let fake = FakeDevice::new(vec![screen("Home")])
+        .with_motion()
+        .with_id(id);
+    let fake = Arc::new(if lags { fake.with_web_page_lag() } else { fake });
+    let home = tempfile::tempdir().unwrap();
+    let d = Daemon::new(
+        Arc::new(OneDevice(fake.clone())),
+        Config {
+            home: home.path().to_path_buf(),
+        },
+    );
+    (d, fake, home)
+}
+
+/// The snapshot's text and how long it took.
+async fn timed_snapshot(d: &Daemon) -> (String, Duration) {
+    let t = tokio::time::Instant::now();
+    let r = d.call("default", "snapshot", json!({})).await.unwrap();
+    (
+        r["text"].as_str().unwrap_or_default().to_string(),
+        t.elapsed(),
+    )
+}
+
+const UNREADABLE: &str = "the web view has no readable text";
+
+/// The runner's first read after accessibility came on held the web view with nothing readable in it, and the page a
+/// moment later (decisions D277, D283): on a device whose pages lag, the snapshot waits for it.
+#[tokio::test(start_paused = true)]
+async fn a_snapshot_of_a_web_view_whose_page_is_not_readable_yet_waits_for_it() {
+    let (d, fake, _home) = web_setup("sim:WEB", true);
+    started(&d, &fake).await;
+    fake.set_trees(vec![web_screen(false), web_screen(false), web_screen(true)]);
+    let (text, _) = timed_snapshot(&d).await;
+    assert!(text.contains("\"Name\""), "{text}");
+    assert!(!text.contains(UNREADABLE), "{text}");
+}
+
+/// A page that is one picture never gets text: the first snapshot waits once and says so, and coming back to the
+/// page later in the session does not wait again (decision D283).
+#[tokio::test(start_paused = true)]
+async fn a_web_view_that_never_gets_text_is_waited_for_once_in_its_app() {
+    let (d, fake, _home) = web_setup("sim:WEB", true);
+    started(&d, &fake).await;
+    fake.set_tree(web_screen(false));
+    let (first, waited) = timed_snapshot(&d).await;
+    assert!(first.contains(UNREADABLE), "{first}");
+    assert!(waited >= Duration::from_secs(3), "{waited:?}");
+    fake.set_tree(screen("Taps"));
+    let (away, _) = timed_snapshot(&d).await;
+    assert!(!away.contains(UNREADABLE), "{away}");
+    fake.set_tree(web_screen(false));
+    let (back, waited) = timed_snapshot(&d).await;
+    assert!(back.contains(UNREADABLE), "{back}");
+    assert!(waited < Duration::from_secs(1), "{waited:?}");
+}
+
+/// Only a device that says its pages lag waits: an Android device's empty web view answers at once, with no line
+/// (decision D283).
+#[tokio::test(start_paused = true)]
+async fn an_android_device_s_empty_web_view_answers_at_once() {
+    let (d, fake, _home) = web_setup("emulator-5554", false);
+    started(&d, &fake).await;
+    fake.set_tree(web_screen(false));
+    let (text, took) = timed_snapshot(&d).await;
+    assert!(!text.contains(UNREADABLE), "{text}");
+    assert!(took < Duration::from_secs(1), "{took:?}");
 }

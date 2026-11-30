@@ -7,6 +7,14 @@ impl Actor {
     /// lost connection still holds afterwards, so those are kept.
     pub(super) fn begin_action(&mut self) -> Duration {
         self.drawn_before = std::mem::take(&mut self.drawn_idle);
+        self.bars_touched = false;
+        let now = self.now();
+        self.moving_before = self
+            .moved_idle_at
+            .take()
+            .is_some_and(|t| now.saturating_sub(t) < Config::action().quiet);
+        self.action_began = Some(std::time::Instant::now());
+        self.behind_us = None;
         self.during.clear();
         self.animating.clear();
         let mut gone = false;
@@ -15,7 +23,12 @@ impl Actor {
                 m.arm();
                 m.take_outside();
             }
-            l.frames.borrow_and_update();
+            let latest = *l.frames.borrow_and_update();
+            if latest.seq > 0 {
+                self.shown_to = latest
+                    .device_us
+                    .map(|t| self.shown_to.map_or(t, |s| s.max(t)));
+            }
             while let Ok(event) = l.events.try_recv() {
                 match event {
                     DeviceEvent::Locked(_) => self.awake = None,
@@ -149,6 +162,7 @@ impl Actor {
         let mut probed_at = Duration::ZERO;
         let stream = self.device().ok();
         let mut confirmed: Option<Option<Duration>> = None;
+        let mut presented: Option<(u64, Duration)> = None;
         loop {
             let st = det.poll(self.now());
             // The API 37 emulator's software encoder fell behind a skeleton that a tap put up: its first frame came
@@ -166,7 +180,11 @@ impl Actor {
                 && let Some(device) = &stream
             {
                 confirmed = Some(det.last_significant());
-                if device.stream_current().await.is_some() {
+                let asked = self.now();
+                if let Some(current) = device.stream_current().await {
+                    if current.is_err() {
+                        self.behind_us = Some((self.now() - asked).as_micros() as u64);
+                    }
                     det.reopen();
                     while let Ok(sig) =
                         tokio::time::timeout(Duration::ZERO, next_signal(&mut self.live)).await
@@ -177,8 +195,48 @@ impl Actor {
                             note(&mut drawn, &mut unseen, input, at, floor);
                         }
                     }
+                    if let Ok(Some(t)) = current
+                        && self.shown_to.is_some()
+                    {
+                        presented = Some((t, self.now() + PRESENTED_WAIT));
+                    }
                     continue;
                 }
+            }
+            // The stream can say it is current while the encoder still holds frames the device presented: on the API
+            // 37 emulator a tap's own frame, shown 133 ms after it, arrived 306 ms after the reply said `no change`
+            // (decision D284).
+            if matches!(
+                st,
+                State::Done {
+                    settled: true,
+                    changed: false,
+                    ..
+                }
+            ) && let Some((t, until)) = presented
+                && let Some(to) = self.shown_to.filter(|to| *to < t)
+            {
+                let now = self.now();
+                if now < until {
+                    if let Ok(sig) =
+                        tokio::time::timeout(until - now, next_signal(&mut self.live)).await
+                    {
+                        let at = self.now();
+                        if let Some(input) = self.absorb(sig, at) {
+                            det.reopen();
+                            det.feed(input, at);
+                            note(&mut drawn, &mut unseen, input, at, floor);
+                        }
+                        if std::mem::take(&mut self.frames_missed) {
+                            unseen.push(at);
+                        }
+                    }
+                } else {
+                    self.behind_us = Some(t - to);
+                    presented = None;
+                    det.reopen();
+                }
+                continue;
             }
             if matches!(st, State::Done { .. }) {
                 let last = det.last_significant();
@@ -344,6 +402,29 @@ impl Actor {
             tokio::time::sleep(TREE_STEP).await;
             tree = device.tree().await?;
         }
+        let lags = device.web_page_lags();
+        let app = tree
+            .windows
+            .iter()
+            .find(|w| w.kind == "application")
+            .and_then(|w| w.package.clone());
+        let waited_here = app
+            .as_ref()
+            .is_some_and(|a| self.web_pages_waited.contains(a));
+        let page_since = Instant::now();
+        while settle.is_some()
+            && lags
+            && !waited_here
+            && tree.web_view_unreadable()
+            && page_since.elapsed() < WEB_PAGE_WAIT
+        {
+            tokio::time::sleep(TREE_STEP).await;
+            tree = device.tree().await?;
+        }
+        let unreadable = lags && tree.web_view_unreadable();
+        if let (true, true, Some(app)) = (settle.is_some(), unreadable, app) {
+            self.web_pages_waited.insert(app);
+        }
         self.lap("tree", t);
         let t = Instant::now();
         let line = settle.map(settle_line);
@@ -382,6 +463,9 @@ impl Actor {
         let mut text = text;
         if p.audit {
             text.1.push_str(&audited(&rendered));
+        }
+        if unreadable {
+            text.1.push_str(WEB_VIEW_UNREADABLE);
         }
         let capture = if p.capture {
             device.capture_tree().await?

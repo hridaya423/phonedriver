@@ -42,6 +42,8 @@ pub struct Response {
     pub result: Ax,
     pub about: Option<Element>,
     pub notification: u64,
+    /// The element a notification is about.
+    pub noted: Option<Element>,
     pub error: i64,
 }
 
@@ -294,6 +296,10 @@ impl Reader<'_> {
                     _ => None,
                 },
                 notification: field("notification").unsigned(),
+                noted: match field("associatedNotificationObject") {
+                    Ax::Element(element) => Some(element),
+                    _ => None,
+                },
                 error: field("error").unsigned() as i64,
             })),
             "AXPTranslationObject" => Ax::Element(Element {
@@ -365,6 +371,7 @@ pub mod fake {
         Int(i64),
         Text(String),
         Rect([f64; 4]),
+        Point([f64; 2]),
         Element(Element),
         List(Vec<Sent>),
         /// A dictionary keyed by numbers, as an answer to a request for several attributes is.
@@ -391,6 +398,14 @@ pub mod fake {
                 let mut value = Dictionary::new();
                 value.insert("NS.special".into(), 3.into());
                 value.insert("NS.rectval".into(), text);
+                value.insert("$class".into(), archive.class("NSValue"));
+                Value::Dictionary(value)
+            }
+            Sent::Point([x, y]) => {
+                let text = archive.add(Value::String(format!("{{{x}, {y}}}")));
+                let mut value = Dictionary::new();
+                value.insert("NS.special".into(), 1.into());
+                value.insert("NS.pointval".into(), text);
                 value.insert("$class".into(), archive.class("NSValue"));
                 Value::Dictionary(value)
             }
@@ -458,6 +473,23 @@ pub mod fake {
     pub fn response(response: SentResponse) -> Vec<u8> {
         let mut archive = Archive::new();
         let root = put(&mut archive, &Sent::Response(Box::new(response)));
+        archive.finish(root)
+    }
+
+    /// A notification the device sends unasked, as notification 3 names the app arriving in front.
+    pub fn notification(notification: u64, noted: Element) -> Vec<u8> {
+        let mut archive = Archive::new();
+        let mut object = Dictionary::new();
+        object.insert("associatedRequestType".into(), 0.into());
+        object.insert("attribute".into(), 0.into());
+        object.insert("notification".into(), notification.into());
+        object.insert("error".into(), 0.into());
+        object.insert("resultData".into(), uid(0));
+        object.insert("associatedTranslationObject".into(), uid(0));
+        let noted = put(&mut archive, &Sent::Element(noted));
+        object.insert("associatedNotificationObject".into(), noted);
+        object.insert("$class".into(), archive.class("AXPTranslatorResponse"));
+        let root = archive.add(Value::Dictionary(object));
         archive.finish(root)
     }
 }

@@ -115,7 +115,9 @@ type BatchResult = {
 type Observation = {
   header: Header,                 // core::render::Header: device {id, model, os, screen, orientation}, app {id, name},
                                   // keyboard (rect or null), settle {settled, ms}, alerts [{package, title}]
-  text: string,                   // rendered snapshot (with header) or diff lines, exactly what the CLI prints
+  text: string,                   // rendered snapshot (with header) or diff lines, exactly what the CLI prints; on
+                                  // an iOS Simulator read through the runner, a snapshot whose web view had no
+                                  // readable text after 3 s ends with a line that says so (D277, D283)
   kind: "full" | "diff",
   changed: boolean, settled: boolean, settle_ms: number,
   still_changing?: Rect,          // the union of recent changed boxes when settled is false
@@ -129,15 +131,16 @@ type ActionResult = {
   ok: true,
   summary: string,                // "tapped @e6 \"Display & touch\""; a tap at a point: "tapped at 206,488"
   at?: {x, y},                    // where a tap landed, in points
-  via?: string,                   // "nav-button", "edge-swipe", "paste", ...
+  via?: string,                   // "nav-button", "page-back", "edge-swipe", "paste", ...
   verified?: boolean,             // type: the field holds the input (replace: exactly; append or no target: ends with it)
   unverified?: {shows: string, hint: string},  // with verified: false: what the field shows and a hint for that cause
   settled: boolean, settle_ms: number,
   changed: boolean,               // pixels or windows changed, or the diff is not empty
   unchanged_repeats?: number,     // from 3: this same action has settled with no change that many times in a row
   crashed?: {app, what},          // the app that was in front crashed during the action; `what` is the exception and the frame that threw it
-  nochange?: {reason: "disabled", ref: string} | {reason: "covered", by: string, label?: string} | {reason: "drew", ref: string, area_pt2: number} | {reason: "pressed"} | {reason: "not_responding", said: string} | {reason: "before"},  // why a settled tap changed nothing the tree shows, when the tree and the frames show it (D222); `before`: nothing was drawn after the tap on a Simulator and the screen had changed before it (D246)
+  nochange?: {reason: "disabled", ref: string} | {reason: "covered", by: string, label?: string} | {reason: "drew", ref: string, area_pt2: number} | {reason: "pressed"} | {reason: "not_responding", said: string} | {reason: "before"} | {reason: "undrawn"} | {reason: "web_back"},  // why a settled tap changed nothing the tree shows, when the tree and the frames show it (D222); `before`: nothing was drawn after the tap on a Simulator and the screen had changed before it (D246); `undrawn`: nothing was drawn after the tap or before it, yet the tree changed, and the change is listed (D260); `web_back`: `press back` sent the edge swipe over a web view and nothing changed (D260)
   untouched?: {taps: number, device: string},  // taps in a row on a Simulator that nothing was drawn after, from the third, when not all the same tap (D246), and the device `doctor --device` checks (D249)
+  moving?: true,  // on a Simulator, the screen drew a large change in the 250 ms before the tap began, so the change shown may not be the tap's, and nothing is named in `animating` (D260, D270)
   animating?: {ref?: string, region: Rect}[],  // regions that kept moving by themselves before the action and still moved when it ended: the settle did not wait for them (D153); `ref` is the element that holds the region
   woke?: true,                    // the screen was off and the action woke it first
   unlocked?: true,                // a swipe-only lock screen was swiped away first
@@ -172,7 +175,7 @@ The daemon never waits for a watcher: events go through a bounded channel writte
 
 ### Why
 
-`why` (`device?`) answers with what the daemon kept of the device's last 30 s (D218), taking no lease and sending the device nothing but one `video_barrier` and one read of the build of the app the calls were about, each given at most 2 s (D221, D241): `{device, model, os, app?: {id, name}, build?, now, calls, frames, video, first_change_area, significant_area}`. Times are milliseconds since the Unix epoch. `calls` are the ended calls oldest first, each `{n, method, what, ok, lines, code?, at?, path?, touches?, settle_ms?, settled?, changed?, crashed?: {app, what}, screen?, after?: {unit, older_ms?, untimed?}, t0, t1}`: the fields of a watcher's `action` end event, the reply's settle and crash, each batch step's `at` in `touches`, and `screen`, the screen the call left, as `{w, h, elements: [{ref, b, line}], alerts?, app?, device?}`. `frames` are `[t, area]`, the changed area in square points of each frame a settle read. `video` is `null` or `{config, units: [{t, got, pts, key, data}], timed, until}`: the stream's parameter sets and its Annex-B units from a keyframe, in base64. `got` is when a unit reached the daemon; `t` is when the device showed it, its `pts` moved onto the daemon's clock by the device's clock in the last `video_barrier` answer (`timed`), else `got`. `until`, when the barrier passed, is the time before which no picture is missing. A call's `after` is the unit showing the screen it left: the last one shown by its `t1`, with `older_ms` when nothing after it is known, and `untimed` when the units are placed by `got`. Every secret any kept call carried is masked in all of it.
+`why` (`device?`) answers with what the daemon kept of the device's last 30 s (D218), taking no lease and sending the device nothing but one `video_barrier` and one read of the build of the app the calls were about, each given at most 2 s (D221, D241): `{device, model, os, app?: {id, name}, build?, now, earlier, since, calls, frames, video, first_change_area, significant_area}`. `earlier` counts the calls on this device that are no longer kept, and `since` is when the first call on it began (D268). Times are milliseconds since the Unix epoch. `calls` are the ended calls oldest first, each `{n, method, what, ok, lines, code?, at?, path?, touches?, settle_ms?, settled?, changed?, crashed?: {app, what}, screen?, after?: {unit, older_ms?, untimed?}, t0, t1}`: the fields of a watcher's `action` end event, the reply's settle and crash, each batch step's `at` in `touches`, and `screen`, the screen the call left, as `{w, h, elements: [{ref, b, line}], alerts?, app?, device?}`. `frames` are `[t, area]`, the changed area in square points of each frame a settle read. `video` is `null` or `{config, units: [{t, got, pts, key, data}], timed, until}`: the stream's parameter sets and its Annex-B units from a keyframe, in base64. `got` is when a unit reached the daemon; `t` is when the device showed it, its `pts` moved onto the daemon's clock by the device's clock in the last `video_barrier` answer (`timed`), else `got`. `until`, when the barrier passed, is the time before which no picture is missing. A call's `after` is the unit showing the screen it left: the last one shown by its `t1`, with `older_ms` when nothing after it is known, and `untimed` when the units are placed by `got`. Every secret any kept call carried is masked in all of it.
 
 ### Approval on the page
 
@@ -233,7 +236,7 @@ Two adb `localabstract:` streams to the agent's socket. The host writes one byte
 
 ### Control stream
 
-Frames: `u32 big-endian length` + UTF-8 JSON. Requests carry `id`; replies echo it; events have no `id`.
+Frames: `u32 big-endian length` + UTF-8 JSON. Requests carry `id`; replies echo it and carry `now_us`, the device's `System.nanoTime` in µs when the reply was made, the clock a frame's `pts_us` counts (D269); events have no `id`.
 
 ```json
 → {"id":1,"op":"hello","version":"0.1.0","token":"<64 hex chars written to the agent's stdin at launch>"}
@@ -260,7 +263,7 @@ Frames: `u32 big-endian length` + UTF-8 JSON. Requests carry `id`; replies echo 
 | `calendar_names` | `package?` | `{locale, months, am, pm}`: the twelve months, each as the forms `MMMM`, `LLLL`, `MMM`, `LLL` of `SimpleDateFormat`, and the words for the two halves of the day, in the language the app is drawn in: the app's own language when one is set for it (`ILocaleManager.getApplicationLocales`, Android 13), else the system's as `ActivityManager.getConfiguration` gives it now (the agent's own default is the language of the moment it started). `tap` with `select` reads a picker with them (decision D125) |
 | `power` | none | `{screen_on, locked, secure_keyguard, focused}` (`focused`: an accessibility window has input focus); cheap, read before every action |
 | `sync_frame` | none | `{}`; next video frame is a keyframe |
-| `video_barrier` | `barrier` (u64) | `now_us`, `wait_ms`; `now_us` is the device's `System.nanoTime` in µs when it took the request, the clock a frame's `pts_us` counts (D221); the agent writes a barrier packet with that number into the video stream (below) once its encoder has given out what the screen showed when the request came. `wait_ms` is how much longer than usual that may take: 0 while the encoder keeps up. The number is not sent as `id`, which is the request's own (decision D74) |
+| `video_barrier` | `barrier` (u64), `presented?` (bool) | `now_us`, `wait_ms`, `drawn_us?`; with `presented`, `drawn_us` is when the newest frame any window on the display presented reached the screen (`UiAutomation.getWindowContentFrameStats`, µs of `System.nanoTime`), sent only while the encoder's frame times count that clock; the settle waits for a frame stamped at or after it (D284). `now_us` is the device's `System.nanoTime` in µs when it took the request, the clock a frame's `pts_us` counts (D221); the agent writes a barrier packet with that number into the video stream (below) once its encoder has given out what the screen showed when the request came. `wait_ms` is how much longer than usual that may take: 0 while the encoder keeps up. The number is not sent as `id`, which is the request's own (decision D74) |
 | `wake` | none | `{}` |
 
 `RawNode` (flat; tree order is preorder). Empty and false fields are omitted to keep the payload small.

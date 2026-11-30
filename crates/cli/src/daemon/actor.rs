@@ -1,6 +1,6 @@
 //! One task per device. It owns the device connection, the lease and the sessions, so no lock guards device state.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::future::pending;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -103,6 +103,10 @@ const FIRST_READ: Duration = Duration::from_millis(100);
 const TOGGLE_WAIT: Duration = Duration::from_secs(3);
 const MAX_CHECKBOXES: usize = 16;
 const TREE_STEP: Duration = Duration::from_millis(100);
+/// How long a settle about to say `no change` waits for frames the device says it presented and the video has not
+/// delivered (decision D284). On the API 37 emulator under load, such frames arrived up to 5 s late; this many
+/// seconds covered tap 33 of the second pass's trace, and past it the reply says the video is behind.
+const PRESENTED_WAIT: Duration = Duration::from_secs(2);
 const FOCUS_FOLLOW_WAIT: Duration = Duration::from_secs(5);
 const FOCUS_KEYBOARD_WAIT: Duration = Duration::from_millis(1200);
 
@@ -133,6 +137,13 @@ const LATE_PROMPT_WAIT: Duration = Duration::from_secs(1);
 /// How long a reply waits for a tree that lists elements. A read right after an app starts can list none (observed
 /// on the first launch after a daemon restart: a header and no lines), and the reply must carry the screen.
 const CONTENT_WAIT: Duration = Duration::from_secs(2);
+/// How long a reply waits for a web view's page to reach the tree, on a device whose pages lag their web views
+/// (`Device::web_page_lags`). The runner's first read after the testbed's web tab opened held the web view with
+/// nothing readable in it, and the page 675 ms later (iOS 26.5 Simulator, D277).
+const WEB_PAGE_WAIT: Duration = Duration::from_secs(3);
+/// The line a reply ends with when its web view had no readable text after `WEB_PAGE_WAIT`: true of a page still
+/// loading and of a page that is one picture, which never gets text (decision D283).
+const WEB_VIEW_UNREADABLE: &str = "\nthe web view has no readable text: its page may be loading or a picture; snapshot again or take a screenshot";
 /// Chrome exposes a web field's new text to accessibility up to a second after the page shows it (Domino's checkout,
 /// keys typed in a batch, API 37 emulator).
 /// How long an opened link may take to put its page in the tree before the reply goes out with what is there.
@@ -282,10 +293,17 @@ pub fn spawn(
         frame_seq: None,
         seen: None,
         frames_missed: false,
+        shown_to: None,
+        behind_us: None,
         animating: Vec::new(),
         change_seen: false,
         drawn_idle: false,
         drawn_before: false,
+        moved_idle_at: None,
+        bars_touched: false,
+        web_pages_waited: HashSet::new(),
+        moving_before: false,
+        action_began: None,
         drew: false,
         untouched: Vec::new(),
         unobserved: None,
@@ -465,6 +483,11 @@ struct Actor {
     frame_seq: Option<u64>,
     seen: Option<(Arc<Rendered>, Size)>,
     frames_missed: bool,
+    /// The device's clock reading of the newest frame received (`FrameRef::device_us`).
+    shown_to: Option<u64>,
+    /// How far, by the device's clock, the frames fell short of what the device had presented when the settle's
+    /// wait for them ran out (decision D284).
+    behind_us: Option<u64>,
     /// Regions that moved by themselves before the action and still did when its settle ended (D153), for the reply.
     animating: Vec<Rect>,
     change_seen: bool,
@@ -472,6 +495,18 @@ struct Actor {
     drawn_idle: bool,
     /// Whether the screen drew a significant change between the last call's end and this action's start.
     drawn_before: bool,
+    /// Whether the action that is running touched the system's bars, so what they draw may be its answer (D277).
+    bars_touched: bool,
+    /// The apps in which a snapshot waited `WEB_PAGE_WAIT` for a web view's text that never came. A page that is one
+    /// picture never gets text, so coming back to it would cost the wait each time: it costs it once per app (D283).
+    web_pages_waited: HashSet<String>,
+    /// When the screen last drew a large change while no call was running.
+    moved_idle_at: Option<Duration>,
+    /// Whether that came within a quiet window of this action's start (decision D260).
+    moving_before: bool,
+    /// When the last action began. A frame the device showed before then is not news to anything that reads frames
+    /// after it (decision D269).
+    action_began: Option<std::time::Instant>,
     /// Whether the last settle saw the screen draw a significant change after its action began.
     drew: bool,
     /// The summaries of the taps in a row, on a Simulator, after which nothing was drawn (D246).
@@ -615,16 +650,20 @@ impl Actor {
                 sig = next_signal(&mut self.live) => {
                     let at = self.now();
                     let input = self.absorb(sig, at);
-                    let significant = match input {
-                        Some(Input::WindowChanged) => true,
-                        Some(Input::Frame { changed_area_pt2, .. }) => {
-                            changed_area_pt2 > Config::action().first_change_area
-                        }
-                        None => false,
+                    let (significant, large) = match input {
+                        Some(Input::WindowChanged) => (true, true),
+                        Some(Input::Frame { changed_area_pt2, .. }) => (
+                            changed_area_pt2 > Config::action().first_change_area,
+                            changed_area_pt2 > Config::action().significant_area,
+                        ),
+                        None => (false, false),
                     };
+                    if large {
+                        self.moved_idle_at = Some(at);
+                    }
                     if significant {
                         self.drawn_idle = true;
-                        self.teach_saw_change();
+                        self.teach_saw_change().await;
                     }
                 }
                 event = teach::next(&mut self.teaching) => self.teach_event(event).await,
@@ -712,16 +751,37 @@ impl Actor {
                     self.frames_missed = true;
                 }
                 self.frame_seq = Some(f.seq);
+                self.shown_to = f.device_us.map(|t| self.shown_to.map_or(t, |s| s.max(t)));
                 self.why.frame(f.changed_area_pt2);
-                match self.motion().and_then(|m| m.take_outside()) {
-                    Some(outside) => Input::Frame {
-                        changed_area_pt2: outside.area,
-                        changed_box: outside.bounds.unwrap_or_else(zero),
-                    },
-                    None => Input::Frame {
-                        changed_area_pt2: f.changed_area_pt2,
-                        changed_box: f.changed_box.unwrap_or_else(zero),
-                    },
+                // Observed on the API 37 emulator under load: frames reached the daemon 0.8 to 10.5 s after the
+                // screen showed them, and a tap that changed nothing replied `still animating` on the earlier steps'
+                // frames.
+                if f.shown_by
+                    .zip(self.action_began)
+                    .is_some_and(|(shown_by, began)| shown_by < began)
+                {
+                    return None;
+                }
+                let (changed_area_pt2, changed_box) =
+                    match self.motion().and_then(|m| m.take_outside()) {
+                        Some(outside) => (outside.area, outside.bounds.unwrap_or_else(zero)),
+                        None => (f.changed_area_pt2, f.changed_box.unwrap_or_else(zero)),
+                    };
+                let in_a_bar = changed_area_pt2 > 0.0
+                    && !self.bars_touched
+                    && self
+                        .device()
+                        .is_ok_and(|d| d.system_bars().iter().any(|bar| bar.contains(changed_box)));
+                if in_a_bar {
+                    Input::Frame {
+                        changed_area_pt2: 0.0,
+                        changed_box: zero(),
+                    }
+                } else {
+                    Input::Frame {
+                        changed_area_pt2,
+                        changed_box,
+                    }
                 }
             }
             Signal::Window => {
@@ -994,6 +1054,9 @@ impl Actor {
             self.dispatch(&mut s, call).await
         };
         self.release_motion();
+        for step in s.journal.fresh() {
+            self.why.step(step);
+        }
         if let Some(last) = &s.last {
             let fresh = !self
                 .seen
@@ -1557,6 +1620,7 @@ fn delivered(s: &Session, summary: String, via: Option<&'static str>) -> ActionR
         nochange: None,
         unchanged_repeats: None,
         untouched: None,
+        moving: false,
         crashed: None,
         animating: Vec::new(),
         ok: true,

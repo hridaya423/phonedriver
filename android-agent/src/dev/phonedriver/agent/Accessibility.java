@@ -8,6 +8,8 @@ import android.os.HandlerThread;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.view.Display;
+import android.view.FrameStats;
+import android.view.WindowContentFrameStats;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction;
@@ -123,6 +125,33 @@ final class Accessibility {
         }
         List<AccessibilityWindowInfo> windows = automation.getWindowsOnAllDisplays().get(Hidden.displayId());
         return windows == null ? java.util.Collections.emptyList() : windows;
+    }
+
+    /**
+     * When the newest frame any window on this lane's display presented reached the screen, in microseconds of
+     * System.nanoTime, the clock of the video's frame times; 0 when no window says (decision D284).
+     */
+    static long lastPresentedUs() {
+        long last = 0;
+        for (AccessibilityWindowInfo w : displayWindows()) {
+            WindowContentFrameStats stats;
+            try {
+                stats = automation.getWindowContentFrameStats(w.getId());
+            } catch (RuntimeException e) {
+                continue;
+            }
+            if (stats == null) {
+                continue;
+            }
+            for (int i = stats.getFrameCount() - 1; i >= 0; i--) {
+                long t = stats.getFramePresentedTimeNano(i);
+                if (t != FrameStats.UNDEFINED_TIME_NANO) {
+                    last = Math.max(last, t / 1000);
+                    break;
+                }
+            }
+        }
+        return last;
     }
 
     static List<AccessibilityWindowInfo> windows() {

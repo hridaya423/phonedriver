@@ -331,6 +331,35 @@ pub fn back_button(tree: &RawTree) -> Option<Point> {
         .map(|n| n.bounds.center())
 }
 
+/// A link or button inside a web view that the page names `Back` or `Go back`, arrows aside: a page's own way back,
+/// since a web view on an iOS 26.5 Simulator does not go back from the edge swipe (decision D260).
+pub fn page_back(tree: &RawTree) -> Option<Point> {
+    let in_web_view = |mut i: usize| {
+        while let Some(p) = tree.nodes[i].parent {
+            if tree.nodes[p].role == Role::WebView {
+                return true;
+            }
+            i = p;
+        }
+        false
+    };
+    tree.nodes
+        .iter()
+        .enumerate()
+        .find(|(i, n)| {
+            matches!(n.role, Role::Link | Role::Button)
+                && n.bounds.area() > 0.0
+                && n.label.as_deref().is_some_and(|l| {
+                    let l = l
+                        .trim_matches(|c: char| !c.is_alphanumeric())
+                        .to_lowercase();
+                    l == "back" || l == "go back"
+                })
+                && in_web_view(*i)
+        })
+        .map(|(_, n)| n.bounds.center())
+}
+
 /// How to close the on-screen keyboard.
 #[derive(Debug, Clone, PartialEq)]
 pub enum HidePlan {
@@ -341,6 +370,17 @@ pub enum HidePlan {
     /// Drag the content above the keyboard up: forms that dismiss on drag (Contacts, Settings) hide it. A drag down
     /// would also dismiss a sheet such as Contacts' New Contact, and lose its draft.
     Drag(Gesture),
+}
+
+impl HidePlan {
+    /// The touch that carries the plan out, and its name for the reply.
+    pub fn gesture(self) -> (Gesture, &'static str) {
+        match self {
+            HidePlan::Tap(at) => (phonedriver_core::gesture::tap(at, 1, None), "hide-key"),
+            HidePlan::Done(at) => (phonedriver_core::gesture::tap(at, 1, None), "done"),
+            HidePlan::Drag(g) => (g, "drag"),
+        }
+    }
 }
 
 /// Reads the runner's snapshot, keys included, and plans how to hide the keyboard; `None` when none is shown.
@@ -453,6 +493,31 @@ pub fn has_process(launchctl: &str, bundle: &str) -> bool {
     })
 }
 
+/// Whether a WebKit content process runs for the Simulator `udid`, from the Mac's `ps -axo pid=,ppid=,command=`.
+/// On iOS 26.5 it is the ExtensionKit `WebContentExtension`, a child of that Simulator's `launchd_sim`, and
+/// `launchctl list` inside the Simulator does not list it (decision D258).
+pub fn web_content_in(ps: &str, udid: &str) -> bool {
+    let rows: Vec<(&str, &str, String)> = ps
+        .lines()
+        .filter_map(|l| {
+            let mut words = l.split_whitespace();
+            Some((
+                words.next()?,
+                words.next()?,
+                words.collect::<Vec<_>>().join(" "),
+            ))
+        })
+        .collect();
+    let device = format!("/Devices/{udid}/");
+    let launchd: Vec<&str> = rows
+        .iter()
+        .filter(|(_, _, c)| c.starts_with("launchd_sim") && c.contains(&device))
+        .map(|(pid, _, _)| *pid)
+        .collect();
+    rows.iter()
+        .any(|(_, ppid, c)| launchd.contains(ppid) && c.contains("WebContent"))
+}
+
 /// iOS's interactive pop: a drag from the left edge to past the middle.
 pub fn back_swipe(screen: Size) -> Gesture {
     let y = screen.h / 2.0;
@@ -548,6 +613,19 @@ pub fn devicectl_apps(json: &Value) -> Vec<App> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_web_content_extension_counts_for_the_simulator_whose_launchd_started_it() {
+        let ps = "\
+  101     1 launchd_sim /Users/me/Library/Developer/CoreSimulator/Devices/1C03E52B-3EB8-43B5-A584-1A6891B02A5F/data/var/run/launchd_bootstrap.plist
+  202     1 launchd_sim /Users/me/Library/Developer/CoreSimulator/Devices/0B93C4E1-9EAD-4693-81D4-79A3D6889529/data/var/run/launchd_bootstrap.plist
+  303   101 /Library/Developer/CoreSimulator/Volumes/iOS_23F73/RuntimeRoot/System/Library/ExtensionKit/Extensions/WebContentExtension.app/WebContentExtension
+  404   202 /Library/Developer/CoreSimulator/Volumes/iOS_23F73/RuntimeRoot/System/Library/Frameworks/UIKit.framework/Support/backboardd
+";
+        assert!(web_content_in(ps, "1C03E52B-3EB8-43B5-A584-1A6891B02A5F"));
+        assert!(!web_content_in(ps, "0B93C4E1-9EAD-4693-81D4-79A3D6889529"));
+        assert!(!web_content_in(ps, "6B865035-D417-4801-999C-E0D10119B4C7"));
+    }
 
     #[test]
     fn a_simulator_app_has_a_process_only_with_a_pid_on_its_own_line() {
@@ -1021,6 +1099,28 @@ mod tests {
             gesture_request(&tap)["pointers"][0]["path"],
             json!([{"x": 200.0, "y": 180.0, "t_ms": 0}, {"x": 200.0, "y": 180.0, "t_ms": crate::touch::TAP_HOLD_MS}])
         );
+    }
+
+    #[test]
+    fn a_page_back_link_is_a_link_or_button_named_back_inside_a_web_view() {
+        let reply = json!({"app": {"bundle_id": "x", "pid": 1}, "nodes": [
+            {"p": -1, "cls": "XCUIElementTypeApplication", "b": [0, 0, 402, 874], "f": "vVe"},
+            {"p": 0, "cls": "XCUIElementTypeButton", "text": "Back", "a": ["tap"], "b": [0, 800, 60, 840], "f": "vVe"},
+            {"p": 0, "cls": "XCUIElementTypeWebView", "b": [0, 62, 402, 780], "f": "vVe"},
+            {"p": 2, "cls": "XCUIElementTypeLink", "text": "Details", "a": ["tap"], "b": [16, 100, 80, 120], "f": "vVe"},
+            {"p": 2, "cls": "XCUIElementTypeLink", "text": "\u{2039} Back", "a": ["tap"], "b": [16, 200, 80, 220], "f": "vVe"}
+        ]});
+        assert_eq!(
+            page_back(&raw_tree(&reply, SCREEN).unwrap()),
+            Some(Point { x: 48.0, y: 210.0 })
+        );
+        let none = json!({"app": {"bundle_id": "x", "pid": 1}, "nodes": [
+            {"p": -1, "cls": "XCUIElementTypeApplication", "b": [0, 0, 402, 874], "f": "vVe"},
+            {"p": 0, "cls": "XCUIElementTypeButton", "text": "Back", "a": ["tap"], "b": [0, 800, 60, 840], "f": "vVe"},
+            {"p": 0, "cls": "XCUIElementTypeWebView", "b": [0, 62, 402, 780], "f": "vVe"},
+            {"p": 2, "cls": "XCUIElementTypeLink", "text": "Backpacks", "a": ["tap"], "b": [16, 100, 80, 120], "f": "vVe"}
+        ]});
+        assert_eq!(page_back(&raw_tree(&none, SCREEN).unwrap()), None);
     }
 
     #[test]

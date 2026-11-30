@@ -214,8 +214,17 @@ impl Actor {
         }
     }
 
-    /// A significant change of the screen while teaching: it is read again once it is still.
-    pub(super) fn teach_saw_change(&mut self) {
+    /// A significant change of the screen while teaching: it is read again once it is still. Touches already queued
+    /// are read first, against the screen as it was (decision D291): a busy daemon finds a touch and the change it
+    /// caused waiting side by side, and the touch's path from the glass is the faster of the two.
+    pub(super) async fn teach_saw_change(&mut self) {
+        while let Some(touch) = self
+            .teaching
+            .as_mut()
+            .and_then(|t| t.touches.as_mut()?.try_recv().ok())
+        {
+            self.teach_event(Event::Touch(Some(touch))).await;
+        }
         if let Some(t) = &mut self.teaching {
             t.stale = Some(Instant::now());
         }

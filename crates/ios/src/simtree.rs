@@ -280,10 +280,16 @@ fn middle_empty(nodes: &[Node]) -> bool {
         root[2] * 0.6,
         root[3] * 0.2,
     ];
-    !nodes
-        .iter()
-        .skip(1)
-        .any(|n| n.frame[2] > 0.0 && n.frame[3] > 0.0 && overlaps(n.frame, middle))
+    // A web view whose page WebKit has not put in the tree yet is a bare `Any` over the page (iOS 26.5, D277).
+    let holds_nothing = |i: usize, n: &Node| {
+        [&n.label, &n.value, &n.id]
+            .iter()
+            .all(|v| v.as_deref().is_none_or(str::is_empty))
+            && !nodes.iter().any(|c| c.parent == i as i64)
+    };
+    !nodes.iter().enumerate().skip(1).any(|(i, n)| {
+        n.frame[2] > 0.0 && n.frame[3] > 0.0 && overlaps(n.frame, middle) && !holds_nothing(i, n)
+    })
 }
 
 fn flags(n: &Node, kind: &str, screen: [f64; 4]) -> String {
@@ -837,5 +843,17 @@ mod tests {
         ))
         .unwrap();
         assert!(!t.middle_empty);
+    }
+
+    /// The testbed's web tab read 2.4 s after its page showed: the web view is a bare `Any` over the page, which
+    /// WebKit had not put in the tree yet (decision D277).
+    #[test]
+    fn an_element_that_holds_nothing_leaves_the_middle_empty() {
+        let mut tabs: Vec<Value> = (0..9)
+            .map(|i| node(0, 9, "Tab", [44.0 * i as f64, 740.0, 44.0, 44.0]))
+            .collect();
+        let mut nodes = vec![app(), node(0, 0, "", [0.0, 62.0, 400.0, 670.0])];
+        nodes.append(&mut tabs);
+        assert!(translate(&read("a.b", nodes)).unwrap().middle_empty);
     }
 }
