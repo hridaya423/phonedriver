@@ -6019,3 +6019,10 @@ Open: iOS areas (steps in D264), API 29 (unread).
 - **Red → green**: the sheet test fails with the rule off (`run5/d313-red.log`), 19 of 19 simtree tests pass (`-green.log`).
 - **Live** (`sheetgate.py`, `run5/d313-sheets.jsonl`): `Sheet 0/300/600/1000` 20 each, 80 of 80 replies list the sheet's text and `Close sheet`, none animating, identical to the runner route's; 79 stayed on simio (the first moved for D318's reason). Standing orders: `dismiss:"Not now"` on the sheet 3 of 3 logged, `dismiss:"Drop"` on the alert over it 3 of 3 logged, the alert moved to the runner at once 2 of 2.
 
+## 2026-11-30: `speed-ios` run 5, item 3: D318, accessibility turned on in the running app when a read finds no frame
+
+- **Found** (`ax318.py`, `.context/v2/speed-ios/run5/ax318.jsonl`): a runner's stop sets `AccessibilityEnabled`, `ApplicationAccessibilityEnabled` and `AutomationEnabled` to 0; the writes plus `notifyutil -p com.apple.accessibility.cache.ax` bring a running app's tree in 51 to 184 ms after 684 to 725 ms of commands, 5 of 5; writing false does not take it away (5 of 5), so the stop does not turn it off.
+- **Changed**: `crates/ios/src/device.rs` (`accessibility_commands`, `run_accessibility`, the connect's turn-on kept in `Reads::accessibility`, the no-frame read waits for it or runs it again), test `accessibility_is_turned_on_in_running_apps_only_on_a_simulator`; D318, architecture (simio paragraph), CHANGELOG.
+- **Live**: first call with accessibility off, 10 each (`firstcall.jsonl`): moved 4/10 → 0/10, median 755 → 853 ms (the build before's moved calls 3.7 to 3.8 s); 30 fresh corpus sessions 30 of 30 on simio to the end (`pair-sessions.jsonl`).
+- **Tests**: `phonedriver-ios --lib` 239 passed on the mini; win-pc `--test all` 963 passed on this tree.
+
