@@ -121,6 +121,29 @@ impl Lazy {
         self.cell.try_lock().ok()?.clone()
     }
 
+    /// Sends `req` to the runner once: an input that failed after it was sent may have reached the screen.
+    async fn send(&self, op: Op, req: Value) -> Result<Value> {
+        self.get().await?.client.request(op, req).await
+    }
+
+    /// Sends a read. A Simulator's runner that another process started and left (a `device_live` run) stopped while
+    /// the Simulator stayed booted, and the next call answered `disconnected` (D270): a read that finds the runner
+    /// gone while `still_booted` says the Simulator is there goes once more to a runner found or started again.
+    async fn read<F: Future<Output = bool>>(
+        &self,
+        op: Op,
+        req: Value,
+        still_booted: impl FnOnce() -> F,
+    ) -> Result<Value> {
+        let runner = self.get().await?;
+        let first = runner.client.request(op, req.clone()).await;
+        if !matches!(first, Err(Error::DeviceGone { .. })) || !still_booted().await {
+            return first;
+        }
+        self.forget(&runner).await;
+        self.get().await?.client.request(op, req).await
+    }
+
     /// Drops `dead` unless another call already replaced it, so the next `get` finds or starts a runner again.
     async fn forget(&self, dead: &Arc<Runner>) {
         let mut cell = self.cell.lock().await;
@@ -538,30 +561,21 @@ impl IosDevice {
         }
     }
 
-    /// Asks the runner. A Simulator's runner that another process started and left (a `device_live` run) stopped
-    /// while the Simulator stayed booted, and the next call answered `disconnected` (D270): a request that finds the
-    /// runner gone on a Simulator that is still listed as booted is sent once more to a runner found or started again.
-    /// Inputs are not sent twice: `input` does not retry.
+    /// Asks the runner, once more on a Simulator that is still listed as booted when the runner is gone (D270).
     async fn request(&self, op: Op, req: Value) -> Result<Value> {
-        let runner = self.runner.get().await?;
-        let first = runner.client.request(op, req.clone()).await;
-        if !matches!(first, Err(Error::DeviceGone { .. })) || !matches!(self.host, Host::Simulator)
-        {
-            return first;
-        }
-        let booted = crate::simulator::Simulator::list()
+        self.runner
+            .read(op, req, || async {
+                matches!(self.host, Host::Simulator)
+                    && crate::simulator::Simulator::list()
+                        .await
+                        .is_ok_and(|all| all.iter().any(|s| s.udid == self.udid))
+            })
             .await
-            .is_ok_and(|all| all.iter().any(|s| s.udid == self.udid));
-        if !booted {
-            return first;
-        }
-        self.runner.forget(&runner).await;
-        self.runner.get().await?.client.request(op, req).await
     }
 
     async fn input(&self, op: Op, req: Value) -> Result<Value> {
         let _busy = Busy::new(&self.activity);
-        self.runner.get().await?.client.request(op, req).await
+        self.runner.send(op, req).await
     }
 
     /// Whether a notification banner covers where the path starts, or the runner could not say. The runner waits for
@@ -1547,6 +1561,78 @@ fn names_a_mac_file(url: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    mod lost_runner {
+        use super::*;
+        use crate::runner::{Token, fake};
+
+        async fn lazy(udid: &str) -> (Lazy, Token, tempfile::TempDir) {
+            let home = tempfile::tempdir().unwrap();
+            let token = Token::generate().unwrap();
+            token.keep(home.path(), udid).unwrap();
+            (Lazy::waiting(udid, home.path()), token, home)
+        }
+
+        fn gone(r: &Result<Value>) -> bool {
+            matches!(r, Err(Error::DeviceGone { .. }))
+        }
+
+        #[tokio::test]
+        async fn a_read_after_the_runner_stopped_goes_to_the_new_runner_and_answers() {
+            let (lazy, token, _home) = lazy("LOST-READ").await;
+            let _first = fake::runner(&token, "LOST-READ", "first", Some(1)).await;
+            let read = || json!({"op": "snapshot"});
+            let r = lazy
+                .read(Op::Tree, read(), || async { true })
+                .await
+                .unwrap();
+            assert_eq!(r["from"], "first");
+            let mut second = fake::runner(&token, "LOST-READ", "second", None).await;
+            let r = lazy
+                .read(Op::Tree, read(), || async { true })
+                .await
+                .unwrap();
+            assert_eq!(r["from"], "second");
+            assert_eq!(second.recv().await.unwrap()["op"], "snapshot");
+        }
+
+        #[tokio::test]
+        async fn an_input_is_sent_once_whatever_fails_after_it() {
+            let (lazy, token, _home) = lazy("LOST-INPUT").await;
+            let mut first = fake::runner(&token, "LOST-INPUT", "first", Some(0)).await;
+            let mut second = fake::runner(&token, "LOST-INPUT", "second", None).await;
+            let r = lazy
+                .send(Op::Gesture, json!({"op": "tap", "x": 10, "y": 10}))
+                .await;
+            assert!(gone(&r), "{r:?}");
+            assert_eq!(first.recv().await.unwrap()["op"], "tap");
+            assert!(
+                first.recv().await.is_none(),
+                "the first runner got the tap twice"
+            );
+            assert!(
+                second.try_recv().is_err(),
+                "the tap went to a second runner"
+            );
+        }
+
+        #[tokio::test]
+        async fn a_simulator_that_is_shut_down_answers_disconnected_at_once() {
+            let (lazy, token, _home) = lazy("LOST-SHUT").await;
+            let _first = fake::runner(&token, "LOST-SHUT", "first", Some(0)).await;
+            let mut second = fake::runner(&token, "LOST-SHUT", "second", None).await;
+            let t = Instant::now();
+            let r = lazy
+                .read(Op::Tree, json!({"op": "snapshot"}), || async { false })
+                .await;
+            assert!(gone(&r), "{r:?}");
+            assert!(t.elapsed() < Duration::from_secs(1), "{:?}", t.elapsed());
+            assert!(
+                second.try_recv().is_err(),
+                "the read went to a second runner"
+            );
+        }
+    }
 
     #[test]
     fn a_file_link_names_a_mac_file_in_any_case_and_a_web_link_does_not() {

@@ -5447,3 +5447,10 @@ One sitting on the mini, load 1.6 at the start and 2.6 at the end, no other buil
 - **Red → green** (win-pc, `run-deadtaps-j1-red.log`): `deadtaps::a_change_wholly_inside_the_status_bar_is_not_the_taps` failed (`changed: true`) and passes; `deadtaps:: nochange::` 28 passed; `--lib stop:: scope:: commands::tests` 46 passed.
 - **Live** (mini, load 1.8 to 3.4, no other build): dropped touches 6 runs of 20 (`gate-dropped3.sh`, `r6-dropped-{1..6}.log`): 0 crediting in each, 16 `no change` and 4 `before`, the hint at tap 3 in each; `sheets2.py 10`: every sheet, panel and quiet kind 0 missed of 10; `loop-taps.sh`: 40 of 40 clicks, `no element changed · animating`.
 - **Medians of 20** D270 → now: `Nothing` 1,463 → 1,378 ms; `Quiet nothing` 1,504 → 1,393 ms (`no change after 1260ms`); blank 631 → 625 ms.
+
+## 2026-11-30: `deadtaps` round 6, item 2: tests of the runner retry (D277)
+
+- **Changed**: the retry moved into `Lazy::read` (with `still_booted` passed in) and `Lazy::send`; `runner::fake::runner` is a runner on a free runner port that proves the home's kept token, so `Runner::start` reuses it without `xcodebuild`.
+- **Tests** (win-pc): `lost_runner::` 3 passed. Each fails against its bug: no retry (`DeviceGone` from the read), a retry that ignores `still_booted` (the read went to the second runner), `send` that retries (the tap reached the second runner).
+- **Left to the live reproducer**: `bench/experiments/runner-lost.sh <udid> [rounds]` stops the runner's `xcodebuild` by its pid and reads again.
+- **Rule followed**: nothing killed by image name; my run on the mini was stopped by its pids (53382, 53386) from its own process chain.
