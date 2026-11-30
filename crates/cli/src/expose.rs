@@ -21,7 +21,7 @@ const OWN: [&str; 3] = ["from", "any_build", "screen"];
 const NAMED_STEPS: usize = 4;
 
 /// A step in a description is cut at this many characters: a typed sentence is not what a model chooses by.
-const STEP_CHARS: usize = 40;
+const STEP_CHARS: usize = 50;
 
 /// A tool name, as the MCP specification and the clients that check it allow.
 const NAME_CHARS: usize = 64;
@@ -118,8 +118,9 @@ pub fn read(folder: &Path, app: &str) -> Result<Vec<Run>, String> {
     Ok(runs)
 }
 
-/// `phonedriver expose <app>`: the MCP server on stdio, with the runs of `app` in the working directory.
-pub fn run(device: Option<String>, app: &str) -> ExitCode {
+/// `phonedriver expose <app>`: the MCP server on stdio, with the runs of `app` in the working directory; with
+/// `list`, the tools as a person reads them.
+pub fn run(device: Option<String>, app: &str, list: bool) -> ExitCode {
     let folder = match std::env::current_dir() {
         Ok(f) => f,
         Err(e) => {
@@ -128,6 +129,10 @@ pub fn run(device: Option<String>, app: &str) -> ExitCode {
         }
     };
     match read(&folder, app) {
+        Ok(runs) if list => {
+            print!("{}", listing(app, &runs));
+            ExitCode::SUCCESS
+        }
         Ok(runs) => crate::mcp::serve(device, Some((folder, app.to_string(), runs))),
         Err(why) => {
             eprintln!("error: {why}");
@@ -422,6 +427,27 @@ impl Run {
         }
         Failure::Rpc(e)
     }
+}
+
+/// The tools as `--list` prints them: each with its arguments, the examples, its description and its file.
+fn listing(app: &str, runs: &[Run]) -> String {
+    let mut out = format!(
+        "{} from {}/{app}, beside phonedriver's own tools:\n",
+        plural(runs.len() as u64, "tool"),
+        paths::DIR
+    );
+    for run in runs {
+        let names: Vec<&str> = run.blanks.iter().map(|b| b.name.as_str()).collect();
+        out.push_str(&format!("\n{}({})\n", run.name, names.join(", ")));
+        for b in &run.blanks {
+            match &b.example {
+                Some(e) => out.push_str(&format!("  {}: like {e:?}\n", b.name)),
+                None => out.push_str(&format!("  {}\n", b.name)),
+            }
+        }
+        out.push_str(&format!("  {}\n  {}\n", run.description, run.shown));
+    }
+    out
 }
 
 /// What the server's instructions say of the runs, in place of the saved paths of D131.

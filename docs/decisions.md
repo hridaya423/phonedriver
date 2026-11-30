@@ -4647,3 +4647,35 @@ The corpus, 3 rounds of each build on one daemon of its own (`run-speed-ios-d300
 **What did change: a picker wheel.** `scroll down --within "Date wheel"` on the testbed's pickers turned January to March, April or June before (the wheel coasted) and to May or June now. The reply's month was the wheel's month 1.5 s later in 0 of 9 before and 5 of 9 now: in the other four this build replied `May` and the wheel came to rest on `June` after the reply.
 
 **Limits.** Simulator only; a physical iPhone's touches (`touch::schedule` over CoreDevice) were not measured and are unchanged. A wheel can still move on one row after the reply. `pull`, the drag with which a `tap` or `fill` looks along a list for a target that is not on screen (`look_for`), still goes through simio as a gesture and was not measured; it holds before its lift as a scroll does, so it likely coasts the same way. The testbed has no carousel, horizontal list or pull to refresh; the home screen's pages stood for paging, and none of those uses `scroll` for its own gesture.
+
+
+## D305. `expose` serves an app's saved runs as tools named after their files (2026-11-30)
+
+**Problem.** D131 lets an agent take a saved path in one `launch` call, but the path is found only in a sentence of the server's instructions, its blanks are a `vars` object the lean list hides and that names no example, and an MCP client cannot tell a model "this app can book a ride from A to B" as a tool it picks from a list.
+
+**Choice.** `phonedriver expose <app id>` reads `paths/<app id>/*.steps` in the folder it starts in, the folder D118 made the declaration; no manifest and no new line in the format. Plain `.steps` files elsewhere are not tools: they belong to no app, and `paths/` is where a run already says which app it is for. Each file is a tool: its name is the file's stem with `-`, `.` and spaces as `_`, letters, digits and `_` only, not starting with a digit, at most 64 characters. Its arguments are the file's blanks (`variables::fill` with no values), each a required string, the blank's example as the argument's description (`like "Milk"`), plus `screen`; `from` and `any_build` are taken and named in the replies that need them, as `replay`'s are hidden by the lean list. The description is built from the steps, since the format has no comment line: the step count, up to four steps as `replay` names them with each blank as `<name>` (first two, `…`, last when there are more), the landmark as `→ "Milk"`, and the variables its secret steps read. The server's instructions name the tools in place of D131's sentence on saved paths. Refused before the server starts, naming the file: no runs (with the `save` command), a name that is no identifier, a name an ordinary tool or another file has, a blank named like `from`, `any_build` or `screen`, a secret step with no variable or one outside `PHONEDRIVER_SECRET_`, a line that is not JSON. `--list` prints each tool as a person reads it and exits.
+
+**Why the file name.** A person sees the file and the agent sees the tool; one name for both means a tool can be found, renamed and deleted with the file manager, as D118 wanted for paths.
+
+**Rejected.** A first-line comment for the description: a new format element that every older version's `replay` would refuse as a step. Any `.steps` file in the folder: they have no app, so a server per app would show runs of other apps.
+
+**Evidence.** `--test all expose::` (tool list, refusals, `--list`), red against stubs (10 failed), green on win-pc.
+
+## D306. An exposed run answers in one line, and a run that drifted says how to go on with `from` (2026-11-30)
+
+**Choice.** A call replays its file through `Verb::Replay` in JSON and answers `arrived at "Wi-Fi" · 2 steps in 0.4 s` (37 characters on the fake device), `, N typed texts verified` when any, `(run <id>)` when the file uses `{{run}}`; a run with no landmark ends `ran N steps in T s; last: <step>`. `screen: true` adds the screen. A run that stops answers with the replay's own failure (step N of M and why, the steps that ran, the screen now) and a hint of its own: `Finish step N by hand with the tools here, then call <tool> with from: N+1 for the K steps left.`, or that nothing is left when the last step failed. A run saved on another build stops before step 1 and names both builds, with `call <tool> with any_build: true`. The ordinary tools are in the same server so the next call can be the step by hand.
+
+**The list.** The ordinary list is 7,409 characters, unchanged and still under its test's 7,410; two exposed tools added 386 characters on the fake device, about 190 a tool. That is not heavy next to the ordinary list, so there is no `--only`: drift needs the ordinary tools in the next call.
+
+**Evidence.** `expose::a_call_replays_the_run_with_its_arguments_and_answers_in_one_short_line`, `a_run_that_drifts_names_the_step_shows_the_screen_and_goes_on_with_from`, `a_run_that_does_not_arrive_says_nothing_is_left`, `a_run_saved_on_another_build_stops_before_step_1_unless_any_build`.
+
+## D307. An exposed run reads its secrets where the server runs, checks them first, and is asked about as a batch is (2026-11-30)
+
+**Secrets.** A step that types a secret reads the variable it names from the server's environment, as `replay` has since D98; no argument carries one, and the variable's name is in the description. A call checks every variable its steps from `from` on read before the first step, and one that is unset or empty fails with its name and `nothing ran`. A plain `replay` stops at that step after the steps before it ran. Missing blanks are refused the same way, with their examples.
+
+**The guard.** MCP `replay` and `launch` with a path go through `run_with_orders`, so a guarded tap stops them with the guard's refusal and is never asked. An exposed run is asked as a `batch` is: `guarded_batch`'s loop is now `guarded_steps`, shared by both, and on Allow the run goes on from the step the replay's refusal names. Because a replay sends each step as its own `act` with the call's approval, the approved step is replayed alone (`Verb::Replay` with `until`, not a CLI flag) and the steps after it run without the approval, so an Allow covers that tap and no later one of the same label. Allow for the session covers its category as everywhere.
+
+**Evidence.** `guard::{legacy,mrtr}::*exposed_run*` (allow, decline, an approval covering only its step, a client that cannot ask). `guard_property` generates exposed runs in all three checks (`PROPTEST_CASES=60`, 16 passed); a break that sent the later steps with the approval failed both properties (`device saw [Tap(Place), Tap(Place)] the promise says [Tap(Place)]`). `secret_property::an_exposed_runs_secret_reaches_no_reply_error_or_file_and_plain_text_no_password_field` drives the real `phonedriver expose` binary with the variable set: 256 cases passed, a break that quoted the value in the reply failed it.
+
+**Limits.** Tested on the fake device only until the live runs of D308. The approval key binds an answer to the call's arguments, as for `batch`.
+

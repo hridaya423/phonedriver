@@ -5902,3 +5902,9 @@ One sitting on the mini, load 1.7 to 4.0, no other `cargo` or `rustc` at any ste
 - **Red** (win-pc, stubs): `--test all -- expose:: guard::…exposed…` 10 failed. **Green**: `--test all -- expose:: guard:: replay:: mcp:: teach:: dev:: secret_property::` 248 passed; `--lib` 275 passed; `cargo clippy -p phonedriver --all-targets -D warnings` exit 0.
 - **Sizes**: the ordinary list 7,409 characters (budget test untouched); two exposed tools 386; a success reply 37 characters (`arrived at "Wi-Fi" · 2 steps in 0.4 s`).
 - **verify-secrets**: new property over the real `expose` binary, 256 cases passed, a break failed it; `PROPTEST_CASES=3000 secret_property::a_secret` passed. **verify-approval-guard**: runs added to both properties, `PROPTEST_CASES=60` 16 passed, a break failed both.
+
+## 2026-11-30: `expose` task 3, `--list` and the docs (D305 to D307)
+
+- **Changed**: `phonedriver expose <app> --list` prints each tool (name and arguments, each example, the description, the file) and exits without a device; no runs exits 2 with the `save` command. Reference "An app's saved runs as tools (experimental)", changelog line, architecture 10.2, D305 to D307. A step in a description is cut at 50 characters (40 cut `into "Field"` off a secret step).
+- **Red** (win-pc): `expose::list_prints_each_tool_with_its_arguments_examples_description_and_file` failed, `unexpected argument '--list'`. **Green**: `--test all -- expose:: cli:: dx::` 47 passed, `--lib` 275 passed.
+- **Not done**: the reference's `add_item` listing and drift reply are written to the shape the tests check, not copied from a live run; task 4 replaces them with the emulator's.

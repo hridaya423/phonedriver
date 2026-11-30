@@ -927,6 +927,9 @@ pub(crate) enum Verb {
     Expose {
         /// The app's id, as its folder under `paths/` is named.
         app: String,
+        /// Print the tools, their arguments and the files they come from, and exit.
+        #[arg(long)]
+        list: bool,
     },
     /// Print SKILL.md, the instructions an agent reads before it uses phonedriver.
     Skill,
@@ -1000,7 +1003,7 @@ pub fn run(cli: Cli) -> ExitCode {
         #[cfg(feature = "android")]
         Verb::Untether => crate::wireless::untether(cli.device.as_deref()),
         Verb::Mcp => crate::mcp::run(cli.device),
-        Verb::Expose { app } => crate::expose::run(cli.device, &app),
+        Verb::Expose { app, list } => crate::expose::run(cli.device, &app, list),
         Verb::Live { port } => crate::live::run(port),
         Verb::Compare {
             before,

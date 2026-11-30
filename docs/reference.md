@@ -949,6 +949,54 @@ $ PHONEDRIVER_SECRET_1=hunter2-test phonedriver replay login.steps
 
 The line in the file is `{"method":"act","params":{"action":{"kind":"type","secret":true,"secret_env":"PHONEDRIVER_SECRET_1","into":{...}}}}`. `replay` reads the variable from the environment of the process that runs it (the `phonedriver` command, or for MCP the MCP server, so set it in the server's `env`, never in a tool argument), and types it as a secret: masked in replies and traces, never in an error, a log or a file (D70). The name may be changed in the file, but it must begin `PHONEDRIVER_SECRET_`, so an edited file cannot make a replay type another variable of the process. The daemon types a replayed secret only into a field it sees as a password or one-time code field, and refuses the step before typing otherwise; `PHONEDRIVER_REPLAY_SECRET_ANY_FIELD=1` where the replay runs allows any field (D105). When the variable is not set (or is empty) the replay stops at that step as before, and the hint names it. A file saved by an earlier version, whose secret step has no variable, still stops there for you to type it. Other typed text is in the file.
 
+#### An app's saved runs as tools (experimental)
+
+`phonedriver expose <app id>` is the MCP server of `phonedriver mcp` with one more tool for each run saved under `paths/<app id>/` in the folder it starts in. A run that takes an agent ten calls by hand is one call, with its blanks as named arguments:
+
+```console
+$ phonedriver expose dev.phonedriver.testbed --list
+3 tools from paths/dev.phonedriver.testbed, beside phonedriver's own tools:
+
+add_item(title)
+  title: like "Milk"
+  4 steps: launch dev.phonedriver.testbed, tap "List", type "<title>" into "New item", tap "Add" → "Milk"
+  paths/dev.phonedriver.testbed/add-item.steps
+...
+```
+
+Wire it in place of `phonedriver mcp`, since it carries every ordinary tool too. Claude Code, from the folder that holds `paths/`:
+
+```console
+claude mcp add testbed -- phonedriver expose dev.phonedriver.testbed
+```
+
+Any other host: `{"command": "phonedriver", "args": ["expose", "dev.phonedriver.testbed"], "cwd": "/path/to/project"}`, or start the host in the project folder where it has no `cwd`.
+
+The tools come from the files and nothing else: a tool is named after its file (`sign-up.steps` is `sign_up`), each blank (`{{title:Milk}}`) is a required string argument whose description is its example, and the description is one line built from the steps, where the run arrives, and the variable each secret step reads. `--list` prints them and exits. A folder that cannot be tools is refused before the server starts, naming the file and why: no saved runs (with the `save` command that makes one), a name that is not letters, digits and `_` or starts with a digit, a name an ordinary tool or another file already has, a blank named `from`, `any_build` or `screen`, or a secret step whose variable does not begin `PHONEDRIVER_SECRET_`.
+
+A call replays the file with its arguments as the blanks, as `replay` does: the build check, the screen check before each step, typed text verified, the landmark. It answers in one line:
+
+```
+arrived at "Milk" · 4 steps in 3.1 s, 1 typed text verified
+```
+
+`screen: true` adds the whole screen. A run with no landmark ends `ran 4 steps in 3.1 s; last: tap "Add"`.
+
+When the app has drifted, the reply is the step that failed and why, the steps that ran, the screen now, and the way on:
+
+```
+error: step 3 of 4 (tap "List") failed: no element matches "List"
+1. restarted Testbed
+2. tapped "Lists"
+screen now:
+...
+hint: Finish step 3 by hand with the tools here, then call add_item with from: 4 for the 1 step left.
+```
+
+The agent does that step with `tap` and calls the same tool with `from: 4`. When the last step failed, the hint says nothing is left. A run saved on another build stops before step 1, names both builds, and says to call again with `any_build: true`.
+
+A secret is never an argument. A step that types one reads its variable (`PHONEDRIVER_SECRET_1`) from the server's environment, as `replay` does, so set it in the server's `env`. A call checks every variable its steps need before the first step, and one that is not set fails with its name and runs nothing. A tap the approval guard asks about (D27) is asked through this server as through `phonedriver mcp`: an Allow runs that step alone, the run goes on from it, and the approval covers no other tap. Decisions D305 to D307.
+
 #### Back on the screen you are editing
 
 `phonedriver dev <app file> --path <name>` installs each build of an app, goes down one of its paths, and prints what changed on the screen the path arrives on:

@@ -591,3 +591,52 @@ fn expose_with_no_saved_runs_says_how_to_save_one_and_exits_non_zero() {
         "{shown}"
     );
 }
+
+/// `--list` prints the tools as a person reads them and exits, without a device.
+#[test]
+fn list_prints_each_tool_with_its_arguments_examples_description_and_file() {
+    let folder = folder_with(&[
+        (
+            "find-row.steps",
+            steps(&[
+                &TAP_NETWORK.replace("\"Network\"}", "\"{{row:Network}}\"}"),
+                &WIFI_LANDMARK.replace("Wi-Fi", "{{title}}"),
+            ]),
+        ),
+        (
+            "login.steps",
+            steps(&[
+                r#"{"method":"act","params":{"action":{"kind":"type","secret":true,"secret_env":"PHONEDRIVER_SECRET_1","into":{"text":"Field"}}}}"#,
+            ]),
+        ),
+    ]);
+    let home = tempfile::tempdir().unwrap();
+    let mut c = expose_command(folder.path(), home.path(), &home.path().join("none"), &[]);
+    let out = c.arg("--list").output().unwrap();
+    let shown = String::from_utf8_lossy(&out.stdout).to_string();
+    assert!(
+        out.status.success(),
+        "{shown}{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    for line in [
+        "find_row(row, title)",
+        "  row: like \"Network\"",
+        "  2 steps: tap \"<row>\" → \"<title>\"",
+        "  paths/com.example/find-row.steps",
+        "login()",
+        "PHONEDRIVER_SECRET_1",
+    ] {
+        assert!(shown.contains(line), "{line:?} in\n{shown}");
+    }
+    eprintln!("{shown}");
+
+    let empty = tempfile::tempdir().unwrap();
+    let mut c = expose_command(empty.path(), home.path(), &home.path().join("none"), &[]);
+    let out = c.arg("--list").output().unwrap();
+    assert!(!out.status.success());
+    assert!(
+        String::from_utf8_lossy(&out.stderr)
+            .contains("phonedriver save paths/com.example/<name>.steps")
+    );
+}
