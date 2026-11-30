@@ -53,6 +53,7 @@ pub struct AndroidDevice {
     _launched: std::sync::Arc<Launched>,
     settings: tokio::sync::OnceCell<std::sync::Arc<SettingsIndex>>,
     net: devtools::Follower,
+    zones: crate::zones::Zones,
 }
 
 impl AndroidDevice {
@@ -103,6 +104,7 @@ impl AndroidDevice {
             density,
             control: Control::new(id, control, density, events.clone()),
             video,
+            zones: crate::zones::Zones::default(),
             events,
             log,
             _launched: launched,
@@ -371,6 +373,26 @@ impl Device for AndroidDevice {
 
     fn events(&self) -> broadcast::Receiver<DeviceEvent> {
         self.events.subscribe()
+    }
+
+    async fn gesture_zones(&self) -> Vec<Rect> {
+        if self.hidden_display.is_some() {
+            return Vec::new();
+        }
+        let key = self
+            .simple(Op::Gesture, json!({"op": "navigation"}))
+            .await
+            .ok()
+            .map(|v| v.to_string());
+        let read = async {
+            let out = self
+                .adb
+                .shell(&self.serial, "dumpsys window displays")
+                .await
+                .ok()?;
+            Some(out.stdout_text())
+        };
+        self.zones.get(key, read, self.density).await
     }
 
     async fn gesture(&self, g: Gesture) -> Result<()> {

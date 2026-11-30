@@ -1,7 +1,4 @@
-#[cfg(any(target_os = "macos", windows))]
-use std::time::Instant;
-
-use phonedriver::ocr::recognize;
+use phonedriver::ocr::{engine_scale, recognize};
 use phonedriver_core::geometry::Size;
 
 const ANDROID: &str = concat!(
@@ -13,12 +10,6 @@ const IOS: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../../testbeds/ios/screenshots/"
 );
-
-// GitHub's macOS runners are virtual machines: there Vision took 580 ms a frame and read "b0" as "bo" (CI run 42889844605).
-#[cfg(any(target_os = "macos", windows))]
-fn hosted_runner() -> bool {
-    std::env::var_os("GITHUB_ACTIONS").is_some()
-}
 
 /// True on a Linux host with no `tesseract` to run, after checking that `recognize` says which package to install.
 fn no_engine() -> bool {
@@ -253,30 +244,24 @@ fn boxes_are_in_points_with_the_origin_at_the_top_left() {
     );
 }
 
-#[cfg(any(target_os = "macos", windows))]
+/// A read's cost is set by how many pixels the engine is given, which the load on the machine does not change. The
+/// time itself is for `phonedriver-bench ocr` to measure: as a test with a 120 ms limit it failed whenever other
+/// builds shared the machine (30 of 30 runs at a median of 366 ms with 30 copies and 28 busy threads on win-pc).
 #[test]
-fn a_frame_of_412_by_915_takes_under_120_ms_at_the_median() {
-    if hosted_runner() {
-        return;
+fn a_frame_reaches_the_engine_enlarged_as_its_engine_reads_best_and_no_more() {
+    let screen = Size { w: 411.0, h: 923.0 };
+    let scale = |w, h| engine_scale((w, h), screen);
+    if cfg!(windows) {
+        assert_eq!(
+            (scale(411, 923), scale(1080, 2424), scale(6000, 6000)),
+            (2, 2, 1)
+        );
+    } else {
+        assert_eq!(
+            (scale(411, 923), scale(617, 1385), scale(1080, 2424)),
+            (3, 2, 1)
+        );
     }
-    let png = read(&format!("{ANDROID}testbed_taps.png"));
-    let size = Size { w: 411.0, h: 923.0 };
-    for _ in 0..3 {
-        recognize(&png, size).unwrap();
-    }
-    let mut ms: Vec<f64> = (0..30)
-        .map(|_| {
-            let t = Instant::now();
-            recognize(&png, size).unwrap();
-            t.elapsed().as_secs_f64() * 1000.0
-        })
-        .collect();
-    ms.sort_by(f64::total_cmp);
-    eprintln!(
-        "p50 {:.1} ms, min {:.1}, max {:.1}, 30 runs",
-        ms[15], ms[0], ms[29]
-    );
-    assert!(ms[15] < 120.0, "p50 {:.1} ms", ms[15]);
 }
 
 #[test]

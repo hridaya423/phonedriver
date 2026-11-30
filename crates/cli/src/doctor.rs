@@ -1596,6 +1596,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "android")]
     #[test]
     #[cfg(feature = "android")]
     fn a_physical_android_phone_is_told_that_its_volume_keys_stop_the_agent() {

@@ -438,7 +438,7 @@ pub enum Error {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         screen: Option<String>,
     },
-    #[error("no element matches \"{query}\"")]
+    #[error("{}", not_found(query))]
     NotFound {
         query: String,
         similar: Vec<ElementLine>,
@@ -620,6 +620,17 @@ pub fn can_be_started(off: &[DeviceSummary]) -> String {
     }
 }
 
+/// `#share` is both an id and a text (decision D244), so a miss names both readings (D259).
+fn not_found(query: &str) -> String {
+    match query
+        .strip_prefix('#')
+        .filter(|id| !id.is_empty() && !id.contains(char::is_whitespace))
+    {
+        Some(id) => format!("no element has the id \"{id}\", and no text \"{query}\" is on screen"),
+        None => format!("no element matches \"{query}\""),
+    }
+}
+
 /// The refusal's message: what the tap is, and the screen text that says what it commits.
 pub fn needs_approval(
     label: &str,
@@ -797,7 +808,18 @@ impl Error {
                 } else {
                     " and back without finding it."
                 };
-                format!("Scrolled {}{back}{next}", looked.join(" and "))
+                let (off, scrolled): (Vec<&str>, Vec<&str>) = looked
+                    .iter()
+                    .map(String::as_str)
+                    .partition(|l| l.starts_with("not "));
+                let mut said = match scrolled.as_slice() {
+                    [] => String::new(),
+                    s => format!("Scrolled {}{back}", s.join(" and ")),
+                };
+                for o in off {
+                    said = format!("{said} Did not drag {}.", &o[4..]);
+                }
+                format!("{}{next}", said.trim_start())
             }
             Error::NotFound { similar, .. } if !similar.is_empty() => {
                 format!("Use one of these instead: {}", similar.join("; "))

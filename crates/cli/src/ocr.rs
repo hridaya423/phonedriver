@@ -13,6 +13,14 @@ use phonedriver_core::error::Op;
 use phonedriver_core::geometry::Size;
 use phonedriver_core::ocr::TextBox;
 
+/// How many times larger each side of a screenshot `pixels` large is handed to Vision or Tesseract: about three pixels
+/// a point, and a screenshot that has that many already as it came. The time a read takes grows with the pixels it is given, so
+/// this is what a frame costs (`phonedriver-bench ocr` measures it).
+#[cfg(not(windows))]
+pub fn engine_scale(pixels: (u32, u32), screen: Size) -> u32 {
+    ((3.0 * screen.w / pixels.0.max(1) as f32).round() as u32).clamp(1, 3)
+}
+
 /// Recognizes text in `png`, a screenshot of a screen `screen` points large, at Vision's Fast level.
 ///
 /// With the picture enlarged to about three pixels a point, the Fast level reads all 30 strings of the testbed's taps
@@ -42,8 +50,11 @@ pub fn recognize(png: &[u8], screen: Size) -> Result<Vec<TextBox>, Error> {
         request.setRecognitionLevel(VNRequestTextRecognitionLevel::Fast);
         let data = NSData::with_bytes(png);
         let image = unsafe { CIImage::imageWithData(&data) }.ok_or(UNREADABLE)?;
-        let across = unsafe { image.extent() }.size.width.max(1.0);
-        let enlarge = (3.0 * f64::from(screen.w) / across).round().clamp(1.0, 3.0);
+        let size = unsafe { image.extent() }.size;
+        let enlarge = f64::from(engine_scale(
+            (size.width as u32, size.height as u32),
+            screen,
+        ));
         let image = unsafe {
             image.imageByApplyingTransform(CGAffineTransform {
                 a: enlarge,
@@ -90,6 +101,18 @@ pub fn recognize(png: &[u8], screen: Size) -> Result<Vec<TextBox>, Error> {
     })
 }
 
+/// How many times larger each side of a screenshot `pixels` large is handed to the engine Windows ships: twice, while
+/// the larger side stays within what the engine takes. Measured on the testbed's taps tab at one pixel per point (24
+/// two-character button labels and 6 words): 20 strings read as they are, 25 enlarged twice, 22 enlarged three
+/// times, in 37 ms and 71 ms a frame. The time a read takes grows with the pixels it is given, so this is what a
+/// frame costs (`phonedriver-bench ocr` measures it).
+#[cfg(windows)]
+pub fn engine_scale(pixels: (u32, u32), _screen: Size) -> u32 {
+    const ENLARGE: u32 = 2;
+    let largest = windows::Media::Ocr::OcrEngine::MaxImageDimension().unwrap_or(0);
+    (largest / pixels.0.max(pixels.1).max(1)).clamp(1, ENLARGE)
+}
+
 /// Recognizes text in `png`, a screenshot of a screen `screen` points large, one box for each line Windows finds.
 /// The engine reads the languages of the user's Windows profile and gives no confidence, so every box says 1.
 #[cfg(windows)]
@@ -102,9 +125,6 @@ pub fn recognize(png: &[u8], screen: Size) -> Result<Vec<TextBox>, Error> {
     use windows::Media::Ocr::OcrEngine;
     use windows::Storage::Streams::{DataWriter, InMemoryRandomAccessStream};
 
-    /// Measured on the testbed's taps tab at one pixel per point (24 two-character button labels and 6 words):
-    /// 20 strings read as they are, 25 enlarged twice, 22 enlarged three times, in 37 ms and 71 ms a frame.
-    const ENLARGE: u32 = 2;
     let engine = OcrEngine::TryCreateFromUserProfileLanguages().map_err(|_| Error::Unsupported {
         op: Op::Ocr,
         reason: "Windows has no text recognition for this account's languages; add a language with OCR in Settings, Time & language",
@@ -118,7 +138,7 @@ pub fn recognize(png: &[u8], screen: Size) -> Result<Vec<TextBox>, Error> {
         stream.Seek(0)?;
         let decoder = BitmapDecoder::CreateAsync(&stream)?.join()?;
         let (w, h) = (decoder.PixelWidth()?, decoder.PixelHeight()?);
-        let enlarge = (OcrEngine::MaxImageDimension()? / w.max(h).max(1)).clamp(1, ENLARGE);
+        let enlarge = engine_scale((w, h), screen);
         let transform = BitmapTransform::new()?;
         transform.SetScaledWidth(w * enlarge)?;
         transform.SetScaledHeight(h * enlarge)?;
@@ -186,7 +206,7 @@ pub fn recognize(png: &[u8], screen: Size) -> Result<Vec<TextBox>, Error> {
         reason: "Tesseract could not read this screenshot",
     };
     let (gray, w, h) = gray(png).ok_or(UNREADABLE)?;
-    let enlarge = ((3.0 * screen.w / w as f32).round() as usize).clamp(1, 3);
+    let enlarge = engine_scale((w as u32, h as u32), screen) as usize;
     let (page, w, h) = (enlarged(&gray, w, h, enlarge), w * enlarge, h * enlarge);
     let per_point = w as f32 / screen.w;
     let page = text_on_white(&page, w, h, (16.0 * per_point) as usize);

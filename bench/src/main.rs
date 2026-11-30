@@ -7,6 +7,10 @@
 //!
 //! `phonedriver-bench scenario ...` runs scenario files on either platform (see `scenario.rs`);
 //! `phonedriver-bench ios ...` is the iOS Simulator benchmark (see `ios.rs`).
+//!
+//! `phonedriver-bench ocr <png> <width>x<height> [runs]` times the text recognition of one screenshot of a screen that
+//! many points large, and exits 1 when the median is 120 ms or more. Run it on a quiet machine: the same check as a
+//! test failed whenever builds shared the machine.
 
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -194,6 +198,64 @@ async fn start_daemon(
 mod ios;
 mod scenario;
 
+fn ocr(args: &[String]) -> i32 {
+    use phonedriver::ocr::{engine_scale, recognize};
+    use phonedriver_core::geometry::Size;
+    let size = args.get(1).and_then(|s| {
+        let (w, h) = s.split_once('x')?;
+        Some(Size {
+            w: w.parse().ok()?,
+            h: h.parse().ok()?,
+        })
+    });
+    let (Some(png), Some(screen)) = (args.first(), size) else {
+        eprintln!("usage: phonedriver-bench ocr <png> <width>x<height> [runs]");
+        return 2;
+    };
+    let runs: usize = args
+        .get(2)
+        .and_then(|r| r.parse().ok())
+        .unwrap_or(30)
+        .max(1);
+    let bytes = match std::fs::read(png) {
+        Ok(b) => b,
+        Err(e) => {
+            eprintln!("error: {png}: {e}");
+            return 2;
+        }
+    };
+    let time = || {
+        let t = Instant::now();
+        recognize(&bytes, screen).map(|_| t.elapsed().as_secs_f64() * 1000.0)
+    };
+    let mut ms = Vec::with_capacity(runs);
+    for i in 0..runs + 3 {
+        match time() {
+            Ok(t) if i >= 3 => ms.push(t),
+            Ok(_) => {}
+            Err(e) => {
+                eprintln!("error: {e}");
+                return 1;
+            }
+        }
+    }
+    ms.sort_by(f64::total_cmp);
+    let pixels = png_size(&bytes).unwrap_or((screen.w as u32, screen.h as u32));
+    let p50 = ms[runs / 2];
+    println!(
+        "p50 {p50:.1} ms, min {:.1}, max {:.1}, {runs} runs, enlarged {}x, budget 120 ms",
+        ms[0],
+        ms[runs - 1],
+        engine_scale(pixels, screen)
+    );
+    i32::from(p50 >= 120.0)
+}
+
+fn png_size(png: &[u8]) -> Option<(u32, u32)> {
+    let be = |at: usize| Some(u32::from_be_bytes(png.get(at..at + 4)?.try_into().ok()?));
+    Some((be(16)?, be(20)?))
+}
+
 #[tokio::main]
 async fn main() {
     let raw: Vec<String> = std::env::args().skip(1).collect();
@@ -210,6 +272,9 @@ async fn main() {
     }
     if raw.first().map(String::as_str) == Some("ios") {
         return ios::main().await;
+    }
+    if raw.first().map(String::as_str) == Some("ocr") {
+        std::process::exit(ocr(&raw[1..]));
     }
     let args = match args() {
         Ok(a) => a,
