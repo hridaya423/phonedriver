@@ -61,7 +61,7 @@ def cases(dev):
 
     def crash(pkg):
         stop(pkg)
-        dev.adb("shell", f"nohup sh -c 'until pidof {pkg} >/dev/null; do sleep 0.02; done; sleep 0.3; am crash {pkg}' >/dev/null 2>&1 &")
+        dev.adb("shell", f"nohup sh -c 'n=0; until pidof {pkg} >/dev/null || [ $n -ge 750 ]; do sleep 0.02; n=$((n+1)); done; sleep 0.3; am crash {pkg}' >/dev/null 2>&1 &")
 
     out = {}
     for app in ("testbed", "Settings", "Contacts", "Clock"):
