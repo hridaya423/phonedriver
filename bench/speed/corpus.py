@@ -6,7 +6,8 @@ own event log beside it, so two builds (or two runs of one) can be compared repl
 
 Run on the machine next to the emulator, with the testbed installed (it needs the `sheets` tab). Before each step a
 marker line goes into the testbed's log tag, so every `PUTB` line belongs to the step it followed, late ones too: a
-step rests `--rest` seconds before the next marker. Times in replies (`523ms`, `1.2 s`) become `<t>`. DIR/run-N.jsonl
+step rests `--rest` seconds before the next marker. Times in replies (`523ms`, `1.2 s`) become `<t>`; `--compare`
+leaves ref numbers out. DIR/run-N.jsonl
 holds one line per step: flow, step, command, exit code, reply, events. Each run starts its own daemon and stops it
 at the end, so every run begins the same way.
 """
@@ -66,6 +67,7 @@ def flows():
 
 
 TIMES = re.compile(r"\d[\d,.]*\s?(ms|s)\b")
+REFS = re.compile(r"@e\d+")
 
 
 def norm(text):
@@ -131,6 +133,11 @@ def run(a, k, out):
     print(f"run {k}: {len(steps)} steps, {sum(1 for s in steps if s['exit'])} non-zero exits", file=sys.stderr)
 
 
+def same(v):
+    """What two runs must agree on: refs are numbered by when an element was first seen, so they are left out."""
+    return REFS.sub("@e", v) if isinstance(v, str) else v
+
+
 def compare(dirs):
     runs = []
     for d in dirs:
@@ -141,7 +148,7 @@ def compare(dirs):
     for path, steps in runs[1:]:
         for b, s in zip(base, steps):
             for field in ("exit", "reply", "events"):
-                if b[field] != s[field]:
+                if same(b[field]) != same(s[field]):
                     differ[(b["flow"], b["n"], " ".join(b["cmd"]), field)].append((path, s[field]))
     print(f"{len(runs)} runs against {base_path}; {len(differ)} (step, field) pairs differ in at least one run")
     for (flow, n, cmd, field), seen in differ.items():
