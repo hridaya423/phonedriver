@@ -537,6 +537,10 @@ A VPN app asks for consent the first time it starts a connection: a "Connection 
 
 A web view with accessibility off, a Flutter screen or a game gives no list of elements. phonedriver then reads the screenshot's text on the machine the daemon runs on and adds the lines it finds, marked `(ocr)`; `tap "Send"` taps one. `snapshot --pixels` asks for this on any screen. macOS and Windows use the text recognition the system ships. Linux uses Tesseract when the `tesseract` program is on the `PATH` (`apt install tesseract-ocr`); without it, `--pixels` answers that pixels cannot be read and names the package. Decisions D61, D64 and D65.
 
+### A web page that is not in the tree yet
+
+A web view can be on the screen before its page reaches the accessibility tree: on an iOS 26.5 Simulator the first read after an app opened its web view held the web view and nothing readable in it, and the page came about 700 ms later. When a snapshot finds a web view with no text in it, it reads again for up to 3 s. If the page has still not come, the snapshot ends `the web view's content is not readable yet: snapshot again to read the page`, and the next snapshot does not wait again for the same empty web view (decision D277).
+
 ### What the snapshot has no text for
 
 A map, a drawing canvas, a chart or a photo has detail that no line of the snapshot describes. `screenshot --unexplained` cuts out just those parts, each with the screen point of its top left:

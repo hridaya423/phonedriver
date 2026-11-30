@@ -5454,3 +5454,12 @@ One sitting on the mini, load 1.6 at the start and 2.6 at the end, no other buil
 - **Tests** (win-pc): `lost_runner::` 3 passed. Each fails against its bug: no retry (`DeviceGone` from the read), a retry that ignores `still_booted` (the read went to the second runner), `send` that retries (the tap reached the second runner).
 - **Left to the live reproducer**: `bench/experiments/runner-lost.sh <udid> [rounds]` stops the runner's `xcodebuild` by its pid and reads again.
 - **Rule followed**: nothing killed by image name; my run on the mini was stopped by its pids (53382, 53386) from its own process chain.
+
+## 2026-11-30: `deadtaps` round 6, item 3: the first read after the web tab (D277)
+
+- **Causes** (`run-deadtaps-j3-firstread.log`, a logging build): no hand-over in 4 of 10 because `middle_empty` saw a bare `XCUIElementTypeAny` over the web area; in 3 of 10 the runner's first read after accessibility came on held the web view, an unlabeled text view and four zero-size scroll indicators named `0 pages`, and the page about 675 ms later.
+- **Changed**: `simtree::middle_empty` skips an element that holds nothing; `RawTree::web_view_unreadable`; `snapshot` reads again every 100 ms while it holds, up to 3 s, then ends with `the web view's content is not readable yet: snapshot again to read the page`; `Actor::web_page_waited` stops a second wait for the same blank web view.
+- **Red → green** (win-pc): the simtree test; the raw test, red again with the live read's shape (the indicators counted as text: the first build got 0 of 3 live) and green with only on-screen descendants counting; `deadtaps::a_snapshot_of_a_web_view_*` 2 red, then `deadtaps:: nochange::` 30 passed.
+- **Live** (mini): 20 of 20 first reads with `More` and the `Name` field (`r6-first-phonedriver-web.log`, load 2.2 to 2.9). Interleaved with the build before (`first-read-ab.py`, load 2.4 to 2.8, no other build): page 1 of 20 → 20 of 20; native first read median 587 → 585 ms.
+- **Cost**: about 410 ms on the read after accessibility came on (3,870 → 4,279 ms, now with the page); a hand-over for web content the same (2,248 ms, one read → 2,257 ms); the reads that answered at 801 ms without the page are now handed over (about 2.25 s).
+- **Not used**: the build before's sequential runs (`r6-first-phonedriver.before-*.log`) ended while another agent's `cargo test` ran, so the cost uses only the interleaved runs.

@@ -378,3 +378,51 @@ async fn a_tap_in_the_status_bar_counts_what_it_draws_there() {
         .unwrap();
     assert_eq!(r["changed"], true, "{r}");
 }
+
+fn web_screen(readable: bool) -> RawTree {
+    let field = if readable { r#""text":"Name","# } else { "" };
+    let json = format!(
+        r#"{{"windows":[{{"id":1,"type":"application","package":"com.example","bounds":[0,0,360,800],"layer":1}}],"nodes":[
+        {{"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"}},
+        {{"p":0,"w":1,"cls":"android.webkit.WebView","b":[0,40,360,700],"f":"vVe"}},
+        {{"p":1,"w":1,"cls":"android.widget.EditText",{field}"b":[16,100,344,140],"f":"vVe","a":["tap"]}},
+        {{"p":0,"w":1,"cls":"android.widget.Button","text":"Taps","b":[0,740,90,800],"f":"vVe","a":["tap"]}}]}}"#
+    );
+    RawTree::from_android_json(&json, Scale { density: 1.0 }).unwrap()
+}
+
+/// The runner's first read after accessibility came on held the web view with one unlabeled field, and the page a
+/// moment later (decision D277): the snapshot waits for it.
+#[tokio::test(start_paused = true)]
+async fn a_snapshot_of_a_web_view_whose_page_is_not_readable_yet_waits_for_it() {
+    let (d, fake, _home) = setup("sim:WEB");
+    started(&d, &fake).await;
+    fake.set_trees(vec![web_screen(false), web_screen(false), web_screen(true)]);
+    let r = d.call("default", "snapshot", json!({})).await.unwrap();
+    let text = r["text"].as_str().unwrap_or_default();
+    assert!(text.contains("\"Name\""), "{r}");
+    assert!(!text.contains("not readable yet"), "{r}");
+}
+
+/// A web view whose page never becomes readable is said to be so, not shown as an empty page (decision D277).
+#[tokio::test(start_paused = true)]
+async fn a_snapshot_of_a_web_view_that_stays_unreadable_says_so() {
+    let (d, fake, _home) = setup("sim:WEB");
+    started(&d, &fake).await;
+    fake.set_tree(web_screen(false));
+    let r = d.call("default", "snapshot", json!({})).await.unwrap();
+    assert!(
+        r["text"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("the web view's content is not readable yet"),
+        "{r}"
+    );
+    let t = tokio::time::Instant::now();
+    d.call("default", "snapshot", json!({})).await.unwrap();
+    assert!(
+        t.elapsed() < Duration::from_secs(2),
+        "a web view that stayed unreadable is not waited for again: {:?}",
+        t.elapsed()
+    );
+}

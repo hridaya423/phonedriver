@@ -130,6 +130,12 @@ const LATE_PROMPT_WAIT: Duration = Duration::from_secs(1);
 /// How long a reply waits for a tree that lists elements. A read right after an app starts can list none (observed
 /// on the first launch after a daemon restart: a header and no lines), and the reply must carry the screen.
 const CONTENT_WAIT: Duration = Duration::from_secs(2);
+/// How long a reply waits for a web view's page to reach the tree. The runner's first read after the testbed's web tab
+/// opened held the web view with nothing readable in it, and the page 675 ms later (iOS 26.5 Simulator, D277).
+const WEB_PAGE_WAIT: Duration = Duration::from_secs(3);
+/// The line a reply ends with when the web view's page was still not in the tree after `WEB_PAGE_WAIT`.
+const WEB_VIEW_UNREADABLE: &str =
+    "\nthe web view's content is not readable yet: snapshot again to read the page";
 /// Chrome exposes a web field's new text to accessibility up to a second after the page shows it (Domino's checkout,
 /// keys typed in a batch, API 37 emulator).
 /// How long an opened link may take to put its page in the tree before the reply goes out with what is there.
@@ -285,6 +291,7 @@ pub fn spawn(
         drawn_before: false,
         moved_idle_at: None,
         bars_touched: false,
+        web_page_waited: false,
         moving_before: false,
         drew: false,
         untouched: Vec::new(),
@@ -474,6 +481,9 @@ struct Actor {
     drawn_before: bool,
     /// Whether the action that is running touched the system's bars, so what they draw may be its answer (D277).
     bars_touched: bool,
+    /// Whether the last snapshot waited `WEB_PAGE_WAIT` for a web view's page that never came, so the next does not
+    /// wait for it again: a web view that stays blank, such as an empty ad slot, would cost every read (D277).
+    web_page_waited: bool,
     /// When the screen last drew a large change while no call was running.
     moved_idle_at: Option<Duration>,
     /// Whether that came within a quiet window of this action's start (decision D260).

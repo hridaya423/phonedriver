@@ -113,7 +113,9 @@ type BatchResult = {
 type Observation = {
   header: Header,                 // core::render::Header: device {id, model, os, screen, orientation}, app {id, name},
                                   // keyboard (rect or null), settle {settled, ms}, alerts [{package, title}]
-  text: string,                   // rendered snapshot (with header) or diff lines, exactly what the CLI prints
+  text: string,                   // rendered snapshot (with header) or diff lines, exactly what the CLI prints; a
+                                  // snapshot whose web view had no readable page after 3 s ends with a line that says
+                                  // so (D277)
   kind: "full" | "diff",
   changed: boolean, settled: boolean, settle_ms: number,
   still_changing?: Rect,          // the union of recent changed boxes when settled is false

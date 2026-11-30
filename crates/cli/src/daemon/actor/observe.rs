@@ -350,6 +350,19 @@ impl Actor {
             tokio::time::sleep(TREE_STEP).await;
             tree = device.tree().await?;
         }
+        let page_since = Instant::now();
+        while settle.is_some()
+            && !self.web_page_waited
+            && tree.web_view_unreadable()
+            && page_since.elapsed() < WEB_PAGE_WAIT
+        {
+            tokio::time::sleep(TREE_STEP).await;
+            tree = device.tree().await?;
+        }
+        let unreadable = tree.web_view_unreadable();
+        if settle.is_some() {
+            self.web_page_waited = unreadable;
+        }
         self.lap("tree", t);
         let t = Instant::now();
         let line = settle.map(settle_line);
@@ -388,6 +401,9 @@ impl Actor {
         let mut text = text;
         if p.audit {
             text.1.push_str(&audited(&rendered));
+        }
+        if unreadable {
+            text.1.push_str(WEB_VIEW_UNREADABLE);
         }
         let capture = if p.capture {
             device.capture_tree().await?
