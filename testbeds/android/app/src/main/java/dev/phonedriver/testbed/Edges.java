@@ -18,7 +18,8 @@ import android.widget.TextView;
  * The right strip's eight words end 392 points along, within the 456 or so that six whole pulls of a search moved
  * it before D264 (76 each, the first 20 of a 96-point pull lost to the touch slop); the left strip's seven, opened
  * 224 along, need 328 in all, right to the end and back to the start. So a far end is found when the search reaches
- * as far as it did before. Every touch on these screens is logged, in pixels, as `touch`.
+ * as far as it did before. Every touch on these screens is logged, in pixels, as `touch`, with the scroll offset of
+ * the strip or list (`sx`, `sy`) when it went down or up.
  */
 final class Edges {
     /** Words that share no likeness, so a tap on one out of sight is searched for and not answered with another. */

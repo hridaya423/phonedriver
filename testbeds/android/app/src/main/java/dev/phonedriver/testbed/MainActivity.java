@@ -25,6 +25,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private View tabs;
     private String current;
     private View panel;
+    private boolean touches;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -62,6 +63,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
         setContentView(root);
         notifyFrom(getIntent());
+        touches = touchesFrom(getIntent());
         select(tabFrom(getIntent()), rowFrom(getIntent()));
     }
 
@@ -75,13 +77,15 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     @Override
     public boolean dispatchTouchEvent(android.view.MotionEvent e) {
         int a = e.getActionMasked();
-        if (current != null && current.startsWith("edge")
+        if (current != null && (current.startsWith("edge") || touches)
                 && (a == android.view.MotionEvent.ACTION_DOWN || a == android.view.MotionEvent.ACTION_UP
                         || a == android.view.MotionEvent.ACTION_CANCEL)) {
             String what = a == android.view.MotionEvent.ACTION_DOWN ? "down"
                     : a == android.view.MotionEvent.ACTION_UP ? "up" : "cancel";
-            Events.emit(Events.put(Events.put(Events.put(Events.event("touch"), "a", what),
-                    "x", Math.round(e.getRawX())), "y", Math.round(e.getRawY())));
+            View s = current.startsWith("edge") ? scroller(content) : tabs;
+            Events.emit(Events.put(Events.put(Events.put(Events.put(Events.put(Events.event("touch"), "a", what),
+                    "x", Math.round(e.getRawX())), "y", Math.round(e.getRawY())),
+                    "sx", s == null ? 0 : s.getScrollX()), "sy", s == null ? 0 : s.getScrollY()));
         }
         return super.dispatchTouchEvent(e);
     }
@@ -90,6 +94,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         notifyFrom(intent);
+        touches = touchesFrom(intent);
         select(tabFrom(intent), rowFrom(intent));
     }
 
@@ -107,6 +112,28 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 .setContentText(text)
                 .setStyle(new Notification.BigTextStyle().bigText(text))
                 .build());
+    }
+
+    /** `?touches=1` on a deep link logs touches, with the scroll offset of the tab row, on screens other than the edges. */
+    private static boolean touchesFrom(Intent intent) {
+        Uri u = intent == null ? null : intent.getData();
+        return u != null && "1".equals(u.getQueryParameter("touches"));
+    }
+
+    private static View scroller(View v) {
+        if (v instanceof android.widget.ScrollView || v instanceof HorizontalScrollView) {
+            return v;
+        }
+        if (v instanceof ViewGroup) {
+            ViewGroup g = (ViewGroup) v;
+            for (int i = 0; i < g.getChildCount(); i++) {
+                View s = scroller(g.getChildAt(i));
+                if (s != null) {
+                    return s;
+                }
+            }
+        }
+        return null;
     }
 
     private static String tabFrom(Intent intent) {
