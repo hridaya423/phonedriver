@@ -5556,3 +5556,10 @@ Binary of the tree at `2537d1e7` (it has none of this evening's later fixes), CL
 In the after session the exchange log had 0 unanswered requests, 0 sessions that did not open, 0 walks stopped on notification 3, and one session for the whole run. 243 B taps were sent and the Testbed logged 243.
 
 **Round 4 gates** (on the mini, final tree `0907fa1a` plus this entry): `cargo test --locked --no-fail-fast -p phonedriver -p phonedriver-ios -p phonedriver-core`: 274, 933, 307, 7, 222, 5 passed, 0 failed (`run-iphone4-r4-gate-test.log`). `cargo clippy --locked -p phonedriver -p phonedriver-ios -p phonedriver-core --all-targets -- -D warnings`: no warnings; `cargo fmt --all --check`: clean (`run-iphone4-r4-gate-lint.log`). Phone left on its home screen, daemon stopped, clipboard empty as before.
+
+## 2026-11-30: `iphone4` round 4, review: the `ax` log held screen text
+
+- **Found in review**: `rax::said` wrote each answer's bytes in hex, and `summary` printed values other than text, so with `PHONEDRIVER_TRACE_FULL=1` a field showing a `--secret` text put it into `daemon.log`, past the reply mask.
+- **Changed**: the lines hold kinds, ids, elements as (pid, object) and byte counts; `reference.md` says so.
+- **Test**: `rax::tests::the_exchange_log_holds_nothing_a_screen_shows` (a card number in a label and a value; searched in clear, hex both cases, base64, and a frame number): red on the hex (`run-iphone4-r4-axlog-red.log`), green with the ios crate's 223 lib tests, and clippy clean (`-axlog-green.log`).
+- **verify-secrets**: 3,000 cases 3 passed, `--lib secrets` 6 passed, B1 failed as it should (`run-iphone4-r4-verify-secrets.log`); recorded in the skill.

@@ -79,32 +79,42 @@ pub fn log_exchanges(on: bool) {
     LOGGED.store(on, std::sync::atomic::Ordering::Relaxed);
 }
 
+#[cfg(test)]
+thread_local! {
+    static WRITTEN: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
 pub(crate) fn log(line: std::fmt::Arguments) {
     if LOGGED.load(std::sync::atomic::Ordering::Relaxed) {
         let at = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_millis());
-        eprintln!("ax {at} {line}");
+        let line = format!("ax {at} {line}");
+        #[cfg(test)]
+        WRITTEN.with(|w| w.borrow_mut().push(line.clone()));
+        eprintln!("{line}");
     }
 }
 
+/// What an answer holds, by kind and size only: a value can be text the screen shows, a secret among it.
 fn summary(result: &Ax) -> String {
     match result {
         Ax::Element(e) => format!("element pid {} object {}", e.pid, e.object),
         Ax::List(items) => format!("list of {}", items.len()),
         Ax::Map(entries) => format!("map of {}", entries.len()),
-        Ax::Text(t) => format!("text of {} chars", t.chars().count()),
+        Ax::Text(_) => "text".into(),
         Ax::Data(d) => format!("data of {} bytes", d.len()),
-        other => format!("{other:?}"),
+        Ax::Null => "nothing".into(),
+        Ax::Bool(_) => "a yes or no".into(),
+        Ax::Int(_) | Ax::Real(_) => "a number".into(),
+        Ax::Numbers(n) => format!("{} numbers", n.len()),
+        Ax::Response(_) => "a response".into(),
+        Ax::Other(_) => "an object".into(),
     }
 }
 
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
-}
-
-/// One message from the device as the log shows it: its kind and selector, and for an answer what it answers and
-/// with what, then its bytes.
+/// One message from the device as the log shows it: its kind and selector, and for an answer what it answers, the
+/// kind of what it answers with, and its size in bytes. Never what an element holds (decision D265).
 fn said(message: &Message) -> String {
     let selector = message.selector().unwrap_or_default();
     let data = message.arguments.first().and_then(|a| axp::read(a));
@@ -119,9 +129,9 @@ fn said(message: &Message) -> String {
                 r.about.map(|e| (e.pid, e.object)),
                 r.result.get("treeDump").is_some(),
                 summary(&r.result),
-                hex(bytes)
+                bytes.len()
             ),
-            _ => format!(" data {}", hex(bytes)),
+            _ => format!(" data of {} bytes", bytes.len()),
         },
         _ => String::new(),
     };
@@ -1412,6 +1422,40 @@ mod tests {
             Vec::<String>::new(),
             "{heard:?}"
         );
+    }
+
+    #[tokio::test]
+    async fn the_exchange_log_holds_nothing_a_screen_shows() {
+        use base64::Engine as _;
+        const SECRET: &str = "4111 1111 1111 1111";
+        let phone = Phone::default().with(
+            APP,
+            vec![
+                (21, rect(12.5, 34.5, 300.0, 44.0)),
+                (33, text(SECRET)),
+                (53, text(SECRET)),
+                (8, children(&[el(2)])),
+            ],
+        );
+        let (stream, _) = phone.with(el(2), vec![(33, text(SECRET))]).start();
+        log_exchanges(true);
+        let mut session = Session::open(stream).await.unwrap();
+        let front = session.front().await.unwrap();
+        session.walk(front, far()).await.unwrap();
+        log_exchanges(false);
+        let written = WRITTEN.with(|w| w.borrow().join("\n"));
+        assert!(written.contains("-> request 5"), "{written}");
+        let hex: String = SECRET.bytes().map(|b| format!("{b:02x}")).collect();
+        let base64 = base64::engine::general_purpose::STANDARD.encode(SECRET);
+        for (form, held) in [
+            ("clear", SECRET.to_string()),
+            ("hex", hex.clone()),
+            ("hex upper case", hex.to_uppercase()),
+            ("base64", base64),
+            ("the frame", "34.5".into()),
+        ] {
+            assert!(!written.contains(&held), "the log holds the text in {form}: {written}");
+        }
     }
 
     #[tokio::test]
