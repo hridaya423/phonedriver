@@ -548,8 +548,9 @@ fn not_found(now: &Rendered, text: &str) -> Error {
         .filter_map(|e| {
             parts(e)
                 .map(|p| {
-                    let contained = p.to_lowercase().contains(&q) || q.contains(&p.to_lowercase());
-                    let d = normalized_distance(text, p);
+                    let p = p.to_lowercase();
+                    let contained = p.contains(&q) || format!(" {q} ").contains(&format!(" {p} "));
+                    let d = normalized_distance(text, &p);
                     if contained { d.min(SUGGEST_WITHIN) } else { d }
                 })
                 .filter(|d| *d <= SUGGEST_WITHIN)
@@ -1008,6 +1009,21 @@ mod tests {
             panic!("{err:?}")
         };
         assert!(similar.iter().any(|l| l.contains("Row 364")), "{similar:?}");
+    }
+
+    /// A contact list's section letters are inside every name; a letter is no suggestion for a name (decision D312).
+    #[test]
+    fn a_label_inside_the_query_is_close_only_as_whole_words() {
+        let err = picked(&["A", "B"], "Test030 Fanuro").unwrap_err();
+        let Error::NotFound { similar, .. } = err else {
+            panic!("{err:?}")
+        };
+        assert!(similar.is_empty(), "{similar:?}");
+        let err = picked(&["Save", "Cancel"], "Save draft").unwrap_err();
+        let Error::NotFound { similar, .. } = err else {
+            panic!("{err:?}")
+        };
+        assert!(similar.iter().any(|l| l.contains("Save")), "{similar:?}");
     }
 
     #[test]

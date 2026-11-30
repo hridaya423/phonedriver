@@ -123,6 +123,66 @@ fn scroll_position(n: &Value) -> Option<(bool, u32, f32)> {
     Some((axis == "Vertical", pages, percent))
 }
 
+/// A list XCUI gives no vertical scroll bar for still scrolls the way its rows are cut off by its edge or the
+/// screen's: Contacts never had one, 0 reads of 9 over 4 s, and Settings' and the testbed's lists had none in the
+/// first reads after the runner started (iPhone 17 Pro Simulator, iOS 26.5, decision D312). A row is a `Cell` whose
+/// nearest table, collection view or scroll view is the list.
+fn cut_off_rows_scroll(nodes: &mut [Value], barred: &[bool]) {
+    let parent = |n: &Value| usize::try_from(n["p"].as_i64().unwrap_or(-1)).ok();
+    let ltrb = |n: &Value| -> Option<[f64; 4]> {
+        let b = n["b"].as_array()?;
+        Some([
+            b.first()?.as_f64()?,
+            b.get(1)?.as_f64()?,
+            b.get(2)?.as_f64()?,
+            b.get(3)?.as_f64()?,
+        ])
+    };
+    let list = |n: &Value| {
+        matches!(
+            n["cls"].as_str(),
+            Some(
+                "XCUIElementTypeTable"
+                    | "XCUIElementTypeCollectionView"
+                    | "XCUIElementTypeScrollView"
+            )
+        )
+    };
+    let Some(screen) = nodes.first().and_then(ltrb) else {
+        return;
+    };
+    let mut ways = vec![(false, false); nodes.len()];
+    for n in nodes.iter().filter(|n| n["cls"] == "XCUIElementTypeCell") {
+        let mut at = parent(n);
+        while let Some(a) = at.filter(|&a| !list(&nodes[a])) {
+            at = parent(&nodes[a]);
+        }
+        let Some(owner) = at.filter(|&o| !barred[o]) else {
+            continue;
+        };
+        let (Some(row), Some(seen)) = (ltrb(n), ltrb(&nodes[owner])) else {
+            continue;
+        };
+        let (top, bottom) = (seen[1].max(screen[1]), seen[3].min(screen[3]));
+        ways[owner].0 |= row[1] < top - 1.0;
+        ways[owner].1 |= row[3] > bottom + 1.0;
+    }
+    for (owner, (up, down)) in ways.into_iter().enumerate() {
+        for name in [(up, "scroll_up"), (down, "scroll_down")]
+            .into_iter()
+            .filter_map(|(wanted, name)| wanted.then_some(name))
+        {
+            if !nodes[owner]["a"].is_array() {
+                nodes[owner]["a"] = json!([]);
+            }
+            let actions = nodes[owner]["a"].as_array_mut().expect("set above");
+            if !actions.iter().any(|a| a == name) {
+                actions.push(name.into());
+            }
+        }
+    }
+}
+
 /// Removes scroll indicators and inner switches with their subtrees from the runner's preorder node list,
 /// renumbering parents. The window that holds the keyboard keeps only the `Keyboard` node (now a child of the
 /// application): its keys and its Emoji and Dictate buttons are the keyboard, and typing is `type`. A scroll view
@@ -145,6 +205,15 @@ fn tidy(reply: &mut Value) {
         .iter()
         .map(|n| scroll_indicator(n) || (prompt_listed_apart && n["cls"] == "XCUIElementTypeAlert"))
         .collect();
+    let mut barred = vec![false; nodes.len()];
+    for n in nodes.iter() {
+        if scroll_indicator(n)
+            && let Some(p) = parent(n)
+            && scroll_position(n).is_some_and(|(vertical, ..)| vertical)
+        {
+            barred[p] = true;
+        }
+    }
     for i in 0..nodes.len() {
         if drop[i]
             && let Some(p) = parent(&nodes[i])
@@ -187,6 +256,7 @@ fn tidy(reply: &mut Value) {
             nodes[p]["b"] = nodes[i]["b"].clone();
         }
     }
+    cut_off_rows_scroll(nodes, &barred);
     if let Some(k) = nodes
         .iter()
         .position(|n| n["cls"] == "XCUIElementTypeKeyboard")
@@ -962,6 +1032,40 @@ mod tests {
         assert_eq!(one_page.value, None);
         let sideways = list("Horizontal scroll bar, 2 pages", "0%");
         assert_eq!(sideways.actions, Actions::SCROLL_RIGHT);
+    }
+
+    fn cells(rows: &[(f64, f64)], bar: Option<&str>) -> phonedriver_core::element::Actions {
+        let mut nodes = vec![
+            json!({"p": -1, "cls": "XCUIElementTypeApplication", "b": [0, 0, 402, 874], "f": "vVe"}),
+            json!({"p": 0, "cls": "XCUIElementTypeCollectionView", "b": [0, 0, 402, 874], "f": "vVe"}),
+        ];
+        for (i, (top, bottom)) in rows.iter().enumerate() {
+            nodes.push(json!({"p": 1, "cls": "XCUIElementTypeCell", "text": format!("Row {i}"), "a": ["tap"],
+                "b": [2, top, 386, bottom], "f": "vVe"}));
+        }
+        if let Some(bar) = bar {
+            nodes.push(json!({"p": 1, "cls": "XCUIElementTypeOther", "text": bar, "sd": "0%", "b": [369, 62, 399, 791], "f": "vVe"}));
+        }
+        let reply = json!({"app": {"bundle_id": "x", "pid": 1}, "nodes": nodes});
+        let tree = raw_tree(&reply, SCREEN).unwrap();
+        assert_eq!(tree.nodes[1].class, "XCUIElementTypeCollectionView");
+        tree.nodes[1].actions
+    }
+
+    #[test]
+    fn a_list_without_a_scroll_bar_scrolls_the_way_its_rows_are_cut_off() {
+        use phonedriver_core::element::Actions;
+        let contacts = cells(&[(154.0, 214.0), (792.0, 852.0), (852.0, 912.0)], None);
+        assert_eq!(contacts, Actions::SCROLL_DOWN);
+        let middle = cells(&[(-40.0, 20.0), (400.0, 460.0), (852.0, 912.0)], None);
+        assert_eq!(middle, Actions::SCROLL_UP | Actions::SCROLL_DOWN);
+        let whole = cells(&[(154.0, 214.0), (214.0, 274.0)], None);
+        assert_eq!(whole, Actions::empty());
+        let one_page = cells(
+            &[(154.0, 214.0), (852.0, 912.0)],
+            Some("Vertical scroll bar, 1 page"),
+        );
+        assert_eq!(one_page, Actions::empty());
     }
 
     #[test]
