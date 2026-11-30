@@ -1416,43 +1416,89 @@ impl Actor {
             }
             r
         };
-        let again = self.now();
-        let late = Config {
-            expect_change: Some(wait),
-            ..cfg
-        };
-        let (st, probe) = self.settle_probing(late, again, true, None).await;
-        match st {
-            State::Done {
-                settled,
-                changed: true,
-                still_changing,
-                elapsed,
-            } => {
-                let st = State::Done {
+        let mut r = r;
+        let mut left = wait;
+        let mut watched = Duration::ZERO;
+        loop {
+            let again = self.now();
+            let late = Config {
+                expect_change: Some(left),
+                ..cfg
+            };
+            let (st, probe) = self.settle_probing(late, again, true, None).await;
+            match st {
+                State::Done {
                     settled,
                     changed: true,
                     still_changing,
-                    elapsed: elapsed + Duration::from_millis(r.settle_ms.into()),
-                };
-                let r = self.report(s, st, probe, summary, None, None, None).await?;
-                self.explain(s, landed(r), at, target).await
-            }
-            st => {
-                let mut r = r;
-                if let State::Done { elapsed, .. } = st
-                    && watches
-                {
-                    r.settle_ms += elapsed.as_millis() as u32;
-                    r.observation.settle_ms = r.settle_ms;
+                    elapsed,
+                } => {
+                    let st = State::Done {
+                        settled,
+                        changed: true,
+                        still_changing,
+                        elapsed: elapsed + watched + Duration::from_millis(r.settle_ms.into()),
+                    };
+                    let seen = self
+                        .report(s, st, probe, summary.clone(), None, None, None)
+                        .await?;
+                    let seen = self.explain(s, landed(seen), at, target).await?;
+                    if !self.only_the_press(s, &seen, at, target) {
+                        return Ok(seen);
+                    }
+                    // On the API 37 emulator under load the ripple's frames came 1.3 to 2.5 s after the tap, which the
+                    // app logged within 80 ms, and were answered `changed` 31 of 32 (D296).
+                    watched += elapsed;
+                    r = the_press(seen);
+                    r.settle_ms = r.settle_ms.saturating_sub(watched.as_millis() as u32);
+                    left = wait.saturating_sub(watched);
+                    if left.is_zero() {
+                        r.settle_ms += watched.as_millis() as u32;
+                        r.observation.settle_ms = r.settle_ms;
+                        return Ok(r);
+                    }
                 }
-                if ripple_only {
-                    self.explain(s, landed(r), at, target).await
-                } else {
-                    Ok(r)
+                st => {
+                    let elapsed = match st {
+                        State::Done { elapsed, .. } if watches => elapsed,
+                        _ => Duration::ZERO,
+                    };
+                    if !(watched + elapsed).is_zero() {
+                        r.settle_ms += (watched + elapsed).as_millis() as u32;
+                        r.observation.settle_ms = r.settle_ms;
+                    }
+                    if !ripple_only || !watched.is_zero() {
+                        return Ok(r);
+                    }
+                    let r = self.explain(s, landed(r), at, target).await?;
+                    return Ok(if r.nochange == Some(nochange::NoChange::Pressed) {
+                        the_press(r)
+                    } else {
+                        r
+                    });
                 }
             }
         }
+    }
+
+    /// Whether a reply that says the screen changed saw no element change and drew only inside the tapped element.
+    fn only_the_press(
+        &self,
+        s: &Session,
+        r: &ActionResult,
+        at: Point,
+        target: Option<Ref>,
+    ) -> bool {
+        let Some(rendered) = s.last.as_ref() else {
+            return false;
+        };
+        let motion = self.motion();
+        r.changed
+            && r.observation.kind == Kind::Diff
+            && r.observation.text.is_empty()
+            && nochange::only_the_press(rendered, target, at, |region| {
+                motion.and_then(|m| m.drawn(region))
+            })
     }
 
     async fn reason(
@@ -2000,4 +2046,12 @@ async fn app_content(
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     Ok(())
+}
+
+/// A reply whose only drawing was the press: no change.
+fn the_press(mut r: ActionResult) -> ActionResult {
+    r.changed = false;
+    r.observation.changed = false;
+    r.nochange = Some(nochange::NoChange::Pressed);
+    r
 }

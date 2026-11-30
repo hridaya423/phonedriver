@@ -489,6 +489,104 @@ async fn on_android_a_press_that_nothing_follows_says_how_long_it_watched() {
     assert!(r["settle_ms"].as_u64().unwrap() >= 1200, "{r}");
 }
 
+/// A sheet whose first frame comes `at` ms into the tap.
+fn sheet_at(fake: &Arc<FakeDevice>, at: u64) {
+    let sheet = node(
+        "android.widget.TextView",
+        "Delayed sheet",
+        [0, 700, 360, 760],
+        "vVe",
+        false,
+        9,
+    );
+    draws(
+        fake,
+        at,
+        vec![
+            vec![(ELSEWHERE, 140)],
+            vec![(ELSEWHERE, 180)],
+            vec![(ELSEWHERE, 180)],
+        ],
+        Some(screen(&[sheet], None)),
+    );
+}
+
+/// On the API 37 emulator under load the press's frames reached the daemon 1.3 to 2.5 s after the tap, which the
+/// app logged within 80 ms: after the first window, inside the late wait (D296).
+const LATE_PRESS_MS: u64 = 700;
+
+#[tokio::test(start_paused = true)]
+async fn on_android_a_press_drawn_after_the_first_window_is_no_change() {
+    let (d, fake, _home) = setup_on(screen(&[], None), EMULATOR.into());
+    started(&d, &fake).await;
+    draws(&fake, LATE_PRESS_MS, press(DEAD), None);
+    let r = tap(&d, json!({"text": "Dead"})).await;
+    assert_eq!(r["changed"], false, "{r}");
+    assert_eq!(r["observation"]["changed"], false, "{r}");
+    assert_eq!(r["nochange"], json!({"reason": "pressed"}), "{r}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn on_android_a_press_still_drawn_when_the_wait_ends_is_no_change() {
+    let (d, fake, _home) = setup_on(screen(&[], None), EMULATOR.into());
+    started(&d, &fake).await;
+    draws(
+        &fake,
+        LATE_PRESS_MS,
+        vec![vec![(DEAD, 140)], vec![(DEAD, 180)]],
+        None,
+    );
+    let r = tap(&d, json!({"text": "Dead"})).await;
+    assert_eq!(r["changed"], false, "{r}");
+    assert_eq!(r["nochange"], json!({"reason": "pressed"}), "{r}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn on_android_a_press_counted_in_the_first_window_with_nothing_after_is_no_change() {
+    let (d, fake, _home) = setup_on(screen(&[], None), EMULATOR.into());
+    started(&d, &fake).await;
+    draws(&fake, 30, press(DEAD), None);
+    let r = tap(&d, json!({"text": "Dead"})).await;
+    assert_eq!(r["changed"], false, "{r}");
+    assert_eq!(r["observation"]["changed"], false, "{r}");
+    assert_eq!(r["nochange"], json!({"reason": "pressed"}), "{r}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn on_android_a_sheet_that_rises_while_a_late_press_fades_is_in_the_reply() {
+    let (d, fake, _home) = setup_on(screen(&[], None), EMULATOR.into());
+    started(&d, &fake).await;
+    draws(&fake, LATE_PRESS_MS, press(DEAD), None);
+    sheet_at(&fake, LATE_PRESS_MS + 60);
+    let r = tap(&d, json!({"text": "Dead"})).await;
+    assert_eq!(r["changed"], true, "{r}");
+    assert!(r.get("nochange").is_none(), "{r}");
+    assert!(
+        r["observation"]["text"]
+            .as_str()
+            .unwrap()
+            .contains("Delayed sheet"),
+        "{r}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn on_android_a_sheet_that_rises_after_a_late_press_faded_is_in_the_reply() {
+    let (d, fake, _home) = setup_on(screen(&[], None), EMULATOR.into());
+    started(&d, &fake).await;
+    draws(&fake, LATE_PRESS_MS, press(DEAD), None);
+    sheet_at(&fake, 1150);
+    let r = tap(&d, json!({"text": "Dead"})).await;
+    assert_eq!(r["changed"], true, "{r}");
+    assert!(
+        r["observation"]["text"]
+            .as_str()
+            .unwrap()
+            .contains("Delayed sheet"),
+        "{r}"
+    );
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_pressed_button_that_then_changes_the_screen_has_no_reason() {
     let (d, fake, _home) = setup(screen(&[], None));
