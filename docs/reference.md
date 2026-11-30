@@ -985,9 +985,11 @@ watching this folder, building with `./gradlew assembleDebug` · path checkout (
 
 A failed build prints its last 12 lines and installs nothing.
 
+A file you save while a round runs (the build, the install or the replay) is built in one more round as soon as this one ends; several saves meanwhile make one round. A build that itself writes a file git lists, such as a generated source or a version stamp, is learned in its first two rounds: the second prints `build writes gen/version.txt: not watched`, and from then on what the build writes there starts nothing. So the first time costs one extra build, in each run of `dev`. A save of that file while no build runs is watched again.
+
 To skip signing in on every round, save the path from the screen the app opens on when signed in, and save the app's data under the path's name: `phonedriver checkpoint checkout --app com.example.shop`. `dev` then puts that data back after each install (`rewound to "checkout" (17.1 s)`) and goes down the path from there. A checkpoint of a whole emulator is not used, since it holds the old build.
 
-`--once` does one round and exits: 0 when the path arrived, 1 when it did not. A coding agent runs it after its own build: `./gradlew assembleDebug && phonedriver dev app-debug.apk --path checkout --once`. `--json` prints each round as one object: `arrived`, `installed_ms`, `path_ms`, and `changes`, `crashed`, `stopped` or `build_failed`.
+`--once` does one round and exits: 0 when the path arrived, 1 when it did not. A coding agent runs it after its own build: `./gradlew assembleDebug && phonedriver dev app-debug.apk --path checkout --once`. `--json` prints each round as one object: `arrived`, `installed_ms`, `path_ms`, and `changes`, `crashed`, `stopped` or `build_failed`. A file the build writes is one line: `{"build_writes": "gen/version.txt", "watched": false}`.
 
 #### Variables in a saved run
 

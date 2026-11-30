@@ -6003,3 +6003,12 @@ Open: iOS areas (steps in D264), API 29 (unread).
 - **Accuracy** held: plain 100/100, every other case 20/20 against the testbed's log, no secret leaked. Caps loses keys on both builds (old 33/40, patch 38/40, `-caps.jsonl`): the testbed field, not the change.
 - **Kept**: the testbed's typing screen (`-tab typing`; "Caps", since a field labelled "Code" is refused plain text as a one-time code). D304 in decisions as not taken.
 - **Not looked into**: some sessions move reads from simio to the runner (`the application has no frame`), on both builds; it adds 40 to 160 ms a read.
+
+## 2026-11-30: D311, `dev -- <build>` builds a file saved while a round runs
+
+- **Found** (release audit row 18): D237's watch read the sources when a round ended and took that reading as built, so a save made during the build, install or replay waited for the next save. Reading before the build instead would loop on a build that writes a file git lists.
+- **Changed**: `crates/cli/src/dev.rs` (three readings a round: before the build, when it exits, when the round ends; a file that changed during two builds running and not between them is the build's own, printed once as `build writes <file>: not watched`); five tests in `crates/cli/tests/dev.rs` with a build script held by a `hold` file; D311, D237's Choice and Limits, `docs/reference.md` (`dev`), CHANGELOG.
+- **Red** (win-pc, `dev.rs` as at b782bf72, `.context/v2/run-devedits-red.log`): 5 failed, 1 passed: the three save tests waited 60 s for a round that never came, the two writing tests never printed the line.
+- **Green** (`run-devedits-green.log`): `--test all -- dev::` 13 passed.
+- **Under load** (`run-devedits-load20.log`): the six build tests 20 times beside a release build of `phonedriver` restarted from an empty target folder (three builds, 3.5 to 4.1 min), CPU 80 to 100% at each run's start: 20 of 20 passed, 18.8 to 19.9 s each.
+- **Cost**: a build that writes a listed file builds once more the first time in each run of `dev`.
