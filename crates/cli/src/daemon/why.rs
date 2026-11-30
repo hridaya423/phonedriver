@@ -508,10 +508,13 @@ impl Daemon {
             return;
         };
         let mut call = json!({});
-        for key in ["n", "method", "what", "ok", "lines", "code", "at", "path"] {
+        for key in ["n", "method", "what", "ok", "lines", "code", "at"] {
             if !end[key].is_null() {
                 call[key] = end[key].clone();
             }
+        }
+        if end["path"].is_array() {
+            call["path"] = end["path"].clone();
         }
         if let Ok(v) = result {
             if end["method"] == "act" {

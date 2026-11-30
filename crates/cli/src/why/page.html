@@ -350,9 +350,9 @@ function touched(screen, p) {
 }
 
 /* the header, the alarm, the steps */
-const device = [D.model, D.os].filter(Boolean).join(" · ");
+const device = [D.model, D.os].filter(Boolean).join(" · ") || D.device || "";
 const app = D.app ? (D.app.name || D.app.id) + (D.build ? " " + D.build : "") : "";
-$("ident").innerHTML = [device && "<b>" + esc(device) + "</b>", esc(D.device || ""), esc(app)].filter(Boolean).join(" · ");
+$("ident").innerHTML = [device && "<b>" + esc(device) + "</b>", esc(app)].filter(Boolean).join(" · ");
 const stepCalls = calls.filter((c) => STEPS.has(c.method));
 const troubles = calls.map((c, i) => [i, trouble(c)]).filter(([, t]) => t);
 $("count").textContent = secs(calls.length ? calls[calls.length - 1].t1 - calls[0].t0 : 0) + " · " + calls.length + (calls.length === 1 ? " call" : " calls") + (troubles.length ? " · " + troubles.length + (troubles.length === 1 ? " crash" : " crashes") : "");
