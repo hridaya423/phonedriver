@@ -209,6 +209,13 @@ impl Actor {
         Ok(result)
     }
 
+    async fn set_read(&mut self, s: &mut Session) -> Result<Rendered, Error> {
+        let t = Instant::now();
+        let now = self.fresh(s).await;
+        self.lap("set_read", t);
+        now
+    }
+
     async fn set_field(
         &mut self,
         s: &mut Session,
@@ -233,7 +240,7 @@ impl Actor {
             next: None,
             expect: Vec::new(),
         };
-        let now = self.fresh(s).await?;
+        let now = self.set_read(s).await?;
         let found = match s.resolve_read(&f.field, &now) {
             Err(Error::Ambiguous { .. }) => s.resolve_field(&f.field, &now),
             other => other,
@@ -255,7 +262,7 @@ impl Actor {
                     approved: p.approved.clone(),
                 };
                 let (r, _) = self.look_for(s, &consent, cfg, &f.field).await?;
-                (Ok(r), self.fresh(s).await?)
+                (Ok(r), self.set_read(s).await?)
             }
             other => (other, now),
         };
@@ -440,7 +447,7 @@ impl Actor {
             }),
         ))
         .await?;
-        let now = self.fresh(s).await?;
+        let now = self.set_read(s).await?;
         let on = now
             .index_of(e.r#ref)
             .map(|i| now.elements[i].state.contains(ElementState::CHECKED));
@@ -522,7 +529,7 @@ impl Actor {
             ))
             .await?;
             *at = to;
-            let now = this.fresh(s).await?;
+            let now = this.set_read(s).await?;
             let read = now
                 .index_of(e.r#ref)
                 .and_then(|i| reading(&now.elements[i]));
@@ -603,7 +610,7 @@ impl Actor {
             // one step is taken.
             if close(got) && (met(got.0, got.1) || tries >= 3) {
                 tokio::time::sleep(WHEEL_STOP_WAIT).await;
-                let now = self.fresh(s).await?;
+                let now = self.set_read(s).await?;
                 match now
                     .index_of(e.r#ref)
                     .and_then(|i| reading(&now.elements[i]))
@@ -715,7 +722,7 @@ impl Actor {
             }),
         ))
         .await?;
-        let now = self.fresh(s).await?;
+        let now = self.set_read(s).await?;
         match now.index_of(e.r#ref).map(|i| chosen(&now.elements[i])) {
             Some(true) => {}
             Some(false) => {
@@ -744,7 +751,7 @@ impl Actor {
         f: &SetField,
         e: &Element,
     ) -> Result<Option<String>, Error> {
-        let now = self.fresh(s).await?;
+        let now = self.set_read(s).await?;
         let i = match now.index_of(e.r#ref) {
             Some(i) => i,
             None => match s.resolve_read(&f.field, &now).ok().and_then(|r| r.element) {
@@ -796,7 +803,7 @@ impl Actor {
             })
         };
         Box::pin(self.act_now(s, tap(e.r#ref))).await?;
-        let now = self.fresh(s).await?;
+        let now = self.set_read(s).await?;
         let option = s
             .resolve(
                 &Target::Text {
@@ -848,7 +855,7 @@ impl Actor {
         if held.is_none()
             && let Some(names) = names.as_ref()
         {
-            let now = self.fresh(s).await?;
+            let now = self.set_read(s).await?;
             held = wheels_show(&now, e.bounds, names);
         }
         if let Some(shown) = held

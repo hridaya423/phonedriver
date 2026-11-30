@@ -563,7 +563,10 @@ impl Actor {
                     .await?;
                 let ends = ends_of(&g);
                 let started = self.begin_action();
-                self.watching(device.gesture(g)).await?;
+                let t = Instant::now();
+                let sent = self.watching(device.gesture(g)).await;
+                self.lap("gesture", t);
+                sent?;
                 let from_text = line
                     .map(|l| format!(" from {}", short(&l)))
                     .unwrap_or_default();
@@ -586,7 +589,10 @@ impl Actor {
                     .guard_touch(s, &consent, &g, true, None, a.element.as_ref())
                     .await?;
                 let started = self.begin_action();
-                self.watching(device.gesture(g)).await?;
+                let t = Instant::now();
+                let sent = self.watching(device.gesture(g)).await;
+                self.lap("gesture", t);
+                sent?;
                 let label = |r: &Resolved| {
                     r.line.as_deref().map_or_else(
                         || format!("{},{}", r.at.x.round(), r.at.y.round()),
@@ -658,7 +664,10 @@ impl Actor {
                 };
                 let approved = self.guard_touch(s, &consent, &g, false, None, None).await?;
                 let started = self.begin_action();
-                self.watching(device.gesture(g)).await?;
+                let t = Instant::now();
+                let sent = self.watching(device.gesture(g)).await;
+                self.lap("gesture", t);
+                sent?;
                 let summary =
                     approved_summary(format!("gestured with {} fingers", fingers.len()), approved);
                 self.finish(s, p.settle, cfg, started, summary, None, None)
@@ -984,7 +993,10 @@ impl Actor {
                 let mut brought = String::new();
                 let (field, tap_at): (Option<Element>, Option<Point>) = match &into {
                     Some(t) => {
-                        let found = match self.resolve_target(s, t).await {
+                        let lookup = Instant::now();
+                        let resolved = self.resolve_target(s, t).await;
+                        self.lap("resolve", lookup);
+                        let found = match resolved {
                             Err(Error::Ambiguous { .. }) => {
                                 let now = self.fresh(s).await?;
                                 s.resolve_field(t, &now)
@@ -1140,7 +1152,11 @@ impl Actor {
                         },
                         _ => at,
                     };
-                    device.gesture(gesture::tap(at, 1, None)).await?;
+                    let t = Instant::now();
+                    let tapped = device.gesture(gesture::tap(at, 1, None)).await;
+                    self.lap("input", t);
+                    tapped?;
+                    let focus = Instant::now();
                     let in_page = field
                         .as_ref()
                         .is_some_and(|f| s.last.as_ref().is_some_and(|l| l.in_web_view(f.r#ref)));
@@ -1164,6 +1180,7 @@ impl Actor {
                     {
                         self.await_focus(s, f.r#ref).await?;
                     }
+                    self.lap("focus", focus);
                 }
                 let before = held.clone().unwrap_or_default();
                 if let Some(held) = held.filter(|_| wipe) {
@@ -1172,10 +1189,10 @@ impl Actor {
                     } else {
                         TextInput::Keystrokes("\u{8}".repeat(held.chars().count()))
                     };
-                    device
-                        .text(emptied)
-                        .await
-                        .map_err(|e| withhold(e, secure))?;
+                    let t = Instant::now();
+                    let wiped = device.text(emptied).await;
+                    self.lap("wipe", t);
+                    wiped.map_err(|e| withhold(e, secure))?;
                 }
                 let input = match (mode, secure) {
                     (TypeMode::Paste, true) => TextInput::PasteSecret(text.clone()),

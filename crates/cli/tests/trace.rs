@@ -103,6 +103,24 @@ fn each_request_is_one_line_with_method_params_the_reply_summary_and_ms() {
 }
 
 #[test]
+fn a_type_into_a_field_times_finding_it_tapping_it_and_its_focus_apart() {
+    run(async {
+        let home = tempfile::tempdir().unwrap();
+        let d = daemon(
+            vec![field_tree("", false), field_tree("abc", false)],
+            TraceOptions::default(),
+            home.path(),
+        );
+        d.call("s", "snapshot", json!({})).await.unwrap();
+        d.call("s", "act", type_secret("abc", false)).await.unwrap();
+        let phases = &lines(home.path())[1]["phases"];
+        for part in ["resolve", "input", "focus", "text", "settle"] {
+            assert!(phases.get(part).is_some(), "no {part} in {phases}");
+        }
+    });
+}
+
+#[test]
 fn typed_text_that_is_not_flagged_secret_is_still_recorded_by_length_only() {
     run(async {
         let home = tempfile::tempdir().unwrap();

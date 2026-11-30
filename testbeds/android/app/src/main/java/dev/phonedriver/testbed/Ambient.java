@@ -227,5 +227,50 @@ final class Ambient {
         return root;
     }
 
+    static View sheets(Activity a) {
+        FrameLayout root = new FrameLayout(a);
+        LinearLayout buttons = column(a);
+        root.addView(buttons, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP));
+        LinearLayout sheet = column(a);
+        sheet.setBackgroundColor(0xFFE0E7FF);
+        sheet.setPadding((int) dp(a, 16), (int) dp(a, 16), (int) dp(a, 16), (int) dp(a, 16));
+        sheet.setVisibility(View.GONE);
+        TextView title = new TextView(a);
+        title.setTextSize(22);
+        sheet.addView(title);
+        Button close = new Button(a);
+        close.setAllCaps(false);
+        close.setText("Close sheet");
+        close.setOnClickListener(
+                v -> {
+                    sheet.setVisibility(View.GONE);
+                    Events.emit(Events.event("sheet_closed"));
+                });
+        sheet.addView(close);
+        root.addView(sheet, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, (int) dp(a, 280), Gravity.BOTTOM));
+        for (int delay : new int[] {0, 300, 600, 1000}) {
+            Button b = new Button(a);
+            b.setAllCaps(false);
+            b.setText("Sheet " + delay);
+            b.setOnClickListener(
+                    v -> {
+                        Events.emit(Events.put(Events.event("click"), "id", "sheet_" + delay));
+                        v.postDelayed(
+                                () -> {
+                                    title.setText("Sheet after " + delay + " ms");
+                                    sheet.setTranslationY(dp(a, 280));
+                                    sheet.setVisibility(View.VISIBLE);
+                                    sheet.animate().translationY(0).setDuration(250).start();
+                                    Events.emit(Events.put(Events.event("sheet_shown"), "delay", delay));
+                                },
+                                delay);
+                    });
+            buttons.addView(b);
+        }
+        return root;
+    }
+
     private Ambient() {}
 }
