@@ -4271,6 +4271,7 @@ Amends D238 and D240.
 - **A label that takes no touch stands for the control beside it.** `set` tries this after the element's own role: a text field, slider or switch named directly is set as before, and a row that takes a tap is still chosen or opened as before.
 - **A read-back that lost its element** takes the one element of the same role at the same place before it looks for the field's name again.
 - **A slider's share in its description is its value**, when it has no state description or range and the description reads as a number or a share. A description that is a name (`Volume`) stays the label.
+- **A calendar day that says its number twice is one day.** Flutter's date picker names each day `18, Wednesday, November 18, 2026`, and `set "Date=2026-12-18"` answered `no calendar with dated days and no date wheels are on screen`: the reader of a date took a second day number as a reason to read none. A second number equal to the first is now the same day; a different one still reads as no date (`1, Sunday, November 2, 2026`).
 - **A slider narrower than twice its height is its thumb.** Its track is measured by one drag of the thumb, two thumb widths toward the share asked: how far the thumb went for how much the share changed gives the track's start and length, and the drags that follow are D148's.
 
 **Rejected.**
