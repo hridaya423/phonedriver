@@ -4796,7 +4796,7 @@ Accuracy held in every variant: plain 100 of 100 and every other case (an upper-
 **Limits.** Tested on the fake device only until the live runs of D308. The approval key binds an answer to the call's arguments, as for `batch`.
 
 
-## D308. Exposed runs measured: 10 agent turns against 17; an end that proves nothing answers with the last step's own result (2026-11-30)
+## D308. Exposed runs measured, and an end that proves nothing answers with the last step's own result (2026-11-30)
 
 **Measured.** Three tasks on the Android testbed (API 37 emulator), each given to `claude -p` (Sonnet, subscription) once with `phonedriver mcp` and once with `phonedriver expose dev.phonedriver.testbed`, from the same folder with the same three saved runs: sign up with an email and two secret passwords, type two texts on the Text tab and send, open row 55 of the list. Every task was done in both arms, checked against the testbed's event log.
 
@@ -4819,17 +4819,19 @@ One run each, so the numbers are a direction, not a rate. With plain `mcp` the a
 
 **The weak end, then.** A run whose landmark the screen showed before its last step, or that has no landmark, now answers with that last step's own result in place of the sentence that it proved nothing: `ended on "Create your account", on screen before the last step too · 8 steps in 107.0 s, 3 typed texts verified · last step: tapped @e48 "Create account"`, then the elements it changed as a `tap` reply lists them, at most 4 lines of 60 characters and `… N lines not shown` (a new screen's device and app lines are left out). A last step that changed nothing says `which changed nothing on screen` and no more. A new landmark keeps `arrived at "…"` alone. The replay's JSON carries the last step's act reply (`last_act`) only when its end is weak. On the fake device the weak end is 141 to 230 characters, tested under 400 (`WEAK_END_CHARS`); live it was 138 to 296.
 
-**Measured again**, the `expose` arm only, twice per task, on `emulator-5558` (each tool call 79 to 107 s, every step `still animating` there, against 8 to 25 s on 5554):
+**Measured again**, the `expose` arm only, twice per task, on `emulator-5558` while it was a sick guest (each tool call 79 to 107 s, every step `still animating`, against 8 to 25 s on 5554; by 21:30 it idled normally):
 
 | `expose`, round | sign up | Text tab | row 55 |
 |---|---|---|---|
 | 1 | 3 turns, 32,858 tokens | **2**, 21,649 | 4, 43,855 |
 | 2 | 3, 33,157 | 9, 93,389 | 4, 44,234 |
 
-The bar of two turns (the call, then the answer) held in 1 of 6. Why each other run looked:
+Two turns (the call, then the answer) came in 1 of 6. Why each other run looked:
 - Sign up, both rounds: the reply's changed line read `+ @e50 text "Welcome, grace@example.co! Your account is rea…"`, and the agent read the email field to compare. That is the testbed's planted bug, found from the reply.
 - Row 55, both rounds: `tapped @e88 "Row 55", which changed nothing on screen`, and the agent looked (`The screen did not change after the tap, so the app showed no sign that it received it`). The testbed's rows show nothing when tapped, so no honest reply can end this task in two turns.
-- Text tab, round 2: the run failed at step 3, `@e32 shows "hi therehi there"`: the testbed logged the text arriving twice 1.1 s apart. The agent finished by hand. The cause is not found; the daemon's `type` has no retry.
+- Text tab, round 2: the run failed at step 3, `@e32 shows "hi therehi there"`: the testbed logged the text arriving twice 1.1 s apart. The agent finished by hand. The likely cause is a paste key repeated on the slow guest (release-audit row 20, in `progress.md`); it is not fixed here.
 - Text tab, round 1: the reply named the Send tap, and the agent answered in the second turn. In the first measurement this task took 3 turns.
+
+**What it comes to.** A run is one tool call. Over nine `expose` runs against three `mcp` ones, by task: sign up 3, 3 and 3 turns against 3; the Text tab 3, 2 and 9 against 8; row 55 4, 4 and 4 against 6. It saves most on a task the agent would otherwise do by hand and nothing on one that already took three turns, and an agent still looks when the end shows nothing. Nothing here promises one call per task.
 
 **Evidence.** Transcripts and the tally in `.context/v2/expose/` (local; the reruns in `transcripts2/`). `expose::a_run_ending_on_a_landmark_seen_before_answers_with_what_the_last_step_changed` and `a_run_whose_last_step_changed_nothing_says_so` (red on the build before: `which the screen before the last step showed too, so it is no sign the last step worked`), and the secrets case's run with no landmark (red: `; last: type secret …`). Live calls on `emulator-5554`: `sign_up` 163 characters, `write_notes` 148, `open_row` 124, against 722, 433 and 665 for `launch` with the same path; drift on a run saved with `tap "Lists"`: the step, the screen, `call open_row_old with from: 3 for the 3 steps left`, and `from: 3` went on. `expose::a_run_refused_by_a_lease_says_who_holds_the_device_and_not_to_finish_by_hand` (red: `Finish step 2 by hand`), `cli::a_replayed_step_runs_as_the_replay_and_not_with_the_share_or_device_in_the_file` (red: `Do step 1 yourself`).
