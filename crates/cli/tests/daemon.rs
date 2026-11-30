@@ -8228,7 +8228,7 @@ fn ios_strip(labels: &[&str], actions: &[&str]) -> RawTree {
 }
 
 /// The search is shared, so on an iPhone a drag inside a strip at the left edge keeps out of whatever area the
-/// device reports. The 20-point area is made up: an iPhone reports none, since Apple documents no size for the edge
+/// device reports. The 24-point area is made up: an iPhone reports none, since Apple documents no size for the edge
 /// that starts its interactive pop (D264).
 #[tokio::test(start_paused = true)]
 async fn on_an_iphone_a_search_along_a_strip_at_the_left_edge_starts_its_drags_outside_a_reported_area()
@@ -8236,7 +8236,7 @@ async fn on_an_iphone_a_search_along_a_strip_at_the_left_edge_starts_its_drags_o
     let edge = Rect {
         x: 0.0,
         y: 0.0,
-        w: 20.0,
+        w: 24.0,
         h: 800.0,
     };
     let pages = vec![
@@ -8262,4 +8262,44 @@ async fn on_an_iphone_a_search_along_a_strip_at_the_left_edge_starts_its_drags_o
     );
     let starts = starts(&fake);
     assert!(!starts.iter().any(|p| inside(&edge, *p)), "{starts:?}");
+}
+
+/// A row of tabs across the whole screen already keeps its drags 36 points from each side, outside the 30-point
+/// Back areas: it is dragged exactly as with none. Cut to the part between the areas instead, every pull was 15%
+/// shorter, and `tap Shimmer` reached the testbed's last tab 1 of 2 times (API 37 emulator).
+#[tokio::test(start_paused = true)]
+async fn a_full_width_row_whose_drags_are_already_clear_of_the_back_areas_is_dragged_as_before() {
+    use phonedriver_core::error::Direction;
+    use phonedriver_core::gesture;
+    let pages = vec![
+        tab_row(&["Taps", "Text", "List", "Busy"]),
+        tab_row(&["List", "Busy", "Wait", "Shop"]),
+    ];
+    let (source, fake) = FakeSource::with(vec![pages[0].clone()]);
+    fake.set_gesture_zones(&BACK_AREAS);
+    turns_pages_unless_in(&fake, pages, &BACK_AREAS);
+    let (d, _home) = daemon(source);
+    ok(&d, "default", "snapshot", json!({})).await;
+    let r = ok(&d, "default", "act", tap_text("Shop")).await;
+    assert!(
+        r["summary"]
+            .as_str()
+            .unwrap()
+            .starts_with("scrolled right 1 time, then tapped @e"),
+        "{r}"
+    );
+    let row = Rect {
+        x: 0.0,
+        y: 0.0,
+        w: 360.0,
+        h: 48.0,
+    };
+    let first = fake.calls().into_iter().find_map(|c| match c {
+        Call::Gesture(g) => Some(g),
+        _ => None,
+    });
+    assert_eq!(
+        first,
+        Some(gesture::pull(row, Direction::Left, 0.8 * 360.0))
+    );
 }

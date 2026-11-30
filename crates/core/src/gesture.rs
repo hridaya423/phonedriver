@@ -116,9 +116,10 @@ pub fn scroll(area: Rect, direction: Direction) -> Gesture {
 /// Home or the notification shade, not for the app under it, and each edge takes only a drag away from it: Back a
 /// sideways one from a side, Home an upward one from the bottom, the shade a downward one from the top. So a sideways
 /// drag minds the tall zones and an upright one the wide zones. A zone counts when it crosses the line the drag runs
-/// on and holds one end of `area`. `area` comes back as it was when no zone counts, and `None` when what is left is
-/// shorter than three times `PULL_LEAD`.
-pub fn clear_of(area: Rect, direction: Direction, zones: &[Rect]) -> Option<Rect> {
+/// on, holds one end of `area`, and reaches past `margin`, the share of `area`'s length the drag keeps from each end
+/// (0.1 for a search's pull, 0.2 for `scroll`): a drag whose ends are already clear is left as it was. `area` comes
+/// back as it was when no zone counts, and `None` when what is left is shorter than three times `PULL_LEAD`.
+pub fn clear_of(area: Rect, direction: Direction, zones: &[Rect], margin: f32) -> Option<Rect> {
     let across = matches!(direction, Direction::Left | Direction::Right);
     let (line, start, end) = if across {
         (area.y + area.h / 2.0, area.x, area.x + area.w)
@@ -126,6 +127,7 @@ pub fn clear_of(area: Rect, direction: Direction, zones: &[Rect]) -> Option<Rect
         (area.x + area.w / 2.0, area.y, area.y + area.h)
     };
     let (mut lo, mut hi) = (start, end);
+    let kept = margin * (end - start);
     for z in zones {
         let (z_line, z_lo, z_hi) = if across {
             ((z.y, z.y + z.h), z.x, z.x + z.w)
@@ -135,10 +137,10 @@ pub fn clear_of(area: Rect, direction: Direction, zones: &[Rect]) -> Option<Rect
         if (z.h > z.w) != across || line < z_line.0 || line > z_line.1 || z_hi <= lo || z_lo >= hi {
             continue;
         }
-        if z_lo <= lo {
-            lo = z_hi;
-        } else if z_hi >= hi {
-            hi = z_lo;
+        if z_lo <= lo && z_hi > start + kept {
+            lo = lo.max(z_hi);
+        } else if z_hi >= hi && z_lo < end - kept {
+            hi = hi.min(z_lo);
         }
     }
     if (lo, hi) == (start, end) {
@@ -272,8 +274,11 @@ pub fn pinch(center: Point, screen: Rect, out: bool, distance: f32) -> Gesture {
 
 /// A drag that ends moving fast enough to fling the list, for crossing long distances.
 pub fn fling(area: Rect, direction: Direction) -> Gesture {
-    swipe(area, direction.opposite(), 0.8, true)
+    swipe(area, direction.opposite(), FLING_DISTANCE, true)
 }
+
+/// A fling's share of the container.
+pub const FLING_DISTANCE: f32 = 0.8;
 
 #[cfg(test)]
 mod tests {
@@ -444,7 +449,7 @@ mod tests {
             h: 48.0,
         };
         assert_eq!(
-            clear_of(strip, Direction::Right, &back),
+            clear_of(strip, Direction::Right, &back, 0.1),
             Some(Rect { w: 170.0, ..strip })
         );
         let tabs = Rect {
@@ -454,12 +459,18 @@ mod tests {
             h: 48.0,
         };
         assert_eq!(
-            clear_of(tabs, Direction::Left, &back),
+            clear_of(tabs, Direction::Left, &back, 0.1),
+            Some(tabs),
+            "a pull keeps 41 points from each end, already clear of 30-point areas"
+        );
+        assert_eq!(
+            clear_of(tabs, Direction::Left, &back, 0.05),
             Some(Rect {
                 x: 30.0,
                 w: 351.0,
                 ..tabs
-            })
+            }),
+            "a drag that keeps 20 points from each end is moved in"
         );
         let sheet = Rect {
             x: 0.0,
@@ -468,7 +479,7 @@ mod tests {
             h: 250.0,
         };
         assert_eq!(
-            clear_of(sheet, Direction::Down, &[back[0], back[1], home]),
+            clear_of(sheet, Direction::Down, &[back[0], back[1], home], 0.1),
             Some(Rect { h: 218.0, ..sheet }),
             "a vertical drag runs down the middle, clear of the sides"
         );
@@ -479,10 +490,10 @@ mod tests {
             h: 400.0,
         };
         assert_eq!(
-            clear_of(middle, Direction::Down, &[back[0], back[1], home]),
+            clear_of(middle, Direction::Down, &[back[0], back[1], home], 0.1),
             Some(middle)
         );
-        assert_eq!(clear_of(middle, Direction::Right, &back), Some(middle));
+        assert_eq!(clear_of(middle, Direction::Right, &back, 0.1), Some(middle));
         let rail = Rect {
             x: 0.0,
             y: 100.0,
@@ -490,7 +501,7 @@ mod tests {
             h: 48.0,
         };
         assert_eq!(
-            clear_of(rail, Direction::Right, &back),
+            clear_of(rail, Direction::Right, &back, 0.1),
             None,
             "30 points is too short a drag"
         );
@@ -501,11 +512,11 @@ mod tests {
             h: 20.0,
         };
         assert_eq!(
-            clear_of(chip, Direction::Right, &back),
+            clear_of(chip, Direction::Right, &back, 0.1),
             Some(chip),
             "an element no area touches drags as it did, however short"
         );
-        assert_eq!(clear_of(rail, Direction::Right, &[]), Some(rail));
+        assert_eq!(clear_of(rail, Direction::Right, &[], 0.1), Some(rail));
         let shade = Rect {
             x: 0.0,
             y: 0.0,
@@ -514,7 +525,7 @@ mod tests {
         };
         let high_tabs = Rect { y: 24.0, ..tabs };
         assert_eq!(
-            clear_of(high_tabs, Direction::Right, &[shade]),
+            clear_of(high_tabs, Direction::Right, &[shade], 0.1),
             Some(high_tabs),
             "the shade takes a drag down, not one sideways"
         );
@@ -524,6 +535,6 @@ mod tests {
             w: 30.0,
             h: 600.0,
         };
-        assert_eq!(clear_of(column, Direction::Down, &back), Some(column));
+        assert_eq!(clear_of(column, Direction::Down, &back, 0.1), Some(column));
     }
 }

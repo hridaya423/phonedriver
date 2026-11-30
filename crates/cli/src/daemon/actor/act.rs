@@ -2,6 +2,9 @@
 
 use super::*;
 
+/// The share of its container a `scroll` keeps from each end.
+const SCROLL_MARGIN: f32 = (1.0 - gesture::SCROLL_DISTANCE) / 2.0;
+
 impl Actor {
     /// Where a target is now. Only a ref or text target needs the screen, so a point costs no tree read.
     pub(super) async fn resolve_target(
@@ -548,7 +551,8 @@ impl Actor {
                 let g = match start {
                     Some(at) => gesture::swipe_from(at, screen, direction, distance, fast),
                     None => gesture::swipe(
-                        self.drag_room(screen, direction).await?,
+                        self.drag_room(screen, direction, (1.0 - distance) / 2.0)
+                            .await?,
                         direction,
                         distance,
                         fast,
@@ -1495,9 +1499,14 @@ impl Actor {
 
     /// `area` less the system's gesture areas along `direction` (decision D264), so a drag phonedriver computes
     /// inside an element goes down where the app gets it; an error when no drag fits.
-    pub(super) async fn drag_room(&self, area: Rect, direction: Direction) -> Result<Rect, Error> {
+    pub(super) async fn drag_room(
+        &self,
+        area: Rect,
+        direction: Direction,
+        margin: f32,
+    ) -> Result<Rect, Error> {
         let zones = self.device()?.gesture_zones().await;
-        gesture::clear_of(area, direction, &zones).ok_or(Error::Unsupported {
+        gesture::clear_of(area, direction, &zones, margin).ok_or(Error::Unsupported {
             op: Op::Gesture,
             reason: "the system's gesture area covers it: a drag that went down there would be Back, Home or the notification shade",
         })
@@ -1557,7 +1566,7 @@ impl Actor {
                 return Err(stale);
             };
             let area = above_keyboard(list.bounds, now.header.keyboard);
-            let area = self.drag_room(area, direction).await?;
+            let area = self.drag_room(area, direction, SCROLL_MARGIN).await?;
             let started = self.begin_action();
             device.gesture(gesture::scroll(area, direction)).await?;
             drags += 1;
@@ -1632,7 +1641,9 @@ impl Actor {
                 break format!("stopped after {}", plural(max.into(), "scroll"));
             }
             let area = above_keyboard(now.elements[holder].bounds, now.header.keyboard);
-            let area = self.drag_room(area, direction).await?;
+            let area = self
+                .drag_room(area, direction, (1.0 - gesture::FLING_DISTANCE) / 2.0)
+                .await?;
             let g = gesture::scroll(area, direction);
             self.guard_touch(s, consent, &g, false, Some(&now), None)
                 .await?;
@@ -1690,7 +1701,7 @@ impl Actor {
             .as_ref()
             .map_or_else(|| self.screen_rect(), |e| e.bounds);
         let area = above_keyboard(area, now.header.keyboard);
-        let area = self.drag_room(area, direction).await?;
+        let area = self.drag_room(area, direction, SCROLL_MARGIN).await?;
         let holder = holder.map(|e| e.r#ref);
         let first = gesture::scroll(area, direction);
         let approved = self

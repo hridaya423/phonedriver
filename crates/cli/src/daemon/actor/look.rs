@@ -214,7 +214,10 @@ impl Actor {
                 let Some(area) = leg.area(&now).filter(|_| way.goes_on(&now)) else {
                     break None;
                 };
-                let Ok(area) = self.drag_room(area, way.direction).await else {
+                let Ok(area) = self
+                    .drag_room(area, way.direction, (1.0 - LOOK_DISTANCE) / 2.0)
+                    .await
+                else {
                     covered = leg.drags.is_empty();
                     break None;
                 };
@@ -330,7 +333,10 @@ impl Actor {
             let Some(area) = leg.area(&seen) else {
                 return Ok(false);
             };
-            let Ok(area) = self.drag_room(area, direction).await else {
+            let Ok(area) = self
+                .drag_room(area, direction, (1.0 - LOOK_DISTANCE) / 2.0)
+                .await
+            else {
                 return Ok(false);
             };
             let reach = LOOK_DISTANCE * extent(area, direction) - lost;
