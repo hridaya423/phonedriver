@@ -116,63 +116,7 @@ impl Actor {
     }
 
     pub(super) async fn until_app_content(&self, leaving: Option<&AppId>) -> Result<(), Error> {
-        let device = self.device()?;
-        // Observed on API 26 and 37: input sent as soon as the screen is on and unlocked is rejected
-        // by the dispatcher until a window has input focus again, and on API 26 the tree lists only
-        // system windows, then part of the app, until the app's window is back. A cold-started Settings
-        // on API 37 likewise reports an empty tree for a second after its first frame.
-        let started = Instant::now();
-        let mut last_len = 0;
-        let mut equal_reads = 0;
-        // Observed on the iOS Simulator: Settings adds a Toolbar group 300 ms to 1 s after its first frame, which
-        // made the first refs stale at once, so a polled device must read the same count three times in a row. A
-        // device with frames settles on them after this wait and reads again until two reads agree, so one read that
-        // shows the app is enough here; a second matching read cost about 200 ms per launch on the emulator.
-        let needed = if device.info().capabilities.contains(Capabilities::FRAMES) {
-            0
-        } else {
-            3
-        };
-        while started.elapsed() < SCREEN_WAIT {
-            let tree = device.tree().await?;
-            equal_reads = if tree.nodes.len() == last_len {
-                equal_reads + 1
-            } else {
-                0
-            };
-            let stable = equal_reads >= needed;
-            let page_pending = tree
-                .nodes
-                .iter()
-                .enumerate()
-                .any(|(i, n)| n.role == Role::WebView && tree.children(i).next().is_none());
-            last_len = tree.nodes.len();
-            // Observed on the API 37 emulator: for about a second after a cold launch, Chrome's first-run screen had
-            // its texts and buttons in the tree but not yet visible, and the launch reply listed only an empty pager.
-            let app_is_back = tree.nodes.iter().any(|n| {
-                n.flags.contains(NodeFlags::VISIBLE_TO_USER)
-                    && (n.label.is_some() || n.value.is_some() || n.actions.contains(Actions::TAP))
-                    && tree.windows.iter().any(|w| {
-                        w.id == n.window
-                            && w.kind == "application"
-                            && (started.elapsed() > LEAVE_WAIT
-                                || leaving
-                                    .is_none_or(|l| w.package.as_deref() != Some(l.0.as_str())))
-                    })
-            });
-            // Observed on the iOS 26.5 Simulator: Maps asked for the location at start, and SpringBoard, the app
-            // in front before the launch, held the prompt in front of it, so nothing new came to the front.
-            let alert_up = !phonedriver_core::alert::find(&tree, self.screen_size()).is_empty();
-            if (app_is_back || alert_up)
-                && stable
-                && !page_pending
-                && device.screen_state().await?.focused
-            {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(100)).await;
-        }
-        Ok(())
+        app_content(&*self.device()?, self.screen_size(), leaving).await
     }
 
     pub(super) async fn until_screen(
@@ -704,8 +648,17 @@ impl Actor {
                     .or(Config::launch().expect_change);
                 self.past_update_screen().await?;
                 let t = Instant::now();
-                let leaving = device.foreground().await?.filter(|f| *f != found.id);
+                let front = device.foreground().await?;
                 self.lap("foreground", t);
+                let follows = device.info().id.starts_with("sim:") && device.frames_follow();
+                if follows
+                    && !restart
+                    && p.expect_change_ms.is_none()
+                    && front.as_ref() == Some(&found.id)
+                {
+                    cfg.expect_change = Some(IN_FRONT_LAUNCH_WAIT);
+                }
+                let leaving = front.filter(|f| *f != found.id);
                 if self.warm.is_some() {
                     let t = Instant::now();
                     self.warm = Some(!restart && device.running(&found.id).await? == Some(true));
@@ -721,13 +674,22 @@ impl Actor {
                 }
                 let t = Instant::now();
                 let started_launch = t;
-                if let Err(e) = device.launch(&found.id, restart).await {
+                // Observed on Windows (debug build): with these four waits held inline, `act_now`'s future grew
+                // until a picker's nested call overflowed the test thread's stack
+                // (`pickers::the_reply_after_wheels_…`, STATUS_STACK_OVERFLOW), so each is boxed.
+                if let Err(e) =
+                    Box::pin(self.watching_if(follows, device.launch(&found.id, restart))).await
+                {
                     self.forget_apps();
                     return Err(e);
                 }
                 self.lap("launch", t);
                 let t = Instant::now();
-                self.until_app_content(leaving.as_ref()).await?;
+                let screen = self.screen_size();
+                Box::pin(
+                    self.watching_if(follows, app_content(&*device, screen, leaving.as_ref())),
+                )
+                .await?;
                 self.lap("app_content", t);
                 self.cold_until = Some(self.now() + COLD_APP_WINDOW);
                 s.set_last(None);
@@ -747,7 +709,7 @@ impl Actor {
                     None => empty_counts,
                 };
                 let names_it = |tree: &RawTree| {
-                    phonedriver_core::alert::find(tree, self.screen_size())
+                    phonedriver_core::alert::find(tree, screen)
                         .iter()
                         .any(|(_, a)| a.title.as_deref().is_some_and(|t| t.contains(&found.name)))
                 };
@@ -759,10 +721,16 @@ impl Actor {
                         prompted = true;
                         break;
                     }
-                    tokio::time::sleep(LATE_START_STEP).await;
+                    Box::pin(self.watching_if(follows, tokio::time::sleep(LATE_START_STEP))).await;
                     front = device.foreground().await?;
                     if front.as_ref() == Some(&found.id) {
-                        self.until_app_content(leaving.as_ref()).await?;
+                        Box::pin(
+                            self.watching_if(
+                                follows,
+                                app_content(&*device, screen, leaving.as_ref()),
+                            ),
+                        )
+                        .await?;
                     }
                 }
                 let mut crashed = None;
@@ -926,6 +894,15 @@ impl Actor {
                     .as_ref()
                     .is_some_and(|r| r.elements.iter().any(|e| e.role == Role::WebView));
                 let started = self.begin_action();
+                self.leaving = s
+                    .last
+                    .as_ref()
+                    .and_then(|l| l.header.app.as_ref())
+                    .map(|a| a.id.clone())
+                    .filter(|app| {
+                        key == "home" && app != SPRINGBOARD && device.info().id.starts_with("sim:")
+                    })
+                    .map(|app| (app, started));
                 let via = self.watching(press(&*device, &key)).await?;
                 let summary = match via {
                     Some(how) => format!("pressed {key} via {how}"),
@@ -1618,7 +1595,7 @@ impl Actor {
             };
             let area = above_keyboard(list.bounds, now.header.keyboard);
             let started = self.begin_action();
-            device.gesture(gesture::scroll(area, direction)).await?;
+            device.scroll(gesture::scroll(area, direction)).await?;
             drags += 1;
             self.settle(cfg, started).await;
             now = self.fresh(s).await?;
@@ -1695,7 +1672,7 @@ impl Actor {
             self.guard_touch(s, consent, &g, false, Some(&now), None)
                 .await?;
             let started = self.begin_action();
-            device.gesture(g).await?;
+            device.scroll(g).await?;
             scrolls += 1;
             last = Some(self.settle(cfg, started).await);
             now = self.fresh(s).await?;
@@ -1756,7 +1733,7 @@ impl Actor {
         let Some(until) = until else {
             let started = self.begin_action();
             let t = Instant::now();
-            device.gesture(first).await?;
+            device.scroll(first).await?;
             self.lap("gesture", t);
             let summary = approved_summary(format!("scrolled {}", direction.name()), approved);
             return self
@@ -1873,14 +1850,19 @@ impl Actor {
                 },
             };
             // A fling moves nothing on the iOS runner, so a device without a frame stream scrolls one drag at a time.
-            let g = if far && may_fling {
+            let fling = far && may_fling;
+            let g = if fling {
                 gesture::fling(area, dir)
             } else {
                 gesture::scroll(area, dir)
             };
             self.guard_touch(s, consent, &g, false, Some(&now), None)
                 .await?;
-            device.gesture(g).await?;
+            if fling {
+                device.gesture(g).await?;
+            } else {
+                device.scroll(g).await?;
+            }
             gestures += 1;
             last = Some(self.settle(cfg, started).await);
             let next = self.fresh(s).await?;
@@ -1914,4 +1896,66 @@ fn ends_of(g: &Gesture) -> Vec<Point> {
         .first()
         .and_then(|f| Some(vec![f.first()?.at, f.last()?.at]))
         .unwrap_or_default()
+}
+
+async fn app_content(
+    device: &dyn Device,
+    screen: Size,
+    leaving: Option<&AppId>,
+) -> Result<(), Error> {
+    // Observed on API 26 and 37: input sent as soon as the screen is on and unlocked is rejected
+    // by the dispatcher until a window has input focus again, and on API 26 the tree lists only
+    // system windows, then part of the app, until the app's window is back. A cold-started Settings
+    // on API 37 likewise reports an empty tree for a second after its first frame.
+    let started = Instant::now();
+    let mut last_len = 0;
+    let mut equal_reads = 0;
+    // Observed on the iOS Simulator: Settings adds a Toolbar group 300 ms to 1 s after its first frame, which
+    // made the first refs stale at once, so a polled device must read the same count three times in a row. A
+    // device with frames settles on them after this wait and reads again until two reads agree, so one read that
+    // shows the app is enough here; a second matching read cost about 200 ms per launch on the emulator.
+    let needed = if device.info().capabilities.contains(Capabilities::FRAMES) {
+        0
+    } else {
+        3
+    };
+    while started.elapsed() < SCREEN_WAIT {
+        let tree = device.tree().await?;
+        equal_reads = if tree.nodes.len() == last_len {
+            equal_reads + 1
+        } else {
+            0
+        };
+        let stable = equal_reads >= needed;
+        let page_pending = tree
+            .nodes
+            .iter()
+            .enumerate()
+            .any(|(i, n)| n.role == Role::WebView && tree.children(i).next().is_none());
+        last_len = tree.nodes.len();
+        // Observed on the API 37 emulator: for about a second after a cold launch, Chrome's first-run screen had
+        // its texts and buttons in the tree but not yet visible, and the launch reply listed only an empty pager.
+        let app_is_back = tree.nodes.iter().any(|n| {
+            n.flags.contains(NodeFlags::VISIBLE_TO_USER)
+                && (n.label.is_some() || n.value.is_some() || n.actions.contains(Actions::TAP))
+                && tree.windows.iter().any(|w| {
+                    w.id == n.window
+                        && w.kind == "application"
+                        && (started.elapsed() > LEAVE_WAIT
+                            || leaving.is_none_or(|l| w.package.as_deref() != Some(l.0.as_str())))
+                })
+        });
+        // Observed on the iOS 26.5 Simulator: Maps asked for the location at start, and SpringBoard, the app
+        // in front before the launch, held the prompt in front of it, so nothing new came to the front.
+        let alert_up = !phonedriver_core::alert::find(&tree, screen).is_empty();
+        if (app_is_back || alert_up)
+            && stable
+            && !page_pending
+            && device.screen_state().await?.focused
+        {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    Ok(())
 }

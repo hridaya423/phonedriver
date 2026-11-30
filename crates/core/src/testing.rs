@@ -102,12 +102,14 @@ pub struct FakeDevice {
     shot_failures: Mutex<Vec<Error>>,
     after_shot: Mutex<Option<Vec<RawTree>>>,
     order: Mutex<Vec<&'static str>>,
+    scrolls: std::sync::atomic::AtomicUsize,
     settings: Mutex<Option<FakeSettings>>,
     files: Mutex<std::collections::BTreeMap<String, Vec<u8>>>,
     file_times: Mutex<std::collections::BTreeMap<String, u64>>,
     logs: Mutex<Option<LogReply>>,
     log_lines: Mutex<Option<Vec<String>>>,
     log_wait_takes: Mutex<Duration>,
+    launch_lasts: Mutex<Duration>,
     tree_takes: Duration,
     notice: Option<&'static str>,
     networks: Mutex<Vec<NetworkView>>,
@@ -192,12 +194,14 @@ impl FakeDevice {
             shot_failures: Mutex::new(Vec::new()),
             after_shot: Mutex::new(None),
             order: Mutex::new(Vec::new()),
+            scrolls: Default::default(),
             settings: Mutex::new(None),
             files: Mutex::default(),
             file_times: Mutex::default(),
             logs: Mutex::new(None),
             log_lines: Mutex::new(None),
             log_wait_takes: Mutex::new(Duration::ZERO),
+            launch_lasts: Mutex::new(Duration::ZERO),
             tree_takes: Duration::ZERO,
             notice: None,
             networks: Mutex::new(Vec::new()),
@@ -474,6 +478,11 @@ impl FakeDevice {
         self
     }
 
+    /// `launch` returns this long after it is called, as `simctl launch` returns after the app's first frames.
+    pub fn launch_lasts(&self, took: Duration) {
+        *lock(&self.launch_lasts) = took;
+    }
+
     pub fn log_wait_takes(&self, took: Duration) {
         *lock(&self.log_wait_takes) = took;
     }
@@ -529,6 +538,11 @@ impl FakeDevice {
 
     pub fn calls(&self) -> Vec<Call> {
         lock(&self.calls).clone()
+    }
+
+    /// How many of the gestures were played as scrolls (`Device::scroll`); each is also in `calls`.
+    pub fn scrolls(&self) -> usize {
+        self.scrolls.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     pub fn emit(&self, event: DeviceEvent) {
@@ -747,6 +761,12 @@ impl Device for FakeDevice {
         self.record(Call::Gesture(g))
     }
 
+    async fn scroll(&self, g: Gesture) -> Result<()> {
+        self.scrolls
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        self.gesture(g).await
+    }
+
     async fn key(&self, k: Key) -> Result<()> {
         self.record(Call::Key(k))
     }
@@ -820,6 +840,10 @@ impl Device for FakeDevice {
 
     async fn launch(&self, app: &AppId, fresh: bool) -> Result<()> {
         lock(&self.order).push("launch");
+        let lasts = *lock(&self.launch_lasts);
+        if !lasts.is_zero() {
+            tokio::time::sleep(lasts).await;
+        }
         let reads = self.launch_reads.load(std::sync::atomic::Ordering::Relaxed);
         if reads > 0 {
             *lock(&self.slow_launch) = Some((reads, app.clone()));

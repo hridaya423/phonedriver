@@ -159,6 +159,7 @@ const FOCUS_STEP: Duration = Duration::from_millis(30);
 const SEARCH_WAIT: Duration = Duration::from_millis(1500);
 const WEB_VIEW_WAIT: Duration = Duration::from_secs(10);
 const LEAVE_WAIT: Duration = Duration::from_millis(2500);
+const SPRINGBOARD: &str = "com.apple.springboard";
 /// The view id of the `Updating...` text on the screen System UI puts over an app it has just updated (API 37).
 const UPDATE_SCREEN: &str = "com.android.systemui:id/package_update_text";
 /// That screen stayed about 2 s after `adb install -r` returned on the API 37 emulator.
@@ -179,6 +180,9 @@ const LATE_PAGE_WAIT: Duration = Duration::from_millis(600);
 /// rises 1000 ms after its button's tap was answered `no change` at 260 to 282 ms, 10 of 10 (iPhone 17 Pro, iOS 26.5;
 /// issue #74: a React Native sheet that opened after the reply).
 const PRESSED_LATE_WAIT: Duration = Duration::from_millis(1000);
+/// How long a Simulator launch of the app already in front waits for a change: as long as a tap on a control that
+/// drew nothing (decisions D258, D293).
+const IN_FRONT_LAUNCH_WAIT: Duration = Duration::from_millis(1250);
 /// All the reads a reply makes after its settle, together: each wait below has its own limit, and a spinner that
 /// became a web view that never filled ran three of them end to end for 16 s.
 const REPORT_WAIT: Duration = WEB_VIEW_WAIT;
@@ -320,6 +324,7 @@ pub fn spawn(
         guard_view: None,
         apps: Arc::default(),
         reshaped: None,
+        leaving: None,
         names: Arc::default(),
         recording: None,
         secrets,
@@ -535,6 +540,9 @@ struct Actor {
     /// When a window changed or a quarter of the screen repainted last: a button's ripple (about 100 by 100 pt) is a
     /// repaint that leaves the tree as it was.
     reshaped: Option<Duration>,
+    /// The app a home press on a Simulator leaves, and when the press began: the reply waits for the tree to name
+    /// another app (decision D295).
+    leaving: Option<(String, Duration)>,
     phases: Phases,
     settles: Settles,
     /// The tree the agent was last shown, to tell whether an action changed anything before a frame says so.

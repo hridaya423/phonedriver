@@ -229,7 +229,7 @@ fn tidy(reply: &mut Value) {
 /// XCTest sends no touch-moved event for a point that does not move, so UIKit keeps the velocity of the last real
 /// move and a scroll that held still before lifting still flung Safari 143 to 194 pt further. Half a point back and
 /// forth on each still sample reads as stopped (0 pt of drift in the same test).
-const STILL_WIGGLE: f32 = 0.5;
+pub(crate) const STILL_WIGGLE: f32 = 0.5;
 /// XCTest moves the finger in a straight line between the points it is given, and each point costs time: a 400 ms
 /// path of 17 points took 1,240 ms to play and one of 5 points 870 to 950 ms, scrolling as far.
 const STILL_STEP_MS: u32 = 50;

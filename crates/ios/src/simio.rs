@@ -251,6 +251,8 @@ impl SimIo {
     /// Sends a request and reads the reply that carries its id. A caller that gave up on an earlier request (its
     /// future was dropped after the write) left that reply in the pipe, and it is read past here.
     async fn ask(&mut self, mut request: Value) -> Result<Value> {
+        let began = std::time::Instant::now();
+        let op = request["op"].as_str().unwrap_or_default().to_string();
         self.sent += 1;
         request["id"] = self.sent.into();
         let mut line = request.to_string();
@@ -262,6 +264,10 @@ impl SimIo {
         loop {
             let reply = next_reply(&mut self.stdout).await?;
             if reply["id"] == self.sent {
+                crate::rax::log(format_args!(
+                    "simio {op} {} ms",
+                    began.elapsed().as_millis()
+                ));
                 return answered(reply);
             }
         }
@@ -318,28 +324,41 @@ impl SimIo {
     }
 
     /// Plays one finger's path, in portrait points: down at the first point, through the others at their times, up
-    /// at the last.
-    pub async fn touch(&mut self, path: &[TimedPoint]) -> Result<()> {
-        self.hid(request(path)).await
+    /// at the last. With `rest` the list under the finger stops where the finger held still before the lift.
+    pub async fn touch(&mut self, path: &[TimedPoint], rest: bool) -> Result<()> {
+        self.hid(request(path, rest)).await
     }
 }
 
 /// A path whose points all share one time is a tap, and its lift is moved to [`crate::touch::TAP_HOLD_MS`]: a
 /// `UISwitch` ignores a touch whose lift comes 0.1 ms after its press (iPhone 17 Simulator, iOS 26.5).
-fn request(path: &[TimedPoint]) -> Value {
+///
+/// With `rest`, a point held where the one before it was is sent half a point off it, back and forth, as the runner
+/// does ([`crate::map::STILL_WIGGLE`]). Sent at the same place, UIKit took it for no move and kept the velocity of
+/// the last real one: the testbed's list went on 1,000 pt and more after a scroll held 150 ms before its lift, still
+/// moving 2.4 s later, and stopped dead when the held points went back and forth (iPhone 17 Pro Simulator, iOS 26.5,
+/// decision D300).
+fn request(path: &[TimedPoint], rest: bool) -> Value {
     let tap = path.iter().all(|p| p.t_ms == path[0].t_ms);
-    let points: Vec<Value> = path
-        .iter()
-        .enumerate()
-        .map(|(i, p)| {
-            let t_ms = if tap && i > 0 && i + 1 == path.len() {
-                p.t_ms + crate::touch::TAP_HOLD_MS
+    let mut held = 0u32;
+    let mut points = Vec::with_capacity(path.len());
+    for (i, p) in path.iter().enumerate() {
+        let t_ms = if tap && i > 0 && i + 1 == path.len() {
+            p.t_ms + crate::touch::TAP_HOLD_MS
+        } else {
+            p.t_ms
+        };
+        let mut y = p.at.y;
+        if rest && i > 0 && path[i - 1].at == p.at && path[i - 1].t_ms < p.t_ms {
+            held += 1;
+            y += if held % 2 == 1 {
+                crate::map::STILL_WIGGLE
             } else {
-                p.t_ms
+                -crate::map::STILL_WIGGLE
             };
-            json!({"x": p.at.x, "y": p.at.y, "t_ms": t_ms})
-        })
-        .collect();
+        }
+        points.push(json!({"x": p.at.x, "y": y, "t_ms": t_ms}));
+    }
     json!({"op": "touch", "path": points})
 }
 
@@ -381,7 +400,7 @@ done
         let mut io = SimIo::start(home.path(), "5579D6B5-9313-4094-ABE1-71415FFCB940")
             .await
             .unwrap();
-        io.touch(&[at, at]).await.unwrap();
+        io.touch(&[at, at], false).await.unwrap();
         io.button("home").await.unwrap();
         assert_eq!(
             std::fs::read_to_string(dir.join("starts")).unwrap().trim(),
@@ -409,9 +428,48 @@ done
             t_ms,
         };
         assert_eq!(
-            request(&[at(10.0, 20.5, 0), at(10.0, 20.5, 40)]),
+            request(&[at(10.0, 20.5, 0), at(10.0, 20.5, 40)], false),
             json!({"op": "touch", "path": [{"x": 10.0, "y": 20.5, "t_ms": 0}, {"x": 10.0, "y": 20.5, "t_ms": 40}]})
         );
+    }
+
+    #[test]
+    fn a_scrolls_held_points_go_half_a_point_back_and_forth_and_a_swipes_as_they_were() {
+        use phonedriver_core::error::Direction;
+        use phonedriver_core::geometry::Rect;
+        let area = Rect {
+            x: 0.0,
+            y: 0.0,
+            w: 402.0,
+            h: 792.0,
+        };
+        let g = phonedriver_core::gesture::scroll(area, Direction::Down);
+        let path = &g.fingers[0];
+        let end = path[10].at;
+        let sent = |rest| request(path, rest)["path"].as_array().unwrap().clone();
+        let scrolled = sent(true);
+        assert_eq!(scrolled.len(), path.len());
+        for (i, (p, s)) in path.iter().zip(&scrolled).enumerate() {
+            assert_eq!(
+                (
+                    s["x"].as_f64().unwrap() as f32,
+                    s["t_ms"].as_u64().unwrap() as u32
+                ),
+                (p.at.x, p.t_ms)
+            );
+            let y = s["y"].as_f64().unwrap() as f32;
+            if i <= 10 {
+                assert_eq!(y, p.at.y, "point {i} moves as it did");
+            } else {
+                let off = if (i - 10) % 2 == 1 { 0.5 } else { -0.5 };
+                assert_eq!(y, end.y + off, "held point {i}");
+            }
+        }
+        let swiped: Vec<Value> = path
+            .iter()
+            .map(|p| json!({"x": p.at.x, "y": p.at.y, "t_ms": p.t_ms}))
+            .collect();
+        assert_eq!(sent(false), swiped);
     }
 
     #[test]
@@ -421,7 +479,7 @@ done
             t_ms,
         };
         assert_eq!(
-            request(&[at(0), at(0)])["path"][1]["t_ms"],
+            request(&[at(0), at(0)], false)["path"][1]["t_ms"],
             json!(crate::touch::TAP_HOLD_MS)
         );
     }

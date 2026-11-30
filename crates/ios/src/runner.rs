@@ -290,6 +290,7 @@ impl Client {
 
     /// Sends `req` (an object with an `op`) and returns the reply's fields. `op` names the operation in errors.
     pub async fn request(&self, op: Op, mut req: Value) -> Result<Value> {
+        let began = std::time::Instant::now();
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         req["id"] = id.into();
         let gone = |_| Error::DeviceGone {
@@ -303,6 +304,11 @@ impl Client {
                 break reply;
             }
         };
+        crate::rax::log(format_args!(
+            "runner {} {} ms",
+            req["op"].as_str().unwrap_or_default(),
+            began.elapsed().as_millis()
+        ));
         if reply["ok"] == true {
             Ok(reply)
         } else {
@@ -1249,7 +1255,12 @@ impl Runner {
 pub(crate) mod fake {
     use super::*;
 
-    /// A runner on the first free runner port, as one `Runner::start` finds and reuses: it proves `token` and
+    /// Observed on the Mac mini under load (2 of 8 runs): with every fake on the lowest free port, a test's second
+    /// runner took a port below its first once another test had freed one, and the client, which tries the ports in
+    /// order, reached the second runner first. Each fake in this process binds above the last.
+    static ABOVE: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(PORT_BASE);
+
+    /// A runner on a free runner port, as one `Runner::start` finds and reuses: it proves `token` and
     /// reports `udid` and this build. After the hello it answers `serves` requests with `{"from": name}`; the next
     /// request is recorded, left unanswered, and its connection and the listener are closed, as a runner that stopped.
     /// `serves` None answers every request. Connections that do not prove `token` are refused and do not count.
@@ -1261,10 +1272,12 @@ pub(crate) mod fake {
         serves: Option<usize>,
     ) -> tokio::sync::mpsc::UnboundedReceiver<Value> {
         let listener = loop {
-            let port = (PORT_BASE..PORT_BASE + PORT_COUNT)
+            let from = ABOVE.load(Ordering::Relaxed);
+            let port = (from..PORT_BASE + PORT_COUNT)
                 .find(|p| std::net::TcpListener::bind(("127.0.0.1", *p)).is_ok())
                 .expect("a free runner port");
             if let Ok(l) = tokio::net::TcpListener::bind(("127.0.0.1", port)).await {
+                ABOVE.fetch_max(port + 1, Ordering::Relaxed);
                 break l;
             }
         };

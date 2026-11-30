@@ -131,10 +131,20 @@ impl Actor {
         let until = t + REPORT_WAIT;
         let open = || Instant::now() < until;
         let mut ready = probe.as_ref().is_some_and(|p| p.ready);
-        let (mut tree, agreed, read_at) = match probe {
+        let (mut tree, mut agreed, mut read_at) = match probe {
             Some(p) => (p.tree, p.stable, Some(p.at)),
             None => (self.device()?.tree().await?, false, None),
         };
+        if let Some((app, pressed)) = self.leaving.take() {
+            while front_app(&tree) == Some(app.as_str())
+                && self.now().saturating_sub(pressed) < LEAVE_WAIT
+                && open()
+            {
+                tokio::time::sleep(TREE_STEP).await;
+                tree = self.device()?.tree().await?;
+                (agreed, read_at, ready) = (false, None, false);
+            }
+        }
         self.lap("tree", t);
         // A live tree read begun after the frames went still is of the still screen, unless it still shows the screen
         // from before the action: on the test iPhone (iOS 27.0.1) a read after `press home` could give the app that
@@ -345,6 +355,13 @@ impl Actor {
             observation,
         })
     }
+}
+
+fn front_app(tree: &RawTree) -> Option<&str> {
+    tree.windows
+        .iter()
+        .find(|w| w.kind == "application")
+        .and_then(|w| w.package.as_deref())
 }
 
 fn shows_a_change(prev: &Rendered, now: &Rendered) -> bool {
