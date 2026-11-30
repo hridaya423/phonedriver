@@ -708,11 +708,7 @@ impl Actor {
                     Some(f) => *f != found.id,
                     None => empty_counts,
                 };
-                let names_it = |tree: &RawTree| {
-                    phonedriver_core::alert::find(tree, screen)
-                        .iter()
-                        .any(|(_, a)| a.title.as_deref().is_some_and(|t| t.contains(&found.name)))
-                };
+                let names_it = |tree: &RawTree| names_app(tree, screen, &found.name);
                 let mut front = device.foreground().await?;
                 let mut prompted = false;
                 let late = Instant::now();
@@ -734,30 +730,33 @@ impl Actor {
                     }
                 }
                 let mut crashed = None;
-                if elsewhere(&front) && !prompted {
-                    let asked = LogRequest {
-                        app: found.id.clone(),
-                        since: started_launch.elapsed() + CRASH_MARGIN,
-                        crashes: true,
-                    };
-                    crashed = device.logs(&asked).await.ok().and_then(|r| r.crash);
-                    summary = match &crashed {
-                        Some(_) => format!(
-                            "{summary}, but {} crashed at start (`logs {}` prints its last lines)",
-                            found.name, found.id.0
-                        ),
-                        None => format!(
-                            "{summary}, but {} is not in front after {} s ({} is): it is still starting, or it quit at start; `snapshot` shows which",
-                            found.name,
-                            started_launch.elapsed().as_secs(),
-                            front.map_or("nothing".to_string(), |f| f.0)
-                        ),
-                    };
+                let gone_before = elsewhere(&front) && !prompted;
+                if gone_before {
+                    let (but, crash) =
+                        Box::pin(not_in_front(&*device, &found, &front, started_launch)).await;
+                    summary.push_str(&but);
+                    crashed = crash;
                 }
                 cfg.timeout += self.now().saturating_sub(started);
                 let mut r = self
                     .finish(s, p.settle, cfg, started, summary, None, None)
                     .await?;
+                // Observed on the API 37 emulator: Clock crashed about 300 ms after its process appeared, after the
+                // check above had found it in front, and the reply said `launched Clock` over the launcher (D314).
+                if !gone_before
+                    && !prompted
+                    && let Some((but, crash)) = Box::pin(self.left_front(
+                        &*device,
+                        &found,
+                        screen,
+                        empty_counts,
+                        started_launch,
+                    ))
+                    .await?
+                {
+                    r.summary.push_str(&but);
+                    crashed = crash;
+                }
                 r.crashed = crashed.map(|what| Crashed {
                     app: found.id.0.clone(),
                     what,
@@ -1872,6 +1871,67 @@ impl Actor {
             now = next;
         }
     }
+}
+
+impl Actor {
+    /// After a launch's settle: whether the app it found in front has left it since, and if so what the reply adds.
+    async fn left_front(
+        &mut self,
+        device: &dyn Device,
+        found: &App,
+        screen: Size,
+        empty_counts: bool,
+        started_launch: Instant,
+    ) -> Result<Option<(String, Option<String>)>, Error> {
+        let t = Instant::now();
+        let front = device.foreground().await?;
+        self.lap("foreground", t);
+        let gone = match &front {
+            Some(f) => *f != found.id,
+            None => empty_counts,
+        };
+        if !gone || names_app(&device.tree().await?, screen, &found.name) {
+            return Ok(None);
+        }
+        Ok(Some(
+            not_in_front(device, found, &front, started_launch).await,
+        ))
+    }
+}
+
+fn names_app(tree: &RawTree, screen: Size, name: &str) -> bool {
+    phonedriver_core::alert::find(tree, screen)
+        .iter()
+        .any(|(_, a)| a.title.as_deref().is_some_and(|t| t.contains(name)))
+}
+
+/// What a launch adds when the app it launched is not in front: that it crashed at start, with its crash log, or which
+/// app is in front instead.
+async fn not_in_front(
+    device: &dyn Device,
+    found: &App,
+    front: &Option<AppId>,
+    started_launch: Instant,
+) -> (String, Option<String>) {
+    let asked = LogRequest {
+        app: found.id.clone(),
+        since: started_launch.elapsed() + CRASH_MARGIN,
+        crashes: true,
+    };
+    let crashed = device.logs(&asked).await.ok().and_then(|r| r.crash);
+    let but = match &crashed {
+        Some(_) => format!(
+            ", but {} crashed at start (`logs {}` prints its last lines)",
+            found.name, found.id.0
+        ),
+        None => format!(
+            ", but {} is not in front after {} s ({} is): it is still starting, or it quit at start; `snapshot` shows which",
+            found.name,
+            started_launch.elapsed().as_secs(),
+            front.as_ref().map_or("nothing", |f| f.0.as_str())
+        ),
+    };
+    (but, crashed)
 }
 
 fn launch_follows(device: &dyn Device) -> bool {

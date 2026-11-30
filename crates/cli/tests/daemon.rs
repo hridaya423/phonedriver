@@ -4124,6 +4124,66 @@ async fn a_launch_whose_app_crashed_at_start_says_so_with_the_crash() {
     );
 }
 
+/// Calculator is in front when the launch looks, and 300 ms after it started the launcher is back, as Clock was on the
+/// API 37 emulator when it crashed during the launch's settle.
+async fn launch_gone_during_settle(crash: Option<&str>) -> Value {
+    let (source, fake) = installed();
+    fake.launch(&AppId("com.launcher".into()), false)
+        .await
+        .unwrap();
+    fake.answer_logs(phonedriver_core::device::LogReply {
+        text: String::new(),
+        crash: crash.map(String::from),
+    });
+    let crashing = Arc::downgrade(&fake);
+    fake.on_launch(move |app| {
+        if app.0 == "com.android.calculator2"
+            && let Some(fake) = crashing.upgrade()
+        {
+            tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(300)).await;
+                fake.launch(&AppId("com.launcher".into()), false)
+                    .await
+                    .unwrap();
+            });
+        }
+        None
+    });
+    let (d, _home) = daemon(source);
+    ok(
+        &d,
+        "default",
+        "act",
+        act_with(json!({"kind": "launch", "app": "Calculator"})),
+    )
+    .await
+}
+
+/// Seen on the API 37 emulator: Clock crashed 300 ms after its process appeared, after the launch had found it in
+/// front, and 2 of 5 replies said `launched Clock · new screen` over the launcher (decision D314).
+#[tokio::test(start_paused = true)]
+async fn a_launch_whose_app_crashed_during_its_settle_says_so_with_the_crash() {
+    let r =
+        launch_gone_during_settle(Some("java.lang.RuntimeException: shell-induced crash")).await;
+    let summary = r["summary"].as_str().unwrap();
+    assert!(summary.contains("crashed at start"), "{summary}");
+    assert_eq!(
+        r["crashed"]["what"], "java.lang.RuntimeException: shell-induced crash",
+        "{r}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_launch_whose_app_left_the_front_during_its_settle_says_it_is_not_in_front() {
+    let r = launch_gone_during_settle(None).await;
+    let summary = r["summary"].as_str().unwrap();
+    assert!(
+        summary.contains("Calculator is not in front after")
+            && summary.contains("(com.launcher is)"),
+        "{summary}"
+    );
+}
+
 /// Seen on the iOS 26.5 Simulator: Maps asked for the location at start, iOS put SpringBoard's prompt in front of it,
 /// and `launch Maps` waited 13 s and said Maps was not in front.
 #[tokio::test(start_paused = true)]
