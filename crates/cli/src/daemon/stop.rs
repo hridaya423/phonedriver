@@ -302,6 +302,9 @@ impl Device for Stoppable {
     fn frames_follow(&self) -> bool {
         self.inner.frames_follow()
     }
+    fn system_bars(&self) -> Vec<phonedriver_core::geometry::Rect> {
+        self.inner.system_bars()
+    }
     async fn screenshot(&self, q: Quality) -> Result<Image> {
         self.inner.screenshot(q).await
     }

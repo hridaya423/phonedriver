@@ -166,10 +166,8 @@ const COLD_CHANGE_WAIT: Duration = Duration::from_millis(2000);
 const LATE_PAGE_WAIT: Duration = Duration::from_millis(600);
 /// How long a Simulator tap that drew only its press waits for what the app shows late. The testbed's sheet that
 /// rises 1000 ms after its button's tap was answered `no change` at 260 to 282 ms, 10 of 10 (iPhone 17 Pro, iOS 26.5;
-/// issue #74: a React Native sheet that opened after the reply). The wait counts only a change over
-/// `significant_area`, which a rising sheet first draws about 80 ms after its first frame, so it is 100 ms longer
-/// than the 1000 ms that caught that sheet when any change counted (D270).
-const PRESSED_LATE_WAIT: Duration = Duration::from_millis(1100);
+/// issue #74: a React Native sheet that opened after the reply).
+const PRESSED_LATE_WAIT: Duration = Duration::from_millis(1000);
 /// All the reads a reply makes after its settle, together: each wait below has its own limit, and a spinner that
 /// became a web view that never filled ran three of them end to end for 16 s.
 const REPORT_WAIT: Duration = WEB_VIEW_WAIT;
@@ -286,6 +284,7 @@ pub fn spawn(
         drawn_idle: false,
         drawn_before: false,
         moved_idle_at: None,
+        bars_touched: false,
         moving_before: false,
         drew: false,
         untouched: Vec::new(),
@@ -473,6 +472,8 @@ struct Actor {
     drawn_idle: bool,
     /// Whether the screen drew a significant change between the last call's end and this action's start.
     drawn_before: bool,
+    /// Whether the action that is running touched the system's bars, so what they draw may be its answer (D277).
+    bars_touched: bool,
     /// When the screen last drew a large change while no call was running.
     moved_idle_at: Option<Duration>,
     /// Whether that came within a quiet window of this action's start (decision D260).
@@ -722,15 +723,26 @@ impl Actor {
                 }
                 self.frame_seq = Some(f.seq);
                 self.why.frame(f.changed_area_pt2);
-                match self.motion().and_then(|m| m.take_outside()) {
-                    Some(outside) => Input::Frame {
-                        changed_area_pt2: outside.area,
-                        changed_box: outside.bounds.unwrap_or_else(zero),
-                    },
-                    None => Input::Frame {
-                        changed_area_pt2: f.changed_area_pt2,
-                        changed_box: f.changed_box.unwrap_or_else(zero),
-                    },
+                let (changed_area_pt2, changed_box) =
+                    match self.motion().and_then(|m| m.take_outside()) {
+                        Some(outside) => (outside.area, outside.bounds.unwrap_or_else(zero)),
+                        None => (f.changed_area_pt2, f.changed_box.unwrap_or_else(zero)),
+                    };
+                let in_a_bar = changed_area_pt2 > 0.0
+                    && !self.bars_touched
+                    && self
+                        .device()
+                        .is_ok_and(|d| d.system_bars().iter().any(|bar| bar.contains(changed_box)));
+                if in_a_bar {
+                    Input::Frame {
+                        changed_area_pt2: 0.0,
+                        changed_box: zero(),
+                    }
+                } else {
+                    Input::Frame {
+                        changed_area_pt2,
+                        changed_box,
+                    }
                 }
             }
             Signal::Window => {

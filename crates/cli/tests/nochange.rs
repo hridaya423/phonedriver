@@ -285,7 +285,32 @@ async fn on_a_simulator_a_control_that_draws_no_press_waits_for_its_late_sheet()
 /// (decision D270).
 #[tokio::test(start_paused = true)]
 async fn on_a_simulator_a_clock_tick_during_the_tap_does_not_end_the_wait_for_its_late_sheet() {
-    let (d, fake, _home) = setup_on(screen(&[], None), "sim:SHEET".into());
+    let fake = Arc::new(
+        FakeDevice::new(vec![screen(&[], None)])
+            .with_motion()
+            .with_id("sim:SHEET")
+            .with_system_bars(vec![
+                Rect {
+                    x: 0.0,
+                    y: 0.0,
+                    w: 360.0,
+                    h: 40.0,
+                },
+                Rect {
+                    x: 0.0,
+                    y: 766.0,
+                    w: 360.0,
+                    h: 34.0,
+                },
+            ]),
+    );
+    let home = tempfile::tempdir().unwrap();
+    let d = Daemon::new(
+        Arc::new(OneDevice(fake.clone())),
+        Config {
+            home: home.path().to_path_buf(),
+        },
+    );
     started(&d, &fake).await;
     let indicator = Rect {
         x: 116.0,
@@ -302,36 +327,6 @@ async fn on_a_simulator_a_clock_tick_during_the_tap_does_not_end_the_wait_for_it
     };
     draws(&fake, 450, vec![vec![(clock, 140)]], None);
     sheet_after_nothing(&fake);
-    let r = tap(&d, json!({"text": "Dead"})).await;
-    assert!(
-        r["observation"]["text"]
-            .as_str()
-            .unwrap()
-            .contains("Delayed sheet"),
-        "{r}"
-    );
-}
-
-/// The testbed's `Quiet 1000` sheet first draws more than `significant_area` about 1.2 s after the tap, which the late
-/// wait now waits for (decision D270): one drawn 1.3 s after the tap is in the reply.
-#[tokio::test(start_paused = true)]
-async fn on_a_simulator_a_control_that_draws_no_press_waits_for_a_sheet_drawn_at_1300_ms() {
-    let (d, fake, _home) = setup_on(screen(&[], None), "sim:SHEET".into());
-    started(&d, &fake).await;
-    let sheet = node(
-        "android.widget.TextView",
-        "Delayed sheet",
-        [0, 700, 360, 760],
-        "vVe",
-        false,
-        9,
-    );
-    draws(
-        &fake,
-        1300,
-        vec![vec![(ELSEWHERE, 140)], vec![(ELSEWHERE, 180)]],
-        Some(screen(&[sheet], None)),
-    );
     let r = tap(&d, json!({"text": "Dead"})).await;
     assert!(
         r["observation"]["text"]

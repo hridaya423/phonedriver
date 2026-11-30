@@ -873,6 +873,34 @@ impl Device for IosDevice {
         self.activity.followed.load(Ordering::Relaxed)
     }
 
+    /// The status bar and the home indicator of a Simulator of a Face ID iPhone held upright (decision D277). On
+    /// `pd-v2-deadtaps` (iPhone 17 Pro, iOS 26.5, 402 by 874 pt) the clock drew at y 16 to 32 and the home indicator
+    /// at y 860 to 864; apps start below 62 and end above 840. Other shapes (an iPad, an iPhone with a home button,
+    /// landscape) and phones report none.
+    fn system_bars(&self) -> Vec<phonedriver_core::geometry::Rect> {
+        use phonedriver_core::geometry::Rect;
+        const STATUS_BAR: f32 = 60.0;
+        const HOME_INDICATOR: f32 = 34.0;
+        let s = self.screen();
+        if !matches!(self.host, Host::Simulator) || s.h < 812.0 || s.w > s.h {
+            return Vec::new();
+        }
+        vec![
+            Rect {
+                x: 0.0,
+                y: 0.0,
+                w: s.w,
+                h: STATUS_BAR,
+            },
+            Rect {
+                x: 0.0,
+                y: s.h - HOME_INDICATOR,
+                w: s.w,
+                h: HOME_INDICATOR,
+            },
+        ]
+    }
+
     fn frames(&self) -> Option<watch::Receiver<FrameRef>> {
         Some(self.store.subscribe())
     }

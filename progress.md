@@ -5439,3 +5439,11 @@ One sitting on the mini, load 1.6 at the start and 2.6 at the end, no other buil
 - **`device_live`**: 23 passed.
 - **Whole run** (`run-deadtaps-d270-whole.log`): 1739 passed, 0 failed (273, 933 with 80 ignored, 306, 7, 215, 5 with 33 ignored); clippy exit 0; fmt clean.
 - **Cleaned**: the Simulator deleted, daemons, helpers, the runner and the page server stopped, the real `simio` in place.
+
+## 2026-11-30: `deadtaps` round 6, item 1: the dropped tap that answered `no element changed` (D277)
+
+- **Trace** (a logging build, not committed; 6 runs of 20 dropped taps, `run-deadtaps-j1-trace.log`): 2 of 120 credited a change, both the status bar's clock at a whole minute: run 1 tap 8 (59.493 s past the minute) 224 pt² at x 56, y 20, 40 × 12, 424 ms after the tap; run 4 tap 12 (59.647 s) 464 pt² at x 52, y 16, 44 × 16, 280 ms after.
+- **Changed**: `Device::system_bars` (Simulator of a Face ID iPhone held upright: top 60 pt, bottom 34 pt); `Actor::absorb` counts a frame wholly inside a bar as no change unless the tap was in it (`bars_touched`); the late wait's floor back to 128 pt² and `PRESSED_LATE_WAIT` back to 1000 ms; D270's 1300 ms sheet test removed with the floor it pinned.
+- **Red → green** (win-pc, `run-deadtaps-j1-red.log`): `deadtaps::a_change_wholly_inside_the_status_bar_is_not_the_taps` failed (`changed: true`) and passes; `deadtaps:: nochange::` 28 passed; `--lib stop:: scope:: commands::tests` 46 passed.
+- **Live** (mini, load 1.8 to 3.4, no other build): dropped touches 6 runs of 20 (`gate-dropped3.sh`, `r6-dropped-{1..6}.log`): 0 crediting in each, 16 `no change` and 4 `before`, the hint at tap 3 in each; `sheets2.py 10`: every sheet, panel and quiet kind 0 missed of 10; `loop-taps.sh`: 40 of 40 clicks, `no element changed · animating`.
+- **Medians of 20** D270 → now: `Nothing` 1,463 → 1,378 ms; `Quiet nothing` 1,504 → 1,393 ms (`no change after 1260ms`); blank 631 → 625 ms.

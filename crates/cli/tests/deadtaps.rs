@@ -44,7 +44,8 @@ fn setup(id: &str) -> (Arc<Daemon>, Arc<FakeDevice>, tempfile::TempDir) {
     let fake = Arc::new(
         FakeDevice::new(vec![screen("Home")])
             .with_motion()
-            .with_id(id),
+            .with_id(id)
+            .with_system_bars(vec![STATUS_BAR]),
     );
     let home = tempfile::tempdir().unwrap();
     let d = Daemon::new(
@@ -61,6 +62,13 @@ thread_local! {
 }
 
 const COLS: usize = 90;
+
+const STATUS_BAR: Rect = Rect {
+    x: 0.0,
+    y: 0.0,
+    w: 360.0,
+    h: 40.0,
+};
 const ROWS: usize = 200;
 
 /// The frame store's part: shows a picture whose rows above `rows_pt` points changed to the tracker, then the frame.
@@ -333,4 +341,40 @@ async fn a_screen_that_never_stops_moving_is_named_animating_and_not_already_cha
     assert!(!r["animating"].as_array().unwrap().is_empty(), "{r}");
     assert_eq!(r["changed"], true, "{r}");
     assert!(r.get("moving").is_none(), "{r}");
+}
+
+/// The status bar's clock turns over during a tap the Simulator dropped: run 2's tap 2 of D270's final gates answered
+/// `no element changed` so (decision D277).
+#[tokio::test(start_paused = true)]
+async fn a_change_wholly_inside_the_status_bar_is_not_the_taps() {
+    let (d, fake, _home) = setup("sim:DEAD");
+    started(&d, &fake).await;
+    let tick = fake.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        frame(&tick, 32.0);
+    });
+    let r = tap(&d, "B1").await;
+    assert_eq!(r["changed"], false, "{r}");
+}
+
+/// A tap in the status bar is answered by what is drawn there (decision D277).
+#[tokio::test(start_paused = true)]
+async fn a_tap_in_the_status_bar_counts_what_it_draws_there() {
+    let (d, fake, _home) = setup("sim:DEAD");
+    started(&d, &fake).await;
+    let tick = fake.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(60)).await;
+        frame(&tick, 32.0);
+    });
+    let r = d
+        .call(
+            "default",
+            "act",
+            json!({"action": {"kind": "tap", "target": {"point": {"x": 180.0, "y": 20.0}}}}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(r["changed"], true, "{r}");
 }

@@ -167,6 +167,10 @@ impl Device for ScopedDevice {
         self.inner.frames_follow()
     }
 
+    fn system_bars(&self) -> Vec<phonedriver_core::geometry::Rect> {
+        self.inner.system_bars()
+    }
+
     async fn touches(
         &self,
     ) -> Result<tokio::sync::mpsc::UnboundedReceiver<phonedriver_core::device::Touch>> {

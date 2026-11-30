@@ -475,6 +475,10 @@ impl Actor {
                     .guard_tap(s, &consent, &target, found.as_ref(), at)
                     .await?;
                 let started = self.begin_action();
+                self.bars_touched = device
+                    .system_bars()
+                    .iter()
+                    .any(|bar| bar.contains_point(at));
                 if let Some(m) = self.motion() {
                     m.yield_around(at, TOUCH_RADIUS);
                 }
@@ -1393,16 +1397,8 @@ impl Actor {
             r
         };
         let again = self.now();
-        // The late wait is for a page or a sheet. On a Simulator the home indicator redraws 40 to 100 ms after a tap
-        // and the status bar's clock turns over, each above `first_change_area`: as the late wait's first change,
-        // either ended it 250 ms later, before a sheet that rose 1 s after the tap (D270).
         let late = Config {
             expect_change: Some(wait),
-            first_change_area: if simulator {
-                cfg.significant_area
-            } else {
-                cfg.first_change_area
-            },
             ..cfg
         };
         let (st, probe) = self.settle_probing(late, again, true, None).await;

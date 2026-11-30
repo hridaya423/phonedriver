@@ -57,6 +57,7 @@ pub enum Call {
 pub struct FakeDevice {
     info: DeviceInfo,
     back_via: Option<&'static str>,
+    bars: Vec<Rect>,
     trees: Mutex<Vec<RawTree>>,
     calls: Mutex<Vec<Call>>,
     clipboard: Mutex<Option<String>>,
@@ -126,6 +127,7 @@ impl FakeDevice {
     pub fn new(trees: Vec<RawTree>) -> FakeDevice {
         FakeDevice {
             back_via: None,
+            bars: Vec::new(),
             info: DeviceInfo {
                 id: "fake:1".into(),
                 model: "Fake".into(),
@@ -322,6 +324,12 @@ impl FakeDevice {
     /// `back` answers that it went back this way, as an iPhone's `edge-swipe`.
     pub fn with_back_via(mut self, via: &'static str) -> FakeDevice {
         self.back_via = Some(via);
+        self
+    }
+
+    /// What `system_bars` answers: the status bar and the home indicator of a phone.
+    pub fn with_system_bars(mut self, bars: Vec<Rect>) -> FakeDevice {
+        self.bars = bars;
         self
     }
 
@@ -665,6 +673,10 @@ impl Device for FakeDevice {
 
     async fn button(&self, b: Button) -> Result<()> {
         self.record(Call::Button(b))
+    }
+
+    fn system_bars(&self) -> Vec<Rect> {
+        self.bars.clone()
     }
 
     async fn back(&self) -> Result<Option<&'static str>> {
