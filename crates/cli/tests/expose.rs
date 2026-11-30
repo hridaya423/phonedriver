@@ -93,13 +93,14 @@ async fn daemon(fake: Arc<FakeDevice>) -> (tempfile::TempDir, PathBuf) {
 
 struct Rig {
     _home: tempfile::TempDir,
+    socket: PathBuf,
     client: rmcp::service::RunningService<rmcp::RoleClient, ()>,
 }
 
 async fn exposed(fake: Arc<FakeDevice>, folder: &Path) -> Rig {
     let (home, socket) = daemon(fake).await;
     let runs = phonedriver::expose::read(folder, "com.example").unwrap();
-    let mcp = Mcp::new(Some(socket), "mcp-expose".into())
+    let mcp = Mcp::new(Some(socket.clone()), "mcp-expose".into())
         .in_folder(folder.into())
         .exposing("com.example", runs);
     let (client_io, server_io) = tokio::io::duplex(1 << 20);
@@ -110,6 +111,7 @@ async fn exposed(fake: Arc<FakeDevice>, folder: &Path) -> Rig {
     let client = ().serve(client_io).await.unwrap();
     Rig {
         _home: home,
+        socket,
         client,
     }
 }
@@ -349,6 +351,37 @@ async fn a_run_that_does_not_arrive_says_nothing_is_left() {
     assert!(t.contains("step 2 of 2"), "{t}");
     assert!(t.contains("nothing is left"), "{t}");
     assert!(!t.contains("from:"), "{t}");
+}
+
+/// A step refused because another session holds the device did not fail on the app: the reply keeps the device's
+/// own hint (who holds it and how it is released) instead of telling the agent to finish the step by hand.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_run_refused_by_a_lease_says_who_holds_the_device_and_not_to_finish_by_hand() {
+    let fake = settings();
+    let folder = folder_with(&[(
+        "wifi.steps",
+        steps(&[
+            TAP_NETWORK,
+            &TAP_NETWORK.replace("Network", "Home net"),
+            WIFI_LANDMARK,
+        ]),
+    )]);
+    let rig = exposed(fake.clone(), folder.path()).await;
+    let mut other = phonedriver::client::Client::connect_to(&rig.socket, "someone-else")
+        .await
+        .unwrap();
+    other.call("snapshot", json!({})).await.unwrap();
+
+    let r = rig.call("wifi", json!({"from": 2})).await;
+    let t = text(&r);
+    assert_eq!(r.is_error, Some(true), "{t}");
+    assert!(t.contains("is leased by session someone-else"), "{t}");
+    assert!(
+        t.contains("Wait for session someone-else to release it"),
+        "{t}"
+    );
+    assert!(!t.contains("by hand") && !t.contains("from:"), "{t}");
+    assert_eq!(gestures(&fake), 0);
 }
 
 /// A run saved on another build stops before step 1 and names both builds, unless `any_build`.

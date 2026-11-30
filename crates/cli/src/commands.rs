@@ -4093,7 +4093,11 @@ impl Replay {
             text.push_str("\nscreen now:\n");
             text.push_str(&screen);
         }
-        let hint = hint.unwrap_or_else(|| {
+        let own = error.data["hint"]
+            .as_str()
+            .filter(|_| about_the_device(error.code))
+            .map(str::to_string);
+        let hint = hint.or(own).unwrap_or_else(|| {
             if landmark.is_some() {
                 format!(
                     "Every step before it ran, and nothing was tapped after it. Go on from the screen above; if the app changed, save the path again, or edit the last line of {} to what the screen shows now.",
@@ -4306,6 +4310,12 @@ fn unexpected_exit(step: &Value, reply: &Value) -> Option<String> {
     }
     let exit = reply["exit"].as_i64()?;
     (exit != expected).then(|| format!("it exited {exit}; the step expects {expected}"))
+}
+
+/// A refusal about the device rather than the step (another session holds it, another daemon drives it, it is gone,
+/// or the daemon failed partway): doing the step by hand would meet the same refusal, so its own hint stands.
+pub(crate) fn about_the_device(code: i32) -> bool {
+    matches!(code, -32003 | -32004 | -32021 | -32026)
 }
 
 fn refused(detail: &str) -> Failure {

@@ -415,7 +415,7 @@ impl Run {
     /// then call this tool with `from`, or that nothing is left. The guard's refusal is kept as it is.
     fn drift(&self, f: Failure) -> Failure {
         let Failure::Rpc(mut e) = f else { return f };
-        if e.code == crate::mcp::NEEDS_APPROVAL {
+        if e.code == crate::mcp::NEEDS_APPROVAL || crate::commands::about_the_device(e.code) {
             return Failure::Rpc(e);
         }
         let total = self.steps.len();

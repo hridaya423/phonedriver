@@ -4795,3 +4795,28 @@ Accuracy held in every variant: plain 100 of 100 and every other case (an upper-
 
 **Limits.** Tested on the fake device only until the live runs of D308. The approval key binds an answer to the call's arguments, as for `batch`.
 
+
+## D308. Exposed runs measured: 10 agent turns against 17, and an end the agent does not trust costs one more call (2026-11-30)
+
+**Measured.** Three tasks on the Android testbed (API 37 emulator), each given to `claude -p` (Sonnet, subscription) once with `phonedriver mcp` and once with `phonedriver expose dev.phonedriver.testbed`, from the same folder with the same three saved runs: sign up with an email and two secret passwords, type two texts on the Text tab and send, open row 55 of the list. Every task was done in both arms, checked against the testbed's event log.
+
+| | Turns | Tokens | Tool calls | Tool replies |
+|---|---|---|---|---|
+| `mcp`: sign up | 3 | 31,578 | `launch`, `replay` | 1,175 characters |
+| `mcp`: Text tab | 8 | 77,401 | 7, by hand | 2,257 |
+| `mcp`: row 55 | 6 | 67,864 | 5, by hand | 2,692 |
+| **`mcp`** | **17** | **176,843** | | |
+| `expose`: sign up | 3 | 32,868 | `sign_up`, `snapshot` | 753 |
+| `expose`: Text tab | 3 | 32,948 | `write_notes`, `snapshot` | 569 |
+| `expose`: row 55 | 4 | 44,907 | `open_row`, `snapshot`, `screenshot` | 938 |
+| **`expose`** | **10** | **110,723** | | |
+
+One run each, so the numbers are a direction, not a rate. With plain `mcp` the agent used a saved run for sign up only, where the task said the password was set up where the tools run and there was no other way (its first try put the blank in `launch`'s path name and was refused); it did the other two by hand though their paths were in the server's instructions. With `expose` it called the run's tool first every time. Tokens follow turns.
+
+**What it cost.** Each exposed task took one or two calls more than its run, all to check the end: the three runs end on a landmark the screen before the last step already showed (`save` found nothing new after a final tap that changes little), so the reply says `which the screen before the last step showed too, so it is no sign the last step worked`, and the agent looked. On sign up that look found the testbed's planted bug (the welcome drops the email's last letter), which the plain arm found too. The tool list with four exposed tools was 8,677 characters against the ordinary 7,409: 279 to 372 a tool, more than D306's 190 on the fake device, from longer descriptions.
+
+**Choice.** `expose` stays experimental and is kept for what it adds beyond turns: secrets checked before step 1, the guard asked inside a run, `from` and `any_build` on a run, and the drift hint. A refusal about the device rather than the step (another session's lease, another daemon, the device gone, a daemon failure) keeps its own hint in `expose` and in `replay`, which had told the agent to do the step by hand.
+
+**Not done.** The weak end could answer with the last step's own result (`tapped "Send" · no element changed`) so the agent need not look; not built here.
+
+**Evidence.** Transcripts and the tally in `.context/v2/expose/` (local). Live calls on `emulator-5554`: `sign_up` 163 characters, `write_notes` 148, `open_row` 124, against 722, 433 and 665 for `launch` with the same path; drift on a run saved with `tap "Lists"`: the step, the screen, `call open_row_old with from: 3 for the 3 steps left`, and `from: 3` went on. `expose::a_run_refused_by_a_lease_says_who_holds_the_device_and_not_to_finish_by_hand` (red: `Finish step 2 by hand`), `cli::a_replayed_step_runs_as_the_replay_and_not_with_the_share_or_device_in_the_file` (red: `Do step 1 yourself`).
