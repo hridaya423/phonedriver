@@ -4209,6 +4209,16 @@ Amends D238 and D240.
 
 **Limits.** A label that moved from one element to another counts as old. A screen whose only new labels are digits or typed text falls back to an old label, said as such.
 
+## D271. A React Native app and a Flutter app join the test set, Android first (2026-11-30)
+
+**Question.** Every proof ran against two native testbeds and stock apps. Issue #74 came from a React Native developer, and Flutter builds its own accessibility tree. What breaks on those screens?
+
+**Choice.** Two small apps, each made by its framework's own tool and pinned by its lockfile: `testbeds/react-native` (React Native 0.88.1, new architecture, Hermes; package `dev.phonedriver.testbed.rn`) and `testbeds/flutter` (Flutter 3.50.1; package `dev.phonedriver.testbed.flutter`). Each has Taps, Form, List, Sheet and Deep screens, and React Native a Web screen; every press, change, scroll end and screen change is a JSON line under the logcat tag `PUTB`, as in the Android testbed. `bench/frameworks/run.py` runs every core verb against one of them and counts the app's own log lines, so the table can be made again on another device and, once the apps are built there, on iOS. The React Native debug APK carries its bundle and has dev support off: with it on, the app waited 10 to 12 s for a Metro server at each start, and React Native's debug manifest asks for `ACCESS_LOCAL_NETWORK`, whose prompt came up at every start on Android 17 and held the first render, so the testbed's manifest removes it.
+
+**Evidence** (emulator-5554 and emulator-5558, API 37; `.context/v2/frameworks/results.md` holds the table and every failing reply). React Native: every tap by text, by ref and by `testID` landed, 340 of 340 in the app's log; the snapshot showed every control on the screen; `type`, `type --secret`, `press back` and `hide-keyboard` were verified against the log; the dialog was read, answered and dismissed; the button 60 views deep was listed and tapped; the web view's link and field were read and driven. Flutter, before D272 and D273: taps by text and by ref 100 of 100 and 20 of 20 for the icon, by `#id` 20 of 120; a typed text landed 0 of 4 times. After them, by `#id` 120 of 120 and `type --into` verified.
+
+**Limits.** What did not pass is in the table and in the reference: sheets that rise 600 ms or more after a React Native tap, `set` of a control whose label is a separate text, a Flutter tab named only with `Tab 2 of 5` after it, a Flutter password field, and a launch reply read before the app drew. Android emulator only; iOS was not run.
+
 ## D272. A control takes the id of a wrapper that holds only it (2026-11-30)
 
 **Question.** Flutter's `Semantics(identifier: 'b1')` around a button puts the id on a node of its own: the bounds of the button, the button as its only child, and nothing to say. That node is not an element, so `tap '#b1'` answered `no element matches "#b1"` 0 of 20 times for each of four buttons, and the icon button's line said `button` with no `#icon_star` (D245).

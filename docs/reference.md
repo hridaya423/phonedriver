@@ -565,6 +565,18 @@ The picture is each of those controls cut from one capture, side by side, each i
 
 XCTest reads at most 62 levels of an iOS app's tree at a time, and React Native nests deeper. The runner reads again below each element on the last level, up to 32 more reads per snapshot, so a screen 120 views deep comes back whole in one snapshot (the Simulator's testbed; no React Native app was run with this). What those reads do not reach is not listed, and the snapshot ends with `hint: this screen was read in part, so some elements are not listed; \`phonedriver screenshot\` shows them, and \`tap x,y\` taps a point on the picture`. An iPhone or iPad read without the runner says the same when its reader stops at 400 elements, 40 levels or its time limit. On the Simulator, a screen past 4,000 elements or 80 levels of the accessibility tree is handed to the runner. Android has no such limit. Decisions D4 and D243.
 
+### React Native and Flutter apps
+
+Two test apps, `testbeds/react-native` (React Native 0.88.1) and `testbeds/flutter` (Flutter 3.50.1), were driven on the Android emulator; iOS was not run. The counts below are from their own logs (D271).
+
+- **Taps.** A tap by ref and by id landed 20 of 20 times on each of six buttons in both apps, and by text on the five with text, a button with no press feedback included. A React Native `testID` and a Flutter `Semantics(identifier:)` are ids: `tap '#save'`. A Flutter `Key` alone does not reach the accessibility tree. React Native's `Button` reads in capitals (`PRIMARY`), as Android draws it.
+- **Snapshots.** Every control on the screen had a line in both apps, a button 60 views deep and a React Native web view's link and field included. A control with no label shows its id (`button #icon_star`) when the app gave it one.
+- **Typing.** `type --into` was verified in both apps. A Flutter text field ignores a paste; `type` then sets the text (D273). A Flutter password field took no text, and `--append` into a Flutter field is not verified.
+- **Forms.** `set` takes a field by the text beside it only when that text is the control's own label. React Native's `Switch` and a slider next to a separate `Text` are not: `set` answers that the text cannot be put in a state, and their refs work (`set @e19=on`). Give such a control `accessibilityLabel` (React Native) or wrap it with `Semantics(label:)` (Flutter).
+- **Tabs.** Flutter's navigation bar names a tab `Form · Tab 2 of 5`; `tap "Form"` finds nothing there, and `tap "Form · Tab 2 of 5"` works.
+- **Late screens.** A sheet that rose 600 ms or more after a React Native tap was not in the reply, 0 of 10, though the app showed it; `wait "Close sheet"` or a `snapshot` finds it. In the Flutter app the same sheets were in the reply 28 of 30 times.
+- **Starting.** A React Native debug build with dev support on waited 10 to 12 s for its Metro server, and `launch` answered before it drew (`this screen gives no element list`). React Native's debug manifest asks for `ACCESS_LOCAL_NETWORK`; on Android 17 its prompt came at every start, and `--expect alerts:deny` answers it.
+
 ### What changed between two screenshots
 
 On a screen with no element list, looking again costs a second picture. `compare` answers in text:

@@ -4,6 +4,7 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 ## Unreleased
 
+- **A React Native app and a Flutter app are in the test set** (D271): taps by text, ref and id landed 20 of 20 on each button of both, every control had a snapshot line, and the table of what did not pass is in the reference (Android emulator only). Found and fixed on the way: a Flutter `Semantics(identifier:)` is now an id `tap '#b1'` reaches, where it found nothing (D272), and `type` into a Flutter text field, which ignored the paste, sets the text and is verified (D273).
 - **`type --into` on an iPhone with nothing installed lands in Settings' search** (D262): an empty field's placeholder is no longer read as text to delete, the backspace that deletes text has its key, and the tap that puts the caret at the end keeps clear of a button inside the field, which started dictation.
 - **An iPhone driven with nothing installed because no runner could be had says so once a session** (D261): the device line ends `nothing installed, the experimental route: \`phonedriver ios setup\` installs the runner`. A session that asked for that tier is not told.
 - **A tap on an iPhone without the runner answers in about 0.9 s, from 1.5 s** (D257): the reply read the screen a third time only to find it unchanged. On that tier a read begun after the screen went still now counts, unless it still shows the screen from before the action.
