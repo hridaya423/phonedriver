@@ -408,6 +408,7 @@ struct Mcp2 {
     rig: Rig,
     client: RunningService<RoleClient, Human>,
     asked: Asked,
+    _folder: Option<tempfile::TempDir>,
 }
 
 async fn mcp(answer: Option<(ElicitationAction, Option<Value>)>, version: ProtocolVersion) -> Mcp2 {
@@ -428,9 +429,54 @@ async fn mcp_thinking(
     ask: Vec<Category>,
     thinks: std::time::Duration,
 ) -> Mcp2 {
+    mcp_serving(answer, version, ask, thinks, None).await
+}
+
+/// The server `phonedriver expose com.example` starts, for a folder holding one saved run of these taps.
+async fn mcp_exposing(
+    answer: Option<(ElicitationAction, Option<Value>)>,
+    version: ProtocolVersion,
+    taps: &[&str],
+) -> Mcp2 {
+    let folder = tempfile::tempdir().unwrap();
+    let app = folder.path().join("paths/com.example");
+    std::fs::create_dir_all(&app).unwrap();
+    let file: String = taps
+        .iter()
+        .map(|t| {
+            format!(
+                "{}\n",
+                json!({"method": "act", "params": {"action": tap(t)}})
+            )
+        })
+        .collect();
+    std::fs::write(app.join("checkout.steps"), file).unwrap();
+    mcp_serving(
+        answer,
+        version,
+        vec![],
+        std::time::Duration::ZERO,
+        Some(folder),
+    )
+    .await
+}
+
+async fn mcp_serving(
+    answer: Option<(ElicitationAction, Option<Value>)>,
+    version: ProtocolVersion,
+    ask: Vec<Category>,
+    thinks: std::time::Duration,
+    folder: Option<tempfile::TempDir>,
+) -> Mcp2 {
     let rig = rig().await;
     let (client_io, server_io) = tokio::io::duplex(1 << 20);
-    let server = rig.mcp().asking(ask);
+    let mut server = rig.mcp().asking(ask);
+    if let Some(f) = &folder {
+        let runs = phonedriver::expose::read(f.path(), "com.example").unwrap();
+        server = server
+            .in_folder(f.path().into())
+            .exposing("com.example", runs);
+    }
     tokio::spawn(async move {
         let running = server.serve(server_io).await.unwrap();
         let _ = running.waiting().await;
@@ -452,7 +498,12 @@ async fn mcp_thinking(
     .serve_with_lifecycle(client_io, lifecycle)
     .await
     .unwrap();
-    Mcp2 { rig, client, asked }
+    Mcp2 {
+        rig,
+        client,
+        asked,
+        _folder: folder,
+    }
 }
 
 impl Mcp2 {
@@ -786,6 +837,49 @@ async fn a_malformed_argument_is_named_without_its_value(v: ProtocolVersion) {
     assert!(t.contains("expected"), "{t}");
 }
 
+async fn a_guarded_tap_in_an_exposed_run_is_asked_and_the_run_goes_on_from_it(v: ProtocolVersion) {
+    let m = mcp_exposing(accept("allow"), v, &["Back", PLACE_ORDER]).await;
+    let r = m.call("checkout", json!({})).await;
+    assert_ne!(r.is_error, Some(true), "{r:?}");
+    assert!(text(&r).contains("approved by the human"), "{}", text(&r));
+    assert_eq!(m.asked.lock().unwrap().len(), 1);
+    assert_eq!(m.rig.gestures(), 2, "the step before the held one ran once");
+}
+
+async fn declining_a_guarded_tap_in_an_exposed_run_stops_it_there(v: ProtocolVersion) {
+    let m = mcp_exposing(
+        Some((ElicitationAction::Decline, None)),
+        v,
+        &["Back", PLACE_ORDER, "Back"],
+    )
+    .await;
+    let r = m.call("checkout", json!({})).await;
+    assert_ne!(r.is_error, Some(true), "{r:?}");
+    assert!(text(&r).contains("The human declined"), "{}", text(&r));
+    assert_eq!(m.rig.gestures(), 1);
+}
+
+async fn an_approval_in_an_exposed_run_covers_only_the_step_it_was_asked_for(v: ProtocolVersion) {
+    let m = mcp_exposing(accept("allow"), v, &[PLACE_ORDER, "Back", PLACE_ORDER]).await;
+    let r = m.call("checkout", json!({})).await;
+    assert_ne!(r.is_error, Some(true), "{r:?}");
+    assert_eq!(m.asked.lock().unwrap().len(), 2);
+    assert_eq!(m.rig.gestures(), 3);
+}
+
+async fn a_client_that_cannot_ask_gets_the_question_for_an_exposed_run_and_nothing_is_tapped(
+    v: ProtocolVersion,
+) {
+    let m = mcp_exposing(None, v, &["Back", PLACE_ORDER]).await;
+    let r = m.call("checkout", json!({})).await;
+    let t = text(&r);
+    assert!(
+        t.contains("Needs the human's approval; nothing was tapped"),
+        "{t}"
+    );
+    assert_eq!(m.rig.gestures(), 1, "{t}");
+}
+
 macro_rules! on_both_protocols {
     ($($name:ident),*) => {
         mod legacy {
@@ -828,7 +922,11 @@ on_both_protocols!(
     a_held_batch_step_is_answered_from_the_page_and_the_batch_goes_on,
     a_page_that_closes_before_it_answers_leaves_the_question_to_the_chat,
     a_prompt_dismissed_before_anyone_could_read_it_is_asked_on_the_page,
-    a_prompt_a_person_dismissed_is_not_asked_again_on_the_page
+    a_prompt_a_person_dismissed_is_not_asked_again_on_the_page,
+    a_guarded_tap_in_an_exposed_run_is_asked_and_the_run_goes_on_from_it,
+    declining_a_guarded_tap_in_an_exposed_run_stops_it_there,
+    an_approval_in_an_exposed_run_covers_only_the_step_it_was_asked_for,
+    a_client_that_cannot_ask_gets_the_question_for_an_exposed_run_and_nothing_is_tapped
 );
 
 async fn open_page(m: &Mcp2) -> Client {

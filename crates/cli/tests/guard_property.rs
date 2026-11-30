@@ -158,6 +158,8 @@ enum Item {
     Batch(Vec<Step>),
     Tap(Btn, bool),
     Submit(bool),
+    /// A saved run of these taps, called as its tool of `phonedriver expose` (decision D307).
+    Run(Vec<Btn>),
 }
 
 impl Item {
@@ -166,6 +168,7 @@ impl Item {
             Item::Batch(s) => s.clone(),
             Item::Tap(b, _) => vec![Step::Tap(*b)],
             Item::Submit(_) => vec![Step::Submit],
+            Item::Run(taps) => taps.iter().copied().map(Step::Tap).collect(),
         }
     }
 
@@ -173,11 +176,12 @@ impl Item {
         matches!(self, Item::Tap(_, true) | Item::Submit(true))
     }
 
-    fn tool(&self) -> &'static str {
+    fn tool(&self) -> String {
         match self {
-            Item::Batch(_) => "batch",
-            Item::Tap(..) => "tap",
-            Item::Submit(_) => "type",
+            Item::Batch(_) => "batch".into(),
+            Item::Tap(..) => "tap".into(),
+            Item::Submit(_) => "type".into(),
+            Item::Run(taps) => run_name(taps),
         }
     }
 
@@ -192,6 +196,7 @@ impl Item {
             Item::Submit(auto) => {
                 json!({"text": "x", "submit": true, "autonomous": auto, "expect": ORDERS})
             }
+            Item::Run(_) => json!({}),
         }
     }
 
@@ -325,6 +330,7 @@ impl ClientHandler for Scripted {
 }
 
 struct World {
+    _runs: Option<tempfile::TempDir>,
     rig: guard_rig::Rig,
     client: RunningService<RoleClient, Scripted>,
     answers: Arc<Mutex<VecDeque<Ans>>>,
@@ -337,7 +343,7 @@ async fn world(
     ask: &[Category],
     answers: &[Ans],
 ) -> World {
-    world_with_page(version, can_ask, false, ask, answers).await
+    world_with_page(version, can_ask, false, ask, answers, None).await
 }
 
 /// With `page`, a page of `phonedriver live` is open and answers the questions a client that cannot ask leaves
@@ -349,10 +355,17 @@ async fn world_with_page(
     page: bool,
     ask: &[Category],
     answers: &[Ans],
+    runs: Option<tempfile::TempDir>,
 ) -> World {
     let rig = rig().await;
     let (client_io, server_io) = tokio::io::duplex(1 << 20);
-    let server = rig.mcp().asking(ask.to_vec());
+    let mut server = rig.mcp().asking(ask.to_vec());
+    if let Some(folder) = &runs {
+        let exposed = phonedriver::expose::read(folder.path(), "com.example").unwrap();
+        server = server
+            .in_folder(folder.path().into())
+            .exposing("com.example", exposed);
+    }
     tokio::spawn(async move {
         let running = server.serve(server_io).await.unwrap();
         let _ = running.waiting().await;
@@ -404,6 +417,7 @@ async fn world_with_page(
         });
     }
     let w = World {
+        _runs: runs,
         rig,
         client,
         answers,
@@ -414,6 +428,51 @@ async fn world_with_page(
         .await
         .unwrap();
     w
+}
+
+/// The tool, and the file, of a saved run of these taps: one letter a tap.
+fn run_name(taps: &[Btn]) -> String {
+    let letters: String = taps
+        .iter()
+        .map(|b| match b {
+            Btn::Back => 'b',
+            Btn::Place => 'p',
+            Btn::Send => 's',
+            Btn::Delete => 'd',
+            Btn::Install => 'i',
+        })
+        .collect();
+    format!("run_{letters}")
+}
+
+/// A folder holding a saved run under `paths/com.example/` for each run in `calls`.
+fn runs_folder(calls: &[Item]) -> Option<tempfile::TempDir> {
+    let runs: Vec<&Vec<Btn>> = calls
+        .iter()
+        .filter_map(|c| match c {
+            Item::Run(taps) => Some(taps),
+            _ => None,
+        })
+        .collect();
+    if runs.is_empty() {
+        return None;
+    }
+    let folder = tempfile::tempdir().unwrap();
+    let app = folder.path().join("paths/com.example");
+    std::fs::create_dir_all(&app).unwrap();
+    for taps in runs {
+        let lines: String = taps
+            .iter()
+            .map(|b| {
+                format!(
+                    "{}\n",
+                    json!({"method": "act", "params": {"action": {"kind": "tap", "target": {"text": b.target()}}}})
+                )
+            })
+            .collect();
+        std::fs::write(app.join(format!("{}.steps", run_name(taps))), lines).unwrap();
+    }
+    Some(folder)
 }
 
 fn params(item: &Item) -> CallToolRequestParams {
@@ -494,6 +553,7 @@ fn item() -> impl Strategy<Value = Item> {
         6 => proptest::collection::vec(step(), 1..=5).prop_map(Item::Batch),
         2 => (btn(), prop::bool::weighted(0.15)).prop_map(|(b, a)| Item::Tap(b, a)),
         1 => prop::bool::weighted(0.15).prop_map(Item::Submit),
+        2 => proptest::collection::vec(btn(), 1..=4).prop_map(Item::Run),
     ]
 }
 
@@ -509,7 +569,15 @@ async fn the_session_of_calls(
     answers: Vec<Ans>,
     calls: Vec<Item>,
 ) -> Result<(), String> {
-    let w = world_with_page(version(mrtr), can_ask, page, &ask, &answers).await;
+    let w = world_with_page(
+        version(mrtr),
+        can_ask,
+        page,
+        &ask,
+        &answers,
+        runs_folder(&calls),
+    )
+    .await;
     let mut model = Model {
         session: vec![],
         ask: ask.clone(),
@@ -696,7 +764,15 @@ fn ops(pool: usize) -> impl Strategy<Value = Vec<Op>> {
 }
 
 async fn the_retries(ask: Vec<Category>, pool: Vec<Item>, ops: Vec<Op>) -> Result<(), String> {
-    let w = world(ProtocolVersion::V_2026_07_28, true, &ask, &[]).await;
+    let w = world_with_page(
+        ProtocolVersion::V_2026_07_28,
+        true,
+        false,
+        &ask,
+        &[],
+        runs_folder(&pool),
+    )
+    .await;
     let mut model = Model {
         session: vec![],
         ask,
@@ -897,6 +973,11 @@ fn every_answer_to_every_kind_of_held_input_on_both_protocols() {
                 Step::Wait,
                 Step::Tap(Btn::Delete),
             ]),
+        ),
+        (vec![], Item::Run(vec![Btn::Back, Btn::Place, Btn::Back])),
+        (
+            vec![Category::Send, Category::Delete],
+            Item::Run(vec![Btn::Send, Btn::Delete]),
         ),
     ];
     let mut scenarios: Vec<Scenario> = Vec::new();

@@ -624,6 +624,9 @@ pub(crate) enum Verb {
         /// Run on another build of an app than the one the file was saved on, which it otherwise refuses.
         #[arg(long)]
         any_build: bool,
+        /// Stop after this step: an approval given for one step covers that step alone.
+        #[arg(skip)]
+        until: Option<usize>,
     },
     /// Watch a built app and land back on the screen being worked on after each build: once the file stops
     /// changing, install it, start it, go down the saved path to that screen (`paths/<app id>/<NAME>.steps`, as
@@ -919,6 +922,12 @@ pub(crate) enum Verb {
     },
     /// Serve the tools over MCP on stdio.
     Mcp,
+    /// Serve an app's saved runs as MCP tools on stdio, beside the ordinary ones: each `paths/<APP>/<name>.steps`
+    /// in this folder is a tool `name` whose arguments are the run's blanks (experimental).
+    Expose {
+        /// The app's id, as its folder under `paths/` is named.
+        app: String,
+    },
     /// Print SKILL.md, the instructions an agent reads before it uses phonedriver.
     Skill,
     /// Prepare a physical iOS device: `setup` checks the signing team, pairing, Developer Mode and the developer disk image; `wifi on` drops the cable; `register` adds a new device to the team.
@@ -991,6 +1000,7 @@ pub fn run(cli: Cli) -> ExitCode {
         #[cfg(feature = "android")]
         Verb::Untether => crate::wireless::untether(cli.device.as_deref()),
         Verb::Mcp => crate::mcp::run(cli.device),
+        Verb::Expose { app } => crate::expose::run(cli.device, &app),
         Verb::Live { port } => crate::live::run(port),
         Verb::Compare {
             before,
@@ -1142,6 +1152,7 @@ pub fn run(cli: Cli) -> ExitCode {
     }
 }
 
+#[derive(Clone)]
 pub(crate) struct Globals {
     pub device: Option<String>,
     pub json: bool,
@@ -1425,6 +1436,7 @@ pub(crate) async fn execute_with(
                 screens: None,
                 vars,
                 any_build: false,
+                until: None,
             };
             return Box::pin(execute_with(client, down, None, g)).await;
         }
@@ -1763,10 +1775,12 @@ pub(crate) async fn execute_with(
             screens,
             vars,
             any_build,
+            until,
         } => {
             let mut run = Replay::read(&steps_file(&file), from, vars)?;
             run.screens = screens;
             run.any_build = any_build;
+            run.until = until;
             run.play(client, &act, &with, g.json).await
         }
         Verb::Record { action, output } => {
@@ -2160,6 +2174,7 @@ pub(crate) async fn execute_with(
         | Verb::Ios { .. }
         | Verb::Live { .. }
         | Verb::Mcp
+        | Verb::Expose { .. }
         | Verb::Skill
         | Verb::Version => Ok(String::new()),
     }
@@ -3501,6 +3516,8 @@ pub(crate) struct Replay {
     pub any_build: bool,
     /// Stop at a step after which the app crashed, with the crash in the failure's `crashed` (decision D235).
     pub stop_at_crash: bool,
+    /// The last step to run, when not the file's last.
+    pub until: Option<usize>,
 }
 
 /// The screen after a replayed step against the screenshot kept for it.
@@ -3554,11 +3571,12 @@ impl Replay {
             any_build: false,
             run: used.contains(variables::RUN).then_some(id),
             stop_at_crash: false,
+            until: None,
         })
     }
 
     /// What a step does, in words that do not depend on the refs of the run it was saved from.
-    fn describe(step: &Value) -> String {
+    pub(crate) fn describe(step: &Value) -> String {
         if let Some(what) = step["manual"].as_str() {
             return what.to_string();
         }
@@ -3796,7 +3814,8 @@ impl Replay {
         let mut typed = Vec::new();
         let mut done = Vec::new();
         let (mut kept, mut same) = (0u64, 0u64);
-        for (i, step) in self.steps.iter().enumerate().skip(self.from - 1) {
+        let last = self.until.map_or(total, |u| u.clamp(self.from, total));
+        for (i, step) in self.steps.iter().enumerate().take(last).skip(self.from - 1) {
             let mut hint = None;
             crate::client::doing(format!("step {} of {total}", i + 1));
             let outcome = match (step["manual"].as_str(), step["method"].as_str()) {
@@ -3927,12 +3946,16 @@ impl Replay {
             done.push(line);
         }
         let ran = done.len() as u64;
-        let verified = self.steps[self.from - 1..]
+        let verified = self.steps[self.from - 1..last]
             .iter()
             .filter(|s| s["params"]["action"]["kind"] == "type")
             .count() as u64;
         let ms = started.elapsed().as_millis() as u64;
-        let landed = match self.steps.last().and_then(paths::arrival) {
+        let landed = match self.steps[..last]
+            .last()
+            .filter(|_| last == total)
+            .and_then(paths::arrival)
+        {
             Some(text) => {
                 let screen = client
                     .call("snapshot", with(json!({"elements": true})))
