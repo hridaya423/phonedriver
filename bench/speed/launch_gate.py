@@ -39,6 +39,11 @@ def norm(text):
     return CLOCK.sub("<clock>", TIMES.sub("<t>", REFS.sub("@e", text))).strip()
 
 
+def anr(r):
+    """A reply over Android's "isn't responding" dialog describes a sick emulator, not the build."""
+    return "isn't responding" in r["reply"]
+
+
 def changes(text):
     return [l for l in text.splitlines() if l[:2] in ("+ ", "- ", "~ ")]
 
@@ -82,9 +87,13 @@ def settle_load(dev):
 def report(d):
     rows = [json.loads(l) for l in open(os.path.join(d, "launches.jsonl"), encoding="utf-8")]
     by = defaultdict(lambda: defaultdict(list))
+    sick = defaultdict(int)
     for r in rows:
+        if anr(r):
+            sick[(r["case"], r["build"])] += 1
+            continue
         by[r["case"]][r["build"]].append(r)
-    print("| case | build | n | whole ms med / p90 (blocks <= 5) | settle_ms med | settle >= 2,990 | replies (distinct) | not among the other build's | late diff non-empty | load start-end |")
+    print("| case | build | n (left out: over an ANR dialog) | whole ms med / p90 (blocks <= 5) | settle_ms med | settle >= 2,990 | replies (distinct) | not among the other build's | late diff non-empty | load start-end |")
     print("|---|---|---|---|---|---|---|---|---|---|")
     for case, builds in by.items():
         replies = {b: {norm(r["reply"]) for r in rs if r["exit"] == 0} for b, rs in builds.items()}
@@ -97,7 +106,7 @@ def report(d):
             alone = [x for x in replies[b] if x not in other]
             late = sum(1 for r in ok if r["late"])
             loads = sorted({(r["load"], r["load_end"]) for r in rs})
-            print(f"| {case} | {b} | {len(ok)} of {len(rs)} | {wall} | {statistics.median(settle) if settle else 0:.0f} | "
+            print(f"| {case} | {b} | {len(ok)} of {len(rs)} ({sick[(case, b)]}) | {wall} | {statistics.median(settle) if settle else 0:.0f} | "
                   f"{sum(1 for s in settle if s >= 2990)} | {len(replies[b])} | {len(alone)} | {late} | "
                   f"{'; '.join(f'{a}-{e}' for a, e in loads)} |")
     print()
