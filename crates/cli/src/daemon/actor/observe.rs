@@ -350,18 +350,28 @@ impl Actor {
             tokio::time::sleep(TREE_STEP).await;
             tree = device.tree().await?;
         }
+        let lags = device.web_page_lags();
+        let app = tree
+            .windows
+            .iter()
+            .find(|w| w.kind == "application")
+            .and_then(|w| w.package.clone());
+        let waited_here = app
+            .as_ref()
+            .is_some_and(|a| self.web_pages_waited.contains(a));
         let page_since = Instant::now();
         while settle.is_some()
-            && !self.web_page_waited
+            && lags
+            && !waited_here
             && tree.web_view_unreadable()
             && page_since.elapsed() < WEB_PAGE_WAIT
         {
             tokio::time::sleep(TREE_STEP).await;
             tree = device.tree().await?;
         }
-        let unreadable = tree.web_view_unreadable();
-        if settle.is_some() {
-            self.web_page_waited = unreadable;
+        let unreadable = lags && tree.web_view_unreadable();
+        if let (true, true, Some(app)) = (settle.is_some(), unreadable, app) {
+            self.web_pages_waited.insert(app);
         }
         self.lap("tree", t);
         let t = Instant::now();

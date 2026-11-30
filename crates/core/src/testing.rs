@@ -58,6 +58,7 @@ pub struct FakeDevice {
     info: DeviceInfo,
     back_via: Option<&'static str>,
     bars: Vec<Rect>,
+    web_page_lags: bool,
     trees: Mutex<Vec<RawTree>>,
     calls: Mutex<Vec<Call>>,
     clipboard: Mutex<Option<String>>,
@@ -128,6 +129,7 @@ impl FakeDevice {
         FakeDevice {
             back_via: None,
             bars: Vec::new(),
+            web_page_lags: false,
             info: DeviceInfo {
                 id: "fake:1".into(),
                 model: "Fake".into(),
@@ -330,6 +332,12 @@ impl FakeDevice {
     /// What `system_bars` answers: the status bar and the home indicator of a phone.
     pub fn with_system_bars(mut self, bars: Vec<Rect>) -> FakeDevice {
         self.bars = bars;
+        self
+    }
+
+    /// A device whose web pages reach the tree after their web views, as an iOS Simulator read through the runner.
+    pub fn with_web_page_lag(mut self) -> FakeDevice {
+        self.web_page_lags = true;
         self
     }
 
@@ -677,6 +685,10 @@ impl Device for FakeDevice {
 
     fn system_bars(&self) -> Vec<Rect> {
         self.bars.clone()
+    }
+
+    fn web_page_lags(&self) -> bool {
+        self.web_page_lags
     }
 
     async fn back(&self) -> Result<Option<&'static str>> {

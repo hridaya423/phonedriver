@@ -446,38 +446,72 @@ fn web_screen(readable: bool) -> RawTree {
     RawTree::from_android_json(&json, Scale { density: 1.0 }).unwrap()
 }
 
-/// The runner's first read after accessibility came on held the web view with one unlabeled field, and the page a
-/// moment later (decision D277): the snapshot waits for it.
-#[tokio::test(start_paused = true)]
-async fn a_snapshot_of_a_web_view_whose_page_is_not_readable_yet_waits_for_it() {
-    let (d, fake, _home) = setup("sim:WEB");
-    started(&d, &fake).await;
-    fake.set_trees(vec![web_screen(false), web_screen(false), web_screen(true)]);
-    let r = d.call("default", "snapshot", json!({})).await.unwrap();
-    let text = r["text"].as_str().unwrap_or_default();
-    assert!(text.contains("\"Name\""), "{r}");
-    assert!(!text.contains("not readable yet"), "{r}");
+fn web_setup(id: &str, lags: bool) -> (Arc<Daemon>, Arc<FakeDevice>, tempfile::TempDir) {
+    let fake = FakeDevice::new(vec![screen("Home")])
+        .with_motion()
+        .with_id(id);
+    let fake = Arc::new(if lags { fake.with_web_page_lag() } else { fake });
+    let home = tempfile::tempdir().unwrap();
+    let d = Daemon::new(
+        Arc::new(OneDevice(fake.clone())),
+        Config {
+            home: home.path().to_path_buf(),
+        },
+    );
+    (d, fake, home)
 }
 
-/// A web view whose page never becomes readable is said to be so, not shown as an empty page (decision D277).
+/// The snapshot's text and how long it took.
+async fn timed_snapshot(d: &Daemon) -> (String, Duration) {
+    let t = tokio::time::Instant::now();
+    let r = d.call("default", "snapshot", json!({})).await.unwrap();
+    (
+        r["text"].as_str().unwrap_or_default().to_string(),
+        t.elapsed(),
+    )
+}
+
+const UNREADABLE: &str = "the web view has no readable text";
+
+/// The runner's first read after accessibility came on held the web view with nothing readable in it, and the page a
+/// moment later (decisions D277, D283): on a device whose pages lag, the snapshot waits for it.
 #[tokio::test(start_paused = true)]
-async fn a_snapshot_of_a_web_view_that_stays_unreadable_says_so() {
-    let (d, fake, _home) = setup("sim:WEB");
+async fn a_snapshot_of_a_web_view_whose_page_is_not_readable_yet_waits_for_it() {
+    let (d, fake, _home) = web_setup("sim:WEB", true);
+    started(&d, &fake).await;
+    fake.set_trees(vec![web_screen(false), web_screen(false), web_screen(true)]);
+    let (text, _) = timed_snapshot(&d).await;
+    assert!(text.contains("\"Name\""), "{text}");
+    assert!(!text.contains(UNREADABLE), "{text}");
+}
+
+/// A page that is one picture never gets text: the first snapshot waits once and says so, and coming back to the
+/// page later in the session does not wait again (decision D283).
+#[tokio::test(start_paused = true)]
+async fn a_web_view_that_never_gets_text_is_waited_for_once_in_its_app() {
+    let (d, fake, _home) = web_setup("sim:WEB", true);
     started(&d, &fake).await;
     fake.set_tree(web_screen(false));
-    let r = d.call("default", "snapshot", json!({})).await.unwrap();
-    assert!(
-        r["text"]
-            .as_str()
-            .unwrap_or_default()
-            .contains("the web view's content is not readable yet"),
-        "{r}"
-    );
-    let t = tokio::time::Instant::now();
-    d.call("default", "snapshot", json!({})).await.unwrap();
-    assert!(
-        t.elapsed() < Duration::from_secs(2),
-        "a web view that stayed unreadable is not waited for again: {:?}",
-        t.elapsed()
-    );
+    let (first, waited) = timed_snapshot(&d).await;
+    assert!(first.contains(UNREADABLE), "{first}");
+    assert!(waited >= Duration::from_secs(3), "{waited:?}");
+    fake.set_tree(screen("Taps"));
+    let (away, _) = timed_snapshot(&d).await;
+    assert!(!away.contains(UNREADABLE), "{away}");
+    fake.set_tree(web_screen(false));
+    let (back, waited) = timed_snapshot(&d).await;
+    assert!(back.contains(UNREADABLE), "{back}");
+    assert!(waited < Duration::from_secs(1), "{waited:?}");
+}
+
+/// Only a device that says its pages lag waits: an Android device's empty web view answers at once, with no line
+/// (decision D283).
+#[tokio::test(start_paused = true)]
+async fn an_android_device_s_empty_web_view_answers_at_once() {
+    let (d, fake, _home) = web_setup("emulator-5554", false);
+    started(&d, &fake).await;
+    fake.set_tree(web_screen(false));
+    let (text, took) = timed_snapshot(&d).await;
+    assert!(!text.contains(UNREADABLE), "{text}");
+    assert!(took < Duration::from_secs(1), "{took:?}");
 }

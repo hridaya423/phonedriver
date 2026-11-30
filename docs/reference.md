@@ -539,7 +539,7 @@ A web view with accessibility off, a Flutter screen or a game gives no list of e
 
 ### A web page that is not in the tree yet
 
-A web view can be on the screen before its page reaches the accessibility tree: on an iOS 26.5 Simulator the first read after an app opened its web view held the web view and nothing readable in it, and the page came about 700 ms later. When a snapshot finds a web view with no text in it, it reads again for up to 3 s. If the page has still not come, the snapshot ends `the web view's content is not readable yet: snapshot again to read the page`, and the next snapshot does not wait again for the same empty web view (decision D277).
+A web view can be on the screen before its page reaches the accessibility tree: on an iOS 26.5 Simulator read through XCTest, the first read after an app opened its web view held the web view and nothing readable in it, and the page came about 700 ms later. There, when a snapshot finds a web view with no text in it, it reads again for up to 3 s. If no text has come, the snapshot ends `the web view has no readable text: its page may be loading or a picture; snapshot again or take a screenshot`: a page that is one picture (a canvas, a map, a chart) never gets text, and `screenshot` shows it. Each app costs that wait once per session; coming back to the page later answers at once, with the same line (decisions D277, D283). Android devices, physical iPhones and Simulators read without XCTest do not wait: nothing has shown their pages arriving after their web views.
 
 ### What the snapshot has no text for
 

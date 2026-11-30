@@ -305,6 +305,9 @@ impl Device for Stoppable {
     fn system_bars(&self) -> Vec<phonedriver_core::geometry::Rect> {
         self.inner.system_bars()
     }
+    fn web_page_lags(&self) -> bool {
+        self.inner.web_page_lags()
+    }
     async fn screenshot(&self, q: Quality) -> Result<Image> {
         self.inner.screenshot(q).await
     }

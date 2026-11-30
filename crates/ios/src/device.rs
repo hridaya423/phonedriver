@@ -983,6 +983,12 @@ impl Device for IosDevice {
         self.activity.followed.load(Ordering::Relaxed)
     }
 
+    /// A Simulator read through the runner: its first read after the testbed's web tab opened held the web view with
+    /// nothing readable in it, and the page 675 ms later (iOS 26.5, decisions D277, D283).
+    fn web_page_lags(&self) -> bool {
+        matches!(self.host, Host::Simulator) && !self.reads.simio.load(Ordering::Relaxed)
+    }
+
     /// What a Simulator said of its status bar and home indicator (decisions D277, D283); a phone reports none.
     fn system_bars(&self) -> Vec<phonedriver_core::geometry::Rect> {
         if !matches!(self.host, Host::Simulator) {
