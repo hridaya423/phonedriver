@@ -4320,6 +4320,18 @@ Amends D238 and D240.
 
 **Limits.** A screen that keeps its keyboard (D267's iPhone form) now answers 2 s later. Seen on the emulator only.
 
+## D298. A React Native press that draws under the first-change area: no frame after the touch is dropped (2026-11-30, investigated, no change)
+
+**Question.** In 10 to 20 percent of replays of the React Native testbed's flow (D271), the last step, `tap "PRIMARY"`, replied `no change after N ms` though the app logged the tap 0.1 s after the action began. `PRIMARY` changes nothing the tree shows; its only drawing is its press ripple. In `why` of one miss a 685 pt² frame reached the daemon 35 ms into the call and was not counted. Does D269's rule (a frame shown before the action began is not evidence about it) throw away the press when the phone stamps a frame with a vsync earlier than when it was shown?
+
+**What was measured.** Two throwaway builds logged every frame the actor read: its changed area and box, its device time, `shown_by` against the action's start, and what each catch-up of the stream answered (D284). On emulator-5558, API 37:
+- First run (load 0.1 to 3.3): the stream ran 2 to 3 s behind the screen. Every frame that arrived in the first 1 to 2 s of each of the flow's last five actions was shown before that action, among them the tab switch's 40,751 and 52,687 pt²; dropping them is D269 doing its job. The frames at the button (x 190, y 147) arrived 3.29 s after the action began, at 112, 37 and 18 pt², 40 ms after the settle had answered.
+- Second run (load 0.2 to 8, 19 replays, 18 passed): in 15 of the 19 `PRIMARY` taps a frame drew at the button (x 150 to 260, y 120 to 180), and in each the first such frame was shown 260 to 388 ms after the action began, so none was dropped. Its area was 35 to 1,299 pt² (351, 474, 527, 386, 351, 316, 35, 35, 105, 1,299, 334, 123, 1,247 and 53). In the miss it was 53 pt², and no other frame after the touch changed anything; the catch-up said the stream was current. The 4 taps with no frame at the button passed on frames elsewhere.
+
+**Choice.** No change to D269 or D284. The phone's stamp (`pts_us`, on `System.nanoTime`) bounds when a frame was shown from below, and `shown_by` from above; no frame at the button was marked before its action in the 15 taps that drew there. The miss is the press itself: a React Native button's ripple draws a few frames of tens to hundreds of square points, and when none crosses the first-change area (128 pt²) the settle rightly sees nothing change. A press that draws only itself is D296's subject (late changes after a tap that drew little on Android); since D299 a replay no longer demands it.
+
+**Limits.** Seen on one emulator image (API 37) and one button; the throwaway builds were not committed. The 685 pt² frame of the first `why` was not traced to its source.
+
 ## D299. `save` demands a change of a step only when the reply named one (2026-11-30, amends D60)
 
 **Question.** A replay of the React Native testbed's saved flow (D271) failed at its last step, `tap "PRIMARY"`, with `it changed nothing this time; when it was saved it changed the screen`, while the app logged the tap. `PRIMARY` changes nothing the tree shows; its only drawing is its press ripple. What did `save` record, and what should it?
