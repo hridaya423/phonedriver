@@ -111,7 +111,16 @@ def ops(dev):
     def daemon_down(b, i):
         b.stop()
 
-    return {
+    launches = {}
+    for app, pkg in (("testbed", PACKAGE), ("Settings", "com.android.settings"),
+                     ("Contacts", "com.google.android.contacts"), ("Clock", "com.google.android.deskclock")):
+        def stop(b, i, pkg=pkg):
+            dev.adb("shell", f"am force-stop {pkg}")
+            time.sleep(0.5)
+        launches[f"launch {app}, cold"] = (None, stop, lambda i, pkg=pkg: q("launch", pkg), {})
+        launches[f"launch {app}, in the background"] = (None, warm, lambda i, pkg=pkg: q("launch", pkg), {})
+        launches[f"launch {app}, in front"] = (None, noop, lambda i, pkg=pkg: q("launch", pkg), {})
+    return launches | {
         "snapshot": ("taps", noop, lambda i: q("snapshot"), {}),
         "tap": ("taps", noop, lambda i: q("tap", "Dark theme"), {}),
         "tap, no change": ("nochange", noop, lambda i: q("tap", "Dead"), {}),
