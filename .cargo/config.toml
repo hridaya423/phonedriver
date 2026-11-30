@@ -1,0 +1,5 @@
+# libtest gives a test's thread 2 MiB of stack; the daemon runs its actor on 16 MiB threads (`DAEMON_STACK` in
+# crates/cli/src/commands.rs). In a Windows debug build the nested `act_now` of a picker overflowed the test thread
+# three times on 2026-11-30, each time after an unrelated merge. Tests get the stack the daemon has.
+[env]
+RUST_MIN_STACK = "16777216"

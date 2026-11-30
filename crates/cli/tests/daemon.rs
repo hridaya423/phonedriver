@@ -8151,3 +8151,566 @@ async fn a_tier_chosen_for_the_person_says_so_on_the_device_line_and_one_asked_f
         );
     }
 }
+
+/// The emulator's Back areas (API 37, gesture navigation), 30 points down each side, on the fakes' 360-point screen.
+const BACK_AREAS: [Rect; 2] = [
+    Rect {
+        x: 0.0,
+        y: 0.0,
+        w: 30.0,
+        h: 800.0,
+    },
+    Rect {
+        x: 330.0,
+        y: 0.0,
+        w: 30.0,
+        h: 800.0,
+    },
+];
+
+/// A strip `wide` points wide from `left`, 48 high at y 300, whose buttons are 60 points apart.
+fn strip_at(left: i32, wide: i32, labels: &[&str], actions: &str) -> RawTree {
+    let mut nodes = vec![
+        r#"{"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"}"#
+            .to_string(),
+        format!(
+            r#"{{"p":0,"w":1,"cls":"android.view.View","b":[{left},300,{},348],"f":"vVeS","a":[{actions}]}}"#,
+            left + wide
+        ),
+    ];
+    for (i, l) in labels.iter().enumerate() {
+        let x = left + 60 * i as i32;
+        nodes.push(format!(
+            r#"{{"p":1,"w":1,"cls":"android.widget.Button","text":"{l}","b":[{x},300,{},348],"f":"vVe","a":["tap"]}}"#,
+            (x + 60).min(left + wide)
+        ));
+    }
+    let json = format!(
+        r#"{{"windows":[{{"id":1,"type":"application","package":"com.example","bounds":[0,0,360,800]}}],"nodes":[{}]}}"#,
+        nodes.join(",")
+    );
+    RawTree::from_android_json(&json, Scale { density: 1.0 }).unwrap()
+}
+
+/// A strip from `left` that scrolls right through three pages of three buttons, two buttons a page.
+fn strip_pages(left: i32, wide: i32) -> Vec<RawTree> {
+    vec![
+        strip_at(
+            left,
+            wide,
+            &["A0", "A1", "A2"],
+            r#""scroll_fwd","scroll_right""#,
+        ),
+        strip_at(
+            left,
+            wide,
+            &["A2", "A3", "A4"],
+            r#""scroll_back","scroll_left","scroll_fwd","scroll_right""#,
+        ),
+        strip_at(
+            left,
+            wide,
+            &["A4", "A5", "A6"],
+            r#""scroll_back","scroll_left""#,
+        ),
+    ]
+}
+
+/// Pages that turn as `turns_pages` does, except that a drag that goes down inside one of `zones` is the system's:
+/// the app leaves and the home screen is in front, as Back does on Android with gesture navigation.
+fn turns_pages_unless_in(fake: &FakeDevice, pages: Vec<RawTree>, zones: &[Rect]) {
+    turns_pages_from_unless_in(fake, pages, 0, zones)
+}
+
+fn turns_pages_from_unless_in(
+    fake: &FakeDevice,
+    pages: Vec<RawTree>,
+    first: usize,
+    zones: &[Rect],
+) {
+    let zones = zones.to_vec();
+    let at = std::sync::atomic::AtomicUsize::new(first);
+    fake.on_gesture(move |g| {
+        let path = &g.fingers[0];
+        let (from, to) = (path.first()?.at, path.last()?.at);
+        if zones.iter().any(|z| inside(z, from)) {
+            return Some(vec![tree(&["Home screen"])]);
+        }
+        let pulled = (from.x - to.x) + (from.y - to.y);
+        if pulled.abs() <= 20.0 {
+            return None;
+        }
+        let was = at.load(std::sync::atomic::Ordering::Relaxed);
+        let next = if pulled > 0.0 {
+            (was + 1).min(pages.len() - 1)
+        } else {
+            was.saturating_sub(1)
+        };
+        at.store(next, std::sync::atomic::Ordering::Relaxed);
+        Some(vec![pages[next].clone()])
+    });
+}
+
+fn all_drags(fake: &FakeDevice) -> Vec<(Point, Point)> {
+    fake.calls()
+        .iter()
+        .filter_map(|c| match c {
+            Call::Gesture(g) => Some((g.fingers[0].first()?.at, g.fingers[0].last()?.at)),
+            _ => None,
+        })
+        .collect()
+}
+
+fn starts(fake: &FakeDevice) -> Vec<Point> {
+    fake.calls()
+        .iter()
+        .filter_map(|c| match c {
+            Call::Gesture(g) => Some(g.fingers[0].first()?.at),
+            _ => None,
+        })
+        .collect()
+}
+
+fn in_back_area(p: &Point) -> bool {
+    BACK_AREAS.iter().any(|z| inside(z, *p))
+}
+
+fn inside(z: &Rect, p: Point) -> bool {
+    p.x >= z.x && p.x <= z.x + z.w && p.y >= z.y && p.y <= z.y + z.h
+}
+
+/// Decision D264: on the API 37 emulator with gesture navigation a 200-point strip against the right edge had its
+/// first drag of the search go down at x 391 of 411, inside the 30-point Back area, and Back took the app away.
+#[tokio::test(start_paused = true)]
+async fn a_search_along_a_strip_at_the_right_edge_drags_outside_the_back_area_and_finds_the_far_end()
+ {
+    let pages = strip_pages(160, 200);
+    let (source, fake) = FakeSource::with(vec![pages[0].clone()]);
+    fake.set_gesture_zones(&BACK_AREAS);
+    turns_pages_unless_in(&fake, pages, &BACK_AREAS);
+    let (d, _home) = daemon(source);
+    ok(&d, "default", "snapshot", json!({})).await;
+    let r = d
+        .call("default", "act", tap_text("A6"))
+        .await
+        .unwrap_or_else(|e| panic!("{e:?} after {:?}", all_drags(&fake)));
+    let summary = r["summary"].as_str().unwrap();
+    assert!(
+        summary.starts_with("scrolled right 2 times, then tapped @e"),
+        "{r}"
+    );
+    let starts = starts(&fake);
+    assert!(starts.len() >= 3, "two drags and the tap: {starts:?}");
+    assert!(!starts.iter().any(in_back_area), "{starts:?}");
+    assert_eq!(
+        fake.gesture_zone_reads(),
+        1,
+        "one reading for the search's drags and its tap"
+    );
+}
+
+/// The way back along a strip at the left edge starts near its left end. With Back sensitivity set high the Back
+/// areas are wider (40 points here), and before D264 the drags back went down at x 32.
+#[tokio::test(start_paused = true)]
+async fn a_search_that_finds_nothing_along_a_strip_at_the_left_edge_puts_it_back_without_touching_the_back_area()
+ {
+    let wide = BACK_AREAS.map(|z| Rect {
+        x: z.x.min(320.0),
+        w: 40.0,
+        ..z
+    });
+    let pages = strip_pages(0, 200);
+    let (source, fake) = FakeSource::with(vec![pages[0].clone()]);
+    fake.set_gesture_zones(&wide);
+    turns_pages_unless_in(&fake, pages, &wide);
+    let (d, _home) = daemon(source);
+    ok(&d, "default", "snapshot", json!({})).await;
+    let e = err(&d, "default", "act", tap_text("Zebra")).await;
+    assert_eq!(e.data["code_name"], "not_found", "{e:?}");
+    assert_eq!(
+        e.data["hint"],
+        "Scrolled right to the end and back without finding it."
+    );
+    let starts = starts(&fake);
+    assert!(starts.len() >= 3, "{starts:?}");
+    assert!(
+        !starts.iter().any(|p| wide.iter().any(|z| inside(z, *p))),
+        "{starts:?}"
+    );
+    let snap = ok(&d, "default", "snapshot", json!({})).await;
+    assert!(snap["text"].as_str().unwrap().contains("\"A0\""), "{snap}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn scroll_and_swipe_inside_a_strip_at_the_right_edge_go_down_outside_the_back_area() {
+    let pages = strip_pages(260, 100);
+    let (source, fake) = FakeSource::with(vec![pages[0].clone()]);
+    fake.set_gesture_zones(&BACK_AREAS);
+    turns_pages_unless_in(&fake, pages, &BACK_AREAS);
+    let (d, _home) = daemon(source);
+    ok(&d, "default", "snapshot", json!({})).await;
+    let mut right = scroll(json!({"in": {"ref": "e1"}}));
+    right["action"]["direction"] = json!("right");
+    let r = ok(&d, "default", "act", right).await;
+    assert!(r.to_string().contains("A3"), "{r}");
+    ok(
+        &d,
+        "default",
+        "act",
+        json!({"action": {"kind": "swipe", "direction": "left"}}),
+    )
+    .await;
+    let starts = starts(&fake);
+    assert_eq!(starts.len(), 2, "{starts:?}");
+    assert!(!starts.iter().any(in_back_area), "{starts:?}");
+}
+
+/// A list 60 points tall against the bottom edge, as a bottom sheet that peeks: once the Home area is left out, 28
+/// points remain, too short a drag. The search does not drag it and says so, and `scroll` refuses with the reason.
+#[tokio::test(start_paused = true)]
+async fn a_list_the_home_area_leaves_no_room_in_is_not_dragged_and_the_reply_says_why() {
+    let home_area = Rect {
+        x: 0.0,
+        y: 768.0,
+        w: 360.0,
+        h: 32.0,
+    };
+    let json = r#"{"windows":[{"id":1,"type":"application","package":"com.example","bounds":[0,0,360,800]}],"nodes":[
+        {"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"},
+        {"p":0,"w":1,"cls":"androidx.recyclerview.widget.RecyclerView","b":[0,740,360,800],"f":"vVeS","a":["scroll_down"],"coll":{"rows":1000,"cols":1}},
+        {"p":1,"w":1,"cls":"android.widget.TextView","text":"Row 0","b":[0,740,360,770],"f":"vVe"},
+        {"p":1,"w":1,"cls":"android.widget.TextView","text":"Row 1","b":[0,770,360,800],"f":"vVe"}]}"#;
+    let sheet = RawTree::from_android_json(json, Scale { density: 1.0 }).unwrap();
+    let (source, fake) = FakeSource::with(vec![sheet]);
+    fake.set_gesture_zones(&[home_area]);
+    let (d, _home) = daemon(source);
+    ok(&d, "default", "snapshot", json!({})).await;
+    let e = err(&d, "default", "act", tap_text("Zebra")).await;
+    assert_eq!(e.data["code_name"], "not_found", "{e:?}");
+    assert_eq!(
+        e.data["hint"],
+        "Did not drag down: the system's gesture area covers it."
+    );
+    let e = err(&d, "default", "act", scroll(json!({}))).await;
+    assert!(e.message.contains("gesture area"), "{e:?}");
+    assert!(starts(&fake).is_empty(), "{:?}", fake.calls());
+}
+
+/// Decision D264: on the API 37 emulator a search down a 60-point list at the bottom stopped with its last row half
+/// under the Home area, the tap went to the row's middle, 4 points inside it, and the launcher came up.
+#[tokio::test(start_paused = true)]
+async fn a_tap_on_a_row_half_under_the_home_area_goes_to_the_half_outside_it() {
+    let home_area = Rect {
+        x: 0.0,
+        y: 768.0,
+        w: 360.0,
+        h: 32.0,
+    };
+    let json = r#"{"windows":[{"id":1,"type":"application","package":"com.example","bounds":[0,0,360,800]}],"nodes":[
+        {"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"},
+        {"p":0,"w":1,"cls":"android.widget.TextView","text":"Lotus","b":[0,756,360,786],"f":"vVe","a":["tap"]},
+        {"p":0,"w":1,"cls":"android.widget.TextView","text":"Ivy","b":[0,700,360,730],"f":"vVe","a":["tap"]}]}"#;
+    let screen = RawTree::from_android_json(json, Scale { density: 1.0 }).unwrap();
+    let (source, fake) = FakeSource::with(vec![screen]);
+    fake.set_gesture_zones(&[home_area]);
+    let (d, _home) = daemon(source);
+    ok(&d, "default", "snapshot", json!({})).await;
+    ok(&d, "default", "act", tap_text("Lotus")).await;
+    ok(&d, "default", "act", tap_text("Ivy")).await;
+    let taps = starts(&fake);
+    assert_eq!(
+        taps,
+        [Point { x: 180.0, y: 762.0 }, Point { x: 180.0, y: 715.0 }],
+        "{:?}",
+        fake.calls()
+    );
+}
+
+/// A row the Home area covers whole is not tapped: the reply says why and how to tap the point anyway.
+#[tokio::test(start_paused = true)]
+async fn a_tap_on_a_row_the_home_area_covers_whole_is_refused_with_the_reason() {
+    let home_area = Rect {
+        x: 0.0,
+        y: 768.0,
+        w: 360.0,
+        h: 32.0,
+    };
+    let json = r#"{"windows":[{"id":1,"type":"application","package":"com.example","bounds":[0,0,360,800]}],"nodes":[
+        {"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"},
+        {"p":0,"w":1,"cls":"android.widget.TextView","text":"Lotus","b":[0,772,360,796],"f":"vVe","a":["tap"]}]}"#;
+    let screen = RawTree::from_android_json(json, Scale { density: 1.0 }).unwrap();
+    let (source, fake) = FakeSource::with(vec![screen]);
+    fake.set_gesture_zones(&[home_area]);
+    let (d, _home) = daemon(source);
+    ok(&d, "default", "snapshot", json!({})).await;
+    let e = err(&d, "default", "act", tap_text("Lotus")).await;
+    assert_eq!(e.data["code_name"], "unsupported", "{e:?}");
+    assert!(
+        e.message.contains("gesture area covers all of it") && e.message.contains("`tap x,y`"),
+        "{e:?}"
+    );
+    assert!(starts(&fake).is_empty(), "{:?}", fake.calls());
+}
+
+/// Three-button navigation reports no areas, and each drag is the one phonedriver made before D264.
+#[tokio::test(start_paused = true)]
+async fn with_no_gesture_areas_the_search_scroll_and_swipe_drag_exactly_as_before() {
+    use phonedriver_core::error::Direction;
+    use phonedriver_core::gesture;
+    let pages = strip_pages(160, 200);
+    let (source, fake) = FakeSource::with(vec![pages[0].clone()]);
+    turns_pages_unless_in(&fake, pages, &[]);
+    let (d, _home) = daemon(source);
+    ok(&d, "default", "snapshot", json!({})).await;
+    ok(&d, "default", "act", tap_text("A4")).await;
+    let strip = Rect {
+        x: 160.0,
+        y: 300.0,
+        w: 200.0,
+        h: 48.0,
+    };
+    let searched = gesture::pull(strip, Direction::Left, 0.8 * 200.0);
+    let mut right = scroll(json!({"in": {"ref": "e1"}}));
+    right["action"]["direction"] = json!("right");
+    ok(&d, "default", "act", right).await;
+    ok(
+        &d,
+        "default",
+        "act",
+        json!({"action": {"kind": "swipe", "direction": "left"}}),
+    )
+    .await;
+    let gestures: Vec<_> = fake
+        .calls()
+        .into_iter()
+        .filter_map(|c| match c {
+            Call::Gesture(g) => Some(g),
+            _ => None,
+        })
+        .collect();
+    let screen = Rect {
+        x: 0.0,
+        y: 0.0,
+        w: 360.0,
+        h: 800.0,
+    };
+    let n = gestures.len();
+    assert!(
+        n >= 4,
+        "a drag, the tap, the scroll and the swipe: {gestures:?}"
+    );
+    assert_eq!(gestures[0], searched);
+    assert_eq!(gestures[n - 2], gesture::scroll(strip, Direction::Right));
+    assert_eq!(
+        gestures[n - 1],
+        gesture::swipe(screen, Direction::Left, 0.5, false)
+    );
+}
+
+/// An iPhone's tree, as the runner sends it: a strip 200 points wide at the left edge, part of the way along.
+fn ios_strip(labels: &[&str], actions: &[&str]) -> RawTree {
+    let mut nodes = vec![
+        json!({"p": -1, "cls": "XCUIElementTypeApplication", "b": [0, 0, 360, 800], "f": "vVe"}),
+        json!({"p": 0, "cls": "XCUIElementTypeScrollView", "b": [0, 300, 200, 348], "f": "vVeS", "a": actions}),
+    ];
+    for (i, l) in labels.iter().enumerate() {
+        let x = 60 * i as i32;
+        nodes.push(json!({"p": 1, "cls": "XCUIElementTypeButton", "text": l, "b": [x, 300, (x + 60).min(200), 348], "f": "vVe", "a": ["tap"]}));
+    }
+    let mut tree = RawTree::from_ios_json(&json!({ "nodes": nodes }).to_string()).unwrap();
+    tree.windows.push(phonedriver_core::raw::RawWindow {
+        id: 0,
+        kind: "application".into(),
+        package: Some("com.example".into()),
+        layer: 0,
+        bounds: Rect {
+            x: 0.0,
+            y: 0.0,
+            w: 360.0,
+            h: 800.0,
+        },
+    });
+    tree
+}
+
+/// The search is shared, so on an iPhone a drag inside a strip at the left edge keeps out of whatever area the
+/// device reports. The 24-point area is made up: an iPhone reports none, since Apple documents no size for the edge
+/// that starts its interactive pop (D264).
+#[tokio::test(start_paused = true)]
+async fn on_an_iphone_a_search_along_a_strip_at_the_left_edge_starts_its_drags_outside_a_reported_area()
+ {
+    let edge = Rect {
+        x: 0.0,
+        y: 0.0,
+        w: 24.0,
+        h: 800.0,
+    };
+    let pages = vec![
+        ios_strip(&["A0", "A1", "A2"], &["scroll_right"]),
+        ios_strip(&["A2", "A3", "A4"], &["scroll_left", "scroll_right"]),
+        ios_strip(&["A4", "A5", "A6"], &["scroll_left"]),
+    ];
+    let (source, fake) = FakeSource::with(vec![pages[1].clone()]);
+    fake.set_gesture_zones(&[edge]);
+    turns_pages_from_unless_in(&fake, pages, 1, &[edge]);
+    let (d, _home) = daemon(source);
+    ok(&d, "default", "snapshot", json!({})).await;
+    let r = ok(&d, "default", "act", tap_text("A0")).await;
+    let summary = r["summary"].as_str().unwrap();
+    assert!(
+        summary.starts_with("scrolled right to the end and left 1 time, then tapped @e"),
+        "{r}"
+    );
+    let dragged = all_drags(&fake);
+    assert!(
+        dragged.iter().any(|(from, to)| to.x > from.x),
+        "a drag to the right, toward A0: {dragged:?}"
+    );
+    let starts = starts(&fake);
+    assert!(!starts.iter().any(|p| inside(&edge, *p)), "{starts:?}");
+}
+
+/// A row of tabs across the whole screen already keeps its drags 36 points from each side, outside the 30-point
+/// Back areas: it is dragged exactly as with none. Cut to the part between the areas instead, every pull was 15%
+/// shorter, and `tap Shimmer` reached the testbed's last tab 1 of 2 times (API 37 emulator).
+#[tokio::test(start_paused = true)]
+async fn a_full_width_row_whose_drags_are_already_clear_of_the_back_areas_is_dragged_as_before() {
+    use phonedriver_core::error::Direction;
+    use phonedriver_core::gesture;
+    let pages = vec![
+        tab_row(&["Taps", "Text", "List", "Busy"]),
+        tab_row(&["List", "Busy", "Wait", "Shop"]),
+    ];
+    let (source, fake) = FakeSource::with(vec![pages[0].clone()]);
+    fake.set_gesture_zones(&BACK_AREAS);
+    turns_pages_unless_in(&fake, pages, &BACK_AREAS);
+    let (d, _home) = daemon(source);
+    ok(&d, "default", "snapshot", json!({})).await;
+    let r = ok(&d, "default", "act", tap_text("Shop")).await;
+    assert!(
+        r["summary"]
+            .as_str()
+            .unwrap()
+            .starts_with("scrolled right 1 time, then tapped @e"),
+        "{r}"
+    );
+    let row = Rect {
+        x: 0.0,
+        y: 0.0,
+        w: 360.0,
+        h: 48.0,
+    };
+    let first = fake.calls().into_iter().find_map(|c| match c {
+        Call::Gesture(g) => Some(g),
+        _ => None,
+    });
+    assert_eq!(
+        first,
+        Some(gesture::pull(row, Direction::Left, 0.8 * 360.0))
+    );
+}
+
+/// A strip 120 points wide against the right edge holding twelve words 44 points apart, whose content moves as far
+/// as each drag goes less the 16 points Android's touch slop takes. A drag that goes down in one of `zones` takes
+/// the app away, as Back does.
+fn reach_strip(fake: &FakeDevice, zones: &[Rect]) -> RawTree {
+    const LEFT: f32 = 240.0;
+    const WIDE: f32 = 120.0;
+    const WORD: f32 = 44.0;
+    const WORDS: [&str; 12] = [
+        "Anchor", "Beacon", "Candle", "Dagger", "Ember", "Falcon", "Glacier", "Harbor", "Island",
+        "Jasper", "Kettle", "Lantern",
+    ];
+    let most = WORD * WORDS.len() as f32 - WIDE;
+    let draw = move |off: f32| {
+        let mut nodes = vec![
+            r#"{"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"}"#
+                .to_string(),
+        ];
+        let mut actions = Vec::new();
+        if off > 0.0 {
+            actions.push(r#""scroll_back","scroll_left""#);
+        }
+        if off < most {
+            actions.push(r#""scroll_fwd","scroll_right""#);
+        }
+        nodes.push(format!(
+            r#"{{"p":0,"w":1,"cls":"android.widget.HorizontalScrollView","b":[240,300,360,328],"f":"vVeS","a":[{}]}}"#,
+            actions.join(",")
+        ));
+        for (i, word) in WORDS.iter().enumerate() {
+            let x = LEFT + WORD * i as f32 - off;
+            let (l, r) = (x.max(LEFT), (x + WORD).min(LEFT + WIDE));
+            if r - l >= 1.0 {
+                nodes.push(format!(
+                    r#"{{"p":1,"w":1,"cls":"android.widget.TextView","text":"{word}","b":[{},300,{},328],"f":"vVe","a":["tap"]}}"#,
+                    l as i32, r as i32
+                ));
+            }
+        }
+        let json = format!(
+            r#"{{"windows":[{{"id":1,"type":"application","package":"com.example","bounds":[0,0,360,800]}}],"nodes":[{}]}}"#,
+            nodes.join(",")
+        );
+        RawTree::from_android_json(&json, Scale { density: 1.0 }).unwrap()
+    };
+    let zones = zones.to_vec();
+    let off = Mutex::new(0.0f32);
+    let first = draw(0.0);
+    fake.on_gesture(move |g| {
+        let path = &g.fingers[0];
+        let (from, to) = (path.first()?.at, path.last()?.at);
+        if zones.iter().any(|z| inside(z, from)) {
+            return Some(vec![tree(&["Home screen"])]);
+        }
+        let moved = from.x - to.x;
+        if moved.abs() <= 20.0 {
+            return None;
+        }
+        let mut off = off.lock().unwrap();
+        *off = (*off + moved.signum() * (moved.abs() - 16.0)).clamp(0.0, most);
+        Some(vec![draw(*off)])
+    });
+    first
+}
+
+/// The search's six drags bound its time (D140); a pull the gesture areas shorten must not shorten how far it
+/// looks. With no areas reported (the drags before D264) the strip's last word is found; with the Back areas the
+/// pulls are 72 points where they were 96, and the search must still reach it.
+#[tokio::test(start_paused = true)]
+async fn a_search_along_a_strip_the_back_area_shortens_reaches_as_far_as_before() {
+    for zones in [&[][..], &BACK_AREAS[..]] {
+        let (source, fake) = FakeSource::with(vec![]);
+        let first = reach_strip(&fake, zones);
+        fake.set_trees(vec![first]);
+        fake.set_gesture_zones(zones);
+        let (d, _home) = daemon(source);
+        ok(&d, "default", "snapshot", json!({})).await;
+        let r = d
+            .call("default", "act", tap_text("Lantern"))
+            .await
+            .unwrap_or_else(|e| panic!("with {} areas: {e:?}", zones.len()));
+        assert!(
+            r["summary"].as_str().unwrap().contains("then tapped @e"),
+            "{r}"
+        );
+        let dragged = all_drags(&fake);
+        assert!(
+            !dragged
+                .iter()
+                .filter(|(from, to)| (from.x - to.x).abs() > 20.0)
+                .any(|(from, _)| zones.iter().any(|z| inside(z, *from))),
+            "{dragged:?}"
+        );
+        let taps: Vec<_> = dragged
+            .iter()
+            .filter(|(from, to)| (from.x - to.x).abs() <= 20.0)
+            .collect();
+        assert!(
+            !taps
+                .iter()
+                .any(|(at, _)| zones.iter().any(|z| inside(z, *at))),
+            "{taps:?}"
+        );
+    }
+}
