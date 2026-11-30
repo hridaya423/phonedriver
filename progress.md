@@ -6012,3 +6012,10 @@ Open: iOS areas (steps in D264), API 29 (unread).
 - **Found on the way**: XCTest sets `AutomationEnabled` 1 while a runner runs and all three accessibility keys to 0 when it stops; with it attached simio's tree of the list has no collection view (4 of 4), so D312 cannot see that list (D312 Limits).
 - **Pending**: the live gate runs on one build with D313 and D318 (sessions that moved to the runner at their start were refused: its first reads miss the scroll bar).
 
+## 2026-11-30: `speed-ios` run 5, item 2: D313, a sheet is read through simio
+
+- **Measured** (`d313.py`, base 7d8bc0e0, `.context/v2/speed-ios/run5/d313-base.jsonl`): 30 of 30 fresh sessions moved to the runner and stayed: 17 at `tap "Sheet 300"` (a cut-off element), 13 at the first read (no frame, D318). `sheetwatch.py`: the resting sheet holds `PopoverDismissRegion` twice at (-402, -874, 1206 × 2622), every read from about 0.5 s on.
+- **Changed**: `simtree::sheet_region` (kept once, cut to the screen; a tree holding it is not an app's alert), three tests; testbed dialogs sheet `Ask first` raises `Sheet alert` (`Keep`, `Drop`, logged `sheet_alert`); D313, architecture (simio paragraph), CHANGELOG.
+- **Red → green**: the sheet test fails with the rule off (`run5/d313-red.log`), 19 of 19 simtree tests pass (`-green.log`).
+- **Live** (`sheetgate.py`, `run5/d313-sheets.jsonl`): `Sheet 0/300/600/1000` 20 each, 80 of 80 replies list the sheet's text and `Close sheet`, none animating, identical to the runner route's; 79 stayed on simio (the first moved for D318's reason). Standing orders: `dismiss:"Not now"` on the sheet 3 of 3 logged, `dismiss:"Drop"` on the alert over it 3 of 3 logged, the alert moved to the runner at once 2 of 2.
+
