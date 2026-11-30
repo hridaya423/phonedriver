@@ -40,6 +40,9 @@ pub enum NoChange {
     Undrawn,
     /// `back` sent an edge swipe over a web view and the page did not go back (decisions D260, D270).
     WebBack,
+    /// The video had not caught up with the device when the settle answered: by `ms` at least, by the device's clock
+    /// when it said what it had presented, else by how long it did not answer the request to catch up (decision D284).
+    Behind { ms: u64 },
 }
 
 impl NoChange {
@@ -73,6 +76,10 @@ impl NoChange {
                 "nothing was drawn after the tap; the changes below drew nothing".into()
             }
             NoChange::WebBack => "no change: the page did not go back from the edge swipe; tap a link on the page that leads back, or open the previous page's address".into(),
+            NoChange::Behind { ms } => format!(
+                "no change seen, but the video was at least {} ms behind the phone",
+                grouped(*ms)
+            ),
         }
     }
 }

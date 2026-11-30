@@ -116,6 +116,16 @@ pub fn report(d: &Value) -> String {
             clock(last["t1"].as_u64().unwrap_or(0))
         ));
     }
+    if let (Some(n), Some(since)) = (
+        d["earlier"].as_u64().filter(|n| *n > 0),
+        d["since"].as_u64(),
+    ) {
+        out.push_str(&format!(
+            "Not shown: the {n} {} on this device before step 1, from {} UTC; step 1 is not where it began.\n",
+            if n == 1 { "call" } else { "calls" },
+            clock(since)
+        ));
+    }
     out.push_str("\nSteps (phonedriver calls and what each replied):\n");
     let mut n = 0;
     for call in c
@@ -168,7 +178,59 @@ pub fn report(d: &Value) -> String {
             out.push_str(&format!("  … {} more\n", shown.len() - SCREEN_LINES));
         }
     }
+    let replay = &d["replay"];
+    if let Some(file) = replay["file"].as_str() {
+        let n = replay["steps"].as_u64().unwrap_or(0);
+        let app = app_named(d);
+        let name = std::path::Path::new(file)
+            .file_name()
+            .map_or(file.into(), |n| n.to_string_lossy());
+        let steps = phonedriver_core::render::plural(n, "step");
+        out.push_str(&format!("\nTo see it again: phonedriver replay {file}\n"));
+        out.push_str(&if replay["from_launch"] == true {
+            format!(
+                "{name} holds every step of this run, in order, from the launch of {app} with --restart ({steps}); replaying it needs no model.\n"
+            )
+        } else {
+            format!(
+                "{name} holds every step of this run that was kept, in order ({steps}); replaying it needs no model. No launch of {app} with --restart is among them, so start where the first one started.\n"
+            )
+        });
+        for note in replay["notes"].as_array().into_iter().flatten() {
+            out.push_str(&format!("{}\n", note.as_str().unwrap_or_default()));
+        }
+    }
     out
+}
+
+fn app_named(d: &Value) -> String {
+    match (d["app"]["name"].as_str(), d["app"]["id"].as_str()) {
+        (Some(name), Some(id)) => format!("{name} ({id})"),
+        (None, Some(id)) => id.to_string(),
+        _ => "the app".to_string(),
+    }
+}
+
+/// The steps that replay this run, in the form `save` writes: from the last launch with `--restart` of the app in
+/// front, or every kept step when there is none, and which of the two (decision D275).
+pub fn replay_steps(d: &Value) -> (Vec<Value>, bool) {
+    let steps: Vec<Value> = d["steps"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|s| s["step"].clone())
+        .collect();
+    let app = [&d["app"]["id"], &d["app"]["name"]];
+    let cold = steps.iter().rposition(|s| {
+        let a = &s["params"]["action"];
+        a["kind"] == "launch"
+            && a["restart"] == true
+            && app.iter().any(|x| x.is_string() && **x == a["app"])
+    });
+    match cold {
+        Some(i) => (steps[i..].to_vec(), true),
+        None => (steps, false),
+    }
 }
 
 /// The page with `d` and its report inside it. `<` is escaped in the data, so no text from the phone can end the
@@ -249,6 +311,16 @@ mod tests {
         assert!(text.contains("1. tap \"Create account\"\n   → tapped @e6 \"Create account\" · no change after 500ms\n     ~ @e5 checkbox \"I accept\" off → on\n2. tap \"Boom\""), "{text}");
         assert!(text.contains("   ✕ dev.phonedriver.testbed crashed: java.lang.IllegalStateException: planted at Buggy.boom"), "{text}");
         assert!(!text.contains("1. snapshot"), "{text}");
+    }
+
+    #[test]
+    fn the_report_says_how_many_calls_before_step_1_it_does_not_hold() {
+        let mut d = kept();
+        d["earlier"] = json!(12);
+        d["since"] = json!(1_764_425_400_000u64);
+        assert!(report(&d).contains("When: 2025-11-29, 14:12:03 to 14:12:33 UTC\nNot shown: the 12 calls on this device before step 1, from 14:10:00 UTC; step 1 is not where it began.\n\nSteps"), "{}", report(&d));
+        d["earlier"] = json!(0);
+        assert!(!report(&d).contains("Not shown"));
     }
 
     #[test]

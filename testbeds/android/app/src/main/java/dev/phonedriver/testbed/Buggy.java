@@ -91,8 +91,9 @@ final class Buggy {
             }
             String shown = email.getText().toString();
             shown = shown.substring(0, shown.length() - 1);
-            status.setText("Welcome, " + shown + "! Your account is ready.");
-            emit("signup_tap", "n", taps[0], "accepted", true, "email", email.getText().toString());
+            String welcome = "Welcome, " + shown + "! Your account is ready.";
+            status.setText(welcome);
+            emit("signup_tap", "n", taps[0], "accepted", true, "email", email.getText().toString(), "welcome", welcome);
         });
         root.addView(email);
         root.addView(password);

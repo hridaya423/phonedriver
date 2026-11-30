@@ -31,6 +31,7 @@ final class Lane {
     volatile boolean syncRequested;
     final ConcurrentLinkedQueue<long[]> barriers = new ConcurrentLinkedQueue<>();
     volatile long videoLagUs;
+    volatile boolean videoTimed;
     volatile boolean closed;
     int screenW;
     int screenH;

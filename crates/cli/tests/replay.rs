@@ -1842,3 +1842,85 @@ async fn a_saved_path_that_ends_on_a_tab_lands_on_what_only_that_tab_shows() {
         "{text}"
     );
 }
+
+/// Four readers of a `why` file each wrote the steps to the ignored tap without the rejected tap it needs, so `why`
+/// hands over the run (decision D275): beside its page, the steps `save` would write from the last launch of the app
+/// in front with `--restart`, and the line that replays them. The agent's own `save` afterwards still gets them all.
+#[tokio::test(flavor = "multi_thread")]
+async fn why_writes_the_steps_save_would_from_the_last_restart_and_the_agents_save_still_gets_every_step()
+ {
+    let (fake, _form) = login();
+    fake.install(&[("com.example", "Example")]);
+    fake.set_app_build("4.37.1 (437001)");
+    let (home, socket) = served(fake.clone()).await;
+    for args in [
+        &["tap", "Dark theme"][..],
+        &["launch", "com.example", "--restart"],
+        &["type", "Ada", "--into", "Name"],
+        &["tap", "Dark theme"],
+    ] {
+        let (ok, shown) = run(&home, &socket, args).await;
+        assert!(ok, "{args:?}: {shown}");
+    }
+    let (ok, shown) = run_env(
+        &home,
+        &socket,
+        &[("PHONEDRIVER_SECRET", "hunter2-hunter2")],
+        &["type", "--secret", "--into", "Password"],
+    )
+    .await;
+    assert!(ok, "{shown}");
+
+    let page = home.path().join("run.html");
+    let (ok, shown) = run(&home, &socket, &["why", "-o", page.to_str().unwrap()]).await;
+    assert!(ok, "{shown}");
+    let handed = std::fs::read_to_string(home.path().join("run.steps")).unwrap();
+    let html = std::fs::read_to_string(&page).unwrap();
+    let text_page = home.path().join("text.html");
+    let (ok, text) = run(
+        &home,
+        &socket,
+        &["why", "--text", "-o", text_page.to_str().unwrap()],
+    )
+    .await;
+    assert!(ok, "{text}");
+    let steps_file = home.path().join("text.steps");
+    let line = format!(
+        "To see it again: phonedriver replay {}",
+        steps_file.display()
+    );
+    assert!(text.contains(&line), "{text}");
+    assert!(
+        text.contains("text.steps holds every step of this run"),
+        "{text}"
+    );
+    assert!(text.contains("from the launch of"), "{text}");
+    assert!(
+        text.contains("set PHONEDRIVER_SECRET_1 before replaying"),
+        "{text}"
+    );
+    assert!(
+        html.contains("To see it again: phonedriver replay"),
+        "the page ends with the line too"
+    );
+
+    let saved_file = home.path().join("saved.steps");
+    let (ok, shown) = run(&home, &socket, &["save", saved_file.to_str().unwrap()]).await;
+    assert!(ok, "{shown}");
+    let saved = std::fs::read_to_string(&saved_file).unwrap();
+    let lines: Vec<&str> = saved.lines().collect();
+    assert_eq!(
+        lines.len(),
+        5,
+        "save gets the tap before the launch too:\n{saved}"
+    );
+    let from_launch: String = lines[1..].iter().map(|l| format!("{l}\n")).collect();
+    assert_eq!(
+        handed, from_launch,
+        "why's steps are save's from the launch on"
+    );
+    assert!(handed.contains("4.37.1 (437001)"), "{handed}");
+    for kept in [&handed, &saved, &html, &text] {
+        assert!(!kept.contains("hunter2"), "{kept}");
+    }
+}

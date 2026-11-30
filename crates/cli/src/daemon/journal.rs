@@ -53,10 +53,13 @@ pub struct Journal {
     /// The elements of the screen the last action was aimed at, which the landmark of a saved path must not be
     /// found on (decision D263).
     before: Option<Value>,
+    /// Every step pushed since the actor last asked, kept or not, for the device's `why` (decision D275).
+    fresh: Vec<Value>,
 }
 
 impl Journal {
     pub fn push(&mut self, step: Value) {
+        self.fresh.push(step.clone());
         if self.steps.len() < MAX {
             self.steps.push(step);
         } else {
@@ -88,6 +91,11 @@ impl Journal {
             peeked["before"] = before.clone();
         }
         peeked
+    }
+
+    /// The steps pushed since the last time this was asked, whatever `take` and `drop_first` did meanwhile.
+    pub fn fresh(&mut self) -> Vec<Value> {
+        std::mem::take(&mut self.fresh)
     }
 
     /// Removes the first `n` steps, the ones a client has stored after a `peek`.

@@ -79,6 +79,8 @@ Three unit tests in `daemon/secrets.rs` cover what the property's fixed secrets 
 
 2026-11-30, D291: while teaching, `actor.rs`'s signal branch reads the touches already queued before it marks the screen changed (`teach_saw_change`). No reply, file or line gains text; the step lines go through `tell`, which masks them as before. The whole run on the Mac mini includes `secret_property::`. The sync commit is not moved.
 
+2026-11-29, `why3` (D268): the ring keeps each call's words for 10 minutes or 1,000 calls, not 30 s, with the secrets that call carried; a call older than 30 s loses its screen's elements, never its secrets list, and `why` masks every kept call with every kept call's secrets as before. New export fields `earlier` (a count) and `since` (a time) hold no text. `PROPTEST_CASES=3000 --test all secret_property::` 3 passed, `--lib secrets` 6 passed on win-pc. B1 failed as it should (`step 0 (type): the reply holds the secret Ty0mW4zR8nB3c`). A hand break that drops the ring's own mask at export passed the property (the reply's mask is the first layer for secrets of 4 characters or more) and failed `--test all why::a_secret_is_in_no_part_of_what_is_kept_short_or_long` (`the kept calls hold "k9!"`). The sync commit is not moved.
+
 When you finish a change, run:
 
 ```
@@ -146,6 +148,10 @@ Found on the first run, 2026-11-15, and fixed in the sync commit (decision D70 h
 - **F3.** After a secret `type` whose tap moved the focus to the password field and whose text then failed, the next plain `type` with no target trusted the old screen and pasted plain text into the password field.
 - **F4.** `FakeDevice` kept a shell command as a `String`, so a failed assertion printing the call log printed a `shell --secret` command.
 - **F5.** Found by a review, not by this check, the day it was written: the steps file of a recording is written inside the actor, before `Daemon::call` masks anything, so a tap on a label that showed a remembered secret wrote the secret to `<video>.steps.jsonl`. The fake phone had no such label then. It has one now (`TapWhatTheNoteSays`).
+
+2026-11-30, `why` hands over the steps (D275): a new door. The daemon's `why` ring keeps each step a session's journal records (`Journal::fresh`, `Ring::step`), masks them with every kept call's secrets in `export`, and the CLI writes them beside the page as `<page>.steps` through `save`'s `name_secrets` and `store_steps`; the text block names the file and the variables a secret step reads. The property's `why` check now also searches the steps `phonedriver::why::replay_steps` picks from that reply. `PROPTEST_CASES=3000 --test all secret_property::` 3 passed three times on win-pc, `--lib secrets` 6 passed. A break of the ring's step mask alone passed (the export's mask and both of `Daemon::call`'s still hold it); a break of all four for `why` failed it as it should (`the steps file \`why\` writes holds the secret Ty0mW4zR8nB3c`). `--test all replay::why_writes_the_steps_save_would_from_the_last_restart_and_the_agents_save_still_gets_every_step` checks the written file and the text for a typed password. The sync commit is not moved.
+
+2026-11-30, D284 and the `why` wording: an action's `nochange` gained `behind`, a number of milliseconds and no text a caller gave; `video_barrier`'s `drawn_us` is a clock reading the daemon reads and does not return. `why`'s text block lost its attach sentence; the steps file it writes is unchanged. No new door. `--test all secret_property::` passed in the whole run on win-pc (`run-why3-whole3.log`). No break was run. The sync commit is not moved.
 
 ## Not covered
 

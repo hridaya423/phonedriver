@@ -97,6 +97,7 @@ pub struct Scope {
     daemon: Option<String>,
 }
 
+#[cfg(feature = "android")]
 fn stop_check(id: &str) -> Option<Check> {
     crate::daemon::stop::by_hand(id)
         .then(|| Check::ok(format!("stop {id}"), crate::daemon::stop::ON_THE_PHONE))
@@ -1596,6 +1597,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "android")]
     fn a_physical_android_phone_is_told_that_its_volume_keys_stop_the_agent() {
         let said = stop_check("android:AS6N6R2223005087").unwrap();
         assert_eq!(said.status, Status::Ok);

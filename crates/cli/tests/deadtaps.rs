@@ -107,6 +107,8 @@ fn frame_of(fake: &FakeDevice, changed: Rect) {
     let area = cells.count() as f32 * 16.0;
     fake.push_frame(FrameRef {
         seq: SEQ.with(|n| n.replace(n.get() + 1)),
+        shown_by: None,
+        device_us: None,
         changed_area_pt2: area,
         changed_box: (area > 0.0).then_some(changed),
     });

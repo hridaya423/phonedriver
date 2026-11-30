@@ -830,13 +830,14 @@ pub(crate) enum Verb {
     /// live page). Run it only on the person's word: in their terminal, or as their agent once they said to go on.
     Resume,
 
-    /// Write what happened on the device in the last 30 seconds as one file to open or attach to a bug: the screen's
-    /// video, each call with its reply, the screen it saw and where it touched, and the steps as text.
+    /// Experimental. Write the device's last minutes as a page, a text block and a steps file: the page holds the
+    /// screen's video and each call with its reply, the screen it saw and where it touched; `phonedriver replay
+    /// <file>` runs the steps file again, from the app's last launch with `--restart`.
     Why {
         /// The file to write; `why-<date>-<time>.html` (UTC) in the current folder by default.
         #[arg(short, long)]
         output: Option<PathBuf>,
-        /// Print only the steps to paste into an issue, and write no file.
+        /// Print only the text to paste into an issue, and write no page; the steps file it names is written.
         #[arg(long)]
         text: bool,
     },
@@ -1726,8 +1727,7 @@ pub(crate) async fn execute_with(
                         std::fs::create_dir_all(dir).map_err(cannot)?;
                     }
                 }
-                let text: String = steps.iter().map(|s| format!("{s}\n")).collect();
-                stage(&file, text.as_bytes()).map_err(cannot)?;
+                store_steps(&file, &steps).map_err(cannot)?;
                 client.call("journal", with(json!({"drop": done}))).await?;
             }
             if g.json {
@@ -2054,12 +2054,22 @@ pub(crate) async fn execute_with(
                     d["device"].as_str().unwrap_or("the device")
                 )));
             }
-            if text {
-                return Ok(crate::why::report(&d).trim_end().to_string());
-            }
+            let mut d = d;
             let path = output.unwrap_or_else(|| {
                 PathBuf::from(crate::why::default_name(d["now"].as_u64().unwrap_or(0)))
             });
+            let (mut steps, from_launch) = crate::why::replay_steps(&d);
+            if !steps.is_empty() {
+                name_secrets(&mut steps);
+                let file = path.with_extension("steps");
+                store_steps(&file, &steps)
+                    .map_err(|e| Failure::Local(format!("cannot write {}: {e}", file.display())))?;
+                d["replay"] = json!({"file": file.display().to_string(), "steps": steps.len(),
+                    "from_launch": from_launch, "notes": replay_notes(&steps)});
+            }
+            if text {
+                return Ok(crate::why::report(&d).trim_end().to_string());
+            }
             let bytes = crate::why::write(&path, &d)
                 .map_err(|e| Failure::Local(format!("cannot write {}: {e}", path.display())))?;
             if g.json {
@@ -2274,8 +2284,7 @@ pub(crate) async fn save_taught(
         std::fs::create_dir_all(dir)
             .map_err(|e| Failure::Local(format!("cannot write {}: {e}", file.display())))?;
     }
-    let text: String = steps.iter().map(|s| format!("{s}\n")).collect();
-    stage(&file, text.as_bytes())
+    store_steps(&file, &steps)
         .map_err(|e| Failure::Local(format!("cannot write {}: {e}", file.display())))?;
     if json_out {
         return Ok(json!({"path": file, "steps": done, "unmapped": unmapped}).to_string());
@@ -2285,6 +2294,12 @@ pub(crate) async fn save_taught(
         file.display(),
         plural(done as u64, "step")
     ))
+}
+
+/// Writes steps as `save` does, one JSON object a line.
+pub(crate) fn store_steps(file: &std::path::Path, steps: &[Value]) -> std::io::Result<()> {
+    let text: String = steps.iter().map(|s| format!("{s}\n")).collect();
+    stage(file, text.as_bytes())
 }
 
 /// Writes `bytes` to `file` through a new file of a random name beside it, so a crash leaves the old file whole and no
@@ -3268,7 +3283,7 @@ fn secret_hint(why: &NoSecret, n: usize, total: usize) -> String {
 
 /// Gives each typed secret of the steps about to be saved the name of the environment variable a replay reads it
 /// from: `PHONEDRIVER_SECRET_1`, `_2`, ... in order. A person may rename them in the file.
-fn name_secrets(steps: &mut [Value]) {
+pub(crate) fn name_secrets(steps: &mut [Value]) {
     let mut n = 0;
     for step in steps {
         let Some(action) = step.pointer_mut("/params/action") else {
@@ -3299,7 +3314,6 @@ pub(crate) fn show_saved(path: &str, steps: &[Value], over: bool) -> String {
             "nothing to save: this session has done no action since its last save ({path} is as it was)"
         );
     }
-    let count = |field: &str| steps.iter().filter(|s| !s[field].is_null()).count() as u64;
     let mut out = format!("saved {} to {path}", plural(steps.len() as u64, "step"));
     for (i, step) in steps.iter().enumerate() {
         let what = Replay::describe(step);
@@ -3315,29 +3329,6 @@ pub(crate) fn show_saved(path: &str, steps: &[Value], over: bool) -> String {
     if let Some(text) = steps.last().and_then(paths::lands_on) {
         out.push_str(&format!(
             "\nit is a path: the last step waits for {text}, the screen this run ended on, and `launch` names the path. Edit that line if another text tells the screen better."
-        ));
-    }
-    let by_position = count("by_position");
-    if by_position > 0 {
-        out.push_str(&format!(
-            "\n{by_position} of them tap a position, because no text singles out the element: they hold only while the layout does"
-        ));
-    }
-    let names: Vec<&str> = steps
-        .iter()
-        .flat_map(|s| {
-            let action = &s["params"]["action"];
-            let fields = action["fields"].as_array().into_iter().flatten();
-            action["secret_env"]
-                .as_str()
-                .into_iter()
-                .chain(fields.filter_map(|f| f["secret_env"].as_str()))
-        })
-        .collect();
-    if !names.is_empty() {
-        out.push_str(&format!(
-            "\nthe secret text is not in the file: set {} before replaying (rename a variable in the file if you like)",
-            names.join(", ")
         ));
     }
     let unread: Vec<String> = steps
@@ -3363,20 +3354,9 @@ pub(crate) fn show_saved(path: &str, steps: &[Value], over: bool) -> String {
             unread.join(", ")
         ));
     }
-    let manual = count("manual");
-    if manual > 0 {
-        out.push_str(&format!(
-            "\n{manual} of them need a person or a model (a secret): a replay stops there"
-        ));
-    }
-    let handoffs = steps
-        .iter()
-        .filter(|s| s["params"]["condition"]["human"].is_object())
-        .count();
-    if handoffs > 0 {
-        out.push_str(&format!(
-            "\n{handoffs} of them hand the phone to a person: a replay tells them and waits, and one with no terminal stops there"
-        ));
+    for note in replay_notes(steps) {
+        out.push('\n');
+        out.push_str(&note);
     }
     if over {
         out.push_str(&format!(
@@ -3385,6 +3365,52 @@ pub(crate) fn show_saved(path: &str, steps: &[Value], over: bool) -> String {
         ));
     }
     out
+}
+
+/// What a replay of `steps` cannot do by itself: taps by position, secrets to set, steps only a person can do, and
+/// hand-offs. `save` and `why` say the same (decision D275).
+pub(crate) fn replay_notes(steps: &[Value]) -> Vec<String> {
+    let count = |field: &str| steps.iter().filter(|s| !s[field].is_null()).count() as u64;
+    let mut notes = Vec::new();
+    let by_position = count("by_position");
+    if by_position > 0 {
+        notes.push(format!(
+            "{by_position} of them tap a position, because no text singles out the element: they hold only while the layout does"
+        ));
+    }
+    let names: Vec<&str> = steps
+        .iter()
+        .flat_map(|s| {
+            let action = &s["params"]["action"];
+            let fields = action["fields"].as_array().into_iter().flatten();
+            action["secret_env"]
+                .as_str()
+                .into_iter()
+                .chain(fields.filter_map(|f| f["secret_env"].as_str()))
+        })
+        .collect();
+    if !names.is_empty() {
+        notes.push(format!(
+            "the secret text is not in the file: set {} before replaying (rename a variable in the file if you like)",
+            names.join(", ")
+        ));
+    }
+    let manual = count("manual");
+    if manual > 0 {
+        notes.push(format!(
+            "{manual} of them need a person or a model (a secret): a replay stops there"
+        ));
+    }
+    let handoffs = steps
+        .iter()
+        .filter(|s| s["params"]["condition"]["human"].is_object())
+        .count();
+    if handoffs > 0 {
+        notes.push(format!(
+            "{handoffs} of them hand the phone to a person: a replay tells them and waits, and one with no terminal stops there"
+        ));
+    }
+    notes
 }
 
 /// A listing as lines, `Download/report.pdf · 48213 bytes · 3m ago`, newest first, then how many older files were
