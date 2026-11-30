@@ -3,28 +3,22 @@
 
 use std::time::{Duration, Instant};
 
-use phonedriver_core::device::DeviceEvent;
 use phonedriver_core::geometry::Rect;
-use tokio::sync::{Mutex, broadcast};
+use tokio::sync::Mutex;
 
-/// How long a reading is kept. A rotation ends it at once (`DisplayChanged`), and so does a change of the settings
-/// the caller passes as `key` (the navigation mode and the Back sensitivity, read through the agent before each
-/// drag); anything else that moves the areas is seen within this long.
+/// How long a reading is kept while `key` is unchanged. The key is the agent's reading, before each drag, of what moves
+/// the areas: the navigation mode, the Back sensitivity, and the display's rotation and size. Anything else that moves
+/// them is seen within this long. Device events are not used: the agent reports a window change for every scroll, so
+/// a reading dropped on one was read again before each drag of a search (0.4 to 5.2 s a search on a loaded emulator),
+/// and those events overflow the backlog a rotation would come through.
 const KEEP: Duration = Duration::from_secs(60);
 
-type Reading = Option<(Instant, Option<String>, Vec<Rect>)>;
-
+#[derive(Default)]
 pub struct Zones {
-    kept: Mutex<(broadcast::Receiver<DeviceEvent>, Reading)>,
+    kept: Mutex<Option<(Instant, Option<String>, Vec<Rect>)>>,
 }
 
 impl Zones {
-    pub fn new(events: broadcast::Receiver<DeviceEvent>) -> Zones {
-        Zones {
-            kept: Mutex::new((events, None)),
-        }
-    }
-
     /// The kept reading while `key` is what it was read with, or `dumpsys` as `read` gives it, parsed. A failed read
     /// is no areas, as before D264.
     pub async fn get<F>(&self, key: Option<String>, read: F, density: f32) -> Vec<Rect>
@@ -32,22 +26,9 @@ impl Zones {
         F: Future<Output = Option<String>>,
     {
         let mut kept = self.kept.lock().await;
-        let (events, reading) = &mut *kept;
-        loop {
-            match events.try_recv() {
-                Ok(
-                    DeviceEvent::DisplayChanged { .. }
-                    | DeviceEvent::Locked(_)
-                    | DeviceEvent::WindowChanged { .. },
-                )
-                | Err(broadcast::error::TryRecvError::Lagged(_)) => *reading = None,
-                Ok(_) => {}
-                Err(_) => break,
-            }
-        }
-        if let Some((at, kept, zones)) = reading
+        if let Some((at, was, zones)) = &*kept
             && at.elapsed() < KEEP
-            && *kept == key
+            && *was == key
         {
             return zones.clone();
         }
@@ -56,7 +37,7 @@ impl Zones {
             .map(|out| parse(&out, density))
             .unwrap_or_default();
         if !gestural(&key) || zones.iter().any(|z| z.h > z.w) {
-            *reading = Some((Instant::now(), key, zones.clone()));
+            *kept = Some((Instant::now(), key, zones.clone()));
         }
         zones
     }
@@ -137,59 +118,46 @@ mod tests {
 ";
 
     #[tokio::test]
-    async fn a_reading_is_kept_until_the_navigation_settings_change_or_the_screen_turns() {
+    async fn a_reading_is_kept_until_the_navigation_settings_or_the_display_change() {
         use std::sync::atomic::{AtomicUsize, Ordering};
-        let (tx, rx) = broadcast::channel(4);
-        let zones = Zones::new(rx);
+        let zones = Zones::default();
         let reads = AtomicUsize::new(0);
         let read = || async {
             reads.fetch_add(1, Ordering::Relaxed);
             Some(GESTURES.to_string())
         };
-        let gestures = Some(r#"{"navigation_mode":"2"}"#.to_string());
-        assert_eq!(zones.get(gestures.clone(), read(), 2.625).await.len(), 4);
-        assert_eq!(zones.get(gestures.clone(), read(), 2.625).await.len(), 4);
+        let upright = Some(r#"{"navigation_mode":"2","rotation":0}"#.to_string());
+        assert_eq!(zones.get(upright.clone(), read(), 2.625).await.len(), 4);
+        assert_eq!(zones.get(upright.clone(), read(), 2.625).await.len(), 4);
         assert_eq!(reads.load(Ordering::Relaxed), 1);
-        let three = Some(r#"{"navigation_mode":"0"}"#.to_string());
+        let three = Some(r#"{"navigation_mode":"0","rotation":0}"#.to_string());
         assert!(
             zones
                 .get(three, async { Some(String::new()) }, 2.625)
                 .await
                 .is_empty()
         );
-        assert_eq!(zones.get(gestures.clone(), read(), 2.625).await.len(), 4);
+        assert_eq!(zones.get(upright.clone(), read(), 2.625).await.len(), 4);
         assert_eq!(
             reads.load(Ordering::Relaxed),
             2,
             "a changed mode is read again"
         );
-        tx.send(DeviceEvent::DisplayChanged {
-            screen: phonedriver_core::geometry::Size { w: 923.0, h: 411.0 },
-            rotation: 1,
-        })
-        .unwrap();
-        zones.get(gestures.clone(), read(), 2.625).await;
+        let turned = Some(r#"{"navigation_mode":"2","rotation":1}"#.to_string());
+        zones.get(turned, read(), 2.625).await;
         assert_eq!(reads.load(Ordering::Relaxed), 3, "a rotation is read again");
-        tx.send(DeviceEvent::Locked(true)).unwrap();
-        zones.get(gestures.clone(), read(), 2.625).await;
-        assert_eq!(reads.load(Ordering::Relaxed), 4, "a lock is read again");
-        tx.send(DeviceEvent::Locked(false)).unwrap();
         let top_only = "  Display: mDisplayId=0\n        InsetsSource id=1 type=mandatorySystemGestures frame=[0,0][1080,174] visible=true\n";
         assert_eq!(
             zones
-                .get(
-                    gestures.clone(),
-                    async { Some(top_only.to_string()) },
-                    2.625
-                )
+                .get(upright.clone(), async { Some(top_only.to_string()) }, 2.625)
                 .await
                 .len(),
             1
         );
-        zones.get(gestures, read(), 2.625).await;
+        zones.get(upright, read(), 2.625).await;
         assert_eq!(
             reads.load(Ordering::Relaxed),
-            5,
+            4,
             "gesture navigation with no Back area is not kept"
         );
     }

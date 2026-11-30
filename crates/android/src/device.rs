@@ -104,7 +104,7 @@ impl AndroidDevice {
             density,
             control: Control::new(id, control, density, events.clone()),
             video,
-            zones: crate::zones::Zones::new(events.subscribe()),
+            zones: crate::zones::Zones::default(),
             events,
             log,
             _launched: launched,

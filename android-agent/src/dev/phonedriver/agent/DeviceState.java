@@ -1,6 +1,7 @@
 package dev.phonedriver.agent;
 
 import android.view.accessibility.AccessibilityWindowInfo;
+import com.genymobile.scrcpy.display.DisplayInfo;
 import com.genymobile.scrcpy.wrappers.ContentProvider;
 import com.genymobile.scrcpy.wrappers.ServiceManager;
 import java.util.List;
@@ -35,17 +36,27 @@ final class DeviceState {
         return r;
     }
 
-    /** The settings that decide the system's gesture areas: the navigation mode and the Back sensitivity (D264). */
-    static JSONObject navigation() throws Exception {
-        JSONObject r = new JSONObject();
-        try (ContentProvider p = ServiceManager.getActivityManager().createSettingsProvider()) {
-            for (String key : new String[] {
-                "navigation_mode", "back_gesture_inset_scale_left", "back_gesture_inset_scale_right"
-            }) {
-                String v = p.getValue(ContentProvider.TABLE_SECURE, key);
-                Json.put(r, key, v == null ? JSONObject.NULL : v);
-            }
+    // Acquiring the provider for each read cost about 150 ms on an API 37 emulator, and the daemon reads before every
+    // drag (D264); the agent holds it for its life.
+    private static ContentProvider settings;
+
+    /** What decides the system's gesture areas: the navigation mode, the Back sensitivity, and display 0's rotation
+     * and size (D264). */
+    static synchronized JSONObject navigation() throws Exception {
+        if (settings == null) {
+            settings = ServiceManager.getActivityManager().createSettingsProvider();
         }
+        JSONObject r = new JSONObject();
+        for (String key : new String[] {
+            "navigation_mode", "back_gesture_inset_scale_left", "back_gesture_inset_scale_right"
+        }) {
+            String v = settings.getValue(ContentProvider.TABLE_SECURE, key);
+            Json.put(r, key, v == null ? JSONObject.NULL : v);
+        }
+        DisplayInfo di = ServiceManager.getDisplayManager().getDisplayInfo(0);
+        Json.put(r, "rotation", di.getRotation());
+        Json.put(r, "w", di.getSize().getWidth());
+        Json.put(r, "h", di.getSize().getHeight());
         return r;
     }
 
