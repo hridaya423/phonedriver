@@ -100,6 +100,7 @@ pub struct FakeDevice {
     logs: Mutex<Option<LogReply>>,
     log_lines: Mutex<Option<Vec<String>>>,
     log_wait_takes: Mutex<Duration>,
+    launch_lasts: Mutex<Duration>,
     tree_takes: Duration,
     notice: Option<&'static str>,
     networks: Mutex<Vec<NetworkView>>,
@@ -188,6 +189,7 @@ impl FakeDevice {
             logs: Mutex::new(None),
             log_lines: Mutex::new(None),
             log_wait_takes: Mutex::new(Duration::ZERO),
+            launch_lasts: Mutex::new(Duration::ZERO),
             tree_takes: Duration::ZERO,
             notice: None,
             networks: Mutex::new(Vec::new()),
@@ -462,6 +464,11 @@ impl FakeDevice {
     pub fn with_notice(mut self, notice: &'static str) -> FakeDevice {
         self.notice = Some(notice);
         self
+    }
+
+    /// `launch` returns this long after it is called, as `simctl launch` returns after the app's first frames.
+    pub fn launch_lasts(&self, took: Duration) {
+        *lock(&self.launch_lasts) = took;
     }
 
     pub fn log_wait_takes(&self, took: Duration) {
@@ -775,6 +782,10 @@ impl Device for FakeDevice {
 
     async fn launch(&self, app: &AppId, fresh: bool) -> Result<()> {
         lock(&self.order).push("launch");
+        let lasts = *lock(&self.launch_lasts);
+        if !lasts.is_zero() {
+            tokio::time::sleep(lasts).await;
+        }
         let reads = self.launch_reads.load(std::sync::atomic::Ordering::Relaxed);
         if reads > 0 {
             *lock(&self.slow_launch) = Some((reads, app.clone()));

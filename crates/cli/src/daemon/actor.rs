@@ -176,6 +176,9 @@ const LATE_PAGE_WAIT: Duration = Duration::from_millis(600);
 /// rises 1000 ms after its button's tap was answered `no change` at 260 to 282 ms, 10 of 10 (iPhone 17 Pro, iOS 26.5;
 /// issue #74: a React Native sheet that opened after the reply).
 const PRESSED_LATE_WAIT: Duration = Duration::from_millis(1000);
+/// How long a Simulator launch of the app already in front waits for a change: as long as a tap on a control that
+/// drew nothing (decisions D258, D293).
+const IN_FRONT_LAUNCH_WAIT: Duration = Duration::from_millis(1250);
 /// All the reads a reply makes after its settle, together: each wait below has its own limit, and a spinner that
 /// became a web view that never filled ran three of them end to end for 16 s.
 const REPORT_WAIT: Duration = WEB_VIEW_WAIT;

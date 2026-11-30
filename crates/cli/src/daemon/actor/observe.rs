@@ -60,6 +60,19 @@ impl Actor {
         }
     }
 
+    /// `watching` when `on`, else the input alone.
+    pub(super) async fn watching_if<T>(
+        &mut self,
+        on: bool,
+        input: impl std::future::Future<Output = T>,
+    ) -> T {
+        if on {
+            self.watching(input).await
+        } else {
+            input.await
+        }
+    }
+
     pub(super) async fn settle(&mut self, cfg: Config, started: Duration) -> State {
         self.settle_probing(cfg, started, false, None).await.0
     }

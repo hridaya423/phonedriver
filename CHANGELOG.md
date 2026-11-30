@@ -4,6 +4,7 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 ## Unreleased
 
+- **A Simulator `launch` answers in about 1.5 s where it waited 3.2 s** (D293): a relaunch onto the screen the agent last saw, and a launch of the app already in front, waited out a 3 s window for a change, because the drawing the launch made was never handed to the wait. It now ends 250 ms after that drawing; a launch of the app in front waits 1.25 s, as a tap on a control that drew nothing does. Every reply in 384 launches equals the build before's.
 - **`press home` on a Simulator no longer says `no element changed` over the home screen** (D295): XCTest named the app that was left as the app in front for up to 1.2 s after the press, and 1 reply in about 15 was built from it. The reply now waits until the tree names another app, up to 2.5 s after the press.
 - **A Simulator call no longer waits for the keep-awake nudge** (D287): every 10 s the runner spent about 220 ms on a key event the Simulator ignores, and a read sent meanwhile waited; it came inside two of three `set` calls of five fields.
 - **A Simulator session's first call answers in about 0.49 s, from 0.57 s** (D286): connecting listed the Simulators a second time, after the request had just listed them.
