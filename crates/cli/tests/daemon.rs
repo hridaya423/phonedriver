@@ -8057,6 +8057,11 @@ async fn a_search_along_a_strip_at_the_right_edge_drags_outside_the_back_area_an
     let starts = starts(&fake);
     assert!(starts.len() >= 3, "two drags and the tap: {starts:?}");
     assert!(!starts.iter().any(in_back_area), "{starts:?}");
+    assert_eq!(
+        fake.gesture_zone_reads(),
+        1,
+        "one reading for the search's drags and its tap"
+    );
 }
 
 /// The way back along a strip at the left edge starts near its left end. With Back sensitivity set high the Back

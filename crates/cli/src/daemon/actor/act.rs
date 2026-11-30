@@ -234,6 +234,7 @@ impl Actor {
         mut p: ActParams,
     ) -> Result<ActionResult, Error> {
         s.acted_at = Some(self.now());
+        self.zones = None;
         let t = Instant::now();
         let prepared = self.prepare(&p.action).await;
         self.lap("prepare", t);
@@ -1497,6 +1498,19 @@ impl Actor {
             .map_or(Size { w: 0.0, h: 0.0 }, Live::screen)
     }
 
+    /// The system's gesture areas, read at the call's first drag or tap and kept for the rest of it (D264): the
+    /// navigation state cannot usefully change within one call, and reading it costs 14 to 22 ms on an emulator.
+    async fn zones(&mut self) -> Result<Vec<Rect>, Error> {
+        if let Some(zones) = &self.zones {
+            return Ok(zones.clone());
+        }
+        let t = Instant::now();
+        let zones = self.device()?.gesture_zones().await;
+        self.lap("zones", t);
+        self.zones = Some(zones.clone());
+        Ok(zones)
+    }
+
     /// `area` less the system's gesture areas along `direction` (decision D264), so a drag phonedriver computes
     /// inside an element goes down where the app gets it; an error when no drag fits.
     pub(super) async fn drag_room(
@@ -1505,9 +1519,7 @@ impl Actor {
         direction: Direction,
         margin: f32,
     ) -> Result<Rect, Error> {
-        let t = Instant::now();
-        let zones = self.device()?.gesture_zones().await;
-        self.lap("zones", t);
+        let zones = self.zones().await?;
         gesture::clear_of(area, direction, &zones, margin).ok_or(Error::Unsupported {
             op: Op::Gesture,
             reason: "the system's gesture area covers it: a drag that went down there would be Back, Home or the notification shade",

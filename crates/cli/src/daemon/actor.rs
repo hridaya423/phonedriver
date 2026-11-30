@@ -290,6 +290,7 @@ pub fn spawn(
         warm: None,
         started_cold: false,
         awake: None,
+        zones: None,
         phases: Vec::new(),
         shown: Mutex::new(None),
         guard_view: None,
@@ -485,6 +486,8 @@ struct Actor {
     started_cold: bool,
     /// When `prepare` last found the screen on and unlocked; cleared by any window or display event.
     awake: Option<Duration>,
+    /// The system's gesture areas as the call's first drag or tap read them; each call reads them once (D264).
+    zones: Option<Vec<Rect>>,
     /// The screen the guard judges a touch on: the newest fresh read, and when it was made.
     guard_view: Option<(Duration, Rendered)>,
     /// The apps this connection's device listed, kept for names it holds exactly (`app_named`). The list read at

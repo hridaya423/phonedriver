@@ -1,34 +1,32 @@
 //! The screen's system gesture areas, as Android reports them (decision D264): where a touch that goes down is the
 //! system's Back, Home or notification shade and not the app's.
 
-use std::time::{Duration, Instant};
-
 use phonedriver_core::geometry::Rect;
 use tokio::sync::Mutex;
 
-/// How long a reading is kept while `key` is unchanged. The key is the agent's reading, before each drag, of what moves
-/// the areas: the navigation mode, the Back sensitivity, and the display's rotation and size. Anything else that moves
-/// them is seen within this long. Device events are not used: the agent reports a window change for every scroll, so
-/// a reading dropped on one was read again before each drag of a search (0.4 to 5.2 s a search on a loaded emulator),
-/// and those events overflow the backlog a rotation would come through.
-const KEEP: Duration = Duration::from_secs(60);
+/// A reading of the areas and the navigation state it was read under.
+type Reading = Option<(String, Vec<Rect>)>;
 
+/// The last reading, kept while the navigation state the caller passes as `key` is unchanged. The key is the agent's
+/// reading of what moves the areas: the navigation mode, the Back sensitivity, and the display's rotation and size;
+/// the daemon reads it once per call that drags or taps (D264). Device events are not used: the agent reports a
+/// window change for every scroll, so a reading dropped on one was read again before each drag of a search (0.4 to
+/// 5.2 s a search on a loaded emulator), and those events overflow the backlog a rotation would come through.
 #[derive(Default)]
 pub struct Zones {
-    kept: Mutex<Option<(Instant, Option<String>, Vec<Rect>)>>,
+    kept: Mutex<Reading>,
 }
 
 impl Zones {
     /// The kept reading while `key` is what it was read with, or `dumpsys` as `read` gives it, parsed. A failed read
-    /// is no areas, as before D264.
+    /// is no areas, as before D264, and with no key nothing is kept.
     pub async fn get<F>(&self, key: Option<String>, read: F, density: f32) -> Vec<Rect>
     where
         F: Future<Output = Option<String>>,
     {
         let mut kept = self.kept.lock().await;
-        if let Some((at, was, zones)) = &*kept
-            && at.elapsed() < KEEP
-            && *was == key
+        if let (Some((was, zones)), Some(key)) = (&*kept, &key)
+            && was == key
         {
             return zones.clone();
         }
@@ -36,8 +34,10 @@ impl Zones {
             .await
             .map(|out| parse(&out, density))
             .unwrap_or_default();
-        if !gestural(&key) || zones.iter().any(|z| z.h > z.w) {
-            *kept = Some((Instant::now(), key, zones.clone()));
+        if let Some(key) = key
+            && (!gestural(&key) || zones.iter().any(|z| z.h > z.w))
+        {
+            *kept = Some((key, zones.clone()));
         }
         zones
     }
@@ -46,9 +46,8 @@ impl Zones {
 /// Whether the agent's reading of the settings says gesture navigation (`navigation_mode` 2), where the screen's
 /// sides are Back. A reading in that mode that lists no side area is not kept: on an emulator whose system UI had
 /// stopped answering (2026-11-30) one did, and drags went down in Back until the next reading.
-fn gestural(key: &Option<String>) -> bool {
-    key.as_deref()
-        .is_some_and(|k| k.contains(r#""navigation_mode":"2""#))
+fn gestural(key: &str) -> bool {
+    key.contains(r#""navigation_mode":"2""#)
 }
 
 /// The `systemGestures` and `mandatorySystemGestures` frames of display 0 in `dumpsys window displays`, in points.
