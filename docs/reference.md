@@ -1129,7 +1129,7 @@ Over MCP it is the `files` tool: `push`, `pull`, or no argument to list (`list` 
 
 ### What just happened, as one file
 
-`why` is experimental until it is checked on a physical phone (D275). It writes the last minutes of the session as a page, a text block and a steps file; `phonedriver replay <file>` runs the same steps again.
+`why` writes the last minutes of the session as a page, a text block and a steps file; `phonedriver replay <file>` runs the same steps again. It was checked on the API 37 emulator and on one phone, an Honor X8: the steps file of a run with two planted bugs replayed both, 5 of 5 (D275). On an iOS Simulator it keeps the calls and screens and no video; no iPhone was tried.
 
 `phonedriver why` writes the device's last 30 seconds as one HTML file in the current folder and prints `ok wrote why-2026-11-29-1412.html (11 s, 12 calls, 1 crash) · 5.3 MB`. The daemon keeps them in memory all the time it holds a device, so run it right after what went wrong; nothing is on disk before. `-o <file>` names the file. The file opens from disk with no server and fetches nothing (it was opened in Chrome; other browsers were not tried): the screen's video, each call on a timeline beside it, and for the call under the playhead the elements it saw drawn over the screen, the one it touched, its reply, and how much each frame changed until it replied. A crash, or an app that stopped responding, is the banner at the top. `Copy bug report` copies the device, the app and its build, the numbered steps in the CLI's words with what each replied, and the last screen's lines; `phonedriver why --text` prints the same block and writes no page.
 

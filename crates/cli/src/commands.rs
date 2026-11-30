@@ -830,7 +830,7 @@ pub(crate) enum Verb {
     /// live page). Run it only on the person's word: in their terminal, or as their agent once they said to go on.
     Resume,
 
-    /// Experimental. Write the device's last minutes as a page, a text block and a steps file: the page holds the
+    /// Write the device's last minutes as a page, a text block and a steps file: the page holds the
     /// screen's video and each call with its reply, the screen it saw and where it touched; `phonedriver replay
     /// <file>` runs the steps file again, from the app's last launch with `--restart`.
     Why {

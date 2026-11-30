@@ -5802,3 +5802,14 @@ One sitting on the mini, load 1.7 to 4.0, no other `cargo` or `rustc` at any ste
 - **D284**: the barrier asks the agent for `drawn_us` (window frame statistics); frames carry `device_us`; a settle about to say `no change` waits up to 2 s for frames up to `drawn_us`, else `nochange: behind`. An unanswered barrier also says `behind`. Red `run-why3-d284-red.log` (2 failed: `changed: false`, no `nochange`), green `run-why3-d284-green.log` (306 passed).
 - **Live D284** (`run-why3-il2.log`, `why-shots/pass4/il2`; `run-why3-dead2.log`): 12 blocks each before 5558 went away (restarted with `schtasks /run /tn pdemu2`): `changed` 119/120 each, the misses both late-change; one wait caught a skeleton frame 221 ms in. Barrier round trip median 3.1 → 6.8 ms; changed-tap `settle_ms` 1,565 vs 1,595 (noise 137 ms between unchanged builds); dead taps 30 each, median 523 vs 522 ms, no wait.
 - **Docs**: D275 gate (b) recorded as 1 of 4, retired by the orchestrator; `why`'s help, reference and changelog say what gate (a) proves; the attach line taken out; the clipboard clause left out (the reply does not say set or paste).
+
+## 2026-11-30: `why` on the Honor X8, and the experimental mark removed (D275)
+
+- **Run** (MacBook, the macOS build of f46d51cd, the phone over USB): `bench/why-gate.sh --device android:<serial> --phonedriver <bin> --apk <testbed debug apk> --replays 5`, the daemon started with `PHONEDRIVER_APPS_UNDER_TEST=dev.phonedriver.testbed`.
+- **The flow on the phone**: `ok tapped @e46 "Create account"` with `+ @e47 text "Enter a valid email"`; after the fields, `ok tapped @e46 "Create account" · no element changed` (the planted ignored tap), then `~ @e47 text "Enter a valid email" → "Welcome, ada@example.co! Your account is ready."` (the planted dropped letter).
+- **What `why` wrote**: `why.html` 2.7 MB, `report.txt`, `why.steps` (9 steps). `grep Corr3ct-horse` over the three: nothing.
+- **Replays**: `both bugs in the app's log after 5 of 5 replays`; each `replayed 9 steps in 11.3 to 11.9 s, 3 typed texts verified`; the testbed logged `"ignored":true` for tap 2 and the welcome without the letter for tap 3, every time.
+- **Stills** (headless Chrome, looked at): step 3 shows `Enter a valid email` dimmed under `No picture of this moment: the video starts 75 s later`; step 17 the filled form with `Enter a valid email` still there and `no element changed`; step 18 `Welcome, ada@example.co! Your account is ready.`
+- **Found on the way**: `bench/why-still.mjs` failed on macOS removing Chrome's profile folder (`ENOTEMPTY`) and the first run stopped before its replays; the removal now retries. The page and the text block print the steps file's whole path and the device's id: a report made to be shared should carry neither (sent to the `why` branch).
+- **Changed**: `why`'s help line, its reference paragraph and its changelog entry no longer say experimental; they say where it was checked.
+

@@ -62,5 +62,7 @@ try {
   ws.close();
   browser.kill();
   await new Promise((r) => browser.on("exit", r));
-  rmSync(profile, { recursive: true, force: true });
+  // Observed on macOS (Node 26, Chrome 2026-11): Chrome's helper processes were still writing the profile when the
+  // main process had exited, and the removal failed with ENOTEMPTY.
+  rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
 }
