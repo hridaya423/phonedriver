@@ -319,6 +319,9 @@ impl Device for Stoppable {
     fn web_page_lags(&self) -> bool {
         self.inner.web_page_lags()
     }
+    async fn read_what_scrolls(&self) -> bool {
+        self.inner.read_what_scrolls().await
+    }
     async fn screenshot(&self, q: Quality) -> Result<Image> {
         self.inner.screenshot(q).await
     }

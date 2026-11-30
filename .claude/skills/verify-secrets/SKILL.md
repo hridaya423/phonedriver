@@ -87,6 +87,8 @@ Three unit tests in `daemon/secrets.rs` cover what the property's fixed secrets 
 
 2026-11-30, `speed-ios` run 4: B9 and B11 written again for the split actor, both in `actor/act.rs`: B9 drops the `unsure` filter from the `Type` arm's focused-field lookup (`s.last.as_ref().filter(|_| !s.unsure).and_then(focused)`), B11 hands `taping.step` the summary unmasked. Run on the Mac mini (`run-speed-ios-b9-b11.log`): B9 failed `the_sessions_that_leaked_before_the_fixes_stay_closed` at F3 and passed the property, as the table says; B11 failed the same test at F5; B1 failed both, `step 0 (type): the reply holds the secret Ty0mW4zR8nB3c`; the clean tree passed 3. No covered file changed (D304 was not taken), so the sync commit is not moved.
 
+2026-11-30, `speed-ios` run 5 (D312, D313, D318): `session::not_found` counts a label inside the query as close only as whole words, which changes which screen labels `similar` lists and adds no text a caller gave; the `tap` arm in `actor/act.rs` may resolve its target a second time after `Device::read_what_scrolls`, a new trait method that returns a bool and carries no text. No new door. On win-pc: `PROPTEST_CASES=3000 --test all secret_property::` 3 passed, `--lib secrets` 6 passed; B1 failed as it should (`step 0 (type): the reply holds the secret Ty0mW4zR8nB3c`), and B11, in the arm that changed, failed `the_sessions_that_leaked_before_the_fixes_stay_closed` (`rec0.mp4.steps.jsonl holds the secret Ty1mW4zR8nB3c`). The sync commit is not moved.
+
 When you finish a change, run:
 
 ```
