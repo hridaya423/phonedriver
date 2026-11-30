@@ -1454,7 +1454,10 @@ mod tests {
             ("base64", base64),
             ("the frame", "34.5".into()),
         ] {
-            assert!(!written.contains(&held), "the log holds the text in {form}: {written}");
+            assert!(
+                !written.contains(&held),
+                "the log holds the text in {form}: {written}"
+            );
         }
     }
 
