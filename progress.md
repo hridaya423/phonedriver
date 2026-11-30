@@ -5469,3 +5469,37 @@ Phone: iPhone 13 Pro Max, iOS 27.0.1, `ios:00008110-001E04900239801E`, on the Ma
 - **Final-build live rerun: not finished.** emulator-5554's system server restarted at 01:47; afterwards the device locked, disconnected and ANRed at load 7 to 8. Touch-downs read from `dumpsys input` in those runs were all at x 978 px, outside the Back area from 1002 px. Logs kept in `C:\pd-v2\ids-load\kept\edges-fA`.
 - **Gates**: whole run after the last change (`run-ids-r3-whole2.log`): `--test all` 911 passed, core 309, android 110 and 17, lib 264, none failed; `cargo +stable clippy --locked --workspace --all-targets -- -D warnings` (1.100.1) clean; `cargo fmt --all --check` clean; tool list unchanged (no description touched). `cargo +stable clippy -p phonedriver --no-default-features` fails on `doctor.rs` `stop_check` unused, also at 1d649370, so not this round's.
 - **Open**: three-button navigation not switched live (fake test only); far end of a 120-point edge strip not reached by a tap's 6-drag search after the fix (7th of 12 words, 1 of 2), reached by `scroll --until`; the final build's clean 0-of-10 rerun and the 20-search gate (19 of 20, the miss an ANR) wait for a quiet emulator. Script: `C:\pd-v2\ids-load\edges7.sh` (cases and per-run logs), `look3.sh` (the three-button look, unrun).
+
+## 2026-11-30: `ids` round 4, D264 finished (win-pc, emulator-5554 and emulator-5562)
+
+What changed:
+
+- **a8c4b3a8:** a pull the gesture areas shorten spends only its share of the search's six-pull bound (D140), so a strip against an edge is looked along as far as before. The fake `daemon::a_search_along_a_strip_the_back_area_shortens_reaches_as_far_as_before` was red at db5a3017 ("with 2 areas … Scrolled right 6 times") and is green since.
+- **c561602c, 9b2766ec, 16b6d7e5: how the areas are read.**
+  - The agent's `navigation` op reads the navigation mode, the Back sensitivity, and display 0's rotation and size. A call reads it once, at its first drag or tap. The device keeps the `dumpsys` reading while that state is unchanged.
+  - A reading is no longer dropped on `window_changed`, which the agent sends for every scroll. Dropping it had cost 0.4 to 5.2 s of `dumpsys` per search.
+  - The agent holds the settings provider, which brought the op from about 150 ms to 14 to 22 ms.
+  - Red for the per-call count: on 9b2766ec plus the assertion, "left: 2, right: 1"; green on the tip.
+- **695720e0:** a gesture-mode reading with no side area is not kept. One System UI that had stopped answering gave one, and a drag went down at 1049 px.
+- **4a53a4f7:** a tap whose point is in an area goes to the part of the element outside it. An element the areas cover whole fails `unsupported` with `tap x,y` named. A search keeps pulling while the text it found lies wholly in an area.
+  - Red: `daemon::a_tap_on_a_row_half_under_the_home_area_goes_to_the_half_outside_it` tapped at y 771; green at 762.
+  - Found live: Lotus tapped at y 2352 px inside Home, and the launcher came up.
+- **7c0a13a8:** `stop_check` and its test only with the android feature. The lint was rustc's `dead_code` under `--no-default-features` with `-D warnings`.
+- **c73b5a09, 51603cf5:** the testbed strips are 8 and 7 words, within the pre-D264 reach. Touches carry the scroll offset (`sx`, `sy`), and the taps tab logs them with `?touches=1`.
+
+Commands and results:
+
+- **The whole suite on win-pc:** `cargo test -q --workspace` passes (914 in `all`, 0 failed).
+- **Both lints clean** (rc 0 on 4a53a4f7):
+  - `cargo +stable clippy --locked --workspace --all-targets -- -D warnings`
+  - `cargo +stable clippy --locked --workspace --all-targets --no-default-features -- -D warnings`
+- **Format:** `cargo fmt --all --check` is clean.
+- **Live runs:** `bash window8.sh <exe> <label> <cases>` (scratch scripts `edges8.sh`, `health.sh`, `sick.sh`, `look4.sh`). Logs are `.context/v2/run-ids-r4-{t1,t2,t3,t4,l1,n1,n2,o1,o2,look4b,red-percall}.log`. The table and counts are in D264.
+  - 0 of 60 gate-1 runs left the app, and 0 drags went down in an area.
+  - Harbor 10/10, Maple 10/10, Lotus 10/10, Shimmer 10/10.
+  - Absent text: 20/20 kept the testbed in front.
+  - Three-button, switched live: first point (1017, 1220) px, the same as the pre-fix build.
+
+Surprises: emulator-5554 ran with its System UI not answering for most of the day, and its system server restarted at 12:49. The orchestrator restarted it and raised the emulators' priority. A sync of an older tree, then a newer one, keeps the files' old times, so cargo kept the older crate: touch the sources after such a sync.
+
+Open: iOS areas (steps in D264), API 29 (unread).
