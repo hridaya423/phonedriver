@@ -72,11 +72,41 @@ struct ListScreen: View {
     var body: some View {
         List(0..<1000, id: \.self) { i in
             Text("Row \(i)")
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+                .onTapGesture { Log.event("row", ["n": i]) }
                 .accessibilityIdentifier("list.row.\(i)")
                 .onAppear { visible.appear(i) }
                 .onDisappear { visible.disappear(i) }
         }
         .accessibilityIdentifier("list.table")
+    }
+}
+
+/// A thousand rows whose labels are made-up words, no two alike, so a `tap` on one off screen finds nothing close
+/// to it on screen and looks for it (D140). Row i's word is the three syllables of (i * 104729) mod 70^3.
+struct WordsScreen: View {
+    static func word(_ i: Int) -> String {
+        let consonants = Array("bdfgklmnprstvz"), vowels = Array("aeiou")
+        var n = i * 104729 % 343000
+        var out = ""
+        for _ in 0..<3 {
+            out.append(consonants[n % 70 / 5])
+            out.append(vowels[n % 5])
+            n /= 70
+        }
+        return out.prefix(1).uppercased() + out.dropFirst()
+    }
+
+    var body: some View {
+        List(0..<1000, id: \.self) { i in
+            Text(Self.word(i))
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+                .onTapGesture { Log.event("row", ["n": i]) }
+                .accessibilityIdentifier("words.row.\(i)")
+        }
+        .accessibilityIdentifier("words.table")
     }
 }
 

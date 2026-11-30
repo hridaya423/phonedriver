@@ -398,19 +398,7 @@ fn wheels_covered(now: &Rendered, scope: Option<Rect>) -> Option<(f32, f32, f32)
             c.y + r
         });
         let up = |i: usize| std::iter::successors(now.parents[i], |&p| now.parents[p]);
-        let holder = up(wi)
-            .find(|&a| {
-                let p = &now.elements[a];
-                p.role == Role::List || p.actions.intersects(Actions::SCROLL)
-            })
-            .unwrap_or(wi);
-        // A drag anywhere on the picker turns its nearest wheel: one beside the time wheels in the testbed's form
-        // row moved the hour two rows (iOS 26.5 Simulator). So the drag goes beside the row that holds them.
-        let row = up(wi)
-            .take_while(|&a| a != holder)
-            .last()
-            .filter(|_| holder != wi)
-            .map_or(w.bounds, |a| now.elements[a].bounds);
+        let (holder, row) = picker_row(now, wi);
         left = left.min(row.x);
         right = right.max(row.x + row.w);
         for (j, e) in now.elements.iter().enumerate() {
@@ -434,6 +422,33 @@ fn wheels_covered(now: &Rendered, scope: Option<Rect>) -> Option<(f32, f32, f32)
     };
     let lift = lowest + 8.0 - clear;
     (lowest > f32::MIN && lift > 0.0).then_some((lift, x, clear))
+}
+
+/// The list wheel `wi` scrolls in, and the bounds of the row inside it that holds the wheel's picker. A drag anywhere
+/// on the picker turns its nearest wheel: one beside the time wheels in the testbed's form row moved the hour two rows
+/// (iOS 26.5 Simulator), so a drag that must not turn them goes beside that row.
+fn picker_row(now: &Rendered, wi: usize) -> (usize, Rect) {
+    let up = |i: usize| std::iter::successors(now.parents[i], |&p| now.parents[p]);
+    let holder = up(wi)
+        .find(|&a| {
+            let p = &now.elements[a];
+            p.role == Role::List || p.actions.intersects(Actions::SCROLL)
+        })
+        .unwrap_or(wi);
+    let row = up(wi)
+        .take_while(|&a| a != holder)
+        .last()
+        .filter(|_| holder != wi)
+        .map_or(now.elements[wi].bounds, |a| now.elements[a].bounds);
+    (holder, row)
+}
+
+/// The rows that hold picker wheels on `now`.
+pub(super) fn picker_rows(now: &Rendered) -> Vec<Rect> {
+    wheels(now, None)
+        .into_iter()
+        .filter_map(|w| Some(picker_row(now, now.index_of(w.r#ref)?).1))
+        .collect()
 }
 
 /// The date the wheels inside `scope` show as `2026-01-15`, when one wheel names a month, one shows a year and one a

@@ -7747,6 +7747,134 @@ async fn a_tap_on_text_gives_up_after_six_drags_and_names_the_scroll_that_looks_
     assert_eq!(e.data["screen"], "", "{e:?}");
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_tap_that_looks_plays_its_pulls_and_the_pulls_back_as_scrolls() {
+    let reel = Reel::with_strip(200);
+    let (d, fake, _home) = reel.daemon().await;
+    let _ = err(&d, "default", "act", tap_text("Zebra")).await;
+    let gestures = fake
+        .calls()
+        .iter()
+        .filter(|c| matches!(c, Call::Gesture(_)))
+        .count();
+    assert_eq!(gestures, 12, "{:?}", fake.calls());
+    assert_eq!(
+        fake.scrolls(),
+        gestures,
+        "each stops where the finger stopped"
+    );
+}
+
+fn list_under_tab_bar(rows: &[(&str, f32)]) -> RawTree {
+    let mut nodes = vec![
+        r#"{"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"}"#
+            .to_string(),
+        r#"{"p":0,"w":1,"n":"list","cls":"androidx.recyclerview.widget.RecyclerView","b":[0,100,360,700],"f":"vVeS","a":["scroll_down","scroll_up"]}"#
+            .to_string(),
+    ];
+    for (label, top) in rows {
+        nodes.push(format!(
+            r#"{{"p":1,"w":1,"cls":"android.widget.Button","text":"{label}","b":[0,{top},360,{}],"f":"vVe","a":["tap"]}}"#,
+            top + 52.0
+        ));
+    }
+    nodes.push(
+        r#"{"p":0,"w":1,"cls":"android.widget.Button","text":"Busy","b":[0,708,360,760],"f":"vVe","a":["tap"]}"#
+            .to_string(),
+    );
+    let json = format!(
+        r#"{{"windows":[{{"id":1,"type":"application","package":"com.example","bounds":[0,0,360,800]}}],"nodes":[{}]}}"#,
+        nodes.join(",")
+    );
+    RawTree::from_android_json(&json, Scale { density: 1.0 }).unwrap()
+}
+
+fn form_with_wheels(cells: &[(&str, f32)], wheel_row: Option<f32>) -> RawTree {
+    let mut nodes = vec![
+        json!({"p": -1, "cls": "XCUIElementTypeApplication", "b": [0, 0, 402, 874], "f": "vVe"}),
+        json!({"p": 0, "cls": "XCUIElementTypeTable", "b": [0, 100, 402, 700], "f": "vVeS", "a": ["scroll_down", "scroll_up"]}),
+    ];
+    for (label, top) in cells {
+        nodes.push(json!({"p": 1, "cls": "XCUIElementTypeCell", "text": label, "b": [16.0, *top, 386.0, top + 44.0], "f": "vVe", "a": ["tap"]}));
+    }
+    if let Some(top) = wheel_row {
+        let row = nodes.len();
+        nodes.push(json!({"p": 1, "cls": "XCUIElementTypeCell", "text": "Birthday", "b": [16.0, top, 386.0, top + 216.0], "f": "vVe"}));
+        for (i, value) in ["May", "15", "2026"].iter().enumerate() {
+            let left = 40.0 + 110.0 * i as f32;
+            nodes.push(json!({"p": row, "cls": "XCUIElementTypePickerWheel", "sd": value, "b": [left, top + 8.0, left + 100.0, top + 208.0], "f": "vVe"}));
+        }
+    }
+    let mut tree = RawTree::from_ios_json(&json!({ "nodes": nodes }).to_string()).unwrap();
+    tree.windows.push(phonedriver_core::raw::RawWindow {
+        id: 0,
+        kind: "application".into(),
+        package: Some("com.example".into()),
+        layer: 0,
+        bounds: Rect {
+            x: 0.0,
+            y: 0.0,
+            w: 402.0,
+            h: 874.0,
+        },
+    });
+    tree
+}
+
+/// The testbed's form on an iPhone 17 Pro Simulator (iOS 26.5): `tap Large` looked down the form and back, and once
+/// the pulls stopped where the finger stopped (D302), the second and third pulls back went down on the Birthday
+/// wheels and turned them to May and June, 3 rounds in 3. A drag anywhere on a picker turns its nearest wheel.
+#[tokio::test(start_paused = true)]
+async fn a_look_pulls_beside_the_rows_that_hold_picker_wheels() {
+    let pages = vec![
+        form_with_wheels(&[("Name", 120.0), ("Email", 170.0)], Some(230.0)),
+        form_with_wheels(&[("Plan", 500.0)], Some(150.0)),
+        form_with_wheels(&[("Size", 300.0), ("Volume", 400.0)], None),
+    ];
+    let (source, fake) = FakeSource::with(vec![pages[0].clone()]);
+    turns_pages(&fake, pages);
+    let (d, _home) = daemon(source);
+    ok(&d, "default", "snapshot", json!({})).await;
+    let _ = err(&d, "default", "act", tap_text("Zebra")).await;
+    let dragged = drags(&fake);
+    assert!(dragged.len() >= 3, "{:?}", fake.calls());
+    for (from, to) in &dragged {
+        assert!(
+            from.x > 386.0 && to.x > 386.0 && from.x < 402.0,
+            "beside the wheels' row: {from:?} to {to:?}"
+        );
+    }
+}
+
+/// The testbed's list of words on an iPhone 17 Pro Simulator (iOS 26.5): two pulls that stop where the finger stops
+/// left "Soteka" at y 785 to 837, drawn under the floating tab bar (796 down) past the list's frame (to 791.7), and its
+/// middle was the "Busy" tab, 29 taps in 30.
+#[tokio::test(start_paused = true)]
+async fn a_look_that_finds_its_row_past_the_end_of_the_list_drags_it_in_before_tapping() {
+    let pages = vec![
+        list_under_tab_bar(&[("Tofusa", 120.0), ("Zipabe", 400.0)]),
+        list_under_tab_bar(&[("Deziki", 300.0), ("Soteka", 690.0)]),
+        list_under_tab_bar(&[("Soteka", 200.0), ("Pobami", 600.0)]),
+    ];
+    let (source, fake) = FakeSource::with(vec![pages[0].clone()]);
+    turns_pages(&fake, pages);
+    let (d, _home) = daemon(source);
+    ok(&d, "default", "snapshot", json!({})).await;
+    let r = ok(&d, "default", "act", tap_text("Soteka")).await;
+    assert!(
+        r["summary"]
+            .as_str()
+            .unwrap()
+            .starts_with("scrolled down 2 times, then tapped @e"),
+        "{r}"
+    );
+    let y = tapped_y(fake.calls().last().unwrap());
+    assert!(
+        (200.0..252.0).contains(&y),
+        "on Soteka, not under the bar: {y}"
+    );
+}
+
 /// A feed of cards as tall as the window shares no row between one drag and the next, so how far it moved cannot
 /// be read off the screen, and a drag back by guess could pull on at the top.
 #[tokio::test(start_paused = true)]

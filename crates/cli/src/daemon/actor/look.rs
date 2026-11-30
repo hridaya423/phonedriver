@@ -102,6 +102,40 @@ fn extent(area: Rect, direction: Direction) -> f32 {
     }
 }
 
+/// Where across `area` a pull up or down goes so that it starts on no picker that the leg's `screens` showed: beside
+/// the rows that hold their wheels, on the right when there is room, since a drag that starts on a picker turns it
+/// (`pick::picker_rows`). The testbed's form on the iOS 26.5 Simulator: pulls back down the middle went down on its
+/// Birthday wheels and turned them, 3 looks in 3. `None` keeps the middle.
+fn beside_pickers<'a>(
+    area: Rect,
+    direction: Direction,
+    screens: impl Iterator<Item = &'a Rendered>,
+) -> Option<f32> {
+    if !matches!(direction, Direction::Up | Direction::Down) {
+        return None;
+    }
+    let rows: Vec<Rect> = screens.flat_map(super::pick::picker_rows).collect();
+    let left = rows.iter().map(|r| r.x).reduce(f32::min)?;
+    let right = rows.iter().map(|r| r.x + r.w).reduce(f32::max)?;
+    let end = area.x + area.w;
+    if end - right >= 8.0 {
+        Some((right + end) / 2.0)
+    } else if left - area.x > 16.0 {
+        Some((area.x + left) / 2.0)
+    } else {
+        None
+    }
+}
+
+fn across(mut pull: Gesture, x: Option<f32>) -> Gesture {
+    if let Some(x) = x {
+        for point in &mut pull.fingers[0] {
+            point.at.x = x;
+        }
+    }
+    pull
+}
+
 impl Leg {
     fn area(&self, screen: &Rendered) -> Option<Rect> {
         let holder = screen.index_of(self.way.holder)?;
@@ -206,7 +240,13 @@ impl Actor {
             let (mut moved, mut idle) = (0u32, 0u32);
             let found = loop {
                 match s.resolve(target, &now) {
-                    Ok(found) if found.covered.is_none() || idle >= 2 => break Some(found),
+                    Ok(found)
+                        if (found.covered.is_none()
+                            && leg.area(&now).is_none_or(|a| a.contains_point(found.at)))
+                            || idle >= 2 =>
+                    {
+                        break Some(found);
+                    }
                     Ok(_) | Err(Error::NotFound { .. }) => {}
                     Err(e) => return Err(e),
                 }
@@ -218,11 +258,12 @@ impl Actor {
                 }
                 left -= 1;
                 let finger = LOOK_DISTANCE * extent(area, way.direction);
-                let drag = gesture::pull(area, way.direction.opposite(), finger);
+                let x = beside_pickers(area, way.direction, leg.screens.iter().chain([&now]));
+                let drag = across(gesture::pull(area, way.direction.opposite(), finger), x);
                 self.guard_touch(s, consent, &drag, false, Some(&now), None)
                     .await?;
                 let started = self.begin_action();
-                self.watching(device.gesture(drag)).await?;
+                self.watching(device.scroll(drag)).await?;
                 self.settle(cfg, started).await;
                 let next = self.fresh(s).await?;
                 let changed = !matches!(diff(&now, &next), DiffOrFull::Diff(c) if c.is_empty());
@@ -327,6 +368,7 @@ impl Actor {
                 true => direction,
                 false => direction.opposite(),
             };
+            let x = beside_pickers(area, direction, leg.screens.iter());
             let mut started = self.begin_action();
             for n in 0..pulls as usize {
                 let from = off - off.signum() * each * n as f32;
@@ -335,11 +377,11 @@ impl Actor {
                     .enumerate()
                     .min_by(|a, b| (a.1 - from).abs().total_cmp(&(b.1 - from).abs()))
                     .map_or(0, |(i, _)| i);
-                let pull = gesture::pull(area, toward, each + lost);
+                let pull = across(gesture::pull(area, toward, each + lost), x);
                 self.guard_touch(s, consent, &pull, false, Some(&leg.screens[nearest]), None)
                     .await?;
                 started = self.begin_action();
-                self.watching(device.gesture(pull)).await?;
+                self.watching(device.scroll(pull)).await?;
             }
             self.settle(cfg, started).await;
             seen = self.fresh(s).await?;
