@@ -8151,6 +8151,62 @@ async fn a_list_the_home_area_leaves_no_room_in_is_not_dragged_and_the_reply_say
     assert!(starts(&fake).is_empty(), "{:?}", fake.calls());
 }
 
+/// Decision D264: on the API 37 emulator a search down a 60-point list at the bottom stopped with its last row half
+/// under the Home area, the tap went to the row's middle, 4 points inside it, and the launcher came up.
+#[tokio::test(start_paused = true)]
+async fn a_tap_on_a_row_half_under_the_home_area_goes_to_the_half_outside_it() {
+    let home_area = Rect {
+        x: 0.0,
+        y: 768.0,
+        w: 360.0,
+        h: 32.0,
+    };
+    let json = r#"{"windows":[{"id":1,"type":"application","package":"com.example","bounds":[0,0,360,800]}],"nodes":[
+        {"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"},
+        {"p":0,"w":1,"cls":"android.widget.TextView","text":"Lotus","b":[0,756,360,786],"f":"vVe","a":["tap"]},
+        {"p":0,"w":1,"cls":"android.widget.TextView","text":"Ivy","b":[0,700,360,730],"f":"vVe","a":["tap"]}]}"#;
+    let screen = RawTree::from_android_json(json, Scale { density: 1.0 }).unwrap();
+    let (source, fake) = FakeSource::with(vec![screen]);
+    fake.set_gesture_zones(&[home_area]);
+    let (d, _home) = daemon(source);
+    ok(&d, "default", "snapshot", json!({})).await;
+    ok(&d, "default", "act", tap_text("Lotus")).await;
+    ok(&d, "default", "act", tap_text("Ivy")).await;
+    let taps = starts(&fake);
+    assert_eq!(
+        taps,
+        [Point { x: 180.0, y: 762.0 }, Point { x: 180.0, y: 715.0 }],
+        "{:?}",
+        fake.calls()
+    );
+}
+
+/// A row the Home area covers whole is not tapped: the reply says why and how to tap the point anyway.
+#[tokio::test(start_paused = true)]
+async fn a_tap_on_a_row_the_home_area_covers_whole_is_refused_with_the_reason() {
+    let home_area = Rect {
+        x: 0.0,
+        y: 768.0,
+        w: 360.0,
+        h: 32.0,
+    };
+    let json = r#"{"windows":[{"id":1,"type":"application","package":"com.example","bounds":[0,0,360,800]}],"nodes":[
+        {"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"},
+        {"p":0,"w":1,"cls":"android.widget.TextView","text":"Lotus","b":[0,772,360,796],"f":"vVe","a":["tap"]}]}"#;
+    let screen = RawTree::from_android_json(json, Scale { density: 1.0 }).unwrap();
+    let (source, fake) = FakeSource::with(vec![screen]);
+    fake.set_gesture_zones(&[home_area]);
+    let (d, _home) = daemon(source);
+    ok(&d, "default", "snapshot", json!({})).await;
+    let e = err(&d, "default", "act", tap_text("Lotus")).await;
+    assert_eq!(e.data["code_name"], "unsupported", "{e:?}");
+    assert!(
+        e.message.contains("gesture area covers all of it") && e.message.contains("`tap x,y`"),
+        "{e:?}"
+    );
+    assert!(starts(&fake).is_empty(), "{:?}", fake.calls());
+}
+
 /// Three-button navigation reports no areas, and each drag is the one phonedriver made before D264.
 #[tokio::test(start_paused = true)]
 async fn with_no_gesture_areas_the_search_scroll_and_swipe_drag_exactly_as_before() {
@@ -8399,7 +8455,17 @@ async fn a_search_along_a_strip_the_back_area_shortens_reaches_as_far_as_before(
                 .iter()
                 .filter(|(from, to)| (from.x - to.x).abs() > 20.0)
                 .any(|(from, _)| zones.iter().any(|z| inside(z, *from))),
-            "the tap on the word may land in an area, a drag may not: {dragged:?}"
+            "{dragged:?}"
+        );
+        let taps: Vec<_> = dragged
+            .iter()
+            .filter(|(from, to)| (from.x - to.x).abs() <= 20.0)
+            .collect();
+        assert!(
+            !taps
+                .iter()
+                .any(|(at, _)| zones.iter().any(|z| inside(z, *at))),
+            "{taps:?}"
         );
     }
 }

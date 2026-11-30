@@ -280,6 +280,46 @@ pub fn fling(area: Rect, direction: Direction) -> Gesture {
 /// A fling's share of the container.
 pub const FLING_DISTANCE: f32 = 0.8;
 
+/// Where a tap on an element whose point `at` lies in a gesture area goes instead (decision D264): the middle of the
+/// part of `bounds` outside that area, cut along the area's short side. On an API 37 emulator a tap on a row half
+/// under the Home area went home. `at` is kept when it is outside every area, and `None` when nothing of the element
+/// is.
+pub fn tap_clear(bounds: Rect, at: Point, zones: &[Rect]) -> Option<Point> {
+    let (mut top, mut bottom, mut left, mut right) =
+        (bounds.y, bounds.y + bounds.h, bounds.x, bounds.x + bounds.w);
+    for z in zones {
+        let inside = at.x >= z.x && at.x < z.x + z.w && at.y >= z.y && at.y < z.y + z.h;
+        if !inside {
+            continue;
+        }
+        match (z.w > z.h, z.y > bounds.y, z.x > bounds.x) {
+            (true, true, _) => bottom = bottom.min(z.y),
+            (true, false, _) => top = top.max(z.y + z.h),
+            (false, _, true) => right = right.min(z.x),
+            (false, _, false) => left = left.max(z.x + z.w),
+        }
+    }
+    if (top, bottom, left, right) == (bounds.y, bounds.y + bounds.h, bounds.x, bounds.x + bounds.w)
+    {
+        return Some(at);
+    }
+    if bottom <= top || right <= left {
+        return None;
+    }
+    Some(Point {
+        x: if left > bounds.x || right < bounds.x + bounds.w {
+            (left + right) / 2.0
+        } else {
+            at.x
+        },
+        y: if top > bounds.y || bottom < bounds.y + bounds.h {
+            (top + bottom) / 2.0
+        } else {
+            at.y
+        },
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -417,6 +457,60 @@ mod tests {
         let p = path(&g);
         assert_eq!((p[0].t_ms, p.last().unwrap().t_ms), (0, 800));
         assert_eq!(p[0].at, p.last().unwrap().at);
+    }
+
+    #[test]
+    fn a_tap_whose_point_is_in_a_back_area_or_the_shade_goes_to_the_part_of_the_element_outside_it()
+    {
+        let back = Rect {
+            x: 0.0,
+            y: 0.0,
+            w: 30.0,
+            h: 800.0,
+        };
+        let shade = Rect {
+            x: 0.0,
+            y: 0.0,
+            w: 360.0,
+            h: 66.0,
+        };
+        let narrow = Rect {
+            x: 0.0,
+            y: 300.0,
+            w: 50.0,
+            h: 40.0,
+        };
+        assert_eq!(
+            tap_clear(narrow, narrow.center(), &[back]),
+            Some(Point { x: 40.0, y: 320.0 })
+        );
+        let under_shade = Rect {
+            x: 100.0,
+            y: 40.0,
+            w: 80.0,
+            h: 40.0,
+        };
+        assert_eq!(
+            tap_clear(under_shade, under_shade.center(), &[shade]),
+            Some(Point { x: 140.0, y: 73.0 })
+        );
+        let clear = Rect {
+            x: 100.0,
+            y: 300.0,
+            w: 80.0,
+            h: 40.0,
+        };
+        assert_eq!(
+            tap_clear(clear, clear.center(), &[back, shade]),
+            Some(clear.center())
+        );
+        let covered = Rect {
+            x: 0.0,
+            y: 300.0,
+            w: 24.0,
+            h: 40.0,
+        };
+        assert_eq!(tap_clear(covered, covered.center(), &[back]), None);
     }
 
     #[test]

@@ -475,6 +475,16 @@ impl Actor {
                         covered_by: Some(bar),
                     });
                 }
+                let at = match &found {
+                    Some(e) => {
+                        let zones = self.zones().await?;
+                        gesture::tap_clear(e.bounds, at, &zones).ok_or(Error::Unsupported {
+                            op: Op::Gesture,
+                            reason: "the system's gesture area covers all of it: a tap there can be taken as Home, Back or the notification shade; `tap x,y` taps a point as given",
+                        })?
+                    }
+                    None => at,
+                };
                 let approved = self
                     .guard_tap(s, &consent, &target, found.as_ref(), at)
                     .await?;
@@ -1500,7 +1510,7 @@ impl Actor {
 
     /// The system's gesture areas, read at the call's first drag or tap and kept for the rest of it (D264): the
     /// navigation state cannot usefully change within one call, and reading it costs 14 to 22 ms on an emulator.
-    async fn zones(&mut self) -> Result<Vec<Rect>, Error> {
+    pub(super) async fn zones(&mut self) -> Result<Vec<Rect>, Error> {
         if let Some(zones) = &self.zones {
             return Ok(zones.clone());
         }

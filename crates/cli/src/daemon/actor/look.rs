@@ -208,9 +208,18 @@ impl Actor {
             };
             let (mut moved, mut idle) = (0u32, 0u32);
             let mut covered = false;
+            let zones = self.zones().await?;
             let found = loop {
                 match s.resolve(target, &now) {
-                    Ok(found) if found.covered.is_none() || idle >= 2 => break Some(found),
+                    Ok(found)
+                        if found.covered.is_none()
+                            && found.element.as_ref().is_none_or(|e| {
+                                gesture::tap_clear(e.bounds, found.at, &zones).is_some()
+                            })
+                            || idle >= 2 =>
+                    {
+                        break Some(found);
+                    }
                     Ok(_) | Err(Error::NotFound { .. }) => {}
                     Err(e) => return Err(e),
                 }
