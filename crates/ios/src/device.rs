@@ -87,7 +87,7 @@ pub const SIM_RUNNER: &str = "PHONEDRIVER_SIM_RUNNER";
 struct Lazy {
     udid: String,
     home: std::path::PathBuf,
-    cell: tokio::sync::OnceCell<Arc<Runner>>,
+    cell: tokio::sync::Mutex<Option<Arc<Runner>>>,
 }
 
 impl Lazy {
@@ -95,7 +95,7 @@ impl Lazy {
         Lazy {
             udid: udid.to_string(),
             home: home.to_path_buf(),
-            cell: tokio::sync::OnceCell::new(),
+            cell: tokio::sync::Mutex::new(None),
         }
     }
 
@@ -103,18 +103,30 @@ impl Lazy {
         Lazy {
             udid: String::new(),
             home: std::path::PathBuf::new(),
-            cell: tokio::sync::OnceCell::new_with(Some(Arc::new(runner))),
+            cell: tokio::sync::Mutex::new(Some(Arc::new(runner))),
         }
     }
 
-    async fn get(&self) -> Result<&Arc<Runner>> {
-        self.cell
-            .get_or_try_init(|| async { Runner::start(&self.udid, &self.home).await.map(Arc::new) })
-            .await
+    async fn get(&self) -> Result<Arc<Runner>> {
+        let mut cell = self.cell.lock().await;
+        if let Some(runner) = cell.as_ref() {
+            return Ok(runner.clone());
+        }
+        let runner = Arc::new(Runner::start(&self.udid, &self.home).await?);
+        *cell = Some(runner.clone());
+        Ok(runner)
     }
 
-    fn peek(&self) -> Option<&Arc<Runner>> {
-        self.cell.get()
+    fn peek(&self) -> Option<Arc<Runner>> {
+        self.cell.try_lock().ok()?.clone()
+    }
+
+    /// Drops `dead` unless another call already replaced it, so the next `get` finds or starts a runner again.
+    async fn forget(&self, dead: &Arc<Runner>) {
+        let mut cell = self.cell.lock().await;
+        if cell.as_ref().is_some_and(|r| Arc::ptr_eq(r, dead)) {
+            *cell = None;
+        }
     }
 }
 
@@ -526,13 +538,30 @@ impl IosDevice {
         }
     }
 
+    /// Asks the runner. A Simulator's runner that another process started and left (a `device_live` run) stopped
+    /// while the Simulator stayed booted, and the next call answered `disconnected` (D270): a request that finds the
+    /// runner gone on a Simulator that is still listed as booted is sent once more to a runner found or started again.
+    /// Inputs are not sent twice: `input` does not retry.
     async fn request(&self, op: Op, req: Value) -> Result<Value> {
+        let runner = self.runner.get().await?;
+        let first = runner.client.request(op, req.clone()).await;
+        if !matches!(first, Err(Error::DeviceGone { .. })) || !matches!(self.host, Host::Simulator)
+        {
+            return first;
+        }
+        let booted = crate::simulator::Simulator::list()
+            .await
+            .is_ok_and(|all| all.iter().any(|s| s.udid == self.udid));
+        if !booted {
+            return first;
+        }
+        self.runner.forget(&runner).await;
         self.runner.get().await?.client.request(op, req).await
     }
 
     async fn input(&self, op: Op, req: Value) -> Result<Value> {
         let _busy = Busy::new(&self.activity);
-        self.request(op, req).await
+        self.runner.get().await?.client.request(op, req).await
     }
 
     /// Whether a notification banner covers where the path starts, or the runner could not say. The runner waits for

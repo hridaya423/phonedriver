@@ -5414,3 +5414,12 @@ Logs in `.context/v2/final-d260/` and `.context/v2/run-deadtaps-*`; Simulator `p
 - **Made on purpose** (`tick-trace.py`, clock changed by `simctl status_bar` 0.45 s into each `Quiet 1000` tap): 7 of 20 missed before (load 7.5, diagnostic), 0 of 20 after (load 1.7).
 - **Red → green** (win-pc, `run-deadtaps-i1-red.log`): the clock-tick timeline (first settle 330 ms, late wait 370 ms, as live), the 1300 ms sheet, and the loop screen's `moving` beside `animating`; then `nochange:: deadtaps::` 27 passed.
 - **Live after** (`run-deadtaps-i1-after2.log`, load 1.7 to 2.4): `Quiet 300/600/1000` 20 of 20 each; loop screen 40 of 40 taps logged, no `already changing`. Medians before (`-i1-before.log`) → after: `Nothing` 1,388 → 1,463 ms, `Quiet nothing` 1,403 → 1,504 ms, blank 642 → 631 ms.
+
+## 2026-11-30: `deadtaps` round 5, item 2: the `disconnected` (D270)
+
+- **Second `simio` during taps** (`run-deadtaps-i2-second.log`): 5 of 5 survive, no `disconnected`, no `simio` exit.
+- **Reproduced**: the whole `device_live` suite, then the healthy gate (`.context/v2/deadtaps/after-suite.sh`): one `disconnected` in 5 of 6 runs (`run-deadtaps-i2-after-suite-{1..6}.log`; runs 4 to 6 on a first attempt that reconnected only inside the reply, which did not cover calls that failed at 0 ms).
+- **Cause**: the runner the suite's test process left, reused by the daemon, stopped; `runner::Client::request` maps the closed socket to `DeviceGone`. A logging build showed no end of `simio`'s frames and no poller error.
+- **Changed**: `Lazy` holds its runner in a mutex and can `forget` it; `IosDevice::request` sends a read once more to a runner found or started again when the Simulator is still booted; `input` does not retry.
+- **After** (`run-deadtaps-i2-after-suite-{7,8,9}.log`): 156 of 156 taps `ok`. A Simulator shut down mid-session: the next tap `disconnected` in 132 ms. iOS lib tests 211 passed. No unit test of the retry (it needs a fake runner `Runner::start` finds again).
+- **By mistake** on win-pc, while stopping my hung test: `taskkill //IM cargo.exe` also ended three other `cargo.exe` processes (PIDs 44956, 10652, 68744), likely other agents' builds.
