@@ -5891,6 +5891,119 @@ One sitting on the mini, load 1.7 to 4.0, no other `cargo` or `rustc` at any ste
 - **Tests**: `simio::tests::a_scrolls_held_points_go_half_a_point_back_and_forth_and_a_swipes_as_they_were` and `daemon::a_scroll_reaches_the_device_as_a_scroll_and_a_swipe_or_a_far_fling_as_a_gesture`, red then green (`run-speed-ios-d300-red.log`, `-green.log`).
 - **Live** (iPhone 17 Pro Simulator, iOS 26.5, alternating blocks, load 1.6 to 3.1, `run-speed-ios-d300-sit.jsonl`): `scroll` median 3,029 → 764 ms, p90 3,390 → 793; moved 1,397 → 427 pt (sd 135 → 20); reply's rows true 1.5 s later 17 → 30 of 30. `--until "Row 60"` 6,066 → 4,893 ms, p90 10,004 → 4,920, 2 → 6 drags, found 30 of 30 both, still on screen 21 → 30 of 30. `--collect 60` no longer skips rows. A date wheel's reply true 1.5 s later 0 of 9 → 5 of 9. Swipes, the back swipe, home pages, web view, list end, missing text unchanged (`run-speed-ios-d300-cases.log`). Corpus: within-build noise 6 → 2 of 34; one reply beyond it (`set … Size=Large`, same events).
 
+## 2026-11-29: `ids` follow-up 2, the OCR speed test checks what sets the cost, and the time moved to the bench
+
+- **Why**: `ocr::a_frame_of_412_by_915_takes_under_120_ms_at_the_median` measured wall-clock time inside the ordinary test run, and failed whenever other work shared the machine: this branch's whole run (CPU 88 to 100%), and the runs recorded above at lines about 142, 326, 331, 375, 637 and 1476 of this file. What it protects is the cost of a read, which is set by how many pixels each engine is given: Vision and Tesseract get about three pixels a point, Windows' engine twice the frame while its larger side stays within the engine's 10,000 (read on win-pc).
+- **What changed**: each platform's choice is one public function, `ocr::engine_scale(pixels, screen)`, holding its own numbers; `recognize` calls it. Behaviour is unchanged on all three. The test is now `a_frame_reaches_the_engine_enlarged_as_its_engine_reads_best_and_no_more`: a 411x923 frame is enlarged 3 times (2 on Windows), 617x1385 twice, 1080x2424 not at all (twice on Windows, 6000x6000 not at all). Changing Windows' 2 to 3 fails it (`left: (3, 3, 1) right: (2, 2, 1)`). `phonedriver-bench ocr <png> <width>x<height> [runs]` times a read after three warm-ups and exits 1 at a median of 120 ms or more: `p50 62.2 ms, min 57.6, max 68.5, 30 runs, enlarged 2x` on win-pc in a debug build, CPU at 100% from other agents.
+- **Red under load** (win-pc, a script like `flaky`'s: copies of the test binary at once plus busy loops, pinned to CPUs 0 to 27; `.context/v2/run-ids-ocr-red.log`): the old test, 30 copies at once and 28 busy loops, failed 30 of 30 (each run's median 295 to 411 ms). At 10 copies and 20 loops it passed 30 of 30 (medians 94 to 104 ms).
+- **Green under the same load** (`run-ids-ocr-green-load.log`): the new test 0 failed of 210 (7 rounds of 30 copies, 28 busy loops). `--test all -- ocr::` 6 passed.
+- **Limit**: the unit test does not see the Vision level (Fast); a change to Accurate would show only in `phonedriver-bench ocr` on a Mac. The macOS lines of `recognize` changed (one call in place of two lines) and were not compiled here: the Mac mini was not mine to build on.
+
+## 2026-11-29: `ids` follow-up 3, `#id` on iOS, fixtures only (D245)
+
+- **Measured** (`.context/v2/run-ids-t3b-measure-after.log`, iOS rows): 5 fixtures and the 3 #75 trees carry 0 to 34 identifiers each; none is on a control the rule names (`testbed_form`'s one unlabeled field, `form.name`, has a placeholder). So no iOS snapshot changes.
+- **Red** (win-pc, `.context/v2/run-ids-ios-red.log`): `render::tests::an_ios_identifier_names_an_unlabeled_control_the_way_an_android_id_does` printed `@e1 button #icon.share` (right), the two `icon.star` buttons bare (right), and `@e4 button #Turn it on`, an identifier with spaces that `#` cannot aim at. **Green** (`run-ids-ios-green.log`): an id with a space is not shown; core lib 308 passed, no golden changed.
+- The iOS testbed's five icon buttons get `accessibilityIdentifier("icon.<name>")` (`testbeds/ios/Testbed/Screens.swift`); not built (the Mac mini was not mine to build on).
+- **To see it live on a Simulator**: build and install the iOS testbed with this change, open its `icons` tab, and run `phonedriver snapshot --device ios:<udid>`; the five buttons should print `@eN button #icon.share` to `#icon.crop`. Then `phonedriver tap '#icon.crop' --device ios:<udid>` ten times and count the testbed's `icon` events with `name` `crop` in its log.
+
+## 2026-11-29: `ids` follow-up 1a, `#word` found nowhere answers at once (D259)
+
+- **Red** (win-pc, `.context/v2/run-ids-f1-hash-red.log`): `replay::a_hash_word_that_is_no_id_and_no_text_scrolls_nothing_and_names_both_readings` gave `error: no element matches "#nothing"`, `hint: Scrolled down to the end without finding it. The screen is where that left it.`
+- **Green** (`run-ids-f1-hash-green.log`): `--test all -- replay::` 38 passed. `Session::resolve` drops the ways to scroll from the not-found error of a typed `#word` (text `#<id>`), so the tap does not search; `Error::NotFound`'s message names both readings when the query is a `#word`.
+
+## 2026-11-29: `ids` follow-up 1b, the testbed that left during a search (D259)
+
+- **Gesture areas of emulator-5554** (`dumpsys window displays`): `systemGestures` 0 to 78 px and 1002 to 1080 px (30 points a side), `mandatorySystemGestures` top 0 to 174 px (66 points) and bottom 2340 to 2424 px; gesture navigation (`navigation_mode` 2). The testbed's row of tabs is y 142 to 268 px; a search drags it from 41 to 370 points across, at y 78 points.
+- **Reproduction** (`.context/v2/run-ids-f1-repro2.log`, a script that force-stops the testbed, opens its icon tab, takes a screenshot, runs `tap "Zebra crossing"` and reads `topResumedActivity` and the system log): the testbed stayed in front in 9 of 9 runs that searched (6 to 14 s each, guest load 7 to 30). Run 9 began on a black screen (the testbed not drawn; the agent then not ready in 10 s) and ended with the notification shade pulled down over the home screen, with no drag sent; run 10 then searched the shade's notifications. A first script read the wrong display's focus and counted nothing (`run-ids-f1-repro.log`), but its log held the afternoon's `wm_finish_activity ... dev.phonedriver.testbed/.MainActivity,user-terminated` at 20:20:19, inside the 34.6 s search of `#nothing`.
+- **Not done**: no change to the search's drags. The cause of the afternoon's exit is not known; the drags are outside the gesture areas on this emulator. The narrow-strip case (a strip under 300 points wide at the screen's edge puts a search's first touch inside a 30-point Back area) is computed, not seen; the fix needs the device's gesture areas read by the daemon. The gates asked for (0 of 10 after a fix, 20 searches with the app in front) were not run because there was no fix to run them against; 9 of 9 at rest is the nearest.
+- emulator-5554 was left with the shade closed and the testbed stopped; the lock was held from 21:16 to about 21:31.
+
+## 2026-11-29: `ids` follow-ups, the gates (win-pc, `.context/v2/run-ids-whole2.log`)
+
+- Whole run (`cargo test --locked --no-fail-fast -p phonedriver -p phonedriver-core -p phonedriver-android -p phonedriver-video`, Rust 1.99.1): lib 264 passed, `--test all` 904 passed, android 109 and 17, core 308, cli 7, video 23 and 32; none failed. `cargo +stable clippy --locked --workspace --all-targets -- -D warnings` (1.100.1, Windows) clean; `cargo fmt --all --check` clean. The MCP tool list is 7,349 characters of 7,350, unchanged: no tool description was touched.
+- Not compiled anywhere: the macOS lines of `ocr::recognize` (one call to `engine_scale` in place of two lines) and the iOS testbed's identifiers; Linux's `recognize` was compiled only as CI will.
+
+## 2026-11-29/30: `ids` round 3, D264: drags kept out of the system's gesture areas (win-pc)
+
+- **Testbed** (`ff807bd9`): four deep-link screens with no tab row, `edgeleft`, `edgeright` (strips 120 by 28 points against a side, twelve words that share no likeness; the left strip opens half way along), `edgetop` (a list 80 points tall at the top), `edgebottom` (60 points tall at the bottom; the testbed draws under the navigation bar). Why no tab row: a search looks along the largest strip.
+- **Red, before the fix** (pre-fix build 1d649370 at `C:\pd-v2\ids-old`, emulator-5554, API 37, gesture navigation, ten runs a case, testbed restarted each run, front activity read after): `tap Lantern` 9/10 left the testbed, `scroll right --within` the right strip 9/10, `tap Maple` 10/10, `scroll left --within` the left strip 9/10, `tap Lotus` on the bottom list 9/10, `scroll up --within` the top list 0/10 (its drag goes down at 70 points, under the 66-point shade area). Load 9.27 to 11.38, then 9.63 to 8.26. Logs `.context/v2/run-ids-r3-red1.log`, `run-ids-r3-red2.log`; each run's screenshot and system log in `C:\pd-v2\ids-load\edges-red1`, `edges-red2`. A Back here logs `wm_finish_activity … app-request`.
+- **Fake-device tests** (`crates/cli/tests/daemon.rs`): red 4 of 5 with the areas ignored, green with them: right-edge strip search, left-edge strip put back (40-point areas, the Back sensitivity setting set high), scroll and swipe in a 100-point strip, a 60-point list at the bottom not dragged (`Did not drag down: …`), three-button drags identical to `gesture::pull`/`scroll`/`swipe` over the whole element, an iPhone tree with a reported area, a full-width row dragged as before.
+- **What went wrong on the way, and is not counted**: a daemon left from a layout check held the device for the first red attempt; a kill that Git Bash's `ps` could not see left a red script running past my lock, so two runs overlapped on 5554, a pre-fix daemon drove 5554 while another agent held it, and that window's trailing `unlock` gave my next lock away. Every run counted above and below was inside a lock I held, alone. `C:\pd-v2\ids-load\mine.ps1` now stops my scripts and daemons by command line and path.
+- **The margin fix** (`db5a3017`): the first fix cut every element to the part between the areas, which made the pulls along the full-width tab row 15% shorter for no reason (on a 411-point screen its ends are 41 points from the sides), and `tap Shimmer` found the last tab 1 of 2. `clear_of` now moves an end only when the area reaches past the drag's own end.
+- **Green, after the fix**: on emulator-5558, same testbed build, load 2.90 to 8.26, the four strip cases left the testbed 0 of 10 each (`run-ids-r3-green1.log`); on 5554, `tap Lotus` 0 of 9 (one run never connected), `scroll up --within` the top list 0 of 10 (`run-ids-r3-green2.log`). Searches for absent text, two per screen on ten screens: 19 of 20 kept the testbed in front; the form screen once lost it to an ANR (`run-ids-r3-green3.log`). `scroll right --within … --until Lantern` and `scroll left … --until Maple` reached the ends; `scroll right --within` the tab row scrolled 2/2.
+- **The testbed's other exit, explained**: `wm_finish_activity … user-terminated` (D259's mystery) is an ANR: `Input dispatching timed out … Waited 5002ms` at load 16.8, then `Killing … user request after error` 126 ms later, because the emulator has `hide_error_dialogs=1`. Log kept at `C:\pd-v2\ids-load\kept\anr-right-tap-3-all.txt`. Once the app is gone the search drags the home screen, which can open the shade (D259's other mystery).
+- **Final-build live rerun: not finished.** emulator-5554's system server restarted at 01:47; afterwards the device locked, disconnected and ANRed at load 7 to 8. Touch-downs read from `dumpsys input` in those runs were all at x 978 px, outside the Back area from 1002 px. Logs kept in `C:\pd-v2\ids-load\kept\edges-fA`.
+- **Gates**: whole run after the last change (`run-ids-r3-whole2.log`): `--test all` 911 passed, core 309, android 110 and 17, lib 264, none failed; `cargo +stable clippy --locked --workspace --all-targets -- -D warnings` (1.100.1) clean; `cargo fmt --all --check` clean; tool list unchanged (no description touched). `cargo +stable clippy -p phonedriver --no-default-features` fails on `doctor.rs` `stop_check` unused, also at 1d649370, so not this round's.
+- **Open**: three-button navigation not switched live (fake test only); far end of a 120-point edge strip not reached by a tap's 6-drag search after the fix (7th of 12 words, 1 of 2), reached by `scroll --until`; the final build's clean 0-of-10 rerun and the 20-search gate (19 of 20, the miss an ANR) wait for a quiet emulator. Script: `C:\pd-v2\ids-load\edges7.sh` (cases and per-run logs), `look3.sh` (the three-button look, unrun).
+
+## 2026-11-30: `ids` round 4, D264 finished (win-pc, emulator-5554 and emulator-5562)
+
+What changed:
+
+- **a8c4b3a8:** a pull the gesture areas shorten spends only its share of the search's six-pull bound (D140), so a strip against an edge is looked along as far as before. The fake `daemon::a_search_along_a_strip_the_back_area_shortens_reaches_as_far_as_before` was red at db5a3017 ("with 2 areas … Scrolled right 6 times") and is green since.
+- **c561602c, 9b2766ec, 16b6d7e5: how the areas are read.**
+  - The agent's `navigation` op reads the navigation mode, the Back sensitivity, and display 0's rotation and size. A call reads it once, at its first drag or tap. The device keeps the `dumpsys` reading while that state is unchanged.
+  - A reading is no longer dropped on `window_changed`, which the agent sends for every scroll. Dropping it had cost 0.4 to 5.2 s of `dumpsys` per search.
+  - The agent holds the settings provider, which brought the op from about 150 ms to 14 to 22 ms.
+  - Red for the per-call count: on 9b2766ec plus the assertion, "left: 2, right: 1"; green on the tip.
+- **695720e0:** a gesture-mode reading with no side area is not kept. One System UI that had stopped answering gave one, and a drag went down at 1049 px.
+- **4a53a4f7:** a tap whose point is in an area goes to the part of the element outside it. An element the areas cover whole fails `unsupported` with `tap x,y` named. A search keeps pulling while the text it found lies wholly in an area.
+  - Red: `daemon::a_tap_on_a_row_half_under_the_home_area_goes_to_the_half_outside_it` tapped at y 771; green at 762.
+  - Found live: Lotus tapped at y 2352 px inside Home, and the launcher came up.
+- **7c0a13a8:** `stop_check` and its test only with the android feature. The lint was rustc's `dead_code` under `--no-default-features` with `-D warnings`.
+- **c73b5a09, 51603cf5:** the testbed strips are 8 and 7 words, within the pre-D264 reach. Touches carry the scroll offset (`sx`, `sy`), and the taps tab logs them with `?touches=1`.
+
+Commands and results:
+
+- **The whole suite on win-pc:** `cargo test -q --workspace` passes (914 in `all`, 0 failed).
+- **Both lints clean** (rc 0 on 4a53a4f7):
+  - `cargo +stable clippy --locked --workspace --all-targets -- -D warnings`
+  - `cargo +stable clippy --locked --workspace --all-targets --no-default-features -- -D warnings`
+- **Format:** `cargo fmt --all --check` is clean.
+- **Live runs:** `bash window8.sh <exe> <label> <cases>` (scratch scripts `edges8.sh`, `health.sh`, `sick.sh`, `look4.sh`). Logs are `.context/v2/run-ids-r4-{t1,t2,t3,t4,l1,n1,n2,o1,o2,look4b,red-percall}.log`. The table and counts are in D264.
+  - 0 of 60 gate-1 runs left the app, and 0 drags went down in an area.
+  - Harbor 10/10, Maple 10/10, Lotus 10/10, Shimmer 10/10.
+  - Absent text: 20/20 kept the testbed in front.
+  - Three-button, switched live: first point (1017, 1220) px, the same as the pre-fix build.
+
+Surprises: emulator-5554 ran with its System UI not answering for most of the day, and its system server restarted at 12:49. The orchestrator restarted it and raised the emulators' priority. A sync of an older tree, then a newer one, keeps the files' old times, so cargo kept the older crate: touch the sources after such a sync.
+
+Open: iOS areas (steps in D264), API 29 (unread).
+
+## 2026-11-30: `dev` builds a file saved on seeing the round (found by a test that timed out under load)
+
+- **What was wrong.** `dev -- <build>` printed a round and then read its baseline of sources. A file saved between the two was read into the baseline and never built. On win-pc at 100% CPU, `dev::dev_with_a_build_command_builds_on_each_change_and_prints_a_failed_build` failed 3 of 11 runs: `no line with "build failed" in 20 s: []` (`.context/v2/run-ids-win.log`, and two repeat runs of 5 and 6).
+- **Change.** `crates/cli/src/dev.rs`: the baseline is read before the round is printed.
+- **Proof.** The same test, 12 runs in a row on win-pc with builds of other trees running: 12 passed, 11.9 to 14.2 s each; `dev::` 8 passed.
+- **Not fixed, and D237's Limits corrected to say so.** A file saved while the build, install or replay runs is still taken as built. Telling the build's own outputs from edits needs a rule of its own.
+
+## 2026-11-30: `speed-ios` run 4, item 1: D302, a tap that looks pulls as a scroll, finds rows inside their list, and pulls beside pickers
+
+- **Found** (`.context/v2/speed-ios/scripts/coast.py` route `pull`, `run-speed-ios-d302-coast.log`): a look's pull coasted as a scroll had: 1,979 pt moved for about 618, still moving 2.4 s after the lift, 14 of 14; with D300's half point, 618 pt.
+- **Changed**: `actor/look.rs` (pulls and pulls back go through `Device::scroll`; a resolved row is found only when its tap point is inside the list; pulls up or down go beside picker rows), `actor/pick.rs` (`picker_row`, `picker_rows`, out of `wheels_covered`), three tests in `tests/daemon.rs`, testbed `-tab words` (1,000 made-up words, row taps logged) and row taps logged on the list tab; D302, D300's Limits (reach and `pull`), architecture 10.x.
+- **Red → green** (mini): `a_tap_that_looks_plays_its_pulls_and_the_pulls_back_as_scrolls` `left: 0, right: 12`; `a_look_that_finds_its_row_past_the_end_of_the_list_drags_it_in_before_tapping` tap at y 716 on the bar; `a_look_pulls_beside_the_rows_that_hold_picker_wheels` `x: 201.0`; all pass, `daemon::a_ pickers:: set::` 185 passed.
+- **Live** (iPhone 17 Pro Simulator, iOS 26.5, reads through the runner, `run-speed-ios-d302-tapfar2.jsonl`, 30 each, alternating): 1, 2, 4 screens found 30 of 30 on the logged row (before 0, 12, 0 on the logged row; 39 of 52 found taps landed on a moving list); 8 screens 0 of 30 (before 22 found, 1 on its row). Medians 8,256 → 1,435, 4,057 → 2,963, 7,348 → 4,493 ms; 8 screens 8,379 → 9,294. 35 of 250 calls over load 3. The first sitting (`tapfar1`) found the tab bar fault: 29 of 30 taps on row 37 opened the Busy tab.
+- **Bound** (`run-speed-ios-d302-bound.jsonl`, 10 each): 6 pulls: row 127 not found, miss 9,247 ms; 10: row 127 10 of 10 in 8,326, miss 14,046; 19: 10 of 10, miss 25,155; before: miss 10,397 and the list never put back (0 of 10; 10 of 10 on every new build). Left at 6 for the owner.
+- **Corpus** (`run-speed-ios-d302-corpus.log`): within the build before 5 of 34, within this 2, across 2, all among the calls that vary within the build before. The first corpus on the build without the picker rule turned the form's Birthday wheel in 3 of 3 `tap Large` looks; with it, 0 of 3 and 0 of 6 more (`run-speed-ios-d302-sub-large.log`).
+- **Gates**: live proofs pass (`run-speed-ios-d302-live.log`); whole run on the mini `phonedriver` 963 passed, every suite 0 failed (`run-speed-ios-d302-whole.log`); clippy `-D warnings` clean; fmt clean after `cargo fmt`; win-pc `--test all` on the build before the picker rule 937 passed 0 failed (`run-speed-ios-d302-win-early.log`, the D293 overflow test skipped, fixed on v0.2.0 by c3342ccb), on this build queued (`run-speed-ios-d302-win4.log`).
+- **Not done**: a `tap` on an off-screen row with reads through simio (the default) does not look, before and after (no scrollable list in simio's tree); not fixed here.
+
+## 2026-11-30: `speed-ios` run 4, item 2: D303, a reply waits for picker wheels to rest
+
+- **Found** (`wheelprobe.py`, `run-speed-ios-d303-wheelprobe.log`): after the lift a wheel draws 191 to 226 ms, every frame under 4,096 pt² (at most 4,032), so the settle ends mid-snap; the build before's wrong replies were its fastest (712 to 721 ms, 4 reads), 5 of 30.
+- **Changed**: `actor/observe.rs` `settle_reading` only (12 lines: holds while `pick::wheels_moving`, reads every `TREE_STEP`, at most `WHEEL_REST_WAIT` 1 s); `actor/pick.rs` (`WHEEL_REST_WAIT`, `wheel_values`, `wheels_moving`); test `daemon::the_reply_after_a_wheel_is_turned_waits_until_it_stops_drawing` (red `"January" → "April"`, green `→ "May"`); D303, architecture 6.x settle, CHANGELOG.
+- **Live** (iPhone 17 Pro Simulator, iOS 26.5): wheel reply true 1.5 s later 25 → 30 of 30, median 914 → 980 ms (`run-speed-ios-d303-wheel.jsonl`, load 1.6 to 2.8); `set Date` 20/20 → 20/20, 5,736 → 6,547 ms; `set Birthday` 20/20 → 20/20, 7,069 → 7,651 ms (`-set.jsonl`). Dropping `WHEEL_STOP_WAIT` was tried and put back: 1 false `ok` in 20 (`-set2.jsonl`).
+- **Android** (orchestrator's choice a, `emulator-5558`, my testbed build installed): 19/19 → 24/24 true, guest load 7.8 to 16.2, no timing counts; the wait finds no wheel there (NumberPicker is a group with a text box).
+- **Gates**: corpus no change beyond noise (`run-speed-ios-d303-corpus.log`); live proofs pass; mini whole run exit 0 (`-whole.log`); clippy and fmt clean; win-pc `--test all` 939 passed 0 failed (`-win-final.log`, the D293 overflow test skipped).
+
+## 2026-11-30: `speed-ios` run 4, item 3: D304, `type` answered at hand-off, measured and not taken
+
+- **Built and measured** (patch kept in `.context/v2/speed-ios/d304-tried/d304.patch`): the runner's `early` and `typing`, the device reading the focused field before and after. Live tests: hand-off and `typing` (red on the runner before, `run-speed-ios-d304-red`), two hand-offs in a row (red 2/2 "only one gesture", green after each hand-off waits for the last, `-twice-red.log`, `-twice-green.log`), the four typing live tests 8 of 8 rounds (`-live4.log`); an old runner with the new daemon 12 of 12 live text tests (`-compat-tests.log`).
+- **Found**: XCTest synthesizes one thing at a time, so only the last `type` before a non-runner step can gain, at most the completion's ~140 ms tail; the reads that see the field cost 70 to 100 ms each with the keyboard up. Final variant, 16 each (`-probe304e.jsonl`): `type --into` 1,002 → 1,043 ms, `--submit` 1,246 → 1,378, an upper-casing field 827 → 992. First sitting (early wipes too): plain 1,049 → 888 among simio-read calls at load ≤ 3, `--submit` 1,297 → 1,385 (`-type.jsonl`).
+- **Accuracy** held: plain 100/100, every other case 20/20 against the testbed's log, no secret leaked. Caps loses keys on both builds (old 33/40, patch 38/40, `-caps.jsonl`): the testbed field, not the change.
+- **Kept**: the testbed's typing screen (`-tab typing`; "Caps", since a field labelled "Code" is refused plain text as a one-time code). D304 in decisions as not taken.
+- **Not looked into**: some sessions move reads from simio to the runner (`the application has no frame`), on both builds; it adds 40 to 160 ms a read.
+
 ## 2026-11-30: `speed-android` Part A tools: where a call's time goes, and the accuracy corpus (branch `v2/speed-android`, base 3f6dde58)
 
 - **`bench/speed/run_calls.py`**: the common calls (`snapshot`, `tap`, a tap that changes nothing, `type`, `set` of five fields, `scroll`, `press back`, `launch` cold and warm, `batch` of three, the first call of a session and of a daemon, a first-call `launch`, `scroll --until`) made with the CLI against a daemon under a private home, split by the trace's own `phases`. Two builds run in blocks A, B, A, B with the daemon stopped at each switch; the guest's load is kept at each block's start and end, and a block over 5 is left out of the table.

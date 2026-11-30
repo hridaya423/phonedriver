@@ -453,6 +453,12 @@ pub trait Device: Send + Sync {
     async fn scroll(&self, g: Gesture) -> Result<()> {
         self.gesture(g).await
     }
+    /// The parts of the screen where a touch that goes down starts a system gesture (Back at the sides, Home at the
+    /// bottom, the notification shade at the top), in points, as the platform reports them now (decision D264).
+    /// Empty when it reports none: three-button navigation has no side areas, and an iOS device says nothing.
+    async fn gesture_zones(&self) -> Vec<Rect> {
+        Vec::new()
+    }
     async fn key(&self, k: Key) -> Result<()>;
     async fn button(&self, b: Button) -> Result<()>;
     /// Opens `url`, in `app` when given, and returns the app that handles it when the platform says which.

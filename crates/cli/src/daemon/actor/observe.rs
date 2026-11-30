@@ -185,6 +185,8 @@ impl Actor {
         let stream = self.device().ok();
         let mut confirmed: Option<Option<Duration>> = None;
         let mut presented: Option<(u64, Duration)> = None;
+        let mut done_at: Option<Duration> = None;
+        let mut holding = false;
         loop {
             let st = det.poll(self.now());
             // The API 37 emulator's software encoder fell behind a skeleton that a tap put up: its first frame came
@@ -261,6 +263,15 @@ impl Actor {
                 continue;
             }
             if matches!(st, State::Done { .. }) {
+                let now = self.now();
+                let since = *done_at.get_or_insert(now);
+                holding = device.is_some()
+                    && now < since + super::pick::WHEEL_REST_WAIT
+                    && super::pick::wheels_moving(&reads, |around| {
+                        drawn_over(&drawn, &unseen, around)
+                    });
+            }
+            if matches!(st, State::Done { .. }) && !holding {
                 let last = det.last_significant();
                 let settled = matches!(
                     st,
@@ -319,6 +330,7 @@ impl Actor {
                             && now >= probed_at + FIRST_READ
                     }
                 };
+                let wanted = wanted || (holding && now >= looked_at + TREE_STEP);
                 if wanted {
                     let device = device.clone();
                     looked_at = now;
