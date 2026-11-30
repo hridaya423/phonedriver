@@ -4306,6 +4306,20 @@ Amends D238 and D240.
 
 **Limits.** An app that draws only pixels the tree cannot read (a game, a canvas) now waits 10 s at each launch, not 3, and then says it has not drawn.
 
+## D282. `press hide-keyboard` waits for the keyboard to leave before it says the screen kept it (2026-11-30, amends AX audit 6)
+
+**Question.** A replay of the Flutter testbed's saved flow (D271) failed 1 time in 10 on the merged build at step 5: `press hide-keyboard` answered `this screen kept the keyboard when it was told to hide`, and the app's own log said the keyboard went. What happened, and is it the tool or the app?
+
+**What the run showed** (API 37 emulator, guest load 5.9 to 6.1, `why` of the failed run): the call ran 873 ms. The settle took a 562 pt² frame 76 ms after `back` as its first change and went quiet about 250 ms later; the tree it read then still held the keyboard's window (`input_method`). The app logged `keyboard shown: false` about 700 ms after the press, and the keyboard's own frames (51,697 pt² and after) reached the daemon from 1,615 ms on. The keyboard went; the check read the tree before it had.
+
+**Choice.** After `back`, and before the settle reads the screen, `hide-keyboard` reads the tree every 100 ms until the keyboard's window has left it, at most 2 s (`KEYBOARD_GONE_WAIT`), following the frames while it waits. A keyboard still there after that is answered as before. 2 s is about three times the 700 ms seen at load 6.
+
+**Rejected.** *A longer quiet period for every press:* it is paid by every key, and the keyboard's window is a signal of its own. *Reading the tree again after the settle:* the reply would be built twice from two reads.
+
+**Evidence.** `daemon::press_hide_keyboard_waits_for_a_keyboard_that_goes_after_the_screen_went_quiet` (a 562 pt² frame at 80 ms, the keyboard's window gone at 700 ms) failed first and passes; `press_hide_keyboard_fails_with_a_way_forward_when_the_keyboard_stays` still passes, now after the 2 s. Live counts are in `progress.md`.
+
+**Limits.** A screen that keeps its keyboard (D267's iPhone form) now answers 2 s later. Seen on the emulator only.
+
 ## D267. On the no-install tier `back` and `hide_keyboard` read the screen, and `button(Back)` is unsupported (2026-11-29)
 
 **Question.** On the test iPhone (13 Pro Max, iOS 27.0.1), on the no-install tier, `press hide-keyboard` ended the daemon twice out of two with `thread 'tokio-rt-worker' has overflowed its stack`. Why, and what else has the same shape?

@@ -6446,6 +6446,41 @@ async fn press_hide_keyboard_fails_with_a_way_forward_when_the_keyboard_stays() 
     assert!(e.data["hint"].as_str().unwrap().contains("press enter"));
 }
 
+/// Flutter testbed, API 37 emulator at load 6: the settle went quiet on a 562 pt² frame 330 ms after `back`, the
+/// tree still held the keyboard's window, and the app saw the keyboard go about 700 ms after the press.
+#[tokio::test(start_paused = true)]
+async fn press_hide_keyboard_waits_for_a_keyboard_that_goes_after_the_screen_went_quiet() {
+    let (source, fake) = FakeSource::with(vec![ime_tree(true)]);
+    let (d, _home) = daemon(source);
+    ok(&d, "default", "snapshot", json!({})).await;
+    let later = tokio::spawn({
+        let fake = fake.clone();
+        async move {
+            tokio::time::sleep(Duration::from_millis(80)).await;
+            fake.push_frame(FrameRef {
+                seq: 1,
+                shown_by: None,
+                device_us: None,
+                changed_area_pt2: 562.0,
+                changed_box: Some(Rect {
+                    x: 0.0,
+                    y: 760.0,
+                    w: 40.0,
+                    h: 40.0,
+                }),
+            });
+            tokio::time::sleep(Duration::from_millis(620)).await;
+            fake.set_tree(ime_tree(false));
+        }
+    });
+    let r = ok(&d, "default", "act", press_key("hide-keyboard")).await;
+    later.abort();
+    assert!(
+        r["summary"].as_str().unwrap().contains("hid the keyboard"),
+        "{r}"
+    );
+}
+
 fn batch(steps: Value) -> Value {
     json!({"steps": steps})
 }

@@ -914,6 +914,19 @@ impl Actor {
                 }
                 let started = self.begin_action();
                 let via = device.hide_keyboard().await?;
+                if p.settle {
+                    let until = Instant::now() + KEYBOARD_GONE_WAIT;
+                    while Instant::now() < until
+                        && self
+                            .watching(device.tree())
+                            .await?
+                            .windows
+                            .iter()
+                            .any(|w| w.kind == "input_method")
+                    {
+                        self.watching(tokio::time::sleep(TREE_STEP)).await;
+                    }
+                }
                 let summary = format!("hid the keyboard via {}", via.unwrap_or("back"));
                 let result = self
                     .finish(s, p.settle, cfg, started, summary, via, None)
