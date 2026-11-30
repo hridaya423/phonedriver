@@ -631,8 +631,30 @@ async fn a_simulator_launch_of_the_app_in_front_waits_as_long_as_a_dead_tap() {
     assert!((1250..3000).contains(&waited), "{r}");
 }
 
+/// On the API 37 emulator a launch of Contacts back onto its permission dialog waited out the 3 s window in 29 of 30
+/// (decision D289).
 #[tokio::test(start_paused = true)]
-async fn an_android_launch_keeps_its_window() {
-    let r = launch("emulator-5554", true, false).await;
+async fn an_android_emulator_launch_ends_on_the_drawing_it_made_while_it_ran() {
+    let r = launch("android:emulator-5554", false, true).await;
+    assert_eq!(
+        r["observation"]["header"]["app"]["id"], "com.example",
+        "{r}"
+    );
+    assert_eq!(r["changed"], true, "{r}");
+    assert!(r["settle_ms"].as_u64().unwrap() < 1500, "{r}");
+}
+
+/// On the API 37 emulator every launch of the testbed, Settings and Contacts already in front waited out the 3 s
+/// window, 30 of 30 each (decision D289).
+#[tokio::test(start_paused = true)]
+async fn an_android_emulator_launch_of_the_app_in_front_waits_as_long_as_a_dead_tap() {
+    let r = launch("android:emulator-5554", true, false).await;
+    let waited = r["settle_ms"].as_u64().unwrap();
+    assert!((1250..3000).contains(&waited), "{r}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_launch_on_a_physical_android_phone_keeps_its_window() {
+    let r = launch("android:R58M123", true, false).await;
     assert!(r["settle_ms"].as_u64().unwrap() >= 3000, "{r}");
 }

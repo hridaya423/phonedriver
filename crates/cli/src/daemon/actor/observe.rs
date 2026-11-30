@@ -132,23 +132,9 @@ impl Actor {
         ready: Option<(&mut Session, &crate::wire::Next, bool)>,
     ) -> (State, Option<Probe>) {
         let mut fed = Vec::new();
-        let out = self
-            .settle_reading(cfg, started, probe, ready, &mut fed)
-            .await;
-        if let State::Done {
-            settled,
-            changed,
-            elapsed,
-            ..
-        } = out.0
-        {
-            let ms = |d: Duration| (d.as_micros() as f64 / 100.0).round() / 10.0;
-            self.settles.push(json!({
-                "expect_ms": cfg.expect_change.map(ms), "quiet_ms": ms(cfg.quiet), "timeout_ms": ms(cfg.timeout),
-                "first_area": cfg.first_change_area, "significant_area": cfg.significant_area,
-                "settled": settled, "changed": changed, "settle_ms": ms(elapsed),
-                "ended_ms": ms(self.now().saturating_sub(started)), "fed": fed,
-            }));
+        let out = Box::pin(self.settle_reading(cfg, started, probe, ready, &mut fed)).await;
+        if let Some(record) = settle_record(&cfg, &out.0, self.now().saturating_sub(started), fed) {
+            self.settles.push(record);
         }
         self.animating = self.motion().map(|m| m.animating()).unwrap_or_default();
         out
@@ -738,6 +724,26 @@ fn drawn_over(drawn: &[(Duration, Rect)], unseen: &[Duration], place: Rect) -> O
         .map(|(t, _)| *t)
         .max()?;
     Some(unseen.iter().copied().fold(seen, Duration::max))
+}
+
+/// How a settle that ended was set and what it was fed, for the trace (`--trace-full`).
+fn settle_record(cfg: &Config, out: &State, ended: Duration, fed: Vec<Value>) -> Option<Value> {
+    let State::Done {
+        settled,
+        changed,
+        elapsed,
+        ..
+    } = *out
+    else {
+        return None;
+    };
+    let ms = |d: Duration| (d.as_micros() as f64 / 100.0).round() / 10.0;
+    Some(json!({
+        "expect_ms": cfg.expect_change.map(ms), "quiet_ms": ms(cfg.quiet), "timeout_ms": ms(cfg.timeout),
+        "first_area": cfg.first_change_area, "significant_area": cfg.significant_area,
+        "settled": settled, "changed": changed, "settle_ms": ms(elapsed),
+        "ended_ms": ms(ended), "fed": fed,
+    }))
 }
 
 /// The settle's detector and what it was fed, as times since the action began and changed areas (`"window"` for a

@@ -650,7 +650,7 @@ impl Actor {
                 let t = Instant::now();
                 let front = device.foreground().await?;
                 self.lap("foreground", t);
-                let follows = device.info().id.starts_with("sim:") && device.frames_follow();
+                let follows = launch_follows(&*device);
                 if follows
                     && !restart
                     && p.expect_change_ms.is_none()
@@ -1872,6 +1872,11 @@ impl Actor {
             now = next;
         }
     }
+}
+
+fn launch_follows(device: &dyn Device) -> bool {
+    let id = &device.info().id;
+    (id.starts_with("sim:") || id.starts_with("android:emulator-")) && device.frames_follow()
 }
 
 /// Where a tap puts the caret after a field's text: 4 points inside its right edge, or 4 points left of where the
