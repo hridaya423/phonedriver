@@ -12,8 +12,11 @@ use crate::daemon::session::{Way, looks};
 
 /// How many drags a `tap` makes in all, looking for text that is not on screen. Six show as much of a list as the
 /// eight drags of a `scroll` that this began with, which was twice the most a recorded agent's `scroll` needed
-/// after such a tap was refused (1 or 4 drags, 8 runs). A `scroll` with `until` looks further.
-const LOOK_DRAGS: usize = 6;
+/// after such a tap was refused (1 or 4 drags, 8 runs). A `scroll` with `until` looks further. The bound is on how
+/// far the search looks, and so on its time (a miss costs 6.5 s, D140): a pull the system's gesture areas shorten
+/// (D264) spends only its share of a pull, so a strip against an edge is looked along as far as before, in more
+/// drags.
+const LOOK_DRAGS: f32 = 6.0;
 
 /// How far the finger travels on each drag, as a share of what scrolls. More than a scroll's 60%, since the rows
 /// are read after every drag and not by the agent, and it leaves a fifth of what scrolls on screen from one read to
@@ -190,7 +193,7 @@ impl Actor {
         let mut left = LOOK_DRAGS;
         let mut stayed = false;
         for way in looks(&now) {
-            if left == 0 {
+            if left <= 0.0 {
                 break;
             }
             if let Some(same) = legs.iter().position(|leg| leg.way.holder == way.holder) {
@@ -211,21 +214,27 @@ impl Actor {
                     Ok(_) | Err(Error::NotFound { .. }) => {}
                     Err(e) => return Err(e),
                 }
-                let Some(area) = leg.area(&now).filter(|_| way.goes_on(&now)) else {
+                let Some(whole) = leg.area(&now).filter(|_| way.goes_on(&now)) else {
                     break None;
                 };
                 let Ok(area) = self
-                    .drag_room(area, way.direction, (1.0 - LOOK_DISTANCE) / 2.0)
+                    .drag_room(whole, way.direction, (1.0 - LOOK_DISTANCE) / 2.0)
                     .await
                 else {
                     covered = leg.drags.is_empty();
                     break None;
                 };
-                if idle >= 2 || left == 0 {
+                if idle >= 2 || left <= 0.0 {
                     break None;
                 }
-                left -= 1;
                 let finger = LOOK_DISTANCE * extent(area, way.direction);
+                left -= match area == whole {
+                    true => 1.0,
+                    false => {
+                        (finger - PULL_LEAD)
+                            / (LOOK_DISTANCE * extent(whole, way.direction) - PULL_LEAD)
+                    }
+                };
                 let drag = gesture::pull(area, way.direction.opposite(), finger);
                 self.guard_touch(s, consent, &drag, false, Some(&now), None)
                     .await?;

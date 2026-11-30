@@ -8303,3 +8303,98 @@ async fn a_full_width_row_whose_drags_are_already_clear_of_the_back_areas_is_dra
         Some(gesture::pull(row, Direction::Left, 0.8 * 360.0))
     );
 }
+
+/// A strip 120 points wide against the right edge holding twelve words 44 points apart, whose content moves as far
+/// as each drag goes less the 16 points Android's touch slop takes. A drag that goes down in one of `zones` takes
+/// the app away, as Back does.
+fn reach_strip(fake: &FakeDevice, zones: &[Rect]) -> RawTree {
+    const LEFT: f32 = 240.0;
+    const WIDE: f32 = 120.0;
+    const WORD: f32 = 44.0;
+    const WORDS: [&str; 12] = [
+        "Anchor", "Beacon", "Candle", "Dagger", "Ember", "Falcon", "Glacier", "Harbor", "Island",
+        "Jasper", "Kettle", "Lantern",
+    ];
+    let most = WORD * WORDS.len() as f32 - WIDE;
+    let draw = move |off: f32| {
+        let mut nodes = vec![
+            r#"{"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"}"#
+                .to_string(),
+        ];
+        let mut actions = Vec::new();
+        if off > 0.0 {
+            actions.push(r#""scroll_back","scroll_left""#);
+        }
+        if off < most {
+            actions.push(r#""scroll_fwd","scroll_right""#);
+        }
+        nodes.push(format!(
+            r#"{{"p":0,"w":1,"cls":"android.widget.HorizontalScrollView","b":[240,300,360,328],"f":"vVeS","a":[{}]}}"#,
+            actions.join(",")
+        ));
+        for (i, word) in WORDS.iter().enumerate() {
+            let x = LEFT + WORD * i as f32 - off;
+            let (l, r) = (x.max(LEFT), (x + WORD).min(LEFT + WIDE));
+            if r - l >= 1.0 {
+                nodes.push(format!(
+                    r#"{{"p":1,"w":1,"cls":"android.widget.TextView","text":"{word}","b":[{},300,{},328],"f":"vVe","a":["tap"]}}"#,
+                    l as i32, r as i32
+                ));
+            }
+        }
+        let json = format!(
+            r#"{{"windows":[{{"id":1,"type":"application","package":"com.example","bounds":[0,0,360,800]}}],"nodes":[{}]}}"#,
+            nodes.join(",")
+        );
+        RawTree::from_android_json(&json, Scale { density: 1.0 }).unwrap()
+    };
+    let zones = zones.to_vec();
+    let off = Mutex::new(0.0f32);
+    let first = draw(0.0);
+    fake.on_gesture(move |g| {
+        let path = &g.fingers[0];
+        let (from, to) = (path.first()?.at, path.last()?.at);
+        if zones.iter().any(|z| inside(z, from)) {
+            return Some(vec![tree(&["Home screen"])]);
+        }
+        let moved = from.x - to.x;
+        if moved.abs() <= 20.0 {
+            return None;
+        }
+        let mut off = off.lock().unwrap();
+        *off = (*off + moved.signum() * (moved.abs() - 16.0)).clamp(0.0, most);
+        Some(vec![draw(*off)])
+    });
+    first
+}
+
+/// The search's six drags bound its time (D140); a pull the gesture areas shorten must not shorten how far it
+/// looks. With no areas reported (the drags before D264) the strip's last word is found; with the Back areas the
+/// pulls are 72 points where they were 96, and the search must still reach it.
+#[tokio::test(start_paused = true)]
+async fn a_search_along_a_strip_the_back_area_shortens_reaches_as_far_as_before() {
+    for zones in [&[][..], &BACK_AREAS[..]] {
+        let (source, fake) = FakeSource::with(vec![]);
+        let first = reach_strip(&fake, zones);
+        fake.set_trees(vec![first]);
+        fake.set_gesture_zones(zones);
+        let (d, _home) = daemon(source);
+        ok(&d, "default", "snapshot", json!({})).await;
+        let r = d
+            .call("default", "act", tap_text("Lantern"))
+            .await
+            .unwrap_or_else(|e| panic!("with {} areas: {e:?}", zones.len()));
+        assert!(
+            r["summary"].as_str().unwrap().contains("then tapped @e"),
+            "{r}"
+        );
+        let dragged = all_drags(&fake);
+        assert!(
+            !dragged
+                .iter()
+                .filter(|(from, to)| (from.x - to.x).abs() > 20.0)
+                .any(|(from, _)| zones.iter().any(|z| inside(z, *from))),
+            "the tap on the word may land in an area, a drag may not: {dragged:?}"
+        );
+    }
+}
