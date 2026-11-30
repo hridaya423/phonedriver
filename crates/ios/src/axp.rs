@@ -371,6 +371,7 @@ pub mod fake {
         Int(i64),
         Text(String),
         Rect([f64; 4]),
+        Point([f64; 2]),
         Element(Element),
         List(Vec<Sent>),
         /// A dictionary keyed by numbers, as an answer to a request for several attributes is.
@@ -397,6 +398,14 @@ pub mod fake {
                 let mut value = Dictionary::new();
                 value.insert("NS.special".into(), 3.into());
                 value.insert("NS.rectval".into(), text);
+                value.insert("$class".into(), archive.class("NSValue"));
+                Value::Dictionary(value)
+            }
+            Sent::Point([x, y]) => {
+                let text = archive.add(Value::String(format!("{{{x}, {y}}}")));
+                let mut value = Dictionary::new();
+                value.insert("NS.special".into(), 1.into());
+                value.insert("NS.pointval".into(), text);
                 value.insert("$class".into(), archive.class("NSValue"));
                 Value::Dictionary(value)
             }

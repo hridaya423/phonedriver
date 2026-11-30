@@ -56,9 +56,12 @@ const VALUE: &str = "53";
 const AUTOMATION_TYPE: &str = "61";
 const VALUE_DESCRIPTION: &str = "64";
 const TRAITS: &str = "77";
+/// Where the element is activated, in screen points: for a SwiftUI toggle, whose element is its whole row, the
+/// switch itself (the test iPhone, iOS 27.0.1: 329.5, 211.7 on a row from x 16 to 359).
+const ACTIVATION: &str = "1";
 /// A request for all 131 attributes got no answer; this is the list Pinky's walk asks for, in its order.
-const WALKED: [u64; 18] = [
-    8, 9, 21, 33, 53, 26, 25, 61, 77, 27, 30, 28, 42, 64, 32, 66, 69, 45,
+const WALKED: [u64; 19] = [
+    8, 9, 21, 33, 53, 26, 25, 61, 77, 27, 30, 28, 42, 64, 32, 66, 69, 45, 1,
 ];
 
 const TRAIT_HEADER: u64 = 1 << 16;
@@ -748,6 +751,12 @@ pub fn nodes(walked: &Walked, screen: Size, skip_status_bar: bool) -> Vec<Value>
         let (dx, dy) = hosted[i].map_or((0.0, 0.0), |h| (read[h].frame[0], read[h].frame[1]));
         let [x, y, w, h] = r.frame;
         let (x, y) = (x + dx, y + dy);
+        let (x, w) = match r.attributes.get(ACTIVATION) {
+            Some(Ax::Numbers(at)) if matches!(r.kind, "Switch" | "Toggle") && at.len() == 2 => {
+                drawn_around(x, w, at[0] + dx)
+            }
+            _ => (x, w),
+        };
         let kind = match r.kind {
             _ if hosts_keyboard[i] || keyboard_at == Some(i) => "Keyboard",
             "StaticText" if keyboard(node.element.pid) && r.one_character() => "Key",
@@ -840,6 +849,17 @@ pub fn nodes(walked: &Walked, screen: Size, skip_status_bar: bool) -> Vec<Value>
         out.push(n);
     }
     out
+}
+
+/// The part of a row from `x` that is `w` wide which is drawn around `at`: from `at` to the nearer end and as far
+/// the other way. The runner's tree has the switch inside a toggle row as an element of its own, and the row takes
+/// its frame (`map::tidy`); this tier has the row alone, and its activation point says which end holds the switch.
+fn drawn_around(x: f64, w: f64, at: f64) -> (f64, f64) {
+    let reach = (at - x).min(x + w - at);
+    if reach <= 0.0 {
+        return (x, w);
+    }
+    (at - reach, 2.0 * reach)
 }
 
 /// What SpringBoard draws over an app as alerts, from its own nodes (the first is SpringBoard itself): each thing
@@ -1226,7 +1246,7 @@ mod tests {
         assert_eq!(requests.len(), 4);
         assert_eq!(
             requests[0],
-            "request 5 Some((400, 1)) attributes=[8, 9, 21, 33, 53, 26, 25, 61, 77, 27, 30, 28, 42, 64, 32, 66, 69, 45]"
+            "request 5 Some((400, 1)) attributes=[8, 9, 21, 33, 53, 26, 25, 61, 77, 27, 30, 28, 42, 64, 32, 66, 69, 45, 1]"
         );
     }
 
@@ -1514,6 +1534,47 @@ mod tests {
                 json!({"p": 0, "cls": "XCUIElementTypeSearchField", "b": [16.0, 720.0, 377.0, 764.0], "f": "vVeFE", "text": "Search", "hint": "Search", "a": ["tap"]}),
             ]
         );
+    }
+
+    #[test]
+    fn a_switch_whose_frame_is_its_row_takes_its_bounds_from_where_it_is_activated() {
+        let row = |at: Option<[f64; 2]>| {
+            let mut attributes = vec![
+                (21, rect(16.0, 197.6666717529297, 343.0, 28.0)),
+                (61, Sent::Int(40)),
+                (33, text("Dark theme")),
+                (53, text("0")),
+                (25, text("taps.dark")),
+                (77, Sent::Int(9007207844675585)),
+            ];
+            attributes.extend(at.map(|at| (1, Sent::Point(at))));
+            nodes(
+                &walked(vec![
+                    (APP, None, vec![(61, Sent::Int(2))]),
+                    (el(2), Some(0), attributes),
+                ]),
+                SCREEN,
+                false,
+            )[1]["b"]
+                .clone()
+        };
+        assert_eq!(
+            row(Some([329.5, 211.66666666666666])),
+            json!([300.0, 197.6666717529297, 359.0, 225.6666717529297]),
+            "the Testbed's Dark theme row on the test iPhone: drawn at its trailing end"
+        );
+        assert_eq!(
+            row(Some([45.5, 211.66666666666666])),
+            json!([16.0, 197.6666717529297, 75.0, 225.6666717529297]),
+            "the same row drawn right to left"
+        );
+        let whole = json!([16.0, 197.6666717529297, 359.0, 225.6666717529297]);
+        assert_eq!(
+            row(Some([187.5, 211.66666666666666])),
+            whole,
+            "activated at its middle"
+        );
+        assert_eq!(row(None), whole, "no activation point given");
     }
 
     #[test]

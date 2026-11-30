@@ -5526,3 +5526,15 @@ Binary of the tree at `2537d1e7` (it has none of this evening's later fixes), CL
   - A binary copied over the old file in place was killed by macOS (exit 137). A launch did not take because of it, and the spike stopped SpringBoard (pid 37) for 10 s before continuing it. SpringBoard kept its pid. The spike then refused any pid but the Testbed's; binaries are now removed before the copy.
   - One red build started while the mini's 1-minute load was 23.5 (the `uptime` ran in the same command); builds now wait on a check that runs first.
 
+## 2026-11-30: `iphone4` round 4: a switch's tap on the no-install tier (D276)
+
+- **Seen** in task 2's first session: `set "Dark theme=on"` failed 58 of 58, the Testbed logged 0 toggles, and every reply said so (`still shows off after it was tapped`, or `no element matches` while unread). No reply claimed a change the log lacks.
+- **Cause**: the phone gives the toggle as one element across its row (Testbed x 16 to 359; Settings' Airplane Mode the same, 56 points high), and the touch went to its middle. The runner tier gets a switch inside the row and `map::tidy` gives the row its frame. The service's attribute 1 is the activation point, on the switch (329.5, 211.7; Settings 313.5, 705), read by the spike (`docs/spikes/ax-wedge.md`).
+- **Changed**: the walk asks for attribute 1; a switch's bounds are drawn around it to the row's nearer end.
+- **Test**: `rax::a_switch_whose_frame_is_its_row_takes_its_bounds_from_where_it_is_activated`, red with the phone's element (`run-iphone4-r4-d276-red.log`, the row's whole frame), green with all 222 ios lib tests (`-d276-green.log`).
+- **On the phone** (`python3 d276.py … 20`, counted in the Testbed's log):
+  - Dark theme: 38 of 40 sets changed the switch and 38 toggles were logged, touches at 330, 212. The first `=on` touched the switch and nothing toggled, and its reply said so. The matching `=off` answered `1 already`.
+  - `tap "Dark theme"` twice: on, then off.
+  - "Email me" on the form screen (opened with `devicectl … launch -- -tab form`): 10 of 10, touches at 314, 160.
+  - Settings' Airplane Mode reads x 268 to 359; read, not turned.
+

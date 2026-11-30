@@ -4196,3 +4196,18 @@ phonedriver does not end `axauditd` itself: that is a process on the person's ph
 
 **Limits.** The median press did not get faster. Its 3.2 s are about 0.9 s until the service names SpringBoard in front, about 1.1 s for the screen to settle, and about 1.8 s reading the home screen while the phone answers its widgets' requests 250 to 300 ms late. A switch to another app by a tap was not run on the phone; the notification guard there rests on the home presses' notifications, which all named SpringBoard. Lock was tested on the fake only: locking the phone is its owner's to do. Calls over 3 s were 147 of 301 in the last run: the 3.2 s presses and launches above.
 
+## D276. On the no-install tier a switch's bounds are drawn around its activation point (2026-11-30)
+
+**Question.** In round 4's first 30-minute session, `set "Dark theme=on"` on the Testbed failed 58 times of 58 with `"Dark theme" still shows off after it was tapped`, and the Testbed logged no toggle. Where do the tiers differ, and where should the tap go?
+
+**Choice.** On the runner tier XCTest gives a SwiftUI toggle as a row with the switch inside it as an element of its own, and `map::tidy` gives the row the switch's frame, so a tap goes to the switch. On the no-install tier the accessibility service gives the row alone: on the test iPhone (13 Pro Max, iOS 27.0.1), the Testbed's Dark theme is one element of type 40 (switch), x 16 to 359, with no children, and Settings' Airplane Mode (a UIKit switch) is the same, x 16 to 359 and 56 points high. Its middle (x 188 on the Testbed) is the label, which a SwiftUI switch ignores. The service also gives each element its activation point, attribute 1: where VoiceOver activates it. For both rows it is the switch: 329.5, 211.7 on the Testbed and 313.5, 705 in Settings. The walk now asks for it, and a switch's bounds become the part of its row from that point to the row's nearer end and as far the other way, so its middle, where `set` and `tap` touch, is the activation point. The app says where the point is, so a layout drawn right to left puts the switch's bounds at the left end with no guess at the language; a point at the row's middle leaves the row whole. `tap "Dark theme"` turns the switch too: it is the switch's element, and the runner tier taps the same place.
+
+**Evidence.** Red first, with the phone's element as the fixture: `rax::a_switch_whose_frame_is_its_row_takes_its_bounds_from_where_it_is_activated` gave the row's whole frame, and now gives x 300 to 359 (and 16 to 75 for the same point mirrored; the whole row for a point at its middle or none). On the phone, the Testbed's log counted:
+- `set "Dark theme=on"` then `=off`, 20 times each: 38 replies said the switch changed and 38 toggles were logged, every touch at 330, 212. The first `=on` touched the switch, held 32 ms, and nothing toggled; its reply said `still shows off after it was tapped`.
+- `tap "Dark theme"` twice: on, then off.
+- `set "Email me=on"` then `=off` on the form screen, 5 times each: 10 changes logged, touches at 314, 160.
+- Settings' Airplane Mode reads at x 268 to 359; it was read and not turned.
+
+No reply in the session before the fix, or in these runs, claimed a change the Testbed did not log.
+
+**Limits.** Why the first touch did not turn the switch is not known; the 39 after it did. The iOS Testbed has no checkbox. A switch whose element is not its row, and an activation point outside the frame, keep the frame they have.
