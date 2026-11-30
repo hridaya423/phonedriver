@@ -182,12 +182,30 @@ pub(crate) fn names(id: &str, requested: &str) -> bool {
     id == requested || id.strip_suffix(requested).is_some_and(|p| p.ends_with(':'))
 }
 
+/// Why the screen of an iPhone with nothing installed has no elements, and what brings them back (decision D265).
+fn unread_line(unread: phonedriver_core::raw::Unread, device: &str, app: &str) -> String {
+    match unread {
+        phonedriver_core::raw::Unread::Stalled => format!(
+            "hint: {app} stopped answering the iPhone's accessibility service, which since answers for no app, so the screen is read from its picture; reads come back when the app answers or closes, and `phonedriver launch {app} --restart` closes it"
+        ),
+        phonedriver_core::raw::Unread::App => "hint: this app gave no elements with nothing installed, so the screen is read from its picture; `phonedriver ios setup` installs the runner, which reads them".into(),
+        phonedriver_core::raw::Unread::Service => {
+            let udid = device.strip_prefix("ios:").unwrap_or(device);
+            format!(
+                "hint: the iPhone's accessibility service answers for no app, so the screen is read from its picture; ending it with the person's yes brings it back: `xcrun devicectl device process terminate --device {udid} --kill --pid $(xcrun devicectl device info processes --device {udid} | awk '/axauditd/{{print $1}}')`"
+            )
+        }
+    }
+}
+
 pub struct Daemon {
     source: Arc<policy::Gated>,
     home: PathBuf,
     actors: Mutex<HashMap<String, actor::Handle>>,
     traces: Traces,
     told: Mutex<HashMap<String, String>>,
+    /// The sessions told that an app, or the whole accessibility service, gave an iPhone no elements (decision D265).
+    told_unread: Mutex<std::collections::HashSet<(String, String)>>,
     orders: Mutex<HashMap<String, Vec<String>>>,
     secrets: Arc<secrets::Secrets>,
     notices: Arc<notify::Desk>,
@@ -261,6 +279,7 @@ impl Daemon {
             handed: Notify::new(),
             actors: Mutex::default(),
             told: Mutex::default(),
+            told_unread: Mutex::default(),
             orders: Mutex::default(),
             secrets,
             agents: Mutex::default(),
@@ -325,6 +344,9 @@ impl Daemon {
                 }),
             )
             .await;
+        if let Ok(reply) = &mut result {
+            self.tell_unread_once(session, reply);
+        }
         let secrets = self.secrets.with(carried);
         secrets::hide(&mut result, &secrets);
         if let Some(seen) = seen {
@@ -341,6 +363,43 @@ impl Daemon {
         );
         self.touch();
         result
+    }
+
+    /// Adds to a reply whose screen an iPhone gave no elements for the line that says why, the first time this
+    /// session meets it for that app (decision D265).
+    fn tell_unread_once(&self, session: &str, reply: &mut Value) {
+        let observation = match reply.get("header") {
+            Some(_) => reply,
+            None => match reply.get_mut("observation") {
+                Some(o) => o,
+                None => return,
+            },
+        };
+        let header = &observation["header"];
+        let Ok(unread) =
+            serde_json::from_value::<phonedriver_core::raw::Unread>(header["unread"].clone())
+        else {
+            return;
+        };
+        let device = header["device"]["id"].as_str().unwrap_or_default();
+        let app = header["app"]["id"].as_str();
+        let about = match unread {
+            phonedriver_core::raw::Unread::App => app.unwrap_or("?").to_string(),
+            phonedriver_core::raw::Unread::Stalled => format!("stalled {}", app.unwrap_or("?")),
+            phonedriver_core::raw::Unread::Service => String::new(),
+        };
+        let first = self
+            .told_unread
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert((session.to_string(), about));
+        if first && let Some(text) = observation["text"].as_str() {
+            let line = unread_line(unread, device, app.unwrap_or("the app"));
+            observation["text"] = match text.is_empty() {
+                true => line.into(),
+                false => format!("{text}\n{line}").into(),
+            };
+        }
     }
 
     async fn route(&self, session: &str, method: &str, params: &Value) -> Result<Value, RpcError> {

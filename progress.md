@@ -5502,3 +5502,27 @@ Binary of the tree at `2537d1e7` (it has none of this evening's later fixes), CL
 - **Changed**: the tier's own `back` and `hide_keyboard` (the runner's plans, `HidePlan::gesture` shared); `button_usage` answers `unsupported` for Back.
 - **Tests** (`run-iphone4-r4-back.log`): `coredevice::every_button_is_a_usage_or_unsupported_and_back_is_not_pressed_here` and `daemon::every_key_a_press_accepts_answers_through_every_layer` pass; ios lib `coredevice:: map::` 34 passed.
 - **Live** (`run-iphone4-r4-back-live.log`): `press hide-keyboard` → `this screen kept the keyboard when it was told to hide`; `press back` → `via drag`; Nav level 1, `press back` → `via nav-button`, back on `Nav root`. Daemon alive after.
+
+## 2026-11-30: `iphone4` round 4, task 1: the Testbed went unread (D265, D274)
+
+- **Made on purpose, 5 tries each** (the test iPhone, 13 Pro Max, iOS 27.0.1, no runner, exchange log on):
+  - (a) dictation: 0 of 5.
+  - Round 3's Settings steps replayed: 0 of 5, and 0 of 5 with dictation.
+  - The daemon killed mid-request: 0 of 5 runs (15 kills).
+  - (b) the Testbed 2 minutes in the background: 1 of 6. A run with two loops by mistake was thrown out.
+  - (c) the List tab scrolled long: 0 of 5.
+  - (d) the runner tier in between: 0 of 5.
+  - (e) lock and unlock by the owner: not done, no word from the owner.
+- **What it was**: the 30-minute session (task 2, the "before") wedged 19 of 58 `press home`. The exchange log shows the read after the press walking the Testbed when notification 3 names SpringBoard; about 100 ms later one request about the Testbed goes unanswered. What ends it: the app in front again, or the app ended (`launch --restart`; iOS did not end a stopped app left in front in 184 s), or `axauditd` killed (iOS starts a new one on the next connection, 5 of 5). The SIGSTOP pair (`docs/spikes/ax-wedge.md`): the unanswered request alone silences the service while the app does not run; the redial adds nothing.
+- **Changed**:
+  - D265: a `hint:` line once per app per session (App 34 tokens, Stalled 60, Service 96); only the unanswered app rests; `launch --restart` ends the app; the `ax` exchange log under `PHONEDRIVER_TRACE_FULL`.
+  - D274: home, lock and launch mark the leaving app and the read waits for the new one; a walk stops on notification 3; a dropped read is finished on the same connection (`dtx::parse`, buffered reads and writes).
+- **Tests**:
+  - `run-iphone4-r4-unread-red.log` and `-green.log`, `run-iphone4-r4-d274-red.log` and `-green.log`, `-d274-dropped-red.log` and `-green.log`, `-d274-write-red.log` and `-green.log`.
+  - Each red was the new test against the old code. The dropped-write test's first fake let both directions fill, and the old code hung in it; the fake now narrows only the host's direction.
+- **On the phone**: `python3 d274.py` (100 `press home` from the Testbed, 50 launches of Settings from it), three runs. 301 of 301 calls answered, 0 unanswered requests, 0 sessions that did not open, 0 replies from the picture each time. Sessions opened 116, 13, 1. `press home`: median 3,212 → 3,229 ms, mean 6,062 → 3,217, p90 12,578 → 3,273, max 14,651 → 4,484, over 8 s 19 of 58 → 0 of 101. The walk stopped on notification 3 twice in the last run: the leaving mark had been lost with a dropped read; fixed after it, checked in task 2's second session.
+- **`device … disconnected`** (round 3): the tier's video stream ended and the press failed in 2 ms without reaching the phone; now logged.
+- **Mistakes**:
+  - A binary copied over the old file in place was killed by macOS (exit 137). A launch did not take because of it, and the spike stopped SpringBoard (pid 37) for 10 s before continuing it. SpringBoard kept its pid. The spike then refused any pid but the Testbed's; binaries are now removed before the copy.
+  - One red build started while the mini's 1-minute load was 23.5 (the `uptime` ran in the same command); builds now wait on a check that runs first.
+

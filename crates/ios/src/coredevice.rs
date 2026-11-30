@@ -73,6 +73,10 @@ const PASTE_SHOWS_WITHIN: Duration = Duration::from_millis(1500);
 const PASTE_UNSEEN_WAIT: Duration = Duration::from_millis(500);
 const PASTE_LOOK_EVERY: Duration = Duration::from_millis(100);
 const SPRINGBOARD: &str = "/SpringBoard.app/SpringBoard";
+const SPRINGBOARD_BUNDLE: &str = "com.apple.springboard";
+/// How long a read waits for the app an action sent away to leave the front. On the test iPhone the service said
+/// SpringBoard came in front 1.1 s after each home press (11 of 11, iOS 27.0.1).
+const LEAVING_WITHIN: Duration = Duration::from_secs(3);
 /// What a request to the app service may take, dialling included. Healthy, a process list took 0.1 to 0.4 s on an
 /// iPhone 13 Pro Max (iOS 27.0.1, 2026-11-29); on the same phone `listapps` went unanswered for minutes, Xcode's
 /// `devicectl device info apps` with it, and every request after it waited in the same queue.
@@ -126,9 +130,87 @@ struct Reader {
     /// Bundle ids by process, `None` for a process that is no listed app.
     bundles: std::collections::HashMap<u64, Option<String>>,
     springboard: Option<u64>,
+    /// Apps in front whose elements went unanswered while the service named them: when the last did, and how many
+    /// reads of it in a row (decision D265).
+    silent_apps: std::collections::HashMap<u64, (Instant, u32)>,
+    /// The app whose read failed last, and its bundle id, until a read is answered.
+    last_silent: Option<(u64, Option<String>)>,
+    /// The app the last read found in front, and its bundle id.
+    front: Option<(u64, Option<String>)>,
+    /// The app an action of ours is sending to the background, and when (decision D274).
+    leaving: Option<(u64, Instant)>,
 }
 
 impl Reader {
+    fn new() -> Reader {
+        Reader {
+            session: None,
+            used: Instant::now(),
+            failed: None,
+            failures: 0,
+            bundles: Default::default(),
+            springboard: None,
+            silent_apps: Default::default(),
+            last_silent: None,
+            front: None,
+            leaving: None,
+        }
+    }
+
+    /// Called before an action that can send the app in front to the background: home, lock, or a launch of
+    /// `arriving` (`fresh` when it ends the app first).
+    fn mark_leaving(&mut self, arriving: Option<&str>, fresh: bool) {
+        let Some((pid, bundle)) = &self.front else {
+            return;
+        };
+        let bundle = bundle.as_deref();
+        if bundle == Some(SPRINGBOARD_BUNDLE) || !fresh && arriving.is_some() && arriving == bundle
+        {
+            return;
+        }
+        self.leaving = Some((*pid, Instant::now()));
+    }
+
+    /// The service named `pid` as the app in front and then did not answer for its elements. Only that app rests,
+    /// as the service does after its own failures: the test iPhone left the Testbed unread for 7 minutes while
+    /// Settings read in 342 ms, and resting every app made Settings launch with no elements. A second app unread
+    /// in a row, with no answer between, is the service gone silent.
+    fn app_failed(&mut self, pid: u64, bundle: Option<String>) {
+        if self
+            .last_silent
+            .as_ref()
+            .is_some_and(|(other, _)| *other != pid)
+        {
+            self.fail();
+        }
+        let failures = self.silent_apps.get(&pid).map_or(0, |(_, n)| *n);
+        self.silent_apps.insert(pid, (Instant::now(), failures + 1));
+        self.last_silent = Some((pid, bundle));
+    }
+
+    /// Why the service gave nothing: on the test iPhone, the Testbed stopped with SIGSTOP in front was named, gave
+    /// no elements, and from then on no session opened for any app until iOS ended it.
+    fn service_unread(&self) -> Unread {
+        match &self.last_silent {
+            Some((_, bundle)) => Unread::Stalled {
+                bundle: bundle.clone(),
+            },
+            None => Unread::Service,
+        }
+    }
+
+    fn app_resting(&self, pid: u64) -> bool {
+        self.silent_apps
+            .get(&pid)
+            .is_some_and(|(at, failures)| at.elapsed() < rest_after(*failures))
+    }
+
+    fn app_answered(&mut self, pid: u64) {
+        self.answered();
+        self.silent_apps.remove(&pid);
+        self.last_silent = None;
+    }
+
     /// Drops the session, whose next answer could be the one that came late, and what it knew of the device's
     /// processes, since a request for a process that is gone is never answered.
     fn fail(&mut self) {
@@ -149,13 +231,30 @@ impl Reader {
     /// while the app in front left for the home screen, and the next read 1 s later was answered (the test iPhone,
     /// iOS 27.0.1); resting after that one left every read empty for 30 s.
     fn resting(&self) -> bool {
-        let rest = if self.failures > 1 {
-            TREE_RETRY_AFTER
-        } else {
-            TREE_RETRY_SOON
-        };
-        self.failed.is_some_and(|at| at.elapsed() < rest)
+        self.failed
+            .is_some_and(|at| at.elapsed() < rest_after(self.failures))
     }
+}
+
+fn rest_after(failures: u32) -> Duration {
+    if failures > 1 {
+        TREE_RETRY_AFTER
+    } else {
+        TREE_RETRY_SOON
+    }
+}
+
+/// Why a read gave no elements: the service named the app in front and did not answer for its elements, or the
+/// service itself did not answer (decision D265).
+enum Unread {
+    App {
+        bundle: Option<String>,
+    },
+    /// The service answers nothing since the app in front stopped answering it.
+    Stalled {
+        bundle: Option<String>,
+    },
+    Service,
 }
 
 /// The connection to a service that can go silent, made when first needed.
@@ -315,6 +414,7 @@ impl CoreDevice {
     }
 
     async fn open(device: &Attached, model: &str) -> Result<CoreDevice> {
+        rax::log_exchanges(std::env::var("PHONEDRIVER_TRACE_FULL").is_ok_and(|v| v == "1"));
         let id = format!("ios:{}", device.udid);
         let lost = |e: idevice::IdeviceError| transport::classify(&id, &e);
         let mut tunnel = Tunnel::open(device).await.map_err(lost)?;
@@ -428,10 +528,14 @@ impl CoreDevice {
                                 highest_seq.store(u32::from(p.sequence_number), Ordering::Relaxed);
                             }
                             if datagrams.send(dg.data).await.is_err() {
+                                rax::log(format_args!("the video decoder stopped"));
                                 break;
                             }
                         }
-                        Err(_) => break,
+                        Err(e) => {
+                            rax::log(format_args!("the video stream ended: {e}"));
+                            break;
+                        }
                     }
                 }
                 let _ = ended_tx.send(true);
@@ -447,14 +551,7 @@ impl CoreDevice {
             wanted,
         )));
 
-        let reader = Arc::new(Mutex::new(Reader {
-            session: None,
-            used: Instant::now(),
-            failed: None,
-            failures: 0,
-            bundles: std::collections::HashMap::new(),
-            springboard: None,
-        }));
+        let reader = Arc::new(Mutex::new(Reader::new()));
         {
             let reader = reader.clone();
             tasks.push(tokio::spawn(async move {
@@ -597,9 +694,7 @@ impl CoreDevice {
 
     /// The open accessibility session, opened now when there is none and the service has not just failed. It rides
     /// the tunnel the stream is on: a second tunnel stopped the stream's frames (seen 2026-11-06 on an iPad). A
-    /// session whose last request was given up before its answer is opened again: the settle loop drops a read it
-    /// no longer needs, and the rest of that answer read as the next message ended the session with "not a message
-    /// header" (iPhone 13 Pro Max, 2026-11-29).
+    /// session that can no longer be used (`rax::Session::interrupted`) is opened again.
     async fn session<'a>(&self, reader: &'a mut Reader) -> Option<&'a mut rax::Session<Socket>> {
         if reader.resting() {
             return None;
@@ -616,7 +711,10 @@ impl CoreDevice {
                 };
             match opened {
                 Some(session) => reader.session = Some(session),
-                None => reader.fail(),
+                None => {
+                    rax::log(format_args!("the session did not open"));
+                    reader.fail()
+                }
             }
         }
         reader.session.as_mut()
@@ -671,39 +769,82 @@ impl CoreDevice {
     }
 
     /// A snapshot as the runner replies with one: the app in front, and what SpringBoard shows over it as alerts.
-    async fn read_elements(&self, screen: Size) -> Option<serde_json::Value> {
+    async fn read_elements(&self, screen: Size) -> std::result::Result<serde_json::Value, Unread> {
         let mut reader = self.reader.lock().await;
-        let session = self.session(&mut reader).await?;
-        let Ok(front) = session.front().await else {
-            reader.fail();
-            return None;
-        };
-        self.learn(&mut reader, front.pid).await;
-        let springboard = reader.springboard.filter(|pid| *pid != front.pid);
-        let session = reader.session.as_mut()?;
+        if reader.resting() {
+            rax::log(format_args!(
+                "resting after {} failed reads",
+                reader.failures
+            ));
+        }
+        let mut leaving = reader
+            .leaving
+            .and_then(|(pid, at)| Some((pid, LEAVING_WITHIN.checked_sub(at.elapsed())?)));
         let until = std::time::Instant::now() + self.tree_within;
-        let read = async {
-            let app = session.walk(front, until).await?;
-            let mut reply = rax::snapshot(&app, screen);
-            if let Some(pid) = springboard
-                && let Some(over) = session.application(pid).await?
-            {
-                let over = session.walk(over, until).await?;
-                reply["alerts"] = rax::alerts(&rax::nodes(&over, screen, true)).into();
+        let mut stopped = false;
+        let (front, bundle, read) = loop {
+            let Some(session) = self.session(&mut reader).await else {
+                return Err(reader.service_unread());
+            };
+            let front = match leaving {
+                Some((pid, within)) => session.front_after(pid, within).await,
+                None => session.front().await,
+            };
+            let front = match front {
+                Ok(front) => front,
+                Err(e) => {
+                    rax::log(format_args!("no app in front: {e}"));
+                    reader.fail();
+                    return Err(reader.service_unread());
+                }
+            };
+            reader.leaving = None;
+            self.learn(&mut reader, front.pid).await;
+            let bundle = reader.bundles.get(&front.pid).cloned().flatten();
+            rax::log(format_args!("front pid {} is {bundle:?}", front.pid));
+            reader.front = Some((front.pid, bundle.clone()));
+            if reader.app_resting(front.pid) {
+                return Err(Unread::App { bundle });
             }
-            Ok::<_, std::io::Error>(reply)
+            let springboard = reader.springboard.filter(|pid| *pid != front.pid);
+            let Some(session) = reader.session.as_mut() else {
+                return Err(reader.service_unread());
+            };
+            let read = async {
+                let app = session.walk(front, until).await?;
+                let mut reply = rax::snapshot(&app, screen);
+                if let Some(pid) = springboard
+                    && let Some(over) = session.application(pid).await?
+                {
+                    let over = session.walk(over, until).await?;
+                    reply["alerts"] = rax::alerts(&rax::nodes(&over, screen, true)).into();
+                }
+                Ok::<_, std::io::Error>(reply)
+            };
+            match read.await {
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted && !stopped => {
+                    rax::log(format_args!("read of pid {} stopped: {e}", front.pid));
+                    stopped = true;
+                    leaving = Some((front.pid, LEAVING_WITHIN));
+                }
+                read => break (front, bundle, read),
+            }
         };
-        match read.await {
+        match read {
             Ok(mut reply) => {
-                reader.answered();
-                if let Some(Some(bundle)) = reader.bundles.get(&front.pid) {
+                reader.app_answered(front.pid);
+                if let Some(bundle) = bundle {
                     reply["app"] = serde_json::json!({ "bundle_id": bundle });
                 }
-                Some(reply)
+                Ok(reply)
             }
-            Err(_) => {
-                reader.fail();
-                None
+            Err(e) => {
+                rax::log(format_args!("read of pid {} failed: {e}", front.pid));
+                reader.app_failed(front.pid, bundle.clone());
+                Err(match reader.resting() {
+                    true => reader.service_unread(),
+                    false => Unread::App { bundle },
+                })
             }
         }
     }
@@ -926,16 +1067,27 @@ impl Device for CoreDevice {
     /// nodes, and the session reads the screen with OCR as it did before.
     async fn tree(&self) -> Result<RawTree> {
         let screen = self.look_at_display(Duration::ZERO).await?.screen();
-        if let Some(reply) = self.read_elements(screen).await
-            && let Ok(tree) = map::raw_tree(&reply, screen)
-        {
-            return Ok(tree);
-        }
+        let unread = match self.read_elements(screen).await {
+            Ok(reply) => match map::raw_tree(&reply, screen) {
+                Ok(tree) => return Ok(tree),
+                Err(_) => None,
+            },
+            Err(unread) => Some(unread),
+        };
+        let package = match &unread {
+            Some(Unread::App { bundle } | Unread::Stalled { bundle }) => bundle.clone(),
+            _ => None,
+        };
         Ok(RawTree {
+            unread: unread.map(|u| match u {
+                Unread::App { .. } => phonedriver_core::raw::Unread::App,
+                Unread::Stalled { .. } => phonedriver_core::raw::Unread::Stalled,
+                Unread::Service => phonedriver_core::raw::Unread::Service,
+            }),
             windows: vec![RawWindow {
                 id: 0,
                 kind: "application".into(),
-                package: None,
+                package,
                 layer: 0,
                 bounds: Rect {
                     x: 0.0,
@@ -1010,6 +1162,9 @@ impl Device for CoreDevice {
 
     async fn button(&self, b: Button) -> Result<()> {
         let code = button_usage(b)?;
+        if matches!(b, Button::Home | Button::Lock) {
+            self.reader.lock().await.mark_leaving(None, false);
+        }
         let mut indigo = self.indigo.lock().await;
         let lost = |e| transport::classify(&self.info.id, &e);
         indigo
@@ -1047,6 +1202,7 @@ impl Device for CoreDevice {
         let Some(plan) = self
             .read_elements(screen)
             .await
+            .ok()
             .and_then(|reply| map::hide_keyboard_plan(&reply, screen))
         else {
             return Ok(None);
@@ -1150,16 +1306,23 @@ impl Device for CoreDevice {
         Ok(apps)
     }
 
-    async fn launch(&self, app: &AppId, _fresh: bool) -> Result<()> {
+    /// `fresh` ends the app first: an app in front that stopped answering left the accessibility service answering
+    /// no app until the app was gone (decision D265).
+    async fn launch(&self, app: &AppId, fresh: bool) -> Result<()> {
+        self.reader.lock().await.mark_leaving(Some(&app.0), fresh);
         let bundle = app.0.clone();
-        self.on_apps(|mut apps| async move {
-            let answer = apps
-                .launch_application(bundle, &[], false, false, None, None, None)
-                .await;
-            (apps, answer)
-        })
-        .await?;
-        Ok(())
+        let launched = self
+            .on_apps(|mut apps| async move {
+                let answer = apps
+                    .launch_application(bundle, &[], fresh, false, None, None, None)
+                    .await;
+                (apps, answer)
+            })
+            .await;
+        if launched.is_err() {
+            self.reader.lock().await.leaving = None;
+        }
+        launched.map(|_| ())
     }
 
     async fn foreground(&self) -> Result<Option<AppId>> {
@@ -1176,7 +1339,9 @@ impl Device for CoreDevice {
         };
         reader.used = Instant::now();
         self.learn(&mut reader, front.pid).await;
-        Ok(reader.bundles.get(&front.pid).cloned().flatten().map(AppId))
+        let bundle = reader.bundles.get(&front.pid).cloned().flatten();
+        reader.front = Some((front.pid, bundle.clone()));
+        Ok(bundle.map(AppId))
     }
 }
 
@@ -1195,6 +1360,86 @@ async fn list_apps<R: ReadWrite>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_action_that_sends_the_app_in_front_away_marks_it_leaving_and_one_that_keeps_it_does_not()
+    {
+        let after = |front: &str, arriving: Option<&str>, fresh: bool| {
+            let mut reader = Reader::new();
+            reader.front = Some((400, Some(front.into())));
+            reader.mark_leaving(arriving, fresh);
+            reader.leaving.map(|(pid, _)| pid)
+        };
+        let testbed = "dev.phonedriver.testbed";
+        assert_eq!(after(testbed, None, false), Some(400), "home and lock");
+        assert_eq!(
+            after(testbed, Some("com.apple.Preferences"), false),
+            Some(400),
+            "a launch of another app"
+        );
+        assert_eq!(
+            after(testbed, Some(testbed), true),
+            Some(400),
+            "launch --restart"
+        );
+        assert_eq!(
+            after(testbed, Some(testbed), false),
+            None,
+            "a launch of the app in front keeps it there"
+        );
+        assert_eq!(
+            after("com.apple.springboard", None, false),
+            None,
+            "SpringBoard is never sent to the background"
+        );
+        let mut reader = Reader::new();
+        reader.mark_leaving(None, false);
+        assert_eq!(
+            reader.leaving, None,
+            "no read yet, so no app known in front"
+        );
+    }
+
+    #[test]
+    fn an_app_that_did_not_answer_rests_alone_and_a_second_app_unread_rests_the_service() {
+        let mut reader = Reader::new();
+        reader.app_failed(7, None);
+        reader.app_failed(7, None);
+        assert!(reader.app_resting(7));
+        assert!(
+            !reader.resting(),
+            "the next app in front is read at once (Settings after the Testbed, the test iPhone)"
+        );
+        assert!(!reader.app_resting(8));
+        reader.app_answered(8);
+        assert!(
+            reader.app_resting(7),
+            "another app's answer does not end this app's rest"
+        );
+        reader
+            .silent_apps
+            .insert(7, (Instant::now() - TREE_RETRY_AFTER, 2));
+        assert!(!reader.app_resting(7), "it is tried again after the rest");
+
+        let mut reader = Reader::new();
+        reader.app_failed(7, None);
+        reader.app_failed(8, None);
+        assert!(
+            reader.resting(),
+            "two apps unread in a row: the service is silent"
+        );
+
+        let mut reader = Reader::new();
+        assert!(matches!(reader.service_unread(), Unread::Service));
+        reader.app_failed(7, Some("dev.phonedriver.testbed".into()));
+        reader.fail();
+        assert!(
+            matches!(reader.service_unread(), Unread::Stalled { bundle: Some(ref b) } if b == "dev.phonedriver.testbed"),
+            "the service silent since an app stopped answering names that app"
+        );
+        reader.app_answered(8);
+        assert!(matches!(reader.service_unread(), Unread::Service));
+    }
 
     #[test]
     fn every_button_is_a_usage_or_unsupported_and_back_is_not_pressed_here() {
@@ -1223,14 +1468,7 @@ mod tests {
 
     #[test]
     fn a_read_that_failed_once_is_tried_again_soon_and_two_in_a_row_rest_the_service() {
-        let mut reader = Reader {
-            session: None,
-            used: Instant::now(),
-            failed: None,
-            failures: 0,
-            bundles: Default::default(),
-            springboard: None,
-        };
+        let mut reader = Reader::new();
         reader.fail();
         assert!(reader.resting());
         reader.failed = Some(Instant::now() - TREE_RETRY_SOON);

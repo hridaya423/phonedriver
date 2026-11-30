@@ -4,6 +4,8 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 ## Unreleased
 
+- **An iPhone with nothing installed no longer stops answering for every app after `press home`** (D274): the read after the press walked the app iOS was sending to the background, one request went unanswered, and the phone's accessibility service then answered nothing until that app came back. A read after `press home`, `press lock` or a launch of another app now waits for the arriving app, and any walk stops when the phone says another app came in front.
+- **A screen an iPhone gave no elements for says why, once per app** (D265): whether the app did not answer or the phone's accessibility service answers for no app, and what brings reads back. Only the app that did not answer is left alone for a while; other apps are read at once. `launch --restart` on an iPhone with nothing installed now ends the app first.
 - **`press back` and `press hide-keyboard` on an iPhone with nothing installed no longer end the daemon** (D267): they read the screen for the app's back button or the keyboard's own key, as the runner does.
 - **`type --into` on an iPhone with nothing installed lands in Settings' search** (D262): an empty field's placeholder is no longer read as text to delete, the backspace that deletes text has its key, and the tap that puts the caret at the end keeps clear of a button inside the field, which started dictation.
 - **An iPhone driven with nothing installed because no runner could be had says so once a session** (D261): the device line ends `nothing installed, the experimental route: \`phonedriver ios setup\` installs the runner`. A session that asked for that tier is not told.

@@ -7963,6 +7963,76 @@ async fn a_tap_on_text_a_pager_does_not_show_leaves_the_pager_alone() {
     assert_eq!(started.elapsed(), Duration::ZERO);
 }
 
+/// Decision D265: on the test iPhone the Testbed gave no elements for 7 minutes and every reply was read from the
+/// picture with no word of why. The first reply for each unread app says so in a line of its own, and the first one
+/// with the whole service silent says what ends that; the header says it in every reply.
+#[tokio::test(start_paused = true)]
+async fn a_screen_an_app_gave_no_elements_for_says_why_once_for_each_app() {
+    use phonedriver_core::raw::{RawWindow, Unread};
+    let unread = |package: &str, why: Unread| RawTree {
+        windows: vec![RawWindow {
+            id: 0,
+            kind: "application".into(),
+            package: Some(package.into()),
+            layer: 0,
+            bounds: Rect {
+                x: 0.0,
+                y: 0.0,
+                w: 360.0,
+                h: 800.0,
+            },
+        }],
+        unread: Some(why),
+        ..RawTree::default()
+    };
+    let (source, fake) = FakeSource::with(vec![tree(&["One"])]);
+    let (d, _home) = daemon(source);
+    let app_line = "hint: this app gave no elements with nothing installed";
+    let said = |r: &Value| r["text"].as_str().unwrap().matches(app_line).count();
+    let r = ok(&d, "default", "snapshot", json!({})).await;
+    assert_eq!((said(&r), r["header"].get("unread")), (0, None), "{r}");
+    fake.set_tree(unread("com.example.one", Unread::App));
+    let r = ok(&d, "default", "snapshot", json!({})).await;
+    assert_eq!(said(&r), 1, "{r}");
+    assert_eq!(r["header"]["unread"], "app");
+    let r = ok(&d, "default", "snapshot", json!({})).await;
+    assert_eq!(
+        (said(&r), &r["header"]["unread"]),
+        (0, &json!("app")),
+        "{r}"
+    );
+    fake.set_tree(unread("com.example.two", Unread::App));
+    let r = ok(&d, "default", "act", tap_point(10.0, 10.0)).await;
+    assert_eq!(
+        said(&r["observation"]),
+        1,
+        "a second app is named once too: {r}"
+    );
+    fake.set_tree(unread("com.example.two", Unread::Stalled));
+    let r = ok(&d, "default", "snapshot", json!({})).await;
+    let text = r["text"].as_str().unwrap();
+    assert!(
+        text.contains("com.example.two stopped answering the iPhone's accessibility service")
+            && text.contains("`phonedriver launch com.example.two --restart`"),
+        "{r}"
+    );
+    fake.set_tree(unread("com.example.two", Unread::Service));
+    let r = ok(&d, "default", "snapshot", json!({})).await;
+    let text = r["text"].as_str().unwrap();
+    assert!(
+        text.contains("accessibility service answers for no app") && text.contains("--kill"),
+        "{r}"
+    );
+    let r = ok(&d, "default", "snapshot", json!({})).await;
+    assert!(
+        !r["text"]
+            .as_str()
+            .unwrap()
+            .contains("accessibility service"),
+        "{r}"
+    );
+}
+
 /// Decision D261: a tier chosen for the person, not asked for, says so on the device line, which a session is shown
 /// once; a device driven as asked adds nothing.
 #[tokio::test]

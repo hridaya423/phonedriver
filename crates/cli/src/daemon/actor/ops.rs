@@ -1370,6 +1370,7 @@ impl Actor {
             popup: left && right,
             partial: left != right,
             cut: tree.cut,
+            unread: tree.unread,
         };
         Rendered::build(nodes, &refs, header)
     }

@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use phonedriver_core::geometry::Size;
 use serde_json::{Value, json};
-use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 use crate::axp::{self, Ax, Element, Plain, Response};
 use crate::dtx::{self, Message};
@@ -30,6 +30,11 @@ const MOST_ELEMENTS: usize = 400;
 const DEEPEST: usize = 40;
 
 const FRONT_APP: u64 = 4;
+/// The notification the device sends when an app comes in front, about that app: SpringBoard, 1.1 s after each of 11
+/// home presses on the test iPhone (iOS 27.0.1), ahead of the app going quiet (decision D274).
+const APP_ARRIVED: u64 = 3;
+/// How often the app in front is asked for while the one an action sent away is still named.
+const FRONT_EVERY: Duration = Duration::from_millis(50);
 const ATTRIBUTES: u64 = 5;
 const APPLICATION_OF: u64 = 1;
 const ATTRIBUTE: u64 = 2;
@@ -64,6 +69,65 @@ const TRAIT_HOST: u64 = 1 << 34;
 /// A process with this many one-character labels is the keyboard.
 const KEYBOARD_KEYS: usize = 8;
 
+static LOGGED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Writes every message to and from the service to the daemon's log, with its time: `PHONEDRIVER_TRACE_FULL=1`.
+pub fn log_exchanges(on: bool) {
+    LOGGED.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub(crate) fn log(line: std::fmt::Arguments) {
+    if LOGGED.load(std::sync::atomic::Ordering::Relaxed) {
+        let at = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis());
+        eprintln!("ax {at} {line}");
+    }
+}
+
+fn summary(result: &Ax) -> String {
+    match result {
+        Ax::Element(e) => format!("element pid {} object {}", e.pid, e.object),
+        Ax::List(items) => format!("list of {}", items.len()),
+        Ax::Map(entries) => format!("map of {}", entries.len()),
+        Ax::Text(t) => format!("text of {} chars", t.chars().count()),
+        Ax::Data(d) => format!("data of {} bytes", d.len()),
+        other => format!("{other:?}"),
+    }
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// One message from the device as the log shows it: its kind and selector, and for an answer what it answers and
+/// with what, then its bytes.
+fn said(message: &Message) -> String {
+    let selector = message.selector().unwrap_or_default();
+    let data = message.arguments.first().and_then(|a| axp::read(a));
+    let about = match &data {
+        Some(Ax::Data(bytes)) => match axp::read(bytes) {
+            Some(Ax::Response(r)) => format!(
+                " request {} attribute {} notification {} error {} about {:?} tree dump {} result {} bytes {}",
+                r.request,
+                r.attribute,
+                r.notification,
+                r.error,
+                r.about.map(|e| (e.pid, e.object)),
+                r.result.get("treeDump").is_some(),
+                summary(&r.result),
+                hex(bytes)
+            ),
+            _ => format!(" data {}", hex(bytes)),
+        },
+        _ => String::new(),
+    };
+    format!(
+        "<- kind {} id {} {selector}{about}",
+        message.kind, message.identifier
+    )
+}
+
 fn silent(what: &str) -> std::io::Error {
     std::io::Error::new(
         std::io::ErrorKind::TimedOut,
@@ -90,7 +154,15 @@ pub struct Walked {
 pub struct Session<S> {
     stream: S,
     sent: u32,
-    answering: bool,
+    /// The type of the request whose answer is still to be read.
+    waiting: Option<u64>,
+    broken: bool,
+    /// What came in and is not yet a whole message.
+    inbox: Vec<u8>,
+    /// What is still to be written: replies owed to the device go out before the next read.
+    outbox: Vec<u8>,
+    /// The app the device last said came in front.
+    arrived: Option<u64>,
 }
 
 impl<S: AsyncRead + AsyncWrite + Unpin> Session<S> {
@@ -100,7 +172,11 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Session<S> {
         let mut session = Session {
             stream,
             sent: 0,
-            answering: false,
+            waiting: None,
+            broken: false,
+            inbox: Vec::new(),
+            outbox: Vec::new(),
+            arrived: None,
         };
         let capabilities = Plain::Dictionary(vec![
             ("com.apple.private.DTXBlockCompression", Plain::Int(2)),
@@ -153,27 +229,80 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Session<S> {
         expects_reply: bool,
     ) -> std::io::Result<u32> {
         self.sent += 1;
-        let bytes = dtx::call(self.sent, selector, arguments, expects_reply);
-        self.stream.write_all(&bytes).await?;
-        self.stream.flush().await?;
+        self.outbox
+            .extend(dtx::call(self.sent, selector, arguments, expects_reply));
+        self.send().await?;
         Ok(self.sent)
     }
 
-    /// The next message, after the device has what it is owed for it: the host's version when it asks, and an
-    /// acknowledgement for every other call that wants one.
+    /// Writes what waits in the outbox. A write given up partway leaves the rest there for the next one, so the
+    /// device never reads half a message.
+    async fn send(&mut self) -> std::io::Result<()> {
+        while !self.outbox.is_empty() {
+            let written = self.stream.write(&self.outbox).await?;
+            if written == 0 {
+                return Err(std::io::ErrorKind::WriteZero.into());
+            }
+            self.outbox.drain(..written);
+        }
+        self.stream.flush().await
+    }
+
+    /// The next message. What the device is owed for one it sent (the host's version when it asks, and an
+    /// acknowledgement for every other call that wants one) goes out before the next read. A read given up partway
+    /// keeps what came in, so the message is read whole the next time.
     async fn next(&mut self) -> std::io::Result<Message> {
-        let message = dtx::read(&mut self.stream).await?;
-        if message.kind == dtx::CALL {
-            let version = (message.selector().as_deref() == Some("hostAPIVersion"))
-                .then(|| axp::archive(&Plain::Int(HOST_API_VERSION)));
-            if version.is_some() || message.expects_reply {
-                self.stream
-                    .write_all(&dtx::reply(&message, version))
-                    .await?;
-                self.stream.flush().await?;
+        self.send().await?;
+        loop {
+            if let Some((message, used)) = dtx::parse(&self.inbox)? {
+                self.inbox.drain(..used);
+                log(format_args!("{}", said(&message)));
+                if message.kind == dtx::CALL {
+                    let version = (message.selector().as_deref() == Some("hostAPIVersion"))
+                        .then(|| axp::archive(&Plain::Int(HOST_API_VERSION)));
+                    if version.is_some() || message.expects_reply {
+                        self.outbox.extend(dtx::reply(&message, version));
+                    }
+                }
+                return Ok(message);
+            }
+            let mut chunk = vec![0; 1 << 16];
+            let read = self.stream.read(&mut chunk).await?;
+            if read == 0 {
+                return Err(std::io::ErrorKind::UnexpectedEof.into());
+            }
+            self.inbox.extend_from_slice(&chunk[..read]);
+        }
+    }
+
+    /// The answer to the request of type `kind` that is out, noting an app the device says came in front.
+    async fn answer(&mut self, kind: u64) -> std::io::Result<Response> {
+        loop {
+            let message = self.next().await?;
+            if message.selector().as_deref() != Some("processDataFromRemoteDevice:") {
+                continue;
+            }
+            let sent = message.arguments.first().and_then(|a| axp::read(a));
+            let Some(Ax::Data(bytes)) = sent else {
+                continue;
+            };
+            let Some(Ax::Response(response)) = axp::read(&bytes) else {
+                continue;
+            };
+            if response.notification == APP_ARRIVED
+                && let Some(app) = response.noted
+            {
+                self.arrived = Some(app.pid);
+            }
+            if response.request == kind
+                && response.notification == 0
+                && response.result.get("treeDump").is_none()
+            {
+                self.waiting = None;
+                self.send().await?;
+                return Ok(*response);
             }
         }
-        Ok(message)
     }
 
     async fn request(
@@ -183,44 +312,46 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Session<S> {
         about: Option<Element>,
         parameters: Option<&Plain<'_>>,
     ) -> std::io::Result<Response> {
+        if let Some(left) = self.waiting {
+            log(format_args!(
+                "reading the answer to request {left} a dropped read left"
+            ));
+            self.bounded(left).await?;
+        }
         let request = axp::request(kind, attribute, about, parameters);
-        self.answering = true;
+        log(format_args!(
+            "-> request {kind} attribute {attribute} about {:?}",
+            about.map(|e| (e.pid, e.object))
+        ));
+        self.waiting = Some(kind);
         self.call(
             "processDataFromHost:",
             vec![axp::archive(&Plain::Data(request))],
             false,
         )
         .await?;
-        let answered = async {
-            loop {
-                let message = self.next().await?;
-                if message.selector().as_deref() != Some("processDataFromRemoteDevice:") {
-                    continue;
-                }
-                let sent = message.arguments.first().and_then(|a| axp::read(a));
-                let Some(Ax::Data(bytes)) = sent else {
-                    continue;
-                };
-                if let Some(Ax::Response(response)) = axp::read(&bytes)
-                    && response.request == kind
-                    && response.notification == 0
-                    && response.result.get("treeDump").is_none()
-                {
-                    return Ok::<_, std::io::Error>(*response);
-                }
-            }
-        };
-        let answer = tokio::time::timeout(ANSWER_WITHIN, answered)
-            .await
-            .map_err(|_| silent("did not answer a request"))??;
-        self.answering = false;
-        Ok(answer)
+        self.bounded(kind).await
     }
 
-    /// Whether a request was given up before its answer was read whole: the rest of that answer is still on the way,
-    /// and would be read as the next one's.
+    async fn bounded(&mut self, kind: u64) -> std::io::Result<Response> {
+        match tokio::time::timeout(ANSWER_WITHIN, self.answer(kind)).await {
+            Ok(answer) => answer,
+            Err(_) => {
+                log(format_args!(
+                    "no answer to request {kind} in {ANSWER_WITHIN:?}"
+                ));
+                self.broken = true;
+                Err(silent("did not answer a request"))
+            }
+        }
+    }
+
+    /// Whether the session can no longer be used: a request went unanswered. A request whose read was dropped is not
+    /// that: its answer is read before the next request is sent. Before,
+    /// such a session was opened again; on the test iPhone (iOS 27.0.1) the device then answered each request
+    /// 250 to 500 ms late while it built a pushed tree, which cost every `press home` about 1.8 s (decision D274).
     pub fn interrupted(&self) -> bool {
-        self.answering
+        self.broken
     }
 
     /// The element of the app in front.
@@ -263,7 +394,26 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Session<S> {
         Ok(Some(text_of(Some(&held.result)).unwrap_or_default()))
     }
 
-    /// Reads `root` and everything under it, one request an element, until `until`.
+    /// The app in front once it is no longer `leaving`, which the caller's own action is sending to the background,
+    /// or whatever is in front after `within`.
+    pub async fn front_after(
+        &mut self,
+        leaving: u64,
+        within: Duration,
+    ) -> std::io::Result<Element> {
+        let until = tokio::time::Instant::now() + within;
+        loop {
+            let front = self.front().await?;
+            if front.pid != leaving || tokio::time::Instant::now() >= until {
+                return Ok(front);
+            }
+            tokio::time::sleep(FRONT_EVERY).await;
+        }
+    }
+
+    /// Reads `root` and everything under it, one request an element, until `until`. Stops with `Interrupted` when the
+    /// device says another app came in front: the app read is on its way to the background, and a request it never
+    /// answers leaves the service answering no client (decision D274).
     pub async fn walk(&mut self, root: Element, until: Instant) -> std::io::Result<Walked> {
         let wanted = Plain::Dictionary(vec![(
             "attributes",
@@ -273,7 +423,14 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Session<S> {
         let mut met = HashSet::new();
         let mut partial = false;
         let mut waiting = vec![(root, None, 0)];
+        self.arrived = None;
         while let Some((element, parent, depth)) = waiting.pop() {
+            if let Some(pid) = self.arrived.filter(|pid| *pid != root.pid) {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::Interrupted,
+                    format!("pid {pid} came in front during the read"),
+                ));
+            }
             if !met.insert((element.pid, element.object)) {
                 continue;
             }
@@ -733,6 +890,12 @@ mod tests {
         application: true,
     };
 
+    const SPRINGBOARD: Element = Element {
+        pid: 37,
+        object: 1,
+        application: true,
+    };
+
     fn el(object: u64) -> Element {
         Element {
             pid: 400,
@@ -762,6 +925,12 @@ mod tests {
         deaf_to: Option<u64>,
         /// Answers each request this long late, as the device does while it builds a pushed tree.
         building: Option<Duration>,
+        /// Sends the app to the background at this request, as iOS does a while after the home button: notification 3
+        /// names SpringBoard ahead of that request's answer, and from the next request on SpringBoard is in front and
+        /// no request about the app is answered.
+        leaves_at: Option<usize>,
+        /// Sends each answer in two halves this far apart.
+        halves: Option<Duration>,
         heard: Arc<Mutex<Vec<String>>>,
     }
 
@@ -779,14 +948,38 @@ mod tests {
             (host, heard)
         }
 
-        async fn push(&self, stream: &mut DuplexStream, id: u32, response: SentResponse) {
-            let wrapped = axp::archive(&Plain::Data(fake::response(response)));
-            let call = dtx::call(id, "processDataFromRemoteDevice:", vec![wrapped], true);
-            stream.write_all(&call).await.unwrap();
+        /// A phone whose side of the connection reads `width` bytes at a time, so a request goes out in pieces, while
+        /// what it sends has room as before.
+        fn start_narrow(
+            self,
+            width: usize,
+        ) -> (impl AsyncRead + AsyncWrite + Unpin, Arc<Mutex<Vec<String>>>) {
+            let (from_host, to_phone) = tokio::io::simplex(width);
+            let (from_phone, to_host) = tokio::io::simplex(1 << 16);
+            let heard = self.heard.clone();
+            tokio::spawn(self.serve(tokio::io::join(from_host, to_host)));
+            (tokio::io::join(from_phone, to_phone), heard)
         }
 
-        async fn serve(self, mut stream: DuplexStream) {
+        async fn push(
+            &self,
+            stream: &mut (impl AsyncWrite + Unpin),
+            id: u32,
+            response: SentResponse,
+        ) {
+            let wrapped = axp::archive(&Plain::Data(fake::response(response)));
+            let call = dtx::call(id, "processDataFromRemoteDevice:", vec![wrapped], true);
+            let (first, rest) = call.split_at(self.halves.map_or(0, |_| call.len() / 2));
+            stream.write_all(first).await.unwrap();
+            if let Some(pause) = self.halves {
+                tokio::time::sleep(pause).await;
+            }
+            stream.write_all(rest).await.unwrap();
+        }
+
+        async fn serve(self, mut stream: impl AsyncRead + AsyncWrite + Unpin) {
             let mut sent = 1000;
+            let (mut requests, mut gone) = (0, false);
             let note = |line: String| self.heard.lock().unwrap().push(line);
             while let Ok(message) = dtx::read(&mut stream).await {
                 let Some(selector) = message.selector() else {
@@ -820,8 +1013,25 @@ mod tests {
                             attribute => format!("{kind}/{attribute}"),
                         };
                         note(format!("request {named} {about:?} {parameters}"));
-                        if self.deaf_to == Some(kind) {
+                        requests += 1;
+                        if self.deaf_to == Some(kind)
+                            || gone && about.is_some_and(|(pid, _)| pid == APP.pid)
+                        {
                             continue;
+                        }
+                        let leaves = !gone && self.leaves_at == Some(requests);
+                        if leaves {
+                            note("left".into());
+                            sent += 1;
+                            let notified =
+                                axp::archive(&Plain::Data(fake::notification(3, SPRINGBOARD)));
+                            let call = dtx::call(
+                                sent,
+                                "processDataFromRemoteDevice:",
+                                vec![notified],
+                                true,
+                            );
+                            stream.write_all(&call).await.unwrap();
                         }
                         if let Some(building) = self.building {
                             tokio::time::sleep(building).await;
@@ -841,6 +1051,7 @@ mod tests {
                         let result = match (kind, about) {
                             (ATTRIBUTE, Some((_, 1))) => Sent::Element(el(3)),
                             (ATTRIBUTE, Some(_)) => text("wifi"),
+                            (FRONT_APP, _) if gone => Sent::Element(SPRINGBOARD),
                             (FRONT_APP, _) => Sent::Element(APP),
                             (APPLICATION_OF, _) => Sent::Element(Element {
                                 pid: 60,
@@ -864,6 +1075,7 @@ mod tests {
                             result,
                         };
                         self.push(&mut stream, sent, answer).await;
+                        gone |= leaves;
                     }
                     other => note(format!("{other} {argument:?}")),
                 }
@@ -1060,16 +1272,49 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn a_request_given_up_before_its_answer_leaves_the_session_interrupted() {
-        let mut phone = settings();
-        phone.building = Some(Duration::from_secs(1));
-        let (stream, _) = phone.start();
+    async fn a_read_dropped_before_its_answer_is_read_whole_on_the_same_session() {
+        for halves in [false, true] {
+            let mut phone = settings();
+            match halves {
+                true => phone.halves = Some(Duration::from_secs(1)),
+                false => phone.building = Some(Duration::from_secs(1)),
+            }
+            let (stream, _) = phone.start();
+            let mut session = Session::open(stream).await.unwrap();
+            let dropped =
+                tokio::time::timeout(Duration::from_millis(100), session.walk(APP, far())).await;
+            assert!(dropped.is_err());
+            assert!(
+                !session.interrupted(),
+                "halves {halves}: the session is kept, not opened again"
+            );
+            let walked = session.walk(el(4), far()).await.unwrap();
+            assert_eq!(
+                text_of(walked.nodes[0].attributes.get(LABEL)).as_deref(),
+                Some("Airplane Mode"),
+                "halves {halves}: the next request reads its own answer"
+            );
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_request_dropped_partway_through_its_write_is_sent_whole_on_the_same_session() {
+        let (stream, heard) = settings().start_narrow(32);
         let mut session = Session::open(stream).await.unwrap();
         assert_eq!(session.front().await.unwrap(), APP);
-        assert!(!session.interrupted());
-        let given_up = tokio::time::timeout(Duration::from_millis(100), session.front()).await;
-        assert!(given_up.is_err());
-        assert!(session.interrupted());
+        let dropped = tokio::time::timeout(Duration::ZERO, session.walk(APP, far())).await;
+        assert!(dropped.is_err());
+        assert!(
+            !session.interrupted(),
+            "the session is kept, not opened again"
+        );
+        let walked = session.walk(el(4), far()).await.unwrap();
+        assert_eq!(
+            text_of(walked.nodes[0].attributes.get(LABEL)).as_deref(),
+            Some("Airplane Mode")
+        );
+        let heard = heard.lock().unwrap().clone();
+        assert!(!heard.iter().any(|l| l == "closed"), "{heard:?}");
     }
 
     #[tokio::test(start_paused = true)]
@@ -1092,6 +1337,61 @@ mod tests {
         let failed = Session::open(stream).await.err().unwrap();
         assert_eq!(failed.kind(), std::io::ErrorKind::TimedOut);
         assert_eq!(asked.elapsed(), FIRST_ANSWER_WITHIN);
+    }
+
+    /// What was asked about the app after it left for the background: on the test iPhone, one such request went
+    /// unanswered and the service then answered no client until the app came back or ended (decision D274).
+    fn asked_after_it_left(heard: &[String]) -> Vec<String> {
+        let left = heard
+            .iter()
+            .position(|l| l == "left")
+            .expect("the app left");
+        heard[left..]
+            .iter()
+            .filter(|l| l.starts_with("request") && l.contains(&format!("Some(({}, ", APP.pid)))
+            .cloned()
+            .collect()
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_read_after_an_action_that_sends_the_app_away_asks_nothing_of_it() {
+        let mut phone = settings();
+        phone.leaves_at = Some(2);
+        let (stream, heard) = phone.start();
+        let mut session = Session::open(stream).await.unwrap();
+        let front = session
+            .front_after(APP.pid, Duration::from_secs(3))
+            .await
+            .unwrap();
+        let walked = session.walk(front, far()).await;
+        let heard = heard.lock().unwrap().clone();
+        assert_eq!(
+            asked_after_it_left(&heard),
+            Vec::<String>::new(),
+            "{heard:?}"
+        );
+        assert_eq!(front, SPRINGBOARD);
+        assert_eq!(walked.unwrap().nodes.len(), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_walk_stops_when_the_service_says_another_app_came_in_front() {
+        let mut phone = settings();
+        phone.leaves_at = Some(3);
+        let (stream, heard) = phone.start();
+        let mut session = Session::open(stream).await.unwrap();
+        let front = session.front().await.unwrap();
+        let asked = tokio::time::Instant::now();
+        let stopped = session.walk(front, far()).await.unwrap_err();
+        assert_eq!(stopped.kind(), std::io::ErrorKind::Interrupted, "{stopped}");
+        assert!(asked.elapsed() < ANSWER_WITHIN);
+        assert_eq!(session.front().await.unwrap(), SPRINGBOARD);
+        let heard = heard.lock().unwrap().clone();
+        assert_eq!(
+            asked_after_it_left(&heard),
+            Vec::<String>::new(),
+            "{heard:?}"
+        );
     }
 
     #[tokio::test]

@@ -147,15 +147,10 @@ pub async fn read<R: AsyncRead + Unpin>(stream: &mut R) -> std::io::Result<Messa
     let head = loop {
         let mut head = [0u8; HEADER];
         stream.read_exact(&mut head).await?;
-        if word(&head, 0) != Some(MAGIC) || word(&head, 4) != Some(HEADER as u32) {
-            return Err(malformed("not a message header"));
-        }
-        let fragment = u16::from_le_bytes([head[8], head[9]]);
-        let fragments = u16::from_le_bytes([head[10], head[11]]);
+        let (fragment, fragments, length) = fragment_of(&head)?;
         if fragments > 1 && fragment == 0 {
             continue;
         }
-        let length = word(&head, 12).unwrap_or_default() as usize;
         if body.len() + length > LARGEST {
             return Err(malformed("a message longer than any the device sends"));
         }
@@ -166,8 +161,56 @@ pub async fn read<R: AsyncRead + Unpin>(stream: &mut R) -> std::io::Result<Messa
             break head;
         }
     };
-    let field = |at| word(&head, at).unwrap_or_default();
-    let (aux_len, total) = match (word(&body, 4), word(&body, 8)) {
+    message(&head, &body)
+}
+
+/// The first whole message at the start of `bytes` and how many bytes it took, or `None` while part of it is still
+/// to come.
+pub fn parse(bytes: &[u8]) -> std::io::Result<Option<(Message, usize)>> {
+    let mut at = 0;
+    let mut parts = Vec::new();
+    let head = loop {
+        let Some(head) = bytes.get(at..at + HEADER) else {
+            return Ok(None);
+        };
+        let (fragment, fragments, length) = fragment_of(head)?;
+        at += HEADER;
+        if fragments > 1 && fragment == 0 {
+            continue;
+        }
+        if bytes.len() < at + length {
+            return Ok(None);
+        }
+        parts.push(at..at + length);
+        at += length;
+        if parts.iter().map(|p| p.len()).sum::<usize>() > LARGEST {
+            return Err(malformed("a message longer than any the device sends"));
+        }
+        if u32::from(fragment) + 1 >= u32::from(fragments) {
+            break head;
+        }
+    };
+    let body: Vec<u8> = parts
+        .into_iter()
+        .flat_map(|p| bytes[p].iter().copied())
+        .collect();
+    Ok(Some((message(head, &body)?, at)))
+}
+
+fn fragment_of(head: &[u8]) -> std::io::Result<(u16, u16, usize)> {
+    if word(head, 0) != Some(MAGIC) || word(head, 4) != Some(HEADER as u32) {
+        return Err(malformed("not a message header"));
+    }
+    Ok((
+        u16::from_le_bytes([head[8], head[9]]),
+        u16::from_le_bytes([head[10], head[11]]),
+        word(head, 12).unwrap_or_default() as usize,
+    ))
+}
+
+fn message(head: &[u8], body: &[u8]) -> std::io::Result<Message> {
+    let field = |at| word(head, at).unwrap_or_default();
+    let (aux_len, total) = match (word(body, 4), word(body, 8)) {
         (Some(aux), Some(total)) => (aux as usize, total as usize),
         _ => return Err(malformed("a message with no payload header")),
     };
@@ -276,6 +319,15 @@ mod tests {
         assert_eq!(first, parsed(&whole).await.unwrap());
         assert_eq!(first.arguments, [vec![0xAB; 300]]);
         assert_eq!(read(&mut stream).await.unwrap(), first);
+
+        let ends = sent.len() - whole.len();
+        for cut in 0..ends {
+            assert!(parse(&sent[..cut]).unwrap().is_none(), "cut at {cut}");
+        }
+        let (again, used) = parse(&sent).unwrap().unwrap();
+        assert_eq!((again, used), (first, ends));
+        assert!(parse(&sent[..HEADER]).unwrap().is_none());
+        assert!(parse(&[0xFF; HEADER]).is_err());
     }
 
     #[tokio::test]

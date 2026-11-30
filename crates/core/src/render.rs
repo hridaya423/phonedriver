@@ -69,6 +69,9 @@ pub struct Header {
     /// The device could not read the whole screen, so elements are missing (decisions D4, D243).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub cut: bool,
+    /// The device read no elements because a service did not answer (decision D265).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unread: Option<crate::raw::Unread>,
 }
 
 /// A screen ready to print: header plus elements with refs, in preorder.
@@ -1040,6 +1043,7 @@ mod tests {
             popup: false,
             partial: false,
             cut: false,
+            unread: None,
         }
     }
 
