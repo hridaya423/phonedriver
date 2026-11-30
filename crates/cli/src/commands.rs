@@ -837,7 +837,8 @@ pub(crate) enum Verb {
         /// The file to write; `why-<date>-<time>.html` (UTC) in the current folder by default.
         #[arg(short, long)]
         output: Option<PathBuf>,
-        /// Print only the text to paste into an issue, and write no page; the steps file it names is written.
+        /// Print only the text to paste into an issue, and write no page; the steps file it names is written, and where
+        /// is said on stderr.
         #[arg(long)]
         text: bool,
     },
@@ -2059,15 +2060,26 @@ pub(crate) async fn execute_with(
                 PathBuf::from(crate::why::default_name(d["now"].as_u64().unwrap_or(0)))
             });
             let (mut steps, from_launch) = crate::why::replay_steps(&d);
+            let mut written = None;
             if !steps.is_empty() {
                 name_secrets(&mut steps);
                 let file = path.with_extension("steps");
                 store_steps(&file, &steps)
                     .map_err(|e| Failure::Local(format!("cannot write {}: {e}", file.display())))?;
-                d["replay"] = json!({"file": file.display().to_string(), "steps": steps.len(),
-                    "from_launch": from_launch, "notes": replay_notes(&steps)});
+                d["replay"] = json!({"file": file.file_name().map(|n| n.to_string_lossy()),
+                    "steps": steps.len(), "from_launch": from_launch, "notes": replay_notes(&steps)});
+                written = Some(file);
             }
+            let folders = [
+                (crate::daemon::socket::home(), "<phonedriver home>"),
+                (std::env::home_dir().unwrap_or_default(), "~"),
+            ]
+            .map(|(f, words)| (f.display().to_string(), words));
+            let d = crate::why::shared(&d, &folders);
             if text {
+                if let Some(file) = &written {
+                    eprintln!("wrote {}", file.display());
+                }
                 return Ok(crate::why::report(&d).trim_end().to_string());
             }
             let bytes = crate::why::write(&path, &d)
@@ -2078,7 +2090,7 @@ pub(crate) async fn execute_with(
                     "video": !d["video"].is_null()})
                 .to_string());
             }
-            Ok(crate::why::wrote(&path, &d, bytes))
+            Ok(crate::why::wrote(&path, written.as_deref(), &d, bytes))
         }
         Verb::Release => {
             let r = client.call("release", with(json!({}))).await?;

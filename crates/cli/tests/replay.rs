@@ -320,9 +320,13 @@ async fn an_element_is_saved_by_an_id_of_its_own_with_its_text_beside_it() {
 
 /// A daemon on its own socket for the `phonedriver` binary to talk to, as `cli.rs` serves one.
 async fn served(fake: Arc<FakeDevice>) -> (tempfile::TempDir, PathBuf) {
+    served_from(Arc::new(One(fake))).await
+}
+
+async fn served_from(source: Arc<dyn DeviceSource>) -> (tempfile::TempDir, PathBuf) {
     let home = tempfile::tempdir().unwrap();
     let daemon = Daemon::new(
-        Arc::new(One(fake)),
+        source,
         Config {
             home: home.path().to_path_buf(),
         },
@@ -1884,12 +1888,10 @@ async fn why_writes_the_steps_save_would_from_the_last_restart_and_the_agents_sa
     )
     .await;
     assert!(ok, "{text}");
-    let steps_file = home.path().join("text.steps");
-    let line = format!(
-        "To see it again: phonedriver replay {}",
-        steps_file.display()
+    assert!(
+        text.contains("To see it again: phonedriver replay text.steps\n"),
+        "{text}"
     );
-    assert!(text.contains(&line), "{text}");
     assert!(
         text.contains("text.steps holds every step of this run"),
         "{text}"
@@ -1923,4 +1925,99 @@ async fn why_writes_the_steps_save_would_from_the_last_restart_and_the_agents_sa
     for kept in [&handed, &saved, &html, &text] {
         assert!(!kept.contains("hunter2"), "{kept}");
     }
+}
+
+/// A device listed under its own id, as an Android phone is `android:<serial>`.
+struct Itself(Arc<FakeDevice>);
+
+#[async_trait]
+impl DeviceSource for Itself {
+    async fn list(&self) -> Result<Vec<Listed>, Error> {
+        let info = self.0.info();
+        Ok(vec![Listed {
+            id: info.id.clone(),
+            model: info.model.clone(),
+            os: Some(info.os.clone()),
+            tier: "fake".into(),
+            capabilities: info.capabilities,
+        }])
+    }
+    async fn connect(&self, _id: &str) -> Result<Arc<dyn Device>, Error> {
+        Ok(self.0.clone())
+    }
+}
+
+/// A `why` report is handed to someone else, so what it writes names the steps file by its name and carries the
+/// device's model and OS, never its id or a folder of this computer (decision D292). The Honor X8's page held the
+/// steps file's absolute path twice and the phone's serial in its header.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_why_writes_names_no_device_id_and_no_folder_of_this_computer() {
+    const ID: &str = "android:SERIALq7w3x9";
+    let fake = Arc::new(FakeDevice::new(vec![field("")]).with_id(ID));
+    fake.install(&[("com.example", "Example")]);
+    fake.with_recorder();
+    let (home, socket) = served_from(Arc::new(Itself(fake.clone()))).await;
+    for args in [
+        &["launch", "com.example", "--restart"][..],
+        &["tap", "Field"],
+        &["record", "start"],
+    ] {
+        let (ok, shown) = run(&home, &socket, args).await;
+        assert!(ok, "{args:?}: {shown}");
+    }
+    fake.lose_recording();
+    let (stopped, shown) = run(&home, &socket, &["record", "stop"]).await;
+    assert!(!stopped, "{shown}");
+
+    let away = tempfile::tempdir().unwrap();
+    let out = away.path().join("OUTFOLDERk2v8");
+    std::fs::create_dir(&out).unwrap();
+    let page = out.join("run.html");
+    let (ok, shown) = run(&home, &socket, &["why", "-o", page.to_str().unwrap()]).await;
+    assert!(ok, "{shown}");
+    let html = std::fs::read_to_string(&page).unwrap();
+    let steps = std::fs::read_to_string(out.join("run.steps")).unwrap();
+    let mut c = Command::cargo_bin("phonedriver").unwrap();
+    c.env("PHONEDRIVER_HOME", home.path())
+        .env("PHONEDRIVER_SOCKET", &socket)
+        .env_remove("PHONEDRIVER_SESSION")
+        .env_remove("PHONEDRIVER_DEVICE")
+        .args([
+            "why",
+            "--text",
+            "-o",
+            out.join("text.html").to_str().unwrap(),
+        ]);
+    let done = tokio::task::spawn_blocking(move || c.output().unwrap())
+        .await
+        .unwrap();
+    assert!(done.status.success());
+    let text = String::from_utf8_lossy(&done.stdout).to_string();
+
+    assert!(text.starts_with("Device: Fake, FakeOS 1\n"), "{text}");
+    assert!(
+        text.contains("To see it again: phonedriver replay text.steps\n"),
+        "{text}"
+    );
+    assert!(
+        html.contains("To see it again: phonedriver replay run.steps"),
+        "{html}"
+    );
+    let home_path = home.path().to_string_lossy().to_string();
+    for (what, kept) in [
+        ("page", &html),
+        ("text block", &text),
+        ("steps file", &steps),
+    ] {
+        for private in [ID, "SERIALq7w3x9", "OUTFOLDERk2v8", home_path.as_str()] {
+            assert!(
+                !kept.contains(private),
+                "the {what} holds {private}:\n{kept}"
+            );
+        }
+    }
+    assert!(
+        shown.contains("run.steps"),
+        "the terminal says where the steps went: {shown}"
+    );
 }
