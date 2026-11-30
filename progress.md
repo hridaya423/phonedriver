@@ -5757,3 +5757,11 @@ One sitting on the mini, load 1.7 to 4.0, no other `cargo` or `rustc` at any ste
 - **Red → green** (win-pc): `deadtaps::an_android_device_s_empty_web_view_answers_at_once` fails when the wait ignores the device, `deadtaps::a_web_view_that_never_gets_text_is_waited_for_once_in_its_app` fails without the per-app memory; both pass; `deadtaps:: nochange::` 32 passed.
 - **Live**: the normal page 20 of 20; the picture page 3 visits: first read 5.5 to 7.1 s with the line, next read ~75 ms with it, the Taps tab without it, back ~108 ms with it. The web tab's first read by path 4,282 → 4,291 ms and 2,491 → 2,493 ms.
 - **Final gates** (the build of these two commits): the live sitting above (`final-r7.sh`, load 1.9 to 3.7) with `runner-lost.sh` 5 of 5 and `device_live` 23 passed; whole run on the mini 1752 passed, 0 failed (273, 938 with 80 ignored, 307, 7, 222, 5 with 33 ignored), clippy exit 0, fmt clean; on win-pc 1716 passed, 0 failed, clippy exit 0. No MCP, tool, schema or wire file changed.
+
+## 2026-11-30: `speed-ios` Part A: where a Simulator call's time goes, and the accuracy corpus (D285)
+
+- **Changed**: with `PHONEDRIVER_TRACE_FULL=1` a Simulator's daemon logs `ax <ms> simio <op> <n> ms` and `ax <ms> runner <op> <n> ms` per request (`SimIo::ask`, `runner::Client::request`); `bench/speed/ios_speed.py` (`time`, `corpus`, `compare`, `table`).
+- **Measured** (`python3 bench/speed/ios_speed.py time <udid> --out …`, iPhone 17 Pro Simulator, iOS 26.5, debug build of `3d124f6b`, 30 runs each, load 1.7 to 3.5): medians in D285's table, per-part tables in `.context/v2/speed-ios/part-a.md`. Biggest: `launch` 3,182 ms (its 3 s first-change window runs out), `set` of five fields 7,209 ms, `scroll --until` 6,009 ms, first call 566 ms with `simctl list` run twice, the keep-awake nudge inside 20 of 30 `set` calls.
+- **Corpus**: 22 flows, 5 rounds on the unchanged build; which replies differ on their own is in `part-a.md`.
+- **Not done here**: nothing in the patience list (launch window, settles, late waits) was changed.
+

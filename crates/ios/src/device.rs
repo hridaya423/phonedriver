@@ -350,6 +350,7 @@ impl IosDevice {
     /// when something needs it (decision D156); a runner an earlier daemon left running is reused (task 5.4).
     pub async fn connect(sim: &Simulator, home: &Path) -> Result<IosDevice> {
         let forced = std::env::var(SIM_RUNNER).is_ok_and(|v| v == "1");
+        crate::rax::log_exchanges(std::env::var("PHONEDRIVER_TRACE_FULL").is_ok_and(|v| v == "1"));
         drop(tokio::spawn(turn_accessibility_on(sim.udid.clone())));
         let (simio, frames) = tokio::join!(
             SimIo::start(home, &sim.udid),

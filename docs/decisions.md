@@ -4423,3 +4423,33 @@ None works. So `back` on iOS, when the tree shows no navigation back button, fir
 **Cost.** First reads, a build that skips the status bar and this one taking turns, 20 each: a native screen 595 → 593 ms; the web tab by path, 4,282 → 4,291 ms after accessibility came on and 2,491 → 2,493 ms for a hand-over for web content. The hit test itself took about 150 ms on the iPhone and 120 ms on the iPad; inside the first read it had cost 300 ms (596 → 899 ms with twelve columns), so it runs beside it. Dead taps, medians of 20: `Nothing` 1,376 ms, `Quiet nothing` 1,388 ms, blank 613 ms.
 
 **Limits.** Physical phones report no bars (D277). A Simulator held sideways reports none. An iPad's home indicator is not a bar. A status bar asked for once at a width and not found is not asked for again in the session. A page that is one picture costs one 3 s wait per app per session; a slow page in an app whose picture page timed out earlier is not waited for, and the line says to snapshot again. Android has not been looked at: its web views do not wait.
+
+## D285. Where a call's time goes on a Simulator, measured from the daemon's own trace (2026-11-30)
+
+**Question.** The owner asked for speed on both platforms with no reply less true and nothing less convenient. Before any change: for the calls an agent makes most, where does the time go on an iOS Simulator, and which of it is waste rather than the patience that tells when the screen is done?
+
+**Choice.** With `PHONEDRIVER_TRACE_FULL=1`, a Simulator's daemon writes one `ax <ms> simio <op> <n> ms` or `ax <ms> runner <op> <n> ms` line per request to `daemon.log` (`SimIo::ask`, `runner::Client::request`), which gives each call's reads, their route and their time beside the trace's phases. They name an op and a time, nothing a screen shows. `bench/speed/ios_speed.py` drives the CLI as an agent does: `time` runs each common call 30 times after 3 discarded ones, each op on a fresh daemon so it takes the route it would first take, and waits while the 1-minute load is over 3; `corpus` runs a fixed list of 22 flows on the testbed, Settings and Contacts (late sheets at 300, 600 and 1,000 ms, a press with nothing after it, a control that draws no press, blank space, beside a loop, the busy spinner, a menu that closes, typing as the keyboard comes up, scrolls, a search that scrolls, launches cold and warm, `set` of five fields, `back` across a push, a batch, the web page's first read) and keeps each reply beside the testbed's own events; `compare` lists the replies that differ between runs once times are masked; `table` prints the median and p90 of each part.
+
+**Evidence.** iPhone 17 Pro Simulator, iOS 26.5, Mac mini, debug build of the `v0.2.0` tip, CLI wall time, 30 runs each, load 1.7 to 3.5 (`set`'s runs up to 8.5 at their end):
+
+| call | route | median ms | p90 ms | reads | where the time is |
+|---|---|---:|---:|---:|---|
+| `snapshot` | simio | 27 | 28 | 1 | the read, 18 |
+| `snapshot` | runner | 37 | 38 | 1 | the read, 28 |
+| `tap` | simio | 374 | 403 | 3 | settle 267, the read that finds the target 40, the touch 39 (30 ms of it the finger's hold) |
+| `tap` | runner | 361 | 368 | 3 | the same |
+| `type` into a field that held text | simio, text by the runner | 841 | 928 | 3 | two runner `type` requests (the old text's backspaces, then the text) 497, the reply's reads 190 |
+| `set`, five fields | runner | 7,209 | 7,954 | 41 | nine touches 2,055 (the slider's drags), settles 1,480, reads 2,280 |
+| `scroll` | runner | 2,919 | 3,509 | 6 | the drag 406, the settle while the list coasts 1,311 (p90 2,844) |
+| `press back` | runner | 631 | 642 | 4 | settle 490, the read that finds the back button, the banner check and the touch 116 |
+| `launch`, warm | simio | 3,182 | 3,213 | 22 | the first-change window runs out: 3,000 ms from the launch's start |
+| `launch`, cold | simio | 3,192 | 3,213 | 22 | the same |
+| `batch` of three taps | simio | 1,121 | 1,214 | 9 | three settles 822 |
+| first call | simio | 566 | 574 | 1 | `simctl list` twice (90 + 72), simio's start, the settle 253 |
+| `scroll down --until "Row 60"` | runner | 6,009 | 10,093 | 11 | each drag's settle while the list coasts, then 1.1 s of reads until two agree |
+
+The CLI and the socket take 8 to 47 ms of each. In 20 of 30 `set` calls, 20 of 30 searches, 8 of 30 scrolls and 3 of 30 `type` calls the runner was busy for 220 to 290 ms with the keep-awake nudge (D56) while the call waited to read.
+
+**What is waste.** Two items remove work no reply depends on: the second `simctl list` (D286) and the nudge on a Simulator (D287). The rest is patience: the first-change window of a launch, the quiet that ends a settle, the late wait after a press (D246, D258), the reads until two agree, the list's coasting. Those and the evidence that would let them shorten are in the report of this pass, not changed here.
+
+**Limits.** A debug build; a release build spends less in reading and building trees and the same in waiting. Simulator only: the script relaunches the testbed with `simctl` and reads its log from the app's container, which a real iPhone does through `devicectl` (`testbeds/ios/testbed.py device-launch` and `device-log`).
