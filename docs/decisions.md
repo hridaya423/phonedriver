@@ -4536,3 +4536,28 @@ Live, emulator-5558, the traced build of this change against the traced build be
 **Evidence.** `--test all replay::what_why_writes_names_no_device_id_and_no_folder_of_this_computer`: a fake listed as `android:SERIALq7w3x9`, a launch, a tap, a `record start` with no file and a `record stop` that fails, then `why -o <OUTFOLDERk2v8>/run.html` and `why --text`. Before: `Device: Fake, FakeOS 1 · android:SERIALq7w3x9` and `To see it again: phonedriver replay /var/folders/…/OUTFOLDERk2v8/text.steps`. After: the id, the bare serial, the output folder and the daemon's home are in none of the page, the text block or the steps file, and the terminal line names `run.steps`.
 
 **Limits.** The masks are string replacements of what this computer knows: a serial under 4 characters, a folder reached through a link, or another computer's name quoted by a phonedriver older than 0.1.7 (`DeviceDriven`'s `host`, read from the owner file on the phone) are not caught. What the app put on the screen, and what a person typed in a call's words, stay as they were, since they are the report.
+
+## D288. The settle keeps its 500 ms first-change window and its 250 ms quiet: no shorter setting ended no settle early (2026-11-30)
+
+**Question.** On the Android emulator a common call is 85 to 92% settle: a tap on a switch spent 567 of 617 ms there, `press back` 540 of 685. Would a shorter quiet time or first-change window give the same replies?
+
+**How it was answered.** The settle is a pure state machine fed timestamped inputs (`settle::Detector`), so the question needs no guess. With `--trace-full`, a call's trace line now carries `settles`: each settle's parameters, how it ended, and every input the detector was fed, as milliseconds since the action began and a changed area or a window change (numbers only). `bench/speed/corpus.py --timelines` drove the testbed (late sheets at 0, 300, 600 and 1,000 ms, the loop, the skeleton and shimmer, a dropdown, taps that change nothing, the slow open, typing with the keyboard coming up, scrolls, a search that scrolls, cold and warm launches, `set`, `batch`, its whole tab bar), Settings (deeper pages, search), Clock, Contacts, Files and Chrome, 5 times: 555 actions, 783 settles, on emulator-5558 (API 37). `bench/speed/settle_replay.py` replays each settle through a copy of the detector with other parameters. A setting ends a settle early when a significant input came after the setting would have ended and before today's detector, fed the same inputs, ended; the waits after the detector (the stream's confirmation of a no-change answer, D284's presented frames) run for a shorter setting too, so inputs after today's end are not counted against it.
+
+| setting | settles | ended early | saved per settle, median / p90 ms |
+|---|---|---|---|
+| quiet 100 ms, first change 500 | 764 | 185 | 150 / 483 |
+| quiet 150 ms, first change 500 | 764 | 90 | 100 / 316 |
+| quiet 200 ms, first change 500 | 764 | 43 | 50 / 50 |
+| quiet 250 ms, first change 500 (today) | 764 | 0 | 0 |
+| first change 300 ms, quiet 250 | 518 | 160 | 200 / 608 |
+| first change 400 ms, quiet 250 | 518 | 85 | 0 / 417 |
+
+At quiet 200 the early endings include `tap "Close sheet"` (it would have ended at 318 ms; a significant frame came at 332), `tap "Plan"` opening the dropdown (260, 294) and `press back` from the slow-opened screen (444, 446). The longest gap between two significant inputs inside one settle: median 83 ms, p99 244, maximum 252 (Settings, `press back`). That distribution is cut at 250 ms, since a longer gap ends the settle, so the quiet time is at the edge of what the screens need, not above it.
+
+**Choice.** No change. A reply that describes the screen before a change today's settle waits for is the fault the settle exists to prevent, and every shorter setting tried makes such replies.
+
+**Also looked at.**
+- `set` waits a full settle after each field where a `batch` step would go on by D127. Not brought to D127: D127's first case keeps the whole quiet window and only skips the reads that wait for the whole tree to agree after it, which `set`'s trace shows at 0 ms, and its second case ends a settle early only for a target that was not on screen before the touch, which a form's next field is.
+- The 150 ms first-change window and 150 ms quiet after a `type` (architecture 10.1) are not fixed sleeps but a shortened settle. What they wait for is drawn beyond the field (the keyboard rising, suggestion rows), which the read that verifies the field's text does not see; `type`'s median settle was 519 ms, above that floor, because that drawing came.
+
+**Limits.** The Android emulator (API 37) only; a phone's frame timing may differ. The guest's load rose from 1.4 to 11.4 during the sitting, with another project building on the host, so the later runs are a loaded phone. The replay copies the detector, not the settle's whole loop: with today's parameters its end lands within 15 ms of the recorded `settle_ms` in 534 of the 783 settles; the others are settles the loop reopened after the detector first said done (a confirmation that found later frames) and settles whose inputs came in out of time order (an input from before the action fed at the action's start). 555 actions, not 1,000: the mildest setting tried already ended 43 settles early.

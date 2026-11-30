@@ -26,7 +26,7 @@ const BLANK_CHARS: usize = 24;
 pub(super) struct Teaching {
     pub session: String,
     touches: Option<mpsc::UnboundedReceiver<Touch>>,
-    pub reply: Option<oneshot::Sender<(Result<Value, Error>, Phases, super::Settles)>>,
+    pub reply: Option<oneshot::Sender<super::Answer>>,
     pub tell: Option<Sink>,
     steps: Vec<Value>,
     unmapped: u32,

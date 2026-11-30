@@ -5848,3 +5848,5 @@ One sitting on the mini, load 1.7 to 4.0, no other `cargo` or `rustc` at any ste
   | first change 400, quiet 250 | 518 | 85 | 0 / 417 |
 
   Early endings at quiet 200 include `tap "Close sheet"` (ends 318 ms, a frame at 332), `tap "Plan"` opening the dropdown (260, 294), `press back` from the slow-opened screen (444, 446). The longest gap between significant inputs inside one settle: median 83 ms, p99 244, max 252 (Settings, `press back`); the distribution is cut at 250, since a longer gap ends the settle. No setting tried has zero early endings.
+- **D288** written: the settle keeps 500 ms and 250 ms; `set` between fields and the 150/150 ms after a `type` are under its "also looked at". No changelog line: nothing an agent sees changed.
+- **Clippy** (`run-speed-android-clippy2.log`): `cargo +stable clippy` flagged the reply channel's type as too complex (`teach.rs:29`); it is now `actor::Answer`. `cargo +stable clippy --locked --workspace --all-targets -- -D warnings` and `-p phonedriver --no-default-features --all-targets` both clean; `trace::` and `teach::`, 20 passed.

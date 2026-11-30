@@ -230,6 +230,9 @@ pub type Phases = Vec<(&'static str, u32)>;
 /// What each settle of a call was fed, for `--trace-full` (`Actor::settle_probing`).
 pub type Settles = Vec<Value>;
 
+/// What a job answers: the result, its timings and its settles.
+pub type Answer = (Result<Value, Error>, Phases, Settles);
+
 pub struct Job {
     pub session: String,
     /// The session is command lines, not an MCP server: its hold on the device yields after `TERMINAL_HOLD`.
@@ -239,7 +242,7 @@ pub struct Job {
     pub call: Call,
     /// Where the progress lines of this call go: the connection that sent it.
     pub tell: Option<crate::daemon::progress::Sink>,
-    pub reply: oneshot::Sender<(Result<Value, Error>, Phases, Settles)>,
+    pub reply: oneshot::Sender<Answer>,
 }
 
 /// Who holds the device, read without waiting for the call the actor is in. Seen 2026-11-20 on an iPhone on
