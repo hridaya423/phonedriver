@@ -5623,3 +5623,12 @@ In the after session the exchange log had 0 unanswered requests, 0 sessions that
 - **Test**: `rax::tests::the_exchange_log_holds_nothing_a_screen_shows` (a card number in a label and a value; searched in clear, hex both cases, base64, and a frame number): red on the hex (`run-iphone4-r4-axlog-red.log`), green with the ios crate's 223 lib tests, and clippy clean (`-axlog-green.log`).
 - **verify-secrets**: 3,000 cases 3 passed, `--lib secrets` 6 passed, B1 failed as it should (`run-iphone4-r4-verify-secrets.log`); recorded in the skill.
 - **Review item 2, the switch touch that turned nothing**: `python3 firsttouch.py <out> 20 0` and `… 20 2` (`launch dev.phonedriver.testbed --restart`, wait, `set "Dark theme=on"`, then `=off`). `=on` failed 4 of 20 at once and 3 of 20 after 2 s; the Testbed logged every failed touch at 330, 212, held 29 to 31 ms, ended, with no toggle, the same as the 33 that worked. Warm launches in the second session: 0 of 81. Cause not plain; the counts are in D276's Limits. Phone left on its home screen, daemon stopped, clipboard empty.
+
+## 2026-11-30: `teach-flake`, D263's test under load, and a product fault it found (D291)
+
+- **Reproduced** (Mac mini, 50 runs, 5 at once, 8 busy loops, `.context/v2/run-teachflake-repro.log`): 21 of 50 failed, each `2 tap "Text"` then `lands on "Taps", which the screen before the last step showed too`.
+- **Product fault**: the actor's `select!` took a queued window change before the touch beside it at random. `teach_saw_change` now reads the queued touches first. Red without load (`teach::a_touch_queued_beside_the_screen_change_it_caused_is_read_against_the_screen_it_began_on`, about half of 20 taps against the screen after), green after.
+- **Test**: D263's test waits for teach's printed lines instead of sleeps; the replays' landmark wait is 1 s. Where its time goes: `teach` start 0.7 s, save 0.26 s, replays 1.1, 1.9 and 3.0 s (each tap that draws nothing waits about 1 s, the product's no-change wait).
+- **Gate**: 0 of 100 at load 11 (`-100.log`), 0 of 100 at load 62 (`-100b.log`).
+- **Other tests**: D256's tests are parsing only and D263's other test and unit tests wait on nothing; none had a sleep standing in for an event.
+

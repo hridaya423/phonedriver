@@ -77,6 +77,8 @@ Three unit tests in `daemon/secrets.rs` cover what the property's fixed secrets 
 
 2026-11-30, `iphone4` round 4 (D265, D274): two new things the daemon writes. (1) A reply whose screen an iPhone gave no elements for gains a `hint:` line once per app (`Daemon::tell_unread_once`, in `Daemon::call` before the mask): the daemon's own words, the app's bundle id and the device id, never text a caller gave. (2) With `PHONEDRIVER_TRACE_FULL=1` the no-install tier writes every accessibility exchange to `daemon.log` (`rax::log`, outside `Daemon::call`). It does not mask: it holds nothing an element shows. `said` and `summary` print kinds, ids, elements as (pid, object) and byte counts, and no value, hex or bytes. `rax::tests::the_exchange_log_holds_nothing_a_screen_shows` reads the lines the log wrote while a fake service answers with a label and a value that hold a card number; it failed with the bytes in hex before the change and passes. The property drives `FakeDevice`, never the no-install tier, so it cannot reach that log: the rax test holds it. `PROPTEST_CASES=3000 --test all secret_property::` 3 passed, `--lib secrets` 6 passed, and `breaks.py B1-replies-are-not-masked` failed as it should (`step 0 (type): the reply holds the secret Ty0mW4zR8nB3c`), all on the Mac mini (`run-iphone4-r4-verify-secrets.log`). The sync commit is not moved.
 
+2026-11-30, D291: while teaching, `actor.rs`'s signal branch reads the touches already queued before it marks the screen changed (`teach_saw_change`). No reply, file or line gains text; the step lines go through `tell`, which masks them as before. The whole run on the Mac mini includes `secret_property::`. The sync commit is not moved.
+
 When you finish a change, run:
 
 ```
