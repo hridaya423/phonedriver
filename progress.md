@@ -6070,3 +6070,11 @@ Open: iOS areas (steps in D264), API 29 (unread).
 - **Green** (`run-devedits-green2.log`): `--test all -- dev::` 16 passed.
 - **Under load** (`run-devedits-load20b.log`): the nine build tests 20 times beside a restarting release build, CPU 85 to 100% at 17 starts and 46 to 59% at 3: 20 of 20, 30.5 to 32.5 s each.
 - **Whole run** (win-pc, `run-devedits-whole2.log`): every suite 0 failed (`phonedriver` 969 passed); both `cargo +stable clippy` commands exit 0, the cli crate rechecked for each; fmt clean on the MacBook.
+
+## 2026-11-30: `expose` task 6, live on an iOS Simulator (D308)
+
+- **Sitting** (Mac mini, in the gap speed-ios left, 23:23:55 to 23:27:43 UTC): the binary built with `CARGO_TARGET_DIR=$HOME/pd-v2/base/target CARGO_BUILD_JOBS=4` (15 s) and copied to `~/pd-v2/expose/phonedriver-expose`; disk 7.0 GB free before the build, 6.5 after it, 6.2 at the end. Simulator `pd-v3-expose` (iPhone 17 Pro, iOS 26.5) made, the iOS testbed installed, deleted after each of the two runs of the script.
+- **Three runs, one call each** (`.context/v2/expose/t6-ios.log`): `write_notes(first, second)` 170 characters, `sign_in(first)` with `PHONEDRIVER_SECRET_1` 134, `open_row(row)` 125; `launch` with the same paths 587, 466 and an error of 988. The testbed's log has each text, the password's length and each row.
+- **Drift** (`t6-ios-drift.log`): `write_notes_old` with the Text tab as `tab.notes` / `"Notes"`: `step 2 of 5 (tap "Notes") failed: no element matches "Notes"`, the screen, `then call write_notes_old with from: 3 for the 3 steps left`; `tap Text`, then `from: 3` answered `ended on "Taps", … · 3 steps in 1.7 s, 2 typed texts verified · last step: typed into @e38 · verified`. The testbed logged both texts.
+- **Seen**: a saved tap keeps the element's id (D244) and finds it by the id first, so the first drift script's `"Lists"` still tapped List; a row tap saved as changing the screen twice replayed as `it changed nothing this time` though the row was logged.
+- **Left as found**: daemon stopped, Simulator deleted, `testbeds/ios/build` removed, no process of mine, `~/pd-v2/GAP` removed last.
