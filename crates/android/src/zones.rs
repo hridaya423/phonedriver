@@ -35,7 +35,11 @@ impl Zones {
         let (events, reading) = &mut *kept;
         loop {
             match events.try_recv() {
-                Ok(DeviceEvent::DisplayChanged { .. })
+                Ok(
+                    DeviceEvent::DisplayChanged { .. }
+                    | DeviceEvent::Locked(_)
+                    | DeviceEvent::WindowChanged { .. },
+                )
                 | Err(broadcast::error::TryRecvError::Lagged(_)) => *reading = None,
                 Ok(_) => {}
                 Err(_) => break,
@@ -51,9 +55,19 @@ impl Zones {
             .await
             .map(|out| parse(&out, density))
             .unwrap_or_default();
-        *reading = Some((Instant::now(), key, zones.clone()));
+        if !gestural(&key) || zones.iter().any(|z| z.h > z.w) {
+            *reading = Some((Instant::now(), key, zones.clone()));
+        }
         zones
     }
+}
+
+/// Whether the agent's reading of the settings says gesture navigation (`navigation_mode` 2), where the screen's
+/// sides are Back. A reading in that mode that lists no side area is not kept: on an emulator whose system UI had
+/// stopped answering (2026-11-30) one did, and drags went down in Back until the next reading.
+fn gestural(key: &Option<String>) -> bool {
+    key.as_deref()
+        .is_some_and(|k| k.contains(r#""navigation_mode":"2""#))
 }
 
 /// The `systemGestures` and `mandatorySystemGestures` frames of display 0 in `dumpsys window displays`, in points.
@@ -154,8 +168,30 @@ mod tests {
             rotation: 1,
         })
         .unwrap();
-        zones.get(gestures, read(), 2.625).await;
+        zones.get(gestures.clone(), read(), 2.625).await;
         assert_eq!(reads.load(Ordering::Relaxed), 3, "a rotation is read again");
+        tx.send(DeviceEvent::Locked(true)).unwrap();
+        zones.get(gestures.clone(), read(), 2.625).await;
+        assert_eq!(reads.load(Ordering::Relaxed), 4, "a lock is read again");
+        tx.send(DeviceEvent::Locked(false)).unwrap();
+        let top_only = "  Display: mDisplayId=0\n        InsetsSource id=1 type=mandatorySystemGestures frame=[0,0][1080,174] visible=true\n";
+        assert_eq!(
+            zones
+                .get(
+                    gestures.clone(),
+                    async { Some(top_only.to_string()) },
+                    2.625
+                )
+                .await
+                .len(),
+            1
+        );
+        zones.get(gestures, read(), 2.625).await;
+        assert_eq!(
+            reads.load(Ordering::Relaxed),
+            5,
+            "gesture navigation with no Back area is not kept"
+        );
     }
 
     #[test]

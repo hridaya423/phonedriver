@@ -1500,12 +1500,14 @@ impl Actor {
     /// `area` less the system's gesture areas along `direction` (decision D264), so a drag phonedriver computes
     /// inside an element goes down where the app gets it; an error when no drag fits.
     pub(super) async fn drag_room(
-        &self,
+        &mut self,
         area: Rect,
         direction: Direction,
         margin: f32,
     ) -> Result<Rect, Error> {
+        let t = Instant::now();
         let zones = self.device()?.gesture_zones().await;
+        self.lap("zones", t);
         gesture::clear_of(area, direction, &zones, margin).ok_or(Error::Unsupported {
             op: Op::Gesture,
             reason: "the system's gesture area covers it: a drag that went down there would be Back, Home or the notification shade",
