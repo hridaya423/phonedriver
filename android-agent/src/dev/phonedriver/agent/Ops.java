@@ -51,6 +51,8 @@ final class Ops {
                 return DeviceState.state();
             case "power":
                 return DeviceState.power();
+            case "navigation":
+                return DeviceState.navigation();
             case "shell":
                 return Shell.run(q.getString("command"), q.optLong("timeout_ms", 30000));
             case "sync_frame":

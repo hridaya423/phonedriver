@@ -73,6 +73,20 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     }
 
     @Override
+    public boolean dispatchTouchEvent(android.view.MotionEvent e) {
+        int a = e.getActionMasked();
+        if (current != null && current.startsWith("edge")
+                && (a == android.view.MotionEvent.ACTION_DOWN || a == android.view.MotionEvent.ACTION_UP
+                        || a == android.view.MotionEvent.ACTION_CANCEL)) {
+            String what = a == android.view.MotionEvent.ACTION_DOWN ? "down"
+                    : a == android.view.MotionEvent.ACTION_UP ? "up" : "cancel";
+            Events.emit(Events.put(Events.put(Events.put(Events.event("touch"), "a", what),
+                    "x", Math.round(e.getRawX())), "y", Math.round(e.getRawY())));
+        }
+        return super.dispatchTouchEvent(e);
+    }
+
+    @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         notifyFrom(intent);

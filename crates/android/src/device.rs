@@ -357,6 +357,11 @@ impl Device for AndroidDevice {
         if self.hidden_display.is_some() {
             return Vec::new();
         }
+        let key = self
+            .simple(Op::Gesture, json!({"op": "navigation"}))
+            .await
+            .ok()
+            .map(|v| v.to_string());
         let read = async {
             let out = self
                 .adb
@@ -365,7 +370,7 @@ impl Device for AndroidDevice {
                 .ok()?;
             Some(out.stdout_text())
         };
-        self.zones.get(read, self.density).await
+        self.zones.get(key, read, self.density).await
     }
 
     async fn gesture(&self, g: Gesture) -> Result<()> {

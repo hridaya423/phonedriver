@@ -7,11 +7,12 @@ use phonedriver_core::device::DeviceEvent;
 use phonedriver_core::geometry::Rect;
 use tokio::sync::{Mutex, broadcast};
 
-/// How long a reading is kept. A rotation ends it at once (`DisplayChanged`); the navigation mode and the Back
-/// sensitivity setting change without an event, so a change to either is seen within this long.
+/// How long a reading is kept. A rotation ends it at once (`DisplayChanged`), and so does a change of the settings
+/// the caller passes as `key` (the navigation mode and the Back sensitivity, read through the agent before each
+/// drag); anything else that moves the areas is seen within this long.
 const KEEP: Duration = Duration::from_secs(60);
 
-type Reading = Option<(Instant, Vec<Rect>)>;
+type Reading = Option<(Instant, Option<String>, Vec<Rect>)>;
 
 pub struct Zones {
     kept: Mutex<(broadcast::Receiver<DeviceEvent>, Reading)>,
@@ -24,8 +25,9 @@ impl Zones {
         }
     }
 
-    /// The kept reading, or `dumpsys` as `read` gives it, parsed. A failed read is no areas, as before D264.
-    pub async fn get<F>(&self, read: F, density: f32) -> Vec<Rect>
+    /// The kept reading while `key` is what it was read with, or `dumpsys` as `read` gives it, parsed. A failed read
+    /// is no areas, as before D264.
+    pub async fn get<F>(&self, key: Option<String>, read: F, density: f32) -> Vec<Rect>
     where
         F: Future<Output = Option<String>>,
     {
@@ -39,8 +41,9 @@ impl Zones {
                 Err(_) => break,
             }
         }
-        if let Some((at, zones)) = reading
+        if let Some((at, kept, zones)) = reading
             && at.elapsed() < KEEP
+            && *kept == key
         {
             return zones.clone();
         }
@@ -48,7 +51,7 @@ impl Zones {
             .await
             .map(|out| parse(&out, density))
             .unwrap_or_default();
-        *reading = Some((Instant::now(), zones.clone()));
+        *reading = Some((Instant::now(), key, zones.clone()));
         zones
     }
 }
@@ -118,6 +121,42 @@ mod tests {
   Display: mDisplayId=2
         InsetsSource id=1 type=systemGestures frame=[0,0][50,500] visible=true flags= sideHint=LEFT
 ";
+
+    #[tokio::test]
+    async fn a_reading_is_kept_until_the_navigation_settings_change_or_the_screen_turns() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let (tx, rx) = broadcast::channel(4);
+        let zones = Zones::new(rx);
+        let reads = AtomicUsize::new(0);
+        let read = || async {
+            reads.fetch_add(1, Ordering::Relaxed);
+            Some(GESTURES.to_string())
+        };
+        let gestures = Some(r#"{"navigation_mode":"2"}"#.to_string());
+        assert_eq!(zones.get(gestures.clone(), read(), 2.625).await.len(), 4);
+        assert_eq!(zones.get(gestures.clone(), read(), 2.625).await.len(), 4);
+        assert_eq!(reads.load(Ordering::Relaxed), 1);
+        let three = Some(r#"{"navigation_mode":"0"}"#.to_string());
+        assert!(
+            zones
+                .get(three, async { Some(String::new()) }, 2.625)
+                .await
+                .is_empty()
+        );
+        assert_eq!(zones.get(gestures.clone(), read(), 2.625).await.len(), 4);
+        assert_eq!(
+            reads.load(Ordering::Relaxed),
+            2,
+            "a changed mode is read again"
+        );
+        tx.send(DeviceEvent::DisplayChanged {
+            screen: phonedriver_core::geometry::Size { w: 923.0, h: 411.0 },
+            rotation: 1,
+        })
+        .unwrap();
+        zones.get(gestures, read(), 2.625).await;
+        assert_eq!(reads.load(Ordering::Relaxed), 3, "a rotation is read again");
+    }
 
     #[test]
     fn the_back_home_and_shade_areas_of_the_default_display_are_read_in_points() {
