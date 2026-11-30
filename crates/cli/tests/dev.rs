@@ -432,20 +432,7 @@ async fn dev_with_a_build_command_builds_on_each_change_and_prints_a_failed_buil
     let at = folder.path().to_path_buf();
     std::fs::remove_file(at.join("app.apk")).unwrap();
     let script = build_script(&at);
-    let mut c = phonedriver(&at, &home, &socket);
-    c.args(["dev", "app.apk", "--path", "checkout", "--"])
-        .arg(&script)
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::inherit());
-    let mut child = c.spawn().unwrap();
-    let out = std::io::BufReader::new(child.stdout.take().unwrap());
-    let (tx, lines) = mpsc::channel();
-    std::thread::spawn(move || {
-        for line in out.lines().map_while(Result::ok) {
-            let _ = tx.send(line);
-        }
-    });
-    let dev = Watching { child, lines };
+    let dev = dev_building(&at, &home, &socket, &script, &[]);
 
     let first = tokio::task::block_in_place(|| dev.until("replayed checkout"));
     let line = first
@@ -634,4 +621,372 @@ async fn dev_watching_starts_with_the_screens_header_after_an_earlier_round() {
         "{first:#?}"
     );
     assert_eq!(first.len(), at + 2, "{first:#?}");
+}
+
+/// A build script that reads `src/version.txt` when it starts, marks itself running with `building`, waits while a
+/// file `hold` exists, writes the file `WRITES` names when that is set, a file of a new name in `gen` when `FRESH`
+/// is, then copies what it read to `app.apk`, or fails as `build_script` does when it read `broken`. With
+/// `HIDE_GIT`, its first run ends by moving `.git` away, so the next listings fail until the test puts it back. The
+/// marker and the hold let a test save during the build without timing it.
+fn held_build_script(folder: &Path) -> PathBuf {
+    std::fs::create_dir_all(folder.join("src")).unwrap();
+    std::fs::create_dir_all(folder.join("gen")).unwrap();
+    std::fs::write(folder.join("src/version.txt"), "1").unwrap();
+    std::fs::write(
+        folder.join(".gitignore"),
+        "app.apk\nseen.txt\nbuilding\nhold\nhid\ngit-away\n",
+    )
+    .unwrap();
+    let git = std::process::Command::new("git")
+        .args(["init", "-q"])
+        .current_dir(folder)
+        .status()
+        .unwrap();
+    assert!(git.success());
+    if cfg!(windows) {
+        let script = folder.join("build.bat");
+        std::fs::write(
+            &script,
+            "@echo off\r\ncopy /y src\\version.txt seen.txt >nul\r\necho.>building\r\n:wait\r\nif exist hold (ping -n 2 127.0.0.1 >nul & goto wait)\r\ndel building\r\nif defined WRITES >%WRITES% echo %RANDOM% %TIME%\r\nif defined FRESH >gen\\out-%RANDOM%%RANDOM%.txt echo x\r\nfindstr /c:broken seen.txt >nul && (echo compiling Cart.kt & echo error: Cart.kt:88: unresolved reference: total 1>&2 & exit /b 1)\r\ncopy /y seen.txt app.apk >nul\r\nif defined HIDE_GIT if not exist hid (echo.>hid & attrib -h .git & ren .git git-away)\r\n",
+        )
+        .unwrap();
+        script
+    } else {
+        let script = folder.join("build.sh");
+        std::fs::write(
+            &script,
+            "#!/bin/sh\ncp src/version.txt seen.txt\n: > building\nwhile [ -e hold ]; do sleep 0.1; done\nrm -f building\nif [ -n \"$WRITES\" ]; then echo $$ > \"$WRITES\"; fi\nif [ -n \"$FRESH\" ]; then echo $$ > \"gen/out-$$.txt\"; fi\nif grep -q broken seen.txt; then echo compiling Cart.kt; echo 'error: Cart.kt:88: unresolved reference: total' >&2; exit 1; fi\ncp seen.txt app.apk\nif [ -n \"$HIDE_GIT\" ] && [ ! -e hid ]; then : > hid; mv .git git-away; fi\n",
+        )
+        .unwrap();
+        #[cfg(unix)]
+        {
+            let mut perms = std::fs::metadata(&script).unwrap().permissions();
+            std::os::unix::fs::PermissionsExt::set_mode(&mut perms, 0o755);
+            std::fs::set_permissions(&script, perms).unwrap();
+        }
+        script
+    }
+}
+
+/// `dev` with `script` as its build and `env` in its environment, its lines read as they come.
+fn dev_building(
+    at: &Path,
+    home: &tempfile::TempDir,
+    socket: &Path,
+    script: &Path,
+    env: &[(&str, &str)],
+) -> Watching {
+    let mut c = phonedriver(at, home, socket);
+    c.args(["dev", "app.apk", "--path", "checkout", "--"])
+        .arg(script)
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::inherit());
+    c.envs(env.iter().copied());
+    let mut child = c.spawn().unwrap();
+    let out = std::io::BufReader::new(child.stdout.take().unwrap());
+    let (tx, lines) = mpsc::channel();
+    std::thread::spawn(move || {
+        for line in out.lines().map_while(Result::ok) {
+            let _ = tx.send(line);
+        }
+    });
+    Watching { child, lines }
+}
+
+/// Waits, for at most a minute, until `path` exists.
+fn appears(path: &Path) {
+    let started = Instant::now();
+    while !path.exists() {
+        assert!(
+            started.elapsed() < Duration::from_secs(60),
+            "no {} in 60 s",
+            path.display()
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// How many rounds the lines report, built or failed.
+fn rounds(seen: &[String]) -> usize {
+    seen.iter()
+        .filter(|l| l.contains("replayed checkout") || l.contains("build failed"))
+        .count()
+}
+
+impl Watching {
+    /// Reads lines into `seen` until it reports `n` rounds, for at most a minute.
+    fn rounds(&self, seen: &mut Vec<String>, n: usize) {
+        let started = Instant::now();
+        while rounds(seen) < n {
+            assert!(
+                started.elapsed() < Duration::from_secs(60),
+                "{n} rounds not reported in 60 s: {seen:#?}"
+            );
+            if let Ok(line) = self.lines.recv_timeout(Duration::from_millis(100)) {
+                seen.push(line);
+            }
+        }
+    }
+
+    /// Reads lines into `seen` until one holds `wanted`, for at most a minute.
+    fn line(&self, seen: &mut Vec<String>, wanted: &str) {
+        let started = Instant::now();
+        while !seen.iter().any(|l| l.contains(wanted)) {
+            assert!(
+                started.elapsed() < Duration::from_secs(60),
+                "no line with {wanted:?} in 60 s: {seen:#?}"
+            );
+            if let Ok(line) = self.lines.recv_timeout(Duration::from_millis(100)) {
+                seen.push(line);
+            }
+        }
+    }
+
+    /// Reads lines into `seen` for `how_long`.
+    fn quiet(&self, seen: &mut Vec<String>, how_long: Duration) {
+        let started = Instant::now();
+        while started.elapsed() < how_long {
+            if let Ok(line) = self.lines.recv_timeout(Duration::from_millis(100)) {
+                seen.push(line);
+            }
+        }
+    }
+}
+
+/// Decision D311: a file saved while the build runs is built in one more round when this one ends, with no further
+/// save. Before, the listing taken after the round already held the save, and nothing was built until the next.
+#[tokio::test(flavor = "multi_thread")]
+async fn dev_builds_again_a_file_saved_while_its_build_ran() {
+    let shop = shop();
+    let (home, socket) = served(shop.fake.clone()).await;
+    let folder = project();
+    let at = folder.path().to_path_buf();
+    std::fs::remove_file(at.join("app.apk")).unwrap();
+    let script = held_build_script(&at);
+    std::fs::write(at.join("hold"), "").unwrap();
+    let dev = dev_building(&at, &home, &socket, &script, &[]);
+    tokio::task::block_in_place(|| appears(&at.join("building")));
+    std::fs::write(at.join("src/version.txt"), "2").unwrap();
+    std::fs::remove_file(at.join("hold")).unwrap();
+    let mut seen = Vec::new();
+    tokio::task::block_in_place(|| dev.rounds(&mut seen, 2));
+    assert_eq!(installs(&shop.fake), 2, "{seen:#?}");
+    assert_eq!(
+        std::fs::read_to_string(at.join("app.apk")).unwrap().trim(),
+        "2"
+    );
+}
+
+/// Two saves during one round start exactly one more round.
+#[tokio::test(flavor = "multi_thread")]
+async fn dev_builds_two_saves_made_during_one_round_once_more() {
+    let shop = shop();
+    let (home, socket) = served(shop.fake.clone()).await;
+    let folder = project();
+    let at = folder.path().to_path_buf();
+    std::fs::remove_file(at.join("app.apk")).unwrap();
+    let script = held_build_script(&at);
+    std::fs::write(at.join("hold"), "").unwrap();
+    let dev = dev_building(&at, &home, &socket, &script, &[]);
+    tokio::task::block_in_place(|| appears(&at.join("building")));
+    std::fs::write(at.join("src/version.txt"), "2").unwrap();
+    std::fs::write(at.join("src/other.txt"), "a").unwrap();
+    std::fs::write(at.join("src/version.txt"), "3").unwrap();
+    std::fs::remove_file(at.join("hold")).unwrap();
+    let mut seen = Vec::new();
+    tokio::task::block_in_place(|| {
+        dev.rounds(&mut seen, 2);
+        dev.quiet(&mut seen, Duration::from_secs(5));
+    });
+    assert_eq!(rounds(&seen), 2, "{seen:#?}");
+    assert_eq!(installs(&shop.fake), 2);
+    assert_eq!(
+        std::fs::read_to_string(at.join("app.apk")).unwrap().trim(),
+        "3"
+    );
+}
+
+/// A build that writes a file git lists, tracked (`add`) or not, does not build again and again: its second round
+/// names the file, and the rounds stop at two. A person's save is still built once.
+async fn a_build_that_writes_a_listed_file_stops(add: bool) {
+    let shop = shop();
+    let (home, socket) = served(shop.fake.clone()).await;
+    let folder = project();
+    let at = folder.path().to_path_buf();
+    std::fs::remove_file(at.join("app.apk")).unwrap();
+    let script = held_build_script(&at);
+    let stamp = if cfg!(windows) {
+        "gen\\stamp.txt"
+    } else {
+        "gen/stamp.txt"
+    };
+    if add {
+        std::fs::write(at.join("gen/stamp.txt"), "0").unwrap();
+        let git = std::process::Command::new("git")
+            .args(["add", "gen/stamp.txt"])
+            .current_dir(&at)
+            .status()
+            .unwrap();
+        assert!(git.success());
+    }
+    let dev = dev_building(&at, &home, &socket, &script, &[("WRITES", stamp)]);
+    let mut seen = Vec::new();
+    tokio::task::block_in_place(|| {
+        dev.line(&mut seen, "build writes gen/stamp.txt: not watched");
+        dev.quiet(&mut seen, Duration::from_secs(5));
+    });
+    assert_eq!(rounds(&seen), 2, "{seen:#?}");
+    std::fs::write(at.join("src/version.txt"), "2").unwrap();
+    tokio::task::block_in_place(|| {
+        dev.rounds(&mut seen, 3);
+        dev.quiet(&mut seen, Duration::from_secs(5));
+    });
+    assert_eq!(rounds(&seen), 3, "{seen:#?}");
+    assert_eq!(installs(&shop.fake), 3);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn dev_with_a_build_that_writes_a_tracked_file_stops_after_one_more_round() {
+    a_build_that_writes_a_listed_file_stops(true).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn dev_with_a_build_that_writes_an_untracked_file_stops_after_one_more_round() {
+    a_build_that_writes_a_listed_file_stops(false).await;
+}
+
+/// A save made while a build fails starts the next round too.
+#[tokio::test(flavor = "multi_thread")]
+async fn dev_builds_a_file_saved_while_a_failing_build_ran() {
+    let shop = shop();
+    let (home, socket) = served(shop.fake.clone()).await;
+    let folder = project();
+    let at = folder.path().to_path_buf();
+    std::fs::remove_file(at.join("app.apk")).unwrap();
+    let script = held_build_script(&at);
+    let dev = dev_building(&at, &home, &socket, &script, &[]);
+    let mut seen = Vec::new();
+    tokio::task::block_in_place(|| dev.rounds(&mut seen, 1));
+    std::fs::write(at.join("hold"), "").unwrap();
+    std::fs::write(at.join("src/version.txt"), "broken").unwrap();
+    tokio::task::block_in_place(|| appears(&at.join("building")));
+    std::fs::write(at.join("src/version.txt"), "3").unwrap();
+    std::fs::remove_file(at.join("hold")).unwrap();
+    tokio::task::block_in_place(|| dev.rounds(&mut seen, 3));
+    assert!(seen.iter().any(|l| l.contains("build failed")), "{seen:#?}");
+    let last = seen
+        .iter()
+        .rev()
+        .find(|l| l.contains("replayed checkout") || l.contains("build failed"));
+    assert!(last.unwrap().contains("replayed checkout"), "{seen:#?}");
+    assert_eq!(installs(&shop.fake), 2, "{seen:#?}");
+    assert_eq!(
+        std::fs::read_to_string(at.join("app.apk")).unwrap().trim(),
+        "3"
+    );
+}
+
+/// Decision D311: a build that writes a listed file of a new name on every run is not learned, and would build for
+/// ever with nobody saving. Three rounds in a row started by files that changed while a round ran, the next such
+/// round is not started: a line names the files and `dev` waits for a save. A save starts rounds again, as many.
+#[tokio::test(flavor = "multi_thread")]
+async fn dev_with_a_build_that_writes_a_new_file_each_time_waits_after_three_rounds_in_a_row() {
+    let shop = shop();
+    let (home, socket) = served(shop.fake.clone()).await;
+    let folder = project();
+    let at = folder.path().to_path_buf();
+    std::fs::remove_file(at.join("app.apk")).unwrap();
+    let script = held_build_script(&at);
+    let dev = dev_building(&at, &home, &socket, &script, &[("FRESH", "1")]);
+    let waiting = "rounds keep starting from files changed while they ran (gen/out-";
+    let mut seen = Vec::new();
+    tokio::task::block_in_place(|| {
+        dev.line(&mut seen, waiting);
+        dev.quiet(&mut seen, Duration::from_secs(5));
+    });
+    assert_eq!(rounds(&seen), 4, "{seen:#?}");
+    std::fs::write(at.join("src/version.txt"), "2").unwrap();
+    tokio::task::block_in_place(|| {
+        dev.rounds(&mut seen, 8);
+        dev.quiet(&mut seen, Duration::from_secs(5));
+    });
+    assert_eq!(rounds(&seen), 8, "{seen:#?}");
+    assert_eq!(seen.iter().filter(|l| l.contains(waiting)).count(), 2);
+    assert_eq!(installs(&shop.fake), 8);
+}
+
+/// The same for a file written after the build's process exits, by something it left running, while the round
+/// installs and replays: here the test writes it at each install.
+#[tokio::test(flavor = "multi_thread")]
+async fn dev_with_a_file_written_after_each_build_ends_waits_after_three_rounds_in_a_row() {
+    let shop = shop();
+    let (home, socket) = served(shop.fake.clone()).await;
+    let folder = project();
+    let at = folder.path().to_path_buf();
+    std::fs::remove_file(at.join("app.apk")).unwrap();
+    let script = held_build_script(&at);
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let writer = {
+        let (fake, stop, later) = (shop.fake.clone(), stop.clone(), at.join("gen/later.txt"));
+        std::thread::spawn(move || {
+            let mut done = 0;
+            while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                let now = installs(&fake);
+                if now > done {
+                    done = now;
+                    std::fs::write(&later, now.to_string()).unwrap();
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        })
+    };
+    let dev = dev_building(&at, &home, &socket, &script, &[]);
+    let mut seen = Vec::new();
+    tokio::task::block_in_place(|| {
+        dev.line(
+            &mut seen,
+            "rounds keep starting from files changed while they ran (gen/later.txt)",
+        );
+        dev.quiet(&mut seen, Duration::from_secs(5));
+    });
+    stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    writer.join().unwrap();
+    assert_eq!(rounds(&seen), 4, "{seen:#?}");
+    assert_eq!(installs(&shop.fake), 4);
+}
+
+/// A listing that fails (here `.git` is moved away when the first build ends) is not read as every file gone: the
+/// last good listing stands, and nothing starts a round until a file changes.
+#[tokio::test(flavor = "multi_thread")]
+async fn dev_takes_a_listing_that_fails_as_no_change() {
+    let shop = shop();
+    let (home, socket) = served(shop.fake.clone()).await;
+    let folder = project();
+    let at = folder.path().to_path_buf();
+    std::fs::remove_file(at.join("app.apk")).unwrap();
+    let script = held_build_script(&at);
+    let above = at.parent().unwrap().to_string_lossy().to_string();
+    let dev = dev_building(
+        &at,
+        &home,
+        &socket,
+        &script,
+        &[("HIDE_GIT", "1"), ("GIT_CEILING_DIRECTORIES", &above)],
+    );
+    let mut seen = Vec::new();
+    tokio::task::block_in_place(|| dev.rounds(&mut seen, 1));
+    assert!(at.join("git-away").exists());
+    std::fs::rename(at.join("git-away"), at.join(".git")).unwrap();
+    tokio::task::block_in_place(|| dev.quiet(&mut seen, Duration::from_secs(5)));
+    assert_eq!(rounds(&seen), 1, "{seen:#?}");
+    std::fs::write(at.join("src/version.txt"), "2").unwrap();
+    tokio::task::block_in_place(|| {
+        dev.rounds(&mut seen, 2);
+        dev.quiet(&mut seen, Duration::from_secs(3));
+    });
+    assert_eq!(rounds(&seen), 2, "{seen:#?}");
+    assert_eq!(
+        std::fs::read_to_string(at.join("app.apk")).unwrap().trim(),
+        "2"
+    );
 }
