@@ -1232,13 +1232,18 @@ impl Actor {
                     mode: Some(mode_name(mode)),
                     submitted: submit,
                 };
-                let rekey = !chosen
-                    && !secure
-                    && !submit
-                    && replace
-                    && !text.is_empty()
+                let again = !chosen && !secure && !submit && replace && !text.is_empty();
+                let rekey = again
                     && field_ref.is_some_and(|r| s.last.as_ref().is_some_and(|l| l.in_web_view(r)));
-                let keys = rekey.then(|| text.clone());
+                // Observed in a Flutter app on the API 37 emulator (D273): a paste into a `TextField` left it empty 4
+                // of 4 times, and setting the text landed and read back. Flutter offers setting a field's text only
+                // once the field has focus, so the field is judged as the reply read it.
+                let retry = if rekey {
+                    Some((TextInput::Keystrokes(text.clone()), TypeMode::Keys))
+                } else {
+                    (again && mode == TypeMode::Paste && can_set)
+                        .then(|| (TextInput::SetValue(text.clone()), TypeMode::Set))
+                };
                 let cfg = if submit || p.expect_change_ms.is_some() {
                     cfg
                 } else {
@@ -1268,27 +1273,35 @@ impl Actor {
                 {
                     first.summary.push_str(KEYBOARD_STAYED);
                 }
-                let Some(keys) = keys.filter(|_| {
-                    first.verified == Some(false) && field_empty(s.last.as_ref(), field_ref)
+                let Some((input, mode)) = retry.filter(|(_, mode)| {
+                    first.verified == Some(false)
+                        && field_empty(s.last.as_ref(), field_ref)
+                        && (*mode == TypeMode::Keys || takes_text(s.last.as_ref(), field_ref))
                 }) else {
                     return Ok(first);
                 };
                 let started = self.begin_action();
-                device.text(TextInput::Keystrokes(keys)).await?;
+                device.text(input).await?;
                 let verify = Verify {
-                    mode: Some("keys"),
+                    mode: Some(mode_name(mode)),
                     ..verify
                 };
-                self.finish(
-                    s,
-                    p.settle,
-                    cfg,
-                    started,
-                    summary,
-                    Some("keys"),
-                    Some(verify),
-                )
-                .await
+                let again = self
+                    .finish(
+                        s,
+                        p.settle,
+                        cfg,
+                        started,
+                        summary,
+                        Some(mode_name(mode)),
+                        Some(verify),
+                    )
+                    .await?;
+                Ok(if mode == TypeMode::Set && again.verified != Some(true) {
+                    first
+                } else {
+                    again
+                })
             }
         }
     }

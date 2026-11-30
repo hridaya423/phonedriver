@@ -4218,3 +4218,13 @@ Amends D238 and D240.
 **Evidence.** `render::tests::a_flutter_semantics_identifier_on_a_wrapper_names_the_control_inside_it`, on a tree captured from the Flutter testbed (`flutter_taps.json`), failed first (no `button #icon_star` line) and passes. Every captured Android and iOS golden is unchanged (`phonedriver-core`: 308 passed). On the emulator `tap '#b1'` to `#b4` and `#icon_star` each landed 20 of 20 in the app's log, where they had landed 0 of 20; the native testbed's `tap '#b1'` landed 5 of 5.
 
 **Limits.** A wrapper with other children, or bounds that differ by a pixel, lends nothing. A Flutter `Key` alone is never seen: only `Semantics(identifier:)` reaches the accessibility tree.
+
+## D273. A paste that left a field empty is followed by setting the text, when the field offers it (2026-11-30)
+
+**Question.** A Flutter `TextField` ignored the paste `type` sends by default: 4 of 4 times the app logged no text and the reply said `NOT verified: @e14 shows no text`. `--mode keys` and `--mode set` both landed. Flutter offers to set a field's text only while the field has focus, so the field before the tap did not say it could.
+
+**Choice.** When `type` was given no `--mode`, replaces the field's text, is not secret and does not submit, and the paste left the field empty, the text is set, as a web field that refuses a paste already gets its keys one by one. The field is judged as the reply read it, after the tap gave it focus. If setting does not verify either, the reply is the paste's, unchanged.
+
+**Evidence.** `daemon::a_native_field_that_ignores_a_paste_gets_the_text_set` failed first (`verified: false`, `via: paste`) and passes; `daemon:: set:: pickers:: secret_property::` 314 passed; `secret_property::` with 3,000 cases 3 passed and break B1 still failed it. On the emulator `type Ada --into Name` in the Flutter app answered `verified` and the app logged `{"ev":"text","field":"name","value":"Ada"}`; the native testbed's field still answered `verified` with `via: paste` and no second input.
+
+**Limits.** `--append`, `--submit` and `--secret` are not retried: a Flutter password field offers no way to set it and got no text. A field that shows no text whatever it holds is set once more, to the same text.
