@@ -6,8 +6,9 @@
 // The device is looked up in the set at $SIMIO_DEVICE_SET when it is set, otherwise in the default set.
 //
 // It prints {"ok":true,...} once it holds the device, or {"ok":false,"error":...} and exits. In touch mode the
-// first reply also says whether the accessibility translator answers ("axp":true, or false and "why"), and the
-// screen's size in points and its scale.
+// first reply also says whether the accessibility translator answers ("axp":true, or false and "why"), the
+// screen's size in points and its scale, and what the device type says of itself: "family" (1 iPhone, 2 iPad) and
+// "home_button" (MobileGestalt's HomeButtonType: 2 is none, a home indicator instead).
 // touch: each line on stdin is a request and gets one line of reply, carrying the request's "id" when it has one:
 //   {"op":"touch","path":[{"x":10,"y":20,"t_ms":0},...]}  one finger, in portrait points, down at the first point,
 //                                                          moved through the others at their times, up at the last.
@@ -18,6 +19,8 @@
 //                                                          "h":placeholder,"b":[x,y,w,h],"e","s","f":enabled,
 //                                                          selected, focused,"k":traits,"a":[x,y] activation point}],
 //                                                          "cut": the walk stopped at 4,000 nodes or 80 levels}
+//   {"op":"status_bar"}                                    {"bottom","items"}: where SpringBoard's status bar ends, from
+//                                                          its elements found across the top of the screen held upright
 //   {"op":"screenshot"}                                    {"w","h","png_b64"}: the screen at one pixel per point.
 // frames: a line {"w":..,"h":..,"y":"<base64>"} with the screen's luma, scaled down by averaging, each time the
 // Simulator's screen buffer is written, at most every 16 ms, and {"locked":true|false} first and whenever
@@ -338,6 +341,43 @@ static NSDictionary *PUTree(void)
     return @{@"ok": @YES, @"app": @{@"bundle_id": bundle ?: @"", @"pid": @(pid)}, @"nodes": nodes, @"cut": @(cut)};
 }
 
+// SpringBoard's status bar: the elements with the status bar trait that a hit test finds 30, 60 and 90 points in from
+// each side (where the clock and the battery sit: the clock at x 50 to 98 on an iPhone 17 Pro, 25 to 65 on an iPad
+// Pro 11-inch), row by row down the top 52 points of the screen held upright until a row below them finds none, and
+// where the lowest ends. SpringBoard's own tree, read by its pid, held them on the iPhone Simulator and not on the
+// iPad one (iOS 26.5); a hit test at the clock found it on both.
+static NSDictionary *PUStatusBar(void)
+{
+    SEL hitTest = sel_registerName("objectAtPoint:displayId:bridgeDelegateToken:");
+    if (!PUTranslator || ![PUTranslator respondsToSelector:hitTest]) {
+        return @{@"ok": @NO, @"error": @"AXPTranslator lacks -objectAtPoint:displayId:bridgeDelegateToken:"};
+    }
+    NSString *token = [NSUUID UUID].UUIDString;
+    CGFloat width = MIN(PUPixels.width, PUPixels.height) / PUScale;
+    CGFloat bottom = 0;
+    NSMutableSet *seen = [NSMutableSet set];
+    for (CGFloat y = 4; y <= 52; y += 8) {
+        NSUInteger before = seen.count;
+        BOOL row = NO;
+        for (NSInteger i = 0; i < 6; i++) {
+            CGFloat in = 30 * (i % 3 + 1);
+            CGPoint at = CGPointMake(i < 3 ? in : width - in, y);
+            id hit = ((id (*)(id, SEL, CGPoint, unsigned, id))objc_msgSend)(PUTranslator, hitTest, at, 0, token);
+            NSDictionary *a = hit ? PUAXAttributes(hit, token) : nil;
+            if (!a || !([a[@77] unsignedLongLongValue] & (1ULL << 23))) continue;
+            if (![a[@21] respondsToSelector:@selector(rectValue)]) continue;
+            row = YES;
+            CGRect f = [a[@21] rectValue];
+            NSValue *key = [NSValue valueWithRect:f];
+            if ([seen containsObject:key]) continue;
+            [seen addObject:key];
+            bottom = MAX(bottom, CGRectGetMaxY(f));
+        }
+        if (before > 0 && !row) break;
+    }
+    return @{@"ok": @YES, @"bottom": @(bottom), @"items": @(seen.count)};
+}
+
 static NSDictionary *PUPressButton(NSString *name)
 {
     int source = [name isEqual:@"home"] ? 0x0 : [name isEqual:@"lock"] ? 0x1 : -1;
@@ -517,6 +557,16 @@ int main(int argc, const char *argv[])
                                         @"screen": @{@"w": @(PUPixels.width / PUScale), @"h": @(PUPixels.height / PUScale),
                                                      @"scale": @(PUScale)}} mutableCopy];
         if (translator) ready[@"why"] = translator;
+        // valueForKey: throws for a key this CoreSimulator's device type does not have.
+        @try {
+            id family = [type valueForKey:@"productFamilyID"];
+            if ([family respondsToSelector:@selector(integerValue)]) ready[@"family"] = @([family integerValue]);
+            id caps = [type valueForKey:@"capabilities"];
+            id inner = [caps isKindOfClass:NSDictionary.class] ? caps[@"capabilities"] : nil;
+            id home = [inner isKindOfClass:NSDictionary.class] ? inner[@"HomeButtonType"] : nil;
+            if ([home respondsToSelector:@selector(integerValue)]) ready[@"home_button"] = @([home integerValue]);
+        } @catch (NSException *e) {
+        }
         PUReply(ready);
         char *line = NULL;
         size_t capacity = 0;
@@ -533,6 +583,8 @@ int main(int argc, const char *argv[])
                     answer = PUPressButton(request[@"name"]);
                 } else if ([request[@"op"] isEqual:@"tree"]) {
                     answer = PUTree();
+                } else if ([request[@"op"] isEqual:@"status_bar"]) {
+                    answer = PUStatusBar();
                 } else if ([request[@"op"] isEqual:@"screenshot"]) {
                     answer = PUScreenshot();
                 } else {

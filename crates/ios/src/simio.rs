@@ -31,6 +31,10 @@ pub struct SimIo {
     pub screen: ScreenSize,
     /// `Err` with the reason when the accessibility translator is missing a class or a selector in this system.
     pub translator: std::result::Result<(), String>,
+    /// The device type's product family (1 iPhone, 2 iPad), when it says.
+    pub family: Option<u64>,
+    /// The device type's `HomeButtonType` (2: no Home button, a home indicator instead), when it says.
+    pub home_button: Option<u64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -239,6 +243,8 @@ impl SimIo {
             sent: 0,
             screen,
             translator,
+            family: ready["family"].as_u64(),
+            home_button: ready["home_button"].as_u64(),
         })
     }
 
@@ -264,6 +270,16 @@ impl SimIo {
     /// The frontmost app's tree as the accessibility translator gives it (`simtree::translate` reads it).
     pub async fn tree(&mut self) -> Result<Value> {
         self.ask(json!({"op": "tree"})).await
+    }
+
+    /// Where SpringBoard's status bar ends, in points from the top of the screen held upright, when the accessibility
+    /// translator found any of its elements.
+    pub async fn status_bar(&mut self) -> Result<Option<f32>> {
+        let r = self.ask(json!({"op": "status_bar"})).await?;
+        Ok(r["bottom"]
+            .as_f64()
+            .filter(|b| *b > 0.0 && r["items"].as_u64().is_some_and(|n| n > 0))
+            .map(|b| b as f32))
     }
 
     /// Presses and releases the hardware button `name`: `home` or `lock`.

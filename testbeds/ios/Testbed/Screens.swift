@@ -256,3 +256,26 @@ struct LoopScreen: View {
         .padding()
     }
 }
+
+/// A tap whose only drawing is the navigation bar's title: the text that renames it draws no press (decision D283).
+struct TitleScreen: View {
+    @State private var renamed = 0
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 24) {
+                Text("Rename the title")
+                    .padding(24)
+                    .accessibilityIdentifier("title.rename")
+                    .accessibilityAddTraits(.isButton)
+                    .onTapGesture {
+                        renamed += 1
+                        Log.event("title", ["renamed": renamed])
+                    }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .navigationTitle(renamed % 2 == 0 ? "First title" : "Second title")
+            .navigationBarTitleDisplayMode(.inline)
+        }
+    }
+}

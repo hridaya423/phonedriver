@@ -186,8 +186,55 @@ pub struct IosDevice {
     events: broadcast::Sender<DeviceEvent>,
     poller: JoinHandle<()>,
     recording: tokio::sync::Mutex<Option<SimRecording>>,
-    simio: Option<tokio::sync::Mutex<SimIo>>,
+    simio: Option<Arc<tokio::sync::Mutex<SimIo>>>,
     system: tokio::sync::OnceCell<std::path::PathBuf>,
+    /// What the Simulator said of its bars so far (decision D283).
+    known: Arc<Mutex<Known>>,
+    /// The screen width the status bar was last asked for: once per width, since a Simulator that said nothing about
+    /// it once (a status bar hidden by the app) has nothing to say on the next read either.
+    asked: Mutex<Option<f32>>,
+}
+
+/// What a Simulator said of its own bars (decision D283).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Known {
+    /// The screen width SpringBoard's status bar was read at, and where the bar ends.
+    status_bar: Option<(f32, f32)>,
+    /// An iPhone whose device type says it has no Home button, so a home indicator at its bottom.
+    home_indicator: bool,
+}
+
+/// The parts of a Simulator's screen held upright that the system draws by itself, as far as the Simulator said
+/// (decisions D277, D283): SpringBoard's status bar, from the top to where its items end, when it was read at this
+/// width; and the home indicator's strip on an iPhone whose device type says it has no Home button. The strip is
+/// the 34 points measured on an iPhone 17 Pro (iOS 26.5), where the indicator drew at y 860 to 864 of 874 and apps
+/// end above 840; nothing reports it. What was not said is not a bar.
+fn bars(s: Size, known: Known) -> Vec<phonedriver_core::geometry::Rect> {
+    use phonedriver_core::geometry::Rect;
+    const HOME_INDICATOR: f32 = 34.0;
+    if s.w > s.h {
+        return Vec::new();
+    }
+    let mut bars = Vec::new();
+    if let Some((width, bottom)) = known.status_bar
+        && width == s.w
+    {
+        bars.push(Rect {
+            x: 0.0,
+            y: 0.0,
+            w: s.w,
+            h: bottom,
+        });
+    }
+    if known.home_indicator {
+        bars.push(Rect {
+            x: 0.0,
+            y: s.h - HOME_INDICATOR,
+            w: s.w,
+            h: HOME_INDICATOR,
+        });
+    }
+    bars
 }
 
 /// `xcrun simctl io <udid> recordVideo` while it runs. It finishes its file when it is interrupted, not when it
@@ -233,6 +280,7 @@ struct Parts {
     frames: Option<Frames>,
     simio_reads: bool,
     ready_wait: Duration,
+    home_indicator: bool,
 }
 
 /// While an input runs, settle polls wait: a poll between the requests of one input (the tree read and the tap of
@@ -335,6 +383,9 @@ impl IosDevice {
                 None => false,
             };
         let ready_wait = AX_TURNED_ON_WAIT;
+        let home_indicator = simio
+            .as_ref()
+            .is_some_and(|io| io.family == Some(1) && io.home_button == Some(2));
         let (runner, screen, density, os, locked) = if lazy {
             let io = simio.as_ref().expect("lazy needs simio");
             (
@@ -375,6 +426,7 @@ impl IosDevice {
             frames,
             simio_reads: lazy,
             ready_wait,
+            home_indicator,
         })
     }
 
@@ -441,6 +493,7 @@ impl IosDevice {
             frames: None,
             simio_reads: false,
             ready_wait: Duration::ZERO,
+            home_indicator: false,
         })
     }
 
@@ -459,6 +512,7 @@ impl IosDevice {
             frames,
             simio_reads,
             ready_wait,
+            home_indicator,
         } = parts;
         let runner = Arc::new(runner);
         let (events, _) = broadcast::channel(EVENT_BACKLOG);
@@ -508,8 +562,13 @@ impl IosDevice {
             events,
             poller,
             recording: tokio::sync::Mutex::new(None),
-            simio: simio.map(tokio::sync::Mutex::new),
+            simio: simio.map(|io| Arc::new(tokio::sync::Mutex::new(io))),
             system: tokio::sync::OnceCell::new(),
+            asked: Mutex::new(None),
+            known: Arc::new(Mutex::new(Known {
+                status_bar: None,
+                home_indicator,
+            })),
         })
     }
 
@@ -617,6 +676,41 @@ impl IosDevice {
                 other => return other,
             }
         }
+    }
+
+    /// Keeps where SpringBoard's status bar ends at this width, once a read says: the runner's `bar`, or simio's hit
+    /// test of the top of the screen (decision D283), which runs beside the reply instead of in it: it took about
+    /// 150 ms on an iPhone 17 Pro Simulator. A Simulator held sideways keeps none.
+    fn learn_status_bar(&self, screen: Size, from_runner: Option<f32>) {
+        if !matches!(self.host, Host::Simulator) || screen.w > screen.h {
+            return;
+        }
+        if let Some(bar) = from_runner {
+            self.known
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .status_bar = Some((screen.w, bar));
+            return;
+        }
+        let Some(simio) = self.simio.clone() else {
+            return;
+        };
+        if self
+            .asked
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .replace(screen.w)
+            == Some(screen.w)
+        {
+            return;
+        }
+        let known = self.known.clone();
+        tokio::spawn(async move {
+            if let Ok(Some(bottom)) = simio.lock().await.status_bar().await {
+                known.lock().unwrap_or_else(|e| e.into_inner()).status_bar =
+                    Some((screen.w, bottom));
+            }
+        });
     }
 
     fn hand_over(&self, why: &str) {
@@ -875,7 +969,9 @@ impl Device for IosDevice {
     async fn tree(&self) -> Result<RawTree> {
         let reply = self.snapshot(SNAPSHOT_DEPTH).await?;
         let screen = self.follow_orientation(&reply);
-        map::raw_tree(&reply, screen)
+        let tree = map::raw_tree(&reply, screen)?;
+        self.learn_status_bar(screen, tree.status_bar);
+        Ok(tree)
     }
 
     fn current_screen(&self) -> Option<Size> {
@@ -887,32 +983,15 @@ impl Device for IosDevice {
         self.activity.followed.load(Ordering::Relaxed)
     }
 
-    /// The status bar and the home indicator of a Simulator of a Face ID iPhone held upright (decision D277). On
-    /// `pd-v2-deadtaps` (iPhone 17 Pro, iOS 26.5, 402 by 874 pt) the clock drew at y 16 to 32 and the home indicator
-    /// at y 860 to 864; apps start below 62 and end above 840. Other shapes (an iPad, an iPhone with a home button,
-    /// landscape) and phones report none.
+    /// What a Simulator said of its status bar and home indicator (decisions D277, D283); a phone reports none.
     fn system_bars(&self) -> Vec<phonedriver_core::geometry::Rect> {
-        use phonedriver_core::geometry::Rect;
-        const STATUS_BAR: f32 = 60.0;
-        const HOME_INDICATOR: f32 = 34.0;
-        let s = self.screen();
-        if !matches!(self.host, Host::Simulator) || s.h < 812.0 || s.w > s.h {
+        if !matches!(self.host, Host::Simulator) {
             return Vec::new();
         }
-        vec![
-            Rect {
-                x: 0.0,
-                y: 0.0,
-                w: s.w,
-                h: STATUS_BAR,
-            },
-            Rect {
-                x: 0.0,
-                y: s.h - HOME_INDICATOR,
-                w: s.w,
-                h: HOME_INDICATOR,
-            },
-        ]
+        bars(
+            self.screen(),
+            *self.known.lock().unwrap_or_else(|e| e.into_inner()),
+        )
     }
 
     fn frames(&self) -> Option<watch::Receiver<FrameRef>> {
@@ -1561,6 +1640,65 @@ fn names_a_mac_file(url: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    mod system_bars {
+        use super::*;
+        use phonedriver_core::geometry::Rect;
+
+        fn rect(x: f32, y: f32, w: f32, h: f32) -> Rect {
+            Rect { x, y, w, h }
+        }
+
+        fn inside(bars: &[Rect], r: Rect) -> bool {
+            bars.iter().any(|bar| bar.contains(r))
+        }
+
+        /// An iPad's status bar is 24 points and its navigation bar starts under it, so the title is the app's.
+        #[test]
+        fn an_ipad_keeps_its_navigation_title_out_of_the_bars() {
+            let ipad = Size {
+                w: 820.0,
+                h: 1180.0,
+            };
+            let b = bars(
+                ipad,
+                Known {
+                    status_bar: Some((820.0, 24.0)),
+                    home_indicator: false,
+                },
+            );
+            assert!(!inside(&b, rect(300.0, 30.0, 220.0, 30.0)), "{b:?}");
+            assert!(inside(&b, rect(20.0, 4.0, 40.0, 14.0)), "{b:?}");
+            assert!(!inside(&b, rect(380.0, 1170.0, 60.0, 5.0)), "{b:?}");
+        }
+
+        /// A notch iPhone's status bar ends at 47 points, and the app's own bar starts there.
+        #[test]
+        fn a_notch_iphone_s_status_bar_ends_where_springboard_says() {
+            let iphone = Size { w: 390.0, h: 844.0 };
+            let b = bars(
+                iphone,
+                Known {
+                    status_bar: Some((390.0, 47.0)),
+                    home_indicator: true,
+                },
+            );
+            assert!(!inside(&b, rect(100.0, 50.0, 190.0, 8.0)), "{b:?}");
+            assert!(inside(&b, rect(52.0, 16.0, 44.0, 16.0)), "{b:?}");
+            assert!(inside(&b, rect(130.0, 830.0, 130.0, 5.0)), "{b:?}");
+        }
+
+        #[test]
+        fn bars_the_simulator_did_not_say_are_none() {
+            let iphone = Size { w: 402.0, h: 874.0 };
+            assert_eq!(bars(iphone, Known::default()), Vec::new());
+            let other_width = Known {
+                status_bar: Some((874.0, 24.0)),
+                home_indicator: false,
+            };
+            assert_eq!(bars(iphone, other_width), Vec::new());
+        }
+    }
 
     mod lost_runner {
         use super::*;

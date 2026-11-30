@@ -73,12 +73,19 @@ const ROWS: usize = 200;
 
 /// The frame store's part: shows a picture whose rows above `rows_pt` points changed to the tracker, then the frame.
 fn frame(fake: &FakeDevice, rows_pt: f32) {
-    let changed = Rect {
-        x: 0.0,
-        y: 0.0,
-        w: 360.0,
-        h: rows_pt,
-    };
+    frame_of(
+        fake,
+        Rect {
+            x: 0.0,
+            y: 0.0,
+            w: 360.0,
+            h: rows_pt,
+        },
+    );
+}
+
+/// A frame in which `changed` changed.
+fn frame_of(fake: &FakeDevice, changed: Rect) {
     let cells = Cells::of_rect(COLS, ROWS, 4.0, changed);
     let level = SEQ.with(|n| (n.get() * 40 % 200) as u8);
     let tracker = fake.tracker().unwrap();
@@ -377,6 +384,54 @@ async fn a_tap_in_the_status_bar_counts_what_it_draws_there() {
         .await
         .unwrap();
     assert_eq!(r["changed"], true, "{r}");
+}
+
+/// A tap whose only drawing is a navigation title at y 32 to 56, with `bars` as the device's.
+async fn title_tap(bars: Vec<Rect>) -> Value {
+    let fake = Arc::new(
+        FakeDevice::new(vec![screen("Home")])
+            .with_motion()
+            .with_id("sim:IPAD")
+            .with_system_bars(bars),
+    );
+    let home = tempfile::tempdir().unwrap();
+    let d = Daemon::new(
+        Arc::new(OneDevice(fake.clone())),
+        Config {
+            home: home.path().to_path_buf(),
+        },
+    );
+    started(&d, &fake).await;
+    let title = fake.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(80)).await;
+        title.set_tree(screen("Renamed"));
+        frame_of(
+            &title,
+            Rect {
+                x: 100.0,
+                y: 32.0,
+                w: 160.0,
+                h: 24.0,
+            },
+        );
+    });
+    tap(&d, "B1").await
+}
+
+/// An iPad's status bar is 24 points and its navigation bar starts under it: a tap that changes only the title is
+/// the app's answer, drawn and credited (decision D283).
+#[tokio::test(start_paused = true)]
+async fn a_tap_that_changes_only_a_title_under_an_ipad_s_status_bar_is_credited() {
+    let ipad = Rect {
+        x: 0.0,
+        y: 0.0,
+        w: 360.0,
+        h: 24.0,
+    };
+    let r = title_tap(vec![ipad]).await;
+    assert_eq!(r["changed"], true, "{r}");
+    assert!(r.get("nochange").is_none(), "{r}");
 }
 
 fn web_screen(readable: bool) -> RawTree {

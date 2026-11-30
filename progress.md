@@ -5474,3 +5474,11 @@ One sitting on the mini, load 1.7 to 4.0, no other `cargo` or `rustc` at any ste
 - **`device_live`**: 23 passed.
 - **Whole run** (mini): 1747 passed, 0 failed (273, 936 with 80 ignored, 307, 7, 219, 5 with 33 ignored); clippy exit 0; fmt clean. On win-pc: 1711 passed, 0 failed, clippy exit 0. Commits 203d20a0 and 8267be46 each `cargo check --all-targets` clean on their own (win-pc).
 - **Tool list**: no MCP, tool, schema or wire file changed since cec19c3f.
+
+## 2026-11-30: `deadtaps` round 7, item 1: a Simulator's bars are what it says of itself (D283)
+
+- **Found**: SpringBoard's status bar items carry the trait 1 << 23; read by its pid they were on the iPhone 17 Pro Simulator and not on the iPad Pro 11-inch (M5) one; the translator's hit test finds the clock on both. The device type says `productFamilyID` and `HomeButtonType`.
+- **Changed**: simio's first reply carries `family` and `home_button`; its `status_bar` op hit-tests 30, 60, 90 pt in from each side down the top 52 pt; `IosDevice` learns it beside the first read, once per width (or from the runner's `bar`), and adds the 34 pt home indicator strip only on an iPhone without a Home button. Testbed: the `title` screen.
+- **Red → green** (win-pc): the three `system_bars::` tests failed against D277's height test and pass; `deadtaps::a_tap_that_changes_only_a_title_under_an_ipad_s_status_bar_is_credited` passes. Not shown on the fake: with D277's 60 pt band the same tap is still credited, because the settle's tree read sees the new title; the band throws away only drawing that never reaches the tree.
+- **Live** (mini, `final-r7.sh`, load 1.9 to 3.7, no other build): iPhone dropped 3 × 20, 0 crediting, hint at tap 3; clock changed mid dropped tap 0 of 10 (a no-bars control 9 of 10); sheets 0 missed of 10 each; loop 40 of 40; healthy 52 of 52. iPad: title tap 10 of 10 credited with the new title; clock mid dropped tap 0 of 10 (7 of 10 with the pid read); dropped run 1 of 20, tap 5 right after the script launched Settings.
+- **Cost**: the first read 595 → 593 ms on a native screen (interleaved, 20 each); the scan took 300 ms inside the reply with twelve columns, so it runs beside it with six.
