@@ -251,6 +251,8 @@ impl SimIo {
     /// Sends a request and reads the reply that carries its id. A caller that gave up on an earlier request (its
     /// future was dropped after the write) left that reply in the pipe, and it is read past here.
     async fn ask(&mut self, mut request: Value) -> Result<Value> {
+        let began = std::time::Instant::now();
+        let op = request["op"].as_str().unwrap_or_default().to_string();
         self.sent += 1;
         request["id"] = self.sent.into();
         let mut line = request.to_string();
@@ -262,6 +264,10 @@ impl SimIo {
         loop {
             let reply = next_reply(&mut self.stdout).await?;
             if reply["id"] == self.sent {
+                crate::rax::log(format_args!(
+                    "simio {op} {} ms",
+                    began.elapsed().as_millis()
+                ));
                 return answered(reply);
             }
         }

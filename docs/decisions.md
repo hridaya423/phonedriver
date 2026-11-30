@@ -4536,3 +4536,58 @@ Live, emulator-5558, the traced build of this change against the traced build be
 **Evidence.** `--test all replay::what_why_writes_names_no_device_id_and_no_folder_of_this_computer`: a fake listed as `android:SERIALq7w3x9`, a launch, a tap, a `record start` with no file and a `record stop` that fails, then `why -o <OUTFOLDERk2v8>/run.html` and `why --text`. Before: `Device: Fake, FakeOS 1 · android:SERIALq7w3x9` and `To see it again: phonedriver replay /var/folders/…/OUTFOLDERk2v8/text.steps`. After: the id, the bare serial, the output folder and the daemon's home are in none of the page, the text block or the steps file, and the terminal line names `run.steps`.
 
 **Limits.** The masks are string replacements of what this computer knows: a serial under 4 characters, a folder reached through a link, or another computer's name quoted by a phonedriver older than 0.1.7 (`DeviceDriven`'s `host`, read from the owner file on the phone) are not caught. What the app put on the screen, and what a person typed in a call's words, stay as they were, since they are the report.
+
+## D285. Where a call's time goes on a Simulator, measured from the daemon's own trace (2026-11-30)
+
+**Question.** The owner asked for speed on both platforms with no reply less true and nothing less convenient. Before any change: for the calls an agent makes most, where does the time go on an iOS Simulator, and which of it is waste rather than the patience that tells when the screen is done?
+
+**Choice.** With `PHONEDRIVER_TRACE_FULL=1`, a Simulator's daemon writes one `ax <ms> simio <op> <n> ms` or `ax <ms> runner <op> <n> ms` line per request to `daemon.log` (`SimIo::ask`, `runner::Client::request`), which gives each call's reads, their route and their time beside the trace's phases. They name an op and a time, nothing a screen shows. `bench/speed/ios_speed.py` drives the CLI as an agent does: `time` runs each common call 30 times after 3 discarded ones, each op on a fresh daemon so it takes the route it would first take, and waits while the 1-minute load is over 3; `corpus` runs a fixed list of 22 flows on the testbed, Settings and Contacts (late sheets at 300, 600 and 1,000 ms, a press with nothing after it, a control that draws no press, blank space, beside a loop, the busy spinner, a menu that closes, typing as the keyboard comes up, scrolls, a search that scrolls, launches cold and warm, `set` of five fields, `back` across a push, a batch, the web page's first read) and keeps each reply beside the testbed's own events; `compare` lists the replies that differ between runs once times are masked; `table` prints the median and p90 of each part.
+
+**Evidence.** iPhone 17 Pro Simulator, iOS 26.5, Mac mini, debug build of the `v0.2.0` tip, CLI wall time, 30 runs each, load 1.7 to 3.5 (`set`'s runs up to 8.5 at their end):
+
+| call | route | median ms | p90 ms | reads | where the time is |
+|---|---|---:|---:|---:|---|
+| `snapshot` | simio | 27 | 28 | 1 | the read, 18 |
+| `snapshot` | runner | 37 | 38 | 1 | the read, 28 |
+| `tap` | simio | 374 | 403 | 3 | settle 267, the read that finds the target 40, the touch 39 (30 ms of it the finger's hold) |
+| `tap` | runner | 361 | 368 | 3 | the same |
+| `type` into a field that held text | simio, text by the runner | 841 | 928 | 3 | two runner `type` requests (the old text's backspaces, then the text) 497, the reply's reads 190 |
+| `set`, five fields | runner | 7,209 | 7,954 | 41 | nine touches 2,055 (the slider's drags), settles 1,480, reads 2,280 |
+| `scroll` | runner | 2,919 | 3,509 | 6 | the drag 406, the settle while the list coasts 1,311 (p90 2,844) |
+| `press back` | runner | 631 | 642 | 4 | settle 490, the read that finds the back button, the banner check and the touch 116 |
+| `launch`, warm | simio | 3,182 | 3,213 | 22 | the first-change window runs out: 3,000 ms from the launch's start |
+| `launch`, cold | simio | 3,192 | 3,213 | 22 | the same |
+| `batch` of three taps | simio | 1,121 | 1,214 | 9 | three settles 822 |
+| first call | simio | 566 | 574 | 1 | `simctl list` twice (90 + 72), simio's start, the settle 253 |
+| `scroll down --until "Row 60"` | runner | 6,009 | 10,093 | 11 | each drag's settle while the list coasts, then 1.1 s of reads until two agree |
+
+The CLI and the socket take 8 to 47 ms of each. In 20 of 30 `set` calls, 20 of 30 searches, 8 of 30 scrolls and 3 of 30 `type` calls the runner was busy for 220 to 290 ms with the keep-awake nudge (D56) while the call waited to read.
+
+**What is waste.** Two items remove work no reply depends on: the second `simctl list` (D286) and the nudge on a Simulator (D287). The rest is patience: the first-change window of a launch, the quiet that ends a settle, the late wait after a press (D246, D258), the reads until two agree, the list's coasting. Those and the evidence that would let them shorten are in the report of this pass, not changed here.
+
+**Limits.** A debug build; a release build spends less in reading and building trees and the same in waiting. Simulator only: the script relaunches the testbed with `simctl` and reads its log from the app's container, which a real iPhone does through `devicectl` (`testbeds/ios/testbed.py device-launch` and `device-log`).
+
+## D286. A session's first call on a Simulator lists Simulators once (2026-11-30)
+
+**Question.** Where does a Simulator session's first call spend its time, and is any of it work done twice?
+
+**Found.** The trace's phases of 30 first calls (`snapshot` with the daemon stopped, the testbed's Taps tab, iPhone 17 Pro Simulator, iOS 26.5, debug build, `bench/speed/ios_speed.py time … --ops "first call"`): 566 ms in all at the median; `device` 90 ms, `connect` 151 ms, the snapshot's settle 253 ms, the read 25 ms, the CLI and the socket 47 ms. `device` is the request's lookup of the Simulator, a `simctl list devices booted`; `connect` then ran the same `simctl list` again to find the Simulator it had just been answered from, before starting simio.
+
+**Choice.** `SimSource::connect` takes the Simulator from the kept listing when it is under `LIST_TTL` (2 s) old and holds it, the age at which every request already takes that listing as the truth (`kept_simulator`); otherwise it lists again as before, and a Simulator not listed is `DeviceGone` as before. Nothing else changed: the listing, the device line and every reply are the same.
+
+**Evidence.** `daemon::ios::tests::a_connect_takes_its_simulator_from_a_listing_younger_than_two_seconds` did not compile before and passes. 60 first calls each, the build before and this one in alternating blocks of 30, load 1.9 to 3.2 (`.context/v2/run-speed-ios-w2-ab.log`): whole call 566 → 493 ms at the median, 578 → 507 ms at p90; `connect` 151 → 79 ms; `device` 90 ms in both. The accuracy corpus, 3 rounds on this build against 5 on the build before: the same calls differ as differ between the 5 rounds before (where a scroll lands, the number of drags a search takes, a date wheel's month, Settings' first round), plus one `press home` from Contacts that answered `no element changed` in round 2 while the snapshot after it showed the home screen; that call's `connect` phase was 0, so this change did not run in it (progress.md).
+
+**Limits.** A Simulator shut down in the 2 s between the request's listing and the connect is found gone by simio's start instead of by the listing; the error is the one a Simulator shut down a moment after the listing already gave.
+
+## D287. A Simulator is not sent the keep-awake nudge (2026-11-30)
+
+**Question.** D285's trace showed a `runner awake` request of 220 to 290 ms inside 20 of 30 `set` calls, 20 of 30 searches that scroll and 8 of 30 scrolls on a Simulator. What does it do there?
+
+**Found.** The poller sends `awake` every 10 s to any device whose runner has started (D56): a synthesized Shift down and up that resets an iPhone's Auto-Lock. D56 already noted that a Simulator ignores it. The runner serves one request at a time on its socket, so a read sent while the nudge ran waited for it; and on the trace of a `Quiet 600` tap the nudge came in the middle of the tap's settle.
+
+**Choice.** `nudge_is_due` is false on a Simulator; a physical iPhone is nudged as before.
+
+**Evidence.** `device::tests::a_simulator_is_never_nudged` did not compile before and passes (win-pc, `run-speed-ios-w1-red.log`, `-w1-green.log`). Live, 30 runs each, the D286 build then this one (`.context/v2/speed-ios/w1-*`, load 1.8 to 3.7): nudged calls 20 → 0 of 30 `set`, 20 → 0 searches, 6 → 0 scrolls, 3 → 0 types; medians `set` 6,545 → 6,635 ms (p90 7,669 → 7,363), search 6,049 → 6,091 (10,268 → 10,434), scroll 2,746 → 3,049 (3,434 → 3,458), `type` 892 → 890 (912 → 898). At 30 runs the saving is inside the spread of these calls (a slider's drags, a list's coasting); what is gone is the 220 to 290 ms a call could wait behind the nudge. The accuracy corpus, 3 rounds: the same 8 calls differ as between the 5 rounds before, nothing else, and none of its 102 calls had a nudge. The Simulator, idle 150 s on the form with the keyboard up and no nudge, was still on the form, unlocked.
+
+**Limits.** A Simulator whose Auto-Lock someone set in its Settings (if its build offers one) is not kept awake; it was not before either, since the nudge did nothing there.
+

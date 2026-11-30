@@ -81,6 +81,8 @@ Three unit tests in `daemon/secrets.rs` cover what the property's fixed secrets 
 
 2026-11-29, `why3` (D268): the ring keeps each call's words for 10 minutes or 1,000 calls, not 30 s, with the secrets that call carried; a call older than 30 s loses its screen's elements, never its secrets list, and `why` masks every kept call with every kept call's secrets as before. New export fields `earlier` (a count) and `since` (a time) hold no text. `PROPTEST_CASES=3000 --test all secret_property::` 3 passed, `--lib secrets` 6 passed on win-pc. B1 failed as it should (`step 0 (type): the reply holds the secret Ty0mW4zR8nB3c`). A hand break that drops the ring's own mask at export passed the property (the reply's mask is the first layer for secrets of 4 characters or more) and failed `--test all why::a_secret_is_in_no_part_of_what_is_kept_short_or_long` (`the kept calls hold "k9!"`). The sync commit is not moved.
 
+2026-11-30, `speed-ios` (D285 to D287): with `PHONEDRIVER_TRACE_FULL=1` a Simulator's daemon writes `ax <ms> simio <op> <n> ms` and `ax <ms> runner <op> <n> ms` to `daemon.log` through `rax::log`, one line per request (`SimIo::ask`, `runner::Client::request`). A line holds the request's `op` (`tree`, `touch`, `snapshot`, `type`, …) and a duration, never its text or its reply. None of the covered files changed (`git diff --stat 4810ba8` over them is the same as before this branch). `--test all secret_property::` and `--lib secrets` ran in the whole run on the Mac mini. No break was run. The sync commit is not moved.
+
 When you finish a change, run:
 
 ```

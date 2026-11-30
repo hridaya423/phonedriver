@@ -290,6 +290,7 @@ impl Client {
 
     /// Sends `req` (an object with an `op`) and returns the reply's fields. `op` names the operation in errors.
     pub async fn request(&self, op: Op, mut req: Value) -> Result<Value> {
+        let began = std::time::Instant::now();
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         req["id"] = id.into();
         let gone = |_| Error::DeviceGone {
@@ -303,6 +304,11 @@ impl Client {
                 break reply;
             }
         };
+        crate::rax::log(format_args!(
+            "runner {} {} ms",
+            req["op"].as_str().unwrap_or_default(),
+            began.elapsed().as_millis()
+        ));
         if reply["ok"] == true {
             Ok(reply)
         } else {

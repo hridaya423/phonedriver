@@ -5817,3 +5817,27 @@ One sitting on the mini, load 1.7 to 4.0, no other `cargo` or `rustc` at any ste
 
 - **D292**: `why::shared` drops the device's id (and its serial when 4 characters or longer) and the user's and phonedriver's home folders from what the text block and the page are built from; the replay line names the steps file by its name; the ring keeps a call's `path` only as a gesture's points; the terminal says where both files went (stderr with `--text`). Red on the mini: `--test all replay::what_why_writes_names_no_device_id_and_no_folder_of_this_computer` failed with `Device: Fake, FakeOS 1 · android:SERIALq7w3x9` and `phonedriver replay /var/folders/…/OUTFOLDERk2v8/text.steps`. Green: `cargo test -p phonedriver why`, 14 and 20 passed.
 - **Gates on the Mac mini** (load under 8 and 4 GB or more free before each build): `cargo test --locked --no-fail-fast -p phonedriver`, 280 and 965 passed, 0 failed (`secret_property::` 3 passed). Its first run failed 431 tests on `Too many open files`: the mini's ssh shell starts at `ulimit -n 256`; the rerun, with `ulimit -n 10240` and no recompile, is the one counted. `cargo clippy --locked --workspace --all-targets -- -D warnings` and `-p phonedriver --no-default-features` exit 0 on the mini's Rust 1.99.1, not CI's stable 1.100.1. `cargo fmt --all --check` clean on the MacBook.
+
+## 2026-11-30: `speed-ios` Part A: where a Simulator call's time goes, and the accuracy corpus (D285)
+
+- **Changed**: with `PHONEDRIVER_TRACE_FULL=1` a Simulator's daemon logs `ax <ms> simio <op> <n> ms` and `ax <ms> runner <op> <n> ms` per request (`SimIo::ask`, `runner::Client::request`); `bench/speed/ios_speed.py` (`time`, `corpus`, `compare`, `table`).
+- **Measured** (`python3 bench/speed/ios_speed.py time <udid> --out …`, iPhone 17 Pro Simulator, iOS 26.5, debug build of `3d124f6b`, 30 runs each, load 1.7 to 3.5): medians in D285's table, per-part tables in `.context/v2/speed-ios/part-a.md`. Biggest: `launch` 3,182 ms (its 3 s first-change window runs out), `set` of five fields 7,209 ms, `scroll --until` 6,009 ms, first call 566 ms with `simctl list` run twice, the keep-awake nudge inside 20 of 30 `set` calls.
+- **Corpus**: 22 flows, 5 rounds on the unchanged build; which replies differ on their own is in `part-a.md`.
+- **Not done here**: nothing in the patience list (launch window, settles, late waits) was changed.
+
+## 2026-11-30: `speed-ios` Part B 1: a session's first call lists Simulators once (D286)
+
+- **Changed**: `SimSource::connect` takes the Simulator from the listing under `LIST_TTL` (2 s) that the request was resolved from (`kept_simulator`), and lists again only without one.
+- **Red → green** (mini): `daemon::ios::tests::a_connect_takes_its_simulator_from_a_listing_younger_than_two_seconds` `cannot find function kept_simulator` (`run-speed-ios-w2-red.log`), then `daemon::ios::tests` 6 passed (`-w2-green.log`).
+- **Live** (`run-speed-ios-w2-ab.log`, `ios_speed.py time … --ops "first call"`, two blocks of 30 per build, alternating, load 1.9 to 3.2): first call 566 → 493 ms median, 578 → 507 ms p90; `connect` 151 → 79 ms.
+- **Corpus**, 3 rounds against the 5 before (`.context/v2/speed-ios/compare-w2.txt`): the 8 calls that vary between the 5 rounds before, plus one: `press home` from Contacts answered `ok pressed home · no element changed` in round 2 while the snapshot 1.5 s later showed the home screen (`connect` 0 ms in that call, so the changed code did not run; the runner's reads after simio's home press still held Contacts). Reproduction on the build before is in the Part B 2 entry.
+
+## 2026-11-30: `speed-ios` Part B 2: a Simulator is not sent the keep-awake nudge (D287)
+
+- **Changed**: `nudge_is_due` takes whether the device is a Simulator and is false there; the poller is told at assembly.
+- **Red → green** (win-pc): `device::tests::a_simulator_is_never_nudged` `cannot find function nudge_is_due_on` (`run-speed-ios-w1-red.log`), then `device::tests` 17 passed (`-w1-green.log`).
+- **Live** (`ios_speed.py time … --ops "set,search scroll,scroll,type"`, D286 build then this one, 30 each, load 1.8 to 3.7): nudged calls 20/20/6/3 → 0/0/0/0; medians inside the calls' spread (D287 has the numbers).
+- **Corpus**, 3 rounds on the final build against the 5 before (`.context/v2/speed-ios/compare-final.txt`): the same 8 calls differ as among the 5 before; 0 nudges in 102 calls.
+- **Idle**: 150 s with no call on the form, keyboard up: the next snapshot still the form.
+- **Found, not fixed** (`~/pd-v2/speed-ios-out/home20-*.txt`, `.context/v2/speed-ios/scripts/home20.sh`): `press home` from Contacts with the runner reading answered `ok pressed home · no element changed` while the screen after it was SpringBoard, 1 of 20 on the unchanged build `3d124f6b` and 2 of 20 on this one. The press goes through simio; the settle's runner reads still held Contacts.
+
