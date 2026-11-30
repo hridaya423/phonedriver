@@ -148,19 +148,22 @@ final class TextInput {
         AccessibilityNodeInfo field = focus == null ? null : focusedEditableIn(focus);
         String before = textOf(field != null ? field : focus);
         AccessibilityNodeInfo target = field != null ? field : focus != null && focus.isEditable() ? focus : null;
-        boolean action = target != null && offers(target, AccessibilityNodeInfo.ACTION_PASTE);
-        pasteThrough(clipboard(), text, sensitive, field, before, action ? target : null);
+        pasteThrough(clipboard(), text, sensitive, field, before, target);
     }
 
     // The clipboard is one for the whole phone, so one paste at a time: two lanes pasting at once would paste each
     // other's text.
     private static synchronized void pasteThrough(ClipboardManager cm, String text, boolean sensitive,
-            AccessibilityNodeInfo field, String before, AccessibilityNodeInfo pasteInto) throws Exception {
+            AccessibilityNodeInfo field, String before, AccessibilityNodeInfo target) throws Exception {
         ClipData saved = cm.getClip();
         cm.setClip(clip(text, sensitive));
         try {
             // Decision D319: the field's paste action does not pass through the keyboard, so it cannot be handled
-            // twice; the paste key stays where a field offers no such action.
+            // twice; the paste key stays where a field offers no such action. A TextView offers it only while the
+            // clipboard holds a clip (on an emulator whose clipboard was empty the first paste went as a key), so
+            // the field is read again once ours is set.
+            AccessibilityNodeInfo pasteInto = target != null && target.refresh()
+                    && offers(target, AccessibilityNodeInfo.ACTION_PASTE) ? target : null;
             if (pasteInto != null) {
                 pasteInto.performAction(AccessibilityNodeInfo.ACTION_PASTE);
             } else {
