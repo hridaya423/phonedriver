@@ -272,6 +272,37 @@ impl RawTree {
         })
     }
 
+    /// A web view none of whose descendants on the screen has a label or a value: its page has not reached the
+    /// accessibility tree. On an iOS 26.5 Simulator the runner's first read after accessibility came on held the
+    /// testbed page's web view with one unlabeled text view and four zero-size scroll indicators named `0 pages`, and
+    /// the page 675 ms later (decision D277).
+    pub fn web_view_unreadable(&self) -> bool {
+        let named = |n: &RawNode| {
+            n.bounds.w > 0.0
+                && n.bounds.h > 0.0
+                && [&n.label, &n.value]
+                    .iter()
+                    .any(|v| v.as_deref().is_some_and(|t| !t.is_empty()))
+        };
+        let within = |mut j: usize, ancestor: usize| {
+            while let Some(p) = self.nodes[j].parent {
+                if p == ancestor {
+                    return true;
+                }
+                j = p;
+            }
+            false
+        };
+        self.nodes.iter().enumerate().any(|(i, n)| {
+            n.role == Role::WebView
+                && !self
+                    .nodes
+                    .iter()
+                    .enumerate()
+                    .any(|(j, c)| within(j, i) && named(c))
+        })
+    }
+
     /// A progress indicator that reports a range shows an amount (the Clock timer's track, 52 of 100), not a page on
     /// its way: Chrome's page bar and spinners report none, or an empty one.
     fn progress_visible(&self) -> bool {
@@ -516,6 +547,27 @@ mod tests {
 
     fn settings() -> RawTree {
         RawTree::from_android_json(FIXTURE, Scale { density: 3.0 }).unwrap()
+    }
+
+    /// The runner's first read of the testbed's web tab after accessibility came on, and the page 675 ms later
+    /// (decision D277).
+    #[test]
+    fn a_web_view_with_nothing_readable_in_it_is_unreadable_until_its_page_arrives() {
+        let tree = |inside: &str| {
+            RawTree::from_ios_json(&format!(
+                r#"{{"app":{{"bundle_id":"a.b","pid":1}},"nodes":[
+                {{"p":-1,"cls":"XCUIElementTypeApplication","b":[0,0,402,874],"f":"vVe"}},
+                {{"p":0,"cls":"XCUIElementTypeWebView","b":[0,62,402,792],"f":"vVe"}}{inside},
+                {{"p":0,"cls":"XCUIElementTypeButton","text":"Taps","b":[0,796,44,840],"f":"vVe","a":["tap"]}}]}}"#
+            ))
+            .unwrap()
+        };
+        let field = r#",{"p":1,"cls":"XCUIElementTypeTextView","b":[0,62,402,792],"f":"vVeE","a":["tap"]},
+            {"p":1,"cls":"XCUIElementTypeOther","text":"0 pages","b":[0,0,0,0],"f":"e"}"#;
+        assert!(tree(field).web_view_unreadable());
+        let page = r#",{"p":1,"cls":"XCUIElementTypeTextField","text":"Name","b":[16,120,386,160],"f":"vVe"}"#;
+        assert!(!tree(page).web_view_unreadable());
+        assert!(tree("").web_view_unreadable());
     }
 
     #[test]

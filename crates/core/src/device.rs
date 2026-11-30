@@ -418,6 +418,17 @@ pub trait Device: Send + Sync {
     async fn stream_current(&self) -> Option<Result<()>> {
         None
     }
+    /// The parts of the screen the system draws by itself, the status bar with its clock and the home indicator: a
+    /// change wholly inside one is not an app's answer to a tap elsewhere (decision D277). Empty when not known.
+    fn system_bars(&self) -> Vec<Rect> {
+        Vec::new()
+    }
+    /// Whether a web view's page can reach this device's tree a moment after the web view itself, so a read that
+    /// finds a web view with nothing readable in it waits for the page (decision D283). Seen only on an iOS
+    /// Simulator read through the runner; elsewhere no read waits for it.
+    fn web_page_lags(&self) -> bool {
+        false
+    }
     /// Whether `frames()` follows the screen as it is drawn, so a change made during an input shows when it happens.
     fn frames_follow(&self) -> bool {
         self.info().capabilities.contains(Capabilities::FRAMES)

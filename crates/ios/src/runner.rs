@@ -1244,6 +1244,77 @@ impl Runner {
     }
 }
 
+/// A runner a client can lose, for the tests of what the host does when its runner stops (decision D277).
+#[cfg(test)]
+pub(crate) mod fake {
+    use super::*;
+
+    /// A runner on the first free runner port, as one `Runner::start` finds and reuses: it proves `token` and
+    /// reports `udid` and this build. After the hello it answers `serves` requests with `{"from": name}`; the next
+    /// request is recorded, left unanswered, and its connection and the listener are closed, as a runner that stopped.
+    /// `serves` None answers every request. Connections that do not prove `token` are refused and do not count.
+    /// Returns the requests it received after the hello, in order.
+    pub(crate) async fn runner(
+        token: &Token,
+        udid: &str,
+        name: &'static str,
+        serves: Option<usize>,
+    ) -> tokio::sync::mpsc::UnboundedReceiver<Value> {
+        let listener = loop {
+            let port = (PORT_BASE..PORT_BASE + PORT_COUNT)
+                .find(|p| std::net::TcpListener::bind(("127.0.0.1", *p)).is_ok())
+                .expect("a free runner port");
+            if let Ok(l) = tokio::net::TcpListener::bind(("127.0.0.1", port)).await {
+                break l;
+            }
+        };
+        let (got, received) = tokio::sync::mpsc::unbounded_channel();
+        let (token, udid) = (token.clone(), udid.to_string());
+        tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                let Ok(hello) = read_frame(&mut stream).await else {
+                    continue;
+                };
+                let nonce = hello["nonce"].as_str().unwrap_or_default().to_string();
+                if !hello["proof"]
+                    .as_str()
+                    .is_some_and(|p| token.proves(HOST, &nonce, p))
+                {
+                    let _ = write_frame(
+                        &mut stream,
+                        &json!({"id": hello["id"], "ok": false, "error": {"code": "unauthorized", "message": "not this token"}}),
+                    )
+                    .await;
+                    continue;
+                }
+                let _ = write_frame(
+                    &mut stream,
+                    &json!({
+                        "id": hello["id"], "ok": true, "version": VERSION, "ios": "26.5", "model": "iPhone17,5",
+                        "screen": {"w": 402, "h": 874, "scale": 3}, "udid": udid, "build": build_hash(),
+                        "proof": token.proof(RUNNER, &nonce),
+                    }),
+                )
+                .await;
+                let mut served = 0;
+                while let Ok(req) = read_frame(&mut stream).await {
+                    let _ = got.send(req.clone());
+                    if serves.is_some_and(|n| served == n) {
+                        return;
+                    }
+                    served += 1;
+                    let _ = write_frame(
+                        &mut stream,
+                        &json!({"id": req["id"], "ok": true, "from": name}),
+                    )
+                    .await;
+                }
+            }
+        });
+        received
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

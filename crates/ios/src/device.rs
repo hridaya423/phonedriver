@@ -87,7 +87,7 @@ pub const SIM_RUNNER: &str = "PHONEDRIVER_SIM_RUNNER";
 struct Lazy {
     udid: String,
     home: std::path::PathBuf,
-    cell: tokio::sync::OnceCell<Arc<Runner>>,
+    cell: tokio::sync::Mutex<Option<Arc<Runner>>>,
 }
 
 impl Lazy {
@@ -95,7 +95,7 @@ impl Lazy {
         Lazy {
             udid: udid.to_string(),
             home: home.to_path_buf(),
-            cell: tokio::sync::OnceCell::new(),
+            cell: tokio::sync::Mutex::new(None),
         }
     }
 
@@ -103,18 +103,53 @@ impl Lazy {
         Lazy {
             udid: String::new(),
             home: std::path::PathBuf::new(),
-            cell: tokio::sync::OnceCell::new_with(Some(Arc::new(runner))),
+            cell: tokio::sync::Mutex::new(Some(Arc::new(runner))),
         }
     }
 
-    async fn get(&self) -> Result<&Arc<Runner>> {
-        self.cell
-            .get_or_try_init(|| async { Runner::start(&self.udid, &self.home).await.map(Arc::new) })
-            .await
+    async fn get(&self) -> Result<Arc<Runner>> {
+        let mut cell = self.cell.lock().await;
+        if let Some(runner) = cell.as_ref() {
+            return Ok(runner.clone());
+        }
+        let runner = Arc::new(Runner::start(&self.udid, &self.home).await?);
+        *cell = Some(runner.clone());
+        Ok(runner)
     }
 
-    fn peek(&self) -> Option<&Arc<Runner>> {
-        self.cell.get()
+    fn peek(&self) -> Option<Arc<Runner>> {
+        self.cell.try_lock().ok()?.clone()
+    }
+
+    /// Sends `req` to the runner once: an input that failed after it was sent may have reached the screen.
+    async fn send(&self, op: Op, req: Value) -> Result<Value> {
+        self.get().await?.client.request(op, req).await
+    }
+
+    /// Sends a read. A Simulator's runner that another process started and left (a `device_live` run) stopped while
+    /// the Simulator stayed booted, and the next call answered `disconnected` (D270): a read that finds the runner
+    /// gone while `still_booted` says the Simulator is there goes once more to a runner found or started again.
+    async fn read<F: Future<Output = bool>>(
+        &self,
+        op: Op,
+        req: Value,
+        still_booted: impl FnOnce() -> F,
+    ) -> Result<Value> {
+        let runner = self.get().await?;
+        let first = runner.client.request(op, req.clone()).await;
+        if !matches!(first, Err(Error::DeviceGone { .. })) || !still_booted().await {
+            return first;
+        }
+        self.forget(&runner).await;
+        self.get().await?.client.request(op, req).await
+    }
+
+    /// Drops `dead` unless another call already replaced it, so the next `get` finds or starts a runner again.
+    async fn forget(&self, dead: &Arc<Runner>) {
+        let mut cell = self.cell.lock().await;
+        if cell.as_ref().is_some_and(|r| Arc::ptr_eq(r, dead)) {
+            *cell = None;
+        }
     }
 }
 
@@ -151,8 +186,55 @@ pub struct IosDevice {
     events: broadcast::Sender<DeviceEvent>,
     poller: JoinHandle<()>,
     recording: tokio::sync::Mutex<Option<SimRecording>>,
-    simio: Option<tokio::sync::Mutex<SimIo>>,
+    simio: Option<Arc<tokio::sync::Mutex<SimIo>>>,
     system: tokio::sync::OnceCell<std::path::PathBuf>,
+    /// What the Simulator said of its bars so far (decision D283).
+    known: Arc<Mutex<Known>>,
+    /// The screen width the status bar was last asked for: once per width, since a Simulator that said nothing about
+    /// it once (a status bar hidden by the app) has nothing to say on the next read either.
+    asked: Mutex<Option<f32>>,
+}
+
+/// What a Simulator said of its own bars (decision D283).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Known {
+    /// The screen width SpringBoard's status bar was read at, and where the bar ends.
+    status_bar: Option<(f32, f32)>,
+    /// An iPhone whose device type says it has no Home button, so a home indicator at its bottom.
+    home_indicator: bool,
+}
+
+/// The parts of a Simulator's screen held upright that the system draws by itself, as far as the Simulator said
+/// (decisions D277, D283): SpringBoard's status bar, from the top to where its items end, when it was read at this
+/// width; and the home indicator's strip on an iPhone whose device type says it has no Home button. The strip is
+/// the 34 points measured on an iPhone 17 Pro (iOS 26.5), where the indicator drew at y 860 to 864 of 874 and apps
+/// end above 840; nothing reports it. What was not said is not a bar.
+fn bars(s: Size, known: Known) -> Vec<phonedriver_core::geometry::Rect> {
+    use phonedriver_core::geometry::Rect;
+    const HOME_INDICATOR: f32 = 34.0;
+    if s.w > s.h {
+        return Vec::new();
+    }
+    let mut bars = Vec::new();
+    if let Some((width, bottom)) = known.status_bar
+        && width == s.w
+    {
+        bars.push(Rect {
+            x: 0.0,
+            y: 0.0,
+            w: s.w,
+            h: bottom,
+        });
+    }
+    if known.home_indicator {
+        bars.push(Rect {
+            x: 0.0,
+            y: s.h - HOME_INDICATOR,
+            w: s.w,
+            h: HOME_INDICATOR,
+        });
+    }
+    bars
 }
 
 /// `xcrun simctl io <udid> recordVideo` while it runs. It finishes its file when it is interrupted, not when it
@@ -198,6 +280,7 @@ struct Parts {
     frames: Option<Frames>,
     simio_reads: bool,
     ready_wait: Duration,
+    home_indicator: bool,
 }
 
 /// While an input runs, settle polls wait: a poll between the requests of one input (the tree read and the tap of
@@ -300,6 +383,9 @@ impl IosDevice {
                 None => false,
             };
         let ready_wait = AX_TURNED_ON_WAIT;
+        let home_indicator = simio
+            .as_ref()
+            .is_some_and(|io| io.family == Some(1) && io.home_button == Some(2));
         let (runner, screen, density, os, locked) = if lazy {
             let io = simio.as_ref().expect("lazy needs simio");
             (
@@ -340,6 +426,7 @@ impl IosDevice {
             frames,
             simio_reads: lazy,
             ready_wait,
+            home_indicator,
         })
     }
 
@@ -406,6 +493,7 @@ impl IosDevice {
             frames: None,
             simio_reads: false,
             ready_wait: Duration::ZERO,
+            home_indicator: false,
         })
     }
 
@@ -424,6 +512,7 @@ impl IosDevice {
             frames,
             simio_reads,
             ready_wait,
+            home_indicator,
         } = parts;
         let runner = Arc::new(runner);
         let (events, _) = broadcast::channel(EVENT_BACKLOG);
@@ -473,8 +562,13 @@ impl IosDevice {
             events,
             poller,
             recording: tokio::sync::Mutex::new(None),
-            simio: simio.map(tokio::sync::Mutex::new),
+            simio: simio.map(|io| Arc::new(tokio::sync::Mutex::new(io))),
             system: tokio::sync::OnceCell::new(),
+            asked: Mutex::new(None),
+            known: Arc::new(Mutex::new(Known {
+                status_bar: None,
+                home_indicator,
+            })),
         })
     }
 
@@ -526,13 +620,21 @@ impl IosDevice {
         }
     }
 
+    /// Asks the runner, once more on a Simulator that is still listed as booted when the runner is gone (D270).
     async fn request(&self, op: Op, req: Value) -> Result<Value> {
-        self.runner.get().await?.client.request(op, req).await
+        self.runner
+            .read(op, req, || async {
+                matches!(self.host, Host::Simulator)
+                    && crate::simulator::Simulator::list()
+                        .await
+                        .is_ok_and(|all| all.iter().any(|s| s.udid == self.udid))
+            })
+            .await
     }
 
     async fn input(&self, op: Op, req: Value) -> Result<Value> {
         let _busy = Busy::new(&self.activity);
-        self.request(op, req).await
+        self.runner.send(op, req).await
     }
 
     /// Whether a notification banner covers where the path starts, or the runner could not say. The runner waits for
@@ -576,6 +678,41 @@ impl IosDevice {
         }
     }
 
+    /// Keeps where SpringBoard's status bar ends at this width, once a read says: the runner's `bar`, or simio's hit
+    /// test of the top of the screen (decision D283), which runs beside the reply instead of in it: it took about
+    /// 150 ms on an iPhone 17 Pro Simulator. A Simulator held sideways keeps none.
+    fn learn_status_bar(&self, screen: Size, from_runner: Option<f32>) {
+        if !matches!(self.host, Host::Simulator) || screen.w > screen.h {
+            return;
+        }
+        if let Some(bar) = from_runner {
+            self.known
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .status_bar = Some((screen.w, bar));
+            return;
+        }
+        let Some(simio) = self.simio.clone() else {
+            return;
+        };
+        if self
+            .asked
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .replace(screen.w)
+            == Some(screen.w)
+        {
+            return;
+        }
+        let known = self.known.clone();
+        tokio::spawn(async move {
+            if let Ok(Some(bottom)) = simio.lock().await.status_bar().await {
+                known.lock().unwrap_or_else(|e| e.into_inner()).status_bar =
+                    Some((screen.w, bottom));
+            }
+        });
+    }
+
     fn hand_over(&self, why: &str) {
         if self.reads.simio.swap(false, Ordering::Relaxed) {
             eprintln!("{} is read through XCTest from now on: {why}", self.udid);
@@ -611,6 +748,13 @@ impl IosDevice {
     /// Whether any app of this Simulator has a WebKit content process: a screen that shows nothing in its middle is
     /// then taken for a page.
     async fn web_content_runs(&self) -> bool {
+        let ps = tokio::process::Command::new("ps")
+            .args(["-axo", "pid=,ppid=,command="])
+            .output()
+            .await;
+        if ps.is_ok_and(|o| map::web_content_in(&String::from_utf8_lossy(&o.stdout), &self.udid)) {
+            return true;
+        }
         simctl(&["spawn", &self.udid, "launchctl", "list"])
             .await
             .map_or(true, |list| list.contains("com.apple.WebKit.WebContent"))
@@ -825,7 +969,9 @@ impl Device for IosDevice {
     async fn tree(&self) -> Result<RawTree> {
         let reply = self.snapshot(SNAPSHOT_DEPTH).await?;
         let screen = self.follow_orientation(&reply);
-        map::raw_tree(&reply, screen)
+        let tree = map::raw_tree(&reply, screen)?;
+        self.learn_status_bar(screen, tree.status_bar);
+        Ok(tree)
     }
 
     fn current_screen(&self) -> Option<Size> {
@@ -835,6 +981,23 @@ impl Device for IosDevice {
     /// While simio follows the Simulator's screen; the runner's polled screenshots fall behind it.
     fn frames_follow(&self) -> bool {
         self.activity.followed.load(Ordering::Relaxed)
+    }
+
+    /// A Simulator read through the runner: its first read after the testbed's web tab opened held the web view with
+    /// nothing readable in it, and the page 675 ms later (iOS 26.5, decisions D277, D283).
+    fn web_page_lags(&self) -> bool {
+        matches!(self.host, Host::Simulator) && !self.reads.simio.load(Ordering::Relaxed)
+    }
+
+    /// What a Simulator said of its status bar and home indicator (decisions D277, D283); a phone reports none.
+    fn system_bars(&self) -> Vec<phonedriver_core::geometry::Rect> {
+        if !matches!(self.host, Host::Simulator) {
+            return Vec::new();
+        }
+        bars(
+            self.screen(),
+            *self.known.lock().unwrap_or_else(|e| e.into_inner()),
+        )
     }
 
     fn frames(&self) -> Option<watch::Receiver<FrameRef>> {
@@ -1055,18 +1218,22 @@ impl Device for IosDevice {
         if tree.nodes.iter().any(|n| n.role == Role::Keyboard) {
             return self.hide_keyboard().await;
         }
-        match map::back_button(&tree) {
-            Some(at) => {
-                self.gesture(Gesture {
-                    fingers: vec![vec![
-                        phonedriver_core::device::TimedPoint { at, t_ms: 0 },
-                        phonedriver_core::device::TimedPoint { at, t_ms: 0 },
-                    ]],
-                })
-                .await?;
+        let press = |at| Gesture {
+            fingers: vec![vec![
+                phonedriver_core::device::TimedPoint { at, t_ms: 0 },
+                phonedriver_core::device::TimedPoint { at, t_ms: 0 },
+            ]],
+        };
+        match (map::back_button(&tree), map::page_back(&tree)) {
+            (Some(at), _) => {
+                self.gesture(press(at)).await?;
                 Ok(Some("nav-button"))
             }
-            None => {
+            (None, Some(at)) => {
+                self.gesture(press(at)).await?;
+                Ok(Some("page-back"))
+            }
+            (None, None) => {
                 self.gesture(map::back_swipe(self.screen())).await?;
                 Ok(Some("edge-swipe"))
             }
@@ -1470,6 +1637,137 @@ fn names_a_mac_file(url: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    mod system_bars {
+        use super::*;
+        use phonedriver_core::geometry::Rect;
+
+        fn rect(x: f32, y: f32, w: f32, h: f32) -> Rect {
+            Rect { x, y, w, h }
+        }
+
+        fn inside(bars: &[Rect], r: Rect) -> bool {
+            bars.iter().any(|bar| bar.contains(r))
+        }
+
+        /// An iPad's status bar is 24 points and its navigation bar starts under it, so the title is the app's.
+        #[test]
+        fn an_ipad_keeps_its_navigation_title_out_of_the_bars() {
+            let ipad = Size {
+                w: 820.0,
+                h: 1180.0,
+            };
+            let b = bars(
+                ipad,
+                Known {
+                    status_bar: Some((820.0, 24.0)),
+                    home_indicator: false,
+                },
+            );
+            assert!(!inside(&b, rect(300.0, 30.0, 220.0, 30.0)), "{b:?}");
+            assert!(inside(&b, rect(20.0, 4.0, 40.0, 14.0)), "{b:?}");
+            assert!(!inside(&b, rect(380.0, 1170.0, 60.0, 5.0)), "{b:?}");
+        }
+
+        /// A notch iPhone's status bar ends at 47 points, and the app's own bar starts there.
+        #[test]
+        fn a_notch_iphone_s_status_bar_ends_where_springboard_says() {
+            let iphone = Size { w: 390.0, h: 844.0 };
+            let b = bars(
+                iphone,
+                Known {
+                    status_bar: Some((390.0, 47.0)),
+                    home_indicator: true,
+                },
+            );
+            assert!(!inside(&b, rect(100.0, 50.0, 190.0, 8.0)), "{b:?}");
+            assert!(inside(&b, rect(52.0, 16.0, 44.0, 16.0)), "{b:?}");
+            assert!(inside(&b, rect(130.0, 830.0, 130.0, 5.0)), "{b:?}");
+        }
+
+        #[test]
+        fn bars_the_simulator_did_not_say_are_none() {
+            let iphone = Size { w: 402.0, h: 874.0 };
+            assert_eq!(bars(iphone, Known::default()), Vec::new());
+            let other_width = Known {
+                status_bar: Some((874.0, 24.0)),
+                home_indicator: false,
+            };
+            assert_eq!(bars(iphone, other_width), Vec::new());
+        }
+    }
+
+    mod lost_runner {
+        use super::*;
+        use crate::runner::{Token, fake};
+
+        async fn lazy(udid: &str) -> (Lazy, Token, tempfile::TempDir) {
+            let home = tempfile::tempdir().unwrap();
+            let token = Token::generate().unwrap();
+            token.keep(home.path(), udid).unwrap();
+            (Lazy::waiting(udid, home.path()), token, home)
+        }
+
+        fn gone(r: &Result<Value>) -> bool {
+            matches!(r, Err(Error::DeviceGone { .. }))
+        }
+
+        #[tokio::test]
+        async fn a_read_after_the_runner_stopped_goes_to_the_new_runner_and_answers() {
+            let (lazy, token, _home) = lazy("LOST-READ").await;
+            let _first = fake::runner(&token, "LOST-READ", "first", Some(1)).await;
+            let read = || json!({"op": "snapshot"});
+            let r = lazy
+                .read(Op::Tree, read(), || async { true })
+                .await
+                .unwrap();
+            assert_eq!(r["from"], "first");
+            let mut second = fake::runner(&token, "LOST-READ", "second", None).await;
+            let r = lazy
+                .read(Op::Tree, read(), || async { true })
+                .await
+                .unwrap();
+            assert_eq!(r["from"], "second");
+            assert_eq!(second.recv().await.unwrap()["op"], "snapshot");
+        }
+
+        #[tokio::test]
+        async fn an_input_is_sent_once_whatever_fails_after_it() {
+            let (lazy, token, _home) = lazy("LOST-INPUT").await;
+            let mut first = fake::runner(&token, "LOST-INPUT", "first", Some(0)).await;
+            let mut second = fake::runner(&token, "LOST-INPUT", "second", None).await;
+            let r = lazy
+                .send(Op::Gesture, json!({"op": "tap", "x": 10, "y": 10}))
+                .await;
+            assert!(gone(&r), "{r:?}");
+            assert_eq!(first.recv().await.unwrap()["op"], "tap");
+            assert!(
+                first.recv().await.is_none(),
+                "the first runner got the tap twice"
+            );
+            assert!(
+                second.try_recv().is_err(),
+                "the tap went to a second runner"
+            );
+        }
+
+        #[tokio::test]
+        async fn a_simulator_that_is_shut_down_answers_disconnected_at_once() {
+            let (lazy, token, _home) = lazy("LOST-SHUT").await;
+            let _first = fake::runner(&token, "LOST-SHUT", "first", Some(0)).await;
+            let mut second = fake::runner(&token, "LOST-SHUT", "second", None).await;
+            let t = Instant::now();
+            let r = lazy
+                .read(Op::Tree, json!({"op": "snapshot"}), || async { false })
+                .await;
+            assert!(gone(&r), "{r:?}");
+            assert!(t.elapsed() < Duration::from_secs(1), "{:?}", t.elapsed());
+            assert!(
+                second.try_recv().is_err(),
+                "the read went to a second runner"
+            );
+        }
+    }
 
     #[test]
     fn a_file_link_names_a_mac_file_in_any_case_and_a_web_link_does_not() {

@@ -115,7 +115,9 @@ type BatchResult = {
 type Observation = {
   header: Header,                 // core::render::Header: device {id, model, os, screen, orientation}, app {id, name},
                                   // keyboard (rect or null), settle {settled, ms}, alerts [{package, title}]
-  text: string,                   // rendered snapshot (with header) or diff lines, exactly what the CLI prints
+  text: string,                   // rendered snapshot (with header) or diff lines, exactly what the CLI prints; on
+                                  // an iOS Simulator read through the runner, a snapshot whose web view had no
+                                  // readable text after 3 s ends with a line that says so (D277, D283)
   kind: "full" | "diff",
   changed: boolean, settled: boolean, settle_ms: number,
   still_changing?: Rect,          // the union of recent changed boxes when settled is false
@@ -129,15 +131,16 @@ type ActionResult = {
   ok: true,
   summary: string,                // "tapped @e6 \"Display & touch\""; a tap at a point: "tapped at 206,488"
   at?: {x, y},                    // where a tap landed, in points
-  via?: string,                   // "nav-button", "edge-swipe", "paste", ...
+  via?: string,                   // "nav-button", "page-back", "edge-swipe", "paste", ...
   verified?: boolean,             // type: the field holds the input (replace: exactly; append or no target: ends with it)
   unverified?: {shows: string, hint: string},  // with verified: false: what the field shows and a hint for that cause
   settled: boolean, settle_ms: number,
   changed: boolean,               // pixels or windows changed, or the diff is not empty
   unchanged_repeats?: number,     // from 3: this same action has settled with no change that many times in a row
   crashed?: {app, what},          // the app that was in front crashed during the action; `what` is the exception and the frame that threw it
-  nochange?: {reason: "disabled", ref: string} | {reason: "covered", by: string, label?: string} | {reason: "drew", ref: string, area_pt2: number} | {reason: "pressed"} | {reason: "not_responding", said: string} | {reason: "before"},  // why a settled tap changed nothing the tree shows, when the tree and the frames show it (D222); `before`: nothing was drawn after the tap on a Simulator and the screen had changed before it (D246)
+  nochange?: {reason: "disabled", ref: string} | {reason: "covered", by: string, label?: string} | {reason: "drew", ref: string, area_pt2: number} | {reason: "pressed"} | {reason: "not_responding", said: string} | {reason: "before"} | {reason: "undrawn"} | {reason: "web_back"},  // why a settled tap changed nothing the tree shows, when the tree and the frames show it (D222); `before`: nothing was drawn after the tap on a Simulator and the screen had changed before it (D246); `undrawn`: nothing was drawn after the tap or before it, yet the tree changed, and the change is listed (D260); `web_back`: `press back` sent the edge swipe over a web view and nothing changed (D260)
   untouched?: {taps: number, device: string},  // taps in a row on a Simulator that nothing was drawn after, from the third, when not all the same tap (D246), and the device `doctor --device` checks (D249)
+  moving?: true,  // on a Simulator, the screen drew a large change in the 250 ms before the tap began, so the change shown may not be the tap's, and nothing is named in `animating` (D260, D270)
   animating?: {ref?: string, region: Rect}[],  // regions that kept moving by themselves before the action and still moved when it ended: the settle did not wait for them (D153); `ref` is the element that holds the region
   woke?: true,                    // the screen was off and the action woke it first
   unlocked?: true,                // a swipe-only lock screen was swiped away first

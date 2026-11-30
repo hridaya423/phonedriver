@@ -324,6 +324,7 @@ impl Actor {
             nochange: None,
             unchanged_repeats: None,
             untouched: None,
+            moving: false,
             crashed: None,
             animating,
             ok: true,

@@ -480,6 +480,10 @@ impl Actor {
                     .guard_tap(s, &consent, &target, found.as_ref(), at)
                     .await?;
                 let started = self.begin_action();
+                self.bars_touched = device
+                    .system_bars()
+                    .iter()
+                    .any(|bar| bar.contains_point(at));
                 if let Some(m) = self.motion() {
                     m.yield_around(at, TOUCH_RADIUS);
                 }
@@ -908,6 +912,10 @@ impl Actor {
                 } else {
                     None
                 };
+                let web = s
+                    .last
+                    .as_ref()
+                    .is_some_and(|r| r.elements.iter().any(|e| e.role == Role::WebView));
                 let started = self.begin_action();
                 let via = self.watching(press(&*device, &key)).await?;
                 let summary = match via {
@@ -915,8 +923,13 @@ impl Actor {
                     None => format!("pressed {key}"),
                 };
                 let summary = approved_summary(summary, approved);
-                self.finish(s, p.settle, cfg, started, summary, via, None)
-                    .await
+                let mut r = self
+                    .finish(s, p.settle, cfg, started, summary, via, None)
+                    .await?;
+                if web && via == Some("edge-swipe") && r.settled && !r.changed {
+                    r.nochange = Some(nochange::NoChange::WebBack);
+                }
+                Ok(r)
             }
             Action::Clear { target } => {
                 self.need(
@@ -1327,8 +1340,21 @@ impl Actor {
             r.observation.changed = false;
             r.nochange = Some(nochange::NoChange::Before);
         }
+        if unseen && r.changed && !self.drawn_before {
+            r.changed = false;
+            r.observation.changed = false;
+            r.nochange = Some(nochange::NoChange::Undrawn);
+        }
         let mut r = self.reason(s, r, at, target).await?;
-        if unseen && !r.changed && matches!(r.nochange, None | Some(nochange::NoChange::Before)) {
+        if simulator && r.changed && self.moving_before {
+            r.moving = r.animating.is_empty();
+        } else if unseen
+            && !r.changed
+            && matches!(
+                r.nochange,
+                None | Some(nochange::NoChange::Before | nochange::NoChange::Undrawn)
+            )
+        {
             self.untouched.push(r.summary.clone());
             let n = self.untouched.len();
             let apart = self.untouched.iter().any(|t| *t != self.untouched[0]);
@@ -1359,8 +1385,11 @@ impl Actor {
         // then starts the next page (Honor X8: the ripple and `no element changed`, then the page). A
         // Simulator's button draws a press too small to count as a change, and its app may open a sheet
         // after the quiet window (D246).
+        // A control that draws no press (a React Native `Pressable` without feedback) waits as long in all as one
+        // that draws it: its first window ran to `expect_change`, a press's ended `quiet` after the press (D258).
         let device = self.device()?;
-        let wait = if device.info().id.starts_with("sim:") && device.frames_follow() {
+        let simulator = device.info().id.starts_with("sim:") && device.frames_follow();
+        let mut wait = if simulator {
             PRESSED_LATE_WAIT
         } else {
             LATE_PAGE_WAIT
@@ -1369,7 +1398,18 @@ impl Actor {
             r
         } else {
             let r = self.explain(s, landed(r), at, target).await?;
-            if wait != PRESSED_LATE_WAIT || r.nochange != Some(nochange::NoChange::Pressed) {
+            let drew_nothing = r.settled
+                && !r.changed
+                && r.nochange.is_none()
+                && !self.drew
+                && s.last
+                    .as_ref()
+                    .is_some_and(|l| nochange::on_a_control(l, target, at));
+            if drew_nothing {
+                let first = cfg.expect_change.unwrap_or_default();
+                wait = PRESSED_LATE_WAIT.saturating_sub(first.saturating_sub(cfg.quiet));
+            }
+            if !simulator || !(r.nochange == Some(nochange::NoChange::Pressed) || drew_nothing) {
                 return Ok(r);
             }
             r
@@ -1399,7 +1439,7 @@ impl Actor {
             st => {
                 let mut r = r;
                 if let State::Done { elapsed, .. } = st
-                    && wait == PRESSED_LATE_WAIT
+                    && simulator
                 {
                     r.settle_ms += elapsed.as_millis() as u32;
                 }

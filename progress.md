@@ -5623,3 +5623,137 @@ In the after session the exchange log had 0 unanswered requests, 0 sessions that
 - **Test**: `rax::tests::the_exchange_log_holds_nothing_a_screen_shows` (a card number in a label and a value; searched in clear, hex both cases, base64, and a frame number): red on the hex (`run-iphone4-r4-axlog-red.log`), green with the ios crate's 223 lib tests, and clippy clean (`-axlog-green.log`).
 - **verify-secrets**: 3,000 cases 3 passed, `--lib secrets` 6 passed, B1 failed as it should (`run-iphone4-r4-verify-secrets.log`); recorded in the skill.
 - **Review item 2, the switch touch that turned nothing**: `python3 firsttouch.py <out> 20 0` and `… 20 2` (`launch dev.phonedriver.testbed --restart`, wait, `set "Dark theme=on"`, then `=off`). `=on` failed 4 of 20 at once and 3 of 20 after 2 s; the Testbed logged every failed touch at 330, 212, held 29 to 31 ms, ended, with no toggle, the same as the 33 that worked. Warm launches in the second session: 0 of 81. Cause not plain; the counts are in D276's Limits. Phone left on its home screen, daemon stopped, clipboard empty.
+
+## 2026-11-29: `deadtaps` last follow-up 1, a control that draws no press (D258)
+
+- **Testbed**: `Quiet 300/600/1000` and `Quiet nothing` on the `sheets` screen (`Sheets.swift`, `quiet(_:_:)`: text, tap gesture, button trait, no highlight).
+- **Before** (`run-deadtaps-g1-before.log`, `pd-v2-deadtaps-e`, `.context/v2/deadtaps/sheets2.py`): `Quiet 300` 10 of 10 in the reply, `Quiet 600` 6 of 10, `Quiet 1000` 9 of 10; every miss `no change after 500`-`507ms`. Do-nothing taps, 20 each, median: `Nothing` (press) 1,379 ms, `Quiet nothing` 636 ms, blank `200,130` 623 ms.
+- **Changed**: `nochange::on_a_control` (core); in `Actor::after_the_press` (act.rs) a Simulator tap on a control that drew nothing waits `PRESSED_LATE_WAIT − (expect_change − quiet)` and counts it in `settle_ms`.
+- **Red** (win-pc, `run-deadtaps-g1-red.log`; the mini was at 3.7 GB): two of the three new `nochange::` tests FAILED, the blank-space one passed. **Green** (`-g1-green.log`): `nochange:: deadtaps::` 21 passed.
+- **After** (`run-deadtaps-g1-after.log`): `Quiet 300/600/1000` 10 of 10 each; medians `Nothing` 1,349, `Quiet nothing` 1,392 (`no change after 1258ms`), blank 625 ms.
+
+## 2026-11-29: `deadtaps` last follow-up 2, the live gates on the final build (5b73c9ed)
+
+- **Sheets** (`run-deadtaps-g2-sheets.log`, `pd-v2-deadtaps-e`, 10 taps each): `Sheet 0/300/600/1000`, `Panel 300/600/1000`, `Quiet 300/600/1000` in the reply 10 of 10 each (replies 664 to 1,815 ms). Do-nothing taps, 20 each, median: `Nothing` 1,377 ms, `Quiet nothing` 1,398 ms (`no change after 1254ms`), blank `200,130` 636 ms.
+- **Healthy** (`run-deadtaps-g2-healthy.log`): 52 taps, 52 `ok tapped`, suspicion 0.
+- **Dropped touches, first run** (`run-deadtaps-g2-dropped.log`): `new screen` 1, listed changes 1, suspicion from tap 3. Tap 5 came 2 s after Settings' first launch on this new Simulator, which was still drawing, and answered `new screen`. **Second run**, Settings opened once already (`-g2-dropped2.log`): `new screen` 0, `before` 4, suspicion from tap 3 (`hint: none of the last 3 taps ... run \`phonedriver doctor --device sim:0B93…9529\` to check`), and **listed changes 1**: tap 6 on Settings answered `ok tapped at 200,330` with `+ @e51 group "Toolbar"` at 852 ms. Settings added that group to its accessibility tree with nothing drawn before or after the tap, so D246's `before` (which needs drawing while no call ran) did not apply. Older runs on other Simulators answered `no change after 503ms` there. **Gate not met** on that one tap.
+- **What a dead Simulator costs per tap** (same run): a tap on a control (a Settings row) 1,408 to 1,468 ms, `no change after 1255ms`; on blank space 627 to 720 ms. Taps 1 to 3 here were on blank space, and the hint came at tap 3 after 2.0 s of taps; three taps on controls would take about 4.4 s.
+
+## 2026-11-29: `deadtaps` last follow-up 3, the back test, and web content on iOS 26.5 (D258)
+
+- **Found** (`run-deadtaps-g3-*.log`, `.context/v2/deadtaps/back-*.sh`): run alone on a new Simulator, the test had no `Details` link in its tree; `phonedriver snapshot` of the web screen listed only the tab bar. The web content runs as `WebContentExtension.app` (ExtensionKit), a child of the Simulator's `launchd_sim`; `launchctl list` inside the Simulator has no WebKit entry, so `web_content_runs` said no.
+- **Changed**: `map::web_content_in` and `web_content_runs` read the Mac's `ps` first; the testbed page links to `details.html` (`More`) and logs `pageshow`; the web view reads its bundle folder; the test goes back from `details.html`.
+- **Red** (win-pc, `run-deadtaps-g3-red.log`): `cannot find function web_content_in`. **Green** (`-g3-unit.log`): `map::` 29 passed. Live: the test then found `More` and reached `details.html` 5 of 5.
+- **Not fixed**: the back swipe. 5 of 5 `no page form event within 5 s` after `back` answered `edge-swipe`; screenshots after `back` and after `swipe right --from 1,437` show `Details` still; the same swipe pops the `Nav` tab's pushed page.
+- **Gates** (`run-deadtaps-g-final.log`): `device_live::` 22 passed, 1 failed (the back test). Whole run 1730 passed, 0 failed (271, 927 with 80 ignored, 306, 7, 214, 5 with 33 ignored); clippy exit 0; fmt clean. Simulators deleted, daemons stopped, real `simio` restored.
+
+## 2026-11-29: `deadtaps` round 4, task 1: a tree change nothing drew, and a screen already changing (D260)
+
+- **Red** (win-pc, `run-deadtaps-h1-red.log`): `deadtaps::a_tree_change_with_nothing_drawn_is_shown_and_not_credited_to_the_tap` FAILED `left: Bool(true) right: false`; `deadtaps::a_tap_on_a_screen_already_changing_says_so_and_leaves_the_count_alone` FAILED `left: Null right: true`; 6 passed.
+- **Changed**: `NoChange::Undrawn` (core) with `nothing was drawn after the tap; the changes below drew nothing` (13 tokens with ` · `, o200k_base); `Actor::moved_idle_at` set in the idle loop for a frame over `significant_area`, `moving_before` taken in `begin_action` (250 ms); `ActionResult::moving`; in `Actor::explain` an `undrawn` reason when nothing drew before or after, `moving` when the screen drew in the quiet window before, which neither counts nor clears `untouched`; the printer adds ` · the screen was already changing when the tap began` (10 tokens).
+- **Green** (`run-deadtaps-h1-green.log`): `cargo test --locked -p phonedriver --test all -- deadtaps:: nochange::` 23 passed. `--lib -- commands::tests mcp::` 61 passed (`-h1-lib.log`), the two new printer tests among them.
+- **Healthy, before and after** (`run-deadtaps-tabs-before.log`, `-after.log`, `pd-v2-deadtaps-d`, `.context/v2/deadtaps/gate-tabs.sh`): 20 taps on the testbed's tabs and buttons, 321 lines each, `diff` empty.
+- **Dropped touches, three runs** (`run-deadtaps-dropped-d260-{1,2,3}.log`, `gate-dropped3.sh`, `count3.sh`), Settings past its first launch: each run 20 taps, heads crediting the tap 0, `no change` 16, `before` 4, first hint at tap 3. (`count3.sh` reports `suspicion: 16` because the script keeps 6 lines of each reply and the four `before` replies list Settings first; their hints are in place.)
+- **A screen changing by itself** (`moving-probe.sh`, 10 dropped taps right after `simctl launch`): 0.3 s after it (`run-deadtaps-moving-0.3.log`) 6 `already changing`, 3 `before`, 1 credited; with no wait (`-moving-0.log`) 9 credited, because nothing had drawn before the tap.
+
+## 2026-11-29: `deadtaps` round 4, task 2: `back` on a web view's own history (D260)
+
+- **Variant table** (`.context/v2/deadtaps/back-variants.py`, `run-deadtaps-back-simio.log`, `-back-runner.log`): 9 variants (300/500/800 ms, start at x = 0/0.5/5, a point every 8 ms, a 100 ms hold, to 90%) × 5 on `details.html`, through `simio` and through the runner (`PHONEDRIVER_SIM_RUNNER=1`): 0 of 5 every one. The table is in D260.
+- **Found on the way**: on a daemon's first read right after `simctl launch` of the web tab, the tree held only the tab bar; the next read 2 s later had the page (`More`). The script takes a snapshot first. Not fixed here.
+- **Changed**: `map::page_back` and `back()` taps a page's own `Back` link (`via page-back`); `NoChange::WebBack` set by the `press` arm when `back` sent `edge-swipe` over a screen with a web view and nothing changed; `FakeDevice::with_back_via`; the live test asserts the swipe, its lift, and that the page stays.
+- **Red** (win-pc, `run-deadtaps-h2-red.log`): `cannot find function page_back`; the daemon test with its change taken out `left: Null right: Object {"reason": String("web_back")}`. **Green** (`-h2-green.log`): `deadtaps:: nochange::` 24 passed, `map::` 30 passed, `commands::tests mcp::` 61 passed.
+- **Live** (mini, `pd-v2-deadtaps-d`): CLI `back` on `details.html` 5 of 5 `ok pressed back via edge-swipe · no change: a web view on an iOS Simulator does not go back from this swipe; ...` (`run-deadtaps-back-reply.log`); `device_live::back_on_a_web_page_without_its_own_back_link_swipes_and_the_page_stays` 5 of 5 (`run-deadtaps-back-live5.log`).
+
+## 2026-11-29: `deadtaps` round 4, the gates on the final build (2d96524b)
+
+Logs in `.context/v2/final-d260/` and `.context/v2/run-deadtaps-*`; Simulator `pd-v2-deadtaps-d` (iPhone 17 Pro, iOS 26.5).
+
+- **Dropped touches, three runs** (`final-d260/dropped-{1,2,3}.log`): each 20 taps, heads crediting the tap 0, `no change` 16, `before` 4, first hint at tap 3. Same counts as the three runs on `a4028ef0`.
+- **Healthy** (`final-d260/healthy.log`): 52 taps, 51 `ok tapped`, hint 0; tap `Secure` answered `error: device sim:… disconnected`. Repro (`run-deadtaps-final-repro.log`): 1 more in 30 tab taps, on `Busy`. The trace shows the error at the end of the settle (about 290 ms), which is the device's `Gone`: `simio`'s frame stream ended and the runner's screenshot poll then failed (`device.rs`, `poll`). No crash report. With `simio` wrapped to log its exits (`secure-repro2.sh`, `gate-healthy4.sh`): 60 tab taps and two healthy gates (`run-deadtaps-healthy-d260-{1,2}.log`), 164 taps, all `ok`, hint 0, no `simio` exit. Both disconnects came soon after `device_live` runs on the same Simulator, whose test process starts its own `simio` and runner; that is a guess, not proven. Code paths unchanged by this branch.
+- **Healthy replies, before and after D260**: 20 tab taps, identical (`run-deadtaps-tabs-before.log`, `-after.log`).
+- **Sheets** (`final-d260/sheets.log`, 10 each): `Sheet 0/300/600/1000`, `Panel 300/600/1000`, `Quiet 300`, `Quiet 1000` 10 of 10; `Quiet 600` 9 of 10: one reply at 707 ms without the sheet, which the snapshot 1.5 s later showed. Again 20 taps of `Quiet 600` alone: 20 of 20 (`run-deadtaps-final-repro.log`).
+- **`device_live`** (`final-d260/device_live.log`): 23 passed, 0 failed.
+- **Whole run** (`run-deadtaps-d260-whole.log`): `cargo test --locked --no-fail-fast -p phonedriver -p phonedriver-ios -p phonedriver-core` 1736 passed, 0 failed (273, 930 with 80 ignored, 306, 7, 215, 5 with 33 ignored). Clippy `--workspace --all-targets -D warnings` exit 0. `cargo fmt --all --check` clean.
+- **Cleaned**: `pd-v2-deadtaps-d` deleted, daemons and helpers stopped, the real `simio` in `.home/simio` (`cmp` equal).
+
+## 2026-11-29: `deadtaps` round 5, item 1: the `Quiet 600` miss (D270)
+
+- **Cause** (trace of the miss; a logging build, not committed, `run-deadtaps-i1-trace.log`): the home indicator redraws 40 to 100 ms after most taps (128 to 512 pt²), which puts the tap on the press path; a second small change early in the late wait (the clock at a whole minute) was its first change and ended it 250 ms later, before the sheet.
+- **Made on purpose** (`tick-trace.py`, clock changed by `simctl status_bar` 0.45 s into each `Quiet 1000` tap): 7 of 20 missed before (load 7.5, diagnostic), 0 of 20 after (load 1.7).
+- **Red → green** (win-pc, `run-deadtaps-i1-red.log`): the clock-tick timeline (first settle 330 ms, late wait 370 ms, as live), the 1300 ms sheet, and the loop screen's `moving` beside `animating`; then `nochange:: deadtaps::` 27 passed.
+- **Live after** (`run-deadtaps-i1-after2.log`, load 1.7 to 2.4): `Quiet 300/600/1000` 20 of 20 each; loop screen 40 of 40 taps logged, no `already changing`. Medians before (`-i1-before.log`) → after: `Nothing` 1,388 → 1,463 ms, `Quiet nothing` 1,403 → 1,504 ms, blank 642 → 631 ms.
+
+## 2026-11-30: `deadtaps` round 5, item 2: the `disconnected` (D270)
+
+- **Second `simio` during taps** (`run-deadtaps-i2-second.log`): 5 of 5 survive, no `disconnected`, no `simio` exit.
+- **Reproduced**: the whole `device_live` suite, then the healthy gate (`.context/v2/deadtaps/after-suite.sh`): one `disconnected` in 5 of 6 runs (`run-deadtaps-i2-after-suite-{1..6}.log`; runs 4 to 6 on a first attempt that reconnected only inside the reply, which did not cover calls that failed at 0 ms).
+- **Cause**: the runner the suite's test process left, reused by the daemon, stopped; `runner::Client::request` maps the closed socket to `DeviceGone`. A logging build showed no end of `simio`'s frames and no poller error.
+- **Changed**: `Lazy` holds its runner in a mutex and can `forget` it; `IosDevice::request` sends a read once more to a runner found or started again when the Simulator is still booted; `input` does not retry.
+- **After** (`run-deadtaps-i2-after-suite-{7,8,9}.log`): 156 of 156 taps `ok`. A Simulator shut down mid-session: the next tap `disconnected` in 132 ms. iOS lib tests 211 passed. No unit test of the retry (it needs a fake runner `Runner::start` finds again).
+- **By mistake** on win-pc, while stopping my hung test: `taskkill //IM cargo.exe` also ended three other `cargo.exe` processes (PIDs 44956, 10652, 68744), likely other agents' builds.
+
+## 2026-11-30: `deadtaps` round 5, item 3: the web back words, Safari, the first read (D270)
+
+- **The flag**: the testbed's web view sets `allowsBackForwardNavigationGestures = true` (`Embedded.swift:65`).
+- **Safari** (`safari-back.py`, `run-deadtaps-i3-safari.log`, the testbed's pages served on 127.0.0.1): the edge swipe after `More` 0 of 5 back; `back` 5 of 5 (`via nav-button`, Safari's Back button). The reply is now `no change: the page did not go back from the edge swipe; ...` (32 tokens); `reference.md` says what was tried.
+- **First read** (`first-read.py`, `run-deadtaps-i3-firstread.log`): page shown 2.1 to 2.4 s before every read; first read held the page 3 of 10; 4 of 10 tab bar only and no hand-over; 3 of 10 handed over (`accessibility is not on yet`) and still no page. Written up in D270, not fixed.
+
+## 2026-11-30: `deadtaps` round 5, the gates on the final build (08455878)
+
+One sitting on the mini, load 1.6 at the start and 2.6 at the end, no other build running (`.context/v2/final-d270/`).
+- **Healthy**: 52 taps, 52 `ok`, hint 0.
+- **Dropped touches**: runs 1 and 3 each 20 of 20 claiming no change (16 `no change`, 4 `before`), hint at tap 3. Run 2: tap 2 answered `ok tapped at 200,210 · no element changed` (a change in pixels, none in the tree, credited to a touch that never arrived), which ended the count, and the hint came at tap 6. Cause not pinned; a small redraw such as the clock's, as in item 1, is the likely one. **Not met.**
+- **Sheets**: `Sheet 0/300/600/1000`, `Panel 300/600/1000`, `Quiet 300/600/1000` 10 of 10 each.
+- **`device_live`**: 23 passed.
+- **Whole run** (`run-deadtaps-d270-whole.log`): 1739 passed, 0 failed (273, 933 with 80 ignored, 306, 7, 215, 5 with 33 ignored); clippy exit 0; fmt clean.
+- **Cleaned**: the Simulator deleted, daemons, helpers, the runner and the page server stopped, the real `simio` in place.
+
+## 2026-11-30: `deadtaps` round 6, item 1: the dropped tap that answered `no element changed` (D277)
+
+- **Trace** (a logging build, not committed; 6 runs of 20 dropped taps, `run-deadtaps-j1-trace.log`): 2 of 120 credited a change, both the status bar's clock at a whole minute: run 1 tap 8 (59.493 s past the minute) 224 pt² at x 56, y 20, 40 × 12, 424 ms after the tap; run 4 tap 12 (59.647 s) 464 pt² at x 52, y 16, 44 × 16, 280 ms after.
+- **Changed**: `Device::system_bars` (Simulator of a Face ID iPhone held upright: top 60 pt, bottom 34 pt); `Actor::absorb` counts a frame wholly inside a bar as no change unless the tap was in it (`bars_touched`); the late wait's floor back to 128 pt² and `PRESSED_LATE_WAIT` back to 1000 ms; D270's 1300 ms sheet test removed with the floor it pinned.
+- **Red → green** (win-pc, `run-deadtaps-j1-red.log`): `deadtaps::a_change_wholly_inside_the_status_bar_is_not_the_taps` failed (`changed: true`) and passes; `deadtaps:: nochange::` 28 passed; `--lib stop:: scope:: commands::tests` 46 passed.
+- **Live** (mini, load 1.8 to 3.4, no other build): dropped touches 6 runs of 20 (`gate-dropped3.sh`, `r6-dropped-{1..6}.log`): 0 crediting in each, 16 `no change` and 4 `before`, the hint at tap 3 in each; `sheets2.py 10`: every sheet, panel and quiet kind 0 missed of 10; `loop-taps.sh`: 40 of 40 clicks, `no element changed · animating`.
+- **Medians of 20** D270 → now: `Nothing` 1,463 → 1,378 ms; `Quiet nothing` 1,504 → 1,393 ms (`no change after 1260ms`); blank 631 → 625 ms.
+
+## 2026-11-30: `deadtaps` round 6, item 2: tests of the runner retry (D277)
+
+- **Changed**: the retry moved into `Lazy::read` (with `still_booted` passed in) and `Lazy::send`; `runner::fake::runner` is a runner on a free runner port that proves the home's kept token, so `Runner::start` reuses it without `xcodebuild`.
+- **Tests** (win-pc): `lost_runner::` 3 passed. Each fails against its bug: no retry (`DeviceGone` from the read), a retry that ignores `still_booted` (the read went to the second runner), `send` that retries (the tap reached the second runner).
+- **Left to the live reproducer**: `bench/experiments/runner-lost.sh <udid> [rounds]` stops the runner's `xcodebuild` by its pid and reads again.
+- **Rule followed**: nothing killed by image name; my run on the mini was stopped by its pids (53382, 53386) from its own process chain.
+
+## 2026-11-30: `deadtaps` round 6, item 3: the first read after the web tab (D277)
+
+- **Causes** (`run-deadtaps-j3-firstread.log`, a logging build): no hand-over in 4 of 10 because `middle_empty` saw a bare `XCUIElementTypeAny` over the web area; in 3 of 10 the runner's first read after accessibility came on held the web view, an unlabeled text view and four zero-size scroll indicators named `0 pages`, and the page about 675 ms later.
+- **Changed**: `simtree::middle_empty` skips an element that holds nothing; `RawTree::web_view_unreadable`; `snapshot` reads again every 100 ms while it holds, up to 3 s, then ends with `the web view's content is not readable yet: snapshot again to read the page`; `Actor::web_page_waited` stops a second wait for the same blank web view.
+- **Red → green** (win-pc): the simtree test; the raw test, red again with the live read's shape (the indicators counted as text: the first build got 0 of 3 live) and green with only on-screen descendants counting; `deadtaps::a_snapshot_of_a_web_view_*` 2 red, then `deadtaps:: nochange::` 30 passed.
+- **Live** (mini): 20 of 20 first reads with `More` and the `Name` field (`r6-first-phonedriver-web.log`, load 2.2 to 2.9). Interleaved with the build before (`first-read-ab.py`, load 2.4 to 2.8, no other build): page 1 of 20 → 20 of 20; native first read median 587 → 585 ms.
+- **Cost**: about 410 ms on the read after accessibility came on (3,870 → 4,279 ms, now with the page); a hand-over for web content the same (2,248 ms, one read → 2,257 ms); the reads that answered at 801 ms without the page are now handed over (about 2.25 s).
+- **Not used**: the build before's sequential runs (`r6-first-phonedriver.before-*.log`) ended while another agent's `cargo test` ran, so the cost uses only the interleaved runs.
+
+## 2026-11-30: `deadtaps` round 6, the gates on the final build (48718e45)
+
+One sitting on the mini, load 1.7 to 4.0, no other `cargo` or `rustc` at any step (`final-r6.sh`, logs in `~/pd-deadtaps-drop/final-r6/`).
+- **Healthy**: 52 taps, 52 `ok`, hint 0.
+- **Dropped touches**: 3 runs of 20, 0 crediting a change in each (16 `no change`, 4 `before`), the hint at tap 3 in each. With round 6 item 1's six runs: 0 of 180.
+- **Sheets**: `Sheet 0/300/600/1000`, `Panel 300/600/1000`, `Quiet 300/600/1000` 0 missed of 10 each. Medians of 20: `Nothing` 1,378 ms, `Quiet nothing` 1,394 ms, blank 620 ms.
+- **Runner lost** (`bench/experiments/runner-lost.sh`, 5 rounds): the read after the runner's `xcodebuild` was stopped by its pid had the page 5 of 5.
+- **`device_live`**: 23 passed.
+- **Whole run** (mini): 1747 passed, 0 failed (273, 936 with 80 ignored, 307, 7, 219, 5 with 33 ignored); clippy exit 0; fmt clean. On win-pc: 1711 passed, 0 failed, clippy exit 0. Commits 203d20a0 and 8267be46 each `cargo check --all-targets` clean on their own (win-pc).
+- **Tool list**: no MCP, tool, schema or wire file changed since cec19c3f.
+
+## 2026-11-30: `deadtaps` round 7, item 1: a Simulator's bars are what it says of itself (D283)
+
+- **Found**: SpringBoard's status bar items carry the trait 1 << 23; read by its pid they were on the iPhone 17 Pro Simulator and not on the iPad Pro 11-inch (M5) one; the translator's hit test finds the clock on both. The device type says `productFamilyID` and `HomeButtonType`.
+- **Changed**: simio's first reply carries `family` and `home_button`; its `status_bar` op hit-tests 30, 60, 90 pt in from each side down the top 52 pt; `IosDevice` learns it beside the first read, once per width (or from the runner's `bar`), and adds the 34 pt home indicator strip only on an iPhone without a Home button. Testbed: the `title` screen.
+- **Red → green** (win-pc): the three `system_bars::` tests failed against D277's height test and pass; `deadtaps::a_tap_that_changes_only_a_title_under_an_ipad_s_status_bar_is_credited` passes. Not shown on the fake: with D277's 60 pt band the same tap is still credited, because the settle's tree read sees the new title; the band throws away only drawing that never reaches the tree.
+- **Live** (mini, `final-r7.sh`, load 1.9 to 3.7, no other build): iPhone dropped 3 × 20, 0 crediting, hint at tap 3; clock changed mid dropped tap 0 of 10 (a no-bars control 9 of 10); sheets 0 missed of 10 each; loop 40 of 40; healthy 52 of 52. iPad: title tap 10 of 10 credited with the new title; clock mid dropped tap 0 of 10 (7 of 10 with the pid read); dropped run 1 of 20, tap 5 right after the script launched Settings.
+- **Cost**: the first read 595 → 593 ms on a native screen (interleaved, 20 each); the scan took 300 ms inside the reply with twelve columns, so it runs beside it with six.
+
+## 2026-11-30: `deadtaps` round 7, item 2: the web view wait only where it was seen, once per app (D283)
+
+- **Changed**: `Device::web_page_lags` (a Simulator read through the runner); the snapshot waits only there, remembers the app it waited in, and ends `the web view has no readable text: its page may be loading or a picture; snapshot again or take a screenshot` (24 tokens). Testbed: the picture page (`-page picture`).
+- **Red → green** (win-pc): `deadtaps::an_android_device_s_empty_web_view_answers_at_once` fails when the wait ignores the device, `deadtaps::a_web_view_that_never_gets_text_is_waited_for_once_in_its_app` fails without the per-app memory; both pass; `deadtaps:: nochange::` 32 passed.
+- **Live**: the normal page 20 of 20; the picture page 3 visits: first read 5.5 to 7.1 s with the line, next read ~75 ms with it, the Taps tab without it, back ~108 ms with it. The web tab's first read by path 4,282 → 4,291 ms and 2,491 → 2,493 ms.
+- **Final gates** (the build of these two commits): the live sitting above (`final-r7.sh`, load 1.9 to 3.7) with `runner-lost.sh` 5 of 5 and `device_live` 23 passed; whole run on the mini 1752 passed, 0 failed (273, 938 with 80 ignored, 307, 7, 222, 5 with 33 ignored), clippy exit 0, fmt clean; on win-pc 1716 passed, 0 failed, clippy exit 0. No MCP, tool, schema or wire file changed.

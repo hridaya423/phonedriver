@@ -56,6 +56,9 @@ pub enum Call {
 
 pub struct FakeDevice {
     info: DeviceInfo,
+    back_via: Option<&'static str>,
+    bars: Vec<Rect>,
+    web_page_lags: bool,
     trees: Mutex<Vec<RawTree>>,
     calls: Mutex<Vec<Call>>,
     clipboard: Mutex<Option<String>>,
@@ -126,6 +129,9 @@ impl FakeDevice {
     /// `tree()` returns these in order, then keeps returning the last one.
     pub fn new(trees: Vec<RawTree>) -> FakeDevice {
         FakeDevice {
+            back_via: None,
+            bars: Vec::new(),
+            web_page_lags: false,
             info: DeviceInfo {
                 id: "fake:1".into(),
                 model: "Fake".into(),
@@ -321,6 +327,24 @@ impl FakeDevice {
     /// The apps that `running` says have a process; every other app starts cold.
     pub fn set_running(&self, apps: &[&str]) {
         *lock(&self.running) = apps.iter().map(|a| AppId(a.to_string())).collect();
+    }
+
+    /// `back` answers that it went back this way, as an iPhone's `edge-swipe`.
+    pub fn with_back_via(mut self, via: &'static str) -> FakeDevice {
+        self.back_via = Some(via);
+        self
+    }
+
+    /// What `system_bars` answers: the status bar and the home indicator of a phone.
+    pub fn with_system_bars(mut self, bars: Vec<Rect>) -> FakeDevice {
+        self.bars = bars;
+        self
+    }
+
+    /// A device whose web pages reach the tree after their web views, as an iOS Simulator read through the runner.
+    pub fn with_web_page_lag(mut self) -> FakeDevice {
+        self.web_page_lags = true;
+        self
     }
 
     pub fn with_id(mut self, id: &str) -> FakeDevice {
@@ -686,6 +710,19 @@ impl Device for FakeDevice {
 
     async fn button(&self, b: Button) -> Result<()> {
         self.record(Call::Button(b))
+    }
+
+    fn system_bars(&self) -> Vec<Rect> {
+        self.bars.clone()
+    }
+
+    fn web_page_lags(&self) -> bool {
+        self.web_page_lags
+    }
+
+    async fn back(&self) -> Result<Option<&'static str>> {
+        self.record(Call::Button(Button::Back))?;
+        Ok(self.back_via)
     }
 
     async fn open_url(&self, url: &Url, app: Option<&AppId>) -> Result<Option<AppId>> {

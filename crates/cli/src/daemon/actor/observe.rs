@@ -7,6 +7,12 @@ impl Actor {
     /// lost connection still holds afterwards, so those are kept.
     pub(super) fn begin_action(&mut self) -> Duration {
         self.drawn_before = std::mem::take(&mut self.drawn_idle);
+        self.bars_touched = false;
+        let now = self.now();
+        self.moving_before = self
+            .moved_idle_at
+            .take()
+            .is_some_and(|t| now.saturating_sub(t) < Config::action().quiet);
         self.during.clear();
         self.animating.clear();
         let mut gone = false;
@@ -344,6 +350,29 @@ impl Actor {
             tokio::time::sleep(TREE_STEP).await;
             tree = device.tree().await?;
         }
+        let lags = device.web_page_lags();
+        let app = tree
+            .windows
+            .iter()
+            .find(|w| w.kind == "application")
+            .and_then(|w| w.package.clone());
+        let waited_here = app
+            .as_ref()
+            .is_some_and(|a| self.web_pages_waited.contains(a));
+        let page_since = Instant::now();
+        while settle.is_some()
+            && lags
+            && !waited_here
+            && tree.web_view_unreadable()
+            && page_since.elapsed() < WEB_PAGE_WAIT
+        {
+            tokio::time::sleep(TREE_STEP).await;
+            tree = device.tree().await?;
+        }
+        let unreadable = lags && tree.web_view_unreadable();
+        if let (true, true, Some(app)) = (settle.is_some(), unreadable, app) {
+            self.web_pages_waited.insert(app);
+        }
         self.lap("tree", t);
         let t = Instant::now();
         let line = settle.map(settle_line);
@@ -382,6 +411,9 @@ impl Actor {
         let mut text = text;
         if p.audit {
             text.1.push_str(&audited(&rendered));
+        }
+        if unreadable {
+            text.1.push_str(WEB_VIEW_UNREADABLE);
         }
         let capture = if p.capture {
             device.capture_tree().await?
