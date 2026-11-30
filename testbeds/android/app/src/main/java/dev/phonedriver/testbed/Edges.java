@@ -15,15 +15,17 @@ import android.widget.TextView;
  * Something that scrolls against one edge of the screen, where a drag that phonedriver starts inside it can go down
  * in the system's gesture area (decision D264). The tab row is hidden on these screens: a tap's search looks along
  * the largest strip, and the tab row would be it. The left strip opens half way along, so a search goes both ways.
- * A strip's nine words end within the distance six whole pulls of a search cover, so its far end is found when the
- * search reaches as far as it did before D264. Every touch on these screens is logged, in pixels, as `touch`.
+ * The right strip's eight words end 392 points along, within the 456 or so that six whole pulls of a search moved
+ * it before D264 (76 each, the first 20 of a 96-point pull lost to the touch slop); the left strip's seven, opened
+ * 224 along, need 328 in all, right to the end and back to the start. So a far end is found when the search reaches
+ * as far as it did before. Every touch on these screens is logged, in pixels, as `touch`.
  */
 final class Edges {
     /** Words that share no likeness, so a tap on one out of sight is searched for and not answered with another. */
     private static String[] names(String side) {
         switch (side) {
-            case "right": return new String[] {"Anchor", "Beacon", "Candle", "Dagger", "Ember", "Falcon", "Glacier", "Harbor", "Island"};
-            case "left": return new String[] {"Maple", "Nectar", "Orchid", "Pepper", "Quartz", "Raven", "Saddle", "Timber", "Umber"};
+            case "right": return new String[] {"Anchor", "Beacon", "Candle", "Dagger", "Ember", "Falcon", "Glacier", "Harbor"};
+            case "left": return new String[] {"Maple", "Nectar", "Orchid", "Pepper", "Quartz", "Raven", "Saddle"};
             case "top": return new String[] {"Acorn", "Bramble", "Clover", "Daisy", "Elder", "Fennel"};
             default: return new String[] {"Garnet", "Hazel", "Indigo", "Juniper", "Kelp", "Lotus"};
         }
