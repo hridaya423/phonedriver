@@ -5423,3 +5423,9 @@ Logs in `.context/v2/final-d260/` and `.context/v2/run-deadtaps-*`; Simulator `p
 - **Changed**: `Lazy` holds its runner in a mutex and can `forget` it; `IosDevice::request` sends a read once more to a runner found or started again when the Simulator is still booted; `input` does not retry.
 - **After** (`run-deadtaps-i2-after-suite-{7,8,9}.log`): 156 of 156 taps `ok`. A Simulator shut down mid-session: the next tap `disconnected` in 132 ms. iOS lib tests 211 passed. No unit test of the retry (it needs a fake runner `Runner::start` finds again).
 - **By mistake** on win-pc, while stopping my hung test: `taskkill //IM cargo.exe` also ended three other `cargo.exe` processes (PIDs 44956, 10652, 68744), likely other agents' builds.
+
+## 2026-11-30: `deadtaps` round 5, item 3: the web back words, Safari, the first read (D270)
+
+- **The flag**: the testbed's web view sets `allowsBackForwardNavigationGestures = true` (`Embedded.swift:65`).
+- **Safari** (`safari-back.py`, `run-deadtaps-i3-safari.log`, the testbed's pages served on 127.0.0.1): the edge swipe after `More` 0 of 5 back; `back` 5 of 5 (`via nav-button`, Safari's Back button). The reply is now `no change: the page did not go back from the edge swipe; ...` (32 tokens); `reference.md` says what was tried.
+- **First read** (`first-read.py`, `run-deadtaps-i3-firstread.log`): page shown 2.1 to 2.4 s before every read; first read held the page 3 of 10; 4 of 10 tab bar only and no hand-over; 3 of 10 handed over (`accessibility is not on yet`) and still no page. Written up in D270, not fixed.

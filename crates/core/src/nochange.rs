@@ -73,7 +73,7 @@ impl NoChange {
             NoChange::Undrawn => {
                 "nothing was drawn after the tap; the changes below drew nothing".into()
             }
-            NoChange::WebBack => "no change: a web view on an iOS Simulator does not go back from this swipe; tap a link on the page that leads back, or open the previous page's address".into(),
+            NoChange::WebBack => "no change: the page did not go back from the edge swipe; tap a link on the page that leads back, or open the previous page's address".into(),
         }
     }
 }
