@@ -286,14 +286,16 @@ impl FrameStore {
     /// Stores `frame` as the latest, numbers it, and tells subscribers how much of the screen changed.
     /// The first frame, having nothing to compare with, reports no change.
     pub fn publish(&self, frame: Frame) -> FrameRef {
-        self.publish_shown(frame, None)
+        self.publish_shown(frame, None, None)
     }
 
-    /// Publishes a frame the device showed no later than `shown_by`, on this computer's clock.
+    /// Publishes a frame the device showed no later than `shown_by`, on this computer's clock, and at `device_us` on
+    /// its own.
     pub fn publish_shown(
         &self,
         mut frame: Frame,
         shown_by: Option<std::time::Instant>,
+        device_us: Option<u64>,
     ) -> FrameRef {
         let thumb = Arc::new(self.thumb(&frame));
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
@@ -306,6 +308,7 @@ impl FrameStore {
         let r = FrameRef {
             seq: inner.seq,
             shown_by,
+            device_us,
             changed_area_pt2,
             changed_box,
         };

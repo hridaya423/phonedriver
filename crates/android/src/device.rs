@@ -211,6 +211,7 @@ impl AndroidDevice {
             self.simple(op, barrier_request(number))
         })
         .await
+        .map(|_| ())
     }
 
     async fn press(&self, op: Op, keycode: i32) -> Result<()> {
@@ -318,8 +319,16 @@ impl Device for AndroidDevice {
         Some(self.video.store.motion())
     }
 
-    async fn stream_current(&self) -> Option<Result<()>> {
-        Some(self.video_caught_up(Op::Screenshot).await)
+    async fn stream_current(&self) -> Option<Result<Option<u64>>> {
+        Some(
+            caught_up(&self.video, &self.info.id, BARRIER_WAIT, |number| {
+                let mut req = barrier_request(number);
+                req["presented"] = json!(true);
+                self.simple(Op::Screenshot, req)
+            })
+            .await
+            .map(|reply| reply["drawn_us"].as_u64()),
+        )
     }
 
     fn video(&self) -> Option<phonedriver_core::device::VideoFeed> {
@@ -1239,7 +1248,7 @@ async fn caught_up<F>(
     device: &str,
     limit: std::time::Duration,
     ask: impl FnOnce(u64) -> F,
-) -> Result<()>
+) -> Result<Value>
 where
     F: std::future::Future<Output = Result<Value>>,
 {
@@ -1252,7 +1261,7 @@ where
     let behind = std::time::Duration::from_millis(reply["wait_ms"].as_u64().unwrap_or(0));
     let left = limit.saturating_sub(asked.elapsed()) + behind;
     if video.wait_barrier(id, left).await {
-        Ok(())
+        Ok(reply)
     } else {
         Err(gone())
     }

@@ -155,7 +155,7 @@ impl Device for ScopedDevice {
         self.inner.motion()
     }
 
-    async fn stream_current(&self) -> Option<Result<()>> {
+    async fn stream_current(&self) -> Option<Result<Option<u64>>> {
         self.inner.stream_current().await
     }
 

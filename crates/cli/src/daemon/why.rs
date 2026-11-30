@@ -577,7 +577,7 @@ impl Daemon {
         let current = match &device {
             Some(d) => matches!(
                 tokio::time::timeout(LOOKUP_WAIT, d.stream_current()).await,
-                Ok(Some(Ok(())))
+                Ok(Some(Ok(_)))
             ),
             None => false,
         };

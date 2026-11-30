@@ -49,6 +49,7 @@ fn frame(over: Rect) -> FrameRef {
     FrameRef {
         seq,
         shown_by: None,
+        device_us: None,
         changed_area_pt2: over.w * over.h,
         changed_box: Some(over),
     }

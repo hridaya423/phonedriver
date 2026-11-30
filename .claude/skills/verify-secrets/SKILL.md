@@ -147,6 +147,8 @@ Found on the first run, 2026-11-15, and fixed in the sync commit (decision D70 h
 
 2026-11-30, `why` hands over the steps (D275): a new door. The daemon's `why` ring keeps each step a session's journal records (`Journal::fresh`, `Ring::step`), masks them with every kept call's secrets in `export`, and the CLI writes them beside the page as `<page>.steps` through `save`'s `name_secrets` and `store_steps`; the text block names the file and the variables a secret step reads. The property's `why` check now also searches the steps `phonedriver::why::replay_steps` picks from that reply. `PROPTEST_CASES=3000 --test all secret_property::` 3 passed three times on win-pc, `--lib secrets` 6 passed. A break of the ring's step mask alone passed (the export's mask and both of `Daemon::call`'s still hold it); a break of all four for `why` failed it as it should (`the steps file \`why\` writes holds the secret Ty0mW4zR8nB3c`). `--test all replay::why_writes_the_steps_save_would_from_the_last_restart_and_the_agents_save_still_gets_every_step` checks the written file and the text for a typed password. The sync commit is not moved.
 
+2026-11-30, D284 and the `why` wording: an action's `nochange` gained `behind`, a number of milliseconds and no text a caller gave; `video_barrier`'s `drawn_us` is a clock reading the daemon reads and does not return. `why`'s text block lost its attach sentence; the steps file it writes is unchanged. No new door. `--test all secret_property::` passed in the whole run on win-pc (`run-why3-whole3.log`). No break was run. The sync commit is not moved.
+
 ## Not covered
 
 - Pixels: a screenshot, a recording, and the screenshot copies of `--trace-screens` show what the phone shows.

@@ -36,6 +36,9 @@ pub enum NoChange {
     NotResponding { said: String },
     /// Nothing was drawn after the tap; the screen had changed before it (decision D246).
     Before,
+    /// The video had not caught up with the device when the settle answered: by `ms` at least, by the device's clock
+    /// when it said what it had presented, else by how long it did not answer the request to catch up (decision D284).
+    Behind { ms: u64 },
 }
 
 impl NoChange {
@@ -65,6 +68,10 @@ impl NoChange {
             NoChange::Before => {
                 "nothing changed after the tap; the screen had changed before it".into()
             }
+            NoChange::Behind { ms } => format!(
+                "no change seen, but the video was at least {} ms behind the phone",
+                grouped(*ms)
+            ),
         }
     }
 }

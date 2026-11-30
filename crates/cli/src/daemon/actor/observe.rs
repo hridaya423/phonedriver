@@ -8,6 +8,7 @@ impl Actor {
     pub(super) fn begin_action(&mut self) -> Duration {
         self.drawn_before = std::mem::take(&mut self.drawn_idle);
         self.action_began = Some(std::time::Instant::now());
+        self.behind_us = None;
         self.during.clear();
         self.animating.clear();
         let mut gone = false;
@@ -16,7 +17,12 @@ impl Actor {
                 m.arm();
                 m.take_outside();
             }
-            l.frames.borrow_and_update();
+            let latest = *l.frames.borrow_and_update();
+            if latest.seq > 0 {
+                self.shown_to = latest
+                    .device_us
+                    .map(|t| self.shown_to.map_or(t, |s| s.max(t)));
+            }
             while let Ok(event) = l.events.try_recv() {
                 match event {
                     DeviceEvent::Locked(_) => self.awake = None,
@@ -150,6 +156,7 @@ impl Actor {
         let mut probed_at = Duration::ZERO;
         let stream = self.device().ok();
         let mut confirmed: Option<Option<Duration>> = None;
+        let mut presented: Option<(u64, Duration)> = None;
         loop {
             let st = det.poll(self.now());
             // The API 37 emulator's software encoder fell behind a skeleton that a tap put up: its first frame came
@@ -167,7 +174,11 @@ impl Actor {
                 && let Some(device) = &stream
             {
                 confirmed = Some(det.last_significant());
-                if device.stream_current().await.is_some() {
+                let asked = self.now();
+                if let Some(current) = device.stream_current().await {
+                    if current.is_err() {
+                        self.behind_us = Some((self.now() - asked).as_micros() as u64);
+                    }
                     det.reopen();
                     while let Ok(sig) =
                         tokio::time::timeout(Duration::ZERO, next_signal(&mut self.live)).await
@@ -178,8 +189,48 @@ impl Actor {
                             note(&mut drawn, &mut unseen, input, at, floor);
                         }
                     }
+                    if let Ok(Some(t)) = current
+                        && self.shown_to.is_some()
+                    {
+                        presented = Some((t, self.now() + PRESENTED_WAIT));
+                    }
                     continue;
                 }
+            }
+            // The stream can say it is current while the encoder still holds frames the device presented: on the API
+            // 37 emulator a tap's own frame, shown 133 ms after it, arrived 306 ms after the reply said `no change`
+            // (decision D284).
+            if matches!(
+                st,
+                State::Done {
+                    settled: true,
+                    changed: false,
+                    ..
+                }
+            ) && let Some((t, until)) = presented
+                && let Some(to) = self.shown_to.filter(|to| *to < t)
+            {
+                let now = self.now();
+                if now < until {
+                    if let Ok(sig) =
+                        tokio::time::timeout(until - now, next_signal(&mut self.live)).await
+                    {
+                        let at = self.now();
+                        if let Some(input) = self.absorb(sig, at) {
+                            det.reopen();
+                            det.feed(input, at);
+                            note(&mut drawn, &mut unseen, input, at, floor);
+                        }
+                        if std::mem::take(&mut self.frames_missed) {
+                            unseen.push(at);
+                        }
+                    }
+                } else {
+                    self.behind_us = Some(t - to);
+                    presented = None;
+                    det.reopen();
+                }
+                continue;
             }
             if matches!(st, State::Done { .. }) {
                 let last = det.last_significant();

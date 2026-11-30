@@ -64,6 +64,9 @@ pub struct FrameRef {
     /// No later than this, on this computer's clock, the device showed the frame: when an answer came whose device
     /// clock had already passed the frame's (decision D269). `None` while no answer has.
     pub shown_by: Option<std::time::Instant>,
+    /// When the device showed the frame, on the device's own clock, in microseconds: the clock its answers read
+    /// (decision D284). `None` when the stream's stamps are on another clock, or before any answer has come.
+    pub device_us: Option<u64>,
     pub changed_area_pt2: f32,
     pub changed_box: Option<Rect>,
 }
@@ -417,8 +420,10 @@ pub trait Device: Send + Sync {
         None
     }
     /// Waits until `frames()` has delivered what the screen showed when this was called. `None` when the device
-    /// cannot tell, and its stream is taken as current.
-    async fn stream_current(&self) -> Option<Result<()>> {
+    /// cannot tell, and its stream is taken as current. `Some(Ok(Some(t)))`: the device last presented a frame at
+    /// `t` on its own clock (`FrameRef::device_us`), so the frames are not all delivered until one stamped `t` or
+    /// later has come (decision D284).
+    async fn stream_current(&self) -> Option<Result<Option<u64>>> {
         None
     }
     /// Whether `frames()` follows the screen as it is drawn, so a change made during an input shows when it happens.

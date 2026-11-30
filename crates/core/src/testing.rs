@@ -54,6 +54,12 @@ pub enum Call {
     Page(Option<AppId>),
 }
 
+struct Stuck {
+    drawn_us: u64,
+    frames: Vec<FrameRef>,
+    after: std::time::Duration,
+}
+
 pub struct FakeDevice {
     info: DeviceInfo,
     trees: Mutex<Vec<RawTree>>,
@@ -78,6 +84,8 @@ pub struct FakeDevice {
     during_tree: Mutex<Vec<DeviceEvent>>,
     frames: watch::Sender<FrameRef>,
     held: Mutex<Option<Vec<FrameRef>>>,
+    stuck: Mutex<Option<Stuck>>,
+    unanswered: Mutex<Option<std::time::Duration>>,
     motion: Option<std::sync::Arc<crate::motion::Tracker>>,
     requests: Option<std::sync::Arc<crate::requests::Requests>>,
     shell: Mutex<ShellReply>,
@@ -163,6 +171,8 @@ impl FakeDevice {
             during_tree: Mutex::new(Vec::new()),
             frames: watch::channel(FrameRef::default()).0,
             held: Mutex::new(None),
+            stuck: Mutex::new(None),
+            unanswered: Mutex::new(None),
             motion: None,
             requests: None,
             shell: Mutex::new(ShellReply::default()),
@@ -516,6 +526,22 @@ impl FakeDevice {
         *lock(&self.held) = Some(frames);
     }
 
+    /// Frames still inside the encoder when the stream says it is current, as on a stalled emulator (decision D284):
+    /// the device says it last presented a frame at `drawn_us`, and the frames arrive `after` that answer.
+    pub fn stuck_frames(&self, drawn_us: u64, frames: Vec<FrameRef>, after: std::time::Duration) {
+        *lock(&self.stuck) = Some(Stuck {
+            drawn_us,
+            frames,
+            after,
+        });
+    }
+
+    /// The next request for the stream to catch up goes unanswered for `waited` and fails, as when an emulator's
+    /// agent stalls (decision D284).
+    pub fn catch_up_unanswered(&self, waited: std::time::Duration) {
+        *lock(&self.unanswered) = Some(waited);
+    }
+
     /// The fake can save and put back its whole state, as an emulator can.
     pub fn with_snapshots(self) -> FakeDevice {
         *lock(&self.snapshots) = Some(Default::default());
@@ -622,12 +648,29 @@ impl Device for FakeDevice {
         self.motion.clone()
     }
 
-    async fn stream_current(&self) -> Option<Result<()>> {
+    async fn stream_current(&self) -> Option<Result<Option<u64>>> {
+        let unanswered = lock(&self.unanswered).take();
+        if let Some(waited) = unanswered {
+            tokio::time::sleep(waited).await;
+            return Some(Err(Error::DeviceGone {
+                id: self.info.id.clone(),
+            }));
+        }
+        if let Some(stuck) = lock(&self.stuck).take() {
+            let frames = self.frames.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(stuck.after);
+                for f in stuck.frames {
+                    frames.send_replace(f);
+                }
+            });
+            return Some(Ok(Some(stuck.drawn_us)));
+        }
         let held = lock(&self.held).as_mut().map(std::mem::take)?;
         for f in held {
             self.frames.send_replace(f);
         }
-        Some(Ok(()))
+        Some(Ok(None))
     }
 
     fn video(&self) -> Option<crate::device::VideoFeed> {
@@ -707,6 +750,7 @@ impl Device for FakeDevice {
             self.push_frame(FrameRef {
                 seq: u64::MAX,
                 shown_by: None,
+                device_us: None,
                 changed_area_pt2: 10_000.0,
                 changed_box: Some(Rect {
                     x: 0.0,
@@ -1193,6 +1237,7 @@ mod tests {
         fake.push_frame(FrameRef {
             seq: 7,
             shown_by: None,
+            device_us: None,
             changed_area_pt2: 9000.0,
             changed_box: None,
         });

@@ -244,6 +244,7 @@ fn big_frame(seq: u64) -> FrameRef {
     FrameRef {
         seq,
         shown_by: None,
+        device_us: None,
         changed_area_pt2: 10_000.0,
         changed_box: Some(Rect {
             x: 0.0,

@@ -288,6 +288,7 @@ fn frames_for_six_seconds(
             fake.push_frame(phonedriver_core::device::FrameRef {
                 seq,
                 shown_by: shown(),
+                device_us: None,
                 changed_area_pt2: 20_000.0,
                 changed_box: Some(phonedriver_core::geometry::Rect {
                     x: 0.0,
@@ -316,6 +317,124 @@ async fn a_tap_that_changed_nothing_says_so_though_the_earlier_steps_frames_arri
         .unwrap();
     assert_eq!(r["settled"], true, "{r}");
     assert_eq!(r["changed"], false, "{r}");
+}
+
+fn stamped(seq: u64, device_us: u64, area: f32) -> phonedriver_core::device::FrameRef {
+    phonedriver_core::device::FrameRef {
+        seq,
+        shown_by: None,
+        device_us: Some(device_us),
+        changed_area_pt2: area,
+        changed_box: Some(phonedriver_core::geometry::Rect {
+            x: 0.0,
+            y: 100.0,
+            w: 400.0,
+            h: area / 400.0,
+        }),
+    }
+}
+
+/// The skeleton tap of the second pass's trace (`load3-new`, tap 33): nothing came for 1.5 s, the stream said it was
+/// current, and the tap's own frame, shown 133 ms after it, arrived 306 ms after the reply said `no change`. The
+/// device had already presented frames up to the moment it was asked (decision D284).
+#[tokio::test]
+async fn a_tap_whose_frames_are_still_in_the_encoder_when_the_stream_says_current_waits_for_them() {
+    let fake = Arc::new(FakeDevice::new(vec![tree(&["One", "Two"])]));
+    let s = served(fake.clone()).await;
+    s.daemon.call("agent", "snapshot", json!({})).await.unwrap();
+    let g = 1_152_752_700;
+    fake.push_frame(stamped(1, g - 2_000_000, 0.0));
+    fake.stuck_frames(
+        g + 1_510_000,
+        vec![
+            stamped(2, g + 41_000, 0.0),
+            stamped(3, g + 133_000, 56_737.0),
+            stamped(4, g + 210_000, 13_714.0),
+            stamped(5, g + 1_526_000, 18_877.0),
+        ],
+        std::time::Duration::from_millis(306),
+    );
+    let r = s
+        .daemon
+        .call("agent", "act", crate::watch::tap("Two"))
+        .await
+        .unwrap();
+    assert_eq!(r["changed"], true, "{r}");
+}
+
+#[tokio::test]
+async fn a_stream_without_the_devices_clock_answers_at_once_as_before() {
+    let fake = Arc::new(FakeDevice::new(vec![tree(&["One", "Two"])]));
+    let s = served(fake.clone()).await;
+    s.daemon.call("agent", "snapshot", json!({})).await.unwrap();
+    fake.push_frame(phonedriver_core::device::FrameRef {
+        seq: 1,
+        ..Default::default()
+    });
+    fake.stuck_frames(5_000_000, Vec::new(), std::time::Duration::from_secs(10));
+    let r = s
+        .daemon
+        .call("agent", "act", crate::watch::tap("Two"))
+        .await
+        .unwrap();
+    assert_eq!(r["changed"], false, "{r}");
+    assert!(r["nochange"].is_null(), "{r}");
+    assert!(r["settle_ms"].as_u64().unwrap() < 1_000, "{r}");
+}
+
+#[tokio::test]
+async fn a_tap_whose_stream_never_reaches_what_the_device_presented_says_the_video_is_behind() {
+    let fake = Arc::new(FakeDevice::new(vec![tree(&["One", "Two"])]));
+    let s = served(fake.clone()).await;
+    s.daemon.call("agent", "snapshot", json!({})).await.unwrap();
+    fake.push_frame(stamped(1, 4_000_000, 0.0));
+    fake.stuck_frames(5_000_000, Vec::new(), std::time::Duration::from_secs(10));
+    let r = s
+        .daemon
+        .call("agent", "act", crate::watch::tap("Two"))
+        .await
+        .unwrap();
+    assert_eq!(r["changed"], false, "{r}");
+    assert_eq!(r["nochange"]["reason"], "behind", "{r}");
+    assert_eq!(r["nochange"]["ms"], 1_000, "{r}");
+    let ms = r["settle_ms"].as_u64().unwrap();
+    assert!(
+        (2_000..3_500).contains(&ms),
+        "the hold is bounded at 2 s: {r}"
+    );
+}
+
+#[tokio::test]
+async fn a_tap_whose_stream_does_not_answer_the_catch_up_says_the_video_is_behind() {
+    let fake = Arc::new(FakeDevice::new(vec![tree(&["One", "Two"])]));
+    let s = served(fake.clone()).await;
+    s.daemon.call("agent", "snapshot", json!({})).await.unwrap();
+    fake.catch_up_unanswered(std::time::Duration::from_millis(1_500));
+    let r = s
+        .daemon
+        .call("agent", "act", crate::watch::tap("Two"))
+        .await
+        .unwrap();
+    assert_eq!(r["changed"], false, "{r}");
+    assert_eq!(r["nochange"]["reason"], "behind", "{r}");
+    assert!(r["nochange"]["ms"].as_u64().unwrap() >= 1_500, "{r}");
+}
+
+#[tokio::test]
+async fn a_dead_tap_whose_frames_already_reach_what_the_device_presented_does_not_wait() {
+    let fake = Arc::new(FakeDevice::new(vec![tree(&["One", "Two"])]));
+    let s = served(fake.clone()).await;
+    s.daemon.call("agent", "snapshot", json!({})).await.unwrap();
+    fake.push_frame(stamped(1, 5_000_000, 0.0));
+    fake.stuck_frames(4_900_000, Vec::new(), std::time::Duration::from_secs(10));
+    let r = s
+        .daemon
+        .call("agent", "act", crate::watch::tap("Two"))
+        .await
+        .unwrap();
+    assert_eq!(r["changed"], false, "{r}");
+    assert!(r["nochange"].is_null(), "{r}");
+    assert!(r["settle_ms"].as_u64().unwrap() < 1_000, "{r}");
 }
 
 #[tokio::test]

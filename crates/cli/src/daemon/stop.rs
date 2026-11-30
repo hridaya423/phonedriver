@@ -299,7 +299,7 @@ impl Device for Stoppable {
     fn motion(&self) -> Option<Arc<phonedriver_core::motion::Tracker>> {
         self.inner.motion()
     }
-    async fn stream_current(&self) -> Option<Result<()>> {
+    async fn stream_current(&self) -> Option<Result<Option<u64>>> {
         self.inner.stream_current().await
     }
     fn requests(&self) -> Option<Arc<phonedriver_core::requests::Requests>> {

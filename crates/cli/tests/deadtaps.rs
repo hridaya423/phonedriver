@@ -93,6 +93,7 @@ fn frame(fake: &FakeDevice, rows_pt: f32) {
     fake.push_frame(FrameRef {
         seq: SEQ.with(|n| n.replace(n.get() + 1)),
         shown_by: None,
+        device_us: None,
         changed_area_pt2: area,
         changed_box: (area > 0.0).then_some(changed),
     });

@@ -134,6 +134,14 @@ fn shown_by(replies: &VecDeque<ClockSample>, pts_us: u64) -> Option<Instant> {
         .map(|r| r.received)
 }
 
+/// A stamp on the clock the device's answers read, within a minute of the newest answer; `None` before any answer.
+fn on_device_clock(replies: &VecDeque<ClockSample>, pts_us: u64) -> Option<u64> {
+    replies
+        .back()
+        .filter(|r| r.device_us.abs_diff(pts_us) <= CLOCK_LIMIT_US)
+        .map(|_| pts_us)
+}
+
 /// Whether the units kept show one picture: a keyframe and after it only the encoder's repeats of it. The agent asks
 /// for a keyframe when the screen stops changing, so a still screen's kept units are this.
 fn still(group: &[Arc<AccessUnit>]) -> bool {
@@ -260,11 +268,14 @@ impl VideoStream {
                     match item {
                         Item::Unit(unit) => match decoder.decode(&unit.data) {
                             Ok(Some(frame)) => {
-                                let by = shown_by(
-                                    &read.lock().unwrap_or_else(|e| e.into_inner()),
-                                    unit.pts_us,
-                                );
-                                decoder_store.publish_shown(frame, by);
+                                let (by, at) = {
+                                    let replies = read.lock().unwrap_or_else(|e| e.into_inner());
+                                    (
+                                        shown_by(&replies, unit.pts_us),
+                                        on_device_clock(&replies, unit.pts_us),
+                                    )
+                                };
+                                decoder_store.publish_shown(frame, by, at);
                             }
                             Ok(None) => {}
                             Err(_) => decoder_store.record_decode_error(),

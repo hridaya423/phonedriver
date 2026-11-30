@@ -100,6 +100,10 @@ const FIRST_READ: Duration = Duration::from_millis(100);
 const TOGGLE_WAIT: Duration = Duration::from_secs(3);
 const MAX_CHECKBOXES: usize = 16;
 const TREE_STEP: Duration = Duration::from_millis(100);
+/// How long a settle about to say `no change` waits for frames the device says it presented and the video has not
+/// delivered (decision D284). On the API 37 emulator under load, such frames arrived up to 5 s late; this many
+/// seconds covered tap 33 of the second pass's trace, and past it the reply says the video is behind.
+const PRESENTED_WAIT: Duration = Duration::from_secs(2);
 const FOCUS_FOLLOW_WAIT: Duration = Duration::from_secs(5);
 const FOCUS_KEYBOARD_WAIT: Duration = Duration::from_millis(1200);
 
@@ -279,6 +283,8 @@ pub fn spawn(
         frame_seq: None,
         seen: None,
         frames_missed: false,
+        shown_to: None,
+        behind_us: None,
         animating: Vec::new(),
         change_seen: false,
         drawn_idle: false,
@@ -463,6 +469,11 @@ struct Actor {
     frame_seq: Option<u64>,
     seen: Option<(Arc<Rendered>, Size)>,
     frames_missed: bool,
+    /// The device's clock reading of the newest frame received (`FrameRef::device_us`).
+    shown_to: Option<u64>,
+    /// How far, by the device's clock, the frames fell short of what the device had presented when the settle's
+    /// wait for them ran out (decision D284).
+    behind_us: Option<u64>,
     /// Regions that moved by themselves before the action and still did when its settle ended (D153), for the reply.
     animating: Vec<Rect>,
     change_seen: bool,
@@ -713,6 +724,7 @@ impl Actor {
                     self.frames_missed = true;
                 }
                 self.frame_seq = Some(f.seq);
+                self.shown_to = f.device_us.map(|t| self.shown_to.map_or(t, |s| s.max(t)));
                 self.why.frame(f.changed_area_pt2);
                 // Observed on the API 37 emulator under load: frames reached the daemon 0.8 to 10.5 s after the
                 // screen showed them, and a tap that changed nothing replied `still animating` on the earlier steps'
