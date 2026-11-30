@@ -6021,3 +6021,12 @@ Open: iOS areas (steps in D264), API 29 (unread).
 - **Green** (`run-devedits-green2.log`): `--test all -- dev::` 16 passed.
 - **Under load** (`run-devedits-load20b.log`): the nine build tests 20 times beside a restarting release build, CPU 85 to 100% at 17 starts and 46 to 59% at 3: 20 of 20, 30.5 to 32.5 s each.
 - **Whole run** (win-pc, `run-devedits-whole2.log`): every suite 0 failed (`phonedriver` 969 passed); both `cargo +stable clippy` commands exit 0, the cli crate rechecked for each; fmt clean on the MacBook.
+
+## 2026-11-30: D319 step 1, why a `type` reached the field twice (release audit row 20)
+
+- **Testbed**: a debug build logs every key event its window receives (`key`: action, code, `rep`, `t`, `dt`, flags), after the keyboard's turn. Committed (3fc161b3).
+- **Delay switch** (throwaway agent build, patch in `.context/v2/pasteonce/diag-delay.patch`, never committed): `Input.key` waits the time in `/data/local/tmp/pd-diag-keyup-ms` between the DOWN and the UP; `/data/local/tmp/pd-diag-letter` turns `press tab` into KEYCODE_A.
+- **System key repeat ruled out** (emulator-5554, API 37, Gboard, `long_press_timeout` 400; `.context/v2/pasteonce/step1-run2.log`, `step1-putb2.txt`): PASTE, ENTER, DEL and A with the UP held back 0, 300, 600, 1,000 and 2,000 ms (measured DOWN to UP arrival 2,004 to 2,017 ms at 2,000), 3 each: every case one DOWN, `rep` 0, the text changed once. The system does not repeat a key we inject.
+- **The cause** (`step1b-run3.log`, `step1b-putb3.txt`): with Gboard stopped (`su 0 kill -STOP`) while the key is sent, for 1 s every key arrived once; for 3 s and 6 s, 2 of 2 each, every key arrived twice, the second the same event (same `t` and `dt`, `rep` 0) after Gboard went on: ENTER `ab` → `ab\n\n`, DEL `ab` → empty, A `ab` → `abaa`, PASTE two DOWNs (the second pasted the clip already put back, empty). The app logged `W/InputMethodManager: Timeout waiting for IME to handle input event after 2500 ms` for the DOWN and the UP. An app hands each key to the keyboard first; a keyboard that does not answer in 2.5 s has the key handled by the app, and handled again when it answers.
+- **0.1.8**: pastes with `KEYCODE_PASTE` through the same `Input.key`, so it has the fault.
+- **Emulator left as found**: diagnostic jar removed, delay files removed, testbed with the key log installed (mine), home screen, unlocked.
