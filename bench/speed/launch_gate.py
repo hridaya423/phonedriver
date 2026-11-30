@@ -7,7 +7,7 @@
 Cases: each app cold (force-stopped), from the background (launched, then home) and in front, the Flutter and React
 Native testbeds cold (a splash handed over to the app's first frame, content that comes after it), and Clock crashed
 by `am crash` 300 ms after its process appears. Before each block the guest's 1-minute load is let fall under 3 (at
-most 30 s); it is written at the block's start and end. DIR/launches.jsonl holds one line per launch.
+most 30 s); it is written at the block's start and end, and a load still over 10 ends the case. DIR/launches.jsonl holds one line per launch.
 """
 import argparse
 import json
@@ -33,6 +33,7 @@ APPS = {
 CLOCK = re.compile(r"\b\d{1,2}:\d{2}(:\d{2})?(\s?[AaPp]\.?[Mm]\.?)?")
 QUIET = 3.0
 BUSY = 5.0
+SICK = 10.0
 
 
 def norm(text):
@@ -72,6 +73,8 @@ def cases(dev):
         pkg = APPS[app]
         out[f"{app}, cold"] = (pkg, None, lambda b, pkg=pkg: stop(pkg))
     out["Clock, crashed at start"] = (APPS["Clock"], None, lambda b: crash(APPS["Clock"]))
+    contacts = APPS["Contacts"]
+    out["Contacts, in front, first call of a daemon"] = (contacts, lambda b: b.run(q("launch", contacts)), lambda b: b.stop())
     return out
 
 
@@ -156,6 +159,9 @@ def main():
                     if first:
                         first(b)
                     load = settle_load(dev)
+                    if load > SICK:
+                        print(f"{name}: stopped, guest load {load} after waiting", file=sys.stderr)
+                        break
                     rows = []
                     for i in range(a.block):
                         before(b)
