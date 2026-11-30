@@ -733,7 +733,14 @@ impl Actor {
                 let mut prompted = false;
                 let late = Instant::now();
                 while elsewhere(&front) && late.elapsed() < LATE_START_WAIT {
-                    if names_it(&device.tree().await?) {
+                    let (crashed_now, named) = {
+                        let tree = device.tree().await?;
+                        (crash_named(&tree, screen, &found.name), names_it(&tree))
+                    };
+                    if crashed_now {
+                        break;
+                    }
+                    if named {
                         prompted = true;
                         break;
                     }
@@ -763,6 +770,9 @@ impl Actor {
                     .await?;
                 // Observed on the API 37 emulator: Clock crashed about 300 ms after its process appeared, after the
                 // check above had found it in front, and the reply said `launched Clock` over the launcher (D314).
+                let crash_shown = r.observation.header.alerts.iter().any(|a| {
+                    a.crash && a.title.as_deref().is_some_and(|t| t.contains(&found.name))
+                });
                 if !gone_before
                     && !prompted
                     && let Some((but, crash)) = Box::pin(self.left_front(
@@ -771,6 +781,7 @@ impl Actor {
                         screen,
                         empty_counts,
                         started_launch,
+                        crash_shown,
                     ))
                     .await?
                 {
@@ -1935,6 +1946,7 @@ impl Actor {
         screen: Size,
         empty_counts: bool,
         started_launch: Instant,
+        crash_shown: bool,
     ) -> Result<Option<(String, Option<String>)>, Error> {
         let t = Instant::now();
         let front = device.foreground().await?;
@@ -1943,7 +1955,7 @@ impl Actor {
             Some(f) => *f != found.id,
             None => empty_counts,
         };
-        if !gone || names_app(&device.tree().await?, screen, &found.name) {
+        if !crash_shown && (!gone || names_app(&device.tree().await?, screen, &found.name)) {
             return Ok(None);
         }
         Ok(Some(
@@ -1955,7 +1967,14 @@ impl Actor {
 fn names_app(tree: &RawTree, screen: Size, name: &str) -> bool {
     phonedriver_core::alert::find(tree, screen)
         .iter()
-        .any(|(_, a)| a.title.as_deref().is_some_and(|t| t.contains(name)))
+        .any(|(_, a)| !a.crash && a.title.as_deref().is_some_and(|t| t.contains(name)))
+}
+
+/// Android's own dialog for an app that crashed names the app as a prompt of the app's does; it says the app is gone.
+fn crash_named(tree: &RawTree, screen: Size, name: &str) -> bool {
+    phonedriver_core::alert::find(tree, screen)
+        .iter()
+        .any(|(_, a)| a.crash && a.title.as_deref().is_some_and(|t| t.contains(name)))
 }
 
 /// What a launch adds when the app it launched is not in front: that it crashed at start, with its crash log, or which
