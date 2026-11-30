@@ -4,6 +4,7 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 ## Unreleased
 
+- **A Simulator session's first call answers in about 0.49 s, from 0.57 s** (D286): connecting listed the Simulators a second time, after the request had just listed them.
 - **A React Native app and a Flutter app are in the test set** (D271): taps by text, ref and id landed 20 of 20 on each button of both, every control had a snapshot line, and the table of what did not pass is in the reference (Android emulator only). Found and fixed on the way: a Flutter `Semantics(identifier:)` is now an id `tap '#b1'` reaches, where it found nothing (D272), and `type` into a Flutter text field, which ignored the paste, sets the text and is verified (D273).
 - **`set` and `tap` turn an iPhone switch with nothing installed** (D276): the phone gives a SwiftUI or Settings toggle as one element across its row, and the touch went to the row's middle, where the switch does not take it. The switch's bounds now come from where the phone says it is activated.
 - **An iPhone with nothing installed no longer stops answering for every app after `press home`** (D274): the read after the press walked the app iOS was sending to the background, one request went unanswered, and the phone's accessibility service then answered nothing until that app came back. A read after `press home`, `press lock` or a launch of another app now waits for the arriving app, and any walk stops when the phone says another app came in front.

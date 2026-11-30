@@ -44,6 +44,12 @@ fn use_listing(age: Option<Duration>, holds_requested: bool, refreshing: bool) -
     }
 }
 
+/// The Simulator `udid` from a listing younger than `LIST_TTL`: the request that connects was answered from it.
+fn kept_simulator(taken: &Option<(Instant, Vec<Simulator>)>, udid: &str) -> Option<Simulator> {
+    let (_, sims) = taken.as_ref().filter(|(at, _)| at.elapsed() < LIST_TTL)?;
+    sims.iter().find(|s| s.udid == udid).cloned()
+}
+
 /// The last `simctl` listing; `generation` moves when a boot drops it, so a refresh begun before cannot put it back.
 #[derive(Default)]
 struct SimListing {
@@ -213,11 +219,15 @@ impl DeviceSource for SimSource {
 
     async fn connect(&self, id: &str) -> Result<Arc<dyn Device>, Error> {
         let udid = id.strip_prefix("sim:").unwrap_or(id);
-        let sim = Simulator::list()
-            .await?
-            .into_iter()
-            .find(|s| s.udid == udid)
-            .ok_or_else(|| Error::DeviceGone { id: id.to_string() })?;
+        let kept = kept_simulator(&self.listed.lock().await.taken, udid);
+        let sim = match kept {
+            Some(sim) => sim,
+            None => Simulator::list()
+                .await?
+                .into_iter()
+                .find(|s| s.udid == udid)
+                .ok_or_else(|| Error::DeviceGone { id: id.to_string() })?,
+        };
         let connecting = IosDevice::connect(&sim, &self.home);
         let device = after_a_second(|| starting_runner(&sim.name, &self.home), connecting).await?;
         Ok(Arc::new(device))
@@ -583,5 +593,20 @@ mod tests {
         assert_eq!(use_listing(Some(s(5)), true, true), Use::Kept);
         assert_eq!(use_listing(Some(s(5)), false, false), Use::Taken);
         assert_eq!(use_listing(Some(s(40)), true, true), Use::Taken);
+    }
+
+    #[test]
+    fn a_connect_takes_its_simulator_from_a_listing_younger_than_two_seconds() {
+        let sim = |udid: &str| Simulator {
+            udid: udid.into(),
+            name: "iPhone 17 Pro".into(),
+            os: "iOS 26.5".into(),
+        };
+        let at = |secs: u64| Instant::now() - Duration::from_secs(secs);
+        let listing = |secs| Some((at(secs), vec![sim("A"), sim("B")]));
+        assert_eq!(kept_simulator(&listing(0), "B"), Some(sim("B")));
+        assert_eq!(kept_simulator(&listing(0), "C"), None);
+        assert_eq!(kept_simulator(&listing(3), "B"), None);
+        assert_eq!(kept_simulator(&None, "B"), None);
     }
 }

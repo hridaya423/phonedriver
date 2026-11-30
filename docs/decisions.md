@@ -4453,3 +4453,15 @@ The CLI and the socket take 8 to 47 ms of each. In 20 of 30 `set` calls, 20 of 3
 **What is waste.** Two items remove work no reply depends on: the second `simctl list` (D286) and the nudge on a Simulator (D287). The rest is patience: the first-change window of a launch, the quiet that ends a settle, the late wait after a press (D246, D258), the reads until two agree, the list's coasting. Those and the evidence that would let them shorten are in the report of this pass, not changed here.
 
 **Limits.** A debug build; a release build spends less in reading and building trees and the same in waiting. Simulator only: the script relaunches the testbed with `simctl` and reads its log from the app's container, which a real iPhone does through `devicectl` (`testbeds/ios/testbed.py device-launch` and `device-log`).
+
+## D286. A session's first call on a Simulator lists Simulators once (2026-11-30)
+
+**Question.** Where does a Simulator session's first call spend its time, and is any of it work done twice?
+
+**Found.** The trace's phases of 30 first calls (`snapshot` with the daemon stopped, the testbed's Taps tab, iPhone 17 Pro Simulator, iOS 26.5, debug build, `bench/speed/ios_speed.py time … --ops "first call"`): 566 ms in all at the median; `device` 90 ms, `connect` 151 ms, the snapshot's settle 253 ms, the read 25 ms, the CLI and the socket 47 ms. `device` is the request's lookup of the Simulator, a `simctl list devices booted`; `connect` then ran the same `simctl list` again to find the Simulator it had just been answered from, before starting simio.
+
+**Choice.** `SimSource::connect` takes the Simulator from the kept listing when it is under `LIST_TTL` (2 s) old and holds it, the age at which every request already takes that listing as the truth (`kept_simulator`); otherwise it lists again as before, and a Simulator not listed is `DeviceGone` as before. Nothing else changed: the listing, the device line and every reply are the same.
+
+**Evidence.** `daemon::ios::tests::a_connect_takes_its_simulator_from_a_listing_younger_than_two_seconds` did not compile before and passes. 60 first calls each, the build before and this one in alternating blocks of 30, load 1.9 to 3.2 (`.context/v2/run-speed-ios-w2-ab.log`): whole call 566 → 493 ms at the median, 578 → 507 ms at p90; `connect` 151 → 79 ms; `device` 90 ms in both. The accuracy corpus, 3 rounds on this build against 5 on the build before: the same calls differ as differ between the 5 rounds before (where a scroll lands, the number of drags a search takes, a date wheel's month, Settings' first round), plus one `press home` from Contacts that answered `no element changed` in round 2 while the snapshot after it showed the home screen; that call's `connect` phase was 0, so this change did not run in it (progress.md).
+
+**Limits.** A Simulator shut down in the 2 s between the request's listing and the connect is found gone by simio's start instead of by the listing; the error is the one a Simulator shut down a moment after the listing already gave.

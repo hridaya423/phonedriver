@@ -5765,3 +5765,10 @@ One sitting on the mini, load 1.7 to 4.0, no other `cargo` or `rustc` at any ste
 - **Corpus**: 22 flows, 5 rounds on the unchanged build; which replies differ on their own is in `part-a.md`.
 - **Not done here**: nothing in the patience list (launch window, settles, late waits) was changed.
 
+## 2026-11-30: `speed-ios` Part B 1: a session's first call lists Simulators once (D286)
+
+- **Changed**: `SimSource::connect` takes the Simulator from the listing under `LIST_TTL` (2 s) that the request was resolved from (`kept_simulator`), and lists again only without one.
+- **Red → green** (mini): `daemon::ios::tests::a_connect_takes_its_simulator_from_a_listing_younger_than_two_seconds` `cannot find function kept_simulator` (`run-speed-ios-w2-red.log`), then `daemon::ios::tests` 6 passed (`-w2-green.log`).
+- **Live** (`run-speed-ios-w2-ab.log`, `ios_speed.py time … --ops "first call"`, two blocks of 30 per build, alternating, load 1.9 to 3.2): first call 566 → 493 ms median, 578 → 507 ms p90; `connect` 151 → 79 ms.
+- **Corpus**, 3 rounds against the 5 before (`.context/v2/speed-ios/compare-w2.txt`): the 8 calls that vary between the 5 rounds before, plus one: `press home` from Contacts answered `ok pressed home · no element changed` in round 2 while the snapshot 1.5 s later showed the home screen (`connect` 0 ms in that call, so the changed code did not run; the runner's reads after simio's home press still held Contacts). Reproduction on the build before is in the Part B 2 entry.
+
