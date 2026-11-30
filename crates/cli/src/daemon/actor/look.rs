@@ -102,6 +102,29 @@ fn extent(area: Rect, direction: Direction) -> f32 {
     }
 }
 
+fn unique_rows(now: &Rendered, holder: Ref) -> Option<Vec<(Role, &str)>> {
+    let (_, rows) = rows(now, holder, Direction::Down)?;
+    let unique: Vec<_> = rows
+        .into_iter()
+        .filter_map(|(row, edges)| edges.map(|_| row))
+        .collect();
+    (!unique.is_empty()).then_some(unique)
+}
+
+fn share_a_row(a: &Rendered, b: &Rendered, holder: Ref) -> bool {
+    unique_rows(a, holder)
+        .zip(unique_rows(b, holder))
+        .is_some_and(|(a, b)| a.iter().any(|row| b.contains(row)))
+}
+
+/// `Pager`: the pull back showed the rows of the read before the drag again, so nothing lay between. `Pulled`
+/// carries whether the read after the pull back shares a row with either read.
+pub(super) enum Skip {
+    No,
+    Pager(Box<Rendered>),
+    Pulled(Box<Rendered>, bool),
+}
+
 impl Leg {
     fn area(&self, screen: &Rendered) -> Option<Rect> {
         let holder = screen.index_of(self.way.holder)?;
@@ -204,6 +227,7 @@ impl Actor {
                 drags: Vec::new(),
             };
             let (mut moved, mut idle) = (0u32, 0u32);
+            let (mut pulling, mut ahead) = (true, None);
             let found = loop {
                 match s.resolve(target, &now) {
                     Ok(found) if found.covered.is_none() || idle >= 2 => break Some(found),
@@ -235,9 +259,46 @@ impl Actor {
                 };
                 leg.drags.push((finger, shift));
                 leg.screens.push(std::mem::replace(&mut now, next));
+                let before = ahead.take();
+                let missing = match s.resolve(target, &now) {
+                    Ok(found) => found.covered.is_some(),
+                    Err(Error::NotFound { .. }) => true,
+                    Err(_) => false,
+                };
+                if !(changed && pulling && missing && left > 0) {
+                    continue;
+                }
+                let before = before
+                    .as_deref()
+                    .unwrap_or(&leg.screens[leg.screens.len() - 1]);
+                let (back, bridged) = match Box::pin(self.over_a_skip(
+                    s,
+                    consent,
+                    cfg,
+                    before,
+                    &now,
+                    way.holder,
+                    way.direction,
+                ))
+                .await?
+                {
+                    Skip::No => continue,
+                    Skip::Pager(back) => {
+                        pulling = false;
+                        (back, false)
+                    }
+                    Skip::Pulled(back, bridged) => (back, bridged),
+                };
+                left -= 1;
+                let pulled = shifted(&now, &back, way.holder, way.direction);
+                leg.drags.push((-0.5 * extent(area, way.direction), pulled));
+                let seen = std::mem::replace(&mut now, *back);
+                ahead = bridged.then(|| Box::new(seen.clone()));
+                leg.screens.push(seen);
             };
             let name = way.direction.name();
-            let made = plural(leg.drags.len() as u64, "time");
+            let forward = leg.drags.iter().filter(|(finger, _)| *finger > 0.0).count();
+            let made = plural(forward as u64, "time");
             if let Some(found) = found {
                 looked.push(format!("{name} {made}"));
                 return Ok((found, format!("scrolled {}, then ", looked.join(" and "))));
@@ -281,6 +342,49 @@ impl Actor {
             }
             found => found.map(|found| (found, String::new())),
         }
+    }
+
+    /// A drag that holds still before it lifts can still carry a list past more than it shows: the React Native
+    /// testbed's list moved 15 to 17 rows of the 14 it showed on a `scroll down` (API 37 emulator), so the rows
+    /// between two reads were never on screen (decision D309). When the read after a drag shares no row with the one
+    /// before it, pulls back half of what scrolls, once, and reads.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) async fn over_a_skip(
+        &mut self,
+        s: &mut Session,
+        consent: &Consent,
+        cfg: Config,
+        before: &Rendered,
+        after: &Rendered,
+        holder: Ref,
+        direction: Direction,
+    ) -> Result<Skip, Error> {
+        let Some(was) = unique_rows(before, holder) else {
+            return Ok(Skip::No);
+        };
+        let Some(at) = after.index_of(holder) else {
+            return Ok(Skip::No);
+        };
+        if unique_rows(after, holder).is_none_or(|is| was.iter().any(|row| is.contains(row))) {
+            return Ok(Skip::No);
+        }
+        let area = above_keyboard(after.elements[at].bounds, after.header.keyboard);
+        let pull = gesture::pull(area, direction, extent(area, direction) / 2.0);
+        self.guard_touch(s, consent, &pull, false, Some(after), None)
+            .await?;
+        let device = self.device()?;
+        let started = self.begin_action();
+        self.watching(device.gesture(pull)).await?;
+        self.settle(cfg, started).await;
+        let back = self.fresh(s).await?;
+        let again = unique_rows(&back, holder).is_some_and(|rows| {
+            rows.len() == was.len() && rows.iter().all(|row| was.contains(row))
+        });
+        if again {
+            return Ok(Skip::Pager(Box::new(back)));
+        }
+        let bridged = share_a_row(before, &back, holder) || share_a_row(after, &back, holder);
+        Ok(Skip::Pulled(Box::new(back), bridged))
     }
 
     async fn reread(&mut self, s: &mut Session, refs: RefTable) -> Result<Rendered, Error> {

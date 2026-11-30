@@ -3414,8 +3414,8 @@ async fn scroll_until_does_not_stop_at_a_sentence_already_on_the_first_screen() 
 async fn scroll_until_row_3_does_not_stop_at_row_364() {
     let (source, fake) = FakeSource::with(vec![
         list_tree(&["Row 0", "Row 1"]),
-        list_tree(&["Row 364", "Row 365"]),
-        list_tree(&["Row 2", "Row 3"]),
+        list_tree(&["Row 1", "Row 364"]),
+        list_tree(&["Row 364", "Row 3"]),
     ]);
     let (d, _home) = daemon(source);
     let r = ok(
@@ -3604,8 +3604,8 @@ async fn scroll_until_reports_unsettled_when_the_last_scroll_never_settled() {
 async fn scroll_until_says_the_list_ended_where_it_ended_after_it_had_moved() {
     let (source, fake) = FakeSource::with(vec![
         list_tree(&["Row 0", "Row 1"]),
-        list_tree(&["Row 5", "Row 6"]),
-        list_tree(&["Row 998", "Row 999"]),
+        list_tree(&["Row 1", "Row 6"]),
+        list_tree(&["Row 6", "Row 999"]),
     ]);
     let (d, _home) = daemon(source);
     let e = err(
@@ -7525,8 +7525,8 @@ async fn kept_steps(d: &Daemon) -> Vec<Value> {
 async fn a_tap_on_text_further_down_the_list_scrolls_to_it_and_taps_it() {
     let pages = vec![
         list_tree(&["Row 0", "Row 1"]),
-        list_tree(&["Row 5", "Row 6"]),
-        list_tree(&["Row 8", "Shop"]),
+        list_tree(&["Row 1", "Row 6"]),
+        list_tree(&["Row 6", "Shop"]),
     ];
     let (source, fake) = FakeSource::with(vec![pages[0].clone()]);
     turns_pages(&fake, pages);
@@ -7546,7 +7546,7 @@ async fn a_tap_on_text_further_down_the_list_scrolls_to_it_and_taps_it() {
     assert_eq!(tap.fingers[0][0].at, Point { x: 180.0, y: 175.0 });
     let text = r["observation"]["text"].as_str().unwrap();
     assert!(
-        text.contains("\"Row 8\"") && text.contains("\"Shop\""),
+        text.contains("\"Row 6\"") && text.contains("\"Shop\""),
         "the reply is against the screen the agent last saw, so it lists what the scrolls brought: {text}"
     );
     let kept = kept_steps(&d).await;
@@ -7893,7 +7893,8 @@ async fn a_tap_on_text_gives_up_after_six_drags_and_names_the_scroll_that_looks_
 }
 
 /// A feed of cards as tall as the window shares no row between one drag and the next, so how far it moved cannot
-/// be read off the screen, and a drag back by guess could pull on at the top.
+/// be read off the screen, and a drag back by guess could pull on at the top. The first drag's pull back over rows
+/// it may have carried past (decision D309) shows the first card again, so the look pulls back no more.
 #[tokio::test(start_paused = true)]
 async fn a_look_that_cannot_tell_how_far_it_scrolled_leaves_the_list_there_and_says_so() {
     let pages = vec![
@@ -7911,9 +7912,10 @@ async fn a_look_that_cannot_tell_how_far_it_scrolled_leaves_the_list_there_and_s
         "Scrolled down to the end without finding it. The screen is where that left it."
     );
     assert_eq!(
-        fake.calls().len(),
-        4,
-        "two drags that move the list, two that do not, none back: {:?}",
+        ways(&fake),
+        [true, false, true, true, true, true],
+        "a drag, a pull back that showed the first card again, the drag again, one more that moves the list, two \
+         that do not, none back: {:?}",
         fake.calls()
     );
     let screen = e.data["screen"].as_str().unwrap();
@@ -8293,4 +8295,133 @@ async fn a_tier_chosen_for_the_person_says_so_on_the_device_line_and_one_asked_f
             "{r}"
         );
     }
+}
+
+/// A list of 60 rows that shows 12 and, like the React Native testbed's on the API 37 emulator (15 to 17 rows of the
+/// 14 it showed, decision D309), goes on past a screen on each drag up of more than 20 points: 14 rows. A drag down
+/// moves it back as far as the finger went. Row 13 is `odd`.
+fn flings_past_a_screen(fake: &FakeDevice, odd: &'static str) -> RawTree {
+    const ROWS: usize = 60;
+    const SHOWN: usize = 12;
+    let page = move |at: usize| {
+        let labels: Vec<String> = (at..at + SHOWN)
+            .map(|n| match n {
+                13 => odd.to_string(),
+                n => format!("Row {n}"),
+            })
+            .collect();
+        let labels: Vec<&str> = labels.iter().map(String::as_str).collect();
+        list_page(&labels, at + SHOWN < ROWS)
+    };
+    let at = std::sync::atomic::AtomicUsize::new(0);
+    fake.on_gesture(move |g| {
+        let path = &g.fingers[0];
+        let pulled = path.first()?.at.y - path.last()?.at.y;
+        if pulled.abs() <= 20.0 {
+            return None;
+        }
+        let was = at.load(std::sync::atomic::Ordering::Relaxed);
+        let next = if pulled > 0.0 {
+            (was + 14).min(ROWS - SHOWN)
+        } else {
+            was.saturating_sub((-pulled / 50.0).round() as usize)
+        };
+        at.store(next, std::sync::atomic::Ordering::Relaxed);
+        Some(vec![page(next)])
+    });
+    page(0)
+}
+
+/// Each gesture that moved the finger more than 20 points: `true` when it went up (a scroll down).
+fn ways(fake: &FakeDevice) -> Vec<bool> {
+    drags(fake).iter().map(|(from, to)| to.y < from.y).collect()
+}
+
+#[tokio::test(start_paused = true)]
+async fn scroll_until_pulls_back_over_rows_a_drag_carried_past_unread() {
+    let (source, fake) = FakeSource::with(vec![]);
+    let first = flings_past_a_screen(&fake, "Kestrel");
+    fake.set_tree(first);
+    let (d, _home) = daemon(source);
+    let r = ok(
+        &d,
+        "default",
+        "act",
+        scroll(json!({"until": {"text": "Kestrel"}})),
+    )
+    .await;
+    let summary = r["summary"].as_str().unwrap();
+    assert!(
+        summary.starts_with("scrolled down 1 time to") && summary.contains("\"Kestrel\""),
+        "{r}"
+    );
+    assert_eq!(ways(&fake), [true, false], "a drag, then one pull back");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_collecting_scroll_gathers_the_rows_a_drag_carried_past_unread_once_each_in_order() {
+    let (source, fake) = FakeSource::with(vec![]);
+    let first = flings_past_a_screen(&fake, "Row 13");
+    fake.set_tree(first);
+    let (d, _home) = daemon(source);
+    let r = ok(&d, "default", "act", scroll(json!({"collect": 100}))).await;
+    let want: Vec<String> = (0..60).map(|n| format!("cell \"Row {n}\"")).collect();
+    assert_eq!(rows(&r), want, "{r}");
+    assert!(
+        r["summary"]
+            .as_str()
+            .unwrap()
+            .ends_with("scrolls down: the list ended"),
+        "{r}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_tap_on_text_a_drag_carried_past_unread_pulls_back_and_taps_it() {
+    let (source, fake) = FakeSource::with(vec![]);
+    let first = flings_past_a_screen(&fake, "Kestrel");
+    fake.set_tree(first);
+    let (d, _home) = daemon(source);
+    ok(&d, "default", "snapshot", json!({})).await;
+    let r = ok(&d, "default", "act", tap_text("Kestrel")).await;
+    let summary = r["summary"].as_str().unwrap();
+    assert!(
+        summary.starts_with("scrolled down 1 time, then tapped @e")
+            && summary.contains("\"Kestrel\""),
+        "{r}"
+    );
+    assert_eq!(ways(&fake), [true, false]);
+}
+
+/// A carousel that shows the next card on any drag shares nothing between two reads, and a pull back shows a card
+/// neither read had. The search pulls back at most once a drag and goes on.
+#[tokio::test(start_paused = true)]
+async fn scroll_until_on_a_carousel_that_shares_nothing_pulls_back_at_most_once_a_drag_and_goes_on()
+{
+    let card = |n: usize| list_page(&[&format!("Card {n}")], true);
+    let (source, fake) = FakeSource::with(vec![card(0)]);
+    let at = std::sync::atomic::AtomicUsize::new(0);
+    fake.on_gesture(move |g| {
+        let path = &g.fingers[0];
+        let pulled = path.first()?.at.y - path.last()?.at.y;
+        if pulled.abs() <= 20.0 {
+            return None;
+        }
+        let next = at.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+        Some(vec![card(next)])
+    });
+    let (d, _home) = daemon(source);
+    let r = ok(
+        &d,
+        "default",
+        "act",
+        scroll(json!({"until": {"text": "Card 6"}})),
+    )
+    .await;
+    assert!(r["summary"].as_str().unwrap().contains("\"Card 6\""), "{r}");
+    let ways = ways(&fake);
+    assert!(
+        ways.len() <= 6 && ways.windows(2).all(|w| w[0] || w[1]),
+        "never two pulls back in a row: {ways:?}"
+    );
 }

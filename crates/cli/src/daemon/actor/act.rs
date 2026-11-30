@@ -1,5 +1,6 @@
 //! Touches: resolving a target, the actions themselves, focus, and scrolling to an element.
 
+use super::look::Skip;
 use super::*;
 
 impl Actor {
@@ -1701,12 +1702,15 @@ impl Actor {
         let max = max.unwrap_or(DEFAULT_SCROLLS);
         let mut all = Vec::new();
         let (mut scrolls, mut idle, mut last) = (0u32, 0u32, None);
+        let (mut pulls, mut pulling, mut merged, mut ahead) = (0u32, true, None, None);
         let why = loop {
             let holder = now
                 .index_of(chosen)
                 .or_else(|| scroll_container(&now, direction).and_then(|e| now.index_of(e.r#ref)))
                 .ok_or_else(nothing)?;
-            let added = collect::merge(&mut all, collect::rows(&now, holder), forward);
+            let added = merged
+                .take()
+                .unwrap_or_else(|| collect::merge(&mut all, collect::rows(&now, holder), forward));
             idle = if scrolls > 0 && added == 0 {
                 idle + 1
             } else {
@@ -1718,7 +1722,7 @@ impl Actor {
             if !now.elements[holder].actions.contains(way) || idle >= 2 {
                 break "the list ended".to_string();
             }
-            if scrolls >= max {
+            if scrolls + pulls >= max {
                 break format!("stopped after {}", plural(max.into(), "scroll"));
             }
             let area = above_keyboard(now.elements[holder].bounds, now.header.keyboard);
@@ -1729,7 +1733,38 @@ impl Actor {
             device.gesture(g).await?;
             scrolls += 1;
             last = Some(self.settle(cfg, started).await);
-            now = self.fresh(s).await?;
+            let next = Box::new(self.fresh(s).await?);
+            let before = ahead.take();
+            let skip = match pulling {
+                true => {
+                    let before = before.as_deref().unwrap_or(&now);
+                    Box::pin(self.over_a_skip(s, consent, cfg, before, &next, chosen, direction))
+                        .await?
+                }
+                false => Skip::No,
+            };
+            let mut page = |from: &Rendered| {
+                from.index_of(chosen).map_or(0, |i| {
+                    collect::merge(&mut all, collect::rows(from, i), forward)
+                })
+            };
+            now = match skip {
+                Skip::No => *next,
+                Skip::Pager(back) => {
+                    (pulls, pulling) = (pulls + 1, false);
+                    merged = Some(page(&next));
+                    *back
+                }
+                Skip::Pulled(back, bridged) => {
+                    pulls += 1;
+                    merged = Some(match bridged {
+                        true => page(&back) + page(&next),
+                        false => page(&next) + page(&back),
+                    });
+                    ahead = bridged.then_some(next);
+                    *back
+                }
+            };
         };
         if forward {
             all.truncate(limit);
@@ -1801,6 +1836,7 @@ impl Actor {
         let may_fling = device.info().capabilities.contains(Capabilities::FRAMES);
         let max = max.unwrap_or_else(|| default_scroll_limit(&until, &now, direction));
         let mut sorted = true;
+        let (mut pulls, mut pulling, mut ahead) = (0u32, true, None);
         loop {
             match s.seek(&until, &now, holder, gestures > 0) {
                 Ok(found) if found.covered.is_none() || idle >= 2 => {
@@ -1811,7 +1847,7 @@ impl Actor {
                         format!(
                             "scrolled {} {} to {}",
                             direction.name(),
-                            plural(gestures.into(), "time"),
+                            plural((gestures - pulls).into(), "time"),
                             short(&line)
                         )
                     };
@@ -1863,7 +1899,7 @@ impl Actor {
             if idle >= 2 {
                 return Err(Error::NotReached {
                     query: query(),
-                    scrolls: gestures,
+                    scrolls: gestures - pulls,
                     end: if moved_any {
                         ScrollEnd::Ended
                     } else {
@@ -1877,7 +1913,7 @@ impl Actor {
             if gestures >= max {
                 return Err(Error::NotReached {
                     query: query(),
-                    scrolls: gestures,
+                    scrolls: gestures - pulls,
                     end: ScrollEnd::Limit,
                     last: None,
                 });
@@ -1914,11 +1950,31 @@ impl Actor {
             device.gesture(g).await?;
             gestures += 1;
             last = Some(self.settle(cfg, started).await);
-            let next = self.fresh(s).await?;
+            let mut next = Box::new(self.fresh(s).await?);
             let moved = !matches!(diff(&now, &next), DiffOrFull::Diff(c) if c.is_empty());
             idle = if moved { 0 } else { idle + 1 };
             moved_any |= moved;
-            now = next;
+            let before = ahead.take();
+            let missing = match s.seek(&until, &next, holder, true) {
+                Ok(found) => found.covered.is_some(),
+                Err(Error::NotFound { .. } | Error::StaleRef { .. }) => true,
+                Err(_) => false,
+            };
+            if let Some(h) = holder.filter(|_| moved && pulling && missing && !far) {
+                let before = before.as_deref().unwrap_or(&now);
+                match Box::pin(self.over_a_skip(s, consent, cfg, before, &next, h, dir)).await? {
+                    Skip::No => {}
+                    Skip::Pager(back) => {
+                        (gestures, pulls, pulling, next) = (gestures + 1, pulls + 1, false, back);
+                    }
+                    Skip::Pulled(back, bridged) => {
+                        (gestures, pulls) = (gestures + 1, pulls + 1);
+                        let seen = std::mem::replace(&mut next, back);
+                        ahead = bridged.then_some(seen);
+                    }
+                }
+            }
+            now = *next;
         }
     }
 }
