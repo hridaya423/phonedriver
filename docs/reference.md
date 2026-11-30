@@ -989,10 +989,11 @@ The tools come from the files and nothing else: a tool is named after its file (
 A call replays the file with its arguments as the blanks, as `replay` does, and opens the app first when the file does not, as `launch` with a path does: the build check, the screen check before each step, typed text verified, the landmark. It answers in one line:
 
 ```
-ended on "Create your account", which the screen before the last step showed too, so it is no sign the last step worked · 8 steps in 14.4 s, 3 typed texts verified
+ended on "Create your account", on screen before the last step too · 8 steps in 107.0 s, 3 typed texts verified · last step: tapped @e48 "Create account"
++ @e50 text "Welcome, grace@example.co! Your account is rea…
 ```
 
-That is `sign_up` with `email: "grace@example.com"` on an emulator, 163 characters; `launch` with the same path answered the same line and the whole screen, 722. `screen: true` adds the screen here too. A run whose landmark is new on its last screen says `arrived at "Wi-Fi" · 2 steps in 0.4 s`, and one with no landmark ends `ran 2 steps in 0.8 s; last: <its last step>`.
+That is `sign_up` with `email: "grace@example.com"` on an emulator, 214 characters; `launch` with the same path answered with the whole screen, 722. Its landmark was on screen before its last tap too, so it proves nothing, and the reply gives the last step's own result instead: what it did and up to 4 elements it changed. A last step that changed nothing says so (`last step: tapped @e88 "Row 55", which changed nothing on screen`), which is worth a look. A run whose landmark is new on its last screen says only `arrived at "Wi-Fi" · 2 steps in 0.4 s`, and one with no landmark starts `ran 2 steps in 0.8 s` and gives its last step the same way. `screen: true` adds the screen.
 
 When the app has drifted, the reply is the step that failed and why, the steps that ran, the screen now, and the way on:
 
