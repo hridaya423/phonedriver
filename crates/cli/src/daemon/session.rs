@@ -531,15 +531,16 @@ fn parts(e: &Element) -> impl Iterator<Item = &str> {
 }
 
 fn not_found(now: &Rendered, text: &str) -> Error {
-    let q = text.to_lowercase();
+    let q = normalize(text);
     let mut close: Vec<(f32, &Element)> = now
         .elements
         .iter()
         .filter_map(|e| {
             parts(e)
                 .map(|p| {
-                    let contained = p.to_lowercase().contains(&q) || q.contains(&p.to_lowercase());
-                    let d = normalized_distance(text, p);
+                    let p = normalize(p);
+                    let contained = holds_as_words(&p, &q, None) || holds_as_words(&q, &p, None);
+                    let d = normalized_distance(text, &p);
                     if contained { d.min(SUGGEST_WITHIN) } else { d }
                 })
                 .filter(|d| *d <= SUGGEST_WITHIN)
@@ -671,15 +672,15 @@ fn find_text(
         return find_text(now, inner, role, extra_words);
     }
     let q = normalize(text);
-    for whole in [true, false] {
+    for pass in [Pass::Whole, Pass::Line, Pass::Words] {
         let mut labels: Vec<&str> = Vec::new();
         for e in &now.elements {
             for l in parts(e) {
                 let l_norm = normalize(l);
-                let hit = if whole {
-                    l_norm == q
-                } else {
-                    holds_as_words(&l_norm, &q, extra_words)
+                let hit = match pass {
+                    Pass::Whole => l_norm == q,
+                    Pass::Line => l_norm.split(" · ").any(|line| line == q),
+                    Pass::Words => holds_as_words(&l_norm, &q, extra_words),
                 };
                 if hit && !labels.contains(&l) {
                     labels.push(l);
@@ -709,6 +710,15 @@ fn find_text(
 }
 
 const EXTRA_WORDS: usize = 4;
+
+/// How `find_text` compares a text with a label, in turn: the whole label, one line of a label on several lines
+/// (Flutter names a tab `Form` and `Tab 2 of 5` on two lines; D280), the text's words inside the label.
+#[derive(Clone, Copy)]
+enum Pass {
+    Whole,
+    Line,
+    Words,
+}
 
 /// A search text that is a phone number: digits, perhaps with `+-(). `, six or more of them.
 fn phone_number(text: &str) -> bool {
@@ -989,6 +999,65 @@ mod tests {
         let line = sought(&["+1 371-065-8"], "3710658").unwrap();
         assert!(line.contains("371-065-8"), "{line}");
         assert!(sought(&["2026"], "202").is_err());
+    }
+
+    #[test]
+    fn a_label_inside_the_target_but_not_on_a_word_end_is_not_close_so_the_list_is_searched() {
+        let tree = RawTree::from_android_json(
+            include_str!("../../../core/tests/fixtures/android/rn_list.json"),
+            Scale { density: 2.625 },
+        )
+        .unwrap();
+        let nodes = prune(&tree);
+        let refs = RefTable::default().assign(&tree, &nodes);
+        let now = Rendered::build(nodes, &refs, Header::default());
+        let Err(err) = Session::default().resolve(&text("Row 150 Kestrel"), &now) else {
+            panic!("found")
+        };
+        let Error::NotFound {
+            similar, scrolls, ..
+        } = err
+        else {
+            panic!("{err:?}")
+        };
+        assert!(similar.is_empty(), "{similar:?}");
+        assert!(!scrolls.is_empty());
+        let err = picked(&["Row 1", "Settings"], "Settings button").unwrap_err();
+        let Error::NotFound { similar, .. } = err else {
+            panic!("{err:?}")
+        };
+        assert!(
+            similar.iter().any(|l| l.contains("Settings")),
+            "{similar:?}"
+        );
+    }
+
+    #[test]
+    fn a_flutter_tab_is_found_by_its_name_and_not_by_a_word_of_another_label() {
+        let tree = RawTree::from_android_json(
+            include_str!("../../../core/tests/fixtures/android/flutter_taps.json"),
+            Scale { density: 2.625 },
+        )
+        .unwrap();
+        let nodes = prune(&tree);
+        let refs = RefTable::default().assign(&tree, &nodes);
+        let now = Rendered::build(nodes, &refs, Header::default());
+        let line = |t: &str| {
+            Session::default()
+                .resolve(&text(t), &now)
+                .ok()
+                .and_then(|r| r.line)
+        };
+        assert!(line("Taps").is_some_and(|l| l.ends_with("group \"Taps\"")));
+        for tab in ["Form", "List", "Sheet", "Deep"] {
+            let got = line(tab).unwrap_or_default();
+            assert!(got.contains(&format!("\"{tab} · Tab ")), "{tab}: {got}");
+        }
+        assert!(line("Elevated").is_some_and(|l| l.contains("\"Elevated\"")));
+        assert_eq!(line("For"), None);
+        assert_eq!(line("Tab"), None);
+        let got = picked(&["Form", "Form · Tab 2 of 5"], "Form").unwrap();
+        assert!(got.ends_with("\"Form\""), "{got}");
     }
 
     #[test]
