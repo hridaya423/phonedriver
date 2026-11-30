@@ -6,6 +6,11 @@ final class Ops {
     private static final java.util.Set<String> ACTS = new java.util.HashSet<>(java.util.Arrays.asList(
             "gesture", "key", "text", "clipboard_set", "launch", "open_url", "notifications", "shell", "wake"));
 
+    private static JSONObject keyed(JSONObject r) throws org.json.JSONException {
+        long ms = Input.slowestKeyMs();
+        return ms < 0 ? r : r.put("key_ms", ms);
+    }
+
     static JSONObject run(JSONObject q) throws Exception {
         String op = q.getString("op");
         JSONObject r = new JSONObject();
@@ -21,12 +26,19 @@ final class Ops {
             case "gesture":
                 Input.gesture(q.getJSONArray("pointers"));
                 return r;
-            case "key":
-                Input.key(q.getInt("keycode"), q.optString("action", "press"));
-                return r;
+            case "key": {
+                Input.startKeys();
+                int keycode = q.getInt("keycode");
+                String action = q.optString("action", "press");
+                if (!(keycode == android.view.KeyEvent.KEYCODE_ENTER && "press".equals(action) && TextInput.imeEnter())) {
+                    Input.key(keycode, action);
+                }
+                return keyed(r);
+            }
             case "text":
+                Input.startKeys();
                 TextInput.run(q.getString("mode"), q.getString("text"), q.optBoolean("sensitive"));
-                return r;
+                return keyed(r);
             case "clipboard_get":
                 CharSequence text = TextInput.clipboardText();
                 return Json.put(r, "text", text == null ? JSONObject.NULL : text.toString());

@@ -54,6 +54,7 @@ pub struct AndroidDevice {
     settings: tokio::sync::OnceCell<std::sync::Arc<SettingsIndex>>,
     net: devtools::Follower,
     zones: crate::zones::Zones,
+    late_key: std::sync::atomic::AtomicBool,
 }
 
 impl AndroidDevice {
@@ -105,6 +106,7 @@ impl AndroidDevice {
             control: Control::new(id, control, density, events.clone()),
             video,
             zones: crate::zones::Zones::default(),
+            late_key: std::sync::atomic::AtomicBool::new(false),
             events,
             log,
             _launched: launched,
@@ -217,12 +219,27 @@ impl AndroidDevice {
     }
 
     async fn press(&self, op: Op, keycode: i32) -> Result<()> {
-        self.simple(
-            op,
-            json!({"op": "key", "keycode": keycode, "action": "press"}),
-        )
-        .await?;
+        let reply = self
+            .simple(
+                op,
+                json!({"op": "key", "keycode": keycode, "action": "press"}),
+            )
+            .await?;
+        self.keyed(&reply);
         Ok(())
+    }
+
+    /// Notes a key the agent sent that waited past the keyboard's turn: `key_ms` is the longest a key took from its
+    /// DOWN to its UP being handled, and an app logs `Timeout waiting for IME to handle input event after 2500 ms`
+    /// before it handles a key the keyboard has not answered (decision D319).
+    fn keyed(&self, reply: &Value) {
+        if reply["key_ms"]
+            .as_u64()
+            .is_some_and(|ms| ms >= map::KEYBOARD_TURN_MS)
+        {
+            self.late_key
+                .store(true, std::sync::atomic::Ordering::SeqCst);
+        }
     }
 
     /// Runs one of the Settings app's functions and returns its JSON. Older Android has no `app_function`
@@ -456,8 +473,14 @@ impl Device for AndroidDevice {
     }
 
     async fn text(&self, t: TextInput) -> Result<()> {
-        self.simple(Op::Text, map::text_request(&t)).await?;
+        let reply = self.simple(Op::Text, map::text_request(&t)).await?;
+        self.keyed(&reply);
         Ok(())
+    }
+
+    fn key_maybe_twice(&self) -> bool {
+        self.late_key
+            .swap(false, std::sync::atomic::Ordering::SeqCst)
     }
 
     async fn clipboard(&self, op: ClipboardOp) -> Result<Option<String>> {
