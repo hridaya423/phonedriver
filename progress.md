@@ -5554,3 +5554,72 @@ Binary of the tree at `2537d1e7` (it has none of this evening's later fixes), CL
 - **Whole run** (win-pc, `run-frameworks-whole.log`): lib 267, `--test all` 915 (69 ignored), android 115 and 17, core 308 and 7, video 23 and 32; 0 failed. `cargo +stable clippy --workspace --all-targets -D warnings` clean, `cargo fmt --all --check` clean. No MCP tool text changed.
 - **Not done** (written up in `.context/v2/frameworks/results.md`): late sheets after an RN tap on Android, `set` by a separate label, the RN picker read back after `set`, Flutter tab names, the Flutter slider in `set`, the Flutter password field, launch before the app draws, replay flakes. iOS not run.
 - **Shared machines**: both apps installed on emulator-5554 and emulator-5558 and left there; Flutter SDK at `C:\pd-v2\tools\flutter`; Flutter's Gradle plugin installed NDK r28c into `D:\Android\Sdk\ndk`; Gradle 9.4.1 in the user's Gradle home.
+
+## 2026-11-29: `iphone4` round 4: `press back` and `press hide-keyboard` overflowed the stack on the no-install tier (D267)
+
+- **Seen**: on the test iPhone (13 Pro Max, iOS 27.0.1) `press hide-keyboard` answered `the daemon closed the connection`, twice; `daemon.log`: `thread 'tokio-rt-worker' has overflowed its stack`. Cause: the tier's `button(Back)` called `back()`, whose trait default calls `button(Back)`.
+- **Changed**: the tier's own `back` and `hide_keyboard` (the runner's plans, `HidePlan::gesture` shared); `button_usage` answers `unsupported` for Back.
+- **Tests** (`run-iphone4-r4-back.log`): `coredevice::every_button_is_a_usage_or_unsupported_and_back_is_not_pressed_here` and `daemon::every_key_a_press_accepts_answers_through_every_layer` pass; ios lib `coredevice:: map::` 34 passed.
+- **Live** (`run-iphone4-r4-back-live.log`): `press hide-keyboard` → `this screen kept the keyboard when it was told to hide`; `press back` → `via drag`; Nav level 1, `press back` → `via nav-button`, back on `Nav root`. Daemon alive after.
+
+## 2026-11-30: `iphone4` round 4, task 1: the Testbed went unread (D265, D274)
+
+- **Made on purpose, 5 tries each** (the test iPhone, 13 Pro Max, iOS 27.0.1, no runner, exchange log on):
+  - (a) dictation: 0 of 5.
+  - Round 3's Settings steps replayed: 0 of 5, and 0 of 5 with dictation.
+  - The daemon killed mid-request: 0 of 5 runs (15 kills).
+  - (b) the Testbed 2 minutes in the background: 1 of 6. A run with two loops by mistake was thrown out.
+  - (c) the List tab scrolled long: 0 of 5.
+  - (d) the runner tier in between: 0 of 5.
+  - (e) lock and unlock by the owner: not done, no word from the owner.
+- **What it was**: the 30-minute session (task 2, the "before") wedged 19 of 58 `press home`. The exchange log shows the read after the press walking the Testbed when notification 3 names SpringBoard; about 100 ms later one request about the Testbed goes unanswered. What ends it: the app in front again, or the app ended (`launch --restart`; iOS did not end a stopped app left in front in 184 s), or `axauditd` killed (iOS starts a new one on the next connection, 5 of 5). The SIGSTOP pair (`docs/spikes/ax-wedge.md`): the unanswered request alone silences the service while the app does not run; the redial adds nothing.
+- **Changed**:
+  - D265: a `hint:` line once per app per session (App 34 tokens, Stalled 60, Service 96); only the unanswered app rests; `launch --restart` ends the app; the `ax` exchange log under `PHONEDRIVER_TRACE_FULL`.
+  - D274: home, lock and launch mark the leaving app and the read waits for the new one; a walk stops on notification 3; a dropped read is finished on the same connection (`dtx::parse`, buffered reads and writes).
+- **Tests**:
+  - `run-iphone4-r4-unread-red.log` and `-green.log`, `run-iphone4-r4-d274-red.log` and `-green.log`, `-d274-dropped-red.log` and `-green.log`, `-d274-write-red.log` and `-green.log`.
+  - Each red was the new test against the old code. The dropped-write test's first fake let both directions fill, and the old code hung in it; the fake now narrows only the host's direction.
+- **On the phone**: `python3 d274.py` (100 `press home` from the Testbed, 50 launches of Settings from it), three runs. 301 of 301 calls answered, 0 unanswered requests, 0 sessions that did not open, 0 replies from the picture each time. Sessions opened 116, 13, 1. `press home`: median 3,212 → 3,229 ms, mean 6,062 → 3,217, p90 12,578 → 3,273, max 14,651 → 4,484, over 8 s 19 of 58 → 0 of 101. The walk stopped on notification 3 twice in the last run: the leaving mark had been lost with a dropped read; fixed after it, checked in task 2's second session.
+- **`device … disconnected`** (round 3): the tier's video stream ended and the press failed in 2 ms without reaching the phone; now logged.
+- **Mistakes**:
+  - A binary copied over the old file in place was killed by macOS (exit 137). A launch did not take because of it, and the spike stopped SpringBoard (pid 37) for 10 s before continuing it. SpringBoard kept its pid. The spike then refused any pid but the Testbed's; binaries are now removed before the copy.
+  - One red build started while the mini's 1-minute load was 23.5 (the `uptime` ran in the same command); builds now wait on a check that runs first.
+
+## 2026-11-30: `iphone4` round 4: a switch's tap on the no-install tier (D276)
+
+- **Seen** in task 2's first session: `set "Dark theme=on"` failed 58 of 58, the Testbed logged 0 toggles, and every reply said so (`still shows off after it was tapped`, or `no element matches` while unread). No reply claimed a change the log lacks.
+- **Cause**: the phone gives the toggle as one element across its row (Testbed x 16 to 359; Settings' Airplane Mode the same, 56 points high), and the touch went to its middle. The runner tier gets a switch inside the row and `map::tidy` gives the row its frame. The service's attribute 1 is the activation point, on the switch (329.5, 211.7; Settings 313.5, 705), read by the spike (`docs/spikes/ax-wedge.md`).
+- **Changed**: the walk asks for attribute 1; a switch's bounds are drawn around it to the row's nearer end.
+- **Test**: `rax::a_switch_whose_frame_is_its_row_takes_its_bounds_from_where_it_is_activated`, red with the phone's element (`run-iphone4-r4-d276-red.log`, the row's whole frame), green with all 222 ios lib tests (`-d276-green.log`).
+- **On the phone** (`python3 d276.py … 20`, counted in the Testbed's log):
+  - Dark theme: 38 of 40 sets changed the switch and 38 toggles were logged, touches at 330, 212. The first `=on` touched the switch and nothing toggled, and its reply said so. The matching `=off` answered `1 already`.
+  - `tap "Dark theme"` twice: on, then off.
+  - "Email me" on the form screen (opened with `devicectl … launch -- -tab form`): 10 of 10, touches at 314, 160.
+  - Settings' Airplane Mode reads x 268 to 359; read, not turned.
+
+## 2026-11-30: `iphone4` round 4, task 2: the 30-minute session, before and after
+
+`python3 session30.py <out> 30` on the no-install tier, the same script both times (launch the Testbed, its Taps tab, snapshots, three B taps, `set "Dark theme=on"` and `=off`, `press home`, `devicectl device info processes` after each step); `session30_report.py` against the Testbed's own log. The mini's 1-minute load stayed under 4 throughout the second session (highest 3.51, logged each minute). The first start of the second session ran on the form screen I had left open for D276 (15 of its first 40 steps failed for that reason); it was stopped and is not counted.
+
+| | Before (23:18 to 23:48) | After D274 and D276 (01:08 to 01:38) |
+|---|---|---|
+| Steps, failed | 754, 120 | 1,053, 0 |
+| Replies from the picture | 180 (Testbed 143, no app named 37) | 0 |
+| Wedges (`press home` over 8 s, service silent) | 19 of 58 | 0 of 81 |
+| `press home` median, max | 3,212 ms, 14,651 ms | 3,262 ms, 4,471 ms |
+| Longest stretch unread | 26.9 s | 0 s |
+| `set` changes claimed / toggles logged | 0 / 0 (58 of 58 `=on` failed, each said so) | 162 / 162 |
+| Touches the Testbed logged that no sent tap explains | 0 of 228 | 0 of 486 |
+| `devicectl … processes` answered | 754 of 754, median 220 ms | 1,053 of 1,053, median 229 ms |
+
+In the after session the exchange log had 0 unanswered requests, 0 sessions that did not open, 0 walks stopped on notification 3, and one session for the whole run. 243 B taps were sent and the Testbed logged 243.
+
+**Round 4 gates** (on the mini, final tree `0907fa1a` plus this entry): `cargo test --locked --no-fail-fast -p phonedriver -p phonedriver-ios -p phonedriver-core`: 274, 933, 307, 7, 222, 5 passed, 0 failed (`run-iphone4-r4-gate-test.log`). `cargo clippy --locked -p phonedriver -p phonedriver-ios -p phonedriver-core --all-targets -- -D warnings`: no warnings; `cargo fmt --all --check`: clean (`run-iphone4-r4-gate-lint.log`). Phone left on its home screen, daemon stopped, clipboard empty as before.
+
+## 2026-11-30: `iphone4` round 4, review: the `ax` log held screen text
+
+- **Found in review**: `rax::said` wrote each answer's bytes in hex, and `summary` printed values other than text, so with `PHONEDRIVER_TRACE_FULL=1` a field showing a `--secret` text put it into `daemon.log`, past the reply mask.
+- **Changed**: the lines hold kinds, ids, elements as (pid, object) and byte counts; `reference.md` says so.
+- **Test**: `rax::tests::the_exchange_log_holds_nothing_a_screen_shows` (a card number in a label and a value; searched in clear, hex both cases, base64, and a frame number): red on the hex (`run-iphone4-r4-axlog-red.log`), green with the ios crate's 223 lib tests, and clippy clean (`-axlog-green.log`).
+- **verify-secrets**: 3,000 cases 3 passed, `--lib secrets` 6 passed, B1 failed as it should (`run-iphone4-r4-verify-secrets.log`); recorded in the skill.
+- **Review item 2, the switch touch that turned nothing**: `python3 firsttouch.py <out> 20 0` and `… 20 2` (`launch dev.phonedriver.testbed --restart`, wait, `set "Dark theme=on"`, then `=off`). `=on` failed 4 of 20 at once and 3 of 20 after 2 s; the Testbed logged every failed touch at 330, 212, held 29 to 31 ms, ended, with no toggle, the same as the 33 that worked. Warm launches in the second session: 0 of 81. Cause not plain; the counts are in D276's Limits. Phone left on its home screen, daemon stopped, clipboard empty.

@@ -15,6 +15,19 @@ pub struct RawTree {
     pub outside: Vec<crate::scope::Outside>,
     /// The device could not read the whole screen, so elements are missing (decisions D4, D243).
     pub cut: bool,
+    /// The device read no elements because a service did not answer (decision D265).
+    pub unread: Option<Unread>,
+}
+
+/// Why an iPhone with nothing installed gave no elements: the accessibility service named the app in front and did
+/// not answer for its elements, or the service answered nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Unread {
+    App,
+    /// The app in front stopped answering, and the service has answered nothing since.
+    Stalled,
+    Service,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -329,6 +342,7 @@ impl RawTree {
             status_bar: wire.bar.map(|b| b / scale.density),
             outside: Vec::new(),
             cut: wire.cut,
+            unread: None,
         })
     }
 

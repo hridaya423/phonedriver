@@ -343,6 +343,17 @@ pub enum HidePlan {
     Drag(Gesture),
 }
 
+impl HidePlan {
+    /// The touch that carries the plan out, and its name for the reply.
+    pub fn gesture(self) -> (Gesture, &'static str) {
+        match self {
+            HidePlan::Tap(at) => (phonedriver_core::gesture::tap(at, 1, None), "hide-key"),
+            HidePlan::Done(at) => (phonedriver_core::gesture::tap(at, 1, None), "done"),
+            HidePlan::Drag(g) => (g, "drag"),
+        }
+    }
+}
+
 /// Reads the runner's snapshot, keys included, and plans how to hide the keyboard; `None` when none is shown.
 /// How far above the keyboard's top a Done button may end and still be on the keyboard's own bar, in points. Safari's
 /// bar ends 32 pt above the keys on an iPhone 17 (iOS 26.5).
