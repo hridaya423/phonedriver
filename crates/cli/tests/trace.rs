@@ -242,6 +242,42 @@ fn a_remembered_secret_is_masked_in_the_parameters_of_every_method_the_trace_kee
 }
 
 #[test]
+fn with_trace_full_an_action_keeps_what_its_settle_was_fed_and_how_it_ended() {
+    run(async {
+        for full in [false, true] {
+            let home = tempfile::tempdir().unwrap();
+            let d = daemon(
+                vec![tree(&["Open"])],
+                TraceOptions {
+                    full,
+                    screens: false,
+                },
+                home.path(),
+            );
+            d.call("s", "snapshot", json!({})).await.unwrap();
+            d.call(
+                "s",
+                "act",
+                json!({"action": {"kind": "tap", "target": {"text": "Open"}}}),
+            )
+            .await
+            .unwrap();
+            let tap = &lines(home.path())[1];
+            if !full {
+                assert!(tap.get("settles").is_none(), "{tap}");
+                continue;
+            }
+            let settle = &tap["settles"][0];
+            assert_eq!(settle["expect_ms"], 500.0, "{tap}");
+            assert_eq!(settle["quiet_ms"], 250.0, "{tap}");
+            assert_eq!(settle["changed"], false, "{tap}");
+            assert!(settle["settle_ms"].is_number(), "{tap}");
+            assert!(settle["fed"].is_array(), "{tap}");
+        }
+    });
+}
+
+#[test]
 fn observation_text_and_text_targets_appear_only_with_trace_full() {
     run(async {
         for full in [false, true] {

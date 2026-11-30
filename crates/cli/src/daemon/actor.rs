@@ -227,6 +227,9 @@ pub enum Call {
 /// Where an action's time went, in call order: `(phase, ms)`. In microseconds; written into the trace line as milliseconds.
 pub type Phases = Vec<(&'static str, u32)>;
 
+/// What each settle of a call was fed, for `--trace-full` (`Actor::settle_probing`).
+pub type Settles = Vec<Value>;
+
 pub struct Job {
     pub session: String,
     /// The session is command lines, not an MCP server: its hold on the device yields after `TERMINAL_HOLD`.
@@ -236,7 +239,7 @@ pub struct Job {
     pub call: Call,
     /// Where the progress lines of this call go: the connection that sent it.
     pub tell: Option<crate::daemon::progress::Sink>,
-    pub reply: oneshot::Sender<(Result<Value, Error>, Phases)>,
+    pub reply: oneshot::Sender<(Result<Value, Error>, Phases, Settles)>,
 }
 
 /// Who holds the device, read without waiting for the call the actor is in. Seen 2026-11-20 on an iPhone on
@@ -309,6 +312,7 @@ pub fn spawn(
         started_cold: false,
         awake: None,
         phases: Vec::new(),
+        settles: Vec::new(),
         shown: Mutex::new(None),
         guard_view: None,
         apps: Arc::default(),
@@ -529,6 +533,7 @@ struct Actor {
     /// repaint that leaves the tree as it was.
     reshaped: Option<Duration>,
     phases: Phases,
+    settles: Settles,
     /// The tree the agent was last shown, to tell whether an action changed anything before a frame says so.
     shown: Mutex<Option<RawTree>>,
     names: Arc<Mutex<HashMap<String, String>>>,
@@ -628,13 +633,14 @@ impl Actor {
                     )
                     .await;
                     let phases = std::mem::take(&mut self.phases);
+                    let settles = std::mem::take(&mut self.settles);
                     match self.teaching.as_mut().filter(|t| teaches && result.is_ok() && t.reply.is_none()) {
                         Some(t) => {
                             t.reply = Some(job.reply);
                             t.tell = tell;
                         }
                         None => {
-                            let _ = job.reply.send((result, phases));
+                            let _ = job.reply.send((result, phases, settles));
                         }
                     }
                 }

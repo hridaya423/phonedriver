@@ -66,6 +66,24 @@ def flows():
     }
 
 
+def more():
+    """Flows for the settle study only (`--timelines`): deeper and wider, failures allowed."""
+    tabs = ["Text", "List", "Gestures", "Busy", "Secure", "Dialogs", "Web", "Settle", "Wait", "Compose", "Checkout", "Form", "Signup", "Shop", "Loop", "Carousel", "Shimmer", "Taps"]
+    return {
+        "testbed tab bar": tab("taps") + [("pd", ["tap", t]) for t in tabs],
+        "settings deep": [("adb", f"am force-stop {SETTINGS}"), ("pd", ["launch", SETTINGS]), ("pd", ["tap", "Network & internet"]),
+                          ("pd", ["tap", "Internet"]), ("pd", ["press", "back"]), ("pd", ["press", "back"]), ("pd", ["tap", "Connected devices"]),
+                          ("pd", ["press", "back"]), ("pd", ["tap", "Apps"]), ("pd", ["scroll", "down"]), ("pd", ["press", "back"]),
+                          ("pd", ["tap", "Search Settings"]), ("pd", ["type", "wifi"]), ("pd", ["press", "back"]), ("pd", ["press", "back"])],
+        "contacts": [("adb", "am force-stop com.google.android.contacts"), ("pd", ["launch", "com.google.android.contacts"]),
+                     ("pd", ["tap", "Create contact"]), ("pd", ["press", "back"]), ("pd", ["press", "back"])],
+        "files": [("adb", "am force-stop com.google.android.documentsui"), ("pd", ["launch", "com.google.android.documentsui"]),
+                  ("pd", ["scroll", "down"]), ("pd", ["press", "back"])],
+        "chrome": [("adb", "am force-stop com.android.chrome"), ("pd", ["launch", "com.android.chrome"]), ("pd", ["scroll", "down"]),
+                   ("pd", ["press", "back"]), ("pd", ["press", "home"])],
+    }
+
+
 TIMES = re.compile(r"\d[\d,.]*\s?(ms|s)\b")
 REFS = re.compile(r"@e\d+")
 
@@ -101,14 +119,18 @@ class Log:
 
 def run(a, k, out):
     env = dict(os.environ, PHONEDRIVER_HOME=a.home, PHONEDRIVER_SESSION=f"corpus-{k}")
+    if a.timelines:
+        env["PHONEDRIVER_TRACE_FULL"] = "1"
     adb = lambda cmd: subprocess.run(["adb", "-s", a.serial, "shell", cmd], capture_output=True)
     log = Log(a.serial)
     time.sleep(1)
     n = 0
     steps = []
-    for flow, todo in flows().items():
+    for flow, todo in (flows() | (more() if a.timelines else {})).items():
         if a.only and flow not in a.only.split(","):
             continue
+        if a.timelines:
+            env["PHONEDRIVER_SESSION"] = f"{k}-" + re.sub(r"[^a-z0-9]+", "-", flow)
         for kind, arg in todo:
             if kind == "adb":
                 adb(arg)
@@ -120,6 +142,8 @@ def run(a, k, out):
                 r = subprocess.run([a.phonedriver, "--device", f"android:{a.serial}", *arg], env=env, capture_output=True, text=True, errors="replace")
                 time.sleep(a.rest)
                 steps.append({"flow": flow, "n": n, "cmd": arg, "exit": r.returncode, "reply": norm(r.stdout + r.stderr)})
+        if a.timelines:
+            subprocess.run([a.phonedriver, "--device", f"android:{a.serial}", "release"], env=env, capture_output=True)
     adb(f"log -t PUTB -p i '{json.dumps({'ev': MARK, 'n': n + 1})}'")
     time.sleep(1)
     log.p.kill()
@@ -167,13 +191,14 @@ def main():
     ap.add_argument("--rest", type=float, default=1.5)
     ap.add_argument("--only", default="")
     ap.add_argument("--compare", nargs="+")
+    ap.add_argument("--timelines", help="keep the daemon's home here, its trace written with --trace-full and one session per flow (for settle_replay.py)")
     a = ap.parse_args()
     if a.compare:
         compare(a.compare)
         return
     os.makedirs(a.out, exist_ok=True)
     os.environ.pop("ADB_SERVER_SOCKET", None)
-    a.home = tempfile.mkdtemp(prefix="corpus-")
+    a.home = a.timelines or tempfile.mkdtemp(prefix="corpus-")
     subprocess.run(["adb", "-s", a.serial, "shell", "input keyevent KEYCODE_WAKEUP"], capture_output=True)
     try:
         for k in range(1, a.runs + 1):

@@ -51,11 +51,12 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::sync::{Notify, mpsc, oneshot};
 use tokio::time::Instant;
 
-use self::actor::{Call, Job, Phases};
+use self::actor::{Call, Job, Phases, Settles};
 use self::rpc::RpcError;
 
 tokio::task_local! {
     static PHASES: std::cell::RefCell<Phases>;
+    static SETTLES: std::cell::RefCell<Settles>;
     static SEEN: std::cell::RefCell<Option<watch::Seen>>;
 }
 use self::trace::{TraceOptions, Traces};
@@ -331,17 +332,21 @@ impl Daemon {
         self.secrets.with(carried.clone());
         let seen =
             watch::on_a_device(method).then(|| watch::Seen::new(self.watchers.next_action()));
-        let (mut result, phases, seen) = SEEN
+        let (mut result, phases, settles, seen) = SEEN
             .scope(
                 std::cell::RefCell::new(seen),
-                PHASES.scope(Default::default(), async {
-                    let result = self.route(session, method, &params).await;
-                    (
-                        result,
-                        PHASES.with(|p| p.take()),
-                        SEEN.with(|s| s.borrow_mut().take()),
-                    )
-                }),
+                PHASES.scope(
+                    Default::default(),
+                    SETTLES.scope(Default::default(), async {
+                        let result = self.route(session, method, &params).await;
+                        (
+                            result,
+                            PHASES.with(|p| p.take()),
+                            SETTLES.with(|s| s.take()),
+                            SEEN.with(|s| s.borrow_mut().take()),
+                        )
+                    }),
+                ),
             )
             .await;
         if let Ok(reply) = &mut result {
@@ -359,6 +364,7 @@ impl Daemon {
             &result,
             started.elapsed(),
             &phases,
+            &settles,
             &secrets,
         );
         self.touch();
@@ -1145,10 +1151,11 @@ impl Daemon {
             })
             .await
             .map_err(|_| gone())?;
-        let (result, phases) = rx
+        let (result, phases, settles) = rx
             .await
             .map_err(|_| Error::Crashed { id: id.to_string() })?;
         let _ = PHASES.try_with(|p| p.borrow_mut().extend(phases));
+        let _ = SETTLES.try_with(|s| s.borrow_mut().extend(settles));
         self.note(id, &result);
         result
     }

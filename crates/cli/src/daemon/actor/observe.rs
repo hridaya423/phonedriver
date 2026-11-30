@@ -118,7 +118,25 @@ impl Actor {
         probe: bool,
         ready: Option<(&mut Session, &crate::wire::Next, bool)>,
     ) -> (State, Option<Probe>) {
-        let out = self.settle_reading(cfg, started, probe, ready).await;
+        let mut fed = Vec::new();
+        let out = self
+            .settle_reading(cfg, started, probe, ready, &mut fed)
+            .await;
+        if let State::Done {
+            settled,
+            changed,
+            elapsed,
+            ..
+        } = out.0
+        {
+            let ms = |d: Duration| (d.as_micros() as f64 / 100.0).round() / 10.0;
+            self.settles.push(json!({
+                "expect_ms": cfg.expect_change.map(ms), "quiet_ms": ms(cfg.quiet), "timeout_ms": ms(cfg.timeout),
+                "first_area": cfg.first_change_area, "significant_area": cfg.significant_area,
+                "settled": settled, "changed": changed, "settle_ms": ms(elapsed),
+                "ended_ms": ms(self.now().saturating_sub(started)), "fed": fed,
+            }));
+        }
         self.animating = self.motion().map(|m| m.animating()).unwrap_or_default();
         out
     }
@@ -129,8 +147,13 @@ impl Actor {
         started: Duration,
         probe: bool,
         mut ready: Option<(&mut Session, &crate::wire::Next, bool)>,
+        fed: &mut Vec<Value>,
     ) -> (State, Option<Probe>) {
-        let mut det = Detector::new(cfg, started);
+        let mut det = Fed {
+            det: Detector::new(cfg, started),
+            started,
+            fed,
+        };
         let mut drawn: Vec<(Duration, Rect)> = Vec::new();
         let mut unseen: Vec<Duration> = Vec::new();
         let floor = cfg.first_change_area;
@@ -702,4 +725,37 @@ fn drawn_over(drawn: &[(Duration, Rect)], unseen: &[Duration], place: Rect) -> O
         .map(|(t, _)| *t)
         .max()?;
     Some(unseen.iter().copied().fold(seen, Duration::max))
+}
+
+/// The settle's detector and what it was fed, as times since the action began and changed areas (`"window"` for a
+/// window change), so a settle can be replayed offline with other parameters.
+struct Fed<'a> {
+    det: Detector,
+    started: Duration,
+    fed: &'a mut Vec<Value>,
+}
+
+impl Fed<'_> {
+    fn feed(&mut self, input: Input, at: Duration) {
+        self.det.feed(input, at);
+        let ms = (at.saturating_sub(self.started).as_micros() as f64 / 100.0).round() / 10.0;
+        self.fed.push(match input {
+            Input::WindowChanged => json!([ms, "window"]),
+            Input::Frame {
+                changed_area_pt2, ..
+            } => json!([ms, changed_area_pt2.round()]),
+        });
+    }
+
+    fn poll(&mut self, now: Duration) -> State {
+        self.det.poll(now)
+    }
+
+    fn reopen(&mut self) {
+        self.det.reopen();
+    }
+
+    fn last_significant(&self) -> Option<Duration> {
+        self.det.last_significant()
+    }
 }
