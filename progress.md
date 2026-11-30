@@ -6012,3 +6012,12 @@ Open: iOS areas (steps in D264), API 29 (unread).
 - **Green** (`run-devedits-green.log`): `--test all -- dev::` 13 passed.
 - **Under load** (`run-devedits-load20.log`): the six build tests 20 times beside a release build of `phonedriver` restarted from an empty target folder (three builds, 3.5 to 4.1 min), CPU 80 to 100% at each run's start: 20 of 20 passed, 18.8 to 19.9 s each.
 - **Cost**: a build that writes a listed file builds once more the first time in each run of `dev`.
+
+## 2026-11-30: D311 round 2, a bound on rounds in a row and a listing that fails
+
+- **Found** (orchestrator's review of 7db5d7e7): a build that writes a listed file of a new name each run, or leaves something writing one after it exits, started a round after every round with nobody saving; a failed `git ls-files` read as every file changed.
+- **Changed**: `crates/cli/src/dev.rs` (`ROUNDS_IN_A_ROW` 3: the fourth such round is not started, a line names the files and `dev` waits for a save; a failed listing keeps the last good one); three tests in `crates/cli/tests/dev.rs`, the held build script gains `FRESH` and `HIDE_GIT`; D311, reference, CHANGELOG.
+- **Red** (win-pc, 7db5d7e7's `dev.rs`, `.context/v2/run-devedits-red2.log`): the two looping tests ran 24 rounds in 60 s with no line; the failed listing ran 2 rounds, `left: 2, right: 1`. Tests 1 to 5 passed.
+- **Green** (`run-devedits-green2.log`): `--test all -- dev::` 16 passed.
+- **Under load** (`run-devedits-load20b.log`): the nine build tests 20 times beside a restarting release build, CPU 85 to 100% at 17 starts and 46 to 59% at 3: 20 of 20, 30.5 to 32.5 s each.
+- **Whole run** (win-pc, `run-devedits-whole2.log`): every suite 0 failed (`phonedriver` 969 passed); both `cargo +stable clippy` commands exit 0, the cli crate rechecked for each; fmt clean on the MacBook.
