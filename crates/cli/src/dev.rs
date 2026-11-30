@@ -26,6 +26,10 @@ const BUILD_LINES: usize = 12;
 /// A build writes its file in pieces; it is finished once its size and time have held this long.
 const QUIET: Duration = Duration::from_millis(500);
 
+/// How many rounds in a row `dev -- <build>` starts from files that changed while a round ran before it waits for a
+/// save (decision D311): one for a save made during a build, one to learn a file the build writes, one spare.
+const ROUNDS_IN_A_ROW: usize = 3;
+
 pub(crate) struct Dev {
     pub artifact: PathBuf,
     pub path: String,
@@ -130,6 +134,15 @@ fn sources(folder: &Path) -> Result<Sources, String> {
             (name, at)
         })
         .collect())
+}
+
+/// Up to five of `files`, and how many more.
+fn some(files: &BTreeSet<String>) -> String {
+    let shown = files.iter().take(5).cloned().collect::<Vec<_>>().join(", ");
+    match files.len() {
+        0..=5 => shown,
+        n => format!("{shown} and {} more", n - 5),
+    }
 }
 
 /// The files whose stamp differs between two listings, including those that came or went.
@@ -496,14 +509,15 @@ impl Dev {
         if let Some(mut before) = baseline {
             // Decision D311: a file saved while a round runs starts one more round when it ends. A file that changed
             // during the build in two rounds running, and at no other time, is the build's own and no longer starts
-            // one; a change to it while no build runs is a person's again.
-            let (mut own, mut wrote) = (BTreeSet::new(), BTreeSet::new());
+            // one; a change to it while no build runs is a person's again. A listing that fails keeps the last good
+            // one: an empty one would make every file look changed.
+            let (mut own, mut wrote, mut in_a_row) = (BTreeSet::new(), BTreeSet::new(), 0);
             loop {
                 let (round, built) = on.built(&self.build, &folder, true).await?;
-                let built = built.unwrap_or_default();
+                let built = built.unwrap_or_else(|| before.clone());
                 // Observed on Windows under load (2026-11-30, 3 of 11 runs): with the round printed first, a file
                 // saved on seeing it was read into the listing after the round and never built.
-                let ended = sources(&folder).unwrap_or_default();
+                let ended = sources(&folder).unwrap_or_else(|_| built.clone());
                 say(&round);
                 let during = changed(&before, &built);
                 let since = changed(&built, &ended);
@@ -516,12 +530,31 @@ impl Dev {
                         }
                     }
                 }
-                let saved = !since.is_empty() || !during.is_subset(&own);
+                let starting: BTreeSet<String> = since
+                    .iter()
+                    .chain(during.difference(&own))
+                    .cloned()
+                    .collect();
                 wrote = during;
                 before = ended;
-                if saved {
-                    continue;
+                if !starting.is_empty() {
+                    if in_a_row < ROUNDS_IN_A_ROW {
+                        in_a_row += 1;
+                        continue;
+                    }
+                    match g.json {
+                        true => println!(
+                            "{}",
+                            json!({"rounds_keep_starting": starting, "waiting_for_save": true})
+                        ),
+                        false => println!(
+                            "rounds keep starting from files changed while they ran ({}): waiting for a save; \
+                             .gitignore stops them",
+                            some(&starting)
+                        ),
+                    }
                 }
+                in_a_row = 0;
                 let now = settled(SOURCES_POLL, Some(&before), || sources(&folder).ok()).await;
                 let edited = changed(&before, &now);
                 own.retain(|f| !edited.contains(f));
