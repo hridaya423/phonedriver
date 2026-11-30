@@ -174,6 +174,7 @@ figcaption b { color: var(--ink-2); font-weight: 600; }
 .story-head { padding: var(--s5) var(--s5) var(--s3); display: flex; align-items: baseline; gap: var(--s3); }
 .story-head h1 { margin: 0; font: 600 var(--t-title)/1.2 var(--display); letter-spacing: -0.015em; }
 .story-head .count { color: var(--ink-3); font-size: var(--t-small); margin-left: auto; white-space: nowrap; }
+#again { margin: var(--s3) var(--s5) var(--s5); }
 .bugmeta { margin: 0 var(--s5) var(--s3); padding: var(--s3) var(--s4); border-radius: 12px; background: var(--well); font: 12.5px/1.6 var(--mono); color: var(--ink-2); white-space: pre-wrap; overflow-wrap: anywhere; }
 #steps { position: relative; list-style: none; margin: 0; padding: 6px 0 var(--s5); overflow: auto; min-height: 0; flex: 1; -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 18px); mask-image: linear-gradient(to bottom, transparent 0, #000 18px); }
 .step { display: grid; grid-template-columns: 28px 1fr auto; gap: 2px var(--s3); padding: 10px var(--s5); cursor: pointer; border-left: 3px solid transparent; }
@@ -279,6 +280,7 @@ footer { border-top: 1px solid var(--line); padding: var(--s3) var(--s5) var(--s
     <div class="story-head"><h1>What happened</h1><span class="count" id="count"></span></div>
     <div class="bugmeta" id="bugmeta"></div>
     <ol id="steps"></ol>
+    <div class="bugmeta" id="again" hidden></div>
   </section>
 </main>
 <footer>
@@ -357,6 +359,8 @@ $("count").textContent = secs(calls.length ? calls[calls.length - 1].t1 - calls[
 const report = D.report || "";
 const head = report.split("\n\nSteps")[0];
 $("bugmeta").textContent = head;
+const again = report.indexOf("\n\nTo see it again: ");
+if (again >= 0) { $("again").textContent = report.slice(again + 2).trim(); $("again").hidden = false; }
 if (troubles.length) {
   const [i, t] = troubles[0];
   const n = stepCalls.indexOf(calls[i]) + 1;

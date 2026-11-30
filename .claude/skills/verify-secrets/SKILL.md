@@ -145,6 +145,8 @@ Found on the first run, 2026-11-15, and fixed in the sync commit (decision D70 h
 - **F4.** `FakeDevice` kept a shell command as a `String`, so a failed assertion printing the call log printed a `shell --secret` command.
 - **F5.** Found by a review, not by this check, the day it was written: the steps file of a recording is written inside the actor, before `Daemon::call` masks anything, so a tap on a label that showed a remembered secret wrote the secret to `<video>.steps.jsonl`. The fake phone had no such label then. It has one now (`TapWhatTheNoteSays`).
 
+2026-11-30, `why` hands over the steps (D275): a new door. The daemon's `why` ring keeps each step a session's journal records (`Journal::fresh`, `Ring::step`), masks them with every kept call's secrets in `export`, and the CLI writes them beside the page as `<page>.steps` through `save`'s `name_secrets` and `store_steps`; the text block names the file and the variables a secret step reads. The property's `why` check now also searches the steps `phonedriver::why::replay_steps` picks from that reply. `PROPTEST_CASES=3000 --test all secret_property::` 3 passed three times on win-pc, `--lib secrets` 6 passed. A break of the ring's step mask alone passed (the export's mask and both of `Daemon::call`'s still hold it); a break of all four for `why` failed it as it should (`the steps file \`why\` writes holds the secret Ty0mW4zR8nB3c`). `--test all replay::why_writes_the_steps_save_would_from_the_last_restart_and_the_agents_save_still_gets_every_step` checks the written file and the text for a typed password. The sync commit is not moved.
+
 ## Not covered
 
 - Pixels: a screenshot, a recording, and the screenshot copies of `--trace-screens` show what the phone shows.

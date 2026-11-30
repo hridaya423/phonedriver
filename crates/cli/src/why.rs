@@ -178,7 +178,59 @@ pub fn report(d: &Value) -> String {
             out.push_str(&format!("  … {} more\n", shown.len() - SCREEN_LINES));
         }
     }
+    let replay = &d["replay"];
+    if let Some(file) = replay["file"].as_str() {
+        let n = replay["steps"].as_u64().unwrap_or(0);
+        let app = app_named(d);
+        let name = std::path::Path::new(file)
+            .file_name()
+            .map_or(file.into(), |n| n.to_string_lossy());
+        let steps = phonedriver_core::render::plural(n, "step");
+        out.push_str(&format!("\nTo see it again: phonedriver replay {file}\n"));
+        out.push_str(&if replay["from_launch"] == true {
+            format!(
+                "Attach {name} to this report. It is every step of this run, in order, from the launch of {app} with --restart ({steps}), so whoever reads the report sees the run again by replaying it, with no model.\n"
+            )
+        } else {
+            format!(
+                "Attach {name} to this report. It is every step of this run that was kept, in order ({steps}), so whoever reads the report sees the run again by replaying it, with no model. No launch of {app} with --restart is among them, so start where the first one started.\n"
+            )
+        });
+        for note in replay["notes"].as_array().into_iter().flatten() {
+            out.push_str(&format!("{}\n", note.as_str().unwrap_or_default()));
+        }
+    }
     out
+}
+
+fn app_named(d: &Value) -> String {
+    match (d["app"]["name"].as_str(), d["app"]["id"].as_str()) {
+        (Some(name), Some(id)) => format!("{name} ({id})"),
+        (None, Some(id)) => id.to_string(),
+        _ => "the app".to_string(),
+    }
+}
+
+/// The steps that replay this run, in the form `save` writes: from the last launch with `--restart` of the app in
+/// front, or every kept step when there is none, and which of the two (decision D275).
+pub fn replay_steps(d: &Value) -> (Vec<Value>, bool) {
+    let steps: Vec<Value> = d["steps"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|s| s["step"].clone())
+        .collect();
+    let app = [&d["app"]["id"], &d["app"]["name"]];
+    let cold = steps.iter().rposition(|s| {
+        let a = &s["params"]["action"];
+        a["kind"] == "launch"
+            && a["restart"] == true
+            && app.iter().any(|x| x.is_string() && **x == a["app"])
+    });
+    match cold {
+        Some(i) => (steps[i..].to_vec(), true),
+        None => (steps, false),
+    }
 }
 
 /// The page with `d` and its report inside it. `<` is escaped in the data, so no text from the phone can end the

@@ -46,6 +46,9 @@ struct Kept {
     /// The calls on this device that are no longer kept, and when the first call on it began.
     earlier: u64,
     first: Option<Instant>,
+    /// What each call left in its session's journal, in the form `save` writes, kept as long as the calls are, so
+    /// `why` can hand over the run as steps to replay (decision D275).
+    steps: VecDeque<(Instant, Value)>,
 }
 
 struct Kept1 {
@@ -130,6 +133,16 @@ impl Ring {
         k.trim(ended);
     }
 
+    pub fn step(&self, step: Value) {
+        let mut k = self.kept();
+        if k.steps.len() == CALLS {
+            k.steps.pop_front();
+        }
+        let now = Instant::now();
+        k.steps.push_back((now, step));
+        k.trim(now);
+    }
+
     pub fn video_bytes(&self) -> usize {
         self.kept().bytes
     }
@@ -187,11 +200,19 @@ impl Ring {
         secrets.dedup();
         let mut calls = json!(calls);
         super::secrets::hide_value(&mut calls, &secrets);
+        let mut steps = json!(
+            k.steps
+                .iter()
+                .map(|(t, step)| json!({"t": ms(*t), "step": step}))
+                .collect::<Vec<_>>()
+        );
+        super::secrets::hide_value(&mut steps, &secrets);
         json!({
             "now": wall,
             "earlier": k.earlier,
             "since": k.first.map(ms),
             "calls": calls,
+            "steps": steps,
             "frames": frames,
             "video": if units.is_empty() { Value::Null } else {
                 json!({"config": k.config.as_ref().map(|c| b64(&c.data)), "units": units,
@@ -253,6 +274,9 @@ impl Kept {
         if let Some(cutoff) = now.checked_sub(CALL_SPAN) {
             while self.calls.front().is_some_and(|c| c.ended < cutoff) {
                 self.drop_call();
+            }
+            while self.steps.front().is_some_and(|(t, _)| *t < cutoff) {
+                self.steps.pop_front();
             }
         }
         let Some(cutoff) = now.checked_sub(SPAN) else {
@@ -396,6 +420,43 @@ const LOOKUP_WAIT: Duration = Duration::from_secs(2);
 const CHANGES: usize = 8;
 
 /// The app the kept calls were about: the one that crashed, else the one most of their screens showed.
+/// Each launch step kept with the build of the app it launches, as `save` keeps it: the app under test's from the
+/// lookup above, another app's by its id, once each.
+async fn with_builds(out: &mut Value, device: &dyn phonedriver_core::device::Device) {
+    let under = [out["app"]["id"].clone(), out["app"]["name"].clone()];
+    let ours = out["build"].clone();
+    let mut builds: std::collections::HashMap<String, Value> = std::collections::HashMap::new();
+    let Some(steps) = out["steps"].as_array_mut() else {
+        return;
+    };
+    for kept in steps {
+        let step = &mut kept["step"];
+        let action = &step["params"]["action"];
+        let Some(app) = action["app"]
+            .as_str()
+            .filter(|_| action["kind"] == "launch")
+            .map(str::to_string)
+        else {
+            continue;
+        };
+        if !builds.contains_key(&app) {
+            let build = if under.iter().any(|u| u.as_str() == Some(app.as_str())) {
+                ours.clone()
+            } else {
+                let id = phonedriver_core::device::AppId(app.clone());
+                match tokio::time::timeout(LOOKUP_WAIT, device.app_build(&id)).await {
+                    Ok(Ok(Some(b))) => json!(b),
+                    _ => Value::Null,
+                }
+            };
+            builds.insert(app.clone(), build);
+        }
+        if !builds[&app].is_null() {
+            step["build"] = builds[&app].clone();
+        }
+    }
+}
+
 fn under_test(calls: &[Value]) -> Value {
     if let Some(app) = calls
         .iter()
@@ -552,13 +613,16 @@ impl Daemon {
             .map(str::to_string)
             .or_else(|| listed.as_ref().and_then(|d| d.os.clone()))
             .map_or(Value::Null, Value::from);
-        if let (Some(device), Some(app)) = (device, out["app"]["id"].as_str()) {
+        if let (Some(device), Some(app)) = (&device, out["app"]["id"].as_str()) {
             let app = phonedriver_core::device::AppId(app.to_string());
             if let Ok(Ok(Some(build))) =
                 tokio::time::timeout(LOOKUP_WAIT, device.app_build(&app)).await
             {
                 out["build"] = json!(build);
             }
+        }
+        if let Some(device) = &device {
+            with_builds(&mut out, &**device).await;
         }
         out["first_change_area"] =
             json!(phonedriver_core::settle::Config::action().first_change_area);

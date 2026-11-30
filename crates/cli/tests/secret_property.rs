@@ -742,11 +742,21 @@ async fn session(steps: &[Step], full: bool, deaf: bool, fails: bool, home: &Pat
     }
     if let Ok(kept) = d.call("person", "why", json!({})).await {
         let file = phonedriver::why::page(&kept);
+        let steps: String = phonedriver::why::replay_steps(&kept)
+            .0
+            .iter()
+            .map(|s| format!("{s}\n"))
+            .collect();
         let kept = kept.to_string();
         for secret in secrets.iter().chain(&by_hand) {
             if kept.contains(secret.as_str()) || file.contains(secret.as_str()) {
                 seen.leaks
                     .push(format!("the file `why` writes holds the secret {secret}"));
+            }
+            if steps.contains(secret.as_str()) {
+                seen.leaks.push(format!(
+                    "the steps file `why` writes holds the secret {secret}: {steps}"
+                ));
             }
         }
     }

@@ -1004,6 +1004,9 @@ impl Actor {
             self.dispatch(&mut s, call).await
         };
         self.release_motion();
+        for step in s.journal.fresh() {
+            self.why.step(step);
+        }
         if let Some(last) = &s.last {
             let fresh = !self
                 .seen
