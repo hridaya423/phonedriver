@@ -5429,3 +5429,13 @@ Logs in `.context/v2/final-d260/` and `.context/v2/run-deadtaps-*`; Simulator `p
 - **The flag**: the testbed's web view sets `allowsBackForwardNavigationGestures = true` (`Embedded.swift:65`).
 - **Safari** (`safari-back.py`, `run-deadtaps-i3-safari.log`, the testbed's pages served on 127.0.0.1): the edge swipe after `More` 0 of 5 back; `back` 5 of 5 (`via nav-button`, Safari's Back button). The reply is now `no change: the page did not go back from the edge swipe; ...` (32 tokens); `reference.md` says what was tried.
 - **First read** (`first-read.py`, `run-deadtaps-i3-firstread.log`): page shown 2.1 to 2.4 s before every read; first read held the page 3 of 10; 4 of 10 tab bar only and no hand-over; 3 of 10 handed over (`accessibility is not on yet`) and still no page. Written up in D270, not fixed.
+
+## 2026-11-30: `deadtaps` round 5, the gates on the final build (08455878)
+
+One sitting on the mini, load 1.6 at the start and 2.6 at the end, no other build running (`.context/v2/final-d270/`).
+- **Healthy**: 52 taps, 52 `ok`, hint 0.
+- **Dropped touches**: runs 1 and 3 each 20 of 20 claiming no change (16 `no change`, 4 `before`), hint at tap 3. Run 2: tap 2 answered `ok tapped at 200,210 · no element changed` (a change in pixels, none in the tree, credited to a touch that never arrived), which ended the count, and the hint came at tap 6. Cause not pinned; a small redraw such as the clock's, as in item 1, is the likely one. **Not met.**
+- **Sheets**: `Sheet 0/300/600/1000`, `Panel 300/600/1000`, `Quiet 300/600/1000` 10 of 10 each.
+- **`device_live`**: 23 passed.
+- **Whole run** (`run-deadtaps-d270-whole.log`): 1739 passed, 0 failed (273, 933 with 80 ignored, 306, 7, 215, 5 with 33 ignored); clippy exit 0; fmt clean.
+- **Cleaned**: the Simulator deleted, daemons, helpers, the runner and the page server stopped, the real `simio` in place.
