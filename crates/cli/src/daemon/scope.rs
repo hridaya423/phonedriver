@@ -207,6 +207,11 @@ impl Device for ScopedDevice {
         self.inner.gesture(g).await
     }
 
+    async fn scroll(&self, g: Gesture) -> Result<()> {
+        self.clear("a touch").await?;
+        self.inner.scroll(g).await
+    }
+
     async fn key(&self, k: Key) -> Result<()> {
         self.clear("a key").await?;
         self.inner.key(k).await

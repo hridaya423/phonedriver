@@ -1578,7 +1578,7 @@ impl Actor {
             };
             let area = above_keyboard(list.bounds, now.header.keyboard);
             let started = self.begin_action();
-            device.gesture(gesture::scroll(area, direction)).await?;
+            device.scroll(gesture::scroll(area, direction)).await?;
             drags += 1;
             self.settle(cfg, started).await;
             now = self.fresh(s).await?;
@@ -1655,7 +1655,7 @@ impl Actor {
             self.guard_touch(s, consent, &g, false, Some(&now), None)
                 .await?;
             let started = self.begin_action();
-            device.gesture(g).await?;
+            device.scroll(g).await?;
             scrolls += 1;
             last = Some(self.settle(cfg, started).await);
             now = self.fresh(s).await?;
@@ -1716,7 +1716,7 @@ impl Actor {
         let Some(until) = until else {
             let started = self.begin_action();
             let t = Instant::now();
-            device.gesture(first).await?;
+            device.scroll(first).await?;
             self.lap("gesture", t);
             let summary = approved_summary(format!("scrolled {}", direction.name()), approved);
             return self
@@ -1833,14 +1833,19 @@ impl Actor {
                 },
             };
             // A fling moves nothing on the iOS runner, so a device without a frame stream scrolls one drag at a time.
-            let g = if far && may_fling {
+            let fling = far && may_fling;
+            let g = if fling {
                 gesture::fling(area, dir)
             } else {
                 gesture::scroll(area, dir)
             };
             self.guard_touch(s, consent, &g, false, Some(&now), None)
                 .await?;
-            device.gesture(g).await?;
+            if fling {
+                device.gesture(g).await?;
+            } else {
+                device.scroll(g).await?;
+            }
             gestures += 1;
             last = Some(self.settle(cfg, started).await);
             let next = self.fresh(s).await?;

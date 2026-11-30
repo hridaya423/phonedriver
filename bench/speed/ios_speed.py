@@ -255,6 +255,8 @@ def corpus_flows(u):
 def corpus(a):
     pd = Pd(a.phonedriver, a.udid)
     os.makedirs(a.out, exist_ok=True)
+    # A daemon left by another build would answer for this one (seen 2026-11-30, D300's first corpus).
+    pd.stop()
     pd.call("snapshot")
     for n in range(1, a.rounds + 1):
         ld = quiet()

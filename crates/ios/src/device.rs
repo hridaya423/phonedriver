@@ -641,6 +641,20 @@ impl IosDevice {
         self.runner.send(op, req).await
     }
 
+    /// One finger on an upright screen goes through simio, unless a banner covers where it starts; the rest goes to
+    /// the runner, whose held points already go back and forth (`map::for_xctest`).
+    async fn play(&self, g: Gesture, rest: bool) -> Result<()> {
+        if let (Some(simio), [path]) = (&self.simio, g.fingers.as_slice())
+            && map::hid_reaches(path, self.screen())
+            && !self.banner_covers(path).await
+        {
+            let _busy = Busy::new(&self.activity);
+            return simio.lock().await.touch(path, rest).await;
+        }
+        self.input(Op::Gesture, map::gesture_request(&g)).await?;
+        Ok(())
+    }
+
     /// Whether a notification banner covers where the path starts, or the runner could not say. The runner waits for
     /// one to leave before its own gestures; a touch through the HID port would land on it.
     async fn banner_covers(&self, path: &[phonedriver_core::device::TimedPoint]) -> bool {
@@ -1151,15 +1165,11 @@ impl Device for IosDevice {
     }
 
     async fn gesture(&self, g: Gesture) -> Result<()> {
-        if let (Some(simio), [path]) = (&self.simio, g.fingers.as_slice())
-            && map::hid_reaches(path, self.screen())
-            && !self.banner_covers(path).await
-        {
-            let _busy = Busy::new(&self.activity);
-            return simio.lock().await.touch(path).await;
-        }
-        self.input(Op::Gesture, map::gesture_request(&g)).await?;
-        Ok(())
+        self.play(g, false).await
+    }
+
+    async fn scroll(&self, g: Gesture) -> Result<()> {
+        self.play(g, true).await
     }
 
     async fn key(&self, k: Key) -> Result<()> {
