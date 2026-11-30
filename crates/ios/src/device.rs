@@ -1009,6 +1009,37 @@ impl Device for IosDevice {
         matches!(self.host, Host::Simulator) && !self.reads.simio.load(Ordering::Relaxed)
     }
 
+    /// A Simulator read through simio: the accessibility translator gives a list's rows but no scroll position and
+    /// no scroll bars (iOS 26.5, decision D312), so nothing in its tree says a list scrolls, and a `tap` on a row off
+    /// screen could not look. When this screen holds a table, a collection view or a scroll view, or the runner
+    /// already runs (while XCTest is attached, `AutomationEnabled` 1, the translator's tree of the testbed's SwiftUI
+    /// list held no collection view in 4 reads of 4), the runner reads from now on, as for any screen simio cannot
+    /// show.
+    async fn read_what_scrolls(&self) -> bool {
+        let Some(simio) = self
+            .simio
+            .as_ref()
+            .filter(|_| self.reads.simio.load(Ordering::Relaxed))
+        else {
+            return false;
+        };
+        let started = self.runner.peek().is_some();
+        if !started
+            && !simio
+                .lock()
+                .await
+                .tree()
+                .await
+                .is_ok_and(|read| simtree::holds_a_list(&read))
+        {
+            return false;
+        }
+        self.hand_over(
+            "a tap looks for its text in a list, and only the runner reads where a list is",
+        );
+        true
+    }
+
     /// What a Simulator said of its status bar and home indicator (decisions D277, D283); a phone reports none.
     fn system_bars(&self) -> Vec<phonedriver_core::geometry::Rect> {
         if !matches!(self.host, Host::Simulator) {

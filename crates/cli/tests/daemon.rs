@@ -7768,11 +7768,20 @@ async fn a_tap_that_looks_plays_its_pulls_and_the_pulls_back_as_scrolls() {
 }
 
 fn list_under_tab_bar(rows: &[(&str, f32)]) -> RawTree {
+    list_under_tab_bar_read(rows, true)
+}
+
+/// The same screen read by a route that cannot tell that the list scrolls, as a Simulator read through simio.
+fn list_under_tab_bar_read(rows: &[(&str, f32)], scrolls: bool) -> RawTree {
+    let list = if scrolls {
+        r#"{"p":0,"w":1,"n":"list","cls":"androidx.recyclerview.widget.RecyclerView","b":[0,100,360,700],"f":"vVeS","a":["scroll_down","scroll_up"]}"#
+    } else {
+        r#"{"p":0,"w":1,"n":"list","cls":"androidx.recyclerview.widget.RecyclerView","b":[0,100,360,700],"f":"vVe"}"#
+    };
     let mut nodes = vec![
         r#"{"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"}"#
             .to_string(),
-        r#"{"p":0,"w":1,"n":"list","cls":"androidx.recyclerview.widget.RecyclerView","b":[0,100,360,700],"f":"vVeS","a":["scroll_down","scroll_up"]}"#
-            .to_string(),
+        list.to_string(),
     ];
     for (label, top) in rows {
         nodes.push(format!(
@@ -7923,6 +7932,42 @@ async fn a_look_that_finds_its_row_past_the_end_of_the_list_drags_it_in_before_t
         (200.0..252.0).contains(&y),
         "on Soteka, not under the bar: {y}"
     );
+}
+
+/// A Simulator read through simio shows a list's rows but not that the list scrolls (decision D312): a `tap` on a
+/// row off screen moves the reads to the route that tells, then looks.
+#[tokio::test(start_paused = true)]
+async fn a_tap_on_a_row_off_screen_reads_by_the_route_that_tells_what_scrolls_and_looks() {
+    let rows = [("Tofusa", 120.0), ("Zipabe", 400.0)];
+    let pages = vec![
+        list_under_tab_bar(&rows),
+        list_under_tab_bar(&[("Deziki", 300.0), ("Soteka", 450.0)]),
+    ];
+    let (source, fake) = FakeSource::with(vec![list_under_tab_bar_read(&rows, false)]);
+    fake.reads_what_scrolls_by_another_route(vec![pages[0].clone()]);
+    turns_pages(&fake, pages);
+    let (d, _home) = daemon(source);
+    ok(&d, "default", "snapshot", json!({})).await;
+    let r = ok(&d, "default", "act", tap_text("Soteka")).await;
+    assert!(
+        r["summary"]
+            .as_str()
+            .unwrap()
+            .starts_with("scrolled down 1 time, then tapped @e"),
+        "{r}"
+    );
+}
+
+/// A screen that holds nothing that scrolls by any route is refused as before, with no read moved.
+#[tokio::test(start_paused = true)]
+async fn a_tap_on_text_on_no_screen_where_no_route_tells_of_a_list_is_refused_at_once() {
+    let rows = [("Tofusa", 120.0), ("Zipabe", 400.0)];
+    let (source, fake) = FakeSource::with(vec![list_under_tab_bar_read(&rows, false)]);
+    let (d, _home) = daemon(source);
+    ok(&d, "default", "snapshot", json!({})).await;
+    let e = err(&d, "default", "act", tap_text("Soteka")).await;
+    assert!(e.message.contains("no element matches"), "{e:?}");
+    assert!(fake.calls().is_empty(), "{:?}", fake.calls());
 }
 
 /// A feed of cards as tall as the window shares no row between one drag and the next, so how far it moved cannot

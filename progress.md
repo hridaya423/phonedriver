@@ -6003,3 +6003,12 @@ Open: iOS areas (steps in D264), API 29 (unread).
 - **Accuracy** held: plain 100/100, every other case 20/20 against the testbed's log, no secret leaked. Caps loses keys on both builds (old 33/40, patch 38/40, `-caps.jsonl`): the testbed field, not the change.
 - **Kept**: the testbed's typing screen (`-tab typing`; "Caps", since a field labelled "Code" is refused plain text as a one-time code). D304 in decisions as not taken.
 - **Not looked into**: some sessions move reads from simio to the runner (`the application has no frame`), on both builds; it adds 40 to 160 ms a read.
+
+## 2026-11-30: `speed-ios` run 5, item 1: D312, a tap on a row off screen looks on the default route
+
+- **Found** (`.context/v2/speed-ios/scripts/d312.py`, base 7d8bc0e0): on simio, rows 2, 4 and 8 screens down refused at once (`no element matches "Soteka"`, nothing that scrolls in simio's tree); Contacts refused with `Use one of these instead: @e4 cell "a"`; Settings handed over by itself and looked. simio's tree has the list (type 32) and its content size (attribute 127), no offset in attributes 0 to 399 (probe `spikes/simattrs`, deleted at the end of the phase).
+- **Changed**: `Device::read_what_scrolls` (core, default false; the fake, `ScopedDevice`, `Stoppable` forward it), the tap arm in `actor/act.rs`, `IosDevice::read_what_scrolls` and `simtree::holds_a_list`, `session::not_found` (whole-word containment); tests `daemon::a_tap_on_a_row_off_screen_reads_by_the_route_that_tells_what_scrolls_and_looks`, `daemon::a_tap_on_text_on_no_screen_where_no_route_tells_of_a_list_is_refused_at_once`, `session::tests::a_label_inside_the_query_is_close_only_as_whole_words`, `simtree::tests::a_collection_view_table_or_scroll_view_is_a_list_and_rows_alone_are_not`; D312, architecture (the look paragraph), CHANGELOG.
+- **Red → green** (mini, `.context/v2/speed-ios/run5/d312-red.log`, `d312-green.log`): the look test `no element matches "Soteka"` with `scrolls: []` → passes; the others pass.
+- **Found on the way**: XCTest sets `AutomationEnabled` 1 while a runner runs and all three accessibility keys to 0 when it stops; with it attached simio's tree of the list has no collection view (4 of 4), so D312 cannot see that list (D312 Limits).
+- **Pending**: the live gate runs on one build with D313 and D318 (sessions that moved to the runner at their start were refused: its first reads miss the scroll bar).
+

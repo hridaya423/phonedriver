@@ -107,6 +107,9 @@ const SEGMENTED_CONTROL: i64 = 37;
 const PICKER_WHEEL: i64 = 39;
 const BUTTON: i64 = 9;
 const WEB_VIEW: i64 = 58;
+const TABLE: i64 = 26;
+const COLLECTION_VIEW: i64 = 32;
+const SCROLL_VIEW: i64 = 46;
 
 /// The translator's role number of a text field (`AXTextField`). Safari's address field has element type 0 and this
 /// role, where XCUI calls it a text field.
@@ -453,6 +456,16 @@ fn prompt_shaped(nodes: &[Node]) -> bool {
         && !nodes.iter().any(|n| n.kind == ICON)
 }
 
+/// Whether a read holds a table, a collection view or a scroll view: something that may scroll, though the
+/// translator does not say how far it has (decision D312).
+pub fn holds_a_list(read: &Value) -> bool {
+    read["nodes"].as_array().is_some_and(|nodes| {
+        nodes
+            .iter()
+            .any(|n| matches!(n["t"].as_i64(), Some(TABLE | COLLECTION_VIEW | SCROLL_VIEW)))
+    })
+}
+
 /// The tree of one read as the runner's snapshot wire, or why the runner has to read this screen.
 pub fn translate(read: &Value) -> Result<Translated, Unfit> {
     if read["cut"] == true {
@@ -619,6 +632,21 @@ mod tests {
                     .trim_start_matches("XCUIElementType")
             })
             .collect()
+    }
+
+    #[test]
+    fn a_collection_view_table_or_scroll_view_is_a_list_and_rows_alone_are_not() {
+        let rows = vec![
+            app(),
+            node(0, 48, "Bababa", [16.0, 97.0, 370.0, 52.0]),
+            node(0, 48, "Duleke", [16.0, 149.0, 370.0, 52.0]),
+        ];
+        assert!(!holds_a_list(&read("com.example", rows.clone())));
+        for kind in [26, 32, 46] {
+            let mut list = rows.clone();
+            list.insert(1, node(0, kind, "", [0.0, 0.0, 400.0, 792.0]));
+            assert!(holds_a_list(&read("com.example", list)), "{kind}");
+        }
     }
 
     #[test]
