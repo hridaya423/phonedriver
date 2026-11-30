@@ -5861,3 +5861,10 @@ One sitting on the mini, load 1.7 to 4.0, no other `cargo` or `rustc` at any ste
 - **Existing behaviours, the final build** (`truths-new3.jsonl`, emulator-5554, load up to 7.3): skeleton `Load` 20/20 changed with one click logged each; 100 taps on `b0`..`b23`, each logged once and none twice, 100/100; the `Plan` dropdown, open and choose, 10/10 changed with one `plan` line each. Loop `Beside` 20/20 (run 1).
 - **D297 counts, the final build** (`new3-d297.jsonl`, emulator-5554, load 3.6 to 8.3): `Sheet 600` 60/60, `Sheet 1000` 60/60, `Sheet 1250` 20/20, `Sheet 1500` 20/20 whole sheets; `Quiet 1250` 10/20 in the reply, 10 `no change`; 0 half sheets in 180, so no trace was taken. The app logged every tap and sheet.
 - **Not done**: the cost of `press back`, the batch, the dead button, the dead no-press control and blank space (no block met load under 5 at both ends).
+
+## 2026-11-30: `late-android` run 3 (the cost gate)
+
+- **Cost** (`.context/v2/late-android/cost-8.jsonl`, emulator-5562, blocks of 5, one daemon per block, load wait after its start, every block counted at load 2.61 to 4.93): batch of three old 5,140 / new 4,901 ms (25 / 20 calls, stopped at 40 minutes); `Quiet nothing` 590 / 1,384 (+794); `Sheet nothing` 1,718 / 2,355 (+637); blank space 580 / 578. `press back` from Settings (`cost-10.jsonl`, blocks of 15, one try per block, 90 s load wait): 3,097 / 3,084 ms, 30 each, no block under 5 at its end (8.96 to 11.52); `cost-9.jsonl` holds one earlier block of 5 tried three times, 3.65 to 9.33. Table in D296.
+- **Found, not fixed**: on `Sheet nothing` the new build answered `changed` 12 of 30 (8 with `nochange` `pressed`, 3 with none, 1 `drew`), the old one 4 of 30; the app logged no change.
+- **Open second, the shade**: 0 of 10 on emulator-5562 (bounds 0,150 411x48, point sent 205.7,174.1, the app logged `open_second` then `second` each time). emulator-5558 was held by `frameworks` after the timed work, so not tried there.
+
