@@ -5463,3 +5463,14 @@ One sitting on the mini, load 1.6 at the start and 2.6 at the end, no other buil
 - **Live** (mini): 20 of 20 first reads with `More` and the `Name` field (`r6-first-phonedriver-web.log`, load 2.2 to 2.9). Interleaved with the build before (`first-read-ab.py`, load 2.4 to 2.8, no other build): page 1 of 20 → 20 of 20; native first read median 587 → 585 ms.
 - **Cost**: about 410 ms on the read after accessibility came on (3,870 → 4,279 ms, now with the page); a hand-over for web content the same (2,248 ms, one read → 2,257 ms); the reads that answered at 801 ms without the page are now handed over (about 2.25 s).
 - **Not used**: the build before's sequential runs (`r6-first-phonedriver.before-*.log`) ended while another agent's `cargo test` ran, so the cost uses only the interleaved runs.
+
+## 2026-11-30: `deadtaps` round 6, the gates on the final build (48718e45)
+
+One sitting on the mini, load 1.7 to 4.0, no other `cargo` or `rustc` at any step (`final-r6.sh`, logs in `~/pd-deadtaps-drop/final-r6/`).
+- **Healthy**: 52 taps, 52 `ok`, hint 0.
+- **Dropped touches**: 3 runs of 20, 0 crediting a change in each (16 `no change`, 4 `before`), the hint at tap 3 in each. With round 6 item 1's six runs: 0 of 180.
+- **Sheets**: `Sheet 0/300/600/1000`, `Panel 300/600/1000`, `Quiet 300/600/1000` 0 missed of 10 each. Medians of 20: `Nothing` 1,378 ms, `Quiet nothing` 1,394 ms, blank 620 ms.
+- **Runner lost** (`bench/experiments/runner-lost.sh`, 5 rounds): the read after the runner's `xcodebuild` was stopped by its pid had the page 5 of 5.
+- **`device_live`**: 23 passed.
+- **Whole run** (mini): 1747 passed, 0 failed (273, 936 with 80 ignored, 307, 7, 219, 5 with 33 ignored); clippy exit 0; fmt clean. On win-pc: 1711 passed, 0 failed, clippy exit 0. Commits 203d20a0 and 8267be46 each `cargo check --all-targets` clean on their own (win-pc).
+- **Tool list**: no MCP, tool, schema or wire file changed since cec19c3f.
