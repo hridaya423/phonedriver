@@ -515,3 +515,50 @@ async fn an_android_device_s_empty_web_view_answers_at_once() {
     assert!(!text.contains(UNREADABLE), "{text}");
     assert!(took < Duration::from_secs(1), "{took:?}");
 }
+
+fn springboard() -> RawTree {
+    let json = r#"{"windows":[{"id":1,"type":"application","package":"com.apple.springboard","bounds":[0,0,360,800],"layer":1}],"nodes":[
+        {"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"},
+        {"p":0,"w":1,"cls":"android.widget.Button","text":"Contacts","b":[20,100,100,180],"f":"vVe","a":["tap"]},
+        {"p":0,"w":1,"cls":"android.widget.Button","text":"Testbed","b":[120,100,200,180],"f":"vVe","a":["tap"]}]}"#;
+    RawTree::from_android_json(json, Scale { density: 1.0 }).unwrap()
+}
+
+/// `press home` with a tree that names the app being left until `flips_ms` after the press, while the screen draws
+/// the home animation for 600 ms.
+async fn home_press(id: &str, flips_ms: u64) -> Value {
+    let (d, fake, _home) = setup(id);
+    started(&d, &fake).await;
+    let drawing = fake.clone();
+    tokio::spawn(async move {
+        for _ in 0..12 {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            frame(&drawing, 800.0);
+        }
+    });
+    let flipping = fake.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(flips_ms)).await;
+        flipping.set_tree(springboard());
+    });
+    d.call(
+        "default",
+        "act",
+        json!({"action": {"kind": "press", "key": "home"}}),
+    )
+    .await
+    .unwrap()
+}
+
+/// On an iPhone 17 Pro Simulator (iOS 26.5) the runner named Contacts the app in front for 1.0 to 1.2 s after a home
+/// press whose animation had ended, and 3 of 30 replies said `no element changed` over the home screen (decision
+/// D295).
+#[tokio::test(start_paused = true)]
+async fn a_home_press_on_a_simulator_waits_for_the_tree_to_leave_the_app() {
+    let r = home_press("sim:HOME", 1200).await;
+    assert_eq!(
+        r["observation"]["header"]["app"]["id"], "com.apple.springboard",
+        "{r}"
+    );
+    assert_eq!(r["changed"], true, "{r}");
+}

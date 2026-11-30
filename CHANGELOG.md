@@ -4,6 +4,7 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 ## Unreleased
 
+- **`press home` on a Simulator no longer says `no element changed` over the home screen** (D295): XCTest named the app that was left as the app in front for up to 1.2 s after the press, and 1 reply in about 15 was built from it. The reply now waits until the tree names another app, up to 2.5 s after the press.
 - **A Simulator call no longer waits for the keep-awake nudge** (D287): every 10 s the runner spent about 220 ms on a key event the Simulator ignores, and a read sent meanwhile waited; it came inside two of three `set` calls of five fields.
 - **A Simulator session's first call answers in about 0.49 s, from 0.57 s** (D286): connecting listed the Simulators a second time, after the request had just listed them.
 - **A React Native app and a Flutter app are in the test set** (D271): taps by text, ref and id landed 20 of 20 on each button of both, every control had a snapshot line, and the table of what did not pass is in the reference (Android emulator only). Found and fixed on the way: a Flutter `Semantics(identifier:)` is now an id `tap '#b1'` reaches, where it found nothing (D272), and `type` into a Flutter text field, which ignored the paste, sets the text and is verified (D273).

@@ -917,6 +917,15 @@ impl Actor {
                     .as_ref()
                     .is_some_and(|r| r.elements.iter().any(|e| e.role == Role::WebView));
                 let started = self.begin_action();
+                self.leaving = s
+                    .last
+                    .as_ref()
+                    .and_then(|l| l.header.app.as_ref())
+                    .map(|a| a.id.clone())
+                    .filter(|app| {
+                        key == "home" && app != SPRINGBOARD && device.info().id.starts_with("sim:")
+                    })
+                    .map(|app| (app, started));
                 let via = self.watching(press(&*device, &key)).await?;
                 let summary = match via {
                     Some(how) => format!("pressed {key} via {how}"),

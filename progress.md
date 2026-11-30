@@ -5781,3 +5781,14 @@ One sitting on the mini, load 1.7 to 4.0, no other `cargo` or `rustc` at any ste
 - **Idle**: 150 s with no call on the form, keyboard up: the next snapshot still the form.
 - **Found, not fixed** (`~/pd-v2/speed-ios-out/home20-*.txt`, `.context/v2/speed-ios/scripts/home20.sh`): `press home` from Contacts with the runner reading answered `ok pressed home · no element changed` while the screen after it was SpringBoard, 1 of 20 on the unchanged build `3d124f6b` and 2 of 20 on this one. The press goes through simio; the settle's runner reads still held Contacts.
 
+
+## 2026-11-30: `speed-ios` item 1: `press home` on a Simulator waits for the tree to leave the app (D295)
+
+- **Found** (logging build, `scripts/hometrace.sh`): after a home press from Contacts on the runner route, the runner's snapshot names Contacts (127 nodes) for 1.0 to 1.2 s; the settle goes quiet at about 990 ms, and when its last two reads came before the switch the reply was built from Contacts.
+- **Changed**: a `press home` on a `sim:` device notes the app in front unless it is SpringBoard; the reply's reads are read again every `TREE_STEP` while they name it, up to `LEAVE_WAIT` from the press.
+- **Red → green** (mini): `deadtaps::a_home_press_on_a_simulator_waits_for_the_tree_to_leave_the_app` failed `left: String("com.example")` (`run-speed-ios-d295-red.log`) and passes; `deadtaps:: nochange::` 33 passed (`-d295-green.log`).
+- **Live, 40 presses per build** (`home20.sh`, load 1.9 to 3.0, `run-speed-ios-d295-live1.log`, `-live2.log`): from Contacts `no element changed` 2 of 40 before, 0 of 40 after; from Settings 0 of 40 before (one reply listed changes in place of `new screen`), 40 of 40 `new screen` after. Every snapshot 1.5 s later showed SpringBoard.
+- **Timing** (`ios_speed.py time <udid> --ops "press home" --runs 15`, two blocks per build alternating, load 2.1 to 3.0, `.context/v2/speed-ios/d295-{before,after}/samples.csv`): median 1,189 → 1,228 ms, p90 1,608 → 1,686 ms; reply heads `no element changed` 4 of 30 before, 0 of 30 after.
+- **Corpus**, 3 rounds against the 5 before (`.context/v2/speed-ios/compare-d295.txt`): the same 8 calls differ as among the 5 before.
+- **Live gates** (this build, `~/pd-v2/speed-ios-out/d295-live.log`, load 2.4 to 3.2): late sheet, panel and quiet control at 300, 600, 1,000 ms 0 missed of 10 each; dead taps `Nothing` 1,381 ms, `Quiet nothing` 1,400 ms (`no change after 1259ms`), blank space 622 ms; beside and inside the loop 20 of 20 each; 100 taps, every reply ok, logged 100, in order and once each.
+- **Whole run** on the mini (`cargo test --locked --no-fail-fast -p phonedriver -p phonedriver-ios -p phonedriver-core`, `ulimit -n 10240`): 1,788 passed, 0 failed (278, 956 with 80 ignored, 309, 7, 233, 5 with 33 ignored); clippy `-D warnings` exit 0; `cargo fmt --all --check` exit 0. No MCP, tool, schema or wire file changed.
