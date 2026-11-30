@@ -6026,3 +6026,8 @@ Open: iOS areas (steps in D264), API 29 (unread).
 
 - **Found live** (emulator-5554): runs saved after a throwaway `save` began on the app's tab bar, so a tool worked only with the app already in front; `launch` with a path opens it first (D131).
 - **Red** (win-pc): `expose::a_run_that_does_not_open_its_app_has_it_opened_first` failed, `left: 0 right: 1` launches. **Green**: `--test all -- expose:: guard:: guard_property:: secret_property::an_exposed` 118 passed; the exposed fixtures install `com.example` on their fakes, since the launch finds the app by the device's list.
+
+## 2026-11-30: `expose`, the orchestrator's two guard changes (D307)
+
+- **Changed**: `Steps::held_at` returns `Option`; a run's guard refusal with no `step` ends the call with `UNNUMBERED`, no question, nothing more run (the batch arm unchanged). `Channel::retrying` is the one reading of `can_ask` and the answer, used by `call_guarded` and `call_run`. D307 says what a `from` past a guarded step does.
+- **Red** (win-pc): `mcp::tests::a_runs_guard_refusal_with_no_step_number_resumes_nowhere` did not compile against `held_at -> usize`. **Green**: it passed; `--test all -- expose:: guard:: guard_property:: mcp::` 203 passed, after the merge of v0.2.0 (b782bf72).

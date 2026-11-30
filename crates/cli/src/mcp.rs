@@ -1157,10 +1157,13 @@ impl Mcp {
             else {
                 return Outcome::Done(self.reply(&globals, result).await);
             };
-            let held = result
+            let Some(held) = result
                 .as_ref()
                 .err()
-                .map_or(from, |f| steps.held_at(from, f));
+                .map_or(Some(from), |f| steps.held_at(from, f))
+            else {
+                return Outcome::Done(bad(UNNUMBERED));
+            };
             let asked = commitment(&label, app.as_deref(), category, &details);
             let for_page = page_question(&label, app.as_deref(), category, &details);
             let shown = Approved { label, details };
@@ -1415,15 +1418,7 @@ impl Mcp {
         context: &RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, rmcp::ErrorData> {
         let args = serde_json::Value::Object(request.arguments.clone().unwrap_or_default());
-        let can_ask = context
-            .client_capabilities()
-            .and_then(|c| c.elicitation)
-            .is_some_and(|e| e.form.is_some() || e.url.is_none());
-        let answer = request
-            .input_responses
-            .as_ref()
-            .and_then(|r| r.get(APPROVAL_KEY));
-        let channel = Channel::Mrtr { can_ask, answer };
+        let channel = Channel::retrying(&request, context);
         let key = held_key(&json!([&request.name, &args]));
         let tool = Touch::parse(&request.name, args)
             .map_err(|e| rmcp::ErrorData::invalid_params(crate::wire::malformed_reason(&e), None))?
@@ -1450,16 +1445,7 @@ impl Mcp {
             Err(why) => return bad(&why).into(),
         };
         let channel = if mrtr {
-            Channel::Mrtr {
-                can_ask: context
-                    .client_capabilities()
-                    .and_then(|c| c.elicitation)
-                    .is_some_and(|e| e.form.is_some() || e.url.is_none()),
-                answer: request
-                    .input_responses
-                    .as_ref()
-                    .and_then(|r| r.get(APPROVAL_KEY)),
-            }
+            Channel::retrying(request, context)
         } else {
             Channel::Peer(&context.peer)
         };
@@ -1561,10 +1547,11 @@ impl Steps<'_> {
     }
 
     /// The step the guard held: a batch counts its own from the first it was sent, a replay from the file's first.
-    fn held_at(&self, from: usize, f: &Failure) -> usize {
+    /// A run's refusal that names no step has none: going on from `from`, which already ran, would do it twice.
+    fn held_at(&self, from: usize, f: &Failure) -> Option<usize> {
         match self {
-            Steps::Batch(_) => held_step(f).map_or(from, |n| from + n - 1),
-            Steps::Run(..) => held_step(f).unwrap_or(from),
+            Steps::Batch(_) => Some(held_step(f).map_or(from, |n| from + n - 1)),
+            Steps::Run(..) => held_step(f),
         }
     }
 }
@@ -1745,6 +1732,10 @@ fn undone(asked: &str) -> &'static str {
 const RESUME_LABEL: &str = "Let the agent use ";
 
 const APPROVAL_KEY: &str = "approve";
+
+/// The reply when the guard held a step of an exposed run and did not say which: nothing is asked and nothing more
+/// runs, since the run could not go on from the right step.
+const UNNUMBERED: &str = "The approval guard held a step of this run without naming it, so nothing more ran and the human was not asked. Look at the screen, then go on by hand or call the tool again with `from` at the step to run.";
 const ALLOW: &str = "allow";
 const ALLOW_SESSION: &str = "session";
 
@@ -1761,6 +1752,22 @@ enum Channel<'a> {
         can_ask: bool,
         answer: Option<&'a serde_json::Value>,
     },
+}
+
+impl<'a> Channel<'a> {
+    /// How a client on protocol 2026-07-28 is asked: whether it can show a form, and the answer this call carries.
+    fn retrying(request: &'a CallToolRequestParams, context: &RequestContext<RoleServer>) -> Self {
+        Channel::Mrtr {
+            can_ask: context
+                .client_capabilities()
+                .and_then(|c| c.elicitation)
+                .is_some_and(|e| e.form.is_some() || e.url.is_none()),
+            answer: request
+                .input_responses
+                .as_ref()
+                .and_then(|r| r.get(APPROVAL_KEY)),
+        }
+    }
 }
 
 enum Outcome {
@@ -3053,6 +3060,35 @@ pub(crate) fn serve(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A guard refusal that names no step leaves a batch counting from where it was sent, and a run with nothing to
+    /// resume: re-running the step it began at would do that step twice with an approval in hand.
+    #[test]
+    fn a_runs_guard_refusal_with_no_step_number_resumes_nowhere() {
+        let folder = tempfile::tempdir().unwrap();
+        let app = folder.path().join("paths/com.example");
+        std::fs::create_dir_all(&app).unwrap();
+        std::fs::write(
+            app.join("pay.steps"),
+            "{\"method\":\"act\",\"params\":{\"action\":{\"kind\":\"tap\",\"target\":{\"text\":\"Pay\"}}}}\n",
+        )
+        .unwrap();
+        let runs = crate::expose::read(folder.path(), "com.example").unwrap();
+        let call = runs[0].call(&serde_json::Map::new()).unwrap();
+        let refusal = |data: serde_json::Value| {
+            Failure::Rpc(crate::daemon::rpc::RpcError {
+                code: NEEDS_APPROVAL,
+                message: "needs approval".into(),
+                data,
+            })
+        };
+        let run = Steps::Run(&runs[0], &call, std::time::Instant::now());
+        assert_eq!(run.held_at(1, &refusal(json!({"step": 3}))), Some(3));
+        assert_eq!(run.held_at(1, &refusal(json!({}))), None);
+        let batch = Steps::Batch(&[]);
+        assert_eq!(batch.held_at(2, &refusal(json!({"step": 3}))), Some(4));
+        assert_eq!(batch.held_at(2, &refusal(json!({}))), Some(2));
+    }
 
     #[test]
     fn a_progress_message_holds_no_text_a_caller_gave() {
