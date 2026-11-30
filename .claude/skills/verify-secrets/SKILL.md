@@ -75,6 +75,8 @@ Three unit tests in `daemon/secrets.rs` cover what the property's fixed secrets 
 
 2026-11-29, D263: the `journal` and `teach` replies carry `before`, the elements of the screen the last action was aimed at, as `snapshot` lists them. It is a reply field that leaves through `Daemon::call` and its mask like a snapshot's elements; it takes no secret text and writes nothing. A steps file gains only the landmark's label, which never holds the mask or a field's text (`paths::landmark_after` keeps `landmark`'s filters). `--test all -- mcp:: replay:: teach:: secret_property:: guard_property::`: 153 passed on win-pc. No break was run. The sync commit is not moved.
 
+2026-11-30, the break scripts: B9, B10 and B11 no longer applied (`AssertionError: (..., 0)`). The actor's split into modules (`10cc7364`) moved the `Type` arm's focus lookup, the plain-text refusal and the recording's step out of `actor.rs` into `actor/act.rs`, and `Taping::step` gained the tap's point (`result.at`). They now patch the same lines in `actor/act.rs`. Run on win-pc: B9 and B10 fail the property with `the password field was given text that was not marked secret`, B11 with `step 2 (tap the label): rec0.mp4.steps.jsonl holds the secret`; with the code restored, `secret_property::` 3 passed.
+
 When you finish a change, run:
 
 ```
