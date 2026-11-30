@@ -382,3 +382,36 @@ async fn a_taught_tap_on_pay_is_asked_about_on_every_replay() {
     assert_eq!(again.code, -32019);
     assert_eq!(gestures(), 1);
 }
+
+/// A touch is read against the screen under the finger when it went down, even when the daemon is busy and the
+/// screen's change is already queued beside it (decision D291): on a busy machine the daemon took either first, and
+/// a tap that switched a tab was saved against the tab it switched to.
+#[tokio::test(start_paused = true)]
+async fn a_touch_queued_beside_the_screen_change_it_caused_is_read_against_the_screen_it_began_on()
+{
+    let mut t = teach(tree(&["Taps", "Text", "b1"])).await;
+    let screens = [
+        tree(&["Taps", "Text", "b1"]),
+        tree(&["Taps", "Other", "Clear"]),
+    ];
+    let mut taught = Vec::new();
+    for i in 0..20 {
+        let at = Point { x: 180.0, y: 230.0 };
+        t.touch(Touch::Down { at });
+        t.fake.set_tree(screens[(i + 1) % 2].clone());
+        t.fake.emit(DeviceEvent::WindowChanged { package: None });
+        t.touch(Touch::Up {
+            from: at,
+            to: at,
+            ms: 80,
+            fingers: 1,
+        });
+        taught.push(t.line().await);
+        tokio::time::sleep(Duration::from_millis(400)).await;
+    }
+    let want: Vec<String> = (0..20)
+        .map(|i| format!("{:>3} tap \"{}\"", i + 1, ["Text", "Other"][i % 2]))
+        .collect();
+    assert_eq!(taught, want);
+    t.stop().await;
+}

@@ -1687,10 +1687,13 @@ async fn a_step_aimed_by_its_text_is_saved_by_its_own_id_and_replays_after_the_l
 
 /// The Honor X8's teaching ended on the testbed's Text tab and was saved to land on "Taps", the tab button every
 /// screen shows, so a replay whose last tap did nothing still said it arrived (decision D263). A flow taught onto a
-/// tab lands on what only that tab shows.
+/// tab lands on what only that tab shows. Each touch waits for the step teach printed for the one before; the
+/// daemon runs here and the CLI in its own process on the real clock, so a paused clock cannot stand in for them.
+/// The replays wait 1 s for the landmark, not the saved 5 s: what is checked is which text it waits for.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_flow_taught_onto_a_tab_lands_on_what_only_that_tab_shows_and_a_dropped_last_tap_does_not_arrive()
  {
+    use assert_cmd::cargo::CommandCargoExt;
     use phonedriver_core::device::{DeviceEvent, Touch};
     use phonedriver_core::geometry::Point;
 
@@ -1701,10 +1704,38 @@ async fn a_flow_taught_onto_a_tab_lands_on_what_only_that_tab_shows_and_a_droppe
     let home = Arc::new(home);
     let file = home.path().join("tabs.steps");
     let path = file.to_str().unwrap().to_string();
-    let teacher = tokio::spawn({
-        let (home, socket, path) = (home.clone(), socket.clone(), path.clone());
-        async move { run(&home, &socket, &["teach", &path]).await }
+    let mut teacher = std::process::Command::cargo_bin("phonedriver").unwrap();
+    teacher
+        .env("PHONEDRIVER_HOME", home.path())
+        .env("PHONEDRIVER_SOCKET", &socket)
+        .env_remove("PHONEDRIVER_SESSION")
+        .env_remove("PHONEDRIVER_DEVICE")
+        .env_remove("PHONEDRIVER_SECRET")
+        .args(["teach", &path])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped());
+    let mut teacher = teacher.spawn().unwrap();
+    let (said, mut lines) = tokio::sync::mpsc::unbounded_channel::<String>();
+    let out = teacher.stdout.take().unwrap();
+    std::thread::spawn(move || {
+        for line in std::io::BufRead::lines(std::io::BufReader::new(out)).map_while(Result::ok) {
+            if said.send(line).is_err() {
+                break;
+            }
+        }
     });
+    let mut printed = Vec::new();
+    let mut until = async |want: &str| loop {
+        let line = tokio::time::timeout(std::time::Duration::from_secs(30), lines.recv())
+            .await
+            .ok()
+            .flatten()
+            .unwrap_or_else(|| panic!("teach never printed {want:?}: {printed:?}"));
+        printed.push(line.clone());
+        if line.contains(want) {
+            return;
+        }
+    };
     let tap = |y: f32| {
         let at = Point { x: 180.0, y };
         (
@@ -1717,31 +1748,36 @@ async fn a_flow_taught_onto_a_tab_lands_on_what_only_that_tab_shows_and_a_droppe
             },
         )
     };
+    until("watching").await;
     let (down, up) = tap(330.0);
-    for _ in 0..500 {
-        if fake.touch(down) {
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-    }
-    assert!(fake.touch(up), "the daemon never read the device's touches");
-    tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+    assert!(fake.touch(down) && fake.touch(up));
+    until("  1 tap \"b1\"").await;
     let (down, up) = tap(230.0);
     assert!(fake.touch(down));
     fake.set_tree(text());
     fake.emit(DeviceEvent::WindowChanged { package: None });
     assert!(fake.touch(up));
-    tokio::time::sleep(std::time::Duration::from_millis(800)).await;
+    until("  2 tap \"Text\"").await;
     let (stopped, said) = run(&home, &socket, &["teach", "--stop"]).await;
     assert!(stopped, "{said}");
-    let (taught, said) = teacher.await.unwrap();
-    assert!(taught, "{said}");
+    until("ok saved").await;
+    drop(until);
+    let taught = tokio::task::spawn_blocking(move || teacher.wait().unwrap())
+        .await
+        .unwrap();
+    let said = printed.join("\n");
+    assert!(taught.success(), "{said}");
     let mut wrong = Vec::new();
     let saved = std::fs::read_to_string(&file).unwrap();
     let last: Value = serde_json::from_str(saved.lines().last().unwrap()).unwrap();
     if last["params"]["condition"]["appears"]["text"] != "Clear" {
         wrong.push(format!("taught: {said}"));
     }
+    std::fs::write(
+        &file,
+        saved.replace("\"timeout_ms\":5000", "\"timeout_ms\":1000"),
+    )
+    .unwrap();
 
     fake.set_tree(taps());
     let (replayed, said) = run(&home, &socket, &["replay", &path]).await;

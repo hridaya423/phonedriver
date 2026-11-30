@@ -645,7 +645,7 @@ impl Actor {
                     }
                     if significant {
                         self.drawn_idle = true;
-                        self.teach_saw_change();
+                        self.teach_saw_change().await;
                     }
                 }
                 event = teach::next(&mut self.teaching) => self.teach_event(event).await,

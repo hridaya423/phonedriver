@@ -5757,3 +5757,12 @@ One sitting on the mini, load 1.7 to 4.0, no other `cargo` or `rustc` at any ste
 - **Red → green** (win-pc): `deadtaps::an_android_device_s_empty_web_view_answers_at_once` fails when the wait ignores the device, `deadtaps::a_web_view_that_never_gets_text_is_waited_for_once_in_its_app` fails without the per-app memory; both pass; `deadtaps:: nochange::` 32 passed.
 - **Live**: the normal page 20 of 20; the picture page 3 visits: first read 5.5 to 7.1 s with the line, next read ~75 ms with it, the Taps tab without it, back ~108 ms with it. The web tab's first read by path 4,282 → 4,291 ms and 2,491 → 2,493 ms.
 - **Final gates** (the build of these two commits): the live sitting above (`final-r7.sh`, load 1.9 to 3.7) with `runner-lost.sh` 5 of 5 and `device_live` 23 passed; whole run on the mini 1752 passed, 0 failed (273, 938 with 80 ignored, 307, 7, 222, 5 with 33 ignored), clippy exit 0, fmt clean; on win-pc 1716 passed, 0 failed, clippy exit 0. No MCP, tool, schema or wire file changed.
+
+## 2026-11-30: `teach-flake`, D263's test under load, and a product fault it found (D291)
+
+- **Reproduced** (Mac mini, 50 runs, 5 at once, 8 busy loops, `.context/v2/run-teachflake-repro.log`): 21 of 50 failed, each `2 tap "Text"` then `lands on "Taps", which the screen before the last step showed too`.
+- **Product fault**: the actor's `select!` took a queued window change before the touch beside it at random. `teach_saw_change` now reads the queued touches first. Red without load (`teach::a_touch_queued_beside_the_screen_change_it_caused_is_read_against_the_screen_it_began_on`, about half of 20 taps against the screen after), green after.
+- **Test**: D263's test waits for teach's printed lines instead of sleeps; the replays' landmark wait is 1 s. Where its time goes: `teach` start 0.7 s, save 0.26 s, replays 1.1, 1.9 and 3.0 s (each tap that draws nothing waits about 1 s, the product's no-change wait).
+- **Gate**: 0 of 100 at load 11 (`-100.log`), 0 of 100 at load 62 (`-100b.log`).
+- **Other tests**: D256's tests are parsing only and D263's other test and unit tests wait on nothing; none had a sleep standing in for an event.
+
