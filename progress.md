@@ -6081,3 +6081,13 @@ Open: iOS areas (steps in D264), API 29 (unread).
 - **Cost** (`.context/v2/late-android/cost-8.jsonl`, emulator-5562, blocks of 5, one daemon per block, load wait after its start, every block counted at load 2.61 to 4.93): batch of three old 5,140 / new 4,901 ms (25 / 20 calls, stopped at 40 minutes); `Quiet nothing` 590 / 1,384 (+794); `Sheet nothing` 1,718 / 2,355 (+637); blank space 580 / 578. `press back` from Settings (`cost-10.jsonl`, blocks of 15, one try per block, 90 s load wait): 3,097 / 3,084 ms, 30 each, no block under 5 at its end (8.96 to 11.52); `cost-9.jsonl` holds one earlier block of 5 tried three times, 3.65 to 9.33. Table in D296.
 - **Found, not fixed**: on `Sheet nothing` the new build answered `changed` 12 of 30 (8 with `nochange` `pressed`, 3 with none, 1 `drew`), the old one 4 of 30; the app logged no change.
 - **Open second, the shade**: 0 of 10 on emulator-5562 (bounds 0,150 411x48, point sent 205.7,174.1, the app logged `open_second` then `second` each time). emulator-5558 was held by `frameworks` after the timed work, so not tried there.
+
+## 2026-11-30: `late-android` run 4 (the rippled button's `changed`)
+
+- **Cause** (`.context/v2/late-android/ripple-diag*.jsonl` and `.diag`, `diag.patch`, a throwaway build): the app logged each click 16 to 77 ms after the request; the ripple's frames came 1.3 to 2.5 s after the settle began, and D296's late wait counted them. 31 of 32 `changed` with one daemon on emulator-5562.
+- **Merge** of `v0.2.0` e0668723 (60514b23), then 1b5f7581 (8cfe1173): no code file conflicted; `CHANGELOG.md`, `docs/decisions.md` (D296 and D297 after D294) and `progress.md` kept both sides.
+- **Fix** (b7921de0, 987d898d): four new `nochange::on_android_*` tests red, then 62 of `nochange:: deadtaps:: why::` green. The first version took up to 12.7 s (`gate-1.jsonl`); the second keeps to the wait.
+- **Gate** (`gate-3.jsonl`, emulator-5558, load 2.65 to 4.42): `changed` on the rippled button old 6/30, D296 5/30, fix 0/30; medians 1,287 / 2,163 / 2,165 ms. Loaded guest (`gate-2.jsonl`, 5562, ends up to 6.20): 5, 11, 6 of 30.
+- **Counts on the fix** (`fix2-native.jsonl`, `fix2-rn.jsonl`, `fix2-fl.jsonl`): `Sheet 600` 60/60 whole, `Quiet 600`/`1000` 10/10; Flutter 10/10 x3; React Native 10/10, 10/10, 9/10 (`Sheet in 600 ms`), 9/10 (`Quiet sheet in 1000 ms`, both a first-window change before the sheet).
+- **Heads-up over `Open second`** (`shade-1.jsonl`, 5558): `cmd notification post` showed no heads-up (screenshot shows none, no notification window listed); the tap opened the second screen 3 of 3. Inconclusive.
+
