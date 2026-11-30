@@ -4,10 +4,20 @@ use serde_json::{Value, json};
 
 use super::session::Session;
 use crate::wire::{
-    Action, ActionResult, CheckParams, HumanCondition, OnScreen, PointJson, Target, Until,
+    Action, ActionResult, CheckParams, HumanCondition, Kind, OnScreen, PointJson, Target, Until,
     WaitCondition,
 };
 use phonedriver_core::render::Rendered;
+
+/// Whether the reply told the agent of a change it could name: a new screen, an element added, removed or changed,
+/// a screen with no elements that changed, or typed text it checked (D299). A screen that drew while its elements
+/// stayed as they were (`no element changed`, such as a press) is not one, so a replay does not demand it.
+fn named_change(result: &ActionResult) -> bool {
+    let o = &result.observation;
+    result.changed
+        && result.nochange.is_none()
+        && (o.kind == Kind::Full || !o.text.is_empty() || o.empty || result.verified.is_some())
+}
 
 impl OnScreen {
     /// The screen the agent last saw, for an action aimed at it. A launch, a link, back and home leave whatever is
@@ -215,7 +225,7 @@ impl Kept {
                 return None;
             }
         }
-        let changed = (!self.unsure).then_some(result.changed);
+        let changed = (!self.unsure).then_some(named_change(result));
         Some(self.done(&result.summary, changed))
     }
 

@@ -4320,6 +4320,18 @@ Amends D238 and D240.
 
 **Limits.** A screen that keeps its keyboard (D267's iPhone form) now answers 2 s later. Seen on the emulator only.
 
+## D299. `save` demands a change of a step only when the reply named one (2026-11-30, amends D60)
+
+**Question.** A replay of the React Native testbed's saved flow (D271) failed at its last step, `tap "PRIMARY"`, with `it changed nothing this time; when it was saved it changed the screen`, while the app logged the tap. `PRIMARY` changes nothing the tree shows; its only drawing is its press ripple. What did `save` record, and what should it?
+
+**What it recorded.** `"changed": true`, from the reply's `changed`, which a tap sets when any frame after it changed: the ripple was enough. The reply had said `no element changed`, and that part was not kept, so the file could not tell a press drawing from a change.
+
+**Choice.** `save` records that a step must change the screen only when the reply it was saved from told the agent of a change it could name: a new screen, an element added, removed or changed, a screen without elements that changed, or typed text it checked. A step whose reply said `no element changed` (the screen drew, the tree did not differ), or gave a reason for no change, is saved with `"changed": false`, as `teach` already saves a step whose element diff was empty, and replay checks of it what it checks of any step: that the target was found where the step expects it and the input was sent. What a replay demands must be something the saved run showed the agent, and pixels that moved under a tap are not a claim the reply made. A press drawing is over in about 150 ms on React Native and about a second on Flutter, so demanding it made a correct replay fail on timing.
+
+**Evidence.** `replay::a_saved_tap_that_only_drew_its_press_replays_either_way_and_one_that_changed_an_element_demands_a_change`, on a fake phone: a tap whose only frame is a 685 pt² press, saved and replayed with and without the press drawn, and a tap that adds an element, saved and replayed with nothing changing. Before the change the first was saved as `"changed":true` and its replay without the press failed with `it changed nothing this time`; after it, both replays pass and the element change still fails as before. `--test all replay::` 42 passed on win-pc. Live counts are in `progress.md`.
+
+**Limits.** A screen that changes only in pixels (a canvas, a game, a map) is replayed without a check that it changed; a `wait` or `--expect` step demands something there. Steps files saved by 0.1.x and earlier 0.2.0 builds that carry `"changed": true` for such a step keep that meaning: what their reply said cannot be known.
+
 ## D267. On the no-install tier `back` and `hide_keyboard` read the screen, and `button(Back)` is unsupported (2026-11-29)
 
 **Question.** On the test iPhone (13 Pro Max, iOS 27.0.1), on the no-install tier, `press hide-keyboard` ended the daemon twice out of two with `thread 'tokio-rt-worker' has overflowed its stack`. Why, and what else has the same shape?
