@@ -1862,14 +1862,6 @@ fn approved_summary(summary: String, note: Option<&str>) -> String {
     }
 }
 
-/// The field never shows its text, so what was typed into it reads as neither landed nor not (D278).
-fn hides_text(now: Option<&Rendered>, field: Option<Ref>) -> bool {
-    now.zip(field).is_some_and(|(n, r)| {
-        n.index_of(r)
-            .is_some_and(|i| n.elements[i].state.contains(ElementState::HIDES_TEXT))
-    })
-}
-
 /// The field shows `text` and nothing else, or is gone.
 fn field_shows(now: Option<&Rendered>, field: Option<Ref>, text: &str) -> bool {
     now.zip(field)

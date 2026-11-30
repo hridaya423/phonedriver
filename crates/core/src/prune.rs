@@ -1,6 +1,6 @@
 use crate::element::{Actions, ElementState, ItemPos, Role};
 use crate::geometry::Rect;
-use crate::raw::{NodeFlags, RawNode, RawTree};
+use crate::raw::{NodeFlags, RawTree};
 
 /// A node that survives pruning (architecture 4.4 rules 1 to 4), before it has a ref.
 #[derive(Debug, Clone, PartialEq)]
@@ -282,8 +282,6 @@ pub fn prune(tree: &RawTree) -> Vec<Node> {
             bounds,
             state: if role == Role::ProgressIndicator && node.shows_amount() {
                 state_of(node.flags) | ElementState::DETERMINATE
-            } else if hides_text(node) {
-                state_of(node.flags) | ElementState::HIDES_TEXT
             } else {
                 state_of(node.flags)
             },
@@ -770,13 +768,6 @@ fn reading_order(tree: &RawTree, children: &[Vec<usize>]) -> Vec<usize> {
         stack.extend(kids.into_iter().rev());
     }
     order
-}
-
-fn hides_text(n: &RawNode) -> bool {
-    n.flags.contains(NodeFlags::PASSWORD | NodeFlags::EDITABLE)
-        && !n.flags.contains(NodeFlags::SHOWING_HINT)
-        && n.value.is_none()
-        && n.hint.is_some()
 }
 
 fn state_of(f: NodeFlags) -> ElementState {
@@ -1448,23 +1439,5 @@ mod tests {
         let shown: Vec<String> = nodes.iter().filter_map(|n| n.label.clone()).collect();
         assert_eq!(shown, ["General", "Dictate", "Dictate"]);
         assert_eq!(nodes[3].bounds.y, 300.0, "the same label elsewhere stays");
-    }
-
-    /// D278, from the testbeds' Form screens on the API 37 emulator.
-    #[test]
-    fn a_password_field_that_shows_neither_its_text_nor_its_hint_as_shown_hides_its_text() {
-        let hides = |json: &str| -> Vec<Option<String>> {
-            let tree = RawTree::from_android_json(json, Scale { density: 2.625 }).unwrap();
-            prune(&tree)
-                .into_iter()
-                .filter(|e| e.state.contains(ElementState::HIDES_TEXT))
-                .map(|e| e.id)
-                .collect()
-        };
-        assert_eq!(
-            hides(include_str!("../tests/fixtures/android/flutter_form.json")),
-            [Some("password".to_string())]
-        );
-        assert!(hides(include_str!("../tests/fixtures/android/rn_form.json")).is_empty());
     }
 }

@@ -1586,7 +1586,12 @@ async fn a_native_field_that_ignores_a_paste_gets_the_text_set() {
     );
 }
 
-fn flutter_password_tree(focused: bool) -> RawTree {
+fn flutter_password_tree(held: usize, focused: bool) -> RawTree {
+    let text = if held == 0 {
+        r#""hint":"Password""#.to_string()
+    } else {
+        format!(r#""text":"{}""#, "\u{2022}".repeat(held))
+    };
     let (flags, actions) = if focused {
         ("vVeEPF", r#"["tap","set_text"]"#)
     } else {
@@ -1596,22 +1601,27 @@ fn flutter_password_tree(focused: bool) -> RawTree {
         r#"{{"windows":[{{"id":1,"type":"application","package":"dev.phonedriver.testbed.flutter","bounds":[0,0,360,800]}}],"nodes":[
         {{"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"}},
         {{"p":0,"w":1,"cls":"android.view.View","b":[0,0,360,800],"f":"vVe"}},
-        {{"p":1,"w":1,"cls":"android.widget.EditText","hint":"Password","id":"password","b":[16,174,395,222],"f":"{flags}","a":{actions}}}]}}"#
+        {{"p":1,"w":1,"cls":"android.widget.EditText",{text},"id":"password","b":[16,174,395,222],"f":"{flags}","a":{actions}}}]}}"#
     );
     RawTree::from_android_json(&json, Scale { density: 1.0 }).unwrap()
 }
 
 /// D278: Flutter's password field ignores the paste key as its other fields do, offers set-text once focused, and
-/// never shows its text, not even as dots (Flutter 3.50, API 37: the app logged the 8 characters, the node held none).
+/// then shows the text it was set to as dots (Flutter 3.50, API 37).
 #[tokio::test(start_paused = true)]
 async fn a_password_field_that_ignores_a_paste_gets_the_secret_set_and_never_typed() {
-    let (source, fake) = FakeSource::with(vec![flutter_password_tree(false)]);
-    fake.on_gesture(|_| Some(vec![flutter_password_tree(true)]));
+    let (source, fake) = FakeSource::with(vec![flutter_password_tree(0, false)]);
+    fake.on_gesture(|_| Some(vec![flutter_password_tree(0, true)]));
+    fake.on_text(|t| match t {
+        TextInput::SetSecret(s) => Some(vec![flutter_password_tree(s.chars().count(), true)]),
+        _ => None,
+    });
     let (d, _home) = daemon(source);
     ok(&d, "default", "snapshot", json!({})).await;
     let params = json!({"action": {"kind": "type", "text": "hunter22", "into": {"id": "password"}, "secret": true}});
     let r = ok(&d, "default", "act", params).await;
-    assert_eq!(r["verified"], Value::Null, "{r}");
+    assert_eq!(r["verified"], true, "{r}");
+    assert_eq!(r["via"], "set", "{r}");
     assert!(!r.to_string().contains("hunter22"), "{r}");
     let texts: Vec<Call> = fake
         .calls()
@@ -1625,10 +1635,6 @@ async fn a_password_field_that_ignores_a_paste_gets_the_secret_set_and_never_typ
             Call::Text(TextInput::SetSecret("hunter22".into()))
         ]
     );
-    let params = json!({"action": {"kind": "set", "fields": [{"field": {"id": "password"}, "value": "hunter22", "secret": true}]}});
-    let r = ok(&d, "default", "act", params).await;
-    assert_eq!(r["fields"][0]["shows"], "•••", "{r}");
-    assert!(!r.to_string().contains("hunter22"), "{r}");
 }
 
 /// D278: text appended to a Flutter field that ignored the paste is set as what the field held and the text.

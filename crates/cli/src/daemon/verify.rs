@@ -64,8 +64,6 @@ pub struct FieldView {
     /// The ref of another focused text field, when the target is not the focused one.
     pub focus_elsewhere: Option<Ref>,
     pub target: Option<Ref>,
-    /// The field never shows its text (`ElementState::HIDES_TEXT`).
-    pub hides_text: bool,
 }
 
 impl Verify {
@@ -107,7 +105,6 @@ impl Verify {
             value: e.value.clone(),
             focus_elsewhere: elsewhere,
             target: Some(e.r#ref),
-            hides_text: e.state.contains(ElementState::HIDES_TEXT),
         }
     }
 
@@ -125,7 +122,6 @@ impl Verify {
     fn verdict(&self, view: &FieldView, secure: bool, navigated: bool) -> Verdict {
         match self.judge(view, secure) {
             None => Verdict::Landed,
-            Some(_) if view.hides_text && view.focus_elsewhere.is_none() => Verdict::Unknown,
             Some(_) if self.submitted && (!view.found || navigated) => Verdict::Unknown,
             Some(u) => Verdict::Failed(u),
         }
@@ -295,7 +291,6 @@ mod tests {
             value: value.map(str::to_string),
             focus_elsewhere: None,
             target: Some(Ref(5)),
-            hides_text: false,
         }
     }
 
@@ -438,7 +433,6 @@ mod tests {
             value: Some(value.into()),
             focus_elsewhere: None,
             target: Some(Ref(5)),
-            hides_text: false,
         };
         assert!(v.judge(&shows("+1 371-065-8"), false).is_none());
         assert!(v.judge(&shows("+1 371-065-9"), false).is_some());
@@ -456,7 +450,6 @@ mod tests {
             value: Some(value.into()),
             focus_elsewhere: None,
             target: Some(Ref(5)),
-            hides_text: false,
         };
         assert!(v.judge(&shows("463-1121"), false).is_none());
         let bad = v.judge(&shows("+46 31 121"), false).unwrap();
@@ -475,7 +468,6 @@ mod tests {
             value: Some(value.into()),
             focus_elsewhere: None,
             target: Some(Ref(5)),
-            hides_text: false,
         };
         let national = verify(Expect::Exactly("0622222222".into()));
         assert!(

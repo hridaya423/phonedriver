@@ -1309,8 +1309,7 @@ impl Actor {
                     first.summary.push_str(KEYBOARD_STAYED);
                 }
                 let Some((input, mode)) = retry.filter(|(_, mode)| {
-                    (first.verified == Some(false)
-                        || (first.verified.is_none() && hides_text(s.last.as_ref(), field_ref)))
+                    first.verified == Some(false)
                         && field_shows(s.last.as_ref(), field_ref, &left)
                         && (*mode == TypeMode::Keys || takes_text(s.last.as_ref(), field_ref))
                 }) else {

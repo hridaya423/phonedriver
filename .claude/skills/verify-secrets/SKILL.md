@@ -79,6 +79,8 @@ Three unit tests in `daemon/secrets.rs` cover what the property's fixed secrets 
 
 2026-11-30, D278: the `Type` arm's retry after a paste that changed nothing (D273) now also covers a secret, sent as `SetSecret` (the agent's set path, with the sensitive flag; never keystrokes), and an `--append`, set as what the field held and the new text; a secret is not appended this way. The retry's own device error is withheld as the first input's is. The fake phone gained fields that ignore a paste and take the rest (`Ears::NoPaste`, as Flutter's on Android), so the property drives the retry where it lands, beside `Ears::Deaf`, where it does not. `PROPTEST_CASES=3000 --test all secret_property::` passed 3 times on win-pc; B10 failed the property and the fixed sessions (`the password field was given text that was not marked secret`), B9 the fixed sessions (F3), B1 both (`step 0 (type): the reply holds the secret`). That a secret is never sent key by key is held by `daemon::a_password_field_that_ignores_a_paste_gets_the_secret_set_and_never_typed`, which lists the exact inputs: the oracle cannot see which way text was sent. The sync commit is not moved.
 
+2026-11-30, D278 corrected: the `verified: null` answer for a password field that seemed to show no text (`ElementState::HIDES_TEXT`) was removed, and the retry is again sent only on a reply that says the text did not land. No reply, error or file gained a field. `PROPTEST_CASES=3000 --test all secret_property::` 3 passed on win-pc; B10 failed the property and the fixed sessions (`the password field was given text that was not marked secret`). The sync commit is not moved.
+
 When you finish a change, run:
 
 ```
