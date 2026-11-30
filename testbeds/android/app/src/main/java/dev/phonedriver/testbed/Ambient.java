@@ -251,7 +251,7 @@ final class Ambient {
         root.addView(sheet, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, (int) dp(a, 280), Gravity.BOTTOM));
         for (String kind : new String[] {"Sheet", "Quiet"}) {
-            for (int delay : new int[] {0, 300, 600, 1000, 1500, -1}) {
+            for (int delay : new int[] {0, 300, 600, 1000, 1250, 1500, -1}) {
                 if (kind.equals("Quiet") && delay == 0) {
                     continue;
                 }
