@@ -195,7 +195,7 @@ class Run:
         self.tab("Form")
         snap = self.snapshot()
         by_role = [("textbox", "Grace"), ("switch", "on"), ("checkbox", "on"), ("slider", "70%"),
-                   ("menu", a["dropdown"][1])]
+                   ("Apple", a["dropdown"][1])]
         if a["date"]:
             by_role.append(("Date", a["date"][1]))
         refs = []
