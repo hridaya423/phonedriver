@@ -4042,6 +4042,60 @@ async fn a_launch_waits_while_the_app_has_drawn_nothing_to_read_or_tap() {
     assert!(text.contains("Stay signed out"), "{r}");
 }
 
+fn undrawn(package: &str) -> RawTree {
+    RawTree::from_android_json(
+        &format!(
+            r#"{{"windows":[{{"id":1,"type":"application","package":"{package}","bounds":[0,0,360,800]}}],"nodes":[
+            {{"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"}},
+            {{"p":0,"w":1,"cls":"android.view.View","b":[0,0,360,800],"f":"vVe"}}]}}"#
+        ),
+        Scale { density: 1.0 },
+    )
+    .unwrap()
+}
+
+/// D281: a Flutter debug build drew its first screen 3.7 to 6.2 s after a cold start (API 37 emulator).
+#[tokio::test(start_paused = true)]
+async fn a_launch_waits_for_an_app_that_draws_its_first_screen_after_six_seconds() {
+    let mut trees: Vec<RawTree> = (0..60).map(|_| undrawn("com.example.flutter")).collect();
+    trees.push(tree_of("com.example.flutter", &["Elevated", "Filled"]));
+    let (source, fake) = FakeSource::with(trees);
+    fake.install(&[("com.example.flutter", "Flutter Testbed")]);
+    let (d, _home) = daemon(source);
+    let r = ok(
+        &d,
+        "default",
+        "act",
+        act_with(json!({"kind": "launch", "app": "Flutter Testbed"})),
+    )
+    .await;
+    let text = r["observation"]["text"].as_str().unwrap();
+    assert!(text.contains("Elevated"), "{r}");
+    assert_eq!(r["summary"], "launched Flutter Testbed", "{r}");
+}
+
+/// D281: a launch that outwaits its bound says the app has not drawn, rather than answering with an empty screen.
+#[tokio::test(start_paused = true)]
+async fn a_launch_whose_app_has_drawn_nothing_says_so() {
+    let (source, fake) = FakeSource::with(vec![undrawn("com.example.flutter")]);
+    fake.install(&[("com.example.flutter", "Flutter Testbed")]);
+    let (d, _home) = daemon(source);
+    let r = ok(
+        &d,
+        "default",
+        "act",
+        act_with(json!({"kind": "launch", "app": "Flutter Testbed"})),
+    )
+    .await;
+    let summary = r["summary"].as_str().unwrap();
+    assert!(
+        summary.starts_with(
+            "launched Flutter Testbed, but Flutter Testbed has not drawn its first screen after "
+        ),
+        "{r}"
+    );
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_launch_whose_app_is_not_in_front_afterwards_says_which_app_is() {
     let (source, fake) = installed();

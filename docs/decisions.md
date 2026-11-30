@@ -4267,3 +4267,17 @@ Amends D238 and D240.
 **Evidence.** On trees captured from the testbeds: `session::tests::a_flutter_tab_is_found_by_its_name_and_not_by_a_word_of_another_label` (Flutter Taps screen) failed first and passes: `Form`, `List`, `Sheet` and `Deep` find their tabs, `Taps` finds the screen's own title `Taps` (a whole label wins), `For` and `Tab` find nothing, and on a screen with both `Form` and `Form · Tab 2 of 5` the text finds `Form`. `session::tests::a_label_inside_the_target_but_not_on_a_word_end_is_not_close_so_the_list_is_searched` (React Native List screen) failed first with `["@e5 button \"Row 1\""]` and passes; a text that holds a label on a word's edge (`Settings button`, `Settings`) still suggests it. `--lib session` 26 passed; `--test all -- daemon:: set:: replay::` 324 passed.
 
 **Limits.** A label whose lines repeat a text another label holds whole is found by the whole label only. The search that scrolls still drags at most 6 times (D140).
+
+## D281. A launch waits for the app to draw, up to 10 s, and says so when it has not (2026-11-30)
+
+**Question.** A launch waits for the app to show something to read or tap (a visible node with a label, a value or a tap, in an application window) for at most `SCREEN_WAIT`, 3 s, and then answers with whatever the screen holds. A Flutter debug build logged its first screen 3.7 to 6.2 s after a cold start on the API 37 emulator (guest load about 6), and its launch replies held the first screen 6 of 8 times; the other two listed nothing to act on and said only `restarted Flutter Testbed`. React Native with its development support on took 10 to 12 s and answered `this screen gives no element list` 4 of 5 times. An agent reading such a reply snapshots again, a turn spent waiting.
+
+**Choice.** The signal stays the one the launch already waits on: something in the app's window to read or tap. A progress indicator counts too, since an app that shows one has drawn its screen and is loading (D177 waits on a loading screen at the next step). Only the bound changes, for `launch`: `LAUNCH_DRAW_WAIT`, 10 s. An app that draws in 400 ms is answered as soon as it draws, as before. When the bound is hit with the app in front, the reply says so: `restarted Flutter Testbed, but Flutter Testbed has not drawn its first screen after 10 s: \`snapshot\` reads it once it has`. A wake, an unlock and `open` keep their 3 s.
+
+**Rejected.**
+- *Android's own first-frame signal* (`am start -W`, the `Displayed` log line): it marks the window's first frame, which for Flutter and React Native is the launch theme's splash, before any content.
+- *A longer bound for every wait:* a wake and an unlock wait for the window, not for a cold app's first build.
+
+**Evidence.** `daemon::a_launch_waits_for_an_app_that_draws_its_first_screen_after_six_seconds` and `daemon::a_launch_whose_app_has_drawn_nothing_says_so` failed first (the reply held no element; the summary was `launched Flutter Testbed`) and pass. `expect::a_cold_app_still_on_its_spinner_after_the_launch_is_waited_for_at_the_next_step` keeps its story with a spinner of 70 reads instead of 100, because the launch no longer spends 3 s of reads on the spinner. Live medians and the 20 cold launches of each app are in `progress.md`.
+
+**Limits.** An app that draws only pixels the tree cannot read (a game, a canvas) now waits 10 s at each launch, not 3, and then says it has not drawn.

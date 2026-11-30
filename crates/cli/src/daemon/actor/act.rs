@@ -89,7 +89,7 @@ impl Actor {
             unlocked = true;
         }
         if woke || unlocked {
-            self.until_app_content(None).await?;
+            self.until_app_content(None, SCREEN_WAIT).await?;
         }
         self.awake = Some(self.now());
         Ok((woke, unlocked))
@@ -115,7 +115,12 @@ impl Actor {
         Ok(())
     }
 
-    pub(super) async fn until_app_content(&self, leaving: Option<&AppId>) -> Result<(), Error> {
+    /// Whether the app drew something to read or tap within `bound`.
+    pub(super) async fn until_app_content(
+        &self,
+        leaving: Option<&AppId>,
+        bound: Duration,
+    ) -> Result<bool, Error> {
         let device = self.device()?;
         // Observed on API 26 and 37: input sent as soon as the screen is on and unlocked is rejected
         // by the dispatcher until a window has input focus again, and on API 26 the tree lists only
@@ -133,7 +138,7 @@ impl Actor {
         } else {
             3
         };
-        while started.elapsed() < SCREEN_WAIT {
+        while started.elapsed() < bound {
             let tree = device.tree().await?;
             equal_reads = if tree.nodes.len() == last_len {
                 equal_reads + 1
@@ -151,7 +156,10 @@ impl Actor {
             // its texts and buttons in the tree but not yet visible, and the launch reply listed only an empty pager.
             let app_is_back = tree.nodes.iter().any(|n| {
                 n.flags.contains(NodeFlags::VISIBLE_TO_USER)
-                    && (n.label.is_some() || n.value.is_some() || n.actions.contains(Actions::TAP))
+                    && (n.label.is_some()
+                        || n.value.is_some()
+                        || n.actions.contains(Actions::TAP)
+                        || n.role == Role::ProgressIndicator)
                     && tree.windows.iter().any(|w| {
                         w.id == n.window
                             && w.kind == "application"
@@ -168,11 +176,11 @@ impl Actor {
                 && !page_pending
                 && device.screen_state().await?.focused
             {
-                break;
+                return Ok(true);
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
-        Ok(())
+        Ok(false)
     }
 
     pub(super) async fn until_screen(
@@ -714,7 +722,9 @@ impl Actor {
                 }
                 self.lap("launch", t);
                 let t = Instant::now();
-                self.until_app_content(leaving.as_ref()).await?;
+                let mut drawn = self
+                    .until_app_content(leaving.as_ref(), LAUNCH_DRAW_WAIT)
+                    .await?;
                 self.lap("app_content", t);
                 self.cold_until = Some(self.now() + COLD_APP_WINDOW);
                 s.set_last(None);
@@ -749,10 +759,19 @@ impl Actor {
                     tokio::time::sleep(LATE_START_STEP).await;
                     front = device.foreground().await?;
                     if front.as_ref() == Some(&found.id) {
-                        self.until_app_content(leaving.as_ref()).await?;
+                        drawn = self
+                            .until_app_content(leaving.as_ref(), LAUNCH_DRAW_WAIT)
+                            .await?;
                     }
                 }
                 let mut crashed = None;
+                if !drawn && !prompted && !elsewhere(&front) {
+                    summary = format!(
+                        "{summary}, but {} has not drawn its first screen after {} s: `snapshot` reads it once it has",
+                        found.name,
+                        started_launch.elapsed().as_secs()
+                    );
+                }
                 if elsewhere(&front) && !prompted {
                     let asked = LogRequest {
                         app: found.id.clone(),
@@ -824,7 +843,8 @@ impl Actor {
                 }
                 let leaving = leaving.filter(|l| handler.as_ref() != Some(l));
                 let t = Instant::now();
-                self.until_app_content(leaving.as_ref()).await?;
+                self.until_app_content(leaving.as_ref(), SCREEN_WAIT)
+                    .await?;
                 self.lap("app_content", t);
                 let waited = Instant::now();
                 while waited.elapsed() < PAGE_WAIT && device.tree().await?.web_view_pending() {

@@ -82,6 +82,9 @@ const UNTOUCHED_TAPS: usize = 3;
 const SETTING_LINES_OF_MANY: usize = 4;
 const SETTING_SCREENS_NEAR: usize = 4;
 const SCREEN_WAIT: Duration = Duration::from_secs(3);
+/// How long a launch waits for the app to draw something to read or tap. A Flutter debug build logged its first screen
+/// 3.7 to 6.2 s after a cold start on the API 37 emulator (guest load about 6), past `SCREEN_WAIT` (D281).
+const LAUNCH_DRAW_WAIT: Duration = Duration::from_secs(10);
 /// About 2,000 tokens: a mobile Wikipedia article with its sections closed is 6,086 characters.
 const PAGE_CHARS: usize = 8000;
 /// A page puts a label and its value on separate lines: Wikipedia's "Born" is followed by the birth name, then the date.

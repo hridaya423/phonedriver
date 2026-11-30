@@ -243,6 +243,20 @@ class Run:
             fields.append(f"{a['date'][0]}={a['date'][1]}")
         return fields
 
+    def launchn(self):
+        drew = said = 0
+        for k in range(self.n):
+            _, reply = self.pd_call("launch", self.app["package"], "--restart")
+            listed = [l for l in reply.splitlines() if REF.match(l)]
+            first = bool(listed) and any(t in reply for t in self.app["tabs"])
+            line = "has not drawn its first screen" in reply
+            drew += first
+            said += line and not first
+            if not first and not line:
+                self.row(f"launch {k + 1}", 0, 1, reply.splitlines()[0] if reply else "", reply.splitlines()[:8])
+        self.row("cold launch: first screen in the reply, or the not-drawn line", drew + said, self.n,
+                 f"{drew} first screen, {said} said not drawn")
+
     def setn(self):
         env = dict(os.environ, PHONEDRIVER_SECRET="hunter22")
         whole = 0
