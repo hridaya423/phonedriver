@@ -1,7 +1,7 @@
 //! `phonedriver dev` (decision D235): watch a built app, and after each build install it, go down a saved path to the
 //! screen being worked on and say what changed there since the last arrival.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{Duration, Instant, SystemTime};
@@ -25,6 +25,10 @@ const BUILD_LINES: usize = 12;
 
 /// A build writes its file in pieces; it is finished once its size and time have held this long.
 const QUIET: Duration = Duration::from_millis(500);
+
+/// How many rounds in a row `dev -- <build>` starts from files that changed while a round ran before it waits for a
+/// save (decision D311): one for a save made during a build, one to learn a file the build writes, one spare.
+const ROUNDS_IN_A_ROW: usize = 3;
 
 pub(crate) struct Dev {
     pub artifact: PathBuf,
@@ -100,8 +104,11 @@ async fn settled<T: PartialEq>(
     }
 }
 
+/// Files by their path in the folder, with their stamps.
+type Sources = BTreeMap<String, Option<Stamp>>;
+
 /// Every file git lists in `folder`, tracked or not, with what `.gitignore` leaves out left out, and its stamp.
-fn sources(folder: &Path) -> Result<Vec<(String, Option<Stamp>)>, String> {
+fn sources(folder: &Path) -> Result<Sources, String> {
     let out = std::process::Command::new("git")
         .args([
             "ls-files",
@@ -127,6 +134,29 @@ fn sources(folder: &Path) -> Result<Vec<(String, Option<Stamp>)>, String> {
             (name, at)
         })
         .collect())
+}
+
+/// Up to five of `files`, and how many more.
+fn some(files: &BTreeSet<String>) -> String {
+    let shown = files.iter().take(5).cloned().collect::<Vec<_>>().join(", ");
+    match files.len() {
+        0..=5 => shown,
+        n => format!("{shown} and {} more", n - 5),
+    }
+}
+
+/// The files whose stamp differs between two listings, including those that came or went.
+fn changed(before: &Sources, after: &Sources) -> BTreeSet<String> {
+    let differ = |a: &Sources, b: &Sources| {
+        a.iter()
+            .filter(|(f, s)| b.get(*f) != Some(*s))
+            .map(|(f, _)| f.clone())
+            .collect::<Vec<_>>()
+    };
+    differ(before, after)
+        .into_iter()
+        .chain(differ(after, before))
+        .collect()
 }
 
 /// Runs the build command in `folder`; when it fails, its exit code and last lines.
@@ -418,7 +448,7 @@ impl Dev {
         let artifact = std::path::absolute(&self.artifact).map_err(|e| {
             Failure::Local(format!("cannot resolve {}: {e}", self.artifact.display()))
         })?;
-        let mut baseline = match self.build.is_empty() {
+        let baseline = match self.build.is_empty() {
             true => None,
             false => Some(sources(&folder).map_err(|why| {
                 Failure::Local(format!(
@@ -453,7 +483,7 @@ impl Dev {
         if self.once {
             let round = match self.build.is_empty() {
                 true => on.round(None).await?,
-                false => on.built(&self.build, &folder).await?,
+                false => on.built(&self.build, &folder, false).await?.0,
             };
             say(&round);
             return Ok(if round.arrived() {
@@ -476,12 +506,59 @@ impl Dev {
                 plural(steps as u64, "step")
             ),
         }
-        if let Some(sources_now) = baseline.as_mut() {
+        if let Some(mut before) = baseline {
+            // Decision D311: a file saved while a round runs starts one more round when it ends. A file that changed
+            // during the build in two rounds running, and at no other time, is the build's own and no longer starts
+            // one; a change to it while no build runs is a person's again. A listing that fails keeps the last good
+            // one: an empty one would make every file look changed.
+            let (mut own, mut wrote, mut in_a_row) = (BTreeSet::new(), BTreeSet::new(), 0);
             loop {
-                say(&on.built(&self.build, &folder).await?);
-                *sources_now = sources(&folder).unwrap_or_default();
-                *sources_now =
-                    settled(SOURCES_POLL, Some(&*sources_now), || sources(&folder).ok()).await;
+                let (round, built) = on.built(&self.build, &folder, true).await?;
+                let built = built.unwrap_or_else(|| before.clone());
+                // Observed on Windows under load (2026-11-30, 3 of 11 runs): with the round printed first, a file
+                // saved on seeing it was read into the listing after the round and never built.
+                let ended = sources(&folder).unwrap_or_else(|_| built.clone());
+                say(&round);
+                let during = changed(&before, &built);
+                let since = changed(&built, &ended);
+                own.retain(|f| !since.contains(f));
+                for f in during.intersection(&wrote) {
+                    if !since.contains(f) && own.insert(f.clone()) {
+                        match g.json {
+                            true => println!("{}", json!({"build_writes": f, "watched": false})),
+                            false => println!("build writes {f}: not watched"),
+                        }
+                    }
+                }
+                let starting: BTreeSet<String> = since
+                    .iter()
+                    .chain(during.difference(&own))
+                    .cloned()
+                    .collect();
+                wrote = during;
+                before = ended;
+                if !starting.is_empty() {
+                    if in_a_row < ROUNDS_IN_A_ROW {
+                        in_a_row += 1;
+                        continue;
+                    }
+                    match g.json {
+                        true => println!(
+                            "{}",
+                            json!({"rounds_keep_starting": starting, "waiting_for_save": true})
+                        ),
+                        false => println!(
+                            "rounds keep starting from files changed while they ran ({}): waiting for a save; \
+                             .gitignore stops them",
+                            some(&starting)
+                        ),
+                    }
+                }
+                in_a_row = 0;
+                let now = settled(SOURCES_POLL, Some(&before), || sources(&folder).ok()).await;
+                let edited = changed(&before, &now);
+                own.retain(|f| !edited.contains(f));
+                before = now;
             }
         }
         let mut installed = match stamp(&artifact) {
@@ -523,23 +600,31 @@ impl Loop<'_> {
         params
     }
 
-    /// Builds, and when the build works, goes on as `round` does.
-    async fn built(&mut self, command: &[String], folder: &Path) -> Result<Round, Failure> {
+    /// Builds, and when the build works, goes on as `round` does; with `list`, also the folder's listing as the
+    /// build left it.
+    async fn built(
+        &mut self,
+        command: &[String],
+        folder: &Path,
+        list: bool,
+    ) -> Result<(Round, Option<Sources>), Failure> {
         let at = chrono::Local::now().format("%H:%M:%S").to_string();
         let started = Instant::now();
         let built = build(command, folder).await;
         let took = started.elapsed();
-        match built {
-            Ok(()) => self.round(Some(took)).await,
-            Err((code, lines)) => Ok(Round {
+        let listed = list.then(|| sources(folder).ok()).flatten();
+        let round = match built {
+            Ok(()) => self.round(Some(took)).await?,
+            Err((code, lines)) => Round {
                 at,
                 built: Some(took),
                 install: None,
                 rewound: None,
                 path: Duration::ZERO,
                 end: End::BuildFailed(code, lines),
-            }),
-        }
+            },
+        };
+        Ok((round, listed))
     }
 
     async fn round(&mut self, built: Option<Duration>) -> Result<Round, Failure> {

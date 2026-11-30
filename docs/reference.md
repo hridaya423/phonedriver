@@ -757,6 +757,8 @@ hint: Scrolled down to the end and back without finding it.
 
 After 6 drags on a longer list the hint names the `scroll --until` that looks further. A feed of cards as tall as the screen cannot be measured, so it stays where the look ended and the hint says `The screen is where that left it.` A full-screen pager is not dragged, and neither is anything when a label on screen is close to the text (the hint lists those instead) or the tap was sent with `--no-settle`. A step of a `batch`, a `then` path or a replay looks the same way. Decision D140.
 
+On Android with gesture navigation, the edges of the screen belong to the system: a finger that goes down there is Back, Home or the notification shade. The look, `scroll`, and `swipe` without `--from` start and end their drags clear of those areas, as the device reports them; a strip or list too small for a drag outside them is not dragged, and the reply says `Did not drag right: the system's gesture area covers it.` (`scroll` fails with the same reason). A `tap` on an element whose middle lies in one of those areas taps the part of it outside the area; an element the areas cover whole is not tapped, and the reply says `tap x,y` taps the point as given. `tap x,y` and `swipe --from` are never moved. With three-button navigation nothing changes. Decision D264.
+
 ### Standing orders
 
 An agent usually knows the interruptions a cold app will bring: Chrome's "Stay signed out" and "No thanks", the notification prompt of a first launch. Left alone, each one ends a `then` chain, a `batch` or a `launch --path` at the interruption and costs a call to read and a call to dismiss. A standing order says once what to do:
@@ -985,9 +987,13 @@ watching this folder, building with `./gradlew assembleDebug` · path checkout (
 
 A failed build prints its last 12 lines and installs nothing.
 
+A file you save while a round runs (the build, the install or the replay) is built in one more round as soon as this one ends; several saves meanwhile make one round. A build that itself writes a file git lists, such as a generated source or a version stamp, is learned in its first two rounds: the second prints `build writes gen/version.txt: not watched`, and from then on what the build writes there starts nothing. So the first time costs one extra build, in each run of `dev`. A save of that file while no build runs is watched again.
+
+After three rounds in a row started by files that changed while a round ran, `dev` starts no fourth: it prints `rounds keep starting from files changed while they ran (hs_err_pid4120.log): waiting for a save; .gitignore stops them` and waits for your next save. This stops a build that writes a file of a new name each time, or leaves something writing one after it ends, from building again and again with nobody saving; put the files it names in `.gitignore`. It also means that if you save during each of four rounds in a row, the fourth save is built with your next one.
+
 To skip signing in on every round, save the path from the screen the app opens on when signed in, and save the app's data under the path's name: `phonedriver checkpoint checkout --app com.example.shop`. `dev` then puts that data back after each install (`rewound to "checkout" (17.1 s)`) and goes down the path from there. A checkpoint of a whole emulator is not used, since it holds the old build.
 
-`--once` does one round and exits: 0 when the path arrived, 1 when it did not. A coding agent runs it after its own build: `./gradlew assembleDebug && phonedriver dev app-debug.apk --path checkout --once`. `--json` prints each round as one object: `arrived`, `installed_ms`, `path_ms`, and `changes`, `crashed`, `stopped` or `build_failed`.
+`--once` does one round and exits: 0 when the path arrived, 1 when it did not. A coding agent runs it after its own build: `./gradlew assembleDebug && phonedriver dev app-debug.apk --path checkout --once`. `--json` prints each round as one object: `arrived`, `installed_ms`, `path_ms`, and `changes`, `crashed`, `stopped` or `build_failed`. A file the build writes is one line: `{"build_writes": "gen/version.txt", "watched": false}`, and rounds that keep starting another: `{"rounds_keep_starting": ["hs_err_pid4120.log"], "waiting_for_save": true}`.
 
 #### Variables in a saved run
 

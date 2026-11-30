@@ -517,3 +517,122 @@ async fn an_android_device_s_empty_web_view_answers_at_once() {
     assert!(!text.contains(UNREADABLE), "{text}");
     assert!(took < Duration::from_secs(1), "{took:?}");
 }
+
+fn springboard() -> RawTree {
+    let json = r#"{"windows":[{"id":1,"type":"application","package":"com.apple.springboard","bounds":[0,0,360,800],"layer":1}],"nodes":[
+        {"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"},
+        {"p":0,"w":1,"cls":"android.widget.Button","text":"Contacts","b":[20,100,100,180],"f":"vVe","a":["tap"]},
+        {"p":0,"w":1,"cls":"android.widget.Button","text":"Testbed","b":[120,100,200,180],"f":"vVe","a":["tap"]}]}"#;
+    RawTree::from_android_json(json, Scale { density: 1.0 }).unwrap()
+}
+
+/// `press home` with a tree that names the app being left until `flips_ms` after the press, while the screen draws
+/// the home animation for 600 ms.
+async fn home_press(id: &str, flips_ms: u64) -> Value {
+    let (d, fake, _home) = setup(id);
+    started(&d, &fake).await;
+    let drawing = fake.clone();
+    tokio::spawn(async move {
+        for _ in 0..12 {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            frame(&drawing, 800.0);
+        }
+    });
+    let flipping = fake.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(flips_ms)).await;
+        flipping.set_tree(springboard());
+    });
+    d.call(
+        "default",
+        "act",
+        json!({"action": {"kind": "press", "key": "home"}}),
+    )
+    .await
+    .unwrap()
+}
+
+/// On an iPhone 17 Pro Simulator (iOS 26.5) the runner named Contacts the app in front for 1.0 to 1.2 s after a home
+/// press whose animation had ended, and 3 of 30 replies said `no element changed` over the home screen (decision
+/// D295).
+#[tokio::test(start_paused = true)]
+async fn a_home_press_on_a_simulator_waits_for_the_tree_to_leave_the_app() {
+    let r = home_press("sim:HOME", 1200).await;
+    assert_eq!(
+        r["observation"]["header"]["app"]["id"], "com.apple.springboard",
+        "{r}"
+    );
+    assert_eq!(r["changed"], true, "{r}");
+}
+
+/// A launch of `com.example` back onto the screen the agent last saw, whose `simctl launch` lasts 700 ms. Unless
+/// `in_front`, the app had quit and the home screen was up. With `drawn`, the screen draws the app coming up for the
+/// launch's first 600 ms and is still after.
+async fn launch(id: &str, in_front: bool, drawn: bool) -> Value {
+    let (d, fake, _home) = setup(id);
+    fake.install(&[("com.example", "Example")]);
+    if in_front {
+        use phonedriver_core::device::Device as _;
+        fake.launch(
+            &phonedriver_core::device::AppId("com.example".into()),
+            false,
+        )
+        .await
+        .unwrap();
+    }
+    started(&d, &fake).await;
+    if !in_front {
+        fake.set_tree(springboard());
+    }
+    fake.on_launch(|_| Some(vec![screen("Home")]));
+    fake.launch_lasts(Duration::from_millis(700));
+    if drawn {
+        let drawing = fake.clone();
+        tokio::spawn(async move {
+            for _ in 0..12 {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                frame(&drawing, 800.0);
+            }
+            for _ in 0..4 {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                frame(&drawing, 0.0);
+            }
+        });
+    }
+    d.call(
+        "default",
+        "act",
+        json!({"action": {"kind": "launch", "app": "Example"}}),
+    )
+    .await
+    .unwrap()
+}
+
+/// On an iPhone 17 Pro Simulator (iOS 26.5) a launch back onto the screen last seen waited out its 3 s window: the app
+/// drew while `simctl launch` ran and its content was read, those frames never reached the settle, and the tree was
+/// the one the agent had (decision D293).
+#[tokio::test(start_paused = true)]
+async fn a_simulator_launch_ends_on_the_drawing_it_made_while_it_ran() {
+    let r = launch("sim:LAUNCH", false, true).await;
+    assert_eq!(
+        r["observation"]["header"]["app"]["id"], "com.example",
+        "{r}"
+    );
+    assert_eq!(r["changed"], true, "{r}");
+    assert!(r["settle_ms"].as_u64().unwrap() < 1500, "{r}");
+}
+
+/// A launch of the app already in front changes nothing, and waits as long as a tap on a control that drew nothing
+/// (decisions D258, D293).
+#[tokio::test(start_paused = true)]
+async fn a_simulator_launch_of_the_app_in_front_waits_as_long_as_a_dead_tap() {
+    let r = launch("sim:FRONT", true, false).await;
+    let waited = r["settle_ms"].as_u64().unwrap();
+    assert!((1250..3000).contains(&waited), "{r}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_android_launch_keeps_its_window() {
+    let r = launch("emulator-5554", true, false).await;
+    assert!(r["settle_ms"].as_u64().unwrap() >= 3000, "{r}");
+}

@@ -9,6 +9,10 @@ final class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationC
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
     ) -> Bool {
         Log.event("launch", ["dark": UserDefaults.standard.bool(forKey: "dark")])
+        if UserDefaults.standard.bool(forKey: "crashAtStart") {
+            fatalError("crashAtStart")
+        }
+        Thread.sleep(forTimeInterval: UserDefaults.standard.double(forKey: "slowStart"))
         UNUserNotificationCenter.current().delegate = self
         return true
     }
