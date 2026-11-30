@@ -5835,3 +5835,16 @@ One sitting on the mini, load 1.7 to 4.0, no other `cargo` or `rustc` at any ste
 - **Trace**: with `--trace-full` (or `PHONEDRIVER_TRACE_FULL=1`) a call's line carries `settles`: for each settle its parameters (`expect_ms`, `quiet_ms`, `timeout_ms`, the two areas), how it ended (`settled`, `changed`, `settle_ms`, and `ended_ms` after the confirming waits) and `fed`, every input the `Detector` was given as `[ms since the action began, changed area or "window"]`. Numbers only; without the flag nothing is added.
 - **`bench/speed/settle_replay.py`** replays each recorded settle through a copy of `Detector` at quiet 100, 150, 200 and 250 ms and at a first-change window of 300 and 400 ms, and counts the settles that would have ended before a significant input today's saw; it also reports the longest gap between significant inputs inside one settle. `corpus.py --timelines HOME` keeps the daemon's trace, one session per flow, and adds flows for the study only (the testbed's tab bar, Settings deeper, Contacts, Files, Chrome).
 - **Red/green** (`run-speed-android-settles2.log`): `trace::with_trace_full_an_action_keeps_what_its_settle_was_fed_and_how_it_ended` failed without the change (`left: Null, right: 500.0`), passes with it; `trace::` and `settle`, 30 passed. **verify-secrets**: `PROPTEST_CASES=3000 secret_property::`, 3 passed.
+- **Recorded** (`run-speed-android-timelines-1.log`, emulator-5558, 14:07 to 14:52 UTC, 5 corpus runs with `--timelines`, the testbed and Settings, Clock, Contacts, Files, Chrome; guest load 1.4 at the start, 11.4 at the end, another project building throughout, so the later runs are a loaded phone): 555 actions, 783 settles, in `.context/v2/speed-android/timelines-1/`.
+- **Replayed** (`settle_replay.py`, `.context/v2/speed-android/replay-1.txt`), early = a significant input after the setting would have ended and before today's detector, fed the same inputs, ended:
+
+  | setting | settles | ended early | saved per settle, median / p90 ms |
+  |---|---|---|---|
+  | quiet 100, first change 500 | 764 | 185 | 150 / 483 |
+  | quiet 150, first change 500 | 764 | 90 | 100 / 316 |
+  | quiet 200, first change 500 | 764 | 43 | 50 / 50 |
+  | quiet 250, first change 500 (today) | 764 | 0 | 0 |
+  | first change 300, quiet 250 | 518 | 160 | 200 / 608 |
+  | first change 400, quiet 250 | 518 | 85 | 0 / 417 |
+
+  Early endings at quiet 200 include `tap "Close sheet"` (ends 318 ms, a frame at 332), `tap "Plan"` opening the dropdown (260, 294), `press back` from the slow-opened screen (444, 446). The longest gap between significant inputs inside one settle: median 83 ms, p99 244, max 252 (Settings, `press back`); the distribution is cut at 250, since a longer gap ends the settle. No setting tried has zero early endings.

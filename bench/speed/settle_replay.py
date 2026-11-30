@@ -4,8 +4,9 @@ with `--trace-full` carry them under `settles`) through a copy of `Detector` (`c
   python settle_replay.py TRACE.jsonl [TRACE.jsonl ...] [--label-from corpus-dir]
 
 A setting ends a settle early when a significant input (one `Detector::feed` counts) came after the setting would
-have ended and before today's settle ended (`ended_ms`, which includes the confirming waits after the detector first
-said done). Such a reply would have described the screen before a change today's waited for. Prints, per setting,
+have ended and before today's detector, fed the same inputs, ended. Inputs after that were caught by the waits that
+follow the detector (the stream's confirmation of a no-change answer, D284's presented frames), which a shorter
+setting runs as well. The longest gap inside a settle is cut at today's quiet time: a longer gap ended the settle. Such a reply would have described the screen before a change today's waited for. Prints, per setting,
 the early endings and the time saved per settle at the median, and the longest gap between two significant inputs
 inside one change.
 """
@@ -64,7 +65,7 @@ def load(paths):
         for line in open(p, encoding="utf-8"):
             l = json.loads(line)
             for k, s in enumerate(l.get("settles", [])):
-                fed = sorted((f[0], None if f[1] == "window" else float(f[1])) for f in s["fed"])
+                fed = sorted(((f[0], None if f[1] == "window" else float(f[1])) for f in s["fed"]), key=lambda x: x[0])
                 settles.append({"source": p, "method": l["method"], "reply": l.get("reply", ""), "k": k,
                                 "label": l.get("session", "").split("-", 1)[-1], "cfg": s, "fed": fed})
     return settles
@@ -96,7 +97,7 @@ def main():
             applies += 1
             today, _ = replay(s["cfg"], s["fed"])
             end, _ = replay(cfg, s["fed"])
-            later = [t for t in significant_times(s["cfg"], s["fed"]) if end < t <= s["cfg"]["ended_ms"]]
+            later = [t for t in significant_times(s["cfg"], s["fed"]) if end < t <= today]
             if later:
                 early.append((s, end, later[0]))
             saved.append(max(0.0, today - end))
