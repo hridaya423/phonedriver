@@ -193,6 +193,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         View screen;
         switch (tab) {
             case "text": screen = Screens.text(this); break;
+            case "enter": screen = Screens.enter(this); break;
             case "list": screen = Screens.list(this, row); break;
             case "gestures": screen = Screens.gestures(this); break;
             case "busy": screen = Screens.busy(this); break;

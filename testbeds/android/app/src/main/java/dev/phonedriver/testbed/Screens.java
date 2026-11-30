@@ -138,6 +138,75 @@ final class Screens {
         return frame;
     }
 
+    /** Single-line fields whose keyboard action is Send, Search, Next and Done, and a Compose field that sends, for
+     * comparing Enter as a key with the keyboard's own Enter. Each logs what its editor-action listener got (`editor`:
+     * the action id and the key, if any), a `submit` when it reacts as an app that sends on its action or on the
+     * Enter key does, each field taking focus, and the keyboard showing or hiding. */
+    static View enter(Activity a) {
+        LinearLayout root = column(a);
+        root.addView(editor(a, "send_field", android.view.inputmethod.EditorInfo.IME_ACTION_SEND));
+        root.addView(editor(a, "search_field", android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH));
+        root.addView(editor(a, "next_field", android.view.inputmethod.EditorInfo.IME_ACTION_NEXT));
+        root.addView(editor(a, "done_field", android.view.inputmethod.EditorInfo.IME_ACTION_DONE));
+        root.addView(ComposeScreen.sendField(a));
+        if (Build.VERSION.SDK_INT >= 30) {
+            boolean[] shown = {false};
+            root.setOnApplyWindowInsetsListener((v, insets) -> {
+                boolean now = insets.isVisible(android.view.WindowInsets.Type.ime());
+                if (now != shown[0]) {
+                    shown[0] = now;
+                    Events.emit(Events.put(Events.event("ime"), "shown", now));
+                }
+                return insets;
+            });
+        }
+        return root;
+    }
+
+    private static EditText editor(Activity a, String name, int action) {
+        EditText e = new EditText(a);
+        e.setId(id(a, name));
+        e.setHint(name);
+        e.setSingleLine(true);
+        e.setInputType(InputType.TYPE_CLASS_TEXT);
+        e.setImeOptions(action);
+        e.addTextChangedListener(
+                new TextWatcher() {
+                    @Override
+                    public void beforeTextChanged(CharSequence s, int st, int c, int af) {}
+
+                    @Override
+                    public void onTextChanged(CharSequence s, int st, int b, int c) {}
+
+                    @Override
+                    public void afterTextChanged(Editable s) {
+                        Events.emit(Events.put(Events.put(Events.event("text"), "field", name), "value", s.toString()));
+                    }
+                });
+        e.setOnFocusChangeListener((v, has) -> {
+            if (has) {
+                Events.emit(Events.put(Events.event("focus"), "field", name));
+            }
+        });
+        e.setOnEditorActionListener((v, actionId, ev) -> {
+            JSONObject o = Events.put(Events.put(Events.event("editor"), "field", name), "action", actionId);
+            if (ev != null) {
+                Events.put(o, "key", ev.getKeyCode() + (ev.getAction() == android.view.KeyEvent.ACTION_DOWN ? " down" : " up"));
+            }
+            Events.emit(o);
+            boolean enterDown = ev != null && ev.getKeyCode() == android.view.KeyEvent.KEYCODE_ENTER
+                    && ev.getAction() == android.view.KeyEvent.ACTION_DOWN;
+            boolean sends = action == android.view.inputmethod.EditorInfo.IME_ACTION_SEND
+                    || action == android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH;
+            if (sends && (actionId == action || enterDown)) {
+                Events.emit(Events.put(Events.event("submit"), "field", name));
+                return true;
+            }
+            return false;
+        });
+        return e;
+    }
+
     static View stubborn(Activity a) {
         LinearLayout root = column(a);
         EditText e = field(a, "stubborn", InputType.TYPE_CLASS_PHONE, false);
