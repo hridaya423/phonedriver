@@ -4,6 +4,7 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 ## Unreleased
 
+- **A Simulator call no longer waits for the keep-awake nudge** (D287): every 10 s the runner spent about 220 ms on a key event the Simulator ignores, and a read sent meanwhile waited; it came inside two of three `set` calls of five fields.
 - **A Simulator session's first call answers in about 0.49 s, from 0.57 s** (D286): connecting listed the Simulators a second time, after the request had just listed them.
 - **A React Native app and a Flutter app are in the test set** (D271): taps by text, ref and id landed 20 of 20 on each button of both, every control had a snapshot line, and the table of what did not pass is in the reference (Android emulator only). Found and fixed on the way: a Flutter `Semantics(identifier:)` is now an id `tap '#b1'` reaches, where it found nothing (D272), and `type` into a Flutter text field, which ignored the paste, sets the text and is verified (D273).
 - **`set` and `tap` turn an iPhone switch with nothing installed** (D276): the phone gives a SwiftUI or Settings toggle as one element across its row, and the touch went to the row's middle, where the switch does not take it. The switch's bounds now come from where the phone says it is activated.

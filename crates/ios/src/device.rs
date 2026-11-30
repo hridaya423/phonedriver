@@ -56,8 +56,10 @@ const KEEP_AWAKE: Duration = Duration::from_secs(600);
 /// Auto-Lock's shortest setting is 30 s; a nudge every 10 s held an iPhone 13 Pro Max awake at that setting.
 const NUDGE_EVERY: Duration = Duration::from_secs(10);
 
-fn nudge_is_due(since_use: Duration, since_nudge: Duration, locked: bool) -> bool {
-    !locked && since_use < KEEP_AWAKE && since_nudge >= NUDGE_EVERY
+/// Never on a Simulator: it ignores the nudge's key event (D56), and the request held the runner for about 220 ms, so
+/// a read that came meanwhile waited for it (decision D287).
+fn nudge_is_due(simulator: bool, since_use: Duration, since_nudge: Duration, locked: bool) -> bool {
+    !simulator && !locked && since_use < KEEP_AWAKE && since_nudge >= NUDGE_EVERY
 }
 const ACTIVE_CHANGE_PT2: f32 = 128.0;
 const EVENT_BACKLOG: usize = 16;
@@ -535,6 +537,7 @@ impl IosDevice {
             ));
         }
         let poller = tokio::spawn(poll(
+            matches!(host, Host::Simulator),
             runner.clone(),
             store.clone(),
             activity.clone(),
@@ -836,6 +839,7 @@ async fn follow(
 /// Feeds the frame store with small luma screenshots: back to back while the screen is busy, slowly when idle.
 /// While simio follows the screen, it only keeps the screen awake.
 async fn poll(
+    simulator: bool,
     runner: Arc<Lazy>,
     store: Arc<FrameStore>,
     activity: Arc<Activity>,
@@ -853,6 +857,7 @@ async fn poll(
             .unwrap_or_else(|e| e.into_inner())
             .elapsed();
         if nudge_is_due(
+            simulator,
             since_use,
             nudged.elapsed(),
             activity.locked.load(Ordering::Relaxed),
@@ -1788,11 +1793,18 @@ mod tests {
     fn a_nudge_is_due_every_10_seconds_while_the_device_was_used_in_the_last_10_minutes_and_is_unlocked()
      {
         let s = Duration::from_secs;
-        assert!(nudge_is_due(s(0), s(10), false));
-        assert!(nudge_is_due(s(599), s(11), false));
-        assert!(!nudge_is_due(s(5), s(9), false));
-        assert!(!nudge_is_due(s(600), s(60), false));
-        assert!(!nudge_is_due(s(5), s(10), true));
+        assert!(nudge_is_due(false, s(0), s(10), false));
+        assert!(nudge_is_due(false, s(599), s(11), false));
+        assert!(!nudge_is_due(false, s(5), s(9), false));
+        assert!(!nudge_is_due(false, s(600), s(60), false));
+        assert!(!nudge_is_due(false, s(5), s(10), true));
+    }
+
+    #[test]
+    fn a_simulator_is_never_nudged() {
+        let s = Duration::from_secs;
+        assert!(!nudge_is_due(true, s(0), s(10), false));
+        assert!(!nudge_is_due(true, s(599), s(60), false));
     }
 
     #[test]

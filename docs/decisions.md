@@ -4465,3 +4465,16 @@ The CLI and the socket take 8 to 47 ms of each. In 20 of 30 `set` calls, 20 of 3
 **Evidence.** `daemon::ios::tests::a_connect_takes_its_simulator_from_a_listing_younger_than_two_seconds` did not compile before and passes. 60 first calls each, the build before and this one in alternating blocks of 30, load 1.9 to 3.2 (`.context/v2/run-speed-ios-w2-ab.log`): whole call 566 → 493 ms at the median, 578 → 507 ms at p90; `connect` 151 → 79 ms; `device` 90 ms in both. The accuracy corpus, 3 rounds on this build against 5 on the build before: the same calls differ as differ between the 5 rounds before (where a scroll lands, the number of drags a search takes, a date wheel's month, Settings' first round), plus one `press home` from Contacts that answered `no element changed` in round 2 while the snapshot after it showed the home screen; that call's `connect` phase was 0, so this change did not run in it (progress.md).
 
 **Limits.** A Simulator shut down in the 2 s between the request's listing and the connect is found gone by simio's start instead of by the listing; the error is the one a Simulator shut down a moment after the listing already gave.
+
+## D287. A Simulator is not sent the keep-awake nudge (2026-11-30)
+
+**Question.** D285's trace showed a `runner awake` request of 220 to 290 ms inside 20 of 30 `set` calls, 20 of 30 searches that scroll and 8 of 30 scrolls on a Simulator. What does it do there?
+
+**Found.** The poller sends `awake` every 10 s to any device whose runner has started (D56): a synthesized Shift down and up that resets an iPhone's Auto-Lock. D56 already noted that a Simulator ignores it. The runner serves one request at a time on its socket, so a read sent while the nudge ran waited for it; and on the trace of a `Quiet 600` tap the nudge came in the middle of the tap's settle.
+
+**Choice.** `nudge_is_due` is false on a Simulator; a physical iPhone is nudged as before.
+
+**Evidence.** `device::tests::a_simulator_is_never_nudged` did not compile before and passes (win-pc, `run-speed-ios-w1-red.log`, `-w1-green.log`). Live, 30 runs each, the D286 build then this one (`.context/v2/speed-ios/w1-*`, load 1.8 to 3.7): nudged calls 20 → 0 of 30 `set`, 20 → 0 searches, 6 → 0 scrolls, 3 → 0 types; medians `set` 6,545 → 6,635 ms (p90 7,669 → 7,363), search 6,049 → 6,091 (10,268 → 10,434), scroll 2,746 → 3,049 (3,434 → 3,458), `type` 892 → 890 (912 → 898). At 30 runs the saving is inside the spread of these calls (a slider's drags, a list's coasting); what is gone is the 220 to 290 ms a call could wait behind the nudge. The accuracy corpus, 3 rounds: the same 8 calls differ as between the 5 rounds before, nothing else, and none of its 102 calls had a nudge. The Simulator, idle 150 s on the form with the keyboard up and no nudge, was still on the form, unlocked.
+
+**Limits.** A Simulator whose Auto-Lock someone set in its Settings (if its build offers one) is not kept awake; it was not before either, since the nudge did nothing there.
+

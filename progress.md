@@ -5772,3 +5772,12 @@ One sitting on the mini, load 1.7 to 4.0, no other `cargo` or `rustc` at any ste
 - **Live** (`run-speed-ios-w2-ab.log`, `ios_speed.py time … --ops "first call"`, two blocks of 30 per build, alternating, load 1.9 to 3.2): first call 566 → 493 ms median, 578 → 507 ms p90; `connect` 151 → 79 ms.
 - **Corpus**, 3 rounds against the 5 before (`.context/v2/speed-ios/compare-w2.txt`): the 8 calls that vary between the 5 rounds before, plus one: `press home` from Contacts answered `ok pressed home · no element changed` in round 2 while the snapshot 1.5 s later showed the home screen (`connect` 0 ms in that call, so the changed code did not run; the runner's reads after simio's home press still held Contacts). Reproduction on the build before is in the Part B 2 entry.
 
+## 2026-11-30: `speed-ios` Part B 2: a Simulator is not sent the keep-awake nudge (D287)
+
+- **Changed**: `nudge_is_due` takes whether the device is a Simulator and is false there; the poller is told at assembly.
+- **Red → green** (win-pc): `device::tests::a_simulator_is_never_nudged` `cannot find function nudge_is_due_on` (`run-speed-ios-w1-red.log`), then `device::tests` 17 passed (`-w1-green.log`).
+- **Live** (`ios_speed.py time … --ops "set,search scroll,scroll,type"`, D286 build then this one, 30 each, load 1.8 to 3.7): nudged calls 20/20/6/3 → 0/0/0/0; medians inside the calls' spread (D287 has the numbers).
+- **Corpus**, 3 rounds on the final build against the 5 before (`.context/v2/speed-ios/compare-final.txt`): the same 8 calls differ as among the 5 before; 0 nudges in 102 calls.
+- **Idle**: 150 s with no call on the form, keyboard up: the next snapshot still the form.
+- **Found, not fixed** (`~/pd-v2/speed-ios-out/home20-*.txt`, `.context/v2/speed-ios/scripts/home20.sh`): `press home` from Contacts with the runner reading answered `ok pressed home · no element changed` while the screen after it was SpringBoard, 1 of 20 on the unchanged build `3d124f6b` and 2 of 20 on this one. The press goes through simio; the settle's runner reads still held Contacts.
+
