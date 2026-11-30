@@ -7790,6 +7790,10 @@ fn list_under_tab_bar(rows: &[(&str, f32)]) -> RawTree {
 }
 
 fn form_with_wheels(cells: &[(&str, f32)], wheel_row: Option<f32>) -> RawTree {
+    form_showing(cells, wheel_row, ["May", "15", "2026"])
+}
+
+fn form_showing(cells: &[(&str, f32)], wheel_row: Option<f32>, wheels: [&str; 3]) -> RawTree {
     let mut nodes = vec![
         json!({"p": -1, "cls": "XCUIElementTypeApplication", "b": [0, 0, 402, 874], "f": "vVe"}),
         json!({"p": 0, "cls": "XCUIElementTypeTable", "b": [0, 100, 402, 700], "f": "vVeS", "a": ["scroll_down", "scroll_up"]}),
@@ -7800,7 +7804,7 @@ fn form_with_wheels(cells: &[(&str, f32)], wheel_row: Option<f32>) -> RawTree {
     if let Some(top) = wheel_row {
         let row = nodes.len();
         nodes.push(json!({"p": 1, "cls": "XCUIElementTypeCell", "text": "Birthday", "b": [16.0, top, 386.0, top + 216.0], "f": "vVe"}));
-        for (i, value) in ["May", "15", "2026"].iter().enumerate() {
+        for (i, value) in wheels.iter().enumerate() {
             let left = 40.0 + 110.0 * i as f32;
             nodes.push(json!({"p": row, "cls": "XCUIElementTypePickerWheel", "sd": value, "b": [left, top + 8.0, left + 100.0, top + 208.0], "f": "vVe"}));
         }
@@ -7844,6 +7848,48 @@ async fn a_look_pulls_beside_the_rows_that_hold_picker_wheels() {
             "beside the wheels' row: {from:?} to {to:?}"
         );
     }
+}
+
+/// The testbed's date wheel on an iPhone 17 Pro Simulator (iOS 26.5): after the lift a wheel snaps to its row for about
+/// 220 ms, drawing less than the settle counts (at most 4,032 pt²), and 1 reply in 10 named the row it was passing.
+#[tokio::test(start_paused = true)]
+async fn the_reply_after_a_wheel_is_turned_waits_until_it_stops_drawing() {
+    let at = |month| form_showing(&[("Name", 120.0)], Some(230.0), [month, "15", "2026"]);
+    let (source, fake) = FakeSource::with(vec![at("January")]);
+    let (d, _home) = daemon(source);
+    ok(&d, "default", "snapshot", json!({})).await;
+    fake.on_gesture(move |_| Some(vec![at("April")]));
+    let over = |seq, area| FrameRef {
+        seq,
+        changed_area_pt2: area,
+        changed_box: Some(Rect {
+            x: 113.0,
+            y: 238.0,
+            w: 133.0,
+            h: 200.0,
+        }),
+    };
+    let f = fake.clone();
+    tokio::spawn(async move {
+        while !f.calls().iter().any(|c| matches!(c, Call::Gesture(_))) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        f.push_frame(over(1, 10_000.0));
+        for seq in 2..10 {
+            tokio::time::sleep(Duration::from_millis(40)).await;
+            f.push_frame(over(seq, 2_000.0));
+        }
+        f.set_tree(at("May"));
+    });
+    let r = ok(
+        &d,
+        "default",
+        "act",
+        scroll(json!({"in": {"text": "Birthday"}})),
+    )
+    .await;
+    let text = r["observation"]["text"].as_str().unwrap_or_default();
+    assert!(text.contains("\"January\" → \"May\""), "{r}");
 }
 
 /// The testbed's list of words on an iPhone 17 Pro Simulator (iOS 26.5): two pulls that stop where the finger stops

@@ -424,6 +424,55 @@ fn wheels_covered(now: &Rendered, scope: Option<Rect>) -> Option<(f32, f32, f32)
     (lowest > f32::MIN && lift > 0.0).then_some((lift, x, clear))
 }
 
+/// How long past the settle a reply waits for picker wheels to come to rest (decision D303).
+pub(super) const WHEEL_REST_WAIT: Duration = Duration::from_millis(1000);
+
+/// The values of the picker wheels in `tree`, left to right, and the box around them: what `wheels` finds, on a tree
+/// not yet rendered. A wheel snaps to its row after the finger lifts, drawing for about 220 ms with less change than
+/// the settle counts (at most 4,032 of 4,096 pt², iPhone 17 Pro Simulator, iOS 26.5), so the screen goes quiet while
+/// the wheel still moves.
+fn wheel_values(tree: &RawTree) -> Option<(Vec<(i32, &str)>, Rect)> {
+    let wheels: Vec<&phonedriver_core::raw::RawNode> = tree
+        .nodes
+        .iter()
+        .filter(|n| {
+            n.role == Role::Slider
+                && n.value.is_some()
+                && n.bounds.h > 100.0
+                && n.bounds.h > n.bounds.w
+        })
+        .collect();
+    let around = wheels.iter().map(|n| n.bounds).reduce(|a, b| a.union(b))?;
+    let mut values: Vec<(i32, &str)> = wheels
+        .iter()
+        .map(|n| {
+            (
+                n.bounds.x.round() as i32,
+                n.value.as_deref().unwrap_or_default(),
+            )
+        })
+        .collect();
+    values.sort();
+    Some((values, around))
+}
+
+/// Whether the newest of `reads` holds picker wheels that are not at rest: at rest is two reads begun `READ_LAG` after
+/// the last frame that drew over them (`drawn_over` of the box around them) agreeing on what they show.
+pub(super) fn wheels_moving(reads: &[Read], drawn_over: impl Fn(Rect) -> Option<Duration>) -> bool {
+    let Some((_, around)) = reads.last().and_then(|r| wheel_values(&r.tree)) else {
+        return false;
+    };
+    let over = drawn_over(around);
+    let after: Vec<&Read> = reads
+        .iter()
+        .filter(|r| over.is_none_or(|over| r.at >= over + READ_LAG))
+        .collect();
+    let [.., a, b] = after.as_slice() else {
+        return true;
+    };
+    wheel_values(&a.tree).map(|w| w.0) != wheel_values(&b.tree).map(|w| w.0)
+}
+
 /// The list wheel `wi` scrolls in, and the bounds of the row inside it that holds the wheel's picker. A drag anywhere
 /// on the picker turns its nearest wheel: one beside the time wheels in the testbed's form row moved the hour two rows
 /// (iOS 26.5 Simulator), so a drag that must not turn them goes beside that row.
