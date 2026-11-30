@@ -277,7 +277,8 @@ pub fn prune(tree: &RawTree) -> Vec<Node> {
                 .or_else(|| match merged[i].as_slice() {
                     [only] => tree.nodes[*only].resource_id.clone(),
                     _ => None,
-                }),
+                })
+                .or_else(|| wrapper_id(tree, &children, i)),
             bounds,
             state: if role == Role::ProgressIndicator && node.shows_amount() {
                 state_of(node.flags) | ElementState::DETERMINATE
@@ -291,6 +292,31 @@ pub fn prune(tree: &RawTree) -> Vec<Node> {
         });
     }
     web_link_names(web_forms(fold_wrappers(drop_echoes(out))))
+}
+
+/// Flutter's `Semantics(identifier:)` around a button gives the id to a node of its own, with the button's bounds and
+/// the button as its only child, which says nothing else (decision D272). The control takes the id of the nearest such
+/// wrapper.
+fn wrapper_id(tree: &RawTree, children: &[Vec<usize>], i: usize) -> Option<String> {
+    let bounds = tree.nodes[i].bounds;
+    let mut at = i;
+    while let Some(p) = tree.nodes[at].parent {
+        let w = &tree.nodes[p];
+        if w.bounds != bounds
+            || children[p].len() != 1
+            || w.label.is_some()
+            || w.value.is_some()
+            || w.hint.is_some()
+            || !w.actions.is_empty()
+        {
+            return None;
+        }
+        if w.resource_id.is_some() {
+            return w.resource_id.clone();
+        }
+        at = p;
+    }
+    None
 }
 
 /// A page's fixed bottom bar (Instagram's tab bar in Chrome): as wide as the web view at least `BAR_WIDTH` of it, no

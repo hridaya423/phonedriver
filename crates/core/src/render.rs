@@ -1150,6 +1150,22 @@ mod tests {
     }
 
     #[test]
+    fn a_flutter_semantics_identifier_on_a_wrapper_names_the_control_inside_it() {
+        let r = captured(include_str!("../tests/fixtures/android/flutter_taps.json"));
+        let text = r.text(&Filters::default()).unwrap();
+        assert!(text.contains("button #icon_star\n"), "{text}");
+        for (id, label) in [("b1", "Elevated"), ("b4", "Plain"), ("b5", "Quiet")] {
+            let e = r
+                .elements
+                .iter()
+                .find(|e| e.label.as_deref() == Some(label))
+                .unwrap();
+            assert!(e.has_id(id), "{label}: {:?}", e.id);
+        }
+        assert_eq!(r.elements.iter().filter(|e| e.has_id("b1")).count(), 1);
+    }
+
+    #[test]
     fn captured_honor_wikipedia_main() {
         golden(
             "captured_honor_wikipedia_main",

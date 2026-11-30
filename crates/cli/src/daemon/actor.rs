@@ -1865,6 +1865,14 @@ fn field_empty(now: Option<&Rendered>, field: Option<Ref>) -> bool {
         .is_none_or(|e| e.value.as_deref().is_none_or(str::is_empty))
 }
 
+/// The field offers to have its text set and is not in a web page, whose fields keep paste and keys.
+fn takes_text(now: Option<&Rendered>, field: Option<Ref>) -> bool {
+    now.zip(field).is_some_and(|(n, r)| {
+        n.index_of(r)
+            .is_some_and(|i| n.elements[i].actions.contains(Actions::EDIT) && !n.in_web_view(r))
+    })
+}
+
 /// The call's orders ask for every request in the reply, not only the ones that explain it (decision D215).
 fn every_request(expect: &[String]) -> bool {
     phonedriver_core::orders::Order::parse_all(expect)

@@ -1539,6 +1539,53 @@ async fn a_page_that_does_not_zoom_is_not_pinched() {
     );
 }
 
+fn flutter_field_tree(value: &str, focused: bool) -> RawTree {
+    let text = if value.is_empty() {
+        r#""hint":"Name""#.to_string()
+    } else {
+        format!(r#""text":"{value}""#)
+    };
+    let (flags, actions) = if focused {
+        ("vVeEF", r#"["tap","set_text"]"#)
+    } else {
+        ("vVeE", r#"["tap"]"#)
+    };
+    let json = format!(
+        r#"{{"windows":[{{"id":1,"type":"application","package":"dev.phonedriver.testbed.flutter","bounds":[0,0,360,800]}}],"nodes":[
+        {{"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"}},
+        {{"p":0,"w":1,"cls":"android.view.View","b":[0,0,360,800],"f":"vVe"}},
+        {{"p":1,"w":1,"cls":"android.widget.EditText",{text},"id":"name","b":[16,126,395,174],"f":"{flags}","a":{actions}}}]}}"#
+    );
+    RawTree::from_android_json(&json, Scale { density: 1.0 }).unwrap()
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_native_field_that_ignores_a_paste_gets_the_text_set() {
+    let (source, fake) = FakeSource::with(vec![flutter_field_tree("", false)]);
+    fake.on_gesture(|_| Some(vec![flutter_field_tree("", true)]));
+    fake.on_text(|t| {
+        matches!(t, TextInput::SetValue(_)).then(|| vec![flutter_field_tree("Ada", true)])
+    });
+    let (d, _home) = daemon(source);
+    ok(&d, "default", "snapshot", json!({})).await;
+    let params = json!({"action": {"kind": "type", "text": "Ada", "into": {"id": "name"}}});
+    let r = ok(&d, "default", "act", params).await;
+    assert_eq!(r["verified"], true, "{r}");
+    assert_eq!(r["via"], "set", "{r}");
+    let texts: Vec<Call> = fake
+        .calls()
+        .into_iter()
+        .filter(|c| matches!(c, Call::Text(_)))
+        .collect();
+    assert_eq!(
+        texts,
+        [
+            Call::Text(TextInput::Paste("Ada".into())),
+            Call::Text(TextInput::SetValue("Ada".into()))
+        ]
+    );
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_paste_asked_for_by_name_is_not_retried_another_way() {
     let (source, fake) = FakeSource::with(vec![web_field_tree("")]);
