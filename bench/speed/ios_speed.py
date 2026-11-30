@@ -274,7 +274,7 @@ def corpus(a):
         print(f"round {n} done, load {load1():.2f}", file=sys.stderr)
 
 
-MASK = [(re.compile(r"\d+ ?ms\b"), "#ms"), (re.compile(r"\b\d{1,2}:\d{2}\b"), "#:#"), (re.compile(r"\d+(\.\d+)? ?s\b"), "#s")]
+MASK = [(re.compile(r"@e\d+"), "@e#"), (re.compile(r"\d+ ?ms\b"), "#ms"), (re.compile(r"\b\d{1,2}:\d{2}\b"), "#:#"), (re.compile(r"\d+(\.\d+)? ?s\b"), "#s")]
 
 
 def masked(text):
@@ -284,7 +284,7 @@ def masked(text):
 
 
 def ev_key(evs):
-    return json.dumps([{k: v for k, v in e.items() if k not in ("t", "ts", "time", "at", "ms")} for e in evs], sort_keys=True)
+    return json.dumps([{k: v for k, v in e.items() if k not in ("t", "ts", "time", "at", "ms", "uptime")} for e in evs], sort_keys=True)
 
 
 def compare(a):
