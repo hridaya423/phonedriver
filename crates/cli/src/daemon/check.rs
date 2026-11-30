@@ -134,37 +134,49 @@ fn beside(label: &str, text: &str) -> Beside {
     Beside::Whole
 }
 
-/// The text beside a label that has no value of its own: the nearest labelled element of the same parent on the
-/// label's row and to its right, or else the text right under it. A control (a button under a heading) is not a
-/// value.
+/// The text beside a label that has no value of its own: a labelled element on the label's row and to its right, or
+/// else a text right under it. A control (a button under a heading) is not a value.
 fn neighbour(now: &Rendered, i: usize) -> Option<&str> {
-    let e = &now.elements[i];
     fn text(n: &Element) -> Option<&str> {
         n.value.as_deref().or(n.label.as_deref())
     }
-    let siblings = || {
-        (0..now.elements.len())
-            .filter(move |&j| j != i && now.parents[j] == now.parents[i])
-            .map(|j| &now.elements[j])
-            .filter(|n| text(n).is_some_and(|t| !t.trim().is_empty()))
-            .filter(|n| !n.state.contains(ElementState::PASSWORD) && n.role != Role::SecureField)
+    let says = |n: &Element| {
+        text(n).is_some_and(|t| !t.trim().is_empty())
+            && !n.state.contains(ElementState::PASSWORD)
+            && n.role != Role::SecureField
     };
+    beside_of(now, i, says, |n| says(n) && n.actions.is_empty())
+        .and_then(|j| text(&now.elements[j]))
+}
+
+/// What is beside element `i` (D113): of the elements with its parent, the nearest one on its row and to its right
+/// that is `right`, or else the nearest one right under it, within one of its heights, that is `under`. `check` reads
+/// a label's value there, and `set` finds a label's control there (D279).
+pub fn beside_of(
+    now: &Rendered,
+    i: usize,
+    right: impl Fn(&Element) -> bool,
+    under: impl Fn(&Element) -> bool,
+) -> Option<usize> {
+    let e = &now.elements[i];
+    let siblings =
+        || (0..now.elements.len()).filter(move |&j| j != i && now.parents[j] == now.parents[i]);
+    let b = |j: usize| now.elements[j].bounds;
     let mid = e.bounds.y + e.bounds.h / 2.0;
-    let right = siblings()
-        .filter(|n| n.bounds.y <= mid && mid <= n.bounds.y + n.bounds.h)
-        .filter(|n| n.bounds.x >= e.bounds.x + e.bounds.w - 1.0)
-        .min_by(|a, b| a.bounds.x.total_cmp(&b.bounds.x));
+    let on_row = siblings()
+        .filter(|&j| right(&now.elements[j]))
+        .filter(|&j| b(j).y <= mid && mid <= b(j).y + b(j).h)
+        .filter(|&j| b(j).x >= e.bounds.x + e.bounds.w - 1.0)
+        .min_by(|&a, &c| b(a).x.total_cmp(&b(c).x));
     let below = || {
         siblings()
-            .filter(|n| n.actions.is_empty())
-            .filter(|n| n.bounds.y >= e.bounds.y + e.bounds.h - 1.0)
-            .filter(|n| {
-                n.bounds.x < e.bounds.x + e.bounds.w && e.bounds.x < n.bounds.x + n.bounds.w
-            })
-            .min_by(|a, b| a.bounds.y.total_cmp(&b.bounds.y))
-            .filter(|n| n.bounds.y - (e.bounds.y + e.bounds.h) <= e.bounds.h)
+            .filter(|&j| under(&now.elements[j]))
+            .filter(|&j| b(j).y >= e.bounds.y + e.bounds.h - 1.0)
+            .filter(|&j| b(j).x < e.bounds.x + e.bounds.w && e.bounds.x < b(j).x + b(j).w)
+            .min_by(|&a, &c| b(a).y.total_cmp(&b(c).y))
+            .filter(|&j| b(j).y - (e.bounds.y + e.bounds.h) <= e.bounds.h)
     };
-    right.or_else(below).and_then(text)
+    on_row.or_else(below)
 }
 
 #[cfg(test)]

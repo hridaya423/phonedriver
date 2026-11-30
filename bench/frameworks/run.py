@@ -189,11 +189,7 @@ class Run:
         self.launch()
         self.tab("Form")
         self.clear_log()
-        fields = ["Name=Grace", "Notifications=on", "Accept terms=on", f"{a['slider']}=70%",
-                  f"{a['dropdown'][0]}={a['dropdown'][1]}"]
-        if a["date"]:
-            fields.append(f"{a['date'][0]}={a['date'][1]}")
-        self.set_check("set every field in one call, by name", fields, env)
+        self.set_check("set every field in one call, by name", self.form_fields(), env)
         self.launch()
         self.tab("Form")
         snap = self.snapshot()
@@ -237,6 +233,24 @@ class Run:
         self.row(check, sum(want.values()), len(want),
                  f"exit {rc}; fields {fields}; missing: {[k for k, v in want.items() if not v]}",
                  [l for l in reply.splitlines()[:12]])
+        return rc == 0 and all(want.values())
+
+    def form_fields(self):
+        a = self.app
+        fields = ["Name=Grace", "Notifications=on", "Accept terms=on", f"{a['slider']}=70%",
+                  f"{a['dropdown'][0]}={a['dropdown'][1]}"]
+        if a["date"]:
+            fields.append(f"{a['date'][0]}={a['date'][1]}")
+        return fields
+
+    def setn(self):
+        env = dict(os.environ, PHONEDRIVER_SECRET="hunter22")
+        whole = 0
+        for k in range(self.n):
+            self.launch()
+            self.tab("Form")
+            whole += self.set_check(f"set by name, run {k + 1}", self.form_fields(), env)
+        self.row("set every field by name in one call", whole, self.n)
 
     def list_(self):
         self.launch()

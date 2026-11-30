@@ -470,6 +470,11 @@ fn node(
         }
         Platform::Ios => (text.or(desc), state.or(range_text)),
     };
+    // Flutter's Slider says its value only in its description (`30%`, Flutter 3.50 on API 37).
+    let (label, value) = match (label, value) {
+        (Some(l), None) if role == Role::Slider && amount(&l) => (None, Some(l)),
+        other => other,
+    };
 
     let label = label.map(one_line).filter(|s| !s.is_empty());
     Ok(RawNode {
@@ -490,6 +495,15 @@ fn node(
         source_id: non_empty(n.n),
         drawing: (platform == Platform::Android).then_some(n.z),
     })
+}
+
+fn amount(text: &str) -> bool {
+    let t = text.trim();
+    t.strip_suffix('%')
+        .unwrap_or(t)
+        .trim()
+        .parse::<f32>()
+        .is_ok()
 }
 
 #[cfg(test)]
@@ -608,6 +622,28 @@ mod tests {
         assert_eq!(t.nodes[0].role, Role::Switch);
         assert_eq!(t.nodes[0].value.as_deref(), Some("Off"));
         assert_eq!(t.nodes[2].role, Role::Other);
+    }
+
+    #[test]
+    fn a_flutter_slider_shows_the_share_its_description_says() {
+        let tree = RawTree::from_android_json(
+            r#"{"windows":[],"nodes":[
+            {"p":-1,"w":1,"cls":"android.widget.SeekBar","desc":"30%","b":[305,909,431,1035],"f":"vVe","a":["tap","scroll_fwd","scroll_back"]},
+            {"p":-1,"w":1,"cls":"android.widget.SeekBar","desc":"Volume","b":[0,0,360,50],"f":"vVe"},
+            {"p":-1,"w":1,"cls":"android.widget.SeekBar","desc":"Volume","sd":"30%","b":[0,60,360,110],"f":"vVe"}
+            ]}"#,
+            Scale { density: 1.0 },
+        )
+        .unwrap();
+        let said = |i: usize| {
+            (
+                tree.nodes[i].label.as_deref(),
+                tree.nodes[i].value.as_deref(),
+            )
+        };
+        assert_eq!(said(0), (None, Some("30%")));
+        assert_eq!(said(1), (Some("Volume"), None));
+        assert_eq!(said(2), (Some("Volume"), Some("30%")));
     }
 
     #[test]
