@@ -830,9 +830,9 @@ pub(crate) enum Verb {
     /// live page). Run it only on the person's word: in their terminal, or as their agent once they said to go on.
     Resume,
 
-    /// Experimental. Write what happened on the device in the last 30 seconds as one file to open or attach to a bug:
-    /// the screen's video, each call with its reply, the screen it saw and where it touched, and the steps as text.
-    /// Beside it, the run's steps as a file `phonedriver replay` runs, from the app's last launch with `--restart`.
+    /// Experimental. Write the device's last minutes as a page, a text block and a steps file: the page holds the
+    /// screen's video and each call with its reply, the screen it saw and where it touched; `phonedriver replay
+    /// <file>` runs the steps file again, from the app's last launch with `--restart`.
     Why {
         /// The file to write; `why-<date>-<time>.html` (UTC) in the current folder by default.
         #[arg(short, long)]

@@ -189,11 +189,11 @@ pub fn report(d: &Value) -> String {
         out.push_str(&format!("\nTo see it again: phonedriver replay {file}\n"));
         out.push_str(&if replay["from_launch"] == true {
             format!(
-                "Attach {name} to this report. It is every step of this run, in order, from the launch of {app} with --restart ({steps}), so whoever reads the report sees the run again by replaying it, with no model.\n"
+                "{name} holds every step of this run, in order, from the launch of {app} with --restart ({steps}); replaying it needs no model.\n"
             )
         } else {
             format!(
-                "Attach {name} to this report. It is every step of this run that was kept, in order ({steps}), so whoever reads the report sees the run again by replaying it, with no model. No launch of {app} with --restart is among them, so start where the first one started.\n"
+                "{name} holds every step of this run that was kept, in order ({steps}); replaying it needs no model. No launch of {app} with --restart is among them, so start where the first one started.\n"
             )
         });
         for note in replay["notes"].as_array().into_iter().flatten() {

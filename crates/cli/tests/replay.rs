@@ -1854,7 +1854,10 @@ async fn why_writes_the_steps_save_would_from_the_last_restart_and_the_agents_sa
         steps_file.display()
     );
     assert!(text.contains(&line), "{text}");
-    assert!(text.contains("Attach text.steps to this report."), "{text}");
+    assert!(
+        text.contains("text.steps holds every step of this run"),
+        "{text}"
+    );
     assert!(text.contains("from the launch of"), "{text}");
     assert!(
         text.contains("set PHONEDRIVER_SECRET_1 before replaying"),
