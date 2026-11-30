@@ -110,6 +110,42 @@ struct WordsScreen: View {
     }
 }
 
+/// Fields for `type` (D304): one the keyboard corrects, one it does not, one that rewrites what is typed in capitals,
+/// a second plain field that can hold the same text as the first, and a secure one, which logs only its length.
+struct TypingScreen: View {
+    @State private var plain = ""
+    @State private var exact = ""
+    @State private var code = ""
+    @State private var twin = ""
+    @State private var secret = ""
+
+    var body: some View {
+        Form {
+            TextField("Plain", text: $plain).accessibilityIdentifier("typing.plain")
+            TextField("Exact", text: $exact)
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.never)
+                .accessibilityIdentifier("typing.exact")
+            TextField("Caps", text: $code).accessibilityIdentifier("typing.code")
+            TextField("Twin", text: $twin).accessibilityIdentifier("typing.twin")
+            SecureField("Secret", text: $secret).accessibilityIdentifier("typing.secret")
+        }
+        .onChange(of: plain) { _, value in Log.event("text", ["field": "plain", "value": value]) }
+        .onChange(of: exact) { _, value in Log.event("text", ["field": "exact", "value": value]) }
+        .onChange(of: code) { _, value in
+            let upper = value.uppercased()
+            if upper != value {
+                code = upper
+            } else {
+                Log.event("text", ["field": "code", "value": value])
+            }
+        }
+        .onChange(of: twin) { _, value in Log.event("text", ["field": "twin", "value": value]) }
+        .onChange(of: secret) { _, value in Log.event("text", ["field": "secret", "length": value.count]) }
+        .onSubmit { Log.event("submit", [:]) }
+    }
+}
+
 struct GesturesScreen: View {
     var body: some View {
         Rectangle()
