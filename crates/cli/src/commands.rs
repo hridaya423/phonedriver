@@ -3816,6 +3816,7 @@ impl Replay {
         let any_field = std::env::var(variables::SECRET_ANY_FIELD).is_ok_and(|v| v == "1");
         let mut typed = Vec::new();
         let mut done = Vec::new();
+        let mut last_act = None;
         let (mut kept, mut same) = (0u64, 0u64);
         let last = self.until.map_or(total, |u| u.clamp(self.from, total));
         for (i, step) in self.steps.iter().enumerate().take(last).skip(self.from - 1) {
@@ -3910,18 +3911,24 @@ impl Replay {
                 return Err(failure);
             }
             let mut line = match outcome {
-                Ok(r) => format!(
-                    "{}. {}{}",
-                    i + 1,
-                    r["summary"]
-                        .as_str()
-                        .map_or_else(|| Replay::describe(step), str::to_string),
-                    if r["verified"] == true {
-                        " · verified"
-                    } else {
-                        ""
+                Ok(r) => {
+                    let line = format!(
+                        "{}. {}{}",
+                        i + 1,
+                        r["summary"]
+                            .as_str()
+                            .map_or_else(|| Replay::describe(step), str::to_string),
+                        if r["verified"] == true {
+                            " · verified"
+                        } else {
+                            ""
+                        }
+                    );
+                    if paths::arrival(step).is_none() {
+                        last_act = (step["method"] == "act").then_some(r);
                     }
-                ),
+                    line
+                }
                 Err(failure) => {
                     return Err(self
                         .stopped(client, with, i + 1, &done, failure, hint, &typed)
@@ -3986,11 +3993,17 @@ impl Replay {
         };
         if json {
             let mut out = json!({"ok": true, "steps": ran, "verified": verified, "ms": ms});
+            let mut weak = true;
             if let Some((text, _)) = &landed {
                 out["arrived"] = json!(text);
                 if self.steps[total - 1]["also_before"] == true {
                     out["also_before"] = json!(true);
+                } else {
+                    weak = false;
                 }
+            }
+            if weak && let Some(r) = last_act {
+                out["last_act"] = r;
             }
             if let Some(run) = &self.run {
                 out["run"] = json!(run);

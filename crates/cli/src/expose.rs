@@ -22,6 +22,9 @@ const NAMED_STEPS: usize = 4;
 
 /// A step in a description is cut at this many characters: a typed sentence is not what a model chooses by.
 const STEP_CHARS: usize = 50;
+/// How much of what a run's last step changed a reply shows when its end proves nothing (D308).
+const CHANGED_LINES: usize = 4;
+const LINE_CHARS: usize = 60;
 
 /// A tool name, as the MCP specification and the clients that check it allow.
 const NAME_CHARS: usize = 64;
@@ -348,9 +351,9 @@ impl Run {
         let ran = total + 1 - call.from;
         let verified: u64 = parts.iter().filter_map(|p| p["verified"].as_u64()).sum();
         let mut line = match last["arrived"].as_str() {
-            Some(text) if last["also_before"] == true => format!(
-                "ended on {text:?}, which the screen before the last step showed too, so it is no sign the last step worked ·"
-            ),
+            Some(text) if last["also_before"] == true => {
+                format!("ended on {text:?}, on screen before the last step too ·")
+            }
             Some(text) => format!("arrived at {text:?} ·"),
             None => "ran".into(),
         };
@@ -362,7 +365,12 @@ impl Run {
         if verified > 0 {
             line.push_str(&format!(", {} verified", plural(verified, "typed text")));
         }
-        if last["arrived"].is_null()
+        let mut changed = Vec::new();
+        if let Some(act) = last.get("last_act") {
+            let (did, lines) = last_step(act);
+            line.push_str(&format!(" · last step: {did}"));
+            changed = lines;
+        } else if last["arrived"].is_null()
             && let Some(step) = self.steps.last()
         {
             line.push_str(&format!("; last: {}", cut(&Replay::describe(step))));
@@ -372,6 +380,12 @@ impl Run {
         }
         if let Some(run) = last["run"].as_str() {
             line.push_str(&format!(" (run {run})"));
+        }
+        if !call.screen {
+            for l in changed {
+                line.push('\n');
+                line.push_str(&l);
+            }
         }
         if call.screen {
             let mut params = json!({"elements": true});
@@ -543,11 +557,54 @@ fn describe(steps: &[Value], blanks: &[Blank], secrets: &[(usize, String)]) -> S
     d
 }
 
+/// The last step's own result, as a tap answers it, for a run whose end proves nothing: what it did, or that it
+/// changed nothing on screen, and the first `CHANGED_LINES` elements of what it changed (a new screen's header of
+/// device and app is left out).
+fn last_step(act: &Value) -> (String, Vec<String>) {
+    let summary = act["summary"].as_str().unwrap_or("the last step");
+    if act["changed"] == false {
+        return (
+            format!("{summary}, which changed nothing on screen"),
+            Vec::new(),
+        );
+    }
+    let did = crate::commands::show_action(act, false)
+        .ok()
+        .and_then(|t| {
+            t.lines()
+                .next()
+                .map(|l| l.trim_start_matches("ok ").to_string())
+        })
+        .unwrap_or_else(|| summary.to_string());
+    let all: Vec<&str> = act["observation"]["text"]
+        .as_str()
+        .unwrap_or_default()
+        .lines()
+        .filter(|l| l.contains("@e"))
+        .collect();
+    let mut lines: Vec<String> = all
+        .iter()
+        .take(CHANGED_LINES)
+        .map(|l| cut_to(l, LINE_CHARS))
+        .collect();
+    if all.len() > CHANGED_LINES {
+        lines.push(format!(
+            "… {} not shown",
+            plural((all.len() - CHANGED_LINES) as u64, "line")
+        ));
+    }
+    (did, lines)
+}
+
 fn cut(text: &str) -> String {
-    if text.chars().count() <= STEP_CHARS {
+    cut_to(text, STEP_CHARS)
+}
+
+fn cut_to(text: &str, most: usize) -> String {
+    if text.chars().count() <= most {
         return text.to_string();
     }
-    let mut s: String = text.chars().take(STEP_CHARS - 1).collect();
+    let mut s: String = text.chars().take(most - 1).collect();
     s.push('…');
     s
 }

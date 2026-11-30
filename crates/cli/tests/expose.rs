@@ -278,7 +278,7 @@ async fn a_call_replays_the_run_with_its_arguments_and_answers_in_one_short_line
     let t = text(&r);
     assert_ne!(r.is_error, Some(true), "{t}");
     assert!(t.starts_with("arrived at \"Wi-Fi\" · 2 steps in "), "{t}");
-    assert!(!t.contains("Home net"), "{t}");
+    assert!(!t.contains("Home net") && !t.contains("last step"), "{t}");
     eprintln!("success reply: {} characters: {t}", t.chars().count());
     assert!(t.chars().count() < 120, "{t}");
     assert_eq!(gestures(&fake), 1);
@@ -334,6 +334,73 @@ async fn a_run_that_drifts_names_the_step_shows_the_screen_and_goes_on_with_from
     let t = text(&r);
     assert_ne!(r.is_error, Some(true), "{t}");
     assert!(t.starts_with("arrived at \"Wi-Fi\" · 1 step in "), "{t}");
+}
+
+const SETTINGS_AGAIN: &str = r#"{"landmark":true,"also_before":true,"method":"wait","params":{"condition":{"appears":{"role":"heading","text":"Settings"}},"timeout_ms":400}}"#;
+
+/// The budget of a reply whose landmark was on screen before the last step: well under the 433 to 722 characters
+/// `launch` with a path answered for the same runs on the emulator (D308).
+const WEAK_END_CHARS: usize = 400;
+
+/// Decision D308: a landmark the screen showed before the last step proves nothing, so the reply carries the last
+/// step's own result instead, as a tap answers it: what it did and the elements it changed, cut to a few lines.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_run_ending_on_a_landmark_seen_before_answers_with_what_the_last_step_changed() {
+    let fake = Arc::new(
+        FakeDevice::new(vec![page("Settings", &["Network", "Display"])])
+            .lacking(Capabilities::FRAMES),
+    );
+    fake.install(&[("com.example", "Example")]);
+    let added: Vec<String> = (1..=12).map(|n| format!("Saved network {n}")).collect();
+    fake.on_gesture(move |_| {
+        let mut rows = vec!["Network", "Display"];
+        rows.extend(added.iter().map(String::as_str));
+        Some(vec![page("Settings", &rows)])
+    });
+    let folder = folder_with(&[("save_net.steps", steps(&[TAP_NETWORK, SETTINGS_AGAIN]))]);
+    let rig = exposed(fake.clone(), folder.path()).await;
+
+    let r = rig.call("save_net", json!({})).await;
+    let t = text(&r);
+    assert_ne!(r.is_error, Some(true), "{t}");
+    eprintln!("weak end: {} characters: {t}", t.chars().count());
+    assert!(t.starts_with("ended on \"Settings\""), "{t}");
+    assert!(!t.contains("arrived") && !t.contains("no sign"), "{t}");
+    assert!(
+        t.contains("last step: tapped ") && t.contains("\"Network\" · "),
+        "{t}"
+    );
+    assert!(!t.contains("device fake:1"), "{t}");
+    assert!(t.contains("Saved network 1"), "{t}");
+    assert!(!t.contains("Saved network 12"), "cut to a few lines: {t}");
+    assert!(t.contains("lines not shown"), "{t}");
+    assert!(t.chars().count() <= WEAK_END_CHARS, "{t}");
+}
+
+/// Decision D308: a last step that changed nothing is said plainly, since that is worth a look.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_run_whose_last_step_changed_nothing_says_so() {
+    let fake = Arc::new(
+        FakeDevice::new(vec![page("Settings", &["Network", "Display"])])
+            .lacking(Capabilities::FRAMES),
+    );
+    fake.install(&[("com.example", "Example")]);
+    let still = TAP_NETWORK.replace("\"changed\":true", "\"changed\":false");
+    let folder = folder_with(&[("poke.steps", steps(&[&still, SETTINGS_AGAIN]))]);
+    let rig = exposed(fake.clone(), folder.path()).await;
+
+    let r = rig.call("poke", json!({})).await;
+    let t = text(&r);
+    assert_ne!(r.is_error, Some(true), "{t}");
+    eprintln!("nothing changed: {} characters: {t}", t.chars().count());
+    assert!(t.starts_with("ended on \"Settings\""), "{t}");
+    assert!(
+        t.contains("last step: tapped ")
+            && t.contains("\"Network\", which changed nothing on screen"),
+        "{t}"
+    );
+    assert!(t.chars().count() <= WEAK_END_CHARS, "{t}");
+    assert_eq!(gestures(&fake), 1);
 }
 
 /// Decision D306: the last step failing leaves nothing to call again, and the reply says so.
@@ -594,6 +661,7 @@ async fn a_secret_is_read_from_the_servers_environment_and_a_call_without_it_run
     let (failed, t) = served.call("login", json!({})).await;
     assert!(!failed, "{t}");
     assert!(t.starts_with("ran 2 steps in "), "{t}");
+    assert!(t.contains(" · last step: "), "{t}");
     assert!(!t.contains(SECRET), "{t}");
     let (_, screen) = served.call("snapshot", json!({})).await;
     assert!(!screen.contains(SECRET), "{screen}");
