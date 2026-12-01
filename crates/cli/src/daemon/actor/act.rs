@@ -365,7 +365,22 @@ impl Actor {
             ask: p.ask.clone(),
             approved: p.approved.clone(),
         };
-        match p.action {
+        let action = match p.action {
+            Action::Clear { target }
+                if !device.info().capabilities.contains(Capabilities::TEXT_SET) =>
+            {
+                Action::Type {
+                    text: String::new(),
+                    into: Some(target),
+                    mode: None,
+                    secret: false,
+                    submit: false,
+                    append: false,
+                }
+            }
+            other => other,
+        };
+        match action {
             Action::Tap {
                 target,
                 count,
@@ -1323,8 +1338,12 @@ impl Actor {
                 } else {
                     ""
                 };
-                let summary =
-                    approved_summary(format!("{brought}typed {what}{unzoomed}{twice}"), approved);
+                let said = match (&field, replace && text.is_empty()) {
+                    (Some(f), true) => format!("cleared @{}", f.r#ref),
+                    (None, true) => "cleared the field".to_string(),
+                    (_, false) => format!("typed {what}{unzoomed}{twice}"),
+                };
+                let summary = approved_summary(format!("{brought}{said}"), approved);
                 let expect = if replace {
                     Expect::Exactly(text.clone())
                 } else {

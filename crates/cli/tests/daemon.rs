@@ -5918,6 +5918,40 @@ async fn clear_taps_the_field_sets_its_value_to_nothing_and_verifies_it_is_empty
 }
 
 #[tokio::test(start_paused = true)]
+async fn clear_on_a_device_that_cannot_set_values_taps_the_field_and_backspaces_what_it_holds() {
+    let (source, fake) = FakeSource::of(
+        FakeDevice::new(vec![
+            field_tree("hello", false),
+            field_tree("hello", false),
+            field_tree("", false),
+        ])
+        .lacking(Capabilities::TEXT_SET),
+    );
+    let (d, _home) = daemon(source);
+    ok(&d, "default", "snapshot", json!({})).await;
+    let r = ok(
+        &d,
+        "default",
+        "act",
+        json!({"action": {"kind": "clear", "target": {"ref": "e1"}}}),
+    )
+    .await;
+    assert_eq!(r["verified"], true, "{r}");
+    assert!(
+        r["summary"].as_str().unwrap().starts_with("cleared @e1"),
+        "{r}"
+    );
+    let calls = fake.calls();
+    assert!(matches!(calls[0], Call::Gesture(_)), "{calls:?}");
+    assert_eq!(
+        calls[1],
+        Call::Text(phonedriver_core::device::TextInput::Keystrokes(
+            "\u{8}".repeat(5)
+        ))
+    );
+}
+
+#[tokio::test(start_paused = true)]
 async fn clear_reports_not_verified_when_the_field_still_holds_text() {
     let (source, _) = FakeSource::with(vec![field_tree("stuck", false)]);
     let (d, _home) = daemon(source);
