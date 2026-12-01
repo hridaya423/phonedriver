@@ -5489,13 +5489,13 @@ A file with no `"as"` takes the path it took before, and its reply is the same t
 
 ## D342. What a scene does not do yet (2026-12-01)
 
-Each of these is out of the first round of scenes (D340), with what it would take:
+Each of these was out of the first round of scenes (D340), with what it would take; the two that now exist are marked (D345 to D347):
 
 - **Steps on two phones at the same moment** (`together`): a block whose steps start at once, one task per device on one connection or one connection per device, a reply that interleaves their lines by time, and a rule for a failure on one phone while the other is mid-step.
 - **Timing from one screen to the other**: the daemon's clock beside each device's frame times (D284's `drawn_us`), sampled per device, so "Bob saw it 0.8 s after Alice tapped" is measured on the screens and not by the order of the calls.
 - **SMS and call helpers**: a step that sends a text or places a call between two emulators through their consoles (`sms send`, `gsm call`), which needs the emulator's console and is not a person's action on the screen. Sent from Messages on one API 37 emulator to another, an SMS was marked sent and never arrived (D340's evidence), so the helper would also need the receiving emulator's own number found and checked.
 - **A camera fed with the other phone's screen**: the emulator's virtual camera given a stream of the other device's frames, for QR codes and pairing screens.
-- **Android against iOS**: the same scene on an Android and an iOS device, which needs targets that hold on both platforms; most saved targets are platform words and ids.
+- **Android against iOS**: built in D347 for one scene (an emulator and a Simulator). A scene's steps are saved per platform, so a scene that is one story on both needs the person to drive each phone once; nothing converts a step of one platform for the other.
 - **Devices on two machines**: a scene whose names reach two daemons, one socket per person, with the lease, the guard and the secrets held on each machine.
 - **MCP**: built in D345. A scene as an `expose` tool, whose devices would come from the server's environment, is still not built.
 
@@ -5524,4 +5524,16 @@ Each of these is out of the first round of scenes (D340), with what it would tak
 **A replay through MCP takes about twice as long as the command line's** (14 s against 6.3 s in D340). Each call here started a server and a daemon connection and took each phone's lease; the steps were the same and no timing was taken, so it is not a measurement of MCP.
 
 **Left as found.** Both guests' earlier testbeds put back (`a9faab7c…`, `510b5b8b…`), no forward or reverse, agent jar removed, daemon stopped, both locks released.
+
+## D347. Android and iOS in one scene, shown with an emulator and a Simulator; what is still not tried (2026-12-01)
+
+**Route.** The iOS testbed gained the peer screen of the Android one (`testbeds/ios/Testbed/Peer.swift`, opened with `putb://tab/peer`): "Send to peer" writes the field's text as one line to 127.0.0.1:7101 and counts it sent when the receiver answers `ok`; a listener on 127.0.0.1:7100 lists each line under "Received" and logs `peer_got` in `putb.log`. A Simulator shares its Mac's loopback, so on the Mac mini no tunnel is needed for the iOS side. One daemon on the mini saw the Simulator and, through `ssh -N -L 5038:127.0.0.1:5037 win-pc` and `ADB_SERVER_SOCKET=tcp:127.0.0.1:5038`, the emulator on win-pc. The cross-device effect crossed the machines through `ssh -N -R 47171:127.0.0.1:7100 win-pc` (win-pc's port 47171 to the mini's 7100) and `adb reverse tcp:7101 tcp:47171` on the emulator, so alice's "Send to peer" on the emulator reached the Simulator's listener. The sender's `ok` wait (D340) holds there too.
+
+**Shown.** alice on emulator-5558 (API 37), bob on a Simulator (iPhone 17, iOS 26.5, made for the sitting and deleted after). The scene was saved with one `save --as alice=android:emulator-5558 --as bob=<udid>`: bob's `launch` and `open putb://tab/peer`, alice's `launch`, `open dev.phonedriver.testbed://tab/peer`, `type`, `tap`, then bob's `wait` (7 steps once a duplicate launch of bob's was deleted). With `{{run}}` put after the typed and the waited text, the scene was replayed through MCP (the binary of the merged tip, `replay` with `as`):
+
+- **5 of 5** (18:19 to 18:22 UTC): every replay `replayed 7 steps on 2 devices in 16.1 to 26.8 s, 1 typed text verified`, and for each run id (`35409137 615d4904 c26e67dd e8cdc269 3cd81eab`) the emulator's log held one `peer_sent` and the Simulator app's own `putb.log` one `peer_got` with `see you at 6 <id>`. Emulator load 0.4 to 5.8 across the runs (the guest rested under 5 before each start).
+- **One failing scene** (bob's waited text `see you at 7 {{run}}`, 5 s): `step 7 of 7 (bob: wait "see you at 7 4014c034") failed on sim:33858FC7-…: timed out after 5041 ms …`, the six steps that ran, and `hint: Do step 7 yourself as bob on sim:…; it is the last one.`
+- **An earlier sitting on the command line** (the base binary of that morning, 17:59 to 18:02 UTC) gave 4 of 5. In the failed run the Simulator's app went to the background at 18:00:43, the Simulator showed Spotlight, and alice's send (18:00:49) was refused for want of a listener (`peer_send_failed`). No swipe is in this daemon's trace, and another agent's daemon was probing the Mac's Simulators at that time, which swipes down on a booted one; the scene stopped at bob's wait, naming bob and the Simulator, as it should. It is not counted above.
+
+**Limits.** One direction (an Android phone sends, a Simulator receives); the Simulator's side of the route is the testbed's peer screen, so it shows two phones joined, not two apps of the world. Not tried: two Simulators, a physical iPhone or Android phone in a scene, devices on two machines (the daemon here was on one Mac and reached the emulator through its adb server), steps on two phones at the same moment, and a scene's wait while the Simulator's app is in the background (it hears nothing). A Simulator receiving needs its Mac's loopback joined to the sender by hand as above; phonedriver opens no tunnel and no port (D9, D105).
 
