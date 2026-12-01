@@ -5513,3 +5513,15 @@ Each of these is out of the first round of scenes (D340), with what it would tak
 
 **Limits.** Experimental. A replay does not ask the person through the client for a held tap; it stops, as a one-device replay does. A server pinned to a device cannot run a scene at all. A scene as an `expose` tool is not built.
 
+## D346. A scene through MCP, shown live on two emulators, saved and replayed by an agent's own tool calls (2026-12-01)
+
+**What was run.** The real `phonedriver mcp` over stdio, driven by a small client, against two API 37 emulators on win-pc (6 GB each, at rest 0 % iowait, load 0.0 and 0.6 at the start; the testbed's peer tab, build `3729b4b5…`, joined with `adb reverse` on the sender and `adb forward` on the receiver, as in D340). One session recorded the scene by tool calls (`launch` with `restart`, `launch` with a `url`, `type`, `tap`, `wait`, each with `device`), then `replay` with `save: true` and `as` wrote the 7 steps in the order they were done (D345); `{{run}}` was put by hand after the typed and the waited text, as in D340.
+
+**Five of five.** Each `replay` with `as` was a new server and a new session. Every one answered `replayed 7 steps on 2 devices in 13.7 to 15.6 s, 1 typed text verified`, and for each run id (`49f51e92 dca049f4 70a68f92 cc0f4d0f 531e9713`) the sender's log held one `peer_sent` and the receiver's own log one `peer_got` with `see you at 6 <id>`. Guest loads at each start: 1.9 to 7.8 (alice) and 4.3 to 4.9 (bob), under the 10 a count needs.
+
+**One failing scene.** Bob's waited text changed to `see you at 7 {{run}}` (5 s): `step 7 of 7 (bob: wait "see you at 7 4720b748") failed on android:emulator-5562: timed out after 5018 ms waiting for "see you at 7 4720b748" to appear`, the six steps that ran, bob's screen, and `hint: Do step 7 yourself as bob on android:emulator-5562; it is the last one.` A scene file replayed with no `as` was refused before step 1 with `` run it with `replay` with `file … and `as` {"alice":"<device>","bob":"<device>"} ``.
+
+**A replay through MCP takes about twice as long as the command line's** (14 s against 6.3 s in D340). Each call here started a server and a daemon connection and took each phone's lease; the steps were the same and no timing was taken, so it is not a measurement of MCP.
+
+**Left as found.** Both guests' earlier testbeds put back (`a9faab7c…`, `510b5b8b…`), no forward or reverse, agent jar removed, daemon stopped, both locks released.
+

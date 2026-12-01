@@ -6835,3 +6835,12 @@ The guest was read at rest at 05:52:31: load 0.00, nothing over 5 %, up 50 min, 
 - **Red** (win-pc, the real `phonedriver mcp` over stdio against two fake phones, `--test all scenes_mcp::`): 8 failed, 1 passed (the tool list not showing `as`, which holds vacuously before it exists). The failures were `unknown field "as"` and the CLI's command in the refusal.
 - **Green**: `--test all -- scenes_mcp:: scenes::` 18 passed (9 and 9); `mcp::the_tool_list_every_turn_re_reads_fits_a_budget_and_hides_what_agents_never_used` and `--lib hints_name_tools_and_arguments` pass; `--test all -- mcp:: lean` 95 passed.
 - **Not done in this task**: the guard property and secrets property over the whole tree, and the live runs (tasks 2 and 3).
+
+## 2026-12-01: `scenes2` task 2 (live through MCP, two emulators; D346)
+
+- **Sitting** emulator-5554 and emulator-5562, 17:37 to 17:40 UTC, `pdv2 emu who` showed my slug on both before and after; both `MemTotal 6064424 kB`, loads 0.00 and 0.58 at the start, `0 %iow`; testbed sha `3729b4b5…` on both after the install, `a9faab7c…` and `510b5b8b…` put back at the end (the sha before and after). Log: `live4.sh` (untracked, `scenes2-live/`).
+- **Record through MCP**: 7 tool calls then `replay save:true as`: `saved 7 steps to …\live\mcp-chat.steps`, the order bob, bob, alice, alice, alice, alice, bob.
+- **5 of 5**: `run 1..5 exit=0 alice_sent=1 bob_got=1` for ids `49f51e92 dca049f4 70a68f92 cc0f4d0f 531e9713`, `replayed 7 steps on 2 devices in 13.7 to 15.6 s`; receiver's last line `{"ev":"peer_got","text":"see you at 6 531e9713"}`.
+- **Failing**: exit 1, `step 7 of 7 (bob: wait "see you at 7 4720b748") failed on android:emulator-5562: timed out after 5018 ms …`, hint `Do step 7 yourself as bob on android:emulator-5562; it is the last one.` With no `as`: refused before step 1.
+- **Whole run on win-pc** (5490f848, `farm-test.sh`'s crate set): 286 + 1,080 + 137 + 17 + 317 + 7 + 26 + 33 passed, 0 failed; `cargo clippy --locked --workspace --all-targets -- -D warnings` clean; `cargo fmt --all --check` clean on the MacBook. Not run: the mini half (the orchestrator runs it at the merge).
+- **Guard and secrets**: `--test all -- guard_property:: guard:: secret_property::` 111 passed. Scratch break (`params["approval"] = json!("autonomous")` in `Replay::act`) failed `scenes_mcp::the_guard_holds_a_tap_that_spends_money_on_the_second_phone_through_mcp` and `scenes::the_guard_asks_before_a_tap_that_spends_money_on_the_second_phone`; restored with `git checkout`. The skills' records are extended.
