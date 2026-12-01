@@ -11,6 +11,7 @@ pub(super) struct Seen {
     tree: RawTree,
     heard: u64,
     serial: u64,
+    at: Duration,
 }
 
 impl Actor {
@@ -64,6 +65,7 @@ impl Actor {
             tree: tree.clone(),
             heard,
             serial,
+            at: self.now(),
         });
     }
 
@@ -136,20 +138,72 @@ impl Actor {
             label: e.label.as_deref(),
             id: e.id.as_deref(),
         });
-        if let Some(cover) = taken::covering(&seen.tree, screen, path, aimed.as_ref()) {
-            let kind = if cover.call { Took::Call } else { Took::App };
-            return Err(self.took(kind, cover.package.as_deref()));
-        }
         let front = taken::front(&seen.tree, screen);
-        let other_app =
-            front.package.is_some() && want.package.is_some() && front.package != want.package;
-        let names_a_control = tap && start.is_some() && want.call;
-        if other_app || (front.call && !names_a_control) {
-            let kind = if front.call { Took::Call } else { Took::App };
-            return Err(self.took(kind, front.package.as_deref()));
+        let refused = match taken::covering(&seen.tree, screen, path, aimed.as_ref()) {
+            Some(cover) => Some((cover.call, cover.package)),
+            None => {
+                let other_app = front.package.is_some()
+                    && want.package.is_some()
+                    && front.package != want.package;
+                let names_a_control = tap && start.is_some() && want.call;
+                (other_app || (front.call && !names_a_control))
+                    .then(|| (front.call, front.package.clone()))
+            }
+        };
+        let note = self.touch_note(seen, stale, &front, path, refused.is_none());
+        drop(guard);
+        self.settles.push(note);
+        match refused {
+            Some((call, package)) => {
+                let kind = if call { Took::Call } else { Took::App };
+                Err(self.took(kind, package.as_deref()))
+            }
+            None => {
+                self.aimed_sent += 1;
+                Ok(())
+            }
         }
-        self.aimed_sent += 1;
-        Ok(())
+    }
+
+    /// The window list a touch was checked against, for the trace: when it was read and whether this check read it,
+    /// how many window events had been heard since, and each window's package, kind, layer and bounds.
+    fn touch_note(
+        &self,
+        seen: &Seen,
+        read_now: bool,
+        front: &Front,
+        path: &[Point],
+        sent: bool,
+    ) -> Value {
+        let windows: Vec<String> = seen
+            .tree
+            .windows
+            .iter()
+            .map(|w| {
+                format!(
+                    "{} {} layer {} [{:.0},{:.0},{:.0},{:.0}]",
+                    w.package.as_deref().unwrap_or("-"),
+                    w.kind,
+                    w.layer,
+                    w.bounds.x,
+                    w.bounds.y,
+                    w.bounds.x + w.bounds.w,
+                    w.bounds.y + w.bounds.h
+                )
+            })
+            .collect();
+        let at = |p: Option<&Point>| p.map(|p| json!([p.x.round(), p.y.round()]));
+        json!({"touch": {
+            "at_ms": self.now().as_millis() as u64,
+            "read_ms_before": self.now().saturating_sub(seen.at).as_millis() as u64,
+            "read_in_this_check": read_now,
+            "events_since_read": self.windows_heard.saturating_sub(seen.heard),
+            "front": front.package,
+            "windows": windows,
+            "from": at(path.first()),
+            "to": at(path.last()),
+            "sent": sent,
+        }})
     }
 
     /// What lies over the app on the newest tree read, for the reply of a call that went on: an incoming call or
@@ -167,8 +221,12 @@ impl Actor {
     }
 
     pub(super) fn took(&self, kind: Took, package: Option<&str>) -> Error {
+        self.refusal(self.took_words(kind, package))
+    }
+
+    pub(super) fn took_words(&self, kind: Took, package: Option<&str>) -> String {
         let app = package.map_or_else(|| "unknown".to_string(), |p| self.app_called(p));
-        self.refusal(format!("{} took the screen ({app})", kind.what()))
+        format!("{} took the screen ({app})", kind.what())
     }
 
     pub(super) fn refusal(&self, what: String) -> Error {

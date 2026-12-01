@@ -315,3 +315,53 @@ async fn a_keyboard_a_permission_dialog_and_a_popup_of_the_app_do_not_stop_a_sea
     assert!(r.is_ok(), "{r:?}");
     assert!(fake.scrolls() >= 3, "{:?}", fake.calls());
 }
+
+fn wait_for(text: &str, ms: u64) -> Value {
+    json!({"condition": {"appears": {"text": text}}, "timeout_ms": ms})
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_wait_that_ends_with_another_app_in_front_says_it_left_and_sends_nothing() {
+    let (d, fake, _home) = setup(vec![
+        app("com.example", &["Row 0", "Row 1"]),
+        app("com.other.app", &["Home"]),
+    ]);
+    let e = d
+        .call("default", "wait", wait_for("Never there", 300))
+        .await
+        .unwrap_err();
+    assert!(
+        e.message
+            .contains("another app took the screen (com.other.app)"),
+        "{e:?}"
+    );
+    assert!(e.message.contains("timed out"), "{e:?}");
+    assert_eq!(sent(&fake), 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_wait_that_ends_with_a_call_in_front_says_an_incoming_call() {
+    let (d, _fake, _home) = setup(vec![
+        app("com.example", &["Row 0", "Row 1"]),
+        call_screen("com.chat.app"),
+    ]);
+    let e = d
+        .call("default", "wait", wait_for("Never there", 300))
+        .await
+        .unwrap_err();
+    assert!(
+        e.message
+            .contains("an incoming call took the screen (com.chat.app)"),
+        "{e:?}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_wait_that_ends_in_the_app_it_began_in_is_a_plain_timeout() {
+    let (d, _fake, _home) = setup(vec![app("com.example", &["Row 0", "Row 1"])]);
+    let e = d
+        .call("default", "wait", wait_for("Never there", 300))
+        .await
+        .unwrap_err();
+    assert!(!e.message.contains("took the screen"), "{e:?}");
+}

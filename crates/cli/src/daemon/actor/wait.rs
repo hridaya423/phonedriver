@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::wire::{HANDOFF_TIMEOUT_MS, HumanCondition, Until};
+use phonedriver_core::taken::{self, Took};
 
 /// With no `until`, a person is taken to have finished when the screen is another one and nothing has moved on it
 /// for this long. A screen that keeps a spinner, a video or a countdown never goes quiet; `until` is for those.
@@ -730,9 +731,12 @@ impl Actor {
         let deadline = started + timeout;
         let mut reads = 0u32;
         let mut last_read = false;
+        let mut began = None;
         loop {
             let tree = device.tree().await?;
             reads += 1;
+            let front = taken::front(&tree, self.screen_size());
+            let began = began.get_or_insert_with(|| front.clone());
             let rendered = self.build(s, &tree, None);
             let found = matches!(
                 s.seek(target, &rendered, None, true),
@@ -790,12 +794,20 @@ impl Actor {
                 });
             }
             if last_read {
+                let took = (front.package.is_some()
+                    && began.package.is_some()
+                    && (front.package != began.package || front.call != began.call))
+                    .then(|| {
+                        let kind = if front.call { Took::Call } else { Took::App };
+                        format!("; {}", self.took_words(kind, front.package.as_deref()))
+                    });
                 return Err(Error::Timeout {
                     waited_ms: started.elapsed().as_millis() as u32,
                     condition: format!(
-                        "{} to {}",
+                        "{} to {}{}",
                         describe(target),
-                        if present { "appear" } else { "be gone" }
+                        if present { "appear" } else { "be gone" },
+                        took.unwrap_or_default()
                     ),
                 });
             }
