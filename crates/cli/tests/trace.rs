@@ -103,6 +103,24 @@ fn each_request_is_one_line_with_method_params_the_reply_summary_and_ms() {
 }
 
 #[test]
+fn a_type_into_a_field_times_finding_it_tapping_it_and_its_focus_apart() {
+    run(async {
+        let home = tempfile::tempdir().unwrap();
+        let d = daemon(
+            vec![field_tree("", false), field_tree("abc", false)],
+            TraceOptions::default(),
+            home.path(),
+        );
+        d.call("s", "snapshot", json!({})).await.unwrap();
+        d.call("s", "act", type_secret("abc", false)).await.unwrap();
+        let phases = &lines(home.path())[1]["phases"];
+        for part in ["resolve", "input", "focus", "text", "settle"] {
+            assert!(phases.get(part).is_some(), "no {part} in {phases}");
+        }
+    });
+}
+
+#[test]
 fn typed_text_that_is_not_flagged_secret_is_still_recorded_by_length_only() {
     run(async {
         let home = tempfile::tempdir().unwrap();
@@ -220,6 +238,42 @@ fn a_remembered_secret_is_masked_in_the_parameters_of_every_method_the_trace_kee
         assert_eq!(all.len(), 3, "{all:?}");
         assert_eq!(all[2]["params"]["command"], "echo •••");
         every_file_is_free_of(home.path(), "otp-C10-778899");
+    });
+}
+
+#[test]
+fn with_trace_full_an_action_keeps_what_its_settle_was_fed_and_how_it_ended() {
+    run(async {
+        for full in [false, true] {
+            let home = tempfile::tempdir().unwrap();
+            let d = daemon(
+                vec![tree(&["Open"])],
+                TraceOptions {
+                    full,
+                    screens: false,
+                },
+                home.path(),
+            );
+            d.call("s", "snapshot", json!({})).await.unwrap();
+            d.call(
+                "s",
+                "act",
+                json!({"action": {"kind": "tap", "target": {"text": "Open"}}}),
+            )
+            .await
+            .unwrap();
+            let tap = &lines(home.path())[1];
+            if !full {
+                assert!(tap.get("settles").is_none(), "{tap}");
+                continue;
+            }
+            let settle = &tap["settles"][0];
+            assert_eq!(settle["expect_ms"], 500.0, "{tap}");
+            assert_eq!(settle["quiet_ms"], 250.0, "{tap}");
+            assert_eq!(settle["changed"], false, "{tap}");
+            assert!(settle["settle_ms"].is_number(), "{tap}");
+            assert!(settle["fed"].is_array(), "{tap}");
+        }
     });
 }
 

@@ -42,6 +42,10 @@ const DIALOG_AREA: f32 = 0.9;
 pub struct AlertLine {
     pub package: String,
     pub title: Option<String>,
+    /// Android's own dialog for an app that crashed (`app_error_dialog`). Its buttons carry the same ids in every
+    /// language: `aerr_close` without the not-responding dialog's `aerr_wait`.
+    #[serde(skip)]
+    pub crash: bool,
 }
 
 /// The alerts of `tree`, topmost first. `screen` is the display size in points. A window of kind `alert` is one
@@ -55,12 +59,18 @@ pub fn find(tree: &RawTree, screen: Size) -> Vec<(i32, AlertLine)> {
             (
                 w.id,
                 AlertLine {
+                    crash: package == "android" && is_crash_dialog(tree, w.id),
                     package,
                     title: title(tree, w.id),
                 },
             )
         })
         .collect()
+}
+
+fn is_crash_dialog(tree: &RawTree, window: i32) -> bool {
+    let has = |want: &str| nodes_of(tree, window).any(|n| n.resource_id.as_deref() == Some(want));
+    has("android:id/aerr_close") && !has("android:id/aerr_wait")
 }
 
 fn nodes_of(tree: &RawTree, window: i32) -> impl Iterator<Item = &RawNode> {

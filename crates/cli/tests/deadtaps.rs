@@ -631,8 +631,94 @@ async fn a_simulator_launch_of_the_app_in_front_waits_as_long_as_a_dead_tap() {
     assert!((1250..3000).contains(&waited), "{r}");
 }
 
+/// On the API 37 emulator a launch of Contacts back onto its permission dialog waited out the 3 s window in 29 of 30
+/// (decision D289).
 #[tokio::test(start_paused = true)]
-async fn an_android_launch_keeps_its_window() {
-    let r = launch("emulator-5554", true, false).await;
+async fn an_android_emulator_launch_ends_on_the_drawing_it_made_while_it_ran() {
+    let r = launch("android:emulator-5554", false, true).await;
+    assert_eq!(
+        r["observation"]["header"]["app"]["id"], "com.example",
+        "{r}"
+    );
+    assert_eq!(r["changed"], true, "{r}");
+    assert!(r["settle_ms"].as_u64().unwrap() < 1500, "{r}");
+}
+
+/// On the API 37 emulator every launch of the testbed, Settings and Contacts already in front waited out the 3 s
+/// window, 30 of 30 each (decision D289).
+#[tokio::test(start_paused = true)]
+async fn an_android_emulator_launch_of_the_app_in_front_waits_as_long_as_a_dead_tap() {
+    let r = launch("android:emulator-5554", true, false).await;
+    let waited = r["settle_ms"].as_u64().unwrap();
+    assert!((1250..3000).contains(&waited), "{r}");
+}
+
+/// The app's window with nothing in it yet: Flutter builds its accessibility tree after its first frame.
+fn hollow() -> RawTree {
+    let json = r#"{"windows":[{"id":1,"type":"application","package":"com.example","bounds":[0,0,360,800],"layer":1}],"nodes":[
+        {"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"}]}"#;
+    RawTree::from_android_json(json, Scale { density: 1.0 }).unwrap()
+}
+
+/// A launch whose app draws while it starts and lists its elements `listed` after the launch began, or never.
+async fn launch_listing(id: &str, listed: Option<Duration>) -> Value {
+    let (d, fake, _home) = setup(id);
+    fake.install(&[("com.example", "Example")]);
+    started(&d, &fake).await;
+    fake.set_tree(springboard());
+    fake.on_launch(|_| Some(vec![hollow()]));
+    fake.launch_lasts(Duration::from_millis(700));
+    let drawing = fake.clone();
+    tokio::spawn(async move {
+        for _ in 0..12 {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            frame(&drawing, 800.0);
+        }
+        for _ in 0..4 {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            frame(&drawing, 0.0);
+        }
+    });
+    if let Some(after) = listed {
+        let late = fake.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(after).await;
+            late.set_tree(screen("Home"));
+        });
+    }
+    d.call(
+        "default",
+        "act",
+        json!({"action": {"kind": "launch", "app": "Example"}}),
+    )
+    .await
+    .unwrap()
+}
+
+/// On the API 37 emulator 8 of 20 cold launches of the Flutter testbed answered `launched … · new screen` with no
+/// element, against 2 of 20 before D289: the launch's drawing had gone quiet, its tree was read for 7 s before Flutter
+/// listed anything, and a snapshot 1.5 s later listed 13 (decision D289).
+#[tokio::test(start_paused = true)]
+async fn an_android_emulator_launch_waits_for_the_app_to_list_what_it_drew() {
+    let r = launch_listing("android:emulator-5554", Some(Duration::from_millis(6000))).await;
+    let text = r["observation"]["text"].as_str().unwrap_or_default();
+    assert!(text.contains("button \"B1\""), "{r}");
+}
+
+/// An app that never lists an element, a game or a canvas, answers as it did before D289, after the same window.
+#[tokio::test(start_paused = true)]
+async fn an_android_emulator_launch_of_an_app_that_lists_nothing_answers_as_a_phone_does() {
+    let emulator = launch_listing("android:emulator-5554", None).await;
+    let phone = launch_listing("android:R58M123", None).await;
+    assert_eq!(emulator["summary"], phone["summary"], "{emulator}\n{phone}");
+    assert_eq!(
+        emulator["observation"]["elements"], phone["observation"]["elements"],
+        "{emulator}\n{phone}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_launch_on_a_physical_android_phone_keeps_its_window() {
+    let r = launch("android:R58M123", true, false).await;
     assert!(r["settle_ms"].as_u64().unwrap() >= 3000, "{r}");
 }

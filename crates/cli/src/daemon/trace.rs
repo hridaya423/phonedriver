@@ -55,6 +55,7 @@ impl Traces {
         result: &Result<Value, RpcError>,
         took: Duration,
         phases: &[(&'static str, u32)],
+        settles: &[Value],
         secrets: &[String],
     ) {
         let (ok, reply, settle_ms) = match result {
@@ -99,6 +100,9 @@ impl Traces {
                 .into_iter()
                 .map(|(k, v)| (k.to_string(), json!((v as f64 / 100.0).round() / 10.0)))
                 .collect();
+        }
+        if self.options.full && !settles.is_empty() {
+            line["settles"] = json!(settles);
         }
         if self.options.full
             && let Ok(v) = result
