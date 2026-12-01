@@ -42,6 +42,7 @@ struct TextScreen: View {
                 .accessibilityIdentifier("text.multi")
             SecureField("Password", text: $password).accessibilityIdentifier("text.password")
         }
+        .scrollDismissesKeyboard(.immediately)
         .onChange(of: plain) { _, value in Log.event("text", ["field": "plain", "value": value]) }
         .onChange(of: multi) { _, value in Log.event("text", ["field": "multi", "value": value]) }
         .onChange(of: password) { _, value in Log.event("text", ["field": "password", "length": value.count]) }
