@@ -443,7 +443,7 @@ impl Actor {
                 .map(|u| (u.shows.clone(), u.hint.clone()))
                 .unwrap_or_default();
             return Err(Error::NotSet {
-                detail: format!("{label} shows {seen} after the text was typed into it; {hint}"),
+                detail: format!("{label}: {seen} after the text was typed into it; {hint}"),
             });
         }
         let shown = if secure {

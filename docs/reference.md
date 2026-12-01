@@ -854,7 +854,7 @@ GET /api/feed 500 in 7 ms
 GET /api/ping still running after 41.2 s
 ```
 
-Which requests are seen: on Android, those of a web view in an app that is a debug build (or that turned web debugging on), read from the same debugging socket as `page` (D217), and those of a page in Chrome, read the same way (run on the API 37 emulator: a link tapped in Chrome showed `net GET /help/example-domains still running after 458 ms`, and `logs --net` listed the page's four requests with their statuses). They are followed from the first screen read that shows the web view, so a request sent in the first moments after a page first appears may be missed. A native screen, a release build's web view, and an app's own requests outside its web view are not seen, and nothing is printed for them. iOS sees no requests yet: `wait request:` and `logs --net` answer that they cannot. `phonedriver doctor` says the same on each Android device's `requests` line.
+Which requests are seen: on Android, those of a web view in an app that is a debug build (or that turned web debugging on), read from the same debugging socket as `page` (D217), and those of a page in Chrome, read the same way (run on the API 37 emulator: a link tapped in Chrome showed `net GET /help/example-domains still running after 458 ms`, and `logs --net` listed the page's four requests with their statuses). They are followed from the first screen read that shows the web view, so a request sent in the first moments after a page first appears may be missed. A native screen, a release build's web view, and an app's own requests outside its web view are not seen, and nothing is printed for them. On the iOS Simulator, an app started with `launch <app> --net` (or under `expect net`) is watched through CFNetwork's own log (D420): `ok launched Testbed, watching its requests`, and an app that was already running is restarted (`restarted Testbed to watch its requests`). Each reply then carries the same lines, with the app's host always shown (`net POST 127.0.0.1:62113/api/address 422 in 5 ms`). An https request is named by method, host, status and time, and its path is shown as `/…` because Apple hides it (`net GET api.shop.example/… 422 in 310 ms`); a cleartext request shows its path. A redirected request shows its last address and the last hop's status and time. Not seen: a page in Safari or a web view, an app with its own socket stack (Flutter's `dart:io`), requests before the launch. Run on an iOS 26.5 Simulator only; a physical iPhone or iPad is not built yet, and `launch --net` there is refused. `wait request:` and `logs --net` on a Simulator with nothing seen say to launch the app with `net`. `phonedriver doctor` says the same on each Android device's `requests` line.
 
 ### The code behind an element
 
@@ -924,17 +924,17 @@ A video that autoplays, a carousel that rotates, a shimmer and a looping banner 
 
 ```
 $ phonedriver tap "Beside"
-ok tapped @e7 "Beside" · animating: 0,142 411x256
+ok tapped @e7 "Beside" · animating: the 411x256 region at 0,142
 - @e10 @e11 @e12 @e13
 + @e7 button "Beside 1"
 + @e8 button
 ```
 
-`animating: 0,142 411x256` says that a stretch of the screen at that place was moving by itself and the settle did not wait for it; the testbed's looping stripes took 5.2 s to settle before and 0.58 s now. When an element holds the region, the reply names it (`animating: @e12`). A tap on the moving part itself is read whole around the finger, so it reports a change even when nothing on the tree moved:
+`animating: the 411x256 region at 0,142` says that a stretch of the screen at that place was moving by itself and the settle did not wait for it; the testbed's looping stripes took 5.2 s to settle before and 0.58 s now. When an element holds the region, the reply names it (`animating: @e12`). A tap on the moving part itself is read whole around the finger, so it reports a change even when nothing on the tree moved:
 
 ```
 $ phonedriver tap 40,190
-ok tapped at 40,190 · no element changed · animating: 0,142 411x256
+ok tapped at 40,190 · no element changed · animating: the 411x256 region at 0,142
 ```
 
 A change in the tree always counts, so a tap that changes a line of the screen says so wherever it is. What it cannot see is a change that stays inside the moving part, is not under the finger and changes no line (a carousel's slide replacing the one before while it was already sliding); a tap that changed nothing else then says `no change` with a hint that a change inside what moves is not watched. A new window (a dialog, a menu, the keyboard, another page) lifts the mask, and a burst of change that is not the pattern (a shimmer resolving to content) counts. `snapshot` and `wait settled` do not use it, so `wait settled` on a playing video still says the screen is not still. A device that is polled for its picture while idle (an iPhone before iOS 27, and a Simulator whose screen simio cannot follow) shows no pattern, and its actions wait as before. Decisions D153 to D155.

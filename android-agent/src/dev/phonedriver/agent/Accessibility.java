@@ -340,14 +340,14 @@ final class Accessibility {
         return statusBar > 0 ? Json.put(tree, "bar", statusBar) : tree;
     }
 
-    // Status and navigation bars are full-width system windows of at most a tenth of the screen height on the
+    // Status and navigation bars are full-width system windows of at most a tenth of the screen's longer side on the
     // top or bottom edge. Walking them cost about 37 of 192 nodes on Settings (spike A1) and agents never act on them.
     // Another app's overlay window is reported as TYPE_SYSTEM too, so only the system UI's window of that shape is a
     // bar; the host's app scope relies on seeing every other one.
     private static boolean isEdgeBar(AccessibilityWindowInfo w, Rect b) {
         if (w.getType() != AccessibilityWindowInfo.TYPE_SYSTEM
                 || b.width() != Lane.here().screenW
-                || b.height() * 10 > Lane.here().screenH
+                || b.height() * 10 > Math.max(Lane.here().screenW, Lane.here().screenH)
                 || (b.top != 0 && b.bottom != Lane.here().screenH)) {
             return false;
         }

@@ -1,7 +1,7 @@
 //! What one named session remembers about one device: its refs and the last screen it was shown.
 
 use phonedriver_core::diff::{Change, DiffOrFull, diff_below};
-use phonedriver_core::element::{Actions, Element, Ref, Role};
+use phonedriver_core::element::{Actions, Element, ElementState, Ref, Role};
 use phonedriver_core::error::{Category, Direction, Error};
 use phonedriver_core::geometry::{Point, Rect};
 use phonedriver_core::refs::RefTable;
@@ -328,6 +328,26 @@ impl Session {
         }
     }
 
+    /// The element a `tap` names. A text that names a row and the one switch or checkbox inside it names the switch:
+    /// the README's own `tap "Dark theme"` on Android's Display screen was refused as ambiguous, and `check` of the
+    /// same text reads the switch.
+    pub fn resolve_tap(&self, target: &Target, now: &Rendered) -> Result<Resolved, Error> {
+        let plain = self.resolve(target, now);
+        let (Err(Error::Ambiguous { .. }), Target::Text { text, role }) = (&plain, target) else {
+            return plain;
+        };
+        let TextMatch::Many(refs) = find_text(now, text, *role, Some(EXTRA_WORDS)) else {
+            return plain;
+        };
+        let found: Vec<usize> = refs.iter().filter_map(|r| now.index_of(*r)).collect();
+        match super::check::nested(now, &found) {
+            Some(i) if now.elements[i].state.contains(ElementState::CHECKABLE) => {
+                Ok(element_at(now, i))
+            }
+            _ => plain,
+        }
+    }
+
     /// Finds where a target is on `now`. A ref the screen no longer has fails with the closest current element.
     pub fn resolve(&self, target: &Target, now: &Rendered) -> Result<Resolved, Error> {
         match target {
@@ -649,6 +669,7 @@ fn not_found(now: &Rendered, text: &str) -> Error {
         looked: Box::default(),
         stayed: false,
         above: further(now, Actions::SCROLL_UP, |_| true).is_some(),
+        dialog: now.dialog_over(),
         screen: None,
     }
 }

@@ -440,7 +440,7 @@ impl Actor {
         let Some(log) = self.device()?.requests() else {
             return Err(Error::Unsupported {
                 op: Op::Page,
-                reason: "this device's requests cannot be seen; on Android, those of a page in Chrome or in a debug build's web view can",
+                reason: "this device's requests cannot be seen; on Android, those of a page in Chrome or in a debug build's web view can, and on the iOS Simulator those of an app launched with `net`",
             });
         };
         let since = s.acted_at.map_or_else(Instant::now, |at| self.base + at);
@@ -469,6 +469,7 @@ impl Actor {
                     .find_map(|r| r.line(now));
                 let seen = match (running, seen.len()) {
                     (Some(line), _) => line,
+                    (None, 0) if self.device()?.watches_launches() => "no request was seen since the last action: on the iOS Simulator requests are seen from an app launched with `net` (`launch <app> --net`)".to_string(),
                     (None, 0) => "no request was seen since the last action: requests are seen from a page in Chrome or in a debug build's web view".to_string(),
                     (None, 1) => "1 other request was seen since the last action".to_string(),
                     (None, n) => format!("{n} other requests were seen since the last action"),
