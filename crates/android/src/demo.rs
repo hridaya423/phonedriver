@@ -32,7 +32,7 @@ pub fn read_command() -> String {
         .collect();
     steps.push(format!("dumpsys statusbar | grep -m1 {DISABLED}"));
     steps.push(format!(
-        "(dumpsys activity service com.android.systemui/.SystemUIService DemoModeController | grep {IN_DEMO}; true)"
+        "(dumpsys activity service com.android.systemui/.SystemUIService DemoModeController | grep -E '{IN_DEMO}|^ *clock *:'; true)"
     ));
     steps.join(" && ")
 }
@@ -54,7 +54,12 @@ pub fn parse_read(out: &str) -> Result<(Vec<Before>, bool), String> {
     let lines: Vec<&str> = out
         .lines()
         .map(str::trim)
-        .filter(|l| !l.is_empty() && !l.starts_with(IN_DEMO) && !l.starts_with(DISABLED))
+        .filter(|l| {
+            !l.is_empty()
+                && !l.starts_with(IN_DEMO)
+                && !l.starts_with(DISABLED)
+                && !l.starts_with("clock")
+        })
         .collect();
     if lines.len() != KEYS.len() {
         return Err(format!(
@@ -76,6 +81,20 @@ pub fn parse_read(out: &str) -> Result<(Vec<Before>, bool), String> {
         was: Some(icons.into()),
     });
     Ok((was, in_demo))
+}
+
+/// Whether SystemUI's `DemoModeController` dump lists no receiver for the `clock` command, so the bar keeps the real
+/// time (the Honor X8's MagicOS: `clock : [ ]` in demo mode, while the emulator's lists the clock).
+pub fn clock_without_receiver(out: &str) -> bool {
+    out.lines().any(|l| {
+        l.trim()
+            .strip_prefix("clock")
+            .and_then(|r| r.trim_start().strip_prefix(':'))
+            .is_some_and(|r| {
+                let r = r.trim();
+                r.starts_with('[') && r.ends_with(']') && r[1..r.len() - 1].trim().is_empty()
+            })
+    })
 }
 
 /// Why `on` must not start, when the bar is in demo mode already: its dressing would be written down as what was
@@ -218,6 +237,29 @@ mod tests {
             key: key.into(),
             was: was.map(String::from),
         }
+    }
+
+    const HONOR_DUMP: &str =
+        "null\n    mDisabled1=0x0\n      isInDemoMode=true\n        clock : [ ]\n";
+
+    #[test]
+    fn the_clock_line_of_the_dump_does_not_count_as_a_value() {
+        let (was, in_demo) = parse_read(HONOR_DUMP).unwrap();
+        assert_eq!(was, [before(ALLOWED, None), before(ICONS, Some("shown"))]);
+        assert!(in_demo);
+    }
+
+    #[test]
+    fn a_clock_with_no_receiver_is_told_from_one_that_has_one() {
+        assert!(clock_without_receiver(HONOR_DUMP));
+        assert!(clock_without_receiver("clock : []"));
+        assert!(!clock_without_receiver(
+            "        clock : [ClockController@1f]\n"
+        ));
+        assert!(!clock_without_receiver(
+            "null\n    mDisabled1=0x0\n      isInDemoMode=true\n"
+        ));
+        assert!(read_command().contains("clock"));
     }
 
     #[test]

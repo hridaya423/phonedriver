@@ -63,22 +63,33 @@ impl Actor {
                     was,
                 };
                 dressing::write(&self.home, &store, Some(&dressing)).map_err(stored)?;
-                if let Err(e) = device.demo(&DemoStep::On).await {
-                    if device
-                        .demo(&DemoStep::Off {
-                            was: dressing.was.clone(),
-                        })
-                        .await
-                        .is_ok()
-                    {
-                        dressing::write(&self.home, &store, None).map_err(stored)?;
+                let parts = match device.demo(&DemoStep::On).await {
+                    Ok(parts) => parts,
+                    Err(e) => {
+                        if device
+                            .demo(&DemoStep::Off {
+                                was: dressing.was.clone(),
+                            })
+                            .await
+                            .is_ok()
+                        {
+                            dressing::write(&self.home, &store, None).map_err(stored)?;
+                        }
+                        return Err(e);
                     }
-                    return Err(e);
-                }
+                };
+                let kept_clock = parts
+                    .iter()
+                    .any(|p| p.key == phonedriver_core::demo::PART_CLOCK);
                 self.dressed_here = true;
+                let shown = if kept_clock {
+                    "demo on: battery full, full signal, no notification icons; this status bar keeps its own clock, so the time stays real"
+                } else {
+                    "demo on: 9:41, battery full, full signal, no notification icons"
+                };
                 Ok(on(
                     &dressing,
-                    "demo on: 9:41, battery full, full signal, no notification icons. `phonedriver demo off` puts it back".into(),
+                    format!("{shown}. `phonedriver demo off` puts it back"),
                 ))
             }
             (Some(DemoAction::Off), Some(k)) => {
