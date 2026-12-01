@@ -951,6 +951,69 @@ $ PHONEDRIVER_SECRET_1=hunter2-test phonedriver replay login.steps
 
 The line in the file is `{"method":"act","params":{"action":{"kind":"type","secret":true,"secret_env":"PHONEDRIVER_SECRET_1","into":{...}}}}`. `replay` reads the variable from the environment of the process that runs it (the `phonedriver` command, or for MCP the MCP server, so set it in the server's `env`, never in a tool argument), and types it as a secret: masked in replies and traces, never in an error, a log or a file (D70). The name may be changed in the file, but it must begin `PHONEDRIVER_SECRET_`, so an edited file cannot make a replay type another variable of the process. The daemon types a replayed secret only into a field it sees as a password or one-time code field, and refuses the step before typing otherwise; `PHONEDRIVER_REPLAY_SECRET_ANY_FIELD=1` where the replay runs allows any field (D105). When the variable is not set (or is empty) the replay stops at that step as before, and the hint names it. A file saved by an earlier version, whose secret step has no variable, still stops there for you to type it. Other typed text is in the file.
 
+#### An app's saved runs as tools (experimental)
+
+`phonedriver expose <app id>` is the MCP server of `phonedriver mcp` with one more tool for each run saved under `paths/<app id>/` in the folder it starts in. An agent picks a run from its tool list and goes down it in one call, its blanks named arguments:
+
+```console
+$ phonedriver expose dev.phonedriver.testbed --list
+3 tools from paths/dev.phonedriver.testbed, beside phonedriver's own tools:
+
+open_row(row)
+  row: like "40"
+  5 steps: launch dev.phonedriver.testbed, tap "List", scroll down "Row <row>", tap "Row <row>" → "Taps"
+  paths/dev.phonedriver.testbed/open_row.steps
+
+sign_up(email)
+  email: like "ada@example.com"
+  8 steps: launch dev.phonedriver.testbed, tap "Signup", …, tap "Create account" → "Create your account". Needs PHONEDRIVER_SECRET_1, PHONEDRIVER_SECRET_2 set where this server runs
+  paths/dev.phonedriver.testbed/sign_up.steps
+
+write_notes(first, second)
+  first: like "hello"
+  second: like "two lines"
+  6 steps: launch dev.phonedriver.testbed, tap "Text", …, tap "Send" → "Taps"
+  paths/dev.phonedriver.testbed/write_notes.steps
+```
+
+Wire it in place of `phonedriver mcp`, since it carries every ordinary tool too. Claude Code, from the folder that holds `paths/`:
+
+```console
+claude mcp add testbed -- phonedriver expose dev.phonedriver.testbed
+```
+
+Any other host: `{"command": "phonedriver", "args": ["expose", "dev.phonedriver.testbed"], "cwd": "/path/to/project"}`, or start the host in the project folder where it has no `cwd`.
+
+The tools come from the files and nothing else: a tool is named after its file (`sign-up.steps` is `sign_up`), each blank (`{{title:Milk}}`) is a required string argument whose description is its example, and the description is one line built from the steps, where the run arrives, and the variable each secret step reads. `--list` prints them and exits. A folder that cannot be tools is refused before the server starts, naming the file and why: no saved runs (with the `save` command that makes one), a name that is not letters, digits and `_` or starts with a digit, a name an ordinary tool or another file already has, a blank named `from`, `any_build` or `screen`, or a secret step whose variable does not begin `PHONEDRIVER_SECRET_`.
+
+A call replays the file with its arguments as the blanks, as `replay` does, and opens the app first when the file does not, as `launch` with a path does: the build check, the screen check before each step, typed text verified, the landmark. It answers in one line:
+
+```
+ended on "Create your account", on screen before the last step too · 8 steps in 107.0 s, 3 typed texts verified · last step: tapped @e48 "Create account"
++ @e50 text "Welcome, grace@example.co! Your account is rea…
+```
+
+That is `sign_up` with `email: "grace@example.com"` on an emulator, 214 characters; `launch` with the same path answered with the whole screen, 722. Its landmark was on screen before its last tap too, so it proves nothing, and the reply gives the last step's own result instead: what it did and up to 4 elements it changed. A last step that changed nothing says so (`last step: tapped @e88 "Row 55", which changed nothing on screen`), which is worth a look. A run whose landmark is new on its last screen says only `arrived at "Wi-Fi" · 2 steps in 0.4 s`, and one with no landmark starts `ran 2 steps in 0.8 s` and gives its last step the same way. `screen: true` adds the screen.
+
+When the app has drifted, the reply is the step that failed and why, the steps that ran, the screen now, and the way on:
+
+```
+step 2 of 5 (tap "Lists") failed: no element matches "Lists"
+1. restarted phonedriver testbed
+screen now:
+app dev.phonedriver.testbed (phonedriver testbed)
+@e1 group scrollable→
+  @e2 button "Taps"
+  @e3 button "Text"
+  @e4 button "List"
+...
+hint: Finish step 2 by hand with the tools here, then call open_row_old with from: 3 for the 3 steps left.
+```
+
+That is a copy of `open_row` saved when the tab was called `Lists`. The agent taps `List` and calls `open_row_old` with `from: 3` and its `row`, and the testbed logged the tap on row 55. When the last step failed, the hint says nothing is left. A run saved on another build stops before step 1, names both builds, and says to call again with `any_build: true`.
+
+A secret is never an argument. A step that types one reads its variable (`PHONEDRIVER_SECRET_1`) from the server's environment, as `replay` does, so set it in the server's `env`. A call checks every variable its steps need before the first step, and one that is not set fails with its name and runs nothing. A tap the approval guard asks about (D27) is asked through this server as through `phonedriver mcp`: an Allow runs that step alone, the run goes on from it, and the approval covers no other tap. On an Android emulator, with the three runs above, an agent took 3, 2 to 9 (9 when the run failed and it went on by hand), and 4 turns for the three tasks, against 3, 8 and 6 with `phonedriver mcp`: the saving is on a task the agent would otherwise do by hand, and an agent still looks when a run's end shows nothing. It is proven on Android. On iOS it is not yet named as working: the three runs and the drift case passed on a Simulator on 2026-11-30, before the Simulator's reads changed, and on the current reads a saved run whose landmark is the "Passwords" bar above the keyboard fails at its end (D322). A saved tap keeps the element's id beside its text and finds the element by the id first, so editing only the text in the file still taps the same element: delete the step's `id` as well, so it finds the element by its text, or save the step again. Decisions D305 to D308.
+
 #### Back on the screen you are editing
 
 `phonedriver dev <app file> --path <name>` installs each build of an app, goes down one of its paths, and prints what changed on the screen the path arrives on:

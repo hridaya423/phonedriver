@@ -881,6 +881,11 @@ async fn a_replayed_step_runs_as_the_replay_and_not_with_the_share_or_device_in_
         shown.contains("is leased by session someone-else"),
         "{shown}"
     );
+    assert!(
+        shown.contains("PHONEDRIVER_SESSION=someone-else phonedriver release")
+            && !shown.contains("Do step 1 yourself"),
+        "{shown}"
+    );
 }
 
 #[cfg(target_os = "linux")]
