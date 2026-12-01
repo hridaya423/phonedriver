@@ -1485,7 +1485,12 @@ impl Actor {
     ) -> Result<ActionResult, Error> {
         let device = self.device()?;
         let simulator = device.info().id.starts_with("sim:") && device.frames_follow();
-        let unseen = simulator && r.settled && !self.drew && r.verified.is_none();
+        let alert_in_front = r.observation.kind == Kind::Full
+            && s.last
+                .as_ref()
+                .is_some_and(|l| l.elements.iter().any(|e| e.role == Role::Alert));
+        let unseen =
+            simulator && r.settled && !self.drew && r.verified.is_none() && !alert_in_front;
         if unseen && r.changed && self.drawn_before {
             r.changed = false;
             r.observation.changed = false;

@@ -5684,6 +5684,9 @@ So the answer is a file and line, not a component name, for every element that h
 
 **Limits.** The 14 s are still waited. Whether the launched app is running behind the alert is not known to the reply, and it says so by saying only what is in front.
 
+**An alert that the screen buffer does not show (2026-12-01, amended).** On an iOS 26.5 Simulator the first `tap "Show alert"` of a daemon's life answered `nothing was drawn after the tap; the changes below drew nothing` (9 of 9; the second alert in the same daemon was `new screen`). The Simulator's screen buffer showed the dimmed screen and never the alert's box (`simctl io screenshot` agreed, 3 seconds and 12 seconds later), the settle's frames had changed area 0.0, the tree had the alert, and the tap on its `OK` worked. D246 trusts the buffer over the tree for a change nobody drew; for a new screen whose tree has an alert in front it now trusts the tree. Test `an_alert_the_tree_put_in_front_is_not_called_undrawn`. Not found: why the buffer misses the first alert; a sheet and a second alert are drawn.
+
+
 ## D366. `find` matches what a `snapshot` prints from an element's value (2026-12-01)
 
 **Found.** On the test iPhone (13 Pro Max, iOS 27.0.1) `snapshot` listed `group "Page 7 of 7"` on the home screen and `find "Page 7 of 7"`, `find Page` and `find "7 of 7"` all said `no match on this screen`, while `find Dock` found its group. The page control has no label: its text is its value, which `snapshot` prints in the label's place and `find` did not search (a label, a hint and a text field's id).

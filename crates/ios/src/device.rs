@@ -284,7 +284,9 @@ pub struct IosDevice {
     /// The screen width the status bar was last asked for: once per width, since a Simulator that said nothing about
     /// it once (a status bar hidden by the app) has nothing to say on the next read either.
     asked: Mutex<Option<f32>>,
-    /// When the last `launch` began: reads in the 15 s after it wait longer for the app.
+    /// When the last `launch` began, or the device was connected: reads in the 15 s after it wait longer for the app.
+    /// An app another tool started just before the connection failed once in 25 first taps with `runner tree: ...
+    /// kAXErrorServerNotFound` (iOS 26.5 Simulator, the mini busy with other builds).
     launched: Mutex<Option<Instant>>,
 }
 
@@ -668,7 +670,7 @@ impl IosDevice {
             simio: simio.map(|io| Arc::new(tokio::sync::Mutex::new(io))),
             system: tokio::sync::OnceCell::new(),
             asked: Mutex::new(None),
-            launched: Mutex::new(None),
+            launched: Mutex::new(Some(Instant::now())),
             known: Arc::new(Mutex::new(Known {
                 status_bar: None,
                 home_indicator,

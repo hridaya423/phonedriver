@@ -40,6 +40,14 @@ fn screen(title: &str) -> RawTree {
     RawTree::from_android_json(&json, Scale { density: 1.0 }).unwrap()
 }
 
+fn alert_screen() -> RawTree {
+    let json = r#"{"windows":[{"id":1,"type":"application","package":"com.example","bounds":[0,0,360,800],"layer":1}],"nodes":[
+        {"p":-1,"w":1,"cls":"XCUIElementTypeApplication","b":[0,0,360,800],"f":"vVe"},
+        {"p":0,"w":1,"cls":"XCUIElementTypeAlert","text":"Testbed alert","b":[40,300,320,500],"f":"vVe"},
+        {"p":1,"w":1,"cls":"XCUIElementTypeButton","text":"B1","b":[200,420,320,480],"f":"vVe","a":["tap"]}]}"#;
+    RawTree::from_ios_json(json).unwrap()
+}
+
 fn setup(id: &str) -> (Arc<Daemon>, Arc<FakeDevice>, tempfile::TempDir) {
     let fake = Arc::new(
         FakeDevice::new(vec![screen("Home")])
@@ -721,4 +729,17 @@ async fn an_android_emulator_launch_of_an_app_that_lists_nothing_answers_as_a_ph
 async fn a_launch_on_a_physical_android_phone_keeps_its_window() {
     let r = launch("android:R58M123", true, false).await;
     assert!(r["settle_ms"].as_u64().unwrap() >= 3000, "{r}");
+}
+
+/// The first alert after the frame stream began: the Simulator's screen buffer did not show the alert's box, and the
+/// tree has it in front (D358).
+#[tokio::test(start_paused = true)]
+async fn an_alert_the_tree_put_in_front_is_not_called_undrawn() {
+    let (d, fake, _home) = setup("sim:DEAD");
+    started(&d, &fake).await;
+    fake.set_tree(alert_screen());
+    let one = tap(&d, "B1").await;
+    assert_ne!(one["nochange"], json!({"reason": "undrawn"}), "{one}");
+    assert_eq!(one["changed"], true, "{one}");
+    assert!(one.get("untouched").is_none(), "{one}");
 }
