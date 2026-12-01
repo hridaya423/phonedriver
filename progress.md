@@ -7012,3 +7012,9 @@ Binary: a debug build of 038612bf from the Mac mini on the MacBook; testbeds nat
 - **Fixed**: the home page counted 17 MCP tools, 0.1.8 has 19; the emulator page named only adb as a need; `npx` users were told to run a bare `phonedriver`; `test-a-mobile-app` said replay pauses at a secret, which disagreed with `replay-in-ci`.
 - **Proof** (win-pc): `pnpm build` exit 0, `tsc --noEmit` passed, the rendered home page reads `19 tools`. `check.mjs` on that output, run on macOS: `problems 0`. On Windows it reports 10 false problems for the 404 pages, because it compares `/` paths with `\` ones.
 - **Not done**: the docs commands were not run on a device; the effect on answers is unmeasured.
+
+## 2026-12-01: `sheet` (a reply is not composed from a half-drawn sheet; D361)
+
+- **Code**: `report` reads again until the tree has held still 400 ms when the late wait of `after_the_press` ends on content (`Actor::holds_still`, `late_content`, `CONTENT_HELD`, `CONTENT_HELD_CAP`); tests `nochange::on_android_a_sheet_that_hitches_while_it_rises_is_listed_whole` (listed the title at `settle_ms` 1316 before) and `on_android_a_screen_that_keeps_changing_without_frames_says_it_is_still_animating`.
+- **Counts** (win-pc emulator-5562, API 37, 6 GB, load 0.4 to 7; the Honor X8 for the phone rows; old and new in turn): restarted-app first tap on `Quiet 1000`: emulator old 19 of 20 and 10 of 10 whole, new 10 of 10; phone old 42 of 42 whole, new 30 of 30, no half sheet in either build. Warm 20 each: `Sheet 600` 20 and 20, `Quiet 1000` 13 old and 11 new (rest missed, load 5.7), dead tap median 1,604 old and 1,692 ms new.
+- **Not done**: the fault itself was not seen again, so the before/after count the gate asks for does not exist; D361's cause is a reading. Not built: the Clock picker, cold `open url` and heads-up card cases (F11, N14, W22, F5b) of fresh-android-findings.
