@@ -167,7 +167,7 @@ def main():
                         before(b)
                         wall, r = b.run(q("launch", pkg))
                         tr = b.last_trace()
-                        if "alert android:" in r.stdout:
+                        if "alert android:" in r.stdout or "gives no element list" in r.stdout:
                             _, raw = b.run(q("--json", "snapshot"))
                             with open(os.path.join(a.out, f"alert-{b.name}-{blk}-{i}.json"), "w", encoding="utf-8") as j:
                                 j.write(raw.stdout)
