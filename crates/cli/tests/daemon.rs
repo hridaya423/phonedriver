@@ -7350,7 +7350,7 @@ async fn stop_clear_and_uninstall_on_an_emulator_reach_the_device_by_name() {
     let e = err(&d, "default", "app", app_call("stop", "nonexistent app")).await;
     assert_eq!(e.code, -32017);
     let e = err(&d, "default", "app", json!({"action": "install"})).await;
-    assert_eq!(e.code, -32011);
+    assert_eq!(e.code, -32025);
 }
 
 fn physical() -> (Arc<FakeSource>, Arc<FakeDevice>) {
@@ -7895,7 +7895,11 @@ async fn apps_grant_without_permissions_says_what_it_needs() {
         json!({"action": "grant", "app": "Settings"}),
     )
     .await;
-    assert!(e.message.contains("`permissions`"), "{}", e.message);
+    assert!(
+        e.message.contains("needs a permission to grant"),
+        "{}",
+        e.message
+    );
     assert!(fake.calls().is_empty(), "{:?}", fake.calls());
 }
 
