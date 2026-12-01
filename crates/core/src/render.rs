@@ -796,7 +796,10 @@ pub fn plural(n: u64, noun: &str) -> String {
     if n == 1 {
         format!("1 {noun}")
     } else {
-        format!("{n} {noun}s")
+        let es = ["ch", "sh", "s", "x", "z"]
+            .iter()
+            .any(|e| noun.ends_with(e));
+        format!("{n} {noun}{}", if es { "es" } else { "s" })
     }
 }
 
@@ -897,6 +900,14 @@ pub fn state_words(e: &Element) -> Vec<&'static str> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_noun_that_ends_in_a_hissing_sound_takes_es() {
+        assert_eq!(plural(2, "touch"), "2 touches");
+        assert_eq!(plural(1, "touch"), "1 touch");
+        assert_eq!(plural(3, "mix"), "3 mixes");
+        assert_eq!(plural(2, "step"), "2 steps");
+    }
+
     use super::*;
 
     #[test]
