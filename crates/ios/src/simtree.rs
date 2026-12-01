@@ -257,6 +257,12 @@ fn overlaps(a: [f64; 4], b: [f64; 4]) -> bool {
     a[0] < b[0] + b[2] && b[0] < a[0] + a[2] && a[1] < b[1] + b[3] && b[1] < a[1] + a[3]
 }
 
+/// The translator gives a row of a list that has not drawn it yet the frame `0,0` with its own size (Contacts'
+/// edit form, `Delete Contact` below the fold, iOS 26.5): it is not on the screen, whatever the frame says.
+fn unplaced(frame: [f64; 4], screen: [f64; 4]) -> bool {
+    frame[0] == 0.0 && frame[1] == 0.0 && frame[2] < screen[2] * 0.9
+}
+
 fn type_name(n: &Node) -> &'static str {
     if n.kind == ANY && n.role == ROLE_TEXT_FIELD {
         return "TextField";
@@ -343,7 +349,7 @@ fn flags(n: &Node, kind: &str, screen: [f64; 4]) -> String {
     );
     let check = matches!(kind, "Switch" | "Toggle" | "CheckBox");
     let mut f = String::new();
-    if overlaps(n.frame, screen) {
+    if overlaps(n.frame, screen) && !unplaced(n.frame, screen) {
         f.push_str("vV");
     }
     if n.enabled {
@@ -729,6 +735,21 @@ mod tests {
         assert_eq!(n["a"], json!(["tap"]));
         assert_eq!(n["f"], "vVe");
         assert_eq!(t.wire["nodes"][0]["cls"], "XCUIElementTypeApplication");
+    }
+
+    #[test]
+    fn a_row_the_list_has_not_drawn_has_a_frame_at_the_origin_and_is_not_on_screen() {
+        let r = read(
+            "a.b",
+            vec![
+                app(),
+                node(0, 48, "Delete Contact", [0.0, 0.0, 330.0, 21.33]),
+                node(0, 48, "Name", [16.0, 100.0, 330.0, 21.33]),
+            ],
+        );
+        let t = translate(&r).unwrap();
+        assert!(!t.wire["nodes"][1]["f"].as_str().unwrap().contains('v'));
+        assert!(t.wire["nodes"][2]["f"].as_str().unwrap().contains('v'));
     }
 
     #[test]
