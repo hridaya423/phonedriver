@@ -1096,6 +1096,78 @@ hint: The screen it showed is in screens/settings/05.now.png. If that one is rig
 
 Pixels that changed with no text in them (a pressed row, a scroll bar) do not stop a replay; the step's line says how many regions changed. The status bar is left out (its clock, notification icons, battery and signal): the Android agent and the iOS runner report how far down it reaches. A screen that differs is looked at again every quarter second until it has stayed the same for 3 s or 5 s have passed, so a switch still sliding, an app that drew nothing for two seconds or a picture the video encoder has not sharpened yet does not stop the replay; the screen that did stop it is kept beside the kept one as `05.now.png`, and a later replay whose step matches removes it; a screen about to be kept must first look the same twice. A screenshot of another size stops the replay, so keep the screens on the device type the replays run on. Text is read with the recognition of section 9, so on Linux it needs Tesseract. Decision D89.
 
+#### Two phones in one run (experimental)
+
+A scene is a steps file whose steps name who does them, for an app with two people in it: one sends, the other sees it. Drive both phones, each with `--device`, then save both journals as one file in the order the steps were done:
+
+```console
+$ phonedriver save live/chat.steps --as alice=emulator-5554 --as bob=emulator-5562
+saved 7 steps to live/chat.steps
+1. bob: launch dev.phonedriver.testbed
+2. bob: open dev.phonedriver.testbed://tab/peer
+3. alice: launch dev.phonedriver.testbed
+4. alice: open dev.phonedriver.testbed://tab/peer
+5. alice: type "see you at 6" into "Message"
+6. alice: tap "Send to peer"
+7. bob: wait "see you at 6"
+the file holds one step a line: delete the line of a step that was a detour
+replay the scene with `phonedriver replay live/chat.steps --as alice=emulator-5554 --as bob=emulator-5562`
+```
+
+Here `{{run}}` was then put after the typed text and after the text Bob waits for, so each replay sends a text of its own. `phonedriver replay` binds each name to a device and runs the steps in the file's order, one at a time:
+
+```console
+$ phonedriver replay live/chat.steps --as alice=emulator-5554 --as bob=emulator-5562
+replayed 7 steps on 2 devices in 6.3 s, 1 typed text verified (run 402f1979)
+1. bob    restarted phonedriver testbed
+2. bob    opened dev.phonedriver.testbed://tab/peer
+3. alice  restarted phonedriver testbed
+4. alice  opened dev.phonedriver.testbed://tab/peer
+5. alice  typed into @e32 · verified
+6. alice  tapped @e33 "Send to peer"
+7. bob    "see you at 6 402f1979" appeared after 1 tree read
+screen now (bob):
+device android:emulator-5562 · sdk_gphone64_x86_64 · Android API 37 · 411x923pt · portrait
+app dev.phonedriver.testbed (phonedriver testbed)
+...
+@e34 text "Received"
+@e45 text "see you at 6 402f1979"
+```
+
+That is the testbed's peer tab on two Android emulators (API 37), joined through the computer with `adb reverse` on the sender and `adb forward` on the receiver: 10 replays of 10 delivered, by the receiving app's own log. Start each phone's part with `launch --restart`: a replay stops at a step that changed the screen when it was saved and changes nothing now, such as opening a tab that is already open.
+
+A wait on one phone for what the other caused is an ordinary `wait`: it starts watching when its turn comes, and its saved time limit holds (raise `timeout_ms` in the file for a network that takes longer). The scene has one `{{run}}`, so a text one phone types with it is the text the other waits for. Before the first step the replay checks every blank, every secret variable the steps name, and each person's app build on that person's device, and it refuses a name with no device, a name the file does not use, a name or a device given twice, a device that is not connected or that the device list hides, and `--device` with `--as`. A scene's devices come only from `--as`: `PHONEDRIVER_DEVICE` is not read. A failure names the step, the person and the phone, shows that phone's screen, and says how to go on:
+
+```console
+$ phonedriver replay live/chat-fail.steps --as alice=emulator-5554 --as bob=emulator-5562
+error: step 7 of 7 (bob: wait "see you at 7 048433d5") failed on android:emulator-5562: timed out after 5023 ms waiting for "see you at 7 048433d5" to appear
+1. bob    restarted phonedriver testbed
+2. bob    opened dev.phonedriver.testbed://tab/peer
+3. alice  restarted phonedriver testbed
+4. alice  opened dev.phonedriver.testbed://tab/peer
+5. alice  typed into @e32 · verified
+6. alice  tapped @e33 "Send to peer"
+screen now:
+device android:emulator-5562 · sdk_gphone64_x86_64 · Android API 37 · 411x923pt · portrait
+...
+@e46 text "see you at 6 048433d5"
+hint: Do step 7 yourself as bob on android:emulator-5562; it is the last one.
+```
+
+A failure before the last step ends its hint with the command to go on, the `--as` pairs as given and `--from`.
+
+A file with no `"as"` is replayed as before. A step names its person in the file as `"as": "alice"`, so a scene can be made or mended by hand from two saved files:
+
+```console
+$ phonedriver --device emulator-5554 save alice.steps
+$ phonedriver --device emulator-5558 save bob.steps
+$ sed 's/^{/{"as":"alice",/' alice.steps > a.steps
+$ sed 's/^{/{"as":"bob",/' bob.steps > b.steps
+$ cat a.steps b.steps > chat.steps   # then move each line to where it happens
+```
+
+Every guard holds on each phone: the approval guard asks per tap, a secret is read from the environment as `replay` reads it, and the app scope and the device list hold per device. When the scene ends, each phone is left as a one-device replay leaves it, held by the session until it has been idle 30 s, and `phonedriver release` lets go of both. Scenes run from the command line only: MCP `replay`, `expose`, `launch --path` and `dev` refuse one, and `save` does not write one under `paths/`. Steps on two phones at the same moment are not in it. Decisions D340 to D342.
+
 ### Teaching a run by hand
 
 A person who knows the way through an app shows it once on the phone, and the file replays with no model:
