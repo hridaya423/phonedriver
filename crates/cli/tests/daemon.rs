@@ -1219,6 +1219,88 @@ async fn text_for_a_field_that_was_just_tapped_is_sent_once_the_field_has_focus(
     assert!(reads >= 3, "text was sent after {reads} reads");
 }
 
+const KEY_TWICE: &str = "the keyboard was slow to answer: this key may have arrived twice";
+const TEXT_TWICE: &str = "the keyboard was slow to answer: the text may have arrived twice";
+
+/// Decision D319: an app gives the keyboard 2.5 s to answer each key, then handles the key itself and handles it
+/// again when the keyboard answers. A key whose delivery took that long says so; one that did not says nothing.
+#[tokio::test(start_paused = true)]
+async fn a_key_the_keyboard_was_slow_to_answer_says_it_may_have_arrived_twice() {
+    let (source, fake) = FakeSource::of(
+        FakeDevice::new(vec![two_fields_tree("ab", true)]).with_id("android:emulator-5554"),
+    );
+    let (d, _home) = daemon(source);
+    ok(&d, "default", "snapshot", json!({})).await;
+    let press = json!({"action": {"kind": "press", "key": "enter"}});
+    let r = ok(&d, "default", "act", press.clone()).await;
+    assert!(!r.to_string().contains("slow to answer"), "{r}");
+    fake.keyboard_late();
+    let r = ok(&d, "default", "act", press.clone()).await;
+    assert!(r["summary"].as_str().unwrap().contains(KEY_TWICE), "{r}");
+    let r = ok(&d, "default", "act", press).await;
+    assert!(!r.to_string().contains("slow to answer"), "{r}");
+}
+
+/// A backspace handled twice takes two characters: the reply shows the field's text as it is and says why it may be.
+#[tokio::test(start_paused = true)]
+async fn a_backspace_handled_twice_shows_two_characters_gone_and_says_the_keyboard_was_slow() {
+    let (source, fake) = FakeSource::of(
+        FakeDevice::new(vec![two_fields_tree("abc", true)]).with_id("android:emulator-5554"),
+    );
+    let (d, _home) = daemon(source);
+    ok(&d, "default", "snapshot", json!({})).await;
+    fake.set_trees(vec![two_fields_tree("a", true)]);
+    fake.keyboard_late();
+    let r = ok(
+        &d,
+        "default",
+        "act",
+        json!({"action": {"kind": "press", "key": "backspace"}}),
+    )
+    .await;
+    let shown = r.to_string();
+    assert!(shown.contains(KEY_TWICE), "{r}");
+    assert!(
+        shown.contains("\\\"abc\\\" → \\\"a\\\"") || shown.contains("\"abc\" → \"a\""),
+        "{r}"
+    );
+}
+
+/// A letter typed as keys and handled twice reads NOT verified, with the doubled text shown.
+#[tokio::test(start_paused = true)]
+async fn a_letter_typed_as_keys_and_handled_twice_reads_not_verified_with_the_doubled_text() {
+    let (source, fake) = FakeSource::of(
+        FakeDevice::new(vec![two_fields_tree("", true)]).with_id("android:emulator-5554"),
+    );
+    let (d, _home) = daemon(source);
+    ok(&d, "default", "snapshot", json!({})).await;
+    fake.on_text(|_| Some(vec![two_fields_tree("aa", true)]));
+    fake.keyboard_late();
+    let params = json!({"action": {"kind": "type", "text": "a", "mode": "keys", "append": true}});
+    let r = ok(&d, "default", "act", params).await;
+    assert_eq!(r["verified"], false, "{r}");
+    let shown = r.to_string();
+    assert!(shown.contains("shows \\\"aa\\\""), "{r}");
+    assert!(shown.contains(TEXT_TWICE), "{r}");
+}
+
+/// A `type --submit` whose Enter the keyboard was slow to answer says the text may have arrived twice.
+#[tokio::test(start_paused = true)]
+async fn a_submit_the_keyboard_was_slow_to_answer_says_so() {
+    let (source, fake) = FakeSource::of(
+        FakeDevice::new(vec![two_fields_tree("", true)]).with_id("android:emulator-5554"),
+    );
+    let (d, _home) = daemon(source);
+    ok(&d, "default", "snapshot", json!({})).await;
+    fake.on_text(|_| Some(vec![two_fields_tree("hi", true)]));
+    let params = json!({"action": {"kind": "type", "text": "hi", "append": true, "submit": true}});
+    let r = ok(&d, "default", "act", params.clone()).await;
+    assert!(!r.to_string().contains("slow to answer"), "{r}");
+    fake.keyboard_late();
+    let r = ok(&d, "default", "act", params).await;
+    assert!(r.to_string().contains(TEXT_TWICE), "{r}");
+}
+
 /// `Intent.parseUri` takes any action: on a person's phone `intent:tel:…;action=android.intent.action.CALL` dials
 /// at once, with no screen to approve.
 #[tokio::test]

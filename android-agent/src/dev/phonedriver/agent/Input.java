@@ -19,6 +19,34 @@ final class Input {
     private static final int ASYNC = InputManager.INJECT_INPUT_EVENT_MODE_ASYNC;
     private static final int FINISH = InputManager.INJECT_INPUT_EVENT_MODE_WAIT_FOR_FINISH;
 
+    /** How long an app waits for the keyboard to answer a key before it handles the key itself; it handles the key
+     * again when the keyboard answers (decision D319). */
+    static final long KEYBOARD_TURN_MS = 2500;
+
+    private static final ThreadLocal<long[]> slowest = new ThreadLocal<>();
+
+    /** Forgets the keys this thread has sent. */
+    static void startKeys() {
+        slowest.remove();
+    }
+
+    /** The longest a key this thread sent since `startKeys` took from its DOWN to its UP being handled, in ms, or -1
+     * when it sent none. */
+    static long slowestKeyMs() {
+        long[] s = slowest.get();
+        return s == null ? -1 : s[0];
+    }
+
+    private static void sent(long downAt) {
+        long ms = SystemClock.uptimeMillis() - downAt;
+        long[] s = slowest.get();
+        if (s == null) {
+            slowest.set(new long[] {ms});
+        } else {
+            s[0] = Math.max(s[0], ms);
+        }
+    }
+
     private static void inject(InputEvent e, int mode) {
         Stop.refuseIfStopped();
         InputManager.setDisplayId(e, Hidden.displayId());
@@ -39,12 +67,14 @@ final class Input {
         if (!"down".equals(action)) {
             inject(new KeyEvent(now, now, KeyEvent.ACTION_UP, keycode, 0), FINISH);
         }
+        sent(now);
     }
 
     static void selectAll() {
         long now = SystemClock.uptimeMillis();
         inject(new KeyEvent(now, now, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A, 0, KeyEvent.META_CTRL_ON), ASYNC);
         inject(new KeyEvent(now, now, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_A, 0, KeyEvent.META_CTRL_ON), FINISH);
+        sent(now);
     }
 
     static void collapsePanels() {
@@ -213,9 +243,11 @@ final class Input {
             i += Character.charCount(cp);
         }
         for (KeyEvent[] events : all) {
+            long at = SystemClock.uptimeMillis();
             for (int k = 0; k < events.length; k++) {
                 inject(events[k], k == events.length - 1 ? FINISH : ASYNC);
             }
+            sent(at);
         }
     }
 

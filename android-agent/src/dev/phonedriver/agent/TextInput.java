@@ -100,6 +100,15 @@ final class TextInput {
         return null;
     }
 
+    private static boolean offers(AccessibilityNodeInfo n, int action) {
+        for (AccessibilityNodeInfo.AccessibilityAction a : n.getActionList()) {
+            if (a.getId() == action) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private static String textOf(AccessibilityNodeInfo n) {
         CharSequence t = n == null ? null : n.getText();
         return t == null ? "" : t.toString();
@@ -121,17 +130,34 @@ final class TextInput {
         AccessibilityNodeInfo focus = awaitFocusedInput();
         AccessibilityNodeInfo field = focus == null ? null : focusedEditableIn(focus);
         String before = textOf(field != null ? field : focus);
-        pasteThrough(clipboard(), text, sensitive, field, before);
+        AccessibilityNodeInfo target = field != null ? field : focus != null && focus.isEditable() ? focus : null;
+        pasteThrough(clipboard(), text, sensitive, field, before, target);
     }
 
     // The clipboard is one for the whole phone, so one paste at a time: two lanes pasting at once would paste each
     // other's text.
     private static synchronized void pasteThrough(ClipboardManager cm, String text, boolean sensitive,
-            AccessibilityNodeInfo field, String before) throws Exception {
+            AccessibilityNodeInfo field, String before, AccessibilityNodeInfo target) throws Exception {
         ClipData saved = cm.getClip();
         cm.setClip(clip(text, sensitive));
         try {
-            Input.key(KeyEvent.KEYCODE_PASTE, "press");
+            // Decision D319: the field's paste action does not pass through the keyboard, so it cannot be handled
+            // twice; the paste key stays where a field offers no such action. A TextView offers it only while the
+            // clipboard holds a clip (on an emulator whose clipboard was empty the first paste went as a key), so
+            // the field is read again once ours is set.
+            AccessibilityNodeInfo pasteInto = target != null && target.refresh()
+                    && offers(target, AccessibilityNodeInfo.ACTION_PASTE) ? target : null;
+            if (pasteInto != null) {
+                pasteInto.performAction(AccessibilityNodeInfo.ACTION_PASTE);
+            } else {
+                Input.key(KeyEvent.KEYCODE_PASTE, "press");
+                // A paste key that waited past the keyboard's turn has been handled once and will be handled again
+                // when the keyboard answers. The clip goes back at once instead of after the field is read, which
+                // took seconds on the guest where a paste arrived twice, so the second paste is less likely ours.
+                if (Input.slowestKeyMs() >= Input.KEYBOARD_TURN_MS) {
+                    return;
+                }
+            }
             // spike A4: WebView and some Compose fields read the clipboard after the key returns,
             // so restoring at once pastes the old clip. Wait for the field to change. A WebView field that was
             // just loaded on the emulator read the clipboard more than 200 ms late in 4 of 10 pastes and took the

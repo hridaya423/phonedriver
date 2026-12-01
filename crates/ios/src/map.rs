@@ -214,7 +214,24 @@ fn tidy(reply: &mut Value) {
             barred[p] = true;
         }
     }
+    let mut has_children = vec![false; nodes.len()];
+    for n in nodes.iter() {
+        if let Some(p) = parent(n) {
+            has_children[p] = true;
+        }
+    }
     for i in 0..nodes.len() {
+        // A SwiftUI `ProgressView` came as an activity indicator holding another of the same frame, with no
+        // identifier or text, which simio reads as one (iPhone 17 Pro Simulator, iOS 26.5, decision D322).
+        if let Some(p) = parent(&nodes[i])
+            && !has_children[i]
+            && nodes[i]["cls"] == nodes[p]["cls"]
+            && nodes[i]["b"] == nodes[p]["b"]
+            && nodes[i]["id"].is_null()
+            && nodes[i]["text"].is_null()
+        {
+            drop[i] = true;
+        }
         if drop[i]
             && let Some(p) = parent(&nodes[i])
             && let Some((vertical, pages, percent)) = scroll_position(&nodes[i])
@@ -915,6 +932,38 @@ mod tests {
             kb.bounds
         );
         assert_eq!(kb.bounds.y + kb.bounds.h, 874.0);
+    }
+
+    /// The testbed's Busy screen read by the runner (iPhone 17 Pro Simulator, iOS 26.5, decision D322): a SwiftUI
+    /// `ProgressView` comes as an activity indicator holding another of the same frame, with no identifier or text.
+    #[test]
+    fn an_element_inside_its_twin_is_listed_once() {
+        let reply = json!({"app": {"bundle_id": "x", "pid": 1}, "nodes": [
+            {"p": -1, "cls": "XCUIElementTypeApplication", "b": [0, 0, 402, 874], "f": "vVe"},
+            {"p": 0, "cls": "XCUIElementTypeActivityIndicator", "id": "busy.progress", "sd": "1", "b": [191, 346.33, 211, 366.33], "f": "vVe"},
+            {"p": 1, "cls": "XCUIElementTypeActivityIndicator", "sd": "1", "b": [191, 346.33, 211, 366.33], "f": "vVe"},
+            {"p": 0, "cls": "XCUIElementTypeImage", "id": "busy.spinner", "text": "Syncing", "b": [150.9, 376.9, 251.44, 476.43], "f": "vVe"},
+            {"p": 0, "cls": "XCUIElementTypeButton", "text": "OK", "a": ["tap"], "b": [10, 500, 110, 540], "f": "vVe"},
+            {"p": 4, "cls": "XCUIElementTypeButton", "text": "OK", "a": ["tap"], "b": [10, 500, 110, 540], "f": "vVe"}
+        ]});
+        let tree = raw_tree(&reply, SCREEN).unwrap();
+        let classes: Vec<&str> = tree.nodes.iter().map(|n| n.class.as_str()).collect();
+        assert_eq!(
+            classes
+                .iter()
+                .filter(|c| c.ends_with("ActivityIndicator"))
+                .count(),
+            1,
+            "{classes:?}"
+        );
+        assert_eq!(
+            tree.nodes
+                .iter()
+                .filter(|n| n.label.as_deref() == Some("OK"))
+                .count(),
+            2,
+            "a twin with its own text is not dropped"
+        );
     }
 
     fn keyboard_reply() -> Value {
