@@ -1334,11 +1334,22 @@ fn read_secret() -> Result<String, String> {
             buf
         }
     };
-    Ok(text
+    secret_of(&text)
+}
+
+fn secret_of(text: &str) -> Result<String, String> {
+    let secret = text
         .strip_suffix("\r\n")
         .or_else(|| text.strip_suffix('\n'))
-        .unwrap_or(&text)
-        .to_string())
+        .unwrap_or(text);
+    if secret.is_empty() {
+        return Err("the secret is empty: stdin gave nothing and PHONEDRIVER_SECRET is not set; nothing was typed\nexample: echo -n \"$PW\" | phonedriver type --secret --into @e3".into());
+    }
+    Ok(secret.to_string())
+}
+
+fn blank_name(file: &std::path::Path) -> bool {
+    file.to_string_lossy().trim().is_empty()
 }
 
 fn set_target(field: &str) -> Result<Value, Failure> {
@@ -1778,6 +1789,9 @@ async fn execute_verb(
             let r = client.call("shell", with(p)).await?;
             show_shell(&r, g.json)
         }
+        Verb::Save { file, .. } if blank_name(&file) => Err(Failure::Local(
+            "save needs a file name and this one is blank; nothing was saved".into(),
+        )),
         Verb::Save { file, people } if !people.is_empty() => {
             save_scene(client, &with, &file, &people, g).await
         }
@@ -5479,6 +5493,16 @@ mod tests {
             "{}",
             said("screen settled")
         );
+    }
+
+    #[test]
+    fn an_empty_secret_is_refused_and_a_blank_file_name_is_not_a_name() {
+        assert_eq!(secret_of("hunter2\n").as_deref(), Ok("hunter2"));
+        assert_eq!(secret_of(" a b ").as_deref(), Ok(" a b "));
+        assert!(secret_of("").unwrap_err().contains("secret is empty"));
+        assert!(secret_of("\n").is_err() && secret_of("\r\n").is_err());
+        assert!(blank_name(std::path::Path::new("")) && blank_name(std::path::Path::new("  ")));
+        assert!(!blank_name(std::path::Path::new("a b.steps")));
     }
 
     /// Issue #41: a saved contact flow ended with `wait "{{first}} {{last}}"`, which passed with the wrong number.
