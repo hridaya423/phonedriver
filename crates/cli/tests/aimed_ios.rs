@@ -34,9 +34,7 @@ fn screen(package: &str, labels: &[&str], alert: bool) -> RawTree {
         ""
     };
     let alert_nodes = if alert {
-        format!(
-            r#",{{"p":-1,"w":2,"cls":"android.widget.Button","text":"Allow","b":[60,420,300,480],"f":"vVe","a":["tap"]}}"#
-        )
+        r#",{"p":-1,"w":2,"cls":"android.widget.Button","text":"Allow","b":[60,420,300,480],"f":"vVe","a":["tap"]}"#.to_string()
     } else {
         String::new()
     };
