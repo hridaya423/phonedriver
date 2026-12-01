@@ -3232,6 +3232,68 @@ async fn find_lists_the_elements_whose_text_contains_the_query_in_any_case() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn find_matches_the_text_a_snapshot_prints_from_an_elements_value() {
+    let nodes = vec![
+        json!({"p": -1, "cls": "XCUIElementTypeApplication", "b": [0, 0, 402, 874], "f": "vVe"}),
+        json!({"p": 0, "cls": "XCUIElementTypeOther", "sd": "Page 7 of 7", "b": [100, 800, 300, 830], "f": "vVe"}),
+        json!({"p": 0, "cls": "XCUIElementTypeButton", "text": "Dock", "b": [0, 840, 402, 874], "f": "vVe", "a": ["tap"]}),
+    ];
+    let mut tree = RawTree::from_ios_json(&json!({ "nodes": nodes }).to_string()).unwrap();
+    tree.windows.push(phonedriver_core::raw::RawWindow {
+        id: 0,
+        kind: "application".into(),
+        package: Some("com.example".into()),
+        layer: 0,
+        bounds: Rect {
+            x: 0.0,
+            y: 0.0,
+            w: 402.0,
+            h: 874.0,
+        },
+    });
+    let (source, _) = FakeSource::with(vec![tree]);
+    let (d, _home) = daemon(source);
+    let shown = ok(&d, "default", "snapshot", json!({})).await;
+    assert!(
+        shown["text"].as_str().unwrap().contains("\"Page 7 of 7\""),
+        "{shown}"
+    );
+    for query in ["Page 7 of 7", "page", "7 of 7"] {
+        let r = ok(&d, "default", "find", json!({"text": query})).await;
+        let lines = r.as_array().unwrap();
+        assert_eq!(lines.len(), 1, "{query}: {r}");
+        assert!(
+            lines[0].as_str().unwrap().contains("\"Page 7 of 7\""),
+            "{query}: {r}"
+        );
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_scroll_of_a_form_starts_beside_the_picker_wheels_it_crosses() {
+    let (source, fake) = FakeSource::with(vec![form_with_wheels(&[("Name", 120.0)], Some(300.0))]);
+    let (d, _home) = daemon(source);
+    ok(&d, "default", "snapshot", json!({})).await;
+    ok(
+        &d,
+        "default",
+        "act",
+        json!({"action": {"kind": "scroll", "direction": "down"}, "settle": false}),
+    )
+    .await;
+    let Call::Gesture(g) = fake.calls().pop().unwrap() else {
+        panic!("no gesture")
+    };
+    let x = g.fingers[0][0].at.x;
+    for (left, width) in [(40.0, 100.0), (150.0, 100.0), (260.0, 100.0)] {
+        assert!(
+            !(left..=left + width).contains(&x),
+            "starts at {x}, on a wheel at {left}"
+        );
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn find_with_a_role_word_no_label_holds_lists_that_role() {
     let (source, _) = FakeSource::with(vec![field_tree("", false)]);
     let (d, _home) = daemon(source);

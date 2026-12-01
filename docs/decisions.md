@@ -5660,6 +5660,7 @@ So the answer is a file and line, not a component name, for every element that h
 
 **Limits.** The line is rebuilt from a dump this phone's maker could change; another phone that draws the clock without a receiver in the dump would be told its clock stays. A status bar service keeps one empty disable record (flags 0, the shell command's token) after the first `off` until the system restarts: `sysui_demo_allowed` and `mDisabled1` read as before and nothing shows. Not run again on an emulator since the change.
 
+<<<<<<< HEAD
 ## D362. A touch lands on the screen it was aimed at (2026-12-01)
 
 **Found.** On the Honor X8 (Android 13), an incoming voice call rang while `scroll down --until "Never there"` ran; the search's swipes landed on the call screen and answered it, and the call stayed open for 10 to 20 seconds. On an API 37 emulator a call is a heads-up pill over the top rows, and the app under it keeps focus (`mCallState=1`): `tap "Gestures"` opened the dialer's call UI (2 of 2), four taps of a batch hit the pill, `scroll up` expanded the notification, a timer's banner took a tap, and a search went on after the screen turned off and said `the list ended`.
@@ -5671,3 +5672,46 @@ So the answer is a file and line, not a component name, for every element that h
 **Evidence.** `crates/cli/tests/aimed.rs` (10 tests on a fake: a search over another app, over a call screen, the app's own call screen, a tap after a window event, a quiet tap's read count, a point tap on a call screen, banner taps and swipes, a tap that opens another app, keyboard, permission dialog and popup) failed 7 of 10 with the check switched off and pass; `taken::` 12 unit tests. API 37 emulator on win-pc (6 GB guests, 2026-12-01 20:00 to 21:20 UTC), `adb emu gsm call 5551234` with the testbed in front, the call never answered or declined (`mCallState=1` after every case): `tap` under the pill 10 of 10 no touch outside the app (7 refused, 3 sent after the pill had gone, each landing on the app); `tap x,y` on the pill 10 of 10 (9 then 10 refused); `batch` of four tab taps 10 of 10 (8 refused, 2 sent); `scroll up` with the pill up 10 of 10 (5 refused, 5 sent below it, one naming the call); a search with the screen turned off 3 s in 10 of 10 `the screen turned off during the search`; the full-screen call on the lock screen (`InCallActivity`) 1 of 1 refused for the tap and the scroll, the later nine runs of that script found the emulator in a different state (the testbed not in front) and sent nothing either; a 12 s timer 3 of 3 (1 refused, 2 sent after the banner went); `am crash` 2 s into a search 2 of 5 `another app took the screen (com.google.android.apps.nexuslauncher)`, 3 of 5 ended in a lost agent connection or a scroll of the launcher's own list (see Limits).
 
 **Limits.** The check reads the tree the call last read; a window that appears after that read and before the touch is seen only if its window event has arrived (not measured in milliseconds here: the pill's tests above show no touch landing on it). A pill that is gone when the tree is read is not a cover, and the tap goes to the app. The words for a call are English (`Answer`, `Decline`, a title `Incoming call`); another language still refuses, as `another app`. `wait` sends nothing and is not refused, so an app that left during `wait` ends as a timeout. A crash between calls shows on the next snapshot as it did. A search whose app crashed and whose agent connection dropped ends `device ... disconnected`. Not run on the Honor X8 or any iPhone.
+=======
+## D366. `find` matches what a `snapshot` prints from an element's value (2026-12-01)
+
+**Found.** On the test iPhone (13 Pro Max, iOS 27.0.1) `snapshot` listed `group "Page 7 of 7"` on the home screen and `find "Page 7 of 7"`, `find Page` and `find "7 of 7"` all said `no match on this screen`, while `find Dock` found its group. The page control has no label: its text is its value, which `snapshot` prints in the label's place and `find` did not search (a label, a hint and a text field's id).
+
+**Choice.** `find` also compares the query with an element's value, in any case, as it does the label.
+
+**Evidence.** `daemon::find_matches_the_text_a_snapshot_prints_from_an_elements_value` failed first (no line for `Page 7 of 7`), then passed with the other 46 `find` and `pickers::` tests. Live on the test iPhone: `find page` listed `group "Page 2 of 7"` where it found nothing before, and of 44 texts a home-screen `snapshot` printed, 41 were listed by `find` and the 3 others (the clock twice, a signal-bar value) had changed between the two reads and were found when asked again; the 35 texts of the testbed's Taps screen, 35 of 35.
+
+**Limits.** A text field's typed value is now found too, so `find Ada` lists a field that holds `Ada`. Nothing else that `snapshot` prints is left out of `find`.
+
+## D367. A picker wheel cut off by the screen's bottom is seen and dragged clear until it shows (2026-12-01)
+
+**Found.** On the test iPhone, `set "Alarm=07:30"` on the testbed's form refused with `the time wheels on screen are not an hour, a minute and the halves of the day` in 4 of 4 tries. The Alarm wheels sat under the tab bar at the end of the form, and the phone reported their frames cut at the screen's bottom, 96.8 points of 291, which `wheels` (taller than 100 points) did not count, so no wheel was found and the drag that clears wheels from under a bar never ran.
+
+**Choice.** A slider with a value that is taller than wide and more than 40 points tall counts as a wheel when its frame reaches the screen's bottom. The drag that moves wheels clear of the keyboard or a bar is repeated while each drag moves the top of the wheels, since a cut wheel shows less of itself than it has; a drag that moves nothing ends in the old refusal, `a drag did not move them clear`.
+
+**Evidence.** `pickers::time_wheels_cut_off_by_the_screens_bottom_under_a_tab_bar_are_dragged_clear_until_they_show` failed first (the select ended in an error), then passed with all 47 picker and `find` tests; its second half (a form that does not move) still ends after one drag.
+
+**Limits.** The rig's cut wheels end where the screen ends; a wheel cut by a sheet's edge in the middle of the screen is not seen. Live on the test iPhone (the build with this change, the form relaunched before each round so the wheels start under the bar): `set "Alarm=…"` landed 10 of 10 in the app's own log (7 and 3; one round between them was lost when something else brought Settings to the front), 15.7 to 27.6 s each.
+
+## D368. A scroll of a form starts beside the picker wheels it crosses (2026-12-01)
+
+**Found.** On the test iPhone `scroll down` on the testbed's form began at the middle of the screen, which is on the Birthday wheel, and turned the wheel (`~ @e194 slider "13 o'clock" → "01 o'clock"`) instead of moving the form: a scroll that said `scrolled down` and changed a value.
+
+**Choice.** The container of a scroll up or down is narrowed to the widest strip beside the picker wheels inside it; with no wheel in it, or no strip 8 points wide, it is as it was. A scroll to the left or right is not changed.
+
+**Evidence.** `daemon::a_scroll_of_a_form_starts_beside_the_picker_wheels_it_crosses` failed first (the gesture started on a wheel), then passed.
+
+**Live.** On the test iPhone, 10 `scroll down` and 10 `scroll up` on the form: every touch lifted at x=27, 0 wheel values changed, and each `scroll up` replied with the list coming back from the bottom, 10 of 10.
+
+**Limits.** A wheel as wide as the screen leaves no strip, and the scroll then starts where it did. The strip is the widest, so on a narrow form it can be near an edge.
+
+## D369. The drag that hides a keyboard starts well above it, clear of a bar that rose with it (2026-12-01)
+
+**Found.** On the test iPhone, `press hide-keyboard` on the testbed's Text tab answered `this screen kept the keyboard when it was told to hide` in 10 of 10 tries, also after the tab was given `scrollDismissesKeyboard(.immediately)`. The plan's drag began 40 points above the keyboard, where the testbed's tab bar had risen with it, and a drag that goes down on a bar moves nothing. By hand, `swipe up` from 187,350 or 187,250 (160 and 260 points above the keyboard's top) hid it 3 of 3, and from 187,470 (40 above) or 0.3 of the screen from there 0 of 2.
+
+**Choice.** The drag starts half way down the area above the keyboard and goes up 160 points (not above a tenth of the screen).
+
+**Evidence.** `map::tests::the_drag_that_hides_the_keyboard_starts_clear_of_a_tab_bar_that_rose_above_it` failed first (the start was inside the bar), then passed with the other keyboard tests. Live on the test iPhone: `press hide-keyboard` after `type` into the Plain and Multiline fields in turn, 10 of 10 hid the keyboard (`hid the keyboard via drag`, 1.9 to 2.3 s), 0 of 10 before.
+
+**Limits.** The testbed's Text tab hides its keyboard only because it asks to (`scrollDismissesKeyboard`); an app whose content does not dismiss on a drag, with no Done bar and no hide key, still answers that the keyboard stayed, and says so. The drag starts on whatever is half way up the screen: a draggable item there would be dragged.
+>>>>>>> v0.2.0

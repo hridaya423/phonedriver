@@ -354,14 +354,18 @@ fn not_picked(detail: impl Into<String>) -> Error {
 /// (`android:id/numberpicker_input`), on an iPhone the picker wheels themselves. When the element that was tapped
 /// holds wheels they are the ones meant (a form with two inline pickers); else every wheel on screen is.
 fn wheels(now: &Rendered, scope: Option<Rect>) -> Vec<&Element> {
+    let bottom = now.header.device.as_ref().map(|d| d.screen.h);
     let all: Vec<&Element> = now
         .elements
         .iter()
         .filter(|e| {
             let field = e.role == Role::TextField && id(e) == "numberpicker_input";
+            // A wheel at the end of a form shows only what the screen holds of it: 97 points of 291 on the test
+            // iPhone, under its tab bar.
+            let cut = bottom.is_some_and(|b| e.bounds.y + e.bounds.h >= b - 1.0);
             let wheel = e.role == Role::Slider
                 && e.value.is_some()
-                && e.bounds.h > 100.0
+                && (e.bounds.h > 100.0 || cut && e.bounds.h > 40.0)
                 && e.bounds.h > e.bounds.w;
             field || wheel
         })
@@ -374,6 +378,46 @@ fn wheels(now: &Rendered, scope: Option<Rect>) -> Vec<&Element> {
     let mut all = if within.is_empty() { all } else { within };
     all.sort_by(|a, b| a.bounds.x.total_cmp(&b.bounds.x));
     all
+}
+
+/// `area` narrowed to the widest strip beside the picker wheels it holds, for a scroll up or down: a finger that goes
+/// down on a wheel turns it and the form does not move. `area` comes back as it was when no wheel is in it.
+pub(super) fn beside_wheels(now: &Rendered, area: Rect, across: bool) -> Rect {
+    if across {
+        return area;
+    }
+    let mut blocked: Vec<(f32, f32)> = wheels(now, None)
+        .iter()
+        .filter(|w| {
+            w.bounds.y < area.y + area.h
+                && w.bounds.y + w.bounds.h > area.y
+                && w.bounds.x < area.x + area.w
+                && w.bounds.x + w.bounds.w > area.x
+        })
+        .map(|w| (w.bounds.x, w.bounds.x + w.bounds.w))
+        .collect();
+    if blocked.is_empty() {
+        return area;
+    }
+    blocked.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let (mut best, mut from) = ((area.x, area.x), area.x);
+    for (lo, hi) in blocked {
+        if lo - from > best.1 - best.0 {
+            best = (from, lo);
+        }
+        from = from.max(hi);
+    }
+    if area.x + area.w - from > best.1 - best.0 {
+        best = (from, area.x + area.w);
+    }
+    if best.1 - best.0 < 8.0 {
+        return area;
+    }
+    Rect {
+        x: best.0,
+        w: best.1 - best.0,
+        ..area
+    }
 }
 
 /// How far the wheels must move up for every row a step taps to be clear of the keyboard and of whatever is drawn
@@ -1369,37 +1413,50 @@ impl Actor {
             .await?;
             now = self.fresh(s).await?;
         }
-        let Some((lift, x, clear)) = wheels_covered(&now, scope) else {
-            return Ok(false);
+        let mut dragged = false;
+        let mut before = f32::MAX;
+        let top = |now: &Rendered| {
+            wheels(now, scope)
+                .iter()
+                .map(|w| w.bounds.y)
+                .fold(f32::MAX, f32::min)
         };
-        // The form moved 74 points under a drag of 84: a scroll view starts to follow the finger about 10 points in.
-        let (from, lift) = (clear - 8.0, lift + 10.0);
-        let mut path: Vec<PathPoint> = (0..=10u32)
-            .map(|i| PathPoint {
+        loop {
+            let Some((lift, x, clear)) = wheels_covered(&now, scope) else {
+                return Ok(dragged);
+            };
+            // A wheel cut off by the screen shows less of itself than it has, so one drag can leave it under the bar
+            // still (97 of 291 points showing on the test iPhone): it is dragged again while each drag moves it.
+            if dragged && top(&now) >= before - 1.0 {
+                return Err(not_picked(
+                    "the wheels are under the keyboard or a bar, and a drag did not move them clear; hide the keyboard or scroll them into view",
+                ));
+            }
+            before = top(&now);
+            // The form moved 74 points under a drag of 84: a scroll view starts to follow the finger about 10 points in.
+            let (from, lift) = (clear - 8.0, lift + 10.0);
+            let mut path: Vec<PathPoint> = (0..=10u32)
+                .map(|i| PathPoint {
+                    x,
+                    y: from - lift * i as f32 / 10.0,
+                    t_ms: 60 * i,
+                })
+                .collect();
+            path.push(PathPoint {
                 x,
-                y: from - lift * i as f32 / 10.0,
-                t_ms: 60 * i,
-            })
-            .collect();
-        path.push(PathPoint {
-            x,
-            y: from - lift,
-            t_ms: 60 * 10 + 200,
-        });
-        Box::pin(self.act_now(
-            s,
-            sub(Action::Gesture {
-                fingers: vec![path],
-            }),
-        ))
-        .await?;
-        let now = self.fresh(s).await?;
-        if wheels_covered(&now, scope).is_some() {
-            return Err(not_picked(
-                "the wheels are under the keyboard or a bar, and a drag did not move them clear; hide the keyboard or scroll them into view",
-            ));
+                y: from - lift,
+                t_ms: 60 * 10 + 200,
+            });
+            Box::pin(self.act_now(
+                s,
+                sub(Action::Gesture {
+                    fingers: vec![path],
+                }),
+            ))
+            .await?;
+            dragged = true;
+            now = self.fresh(s).await?;
         }
-        Ok(true)
     }
 
     async fn wheel_date(
