@@ -845,7 +845,7 @@ Which requests are seen: on Android, those of a web view in an app that is a deb
 
 ### The code behind an element
 
-Experimental. On a Flutter debug build, `snapshot --source` ends each element line with the file and line of the app's code that made it, and `where` gives one element's:
+Experimental. On a Flutter or React Native debug build, `snapshot --source` ends each element line with the file and line of the app's code that made it, and `where` gives one element's:
 
 ```
 $ phonedriver snapshot --source
@@ -858,14 +858,29 @@ $ phonedriver where "#b1"
 lib/main.dart:118:11  ElevatedButton (label at :121)
 ```
 
-The line is the widget the app's own code made: under a `Semantics(identifier:)`, the first widget below it; otherwise the `Text` with exactly the element's text. When the same text was made in two places, no line is shown and `where` says how many. Several elements made by one line, every row of a list, all show that line. A path is relative to the folder the command runs in when the file is under it, otherwise to the app's package (`lib/main.dart`); a widget from a package in the Pub cache is never shown. An element with no id and no text widget of its own (a slider, a tab label given as a string) has no line. In MCP it is `snapshot` with `source: true`. Without `--source` the snapshot is unchanged and nothing more is read. Decisions D332 to D335.
+The line is the widget the app's own code made: under a `Semantics(identifier:)`, the first widget below it; otherwise the `Text` with exactly the element's text. When the same text was made in two places, no line is shown and `where` says how many. Several elements made by one line, every row of a list, all show that line. A path is relative to the folder the command runs in when the file is under it, otherwise to the app's package (`lib/main.dart`); a widget from a package in the Pub cache is never shown. An element with no id and no text widget of its own (a slider, a tab label given as a string) has no line. In MCP it is `snapshot` with `source: true`. Without `--source` the snapshot is unchanged and nothing more is read. Decisions D332 to D335, D343 and D344.
 
 The line comes from the app's widget inspector, through adb to the Dart VM service the app's log names; nothing listens on your machine. A read takes about 110 ms on the API 37 emulator (`snapshot` 55 ms, `snapshot --source` 166 ms) and gives up after 5 s. The app must have started since its log was last cleared.
+
+**React Native.** Start Metro on the machine you run phonedriver on (`npx react-native start`) and run a dev build of the app that loads its script from it (`npx react-native run-android` does both the build and `adb reverse tcp:8081 tcp:8081`). On an emulator whose `10.0.2.2` does not reach Metro, run that `adb reverse` yourself and set the app's debug server host to `localhost:8081` in its dev menu's Settings. Then ask:
+
+```
+$ phonedriver snapshot --source
+app dev.phonedriver.testbed.rn (RNTestbed)
+@e1 heading "Taps"  ← testbeds/react-native/App.tsx:94
+@e2 button "PRIMARY"  ← testbeds/react-native/App.tsx:129
+…
+source: React Native dev build, 14 of 14 elements
+$ phonedriver where "#b4"
+testbeds/react-native/App.tsx:141:7  Pressable (label at :147)
+```
+
+The line is the one that wrote the tag. An element with a `testID` gets the line of the tag that carries it, where the person wrote the id; any other element gets the `Text` with exactly its text, or, when the same text was written in two places, the one whose measured bounds are where the element is. An element with neither (a `ScrollView` with no id) has no line. The read goes through React's DevTools hook in the app and Metro's `/symbolicate`, both on loopback; phonedriver opens no port. After a Fast Refresh the lines are those of the changed file as it is now. A read takes about 45 ms more than a snapshot on a short screen and about 165 ms more on a list of 35 elements, and gives up after 5 s. Seen on React Native 0.88.1 (React 19, Hermes).
 
 Other apps answer in one line, and `where` exits non-zero with it, adding the id to search the project for when the element has one:
 
 - **Flutter profile and release builds** have no widget inspector: `… as in a profile or release build. A debug build gives them (\`flutter run --debug\`)`. A profile build was seen on the emulator; a release build was not run.
-- **React Native** is not read yet: `… it is a React Native app, and phonedriver does not read React Native's yet. They exist only in a dev build that loads its script from Metro (\`npx react-native start\`), not in a bundled one`.
+- **React Native bundled and release builds**, or a dev build with no Metro: `… it is a React Native app, and no Metro answers on this machine at port 8081. A dev build gets its script from Metro (\`npx react-native start\`, then \`adb reverse tcp:8081 tcp:8081\`)`, or `… Metro at port 8081 lists no debugger target for it, as for a bundled or release build`.
 - **Android Views and Compose**: `… Android keeps no creation line for a view`; `where` adds `; search the project for its id \`compose_switch\``.
 - **iOS** gives no lines yet.
 
