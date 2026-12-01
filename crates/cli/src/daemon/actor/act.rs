@@ -1978,6 +1978,11 @@ impl Actor {
             .map_or_else(|| self.screen_rect(), |e| e.bounds);
         let area = above_keyboard(area, now.header.keyboard);
         let area = self.drag_room(area, direction, SCROLL_MARGIN).await?;
+        let area = super::pick::beside_wheels(
+            &now,
+            area,
+            matches!(direction, Direction::Left | Direction::Right),
+        );
         let holder = holder.map(|e| e.r#ref);
         let first = gesture::scroll(area, direction);
         let approved = self
