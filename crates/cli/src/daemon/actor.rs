@@ -1862,9 +1862,13 @@ fn find_app<'a>(installed: &'a [App], query: &str) -> Result<&'a App, Error> {
             .collect()
     };
     let wanted = words(query);
+    let package_shaped = query.contains('.') && !query.contains(char::is_whitespace);
     let mut close: Vec<(f32, &App)> = installed
         .iter()
         .map(|a| {
+            if package_shaped {
+                return (normalized_distance(query, &a.id.0), a);
+            }
             let shares = words(&a.name).iter().any(|w| wanted.contains(w));
             let d = normalized_distance(query, &a.name);
             (if shares { d.min(SUGGEST_WITHIN) } else { d }, a)
@@ -1872,22 +1876,23 @@ fn find_app<'a>(installed: &'a [App], query: &str) -> Result<&'a App, Error> {
         .filter(|(d, _)| *d <= SUGGEST_WITHIN)
         .collect();
     close.sort_by(|a, b| a.0.total_cmp(&b.0));
-    let installed: Vec<String> = if close.is_empty() && installed.len() <= NO_APP_LIST {
-        let mut all: Vec<&App> = installed.iter().collect();
-        all.sort_by_key(|a| (a.system, a.name.to_lowercase()));
-        let more = all.len().saturating_sub(NO_APP_SHOWN);
-        let mut names: Vec<String> = all
-            .into_iter()
-            .take(NO_APP_SHOWN)
-            .map(|a| a.name.clone())
-            .collect();
-        if more > 0 {
-            names.push(format!("and {more} more (`phonedriver apps` lists them)"));
-        }
-        names
-    } else {
-        Vec::new()
-    };
+    let installed: Vec<String> =
+        if close.is_empty() && !package_shaped && installed.len() <= NO_APP_LIST {
+            let mut all: Vec<&App> = installed.iter().collect();
+            all.sort_by_key(|a| (a.system, a.name.to_lowercase()));
+            let more = all.len().saturating_sub(NO_APP_SHOWN);
+            let mut names: Vec<String> = all
+                .into_iter()
+                .take(NO_APP_SHOWN)
+                .map(|a| a.name.clone())
+                .collect();
+            if more > 0 {
+                names.push(format!("and {more} more (`phonedriver apps` lists them)"));
+            }
+            names
+        } else {
+            Vec::new()
+        };
     Err(Error::NoApp {
         query: query.to_string(),
         similar: close

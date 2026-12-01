@@ -5608,6 +5608,49 @@ async fn launching_an_app_a_short_list_lacks_names_every_installed_app() {
     assert!(!hint.contains("com.apple"), "{hint}");
 }
 
+async fn launch_refusal(apps: &[(&str, &str)], app: &str) -> (String, String) {
+    let (source, fake) = FakeSource::with(vec![tree(&["One"])]);
+    fake.install(apps);
+    let (d, _home) = daemon(source);
+    let e = err(
+        &d,
+        "default",
+        "act",
+        act_with(json!({"kind": "launch", "app": app})),
+    )
+    .await;
+    assert_eq!(e.code, -32017, "{e:?}");
+    (
+        e.message.clone(),
+        e.data["hint"].as_str().unwrap().to_string(),
+    )
+}
+
+const GOOGLE_APPS: [(&str, &str); 3] = [
+    ("com.google.android.deskclock", "Clock"),
+    ("com.google.android.googlequicksearchbox", "Google"),
+    ("com.google.android.contacts", "Contacts"),
+];
+
+#[tokio::test(start_paused = true)]
+async fn a_package_that_is_not_installed_suggests_no_app_that_only_shares_a_word_of_it() {
+    let (message, hint) = launch_refusal(&GOOGLE_APPS, "com.google.android.nothing.here").await;
+    assert_eq!(message, "no app named \"com.google.android.nothing.here\"");
+    assert!(!hint.contains("Google"), "{hint}");
+    assert!(!hint.contains("Contacts"), "{hint}");
+    assert!(hint.contains("phonedriver apps"), "{hint}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_package_with_a_typo_suggests_the_app_whose_package_it_nearly_is() {
+    let (_, hint) = launch_refusal(&GOOGLE_APPS, "com.google.android.deskclok").await;
+    assert!(
+        hint.contains("Clock (com.google.android.deskclock)"),
+        "{hint}"
+    );
+    assert!(!hint.contains("Google"), "{hint}");
+}
+
 fn chrome_tree(page: Option<&str>) -> RawTree {
     let content = match page {
         Some(text) => format!(
