@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { JsonLd } from "@/components/Bits";
 import { PageTop } from "@/components/PageTop";
-import { page } from "@/lib/content";
+import { DOCS, page } from "@/lib/content";
 import { listLd } from "@/lib/ld";
 import { meta } from "@/lib/meta";
 
@@ -14,10 +14,13 @@ export const metadata = meta({
 
 const GROUPS: [string, string[]][] = [
   ["Start", ["install", "claude-code", "codex", "vs-code", "cursor-and-mcp-clients"]],
-  ["Connect a phone", ["android-emulator", "android-phone", "ios-simulator", "iphone"]],
+  ["Connect a phone", ["android-emulator", "android-phone", "several-agents-on-one-phone", "ios-simulator", "iphone", "iphone-from-windows"]],
   ["Put it to work", ["test-a-mobile-app", "replay-in-ci", "read-a-web-page"]],
-  ["Run it safely", ["approval-guard", "no-telemetry", "shell", "troubleshooting"]],
+  ["Run it safely", ["approval-guard", "passwords", "no-telemetry", "shell", "troubleshooting"]],
 ];
+
+const unlisted = DOCS.filter((s) => !GROUPS.some(([, slugs]) => slugs.includes(s)));
+if (unlisted.length) throw new Error(`docs index is missing ${unlisted.join(", ")}`);
 
 const COUNT = GROUPS.reduce((n, [, slugs]) => n + slugs.length, 0);
 

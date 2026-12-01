@@ -1,8 +1,8 @@
 ---
 title: phonedriver vs Argent
-seo: phonedriver vs Argent: iOS Simulator speed, tokens & tools
-updated: 2026-11-29
-meta: On simulator-use's benchmark, phonedriver read screens in 29 ms and 59 tokens vs Argent 0.33.0 at 185 ms and 622 tokens. Profiling, telemetry & license.
+seo: phonedriver vs Argent: an Argent alternative with shorter replies
+updated: 2026-11-18
+meta: On the iOS Simulator benchmark, phonedriver read screens in 29 ms and 59 tokens vs 185 ms and 622 tokens for Argent 0.33.0. Targets and license compared.
 description: Two MCP servers that let an AI agent drive the iOS Simulator and phones. On simulator-use's benchmark phonedriver read the screen in 29 ms and 59 tokens, and Argent in 185 ms and 622 tokens. Argent has profilers, a debugger, TVs and desktop apps, which phonedriver does not. What each installs and sends, and what I have not measured.
 ---
 
@@ -88,12 +88,6 @@ phonedriver has no profiler, no debugger, no network inspection, no screenshot d
 - The run used Argent 0.33.0. It may have changed since.
 
 If you maintain Argent and think it was set up wrong, open an issue and I will rerun it.
-
-:::receipts How we compared
-- **Author & disclosure:** Written by the author of phonedriver. No affiliate links or sponsorships.
-- **Versions & date:** phonedriver `0.1.5` vs. `Argent 0.33.0` (with telemetry disabled) measured 17 November 2026 on a Mac mini (Apple M4, 16 GB, iPhone 17 Simulator, iOS 26.5); README, `Telemetry.md`, and platforms docs checked 18 November 2026.
-- **Criteria & raw data:** `simulator-use`'s 5-step SwiftUI sign-in harness (not a React Native app). Full patch and raw JSON on [the benchmarks page](/benchmarks/#data) and [`docs/bench/simulator.md`]({{REPO}}/blob/main/docs/bench/simulator.md).
-:::
 
 ## Use which
 

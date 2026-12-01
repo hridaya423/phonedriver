@@ -45,6 +45,8 @@ Example: `PHONEDRIVER_ASK=send,delete`. Every category works across the same ele
 
 Plain `type` into a password field—or any field labeled like a verification/OTP code (`Verification code`, `OTP`, `验证码`, `認証コード`, `인증번호`)—is refused automatically. The error tells the agent to pass the text with `secret` (`type --secret` via stdin on the CLI), which masks the value and keeps it out of replies, logs, and traces. Clearing the field is still allowed, and `Promo code` / `Zip code` fields aren't affected. (Detection checks field words only, so an unlabeled OTP box won't trigger it.)
 
+To keep a password from the model itself, see [Passwords](/docs/passwords/).
+
 ## What you see when a tap is held
 
 In MCP clients that support elicitation (like Claude Code), a native prompt pops up showing the app, button label, and up to eight lines of nearby screen text with totals, items, or delivery addresses. Your three options:
