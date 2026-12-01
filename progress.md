@@ -6296,3 +6296,25 @@ Queue wait was 0 in every row.
 - **Heads-up** (`shade-2.jsonl`, `shade2/`): a testbed intent extra posting on an `IMPORTANCE_HIGH` channel did not show (the shade, down by itself before the tap in run 1, did not list it); left out of the branch. In run 1 the tap answered `scrolled down 1 time, then tapped @e37 "Open second"` and the app logged the click.
 - **Not mine, owned up**: `testbed-headsup.apk` and `rn.apk` were installed on emulator-5554 at 00:47 while frameworks held it (my lock had not been granted).
 
+
+### speed-android, sitting 3: D289's background gates and where the "decode to settle" time really goes (2026-12-01, 02:21 to 02:54 UTC, emulator-5562)
+
+- **Guest at rest before the sitting:** `top -b -n 1 -m 8` showed nothing over 20 %, no agent, and the launcher in front.
+- **D289 from the background** (`gateJ`, 20 per build in turn, old289 against d289): one reply per case, the same on both builds. The only late change was the clock's minute (Clock, one per build).
+
+| case | whole call, old → new | settle_ms median, old → new |
+|---|---|---|
+| Settings | 2,676 → 2,521 ms | 2,058 → 1,842 |
+| Contacts | 1,783 → 1,520 ms | 1,532 → 1,614 |
+| Clock | 2,243 → 1,348 ms | 1,685 → 1,522 |
+
+- **The 210 ms between decode and the settle was my metric's mistake.** A new throwaway log stamps each frame's sequence number at publish (`P`) and at the settle's `absorb` (`A`): `d320-logs/`. On the base stream (494 frames absorbed), publish → absorb has a median of 0.4 ms and a p90 of 0.57 ms. Publish itself (thumbnail and comparison) has a median of 2.1 ms. Sitting 2 timed the first frame after the click, while the settle's first change is a later frame.
+- **What happens instead:**
+  - 41 of the 43 published frames that carried a change of 128 pt² or more (the ripples, 509 to 10,957 pt²) were never absorbed. The next frame the settle got came 50 to 715 ms later, with an area of 0.
+  - The trace (`x2/traces.jsonl`) shows each dead tap's settle fed one frame at about 275 ms and the next at about 1,340 ms.
+  - Between them the settle was confirming its `no change` in `device.stream_current().await` (`observe.rs:207`), absorbing nothing. Its drain afterwards (`timeout(ZERO, next_signal)`) reads only the newest frame from the watch channel.
+  - A change published during that await is lost, and the await is about 840 ms of a dead tap's 1.5 s call.
+- **Offline replay** (`x_replay`, a throwaway example; dumps of 10 s of the scrolling list, 86 frames, and of 8 taps, 199 frames, at 1080×2424):
+  - win-pc, one core, Normal priority, 12 build processes running: decode median 10 to 13 ms (p90 31 to 38), publish 2.7 to 3.4 ms (p90 7.5 to 15);
+  - Mac mini: decode 0.9 to 1.4 ms (p90 2.2 to 2.6), publish 0.4 ms (p90 0.4 to 0.5).
+- The scroll dump has 86 frames in 10 s: the software encoder gives about 8.7 fps at full size.
