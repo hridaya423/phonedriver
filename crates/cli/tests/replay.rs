@@ -2121,3 +2121,230 @@ async fn a_hash_word_that_is_no_id_and_no_text_scrolls_nothing_and_names_both_re
     let (tapped, shown) = run(&home, &socket, &["tap", "Email"]).await;
     assert!(tapped, "a text still looks down the list: {shown}");
 }
+
+/// Rows 40 to 52 of a list, 50 points each from y 100, Android-shaped: `id` gives a row its resource id, and `last`
+/// labels one more row at the bottom (y 750).
+fn list_rows(id: impl Fn(u32) -> Option<String>, last: Option<&str>) -> RawTree {
+    let mut nodes = vec![
+        r#"{"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"}"#
+            .to_string(),
+    ];
+    let row = |label: &str, top: u32, id: Option<String>| {
+        let id = id.map_or(String::new(), |id| format!(r#""id":"{id}","#));
+        format!(
+            r#"{{"p":0,"w":1,"cls":"android.widget.TextView",{id}"text":"{label}","b":[0,{top},360,{}],"f":"vVe","a":["tap"]}}"#,
+            top + 50
+        )
+    };
+    for n in 40..=52 {
+        nodes.push(row(&format!("Row {n}"), 100 + (n - 40) * 50, id(n)));
+    }
+    if let Some(label) = last {
+        nodes.push(row(label, 750, None));
+    }
+    let json = format!(
+        r#"{{"windows":[{{"id":1,"type":"application","package":"com.example","bounds":[0,0,360,800]}}],"nodes":[{}]}}"#,
+        nodes.join(",")
+    );
+    RawTree::from_android_json(&json, Scale { density: 1.0 }).unwrap()
+}
+
+fn own_ids(n: u32) -> Option<String> {
+    Some(format!("com.example:id/row_{n}"))
+}
+
+/// The row the last tap landed on, from its point.
+fn tapped_row(fake: &FakeDevice) -> Option<u32> {
+    fake.calls().iter().rev().find_map(|c| match c {
+        phonedriver_core::testing::Call::Gesture(g) => {
+            let y = g.fingers[0][0].at.y;
+            (y >= 100.0).then(|| 40 + ((y - 100.0) / 50.0) as u32)
+        }
+        _ => None,
+    })
+}
+
+/// A run saved with `tap "Row 40"` on a list whose rows have ids of their own, with the row made an input.
+fn row_run(home: &tempfile::TempDir, id: Option<&str>) -> PathBuf {
+    let target = match id {
+        Some(id) => format!(r#"{{"id":"{id}","text":"Row {{{{row:40}}}}"}}"#),
+        None => r#"{"text":"Row {{row:40}}","role":null}"#.to_string(),
+    };
+    let file = home.path().join("open_row.steps");
+    std::fs::write(
+        &file,
+        format!(
+            r#"{{"method":"act","params":{{"action":{{"kind":"tap","target":{target},"count":null,"long":null}}}},"summary":"tapped @e1 \"Row 40\"","changed":false,"on":{{"app":"com.example","over":false}}}}
+"#
+        ),
+    )
+    .unwrap();
+    file
+}
+
+async fn replay_row(fake: &Arc<FakeDevice>, id: Option<&str>, row: &str) -> (bool, String) {
+    let (home, socket) = served(fake.clone()).await;
+    let file = row_run(&home, id);
+    let var = format!("row={row}");
+    run(
+        &home,
+        &socket,
+        &["replay", file.to_str().unwrap(), "--var", &var],
+    )
+    .await
+}
+
+/// Decision D324: a saved tap keeps the element's id (D244) and was found by it first, so a run whose row is an
+/// input tapped the saved row whenever it was on screen, and answered ok. A target whose text held an input is
+/// found by the filled-in text only.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_saved_tap_whose_text_holds_an_input_is_found_by_the_filled_in_text_and_not_the_saved_id()
+{
+    let fake =
+        Arc::new(FakeDevice::new(vec![list_rows(own_ids, None); 40]).lacking(Capabilities::FRAMES));
+    let (replayed, shown) = replay_row(&fake, Some("com.example:id/row_40"), "52").await;
+    assert!(replayed, "{shown}");
+    assert_eq!(tapped_row(&fake), Some(52), "{shown}");
+
+    let fake =
+        Arc::new(FakeDevice::new(vec![list_rows(own_ids, None); 40]).lacking(Capabilities::FRAMES));
+    let (replayed, shown) = replay_row(&fake, Some("com.example:id/row_40"), "40").await;
+    assert!(replayed, "the input equal to the saved value: {shown}");
+    assert_eq!(tapped_row(&fake), Some(40), "{shown}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_filled_in_text_on_screen_twice_is_ambiguous_and_one_on_no_screen_names_the_text() {
+    let fake = Arc::new(
+        FakeDevice::new(vec![list_rows(own_ids, Some("Row 52")); 40]).lacking(Capabilities::FRAMES),
+    );
+    let (replayed, shown) = replay_row(&fake, Some("com.example:id/row_40"), "52").await;
+    assert!(!replayed, "{shown}");
+    assert!(
+        shown.contains("2 elements match \"Row 52\""),
+        "the ordinary answer for two: {shown}"
+    );
+    assert_eq!(tapped_row(&fake), None, "{shown}");
+
+    let fake =
+        Arc::new(FakeDevice::new(vec![list_rows(own_ids, None); 40]).lacking(Capabilities::FRAMES));
+    let (replayed, shown) = replay_row(&fake, Some("com.example:id/row_40"), "77").await;
+    assert!(!replayed, "{shown}");
+    assert!(shown.contains("Row 77"), "{shown}");
+    assert!(
+        !shown.contains("row_40"),
+        "the text it looked for, not the id: {shown}"
+    );
+    assert_eq!(tapped_row(&fake), None, "{shown}");
+}
+
+/// On Android a list's rows usually share one resource id (`row_title`), which D244 never keeps, so such a run is
+/// saved by its text alone and was never open to the wrong row; rows with ids of their own are, as on iOS.
+#[tokio::test(flavor = "multi_thread")]
+async fn rows_that_share_an_id_are_saved_by_their_text_and_rows_with_their_own_are_found_by_the_input()
+ {
+    let shared = |_| Some("com.example:id/row_title".to_string());
+    let fake =
+        Arc::new(FakeDevice::new(vec![list_rows(shared, None); 40]).lacking(Capabilities::FRAMES));
+    let (home, socket) = served(fake.clone()).await;
+    let (read, shown) = run(&home, &socket, &["snapshot"]).await;
+    assert!(read, "{shown}");
+    let (tapped, shown) = run(&home, &socket, &["tap", "Row 40"]).await;
+    assert!(tapped, "{shown}");
+    let file = home.path().join("shared.steps");
+    let (saved, shown) = run(&home, &socket, &["save", file.to_str().unwrap()]).await;
+    assert!(saved, "{shown}");
+    let kept = std::fs::read_to_string(&file).unwrap();
+    let target = kept
+        .lines()
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .find_map(|s| s["params"]["action"].get("target").cloned())
+        .unwrap();
+    assert!(
+        target.get("id").is_none(),
+        "a shared id is not kept: {kept}"
+    );
+    let (replayed, shown) = replay_row(&fake, None, "52").await;
+    assert!(replayed, "{shown}");
+    assert_eq!(tapped_row(&fake), Some(52), "{shown}");
+
+    let fake =
+        Arc::new(FakeDevice::new(vec![list_rows(own_ids, None); 40]).lacking(Capabilities::FRAMES));
+    let (home, socket) = served(fake.clone()).await;
+    let (read, shown) = run(&home, &socket, &["snapshot"]).await;
+    assert!(read, "{shown}");
+    let (tapped, shown) = run(&home, &socket, &["tap", "Row 40"]).await;
+    assert!(tapped, "{shown}");
+    let (saved, shown) = run(&home, &socket, &["save", file.to_str().unwrap()]).await;
+    assert!(saved, "{shown}");
+    let kept = std::fs::read_to_string(&file).unwrap();
+    assert!(
+        kept.contains("com.example:id/row_40"),
+        "an id of its own is kept: {kept}"
+    );
+    let (replayed, shown) = replay_row(&fake, Some("com.example:id/row_40"), "52").await;
+    assert!(replayed, "{shown}");
+    assert_eq!(tapped_row(&fake), Some(52), "{shown}");
+}
+
+/// The text a `type` puts in is the input; the field it goes into keeps its id, so the field is found by it after
+/// its label changes.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_typed_input_leaves_the_fields_id_in_place() {
+    let field = || {
+        let json = r#"{"windows":[{"id":1,"type":"application","package":"com.example","bounds":[0,0,360,800]}],"nodes":[
+        {"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"},
+        {"p":0,"w":1,"cls":"android.widget.EditText","id":"com.example:id/note","hint":"Notiz","text":"Grace","b":[0,100,360,160],"f":"vVeEF","a":["tap","set_text"]}]}"#;
+        RawTree::from_android_json(json, Scale { density: 1.0 }).unwrap()
+    };
+    let fake = Arc::new(FakeDevice::new(vec![field(); 40]).lacking(Capabilities::FRAMES));
+    let (home, socket) = served(fake.clone()).await;
+    let file = home.path().join("note.steps");
+    std::fs::write(
+        &file,
+        r#"{"method":"act","params":{"action":{"kind":"type","into":{"id":"com.example:id/note","text":"Note"},"text":"{{msg:hello}}","append":false,"submit":false,"secret":false,"mode":null}},"summary":"typed into @e1","changed":true,"on":{"app":"com.example","over":false}}
+"#,
+    )
+    .unwrap();
+    let (replayed, shown) = run(
+        &home,
+        &socket,
+        &["replay", file.to_str().unwrap(), "--var", "msg=Grace"],
+    )
+    .await;
+    assert!(replayed, "the field found by its id: {shown}");
+    assert!(shown.contains("typed into @e"), "{shown}");
+}
+
+/// Decision D324: a saved `scroll until "Row {{row}}"` moved the list when it was saved, so it is marked as having
+/// changed the screen. Called for a row already on screen, the scroll answers "already on screen" without a gesture,
+/// and that met what the step asks; it is not a step that changed nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_scroll_until_an_input_already_on_screen_has_done_what_it_was_saved_for() {
+    let fake = Arc::new(
+        FakeDevice::new(vec![list_rows(|_| None, None); 40]).lacking(Capabilities::FRAMES),
+    );
+    let (home, socket) = served(fake.clone()).await;
+    let file = home.path().join("open_row.steps");
+    std::fs::write(
+        &file,
+        concat!(
+            r#"{"method":"act","params":{"action":{"kind":"tap","target":{"text":"Row 41","role":null},"count":null,"long":null}},"summary":"tapped @e1 \"Row 41\"","changed":false,"on":{"app":"com.example","over":false}}"#,
+            "\n",
+            r#"{"changed":true,"method":"act","on":{"app":"com.example","over":false},"params":{"action":{"direction":"down","in":null,"kind":"scroll","max":null,"until":{"role":null,"text":"Row {{row:60}}"}}},"summary":"scrolled down 4 times to @e83 \"Row 60\""}"#,
+            "\n",
+            r#"{"method":"act","params":{"action":{"kind":"tap","target":{"text":"Row {{row:60}}","role":null},"count":null,"long":null}},"summary":"tapped @e1 \"Row 60\"","changed":false,"on":{"app":"com.example","over":false}}"#,
+            "\n",
+        ),
+    )
+    .unwrap();
+    let (replayed, shown) = run(
+        &home,
+        &socket,
+        &["replay", file.to_str().unwrap(), "--var", "row=45"],
+    )
+    .await;
+    assert!(replayed, "{shown}");
+    assert!(shown.contains("2. already on screen, no scroll"), "{shown}");
+    assert_eq!(tapped_row(&fake), Some(45), "{shown}");
+}

@@ -3884,7 +3884,8 @@ impl Replay {
                 Ok(r)
                     if step["changed"] == true
                         && r["changed"] == false
-                        && step["params"]["action"]["kind"] != "set" =>
+                        && step["params"]["action"]["kind"] != "set"
+                        && step["params"]["action"]["until"].is_null() =>
                 {
                     Err(refused(
                         "it changed nothing this time; when it was saved it changed the screen",
@@ -4759,6 +4760,9 @@ pub(crate) fn show_action(result: &Value, json: bool) -> Result<String, Failure>
                     b.w.round(),
                     b.h.round()
                 ));
+            }
+            if let Some(phonedriver_core::nochange::NoChange::Behind { ms }) = r.nochange {
+                head.push_str(&format!("; {}", phonedriver_core::nochange::behind(ms)));
             }
         } else if let Some(why) = &r.nochange {
             head.push_str(&format!(" · {}", why.words(&r.summary)));
@@ -5648,6 +5652,24 @@ mod tests {
         assert!(
             shown.contains("a change inside it is not watched"),
             "{shown}"
+        );
+    }
+
+    #[test]
+    fn a_screen_that_kept_animating_while_the_video_was_behind_says_both() {
+        let mut v = action(true, "diff", "~ @e1 x → y");
+        v["settled"] = json!(false);
+        v["settle_ms"] = json!(5020);
+        v["nochange"] = json!({"reason": "behind", "ms": 1500});
+        let shown = show_action(&v, false).unwrap();
+        let head = shown.lines().next().unwrap();
+        assert!(
+            head.contains("still animating after 5020ms, read as it is now"),
+            "{head}"
+        );
+        assert!(
+            head.contains("the video was at least 1,500 ms behind the phone"),
+            "{head}"
         );
     }
 

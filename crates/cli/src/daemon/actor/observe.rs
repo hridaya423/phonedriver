@@ -205,7 +205,14 @@ impl Actor {
             {
                 confirmed = Some(det.last_significant());
                 let asked = self.now();
-                if let Some(current) = device.stream_current().await {
+                // On an emulator 8 s behind, the catch-up waited as long as the agent said the stream was behind, and
+                // a dead tap's settle ran 16.5 s against its 5 s (decision D321).
+                let left = (started + cfg.timeout).saturating_sub(asked);
+                let current = tokio::time::timeout(left, device.stream_current()).await;
+                if current.is_err() {
+                    self.behind_us = Some((self.now() - asked).as_micros() as u64);
+                }
+                if let Ok(Some(current)) = current {
                     if current.is_err() {
                         self.behind_us = Some((self.now() - asked).as_micros() as u64);
                     }
@@ -222,7 +229,8 @@ impl Actor {
                     if let Ok(Some(t)) = current
                         && self.shown_to.is_some()
                     {
-                        presented = Some((t, self.now() + PRESENTED_WAIT));
+                        presented =
+                            Some((t, (self.now() + PRESENTED_WAIT).min(started + cfg.timeout)));
                     }
                     continue;
                 }
