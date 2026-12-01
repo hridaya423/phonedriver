@@ -17,6 +17,7 @@ Kill gates from the v0.2.0 plan:
 |---|---|---|---|---|---|
 | API 37 (`Pixel_API_37`) | `1080x2424`, 420 dpi -> `102x230` (`16.19 pt²/px`) | `DisplayManager.createVirtualDisplay` | `window=1.00 transition=1.00 animator=1.00` (live-reflects `0.50` immediately) | `0.80 ms` (1,059 frames) | `582 µs` (`max 3,092 µs` cold) |
 | API 26 (`Pixel_API_26`) | `1080x1920`, 420 dpi -> `102x182` (`16.21 pt²/px`) | `SurfaceControl.createDisplay` fallback (`NoSuchMethodException`) | `window=1.00 transition=1.00 animator=1.00` | `0.81 ms` (77 frames) | `614 µs` (`max 4,157 µs` cold) |
+| Physical API 33 (Honor X8, MagicOS 7.1) | `1080x2388`, 480 dpi -> `90x198` (`16.08 pt²/px`) | `SurfaceControl.createDisplay` fallback (`NoSuchMethodException`) | `window=1.00 transition=1.00 animator=1.00` | `1.28 ms` (1,061 frames; `0.83 ms` bulk) | `1,167 µs` bulk (`4,083 µs` naive) |
 
 API note for implementation: calling `WindowManagerGlobal.getWindowManagerService()` inside `app_process` threw `InvocationTargetException` on API 37. Looking up the binder directly via `android.os.ServiceManager.getService("window")` -> `android.view.IWindowManager$Stub.asInterface(b)` -> `getAnimationScale(int)` worked on both API 26 and API 37 as `shell`, and immediately reflected `settings put global animator_duration_scale 0.5`.
 
@@ -55,4 +56,5 @@ Notes for implementation:
 - Copy `ImageReader` rows via a reusable bulk `byte[]` buffer (`buf.get(row)`) rather than per-pixel `ByteBuffer.get(off)`; that should cut the probe's `16.2%` Java loop cost several-fold.
 - Use cumulative diff from the pre-action baseline for `first_change_area` so subtle first-frame motions (like toggle OFF starting at `113 pt²`) cross `128 pt²` within 2 frames.
 - Scale `quiet` using `max(windowScale, transitionScale, animatorScale)` from `IWindowManager.getAnimationScale(0..2)` with a small floor (e.g. `50–80 ms` when scale is `0.0`) so instant-animation devices settle even faster without racing layout passes.
-- **Not tested:** physical Android phone (OEM hardware compositor and `SurfaceFlinger` virtual display limits); `FLAG_SECURE` black-frame behavior on `ImageReader` (expected to match `MediaCodec` virtual display mirroring).
+- **Physical Android verified (Honor X8, API 33, MagicOS 7.1):** `20 / 20` toggles crossed `128 pt²` on frame 1 (`p50 37.5 ms`, settle `p50 287.5 ms`, `1.28 ms` lag), bulk row copy cut ARM diff cost `3.5x` (`4,083 µs -> 1,167 µs`), and hardware `OMX.qcom.video.encoder.avc` still had `33.13 ms` avg lag (`max 76.83 ms`, `6.5–35.4%` `media.codec` CPU). Full details in `docs/spikes/physical-android-probes.md`.
+- **Not tested:** `FLAG_SECURE` black-frame behavior on `ImageReader` (expected to match `MediaCodec` virtual display mirroring).
