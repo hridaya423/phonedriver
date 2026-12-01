@@ -519,13 +519,15 @@ pub fn hide_keyboard_plan(reply: &Value, screen: Size) -> Option<HidePlan> {
             y: (t + bottom) / 2.0,
         }));
     }
+    // A tab bar rises above the keyboard with it, and a drag that goes down on the bar moves nothing (the test iPhone's
+    // testbed: from 40 points above the keyboard 0 of 10 hid it, from 160 or more above 10 of 10).
     let from = Point {
         x: screen.w / 2.0,
-        y: top - 40.0,
+        y: top / 2.0,
     };
     let to = Point {
         x: screen.w / 2.0,
-        y: (top - 160.0).max(screen.h * 0.1),
+        y: (from.y - 160.0).max(screen.h * 0.1),
     };
     Some(HidePlan::Drag(swipe(from, to, 300)))
 }
@@ -1036,6 +1038,22 @@ mod tests {
         assert_eq!(
             (kb.bounds.y, kb.bounds.h),
             (583.0 - KEYBOARD_GLASS, 874.0 - 583.0 + KEYBOARD_GLASS)
+        );
+    }
+
+    #[test]
+    fn the_drag_that_hides_the_keyboard_starts_clear_of_a_tab_bar_that_rose_above_it() {
+        let mut reply = keyboard_reply();
+        reply["nodes"].as_array_mut().unwrap().push(json!({
+            "p": 1, "cls": "XCUIElementTypeButton", "text": "Taps", "a": ["tap"],
+            "b": [0, 535, 80, 580], "f": "vVe"}));
+        let HidePlan::Drag(g) = hide_keyboard_plan(&reply, SCREEN).unwrap() else {
+            panic!("no drag")
+        };
+        let start = g.fingers[0][0].at.y;
+        assert!(
+            start < 535.0 - 40.0,
+            "starts at {start}, on or beside the bar"
         );
     }
 

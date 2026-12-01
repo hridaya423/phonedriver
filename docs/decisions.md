@@ -5659,3 +5659,45 @@ So the answer is a file and line, not a component name, for every element that h
 **Evidence.** `demo::on_a_bar_with_no_demo_clock_the_line_leaves_9_41_out_and_says_the_clock_stays` failed to compile before (`with_demo_clock_ignored`), and with it the Android unit tests `a_clock_with_no_receiver_is_told_from_one_that_has_one` and `the_clock_line_of_the_dump_does_not_count_as_a_value` pass (mini, 358 passed in `demo::`, `nochange::`, `why::`, `daemon::`). Live on the Honor X8 the dump was read in and out of demo mode and the screenshots before, on and after were looked at.
 
 **Limits.** The line is rebuilt from a dump this phone's maker could change; another phone that draws the clock without a receiver in the dump would be told its clock stays. A status bar service keeps one empty disable record (flags 0, the shell command's token) after the first `off` until the system restarts: `sysui_demo_allowed` and `mDisabled1` read as before and nothing shows. Not run again on an emulator since the change.
+
+## D366. `find` matches what a `snapshot` prints from an element's value (2026-12-01)
+
+**Found.** On the test iPhone (13 Pro Max, iOS 27.0.1) `snapshot` listed `group "Page 7 of 7"` on the home screen and `find "Page 7 of 7"`, `find Page` and `find "7 of 7"` all said `no match on this screen`, while `find Dock` found its group. The page control has no label: its text is its value, which `snapshot` prints in the label's place and `find` did not search (a label, a hint and a text field's id).
+
+**Choice.** `find` also compares the query with an element's value, in any case, as it does the label.
+
+**Evidence.** `daemon::find_matches_the_text_a_snapshot_prints_from_an_elements_value` failed first (no line for `Page 7 of 7`), then passed with the other 46 `find` and `pickers::` tests. Live on the test iPhone: `find page` listed `group "Page 2 of 7"` where it found nothing before, and of 44 texts a home-screen `snapshot` printed, 41 were listed by `find` and the 3 others (the clock twice, a signal-bar value) had changed between the two reads and were found when asked again; the 35 texts of the testbed's Taps screen, 35 of 35.
+
+**Limits.** A text field's typed value is now found too, so `find Ada` lists a field that holds `Ada`. Nothing else that `snapshot` prints is left out of `find`.
+
+## D367. A picker wheel cut off by the screen's bottom is seen and dragged clear until it shows (2026-12-01)
+
+**Found.** On the test iPhone, `set "Alarm=07:30"` on the testbed's form refused with `the time wheels on screen are not an hour, a minute and the halves of the day` in 4 of 4 tries. The Alarm wheels sat under the tab bar at the end of the form, and the phone reported their frames cut at the screen's bottom, 96.8 points of 291, which `wheels` (taller than 100 points) did not count, so no wheel was found and the drag that clears wheels from under a bar never ran.
+
+**Choice.** A slider with a value that is taller than wide and more than 40 points tall counts as a wheel when its frame reaches the screen's bottom. The drag that moves wheels clear of the keyboard or a bar is repeated while each drag moves the top of the wheels, since a cut wheel shows less of itself than it has; a drag that moves nothing ends in the old refusal, `a drag did not move them clear`.
+
+**Evidence.** `pickers::time_wheels_cut_off_by_the_screens_bottom_under_a_tab_bar_are_dragged_clear_until_they_show` failed first (the select ended in an error), then passed with all 47 picker and `find` tests; its second half (a form that does not move) still ends after one drag.
+
+**Limits.** The rig's cut wheels end where the screen ends; a wheel cut by a sheet's edge in the middle of the screen is not seen. Live on the test iPhone (the build with this change, the form relaunched before each round so the wheels start under the bar): `set "Alarm=…"` landed 10 of 10 in the app's own log (7 and 3; one round between them was lost when something else brought Settings to the front), 15.7 to 27.6 s each.
+
+## D368. A scroll of a form starts beside the picker wheels it crosses (2026-12-01)
+
+**Found.** On the test iPhone `scroll down` on the testbed's form began at the middle of the screen, which is on the Birthday wheel, and turned the wheel (`~ @e194 slider "13 o'clock" → "01 o'clock"`) instead of moving the form: a scroll that said `scrolled down` and changed a value.
+
+**Choice.** The container of a scroll up or down is narrowed to the widest strip beside the picker wheels inside it; with no wheel in it, or no strip 8 points wide, it is as it was. A scroll to the left or right is not changed.
+
+**Evidence.** `daemon::a_scroll_of_a_form_starts_beside_the_picker_wheels_it_crosses` failed first (the gesture started on a wheel), then passed.
+
+**Live.** On the test iPhone, 10 `scroll down` and 10 `scroll up` on the form: every touch lifted at x=27, 0 wheel values changed, and each `scroll up` replied with the list coming back from the bottom, 10 of 10.
+
+**Limits.** A wheel as wide as the screen leaves no strip, and the scroll then starts where it did. The strip is the widest, so on a narrow form it can be near an edge.
+
+## D369. The drag that hides a keyboard starts well above it, clear of a bar that rose with it (2026-12-01)
+
+**Found.** On the test iPhone, `press hide-keyboard` on the testbed's Text tab answered `this screen kept the keyboard when it was told to hide` in 10 of 10 tries, also after the tab was given `scrollDismissesKeyboard(.immediately)`. The plan's drag began 40 points above the keyboard, where the testbed's tab bar had risen with it, and a drag that goes down on a bar moves nothing. By hand, `swipe up` from 187,350 or 187,250 (160 and 260 points above the keyboard's top) hid it 3 of 3, and from 187,470 (40 above) or 0.3 of the screen from there 0 of 2.
+
+**Choice.** The drag starts half way down the area above the keyboard and goes up 160 points (not above a tenth of the screen).
+
+**Evidence.** `map::tests::the_drag_that_hides_the_keyboard_starts_clear_of_a_tab_bar_that_rose_above_it` failed first (the start was inside the bar), then passed with the other keyboard tests. Live on the test iPhone: `press hide-keyboard` after `type` into the Plain and Multiline fields in turn, 10 of 10 hid the keyboard (`hid the keyboard via drag`, 1.9 to 2.3 s), 0 of 10 before.
+
+**Limits.** The testbed's Text tab hides its keyboard only because it asks to (`scrollDismissesKeyboard`); an app whose content does not dismiss on a drag, with no Done bar and no hide key, still answers that the keyboard stayed, and says so. The drag starts on whatever is half way up the screen: a draggable item there would be dragged.
