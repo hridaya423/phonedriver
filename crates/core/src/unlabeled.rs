@@ -8,8 +8,8 @@ fn blank(text: Option<&str>) -> bool {
     text.is_none_or(|t| t.trim().is_empty())
 }
 
-/// A labeled control or a line of text no taller than this says what its frame looks like; a taller one is a canvas, a
-/// map or a card whose label names it without describing it.
+/// A labeled control no taller than this says what its frame looks like; a taller one is a canvas, a map or a card
+/// whose label names it without describing it. A text element of any height is its words, so a paragraph is explained.
 pub const EXPLAINS_HEIGHT: f32 = 80.0;
 /// Points on each side of an element's edge that its frame explains: its border, its shadow, a separator. A Material
 /// button draws its background 6 points inside its bounds, and a detail sample is 4 points.
@@ -25,7 +25,7 @@ impl Rendered {
             .iter()
             .filter(|e| {
                 self.listed(e)
-                    && e.bounds.h <= EXPLAINS_HEIGHT
+                    && (e.bounds.h <= EXPLAINS_HEIGHT || e.role == Role::Text)
                     && !matches!(
                         e.role,
                         Role::Image | Role::WebView | Role::List | Role::Other
@@ -161,6 +161,26 @@ mod tests {
         {"p":-1,"w":1,"cls":"android.widget.ImageButton","desc":"Share","b":[60,0,108,48],"f":"vVe","a":["tap"]},
         {"p":-1,"w":1,"cls":"android.widget.ImageButton","b":[120,0,168,48],"f":"vVe","a":["long_tap"]},
         {"p":-1,"w":1,"cls":"android.widget.ImageView","b":[180,0,228,48],"f":"vVe"}"#;
+
+    #[test]
+    fn a_paragraph_of_text_taller_than_a_line_is_explained_by_its_words() {
+        let r = screen(
+            r#"{"p":-1,"w":1,"cls":"android.widget.TextView","text":"A paragraph of several lines that a web page gives as one text element, in full.","b":[40,300,372,396],"f":"vVe"},
+            {"p":-1,"w":1,"cls":"android.widget.Button","desc":"Photo card","b":[40,420,372,516],"f":"vVe","a":["tap"]}"#,
+        );
+        let inside = |y: f32| {
+            r.explained().iter().any(|e| {
+                e.contains(crate::geometry::Rect {
+                    x: 100.0,
+                    y,
+                    w: 10.0,
+                    h: 10.0,
+                })
+            })
+        };
+        assert!(inside(340.0), "{:?}", r.explained());
+        assert!(!inside(460.0), "{:?}", r.explained());
+    }
 
     #[test]
     fn a_control_that_takes_a_tap_or_a_long_press_and_has_no_text_is_unlabeled() {

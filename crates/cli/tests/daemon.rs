@@ -2262,6 +2262,25 @@ async fn type_into_a_field_with_text_replaces_it_and_append_keeps_it() {
     assert_eq!(fake.calls()[1], Call::Text(TextInput::Paste("cd".into())));
 }
 
+#[tokio::test(start_paused = true)]
+async fn an_append_into_a_field_taps_at_the_end_of_its_text_so_the_caret_is_there() {
+    let (source, fake) = FakeSource::with(vec![
+        field_tree("ab", false),
+        field_tree("ab", false),
+        field_tree("abcd", false),
+    ]);
+    let (d, _home) = daemon(source);
+    ok(&d, "default", "snapshot", json!({})).await;
+    let mut p = type_params("cd", false);
+    p["action"]["append"] = json!(true);
+    ok(&d, "default", "act", p).await;
+    let Some(Call::Gesture(g)) = fake.calls().into_iter().next() else {
+        panic!("{:?}", fake.calls());
+    };
+    let at = g.fingers[0][0].at;
+    assert!(at.x > 300.0, "{at:?}");
+}
+
 /// Settings' search field on the test iPhone (13 Pro Max, iOS 27.0.1) draws a Dictate button 17 points wide at its
 /// right edge. The tap that puts the caret at the end before the old text is deleted landed on it, dictation started,
 /// and the paste after it did not land; a tap 4 points left of the drawn button started it too.
