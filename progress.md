@@ -6102,3 +6102,39 @@ Throwaway build `d320x.exe`: a detached worktree in the scratchpad, never commit
 - **`scroll down` on the native list, base, 20 calls** (load 3.6 to 7.5, the same unhealthy guest): 7 said `still animating`; median 4,019 ms, p90 13,047.
 - **5562's System UI stopped responding** during the baseline (`mCurrentFocus=… Application Not Responding: com.android.systemui`), and the notification shade had been pulled down over the testbed. Restarted with `pdv2 emu restart` at 00:41 (log: `C:/pd-v2/emu-crash/emulator-5562-20261201-004124.logcat`), booted in 168 s. The first baseline row is from that unhealthy guest.
 - Machine manners: unlocked at 00:53:59, with no process of mine on win-pc and no agent on the guest. The sitting ran 34 minutes.
+
+### speed-android, D320 step 1, sitting 2 (2026-12-01, 01:44 to 02:19 UTC, emulator-5562, healthy; 19 build processes on win-pc)
+
+The host's decode thread now logs each frame (`PD_X_DECODE_LOG`): its pts, the wall time after decode, its wait in the queue and its decode time. The click-to-daemon time is split as: encoder out, link (the agent's write to the host's read), queue, decode, and from decode to the settle being fed. Log: `d320-sitting2.log`.
+
+| variant (20 taps, load 1.6 to 3.4) | click → encoder out | link | decode | click → decoded | click → settle fed | settle got a changed frame | dead button said `changed` | tap call |
+|---|---|---|---|---|---|---|---|---|
+| base 1080×2424 | 132 (p90 174) | 90 | 5.0 | 226 | 437 (p90 479) | 13 of 20 | 3 of 20 | 1,741 |
+| `max_size` 1280 | 67 | 82 | 1.1 | 147 | 246 (p90 304) | 20 | 0 | 1,352 |
+| `max_size` 800 | 68 | 83 | 0.5 | 153 | 225 (p90 290) | 20 | 0 | 1,386 |
+| `max-fps-to-encoder` 15 | 125 | 84 | 4.6 | 209 | 328 (p90 433) | 17 | 0 | 1,484 |
+| 2 Mbit/s | 121 | 83 | 4.4 | 201 | 440 (p90 452) | 14 | 1 of 20 | 1,781 |
+| relay capped at 30 fps | 150 | 85 | 5.3 | 240 | 453 (p90 480) | 10 | 1 of 20 | 1,546 |
+
+Queue wait was 0 in every row.
+
+- **`scroll down` on the native list, 20 each:** `still animating` 0 of 20 on base (median 984 ms), `size1280` (873) and `size800` (816).
+- **CPU, last sample of `top -b -n 3 -d 2`:**
+
+| row | surfaceflinger | media.swcodec | agent | frames out |
+|---|---|---|---|---|
+| loop, no daemon | 32.5 % | 0 | — | — |
+| loop, base | 75 % | 141 % | 15.5 % | 10.4 fps |
+| loop, 1280 | 77 % | 111 % | 20 % | 14.7 fps |
+| loop, 800 | 83 % | 93 % | 24.5 % | 19.4 fps |
+| loop, relay 15 | 75.5 % | 104 % | 25 % | 5.8 fps |
+| loop, max-fps 15 | 79.5 % | 123 % | 15.5 % | 6.6 fps |
+| scroll, 1280 | 62.5 % | 103 % | 21.5 % | 23 fps |
+| scroll, 800 | 68 % | 85 % | 21.5 % | 28 fps |
+| scroll, relay 15 | 59.5 % | 73.5 % | 19 % | 11.2 fps |
+| scroll, max-fps 15 | 56 % | 133 % | 17.5 % | 12.3 fps |
+
+  `media.swcodec` holds about one core whatever the size or the frame rate, and is at 0 on a still screen.
+- **Flutter cold ×3, 20 s apart:** with no daemon, swcodec 0 % and `dumpsys window` at most 157 ms. With the daemon, swcodec 23 to 50 % and at most 156 ms. Load stayed under 3. The guest stayed up.
+- **`kill -9` of the agent on the moving loop screen:** codecs 2 → 0, SurfaceFlinger displays 2 → 1 and swcodec → 0 % within 5 s, still so at 15 and 30 s.
+- Unlocked at 02:19:26, with nothing of mine left. The sitting ran 34 minutes.
