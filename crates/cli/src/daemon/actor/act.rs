@@ -180,19 +180,17 @@ impl Actor {
             Some(last) => saved.differs(last),
             None => saved.differs(&self.fresh(s).await?),
         };
-        if differs.is_none()
-            && self.asks_front_each_touch()
-            && let Some(was) = &saved.app
-            && let Some(front) = self.device()?.foreground().await?
-            && front.0 != *was
-        {
-            differs = Some(format!("{} is in front", front.0));
+        if differs.is_none() {
+            differs = self.another_app_in_front(saved).await?;
         }
         let started = Instant::now();
         while differs.is_some() && started.elapsed() < SCREEN_KIND_WAIT {
             tokio::time::sleep(TREE_STEP).await;
             let tree = self.device()?.tree().await?;
             differs = saved.differs(&self.build(s, &tree, None));
+            if differs.is_none() {
+                differs = self.another_app_in_front(saved).await?;
+            }
         }
         let Some(differs) = differs else {
             return Ok(());
@@ -201,6 +199,21 @@ impl Actor {
         Err(Error::Refused {
             detail: format!("this step was saved on {was}, and {differs}; nothing was touched"),
         })
+    }
+
+    async fn another_app_in_front(&self, saved: &OnScreen) -> Result<Option<String>, Error> {
+        if !self.asks_front_each_touch() {
+            return Ok(None);
+        }
+        let Some(was) = &saved.app else {
+            return Ok(None);
+        };
+        Ok(self
+            .device()?
+            .foreground()
+            .await?
+            .filter(|front| front.0 != *was)
+            .map(|front| format!("{} is in front", front.0)))
     }
 
     pub(super) async fn act(
