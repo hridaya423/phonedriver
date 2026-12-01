@@ -207,6 +207,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             case "carousel": screen = Ambient.carousel(this); break;
             case "shimmer": screen = Ambient.shimmer(this); break;
             case "skeleton": screen = Ambient.skeleton(this); break;
+            case "sheets": screen = Ambient.sheets(this); break;
             case "net": screen = Net.screen(this); break;
             case "nochange": screen = NoChange.screen(this); break;
             case "compose": screen = ComposeScreen.create(this); break;
