@@ -342,7 +342,7 @@ fn lost(message: String) -> RpcError {
         -32603,
         message,
         json!({"hint": format!(
-            "{} says why the daemon stopped; the next command starts a new one",
+            "{} says why the daemon stopped; the next command starts a new one. The call may have acted before it stopped: run `phonedriver snapshot` before you repeat it",
             log_path().display()
         )}),
     )
@@ -536,6 +536,10 @@ mod tests {
         assert!(e.message.contains("closed the connection"), "{}", e.message);
         let hint = e.data["hint"].as_str().unwrap();
         assert!(hint.contains("daemon.log"), "{hint}");
+        assert!(
+            hint.contains("phonedriver snapshot") && hint.contains("may have acted"),
+            "{hint}"
+        );
     }
 
     #[tokio::test]
