@@ -92,6 +92,8 @@ mod rig;
 mod scenes;
 #[path = "scenes_mcp.rs"]
 mod scenes_mcp;
+#[path = "support/scratch.rs"]
+mod scratch;
 #[path = "secret_property.rs"]
 mod secret_property;
 #[path = "set.rs"]

@@ -21,6 +21,19 @@ impl Row {
     }
 }
 
+impl Row {
+    /// The same place and the same words, the digits aside.
+    fn alike(&self, other: &Row) -> bool {
+        let words = |t: &str| t.replace(|c: char| c.is_ascii_digit(), "#");
+        self.text.contains(|c: char| c.is_ascii_digit())
+            && words(&self.text) == words(&other.text)
+            && match (self.at, other.at) {
+                (Some(a), Some(b)) => a == b,
+                _ => true,
+            }
+    }
+}
+
 /// The rows the list `holder` shows now, in order. A list whose only child is a plain wrapper is read through it.
 pub fn rows(now: &Rendered, holder: usize) -> Vec<Row> {
     let mut list = holder;
@@ -53,6 +66,23 @@ fn text(now: &Rendered, i: usize) -> String {
     out
 }
 
+/// Whether `kept` and `page` are the same rows. One row of three or more may read differently by its digits only,
+/// as a clock row does while the list scrolls (About's uptime, `1:02:15` and then `1:02:16`, listed every row of the
+/// overlap twice); a list of `Row 1, Row 2` against `Row 4, Row 5` differs in every row and is not the same.
+fn lines_up(kept: &[Row], page: &[Row]) -> bool {
+    let mut changed = 0;
+    for (a, b) in kept.iter().zip(page) {
+        if a.same(b) {
+            continue;
+        }
+        if !a.alike(b) {
+            return false;
+        }
+        changed += 1;
+    }
+    changed == 0 || (changed == 1 && kept.len() >= 3)
+}
+
 /// How many leading rows of a new page may be cut-off copies of rows already taken.
 const CUT_ROWS: usize = 2;
 
@@ -68,12 +98,9 @@ pub fn merge(all: &mut Vec<Row>, page: Vec<Row>, forward: bool) -> usize {
         page.reverse();
     }
     let overlap = |kept: &[Row], skip: usize| {
-        (1..=kept.len().min(page.len() - skip)).rev().find(|&k| {
-            kept[kept.len() - k..]
-                .iter()
-                .zip(&page[skip..skip + k])
-                .all(|(a, b)| a.same(b))
-        })
+        (1..=kept.len().min(page.len() - skip))
+            .rev()
+            .find(|&k| lines_up(&kept[kept.len() - k..], &page[skip..skip + k]))
     };
     let best = (0..=1usize.min(all.len()))
         .flat_map(|cut| (0..page.len().min(CUT_ROWS + 1)).map(move |skip| (cut, skip)))
@@ -154,6 +181,39 @@ mod tests {
         let above = page(&["", "Display", "Storage 51% used", "Battery"]);
         assert_eq!(merge(&mut all, above, false), 2);
         assert_eq!(texts(&all)[..2], ["", "Display"]);
+    }
+
+    /// F10 follow-up: About's uptime row read `1:02:15` and then `1:02:16` in the rows two pages share, and every row
+    /// the pages shared was listed twice.
+    #[test]
+    fn a_row_that_changes_by_its_digits_while_the_list_scrolls_is_still_the_same_row() {
+        let mut all = page(&["Basic info", "Model", "Uptime", "1:02:15", "Send feedback"]);
+        let next = page(&[
+            "Model",
+            "Uptime",
+            "1:02:16",
+            "Send feedback",
+            "Build number",
+        ]);
+        assert_eq!(merge(&mut all, next, true), 1);
+        assert_eq!(
+            texts(&all),
+            [
+                "Basic info",
+                "Model",
+                "Uptime",
+                "1:02:15",
+                "Send feedback",
+                "Build number"
+            ]
+        );
+    }
+
+    #[test]
+    fn rows_that_all_differ_by_digits_are_not_one_overlap() {
+        let mut all = page(&["Row 1", "Row 2", "Row 3"]);
+        assert_eq!(merge(&mut all, page(&["Row 4", "Row 5", "Row 6"]), true), 3);
+        assert_eq!(all.len(), 6);
     }
 
     #[test]
