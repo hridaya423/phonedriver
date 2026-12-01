@@ -226,6 +226,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             case "peer": screen = Peer.screen(this); break;
             case "nochange": screen = NoChange.screen(this); break;
             case "compose": screen = ComposeScreen.create(this); break;
+            case "composeview": screen = ComposeScreen.sight(this); break;
             case "layout": screen = getLayoutInflater().inflate(R.layout.sight_views, null); break;
             case "latefocus": screen = Screens.lateFocus(this); break;
             case "pickers": screen = Pickers.screen(this); break;
