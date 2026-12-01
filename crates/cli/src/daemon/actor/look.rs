@@ -397,6 +397,7 @@ impl Actor {
                 query,
                 similar,
                 mut scrolls,
+                above,
                 screen,
                 ..
             }) => {
@@ -407,6 +408,7 @@ impl Actor {
                     scrolls,
                     looked: looked.into(),
                     stayed,
+                    above,
                     screen,
                 })
             }

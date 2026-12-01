@@ -440,7 +440,7 @@ pub enum Error {
         /// The screen as it is now, against the one the session last saw, when the reply carries it (issue #37):
         /// empty when nothing differs.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        screen: Option<String>,
+        screen: Option<Box<str>>,
     },
     #[error("{}", not_found(query))]
     NotFound {
@@ -457,9 +457,13 @@ pub enum Error {
         /// The look could not tell how far it had scrolled, so the screen is where it stopped.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         stayed: bool,
+        /// Something on the screen scrolls up. A `tap` does not look there, since a drag that reaches the top pulls
+        /// to refresh (decision D140); the hint names the `scroll` that does.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        above: bool,
         /// As `StaleRef::screen`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        screen: Option<String>,
+        screen: Option<Box<str>>,
     },
     #[error("unknown key \"{key}\"")]
     UnknownKey { key: String, valid: Vec<String> },
@@ -510,7 +514,7 @@ pub enum Error {
         #[serde(rename = "ref")]
         r#ref: Ref,
     },
-    #[error("{} is not supported on this device: {reason}", op.name())]
+    #[error("{}", unsupported(op, reason))]
     Unsupported { op: Op, reason: &'static str },
     #[error("the screen was still changing after {waited_ms} ms")]
     NotSettled {
@@ -595,6 +599,9 @@ fn no_device(
             ),
         };
     };
+    if !off.is_empty() {
+        return format!("device \"{requested}\" is off");
+    }
     let unasked: String = unasked
         .iter()
         .map(|why| format!("; could not ask: {why}"))
@@ -625,6 +632,23 @@ pub fn can_be_started(off: &[DeviceSummary]) -> String {
 }
 
 /// `#share` is both an id and a text (decision D244), so a miss names both readings (D259).
+fn unsupported(op: &Op, reason: &str) -> String {
+    if reason.starts_with("this screen kept the keyboard") {
+        return format!("press hide-keyboard did not close the keyboard: {reason}");
+    }
+    format!("{} is not supported on this device: {reason}", op.name())
+}
+
+fn above_hint(query: &str, above: &bool) -> String {
+    match above {
+        false => String::new(),
+        true => format!(
+            " It may be above: `phonedriver scroll up --until {}` looks there.",
+            crate::render::quote(query)
+        ),
+    }
+}
+
 fn not_found(query: &str) -> String {
     match query
         .strip_prefix('#')
@@ -711,6 +735,13 @@ impl Error {
     /// The next thing to do, starting with a verb.
     pub fn hint(&self) -> String {
         match self {
+            Error::NoDevice {
+                requested: Some(requested),
+                off,
+                ..
+            } if !off.is_empty() => format!(
+                "Start it with `phonedriver boot {requested}`, then run the command again."
+            ),
             Error::NoDevice { off, .. } if !off.is_empty() => {
                 "Start one with `phonedriver boot <name>`.".into()
             }
@@ -735,6 +766,9 @@ impl Error {
                     .collect();
                 format!("Pass `--device <id>` with one of: {}.", named.join(", "))
             }
+            Error::DeviceGone { id } if id.to_string().starts_with("sim:") => format!(
+                "The Simulator was shut down or is restarting: `phonedriver boot {id}` starts it, then run the command again."
+            ),
             Error::DeviceGone { .. } => {
                 "Reconnect the device, then run `phonedriver devices`.".into()
             }
@@ -797,6 +831,7 @@ impl Error {
                 scrolls,
                 looked,
                 stayed,
+                above,
                 ..
             } if !looked.is_empty() => {
                 let next = if !similar.is_empty() {
@@ -826,7 +861,7 @@ impl Error {
                 for o in off {
                     said = format!("{said} Did not drag {}.", &o[4..]);
                 }
-                format!("{}{next}", said.trim_start())
+                format!("{}{next}{}", said.trim_start(), above_hint(query, above))
             }
             Error::NotFound { similar, .. } if !similar.is_empty() => {
                 format!("Use one of these instead: {}", similar.join("; "))
@@ -835,6 +870,7 @@ impl Error {
                 query,
                 scrolls,
                 screen,
+                above,
                 ..
             } if !scrolls.is_empty() => {
                 let ways: Vec<String> = scrolls
@@ -842,8 +878,9 @@ impl Error {
                     .map(|way| format!("`phonedriver scroll {way} --until {}`", crate::render::quote(query)))
                     .collect();
                 format!(
-                    "It may be off screen: {} drags until it shows.{}",
+                    "It may be off screen: {} drags until it shows.{}{}",
                     ways.join(" or "),
+                    above_hint(query, above),
                     if screen.is_some() {
                         ""
                     } else {
@@ -852,13 +889,21 @@ impl Error {
                 )
             }
             Error::NotFound {
+                query,
                 screen: Some(screen),
+                above,
                 ..
-            } if screen.is_empty() => "The screen is as you last saw it, and nothing on it matches.".into(),
+            } if screen.is_empty() => format!(
+                "The screen is as you last saw it, and nothing on it matches.{}",
+                above_hint(query, above)
+            ),
             Error::NotFound {
                 screen: Some(_), ..
             } => "Use what the screen below shows.".into(),
-            Error::NotFound { .. } => "Run `phonedriver snapshot` to see what is on screen.".into(),
+            Error::NotFound { query, above, .. } => format!(
+                "Run `phonedriver snapshot` to see what is on screen.{}",
+                above_hint(query, above)
+            ),
             Error::UnknownKey { valid, .. } => {
                 format!("Use one of these keys: {}.", valid.join("; "))
             }
@@ -962,6 +1007,7 @@ impl Error {
             Error::Transport { .. } => "Run `phonedriver doctor` to check the connection.".into(),
             Error::Refused { detail } if detail.contains(ALREADY_SET) => "Check what the message names before you run the command again: the writes it lists as already set were made, the rest were not.".into(),
             Error::Refused { detail } if detail.starts_with(NOT_PUT_BACK) => "Run `phonedriver demo off` again: what was there before stays written down until each value is back.".into(),
+            Error::Refused { detail } if detail.starts_with("no source line for") => "Nothing was changed, and asking again gives the same answer: only a Flutter debug build on Android gives lines of code, and `snapshot` and `tap` work on this screen as they are.".into(),
             Error::Refused { .. } => "Check what the message names and run the command again; nothing was changed.".into(),
         }
     }
@@ -1137,6 +1183,7 @@ mod tests {
                 scrolls: vec![],
                 looked: Box::default(),
                 stayed: false,
+                above: false,
                 screen: None,
             },
             Error::Ambiguous {
@@ -1397,6 +1444,76 @@ mod tests {
         assert_eq!(v["data"]["action"]["kind"], json!("approve_system_prompt"));
         assert_eq!(v["data"]["action"]["text"], json!("Use Face ID?"));
         assert!(v["message"].as_str().unwrap().contains("Use Face ID?"));
+    }
+
+    #[test]
+    fn a_keyboard_that_stayed_up_is_not_called_an_unsupported_key() {
+        let e = Error::Unsupported {
+            op: Op::Key,
+            reason: "this screen kept the keyboard when it was told to hide",
+        };
+        assert!(
+            e.to_string()
+                .starts_with("press hide-keyboard did not close the keyboard"),
+            "{e}"
+        );
+        let e = Error::Unsupported {
+            op: Op::Key,
+            reason: "no such key",
+        };
+        assert_eq!(
+            e.to_string(),
+            "key is not supported on this device: no such key"
+        );
+    }
+
+    #[test]
+    fn a_refused_where_says_asking_again_gives_the_same_answer() {
+        let e = Error::Refused {
+            detail: "no source line for @e5 button \"Taps\": this device gives no source lines"
+                .into(),
+        };
+        assert!(
+            e.hint().contains("asking again gives the same answer"),
+            "{}",
+            e.hint()
+        );
+    }
+
+    #[test]
+    fn a_simulator_that_disconnected_is_told_to_boot_not_to_reconnect() {
+        let e = Error::DeviceGone {
+            id: "sim:B3FA".into(),
+        };
+        assert!(
+            e.hint().contains("`phonedriver boot sim:B3FA`"),
+            "{}",
+            e.hint()
+        );
+        let e = Error::DeviceGone {
+            id: "android:emulator-5554".into(),
+        };
+        assert!(e.hint().starts_with("Reconnect"), "{}", e.hint());
+    }
+
+    #[test]
+    fn a_device_asked_for_that_is_off_says_it_is_off_and_how_to_start_it() {
+        let off = DeviceSummary {
+            id: "sim:B3FA".into(),
+            model: "iPhone 17 Pro".into(),
+            os: "iOS 26.5".into(),
+        };
+        let e = Error::NoDevice {
+            requested: Some("sim:B3FA".into()),
+            connected: vec![],
+            unasked: vec![],
+            off: vec![off],
+        };
+        assert_eq!(e.to_string(), "device \"sim:B3FA\" is off");
+        assert_eq!(
+            e.hint(),
+            "Start it with `phonedriver boot sim:B3FA`, then run the command again."
+        );
     }
 
     #[test]

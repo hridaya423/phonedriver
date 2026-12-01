@@ -95,6 +95,31 @@ fn control_within(now: &Rendered, row: &Element) -> Option<Element> {
     (inner.role == Role::Button && inner.children.is_empty()).then(|| inner.clone())
 }
 
+/// The label of a button that says `value` and sits edge to edge with another button of its height: a segment.
+fn segment_named(now: &Rendered, value: &str) -> Option<String> {
+    let value = value.trim().to_lowercase();
+    let buttons: Vec<&Element> = now
+        .elements
+        .iter()
+        .filter(|e| e.role == Role::Button && e.children.is_empty())
+        .collect();
+    let touching = |a: &Element, b: &Element| {
+        (a.bounds.y - b.bounds.y).abs() < 2.0
+            && (a.bounds.h - b.bounds.h).abs() < 2.0
+            && ((a.bounds.x + a.bounds.w - b.bounds.x).abs() < 2.0
+                || (b.bounds.x + b.bounds.w - a.bounds.x).abs() < 2.0)
+    };
+    buttons
+        .iter()
+        .find(|c| {
+            c.label
+                .as_deref()
+                .is_some_and(|l| l.trim().to_lowercase() == value)
+                && buttons.iter().any(|b| b.r#ref != c.r#ref && touching(c, b))
+        })
+        .and_then(|c| c.label.clone())
+}
+
 /// The control a label that takes no touch stands for: a switch on its row, a slider or a dropdown right under it,
 /// as React Native and Flutter forms put a `Text` beside a control with no name of its own. It is where `check` reads a
 /// label's value (D113, D279).
@@ -189,9 +214,18 @@ impl Actor {
                 }
                 Err(e @ Error::DeviceGone { .. }) => return Err(e),
                 Err(e) => {
+                    let mut error = e.to_rpc();
+                    if matches!(e, Error::NotFound { .. })
+                        && let Ok(now) = self.set_read(s).await
+                        && let Some(segment) = segment_named(&now, &f.value)
+                    {
+                        error["data"]["hint"] = json!(format!(
+                            "A segmented control has no name of its own, so set its segment: \"{segment}=on\"."
+                        ));
+                    }
                     stopped = Some(StepFailure {
                         step: i + 1,
-                        error: e.to_rpc(),
+                        error,
                         set: Some(SetStop {
                             done: done.clone(),
                             field: name(&f.field),

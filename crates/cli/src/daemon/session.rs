@@ -644,6 +644,7 @@ fn not_found(now: &Rendered, text: &str) -> Error {
         scrolls,
         looked: Box::default(),
         stayed: false,
+        above: further(now, Actions::SCROLL_UP, |_| true).is_some(),
         screen: None,
     }
 }
@@ -1112,6 +1113,27 @@ mod tests {
         assert!(
             similar.iter().any(|l| l.contains("Settings")),
             "{similar:?}"
+        );
+    }
+
+    #[test]
+    fn a_list_scrolled_to_its_end_says_the_text_may_be_above() {
+        let json = r#"{"windows":[{"id":1,"type":"application","package":"com.example","bounds":[0,0,360,800]}],"nodes":[
+            {"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"},
+            {"p":0,"w":1,"cls":"android.widget.ListView","b":[0,0,360,700],"f":"vVe","a":["scroll_up"]},
+            {"p":1,"w":1,"cls":"android.widget.Button","text":"Zebra","b":[0,100,360,160],"f":"vVe","a":["tap"]}]}"#;
+        let tree = RawTree::from_android_json(json, Scale { density: 1.0 }).unwrap();
+        let nodes = prune(&tree);
+        let refs = RefTable::default().assign(&tree, &nodes);
+        let now = Rendered::build(nodes, &refs, Header::default());
+        let Err(err) = Session::default().resolve(&text("General"), &now) else {
+            panic!("found")
+        };
+        assert!(
+            err.hint()
+                .contains("`phonedriver scroll up --until \"General\"`"),
+            "{}",
+            err.hint()
         );
     }
 

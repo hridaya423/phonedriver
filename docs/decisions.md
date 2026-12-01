@@ -5522,3 +5522,10 @@ Each of these is out of the first round of scenes (D340), with what it would tak
 
 **Limits.** A session that never saw the field empty (a fresh daemon on a form that already holds text, with no saved id) gets the refusal with the id, not a match. Run on Android with Flutter only.
 
+## D354. A wait ends when its client goes away; a call that queued says so (2026-12-01)
+
+**Decision.** The daemon's connection reads the socket while a call runs. When the client closes it, a `wait` is dropped at once (the actor stops it through its closed reply channel); every other call is awaited to its end, as before, so a tap, `set`, `batch` or replay that has begun is never cut in half. A job records when it was queued; one that waited `QUEUE_NOTICE` (2 s) or more ends its summary `· waited N s for the <wait|action|batch|snapshot|call> before it on this device` and says the same as progress.
+
+**Why.** A hunt on an iOS 26.5 Simulator: Ctrl-C of `wait --timeout 15000` and `--timeout 30000` left the actor in the wait, and the next call took 13.7 s and 28.9 s with no word why. Dropping an action would leave a finger down or a form half set, and the approval guard's "ask, then tap" must not be cut between the answer and the tap, so only a call that sends nothing to the device is cancelled.
+
+**Limits.** The notice names the call that ran just before, not every call in the queue. A `scroll --until`, a `launch` or a `wait human` waiting for a person is not dropped (`wait human` is a `wait`, and is). Tested on a fake device and on one iOS Simulator; Android shares the code and was not run here.

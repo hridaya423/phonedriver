@@ -1003,7 +1003,13 @@ impl Daemon {
                             })
                             .collect(),
                         unasked: vec![],
-                        off: vec![],
+                        off: self
+                            .source
+                            .off()
+                            .await
+                            .into_iter()
+                            .filter(|d| named(r, &d.id, &d.model))
+                            .collect(),
                     })
                 }
             },
@@ -1151,6 +1157,7 @@ impl Daemon {
                 call,
                 tell: progress::sink(),
                 reply,
+                queued: tokio::time::Instant::now(),
             })
             .await
             .map_err(|_| gone())?;
@@ -1323,9 +1330,14 @@ impl Daemon {
         let mut watching: Option<watch::Watching> = None;
         let mut video: Option<(mpsc::Receiver<Value>, AbortOnDrop)> = None;
         let mut took: Vec<(String, String)> = Vec::new();
+        let mut queued: Option<String> = None;
+        let mut hung_up = false;
         loop {
+            if hung_up {
+                break;
+            }
             let line = tokio::select! {
-                line = lines.next_line() => match line {
+                line = async { match queued.take() { Some(line) => Ok(Some(line)), None => lines.next_line().await } } => match line {
                     Ok(Some(line)) => line,
                     _ => break,
                 },
@@ -1404,6 +1416,18 @@ impl Daemon {
                     let result = loop {
                         tokio::select! {
                             result = &mut call => break result,
+                            line = lines.next_line(), if queued.is_none() => match line {
+                                Ok(Some(line)) => queued = Some(line),
+                                _ => {
+                                    hung_up = true;
+                                    if req.method != "wait" {
+                                        break call.await;
+                                    }
+                                    break Err(RpcError::from(Error::Refused {
+                                        detail: "the client went away".into(),
+                                    }));
+                                }
+                            },
                             Some(message) = said.recv() => {
                                 if watched {
                                     let mut told = json!(message);
