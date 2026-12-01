@@ -227,6 +227,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             case "net": screen = Net.screen(this); break;
             case "qr": screen = Qr.screen(this); break;
             case "scan": screen = Scan.screen(this); break;
+            case "map": screen = MapScreen.screen(this); break;
             case "peer": screen = Peer.screen(this); break;
             case "nochange": screen = NoChange.screen(this); break;
             case "compose": screen = ComposeScreen.create(this); break;

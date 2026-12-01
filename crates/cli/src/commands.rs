@@ -146,6 +146,7 @@ const UNUSED_GLOBALS: &[(&str, &[&str])] = &[
     ("clipboard", &["no_settle", "timeout", "expect_change"]),
     ("files", &["no_settle", "timeout", "expect_change"]),
     ("camera", &["no_settle", "timeout", "expect_change"]),
+    ("location", &["no_settle", "timeout", "expect_change"]),
     ("release", &["no_settle", "timeout", "expect_change"]),
     (
         "resume",
@@ -735,6 +736,18 @@ pub(crate) enum Verb {
         /// For `show`: use a screenshot of this device (an id or a name), not a file.
         #[arg(long)]
         from: Option<String>,
+    },
+    /// Put a device somewhere (an Android emulator or phone, an iOS Simulator): `location 37.7749,-122.4194`;
+    /// `location walk route.gpx` or `location walk "37.77,-122.41;37.78,-122.40"` walks the places in order, a place
+    /// each second, at `--speed` meters a second (default 5), and ends when the walk does; `location clear` lets the
+    /// device find its own place again. An app sees it with the location permission the app already has. The
+    /// device stays there until `clear`. An iPhone is not built.
+    Location {
+        /// `latitude,longitude`; `walk` and then a GPX file or places joined by `;`; or `clear`.
+        args: Vec<String>,
+        /// For `walk`: meters a second.
+        #[arg(long)]
+        speed: Option<f64>,
     },
     /// Print the device's networks: which are up and by what (Wi-Fi, cellular, VPN), the default one, the app and
     /// user ids a VPN carries, DNS, and always-on VPN state (Android).
@@ -1948,6 +1961,33 @@ async fn execute_verb(
                 }
             };
             let r = client.call("camera", with(params)).await?;
+            if g.json {
+                return Ok(r.to_string());
+            }
+            Ok(format!("ok {}", r["summary"].as_str().unwrap_or_default()))
+        }
+        Verb::Location { args, speed } => {
+            let params = match args.as_slice() {
+                [clear] if clear == "clear" && speed.is_none() => json!({"clear": true}),
+                [walk, route] if walk == "walk" => {
+                    let text = if std::path::Path::new(route).is_file() {
+                        std::fs::read_to_string(route)
+                            .map_err(|e| Failure::Local(format!("cannot read {route}: {e}")))?
+                    } else if route.to_ascii_lowercase().ends_with(".gpx") {
+                        return Err(Failure::Local(format!("{route} is not a file here")));
+                    } else {
+                        route.clone()
+                    };
+                    json!({"route": text, "speed": speed})
+                }
+                [at] if speed.is_none() => json!({"at": at}),
+                _ => {
+                    return Err(Failure::Local(
+                        "location takes `latitude,longitude`, `walk` and a GPX file or places joined by `;` (with `--speed`), or `clear`".into(),
+                    ));
+                }
+            };
+            let r = client.call("location", with(params)).await?;
             if g.json {
                 return Ok(r.to_string());
             }
@@ -3928,6 +3968,20 @@ impl Replay {
                 }
             }
             "shell" => format!("shell {}", params["command"].as_str().unwrap_or_default()),
+            "location" => match (params["at"].as_str(), params["route"].as_str()) {
+                (Some(at), _) => format!("location {at}"),
+                (None, Some(route)) => format!(
+                    "location walk {}",
+                    route
+                        .lines()
+                        .next()
+                        .unwrap_or_default()
+                        .chars()
+                        .take(40)
+                        .collect::<String>()
+                ),
+                _ => "location clear".into(),
+            },
             "camera" => match (
                 params["qr"].as_str(),
                 params["from"].as_str().or(params["from_device"].as_str()),
@@ -4155,9 +4209,10 @@ impl Replay {
                             .unwrap_or_default()
                     )))
                 }
-                (None, Some(method @ ("wait" | "check" | "shell" | "setting" | "app"))) => {
-                    client.call(method, with(own_params(&step["params"]))).await
-                }
+                (
+                    None,
+                    Some(method @ ("wait" | "check" | "shell" | "setting" | "app" | "location")),
+                ) => client.call(method, with(own_params(&step["params"]))).await,
                 (None, Some("camera")) => {
                     let mut params = own_params(&step["params"]);
                     let from = params

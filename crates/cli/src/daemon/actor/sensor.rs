@@ -1,11 +1,12 @@
-//! `camera`: what an Android emulator's camera shows (decision D480).
+//! `camera`: what an Android emulator's camera shows (decision D480), and `location`: where a device is (D485).
 
 use base64::Engine;
 use phonedriver_core::device::ShellRequest;
+use phonedriver_core::sensor::{self, Fix, SensorOp};
 
 use super::*;
 use crate::camera;
-use crate::wire::CameraParams;
+use crate::wire::{CameraParams, LocationParams};
 
 const BOOT_ID: &str = "cat /proc/sys/kernel/random/boot_id";
 
@@ -106,6 +107,68 @@ impl Actor {
         }))
     }
 }
+
+impl Actor {
+    pub(super) async fn location(
+        &mut self,
+        s: &mut Session,
+        p: LocationParams,
+    ) -> Result<Value, Error> {
+        let refused = |detail: String| Error::Refused { detail };
+        let device = self.device()?;
+        let asked = [p.at.is_some(), p.route.is_some(), p.clear];
+        if asked.iter().filter(|a| **a).count() != 1 {
+            return Err(refused(
+                "location takes one of `at` (latitude,longitude), `route` (places joined by `;`, or a GPX file's text) or `clear`".into(),
+            ));
+        }
+        if p.clear {
+            device.sensor(SensorOp::LocationClear).await?;
+            s.journal
+                .push(journal::call("location", json!({"clear": true})));
+            return Ok(json!({"summary": "location is the device's own again"}));
+        }
+        if let Some(at) = p.at {
+            let fix = Fix::parse(&at).map_err(refused)?;
+            device.sensor(SensorOp::Location(fix)).await?;
+            s.journal.push(journal::call("location", json!({"at": at})));
+            return Ok(json!({
+                "summary": format!("location {} · undo with `location clear`", fix.show()),
+                "at": {"lat": fix.lat, "lon": fix.lon},
+            }));
+        }
+        let route = p.route.unwrap_or_default();
+        let places = sensor::route(&route).map_err(refused)?;
+        let speed = p.speed.unwrap_or(WALK_SPEED);
+        let (stops, meters) = sensor::walk(&places, speed).map_err(refused)?;
+        let started = tokio::time::Instant::now();
+        for stop in &stops {
+            tokio::time::sleep_until(started + stop.at).await;
+            device.sensor(SensorOp::Location(stop.fix)).await?;
+        }
+        let end = places[places.len() - 1];
+        let took = started.elapsed().as_secs();
+        let mut step = json!({"route": route});
+        if p.speed.is_some() {
+            step["speed"] = json!(speed);
+        }
+        s.journal.push(journal::call("location", step));
+        Ok(json!({
+            "summary": format!(
+                "walked {} places, {meters:.0} m in {took} s at {speed} m/s · now at {} · undo with `location clear`",
+                places.len(),
+                end.show()
+            ),
+            "at": {"lat": end.lat, "lon": end.lon},
+            "meters": meters,
+            "seconds": took,
+        }))
+    }
+}
+
+/// How fast a walk goes when it is not told: a brisk bicycle, so that a test route of a few hundred meters takes a
+/// minute and not ten.
+const WALK_SPEED: f64 = 5.0;
 
 /// The start of a text, for a reply: a QR code's text may be a token.
 fn brief(text: &str) -> String {

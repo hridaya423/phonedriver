@@ -34,6 +34,7 @@ pub enum Call {
     Revoke(AppId, Vec<String>),
     Push(AppId, String),
     Setting(SettingOp),
+    Sensor(crate::sensor::SensorOp),
     /// A file written to this path, with its size.
     FilePush(String, usize),
     FilePull(String),
@@ -1217,6 +1218,10 @@ impl Device for FakeDevice {
             now: Self::FILES_NOW,
             files,
         })
+    }
+
+    async fn sensor(&self, op: crate::sensor::SensorOp) -> Result<()> {
+        self.record(Call::Sensor(op))
     }
 
     async fn setting(&self, op: SettingOp) -> Result<SettingReply> {

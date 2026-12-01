@@ -1579,6 +1579,25 @@ impl Device for IosDevice {
         Ok(vec![AppId(id)])
     }
 
+    async fn sensor(&self, op: phonedriver_core::sensor::SensorOp) -> Result<()> {
+        use phonedriver_core::sensor::SensorOp;
+        if !matches!(self.host, Host::Simulator) {
+            return Err(Error::Unsupported {
+                op: Op::Sensor,
+                reason: "an iPhone or iPad's place is set through Xcode's own tools, which phonedriver does not drive: not built for a device yet. Use a Simulator or an Android device",
+            });
+        }
+        match op {
+            SensorOp::Location(fix) => {
+                let at = format!("{},{}", fix.lat, fix.lon);
+                simctl(&["location", &self.udid, "set", &at])
+                    .await
+                    .map(drop)
+            }
+            SensorOp::LocationClear => simctl(&["location", &self.udid, "clear"]).await.map(drop),
+        }
+    }
+
     async fn shell(&self, req: &ShellRequest) -> Result<ShellReply> {
         if !matches!(self.host, Host::Simulator) {
             return Err(Error::Unsupported {

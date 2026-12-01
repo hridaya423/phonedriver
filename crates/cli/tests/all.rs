@@ -62,6 +62,8 @@ mod init;
 mod lanes;
 #[path = "live.rs"]
 mod live;
+#[path = "location.rs"]
+mod location;
 #[path = "logs.rs"]
 mod logs;
 #[path = "mcp.rs"]

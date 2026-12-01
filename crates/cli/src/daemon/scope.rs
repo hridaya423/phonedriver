@@ -468,6 +468,13 @@ impl Device for ScopedDevice {
         self.inner.app_op(op, app).await
     }
 
+    async fn sensor(&self, _op: phonedriver_core::sensor::SensorOp) -> Result<()> {
+        Err(refused(format!(
+            "`location` is refused under an app scope: a device's place and network are not one app's. To use it, stop the daemon (`phonedriver daemon stop`) and start it without PHONEDRIVER_APP_SCOPE. {}",
+            self.lift()
+        )))
+    }
+
     async fn shell(&self, _req: &ShellRequest) -> Result<ShellReply> {
         Err(refused(format!(
             "`shell` is refused under an app scope: a command such as `am start`, `input` or `content query` goes around every other rule of it. To use it, stop the daemon (`phonedriver daemon stop`) and start it without PHONEDRIVER_APP_SCOPE. {}",

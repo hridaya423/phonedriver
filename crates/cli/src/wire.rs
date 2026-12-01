@@ -758,6 +758,17 @@ pub struct CameraParams {
     pub from: Option<String>,
 }
 
+/// Where the device is (decision D485): `at` a place (`37.77,-122.41`), `route` places joined by `;` or the text of a
+/// GPX file to walk at `speed` meters a second, or `clear` to let the device find its own place again.
+#[derive(Debug, Default, Deserialize)]
+pub struct LocationParams {
+    pub at: Option<String>,
+    pub route: Option<String>,
+    pub speed: Option<f64>,
+    #[serde(default)]
+    pub clear: bool,
+}
+
 /// One file to or from the device, or what is there (`docs/protocol.md`, `files`): `push` names a file in `folder`,
 /// `pull` a path under the device's Download, Pictures or DCIM, `list` one of those folders or a folder under one,
 /// and a call with none of them lists all three. `folder` is the one folder the person allowed, from the client's

@@ -221,6 +221,7 @@ pub enum Call {
     Logs(LogsParams),
     Network,
     Camera(crate::wire::CameraParams),
+    Location(crate::wire::LocationParams),
     Page(PageParams),
     Record(RecordParams),
     Demo(crate::wire::DemoParams),
@@ -1427,6 +1428,7 @@ impl Actor {
             Call::Logs(p) => self.logs(s, p).await?,
             Call::Network => to_value(self.device()?.network().await?),
             Call::Camera(p) => self.camera(s, p).await?,
+            Call::Location(p) => self.location(s, p).await?,
             Call::Notifications(p) => self.notifications(p).await?,
             Call::Files(p) => {
                 let done = self.files(s, p).await?;
@@ -1469,6 +1471,7 @@ fn acts(call: &Call) -> bool {
             | Call::Files(_)
             | Call::Checkpoint(_)
             | Call::Camera(_)
+            | Call::Location(_)
     )
 }
 

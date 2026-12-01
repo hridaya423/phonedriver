@@ -24,6 +24,7 @@ pub mod refs;
 pub mod render;
 pub mod requests;
 pub mod scope;
+pub mod sensor;
 pub mod settings;
 pub mod settle;
 pub mod sight;

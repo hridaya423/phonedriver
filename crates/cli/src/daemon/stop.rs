@@ -478,6 +478,10 @@ impl Device for Stoppable {
         self.gate()?;
         self.inner.app_data_restore(app, from).await
     }
+    async fn sensor(&self, op: phonedriver_core::sensor::SensorOp) -> Result<()> {
+        self.gate()?;
+        self.inner.sensor(op).await
+    }
     async fn shell(&self, req: &ShellRequest) -> Result<ShellReply> {
         self.gate()?;
         self.inner.shell(req).await
