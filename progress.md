@@ -7005,3 +7005,10 @@ Binary: a debug build of 038612bf from the Mac mini on the MacBook; testbeds nat
 - **Live** (emulator-5558 and emulator-5554, API 37, 6 GB; airplane mode on 5558 turned off for the sitting and back on at its end): see D362 Evidence for each count; the call was never answered or declined (`mCallState=1` after each case).
 - **Not done**: the Honor X8 counts, D361 (the half sheet), event lateness in milliseconds, `wait` naming a crashed app.
 
+## 2026-12-01: site pages and facts for AI answers
+
+- **Measured** (clean contexts, search on): 1 of 36 answers to category questions named phonedriver; 0 of 24 to questions in buyers' plain words; 12 of 12 asked by name described it correctly apart from third-party tool counts and prices. Not tested: ChatGPT, Gemini, Perplexity, Copilot.
+- **Added**: `docs/iphone-from-windows`, `docs/several-agents-on-one-phone`, `docs/passwords`, `compare/mobile-mcp-alternatives`. The docs index lists every page and the build fails when one is missing.
+- **Fixed**: the home page counted 17 MCP tools, 0.1.8 has 19; the emulator page named only adb as a need; `npx` users were told to run a bare `phonedriver`; `test-a-mobile-app` said replay pauses at a secret, which disagreed with `replay-in-ci`.
+- **Proof** (win-pc): `pnpm build` exit 0, `tsc --noEmit` passed, the rendered home page reads `19 tools`. `check.mjs` on that output, run on macOS: `problems 0`. On Windows it reports 10 false problems for the 404 pages, because it compares `/` paths with `\` ones.
+- **Not done**: the docs commands were not run on a device; the effect on answers is unmeasured.
