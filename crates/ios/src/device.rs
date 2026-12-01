@@ -1557,9 +1557,10 @@ impl Device for IosDevice {
         self.simulator_only()?;
         let app = path.to_string_lossy().into_owned();
         if !path.is_dir() || path.extension().is_none_or(|e| e != "app") {
-            return Err(Error::Unsupported {
-                op: Op::App,
-                reason: "the Simulator installs an .app folder",
+            return Err(Error::Refused {
+                detail: format!(
+                    "`{app}` is not an .app folder, which is what the Simulator installs (an .ipa is not)"
+                ),
             });
         }
         simctl(&["install", &self.udid, &app]).await?;

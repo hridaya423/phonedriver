@@ -741,9 +741,10 @@ pub fn privacy_service(name: &str) -> Result<&'static str> {
         .iter()
         .copied()
         .find(|s| *s == name)
-        .ok_or(Error::Unsupported {
-            op: Op::Launch,
-            reason: "the Simulator can grant all, calendar, contacts, contacts-limited, location, location-always, photos, photos-add, media-library, microphone, motion, reminders and siri; notifications and the camera cannot be pre-granted",
+        .ok_or_else(|| Error::Refused {
+            detail: format!(
+                "\"{name}\" is not a permission the Simulator can grant: it grants all, calendar, contacts, contacts-limited, location, location-always, photos, photos-add, media-library, microphone, motion, reminders and siri; notifications and the camera cannot be pre-granted"
+            ),
         })
 }
 
@@ -852,6 +853,13 @@ mod tests {
         );
         assert!(privacy_service("notifications").is_err());
         assert!(privacy_service("camera").is_err());
+    }
+
+    #[test]
+    fn a_permission_the_simulator_cannot_grant_is_named_and_not_blamed_on_launch() {
+        let why = privacy_service("flarble").unwrap_err().to_string();
+        assert!(why.contains("\"flarble\" is not a permission"), "{why}");
+        assert!(!why.contains("not supported"), "{why}");
     }
 
     use super::*;
