@@ -1597,6 +1597,7 @@ impl Actor {
                         still_changing,
                         elapsed: self.now() - late_from + first,
                     };
+                    self.late_content = true;
                     let r = self.report(s, st, probe, summary, None, None, None).await?;
                     return self.explain(s, landed(r), at, target).await;
                 }

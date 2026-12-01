@@ -144,6 +144,11 @@ const LATE_PROMPT_WAIT: Duration = Duration::from_secs(1);
 /// How long a reply waits for a tree that lists elements. A read right after an app starts can list none (observed
 /// on the first launch after a daemon restart: a header and no lines), and the reply must carry the screen.
 const CONTENT_WAIT: Duration = Duration::from_secs(2);
+/// How long the tree must hold still before a reply lists content that arrived late, and how long the reply waits for
+/// that: the app's first frames of a sheet can come, then none for longer than the settle's quiet while it builds the
+/// rest, and the title is in the tree before the button (D361).
+const CONTENT_HELD: Duration = Duration::from_millis(400);
+const CONTENT_HELD_CAP: Duration = Duration::from_millis(1500);
 /// How long a reply waits for a web view's page to reach the tree, on a device whose pages lag their web views
 /// (`Device::web_page_lags`). The runner's first read after the testbed's web tab opened held the web view with
 /// nothing readable in it, and the page 675 ms later (iOS 26.5 Simulator, D277).
@@ -351,6 +356,7 @@ pub fn spawn(
         action_began: None,
         drew: false,
         untouched: Vec::new(),
+        late_content: false,
         unobserved: None,
         cold_until: None,
         warm: None,
@@ -566,6 +572,8 @@ struct Actor {
     drew: bool,
     /// The summaries of the taps in a row, on a Simulator, after which nothing was drawn (D246).
     untouched: Vec<String>,
+    /// The next reply is of content that arrived after the first window, and is read once the tree has held still.
+    late_content: bool,
     /// When an action was last delivered without waiting for its effects.
     unobserved: Option<Duration>,
     /// Until when the app a launch started may still be too busy to react within the usual first-change window.

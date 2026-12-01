@@ -420,6 +420,93 @@ async fn on_android_a_sheet_that_rises_a_second_after_the_press_is_in_the_reply(
     );
 }
 
+/// A sheet that hitches while it rises: the app's first frames of it come, then nothing for longer than the settle's
+/// quiet while the app builds the rest, and the title is in the tree long before the button (D361).
+fn sheet_that_hitches(fake: &Arc<FakeDevice>, hitch_ms: u64) {
+    let title = node(
+        "android.widget.TextView",
+        "Delayed sheet",
+        [0, 700, 360, 740],
+        "vVe",
+        false,
+        9,
+    );
+    let button = node(
+        "android.widget.Button",
+        "Close sheet",
+        [0, 740, 360, 790],
+        "vVe",
+        true,
+        10,
+    );
+    draws(fake, 30, press(DEAD), None);
+    draws(
+        fake,
+        1000,
+        vec![
+            vec![(ELSEWHERE, 140)],
+            vec![(ELSEWHERE, 160)],
+            vec![(ELSEWHERE, 180)],
+        ],
+        Some(screen(std::slice::from_ref(&title), None)),
+    );
+    draws(
+        fake,
+        1000 + hitch_ms,
+        vec![
+            vec![(ELSEWHERE, 120)],
+            vec![(ELSEWHERE, 160)],
+            vec![(ELSEWHERE, 180)],
+        ],
+        Some(screen(&[title, button], None)),
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn on_android_a_sheet_that_hitches_while_it_rises_is_listed_whole() {
+    let (d, fake, _home) = setup_on(screen(&[], None), EMULATOR.into());
+    started(&d, &fake).await;
+    sheet_that_hitches(&fake, 400);
+    let r = tap(&d, json!({"text": "Dead"})).await;
+    let text = r["observation"]["text"].as_str().unwrap();
+    assert!(
+        text.contains("Delayed sheet") && text.contains("Close sheet"),
+        "{r}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn on_android_a_screen_that_keeps_changing_without_frames_says_it_is_still_animating() {
+    let (d, fake, _home) = setup_on(screen(&[], None), EMULATOR.into());
+    started(&d, &fake).await;
+    draws(&fake, 30, press(DEAD), None);
+    for i in 0..30u64 {
+        let moving = node(
+            "android.widget.TextView",
+            "Delayed sheet",
+            [0, 700 + i as i32, 360, 740 + i as i32],
+            "vVe",
+            false,
+            9,
+        );
+        let frames = if i == 0 {
+            vec![vec![(ELSEWHERE, 120)], vec![(ELSEWHERE, 180)]]
+        } else {
+            vec![]
+        };
+        draws(&fake, 1000 + i * 100, frames, Some(screen(&[moving], None)));
+    }
+    let r = tap(&d, json!({"text": "Dead"})).await;
+    assert!(
+        r["observation"]["text"]
+            .as_str()
+            .unwrap()
+            .contains("Delayed sheet"),
+        "{r}"
+    );
+    assert_eq!(r["settled"], false, "{r}");
+}
+
 #[tokio::test(start_paused = true)]
 async fn on_android_a_control_that_draws_no_press_waits_for_its_late_sheet() {
     let (d, fake, _home) = setup_on(screen(&[], None), EMULATOR.into());
