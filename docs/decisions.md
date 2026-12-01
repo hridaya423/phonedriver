@@ -5744,3 +5744,63 @@ So the answer is a file and line, not a component name, for every element that h
 
 **Limits.** Why the keyboard was below the screen after the field took focus is not known (a Simulator that shows no software keyboard for a field, as with a connected hardware keyboard, would do it); the reply is true either way. The simio route's keys-as-keyboard (`simtree`) was not changed: keys below the edge hand the read to the runner, which is where this was seen. The phone's 2 of 14 failures that D369's amendment attributes to a grown multiline field may be this state too; a recount on the phone with this change would say.
 
+## D371. An empty secret is refused, and a blank file name is not a name for `save` (2026-12-01)
+
+**Found.** On the test iPhone, `printf '' | phonedriver type --secret --into Password` answered `ok typed into @e38 · verified` and typed nothing, which a caller who forgot to set `PHONEDRIVER_SECRET` reads as a password entered. `phonedriver save "   "` wrote a file whose name was three spaces and emptied the session's steps.
+
+**Choice.** A secret of no characters (after the one trailing newline is stripped) is refused before any connection: `the secret is empty: stdin gave nothing and PHONEDRIVER_SECRET is not set; nothing was typed`. A `save` whose file name is blank is refused: `save needs a file name and this one is blank; nothing was saved`, and the session keeps its steps. `save ""` was already refused by the argument parser.
+
+**Evidence.** `commands::tests::an_empty_secret_is_refused_and_a_blank_file_name_is_not_a_name`. Live: both replies above on the test iPhone. A `--secret` typed three times and replayed six times left the secret in no reply, no `why` page, no steps file and nothing under the scratch home (a grep of every file, 0 hits); `replay` with the variable unset stops at the step with `PHONEDRIVER_SECRET_1 is not set`.
+
+**Limits.** A secret that is only spaces is a secret and is typed. A person who wants a field emptied uses `clear`.
+
+## D372. A daemon lost in the middle of a call says the call may have acted (2026-12-01)
+
+**Found.** With the daemon killed 0.7 s and 1.2 s into `tap "#taps.b6"` on the test iPhone, the reply was `the daemon closed the connection` with a hint to read `daemon.log`, and the Testbed's log showed the tap had landed both times (killed at 0.2 s it had not). A caller that repeats the tap taps twice.
+
+**Choice.** The hint adds: `The call may have acted before it stopped: run `phonedriver snapshot` before you repeat it`. The next call starts a new daemon and answered in 0.7 to 0.9 s (5.0 s the first time after a kill).
+
+**Evidence.** `client::tests::a_daemon_that_goes_away_mid_call_says_where_its_log_is` (now also asserts the snapshot advice). Live: 2 kills between calls, 3 mid-tap, 1 mid-`wait`; all recovered on the next call, and `daemon stop` ended the one iOS runner a killed daemon left behind.
+
+**Limits.** The reply cannot say whether the call acted; only the screen can.
+
+## D373. `clear` works on a phone, which cannot set a field's value (2026-12-01)
+
+**Found.** `phonedriver clear Plain` on the test iPhone's runner tier answered `text is not supported on this device: this device cannot set field values` with a hint that offered `--mode paste` or `keys`, neither of which empties a field, on every try (more than five).
+
+**Choice.** On a device without `TEXT_SET` a clear is the replacing `type` with no text: tap the end of the field's text, then one backspace for each character it holds. The reply says `cleared @e2`, as the set path does.
+
+**Evidence.** `daemon::clear_on_a_device_that_cannot_set_values_taps_the_field_and_backspaces_what_it_holds` (a fake without `TEXT_SET`). Live on the test iPhone: `clear Plain` on the runner tier answered `ok cleared @e37 · verified` (1 of 1), and on the no-install tier it did in 5 of 5.
+
+**Limits.** A field that rewrites what it holds on each key (a masked or formatted field) may not empty; the reply then says `not verified`, as it does for a `type`.
+
+## D374. A keyboard the runner stops listing is waited for (2026-12-01)
+
+**Found.** On the test iPhone the runner's tree listed no keyboard for up to a second after a `type` into a focused field while the keyboard was up (a screenshot showed it): 11 of 20 reads after `type` into Plain and 11 of 20 into Multiline. Two things followed. `press hide-keyboard` answered `keyboard already hidden` and left it up (4 of 6). A `tap "Alarm"` on a form row under the keyboard saw no keyboard to move, touched the row's middle, which was the keyboard, and the Testbed took it for a tap on its tab bar (`tab busy`), while the reply said `tapped @e105 "Alarm"`.
+
+**Choice.** When the tree lists no keyboard but a focused text field, and (for a tap or any read) the screen the session last saw had a keyboard, the read is repeated every 100 ms for up to 1.5 s until a keyboard shows. `hide-keyboard` does the same on a focused field. With no focused field, or no keyboard seen before, nothing waits.
+
+**Evidence.** `daemon::press_hide_keyboard_gives_a_focused_field_a_moment_to_show_a_keyboard_the_tree_does_not_list_yet` and `daemon::a_tap_waits_for_a_keyboard_the_tree_stopped_listing_while_a_field_is_still_focused`. Live on the test iPhone (build with D359 and D357 from `v4/hunt-ios` 541e9a13): `press hide-keyboard` after `type` into Plain 20 of 20 and into Multiline 20 of 20, each checked by the tab bar's frame going back to the screen's bottom, not by the tree; 0 keyboard frames below the screen's edge in 40 `snapshot --json`; the tap on the covered row 8 of 8 with no tab event in the app's log (before: 1 of 1 a stray touch).
+
+**Limits.** Plain took 2.3 s a press (the drag), Multiline 0.4 s. A phone with a hardware keyboard and a focused field, after a software keyboard was seen, waits 1.5 s once per read. The Testbed's form still cannot hide its keyboard by a drag (D369 limit).
+
+## D375. A phone's refused recording, demo and fork say what to use instead (2026-12-01)
+
+**Found.** On the test iPhone `record start` and `demo on` answered with a reason and the hint `Run phonedriver doctor to see what this device supports`, which names no way forward (and a plain `doctor` is what an agent must not run beside other phones). `fork` named the device and why it cannot be forked but not what to do.
+
+**Choice.** `record` says `Use phonedriver screenshot for a still of the screen, or record on a device that can (phonedriver devices lists them)`, `demo` says `Use an iOS Simulator or an Android device to dress a status bar; nothing was changed on this one`, and `fork` ends with `phonedriver boot starts a Simulator, and phonedriver fork copies that one`. `checkpoint` and `where` were already specific.
+
+**Evidence.** `error::tests::a_recording_or_a_demo_a_phone_cannot_do_says_what_to_use_instead_of_doctor`; the replies on the test iPhone.
+
+**Limits.** `start` was not run on the phone: it runs the checks of `doctor` for every device and writes agent configurations.
+
+## D376. A finger that holds before the lift creeps, on the no-install tier (2026-12-01)
+
+**Found.** On the test iPhone's no-install tier one `scroll down` of the Testbed's list moved 23 to 24 rows (about 1,300 points) for a 488-point drag, 6 of 6 and 10 of 10; the finger held still for 150 ms before it lifted, but the app got no touch sample in that time, so it flung by the drag's speed. `scroll --until "Row 14"` then answered `scrolled down 1 time to @e493 "Row 14"` with the list at its top (the row had passed in the fling), and the `tap "Row 14"` after it failed 8 of 8.
+
+**Choice.** In the touch reports of the CoreDevice tier, a finger that has stopped moving but has not lifted moves 0.5 point either way at each report, and lifts at the exact end point. A tap and a long press, whose path never moves, do not creep.
+
+**Evidence.** `touch::tests::a_finger_that_holds_before_the_lift_keeps_creeping_so_the_list_does_not_fling`. A hand-made path with and without the creep on the test iPhone: 23, 23 and 24 rows plain, 7, 8 and 7 with it. After the change, 10 `scroll down` moved 7 or 8 rows (a median of 2.5 s, from 5.5 s), and 8 of 8 `scroll down --until "Row 14"` then `tap "Row 14"` landed, 8 `row` events in the app's log.
+
+**Limits.** The runner tier does not use these reports and was not changed; it moved 8 to 12 rows. The Simulator's input has its own path.
+
