@@ -10,8 +10,8 @@ use base64::Engine;
 use phonedriver_core::calendar::CalendarNames;
 use phonedriver_core::device::{
     App, AppId, AppOp, Button, Capabilities, ClipboardOp, Device, DeviceEvent, DeviceInfo,
-    FrameRef, Gesture, Image, ImageFormat, Key, Quality, Recorded, Result, ScreenState, ShellReply,
-    ShellRequest, TextInput, Url, host_shell,
+    FrameRef, Gesture, Image, ImageFormat, Key, LogReply, LogRequest, Quality, Recorded, Result,
+    ScreenState, ShellReply, ShellRequest, TextInput, Url, host_shell,
 };
 use phonedriver_core::element::Role;
 use phonedriver_core::error::{Error, Op};
@@ -55,6 +55,16 @@ const RECORDER_FINISH: Duration = Duration::from_secs(30);
 const KEEP_AWAKE: Duration = Duration::from_secs(600);
 /// Auto-Lock's shortest setting is 30 s; a nudge every 10 s held an iPhone 13 Pro Max awake at that setting.
 const NUDGE_EVERY: Duration = Duration::from_secs(10);
+
+/// The lock state a device reports: a locked Simulator is not secure (D355).
+fn lock_state(locked: bool, simulator: bool) -> ScreenState {
+    ScreenState {
+        on: true,
+        locked,
+        secure: locked && !simulator,
+        focused: true,
+    }
+}
 
 /// Never on a Simulator: it ignores the nudge's key event (D56), and the request held the runner for about 220 ms, so
 /// a read that came meanwhile waited for it (decision D287).
@@ -1557,9 +1567,10 @@ impl Device for IosDevice {
         self.simulator_only()?;
         let app = path.to_string_lossy().into_owned();
         if !path.is_dir() || path.extension().is_none_or(|e| e != "app") {
-            return Err(Error::Unsupported {
-                op: Op::App,
-                reason: "the Simulator installs an .app folder",
+            return Err(Error::Refused {
+                detail: format!(
+                    "`{app}` is not an .app folder, which is what the Simulator installs (an .ipa is not)"
+                ),
             });
         }
         simctl(&["install", &self.udid, &app]).await?;
@@ -1681,14 +1692,34 @@ impl Device for IosDevice {
 
     /// The lock state comes with every screenshot the poller takes (twice a second when idle), so this costs no
     /// request. A locked iPhone is the user's to open: past the lock screen is the passcode, which phonedriver never
-    /// enters, so a locked screen is reported as secure whether or not a passcode is set.
+    /// enters, so its locked screen is reported as secure whether or not a passcode is set. A Simulator has no
+    /// passcode and `press lock` can lock it with no window to open it by hand, so a swipe up opens it (D355).
     async fn screen_state(&self) -> Result<ScreenState> {
         let locked = self.activity.locked.load(Ordering::Relaxed);
-        Ok(ScreenState {
-            on: true,
-            locked,
-            secure: locked,
-            focused: true,
+        Ok(lock_state(locked, matches!(self.host, Host::Simulator)))
+    }
+
+    /// A Simulator's apps leave their crash reports on this Mac (D356); nothing else of an app's log is read.
+    async fn logs(&self, req: &LogRequest) -> Result<LogReply> {
+        let unreadable = || Error::Unsupported {
+            op: Op::Logs,
+            reason: "this device's app logs cannot be read; Android devices have them",
+        };
+        if !req.crashes || !matches!(self.host, Host::Simulator) {
+            return Err(unreadable());
+        }
+        let dir = crate::crash::reports_dir().ok_or_else(unreadable)?;
+        let since = std::time::SystemTime::now()
+            .checked_sub(req.since)
+            .unwrap_or(std::time::UNIX_EPOCH);
+        let bundle = req.app.0.clone();
+        let crash =
+            tokio::task::spawn_blocking(move || crate::crash::crash_of(&dir, &bundle, since))
+                .await
+                .unwrap_or_default();
+        Ok(LogReply {
+            text: String::new(),
+            crash,
         })
     }
 
@@ -2060,6 +2091,14 @@ mod tests {
         for url in ["https://example.com/file:", "myapp://file", "fil", ""] {
             assert!(!names_a_mac_file(url), "{url}");
         }
+    }
+
+    #[test]
+    fn a_locked_simulator_has_no_passcode_and_a_locked_iphone_may_have_one() {
+        assert!(!lock_state(true, true).secure);
+        assert!(lock_state(true, true).locked);
+        assert!(lock_state(true, false).secure);
+        assert!(!lock_state(false, false).secure);
     }
 
     #[test]

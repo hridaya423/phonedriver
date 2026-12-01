@@ -5543,6 +5543,24 @@ Each of these was out of the first round of scenes (D340), with what it would ta
 **Limits.** A prefixed `sim:<id>` on a machine with no Xcode still answers `cannot run xcrun simctl`, which is true. A reply that the CLI printed with the generic hint before has the line missing now; no test or doc relied on it.
 **Limits.** The notice names the call that ran just before, not every call in the queue. A `scroll --until`, a `launch` or a `wait human` waiting for a person is not dropped (`wait human` is a `wait`, and is). Tested on a fake device and on one iOS Simulator; Android shares the code and was not run here.
 
+## D355. A locked Simulator is opened by a swipe, as an Android phone with no PIN is (2026-12-01)
+
+**Decision.** `screen_state` reports a locked iOS Simulator as locked and not secure, so the call that follows a `press lock` swipes up from the bottom and goes on. A locked iPhone is still secure whether or not it has a passcode (D53), and its calls still answer `The device is locked. Unlock it by hand`.
+
+**Why.** On an iOS 26.5 Simulator `press lock` worked, and then every call, `press home` and `launch` among them, answered `The device is locked. Unlock it by hand; phonedriver never enters passcodes`, with the lock screen's own text `Swipe up to unlock` in the next `snapshot`. A Simulator has no passcode to enter, and one started with no window has no hand to open it. Our own `press lock` left it where nothing of ours could go on. D53 reported every locked iOS screen as secure because past an iPhone's lock screen is a passcode.
+
+**Evidence.** Mini, iOS 26.5 Simulator, `press lock` then `tap B3`, the testbed's log counting `b3` taps. A swipe from 90% of the height (the Android path as it was): the lock screen stayed, `timed out after 3076 ms waiting for the lock screen to go away`, 4 runs of 4. A swipe from 4 points above the bottom edge, the home indicator: `swiped the lock screen away first`, but the tap reached nothing in 4 of 4 (the reply said `ok tapped`), since the app is active again about 0.8 to 1.7 s after the lock is gone. Waiting 300 ms: 0 of 6 taps arrived; 800 ms: 6 of 6. The wait is 1 s (`SIMULATOR_UNLOCK_SETTLE`). `press home`, `launch` and `tap` after `press lock` each opened it. Tests: `a_locked_simulator_is_swiped_open_from_its_bottom_edge_and_given_time_before_the_action`, `a_locked_simulator_has_no_passcode_and_a_locked_iphone_may_have_one`.
+
+**Limits.** A Simulator with a passcode set by hand would stop at the passcode screen, which is the person's. The 1 s is measured on one Simulator under light load.
+
+## D356. An iOS Simulator launch names the app's crash from the report macOS keeps (2026-12-01)
+
+**Decision.** `logs` on a Simulator answers a crash-only request: the newest `.ips` under `~/Library/Logs/DiagnosticReports` whose `bundleID` is the app's and that was written since the launch began, as the exception and the first frame whose image lies under `Containers/Bundle/Application` on the thread that crashed. A text `logs` request is refused as before. A `sim:` launch says `, but {app} crashed at start: {what}`; the Android line, which points at `logs`, is unchanged. The call's `crashed` field is set, so `why` names that app and shows the banner.
+
+**Why.** Testbed with `crashAtStart` set: `launch --restart` took 12 s and said `is not in front after 11 s (com.apple.springboard is): it is still starting, or it quit at start`, and `why --text` named `App: SpringBoard (com.apple.springboard)` and said no launch of SpringBoard with `--restart` was among its steps. The report was on the Mac the whole time, three of them for three launches.
+
+**Limits.** The 11 s are still waited: the reply is truer, not faster. An iPhone's crash is on the phone. A crash after the reply is not caught, as on Android (D314).
+
 - **MCP**: built in D345. A scene as an `expose` tool, whose devices would come from the server's environment, is still not built.
 
 ## D345. A scene through MCP: `replay` takes `as`, hidden from the tool list (2026-12-01)
