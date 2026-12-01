@@ -5768,6 +5768,32 @@ async fn a_swipe_only_keyguard_is_swiped_away_before_the_action() {
     assert!(matches!(calls[1], Call::Gesture(_)));
 }
 
+/// Seen on an iOS 26.5 Simulator after `press lock`: a swipe from 90% of the height did not open the lock screen (it
+/// opens for one that starts on the home indicator), and a tap sent as soon as the lock was gone reached nothing (D355).
+#[tokio::test(start_paused = true)]
+async fn a_locked_simulator_is_swiped_open_from_its_bottom_edge_and_given_time_before_the_action() {
+    async fn run(id: &str) -> (f32, std::time::Duration) {
+        let (source, fake) = FakeSource::of(FakeDevice::new(vec![tree(&["One"])]).with_id(id));
+        fake.set_screen(screen(true, true, false));
+        let (d, _home) = daemon(source);
+        let began = tokio::time::Instant::now();
+        let r = ok(&d, "default", "act", tap_point(10.0, 10.0)).await;
+        assert_eq!(r["unlocked"], true, "{r}");
+        let calls = fake.calls();
+        let Call::Gesture(swipe) = &calls[0] else {
+            panic!("{calls:?}")
+        };
+        (swipe.fingers[0][0].at.y, began.elapsed())
+    }
+    let (phone_y, phone_took) = run("android:emulator-5554").await;
+    let (sim_y, sim_took) = run("sim:FAKE").await;
+    assert!(sim_y > phone_y + 20.0, "{sim_y} against {phone_y}");
+    assert!(
+        sim_took >= phone_took + std::time::Duration::from_millis(900),
+        "{sim_took:?} against {phone_took:?}"
+    );
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_pin_keyguard_fails_needs_user_unlock_and_sends_no_input() {
     let (source, fake) = FakeSource::with(vec![tree(&["One"])]);

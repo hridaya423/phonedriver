@@ -1662,7 +1662,7 @@ async fn an_apps_call_with_a_missing_argument_says_what_to_add_not_that_the_devi
             "revoke needs a permission",
         ),
         (json!({"action": "install"}), "needs an app or a path"),
-        (json!({"action": "stop"}), "stop needs the app"),
+        (json!({"action": "stop"}), "needs an app or a path"),
     ] {
         let r = rig.call("apps", args.clone()).await;
         assert_eq!(r.is_error, Some(true), "{r:?}");

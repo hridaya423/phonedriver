@@ -6,6 +6,9 @@ use super::*;
 /// The share of its container a `scroll` keeps from each end.
 const SCROLL_MARGIN: f32 = (1.0 - gesture::SCROLL_DISTANCE) / 2.0;
 
+/// How long a Simulator takes after its lock screen is gone before its app takes touches.
+const SIMULATOR_UNLOCK_SETTLE: Duration = Duration::from_millis(1_000);
+
 impl Actor {
     /// Where a target is now. Only a ref or text target needs the screen, so a point costs no tree read.
     pub(super) async fn resolve_target(
@@ -81,15 +84,25 @@ impl Actor {
             }
             let screen = self.screen_rect();
             // A drag that starts on a notification card (the middle of the screen on API 26) does not unlock.
+            // An iPhone's lock screen opens only for a swipe that starts on its home indicator, at the very bottom.
             let start = Point {
                 x: screen.w / 2.0,
-                y: screen.h * 0.9,
+                y: if device.info().id.starts_with("sim:") {
+                    screen.h - 4.0
+                } else {
+                    screen.h * 0.9
+                },
             };
             device
                 .gesture(gesture::swipe_from(start, screen, Direction::Up, 0.6, true))
                 .await?;
             self.until_screen(false, "the lock screen to go away")
                 .await?;
+            if device.info().id.starts_with("sim:") {
+                // Observed on the iOS 26.5 Simulator: the app is drawn and the lock is gone about 1.7 s before the app
+                // is active again, and a tap sent in between reaches nothing, though the reply says it was made.
+                tokio::time::sleep(SIMULATOR_UNLOCK_SETTLE).await;
+            }
             unlocked = true;
         }
         if woke || unlocked {
