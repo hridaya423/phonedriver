@@ -12,9 +12,8 @@ impl Actor {
     pub(super) async fn app(&mut self, s: &mut Session, p: AppParams) -> Result<Value, Error> {
         let device = self.device()?;
         if p.action == "install" {
-            let path = p.path.ok_or(Error::Unsupported {
-                op: Op::App,
-                reason: "install needs the path of an app file",
+            let path = p.path.ok_or_else(|| Error::Refused {
+                detail: "install needs the path of an app file".into(),
             })?;
             let added = device.install(std::path::Path::new(&path)).await?;
             self.forget_apps();
@@ -56,15 +55,16 @@ impl Actor {
             "uninstall" => Some(AppOp::Uninstall),
             "grant" | "revoke" | "notify" => None,
             _ => {
-                return Err(Error::Unsupported {
-                    op: Op::App,
-                    reason: "the app action is install, stop, clear, uninstall, grant, revoke or notify",
+                return Err(Error::Refused {
+                    detail: format!(
+                        "`{}` is not an app action: use install, stop, clear, uninstall, grant, revoke or notify",
+                        p.action
+                    ),
                 });
             }
         };
-        let query = p.app.ok_or(Error::Unsupported {
-            op: Op::App,
-            reason: "this action needs the app's name or id",
+        let query = p.app.ok_or_else(|| Error::Refused {
+            detail: format!("{} needs the app's name or id", p.action),
         })?;
         let found = self.app_named(&*device, &query).await?;
         if op == Some(AppOp::Uninstall) {
@@ -72,9 +72,8 @@ impl Actor {
         }
         let Some(op) = op else {
             if p.action == "notify" {
-                let payload = p.payload.ok_or(Error::Unsupported {
-                    op: Op::App,
-                    reason: "notify needs the push notification as a JSON `payload`, such as {\"aps\": {\"alert\": \"Hello\"}}",
+                let payload = p.payload.ok_or_else(|| Error::Refused {
+                    detail: "notify needs the push notification as a JSON `payload`, such as {\"aps\": {\"alert\": \"Hello\"}}".into(),
                 })?;
                 device.push(&found.id, &payload).await?;
                 s.set_last(None);
@@ -84,9 +83,11 @@ impl Actor {
                 }));
             }
             if p.permissions.is_empty() {
-                return Err(Error::Unsupported {
-                    op: Op::App,
-                    reason: "grant and revoke need `permissions`, such as camera or location",
+                return Err(Error::Refused {
+                    detail: format!(
+                        "{} needs a permission to {}, such as camera or location",
+                        p.action, p.action
+                    ),
                 });
             }
             if self.physical() && !self.installed_by_us(&*device, &found.id).await? {

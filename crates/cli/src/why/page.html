@@ -205,7 +205,7 @@ footer { border-top: 1px solid var(--line); padding: var(--s3) var(--s5) var(--s
 #head::before { content: ""; position: absolute; top: -2px; left: -5px; width: 12px; height: 12px; border-radius: 50%; background: var(--took); }
 #clock { position: absolute; top: 0; transform: translateX(9px); font: 600 12px/1 var(--mono); color: var(--took); white-space: nowrap; pointer-events: none; }
 .ticks { position: absolute; left: 0; right: 0; bottom: 0; height: 14px; color: var(--ink-3); font-size: 11.5px; font-variant-numeric: tabular-nums; }
-.ticks span { position: absolute; transform: translateX(-50%); }
+.ticks span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
 .ticks span:first-child { transform: none; }
 .ticks span:last-child { transform: translateX(-100%); }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
@@ -597,14 +597,15 @@ function draw(i) {
   curve($("settle"), from, to, (g, fx, h, w) => {
     g.font = "600 11px " + css("--font");
     g.textBaseline = "top";
-    const label = (px, text, color) => {
+    const label = (px, text, color, left) => {
       g.fillStyle = color;
-      g.fillRect(Math.round(px), 0, px === fx(c.t0) ? 1 : 2, h - 2);
+      g.fillRect(Math.round(px), 0, left ? 1 : 2, h - 2);
       const tw = g.measureText(text).width;
-      g.fillText(text, px + 5 + tw > w ? px - 5 - tw : px + 5, 4);
+      const before = px - 5 - tw;
+      g.fillText(text, left ? (before >= 2 ? before : px + 5) : px + 5 + tw > w ? before : px + 5, 4);
     };
-    label(fx(c.t0), "sent", css("--ink-3"));
-    if (quietAt) label(fx(quietAt), "replied", css("--quiet"));
+    label(fx(c.t0), "sent", css("--ink-3"), true);
+    if (quietAt) label(fx(quietAt), "replied", css("--quiet"), false);
   });
   rows.forEach((r, k) => (k === i ? r.setAttribute("aria-current", "step") : r.removeAttribute("aria-current")));
   lanes.forEach((l, k) => (k === i ? l.setAttribute("aria-current", "true") : l.removeAttribute("aria-current")));
