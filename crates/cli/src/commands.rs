@@ -5302,7 +5302,7 @@ mod tests {
                    "leased_by": null, "stopped": stopped})
         };
         let phone = super::device_table(&json!([entry(
-            "android:AS6N6R2223005087",
+            "android:HX8TEST000000001",
             json!({"on": "phone", "at": "14:02:07"})
         )]));
         assert!(

@@ -1665,7 +1665,7 @@ mod tests {
     #[test]
     #[cfg(feature = "android")]
     fn a_physical_android_phone_is_told_that_its_volume_keys_stop_the_agent() {
-        let said = stop_check("android:AS6N6R2223005087").unwrap();
+        let said = stop_check("android:HX8TEST000000001").unwrap();
         assert_eq!(said.status, Status::Ok);
         assert_eq!(
             said.detail,
