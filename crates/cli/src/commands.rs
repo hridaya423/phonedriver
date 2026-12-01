@@ -105,7 +105,7 @@ pub struct Cli {
     #[arg(long, global = true, action = clap::ArgAction::Append, value_name = "ORDER")]
     expect: Vec<String>,
     /// Name every request the page made during the action in the reply, the slowest first, not only the failed and
-    /// the unfinished ones (`--expect net`; Chrome and debug web views on Android).
+    /// the unfinished ones (`--expect net`; Chrome and debug web views on Android, and on the iOS Simulator an app started by `launch --net`).
     #[arg(long, global = true)]
     net: bool,
     /// Use a device that another session holds the lease on.
@@ -5302,7 +5302,7 @@ mod tests {
                    "leased_by": null, "stopped": stopped})
         };
         let phone = super::device_table(&json!([entry(
-            "android:AS6N6R2223005087",
+            "android:HX8TEST000000001",
             json!({"on": "phone", "at": "14:02:07"})
         )]));
         assert!(
