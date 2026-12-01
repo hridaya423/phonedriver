@@ -580,10 +580,11 @@ pub fn has_process(launchctl: &str, bundle: &str) -> bool {
     })
 }
 
-/// Whether a WebKit content process runs for the Simulator `udid`, from the Mac's `ps -axo pid=,ppid=,command=`.
-/// On iOS 26.5 it is the ExtensionKit `WebContentExtension`, a child of that Simulator's `launchd_sim`, and
-/// `launchctl list` inside the Simulator does not list it (decision D258).
-pub fn web_content_in(ps: &str, udid: &str) -> bool {
+/// Whether a WebKit content process runs for the Simulator `udid`, from the Mac's `ps -axo pid=,ppid=,command=`;
+/// `None` when the listing holds no `launchd_sim` for that Simulator, so it cannot say. On iOS 26.5 it is the
+/// ExtensionKit `WebContentExtension`, a child of that Simulator's `launchd_sim`, and `launchctl list` inside the
+/// Simulator does not list it (decisions D258, D327).
+pub fn web_content_in(ps: &str, udid: &str) -> Option<bool> {
     let rows: Vec<(&str, &str, String)> = ps
         .lines()
         .filter_map(|l| {
@@ -601,8 +602,13 @@ pub fn web_content_in(ps: &str, udid: &str) -> bool {
         .filter(|(_, _, c)| c.starts_with("launchd_sim") && c.contains(&device))
         .map(|(pid, _, _)| *pid)
         .collect();
-    rows.iter()
-        .any(|(_, ppid, c)| launchd.contains(ppid) && c.contains("WebContent"))
+    if launchd.is_empty() {
+        return None;
+    }
+    Some(
+        rows.iter()
+            .any(|(_, ppid, c)| launchd.contains(ppid) && c.contains("WebContent")),
+    )
 }
 
 /// iOS's interactive pop: a drag from the left edge to past the middle.
@@ -709,9 +715,30 @@ mod tests {
   303   101 /Library/Developer/CoreSimulator/Volumes/iOS_23F73/RuntimeRoot/System/Library/ExtensionKit/Extensions/WebContentExtension.app/WebContentExtension
   404   202 /Library/Developer/CoreSimulator/Volumes/iOS_23F73/RuntimeRoot/System/Library/Frameworks/UIKit.framework/Support/backboardd
 ";
-        assert!(web_content_in(ps, "1C03E52B-3EB8-43B5-A584-1A6891B02A5F"));
-        assert!(!web_content_in(ps, "0B93C4E1-9EAD-4693-81D4-79A3D6889529"));
-        assert!(!web_content_in(ps, "6B865035-D417-4801-999C-E0D10119B4C7"));
+        assert_eq!(
+            web_content_in(ps, "1C03E52B-3EB8-43B5-A584-1A6891B02A5F"),
+            Some(true)
+        );
+        assert_eq!(
+            web_content_in(ps, "0B93C4E1-9EAD-4693-81D4-79A3D6889529"),
+            Some(false)
+        );
+    }
+
+    #[test]
+    fn a_listing_without_the_simulators_launchd_cannot_say_there_is_no_web_content() {
+        let ps = "\
+  202     1 launchd_sim /Users/me/Library/Developer/CoreSimulator/Devices/0B93C4E1-9EAD-4693-81D4-79A3D6889529/data/var/run/launchd_bootstrap.plist
+  303   202 /Library/Developer/CoreSimulator/Volumes/iOS_23F73/RuntimeRoot/System/Library/ExtensionKit/Extensions/WebContentExtension.app/WebContentExtension
+";
+        assert_eq!(
+            web_content_in(ps, "6B865035-D417-4801-999C-E0D10119B4C7"),
+            None
+        );
+        assert_eq!(
+            web_content_in("", "6B865035-D417-4801-999C-E0D10119B4C7"),
+            None
+        );
     }
 
     #[test]
