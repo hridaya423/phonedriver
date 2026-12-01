@@ -5428,6 +5428,8 @@ Both routes measured on each screen (`kb-table.sh`): `tap Send` 3 of 3 on each r
 
 ## D334. React Native is not read in this round; its refusal says so and names Metro (2026-12-01)
 
+**Amended by D343 and D344**: the second attempt below failed at `10.0.2.2`, and with `adb reverse` and the bundler host set to `localhost:8081` it reached Metro on the first try; a React Native dev build is read, and only a bundled or release build, or no Metro, is refused as below.
+
 **Question.** A React Native dev build knows each element's source: its fibers carry `_debugStack` (React 19) or `_debugSource`, and Metro's `/symbolicate` turns a bundle position into a file and line. Can phonedriver reach that from the host for the testbed, as it reaches Flutter's (D333)?
 
 **Seen on the API 37 emulator**, two attempts, the second the last the plan allowed:
@@ -5489,13 +5491,13 @@ A file with no `"as"` takes the path it took before, and its reply is the same t
 
 ## D342. What a scene does not do yet (2026-12-01)
 
-Each of these is out of the first round of scenes (D340), with what it would take:
+Each of these was out of the first round of scenes (D340), with what it would take; the two that now exist are marked (D345 to D347):
 
 - **Steps on two phones at the same moment** (`together`): a block whose steps start at once, one task per device on one connection or one connection per device, a reply that interleaves their lines by time, and a rule for a failure on one phone while the other is mid-step.
 - **Timing from one screen to the other**: the daemon's clock beside each device's frame times (D284's `drawn_us`), sampled per device, so "Bob saw it 0.8 s after Alice tapped" is measured on the screens and not by the order of the calls.
 - **SMS and call helpers**: a step that sends a text or places a call between two emulators through their consoles (`sms send`, `gsm call`), which needs the emulator's console and is not a person's action on the screen. Sent from Messages on one API 37 emulator to another, an SMS was marked sent and never arrived (D340's evidence), so the helper would also need the receiving emulator's own number found and checked.
 - **A camera fed with the other phone's screen**: the emulator's virtual camera given a stream of the other device's frames, for QR codes and pairing screens.
-- **Android against iOS**: the same scene on an Android and an iOS device, which needs targets that hold on both platforms; most saved targets are platform words and ids.
+- **Android against iOS**: built in D347 for one scene (an emulator and a Simulator). A scene's steps are saved per platform, so a scene that is one story on both needs the person to drive each phone once; nothing converts a step of one platform for the other.
 - **Devices on two machines**: a scene whose names reach two daemons, one socket per person, with the lease, the guard and the secrets held on each machine.
 - **MCP**: a `replay` argument mapping names to devices, about 120 characters of schema in the ordinary tool list, which is at its budget; or a scene as an `expose` tool whose devices come from the server's environment.
 
@@ -5533,3 +5535,93 @@ Each of these is out of the first round of scenes (D340), with what it would tak
 **Why.** Testbed with `crashAtStart` set: `launch --restart` took 12 s and said `is not in front after 11 s (com.apple.springboard is): it is still starting, or it quit at start`, and `why --text` named `App: SpringBoard (com.apple.springboard)` and said no launch of SpringBoard with `--restart` was among its steps. The report was on the Mac the whole time, three of them for three launches.
 
 **Limits.** The 11 s are still waited: the reply is truer, not faster. An iPhone's crash is on the phone. A crash after the reply is not caught, as on Android (D314).
+
+- **MCP**: built in D345. A scene as an `expose` tool, whose devices would come from the server's environment, is still not built.
+
+## D345. A scene through MCP: `replay` takes `as`, hidden from the tool list (2026-12-01)
+
+**Question.** D340 left a scene to the command line, so an agent could not run one. What is the smallest MCP surface, given a tool list that has a ceiling of 7,410 characters and sits at 7,409?
+
+**Choice.** `replay` takes `as`, an object from a person's name to a device (`{"alice": "emulator-5554", "bob": "emulator-5558"}`). It is in `lean`'s hidden list beside `from`, `screens` and `any_build`, so the list an agent re-reads every turn is the same to the character (the budget test, untouched, passes), and the argument is named in one sentence of `SKILL.md` and in every refusal a scene makes. With `save: true`, `as` is `save --as`: the steps of each device since its last save, written as one scene in the order they were done (D341). That was small, because `Verb::Save` already took people.
+
+**The refusals hold, with the same words.** `replay` sends the verb the command line sends, so each refusal of D340 before step 1 is made by the same code. What changes is the vocabulary: a message or hint that names a `phonedriver replay … --as … --from N` command reads as the tool call (`` `replay` with `file` chat.steps, `as` {"alice":"…","bob":"…"} and `from` 5 ``), and `--as` reads `as` (`for_mcp`, applied to a message only when it holds `--as`). A scene is also refused at the tool, before any call to the daemon, when `device` is given with `as` ("leave out `device`") and when the server is scoped to one device by `--device` or `PHONEDRIVER_DEVICE` ("this server is scoped to <id> … a scene drives several devices"): a scene's second device would be outside the scope the person set, and a scene never reads `PHONEDRIVER_DEVICE` for its own devices (D340).
+
+**Every guard on every phone, through MCP.** The approval guard holds a tap on whichever phone its step names: a replay, one phone or two, is not asked through the client's elicitation (a held step stops it, naming the person, the step and the phone, and the agent does the step with `tap`, which asks, then replays with `from`); nothing is tapped on the held phone and nothing after it. A secret is read from the MCP server's own environment where a replay reads it, a missing one stops the scene before step 1, and the value is in no reply and no file under the home (`scenes_mcp::a_secret_is_read_from_the_servers_environment_and_reaches_no_reply_or_file`). The daemon's device list and app scope apply to each binding, as each step's call names its device (`scenes_mcp::the_device_list_and_the_app_scope_hold_for_each_binding`).
+
+**Evidence.** `--test all scenes_mcp::` on win-pc, the real `phonedriver mcp` over stdio against two fake phones: 9 tests. Red on the code before: 8 of 9 failed (`as` was an unknown argument; the ninth, that the tool list does not show `as`, passed vacuously). Green after: 9 of 9, with `scenes::` 9 of 9, the tool-list budget test and `hints_name_tools_and_arguments` unchanged and passing.
+
+**Limits.** Experimental. A replay does not ask the person through the client for a held tap; it stops, as a one-device replay does. A server pinned to a device cannot run a scene at all. A scene as an `expose` tool is not built.
+
+## D346. A scene through MCP, shown live on two emulators, saved and replayed by an agent's own tool calls (2026-12-01)
+
+**What was run.** The real `phonedriver mcp` over stdio, driven by a small client, against two API 37 emulators on win-pc (6 GB each, at rest 0 % iowait, load 0.0 and 0.6 at the start; the testbed's peer tab, build `3729b4b5…`, joined with `adb reverse` on the sender and `adb forward` on the receiver, as in D340). One session recorded the scene by tool calls (`launch` with `restart`, `launch` with a `url`, `type`, `tap`, `wait`, each with `device`), then `replay` with `save: true` and `as` wrote the 7 steps in the order they were done (D345); `{{run}}` was put by hand after the typed and the waited text, as in D340.
+
+**Five of five.** Each `replay` with `as` was a new server and a new session. Every one answered `replayed 7 steps on 2 devices in 13.7 to 15.6 s, 1 typed text verified`, and for each run id (`49f51e92 dca049f4 70a68f92 cc0f4d0f 531e9713`) the sender's log held one `peer_sent` and the receiver's own log one `peer_got` with `see you at 6 <id>`. Guest loads at each start: 1.9 to 7.8 (alice) and 4.3 to 4.9 (bob), under the 10 a count needs.
+
+**One failing scene.** Bob's waited text changed to `see you at 7 {{run}}` (5 s): `step 7 of 7 (bob: wait "see you at 7 4720b748") failed on android:emulator-5562: timed out after 5018 ms waiting for "see you at 7 4720b748" to appear`, the six steps that ran, bob's screen, and `hint: Do step 7 yourself as bob on android:emulator-5562; it is the last one.` A scene file replayed with no `as` was refused before step 1 with `` run it with `replay` with `file … and `as` {"alice":"<device>","bob":"<device>"} ``.
+
+**A replay through MCP takes about twice as long as the command line's** (14 s against 6.3 s in D340). Each call here started a server and a daemon connection and took each phone's lease; the steps were the same and no timing was taken, so it is not a measurement of MCP.
+
+**Left as found.** Both guests' earlier testbeds put back (`a9faab7c…`, `510b5b8b…`), no forward or reverse, agent jar removed, daemon stopped, both locks released.
+
+## D343. A React Native dev build's fibers know the line that wrote each tag, and Metro on this machine turns it into a file (2026-12-01)
+
+**Question.** D334 stopped at "the dev build could not reach Metro", before any React code was looked at. Can an agent on this machine reach a React Native dev build's fibers, and does `_debugStack` through Metro's `/symbolicate` give a file and line for the elements the accessibility tree shows?
+
+**Reaching Metro** (the API 37 emulator, Metro and the emulator on one Windows PC, the testbed's dev-support build, Metro 0.88's `react-native start`):
+- Default: the app asked for `10.0.2.2:8081` (`ReconnectingWebSocket: Couldn't connect to "ws://10.0.2.2:8081/message…"`, then its bundled script). Metro bound to `127.0.0.1` and bound to `0.0.0.0` made no difference, the app held the local-network permission (`ACCESS_LOCAL_NETWORK: granted=true`), and Windows Defender Firewall has inbound Allow rules for `node.exe` on Private and Public (read, not changed). The cause was not found; the emulator's `10.0.2.2` alias did not reach Metro on this PC.
+- `adb reverse tcp:8081 tcp:8081` and the app's `debug_http_host` preference set to `localhost:8081` (the dev menu's "Change Bundler Location", or `run-as <app>` writing `shared_prefs/<app>_preferences.xml`): the app loaded its script from Metro (`loadJSBundleFromMetro`), and `GET /json/list` listed it: `appId` the package, `description` "React Native Bridgeless [C++ connection]", `capabilities.supportsMultipleDebuggers` true. On the first try. A person with the default setup of `react-native run-android` runs the reverse for them.
+- The inspector socket answers `401 Unauthorized` to a client with no `Origin`. With `Origin: http://127.0.0.1:8081` it upgrades, and `Runtime.evaluate` with `returnByValue` runs in the app's Hermes: 56 to 96 ms on the Taps screen.
+
+**What React gives** (React 19.3 in RN 0.88.1, the dev build):
+- `__REACT_DEVTOOLS_GLOBAL_HOOK__` has one renderer and one fiber root. `_debugSource` is gone. `_debugStack` is an `Error("react-stack-top-frame")` whose first frame is the JSX wrapper and whose second is the code that wrote the tag: `at Shell (http://localhost:8081/index.bundle//&platform=android&…:86248:51)`. `_debugOwner` is the fiber whose render made the element.
+- Metro's `POST /symbolicate` turns each such position into the project's absolute path, line and column of the `<` (58 positions in 78 ms): `<Button title="Primary" testID="b1" …>` is `App.tsx:129:7`, which is where line 129 of the testbed starts it.
+- A host view (`RCTView`, `RCTText`) is made by library code (`Libraries/Components/View/View.js:120`), so its own position is the library's. The tag the app wrote is found by following `_debugOwner` up to the first fiber whose position is not under `node_modules`. `Button`, `Pressable`, `TouchableOpacity` and `TextInput` fibers made by the app carry the app's `testID`, and the `RCTText` a `Button` makes ("PRIMARY", its title upper-cased) has the `Button` as its owner.
+- After Fast Refresh, a changed component's positions come from the hot update's own address (`App.bundle//…&modulesOnly=true…`), and Metro symbolicates those too: with a line inserted above, the note's tag read `App.tsx:160:7`, one more than before and right. Each position is sent with its own address.
+- A fiber's host view can be measured: `nativeFabricUIManager.getBoundingClientRect(fiber.stateNode.node, false)` gives `[x, y, width, height]` in the same points as the snapshot's bounds (`b1`: `16, 131.81, 379.43, 35.43` from both).
+
+**Matching to the accessibility tree.** `testID` is the element's id. The text of a host `RCTText` is the element's label (and a host view's `accessibilityLabel`). `nativeID` does not reach the Android tree and is not read.
+
+**Ten elements before the design** (a plain `snapshot --json` against the fibers on each of five screens, matched as above, each line opened in `testbeds/react-native/App.tsx`):
+
+| Screen | File and line | Component name only | Nothing |
+|---|---|---|---|
+| Taps | 14 of 14 | 0 | 0 |
+| Form | 16 of 17 | 0 | 1 (a `ScrollView` with no id and no label) |
+| List (first 35) | 35 of 35 | 0 | 0 |
+| Sheet | 14 of 14 | 0 | 0 |
+| Deep | 9 of 10 | 0 | 1 (the same `ScrollView`) |
+
+Opened in the file and right: `PRIMARY` 129 (`Button`), `Opacity` 130, `Highlight` 133, `Ripple` and `Quiet` 141 and 149, `#icon_star` 152, "Nothing here changes when you tap." 159, `#name` 176 (`TextInput`), `#notify` 200 (`Switch`), "Accept terms" 209, "Volume 3" 222 (a `Text` of `Volume {volume}`), `#volume` 223 (`Slider`), the picker 235, `#rows` 267 (`FlatList`), every row 287 and every Open 293, the sheet buttons 334, "Deep button" 389, "Sixty wrappers below." 408, the six tabs 107. The screen's title "Taps" was made at 94 and the tab's label at 115, both with the text "Taps": the label alone is two places, and the heading's own measured bounds name 94.
+
+So the answer is a file and line, not a component name, for every element that has an id or a text of its own.
+
+## D344. A React Native dev build is read from React's fibers through the Metro this machine runs; the elements are placed by id, then by text, then by the view's bounds (2026-12-01)
+
+**Question.** D343 showed that the fibers hold the line that wrote each tag. What does phonedriver read, from where, and what does it say when it cannot?
+
+**Choice.**
+- `Device::sight` on an Android app: the log read of D333 stays. A Dart VM service line goes to the Flutter reader. Otherwise the reader looks for a Metro: the host ports that the device's `adb reverse` maps to (the adb server's `reverse:list-forward`), and 8081, each asked `GET /json/list` on `127.0.0.1`. A target whose `appId` is the app's package is the app; two are refused (the app on two devices). An app whose log showed `libreactnative.so` and that no Metro lists is refused with a line that says what it is. An app that the log does not show and that no Metro lists gets the answer it had before (a native app); so a cleared log does not hide a dev build (seen live: after `logcat -c`).
+- One `Runtime.evaluate` over the inspector socket (an `Origin` of the Metro's own address, which it requires) runs `crates/android/src/react_native.js`: every fiber of the devtools hook with its parent, its owner, its `testID`, its `accessibilityLabel`, the text of a host view whose children are a string, the measured bounds of such a view, and the script position of the second frame of `_debugStack`. One `POST /symbolicate` with each position once gives files and lines. 56 to 439 ms for the five screens, the most for the list of 200 rows (one reply of 470 KB before the script kept only the second frame).
+- The answer is `core::sight::Sight` as for Flutter. Every fiber the app's own file made becomes an entry, with the tree's nearest such fiber as its parent. A fiber with a `testID` that no entry above it carries also gets a carrier entry above it with that id (React Native's id sits on the element, where Flutter's sits on a `Semantics` above it, so the core's rule "the first widget below the id" is unchanged). A host view that shows text is an entry with that text, placed by the first owner the app made (a library's `Text` inside the app's `Button` is the `Button`'s line), and with its bounds. The root is the folder that holds `node_modules`, found among the sites; a file outside it is not placed.
+- `core::sight::locate` is unchanged for an id and for a text made at one place. A text made at several places is placed when exactly one of them has bounds the element's bounds equal within 1.5 points; otherwise it is still "made in N places". The heading "Taps" and a tab's label "Taps" are two places by text, and the measured bounds name the heading.
+- Refusals, one line each, none holding a path: no Metro answers (ports named, `npx react-native start`, `adb reverse tcp:8081 tcp:8081`); Metro lists no target for the app (a bundled or release build, or one not started from this Metro); several targets; no DevTools hook in the script (a release build); nothing drawn yet.
+- A read gives up at the 5 s of D332. The app scope, the byte-identical plain snapshot, the closing line (`source: React Native dev build, 14 of 14 elements`) and `where`'s output are the code of D332 and D333.
+- Paths: relative to the command's folder when the file is there, otherwise to the folder that holds `node_modules`; the Metro machine's absolute path is in no reply, error or trace (`Sight` has no `Debug` for it; the tests give a root with a made-up user name, in Unix and Windows form).
+
+**Limits.** Seen on one build: React 19.3 in React Native 0.88.1 with Hermes and the new architecture. `nativeID` is not read. A fiber made by library code with no owner of the app's has no place; a component the app wraps in its own file and uses with a `testID` is named by the outer tag, where the id was written. A text made by joining strings with elements between them has no text. A line is the line of the tag, so every row of a list shows the one line that makes it. A Metro on another machine is not read. The 10.0.2.2 route to Metro on the PC of D343 stays unexplained.
+
+**Evidence.** Unit tests on fakes (`phonedriver-android --lib react_native`, 5): a fake inspector socket and a fake `/symbolicate` reply, the reduction, a Windows path, a file outside the folder, the refusal lines, the Metro choice over real loopback sockets; `--lib adb` (the reverse list); `phonedriver-core --lib sight` (the bounds tie-break, red with the tie-break off: `Places(2)` instead of 310); `--test all sight::` 8 (the plain snapshot the same to the byte, 5 s, the app scope, a React Native answer by id and text). Live, on the API 37 emulator with the testbed's dev build and Metro on the PC: see `progress.md`.
+
+## D347. Android and iOS in one scene, shown with an emulator and a Simulator; what is still not tried (2026-12-01)
+
+**Route.** The iOS testbed gained the peer screen of the Android one (`testbeds/ios/Testbed/Peer.swift`, opened with `putb://tab/peer`): "Send to peer" writes the field's text as one line to 127.0.0.1:7101 and counts it sent when the receiver answers `ok`; a listener on 127.0.0.1:7100 lists each line under "Received" and logs `peer_got` in `putb.log`. A Simulator shares its Mac's loopback, so on the Mac mini no tunnel is needed for the iOS side. One daemon on the mini saw the Simulator and, through `ssh -N -L 5038:127.0.0.1:5037 win-pc` and `ADB_SERVER_SOCKET=tcp:127.0.0.1:5038`, the emulator on win-pc. The cross-device effect crossed the machines through `ssh -N -R 47171:127.0.0.1:7100 win-pc` (win-pc's port 47171 to the mini's 7100) and `adb reverse tcp:7101 tcp:47171` on the emulator, so alice's "Send to peer" on the emulator reached the Simulator's listener. The sender's `ok` wait (D340) holds there too.
+
+**Shown.** alice on emulator-5558 (API 37), bob on a Simulator (iPhone 17, iOS 26.5, made for the sitting and deleted after). The scene was saved with one `save --as alice=android:emulator-5558 --as bob=<udid>`: bob's `launch` and `open putb://tab/peer`, alice's `launch`, `open dev.phonedriver.testbed://tab/peer`, `type`, `tap`, then bob's `wait` (7 steps once a duplicate launch of bob's was deleted). With `{{run}}` put after the typed and the waited text, the scene was replayed through MCP (the binary of the merged tip, `replay` with `as`):
+
+- **5 of 5** (18:19 to 18:22 UTC): every replay `replayed 7 steps on 2 devices in 16.1 to 26.8 s, 1 typed text verified`, and for each run id (`35409137 615d4904 c26e67dd e8cdc269 3cd81eab`) the emulator's log held one `peer_sent` and the Simulator app's own `putb.log` one `peer_got` with `see you at 6 <id>`. Emulator load 0.4 to 5.8 across the runs (the guest rested under 5 before each start).
+- **One failing scene** (bob's waited text `see you at 7 {{run}}`, 5 s): `step 7 of 7 (bob: wait "see you at 7 4014c034") failed on sim:33858FC7-…: timed out after 5041 ms …`, the six steps that ran, and `hint: Do step 7 yourself as bob on sim:…; it is the last one.`
+- **An earlier sitting on the command line** (the base binary of that morning, 17:59 to 18:02 UTC) gave 4 of 5. In the failed run the Simulator's app went to the background at 18:00:43, the Simulator showed Spotlight, and alice's send (18:00:49) was refused for want of a listener (`peer_send_failed`). No swipe is in this daemon's trace, and another agent's daemon was probing the Mac's Simulators at that time, which swipes down on a booted one; the scene stopped at bob's wait, naming bob and the Simulator, as it should. It is not counted above.
+
+**Limits.** One direction (an Android phone sends, a Simulator receives); the Simulator's side of the route is the testbed's peer screen, so it shows two phones joined, not two apps of the world. Not tried: two Simulators, a physical iPhone or Android phone in a scene, devices on two machines (the daemon here was on one Mac and reached the emulator through its adb server), steps on two phones at the same moment, and a scene's wait while the Simulator's app is in the background (it hears nothing). A Simulator receiving needs its Mac's loopback joined to the sender by hand as above; phonedriver opens no tunnel and no port (D9, D105).
+

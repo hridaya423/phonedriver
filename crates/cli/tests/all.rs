@@ -90,6 +90,8 @@ mod requests;
 mod rig;
 #[path = "scenes.rs"]
 mod scenes;
+#[path = "scenes_mcp.rs"]
+mod scenes_mcp;
 #[path = "secret_property.rs"]
 mod secret_property;
 #[path = "set.rs"]

@@ -313,3 +313,60 @@ async fn a_session_held_to_one_app_reads_no_other_apps_sources() {
     assert!(!text.contains('←'), "{text}");
     assert_eq!(sights(&fake), 0);
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_react_native_dev_build_names_its_elements_by_id_and_by_text_and_never_its_projects_folder()
+ {
+    let (d, fake, home) = setup("com.example.shop", None);
+    let at = |widget: &str, line: u32, column: u32| Made {
+        widget: widget.into(),
+        file: "App.tsx".into(),
+        line,
+        column,
+        ..Made::default()
+    };
+    let carrier = |id: &str, m: Made| Made {
+        identifier: Some(id.into()),
+        ..m
+    };
+    let child = |parent: usize, m: Made| Made {
+        parent: Some(parent),
+        ..m
+    };
+    let text = |parent: usize, t: &str, m: Made| Made {
+        text: Some(t.into()),
+        ..child(parent, m)
+    };
+    fake.show_sight(FakeSight::Answer(Sight {
+        framework: "React Native dev build".into(),
+        root: "C:/Users/someone-made-up/shop".into(),
+        made: vec![
+            carrier("b1", at("Button", 129, 7)),
+            child(0, at("Button", 129, 7)),
+            text(1, "Elevated", at("Text", 133, 9)),
+            carrier("icon_star", at("TouchableOpacity", 152, 7)),
+            child(3, at("TouchableOpacity", 152, 7)),
+            text(0, "Total", at("Text", 159, 7)),
+        ],
+    }));
+    let r = ok(&d, "snapshot", json!({"source": true})).await;
+    let shown = r["text"].as_str().unwrap();
+    assert!(
+        shown.contains("@e1 button \"Elevated\"  ← App.tsx:129\n"),
+        "{shown}"
+    );
+    assert!(
+        shown.contains("@e2 button #icon_star  ← App.tsx:152\n"),
+        "{shown}"
+    );
+    assert!(shown.contains("\"Total\"  ← App.tsx:159\n"), "{shown}");
+    assert!(
+        shown.ends_with("\nsource: React Native dev build, 3 of 6 elements"),
+        "{shown}"
+    );
+    let r = ok(&d, "where", json!({"target": {"ref": "e1"}})).await;
+    assert_eq!(r["line"], "App.tsx:129:7  Button (label at :133)");
+    let on_disk = everything_under(home.path());
+    assert!(on_disk.contains("App.tsx:129"), "the trace holds the reply");
+    assert!(!on_disk.contains("someone-made-up") && !shown.contains("someone-made-up"));
+}
