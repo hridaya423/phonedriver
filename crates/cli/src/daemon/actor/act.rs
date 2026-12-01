@@ -282,6 +282,18 @@ impl Actor {
             self.awake = None;
             s.unsure = true;
         }
+        if let Err(Error::NotReached { .. }) = &acted
+            && let Ok(state) = self.device()?.screen_state().await
+            && (!state.on || state.locked)
+        {
+            return Err(self.refusal(
+                if state.on {
+                    "the screen locked during the search".to_string()
+                } else {
+                    "the screen turned off during the search".to_string()
+                },
+            ));
+        }
         let mut result = acted?;
         if let Some(taping) = &mut self.recording {
             taping.step(began, &self.secrets.masked(&result.summary), result.at);
@@ -1994,11 +2006,10 @@ impl Actor {
             .map_or_else(|| self.screen_rect(), |e| e.bounds);
         let area = above_keyboard(area, now.header.keyboard);
         let area = self.drag_room(area, direction, SCROLL_MARGIN).await?;
-        let held = holder.clone();
         let holder = holder.map(|e| e.r#ref);
         let first = gesture::scroll(area, direction);
         let approved = self
-            .guard_touch(s, consent, &first, false, Some(&now), held.as_ref())
+            .guard_touch(s, consent, &first, false, Some(&now), None)
             .await?;
         let Some(until) = until else {
             let started = self.begin_action();
@@ -2127,7 +2138,7 @@ impl Actor {
             } else {
                 gesture::scroll(area, dir)
             };
-            self.guard_touch(s, consent, &g, false, Some(&now), held.as_ref())
+            self.guard_touch(s, consent, &g, false, Some(&now), None)
                 .await?;
             if fling {
                 device.gesture(g).await?;

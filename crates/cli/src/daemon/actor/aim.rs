@@ -101,7 +101,8 @@ impl Actor {
             },
         };
         if self.hear_events() {
-            return Ok(());
+            self.live = None;
+            self.awake = None;
         }
         let device = self.device()?;
         if std::mem::take(&mut self.power_heard) {
@@ -170,7 +171,7 @@ impl Actor {
         self.refusal(format!("{} took the screen ({app})", kind.what()))
     }
 
-    fn refusal(&self, what: String) -> Error {
+    pub(super) fn refusal(&self, what: String) -> Error {
         let more = if self.aimed_sent > 0 { "more " } else { "" };
         Error::Refused {
             detail: format!("{what}; nothing {more}was sent"),
