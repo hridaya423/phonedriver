@@ -92,8 +92,44 @@ struct Rpc<'a, S> {
     app: &'a str,
 }
 
+/// The stack a reply is parsed on. Observed on the API 37 emulator: the Flutter testbed's widget tree nests deeper
+/// than serde_json's default limit of 128 levels, and parsing or dropping it recursively on a runtime worker's stack
+/// could overflow it.
+const PARSE_STACK: usize = 64 << 20;
+
+/// One reply: its id, whether it is an error, and what `keep` made of its result. Parsed, kept and dropped on a thread
+/// with `PARSE_STACK`, so only `keep`'s answer comes back.
+async fn decode<T: Send + 'static>(
+    text: String,
+    keep: impl FnOnce(Value) -> T + Send + 'static,
+) -> Option<(Option<u64>, bool, Option<T>)> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    std::thread::Builder::new()
+        .stack_size(PARSE_STACK)
+        .spawn(move || {
+            let mut de = serde_json::Deserializer::from_str(&text);
+            de.disable_recursion_limit();
+            let parsed = serde::Deserialize::deserialize(&mut de)
+                .ok()
+                .map(|mut reply: Value| {
+                    let id = reply["id"].as_str().and_then(|id| id.parse::<u64>().ok());
+                    let error = reply.get("error").is_some();
+                    let kept = (id.is_some() && !error).then(|| keep(reply["result"].take()));
+                    (id, error, kept)
+                });
+            let _ = tx.send(parsed);
+        })
+        .ok()?;
+    rx.await.ok().flatten()
+}
+
 impl<S: AsyncRead + AsyncWrite + Unpin> Rpc<'_, S> {
-    async fn many(&mut self, method: &str, params: Vec<Value>) -> Result<Vec<Value>> {
+    async fn many<T: Send + 'static>(
+        &mut self,
+        method: &str,
+        params: Vec<Value>,
+        keep: impl Fn(Value) -> T + Clone + Send + 'static,
+    ) -> Result<Vec<T>> {
         let first = self.next;
         for p in &params {
             self.next += 1;
@@ -104,22 +140,23 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Rpc<'_, S> {
             .await
             .map_err(|_| unreachable(self.app))?;
         }
-        let mut out = vec![Value::Null; params.len()];
+        let mut out: Vec<Option<T>> = std::iter::repeat_with(|| None).take(params.len()).collect();
         let mut left = params.len();
         while left > 0 {
-            let mut reply: Value =
-                serde_json::from_str(&message(self.s).await.map_err(|_| unreachable(self.app))?)
-                    .map_err(|_| unreachable(self.app))?;
-            let Some(n) = reply["id"].as_str().and_then(|id| id.parse::<u64>().ok()) else {
-                continue;
-            };
-            let Some(slot) = n.checked_sub(first + 1).map(|i| i as usize) else {
+            let text = message(self.s).await.map_err(|_| unreachable(self.app))?;
+            let (id, error, kept) = decode(text, keep.clone())
+                .await
+                .ok_or_else(|| unreachable(self.app))?;
+            let Some(slot) = id
+                .and_then(|n| n.checked_sub(first + 1))
+                .map(|i| i as usize)
+            else {
                 continue;
             };
             if slot >= out.len() {
                 continue;
             }
-            if reply.get("error").is_some() {
+            if error {
                 return Err(Error::Transport {
                     detail: format!(
                         "{}'s Dart VM service refused `{method}`; start the app again (`flutter run --debug`)",
@@ -127,14 +164,18 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Rpc<'_, S> {
                     ),
                 });
             }
-            out[slot] = reply["result"].take();
+            out[slot] = kept;
             left -= 1;
         }
-        Ok(out)
+        Ok(out.into_iter().flatten().collect())
     }
 
     async fn one(&mut self, method: &str, params: Value) -> Result<Value> {
-        Ok(self.many(method, vec![params]).await?.remove(0))
+        Ok(self
+            .many(method, vec![params], |v| v)
+            .await?
+            .pop()
+            .unwrap_or_default())
     }
 }
 
@@ -259,22 +300,27 @@ pub(crate) async fn read<S: AsyncRead + AsyncWrite + Unpin>(
         .as_str()
         .and_then(|uri| root_of(&root_lib, uri))
         .ok_or_else(|| no_inspector(app))?;
-    let tree = rpc
-        .one(
+    let under = root.clone();
+    let (mut made, semantics) = rpc
+        .many(
             TREE,
-            json!({"isolateId": isolate, "groupName": GROUP, "isSummaryTree": "true", "withPreviews": "true", "fullDetails": "true"}),
+            vec![json!({"isolateId": isolate, "groupName": GROUP, "isSummaryTree": "true", "withPreviews": "true", "fullDetails": "true"})],
+            move |tree| made_under(&tree["result"], &under),
         )
-        .await?;
-    let (mut made, semantics) = made_under(&tree["result"], &root);
+        .await?
+        .pop()
+        .ok_or_else(|| unreachable(app))?;
     let asked = semantics
         .iter()
         .map(|(_, id)| json!({"isolateId": isolate, "objectGroup": GROUP, "arg": id}))
         .collect();
-    let properties = rpc
-        .many("ext.flutter.inspector.getProperties", asked)
+    let identifiers = rpc
+        .many("ext.flutter.inspector.getProperties", asked, |p| {
+            identifier_of(&p["result"])
+        })
         .await?;
-    for ((i, _), p) in semantics.iter().zip(&properties) {
-        made[*i].identifier = identifier_of(&p["result"]);
+    for ((i, _), id) in semantics.iter().zip(identifiers) {
+        made[*i].identifier = id;
     }
     rpc.one(
         "ext.flutter.inspector.disposeGroup",
@@ -391,7 +437,10 @@ mod tests {
             json!({"description": "ElevatedButton-[<'b1'>]"}),
             vec![ink],
         );
-        let sem = node("Semantics", &main, 105, json!({}), vec![button]);
+        let mut sem = node("Semantics", &main, 105, json!({}), vec![button]);
+        for depth in 0..400 {
+            sem = node("Padding", lib, depth, json!({}), vec![sem]);
+        }
         node("MainApp", &main, 13, json!({}), vec![sem])
     }
 
@@ -440,7 +489,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_debug_builds_tree_gives_the_apps_own_widgets_from_its_package_root_with_their_identifiers()
+    async fn a_debug_builds_tree_deeper_than_a_json_parsers_limit_gives_the_apps_own_widgets_with_their_identifiers()
      {
         let (mut client, server) = tokio::io::duplex(1 << 20);
         tokio::spawn(service(server, true));
