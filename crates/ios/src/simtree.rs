@@ -107,6 +107,9 @@ const SEGMENTED_CONTROL: i64 = 37;
 const PICKER_WHEEL: i64 = 39;
 const BUTTON: i64 = 9;
 const WEB_VIEW: i64 = 58;
+const TABLE: i64 = 26;
+const COLLECTION_VIEW: i64 = 32;
+const SCROLL_VIEW: i64 = 46;
 
 /// The translator's role number of a text field (`AXTextField`). Safari's address field has element type 0 and this
 /// role, where XCUI calls it a text field.
@@ -130,6 +133,8 @@ const KEYBOARD_BOTTOM_PAD: f64 = 10.0;
 const ALERT_PADDING: f64 = 16.0;
 
 const SPRINGBOARD: &str = "com.apple.springboard";
+/// The region that closes a SwiftUI sheet, which is how a sheet shows in both trees (decision D190).
+const DISMISS_REGION: &str = "PopoverDismissRegion";
 
 /// The status bar's elements end 47 points from the top (iPhone 17 Pro Simulator, iOS 26.5).
 const STATUS_BAR_BOTTOM: f64 = 60.0;
@@ -203,6 +208,45 @@ fn parse(read: &Value) -> Result<Vec<Node>, Unfit> {
         });
     }
     Ok(out)
+}
+
+/// The translator gave a sheet's region twice, three screens wide around the screen (-402, -874, 1206 × 2622 on a
+/// 402 × 874 iPhone 17 Pro Simulator, iOS 26.5, decision D313); the runner gives it once, as the screen. Such a region
+/// straight under the app is kept once and cut to the screen; whether one was there is returned beside the nodes.
+fn sheet_region(nodes: Vec<Node>) -> (Vec<Node>, bool) {
+    let Some(screen) = nodes.first().map(|n| n.frame) else {
+        return (nodes, false);
+    };
+    let covers = |f: [f64; 4]| {
+        f[0] <= screen[0] + 1.0
+            && f[1] <= screen[1] + 1.0
+            && f[0] + f[2] >= screen[0] + screen[2] - 1.0
+            && f[1] + f[3] >= screen[1] + screen[3] - 1.0
+    };
+    let is_region =
+        |n: &Node| n.parent == 0 && n.id.as_deref() == Some(DISMISS_REGION) && covers(n.frame);
+    if !nodes.iter().skip(1).any(is_region) {
+        return (nodes, false);
+    }
+    let mut kept: Vec<Node> = Vec::with_capacity(nodes.len());
+    let mut place = vec![0_i64; nodes.len()];
+    let mut first = None;
+    for (i, mut n) in nodes.into_iter().enumerate() {
+        if i > 0 && is_region(&n) {
+            if let Some(at) = first {
+                place[i] = at;
+                continue;
+            }
+            first = Some(kept.len() as i64);
+            n.frame = screen;
+        }
+        if n.parent >= 0 {
+            n.parent = place[n.parent as usize];
+        }
+        place[i] = kept.len() as i64;
+        kept.push(n);
+    }
+    (kept, true)
 }
 
 fn hundredths(v: f64) -> f64 {
@@ -453,20 +497,31 @@ fn prompt_shaped(nodes: &[Node]) -> bool {
         && !nodes.iter().any(|n| n.kind == ICON)
 }
 
+/// Whether a read holds a table, a collection view or a scroll view: something that may scroll, though the
+/// translator does not say how far it has (decision D312).
+pub fn holds_a_list(read: &Value) -> bool {
+    read["nodes"].as_array().is_some_and(|nodes| {
+        nodes
+            .iter()
+            .any(|n| matches!(n["t"].as_i64(), Some(TABLE | COLLECTION_VIEW | SCROLL_VIEW)))
+    })
+}
+
 /// The tree of one read as the runner's snapshot wire, or why the runner has to read this screen.
 pub fn translate(read: &Value) -> Result<Translated, Unfit> {
     if read["cut"] == true {
         return Err(Unfit::Why("the tree was too large for simio to read whole"));
     }
-    let nodes = parse(read)?;
+    let (nodes, sheet) = sheet_region(parse(read)?);
     if let Some(why) = unfit(&nodes) {
         return Err(why);
     }
     let bundle = read["app"]["bundle_id"].as_str().unwrap_or_default();
     // An app's own SwiftUI alert came as its title, message and buttons straight under the application, with
     // nothing to tell it from a plain screen of the same few elements; the runner reports the alert (iPhone 17
-    // Simulator, iOS 26.5), and `dismiss:` taps only inside one.
-    if bundle != SPRINGBOARD && prompt_shaped(&nodes) {
+    // Simulator, iOS 26.5), and `dismiss:` taps only inside one. Texts and buttons beside a sheet's region are the
+    // sheet's: an alert raised over a sheet came without the region (D313).
+    if bundle != SPRINGBOARD && !sheet && prompt_shaped(&nodes) {
         return Err(Unfit::Why(
             "a few texts and buttons alone, which is how an app's alert looks without the alert around it",
         ));
@@ -622,6 +677,21 @@ mod tests {
     }
 
     #[test]
+    fn a_collection_view_table_or_scroll_view_is_a_list_and_rows_alone_are_not() {
+        let rows = vec![
+            app(),
+            node(0, 48, "Bababa", [16.0, 97.0, 370.0, 52.0]),
+            node(0, 48, "Duleke", [16.0, 149.0, 370.0, 52.0]),
+        ];
+        assert!(!holds_a_list(&read("com.example", rows.clone())));
+        for kind in [26, 32, 46] {
+            let mut list = rows.clone();
+            list.insert(1, node(0, kind, "", [0.0, 0.0, 400.0, 792.0]));
+            assert!(holds_a_list(&read("com.example", list)), "{kind}");
+        }
+    }
+
+    #[test]
     fn a_tree_simio_stopped_reading_is_left_to_the_runner() {
         let button = node(0, 9, "Save", [10.0, 100.0, 80.0, 40.0]);
         let mut r = read("com.example", vec![app(), button]);
@@ -715,6 +785,66 @@ mod tests {
             node(0, 48, "Pick one", [71.0, 424.0, 260.0, 18.0]),
             node(0, 9, "Cancel", [57.0, 463.0, 140.0, 48.0]),
             node(0, 9, "OK", [205.0, 463.0, 140.0, 48.0]),
+        ];
+        assert!(matches!(
+            translate(&read("dev.phonedriver.testbed", nodes)),
+            Err(Unfit::Why(_))
+        ));
+    }
+
+    fn region() -> Value {
+        let mut n = node(0, 0, "dismiss popup", [-402.0, -874.0, 1206.0, 2622.0]);
+        n["i"] = "PopoverDismissRegion".into();
+        n
+    }
+
+    #[test]
+    fn a_sheet_is_read_with_the_region_that_closes_it_once_and_inside_the_screen() {
+        let nodes = vec![
+            node(-1, 1, "Testbed", [0.0, 0.0, 402.0, 874.0]),
+            region(),
+            region(),
+            node(0, 48, "Try the new layout?", [130.0, 551.0, 141.0, 20.0]),
+            node(0, 9, "Not now", [171.0, 593.0, 61.0, 20.0]),
+            node(0, 9, "Try it", [183.0, 636.0, 36.0, 20.0]),
+        ];
+        let wire = translate(&read("dev.phonedriver.testbed", nodes))
+            .unwrap()
+            .wire;
+        let regions: Vec<&Value> = wire["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|n| n["id"] == "PopoverDismissRegion")
+            .collect();
+        assert_eq!(regions.len(), 1, "{wire}");
+        assert_eq!(regions[0]["b"], json!([0.0, 0.0, 402.0, 874.0]), "{wire}");
+    }
+
+    #[test]
+    fn an_apps_alert_over_a_sheet_goes_to_the_runner() {
+        let nodes = vec![
+            node(-1, 1, "Testbed", [0.0, 0.0, 402.0, 874.0]),
+            node(0, 48, "Sheet alert", [71.0, 397.0, 260.0, 20.0]),
+            node(0, 48, "Over the sheet", [71.0, 425.0, 260.0, 18.0]),
+            node(0, 9, "Drop", [57.0, 463.0, 140.0, 48.0]),
+            node(0, 9, "Keep", [205.0, 463.0, 140.0, 48.0]),
+        ];
+        assert!(matches!(
+            translate(&read("dev.phonedriver.testbed", nodes)),
+            Err(Unfit::Why(_))
+        ));
+    }
+
+    #[test]
+    fn a_region_that_does_not_cover_the_screen_is_cut_off_as_any_element() {
+        let mut small = region();
+        small["b"] = json!([-10.0, 600.0, 200.0, 100.0]);
+        let nodes = vec![
+            node(-1, 1, "Testbed", [0.0, 0.0, 402.0, 874.0]),
+            small,
+            node(0, 48, "Try the new layout?", [130.0, 551.0, 141.0, 20.0]),
+            node(0, 9, "Not now", [171.0, 593.0, 61.0, 20.0]),
         ];
         assert!(matches!(
             translate(&read("dev.phonedriver.testbed", nodes)),

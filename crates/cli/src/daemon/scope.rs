@@ -179,6 +179,10 @@ impl Device for ScopedDevice {
         self.inner.web_page_lags()
     }
 
+    async fn read_what_scrolls(&self) -> bool {
+        self.inner.read_what_scrolls().await
+    }
+
     async fn touches(
         &self,
     ) -> Result<tokio::sync::mpsc::UnboundedReceiver<phonedriver_core::device::Touch>> {

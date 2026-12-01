@@ -364,7 +364,13 @@ impl Actor {
                     beside_bar,
                 } = {
                     let t = Instant::now();
-                    let r = self.resolve_target(s, &target).await;
+                    let mut r = self.resolve_target(s, &target).await;
+                    if matches!(&r, Err(Error::NotFound { similar, scrolls, .. })
+                        if p.settle && similar.is_empty() && scrolls.is_empty())
+                        && Box::pin(self.device()?.read_what_scrolls()).await
+                    {
+                        r = Box::pin(self.resolve_target(s, &target)).await;
+                    }
                     self.lap("resolve", t);
                     match r {
                         Err(Error::NotFound {

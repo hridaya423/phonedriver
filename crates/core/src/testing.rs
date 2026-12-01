@@ -131,6 +131,7 @@ pub struct FakeDevice {
     snapshots: Mutex<Option<Snapshots>>,
     after_load: Mutex<Option<RawTree>>,
     touches: Mutex<Option<tokio::sync::mpsc::UnboundedSender<Touch>>>,
+    other_route: Mutex<Option<Vec<RawTree>>>,
 }
 
 type Snapshots = std::collections::BTreeMap<String, Vec<u8>>;
@@ -227,6 +228,7 @@ impl FakeDevice {
             snapshots: Mutex::new(None),
             after_load: Mutex::new(None),
             touches: Mutex::new(None),
+            other_route: Mutex::new(None),
         }
     }
 
@@ -283,6 +285,11 @@ impl FakeDevice {
     /// after the app has drawn it.
     pub fn text_shows_before_it_returns(&self, shown: Duration, confirmed: Duration) {
         *lock(&self.text_shows) = Some((shown, confirmed));
+    }
+
+    /// `read_what_scrolls` moves the reads to these, once, as a Simulator's reads move from simio to the runner.
+    pub fn reads_what_scrolls_by_another_route(&self, trees: Vec<RawTree>) {
+        *lock(&self.other_route) = Some(trees);
     }
 
     pub fn on_gesture(&self, f: impl Fn(&Gesture) -> Option<Vec<RawTree>> + Send + Sync + 'static) {
@@ -825,6 +832,14 @@ impl Device for FakeDevice {
 
     fn web_page_lags(&self) -> bool {
         self.web_page_lags
+    }
+
+    async fn read_what_scrolls(&self) -> bool {
+        let Some(trees) = lock(&self.other_route).take() else {
+            return false;
+        };
+        self.set_trees(trees);
+        true
     }
 
     async fn back(&self) -> Result<Option<&'static str>> {
