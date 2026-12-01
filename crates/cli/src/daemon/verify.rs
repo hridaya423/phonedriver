@@ -170,16 +170,20 @@ impl Verify {
                 wrong: false,
             });
         }
+        let twice = matches!(&self.expect, Expect::Appended { text, .. }
+            if !text.is_empty() && value.ends_with(&text.repeat(2)) && !want.ends_with(&text.repeat(2)));
         let ok = match &self.expect {
             Expect::Exactly(t) => value == t,
-            Expect::Appended { text, .. } => value.ends_with(text.as_str()),
+            Expect::Appended { text, .. } => value.ends_with(text.as_str()) && !twice,
         };
         if ok || self.phone_formatted(value) {
             return None;
         }
         let shows = shown(&name, Some(value), false);
         let typed = self.typed();
-        let hint = if self.plus_left_over(value) {
+        let hint = if twice {
+            "the field holds the text twice: the app took it twice".to_string()
+        } else if self.plus_left_over(value) {
             "the field kept a `+` from before, so the first digits read as a country code: clear the field (type an empty text into it), then type again".to_string()
         } else if !typed.is_empty()
             && (value.is_empty()
@@ -373,6 +377,22 @@ mod tests {
         });
         assert_eq!(v.judge(&view(Some("abcd")), false), None);
         assert!(v.judge(&view(Some("ab")), false).is_some());
+    }
+
+    /// Decision D319: a key or paste the app handled twice leaves the text twice at the end of the field.
+    #[test]
+    fn an_append_that_arrived_twice_is_not_verified() {
+        let v = verify(Expect::Appended {
+            before: String::new(),
+            text: "a".into(),
+        });
+        let bad = v.judge(&view(Some("aa")), false).unwrap();
+        assert!(bad.hint.contains("twice"), "{}", bad.hint);
+        let v = verify(Expect::Appended {
+            before: "ba".into(),
+            text: "a".into(),
+        });
+        assert_eq!(v.judge(&view(Some("baa")), false), None);
     }
 
     /// Settings' search field on an iPhone (iOS 27.0.1) reads its placeholder as its value, before and after a
