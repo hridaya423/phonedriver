@@ -728,6 +728,10 @@ impl Actor {
                     self.previous = name;
                     let result = match result {
                         Ok(mut done) if waited >= QUEUE_NOTICE => {
+                            if let Value::Object(fields) = &mut done {
+                                fields.insert("waited_ms".into(), Value::from(waited.as_millis() as u64));
+                                fields.insert("waited_for".into(), Value::from(behind));
+                            }
                             if let Some(Value::String(summary)) = done.get_mut("summary") {
                                 summary.push_str(&format!(
                                     " · waited {:.1} s for the {behind} before it on this device",
@@ -1839,6 +1843,9 @@ fn settle_line(st: State) -> SettleLine {
     }
 }
 
+/// Packages of one maker share most of their text, so a typo in a package is a few letters, not a third of it.
+const PACKAGE_WITHIN: f32 = 0.1;
+
 /// An app by package, then by name in any case, then by a name that contains the text; a close misspelling is `NotFound`
 /// with the names it might have meant.
 fn find_app<'a>(installed: &'a [App], query: &str) -> Result<&'a App, Error> {
@@ -1875,9 +1882,14 @@ fn find_app<'a>(installed: &'a [App], query: &str) -> Result<&'a App, Error> {
             .collect()
     };
     let wanted = words(query);
+    let package_shaped = query.contains('.') && !query.contains(char::is_whitespace);
     let mut close: Vec<(f32, &App)> = installed
         .iter()
         .map(|a| {
+            if package_shaped {
+                let d = normalized_distance(query, &a.id.0);
+                return (if d <= PACKAGE_WITHIN { d } else { 1.0 }, a);
+            }
             let shares = words(&a.name).iter().any(|w| wanted.contains(w));
             let d = normalized_distance(query, &a.name);
             (if shares { d.min(SUGGEST_WITHIN) } else { d }, a)
@@ -1885,22 +1897,23 @@ fn find_app<'a>(installed: &'a [App], query: &str) -> Result<&'a App, Error> {
         .filter(|(d, _)| *d <= SUGGEST_WITHIN)
         .collect();
     close.sort_by(|a, b| a.0.total_cmp(&b.0));
-    let installed: Vec<String> = if close.is_empty() && installed.len() <= NO_APP_LIST {
-        let mut all: Vec<&App> = installed.iter().collect();
-        all.sort_by_key(|a| (a.system, a.name.to_lowercase()));
-        let more = all.len().saturating_sub(NO_APP_SHOWN);
-        let mut names: Vec<String> = all
-            .into_iter()
-            .take(NO_APP_SHOWN)
-            .map(|a| a.name.clone())
-            .collect();
-        if more > 0 {
-            names.push(format!("and {more} more (`phonedriver apps` lists them)"));
-        }
-        names
-    } else {
-        Vec::new()
-    };
+    let installed: Vec<String> =
+        if close.is_empty() && !package_shaped && installed.len() <= NO_APP_LIST {
+            let mut all: Vec<&App> = installed.iter().collect();
+            all.sort_by_key(|a| (a.system, a.name.to_lowercase()));
+            let more = all.len().saturating_sub(NO_APP_SHOWN);
+            let mut names: Vec<String> = all
+                .into_iter()
+                .take(NO_APP_SHOWN)
+                .map(|a| a.name.clone())
+                .collect();
+            if more > 0 {
+                names.push(format!("and {more} more (`phonedriver apps` lists them)"));
+            }
+            names
+        } else {
+            Vec::new()
+        };
     Err(Error::NoApp {
         query: query.to_string(),
         similar: close

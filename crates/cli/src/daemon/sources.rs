@@ -8,6 +8,13 @@ use phonedriver_core::error::{DeviceSummary, Error};
 
 use super::{Booted, DeviceSource, Forked, Listed};
 
+/// A machine with no `xcrun` has no Simulators to ask, and one that is not a Mac has no iPhone service to ask: neither
+/// is a source that could not be asked (decision D350).
+fn no_xcode(e: &Error) -> bool {
+    matches!(e, Error::Transport { detail } if detail.starts_with("cannot run xcrun"))
+        || (cfg!(not(target_os = "macos")) && matches!(e, Error::DeviceGone { id } if id == "ios"))
+}
+
 /// Each source owns the ids that start with its prefix (`android:`, `sim:`).
 pub struct Sources(pub Vec<(&'static str, Arc<dyn DeviceSource>)>);
 
@@ -70,6 +77,7 @@ impl DeviceSource for Sources {
                         return Ok(out);
                     }
                 }
+                Err(e) if no_xcode(&e) => {}
                 Err(e) => errors.push(e),
             }
         }

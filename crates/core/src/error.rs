@@ -1012,8 +1012,9 @@ impl Error {
             Error::Refused { detail } if detail.contains(TOOK_THE_SCREEN) => "Nothing was touched: `snapshot` shows what is in front; once the app you meant is there again, run the same command again.".into(),
             Error::Refused { detail } if detail.contains(ALREADY_SET) => "Check what the message names before you run the command again: the writes it lists as already set were made, the rest were not.".into(),
             Error::Refused { detail } if detail.starts_with(NOT_PUT_BACK) => "Run `phonedriver demo off` again: what was there before stays written down until each value is back.".into(),
+            Error::Refused { detail } if detail.starts_with("no device named") => "Run `phonedriver devices` to see the devices, and `phonedriver boot` for the ones that can be started.".into(),
             Error::Refused { detail } if detail.starts_with("no source line for") => "Nothing was changed, and asking again gives the same answer: only a Flutter debug build on Android gives lines of code, and `snapshot` and `tap` work on this screen as they are.".into(),
-            Error::Refused { .. } => "Check what the message names and run the command again; nothing was changed.".into(),
+            Error::Refused { .. } => String::new(),
         }
     }
 
@@ -1021,7 +1022,10 @@ impl Error {
     pub fn to_rpc(&self) -> Value {
         let mut data = serde_json::to_value(self).unwrap_or_else(|_| json!({}));
         if let Value::Object(map) = &mut data {
-            map.insert("hint".into(), Value::String(self.hint()));
+            let hint = self.hint();
+            if !hint.is_empty() {
+                map.insert("hint".into(), Value::String(hint));
+            }
         }
         json!({ "code": self.rpc_code(), "message": self.to_string(), "data": data })
     }
@@ -1391,14 +1395,38 @@ mod tests {
             assert_eq!(e.rpc_code(), code);
             assert_eq!(v["data"]["code_name"], json!(name), "{e:?}");
             let message = v["message"].as_str().unwrap();
-            let hint = v["data"]["hint"].as_str().unwrap();
             assert!(!message.is_empty(), "{e:?}");
+            let Some(hint) = v["data"]["hint"].as_str() else {
+                assert!(matches!(e, Error::Refused { .. }), "{e:?} has no hint");
+                continue;
+            };
             let first = hint.split_whitespace().next().unwrap_or("");
             assert!(
                 VERBS.contains(&first),
                 "hint of {name} starts with {first:?}: {hint}"
             );
         }
+    }
+
+    #[test]
+    fn a_refusal_that_has_no_next_step_of_its_own_carries_no_hint() {
+        let plain = Error::Refused {
+            detail: "no recording is running; `record start` begins one".into(),
+        };
+        assert!(
+            plain.to_rpc()["data"].get("hint").is_none(),
+            "{}",
+            plain.to_rpc()
+        );
+        let own = Error::Refused {
+            detail: format!("{NOT_PUT_BACK} the bar"),
+        };
+        assert!(
+            own.to_rpc()["data"]["hint"]
+                .as_str()
+                .unwrap()
+                .starts_with("Run `phonedriver demo off`")
+        );
     }
 
     #[test]
