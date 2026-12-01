@@ -1,6 +1,6 @@
 //! Booted iOS simulators through `xcrun simctl`.
 
-use phonedriver_core::error::{Error, Op};
+use phonedriver_core::error::Error;
 use phonedriver_core::network::{LogWait, LogWaited};
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
