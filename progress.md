@@ -6085,3 +6085,20 @@ Open: iOS areas (steps in D264), API 29 (unread).
 - After the restart, the daemon started 4 agents. Each exited within 0.5 s with status 1, and 0 were alive at 23:50:31. `media.swcodec` was still at 71 to 79 % against the boot animation, with no client of ours.
 - **W2, not built** (gateD's traces, Contacts in front as a daemon's first call, 20 launches on emulator-5558): the launch lists apps once (`app_named`, one `device.apps()` call, lapped `apps`), median 72 ms of a 2,850 ms call, or 2.5 %. Removing the whole listing would save less than the 3 % bar. The first call's time is `connect` (2,248 ms median), then the settle (288 ms).
 - **D289 and D314 written** in `docs/decisions.md` (98453d1d). D289 names the gates not yet taken (Settings, Contacts and Clock from the background; Flutter and React Native cold), which wait for D320.
+
+### speed-android, D320 step 1, sitting 1 (2026-12-01, 00:19 to 00:54 UTC, emulator-5562)
+
+Throwaway build `d320x.exe`: a detached worktree in the scratchpad, never committed. The host merges `PD_X_FIRST` into the agent's first video message. The agent logs `PDX` lines: frames per second, each command's arrival, each frame's pts and encoder-out time for 3 s after a command, and the format it asked for. A GL-relay frame cap (`x_relay_fps`, every frame still latched) and an idle detach (`x_idle_ms`) are opt-in. Script: `.context/v2/speed-android/d320_probe.py`. Log: `d320-sitting1.log`.
+
+- **Glass to daemon, testbed `b8` to `b11` (they ripple on press), 20 taps each.** The click is the app's `PUTB` line in the guest's monotonic clock, measured from the agent's receipt of the `gesture`; the daemon's side is the settle's first fed frame of at least 128 pt².
+
+| variant | load | app | click → frame shown (pts) | click → encoder out | click → daemon | encoder → daemon | tap call |
+|---|---|---|---|---|---|---|---|
+| base, guest later found with System UI not responding | 3.3 to 5.9 | 15 ms | 415 ms (p90 717, n 9) | 1,384 ms (p90 1,783) | none: 19 of 20 replies `no change seen, but the video was at least 1.5 s behind` | | 4,081 ms |
+| base, fresh guest after the restart | 2.9 to 2.1 | 4.5 | 34 (p90 43) | 95 (p90 110) | 380 (p90 463, n 18) | 281 (p90 361) | 1,692 |
+| `max_size` 800 | 2.0 to 1.6 | 5.6 | 37 | 62 (p90 74) | 200 (p90 246) | 143 (p90 164) | 1,290 |
+| relay capped at 15 fps | 13.7 to 2.8 | 5.4 | 35 | 111 (p90 190) | 312 (p90 416) | 178 (p90 234) | 1,449 |
+
+- **`scroll down` on the native list, base, 20 calls** (load 3.6 to 7.5, the same unhealthy guest): 7 said `still animating`; median 4,019 ms, p90 13,047.
+- **5562's System UI stopped responding** during the baseline (`mCurrentFocus=… Application Not Responding: com.android.systemui`), and the notification shade had been pulled down over the testbed. Restarted with `pdv2 emu restart` at 00:41 (log: `C:/pd-v2/emu-crash/emulator-5562-20261201-004124.logcat`), booted in 168 s. The first baseline row is from that unhealthy guest.
+- Machine manners: unlocked at 00:53:59, with no process of mine on win-pc and no agent on the guest. The sitting ran 34 minutes.
