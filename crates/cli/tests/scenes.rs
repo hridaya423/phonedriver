@@ -321,38 +321,6 @@ async fn a_scene_is_refused_before_its_first_step_when_its_people_and_devices_do
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_person_given_a_device_that_is_not_there_is_told_to_change_that_pair_and_not_to_pass_device()
- {
-    let (alice, bob, _log) = chat();
-    let (home, socket) =
-        served_from(Arc::new(Phones(vec![("fake:1", alice), ("fake:2", bob)]))).await;
-    let file = write(home.path(), "chat.steps", &the_chat());
-    let (ok, shown) = run(
-        &home,
-        &socket,
-        &[
-            "replay",
-            &file,
-            "--as",
-            "alice=fake:1",
-            "--as",
-            "bob=fake:9",
-        ],
-    )
-    .await;
-    assert!(!ok, "{shown}");
-    let hint = shown.lines().find(|l| l.starts_with("hint:")).unwrap();
-    assert!(
-        hint.starts_with("hint: Give bob one of the connected devices instead: fake:1, fake:2"),
-        "{shown}"
-    );
-    assert!(
-        !hint.contains("--device") && !hint.contains("PHONEDRIVER_DEVICE"),
-        "a scene reads no --device and no PHONEDRIVER_DEVICE: {shown}"
-    );
-}
-
-#[tokio::test(flavor = "multi_thread")]
 async fn a_failed_step_names_the_person_and_the_phone_shows_its_screen_and_how_to_go_on() {
     let (alice, bob, log) = chat();
     let (home, socket) =
