@@ -1476,6 +1476,10 @@ impl Daemon {
                     for note in legs.take_notes() {
                         let _ = write.write_all(format!("{note}\n").as_bytes()).await;
                     }
+                    let mut result = result;
+                    if req.method == "watch" && !remote && self.farm.is_up() {
+                        self.merge_watch(&mut legs, &session, &mut result).await;
+                    }
                     while let Ok(message) = said.try_recv() {
                         if watched {
                             let mut told = json!(message);

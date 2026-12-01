@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 use std::future::Future;
+use std::path::Path;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -37,6 +38,8 @@ pub type Connect =
 pub enum Incoming {
     Line(String),
     Closed(String),
+    Data(Vec<u8>, bool),
+    Stored(String),
 }
 
 pub type Events = mpsc::UnboundedSender<(String, Incoming)>;
@@ -224,7 +227,7 @@ impl Link {
         })??;
         if version != VERSION {
             return Err(format!(
-                "phonedriver on {name} is {version} and this machine runs {VERSION}: install {VERSION} on {name}, so both machines run the same version, then run `phonedriver up` again"
+                "phonedriver on {name} is {version} and this machine runs {VERSION}: both machines must run the same version, so update whichever is older, then run `phonedriver up` again"
             ));
         }
         let (frames, mut queue) = mpsc::unbounded_channel::<Frame>();
@@ -264,23 +267,24 @@ impl Link {
     }
 
     fn dispatch(&self, line: &str) {
-        let channels = self.lock_channels();
-        match Frame::decode(line) {
-            Ok(Frame::Line(ch, text)) => {
-                if let Some((tag, to)) = channels.get(&ch) {
-                    let _ = to.send((tag.clone(), Incoming::Line(text)));
-                }
-            }
+        let (ch, incoming) = match Frame::decode(line) {
+            Ok(Frame::Line(ch, text)) => (ch, Incoming::Line(text)),
+            Ok(Frame::Data(ch, bytes, eof)) => (ch, Incoming::Data(bytes, eof)),
+            Ok(Frame::Stored(ch, path)) => (ch, Incoming::Stored(path)),
             Ok(Frame::Close(ch, why)) => {
-                drop(channels);
-                if let Some((tag, to)) = self.lock_channels().remove(&ch) {
+                let removed = self.lock_channels().remove(&ch);
+                if let Some((tag, to)) = removed {
                     let _ = to.send((
                         tag,
                         Incoming::Closed(why.unwrap_or_else(|| "the host closed it".into())),
                     ));
                 }
+                return;
             }
-            _ => {}
+            _ => return,
+        };
+        if let Some((tag, to)) = self.lock_channels().get(&ch) {
+            let _ = to.send((tag.clone(), incoming));
         }
     }
 
@@ -356,6 +360,131 @@ impl Link {
         })
     }
 
+    fn begin(&self) -> Result<(u32, mpsc::UnboundedReceiver<(String, Incoming)>), String> {
+        if !matches!(self.state(), State::Up { .. }) {
+            return Err(self.down_message());
+        }
+        let (tx, rx) = mpsc::unbounded_channel();
+        let id = self.0.next.fetch_add(1, Ordering::SeqCst) + 1;
+        self.lock_channels().insert(id, ("file".into(), tx));
+        Ok((id, rx))
+    }
+
+    fn end(&self, id: u32) {
+        self.lock_channels().remove(&id);
+    }
+
+    /// A new folder on the host, under its `tmp`, for files that cross the link.
+    pub async fn stage(&self) -> Result<String, String> {
+        let (id, mut rx) = self.begin()?;
+        let sent = self.send(Frame::Stage(id));
+        let answer = match sent {
+            Ok(()) => match rx.recv().await {
+                Some((_, Incoming::Stored(dir))) => Ok(dir),
+                Some((_, Incoming::Closed(why))) => Err(why),
+                _ => Err("the link closed".into()),
+            },
+            Err(e) => Err(e),
+        };
+        self.end(id);
+        answer.map_err(|why| format!("host {}: {why}", self.0.name))
+    }
+
+    /// Copies the file at `from` on the host, which must be under its `tmp`, to `to` here.
+    pub async fn get(&self, from: &str, to: &Path) -> Result<u64, String> {
+        let (id, mut rx) = self.begin()?;
+        let name = &self.0.name;
+        let result = async {
+            self.send(Frame::Get(id, from.to_string()))?;
+            let partial = to.with_extension("part");
+            let mut file = tokio::fs::File::create(&partial)
+                .await
+                .map_err(|e| format!("cannot write {}: {e}", to.display()))?;
+            let mut size = 0u64;
+            loop {
+                match rx.recv().await {
+                    Some((_, Incoming::Data(bytes, eof))) => {
+                        size += bytes.len() as u64;
+                        file.write_all(&bytes)
+                            .await
+                            .map_err(|e| format!("cannot write {}: {e}", to.display()))?;
+                        if eof {
+                            break;
+                        }
+                    }
+                    Some((_, Incoming::Closed(why))) => {
+                        let _ = tokio::fs::remove_file(&partial).await;
+                        return Err(why);
+                    }
+                    _ => {
+                        let _ = tokio::fs::remove_file(&partial).await;
+                        return Err("the link closed".into());
+                    }
+                }
+            }
+            file.flush().await.map_err(|e| e.to_string())?;
+            drop(file);
+            tokio::fs::rename(&partial, to)
+                .await
+                .map_err(|e| format!("cannot write {}: {e}", to.display()))?;
+            Ok(size)
+        }
+        .await;
+        self.end(id);
+        result.map_err(|why| format!("host {name}: {why}"))
+    }
+
+    /// Copies the file `from` here to `to` on the host, which must be under a folder `stage` made.
+    pub async fn put(&self, from: &Path, to: &str) -> Result<(), String> {
+        let size = std::fs::metadata(from)
+            .map_err(|e| format!("cannot read {}: {e}", from.display()))?
+            .len();
+        if size > super::bridge::MAX_FILE {
+            return Err(super::bridge::too_big(size));
+        }
+        let (id, mut rx) = self.begin()?;
+        let name = &self.0.name;
+        let result = async {
+            use tokio::io::AsyncReadExt;
+            let mut file = tokio::fs::File::open(from)
+                .await
+                .map_err(|e| format!("cannot read {}: {e}", from.display()))?;
+            self.send(Frame::Put(id, to.to_string()))?;
+            let mut buf = vec![0u8; 48 * 1024];
+            loop {
+                let mut filled = 0;
+                while filled < buf.len() {
+                    let n = file
+                        .read(&mut buf[filled..])
+                        .await
+                        .map_err(|e| e.to_string())?;
+                    if n == 0 {
+                        break;
+                    }
+                    filled += n;
+                }
+                let eof = filled < buf.len();
+                self.send(Frame::Data(id, buf[..filled].to_vec(), eof))?;
+                if eof {
+                    break;
+                }
+            }
+            match rx.recv().await {
+                Some((_, Incoming::Stored(_))) => Ok(()),
+                Some((_, Incoming::Closed(why))) => Err(why),
+                _ => Err("the link closed".to_string()),
+            }
+        }
+        .await;
+        self.end(id);
+        result.map_err(|why| format!("host {name}: {why}"))
+    }
+
+    /// Removes a file the link put or fetched on the host, and its folder when `stage` made it and it is empty.
+    pub fn remove(&self, path: &str) {
+        let _ = self.send(Frame::Del(0, path.to_string()));
+    }
+
     /// Ends the link for good: `down`.
     pub fn close(&self) {
         self.0.generation.fetch_add(1, Ordering::SeqCst);
@@ -382,7 +511,7 @@ fn ended(dest: &str, stderr: &Mutex<Vec<String>>, noise: &[String], name: &str) 
         || said.contains("unrecognized option '--stdio'")
     {
         return format!(
-            "phonedriver on {name} is older than {VERSION} and has no `daemon --stdio`: install {VERSION} on {name}, so both machines run the same version"
+            "phonedriver on {name} is too old for the farm (it does not know `daemon --stdio`): update it to {VERSION}, the version this machine runs, then run `phonedriver up` again"
         );
     }
     if said.is_empty() && noise.is_empty() {

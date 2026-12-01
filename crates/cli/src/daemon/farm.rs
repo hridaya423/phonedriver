@@ -32,6 +32,7 @@ pub struct Farm {
     members: Mutex<BTreeMap<String, Arc<Member>>>,
     fleet: Mutex<Vec<Remote>>,
     config: Mutex<String>,
+    recordings: Mutex<HashMap<String, std::path::PathBuf>>,
 }
 
 pub struct Member {
@@ -99,6 +100,35 @@ impl Farm {
         self.lock_members()
             .values()
             .any(|m| matches!(m.link.state(), State::Up { .. }))
+    }
+
+    fn recording_key(host: &str, params: &Value) -> String {
+        format!(
+            "{host}\u{0}{}",
+            params["device"].as_str().unwrap_or_default()
+        )
+    }
+
+    fn remember_recording(&self, host: &str, params: &Value, to: std::path::PathBuf) {
+        self.recordings
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(Self::recording_key(host, params), to);
+    }
+
+    fn recording(&self, host: &str, params: &Value) -> Option<std::path::PathBuf> {
+        self.recordings
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&Self::recording_key(host, params))
+            .cloned()
+    }
+
+    fn forget_recording(&self, host: &str, params: &Value) {
+        self.recordings
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&Self::recording_key(host, params));
     }
 
     fn remotes(&self) -> Vec<Remote> {
@@ -179,6 +209,7 @@ async fn await_reply(
         };
         match incoming {
             Incoming::Closed(why) => return Err(dropped(host, &why)),
+            Incoming::Data(..) | Incoming::Stored(_) => {}
             Incoming::Line(line) => {
                 let Ok(v) = serde_json::from_str::<Value>(&line) else {
                     continue;
@@ -281,6 +312,7 @@ impl Legs {
         loop {
             let (host, incoming) = self.rx.recv().await?;
             match incoming {
+                Incoming::Data(..) | Incoming::Stored(_) => {}
                 Incoming::Closed(_) => {
                     self.chans.remove(&host);
                 }
@@ -307,6 +339,25 @@ fn qualify(host: &str, v: &mut Value) {
     if let Some(device) = v.get("device").and_then(Value::as_str) {
         v["device"] = json!(format!("{host}/{device}"));
     }
+}
+
+#[derive(Default)]
+struct Staged {
+    dir: Option<(String, std::path::PathBuf)>,
+    remove: Vec<String>,
+}
+
+fn base_name(path: &str) -> String {
+    path.rsplit(['/', '\\']).next().unwrap_or(path).to_string()
+}
+
+fn transfer_failed(host: &str, why: &str) -> RpcError {
+    RpcError::new(
+        HOST_DOWN,
+        format!("a file did not cross the link to {host}: {why}"),
+        json!({"code_name": "transfer_failed",
+               "hint": "the host did what was asked, and its copy of the file is still under its phonedriver tmp folder; run the call again, or `phonedriver status` if the host is down"}),
+    )
 }
 
 pub enum Target {
@@ -555,7 +606,9 @@ impl Daemon {
                 .map_err(|m| unreachable(host, m))?;
             legs.chans.insert(host.to_string(), chan);
         }
-        let sent = legs.chans[host].send(request(id, method, params));
+        let mut params = params.clone();
+        let staged = self.before(&member, host, method, &mut params).await?;
+        let sent = legs.chans[host].send(request(id, method, &params));
         if let Err(m) = sent {
             legs.chans.remove(host);
             return Err(unreachable(host, m));
@@ -575,15 +628,193 @@ impl Daemon {
             }
         })
         .await;
-        match answer {
-            Err(e) if e.code == HOST_DOWN => {
-                legs.chans.remove(host);
-                Err(e)
+        if answer.as_ref().is_err_and(|e| e.code == HOST_DOWN) {
+            legs.chans.remove(host);
+        }
+        let carried = match answer {
+            Ok(mut result) => {
+                let carried = self
+                    .after(&member, host, method, &params, &staged, &mut result)
+                    .await;
+                qualify(host, &mut result);
+                carried.map(|()| result)
             }
             Err(e) => Err(e),
-            Ok(mut result) => {
-                qualify(host, &mut result);
-                Ok(result)
+        };
+        for gone in &staged.remove {
+            member.link.remove(gone);
+        }
+        carried
+    }
+
+    fn local_tmp(&self, name: &str) -> std::path::PathBuf {
+        let dir = self.home.join("tmp");
+        let _ = std::fs::create_dir_all(&dir);
+        dir.join(name)
+    }
+
+    /// What a call needs on the host that is on this machine: files it names are sent first (decision D410).
+    async fn before(
+        &self,
+        member: &Member,
+        host: &str,
+        method: &str,
+        params: &mut Value,
+    ) -> Result<Staged, RpcError> {
+        let mut staged = Staged::default();
+        let stage = || async { member.link.stage().await.map_err(|m| unreachable(host, m)) };
+        match method {
+            "files" => {
+                let Some(folder) = params["folder"]
+                    .as_str()
+                    .map(std::path::PathBuf::from)
+                    .filter(|f| f.is_absolute())
+                else {
+                    return Ok(staged);
+                };
+                let dir = stage().await?;
+                if let Some(name) = params["push"].as_str().map(std::path::PathBuf::from) {
+                    let from = folder.join(&name);
+                    let inside = name
+                        .components()
+                        .all(|c| matches!(c, std::path::Component::Normal(_)));
+                    if inside
+                        && from.is_file()
+                        && let Some(file) =
+                            name.file_name().map(|n| n.to_string_lossy().into_owned())
+                    {
+                        let to = format!("{dir}/{file}");
+                        member
+                            .link
+                            .put(&from, &to)
+                            .await
+                            .map_err(|m| transfer_failed(host, &m))?;
+                        staged.remove.push(to);
+                        params["push"] = json!(file);
+                    }
+                }
+                params["folder"] = json!(dir);
+                staged.dir = Some((dir, folder));
+            }
+            "app" if params["action"] == "install" => {
+                if let Some(path) = params["path"].as_str().map(std::path::PathBuf::from)
+                    && path.is_file()
+                {
+                    let dir = stage().await?;
+                    let name = path
+                        .file_name()
+                        .map_or_else(|| "app".into(), |n| n.to_string_lossy().into_owned());
+                    let to = format!("{dir}/{name}");
+                    member
+                        .link
+                        .put(&path, &to)
+                        .await
+                        .map_err(|m| transfer_failed(host, &m))?;
+                    params["path"] = json!(to);
+                    staged.remove.push(to);
+                }
+            }
+            "record" if params["action"] == "start" => {
+                if let Some(path) = params.as_object_mut().and_then(|o| o.remove("path"))
+                    && let Some(path) = path.as_str()
+                {
+                    self.farm.remember_recording(host, params, path.into());
+                }
+            }
+            _ => {}
+        }
+        Ok(staged)
+    }
+
+    /// What a reply names on the host is brought here, and the reply names it here (decision D410).
+    async fn after(
+        &self,
+        member: &Member,
+        host: &str,
+        method: &str,
+        sent: &Value,
+        staged: &Staged,
+        result: &mut Value,
+    ) -> Result<(), RpcError> {
+        let get = |from: String, to: std::path::PathBuf| async move {
+            member
+                .link
+                .get(&from, &to)
+                .await
+                .map_err(|m| transfer_failed(host, &m))
+        };
+        match method {
+            "screenshot" => {
+                if let Some(path) = result["path"].as_str().filter(|p| !p.is_empty()) {
+                    let local = self.local_tmp(&format!("{host}-{}", base_name(path)));
+                    get(path.to_string(), local.clone()).await?;
+                    result["path"] = json!(local.display().to_string());
+                }
+            }
+            "record" => {
+                let Some(path) = result["path"].as_str().map(str::to_string) else {
+                    return Ok(());
+                };
+                let wanted = self.farm.recording(host, sent);
+                if sent["action"] == "start" {
+                    let local = wanted
+                        .unwrap_or_else(|| self.local_tmp(&format!("{host}-{}", base_name(&path))));
+                    self.farm.remember_recording(host, sent, local.clone());
+                    result["path"] = json!(local.display().to_string());
+                } else {
+                    let local = wanted
+                        .unwrap_or_else(|| self.local_tmp(&format!("{host}-{}", base_name(&path))));
+                    self.farm.forget_recording(host, sent);
+                    if let Some(parent) = local.parent() {
+                        let _ = std::fs::create_dir_all(parent);
+                    }
+                    get(path, local.clone()).await?;
+                    result["path"] = json!(local.display().to_string());
+                    if let Some(steps) = result["steps_path"].as_str().map(str::to_string) {
+                        let beside = local.with_extension("steps.jsonl");
+                        get(steps, beside.clone()).await?;
+                        result["steps_path"] = json!(beside.display().to_string());
+                    }
+                }
+            }
+            "files" => {
+                if let (Some(file), Some((dir, folder))) = (result["file"].as_str(), &staged.dir) {
+                    let _ = std::fs::create_dir_all(folder);
+                    get(format!("{dir}/{file}"), folder.join(base_name(file))).await?;
+                    member.link.remove(&format!("{dir}/{file}"));
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    /// What a live page is shown, with each host's questions, recent calls and stops added, and the hosts' pushes
+    /// switched on for the page's connection.
+    pub(super) async fn merge_watch(
+        &self,
+        legs: &mut Legs,
+        session: &str,
+        result: &mut Result<Value, RpcError>,
+    ) {
+        let hosts: Vec<String> = self.farm.lock_members().keys().cloned().collect();
+        for host in hosts {
+            let id = json!(format!("farm-watch-{host}"));
+            let Ok(state) = self
+                .relay(legs, &host, &id, "watch", &json!({"session": session}))
+                .await
+            else {
+                continue;
+            };
+            let Ok(mine) = result else { return };
+            for key in ["approvals", "recent", "inspect", "stopped"] {
+                for item in state[key].as_array().into_iter().flatten() {
+                    let mut item = item.clone();
+                    qualify(&host, &mut item);
+                    if let Some(rows) = mine[key].as_array_mut() {
+                        rows.push(item);
+                    }
+                }
             }
         }
     }

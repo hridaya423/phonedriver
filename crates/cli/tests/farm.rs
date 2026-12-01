@@ -19,6 +19,7 @@ struct One {
     id: String,
     model: String,
     device: Arc<FakeDevice>,
+    shows: Arc<dyn Device>,
 }
 
 #[async_trait]
@@ -34,7 +35,7 @@ impl DeviceSource for One {
     }
 
     async fn connect(&self, _id: &str) -> Result<Arc<dyn Device>, Error> {
-        Ok(self.device.clone() as Arc<dyn Device>)
+        Ok(self.shows.clone())
     }
 }
 
@@ -59,13 +60,24 @@ struct Machine {
 }
 
 async fn machine(id: &str, model: &str, labels: &[&str]) -> Machine {
-    let device = Arc::new(FakeDevice::new(vec![fakes::tree(labels)]).with_id(id));
+    let device = Arc::new(
+        FakeDevice::new(vec![fakes::tree(labels)])
+            .with_id(id)
+            .with_screenshot(phonedriver_core::device::Image {
+                width: 360,
+                height: 800,
+                format: phonedriver_core::device::ImageFormat::Png,
+                bytes: fakes::PNG.to_vec(),
+            }),
+    );
+    device.with_recorder();
     let home = tempfile::tempdir().unwrap();
     let daemon = Daemon::new(
         Arc::new(One {
             id: id.into(),
             model: model.into(),
             device: device.clone(),
+            shows: device.clone(),
         }),
         Config {
             home: home.path().to_path_buf(),
@@ -90,19 +102,20 @@ async fn machine(id: &str, model: &str, labels: &[&str]) -> Machine {
 
 type Kills = Arc<Mutex<Vec<JoinHandle<std::io::Result<()>>>>>;
 
-fn pipe_to(socket: &Path, kills: Kills) -> Connect {
-    let socket = socket.to_path_buf();
+fn pipe_to(host: &Machine, kills: Kills) -> Connect {
+    let socket = host.socket.clone();
+    let tmp = host.home.path().join("tmp");
     Arc::new(move || {
         let socket = socket.clone();
+        let tmp = tmp.clone();
         let kills = kills.clone();
         Box::pin(async move {
             let (agent, host) = tokio::io::duplex(1 << 20);
             let (agent_read, agent_write) = tokio::io::split(agent);
             let (host_read, host_write) = tokio::io::split(host);
-            kills
-                .lock()
-                .unwrap()
-                .push(tokio::spawn(bridge::serve(host_read, host_write, socket)));
+            kills.lock().unwrap().push(tokio::spawn(bridge::serve(
+                host_read, host_write, socket, tmp,
+            )));
             Ok(Transport {
                 read: Box::new(agent_read),
                 write: Box::new(agent_write),
@@ -141,7 +154,7 @@ async fn farm(local: (&str, &str), hosts: &[(&str, &str, &str)]) -> Farm {
         let host = machine(id, model, &["Remote one", "Remote two"]).await;
         local
             .daemon
-            .farm_add(name, name, pipe_to(&host.socket, kills.clone()))
+            .farm_add(name, name, pipe_to(&host, kills.clone()))
             .await
             .unwrap();
         machines.push(host);
@@ -280,13 +293,9 @@ async fn with_no_local_device_the_one_host_device_is_the_default() {
             home: home.path().to_path_buf(),
         },
     );
-    bare.farm_add(
-        "winbox",
-        "winbox",
-        pipe_to(&host.socket, Default::default()),
-    )
-    .await
-    .unwrap();
+    bare.farm_add("winbox", "winbox", pipe_to(&host, Default::default()))
+        .await
+        .unwrap();
     let socket = local_socket(home.path(), "bare.sock");
     tokio::spawn(bare.clone().serve(socket.clone()));
     let mut client = loop {
@@ -378,7 +387,10 @@ async fn a_host_whose_phonedriver_has_no_stdio_flag_is_told_to_update() {
         )
         .await
         .unwrap_err();
-    assert!(why.contains("older") && why.contains("winbox"), "{why}");
+    assert!(
+        why.contains("too old for the farm") && why.contains("winbox"),
+        "{why}"
+    );
 }
 
 #[tokio::test]
@@ -416,4 +428,194 @@ async fn text_typed_for_a_host_device_stays_off_this_machines_disk() {
         }
     }
     assert!(found.is_empty(), "{found:?}");
+}
+
+fn under(dir: &Path) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+            if entry.path().is_dir() {
+                stack.push(entry.path());
+            } else {
+                found.push(entry.path());
+            }
+        }
+    }
+    found
+}
+
+#[tokio::test]
+async fn a_screenshot_through_a_host_names_a_file_on_this_machine_with_the_picture_in_it() {
+    let mut f = farm(
+        ("fake:local", "Local phone"),
+        &[("winbox", "android:emu-1", "Pixel")],
+    )
+    .await;
+    f.client
+        .call("snapshot", json!({"device": "winbox/android:emu-1"}))
+        .await
+        .unwrap();
+    let shot = f
+        .client
+        .call("screenshot", json!({"device": "winbox/android:emu-1"}))
+        .await
+        .unwrap();
+    let path = PathBuf::from(shot["path"].as_str().unwrap());
+    assert!(path.starts_with(f.local.home.path()), "{path:?}");
+    assert_eq!(std::fs::read(&path).unwrap(), fakes::PNG);
+}
+
+#[tokio::test]
+async fn a_recording_through_a_host_lands_where_the_person_said_and_its_reply_says_so() {
+    let mut f = farm(
+        ("fake:local", "Local phone"),
+        &[("winbox", "android:emu-1", "Pixel")],
+    )
+    .await;
+    let out = tempfile::tempdir().unwrap();
+    let wanted = out.path().join("mine.mp4");
+    let started = f
+        .client
+        .call(
+            "record",
+            json!({"device": "winbox/android:emu-1", "action": "start", "path": wanted}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(started["path"], json!(wanted.display().to_string()));
+    let stopped = f
+        .client
+        .call(
+            "record",
+            json!({"device": "winbox/android:emu-1", "action": "stop"}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(stopped["path"], json!(wanted.display().to_string()));
+    assert_eq!(std::fs::read(&wanted).unwrap(), b"video");
+    assert!(
+        !under(f.hosts[0].home.path()).iter().any(|p| p == &wanted),
+        "the host did not write at a path of this machine"
+    );
+}
+
+#[tokio::test]
+async fn files_cross_the_link_both_ways_and_the_host_keeps_nothing() {
+    let mut f = farm(
+        ("fake:local", "Local phone"),
+        &[("winbox", "android:emu-1", "Pixel")],
+    )
+    .await;
+    let folder = tempfile::tempdir().unwrap();
+    std::fs::write(folder.path().join("cat.png"), b"abc").unwrap();
+    f.hosts[0]
+        .device
+        .with_file("/sdcard/Download/report.pdf", b"from the phone");
+    let pushed = f
+        .client
+        .call(
+            "files",
+            json!({"device": "winbox/android:emu-1", "folder": folder.path(), "push": "cat.png", "approval": "autonomous"}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(pushed["pushed"], "cat.png");
+    assert_eq!(
+        f.hosts[0].device.file("/sdcard/Pictures/cat.png").unwrap(),
+        b"abc"
+    );
+    let pulled = f
+        .client
+        .call(
+            "files",
+            json!({"device": "winbox/android:emu-1", "folder": folder.path(), "pull": "Download/report.pdf", "approval": "autonomous"}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(pulled["file"], "report.pdf");
+    assert_eq!(
+        std::fs::read(folder.path().join("report.pdf")).unwrap(),
+        b"from the phone"
+    );
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let left: Vec<PathBuf> = under(&f.hosts[0].home.path().join("tmp"))
+        .into_iter()
+        .filter(|p| p.to_string_lossy().contains("farm-"))
+        .collect();
+    assert!(left.is_empty(), "{left:?}");
+}
+
+#[tokio::test]
+async fn the_link_serves_only_files_under_the_hosts_tmp_folder() {
+    let host = machine("android:emu-1", "Pixel", &["Remote one"]).await;
+    let link =
+        phonedriver::farm::link::Link::new("winbox", "winbox", pipe_to(&host, Default::default()));
+    link.start().await.unwrap();
+    std::fs::create_dir_all(host.home.path().join("tmp")).unwrap();
+    let secret = host.home.path().join("policy.toml");
+    std::fs::write(&secret, b"not for the link").unwrap();
+    let dest = tempfile::tempdir().unwrap();
+    for asked in [
+        secret.clone(),
+        host.home.path().join("tmp").join("..").join("policy.toml"),
+    ] {
+        let refused = link
+            .get(&asked.display().to_string(), &dest.path().join("out"))
+            .await
+            .unwrap_err();
+        assert!(
+            refused.contains("outside the host's tmp folder"),
+            "{refused}"
+        );
+    }
+    assert!(!dest.path().join("out").exists());
+    let inside = host.home.path().join("tmp").join("ok.txt");
+    std::fs::write(&inside, b"fine").unwrap();
+    link.get(&inside.display().to_string(), &dest.path().join("out"))
+        .await
+        .unwrap();
+    assert_eq!(std::fs::read(dest.path().join("out")).unwrap(), b"fine");
+}
+
+#[tokio::test]
+async fn a_live_page_sees_a_hosts_device_and_what_an_agent_does_on_it() {
+    let f = farm(
+        ("fake:local", "Local phone"),
+        &[("winbox", "android:emu-1", "Pixel")],
+    )
+    .await;
+    let mut page = Client::connect_to_as(&f.local.socket, "live-page", "live")
+        .await
+        .unwrap();
+    let state = page.call("watch", json!({})).await.unwrap();
+    assert!(
+        ids(&state["devices"]).contains(&"winbox/android:emu-1".to_string()),
+        "{state}"
+    );
+    let mut agent = Client::connect_to(&f.local.socket, "agent").await.unwrap();
+    let device = json!("winbox/android:emu-1");
+    agent
+        .call("snapshot", json!({"device": device}))
+        .await
+        .unwrap();
+    agent
+        .call(
+            "act",
+            json!({"device": device, "action": {"kind": "tap", "target": {"ref": "e2"}}}),
+        )
+        .await
+        .unwrap();
+    let mut seen = Vec::new();
+    for _ in 0..20 {
+        let event = tokio::time::timeout(Duration::from_secs(5), page.event())
+            .await
+            .expect("an event within 5 s")
+            .unwrap();
+        seen.push(event.clone());
+        if event["device"] == device {
+            return;
+        }
+    }
+    panic!("no event named the host's device: {seen:?}");
 }
