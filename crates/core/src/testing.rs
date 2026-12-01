@@ -91,7 +91,7 @@ pub struct FakeDevice {
     held: Mutex<Option<Vec<FrameRef>>>,
     stuck: Mutex<Option<Stuck>>,
     unanswered: Mutex<Option<std::time::Duration>>,
-    late: Mutex<Option<(std::time::Duration, Vec<FrameRef>)>>,
+    caught_up_late: Mutex<Option<(std::time::Duration, Vec<FrameRef>)>>,
     motion: Option<std::sync::Arc<crate::motion::Tracker>>,
     requests: Option<std::sync::Arc<crate::requests::Requests>>,
     shell: Mutex<ShellReply>,
@@ -189,7 +189,7 @@ impl FakeDevice {
             held: Mutex::new(None),
             stuck: Mutex::new(None),
             unanswered: Mutex::new(None),
-            late: Mutex::new(None),
+            caught_up_late: Mutex::new(None),
             motion: None,
             requests: None,
             shell: Mutex::new(ShellReply::default()),
@@ -625,7 +625,7 @@ impl FakeDevice {
     /// The next request for the stream to catch up is answered only `after`, with `frames` delivered then, as on an
     /// emulator whose encoder ran seconds behind its screen (decision D321).
     pub fn catch_up_late(&self, after: std::time::Duration, frames: Vec<FrameRef>) {
-        *lock(&self.late) = Some((after, frames));
+        *lock(&self.caught_up_late) = Some((after, frames));
     }
 
     /// The fake can save and put back its whole state, as an emulator can.
@@ -740,7 +740,7 @@ impl Device for FakeDevice {
     }
 
     async fn stream_current(&self) -> Option<Result<Option<u64>>> {
-        let late = lock(&self.late).take();
+        let late = lock(&self.caught_up_late).take();
         if let Some((after, frames)) = late {
             tokio::time::sleep(after).await;
             for f in frames {
