@@ -619,3 +619,15 @@ async fn a_live_page_sees_a_hosts_device_and_what_an_agent_does_on_it() {
     }
     panic!("no event named the host's device: {seen:?}");
 }
+
+#[tokio::test]
+async fn the_calls_that_name_no_device_still_answer_when_two_machines_have_one() {
+    let mut f = farm(
+        ("fake:local", "Local phone"),
+        &[("winbox", "android:emu-1", "Pixel")],
+    )
+    .await;
+    f.client.call("hidden", json!({})).await.unwrap();
+    f.client.call("release", json!({})).await.unwrap();
+    f.client.call("watch", json!({})).await.unwrap();
+}

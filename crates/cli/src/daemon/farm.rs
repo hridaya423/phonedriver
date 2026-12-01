@@ -400,11 +400,6 @@ const DEVICE_METHODS: &[&str] = &[
     "takeover",
     "person",
     "approval_answer",
-    "fork",
-    "fork_rm",
-    "boot",
-    "hidden",
-    "approval_ask",
 ];
 
 fn takes_a_device(method: &str) -> bool {
@@ -436,6 +431,9 @@ impl Daemon {
             return Ok(Target::Local);
         }
         let requested = params["device"].as_str();
+        if method == "release" && requested.is_none() {
+            return Ok(Target::Local);
+        }
         if let Some(r) = requested
             && let Some((host, rest)) = self.farm.split(r)
         {
@@ -881,7 +879,11 @@ impl Daemon {
                 });
                 match result {
                     Ok(version) => {
-                        json!({"host": name, "state": "up", "version": version, "devices": devices})
+                        let mut row = json!({"host": name, "state": "up", "version": version, "devices": devices});
+                        if let Some(Err(e)) = listed.get(&name) {
+                            row["devices_why"] = json!(e.message);
+                        }
+                        row
                     }
                     Err(why) => json!({"host": name, "state": "down", "why": why}),
                 }

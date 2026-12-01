@@ -56,7 +56,10 @@ pub fn up_text(reply: &Value, config: &Path) -> (String, bool) {
                     name,
                     "up".into(),
                     h["version"].as_str().unwrap_or_default().to_string(),
-                    devices(h["devices"].as_u64()),
+                    match h["devices_why"].as_str() {
+                        Some(why) => format!("devices not listed: {why}"),
+                        None => devices(h["devices"].as_u64()),
+                    },
                 ]
             } else {
                 vec![
