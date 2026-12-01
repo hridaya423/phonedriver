@@ -295,7 +295,13 @@ impl Actor {
         if gone {
             return Box::pin(self.set_text(s, f, &label, None, &f.field, sub)).await;
         }
+        let remembered = found.is_ok() && s.named_by_memory(&f.field, &now);
         let element = found?.element.ok_or_else(unreachable_state)?;
+        let label = if remembered {
+            format!("{label} (hint it showed when empty)")
+        } else {
+            label
+        };
         match self.way(s, &now, element, &f.value, &label)? {
             Way::Text(field) => {
                 let target = Target::Ref { r#ref: field.r#ref };

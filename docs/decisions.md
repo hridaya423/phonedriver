@@ -5509,3 +5509,16 @@ Each of these is out of the first round of scenes (D340), with what it would tak
 - **`press lock` with nothing changed has a hint of its own**, and a one-device scene says `1 device`. Test: `commands::a_lock_that_changed_nothing_says_the_screen_is_off_and_the_next_action_wakes_it`.
 
 **Limits.** The append fix was run on the Android emulator only; an iOS field with `--append` was not run. The lock hint was seen on a screen whose tree did not change; on a screen whose tree changed after the lock the reply is `no element changed` (unchanged).
+
+## D349. A text field is named by the hint it showed while empty (2026-12-01)
+
+**Question.** On a Flutter debug build a text field holds `hintText`, and the platform tree drops the hint once the field holds text (`uiautomator dump` of the testbed's Form tab: `text="Ada" resource-id="name" hint=""` beside `text="" hint="Password"`). So `set "Name=Ada"` worked on an empty field and a repeat `set "Name=Ada"`, or `set "Name=Grace"`, failed `no element matches "Name"`. React Native and the native testbed keep their label.
+
+**Choice.** A session remembers, per app and id, the hint a text field with an id showed while it was empty (`Session::hints`, learned in `set_last`). A text target that matches nothing names the text field whose remembered hint equals it, when that field now has no hint and exactly one field fits; the `set` line says `"Name" (hint it showed when empty)`. Two fields with the same remembered hint are the ordinary ambiguous refusal naming both. The memory is the hint only, never a field's text (the secrets property passed at 3,000 cases, and break B1 failed it as it should), a password field's hint included, and it ends with the daemon. A field the session never saw empty is offered in the refusal by its id (`Use one of these instead: @e136 textbox #name "Ada"`): `not_found` also compares the query with a text field's id.
+
+**Replay.** `save` already keeps a `set` field by the element's id when the screen it was saved on has one (D244: `{"id":"name","text":"Name"}`), so a replay by a fresh daemon finds the filled field by its id; 2 of 2 on the emulator, the second replay after the first had filled the field.
+
+**Evidence.** `daemon::a_field_that_showed_its_hint_while_empty_is_still_named_by_it_once_it_holds_text`, `two_fields_that_showed_the_same_hint_are_not_guessed_between`, `a_field_never_seen_empty_is_offered_by_its_id_when_its_name_is_asked_for`; live on the Flutter testbed, emulator-5554: `set "Name=Ada" "Notifications=on"`, the same again (`=` for both), `set "Name=Grace"` (the testbed logged `value":"Grace"`).
+
+**Limits.** A session that never saw the field empty (a fresh daemon on a form that already holds text, with no saved id) gets the refusal with the id, not a match. Run on Android with Flutter only.
+

@@ -32,6 +32,10 @@ pub struct Session {
     pub guard_allowed: Vec<Category>,
     /// Text fields the agent was shown that later screens dropped, newest last, with the ref they had.
     gone: Vec<Element>,
+    /// The hint each text field with an id showed while it was empty, by app and id (decision D349): Flutter drops a
+    /// field's hint once it holds text, and the name that was on the empty field still names it. Hints only, never a
+    /// field's text; it ends with the daemon.
+    hints: std::collections::HashMap<(String, String), String>,
     /// The summary of the last action that settled with no change, and how many times in a row it has.
     pub idle: Option<(String, u32)>,
     pub journal: super::journal::Journal,
@@ -72,6 +76,9 @@ impl Session {
         if next.is_none() {
             self.ocr = false;
         }
+        if let Some(now) = &next {
+            self.learn_hints(now);
+        }
         match (&self.last, &next) {
             (Some(prev), Some(now)) if prev.header.app == now.header.app => {
                 let dropped = prev
@@ -88,6 +95,59 @@ impl Session {
             _ => self.gone.clear(),
         }
         self.last = next;
+    }
+
+    fn learn_hints(&mut self, now: &Rendered) {
+        let Some(app) = now.header.app.as_ref() else {
+            return;
+        };
+        for e in &now.elements {
+            if let (true, Some(id), Some(hint), None) = (
+                e.role.is_text_entry(),
+                e.id.as_deref(),
+                e.hint.as_deref(),
+                &e.value,
+            ) {
+                self.hints
+                    .insert((app.id.clone(), id.to_string()), hint.to_string());
+            }
+        }
+    }
+
+    /// The text fields on `now` that hold text and no hint now, and showed `text` as their hint while empty.
+    fn named_by_remembered_hint(
+        &self,
+        now: &Rendered,
+        text: &str,
+        role: Option<Role>,
+    ) -> Vec<usize> {
+        let (Some(app), q) = (now.header.app.as_ref(), normalize(text)) else {
+            return Vec::new();
+        };
+        (0..now.elements.len())
+            .filter(|&i| {
+                let e = &now.elements[i];
+                e.role.is_text_entry()
+                    && role.is_none_or(|r| e.role == r)
+                    && e.hint.is_none()
+                    && e.id.as_deref().is_some_and(|id| {
+                        self.hints
+                            .get(&(app.id.clone(), id.to_string()))
+                            .is_some_and(|h| normalize(h) == q)
+                    })
+            })
+            .collect()
+    }
+
+    /// `target` names a text field only by the hint it showed while it was empty (decision D349).
+    pub fn named_by_memory(&self, target: &Target, now: &Rendered) -> bool {
+        let Target::Text { text, role } = target else {
+            return false;
+        };
+        matches!(
+            find_text(now, text, *role, Some(EXTRA_WORDS)),
+            TextMatch::None
+        ) && self.named_by_remembered_hint(now, text, *role).len() == 1
     }
 
     /// The text field `r` named before a later screen dropped it.
@@ -335,7 +395,15 @@ impl Session {
                     let i = now.index_of(r#ref).ok_or_else(|| not_found(now, text))?;
                     Ok(element_at(now, i))
                 }
-                TextMatch::None => Err(not_found(now, text)),
+                TextMatch::None => match self.named_by_remembered_hint(now, text, *role).as_slice()
+                {
+                    [] => Err(not_found(now, text)),
+                    [one] => Ok(element_at(now, *one)),
+                    many => Err(Error::Ambiguous {
+                        query: text.clone(),
+                        matches: many.iter().map(|&i| now.line(&now.elements[i])).collect(),
+                    }),
+                },
                 TextMatch::Many(refs) => {
                     let actionable: Vec<_> = refs
                         .iter()
@@ -538,6 +606,11 @@ fn parts(e: &Element) -> impl Iterator<Item = &str> {
         .iter()
         .map(String::as_str)
         .chain(e.hint.as_deref().into_iter().flat_map(|h| h.split(" · ")))
+        .chain(
+            e.id.as_deref()
+                .filter(|_| e.role.is_text_entry())
+                .map(|id| id.rsplit(":id/").next().unwrap_or(id)),
+        )
 }
 
 fn not_found(now: &Rendered, text: &str) -> Error {

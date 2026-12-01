@@ -2191,6 +2191,97 @@ async fn an_append_into_a_field_taps_at_the_end_of_its_text_so_the_caret_is_ther
     assert!(at.x > 300.0, "{at:?}");
 }
 
+fn named_fields(fields: &[(&str, &str, &str)]) -> RawTree {
+    let nodes: String = fields
+        .iter()
+        .enumerate()
+        .map(|(i, (id, hint, text))| {
+            let y = 100 + 60 * i;
+            format!(
+                r#",{{"p":0,"w":1,"id":"{id}","cls":"android.widget.EditText","text":"{text}","hint":"{hint}","b":[0,{y},360,{}],"f":"vVeEF","a":["tap","set_text"]}}"#,
+                y + 50
+            )
+        })
+        .collect();
+    let json = format!(
+        r#"{{"windows":[{{"id":1,"type":"application","package":"com.example","bounds":[0,0,360,800]}}],"nodes":[
+        {{"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"}}{nodes}]}}"#
+    );
+    RawTree::from_android_json(&json, Scale { density: 1.0 }).unwrap()
+}
+
+/// D349: a Flutter text field loses its hint once it holds text, so its line has the id and the text and no name.
+#[tokio::test(start_paused = true)]
+async fn a_field_that_showed_its_hint_while_empty_is_still_named_by_it_once_it_holds_text() {
+    let (source, fake) = FakeSource::with(vec![
+        named_fields(&[("name", "Name", ""), ("email", "Email", "")]),
+        named_fields(&[("name", "", "Ada"), ("email", "", "")]),
+        named_fields(&[("name", "", "Ada"), ("email", "", "")]),
+    ]);
+    let (d, _home) = daemon(source);
+    ok(&d, "default", "snapshot", json!({})).await;
+    ok(
+        &d,
+        "default",
+        "act",
+        json!({"action": {"kind": "tap", "target": {"text": "Name"}}}),
+    )
+    .await;
+    let called = fake.calls().len();
+    assert!(called > 0, "{:?}", fake.calls());
+    let set = ok(
+        &d,
+        "default",
+        "act",
+        json!({"action": {"kind": "set", "fields": [{"field": {"text": "Name"}, "value": "Ada"}]}}),
+    )
+    .await;
+    assert_eq!(
+        set["fields"][0]["field"], "\"Name\" (hint it showed when empty)",
+        "{set}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn two_fields_that_showed_the_same_hint_are_not_guessed_between() {
+    let (source, _fake) = FakeSource::with(vec![
+        named_fields(&[("home", "Address", ""), ("work", "Address", "")]),
+        named_fields(&[("home", "", "1 Main"), ("work", "", "2 Side")]),
+        named_fields(&[("home", "", "1 Main"), ("work", "", "2 Side")]),
+    ]);
+    let (d, _home) = daemon(source);
+    ok(&d, "default", "snapshot", json!({})).await;
+    let e = err(
+        &d,
+        "default",
+        "act",
+        json!({"action": {"kind": "tap", "target": {"text": "Address"}}}),
+    )
+    .await;
+    assert_eq!(e.code, -32008, "{e:?}");
+    assert!(e.message.contains("2 elements match"), "{e:?}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_field_never_seen_empty_is_offered_by_its_id_when_its_name_is_asked_for() {
+    let (source, _fake) = FakeSource::with(vec![
+        named_fields(&[("name", "", "Ada")]),
+        named_fields(&[("name", "", "Ada")]),
+    ]);
+    let (d, _home) = daemon(source);
+    ok(&d, "default", "snapshot", json!({})).await;
+    let e = err(
+        &d,
+        "default",
+        "act",
+        json!({"action": {"kind": "tap", "target": {"text": "Name"}}}),
+    )
+    .await;
+    assert_eq!(e.code, -32007, "{e:?}");
+    let similar = e.data["similar"].to_string();
+    assert!(similar.contains("#name"), "{similar}");
+}
+
 /// Settings' search field on the test iPhone (13 Pro Max, iOS 27.0.1) draws a Dictate button 17 points wide at its
 /// right edge. The tap that puts the caret at the end before the old text is deleted landed on it, dictation started,
 /// and the paste after it did not land; a tap 4 points left of the drawn button started it too.
