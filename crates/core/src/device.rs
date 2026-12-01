@@ -466,6 +466,12 @@ pub trait Device: Send + Sync {
     }
     async fn key(&self, k: Key) -> Result<()>;
     async fn button(&self, b: Button) -> Result<()>;
+    /// Whether a key sent since the last call waited past the time an app gives the keyboard to answer it (2.5 s on
+    /// Android): the app then handles the key itself and handles it again when the keyboard answers (decision D319).
+    /// Reading it forgets it.
+    fn key_maybe_twice(&self) -> bool {
+        false
+    }
     /// Opens `url`, in `app` when given, and returns the app that handles it when the platform says which.
     async fn open_url(&self, url: &Url, app: Option<&AppId>) -> Result<Option<AppId>>;
     async fn text(&self, t: TextInput) -> Result<()>;

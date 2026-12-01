@@ -600,6 +600,18 @@ pub fn translate(read: &Value) -> Result<Translated, Unfit> {
     let on_keyboard = |n: &Node| {
         n.kind == KEY || (n.kind == BUTTON && n.parent == 0 && n.frame[1] >= keys_bottom - 5.0)
     };
+    // The keyboard's own bar (predictions, AutoFill's "Passwords") came as children of the app ending on the
+    // keyboard's top edge, with no field to tell them from an app's controls there; the runner reads the bar in the
+    // keyboard's window and leaves it out (iPhone 17 Pro Simulator, iOS 26.5, decision D322).
+    if let Some(frame) = keyboard
+        && nodes.iter().skip(1).any(|n| {
+            n.kind != KEY && !on_keyboard(n) && (n.frame[1] + n.frame[3] - frame[1]).abs() <= 1.0
+        })
+    {
+        return Err(Unfit::Why(
+            "something sits on the keyboard's top edge, where the keyboard's own bar and an app's controls look alike",
+        ));
+    }
     let mut out: Vec<Value> = Vec::with_capacity(nodes.len() + 1);
     let mut place = vec![0_i64; nodes.len()];
     let mut keyboard_at = None;
@@ -740,6 +752,69 @@ mod tests {
         let n = &t.wire["nodes"][1];
         assert_eq!(n["b"], json!([325.0, 235.0, 388.0, 263.0]));
         assert_eq!(n["f"], "vVec");
+    }
+
+    /// The keys of `pd-v3-demo`'s keyboard (iPhone 17 Pro Simulator, iOS 26.5): rows from y 590, so the keyboard's
+    /// top edge is at 583.
+    fn with_keys(mut nodes: Vec<Value>) -> Vec<Value> {
+        for row in 0..3 {
+            for i in 0..10 {
+                nodes.push(node(
+                    0,
+                    20,
+                    "k",
+                    [5.0 + i as f64 * 39.5, 590.0 + row as f64 * 54.0, 39.0, 54.0],
+                ));
+            }
+        }
+        nodes
+    }
+
+    /// Seen on `pd-v3-demo` (decision D322): the keyboard's own bar, predictions and AutoFill, comes as children of
+    /// the app sitting on the keyboard's top edge, with nothing that tells it from the app's own controls.
+    #[test]
+    fn a_node_on_the_keyboards_top_edge_sends_the_screen_to_the_runner() {
+        let field = node(0, 49, "", [32.0, 112.0, 338.0, 22.0]);
+        let predictions = vec![
+            node(0, 0, "“hello”", [0.0, 539.0, 133.0, 44.0]),
+            node(0, 0, "hey", [133.0, 539.0, 133.0, 44.0]),
+            node(0, 0, "he", [266.0, 539.0, 134.0, 44.0]),
+        ];
+        let passwords = vec![node(0, 9, "Passwords", [30.0, 539.0, 342.0, 44.0])];
+        let taller = vec![node(0, 9, "Use a suggestion", [30.0, 511.0, 342.0, 72.0])];
+        for bar in [predictions, passwords, taller] {
+            let mut nodes = vec![app(), field.clone()];
+            nodes.extend(bar);
+            let r = read("dev.phonedriver.testbed", with_keys(nodes));
+            assert_eq!(
+                translate(&r).unwrap_err(),
+                Unfit::Why(
+                    "something sits on the keyboard's top edge, where the keyboard's own bar and an app's controls look alike"
+                )
+            );
+        }
+    }
+
+    /// The testbed's composer held 4 points above the keyboard by the layout guide, with its tab bar beneath it
+    /// crossing the row the bar uses when it shows (D322): both are the app's.
+    #[test]
+    fn the_apps_controls_above_the_keyboard_stay_on_the_fast_route() {
+        let mut nodes = vec![
+            app(),
+            node(0, 49, "", [16.0, 478.0, 326.0, 36.0]),
+            node(0, 9, "Send", [350.0, 478.0, 36.0, 36.0]),
+        ];
+        nodes.push(node(0, 9, "Taps", [0.0, 522.0, 45.0, 44.0]));
+        nodes.push(node(0, 9, "Nav", [355.0, 522.0, 45.0, 44.0]));
+        nodes.push(node(0, 9, "Composer row", [16.0, 543.0, 370.0, 36.0]));
+        let t = translate(&read("dev.phonedriver.testbed", with_keys(nodes))).unwrap();
+        assert!(
+            t.wire["nodes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|n| n["text"] == "Send" && n["p"] == 0)
+        );
     }
 
     #[test]

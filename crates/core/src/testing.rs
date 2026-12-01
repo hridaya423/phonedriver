@@ -97,6 +97,8 @@ pub struct FakeDevice {
     shell: Mutex<ShellReply>,
     page: Mutex<Option<WebPage>>,
     on_text: Mutex<Option<TextHook>>,
+    late_next: std::sync::atomic::AtomicBool,
+    late: std::sync::atomic::AtomicBool,
     text_failures: Mutex<Vec<Error>>,
     on_gesture: Mutex<Option<GestureHook>>,
     on_launch: Mutex<Option<LaunchHook>>,
@@ -193,6 +195,8 @@ impl FakeDevice {
             shell: Mutex::new(ShellReply::default()),
             page: Mutex::new(None),
             on_text: Mutex::new(None),
+            late_next: std::sync::atomic::AtomicBool::new(false),
+            late: std::sync::atomic::AtomicBool::new(false),
             text_failures: Mutex::new(Vec::new()),
             on_gesture: Mutex::new(None),
             on_launch: Mutex::new(None),
@@ -301,6 +305,21 @@ impl FakeDevice {
 
     /// `tree()` returns this from now on, as a screen that changes while the daemon waits.
     /// `tree()` returns these in order, then keeps the last.
+    /// The next `key`, `button` or `text` waits past the keyboard's turn, as `Device::key_maybe_twice` reports.
+    pub fn keyboard_late(&self) {
+        self.late_next
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    fn sent_keys(&self) {
+        if self
+            .late_next
+            .swap(false, std::sync::atomic::Ordering::SeqCst)
+        {
+            self.late.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+
     pub fn set_trees(&self, trees: Vec<RawTree>) {
         *lock(&self.trees) = trees.into_iter().rev().collect();
     }
@@ -810,11 +829,17 @@ impl Device for FakeDevice {
     }
 
     async fn key(&self, k: Key) -> Result<()> {
+        self.sent_keys();
         self.record(Call::Key(k))
     }
 
     async fn button(&self, b: Button) -> Result<()> {
+        self.sent_keys();
         self.record(Call::Button(b))
+    }
+
+    fn key_maybe_twice(&self) -> bool {
+        self.late.swap(false, std::sync::atomic::Ordering::SeqCst)
     }
 
     fn system_bars(&self) -> Vec<Rect> {
@@ -848,6 +873,7 @@ impl Device for FakeDevice {
         if let Some(e) = lock(&self.text_failures).pop() {
             return Err(e);
         }
+        self.sent_keys();
         if let Some(trees) = lock(&self.on_text).as_ref().and_then(|f| f(&t)) {
             *lock(&self.trees) = trees.into_iter().rev().collect();
         }

@@ -6,6 +6,10 @@ use phonedriver_core::geometry::{Scale, Size};
 use phonedriver_core::raw::RawTree;
 use serde_json::{Value, json};
 
+/// How long an app waits for the keyboard to answer a key before it handles the key itself (`InputMethodManager`'s
+/// timeout, logged as `Timeout waiting for IME to handle input event after 2500 ms` on API 37).
+pub const KEYBOARD_TURN_MS: u64 = 2500;
+
 const KEYCODE_HOME: i32 = 3;
 const KEYCODE_BACK: i32 = 4;
 const KEYCODE_DPAD_UP: i32 = 19;
