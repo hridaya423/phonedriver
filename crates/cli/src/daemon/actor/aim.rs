@@ -42,9 +42,20 @@ impl Actor {
 
     /// Starts a call's aim: its first read names the app it is aimed at.
     pub(super) fn aim_afresh(&mut self) {
-        self.aimed = None;
-        self.aimed_sent = 0;
+        if !self.hold_aim {
+            self.aimed = None;
+            self.aimed_sent = 0;
+        }
         self.power_heard = false;
+    }
+
+    /// An iPhone or Simulator raises no window events, so what is in front is asked for before each touch instead
+    /// (decision D357).
+    pub(super) fn asks_front_each_touch(&self) -> bool {
+        self.live.as_ref().is_some_and(|l| {
+            let id = &l.device.info().id;
+            id.starts_with("sim:") || id.starts_with("ios:")
+        })
     }
 
     /// Notes a tree read for a call's target; the first of a call names the app it is aimed at. `heard` is the
@@ -107,13 +118,11 @@ impl Actor {
         if std::mem::take(&mut self.power_heard) {
             let state = device.screen_state().await?;
             if !state.on || state.locked {
-                return Err(self.refusal(
-                    if state.on {
-                        "the screen locked".to_string()
-                    } else {
-                        "the screen turned off".to_string()
-                    },
-                ));
+                return Err(self.refusal(if state.on {
+                    "the screen locked".to_string()
+                } else {
+                    "the screen turned off".to_string()
+                }));
             }
         }
         let stale = self
@@ -127,30 +136,55 @@ impl Actor {
             let tree = device.tree().await?;
             self.aim_read(&tree, heard);
         }
-        let guard = self.front_seen.lock().unwrap_or_else(|e| e.into_inner());
-        let Some(seen) = guard.as_ref() else {
-            return Ok(());
-        };
         let screen = self.screen_size();
-        let aimed = start.map(|e| Aimed {
-            bounds: e.bounds,
-            label: e.label.as_deref(),
-            id: e.id.as_deref(),
-        });
-        if let Some(cover) = taken::covering(&seen.tree, screen, path, aimed.as_ref()) {
+        let (cover, front) = {
+            let guard = self.front_seen.lock().unwrap_or_else(|e| e.into_inner());
+            let Some(seen) = guard.as_ref() else {
+                return Ok(());
+            };
+            let aimed = start.map(|e| Aimed {
+                bounds: e.bounds,
+                label: e.label.as_deref(),
+                id: e.id.as_deref(),
+            });
+            (
+                taken::covering(&seen.tree, screen, path, aimed.as_ref()),
+                taken::front(&seen.tree, screen),
+            )
+        };
+        if let Some(cover) = cover {
             let kind = if cover.call { Took::Call } else { Took::App };
             return Err(self.took(kind, cover.package.as_deref()));
         }
-        let front = taken::front(&seen.tree, screen);
         let other_app =
             front.package.is_some() && want.package.is_some() && front.package != want.package;
         let names_a_control = tap && start.is_some() && want.call;
         if other_app || (front.call && !names_a_control) {
             let kind = if front.call { Took::Call } else { Took::App };
+            if other_app
+                && front.package.as_deref() == Some("com.apple.springboard")
+                && let Some(aimed) = &want.package
+                && let Some(crash) = self.crash_of(&*device, aimed).await
+            {
+                return Err(self.refusal(format!(
+                    "{} crashed ({crash}); the home screen took the screen",
+                    self.app_called(aimed)
+                )));
+            }
             return Err(self.took(kind, front.package.as_deref()));
         }
         self.aimed_sent += 1;
         Ok(())
+    }
+
+    /// The crash a Simulator app left in the last minute, which says why the home screen is in front (D356).
+    async fn crash_of(&self, device: &dyn Device, app: &str) -> Option<String> {
+        let asked = LogRequest {
+            app: AppId(app.to_string()),
+            since: Duration::from_secs(60),
+            crashes: true,
+        };
+        device.logs(&asked).await.ok()?.crash
     }
 
     /// What lies over the app on the newest tree read, for the reply of a call that went on: an incoming call or
@@ -180,6 +214,9 @@ impl Actor {
     }
 
     fn app_called(&self, package: &str) -> String {
+        if package == "com.apple.springboard" {
+            return "the home screen".to_string();
+        }
         match self
             .names
             .lock()

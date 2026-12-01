@@ -180,6 +180,14 @@ impl Actor {
             Some(last) => saved.differs(last),
             None => saved.differs(&self.fresh(s).await?),
         };
+        if differs.is_none()
+            && self.asks_front_each_touch()
+            && let Some(was) = &saved.app
+            && let Some(front) = self.device()?.foreground().await?
+            && front.0 != *was
+        {
+            differs = Some(format!("{} is in front", front.0));
+        }
         let started = Instant::now();
         while differs.is_some() && started.elapsed() < SCREEN_KIND_WAIT {
             tokio::time::sleep(TREE_STEP).await;
@@ -1815,7 +1823,8 @@ impl Actor {
             let area = above_keyboard(list.bounds, now.header.keyboard);
             let area = self.drag_room(area, direction, SCROLL_MARGIN).await?;
             let drag = gesture::scroll(area, direction);
-            self.still_aimed(s, &aim::path_of(&drag), None, false).await?;
+            self.still_aimed(s, &aim::path_of(&drag), None, false)
+                .await?;
             let started = self.begin_action();
             device.scroll(drag).await?;
             drags += 1;

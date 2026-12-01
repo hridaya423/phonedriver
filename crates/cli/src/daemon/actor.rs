@@ -364,6 +364,7 @@ pub fn spawn(
         front_seen: Mutex::new(None),
         aimed: None,
         aimed_sent: 0,
+        hold_aim: false,
         windows_heard: 0,
         power_heard: false,
         apps: Arc::default(),
@@ -588,6 +589,8 @@ struct Actor {
     aimed: Option<phonedriver_core::taken::Front>,
     /// The touches the call in hand has been cleared to send.
     aimed_sent: u32,
+    /// A batch keeps one aim for all its steps, so a step cannot be aimed at an app another took the screen for (D357).
+    hold_aim: bool,
     /// Window events heard since the daemon connected to this device.
     windows_heard: u64,
     /// The screen's power or lock state changed since the call in hand began.
