@@ -4160,7 +4160,7 @@ impl Replay {
         let with = &|params| on(&self.steps[last - 1], with(params));
         let devices = cast
             .as_ref()
-            .map(|c| format!(" on {} devices", c.count()))
+            .map(|c| format!(" on {}", plural(c.count() as u64, "device")))
             .unwrap_or_default();
         let ran = done.len() as u64;
         let verified = self.steps[self.from - 1..last]
@@ -5076,6 +5076,8 @@ pub(crate) fn show_action(result: &Value, json: bool) -> Result<String, Failure>
         && matches!(r.summary.as_str(), "pressed landscape" | "pressed portrait")
     {
         out.push_str("\nhint: the screen did not turn: it was already that way, or the app in front supports one orientation only (an iPhone's home screen, most launchers)");
+    } else if r.settled && !r.changed && r.summary == "pressed lock" {
+        out.push_str("\nhint: a locked screen shows nothing to read: the next action wakes it, and `phonedriver screenshot` shows the picture");
     } else if r.settled && !r.changed && !r.animating.is_empty() {
         out.push_str("\nhint: nothing changed outside what keeps moving, and a change inside it is not watched: `phonedriver screenshot` shows the picture");
     } else if r.settled
@@ -6013,6 +6015,18 @@ mod tests {
                 "hint: the screen did not turn: it was already that way, or the app in front supports one orientation only (an iPhone's home screen, most launchers)"
             );
         }
+    }
+
+    #[test]
+    fn a_lock_that_changed_nothing_says_the_screen_is_off_and_the_next_action_wakes_it() {
+        let mut v = action(false, "diff", "");
+        v["summary"] = json!("pressed lock");
+        let shown = show_action(&v, false).unwrap();
+        let hint = shown.lines().find(|l| l.starts_with("hint: ")).unwrap();
+        assert_eq!(
+            hint,
+            "hint: a locked screen shows nothing to read: the next action wakes it, and `phonedriver screenshot` shows the picture"
+        );
     }
 
     #[test]

@@ -1202,7 +1202,9 @@ impl Actor {
                 let mut field = field;
                 let mut zoomed = false;
                 if let Some(at) = tap_at {
-                    let at = match (&field, wipe && !can_set) {
+                    let to_end =
+                        (wipe && !can_set) || (append && held.is_some() && mode != TypeMode::Set);
+                    let at = match (&field, to_end) {
                         (Some(f), true) => Point {
                             x: end_of_text(f, s.last.as_ref()),
                             y: at.y,

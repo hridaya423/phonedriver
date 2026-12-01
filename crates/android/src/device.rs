@@ -1024,7 +1024,7 @@ impl Device for AndroidDevice {
     }
 
     async fn install(&self, path: &std::path::Path) -> Result<Vec<AppId>> {
-        let bytes = std::fs::read(path).map_err(|e| Error::Transport {
+        let bytes = std::fs::read(path).map_err(|e| Error::Refused {
             detail: format!("cannot read {}: {e}", path.display()),
         })?;
         let before = self.packages().await?;
@@ -1325,8 +1325,10 @@ fn permission_name(name: &str) -> Result<String> {
     {
         Ok(full)
     } else {
-        Err(Error::Transport {
-            detail: format!("{name:?} is not a permission name"),
+        Err(Error::Refused {
+            detail: format!(
+                "{name:?} is not a permission name: use notifications, location, a word such as camera or record_audio, or a full android.permission name"
+            ),
         })
     }
 }
@@ -1690,6 +1692,12 @@ mod permission_tests {
             "android.permission.READ_CONTACTS"
         );
         assert!(permission_name("camera; rm -rf /").is_err());
+        let e = permission_name("bogus-permission").unwrap_err();
+        assert!(
+            matches!(&e, phonedriver_core::error::Error::Refused { detail }
+                if detail == "\"bogus-permission\" is not a permission name: use notifications, location, a word such as camera or record_audio, or a full android.permission name"),
+            "{e:?}"
+        );
     }
 }
 
