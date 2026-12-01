@@ -1024,7 +1024,7 @@ impl Device for AndroidDevice {
     }
 
     async fn install(&self, path: &std::path::Path) -> Result<Vec<AppId>> {
-        let bytes = std::fs::read(path).map_err(|e| Error::Transport {
+        let bytes = std::fs::read(path).map_err(|e| Error::Refused {
             detail: format!("cannot read {}: {e}", path.display()),
         })?;
         let before = self.packages().await?;
