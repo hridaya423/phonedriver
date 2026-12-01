@@ -28,11 +28,7 @@ final class Ops {
                 return r;
             case "key": {
                 Input.startKeys();
-                int keycode = q.getInt("keycode");
-                String action = q.optString("action", "press");
-                if (!(keycode == android.view.KeyEvent.KEYCODE_ENTER && "press".equals(action) && TextInput.imeEnter())) {
-                    Input.key(keycode, action);
-                }
+                Input.key(q.getInt("keycode"), q.optString("action", "press"));
                 return keyed(r);
             }
             case "text":

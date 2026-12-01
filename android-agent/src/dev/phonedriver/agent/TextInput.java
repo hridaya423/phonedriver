@@ -109,25 +109,6 @@ final class TextInput {
         return false;
     }
 
-    // Decision D319: an app hands each key to the keyboard first, handles it itself when the keyboard has not answered
-    // in 2.5 s, and again when the keyboard answers, so on a slow phone one Enter submitted twice. The focused field's
-    // own Enter action is what the keyboard's Enter does and never passes through the keyboard.
-    static boolean imeEnter() throws Exception {
-        if (Build.VERSION.SDK_INT < 30) {
-            return false;
-        }
-        AccessibilityNodeInfo focus = Accessibility.focusedInput();
-        AccessibilityNodeInfo n = focus == null ? null : focus.isEditable() ? focus : focusedEditableIn(focus);
-        int enter = AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.getId();
-        // On a multi-line TextView the action sends Enter flagged as an editor action, which TextView takes without
-        // writing a newline (measured on API 37, decision D319).
-        if (n == null || n.isMultiLine() || !offers(n, enter)) {
-            return false;
-        }
-        n.performAction(enter);
-        return true;
-    }
-
     private static String textOf(AccessibilityNodeInfo n) {
         CharSequence t = n == null ? null : n.getText();
         return t == null ? "" : t.toString();
