@@ -28,6 +28,7 @@ const CARDS: Record<string, [string, string]> = {
   benchmarks: [`${FEWER} fewer tokens on real phone jobs`, `Nine jobs, three MCP servers, one emulator. And ${faster("tree_list")} faster than adb at reading a screen.`],
   "compare-adb": ["phonedriver vs adb", `${faster("tree_list")} faster screen reads, ${faster("screenshot")} faster screenshots. The bare tap is close.`],
   "compare-mobile-mcp": ["phonedriver vs mobile-mcp", `Two MCP servers for phones. ${FEWER} fewer tokens on nine real phone jobs.`],
+  "compare-mobile-mcp-alternatives": ["mobile-mcp alternatives", "Seven tools that let an AI agent use a phone, and what each is for."],
   "compare-phone-harness": ["phonedriver vs phone-harness", `No telemetry, a settled diff, and ${faster("type100", "phone_harness")} faster typing.`],
   "compare-appium": ["phonedriver vs Appium", "Appium for scripted suites, phonedriver for an agent that decides each step. One measured row."],
   "compare-simulator-use": ["phonedriver vs simulator-use", "Two MCP servers for the iOS Simulator, on simulator-use's own benchmark. Faster reads; simulator-use types faster."],

@@ -24,7 +24,7 @@ simulator-use is built for the iOS Simulator: it builds the Xcode project, runs 
 | Builds and tests an Xcode project | No tool for it; it installs a built `.app` ([testing your app](/docs/test-a-mobile-app/)) | Yes: `app_run` builds, installs and launches; `tests_run` runs XCTest and Swift Testing case by case (its README) |
 | Test runner on the device | Its own XCTest runner, built with Xcode on first use | None: "There is no test runner to build" (its README) |
 | Approval before spending money | Yes, through MCP elicitation | Not documented |
-| MCP tools | 17 | 12; "a dozen tools" (its README) |
+| MCP tools | 17 (in the benchmark, 0.1.5; 19 since 0.1.8) | 12; "a dozen tools" (its README) |
 | Telemetry | None | None for the local tools: "There is no telemetry and no network access at runtime". Cloud mode sends the project and the tools' calls to NoMac (its README) |
 | Install | `claude mcp add phonedriver -- npx -y phonedriver mcp`, or Homebrew or a shell installer ([install](/docs/install/)) | `claude mcp add simulator-use -- npx -y simulator-use mcp`; needs macOS with Xcode, a Simulator runtime and Node 20 or newer (its README) |
 | License | AGPL-3.0-only | MIT (its README) |

@@ -71,7 +71,7 @@ phonedriver replay signup.steps
 phonedriver replay signup.steps --screens screens/signup
 ```
 
-Replay halts on the first failing step and shows where it stopped. With `--screens`, the first replay captures baseline screenshots and later runs flag changed text (ignoring status-bar clocks). Secret values are stripped from saved `.steps` files, so replay pauses when it reaches one. You can replay the same `.steps` files on every commit with [the GitHub Action](/docs/replay-in-ci/).
+Replay halts on the first failing step and shows where it stopped. With `--screens`, the first replay captures baseline screenshots and later runs flag changed text (ignoring status-bar clocks). Secret values are never in a saved `.steps` file: the step names an environment variable (`PHONEDRIVER_SECRET_1`), and replay stops there if it is not set. You can replay the same `.steps` files on every commit with [the GitHub Action](/docs/replay-in-ci/).
 
 While the agent works, `phonedriver record start` and `record stop` save an MP4 of the screen with a timed action log; it works on Android and the iOS Simulator (not physical iPhones). `phonedriver compare before.png after.png` says in text what changed between two screenshots.
 

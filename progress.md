@@ -4070,3 +4070,11 @@ The owner passed on an AEO audit of phonedriver (an @spreadjam checklist run by 
 - **Cut, live**: with the bound set to 1 for one run, the 120-level screen's `snapshot` listed the tab bar and ended with the hint; `tap 201,437` (the button's centre on the screenshot) answered `ok tapped at 201,437 · no element changed` and the testbed logged `{"ev":"tap","id":"deep","t":1795968433286}` (`run-deeptree-cut-tap.log`).
 - **Whole run** (mini): `cargo test --locked --no-fail-fast -p phonedriver -p phonedriver-ios -p phonedriver-core`: 1310 passed, 0 failed, 113 ignored (210, 703 with 80 ignored, 262, 5, 130, 33 ignored). `cargo clippy --locked --workspace --all-targets -- -D warnings`: exit 0. `cargo fmt --all --check`: exit 0. Ignored `device_live` suite on `pd-v2-deeptree`: 22 passed, 1 failed, `back_without_a_back_button_swipes_from_the_left_edge` (panics in `testbed.rs:98` waiting for the log), which fails on `main` already (`run-deeptree-whole.log`, `run-deeptree-whole2.log`).
 - **Not done**: no physical iPhone, and no React Native app was run with the reads below; a screen with more than 32 elements on the last level of its reads, or nested past what 32 reads reach, is still cut and says so.
+
+## 2026-12-01: site pages and facts for AI answers
+
+- **Measured** (clean contexts, search on): 1 of 36 answers to category questions named phonedriver; 0 of 24 to questions in buyers' plain words; 12 of 12 asked by name described it correctly apart from third-party tool counts and prices. Not tested: ChatGPT, Gemini, Perplexity, Copilot.
+- **Added**: `docs/iphone-from-windows`, `docs/several-agents-on-one-phone`, `docs/passwords`, `compare/mobile-mcp-alternatives`. The docs index lists every page and the build fails when one is missing.
+- **Fixed**: the home page counted 17 MCP tools, 0.1.8 has 19; the emulator page named only adb as a need; `npx` users were told to run a bare `phonedriver`; `test-a-mobile-app` said replay pauses at a secret, which disagreed with `replay-in-ci`.
+- **Proof** (win-pc): `pnpm build` exit 0, `tsc --noEmit` passed, the rendered home page reads `19 tools`. `check.mjs` on that output, run on macOS: `problems 0`. On Windows it reports 10 false problems for the 404 pages, because it compares `/` paths with `\` ones.
+- **Not done**: the docs commands were not run on a device; the effect on answers is unmeasured.

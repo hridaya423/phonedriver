@@ -62,7 +62,7 @@ const RACE: [string, string][] = [
   ["tap_diff", "Tap and see what changed"],
 ];
 
-const TOOLS = ["devices", "apps", "snapshot", "screenshot", "tap", "type", "swipe", "scroll", "press", "launch", "wait", "batch", "clipboard", "shell", "setting", "logs", "replay"];
+const TOOLS = ["devices", "apps", "snapshot", "screenshot", "tap", "type", "swipe", "scroll", "press", "launch", "wait", "batch", "clipboard", "shell", "setting", "logs", "replay", "files", "network"];
 
 const RUNS = [
   ["Agent run", "an agent, with a model"],

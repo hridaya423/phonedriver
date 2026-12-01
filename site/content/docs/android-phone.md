@@ -4,7 +4,7 @@ nav: Real Android phone
 meta: Turn on USB or Wi-Fi debugging, plug in an Android phone, and let an agent drive it—even on a hidden second display while you keep using the phone.
 description: Connect a real Android phone over USB or Wi-Fi debugging, optionally give the agent a hidden second screen, and see what has been tested on hardware.
 seo: How to let an AI agent control a real Android phone over MCP
-updated: 2026-11-21
+updated: 2026-11-30
 ---
 
 Plug in an Android phone or tablet with USB debugging switched on, and phonedriver drives it straight over `adb`. No APK to install, no accessibility service to hunt down in Settings, no root required.
@@ -51,7 +51,7 @@ Typing into native app fields stays invisible on your screen. Typing into web pa
 
 ### Several agents on one phone
 
-Add `+` and a short name to the device id, such as `--device emulator-5554+a` and `+b`, and each agent works on a hidden screen of its own with its own lease. Two or more agents can then use one phone or emulator at the same time while its own screen stays free. `phonedriver devices` lists each lane with the session that holds it. An app runs in one place at a time, so give each agent a different app. It needs Android 13 or later and has been tested on the API 37 emulator.
+Add `+` and a short name to the device id, such as `--device emulator-5554+a` and `+b`, and each agent works on a hidden screen of its own with its own lease. Two or more agents can then use one phone or emulator at the same time while its own screen stays free. [Several agents on one phone](/docs/several-agents-on-one-phone/) has the setup and the limits. `phonedriver devices` lists each lane with the session that holds it. An app runs in one place at a time, so give each agent a different app. It needs Android 13 or later and has been tested on the API 37 emulator.
 
 ## What has been tested
 

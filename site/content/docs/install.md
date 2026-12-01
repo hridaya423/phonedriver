@@ -2,7 +2,7 @@
 title: How to install phonedriver
 nav: Install
 description: Set up phonedriver in one command with npx, Homebrew, a plugin, or a single prompt pasted into your agent—then check your machine with phonedriver doctor.
-updated: 2026-11-21
+updated: 2026-12-01
 seo: Install phonedriver: npx, Homebrew, plugin or one prompt
 ---
 
@@ -18,7 +18,9 @@ npx -y phonedriver init
 
 `init` finds supported clients on your machine (Claude Code, Codex, Cursor, VS Code, Gemini CLI), wires up the MCP server without clobbering existing configs, and checks your tools and connected devices. Want to see what it will touch first? Run `npx -y phonedriver init --dry-run`.
 
-Pick either `init` or a plugin install below—doing both registers the tools twice.
+Pick one of `init`, a plugin, or a manual `mcp add`: the plugin together with either of the others registers the tools twice.
+
+`npx` does not put a `phonedriver` command on your `PATH`. Where the guides write `phonedriver`, use `npx -y phonedriver`, or do the [permanent install](#permanent-install).
 
 ## Or let your agent set itself up
 

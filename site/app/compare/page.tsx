@@ -22,6 +22,7 @@ export default function CompareIndex() {
   const figs: Record<string, [string, string]> = {
     adb: [ratio(read.adb / read.phonedriver), "faster screen reads"],
     "mobile-mcp": [ratio(b.total("mobile-mcp").tokens / us), "fewer tokens, nine jobs"],
+    "mobile-mcp-alternatives": ["7", "tools, by use"],
     "phone-harness": [ratio(b.total("phone-harness").tokens / us), "fewer tokens, nine jobs"],
     appium: ["2.0x", "faster reads than tuned WebDriverAgent"],
     "simulator-use": [ratio(sim("simulator-use").read.medianMs / sim("phonedriver").read.medianMs), "faster reads, iOS Simulator"],

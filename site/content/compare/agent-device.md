@@ -68,7 +68,7 @@ From its README, read on 2026-11-28:
 ## What phonedriver does differently
 
 - **Shorter replies and a shorter tool list**, measured above.
-- **Several agents on one Android phone**, each on a hidden screen of its own, while the phone's own screen stays free. See [several agents on one phone](/docs/android-phone/#several-agents-on-one-phone).
+- **Several agents on one Android phone**, each on a hidden screen of its own, while the phone's own screen stays free. See [several agents on one phone](/docs/several-agents-on-one-phone/).
 - **The approval guard.** phonedriver asks the human before a tap that spends money or deletes an account. See [the guard](/docs/approval-guard/).
 - **No telemetry**, with a test that fails if the process opens a socket to anything but the device. See [no telemetry](/docs/no-telemetry/).
 - **Setup for every agent at once.** `npx -y phonedriver init` adds the server to Claude Code, Codex, Cursor, VS Code and Gemini CLI where it finds them, then checks the devices.
