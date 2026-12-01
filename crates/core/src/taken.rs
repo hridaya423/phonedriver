@@ -41,7 +41,7 @@ impl Took {
 }
 
 /// The first window of kind `application` with a package that is not an alert: the one `Rendered`'s header names.
-fn front_window<'a>(tree: &'a RawTree, screen: Size) -> Option<&'a RawWindow> {
+fn front_window(tree: &RawTree, screen: Size) -> Option<&RawWindow> {
     let alerts = alert::find(tree, screen);
     tree.windows
         .iter()
@@ -89,8 +89,14 @@ fn says(n: &RawNode, words: &[&str]) -> bool {
 /// The two buttons that answer or decline a call in a window: the bounds of the smallest node that holds both.
 fn answer_and_decline(tree: &RawTree, window: i32) -> Option<Rect> {
     let mine = |n: &&RawNode| n.window == window;
-    let answer = tree.nodes.iter().position(|n| mine(&n) && says(n, ANSWER))?;
-    let decline = tree.nodes.iter().position(|n| mine(&n) && says(n, DECLINE))?;
+    let answer = tree
+        .nodes
+        .iter()
+        .position(|n| mine(&n) && says(n, ANSWER))?;
+    let decline = tree
+        .nodes
+        .iter()
+        .position(|n| mine(&n) && says(n, DECLINE))?;
     let mut above = vec![answer];
     let mut at = answer;
     while let Some(p) = tree.nodes[at].parent {
@@ -147,9 +153,7 @@ pub fn covering(
     target: Option<&Aimed>,
 ) -> Option<Cover> {
     let front = front_window(tree, screen)?;
-    let aimed = target
-        .and_then(|e| owner(tree, e))
-        .unwrap_or(front.id);
+    let aimed = target.and_then(|e| owner(tree, e)).unwrap_or(front.id);
     over(tree, screen, aimed, |w| {
         path.iter().any(|p| w.bounds.contains_point(*p))
     })
@@ -346,6 +350,9 @@ mod tests {
 
     #[test]
     fn an_app_with_nothing_over_it_has_no_cover() {
-        assert_eq!(covering(&app("com.example"), PHONE, &here(100.0, 120.0), None), None);
+        assert_eq!(
+            covering(&app("com.example"), PHONE, &here(100.0, 120.0), None),
+            None
+        );
     }
 }

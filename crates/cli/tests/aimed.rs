@@ -41,9 +41,7 @@ fn screen_of(windows: &str, window: i32, labels: &[&str], extra: &str) -> RawTre
 
 fn app(package: &str, labels: &[&str]) -> RawTree {
     screen_of(
-        &format!(
-            r#"{{"id":1,"type":"application","package":"{package}","bounds":[0,0,360,800]}}"#
-        ),
+        &format!(r#"{{"id":1,"type":"application","package":"{package}","bounds":[0,0,360,800]}}"#),
         1,
         labels,
         "",
@@ -63,9 +61,7 @@ fn call_buttons(window: i32, parent: i32, bounds: [i32; 4]) -> String {
 
 fn call_screen(package: &str) -> RawTree {
     screen_of(
-        &format!(
-            r#"{{"id":1,"type":"application","package":"{package}","bounds":[0,0,360,800]}}"#
-        ),
+        &format!(r#"{{"id":1,"type":"application","package":"{package}","bounds":[0,0,360,800]}}"#),
         1,
         &["Incoming voice call"],
         &call_buttons(1, 0, [20, 600, 340, 700]),
@@ -173,7 +169,8 @@ async fn the_apps_own_call_screen_is_a_call_though_the_package_is_the_same() {
     ]);
     let e = act(&d, scroll_until("Never there")).await.unwrap_err();
     assert!(
-        e.message.starts_with("an incoming call took the screen (com.chat.app)"),
+        e.message
+            .starts_with("an incoming call took the screen (com.chat.app)"),
         "{e:?}"
     );
     assert_eq!(fake.scrolls(), 2);
