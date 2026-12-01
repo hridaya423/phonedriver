@@ -6083,3 +6083,5 @@ Open: iOS areas (steps in D264), API 29 (unread).
   4. The watchdog kills `system_server`.
   5. In the watchdog's NMI backtrace, the `oid.avc.encoder` thread (uid 1046, tid 25257 and tid 30494) that was created with A's encoder is still on a CPU. That is 69 s and 88 s after A's release. On 5554 it was in `read()` returning EAGAIN.
 - After the restart, the daemon started 4 agents. Each exited within 0.5 s with status 1, and 0 were alive at 23:50:31. `media.swcodec` was still at 71 to 79 % against the boot animation, with no client of ours.
+- **W2, not built** (gateD's traces, Contacts in front as a daemon's first call, 20 launches on emulator-5558): the launch lists apps once (`app_named`, one `device.apps()` call, lapped `apps`), median 72 ms of a 2,850 ms call, or 2.5 %. Removing the whole listing would save less than the 3 % bar. The first call's time is `connect` (2,248 ms median), then the settle (288 ms).
+- **D289 and D314 written** in `docs/decisions.md` (98453d1d). D289 names the gates not yet taken (Settings, Contacts and Clock from the background; Flutter and React Native cold), which wait for D320.
