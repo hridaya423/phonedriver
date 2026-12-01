@@ -80,6 +80,19 @@ Three agents in turn on the same guest, 03:48 to 03:59 UTC on 2026-12-01, 30 pla
 
 With the samples half a pixel apart, the input consumer still resampled a point after the stop in 23 of the 30 drags, and the tracker still read −23 px/s every time: the samples it dropped were the ones at the same place, not the resampled ones. Easing leaves the held samples at one place, so the tracker keeps whatever the last moves' speed was. The fix (D310) is the half pixel, made in `map::gesture_request` for a scroll only, as D300 does on the Simulator; the last move before the lift and the lift itself are on the held point.
 
+## A drag's held end
+
+`drag` presses 400 ms, moves for 400 ms and holds 100 ms before the lift. Its exact path sent as a `gesture` on emulator-5562, 10 each on the React Native list:
+
+| drop hold | moved after the lift | past a row | tracker at the lift (px/s) |
+|---|---|---|---|
+| 100 ms at one place (as built) | 9 of 10 | 8 (+194 dp each) | −2,625 in 8, 0 in 1, +1,010 in 1 |
+| 100 ms, ±1 px back and forth | 0 of 10 | 0 | −8 in all 10 |
+| 150 ms at one place | 7 of 10 | 4 | −2,625 in 4, 0 in 3, +1,181 in 2, +1,010 in 1 |
+| 150 ms, ±1 px back and forth | 0 of 10 | 0 | +15 in all 10 |
+
+−2,625 px/s is 105 px in 40 ms, the speed of the drag's moves: the same tracker as the scroll's. A longer hold at one place does not help; the moving samples do. The fix wiggles a held sample only once the finger has moved, so the pick-up is untouched.
+
 ## On a phone at 90 or 120 Hz
 
 Not measured. The same reasoning holds and points the same way: a phone that draws at 90 or 120 Hz resamples more often than an emulator at 60, so a scroll whose held samples sat at one place would fling more often there. To check a build, run plain `scroll down` on a React Native list (the testbed's `List` tab) and read, per drag, where the list was at the lift and where it came to rest (`lift` and `scroll` in the testbed's log); a rest more than a row past the lift is a fling. The build before this fix should fling in most drags, and this one in none.
