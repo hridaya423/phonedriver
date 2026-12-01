@@ -6016,6 +6016,141 @@ Open: iOS areas (steps in D264), API 29 (unread).
 - **Kept**: the testbed's typing screen (`-tab typing`; "Caps", since a field labelled "Code" is refused plain text as a one-time code). D304 in decisions as not taken.
 - **Not looked into**: some sessions move reads from simio to the runner (`the application has no frame`), on both builds; it adds 40 to 160 ms a read.
 
+## 2026-11-30: `speed-android` Part A tools: where a call's time goes, and the accuracy corpus (branch `v2/speed-android`, base 3f6dde58)
+
+- **`bench/speed/run_calls.py`**: the common calls (`snapshot`, `tap`, a tap that changes nothing, `type`, `set` of five fields, `scroll`, `press back`, `launch` cold and warm, `batch` of three, the first call of a session and of a daemon, a first-call `launch`, `scroll --until`) made with the CLI against a daemon under a private home, split by the trace's own `phases`. Two builds run in blocks A, B, A, B with the daemon stopped at each switch; the guest's load is kept at each block's start and end, and a block over 5 is left out of the table.
+- **`bench/speed/corpus.py`**: 23 flows on the testbed, Settings and Clock (late sheets at 0, 300, 600 and 1,000 ms, taps beside a loop, a skeleton, a dropdown, taps that change nothing, a control with no press drawing, typing with the keyboard coming up, scrolls, a search that scrolls, cold and warm launches, a `set` of five fields twice, `press back` across a screen change, a `batch`). Every reply's text and the testbed's `PUTB` lines after a marker per step; `--compare` lists what differs between runs.
+- **Testbed**: a `sheets` tab whose panel rises 0, 300, 600 or 1,000 ms after its button (`sheet_shown` with the delay), as the iOS testbed's.
+- **Trace**: `type` times finding its field (`resolve`), the focusing tap (`input`), the wait for focus (`focus`) and emptying the field (`wipe`); a gesture's drag is `gesture`; `set`'s own reads are `set_read`. In the first sitting `type` had 230 ms and `set` 3.1 s in no phase.
+- **Red** (`run-speed-android-laps-red.log`): `trace::a_type_into_a_field_times_finding_it_tapping_it_and_its_focus_apart` failed with `no resolve in {"connect":0.0,…,"settle":150.0,"stabilize":100.0,"text":0.0,…}`. **Green** (`run-speed-android-laps-green.log`): `trace::` and `set::`, 37 passed.
+- **Scrolls** (`bench/speed/scroll_landing.py`, base build, emulator-5554, under another project's build so the walls are not timings; `run-speed-android-scroll-base.log`): 30 plain scrolls on the testbed's list, 30 on Settings and 30 `scroll --until "Row 20|35|50"`, each followed 1.5 s later by `snapshot --diff` against its reply: the screen had changed in 0 of 30, 0 of 30 and 0 of 30. A plain scroll moved the list 7 or 8 rows each time by the testbed's own resting first row.
+- **Corpus noise** (5 runs of the base build, `run-speed-android-corpus-base2.log`): 67 steps each, none failed; with ref numbers left out, 39 (step, field) pairs differ between runs of one build (where a scroll lands, the three wordings of a tap that draws only its press, `new screen` against a short diff after `press back` and `set`, the `keyboard shown` lines, the animating regions beside the loop). `--compare` now leaves ref numbers out, and each run stops its daemon, since a run's lease held the device for the next one.
+- **Whole run** on win-pc at 045b4962 (`run-speed-android-whole.log`): phonedriver, core, android, video: 272, 942, 115, 17, 309, 7, 26, 32 passed, 0 failed; `cargo +stable clippy --locked --workspace --all-targets -- -D warnings` clean; `cargo fmt --all --check` clean on the MacBook.
+- **Not done**: the timing table on a quiet win-pc (every window since 10:00 UTC had another project building); a Part B commit (the largest waste found, `set`'s second read after each field, is estimated at 1.5 to 2.4% of a `set`, under the 3% line); the patience items, which wait for the orchestrator. Part A is in `.context/v2/speed-android/part-a.md` (local).
+
+## 2026-11-30: `speed-android` item 1 tools: what each settle was fed, and a replay with other parameters
+
+- **Trace**: with `--trace-full` (or `PHONEDRIVER_TRACE_FULL=1`) a call's line carries `settles`: for each settle its parameters (`expect_ms`, `quiet_ms`, `timeout_ms`, the two areas), how it ended (`settled`, `changed`, `settle_ms`, and `ended_ms` after the confirming waits) and `fed`, every input the `Detector` was given as `[ms since the action began, changed area or "window"]`. Numbers only; without the flag nothing is added.
+- **`bench/speed/settle_replay.py`** replays each recorded settle through a copy of `Detector` at quiet 100, 150, 200 and 250 ms and at a first-change window of 300 and 400 ms, and counts the settles that would have ended before a significant input today's saw; it also reports the longest gap between significant inputs inside one settle. `corpus.py --timelines HOME` keeps the daemon's trace, one session per flow, and adds flows for the study only (the testbed's tab bar, Settings deeper, Contacts, Files, Chrome).
+- **Red/green** (`run-speed-android-settles2.log`): `trace::with_trace_full_an_action_keeps_what_its_settle_was_fed_and_how_it_ended` failed without the change (`left: Null, right: 500.0`), passes with it; `trace::` and `settle`, 30 passed. **verify-secrets**: `PROPTEST_CASES=3000 secret_property::`, 3 passed.
+- **Recorded** (`run-speed-android-timelines-1.log`, emulator-5558, 14:07 to 14:52 UTC, 5 corpus runs with `--timelines`, the testbed and Settings, Clock, Contacts, Files, Chrome; guest load 1.4 at the start, 11.4 at the end, another project building throughout, so the later runs are a loaded phone): 555 actions, 783 settles, in `.context/v2/speed-android/timelines-1/`.
+- **Replayed** (`settle_replay.py`, `.context/v2/speed-android/replay-1.txt`), early = a significant input after the setting would have ended and before today's detector, fed the same inputs, ended:
+
+  | setting | settles | ended early | saved per settle, median / p90 ms |
+  |---|---|---|---|
+  | quiet 100, first change 500 | 764 | 185 | 150 / 483 |
+  | quiet 150, first change 500 | 764 | 90 | 100 / 316 |
+  | quiet 200, first change 500 | 764 | 43 | 50 / 50 |
+  | quiet 250, first change 500 (today) | 764 | 0 | 0 |
+  | first change 300, quiet 250 | 518 | 160 | 200 / 608 |
+  | first change 400, quiet 250 | 518 | 85 | 0 / 417 |
+
+  Early endings at quiet 200 include `tap "Close sheet"` (ends 318 ms, a frame at 332), `tap "Plan"` opening the dropdown (260, 294), `press back` from the slow-opened screen (444, 446). The longest gap between significant inputs inside one settle: median 83 ms, p99 244, max 252 (Settings, `press back`); the distribution is cut at 250, since a longer gap ends the settle. No setting tried has zero early endings.
+- **D288** written: the settle keeps 500 ms and 250 ms; `set` between fields and the 150/150 ms after a `type` are under its "also looked at". No changelog line: nothing an agent sees changed.
+- **Clippy** (`run-speed-android-clippy2.log`): `cargo +stable clippy` flagged the reply channel's type as too complex (`teach.rs:29`); it is now `actor::Answer`. `cargo +stable clippy --locked --workspace --all-targets -- -D warnings` and `-p phonedriver --no-default-features --all-targets` both clean; `trace::` and `teach::`, 20 passed.
+
+### speed-android, run 3 items 1 and 2 (2026-11-30, evening)
+
+- **Whole run on dfb38983** (`run-speed-android-whole3.log`): 8 suites, 0 failed.
+- **Launch phase table** (`.context/v2/speed-android/launches/`, emulator-5558, build dfb38983, 16:23 to 17:00 UTC, `run_calls.py --only "launch testbed*,launch Settings*,launch Contacts*,launch Clock*"`): every launch of an app already in front sat out the 3,000 ms first-change window (testbed, Settings, Contacts 30 of 30, Clock 19 of 20); from the background none did; cold, Contacts 29 of 30 (it reopens onto the permission controller's dialog, the screen last shown), Settings 6 of 10, testbed 2 of 20.
+- **D289, test first** (`run-speed-android-d289-red.log`, `-green.log`): `deadtaps::an_android_emulator_launch_ends_on_the_drawing_it_made_while_it_ran` and `…_of_the_app_in_front_waits_as_long_as_a_dead_tap` failed on `settle_ms` and pass; `a_launch_on_a_physical_android_phone_keeps_its_window` passes before and after; `deadtaps::` 22, launch 50 passed.
+- **Stack overflow from the merge of v0.2.0** (`run-speed-android-d289-pickers*.log`): `pickers::the_reply_after_wheels_…` overflowed on Windows debug in 1 of 5 runs of the merge without D289 and 3 of 5 with it; v0.2.0 alone and the branch before the merge 5 of 5 each. ddc8aa79's `json!` sat inside `settle_probing`; it is now `settle_record`, a plain fn, and `settle_reading` is boxed: 10 of 10. Whole run on cf52e130's tree (`run-speed-android-d289-whole3.log`): `all` 950 passed, every suite ok; both `cargo +stable clippy` commands clean.
+- **D289 live gates, not met yet** (`bench/speed/launch_gate.py`, `.context/v2/speed-android/gateA`, `gateB`): in front, old then new whole-call medians, testbed 3,142 → 1,392 ms, Settings 3,270 → 1,481, Clock 3,574 → 2,543, Contacts unchanged (the dialog is in front, not Contacts); every new reply seen on the old build except one daemon's first call over Contacts' dialog (`still animating`). Spoiled: sitting A's testbed and Settings in front (another daemon, pid 6936, held 5558), sitting B's Settings in front and 18 of 40 testbed cold launches (an "isn't responding" dialog on screen; the report now leaves such replies out and the runner stops on one). Still to take on a quiet, healthy emulator: cold for each app, Flutter and React Native cold, background launches, Settings in front.
+- **A false reply on both builds**: with Clock crashed 300 ms after its process appeared, `launched Clock · new screen` over the launcher in 2 of 5 (new) and 1 to 2 of 5 (old); the not-in-front check runs before the settle. Reported to the orchestrator; not fixed.
+- **Machine manners**: I drove 5558 from 17:11 to 17:25 after pdv2 had given it to frameworks (reported); sitting A ran 50 minutes. `gate.sh` now refuses a case unless pdv2's lock names speed-android, and each case runs as its own call.
+
+### speed-android, D314 and sitting D (2026-11-30, night)
+
+- **D314, test first** (`run-speed-android-d314-red.log`, `-green2.log`): `daemon::a_launch_whose_app_crashed_during_its_settle_says_so_with_the_crash` and `…_left_the_front_during_its_settle_says_it_is_not_in_front` failed on the summary and pass; the check after the settle is one boxed method (`left_front`), `pickers::` 5 of 5, launch 52 passed. Commit 2861fd84.
+- **Merged v0.2.0 at b782bf72** (804b76a6). Whole run on a9fcda00 (`run-speed-android-merged-whole.log`): `all` 967 passed, every suite ok, both `cargo +stable clippy` commands clean, fmt clean.
+- **No agent left behind** (`run-speed-android-leak.log`, emulator-5558, load 0.3 to 2.7): 20 daemon starts and stops in turn between two builds left 0 `dev.phonedriver.agent.Main` processes each time; a daemon killed 300 ms after its agent appeared left 0 within 1 s, and the next start had 1.
+- **Sitting D** (`.context/v2/speed-android/gateD`, emulator-5558, 20:36 to 21:05 UTC):
+  - Clock crashed 300 ms after its process appeared, 20 per build (d289 then d314 in turn, load 2.8 to 12): `crashed at start` 11 → 16; `launched Clock` with Settings, the app behind, in front 5 → 0; `launched Clock · new screen` over the system's `Clock keeps stopping` dialog 4 → 4 (each a block's first launch). Open: the dialog names the app, so it passes as the app's own prompt.
+  - Contacts in front as a daemon's first call, 10 per build: one reply, the same on both builds; the 13 s `still animating` of sitting A did not come back.
+  - Settings in front, 10 per build at load under 5: 3,252 → 1,469 ms median, the same reply, no late change.
+
+### speed-android, the crash dialog, the stream's cost and the D314 gate (2026-11-30, late)
+
+- **D314, the system's crash dialog** (86c720ac, `run-speed-android-d314b.log`): an alert from package `android` with `android:id/aerr_close` and no `android:id/aerr_wait`, whose title names the launched app, counts as the app gone. `daemon::a_launch_over_the_systems_crash_dialog_for_its_app_says_it_crashed` and `…_in_front_under_its_crash_dialog_says_it_crashed` failed and pass; `…_under_another_apps_crash_dialog_says_launched` and `…_under_the_not_responding_dialog_for_its_app_says_launched_as_before` pass before and after; launch 56, `alert` 13, `deadtaps::` 22, `pickers::` 26 passed.
+- **The ids, live** (`.context/v2/speed-android/gateG`, `aerr-fr`, emulator-5558): the dialog's `--json snapshot` carries `android:id/aerr_close` and `android:id/aerr_app_info` in English (4 of 4 dialogs, "Clock keeps stopping", "Close app", "App info") and in French (2 of 2, "Horloge s'arrête systématiquement", "Fermer l'application", "Infos sur l'appli"). The language was set with `persist.sys.locale` and a framework restart and put back the same way. emulator-5554 never shows the dialog: `hide_error_dialogs` is 1 there.
+- **D314 crash gate** (gateG, 22:34 to 22:42 UTC, load 2.3 to 3.9): Clock crashed 300 ms after its process appeared, 20 per build in turn, d314 against d314b: `crashed at start` 16 → 20; `launched Clock` over the crash dialog 4 → 0; `launched Clock` with another app in front 0 → 0. In French, 10 of 10 on d314b said `…, but Horloge crashed at start`, the dialog listed in 2.
+- **The stream's cost** (`run-speed-android-stream-probe.log`, emulator-5558 after a restart): no codec, display or agent leak; after every clean stop, hard host kill, `kill -9` of the agent and build swap the guest is back to 0 codecs, 1 display, 0 agents within 10 s, and `media.swcodec`'s threads stay at 16 over 20 cycles. On a still screen the encoder costs 0 %; while a list scrolls with a daemon attached `media.swcodec` takes 100 to 144 % of the guest's 4 cores and `surfaceflinger` 23 to 26 % (17 % without us).
+- **emulator-5558's death at 22:12:54** (`sick-5558-*.txt`): the watchdog killed `system_server` after the window manager waited 72 s on SurfaceFlinger for a task snapshot; `surfaceflinger` 97 %, `media.swcodec` 71 %. The crash helper's 20 ms loop now stops after 15 s (736bb616).
+- **D314, the rest** (emulator-5558, 22:51 to 23:22 UTC): 10 clean Clock launches on d314b all `ok launched Clock · new screen` with Clock in front, no late change (`clockclean`). Clock crashed 3 s after its process appeared, 5 rounds (`late-crash.jsonl`): the launch said `launched Clock` (right when built: the crash came after the reply); the next `snapshot` showed the launcher 4 of 5 and the `Clock keeps stopping` dialog 1 of 5; neither said Clock crashed. A framework restart to put the language back left Wellbeing and Messaging aborting natively and the guest at load 24 for two minutes (`load24-5558-*.txt`).
+- **D289 cold** (`gateH`, 20 per build in turn, old289 against d289): one reply per case, the same on both builds; settle_ms median Settings 3,372 → 2,676, Clock 4,208 → 3,398, Contacts 3,024 → 3,024 (it reopens onto its permission dialog); late changes only the clock's minute.
+
+### speed-android, sitting I (2026-11-30, 23:22 to 23:51 UTC, emulator-5554)
+
+- **D289, testbed in the background** (`gateI`, 20 per build in turn, old289 against d289, load 2.9 to 10.6): every new reply was also seen on the old build. The old build had one extra reply (`still animating`). settle_ms median 3,120 → 2,960, with 14 → 10 at the 3,000 ms window. No late change.
+- **D289, React Native and Flutter cold, not met** (`gateI`, 5 per build): every block ended over load 10 (RN 4.2 → 10.1 old, 6.7 → 10.9 new; Flutter 7.3 → 12.7 old, 7.9 → 34.5 new), so neither count stands. Seen anyway: the new RN replies were all `launched RNTestbed · new screen` with the full list. 4 of 5 old RN replies were `still animating after 10 to 13 s`. Each build had one Flutter reply with no element list, and no late change was taken on either.
+- **emulator-5554's death at 23:49:12** (`sick-5554-2351-*.txt`, taken after the unlock, read-only): this is the same as 5558's at 22:12. The watchdog killed `system_server` after `captureLayers` for a task snapshot blocked the window manager for 62 s. In top, `surfaceflinger` was at 97 % and `media.swcodec` at 79 %. It happened during the new build's Flutter cold block, at load 34.5. Afterwards the boot animation ran, and pdv2 gave 5554 to frameworks.
+
+### speed-android, the stream's rows j and k (2026-12-01, from logs and code, no device)
+
+- **j, what the agent asks for** (`android-agent/src/dev/phonedriver/agent/Video.java:96`, `crates/android/src/agent.rs:543`): on a fast link (every emulator), `video/avc` from `createEncoderByType`, which gives `c2.android.avc.encoder` (software). It runs at the display's full size, 1080×2424 (`raw.size` in the log), because `max_size` is 0. The bitrate is 8 Mbit/s VBR. `KEY_FRAME_RATE` is 60, `max-fps-to-encoder` is 30, `KEY_I_FRAME_INTERVAL` is 10 s and `KEY_REPEAT_PREVIOUS_FRAME_AFTER` is 100 ms. `KEY_PRIORITY` is 0 (realtime) and `KEY_LATENCY` is 1. Codec2 logs "no c2 equivalents for max-fps-to-encoder", so whether the 30 fps cap reaches the software encoder is open. Only a link slower than `SLOW_LINK` gets 400 kbit/s, 10 fps and 1280.
+- **k, at both deaths** (`sick-5554-2351-*`, `sick-5558-*`): neither saved `top` has an agent of ours. The order of events is the same on both guests:
+  1. Agent A, which owns the encoder, goes silent. On 5554 it went silent at 23:46:53, and its binder was released at 23:48:03. On 5558 the release came at 22:11:26.
+  2. The daemon starts agent B 3 s later. B dies about 8 to 10 s later without creating an encoder.
+  3. SurfaceFlinger's `captureLayers` blocks within seconds of B's start: from about 23:48:10 (62 s) on 5554, and about 22:11:42 (72 s) on 5558.
+  4. The watchdog kills `system_server`.
+  5. In the watchdog's NMI backtrace, the `oid.avc.encoder` thread (uid 1046, tid 25257 and tid 30494) that was created with A's encoder is still on a CPU. That is 69 s and 88 s after A's release. On 5554 it was in `read()` returning EAGAIN.
+- After the restart, the daemon started 4 agents. Each exited within 0.5 s with status 1, and 0 were alive at 23:50:31. `media.swcodec` was still at 71 to 79 % against the boot animation, with no client of ours.
+- **W2, not built** (gateD's traces, Contacts in front as a daemon's first call, 20 launches on emulator-5558): the launch lists apps once (`app_named`, one `device.apps()` call, lapped `apps`), median 72 ms of a 2,850 ms call, or 2.5 %. Removing the whole listing would save less than the 3 % bar. The first call's time is `connect` (2,248 ms median), then the settle (288 ms).
+- **D289 and D314 written** in `docs/decisions.md` (98453d1d). D289 names the gates not yet taken (Settings, Contacts and Clock from the background; Flutter and React Native cold), which wait for D320.
+
+### speed-android, D320 step 1, sitting 1 (2026-12-01, 00:19 to 00:54 UTC, emulator-5562)
+
+Throwaway build `d320x.exe`: a detached worktree in the scratchpad, never committed. The host merges `PD_X_FIRST` into the agent's first video message. The agent logs `PDX` lines: frames per second, each command's arrival, each frame's pts and encoder-out time for 3 s after a command, and the format it asked for. A GL-relay frame cap (`x_relay_fps`, every frame still latched) and an idle detach (`x_idle_ms`) are opt-in. Script: `.context/v2/speed-android/d320_probe.py`. Log: `d320-sitting1.log`.
+
+- **Glass to daemon, testbed `b8` to `b11` (they ripple on press), 20 taps each.** The click is the app's `PUTB` line in the guest's monotonic clock, measured from the agent's receipt of the `gesture`; the daemon's side is the settle's first fed frame of at least 128 pt².
+
+| variant | load | app | click → frame shown (pts) | click → encoder out | click → daemon | encoder → daemon | tap call |
+|---|---|---|---|---|---|---|---|
+| base, guest later found with System UI not responding | 3.3 to 5.9 | 15 ms | 415 ms (p90 717, n 9) | 1,384 ms (p90 1,783) | none: 19 of 20 replies `no change seen, but the video was at least 1.5 s behind` | | 4,081 ms |
+| base, fresh guest after the restart | 2.9 to 2.1 | 4.5 | 34 (p90 43) | 95 (p90 110) | 380 (p90 463, n 18) | 281 (p90 361) | 1,692 |
+| `max_size` 800 | 2.0 to 1.6 | 5.6 | 37 | 62 (p90 74) | 200 (p90 246) | 143 (p90 164) | 1,290 |
+| relay capped at 15 fps | 13.7 to 2.8 | 5.4 | 35 | 111 (p90 190) | 312 (p90 416) | 178 (p90 234) | 1,449 |
+
+- **`scroll down` on the native list, base, 20 calls** (load 3.6 to 7.5, the same unhealthy guest): 7 said `still animating`; median 4,019 ms, p90 13,047.
+- **5562's System UI stopped responding** during the baseline (`mCurrentFocus=… Application Not Responding: com.android.systemui`), and the notification shade had been pulled down over the testbed. Restarted with `pdv2 emu restart` at 00:41 (log: `C:/pd-v2/emu-crash/emulator-5562-20261201-004124.logcat`), booted in 168 s. The first baseline row is from that unhealthy guest.
+- Machine manners: unlocked at 00:53:59, with no process of mine on win-pc and no agent on the guest. The sitting ran 34 minutes.
+
+### speed-android, D320 step 1, sitting 2 (2026-12-01, 01:44 to 02:19 UTC, emulator-5562, healthy; 19 build processes on win-pc)
+
+The host's decode thread now logs each frame (`PD_X_DECODE_LOG`): its pts, the wall time after decode, its wait in the queue and its decode time. The click-to-daemon time is split as: encoder out, link (the agent's write to the host's read), queue, decode, and from decode to the settle being fed. Log: `d320-sitting2.log`.
+
+| variant (20 taps, load 1.6 to 3.4) | click → encoder out | link | decode | click → decoded | click → settle fed | settle got a changed frame | dead button said `changed` | tap call |
+|---|---|---|---|---|---|---|---|---|
+| base 1080×2424 | 132 (p90 174) | 90 | 5.0 | 226 | 437 (p90 479) | 13 of 20 | 3 of 20 | 1,741 |
+| `max_size` 1280 | 67 | 82 | 1.1 | 147 | 246 (p90 304) | 20 | 0 | 1,352 |
+| `max_size` 800 | 68 | 83 | 0.5 | 153 | 225 (p90 290) | 20 | 0 | 1,386 |
+| `max-fps-to-encoder` 15 | 125 | 84 | 4.6 | 209 | 328 (p90 433) | 17 | 0 | 1,484 |
+| 2 Mbit/s | 121 | 83 | 4.4 | 201 | 440 (p90 452) | 14 | 1 of 20 | 1,781 |
+| relay capped at 30 fps | 150 | 85 | 5.3 | 240 | 453 (p90 480) | 10 | 1 of 20 | 1,546 |
+
+Queue wait was 0 in every row.
+
+- **`scroll down` on the native list, 20 each:** `still animating` 0 of 20 on base (median 984 ms), `size1280` (873) and `size800` (816).
+- **CPU, last sample of `top -b -n 3 -d 2`:**
+
+| row | surfaceflinger | media.swcodec | agent | frames out |
+|---|---|---|---|---|
+| loop, no daemon | 32.5 % | 0 | — | — |
+| loop, base | 75 % | 141 % | 15.5 % | 10.4 fps |
+| loop, 1280 | 77 % | 111 % | 20 % | 14.7 fps |
+| loop, 800 | 83 % | 93 % | 24.5 % | 19.4 fps |
+| loop, relay 15 | 75.5 % | 104 % | 25 % | 5.8 fps |
+| loop, max-fps 15 | 79.5 % | 123 % | 15.5 % | 6.6 fps |
+| scroll, 1280 | 62.5 % | 103 % | 21.5 % | 23 fps |
+| scroll, 800 | 68 % | 85 % | 21.5 % | 28 fps |
+| scroll, relay 15 | 59.5 % | 73.5 % | 19 % | 11.2 fps |
+| scroll, max-fps 15 | 56 % | 133 % | 17.5 % | 12.3 fps |
+
+  `media.swcodec` holds about one core whatever the size or the frame rate, and is at 0 on a still screen.
+- **Flutter cold ×3, 20 s apart:** with no daemon, swcodec 0 % and `dumpsys window` at most 157 ms. With the daemon, swcodec 23 to 50 % and at most 156 ms. Load stayed under 3. The guest stayed up.
+- **`kill -9` of the agent on the moving loop screen:** codecs 2 → 0, SurfaceFlinger displays 2 → 1 and swcodec → 0 % within 5 s, still so at 15 and 30 s.
+- Unlocked at 02:19:26, with nothing of mine left. The sitting ran 34 minutes.
+
 ## 2026-11-30: `expose` task 1, what already exists (branch `v3/expose`, no code)
 
 - **Exists**: `launch` with `path` (D131) goes down `paths/<app id>/<name>.steps` in one MCP call with `vars`, the build check, the screen check of each step and the landmark; it answers with the whole screen (766 characters on Settings' Internet page, D118). The server's instructions name each path as `name(blank) → "Landmark"`, without the blank's example; `vars` is hidden from `launch`'s schema. Missing blanks are refused before step 1 (D98).
@@ -6223,6 +6358,44 @@ Open: iOS areas (steps in D264), API 29 (unread).
 - **Sitting 7, A/B on emulator-5558** (02:23 to 02:46; testbeds mine at 02:23, 02:38, 02:43, 02:46; no ANR; log `.context/v2/run-frameworks-d310-sit7.log`): React Native, old (pre-fix) and new (D310) in alternating blocks of 10. Old, 30 valid (block 1 void: the guest was on its lock screen, `The device is locked` then no list; a fourth block added): 4 moved more than shown, 13 moved after the lift (+546 to +574 four times, −570, −311, −288, −128, −123, −93, −12, −5, one jump of −2,686 dp). New, 30: 2 more than shown (both +522), 12 after the lift, the rest +41 or −87 to −93. At rest at 02:46, nothing of ours attached: surfaceflinger 2.9 %. The scroll-log diagnostic, 30: no scroll change before any DOWN (nothing carried from the run before); the 20 changes after lifts all from `ScrollView.computeScroll`; no +522 caught. React Native 0.88.1's `correctFlingVelocityY` changes the velocity only on API 28, so on API 37 the fling uses `ScrollView`'s own tracker.
 - **Merge of `v0.2.0` (60ea284d)** as 2a012647: conflicts in `session.rs` (`not_found`: D280's whole-word match in both directions kept; it covers D312's test), `docs/reference.md` (my D273 to D281 paragraphs, v0.2.0's D296 late screens), `docs/decisions.md` (D305 to D308, then D309, D310, D311), `progress.md`. Win-pc, the crate set as `farm-test.sh` runs it (`--locked --no-fail-fast`, four crates): 1,529 passed, 0 failed (`.context/v2/run-frameworks-merge4-farm.log`); `cargo +stable clippy --locked --workspace --all-targets -D warnings` clean; `cargo fmt --all --check` clean on the MacBook.
 
+
+### speed-android, sitting 3: D289's background gates and where the "decode to settle" time really goes (2026-12-01, 02:21 to 02:54 UTC, emulator-5562)
+
+- **Guest at rest before the sitting:** `top -b -n 1 -m 8` showed nothing over 20 %, no agent, and the launcher in front.
+- **D289 from the background** (`gateJ`, 20 per build in turn, old289 against d289): one reply per case, the same on both builds. The only late change was the clock's minute (Clock, one per build).
+
+| case | whole call, old → new | settle_ms median, old → new |
+|---|---|---|
+| Settings | 2,676 → 2,521 ms | 2,058 → 1,842 |
+| Contacts | 1,783 → 1,520 ms | 1,532 → 1,614 |
+| Clock | 2,243 → 1,348 ms | 1,685 → 1,522 |
+
+- **The 210 ms between decode and the settle was my metric's mistake.** A new throwaway log stamps each frame's sequence number at publish (`P`) and at the settle's `absorb` (`A`): `d320-logs/`. On the base stream (494 frames absorbed), publish → absorb has a median of 0.4 ms and a p90 of 0.57 ms. Publish itself (thumbnail and comparison) has a median of 2.1 ms. Sitting 2 timed the first frame after the click, while the settle's first change is a later frame.
+- **What happens instead:**
+  - 41 of the 43 published frames that carried a change of 128 pt² or more (the ripples, 509 to 10,957 pt²) were never absorbed. The next frame the settle got came 50 to 715 ms later, with an area of 0.
+  - The trace (`x2/traces.jsonl`) shows each dead tap's settle fed one frame at about 275 ms and the next at about 1,340 ms.
+  - Between them the settle was confirming its `no change` in `device.stream_current().await` (`observe.rs:207`), absorbing nothing. Its drain afterwards (`timeout(ZERO, next_signal)`) reads only the newest frame from the watch channel.
+  - A change published during that await is lost, and the await is about 840 ms of a dead tap's 1.5 s call.
+- **Offline replay** (`x_replay`, a throwaway example; dumps of 10 s of the scrolling list, 86 frames, and of 8 taps, 199 frames, at 1080×2424):
+  - win-pc, one core, Normal priority, 12 build processes running: decode median 10 to 13 ms (p90 31 to 38), publish 2.7 to 3.4 ms (p90 7.5 to 15);
+  - Mac mini: decode 0.9 to 1.4 ms (p90 2.2 to 2.6), publish 0.4 ms (p90 0.4 to 0.5).
+- The scroll dump has 86 frames in 10 s: the software encoder gives about 8.7 fps at full size.
+
+### speed-android, the merge of v0.2.0 at 60ea284d and D289's Flutter cold gate (2026-12-01, night)
+
+- **Merge** (468de142): conflicts only in `docs/decisions.md` (D314 placed between D313 and D318), `progress.md` (both sides kept) and the testbed's `Ambient.java`, where v0.2.0's version, with the `Sheet` delays and the `Quiet` controls, contains ours. `act.rs` merged by itself.
+- **Whole run** on 468de142 (`run-speed-android-merge60ea-whole.log`): 1,803 passed, 0 failed.
+- **Clippy** failed on one `useless_format` in `tests/daemon.rs`'s crash dialog fixture, mine from 86c720ac. Fixed; both `cargo +stable clippy` commands are now clean (`-clippy.log`), `daemon::a_launch*` 16 passed, and fmt is clean.
+- **D289, Flutter testbed cold, not met** (`gateK`, emulator-5558, 02:58 to 03:22 UTC, load 2.9 to 12.5; every launch took 16 to 44 s on both builds):
+
+| build | launches | reply | element list | settle |
+|---|---|---|---|---|
+| old | 19 of 20 (one `device disconnected`) | `still animating` after 13.6 to 28 s | 17 of 19 | |
+| new | 15 (the runner stopped the case at load over 10) | `launched Flutter Testbed · new screen` | 12 of 15 have none (the 2-line `this screen gives no element list` reply) | 5.3 to 26 s |
+
+  No late diff on either build. Seen in code: `app_content` accepts the first read with any visible label or tap target, and Flutter builds its semantics tree lazily.
+- React Native cold was not taken: stopped at 03:22 to keep the sitting under 40 minutes. 5558 was unlocked at 03:23:21 with nothing of mine left.
+
 ## 2026-12-01: D322, the keyboard's bar on a Simulator's fast reads (audit row 23), the gate, row 24
 
 - **Fixed** (6729c104, 113f921d): simio hands a screen with anything ending on the keyboard's top edge to the runner (`simtree::translate`, `a_node_on_the_keyboards_top_edge_sends_the_screen_to_the_runner`, `the_apps_controls_above_the_keyboard_stay_on_the_fast_route`); `paths::landmark_after` leaves out what ends on that edge (`replay::a_path_never_lands_on_the_keyboards_own_bar`, red with "Passwords"); `map::tidy` drops a childless twin of its parent (`an_element_inside_its_twin_is_listed_once`). The landmark guard first left out everything below the keyboard's top; the Android check found Gboard's keyboard given as its whole window (y 54, h 869), so `save` refused every path ending with the keyboard up. `replay::a_keyboard_given_as_its_whole_window_leaves_the_landmark_alone` failed on that guard (`was not saved: … shows no text to tell it by`, win-pc) and passes on the edge-only guard; replay 44 passed.
@@ -6263,6 +6436,17 @@ Open: iOS areas (steps in D264), API 29 (unread).
 - **Gate, sittings 9 and 10** (emulator-5558, 04:26 to 04:56 and 04:56 to 05:30; health and sha256 beside every block; old = the stamps-only build in `C:/pd-v2/fwd310`, new = this one, in turn): React Native 60 each, old 55 moved after the lift (42 past a row, tracker −4,639 ×40), new 0 of 60 (tracker 7 px/s in the 50 whose files were kept; a loop-variable bug in `endblk` overwrote one new block's files, its moves are in the log). Compose 30 each, 9 or 10 rows on both, no coast. Flutter 30 old (one more block after a block whose `tap List` missed) and 40 new, 6 or 7 rows on both. Native 30 each, 8 rows, never settling. Gestures 10 each on both: tap and long press 0.0 dp from the down, 0 and 600 ms; long-press drag and drag land on the same point on both; slider 10 of 10 on both. `--until "Row 150 Kestrel"` 20 of 20, 0 pull backs (nothing flung, so D309 not exercised). Timing: React Native 1,622 → 1,498 ms, native 1,174 → 1,091 ms, no `still animating`. Logs `.context/v2/run-frameworks-d310-sit9a.log`, `-sit9b-keep.log`, `-sit10a.log` to `-sit10c.log`.
 - **Oddity**: the native testbed "not mine" on 5554 after its restart had `lastUpdateTime` 02:34:35, late-android's install while I held it; the restart rolled nothing back.
 
+### speed-android, D289's empty launches and the fix (2026-12-01, 03:38 to 05:26 UTC)
+
+- **5558 died twice** (`.context/v2/speed-android/sick-5558-0344/`). At 03:42:48 the watchdog killed `system_server`: `android.anim` had been blocked for 64 s in `ScreenCaptureInternal.nativeCaptureLayers` for a task snapshot, with `surfaceflinger` at 86 % (2 h 20 min of CPU since 22:49) and `media.swcodec` at 65 % (2 h 53 min since 22:17). That makes three such deaths during Flutter cold blocks: 5558 at 22:12, 5554 at 23:49, 5558 at 03:42. The guest had read quiet at rest at 03:38. The first `pdv2 emu restart` failed with task result 1, at 100 % host CPU and 14 cargo and rustc processes; the second booted in 72 s. At 04:03 qemu for 5558 exited by itself with result 3 and no dump (nobody else restarted it), and the restart at 04:04 booted it in 88 s.
+- **On the pre-merge binaries** (gateL2 + gateL3 on 5558 and 5554, Flutter cold, 20 per build): the new build listed all 11 buttons in 20 of 20 replies, and the old build gave 2 empty replies, each on the first launch of its sitting. React Native cold (gateM, 20 per build): both builds listed all 6 buttons in every reply. Loads reached 11 to 16, so neither counts.
+- **Merged v0.2.0 at d6d13593** (2c87b0fa): only `progress.md` conflicted, and both sides were kept. `act.rs`, `actor.rs`, `daemon.rs` and `decisions.md` merged by themselves. Rebuilt on that tree: `m289.exe`, and `m289old.exe` with the `android:emulator-` condition taken out of `launch_follows`. The testbed built from it is `testbed-m.apk` (sha256 510b5b8b…).
+- **gateN** (merged tree, emulator-5554 worn by hours of streaming, load 2.8 at each block's start and 8 to 13 at its end): Flutter cold, 8 of 20 new replies empty against 2 of 20 old. In all 8, `app_content` ran out its 3 s window (3,256 to 4,774 ms); the settle ended at once and the reads that followed found nothing. The trees saved after each empty reply (`gateN/alert-*.json`) list all 13 elements.
+- **Test first**: moved the listing in `an_android_emulator_launch_waits_for_the_app_to_list_what_it_drew` to 6 s, past the new path's last read (5.7 s on the fake) and inside the old window. Red on 2c87b0fa (`run-speed-android-d289fix-red.log`), green with `until_app_lists` (`-green.log`, `deadtaps:: daemon::a_launch launch` 75 passed). The wait runs on Android when the launch follows its frames, the app did not leave and no prompt named it. It judges the launched package's own window. Commit 0c9d6433.
+- **Device gate** (emulator-5562, booted 2 min before, read at rest at 05:05:16 with load 2.48, nothing over 4 %, launcher in focus; all three testbeds matched mine at the start and end): gateO (Flutter cold), gateP (React Native cold), gateQ (Settings, Contacts, Clock cold). Table in D289. Every new reply listed its app's elements; the old build gave 3 empty Settings replies in 5.
+- `bench/speed/launch_gate.py` now waits up to 120 s for load under 3 before each block (f19d684a).
+- **Whole run on fd5817ac** (win-pc, `run-speed-android-d289fix-whole.log`): 278 + 1,023 + 117 + 17 + 312 + 7 + 26 + 32 = 1,812 passed, 0 failed. `cargo +stable clippy --locked --workspace --all-targets -- -D warnings` and `-p phonedriver --no-default-features --all-targets` are both clean; the only output is the existing unused-`qrcode` manifest note. `cargo fmt --all --check` is clean on the MacBook.
+
 ## 2026-12-01: D324, a saved tap whose text holds a run's input (audit row 26, blocker)
 
 - **Code** (test first, red measured on win-pc, then green): `variables::walk` drops the `id` from a target whose `text` held a blank, after filling (22ffca27). Red before: `replay::a_saved_tap_whose_text_holds_an_input_is_found_by_the_filled_in_text_and_not_the_saved_id` (row 40 tapped for 52), `replay::a_filled_in_text_on_screen_twice_is_ambiguous_and_one_on_no_screen_names_the_text`, `replay::rows_that_share_an_id_are_saved_by_their_text_and_rows_with_their_own_are_found_by_the_input` (own ids), `expose::from_goes_on_with_a_row_found_by_the_filled_in_text` (tap at y 125, Row 40). `replay::a_typed_input_leaves_the_fields_id_in_place` green before and after.
@@ -6293,3 +6477,11 @@ Open: iOS areas (steps in D264), API 29 (unread).
 - **`behind` by our clock**: in all ten, frames shown on the device before the reply arrived after it, 269 to 2,016 ms late. No reply said `behind`. To part 3.
 - **Merge of v0.2.0 a3196b89** (f615e957; conflicts only in `docs/decisions.md`, D321 placed before D322 with this branch's D296 edit kept, and `progress.md`, both sides): whole run on win-pc (Windows) 1,811 passed, 0 failed, 98 ignored; clippy `--workspace --all-targets -D warnings` clean; fmt clean. The trace lines were checked absent from the tree before the build.
 - **D321 parts 1 and 2 merged into v0.2.0** (on a3196b89, 2026-12-01 05:40 UTC; the staged tree was the branch's tip e0194a6a). Merged on the traces rather than on the count: in the traced A/B the new build missed 5 sheets in 25 (Quiet 1000, one of them a half-read) against the old build's 4 in 30, and in every traced call no confirmation timed out and the capped presented wait never ran, so on the same frames both builds answer at the same moment. The misses are one fault of both builds, a cold sheet drawn 1.8 to 2.5 s after the first tap on a just-launched app, which is the release audit's row 29 and is not fixed here. win-pc's whole run stands from f615e957 (1,811 passed, 0 failed, clippy clean; the tip after it changes `progress.md` only). The mini half on the merged tree: `cargo test --locked --no-fail-fast -p phonedriver -p phonedriver-ios` 287 + 1,045 + 243 + 6 passed, 0 failed, clippy clean; `cargo fmt --all --check` clean. The mini ended at 3.8 GB free, under its line of 4; the farm's own build folder was cleaned after (9.2 GB free).
+- **speed-android merged into v0.2.0** (D288, D289 with `until_app_lists`, D314; on 87e649ff, 2026-12-01 05:56 UTC; no conflict). Whole run on the merged tree: win-pc 279 + 1,033 + 117 + 17 + 312 + 7 + 26 + 32 passed, 0 failed, clippy clean; the mini 287 + 1,057 + 243 + 6 passed, 0 failed, clippy clean, 5.6 GB free; `cargo fmt --all --check` clean. The changelog, architecture and reference lines for D289 and D314 were missing on the branch and follow in a docs-only commit.
+
+
+## 2026-12-01: `cold-sheet` (branch `v2/cold-sheet` from v0.2.0 87e649ff), item 1 probe: is the missed sheet cold?
+
+- **Probe** (`coldab.py`, traced 6b421e2f, emulator-5562, 05:36 to 05:45, healthy at rest: load 0.08, nothing over 1 %; testbed sha256 a9faab7c at both ends; after Windows Defender stopped scanning `C:\pd-v2`): native Quiet 1000, the first tap after each kind of start. App relaunched outside phonedriver 11/11, daemon restarted with the app warm 10/10, both at once 6/6, app opened through phonedriver `open` (cold window set) 4/4, warm 4/4: 35 of 35 sheets in the reply, loads 1.5 to 6.8. The sheet was drawn 1,217 to 1,577 ms after the click (cold-1 and cold-2 traces, all 35).
+- **The A/B on 5554** (04:59 to 05:26, Defender still scanning): the sheet was drawn at a median 1,781 ms after the click on first taps (13) and 1,619 ms on later ones (52), range 1,293 to 5,299. The window a control that draws nothing gets is 500 ms plus 750 ms, then a confirmation; the nine `no change` misses had the sheet drawn 1,554 to 2,200 ms after the click, five of them after the reply had gone.
+- **Reading**: what the misses track is how late the guest draws a sheet called 1 s after the tap, not a cold app or a cold daemon; first taps were slower by 160 ms (median) on that guest. `cold_until` is set only by phonedriver's own `launch` and `open`, and inside it a control that draws nothing gets a 2,000 ms first window and no late wait (`PRESSED_LATE_WAIT - (first - quiet)` saturates to 0).

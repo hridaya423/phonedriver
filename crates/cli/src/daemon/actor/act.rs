@@ -539,7 +539,10 @@ impl Actor {
                     .await?;
                 let ends = ends_of(&g);
                 let started = self.begin_action();
-                self.watching(device.gesture(g)).await?;
+                let t = Instant::now();
+                let sent = self.watching(device.gesture(g)).await;
+                self.lap("gesture", t);
+                sent?;
                 let from_text = line
                     .map(|l| format!(" from {}", short(&l)))
                     .unwrap_or_default();
@@ -562,7 +565,10 @@ impl Actor {
                     .guard_touch(s, &consent, &g, true, None, a.element.as_ref())
                     .await?;
                 let started = self.begin_action();
-                self.watching(device.gesture(g)).await?;
+                let t = Instant::now();
+                let sent = self.watching(device.gesture(g)).await;
+                self.lap("gesture", t);
+                sent?;
                 let label = |r: &Resolved| {
                     r.line.as_deref().map_or_else(
                         || format!("{},{}", r.at.x.round(), r.at.y.round()),
@@ -634,7 +640,10 @@ impl Actor {
                 };
                 let approved = self.guard_touch(s, &consent, &g, false, None, None).await?;
                 let started = self.begin_action();
-                self.watching(device.gesture(g)).await?;
+                let t = Instant::now();
+                let sent = self.watching(device.gesture(g)).await;
+                self.lap("gesture", t);
+                sent?;
                 let summary =
                     approved_summary(format!("gestured with {} fingers", fingers.len()), approved);
                 self.finish(s, p.settle, cfg, started, summary, None, None)
@@ -673,7 +682,7 @@ impl Actor {
                 let t = Instant::now();
                 let front = device.foreground().await?;
                 self.lap("foreground", t);
-                let follows = device.info().id.starts_with("sim:") && device.frames_follow();
+                let follows = launch_follows(&*device);
                 if follows
                     && !restart
                     && p.expect_change_ms.is_none()
@@ -732,16 +741,19 @@ impl Actor {
                     Some(f) => *f != found.id,
                     None => empty_counts,
                 };
-                let names_it = |tree: &RawTree| {
-                    phonedriver_core::alert::find(tree, screen)
-                        .iter()
-                        .any(|(_, a)| a.title.as_deref().is_some_and(|t| t.contains(&found.name)))
-                };
+                let names_it = |tree: &RawTree| names_app(tree, screen, &found.name);
                 let mut front = device.foreground().await?;
                 let mut prompted = false;
                 let late = Instant::now();
                 while elsewhere(&front) && late.elapsed() < LATE_START_WAIT {
-                    if names_it(&device.tree().await?) {
+                    let (crashed_now, named) = {
+                        let tree = device.tree().await?;
+                        (crash_named(&tree, screen, &found.name), names_it(&tree))
+                    };
+                    if crashed_now {
+                        break;
+                    }
+                    if named {
                         prompted = true;
                         break;
                     }
@@ -756,37 +768,58 @@ impl Actor {
                     }
                 }
                 let mut crashed = None;
-                if !drawn && !prompted && !elsewhere(&front) {
+                let gone_before = elsewhere(&front) && !prompted;
+                if !drawn && !gone_before && !prompted {
                     summary = format!(
                         "{summary}, but {} has not drawn its first screen after {} s: `snapshot` reads it once it has",
                         found.name,
                         started_launch.elapsed().as_secs()
                     );
                 }
-                if elsewhere(&front) && !prompted {
-                    let asked = LogRequest {
-                        app: found.id.clone(),
-                        since: started_launch.elapsed() + CRASH_MARGIN,
-                        crashes: true,
-                    };
-                    crashed = device.logs(&asked).await.ok().and_then(|r| r.crash);
-                    summary = match &crashed {
-                        Some(_) => format!(
-                            "{summary}, but {} crashed at start (`logs {}` prints its last lines)",
-                            found.name, found.id.0
-                        ),
-                        None => format!(
-                            "{summary}, but {} is not in front after {} s ({} is): it is still starting, or it quit at start; `snapshot` shows which",
-                            found.name,
-                            started_launch.elapsed().as_secs(),
-                            front.map_or("nothing".to_string(), |f| f.0)
-                        ),
-                    };
+                if gone_before {
+                    let (but, crash) =
+                        Box::pin(not_in_front(&*device, &found, &front, started_launch)).await;
+                    summary.push_str(&but);
+                    crashed = crash;
+                }
+                // Observed on the API 37 emulator: 8 of 20 cold launches of the Flutter testbed read its tree before
+                // Flutter listed anything, after the launch's drawing had gone quiet (D289).
+                if follows
+                    && drawn
+                    && !gone_before
+                    && !prompted
+                    && device.info().id.starts_with("android:")
+                {
+                    let t = Instant::now();
+                    let wait = cfg.expect_change.unwrap_or_default();
+                    Box::pin(self.watching(until_app_lists(&*device, screen, &found.id, wait)))
+                        .await?;
+                    self.lap("app_lists", t);
                 }
                 cfg.timeout += self.now().saturating_sub(started);
                 let mut r = self
                     .finish(s, p.settle, cfg, started, summary, None, None)
                     .await?;
+                // Observed on the API 37 emulator: Clock crashed about 300 ms after its process appeared, after the
+                // check above had found it in front, and the reply said `launched Clock` over the launcher (D314).
+                let crash_shown = r.observation.header.alerts.iter().any(|a| {
+                    a.crash && a.title.as_deref().is_some_and(|t| t.contains(&found.name))
+                });
+                if !gone_before
+                    && !prompted
+                    && let Some((but, crash)) = Box::pin(self.left_front(
+                        &*device,
+                        &found,
+                        screen,
+                        empty_counts,
+                        started_launch,
+                        crash_shown,
+                    ))
+                    .await?
+                {
+                    r.summary.push_str(&but);
+                    crashed = crash;
+                }
                 r.crashed = crashed.map(|what| Crashed {
                     app: found.id.0.clone(),
                     what,
@@ -1017,7 +1050,10 @@ impl Actor {
                 let mut brought = String::new();
                 let (field, tap_at): (Option<Element>, Option<Point>) = match &into {
                     Some(t) => {
-                        let found = match self.resolve_target(s, t).await {
+                        let lookup = Instant::now();
+                        let resolved = self.resolve_target(s, t).await;
+                        self.lap("resolve", lookup);
+                        let found = match resolved {
                             Err(Error::Ambiguous { .. }) => {
                                 let now = self.fresh(s).await?;
                                 s.resolve_field(t, &now)
@@ -1173,7 +1209,11 @@ impl Actor {
                         },
                         _ => at,
                     };
-                    device.gesture(gesture::tap(at, 1, None)).await?;
+                    let t = Instant::now();
+                    let tapped = device.gesture(gesture::tap(at, 1, None)).await;
+                    self.lap("input", t);
+                    tapped?;
+                    let focus = Instant::now();
                     let in_page = field
                         .as_ref()
                         .is_some_and(|f| s.last.as_ref().is_some_and(|l| l.in_web_view(f.r#ref)));
@@ -1197,6 +1237,7 @@ impl Actor {
                     {
                         self.await_focus(s, f.r#ref).await?;
                     }
+                    self.lap("focus", focus);
                 }
                 let before = held.clone().unwrap_or_default();
                 device.key_maybe_twice();
@@ -1206,10 +1247,10 @@ impl Actor {
                     } else {
                         TextInput::Keystrokes("\u{8}".repeat(held.chars().count()))
                     };
-                    device
-                        .text(emptied)
-                        .await
-                        .map_err(|e| withhold(e, secure))?;
+                    let t = Instant::now();
+                    let wiped = device.text(emptied).await;
+                    self.lap("wipe", t);
+                    wiped.map_err(|e| withhold(e, secure))?;
                 }
                 let input = match (mode, secure) {
                     (TypeMode::Paste, true) => TextInput::PasteSecret(text.clone()),
@@ -2088,6 +2129,80 @@ impl Actor {
     }
 }
 
+impl Actor {
+    /// After a launch's settle: whether the app it found in front has left it since, and if so what the reply adds.
+    async fn left_front(
+        &mut self,
+        device: &dyn Device,
+        found: &App,
+        screen: Size,
+        empty_counts: bool,
+        started_launch: Instant,
+        crash_shown: bool,
+    ) -> Result<Option<(String, Option<String>)>, Error> {
+        let t = Instant::now();
+        let front = device.foreground().await?;
+        self.lap("foreground", t);
+        let gone = match &front {
+            Some(f) => *f != found.id,
+            None => empty_counts,
+        };
+        if !crash_shown && (!gone || names_app(&device.tree().await?, screen, &found.name)) {
+            return Ok(None);
+        }
+        Ok(Some(
+            not_in_front(device, found, &front, started_launch).await,
+        ))
+    }
+}
+
+fn names_app(tree: &RawTree, screen: Size, name: &str) -> bool {
+    phonedriver_core::alert::find(tree, screen)
+        .iter()
+        .any(|(_, a)| !a.crash && a.title.as_deref().is_some_and(|t| t.contains(name)))
+}
+
+/// Android's own dialog for an app that crashed names the app as a prompt of the app's does; it says the app is gone.
+fn crash_named(tree: &RawTree, screen: Size, name: &str) -> bool {
+    phonedriver_core::alert::find(tree, screen)
+        .iter()
+        .any(|(_, a)| a.crash && a.title.as_deref().is_some_and(|t| t.contains(name)))
+}
+
+/// What a launch adds when the app it launched is not in front: that it crashed at start, with its crash log, or which
+/// app is in front instead.
+async fn not_in_front(
+    device: &dyn Device,
+    found: &App,
+    front: &Option<AppId>,
+    started_launch: Instant,
+) -> (String, Option<String>) {
+    let asked = LogRequest {
+        app: found.id.clone(),
+        since: started_launch.elapsed() + CRASH_MARGIN,
+        crashes: true,
+    };
+    let crashed = device.logs(&asked).await.ok().and_then(|r| r.crash);
+    let but = match &crashed {
+        Some(_) => format!(
+            ", but {} crashed at start (`logs {}` prints its last lines)",
+            found.name, found.id.0
+        ),
+        None => format!(
+            ", but {} is not in front after {} s ({} is): it is still starting, or it quit at start; `snapshot` shows which",
+            found.name,
+            started_launch.elapsed().as_secs(),
+            front.as_ref().map_or("nothing", |f| f.0.as_str())
+        ),
+    };
+    (but, crashed)
+}
+
+fn launch_follows(device: &dyn Device) -> bool {
+    let id = &device.info().id;
+    (id.starts_with("sim:") || id.starts_with("android:emulator-")) && device.frames_follow()
+}
+
 /// Where a tap puts the caret after a field's text: 4 points inside its right edge, or 4 points left of where the
 /// first element drawn in the field's right half takes touches. On iOS a control takes them 22 points out from its
 /// center (Apple's 44-point target), past what it draws: Settings' search on iOS 27 draws Dictate 17 points wide at
@@ -2110,6 +2225,35 @@ fn ends_of(g: &Gesture) -> Vec<Point> {
         .first()
         .and_then(|f| Some(vec![f.first()?.at, f.last()?.at]))
         .unwrap_or_default()
+}
+
+async fn until_app_lists(
+    device: &dyn Device,
+    screen: Size,
+    app: &AppId,
+    wait: Duration,
+) -> Result<(), Error> {
+    let started = Instant::now();
+    loop {
+        let tree = device.tree().await?;
+        if app_lists(&tree, screen, app) || started.elapsed() >= wait {
+            return Ok(());
+        }
+        tokio::time::sleep(TREE_STEP).await;
+    }
+}
+
+fn app_lists(tree: &RawTree, screen: Size, app: &AppId) -> bool {
+    let own = tree.nodes.iter().any(|n| {
+        n.flags.contains(NodeFlags::VISIBLE_TO_USER)
+            && (n.label.is_some() || n.value.is_some() || n.actions.contains(Actions::TAP))
+            && tree.windows.iter().any(|w| {
+                w.id == n.window
+                    && w.kind == "application"
+                    && w.package.as_deref() == Some(app.0.as_str())
+            })
+    });
+    own || !phonedriver_core::alert::find(tree, screen).is_empty()
 }
 
 async fn app_content(
