@@ -243,9 +243,7 @@ fn made_under(tree: &Value, root: &str) -> (Vec<Made>, Vec<(usize, String)>) {
                 column: at["column"].as_u64().unwrap_or(0) as u32,
                 parent,
                 text: node["textPreview"].as_str().map(str::to_string),
-                identifier: None,
-                bounds: None,
-                exact: false,
+                ..Made::default()
             });
             kept = Some(made.len() - 1);
         }
