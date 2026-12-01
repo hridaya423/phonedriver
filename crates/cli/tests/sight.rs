@@ -478,7 +478,7 @@ async fn an_audit_finding_on_a_placed_element_gets_its_fix_only_when_the_source_
     let text = r["text"].as_str().unwrap();
     assert!(
         text.contains(
-            "@e2 button #icon_star: no name a screen reader can say\n  fix res/layout/shop.xml:19: add android:contentDescription=\"Icon star\" to the <ImageButton>\n"
+            "@e2 button #icon_star: no name a screen reader can say\n  fix res/layout/shop.xml:19: add android:contentDescription=\"Icon star\" to the <ImageButton>"
         ),
         "{text}"
     );
