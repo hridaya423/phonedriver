@@ -6,7 +6,11 @@ use std::fmt;
 use std::path::Path;
 
 use crate::element::Element;
+use crate::geometry::Rect;
 use crate::render::Rendered;
+
+/// How far a measured view may differ from an element's bounds, in points, and still be the same view.
+const BOUNDS_SLACK: f32 = 1.5;
 
 /// What the app's own code made on the screen now, read from a framework's debug build.
 #[derive(Clone, PartialEq)]
@@ -45,6 +49,8 @@ pub struct Made {
     pub text: Option<String>,
     /// The identifier a semantics widget gives what is under it (`Semantics(identifier: 'b1')`).
     pub identifier: Option<String>,
+    /// Where the view that shows the text is on screen, when the build can measure it.
+    pub bounds: Option<Rect>,
 }
 
 /// Where one element was made.
@@ -122,8 +128,32 @@ impl Sight {
         match places.len() {
             0 => Err(Unplaced::NotMade),
             1 => Ok((texts[0], None)),
-            n => Err(Unplaced::Places(n)),
+            n => self.by_bounds(&texts, e).ok_or(Unplaced::Places(n)),
         }
+    }
+
+    /// The one place among `texts` whose view is where `e` is, when the build measured the views.
+    fn by_bounds(&self, texts: &[usize], e: &Element) -> Option<(usize, Option<usize>)> {
+        let same = |b: &Rect| {
+            [
+                (b.x, e.bounds.x),
+                (b.y, e.bounds.y),
+                (b.w, e.bounds.w),
+                (b.h, e.bounds.h),
+            ]
+            .iter()
+            .all(|(a, b)| (a - b).abs() <= BOUNDS_SLACK)
+        };
+        let here: Vec<usize> = texts
+            .iter()
+            .copied()
+            .filter(|&i| self.made[i].bounds.as_ref().is_some_and(same))
+            .collect();
+        let first = *here.first()?;
+        let at = |i: usize| (&self.made[i].file, self.made[i].line, self.made[i].column);
+        here.iter()
+            .all(|&i| at(i) == at(first))
+            .then_some((first, None))
     }
 
     /// Where `e` was made, its file shown from `folder` when the file is there.
@@ -347,6 +377,30 @@ mod tests {
         assert_eq!(s.spot(e, None), Err(Unplaced::Places(2)));
         s.made.last_mut().unwrap().line = 121;
         assert_eq!(s.spot(e, None).unwrap().line, 121, "one place made both");
+    }
+
+    #[test]
+    fn a_label_made_at_two_places_is_placed_by_the_view_that_is_where_the_element_is() {
+        let r = screen();
+        let mut s = taps();
+        for m in &mut s.made {
+            m.identifier = None;
+        }
+        let e = element(&r, Some("Elevated"), None);
+        let b = e.bounds;
+        let at = |line, dx: f32| Made {
+            text: Some("Elevated".into()),
+            bounds: Some(Rect { x: b.x + dx, ..b }),
+            ..made("Text", line, Some(0))
+        };
+        s.made.retain(|m| m.text.as_deref() != Some("Elevated"));
+        s.made.push(at(300, 200.0));
+        s.made.push(at(310, 1.0));
+        assert_eq!(s.spot(e, None).unwrap().line, 310);
+        s.made.last_mut().unwrap().bounds = Some(Rect { x: b.x + 90.0, ..b });
+        assert_eq!(s.spot(e, None), Err(Unplaced::Places(2)));
+        s.made.last_mut().unwrap().bounds = None;
+        assert_eq!(s.spot(e, None), Err(Unplaced::Places(2)));
     }
 
     #[test]

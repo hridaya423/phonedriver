@@ -449,6 +449,15 @@ impl Adb {
         self.transport_stream(serial, &format!("tcp:{port}")).await
     }
 
+    /// The ports on this machine that the device's `adb reverse` maps device ports to.
+    pub async fn reverse_ports(&self, serial: &str) -> Result<Vec<u16>> {
+        let mut s = self
+            .transport_stream(serial, "reverse:list-forward")
+            .await?;
+        let list = self.read_hex_prefixed(&mut s).await?;
+        Ok(parse_reverse(&String::from_utf8_lossy(&list)))
+    }
+
     /// A duplex stream to the abstract socket `name` on the device.
     pub async fn open_abstract(&self, serial: &str, name: &str) -> Result<TcpStream> {
         self.transport_stream(serial, &format!("localabstract:{name}"))
@@ -465,6 +474,22 @@ fn os_label(props: &str) -> String {
         }
         _ => "Android".to_string(),
     }
+}
+
+/// The host port of each `tcp:` mapping in `adb reverse --list`: `host-15 tcp:8081 tcp:8091` is 8091.
+fn parse_reverse(text: &str) -> Vec<u16> {
+    text.lines()
+        .filter_map(|line| {
+            let ports: Vec<&str> = line
+                .split_whitespace()
+                .filter_map(|t| t.strip_prefix("tcp:"))
+                .collect();
+            match ports[..] {
+                [_, host] => host.parse().ok(),
+                _ => None,
+            }
+        })
+        .collect()
 }
 
 fn parse_devices(text: &str) -> Vec<AdbDevice> {
@@ -574,6 +599,13 @@ impl ShellStream {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_reverse_list_gives_the_ports_on_this_machine_and_skips_other_kinds_of_mapping() {
+        let list = "host-15 tcp:8081 tcp:8091\nhost-15 tcp:9000 localabstract:x\nhost-15 tcp:8082 tcp:8082\n";
+        assert_eq!(parse_reverse(list), [8091, 8082]);
+        assert!(parse_reverse("").is_empty());
+    }
+
     #[tokio::test]
     async fn a_shell_packet_that_claims_gigabytes_is_an_error_not_an_allocation() {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

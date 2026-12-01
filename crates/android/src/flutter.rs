@@ -45,14 +45,7 @@ fn refused(detail: String) -> Error {
     Error::Refused { detail }
 }
 
-/// Seen on the API 37 emulator: the platform logs `nativeloader: Load …/libreactnative.so` under the process of a
-/// React Native app, bundled or dev.
-fn no_service(app: &str, log: &str) -> Error {
-    if log.contains("/libreactnative.so") {
-        return refused(format!(
-            "{app} gives no source lines: it is a React Native app, and phonedriver does not read React Native's yet. They exist only in a dev build that loads its script from Metro (`npx react-native start`), not in a bundled one"
-        ));
-    }
+fn no_service(app: &str) -> Error {
     refused(format!(
         "{app} gives no source lines: its log names no Dart VM service, and Android keeps no creation line for a view. A Flutter debug build gives them (`flutter run --debug`)"
     ))
@@ -85,7 +78,13 @@ pub async fn sight(adb: &Adb, serial: &str, app: &AppId) -> Result<Sight> {
         )
         .await?
         .stdout_text();
-    let service = service_of(&log).ok_or_else(|| no_service(name, &log))?;
+    let Some(service) = service_of(&log) else {
+        return if log.contains("/libreactnative.so") {
+            crate::react_native::sight(adb, serial, app).await
+        } else {
+            Err(no_service(name))
+        };
+    };
     let mut s = adb
         .open_tcp(serial, service.port)
         .await
@@ -249,6 +248,7 @@ fn made_under(tree: &Value, root: &str) -> (Vec<Made>, Vec<(usize, String)>) {
                 parent,
                 text: node["textPreview"].as_str().map(str::to_string),
                 identifier: None,
+                bounds: None,
             });
             kept = Some(made.len() - 1);
         }
@@ -342,7 +342,7 @@ pub(crate) async fn read<S: AsyncRead + AsyncWrite + Unpin>(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream};
 
@@ -360,15 +360,8 @@ mod tests {
     }
 
     #[test]
-    fn a_react_native_app_is_named_and_sent_to_metro_and_any_other_app_to_a_flutter_debug_build() {
-        let rn = "Load /data/app/~~x==/dev.example.rn-y==/base.apk!/lib/x86_64/libreactnative.so using class loader ns clns-9 (caller=/data/app/~~x==/dev.example.rn-y==/base.apk): ok\n";
-        let e = no_service("dev.example.rn", rn).to_string();
-        assert!(
-            e.contains("is a React Native app") && e.contains("npx react-native start"),
-            "{e}"
-        );
-        assert!(!e.contains("Flutter"), "{e}");
-        let e = no_service("dev.example.views", "").to_string();
+    fn an_app_whose_log_names_no_service_is_sent_to_a_flutter_debug_build() {
+        let e = no_service("dev.example.views").to_string();
         assert!(
             e.contains("Android keeps no creation line for a view")
                 && e.contains("flutter run --debug"),
@@ -393,7 +386,7 @@ mod tests {
         );
     }
 
-    fn server_frame(payload: &str) -> Vec<u8> {
+    pub(crate) fn server_frame(payload: &str) -> Vec<u8> {
         let data = payload.as_bytes();
         let mut out = vec![0x81];
         match data.len() {
@@ -411,7 +404,7 @@ mod tests {
         out
     }
 
-    async fn client_frame(s: &mut DuplexStream) -> Option<Value> {
+    pub(crate) async fn client_frame(s: &mut DuplexStream) -> Option<Value> {
         let _ = s.read_u8().await.ok()?;
         let second = s.read_u8().await.ok()?;
         let length = match second & 0x7F {
@@ -580,7 +573,7 @@ mod tests {
             .await
             .unwrap_err();
         assert!(e.to_string().contains("did not answer"), "{e}");
-        for e in [e, no_service("com.example.shop", ""), no_inspector("x")] {
+        for e in [e, no_service("com.example.shop"), no_inspector("x")] {
             let all = format!("{e} {e:?}");
             assert!(!all.contains(CODE) && !all.contains("wrongCode"), "{all}");
         }
