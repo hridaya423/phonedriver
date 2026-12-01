@@ -205,8 +205,10 @@ impl Kept {
             .collect()
     }
 
-    /// The step for this action once it has worked. `changed` lets a replay tell a step that did nothing this time.
-    /// A `set` that stopped is kept as the fields it set, and none when it set none.
+    /// The step for this action once it has worked. `changed` lets a replay tell a step that did nothing this time:
+    /// it is true only when the reply listed a change, a new screen or an element that changed. A step that only drew
+    /// (a scroll bar fading, a canvas redrawn) is not held to it (decision D325). A `set` that stopped is kept as the
+    /// fields it set, and none when it set none.
     pub fn step(mut self, result: &ActionResult) -> Option<Value> {
         if let (Action::Set { fields }, Some(stop)) = (&mut self.action, &result.stopped) {
             let done = stop.set.as_ref().map_or(0, |set| set.done.len());
@@ -215,7 +217,9 @@ impl Kept {
                 return None;
             }
         }
-        let changed = (!self.unsure).then_some(result.changed);
+        let listed = result.observation.kind == crate::wire::Kind::Full
+            || !result.observation.text.is_empty();
+        let changed = (!self.unsure).then_some(result.changed && listed);
         Some(self.done(&result.summary, changed))
     }
 
