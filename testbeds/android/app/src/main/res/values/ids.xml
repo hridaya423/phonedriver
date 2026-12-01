@@ -35,6 +35,7 @@
     <item name="multiline" type="id" />
     <item name="password" type="id" />
     <item name="rows" type="id" />
+    <item name="cards" type="id" />
     <item name="gesture_surface" type="id" />
     <item name="busy_progress" type="id" />
     <item name="secret_label" type="id" />

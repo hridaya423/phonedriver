@@ -25,6 +25,7 @@ import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.Switch;
 import android.widget.TextView;
+import androidx.recyclerview.widget.ItemTouchHelper;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 import org.json.JSONArray;
@@ -279,6 +280,88 @@ final class Screens {
     }
 
     @SuppressLint("ClickableViewAccessibility")
+    /** Thirty cards a long press picks up and a drag moves; logs `reorder_pick` and `reorder_drop` with the card. */
+    static View reorder(Activity a) {
+        java.util.List<Integer> cards = new java.util.ArrayList<>();
+        for (int i = 0; i < 30; i++) {
+            cards.add(i);
+        }
+        RecyclerView rv = new RecyclerView(a);
+        rv.setId(id(a, "cards"));
+        rv.setLayoutManager(new LinearLayoutManager(a));
+        RecyclerView.Adapter<RecyclerView.ViewHolder> adapter =
+                new RecyclerView.Adapter<RecyclerView.ViewHolder>() {
+                    @Override
+                    public RecyclerView.ViewHolder onCreateViewHolder(ViewGroup p, int type) {
+                        TextView t = new TextView(p.getContext());
+                        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
+                        t.setPadding(48, 36, 48, 36);
+                        t.setBackgroundColor(0xFFFFFFFF);
+                        t.setLayoutParams(new RecyclerView.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                ViewGroup.LayoutParams.WRAP_CONTENT));
+                        return new RecyclerView.ViewHolder(t) {};
+                    }
+
+                    @Override
+                    public void onBindViewHolder(RecyclerView.ViewHolder h, int pos) {
+                        ((TextView) h.itemView).setText("Card " + cards.get(pos));
+                    }
+
+                    @Override
+                    public int getItemCount() {
+                        return cards.size();
+                    }
+                };
+        rv.setAdapter(adapter);
+        new ItemTouchHelper(
+                        new ItemTouchHelper.SimpleCallback(ItemTouchHelper.UP | ItemTouchHelper.DOWN, 0) {
+                            @Override
+                            public boolean onMove(
+                                    RecyclerView r, RecyclerView.ViewHolder from, RecyclerView.ViewHolder to) {
+                                int i = from.getBindingAdapterPosition();
+                                int j = to.getBindingAdapterPosition();
+                                cards.add(j, cards.remove(i));
+                                adapter.notifyItemMoved(i, j);
+                                return true;
+                            }
+
+                            @Override
+                            public void onSwiped(RecyclerView.ViewHolder h, int direction) {}
+
+                            @Override
+                            public void onSelectedChanged(RecyclerView.ViewHolder h, int state) {
+                                super.onSelectedChanged(h, state);
+                                if (state == ItemTouchHelper.ACTION_STATE_DRAG && h != null) {
+                                    int at = h.getBindingAdapterPosition();
+                                    JSONObject o = Events.event("reorder_pick");
+                                    Events.put(o, "card", cards.get(at));
+                                    Events.put(o, "at", at);
+                                    Events.emit(o);
+                                }
+                            }
+
+                            @Override
+                            public void clearView(RecyclerView r, RecyclerView.ViewHolder h) {
+                                super.clearView(r, h);
+                                int at = h.getBindingAdapterPosition();
+                                JSONObject o = Events.event("reorder_drop");
+                                Events.put(o, "card", at < 0 ? -1 : cards.get(at));
+                                Events.put(o, "at", at);
+                                Events.emit(o);
+                            }
+                        })
+                .attachToRecyclerView(rv);
+        rv.addOnScrollListener(
+                new RecyclerView.OnScrollListener() {
+                    @Override
+                    public void onScrollStateChanged(RecyclerView r, int state) {
+                        Events.emit(Events.put(Events.event("scroll_state"), "state", state));
+                    }
+                });
+        return rv;
+    }
+
     static View list(Activity a, int row) {
         RecyclerView rv = new RecyclerView(a);
         rv.setId(id(a, "rows"));
