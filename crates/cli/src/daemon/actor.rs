@@ -1826,6 +1826,9 @@ fn settle_line(st: State) -> SettleLine {
     }
 }
 
+/// Packages of one maker share most of their text, so a typo in a package is a few letters, not a third of it.
+const PACKAGE_WITHIN: f32 = 0.1;
+
 /// An app by package, then by name in any case, then by a name that contains the text; a close misspelling is `NotFound`
 /// with the names it might have meant.
 fn find_app<'a>(installed: &'a [App], query: &str) -> Result<&'a App, Error> {
@@ -1867,7 +1870,8 @@ fn find_app<'a>(installed: &'a [App], query: &str) -> Result<&'a App, Error> {
         .iter()
         .map(|a| {
             if package_shaped {
-                return (normalized_distance(query, &a.id.0), a);
+                let d = normalized_distance(query, &a.id.0);
+                return (if d <= PACKAGE_WITHIN { d } else { 1.0 }, a);
             }
             let shares = words(&a.name).iter().any(|w| wanted.contains(w));
             let d = normalized_distance(query, &a.name);

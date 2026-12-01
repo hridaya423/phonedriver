@@ -5649,6 +5649,7 @@ async fn a_package_with_a_typo_suggests_the_app_whose_package_it_nearly_is() {
         "{hint}"
     );
     assert!(!hint.contains("Google"), "{hint}");
+    assert!(!hint.contains("Contacts"), "{hint}");
 }
 
 fn chrome_tree(page: Option<&str>) -> RawTree {
