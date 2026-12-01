@@ -224,6 +224,25 @@ async fn a_scene_through_mcp_is_refused_before_its_first_step_in_the_same_words_
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_device_that_is_not_there_is_not_answered_with_a_hint_to_pass_device() {
+    let (s, _log) = chat_served().await;
+    let file = write(s.home.path(), "chat.steps", &the_chat());
+    let mut mcp = Server::start(&s, &[], &[]).await;
+    let (ok, said) = mcp
+        .call(
+            "replay",
+            json!({"file": file, "as": {"alice": "fake:1", "bob": "fake:9"}}),
+        )
+        .await;
+    assert!(!ok, "{said}");
+    let hint = said.split("hint: ").nth(1).unwrap_or_default();
+    assert!(!hint.contains("Pass `device`"), "{said}");
+    assert!(!hint.contains("PHONEDRIVER_DEVICE"), "{said}");
+    assert!(hint.contains("`as`") && hint.contains("fake:2"), "{said}");
+    assert!(!said.contains("--as"), "{said}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_failed_scene_names_the_person_and_the_phone_and_the_hint_is_in_tool_words() {
     let (s, log) = chat_served().await;
     let mut steps = the_chat();
