@@ -15,6 +15,14 @@ impl Actor {
         s: &mut Session,
         p: BatchParams,
     ) -> Result<BatchResult, Error> {
+        self.aim_afresh();
+        self.hold_aim = true;
+        let result = Box::pin(self.batch_steps(s, p)).await;
+        self.hold_aim = false;
+        result
+    }
+
+    async fn batch_steps(&mut self, s: &mut Session, p: BatchParams) -> Result<BatchResult, Error> {
         let baseline = s.last.clone();
         let mut done = Vec::new();
         let mut failed = None;
@@ -70,6 +78,9 @@ impl Actor {
                             Ok(None) => {}
                             Err(e) => acted = Err(e),
                         }
+                    }
+                    if leaves || matches!(&params.action, Action::Press { .. }) {
+                        self.aimed = None;
                     }
                     if leaves {
                         cold = self.started_cold;

@@ -7,8 +7,8 @@ use super::*;
 const SCROLL_MARGIN: f32 = (1.0 - gesture::SCROLL_DISTANCE) / 2.0;
 
 /// How long a launch looks for a Simulator app's crash report after the app is gone: 4 looks, 250 ms apart.
-const SIMULATOR_CRASH_LOOKS: usize = 4;
-const SIMULATOR_CRASH_LOOK_EVERY: Duration = Duration::from_millis(250);
+pub(super) const SIMULATOR_CRASH_LOOKS: usize = 4;
+pub(super) const SIMULATOR_CRASH_LOOK_EVERY: Duration = Duration::from_millis(250);
 
 /// How long a Simulator takes after its lock screen is gone before its app takes touches.
 const SIMULATOR_UNLOCK_SETTLE: Duration = Duration::from_millis(1_000);
@@ -180,11 +180,17 @@ impl Actor {
             Some(last) => saved.differs(last),
             None => saved.differs(&self.fresh(s).await?),
         };
+        if differs.is_none() {
+            differs = self.another_app_in_front(saved).await?;
+        }
         let started = Instant::now();
         while differs.is_some() && started.elapsed() < SCREEN_KIND_WAIT {
             tokio::time::sleep(TREE_STEP).await;
             let tree = self.device()?.tree().await?;
             differs = saved.differs(&self.build(s, &tree, None));
+            if differs.is_none() {
+                differs = self.another_app_in_front(saved).await?;
+            }
         }
         let Some(differs) = differs else {
             return Ok(());
@@ -195,6 +201,21 @@ impl Actor {
         })
     }
 
+    async fn another_app_in_front(&self, saved: &OnScreen) -> Result<Option<String>, Error> {
+        if !self.asks_front_each_touch() {
+            return Ok(None);
+        }
+        let Some(was) = &saved.app else {
+            return Ok(None);
+        };
+        Ok(self
+            .device()?
+            .foreground()
+            .await?
+            .filter(|front| front.0 != *was)
+            .map(|front| format!("{} is in front", front.0)))
+    }
+
     pub(super) async fn act(
         &mut self,
         s: &mut Session,
@@ -202,6 +223,7 @@ impl Actor {
     ) -> Result<ActionResult, Error> {
         s.acted_at = Some(self.now());
         self.zones = None;
+        let reads_before = self.seen_serial();
         let t = Instant::now();
         let prepared = self.prepare(&p.action).await;
         self.lap("prepare", t);
@@ -309,6 +331,9 @@ impl Actor {
             _ => Some((result.summary.clone(), 1)),
         };
         result.unchanged_repeats = s.idle.as_ref().map(|(_, n)| *n).filter(|n| *n >= 3);
+        if let Some(over) = self.over_the_screen(reads_before) {
+            result.summary = format!("{} · {over}", result.summary);
+        }
         Ok(result)
     }
 
@@ -317,6 +342,7 @@ impl Actor {
         s: &mut Session,
         p: ActParams,
     ) -> Result<ActionResult, Error> {
+        self.aim_afresh();
         if let Action::Set { fields } = p.action.clone() {
             return Box::pin(self.set(s, p, fields)).await;
         }
@@ -809,8 +835,14 @@ impl Actor {
                     );
                 }
                 if gone_before {
-                    let (but, crash) =
-                        Box::pin(not_in_front(&*device, &found, &front, started_launch)).await;
+                    let (but, crash) = Box::pin(not_in_front(
+                        &*device,
+                        &found,
+                        &front,
+                        started_launch,
+                        screen,
+                    ))
+                    .await;
                     summary.push_str(&but);
                     crashed = crash;
                 }
@@ -1828,8 +1860,11 @@ impl Actor {
             };
             let area = above_keyboard(list.bounds, now.header.keyboard);
             let area = self.drag_room(area, direction, SCROLL_MARGIN).await?;
+            let drag = gesture::scroll(area, direction);
+            self.still_aimed(s, &aim::path_of(&drag), None, false)
+                .await?;
             let started = self.begin_action();
-            device.scroll(gesture::scroll(area, direction)).await?;
+            device.scroll(drag).await?;
             drags += 1;
             self.settle(cfg, started).await;
             now = self.fresh(s).await?;
@@ -1997,6 +2032,7 @@ impl Actor {
             .map_or_else(|| self.screen_rect(), |e| e.bounds);
         let area = above_keyboard(area, now.header.keyboard);
         let area = self.drag_room(area, direction, SCROLL_MARGIN).await?;
+        let held = holder.clone();
         let area = super::pick::beside_wheels(
             &now,
             area,
@@ -2005,7 +2041,7 @@ impl Actor {
         let holder = holder.map(|e| e.r#ref);
         let first = gesture::scroll(area, direction);
         let approved = self
-            .guard_touch(s, consent, &first, false, Some(&now), None)
+            .guard_touch(s, consent, &first, false, Some(&now), held.as_ref())
             .await?;
         let Some(until) = until else {
             let started = self.begin_action();
@@ -2134,7 +2170,7 @@ impl Actor {
             } else {
                 gesture::scroll(area, dir)
             };
-            self.guard_touch(s, consent, &g, false, Some(&now), None)
+            self.guard_touch(s, consent, &g, false, Some(&now), held.as_ref())
                 .await?;
             if fling {
                 device.gesture(g).await?;
@@ -2194,7 +2230,7 @@ impl Actor {
             return Ok(None);
         }
         Ok(Some(
-            not_in_front(device, found, &front, started_launch).await,
+            not_in_front(device, found, &front, started_launch, screen).await,
         ))
     }
 }
@@ -2219,6 +2255,7 @@ async fn not_in_front(
     found: &App,
     front: &Option<AppId>,
     started_launch: Instant,
+    screen: Size,
 ) -> (String, Option<String>) {
     let asked = LogRequest {
         app: found.id.clone(),
@@ -2237,6 +2274,15 @@ async fn not_in_front(
             }
         }
     }
+    let alert = match crashed {
+        Some(_) => None,
+        None => device.tree().await.ok().and_then(|tree| {
+            phonedriver_core::alert::find(&tree, screen)
+                .into_iter()
+                .find(|(_, a)| !a.crash)
+                .map(|(_, a)| a.title)
+        }),
+    };
     let but = match &crashed {
         Some(what) if device.info().id.starts_with("sim:") => {
             format!(", but {} crashed at start: {what}", found.name)
@@ -2245,12 +2291,21 @@ async fn not_in_front(
             ", but {} crashed at start (`logs {}` prints its last lines)",
             found.name, found.id.0
         ),
-        None => format!(
-            ", but {} is not in front after {} s ({} is): it is still starting, or it quit at start; `snapshot` shows which",
-            found.name,
-            started_launch.elapsed().as_secs(),
-            front.as_ref().map_or("nothing", |f| f.0.as_str())
-        ),
+        None => match &alert {
+            Some(title) => format!(
+                ", but an alert is in front{} and {} is not: answer it first; `snapshot` shows what is behind it",
+                title
+                    .as_deref()
+                    .map_or(String::new(), |t| format!(" (\"{t}\")")),
+                found.name
+            ),
+            None => format!(
+                ", but {} is not in front after {} s ({} is): it is still starting, or it quit at start; `snapshot` shows which",
+                found.name,
+                started_launch.elapsed().as_secs(),
+                front.as_ref().map_or("nothing", |f| f.0.as_str())
+            ),
+        },
     };
     (but, crashed)
 }

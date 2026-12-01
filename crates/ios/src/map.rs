@@ -37,7 +37,11 @@ pub fn raw_tree(reply: &Value, screen: Size) -> Result<RawTree, Error> {
         bounds: full,
     });
     add_alerts(&mut tree, reply)?;
-    if let Some(k) = tree.nodes.iter().find(|n| n.role == Role::Keyboard) {
+    if let Some(k) = tree
+        .nodes
+        .iter()
+        .find(|n| n.role == Role::Keyboard && n.bounds.y < screen.h)
+    {
         let top = (k.bounds.y - KEYBOARD_GLASS).max(0.0);
         tree.windows.push(RawWindow {
             id: -1,
@@ -969,6 +973,19 @@ mod tests {
             .unwrap();
         assert_eq!(kb.bounds.y, 574.0 - KEYBOARD_GLASS);
         assert_eq!(kb.bounds.h, 300.0 + KEYBOARD_GLASS);
+    }
+
+    /// Seen on the testbed's Text tab (iOS 26.5 Simulator): after a field took focus the runner listed a keyboard
+    /// frame wholly below the screen (y 952 of 874), and `press hide-keyboard` answered `this screen kept the
+    /// keyboard` for a keyboard nobody could see (3 of 12).
+    #[test]
+    fn a_keyboard_frame_below_the_screens_edge_is_not_a_keyboard_in_front() {
+        let reply = json!({"app": {"bundle_id": "x", "pid": 1}, "nodes": [
+            {"p": -1, "cls": "XCUIElementTypeApplication", "b": [0, 0, 402, 874], "f": "vVe"},
+            {"p": 0, "cls": "XCUIElementTypeKeyboard", "b": [0, 952, 402, 1203], "f": "vVe"}
+        ]});
+        let tree = raw_tree(&reply, SCREEN).unwrap();
+        assert!(tree.windows.iter().all(|w| w.kind != "input_method"));
     }
 
     #[test]
