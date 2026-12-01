@@ -98,7 +98,7 @@ pub fn keep(path: &Path, bytes: &[u8]) -> Result<(), String> {
         .create_new(true)
         .open(path)
         .and_then(|mut file| file.write_all(bytes))
-        .map_err(|e| format!("cannot write {}: {e}", shown(&path)))
+        .map_err(|e| format!("cannot write {}: {e}", shown(path)))
 }
 
 pub fn sha256(bytes: &[u8]) -> String {
