@@ -567,6 +567,20 @@ pub fn url_handler(url: &str, simulator: bool) -> Option<AppId> {
         .then(|| AppId("com.apple.mobilesafari".into()))
 }
 
+/// The pid of `bundle`'s process in a Simulator's `launchctl list`, when it runs.
+pub fn pid_of(launchctl: &str, bundle: &str) -> Option<u32> {
+    launchctl.lines().find_map(|line| {
+        let mut fields = line.split('\t');
+        let pid = fields.next()?.parse::<u32>().ok()?;
+        let label = fields.nth(1)?;
+        label
+            .strip_prefix("UIKitApplication:")?
+            .strip_prefix(bundle)?
+            .starts_with('[')
+            .then_some(pid)
+    })
+}
+
 /// Whether a Simulator's `launchctl list` holds a process of `bundle`: a line `<pid>\t<status>\tUIKitApplication:
 /// <bundle>[<id>]...`, where an app that is not running has `-` for its pid or no line.
 pub fn has_process(launchctl: &str, bundle: &str) -> bool {

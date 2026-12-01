@@ -676,6 +676,12 @@ impl Actor {
                     Op::Launch,
                     "this device cannot launch apps",
                 )?;
+                if every_request(&p.expect) && device.requests().is_none() {
+                    return Err(Error::Unsupported {
+                        op: Op::Launch,
+                        reason: "this device's requests cannot be seen yet: on an iPhone or iPad the request log is not built, so `net` has nothing to show; launch without `net`",
+                    });
+                }
                 let t = Instant::now();
                 let found = self.app_named(&*device, &app).await?;
                 self.lap("apps", t);
@@ -708,6 +714,15 @@ impl Actor {
                     cfg.expect_change = Some(IN_FRONT_LAUNCH_WAIT);
                 }
                 let leaving = front.filter(|f| *f != found.id);
+                let (watch, restart_to_watch) =
+                    if every_request(&p.expect) && device.watches_launches() {
+                        let running = device.running(&found.id).await? == Some(true);
+                        let watched = running && device.watching(&found.id).await?;
+                        (!watched, running && !watched)
+                    } else {
+                        (false, false)
+                    };
+                let restart = restart || restart_to_watch;
                 if self.warm.is_some() {
                     let t = Instant::now();
                     self.warm = Some(!restart && device.running(&found.id).await? == Some(true));
@@ -726,9 +741,14 @@ impl Actor {
                 // Observed on Windows (debug build): with these four waits held inline, `act_now`'s future grew
                 // until a picker's nested call overflowed the test thread's stack
                 // (`pickers::the_reply_after_wheels_…`, STATUS_STACK_OVERFLOW), so each is boxed.
-                if let Err(e) =
-                    Box::pin(self.watching_if(follows, device.launch(&found.id, restart))).await
-                {
+                let launched = async {
+                    if watch {
+                        device.launch_watched(&found.id).await
+                    } else {
+                        device.launch(&found.id, restart).await
+                    }
+                };
+                if let Err(e) = Box::pin(self.watching_if(follows, launched)).await {
                     self.forget_apps();
                     return Err(e);
                 }
@@ -749,6 +769,13 @@ impl Actor {
                 } else {
                     format!("{verb} {} (granted {})", found.name, grant.join(", "))
                 };
+                if watch {
+                    summary.push_str(if restart_to_watch {
+                        " to watch its requests"
+                    } else {
+                        ", watching its requests"
+                    });
+                }
                 // Observed on the iOS 26.5 Simulator: Photos crashed at every launch, the home screen stayed, and the
                 // agent read "launched Photos" as a launch that worked and tapped the icon again and again.
                 // Observed on the API 37 emulator with two lanes opened at once: a hidden display has no application

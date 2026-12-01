@@ -208,6 +208,16 @@ pub struct IosDevice {
     /// The screen width the status bar was last asked for: once per width, since a Simulator that said nothing about
     /// it once (a status bar hidden by the app) has nothing to say on the next read either.
     asked: Mutex<Option<f32>>,
+    /// The requests of the app launched for them (decision D420).
+    net: Arc<phonedriver_core::requests::Requests>,
+    watch: Mutex<Option<Watch>>,
+}
+
+/// The app a Simulator's requests are read from: its process, and the stream that reads its log.
+struct Watch {
+    app: AppId,
+    pid: u32,
+    _follow: crate::xray::Follow,
 }
 
 /// What a Simulator said of its own bars (decision D283).
@@ -590,6 +600,8 @@ impl IosDevice {
             simio: simio.map(|io| Arc::new(tokio::sync::Mutex::new(io))),
             system: tokio::sync::OnceCell::new(),
             asked: Mutex::new(None),
+            net: Arc::new(phonedriver_core::requests::Requests::default()),
+            watch: Mutex::new(None),
             known: Arc::new(Mutex::new(Known {
                 status_bar: None,
                 home_indicator,
@@ -1556,6 +1568,61 @@ impl Device for IosDevice {
                 }
             }
         }
+        let deadline = Instant::now() + APP_START_WAIT;
+        while Instant::now() < deadline && self.foreground().await?.as_ref() != Some(app) {
+            tokio::time::sleep(APP_START_RETRY).await;
+        }
+        Ok(())
+    }
+
+    fn requests(&self) -> Option<Arc<phonedriver_core::requests::Requests>> {
+        matches!(self.host, Host::Simulator).then(|| self.net.clone())
+    }
+
+    fn watches_launches(&self) -> bool {
+        matches!(self.host, Host::Simulator)
+    }
+
+    async fn watching(&self, app: &AppId) -> Result<bool> {
+        let pid = match &*self.watch.lock().unwrap_or_else(|e| e.into_inner()) {
+            Some(w) if w.app == *app => w.pid,
+            _ => return Ok(false),
+        };
+        let list = simctl(&["spawn", &self.udid, "launchctl", "list"]).await?;
+        Ok(map::pid_of(&list, &app.0) == Some(pid))
+    }
+
+    async fn launch_watched(&self, app: &AppId) -> Result<()> {
+        self.simulator_only()?;
+        let container = simctl(&["get_app_container", &self.udid, &app.0, "app"]).await?;
+        let system = self
+            .system
+            .get_or_try_init(|| crate::simulator::runtime_root(&self.udid))
+            .await?;
+        *self.watch.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        let follow =
+            crate::xray::Follow::start(&self.udid, system, container.trim(), self.net.clone())
+                .await?;
+        let started = {
+            let _busy = Busy::new(&self.activity);
+            crate::simulator::simctl_launch_with(
+                &["launch", &self.udid, &app.0],
+                &[("SIMCTL_CHILD_CFNETWORK_DIAGNOSTICS", "3")],
+            )
+            .await?
+        };
+        let pid = started
+            .rsplit(':')
+            .next()
+            .and_then(|p| p.trim().parse().ok())
+            .ok_or_else(|| Error::Transport {
+                detail: "simctl launch did not say the app's process".into(),
+            })?;
+        *self.watch.lock().unwrap_or_else(|e| e.into_inner()) = Some(Watch {
+            app: app.clone(),
+            pid,
+            _follow: follow,
+        });
         let deadline = Instant::now() + APP_START_WAIT;
         while Instant::now() < deadline && self.foreground().await?.as_ref() != Some(app) {
             tokio::time::sleep(APP_START_RETRY).await;

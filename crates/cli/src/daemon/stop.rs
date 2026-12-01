@@ -378,6 +378,16 @@ impl Device for Stoppable {
         self.gate()?;
         self.inner.launch(app, fresh).await
     }
+    fn watches_launches(&self) -> bool {
+        self.inner.watches_launches()
+    }
+    async fn watching(&self, app: &AppId) -> Result<bool> {
+        self.inner.watching(app).await
+    }
+    async fn launch_watched(&self, app: &AppId) -> Result<()> {
+        self.gate()?;
+        self.inner.launch_watched(app).await
+    }
     async fn foreground(&self) -> Result<Option<AppId>> {
         self.inner.foreground().await
     }
