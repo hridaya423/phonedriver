@@ -7,8 +7,8 @@ use super::*;
 const SCROLL_MARGIN: f32 = (1.0 - gesture::SCROLL_DISTANCE) / 2.0;
 
 /// How long a launch looks for a Simulator app's crash report after the app is gone: 4 looks, 250 ms apart.
-const SIMULATOR_CRASH_LOOKS: usize = 4;
-const SIMULATOR_CRASH_LOOK_EVERY: Duration = Duration::from_millis(250);
+pub(super) const SIMULATOR_CRASH_LOOKS: usize = 4;
+pub(super) const SIMULATOR_CRASH_LOOK_EVERY: Duration = Duration::from_millis(250);
 
 /// How long a Simulator takes after its lock screen is gone before its app takes touches.
 const SIMULATOR_UNLOCK_SETTLE: Duration = Duration::from_millis(1_000);

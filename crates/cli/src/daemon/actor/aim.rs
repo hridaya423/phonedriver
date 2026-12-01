@@ -3,6 +3,7 @@
 
 use phonedriver_core::taken::{self, Aimed, Front, Took};
 
+use super::act::{SIMULATOR_CRASH_LOOK_EVERY, SIMULATOR_CRASH_LOOKS};
 use super::*;
 
 /// The newest tree read, and how many window events had been heard when the read began: an event heard since means
@@ -184,7 +185,15 @@ impl Actor {
             since: Duration::from_secs(60),
             crashes: true,
         };
-        device.logs(&asked).await.ok()?.crash
+        for look in 0..SIMULATOR_CRASH_LOOKS {
+            if look > 0 {
+                tokio::time::sleep(SIMULATOR_CRASH_LOOK_EVERY).await;
+            }
+            if let Some(crash) = device.logs(&asked).await.ok()?.crash {
+                return Some(crash);
+            }
+        }
+        None
     }
 
     /// What lies over the app on the newest tree read, for the reply of a call that went on: an incoming call or
