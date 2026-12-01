@@ -634,7 +634,15 @@ impl Device for AndroidDevice {
                     return Err(crate::demo::not_dressed());
                 }
                 tokio::time::sleep(crate::demo::ON_DRAWN).await;
-                Ok(Vec::new())
+                let dump = sh(crate::demo::read_command()).await?;
+                Ok(if crate::demo::clock_without_receiver(&dump) {
+                    vec![phonedriver_core::demo::Before {
+                        key: phonedriver_core::demo::PART_CLOCK.into(),
+                        was: None,
+                    }]
+                } else {
+                    Vec::new()
+                })
             }
             DemoStep::Off { was } => {
                 let battery = crate::demo::real_battery(&sh("dumpsys battery".into()).await?)
