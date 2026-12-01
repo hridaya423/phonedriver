@@ -900,6 +900,55 @@ async fn a_run_saved_under_paths_ends_by_waiting_for_the_screen_it_arrived_on() 
     );
 }
 
+/// The Simulator's keyboard up over a field with AutoFill's "Passwords" button on its top edge, as the fast route
+/// listed it before decision D322: the expose agent's `write_notes` and `sign_in` were saved waiting for it.
+fn keyboard_with_its_bar() -> RawTree {
+    RawTree::from_ios_json(
+        r#"{"nodes":[
+        {"p":-1,"cls":"XCUIElementTypeApplication","b":[0,0,402,874],"f":"vVe","text":"Testbed"},
+        {"p":0,"cls":"XCUIElementTypeTextField","hint":"Plain","b":[32,112,370,134],"f":"vVeEF","a":["tap","set_text"]},
+        {"p":0,"cls":"XCUIElementTypeButton","text":"Taps","b":[0,495,45,539],"f":"vVe","a":["tap"]},
+        {"p":0,"cls":"XCUIElementTypeButton","text":"Passwords","b":[30,539,372,583],"f":"vVe","a":["tap"]},
+        {"p":0,"cls":"XCUIElementTypeKeyboard","b":[0,583,402,816],"f":"vVe"}]}"#,
+    )
+    .unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_path_never_lands_on_the_keyboards_own_bar() {
+    let fake = Arc::new(
+        FakeDevice::new(vec![page("Testbed", &["Taps", "Text"])]).lacking(Capabilities::FRAMES),
+    );
+    fake.install(&[("com.example", "Example")]);
+    fake.on_gesture(|_| Some(vec![keyboard_with_its_bar()]));
+    let (home, socket) = served(fake).await;
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    assert!(
+        run_in(at, &home, &socket, &["launch", "com.example"])
+            .await
+            .0
+    );
+    let (tapped, shown) = run_in(at, &home, &socket, &["tap", "Text"]).await;
+    assert!(tapped, "{shown}");
+    let (saved, shown) = run_in(
+        at,
+        &home,
+        &socket,
+        &["save", "paths/com.example/notes.steps"],
+    )
+    .await;
+    assert!(saved, "{shown}");
+    let text = std::fs::read_to_string(at.join("paths/com.example/notes.steps")).unwrap();
+    let last: Value = serde_json::from_str(text.lines().last().unwrap()).unwrap();
+    assert_eq!(last["landmark"], true, "{text}");
+    assert_eq!(
+        last["params"]["condition"]["appears"]["text"], "Taps",
+        "{text}"
+    );
+    assert_eq!(last["also_before"], true, "{text}");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_path_that_arrives_answers_with_the_arrival_screen_and_no_step_list() {
     let (home, socket) = served(settings_to("Wi-Fi")).await;
