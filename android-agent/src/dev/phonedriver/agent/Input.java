@@ -64,10 +64,10 @@ final class Input {
     private static final class Pointer {
         int id;
         int[] t;
-        int[] x;
-        int[] y;
-        int curX;
-        int curY;
+        float[] x;
+        float[] y;
+        float curX;
+        float curY;
     }
 
     private static Pointer[] parse(JSONArray pointers, TreeSet<Integer> times) throws JSONException {
@@ -78,13 +78,13 @@ final class Input {
             Pointer p = new Pointer();
             p.id = o.optInt("id", i);
             p.t = new int[path.length()];
-            p.x = new int[path.length()];
-            p.y = new int[path.length()];
+            p.x = new float[path.length()];
+            p.y = new float[path.length()];
             for (int k = 0; k < path.length(); k++) {
                 JSONObject pt = path.getJSONObject(k);
                 p.t[k] = pt.getInt("t_ms");
-                p.x[k] = pt.getInt("x");
-                p.y[k] = pt.getInt("y");
+                p.x[k] = (float) pt.getDouble("x");
+                p.y[k] = (float) pt.getDouble("y");
                 times.add(p.t[k]);
             }
             ps[i] = p;

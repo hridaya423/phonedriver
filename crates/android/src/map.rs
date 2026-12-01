@@ -60,20 +60,32 @@ pub fn button_keycode(b: Button) -> Option<i32> {
 }
 
 /// Points become device pixels here and nowhere else.
-pub fn gesture_request(g: &Gesture, density: f32) -> Value {
+///
+/// With `rest`, each point held where the one before it was is sent half a pixel off it, back and forth, until the
+/// last move before the lift, which is back on the held point, as is the lift. Sent at one place, Android's velocity
+/// tracker dropped the held samples once the app had resampled one, kept the speed of the last real move, and a React
+/// Native list flung 522 dp on after a scroll held still before its lift (API 37 emulator, decision D310). The
+/// Simulator's scroll does the same (D300).
+pub fn gesture_request(g: &Gesture, density: f32, rest: bool) -> Value {
     let pointers: Vec<Value> = g
         .fingers
         .iter()
         .enumerate()
         .map(|(id, path)| {
+            let mut held = 0u32;
             let path: Vec<Value> = path
                 .iter()
-                .map(|p| {
-                    json!({
-                        "x": (p.at.x * density).round() as i64,
-                        "y": (p.at.y * density).round() as i64,
-                        "t_ms": p.t_ms,
-                    })
+                .enumerate()
+                .map(|(i, p)| {
+                    let x = (p.at.x * density).round() as i64;
+                    let y = (p.at.y * density).round() as i64;
+                    if rest && i > 0 && i + 2 < path.len() && path[i - 1].at == p.at {
+                        held += 1;
+                        let off = if held % 2 == 1 { 0.5 } else { -0.5 };
+                        json!({"x": x, "y": y as f64 + off, "t_ms": p.t_ms})
+                    } else {
+                        json!({"x": x, "y": y, "t_ms": p.t_ms})
+                    }
                 })
                 .collect();
             json!({"id": id, "path": path})
@@ -266,7 +278,7 @@ mod tests {
                 }],
             ],
         };
-        let r = gesture_request(&g, 2.625);
+        let r = gesture_request(&g, 2.625, false);
         assert_eq!(r["op"], "gesture");
         assert_eq!(r["pointers"][0]["id"], 0);
         assert_eq!(
@@ -279,6 +291,42 @@ mod tests {
             r["pointers"][1]["path"][0],
             json!({"x": 28, "y": 53, "t_ms": 0})
         );
+    }
+
+    #[test]
+    fn a_scroll_moves_each_held_sample_half_a_pixel_and_lifts_on_the_end() {
+        let to = Point { x: 200.0, y: 300.0 };
+        let g = phonedriver_core::gesture::drag(Point { x: 200.0, y: 700.0 }, to, 10, 250, 150);
+        let px = |r: &Value| -> Vec<(f64, f64)> {
+            r["pointers"][0]["path"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|p| (p["x"].as_f64().unwrap(), p["y"].as_f64().unwrap()))
+                .collect()
+        };
+        let end = (525.0, 788.0);
+        let held = px(&gesture_request(&g, 2.625, false));
+        assert_eq!(held[10..], [end; 7]);
+        let path = px(&gesture_request(&g, 2.625, true));
+        assert_eq!(path.len(), 17);
+        assert_eq!(path[..11], held[..11]);
+        let (lift, last_move) = (path[16], path[15]);
+        assert_eq!((last_move, lift), (end, end));
+        for pair in path[..16].windows(2) {
+            assert_ne!(
+                pair[0], pair[1],
+                "two samples in a row at one place: {path:?}"
+            );
+        }
+        for &(x, y) in &path[10..] {
+            assert_eq!(x, end.0);
+            assert!(
+                (y - end.1).abs() <= 0.5,
+                "{y} is more than half a pixel off {}",
+                end.1
+            );
+        }
     }
 
     #[test]
