@@ -114,9 +114,15 @@ final class Input {
                 active.add(p);
                 if (active.size() == 1) {
                     downTime = SystemClock.uptimeMillis();
-                    send(MotionEvent.ACTION_DOWN, active, downTime, false);
+                    // React Native's Android list flings by the velocity of the touches' event times: moves the agent
+                    // sent late and back to back, stamped when sent, read as thousands of points a second, and the
+                    // list went on past a screen or back after the finger held still (testbed, API 37 emulator,
+                    // decision D310). So the plan restarts at the real down and every event carries its planned time.
+                    start = downTime - t;
+                    send(MotionEvent.ACTION_DOWN, active, downTime, downTime, false);
                 } else {
-                    send(MotionEvent.ACTION_POINTER_DOWN | ((active.size() - 1) << 8), active, downTime, false);
+                    send(MotionEvent.ACTION_POINTER_DOWN | ((active.size() - 1) << 8), active, downTime, start + t,
+                            false);
                 }
             }
             boolean moved = false;
@@ -130,7 +136,7 @@ final class Input {
                 }
             }
             if (moved) {
-                send(MotionEvent.ACTION_MOVE, active, downTime, false);
+                send(MotionEvent.ACTION_MOVE, active, downTime, start + t, false);
             }
             for (Pointer p : ps) {
                 int last = p.t.length - 1;
@@ -145,7 +151,7 @@ final class Input {
                 int action = active.size() == 1
                         ? MotionEvent.ACTION_UP
                         : MotionEvent.ACTION_POINTER_UP | (active.indexOf(p) << 8);
-                send(action, active, downTime, finish);
+                send(action, active, downTime, start + t, finish);
                 active.remove(p);
             }
         }
@@ -156,7 +162,7 @@ final class Input {
         if (active.isEmpty()) {
             return;
         }
-        MotionEvent ev = motion(MotionEvent.ACTION_CANCEL, active, downTime);
+        MotionEvent ev = motion(MotionEvent.ACTION_CANCEL, active, downTime, SystemClock.uptimeMillis());
         try {
             InputManager.setDisplayId(ev, Hidden.displayId());
             ServiceManager.getInputManager().injectInputEvent(ev, FINISH);
@@ -166,8 +172,8 @@ final class Input {
         active.clear();
     }
 
-    private static void send(int action, List<Pointer> active, long downTime, boolean finish) {
-        MotionEvent ev = motion(action, active, downTime);
+    private static void send(int action, List<Pointer> active, long downTime, long at, boolean finish) {
+        MotionEvent ev = motion(action, active, downTime, at);
         try {
             inject(ev, finish ? FINISH : ASYNC);
         } finally {
@@ -175,7 +181,7 @@ final class Input {
         }
     }
 
-    private static MotionEvent motion(int action, List<Pointer> active, long downTime) {
+    private static MotionEvent motion(int action, List<Pointer> active, long downTime, long at) {
         int n = active.size();
         MotionEvent.PointerProperties[] props = new MotionEvent.PointerProperties[n];
         MotionEvent.PointerCoords[] coords = new MotionEvent.PointerCoords[n];
@@ -190,7 +196,7 @@ final class Input {
             coords[i].pressure = action == MotionEvent.ACTION_UP ? 0f : 1f;
             coords[i].size = 1f;
         }
-        return MotionEvent.obtain(downTime, SystemClock.uptimeMillis(), action, n, props, coords,
+        return MotionEvent.obtain(downTime, at, action, n, props, coords,
                 0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0);
     }
 
