@@ -11,7 +11,7 @@ use phonedriver_core::sight::{Made, Sight};
 
 use crate::adb::Adb;
 use crate::device::package_name;
-use crate::layouts::{self, LayoutView};
+use crate::layouts::{self, LayoutView, Unit, Val};
 
 /// A read of Compose that holds the app's main thread longer than this is said on the closing line.
 const SLOW: std::time::Duration = std::time::Duration::from_millis(100);
@@ -135,6 +135,40 @@ fn parse(apk: &[u8], app: &str) -> std::result::Result<Parsed, String> {
     })
 }
 
+/// The attributes of a layout element that an accessibility fix reads, as the layout wrote them.
+fn fixable(v: &LayoutView) -> Vec<(String, String)> {
+    const NAMES: [&str; 7] = [
+        "layout_width",
+        "layout_height",
+        "contentDescription",
+        "hint",
+        "text",
+        "minWidth",
+        "minHeight",
+    ];
+    v.attrs
+        .iter()
+        .filter(|(n, _)| NAMES.contains(&n.as_str()))
+        .map(|(n, val)| {
+            let shown = match val {
+                Val::Str(s) => s.clone(),
+                Val::Dim(x, Unit::Dp) => format!("{x}dp"),
+                Val::Dim(x, _) => format!("{x}"),
+                Val::Int(-1) => "match_parent".into(),
+                Val::Int(-2) => "wrap_content".into(),
+                Val::Int(i) => i.to_string(),
+                Val::Ref(r) => v
+                    .text
+                    .clone()
+                    .filter(|_| n == "text")
+                    .unwrap_or_else(|| format!("@{r:x}")),
+                Val::Other => String::new(),
+            };
+            (n.clone(), shown)
+        })
+        .collect()
+}
+
 /// The views the app's own layouts declare, as entries that name an element directly.
 pub fn made(views: &[LayoutView]) -> Vec<Made> {
     views
@@ -147,6 +181,7 @@ pub fn made(views: &[LayoutView]) -> Vec<Made> {
             text: v.text.clone(),
             identifier: v.id.clone(),
             exact: true,
+            attrs: fixable(v),
             ..Made::default()
         })
         .collect()
@@ -223,6 +258,19 @@ mod tests {
         assert!(
             !made.iter().any(|m| m.widget == "LinearLayout"),
             "{made:#?}"
+        );
+        let tiny = made
+            .iter()
+            .find(|m| m.file.ends_with("shop.xml") && m.identifier.as_deref() == Some("pay"))
+            .unwrap();
+        assert!(
+            tiny.attrs
+                .contains(&("layout_width".to_string(), "24dp".to_string()))
+                && tiny
+                    .attrs
+                    .contains(&("layout_height".to_string(), "wrap_content".to_string())),
+            "{:?}",
+            tiny.attrs
         );
         let pay: Vec<_> = made
             .iter()
