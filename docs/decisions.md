@@ -5734,3 +5734,13 @@ So the answer is a file and line, not a component name, for every element that h
 
 **Limits.** A bare `--equals "Last tap"` (the asked text alone) still fails, so a check cannot pass by naming only itself. A target that is a ref has no asked text, and its value is the whole label as before.
 
+## D359. A keyboard drawn below the screen's edge is not a keyboard in front (2026-12-01)
+
+**Found.** On the testbed's Text tab on an iOS 26.5 Simulator, `type` into Plain or Multiline and then `press hide-keyboard` answered `this screen kept the keyboard when it was told to hide` in 7 of 20 tries (Plain 3, Multiline 4; D369 as iphone5 amended it, fresh daemon). In each failing try the reply's header named a keyboard at `y 934, h 251` on a screen 874 points tall, with the app's tab bar at the screen's bottom (y 796) and no key listed: the runner read a keyboard element whose frame lay wholly below the screen (y 952), and `raw_tree` made it the input-method window. A second `press hide-keyboard` failed the same way 10 of 10.
+
+**Choice.** `raw_tree` makes the keyboard window only when the keyboard element's top is above the screen's bottom edge. With none, `press hide-keyboard` says `keyboard already hidden`, and the header names no keyboard.
+
+**Evidence.** `map::tests::a_keyboard_frame_below_the_screens_edge_is_not_a_keyboard_in_front` failed first. Live (fresh daemon, form relaunched each try, `type "hi" --into <field>` then `press hide-keyboard`, 10 each): before, Plain hid 6, already hidden 1, error 3; Multiline hid 6, already hidden 0, error 4. After, Plain hid 6, already hidden 4, error 0; Multiline hid 5, already hidden 5, error 0. So every try with a keyboard on screen was hidden (11 of 11), and the 9 with none said so.
+
+**Limits.** Why the keyboard was below the screen after the field took focus is not known (a Simulator that shows no software keyboard for a field, as with a connected hardware keyboard, would do it); the reply is true either way. The simio route's keys-as-keyboard (`simtree`) was not changed: keys below the edge hand the read to the runner, which is where this was seen. The phone's 2 of 14 failures that D369's amendment attributes to a grown multiline field may be this state too; a recount on the phone with this change would say.
+
