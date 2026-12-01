@@ -58,6 +58,7 @@ pub enum Call {
 
 struct FakeDemo {
     values: std::collections::BTreeMap<String, Option<String>>,
+    clock_ignored: bool,
 }
 
 const DEMO_KEYS: [&str; 2] = ["global/sysui_demo_allowed", "global/sysui_tuner_demo_on"];
@@ -513,7 +514,15 @@ impl FakeDevice {
                 .iter()
                 .map(|(k, v)| ((*k).to_string(), v.map(str::to_string)))
                 .collect(),
+            clock_ignored: false,
         });
+    }
+
+    /// The status bar has no receiver for the demo clock, as the Honor X8's MagicOS: `demo on` answers that part.
+    pub fn with_demo_clock_ignored(&self) {
+        if let Some(d) = lock(&self.demo).as_mut() {
+            d.clock_ignored = true;
+        }
     }
 
     /// The status bar's values now; `None` without `with_demo`.
@@ -1034,7 +1043,14 @@ impl Device for FakeDevice {
                 for key in &DEMO_KEYS {
                     demo.values.insert((*key).to_string(), Some("1".into()));
                 }
-                Ok(Vec::new())
+                Ok(if demo.clock_ignored {
+                    vec![Before {
+                        key: crate::demo::PART_CLOCK.into(),
+                        was: None,
+                    }]
+                } else {
+                    Vec::new()
+                })
             }
             DemoStep::Off { was } => {
                 for b in was {
