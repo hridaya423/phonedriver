@@ -801,6 +801,9 @@ impl Runner {
                     PORT_BASE + PORT_COUNT - 1
                 ),
             })?;
+        if crate::simulator::shut_down(udid).await {
+            return Err(Error::DeviceGone { id: device.into() });
+        }
         let build = build(home).await?;
         let token = Token::generate()?;
         token.keep(home, udid)?;

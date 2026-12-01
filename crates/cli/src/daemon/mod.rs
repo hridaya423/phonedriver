@@ -1003,7 +1003,13 @@ impl Daemon {
                             })
                             .collect(),
                         unasked: vec![],
-                        off: vec![],
+                        off: self
+                            .source
+                            .off()
+                            .await
+                            .into_iter()
+                            .filter(|d| named(r, &d.id, &d.model))
+                            .collect(),
                     })
                 }
             },

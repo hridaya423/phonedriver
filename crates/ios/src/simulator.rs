@@ -46,6 +46,28 @@ impl Simulator {
     }
 }
 
+/// Whether `udid` is a Simulator that is shut down. `xcodebuild` boots a shut-down destination for its test run, so a
+/// runner is not started on one: a Simulator a person shut down stays shut down until they boot it.
+pub async fn shut_down(udid: &str) -> bool {
+    let Ok(listings) = in_every_set(&["list", "devices", "-j"]).await else {
+        return false;
+    };
+    listings
+        .iter()
+        .any(|json| state_of(json, udid).as_deref() == Some("Shutdown"))
+}
+
+/// The state `simctl list devices -j` gives `udid`: `Booted`, `Shutdown`, `Booting`, `Shutting Down`.
+pub fn state_of(json: &str, udid: &str) -> Option<String> {
+    let v: Value = serde_json::from_str(json).ok()?;
+    v["devices"]
+        .as_object()?
+        .values()
+        .flat_map(|devices| devices.as_array().into_iter().flatten())
+        .find(|d| d["udid"] == udid)
+        .and_then(|d| d["state"].as_str().map(str::to_string))
+}
+
 /// Parses `xcrun simctl list devices -j` and keeps the booted devices.
 pub fn parse_list(json: &str) -> Result<Vec<Simulator>> {
     parse(json, "Booted")
@@ -747,6 +769,16 @@ pub fn check_push_payload(payload: &str) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_simulators_state_is_read_from_the_device_list() {
+        let json = r#"{"devices":{"com.apple.CoreSimulator.SimRuntime.iOS-26-5":[
+            {"udid":"A1","state":"Booted","name":"One","isAvailable":true},
+            {"udid":"B2","state":"Shutdown","name":"Two","isAvailable":true}]}}"#;
+        assert_eq!(super::state_of(json, "B2").as_deref(), Some("Shutdown"));
+        assert_eq!(super::state_of(json, "A1").as_deref(), Some("Booted"));
+        assert_eq!(super::state_of(json, "C3"), None);
+    }
+
     #[test]
     fn a_simulator_of_the_fork_set_is_addressed_in_that_set_and_any_other_in_the_default_one() {
         let set = tempfile::tempdir().unwrap();

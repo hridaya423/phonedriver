@@ -599,6 +599,9 @@ fn no_device(
             ),
         };
     };
+    if !off.is_empty() {
+        return format!("device \"{requested}\" is off");
+    }
     let unasked: String = unasked
         .iter()
         .map(|why| format!("; could not ask: {why}"))
@@ -732,6 +735,13 @@ impl Error {
     /// The next thing to do, starting with a verb.
     pub fn hint(&self) -> String {
         match self {
+            Error::NoDevice {
+                requested: Some(requested),
+                off,
+                ..
+            } if !off.is_empty() => format!(
+                "Start it with `phonedriver boot {requested}`, then run the command again."
+            ),
             Error::NoDevice { off, .. } if !off.is_empty() => {
                 "Start one with `phonedriver boot <name>`.".into()
             }
@@ -756,6 +766,9 @@ impl Error {
                     .collect();
                 format!("Pass `--device <id>` with one of: {}.", named.join(", "))
             }
+            Error::DeviceGone { id } if id.to_string().starts_with("sim:") => format!(
+                "The Simulator was shut down or is restarting: `phonedriver boot {id}` starts it, then run the command again."
+            ),
             Error::DeviceGone { .. } => {
                 "Reconnect the device, then run `phonedriver devices`.".into()
             }
@@ -1464,6 +1477,42 @@ mod tests {
             e.hint().contains("asking again gives the same answer"),
             "{}",
             e.hint()
+        );
+    }
+
+    #[test]
+    fn a_simulator_that_disconnected_is_told_to_boot_not_to_reconnect() {
+        let e = Error::DeviceGone {
+            id: "sim:B3FA".into(),
+        };
+        assert!(
+            e.hint().contains("`phonedriver boot sim:B3FA`"),
+            "{}",
+            e.hint()
+        );
+        let e = Error::DeviceGone {
+            id: "android:emulator-5554".into(),
+        };
+        assert!(e.hint().starts_with("Reconnect"), "{}", e.hint());
+    }
+
+    #[test]
+    fn a_device_asked_for_that_is_off_says_it_is_off_and_how_to_start_it() {
+        let off = DeviceSummary {
+            id: "sim:B3FA".into(),
+            model: "iPhone 17 Pro".into(),
+            os: "iOS 26.5".into(),
+        };
+        let e = Error::NoDevice {
+            requested: Some("sim:B3FA".into()),
+            connected: vec![],
+            unasked: vec![],
+            off: vec![off],
+        };
+        assert_eq!(e.to_string(), "device \"sim:B3FA\" is off");
+        assert_eq!(
+            e.hint(),
+            "Start it with `phonedriver boot sim:B3FA`, then run the command again."
         );
     }
 
