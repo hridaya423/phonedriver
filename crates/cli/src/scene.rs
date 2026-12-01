@@ -143,6 +143,13 @@ pub(crate) async fn bind(
             Ok(mut r) => r["device"].take(),
             Err(Failure::Rpc(mut e)) => {
                 e.message = format!("--as {name}={given}: {}", e.message);
+                if let Some(ids) = e.data["hint"]
+                    .as_str()
+                    .and_then(|h| h.split_once("to one of: "))
+                    .map(|(_, ids)| ids.to_string())
+                {
+                    e.data["hint"] = json!(format!("Bind {name} with `--as` to one of: {ids}"));
+                }
                 return Err(Failure::Rpc(e));
             }
             Err(other) => return Err(other),

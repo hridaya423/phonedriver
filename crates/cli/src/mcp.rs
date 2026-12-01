@@ -1940,7 +1940,7 @@ fn failure(f: &Failure) -> CallToolResult {
         message
     };
     let mut text = match f.hint() {
-        Some(h) => format!("{message}\nhint: {}", for_mcp(&h)),
+        Some(h) => format!("{message}\nhint: {}", for_mcp(&h).replace("`--as`", "`as`")),
         None => message,
     };
     if let Some(screen) = f.screen() {
