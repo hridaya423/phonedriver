@@ -4,6 +4,7 @@ use super::look::Skip;
 use super::*;
 
 /// The share of its container a `scroll` keeps from each end.
+const GESTURE_AREA: &str = "system gesture area";
 const SCROLL_MARGIN: f32 = (1.0 - gesture::SCROLL_DISTANCE) / 2.0;
 
 /// How long a launch looks for a Simulator app's crash report after the app is gone: 4 looks, 250 ms apart.
@@ -19,6 +20,15 @@ impl Actor {
         &mut self,
         s: &mut Session,
         target: &Target,
+    ) -> Result<Resolved, Error> {
+        self.resolve_target_as(s, target, false).await
+    }
+
+    async fn resolve_target_as(
+        &mut self,
+        s: &mut Session,
+        target: &Target,
+        tap: bool,
     ) -> Result<Resolved, Error> {
         if let Target::Point { point } = target {
             let screen = self.screen_rect();
@@ -45,7 +55,11 @@ impl Actor {
             });
         }
         let now = self.fresh(s).await?;
-        s.resolve(target, &now)
+        if tap {
+            s.resolve_tap(target, &now)
+        } else {
+            s.resolve(target, &now)
+        }
     }
 
     /// Wakes a dark screen, swipes a swipe-only lock screen away, and refuses a PIN lock (architecture 6.3).
@@ -387,12 +401,12 @@ impl Actor {
                     beside_bar,
                 } = {
                     let t = Instant::now();
-                    let mut r = self.resolve_target(s, &target).await;
+                    let mut r = self.resolve_target_as(s, &target, true).await;
                     if matches!(&r, Err(Error::NotFound { similar, scrolls, .. })
                         if p.settle && similar.is_empty() && scrolls.is_empty())
                         && Box::pin(self.device()?.read_what_scrolls()).await
                     {
-                        r = Box::pin(self.resolve_target(s, &target)).await;
+                        r = Box::pin(self.resolve_target_as(s, &target, true)).await;
                     }
                     self.lap("resolve", t);
                     match r {
@@ -456,10 +470,8 @@ impl Actor {
                 let at = match &found {
                     Some(e) => {
                         let zones = self.zones().await?;
-                        gesture::tap_clear(e.bounds, at, &zones).ok_or(Error::Unsupported {
-                            op: Op::Gesture,
-                            reason: "the system's gesture area covers all of it: a tap there can be taken as Home, Back or the notification shade; `tap x,y` taps a point as given",
-                        })?
+                        gesture::tap_clear(e.bounds, at, &zones)
+                            .ok_or_else(|| self.under_gesture_area(e))?
                     }
                     None => at,
                 };
@@ -1228,6 +1240,14 @@ impl Actor {
                         },
                         _ => at,
                     };
+                    let had_focus = s.last.as_ref().and_then(|l| {
+                        l.elements
+                            .iter()
+                            .find(|e| {
+                                e.state.contains(ElementState::FOCUSED) && e.role.is_text_entry()
+                            })
+                            .map(|e| e.r#ref)
+                    });
                     let t = Instant::now();
                     let tapped = device.gesture(gesture::tap(at, 1, None)).await;
                     self.lap("input", t);
@@ -1254,7 +1274,21 @@ impl Actor {
                             .as_ref()
                             .filter(|f| !f.state.contains(ElementState::FOCUSED))
                     {
-                        self.await_focus(s, f.r#ref).await?;
+                        let mut kept = self.await_focus(s, f.r#ref, had_focus).await?;
+                        if kept.is_some() {
+                            // Contacts' new contact form, `set` of three fields, once: the tap on the second field
+                            // left focus on the first, and the text overwrote it.
+                            device.gesture(gesture::tap(at, 1, None)).await?;
+                            kept = self.await_focus(s, f.r#ref, had_focus).await?;
+                        }
+                        if let Some(kept) = kept {
+                            return Err(Error::Refused {
+                                detail: format!(
+                                    "@{} did not take focus after the tap: focus is still on @{kept}, so nothing was typed; tap @{} again, then type",
+                                    f.r#ref, f.r#ref
+                                ),
+                            });
+                        }
                     }
                     self.lap("focus", focus);
                 }
@@ -1664,19 +1698,34 @@ impl Actor {
         Ok(r)
     }
 
-    pub(super) async fn await_focus(&mut self, s: &mut Session, field: Ref) -> Result<(), Error> {
+    /// Waits for `field` to take focus. Gives back `had_focus` when it still has it after the wait, as the tap did
+    /// not move focus at all.
+    pub(super) async fn await_focus(
+        &mut self,
+        s: &mut Session,
+        field: Ref,
+        had_focus: Option<Ref>,
+    ) -> Result<Option<Ref>, Error> {
         let started = Instant::now();
+        let mut kept = None;
         while started.elapsed() < FOCUS_WAIT {
             let now = self.fresh(s).await?;
             let waiting = now
                 .index_of(field)
                 .is_some_and(|i| !now.elements[i].state.contains(ElementState::FOCUSED));
+            kept = had_focus.filter(|r| {
+                waiting
+                    && *r != field
+                    && now
+                        .index_of(*r)
+                        .is_some_and(|i| now.elements[i].state.contains(ElementState::FOCUSED))
+            });
             if !waiting {
                 break;
             }
             tokio::time::sleep(FOCUS_STEP).await;
         }
-        Ok(())
+        Ok(kept)
     }
 
     /// A page can answer a tap on its search box by building another field and focusing that one, a few hundred ms
@@ -1728,6 +1777,21 @@ impl Actor {
 
     /// The system's gesture areas, read at the call's first drag or tap and kept for the rest of it (D264): the
     /// navigation state cannot usefully change within one call, and reading it costs 14 to 22 ms on an emulator.
+    /// The refusal for an element the system's gesture area covers whole: a tap there can be taken as Home, Back or
+    /// the notification shade, so it says where the element is and which way to scroll it clear.
+    fn under_gesture_area(&self, e: &Element) -> Error {
+        Error::OffScreen {
+            r#ref: e.r#ref,
+            scroll_hint: if e.bounds.center().y > self.screen_rect().h / 2.0 {
+                Direction::Down
+            } else {
+                Direction::Up
+            },
+            behind_keyboard: false,
+            covered_by: Some(GESTURE_AREA.into()),
+        }
+    }
+
     pub(super) async fn zones(&mut self) -> Result<Vec<Rect>, Error> {
         if let Some(zones) = &self.zones {
             return Ok(zones.clone());
@@ -1846,14 +1910,14 @@ impl Actor {
             Direction::Left => Actions::SCROLL_LEFT,
             Direction::Right => Actions::SCROLL_RIGHT,
         };
+        let axis = match direction {
+            Direction::Up | Direction::Down => Actions::SCROLL_UP | Actions::SCROLL_DOWN,
+            Direction::Left | Direction::Right => Actions::SCROLL_LEFT | Actions::SCROLL_RIGHT,
+        };
         let chosen = match &within {
             Some(t) => s.resolve(t, &now)?.element.map(|e| e.r#ref),
-            None => now
-                .elements
-                .iter()
-                .filter(|e| e.actions.contains(way))
-                .max_by(|a, b| a.bounds.area().total_cmp(&b.bounds.area()))
-                .or_else(|| scroll_container(&now, direction))
+            None => innermost_scroller(&now, way)
+                .or_else(|| innermost_scroller(&now, axis))
                 .map(|e| e.r#ref),
         }
         .ok_or_else(nothing)?;
@@ -2006,8 +2070,18 @@ impl Actor {
         let max = max.unwrap_or_else(|| default_scroll_limit(&until, &now, direction));
         let mut sorted = true;
         let (mut pulls, mut pulling, mut ahead) = (0u32, true, None);
+        let zones = self.zones().await?;
         loop {
             match s.seek(&until, &now, holder, gestures > 0) {
+                Ok(found)
+                    if found.element.as_ref().is_some_and(|e| {
+                        gesture::tap_clear(e.bounds, found.at, &zones).is_none()
+                    }) =>
+                {
+                    if idle >= 2 {
+                        return Err(self.under_gesture_area(found.element.as_ref().unwrap()));
+                    }
+                }
                 Ok(found) if found.covered.is_none() || idle >= 2 => {
                     let line = found.line.unwrap_or_default();
                     let summary = if gestures == 0 {

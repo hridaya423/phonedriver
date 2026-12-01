@@ -1055,7 +1055,13 @@ pub fn run(cli: Cli) -> ExitCode {
             dry_run,
             register_only,
             skill,
-        } => crate::init::run(&socket::home(), dry_run, register_only, skill),
+        } => crate::init::run(
+            &socket::home(),
+            cli.device.as_deref(),
+            dry_run,
+            register_only,
+            skill,
+        ),
         Verb::Start { yes } => crate::start::run(&socket::home(), cli.device.as_deref(), yes),
         Verb::Skill => {
             print!("{}", crate::init::SKILL);
@@ -1817,10 +1823,7 @@ async fn execute_verb(
             if g.json {
                 return Ok(r.to_string());
             }
-            Ok(format!(
-                "ok stopped the teaching · {} for the shell that began it",
-                plural(r["steps"].as_u64().unwrap_or(0), "step")
-            ))
+            Ok(stopped_words(r["steps"].as_u64().unwrap_or(0)))
         }
         Verb::Teach { file, app, .. } => {
             let file =
@@ -2055,7 +2058,9 @@ async fn execute_verb(
                 .map(|a| a.iter().filter_map(Value::as_str).collect())
                 .unwrap_or_default();
             Ok(if lines.is_empty() {
-                format!("no match on this screen; to look further, scroll with until: {text:?}")
+                format!(
+                    "no match on this screen\nhint: `phonedriver scroll down --until {text:?}` looks further down the list"
+                )
             } else {
                 lines.join("\n")
             })
@@ -2282,6 +2287,15 @@ fn steps_file(file: &std::path::Path) -> PathBuf {
 
 /// `teach`: watches the device until Enter, `teach --stop` or the live page ends it, printing each step as the
 /// daemon reads it, then saves the steps as `save` would, ending with the landmark of the screen it ended on.
+/// What `teach --stop` says. The shell that began the teaching saves the file and counts more than the touches: the
+/// launch `--app` adds, and the landing check.
+fn stopped_words(taught: u64) -> String {
+    format!(
+        "ok stopped the teaching · {} taught; the shell that began it saves them, and counts the app's launch and the landing check as steps too",
+        plural(taught, "step")
+    )
+}
+
 async fn teach(
     client: &mut Client,
     with: &(dyn Fn(Value) -> Value + Sync),
@@ -4967,7 +4981,8 @@ fn show_orders(reply: &Value, cleared: bool, set: bool) -> String {
     }
 }
 
-/// ` · animating: @e12` for what kept moving by itself while the action settled, or nothing (D154).
+/// ` · animating: @e12` for what kept moving by itself while the action settled, or nothing (D154). A region no
+/// element holds is `the 281x216 region at 17,706`: size, then where its corner is.
 fn animating_words(animating: &[crate::wire::Animating]) -> String {
     if animating.is_empty() {
         return String::new();
@@ -4977,11 +4992,11 @@ fn animating_words(animating: &[crate::wire::Animating]) -> String {
         .map(|a| match a.r#ref {
             Some(r) => format!("@{r}"),
             None => format!(
-                "{},{} {}x{}",
-                a.region.x.round(),
-                a.region.y.round(),
+                "the {}x{} region at {},{}",
                 a.region.w.round(),
-                a.region.h.round()
+                a.region.h.round(),
+                a.region.x.round(),
+                a.region.y.round()
             ),
         })
         .collect();
@@ -5887,6 +5902,15 @@ mod tests {
     }
 
     #[test]
+    fn a_stopped_teaching_says_what_the_other_shell_counts_beyond_the_touches() {
+        assert_eq!(
+            stopped_words(0),
+            "ok stopped the teaching · 0 steps taught; the shell that began it saves them, and counts the app's launch and the landing check as steps too"
+        );
+        assert!(stopped_words(1).contains("1 step taught"));
+    }
+
+    #[test]
     fn a_reply_names_what_kept_moving_by_itself_by_ref_and_by_region() {
         let mut v = action(true, "diff", "~ @e1 x → y");
         v["animating"] =
@@ -5903,7 +5927,7 @@ mod tests {
         let shown = show_action(&v, false).unwrap();
         assert_eq!(
             shown.lines().next().unwrap(),
-            "ok tapped @e1 · animating: @e12, 8,40 100x60"
+            "ok tapped @e1 · animating: @e12, the 100x60 region at 8,40"
         );
         assert!(
             !show_action(&action(true, "diff", "~ @e1 x → y"), false)
