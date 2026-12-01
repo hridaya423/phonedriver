@@ -428,14 +428,18 @@ impl Session {
         }
     }
 
-    /// The rendered lines of the elements whose label or hint contains `text`, in any case. An alternative that no
+    /// The rendered lines of the elements whose label, hint or value contains `text`, in any case. An alternative that no
     /// label holds and that is a role word (`radio|checkbox`, as agents wrote it in run a5b) stands for that role.
     pub fn find(&self, now: &Rendered, text: &str, role: Option<Role>) -> Vec<String> {
         let qs: Vec<String> = std::iter::once(text)
             .chain(either(text))
             .map(str::to_lowercase)
             .collect();
-        let holds = |e: &Element, q: &str| parts(e).any(|p| p.to_lowercase().contains(q));
+        let holds = |e: &Element, q: &str| {
+            parts(e)
+                .chain(e.value.as_deref())
+                .any(|p| p.to_lowercase().contains(q))
+        };
         let roles: Vec<Role> = qs
             .iter()
             .filter(|q| !now.elements.iter().any(|e| holds(e, q)))

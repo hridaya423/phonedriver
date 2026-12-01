@@ -1457,6 +1457,8 @@ struct Phone {
     halves: bool,
     /// A tab bar over the time wheels' lower rows, as the testbed's rose with a keyboard that would not hide.
     tabbar: bool,
+    /// Time wheels at the end of a form, shown only as far as the screen's bottom (97 of 291 points on the test iPhone) under a tab bar.
+    cut: bool,
     lift: f32,
     stuck: bool,
     /// The first read after a wheel's touch shows the wheel a row before where it stops, as a turning one does.
@@ -1476,6 +1478,7 @@ impl Phone {
             time: (9, 5),
             halves,
             tabbar: false,
+            cut: false,
             lift: 0.0,
             stuck: false,
             turning: false,
@@ -1540,7 +1543,12 @@ impl Phone {
             all.push(("half", [250.0, 420.0, 50.0, 290.0], half.clone()));
         }
         for w in &mut all {
-            w.1[1] -= self.lift;
+            if self.cut {
+                w.1[1] = 710.0 - self.lift;
+                w.1[3] = (90.0 + self.lift).min(290.0);
+            } else {
+                w.1[1] -= self.lift;
+            }
         }
         all
     }
@@ -1618,14 +1626,24 @@ impl World for Phone {
             all.push(node(
                 "Time wheel",
                 "XCUIElementTypeCell",
-                [10.0, 410.0 - self.lift, 340.0, 310.0],
+                if self.cut {
+                    [
+                        10.0,
+                        705.0 - self.lift,
+                        340.0,
+                        (100.0 + self.lift).min(300.0),
+                    ]
+                } else {
+                    [10.0, 410.0 - self.lift, 340.0, 310.0]
+                },
             ));
         }
         for (key, at, value) in self.wheels() {
             all.push(node(key, WHEEL, at).text("").value(value));
         }
-        if self.tabbar {
-            all.push(node("tabs", IOS_BUTTON, [0.0, 600.0, 360.0, 50.0]).text("Tabs"));
+        if self.tabbar || self.cut {
+            let top = if self.cut { 740.0 } else { 600.0 };
+            all.push(node("tabs", IOS_BUTTON, [0.0, top, 360.0, 50.0]).text("Tabs"));
         }
         all
     }
@@ -1642,7 +1660,9 @@ impl World for Phone {
     }
 
     fn touch(&mut self, at: Point) -> bool {
-        if self.tabbar && (600.0..650.0).contains(&at.y) {
+        if (self.tabbar && (600.0..650.0).contains(&at.y))
+            || (self.cut && (740.0..790.0).contains(&at.y))
+        {
             return false;
         }
         let hit = self.wheel_at(at);
@@ -1749,6 +1769,27 @@ async fn wheels_under_a_bar_that_rose_with_the_keyboard_are_dragged_clear_or_ref
 
     let mut phone = Phone::new(english_names(), false);
     (phone.tabbar, phone.stuck) = (true, true);
+    let rig = picker(phone);
+    let e = rig.select("Time wheel", "19:45").await.unwrap_err();
+    assert!(e.contains("a drag did not move them clear"), "{e}");
+    assert_eq!(rig.taps(), ["drag"]);
+}
+
+#[tokio::test]
+async fn time_wheels_cut_off_by_the_screens_bottom_under_a_tab_bar_are_dragged_clear_until_they_show()
+ {
+    let mut phone = Phone::new(english_names(), false);
+    phone.cut = true;
+    let rig = picker(phone);
+    let r = rig.select("Time wheel", "19:45").await;
+    let lift = rig.world.lock().unwrap().lift;
+    let r = r.unwrap_or_else(|e| panic!("{e} {:?} lift {lift}", rig.taps()));
+    assert_eq!(rig.world.lock().unwrap().time, (19, 45), "{r}");
+    assert!(lift >= 200.0, "{lift}");
+    assert!(!rig.taps().iter().any(|t| t == "tabs"), "{:?}", rig.taps());
+
+    let mut phone = Phone::new(english_names(), false);
+    (phone.cut, phone.stuck) = (true, true);
     let rig = picker(phone);
     let e = rig.select("Time wheel", "19:45").await.unwrap_err();
     assert!(e.contains("a drag did not move them clear"), "{e}");
