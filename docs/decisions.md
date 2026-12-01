@@ -5100,6 +5100,49 @@ What changes, per platform:
 
 **Evidence.** `app_scope::dressing_the_status_bar_is_refused`: code -32025 and no `demo` step reached the device.
 
+## D320. A software encoder streams at 1280 pixels on the long side, and `record` switches to the full size (2026-12-01)
+
+**Question.** On an Android emulator the agent's H.264 stream comes from Android's software encoder (`c2.android.avc.encoder`) at the full screen size, 1080×2424. What does it cost the guest, and can the cost go without the settle missing what it must see?
+
+**Found so far.** All on API 37 emulators on win-pc (`.context/v2/speed-android/d320-*`):
+- Over 10 cold launches of the Flutter testbed with no build on the host, the guest's load went from 0.24 to 3.18 with no daemon. With our daemon attached it went from 2.98 to 11.46, with surfaceflinger at 53.7 % against 3.2 % and the encoder at 85.9 % against 0, and 2,503 frames skipped against 1,865. With no daemon again it went from 4.45 to 5.81.
+- On a still screen the encoder uses nothing; on a moving one it uses about a core. `top -H` shows four encoder threads at 44.5, 20.0, 19.0 and 13.5 % with the binder threads near 0, so the work is encoding, not a spin.
+- Three guests died during Flutter cold blocks (5558 at 22:12, 5554 at 23:49, 5558 at 03:42). Each time the watchdog killed `system_server` after a task snapshot's `captureLayers` had waited 62 to 72 s on surfaceflinger. The emulator's composer had taken 1.1 to 3.7 s per call in the minutes before, with our stream attached and the host at 100 % CPU.
+
+**Decision.** When the agent's encoder is a software one, the main screen's stream is at most 1280 pixels on its long side (570×1280 on a 1080×2424 screen). The agent tells a software encoder by its name (`c2.android.*` and `OMX.google.*`, Android's own) and, from API 29, by `MediaCodecInfo.isSoftwareOnly()`. A hardware encoder keeps the display's size, as before. `record start` asks the agent for the full size (`video_size` with `full`), which restarts the encoder, and answers only once the full-size header and a picture under it have reached the host; `record stop` asks for the capped stream again. A recording is 1080×2424 from its first frame, as before. `screenshot` is unchanged: it was already one pixel a point (411×923), below the capped stream's 1.39. The settle's thresholds are in points: `FrameStore::fitted` takes pixels per point from each frame's long side.
+
+**Why.** The gate on the built code (branch `v2/stream-cap` 7650f1c3 against v0.2.0 bbc03ee3, debug builds; emulator-5562 with 6 GB, booted from the SSD at 08:40, read at rest at load 0.67; old, new, old, new from 08:42 to 09:03, the owner's own build running on the host):
+
+| | old | new | old again |
+|---|---|---|---|
+| Flutter cold ×5: encoder % / surfaceflinger % | 47.9 / 7.6 | 13.9 / 3.2 | 24.2 / 1.7 |
+| 30 s of `scroll` calls: encoder % / surfaceflinger % | 77.0 / 12.5 | 42.5 / 13.5 | 81.0 / 16.0 |
+| scroll: `still animating` / median call | 0 of 38 / 788 ms | 0 of 38 / 790 ms | 0 of 39 / 779 ms |
+| dead tap: press seen / median call | 10 of 10 / 1,661 ms | 10 of 10 / 1,593 ms | 10 of 10 / 1,661 ms |
+| `Sheet 600`: sheet in the reply / median | 10 of 10 / 1,286 ms | 10 of 10 / 1,255 ms | 10 of 10 / 1,348 ms |
+| `Quiet 1000`: sheet in the reply / median | 10 of 10 / 1,635 ms | 10 of 10 / 1,661 ms | 10 of 10 / 1,700 ms |
+| `Dark theme`: change in the reply / median | 10 of 10 / 548 ms | 10 of 10 / 477 ms | 10 of 10 / 560 ms |
+| `type`: verified / median | 10 of 10 / 697 ms | 10 of 10 / 688 ms | 10 of 10 / 933 ms |
+| `snapshot` / median | 10 of 10 / 31 ms | 10 of 10 / 49 ms | 10 of 10 / 40 ms |
+| `screenshot` | 411×923 | 411×923 | 411×923 |
+| `record` (3 s on the moving loop screen) | 1080×2424, 3.2 s, 107 frames | 1080×2424, 3.5 s, 84 frames | 1080×2424, 4.5 s, 48 frames |
+
+Every count was equal. A fourth block, new again, also counted 10 of 10 everywhere, with the encoder at 49.0 % over the scrolls, but it ended at load 5.0, so its times do not count. Every frame of every recording is 1080×2424 and each file opens on a keyframe; the first frames under the cap were looked at and are as sharp as today's. The two screenshots were looked at side by side and show the same picture. Under the cap `record start` answered in 464 ms and `record stop` in 713 ms, against 600 and 246 ms (old) and 44 and 1,533 ms (old again): the stop now restarts the encoder. The cold launches' encoder share swings from launch to launch (6.5 to 94.5 % in one old block), so the scrolls' figure is the steady one.
+
+The throwaway build's sitting C1 (2026-12-01 07:10, fresh 6 GB guest, 20 of each) found the same counts and a larger drop on cold launches, 90.4 % to 22.2 %; sitting B on a 4 GB guest had `Sheet 600` 300 ms slower under the cap, which on 6 GB was 273 ms faster, so that was the guest's memory.
+
+**Rejected.**
+- Frame-rate caps (20 frames a second, alone and with the size cap). Not tried further: the size cap alone took the encoder from 90 % to 22 %, and a lower rate would leave a press drawn for 100 ms in two frames.
+- Detaching the stream while the daemon is idle and attaching it again at the next call (`x_idle_ms` 500, throwaway build, emulator-5562, 2026-12-01). It removes the idle cost: on a moving screen with the daemon idle, surfaceflinger was at 1.5 % and the encoder at 0, at 0.4 frames a second. But a fresh encoder wrote its first frame 247 to 463 ms after a `snapshot` arrived and 390 to 646 ms (median 536) after a tap. A `snapshot` 3 s after the last call took 121 ms median against 51 ms attached, and a tap took 1,561 ms against 1,391 ms. In 2 of 10 taps the tap's own press was never seen (`no element changed`), against 0 of 10 attached: the press had come and gone before the first frame. Attaching at the call's start does not close that gap while a fresh encoder needs half a second for its first frame.
+
+**Limits.**
+- Measured on API 37 emulators only. A phone's software encoder is told the same way but was not measured, and no phone with one was at hand; a phone's hardware encoder keeps today's stream.
+- `record start` waits for a new encoder's first picture, 247 to 646 ms on a loaded 4 GB guest, and up to 3 s before it answers with a timeout. `record stop` restarts the encoder again; a frame drawn in that gap reaches the settle late, as after a rotation.
+- A rotation during a recording still ends the recording, as before.
+- A vendor's encoder that reports itself software-only now also skips the OpenGL relay the agent tries when an encoder gives no frame for 1.5 s, as Android's own software encoders already did. Not seen on a device. It would matter only on a phone whose display cannot render straight into such an encoder (as the Galaxy A53 could not into its own, #22): that phone would give no video, so its screenshots and recordings would fail and every tap would wait out its settle.
+- A hidden display (D73) keeps its own cap of two pixels a point and 15 frames a second for a software encoder, and `record` on it is that size, as before.
+- A daemon that ends during a recording leaves the agent's stream at the full size until the next stream connection, which starts capped.
+
 ## D321. A settle keeps to its time when the stream is behind, and an unsettled reply says how far behind (2026-12-01, amends D284)
 
 **Problem.** Audit row 22: on the native testbed's list, `scroll down` answered `still animating after 5 s` about two calls in three, naming the strip where each row's "Row NN" label is drawn, while screenshots taken during the wait were identical. With every frame the settle reads written to a file (a throwaway build), on emulator-5554 at rest with its Bluetooth service at 92.8 % of a core: 24 of 30 scrolls ended unsettled; every frame reached the daemon 1.6 to 13.9 s after the device stamped it (median 7.9 s; the device's clock is `System.nanoTime`, and `logcat -v monotonic` matched `/proc/uptime` within 30 ms on emulator-5558); in call 4, screencaps 1.0, 1.5, 2.5 and 4.0 s into the call were pixel-identical, and the strip's frames reached the daemon 9.0 and 9.2 s after the settle began. The label strip is where any movement of this list shows: the rows have nothing else to draw. The encoder's repeat frames (100 ms apart on the device's clock) all had a raw changed area of 0 at the daemon, so refinement does not cross the detector's threshold. Taps on a row that draws nothing ended unsettled 9 of 16 on the same guest, the Flutter list 7 of 12 and the React Native list 9 of 12: the fault is the guest's lag, not this list. On emulator-5558, at rest with nothing over 4 %, our stream raised its load to 5 to 8 and frames came 3.2 to 6.9 s late; 10 of 30 scrolls ended unsettled, 3 of them `still animating`.

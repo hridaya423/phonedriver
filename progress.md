@@ -6498,6 +6498,122 @@ Queue wait was 0 in every row.
 - **Drift**: `open_row_old` with the List tab's target made `{"text":"Lists"}` (a text edit alone kept the tab's id and found it, as the reference says): `step 2 of 5 (tap "Lists") failed: no element matches "Lists"` with the screen and `from: 3`; `tap List` by hand; `open_row_old` `from: 3` row 55 ended on "Taps"; the testbed logged `tab list`, `row 55`.
 - **Docs**: the changelog's and the reference's expose sentences name the Simulator as proven and an iPhone as not tried.
 
+### speed-android, D320's owed rows and the three guest deaths (2026-12-01, 05:52 to 06:09 UTC, emulator-5562)
+
+The guest was read at rest at 05:52:31: load 0.00, nothing over 5 %, up 50 min, no agent of ours. The native testbed was someone else's build, so mine (510b5b8b…) was installed; both testbeds matched at the end. The throwaway `d320x.exe` was used, with no build running. Data: `.context/v2/speed-android/d320-sitting4.log`, `d320-rows-sitting4.jsonl`, `topH-055813.txt`.
+
+- **The three deaths side by side** (`sick-5558-logcat.txt` 22:12:54, `sick-5554-2351-logcat.txt` 23:49:12, `sick-5558-0344/logcat.txt` 03:42:48). Each time the watchdog killed `system_server` after 62 to 72 s, and the blocked thread was in `ScreenCaptureInternal.nativeCaptureLayers` for a task snapshot (`AbsAppSnapshotController.recordSnapshotInner`, on transition ready): `android.anim` at 22:12 and 03:42, and `android.display` after a BLAST sync timeout at 23:49, holding the window manager's lock. In the minutes before, the emulator's composer was slow: `IComposerClient.executeCommands` took 1.1 to 3.7 s, 41 times in 22:06 to 22:11, 11 times in 23:10 to 23:44, and 30 times in 03:33 to 03:41. Apps skipped frames by the hundred. Our `phonedriver` virtual display was ON throughout each, and was released ("application token died") only once the hang had begun, when the daemon replaced its agent. The host was at 100 % CPU with 11 cargo and rustc processes at the first death and 14 at the third.
+- **Our stream during Flutter cold launches** (10 each, `am force-stop` then the launcher intent, no build on the host):
+
+| run | load start → end | surfaceflinger | media.swcodec | skipped frames | slow composer calls |
+|---|---|---|---|---|---|
+| no daemon | 0.24 → 3.18 | 3.2 % | 0 | 1,865 | 0 |
+| daemon attached | 2.98 → 11.46 | 53.7 % | 85.9 % | 2,503 | 0 |
+| no daemon, again | 4.45 → 5.81 | 13.1 % | 0 | 1,920 | 0 |
+
+  With the host not building, the composer did not stall. But the guest load during the Flutter cold blocks that preceded each death was mostly ours: the stream adds about half a core to surfaceflinger and most of a core to the encoder.
+- **`top -H` on media.swcodec, loop screen, daemon attached**: four `avc.encoder` threads at 44.5, 20.0, 19.0 and 13.5 %. The binder threads were at 0 to 0.5 %. The encoder's core is encoding work, not a spin.
+- **The 90 ms link split** (offline, sitting 3's 20 taps against their traces): `link_ms` median 92.8 (p90 118.7) is mostly host work before the tap is sent. `zones` is 47.8 ms median (p90 59.3): the gesture areas are read on the device once per call, though its comment says 14 to 22 ms. `resolve` is 35.2 ms. The input round trip is 13.2 ms. That leaves the frame's one-way trip at about 0 ms median, p90 21 ms, which is inside this estimate's error.
+- **A full-size still**, through `screencap` (SurfaceFlinger's capture of the display, the call `UiAutomation.takeScreenshot` makes), 10 each, load 3.4 to 3.6: raw 463 ms median (p90 521, 10.5 MB), PNG 590 ms median (p90 630, 35 KB).
+- **Idle detach** (`x_idle_ms` 500, loop screen, daemon idle): surfaceflinger 1.5 %, media.swcodec 0 %, 0.4 frames a second, so detaching removes the idle cost. Re-attach: the first frame was written 247 to 463 ms after a `snapshot` arrived and 390 to 646 ms (median 536) after a tap. A `snapshot` after 3 s idle took 121 ms median, against 51 ms attached. A tap after 3 s idle took 1,561 ms median, against 1,391 ms attached in the block after it. In 2 of 10 the tap answered `no element changed`, so its press was never seen; attached, 0 of 10. The first attached block collided with the previous row's daemon and does not count.
+- **`record` switching the stream to full size** would restart the encoder as re-attaching does. Its first frame, a keyframe because the encoder is new, came 247 to 646 ms after the request, and the settle sees no frame in that gap.
+
+### speed-android, D320 item 2: the size-cap spike, first sitting (2026-12-01, emulator-5554)
+
+- **Sitting A void (06:14 to 06:21).** Its first row, 10 Flutter cold launches with our stream attached, took a guest read at rest at load 0.22 to 20.51. The probe saved its logs and stopped (`spikeA-sick/`), but my wrapper loop started the next variant anyway, so two more rows ran on a sick guest (33.59 and 27.51). All three rows are void; the loop now stops at the first sick reading. At 06:18:08, `top` showed 392 % iowait, with 877 MB of swap in use. At 06:19:33 the watchdog killed `system_server`, with its main thread decoding a drawable from disk and the display thread waiting on a notification lock. This was not `captureLayers`, and the composer made no slow calls. 5554 was restarted at 06:22 with the orchestrator's yes (booted in 128 s).
+- **Facts.** Each AVD has `hw.ramSize` 4G and 4 cores. Their own disk files are on C:, the KIOXIA SSD with 29 GB free, which also holds `C:\pd-v2` where the builds write. The system images are under `D:\Android\Sdk`, on a Toshiba spinning hard disk. The host has 17.9 of 63.7 GB free. The guest at rest 9 minutes after boot (06:33:44): 782 MB free of 3,912, and 834 MB of swap in use. At 06:49:46: 149 MB free and 815 MB swap. At 06:57:35: 378 MB free and 994 MB swap, with 5 process records of the native testbed and 3 of the Flutter testbed. The host had 9 to 21 cargo and rustc processes from other agents during the blocks.
+- **Sitting B (06:33 to 06:57)**, read at rest at 06:33:20 (load 2.68, nothing over 5 %, testbeds mine at start and end). Today's stream, the 1280 cap, then today's stream again. The 20 fps run was stopped at its start to keep the sitting short, and 20 fps and "both" are owed.
+
+| | today | cap 1280 | today, again |
+|---|---|---|---|
+| Flutter cold ×5 (rest under 5 before each): encoder % mean | 83.2 | 37.0 | 94.3 |
+| same: surfaceflinger % mean | 10.6 | 14.3 | 18.1 |
+| same: load after, worst | 4.36 | 5.72 | 5.14 |
+| 30 s of `scroll` calls: frames a second / kbit/s | 13.7 / 1,514 | 14.9 / 1,001 | 14.7 / 1,823 |
+| same: `still animating`, median call | 0 of 30, 777 ms | 0 of 32, 781 ms | 0 of 29, 848 ms |
+| dead tap: press reached the settle | 19 of 20 | 20 of 20 | 16 of 20 |
+| dead tap: tap to frame shown / shown to encoded / tap to arrival, medians | 140 / 73 / 265 ms | 179 / 70 / 324 ms | 184 / 215 / 458 ms |
+| `tap "Sheet 600"`: sheet in the reply, median call | 20 of 20, 1,061 ms | 20 of 20, 1,434 ms | 20 of 20, 1,129 ms |
+| `tap "Quiet 1000"` | 0 of 20 | 0 of 20 | 0 of 20 |
+| `type --into`, verified / median | 10 of 10, 1,478 ms | 10 of 10, 1,120 ms | 10 of 10, 1,364 ms |
+| `tap "Dark theme"` median | 585 ms | 541 ms | 623 ms |
+| `snapshot` median | 53 ms | 35 ms | 35 ms |
+| `screenshot` | 411×923 | 411×923 | 411×923 |
+| `record` | 1080×2424 | 570×1280 | 1080×2424 |
+
+- What the table can say:
+  - The cap cut the encoder's share during Flutter cold launches by more than half.
+  - Surfaceflinger did not drop: the virtual display is still composed at full rate.
+  - The scroll row's CPU figures are void, because `top` ran between calls on a still screen.
+  - The throwaway build predates D296, so every build answers `Quiet 1000` before its sheet rises. That row cannot tell the variants apart until the knobs are on the current tree.
+  - `screenshot` already returns the picture in points (411×923), below the capped stream's 570×1280, so its size does not change. Whether it looks softer was not judged.
+  - `record` came out at 570×1280 under the cap, so it would have to switch the stream to full size.
+  - `tap "Sheet 600"` was about 300 ms slower under the cap in this one sitting, which is not explained yet.
+  - Today's stream drifted between its two runs: the encode-to-host time grew from 73 to 215 ms as the guest's free memory fell from 782 to 149 MB.
+- Data: `d320-spikeB.log`, `d320-rows-spikeB.jsonl`.
+
+### speed-android, D320 item 2: the size-cap spike, sitting C1 on a 6 GB guest (2026-12-01, emulator-5562)
+
+- **Guest.** 5562 was restarted at about 07:06 with 6 GB: `MemTotal` 6,064,420 kB. Read at rest at 07:10:34: load 2.83, nothing over 4 %. The build is the throwaway on v0.2.0's tip bbc03ee3, so `Quiet 1000` now waits for its sheet (D296). The host had 5 to 10 cargo and rustc processes from other agents. My testbeds were installed at start and at end (native 510b5b8b…, React Native c942e5ce…, Flutter 26ba6fa7…). No daemon of mine was left before unlock.
+- **Memory per block, free MB and swap used MB, start → end:** today 3,006 / 279 → 2,659 / 447; cap 1280 2,638 / 447 → 2,662 / 473; today again 2,625 / 473 → 2,656 / 473. On the 4 GB guest of sitting B, free memory fell to 149 MB.
+- **Today's stream, again: timings do not count.** Its block ended at load 6.06 (start 2.27), so its timings do not count. Its counts stand.
+
+| 07:10 to 07:37 | today | cap 1280 | today, again (timings void) |
+|---|---|---|---|
+| Flutter cold ×5 (rest under 5 before each): encoder % mean | 90.4 | 22.2 | 65.4 |
+| same: surfaceflinger % mean | 13.5 | 8.3 | 6.8 |
+| same: load after, worst | 5.63 | 3.40 | 3.32 |
+| 30 s of `scroll` calls, sampled during: encoder % / surfaceflinger % | 86.0 / 11.0 | 39.5 / 19.0 | 81.0 / 17.5 |
+| same: frames a second / kbit/s | 16.5 / 1,916 | 18.5 / 1,210 | 19.2 / 2,179 |
+| same: `still animating`, median call | 0 of 39, 776 ms | 0 of 39, 789 ms | 0 of 39, 775 ms |
+| dead tap: press reached the settle | 20 of 20 | 20 of 20 | 19 of 20 |
+| dead tap: tap to encoded, median / worst | 78 / 161 ms | 60 / 104 ms | 90 / 138 ms |
+| dead tap: tap to daemon, median / worst | 268 / 478 ms | 180 / 257 ms | 309 / 407 ms |
+| dead tap: median call | 1,748 ms | 1,632 ms | 1,770 ms |
+| `tap "Sheet 600"`: sheet in the reply, median / p90 | 20 of 20, 1,564 / 1,723 ms | 20 of 20, 1,291 / 1,318 ms | 20 of 20, 1,808 / 2,038 ms |
+| `tap "Quiet 1000"`: sheet in the reply, median | 20 of 20, 1,666 ms | 20 of 20, 1,660 ms | 20 of 20, 1,795 ms |
+| `tap "Dark theme"`: the switch's change in the reply, median | 10 of 10, 457 ms | 10 of 10, 433 ms | 10 of 10, 678 ms |
+| `type --into`: verified, median / p90 | 10 of 10, 939 / 3,938 ms | 10 of 10, 668 / 839 ms | 10 of 10, 954 / 1,315 ms |
+| `snapshot` median | 31 ms | 29 ms | 35 ms |
+| `screenshot` | 411×923 | 411×923 | 411×923 |
+| `record` | 1080×2424 | 570×1280 | 1080×2424 |
+
+- **`Sheet 600`'s stages**, medians over 20 traces each (today / cap / today again):
+  - the first settle: 587 / 502 / 668 ms, worst 1,153 / 561 / 967 ms;
+  - `zones`: 36 / 31 / 30 ms;
+  - `resolve`: 13 / 13 / 11 ms;
+  - input: 7 / 6 / 6 ms;
+  - frames fed to the first settle: 12 / 14 / 11.
+  - Under the cap every call settled twice. Under today's stream a call settled 1 to 4 times.
+  - On this guest the cap is 273 ms faster at the median, not 300 ms slower as in sitting B on 4 GB, so that result does not hold here. The tail is where the cap gains: the first settle's worst is 561 ms against 1,153 ms.
+- **The one missed press** was on today's stream, again, in its first tap. The frame was encoded 132 ms after the click and reached the host at 195 ms, but the daemon was fed no frame for the press, and the reply was `no change after 1791ms`.
+- **Scoring fault.** The probe's `hits` count read 0 for `Dark theme`, `type` and `snapshot` because it looked for the wrong text. The rows above are scored from the whole replies kept in the rows: every `Dark theme` reply lists `~ switch "Dark theme" off → on` or back, and every `type` reply says `verified`.
+- **Thresholds.** They are in points after scaling: Android's frame store is built with `FrameStore::fitted` from the screen's long side in points, so a capped frame's pixels are scaled back to points. Rounding at 1280 is about 3 %.
+- Data: `d320-spikeC.log`, `spikeC1/rows.jsonl` rows 65 to 82, `spikeC1/rec-*.mp4`, `spikeC1/shot-*.png`.
+
+### speed-android, D320: the size cap built (branch `v2/stream-cap` from v0.2.0 bbc03ee3, 2026-12-01)
+
+- **Plan change at 07:55 UTC (orchestrator, from the owner).** No sitting C2 and no frame-rate variants; build the size cap for real with one gate. D330 (the gesture-area cache) is parked: its four red tests are committed on `v2/zones-cache` (6a867706), not merged, and the design, cost and the one path that would still pay are in the local ideas file.
+- **Code** (test first, red on win-pc: `showing`, `full_size` and `video_size_request` did not exist, 4 and 5 compile errors):
+  - Agent: a software encoder (`c2.android.*`, `OMX.google.*`, or `isSoftwareOnly()` from API 29) streams the main screen at most 1280 on the long side; `video_size` with `full` restarts the encoder at the asked size and answers its size once it runs.
+  - Host: `VideoStream::showing(w, h)` waits until a picture under that header came. `AndroidDevice::record_start` asks for the full size and waits up to 3 s for that picture before the recording starts; `record_stop` asks for the cap again.
+  - Tests: `record::a_stream_shows_a_size_only_once_a_picture_came_under_that_header`, and in `device.rs` the request builder, the switch that returns once the full-size picture is in, a stream already at that size, and a stream that never switches (a timeout).
+- **Checks on win-pc** (tree 7650f1c3): `cargo test --locked -p phonedriver-video -p phonedriver-android` green (121 android lib tests). `cargo fmt --all --check` clean after `cargo fmt`. `cargo clippy --locked --workspace --all-targets -- -D warnings` and `cargo clippy --locked -p phonedriver --no-default-features --all-targets -- -D warnings`: no warnings. `cargo test --locked --workspace`: no failures in any suite (the largest: 1,034 passed, 69 ignored).
+- **Binaries** for the gate: `C:/pd-v2/speed-android-tools/cap-new.exe` (e1014049…, this tree) and `cap-old.exe` (3a80d3d3…, a clean bbc03ee3), both debug builds from one target directory.
+- **Gate not run: emulator-5562 would not boot.** Locked at 08:04. `pdv2 emu restart` killed the old qemu by PID, and the scheduled task's emulator exited with result 1 (host CPU 88 %, 15 cargo and rustc processes). A second restart at 08:10 started qemu, which used 0.03 s of CPU and 11 MB in 6 minutes, opened neither port 5562 nor 5563, and never rewrote `hardware-qemu.ini`; it was stopped by PID at 08:17. Drive C:, which holds the AVDs' disk files and `C:\pd-v2` (54 GB), is at 99 % with 12 GB free (29 GB this morning). The two restarts' logs are in `C:/pd-v2/emu-crash/emulator-5562-20261201-0804*` and `-0810*`. The lock on 5562 is still mine.
+- The gate row is ready in the probe (`gate:<tag>`, 10 each of the press, `Sheet 600`, `Quiet 1000`, `Dark theme`, `type` and `snapshot`, plus 5 Flutter cold launches, 30 s of scrolls, a screenshot and a 3 s recording on the loop tab, run old, new, old, new).
+
+### speed-android, D320's gate on the built code (2026-12-01, 08:42 to 09:03 UTC, emulator-5562)
+
+- **Guest.** The orchestrator moved the Android 37 system image to the SSD (the boot failures were the spinning D: drive) and freed C:; 5562 booted in 51 s. At rest at 08:41: load 0.84, nothing busy, `MemTotal` 6,064,424 kB. My three testbeds were reinstalled (the Flutter one on the guest was another agent's, c97ed546) and matched at both ends: native 510b5b8b…, Flutter 26ba6fa7…, React Native c942e5ce…. The host ran 3 to 6 cargo and rustc processes of the owner's own build throughout, none of ours. No exe of mine and no agent were left; 5562 was released at 09:04.
+- **Binaries.** `cap-old.exe` (bbc03ee3) and `cap-new.exe` (7650f1c3), debug builds. Probe row `gate:<tag>`, run as `old`, `new`, `old2`, `new2` (`d320-gate.log`, `gate/rows.jsonl` rows 83 on).
+- **Counts.** 10 of 10 in all four blocks on the dead-tap press, `Sheet 600`, `Quiet 1000`, `Dark theme`, `type` and `snapshot`; no `still animating` in 153 scroll calls.
+- **Times** (block load at start → end: old 0.67 → 3.24, new 2.98 → 2.74, old2 2.52 → 3.91, new2 3.91 → 5.0, so new2's times do not count), old / new / old2 medians: dead tap 1,661 / 1,593 / 1,661 ms; `Sheet 600` 1,286 / 1,255 / 1,348; `Quiet 1000` 1,635 / 1,661 / 1,700; `Dark theme` 548 / 477 / 560; `type` 697 / 688 / 933; `snapshot` 31 / 49 / 40; scroll 788 / 790 / 779.
+- **Encoder.** Over 30 s of scrolls 77.0 / 42.5 / 81.0 % (new2 49.0). Over five Flutter cold launches 47.9 / 13.9 / 24.2 % (new2 44.7, with the guest at load 3.7 to 4.8 before each launch); single launches ranged 6.5 to 94.5 % within one block, so the scrolls are the steady figure. Smaller than the throwaway's C1 (90.4 to 22.2 % on cold launches), so the changelog and D320 now carry this sitting's numbers.
+- **Recordings, opened** (`ffprobe` on every frame, frames 0, 40 and 83 looked at): all four 1080×2424 on every frame, each starting on a keyframe, Constrained Baseline. Under the cap 3.5 s with 84 frames and 3.6 s with 73 frames for a 3 s wait plus the stop; the first frame is the loop screen, sharp, and the stripes move across the frames as in today's. `record start` answered in 464 and 861 ms under the cap (new2 void), against 600 and 44 ms; `record stop` 713 and 779 ms against 246 and 1,533 ms.
+- **Screenshots** 411×923 on both builds, looked at side by side (`gate/shots-old-new.png`): the same screen, text equally sharp.
+- **Docs.** D320's Why is this table, C1 kept as the throwaway's finding; its Limits add the relay sentence for a vendor encoder that reports software-only; the changelog line says no phone was measured.
+
 ## 2026-12-01: the approval guard in the reference (docs only, branch `v3/showme`)
 
 - **Why**: "Show me first" (plan row #31, guard half) was read against the code and parked before any code: a rewind can undo only a delete of the app's own data, and deletes are asked about only when `PHONEDRIVER_ASK` names them. The reading found two stale lines and a missing section.
@@ -6533,3 +6649,7 @@ Queue wait was 0 in every row.
 - **Accepted as the proof** by the orchestrator (08:20 UTC): the count held under more load than the rule allows. Proof line: on an Android 17 (API 37) emulator with 6 GB, `off` answered over the real clock and battery with no chip in 9 of 9 rounds, five of them the first round after a boot, the guest's load at the round's end between 12.6 and 44.0 in all but one (3.5); `dumpsys battery` the same before and after in 9 of 9. Airplane mode on: not re-run since 173713d8 (5 of 5 in the sitting before, 4 GB guest, dbd34f69). Docs (D315, the reference, the changelog) say so, with the `on` Limit from boot 3 and what `on` and `off` read before they answer. The iOS Simulator lines stand: no net change to the iOS demo code since `e944852f`, before its proof sitting.
 
 - **Merged `v3/demo` (D315 to D317) into v0.2.0, 2026-12-01.** Mac mini whole run on the merged tree (label cm3): 288 + 1,067 + 246 + 6 passed, 0 failed, clippy `-D warnings` clean. The win-pc whole run was taken on the tree that also holds `v2/stream-cap` (label cm4, next entry), since win-pc was kept quiet for three live sittings. The shots of the fourth sitting (`strip-rounds`, the boot 3 tiles, the airplane check of the sitting before) were looked at before the merge.
+
+- **Merged v0.2.0 3a9a5550 into `v2/stream-cap`** (e9bb03b2; `progress.md` the only conflict, both sides kept, no doubled decision). On the merged tree on win-pc: `cargo fmt --all --check` clean, both CI clippy commands without warnings, `cargo test --locked --workspace` with no failures in any suite (the largest 1,034 passed, 69 ignored). The throwaway `d320x` and `d320y` trees, their patch and `d320x.exe`/`d320y.exe` are deleted, and so are the old-build tree and `C:/pd-v2/stream-old`.
+
+- **Merged `v2/stream-cap` (D320) into v0.2.0, 2026-12-01.** Mac mini whole run on the tree holding `v3/demo` and `v2/stream-cap` (label cm4): 288 + 1,067 + 246 + 6 passed, 0 failed, clippy `-D warnings` clean. `docs/architecture.md` conflicted on the Recording line: stream-cap's line and demo's Status bar line are both kept. The win-pc whole run is in the next entry, on the tree that also holds `v3/scenes`.

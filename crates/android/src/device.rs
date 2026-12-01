@@ -34,6 +34,9 @@ use crate::settings;
 const FIRST_FRAME_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
 /// A screenshot proves the stream is current within this: one control round trip and the barrier's way back.
 const BARRIER_WAIT: std::time::Duration = std::time::Duration::from_millis(1500);
+/// How long `record start` waits for the full-size stream's first picture. On a loaded API 37 emulator a new encoder's
+/// first keyframe came 247 to 646 ms after it was asked for (D320).
+const FULL_SIZE_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
 /// The finger `press fingerprint` touches the sensor with, which is the one to enroll with, and one that is
 /// never enrolled.
 const ENROLLED_FINGER: u32 = 1;
@@ -193,6 +196,24 @@ impl AndroidDevice {
 
     async fn simple(&self, op: Op, req: Value) -> Result<Value> {
         self.timed(op, req, std::time::Duration::ZERO).await
+    }
+
+    async fn full_size_recording(&self, path: &std::path::Path) -> Result<()> {
+        full_size(&self.video, FULL_SIZE_WAIT, |req| {
+            self.simple(Op::Record, req)
+        })
+        .await?;
+        self.video_caught_up(Op::Record).await?;
+        self.video
+            .record_start(path)
+            .map_err(|e| Error::Transport {
+                detail: format!("cannot record to {}: {e}", path.display()),
+            })?;
+        if let Err(e) = self.simple(Op::Record, json!({"op": "sync_frame"})).await {
+            let _ = self.video.record_stop();
+            return Err(e);
+        }
+        Ok(())
     }
 
     /// A request whose answer also reads the device's clock, which places the video's frames on this computer's
@@ -635,24 +656,20 @@ impl Device for AndroidDevice {
                 detail: "a recording is already running".into(),
             });
         }
-        self.video_caught_up(Op::Record).await?;
-        self.video
-            .record_start(path)
-            .map_err(|e| Error::Transport {
-                detail: format!("cannot record to {}: {e}", path.display()),
-            })?;
-        if let Err(e) = self.simple(Op::Record, json!({"op": "sync_frame"})).await {
-            let _ = self.video.record_stop();
-            return Err(e);
+        let started = self.full_size_recording(path).await;
+        if started.is_err() {
+            let _ = self.simple(Op::Record, video_size_request(false)).await;
         }
-        Ok(())
+        started
     }
 
     async fn record_stop(&self) -> Result<Option<Recorded>> {
         let behind = self.video.recording() && self.video_caught_up(Op::Record).await.is_err();
         let stopped = self.video.record_stop().map_err(|e| Error::Transport {
             detail: format!("cannot finish the recording: {e}"),
-        })?;
+        });
+        let _ = self.simple(Op::Record, video_size_request(false)).await;
+        let stopped = stopped?;
         Ok(stopped.map(|s| Recorded {
             path: s.recorded.path,
             width: s.recorded.width,
@@ -1304,6 +1321,41 @@ pub(crate) fn barrier_request(number: u64) -> Value {
     json!({"op": "video_barrier", "barrier": number})
 }
 
+/// What `record` asks the agent for: the stream at the size it was asked for, without the cap a software encoder
+/// streams under, for the recording, and capped again after it (D320).
+fn video_size_request(full: bool) -> Value {
+    json!({"op": "video_size", "full": full})
+}
+
+/// Asks the agent for the full-size stream and waits until a picture of the size it answered has come, so a
+/// recording started after it is that size from its first frame (D320). The agent answers once the stream's new
+/// encoder runs, or at once when the stream is already that size.
+async fn full_size<F>(
+    video: &VideoStream,
+    limit: std::time::Duration,
+    ask: impl FnOnce(Value) -> F,
+) -> Result<()>
+where
+    F: std::future::Future<Output = Result<Value>>,
+{
+    let reply = ask(video_size_request(true)).await?;
+    let (Some(w), Some(h)) = (reply["width"].as_u64(), reply["height"].as_u64()) else {
+        return Err(Error::Transport {
+            detail: format!("the agent's answer to video_size has no size: {reply}"),
+        });
+    };
+    match tokio::time::timeout(limit, video.showing(w as u32, h as u32)).await {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(Error::Transport {
+            detail: "the video stream ended".into(),
+        }),
+        Err(_) => Err(Error::Timeout {
+            waited_ms: limit.as_millis() as u32,
+            condition: format!("the first {w}x{h} frame of the recording's stream"),
+        }),
+    }
+}
+
 /// The newest frame as PNG once `barrier` has passed. The frame on hand is encoded while the barrier travels, and
 /// encoded again only when a newer one arrived meanwhile, so a screenshot costs the slower of the two, not both.
 /// The app whose web view a screen read shows, if one does.
@@ -1672,5 +1724,115 @@ mod package_tests {
             Some("2026-11-19 10:04:31")
         );
         assert_eq!(first_install_time("Unable to find package: com.a\n"), None);
+    }
+}
+
+#[cfg(test)]
+mod stream_size_tests {
+    use std::time::Duration;
+
+    use phonedriver_video::frame_store::FrameStore;
+    use phonedriver_video::stream::VideoStream;
+    use serde_json::json;
+    use tokio::io::AsyncWriteExt;
+
+    use super::{full_size, video_size_request};
+
+    const FIXTURE: &[u8] = include_bytes!("../../video/tests/fixtures/settings_scroll.h264");
+
+    fn after(packets: usize) -> usize {
+        let mut at = 12;
+        for _ in 0..packets {
+            let len = u32::from_be_bytes(FIXTURE[at + 9..at + 13].try_into().unwrap()) as usize;
+            at += 13 + len;
+        }
+        at
+    }
+
+    fn capped() -> Vec<u8> {
+        let mut out = b"h264".to_vec();
+        out.extend_from_slice(&570u32.to_be_bytes());
+        out.extend_from_slice(&1280u32.to_be_bytes());
+        out.extend_from_slice(&FIXTURE[12..after(10)]);
+        out
+    }
+
+    fn switched() -> Vec<u8> {
+        let mut out = u64::MAX.to_be_bytes().to_vec();
+        out.push(0);
+        out.extend_from_slice(&0u32.to_be_bytes());
+        out.extend_from_slice(&FIXTURE[..after(10)]);
+        out
+    }
+
+    #[test]
+    fn a_recording_asks_for_the_full_size_stream_and_its_end_for_the_capped_one() {
+        assert_eq!(
+            video_size_request(true),
+            json!({"op": "video_size", "full": true})
+        );
+        assert_eq!(
+            video_size_request(false),
+            json!({"op": "video_size", "full": false})
+        );
+    }
+
+    #[tokio::test]
+    async fn the_switch_returns_once_a_picture_of_the_size_the_agent_answered_came() {
+        let (mut agent, host) = tokio::io::duplex(1 << 22);
+        let video = VideoStream::spawn(host, FrameStore::fitted(923.0));
+        agent.write_all(&capped()).await.unwrap();
+        tokio::time::timeout(Duration::from_secs(30), video.showing(570, 1280))
+            .await
+            .unwrap();
+        let asked = std::sync::Mutex::new(None);
+        let seen = &asked;
+        full_size(&video, Duration::from_secs(30), move |req| {
+            *seen.lock().unwrap() = Some(req);
+            async move {
+                agent.write_all(&switched()).await.unwrap();
+                Ok(json!({"ok": true, "width": 1080, "height": 2424}))
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(asked.into_inner().unwrap(), Some(video_size_request(true)));
+        tokio::time::timeout(Duration::from_millis(50), video.showing(1080, 2424))
+            .await
+            .expect("the full-size picture is already in");
+    }
+
+    #[tokio::test]
+    async fn a_stream_already_at_the_size_answered_returns_at_once() {
+        let (mut agent, host) = tokio::io::duplex(1 << 22);
+        let video = VideoStream::spawn(host, FrameStore::fitted(923.0));
+        agent.write_all(&FIXTURE[..after(10)]).await.unwrap();
+        tokio::time::timeout(Duration::from_secs(30), video.showing(1080, 2424))
+            .await
+            .unwrap();
+        full_size(&video, Duration::from_millis(100), |_| async {
+            Ok(json!({"ok": true, "width": 1080, "height": 2424}))
+        })
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_stream_that_never_switches_is_a_timeout() {
+        let (mut agent, host) = tokio::io::duplex(1 << 22);
+        let video = VideoStream::spawn(host, FrameStore::fitted(923.0));
+        agent.write_all(&capped()).await.unwrap();
+        tokio::time::timeout(Duration::from_secs(30), video.showing(570, 1280))
+            .await
+            .unwrap();
+        let e = full_size(&video, Duration::from_millis(200), |_| async {
+            Ok(json!({"ok": true, "width": 1080, "height": 2424}))
+        })
+        .await
+        .unwrap_err();
+        assert!(
+            matches!(e, phonedriver_core::error::Error::Timeout { .. }),
+            "{e:?}"
+        );
     }
 }
