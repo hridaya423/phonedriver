@@ -4,6 +4,7 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 ## Unreleased
 
+- **`check --equals` accepts the whole label** (D370): `check "Last tap" --equals "Last tap: b4"` failed with `shows "b4"` although the screen said exactly that; a value cut from a label now also equals the label, and the failure line shows the text it was asked about.
 - **`find` finds what `snapshot` prints from an element's value** (D366): `find "Page 7 of 7"` said no match while the home screen listed that group, because the text was the group's value. Run on the test iPhone (13 Pro Max, iOS 27.0.1): `find page` lists the page control; of 44 texts printed on the home screen 41 were found and 3 had changed between the two reads (the clock, a signal bar), 35 of 35 on the testbed.
 - **`set` finds time wheels cut off by the bottom of the screen, and `scroll` of a form no longer turns a picker wheel** (D367, D368): on the test iPhone `set "Alarm=07:30"` on wheels under the tab bar was refused 4 of 4 with `not an hour, a minute and the halves of the day`; with the fix 10 of 10 landed in the app's log. `scroll down` started on the Birthday wheel and turned it; it now starts beside the wheels, 10 of 10 moved the form and no wheel changed.
 - **`press hide-keyboard` hides the keyboard on a screen with a tab bar above it** (D369): its drag started on the bar that rose with the keyboard, 0 of 10 on the test iPhone's testbed; it starts half way up the screen, 10 of 10.

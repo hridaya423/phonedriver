@@ -915,6 +915,7 @@ impl Actor {
             check::Reading {
                 name: String::new(),
                 value: Some(shown.to_string()),
+                whole: None,
             }
             .equals(&f.value)
         };

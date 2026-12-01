@@ -692,7 +692,7 @@ $ phonedriver check "Brightness level" --equals "0%"
 error: "Brightness level" shows "83%", not "0%"
 ```
 
-The value is, in this order: `on` or `off` for a switch or checkbox; a field's text; the second text on the element's own line (a settings row's summary); the rest of a label that holds the text and more (`Total: €24.99`); the text on the same row to its right, or the plain text right under it. An element that is there with nothing to read answers `"Order placed" is shown`. A text that names a row and the switch inside it reads the switch. A password field is never read. `--equals` compares without regard to case or runs of spaces and fails with exit 1 when the screen says anything else. `--as total` adds the name to the line, for a script that reads several.
+The value is, in this order: `on` or `off` for a switch or checkbox; a field's text; the second text on the element's own line (a settings row's summary); the rest of a label that holds the text and more (`Total: €24.99`); the text on the same row to its right, or the plain text right under it. A value cut from a label (`Last tap: b4` gives `b4`) also matches `--equals` given as the whole label, and the failure line shows the whole label when that is what was asked for. An element that is there with nothing to read answers `"Order placed" is shown`. A text that names a row and the switch inside it reads the switch. A password field is never read. `--equals` compares without regard to case or runs of spaces and fails with exit 1 when the screen says anything else. `--as total` adds the name to the line, for a script that reads several.
 
 Its use is inside a `batch`, where it saves a model turn and stops a flow that went wrong before the next tap:
 

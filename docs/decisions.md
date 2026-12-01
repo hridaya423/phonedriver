@@ -5701,3 +5701,14 @@ So the answer is a file and line, not a component name, for every element that h
 **Evidence.** `map::tests::the_drag_that_hides_the_keyboard_starts_clear_of_a_tab_bar_that_rose_above_it` and `…does_not_start_in_a_text_field` each failed first, then passed with the other keyboard tests. Live on the test iPhone: `press hide-keyboard` after `type` into the Plain and Multiline fields in turn, 0 of 10 before; with the first version 10 of 10, then 5 of 7 and 1 of 1 through MCP; with this one 18 of 18 hid it (`hid the keyboard via drag`, 1.9 to 2.3 s) and 2 more found it already hidden.
 
 **Limits.** The testbed's Text tab hides its keyboard only because it asks to (`scrollDismissesKeyboard`); an app whose content does not dismiss on a drag, with no Done bar and no hide key, still answers that the keyboard stayed, and says so. The drag starts on whatever is clear of the text fields near the middle of the screen: a draggable item there would be dragged. `press enter` hides the keyboard of a plain SwiftUI field with no submit handler (1 of 1 on the testbed's `typing` screen), but `hide-keyboard` does not send it: return can submit a form or send a message, so the refusal keeps naming `press enter` for the agent to choose.
+
+## D370. A check given the whole label holds, and its failure line shows the text it was given (2026-12-01)
+
+**Found.** On the test iPhone, `check "Last tap" --equals "Last tap: b4"` on the testbed's Taps tab, with the screen saying `Last tap: b4`, failed with `"Last tap" shows "b4", not "Last tap: b4"`. The value is cut from the label by the rule of D113, so the reply was true but the comparison could never hold for the text a person copies from a snapshot.
+
+**Choice.** A value cut from a label (`b4` from `Last tap: b4`) also equals the whole label. When the failure's expected text holds the part that was cut away, the line shows the whole label, otherwise the value as before: `shows "Last tap: b4", not "Last tap: b5"` and `shows "b4", not "b5"`.
+
+**Evidence.** `daemon::check::tests::a_check_holds_against_the_whole_label_as_well_as_the_rest_and_the_reply_shows_the_text_it_was_given` failed first (the whole label did not match), then passed with the 15 other check tests. Live on the test iPhone after tapping `#taps.b4`: `--equals "Last tap: b4"` and `--equals "b4"` held, `"Last tap: b5"` and `"b5"` failed with the line above.
+
+**Limits.** A bare `--equals "Last tap"` (the asked text alone) still fails, so a check cannot pass by naming only itself. A target that is a ref has no asked text, and its value is the whole label as before.
+
