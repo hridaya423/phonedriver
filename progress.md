@@ -6318,3 +6318,18 @@ Queue wait was 0 in every row.
   - win-pc, one core, Normal priority, 12 build processes running: decode median 10 to 13 ms (p90 31 to 38), publish 2.7 to 3.4 ms (p90 7.5 to 15);
   - Mac mini: decode 0.9 to 1.4 ms (p90 2.2 to 2.6), publish 0.4 ms (p90 0.4 to 0.5).
 - The scroll dump has 86 frames in 10 s: the software encoder gives about 8.7 fps at full size.
+
+### speed-android, the merge of v0.2.0 at 60ea284d and D289's Flutter cold gate (2026-12-01, night)
+
+- **Merge** (468de142): conflicts only in `docs/decisions.md` (D314 placed between D313 and D318), `progress.md` (both sides kept) and the testbed's `Ambient.java`, where v0.2.0's version, with the `Sheet` delays and the `Quiet` controls, contains ours. `act.rs` merged by itself.
+- **Whole run** on 468de142 (`run-speed-android-merge60ea-whole.log`): 1,803 passed, 0 failed.
+- **Clippy** failed on one `useless_format` in `tests/daemon.rs`'s crash dialog fixture, mine from 86c720ac. Fixed; both `cargo +stable clippy` commands are now clean (`-clippy.log`), `daemon::a_launch*` 16 passed, and fmt is clean.
+- **D289, Flutter testbed cold, not met** (`gateK`, emulator-5558, 02:58 to 03:22 UTC, load 2.9 to 12.5; every launch took 16 to 44 s on both builds):
+
+| build | launches | reply | element list | settle |
+|---|---|---|---|---|
+| old | 19 of 20 (one `device disconnected`) | `still animating` after 13.6 to 28 s | 17 of 19 | |
+| new | 15 (the runner stopped the case at load over 10) | `launched Flutter Testbed · new screen` | 12 of 15 have none (the 2-line `this screen gives no element list` reply) | 5.3 to 26 s |
+
+  No late diff on either build. Seen in code: `app_content` accepts the first read with any visible label or tap target, and Flutter builds its semantics tree lazily.
+- React Native cold was not taken: stopped at 03:22 to keep the sitting under 40 minutes. 5558 was unlocked at 03:23:21 with nothing of mine left.
