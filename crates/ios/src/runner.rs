@@ -701,8 +701,24 @@ async fn run_logged(cmd: &mut Command, log: &Path, what: &str) -> Result<()> {
 
 static CLAIMED: Mutex<Option<HashSet<u16>>> = Mutex::new(None);
 
-/// A port this process uses for a runner, so two simulators started at once never pick the same one.
-struct PortClaim(u16);
+/// A port this process uses for a runner, so two simulators started at once never pick the same one. A runner that
+/// this process starts also holds a lock file for the port: two daemons on one Mac (each with its own home) that
+/// started runners at the same moment both found 27753 free, and one runner died with `bind 127.0.0.1:27753 Address
+/// already in use` and exit status 0, 1 of 20 sessions under load.
+struct PortClaim(u16, Option<std::fs::File>);
+
+fn lock_port(port: u16) -> Option<std::fs::File> {
+    let dir = std::env::temp_dir().join("phonedriver-runner-ports");
+    std::fs::create_dir_all(&dir).ok()?;
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(dir.join(format!("{port}.lock")))
+        .ok()?;
+    file.try_lock().ok()?;
+    Some(file)
+}
 
 impl PortClaim {
     fn take(port: u16) -> Option<PortClaim> {
@@ -711,7 +727,14 @@ impl PortClaim {
             .unwrap_or_else(|e| e.into_inner())
             .get_or_insert_with(HashSet::new)
             .insert(port);
-        fresh.then(|| PortClaim(port))
+        fresh.then(|| PortClaim(port, None))
+    }
+
+    /// As `take`, and no other process of this user holds the port's lock.
+    fn take_exclusive(port: u16) -> Option<PortClaim> {
+        let mut claim = PortClaim::take(port)?;
+        claim.1 = Some(lock_port(port)?);
+        Some(claim)
     }
 
     fn is_claimed(port: u16) -> bool {
@@ -794,7 +817,7 @@ impl Runner {
         }
         let (port, claim) = free
             .into_iter()
-            .find_map(|p| PortClaim::take(p).map(|c| (p, c)))
+            .find_map(|p| PortClaim::take_exclusive(p).map(|c| (p, c)))
             .ok_or_else(|| Error::Transport {
                 detail: format!(
                     "no free runner port between {PORT_BASE} and {}",
@@ -1365,6 +1388,20 @@ pub(crate) mod fake {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_port_another_process_has_locked_is_not_taken_until_it_lets_go() {
+        let port = 40_111;
+        let held = lock_port(port).unwrap();
+        assert!(PortClaim::take_exclusive(port).is_none());
+        assert!(!PortClaim::is_claimed(port));
+        drop(held);
+        let claim = PortClaim::take_exclusive(port).unwrap();
+        assert!(PortClaim::is_claimed(port));
+        drop(claim);
+        assert!(!PortClaim::is_claimed(port));
+        assert!(lock_port(port).is_some());
+    }
+
     #[test]
     fn only_the_runners_of_this_home_are_orphans_to_end() {
         let home = Path::new("/Users/me/.phonedriver");
