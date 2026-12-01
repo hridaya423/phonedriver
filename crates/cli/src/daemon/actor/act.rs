@@ -820,8 +820,14 @@ impl Actor {
                     );
                 }
                 if gone_before {
-                    let (but, crash) =
-                        Box::pin(not_in_front(&*device, &found, &front, started_launch)).await;
+                    let (but, crash) = Box::pin(not_in_front(
+                        &*device,
+                        &found,
+                        &front,
+                        started_launch,
+                        screen,
+                    ))
+                    .await;
                     summary.push_str(&but);
                     crashed = crash;
                 }
@@ -2200,7 +2206,7 @@ impl Actor {
             return Ok(None);
         }
         Ok(Some(
-            not_in_front(device, found, &front, started_launch).await,
+            not_in_front(device, found, &front, started_launch, screen).await,
         ))
     }
 }
@@ -2225,6 +2231,7 @@ async fn not_in_front(
     found: &App,
     front: &Option<AppId>,
     started_launch: Instant,
+    screen: Size,
 ) -> (String, Option<String>) {
     let asked = LogRequest {
         app: found.id.clone(),
@@ -2243,6 +2250,15 @@ async fn not_in_front(
             }
         }
     }
+    let alert = match crashed {
+        Some(_) => None,
+        None => device.tree().await.ok().and_then(|tree| {
+            phonedriver_core::alert::find(&tree, screen)
+                .into_iter()
+                .find(|(_, a)| !a.crash)
+                .map(|(_, a)| a.title)
+        }),
+    };
     let but = match &crashed {
         Some(what) if device.info().id.starts_with("sim:") => {
             format!(", but {} crashed at start: {what}", found.name)
@@ -2251,12 +2267,21 @@ async fn not_in_front(
             ", but {} crashed at start (`logs {}` prints its last lines)",
             found.name, found.id.0
         ),
-        None => format!(
-            ", but {} is not in front after {} s ({} is): it is still starting, or it quit at start; `snapshot` shows which",
-            found.name,
-            started_launch.elapsed().as_secs(),
-            front.as_ref().map_or("nothing", |f| f.0.as_str())
-        ),
+        None => match &alert {
+            Some(title) => format!(
+                ", but an alert is in front{} and {} is not: answer it first; `snapshot` shows what is behind it",
+                title
+                    .as_deref()
+                    .map_or(String::new(), |t| format!(" (\"{t}\")")),
+                found.name
+            ),
+            None => format!(
+                ", but {} is not in front after {} s ({} is): it is still starting, or it quit at start; `snapshot` shows which",
+                found.name,
+                started_launch.elapsed().as_secs(),
+                front.as_ref().map_or("nothing", |f| f.0.as_str())
+            ),
+        },
     };
     (but, crashed)
 }

@@ -5674,3 +5674,11 @@ So the answer is a file and line, not a component name, for every element that h
 
 **D357, devices with a device that is not there (2026-12-01).** `phonedriver devices --device X` with `X` not connected printed the table of the other devices, then `default device: X, which is not one of these`, so a phone someone else had connected looked offered. It now ends `error: device X is not connected` with the hint ``phonedriver devices` with no `--device` lists what is connected``, exit 1, and no table. Seen on the mini with three made-up ids (`ios:`, `sim:`, `emulator-`), each listing the Simulator; test `devices_asked_for_one_that_is_not_connected_says_so_and_lists_no_other`. When `X` is connected the line is as before.
 
+## D358. A launch that leaves a system alert in front says so, and not that the app quit (2026-12-01)
+
+**Decision.** When the app a `launch` started is not in front after the wait and no crash report names it, the reply looks at the screen: with a system alert up (not an app's crash dialog) it says `, but an alert is in front ("Allow “Maps” to use your location?") and Safari is not: answer it first; `snapshot` shows what is behind it`. With no alert the line is as before (`it is still starting, or it quit at start`).
+
+**Why.** On an iOS 26.5 Simulator Maps' location alert, left unanswered, stays over SpringBoard when another app is launched: `launch Safari --restart` and `launch Settings --restart` waited 14 to 16 s and answered `Safari is not in front after 14 s (com.apple.springboard is): it is still starting, or it quit at start`, 2 of 2 each, with the alert in the screen the reply ended with. That sent an agent to look for a crash that was not there. After the change the same four launches named the alert. Test: `aimed_ios::a_launch_that_leaves_a_system_alert_in_front_names_the_alert_and_not_a_quit`.
+
+**Limits.** The 14 s are still waited. Whether the launched app is running behind the alert is not known to the reply, and it says so by saying only what is in front.
+

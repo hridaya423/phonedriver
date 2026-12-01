@@ -179,6 +179,22 @@ async fn the_tap_that_itself_opens_another_app_is_sent_and_the_next_call_aims_at
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_launch_that_leaves_a_system_alert_in_front_names_the_alert_and_not_a_quit() {
+    let (d, fake, _home) = setup(vec![screen(HOME, &["Fitness"], true)]);
+    front(&fake, HOME).await;
+    fake.set_quits_at_launch(true);
+    let r = act(&d, json!({"action": {"kind": "launch", "app": "Example"}}))
+        .await
+        .unwrap();
+    let summary = r["summary"].as_str().unwrap();
+    assert!(
+        summary.contains("but an alert is in front") && summary.contains("Example is not"),
+        "{summary}"
+    );
+    assert!(!summary.contains("quit at start"), "{summary}");
+}
+
+#[tokio::test(start_paused = true)]
 async fn launch_open_and_home_go_to_the_device_whatever_is_in_front() {
     let (d, fake, _home) = setup(vec![screen(HOME, &["Fitness"], false)]);
     front(&fake, HOME).await;
