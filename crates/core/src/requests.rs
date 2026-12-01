@@ -26,6 +26,67 @@ pub enum Outcome {
     Failed,
     /// The page stopped it itself, as a page that navigates away does.
     Canceled,
+    /// An encrypted exchange that was answered, with the bytes that crossed in both directions: the status is not
+    /// visible (decision D424).
+    Opaque(u64),
+    /// A connection that broke before any answer (decision D424).
+    Lost(Lost),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Lost {
+    /// The server answered the first packet with a reset.
+    Refused,
+    /// The server reset the connection.
+    Reset,
+    /// Nothing answered within the time a connection is given.
+    TimedOut,
+    /// The server sent a TLS alert in the clear, by its code.
+    Alert(u8),
+    /// The app closed the connection with no answer to what it sent.
+    Abandoned,
+    /// The server closed the connection with no answer.
+    Closed,
+}
+
+impl Lost {
+    fn words(self, time: &str) -> String {
+        match self {
+            Lost::Refused => format!("refused in {time}"),
+            Lost::Reset => format!("reset in {time}"),
+            Lost::TimedOut => format!("timed out after {time}"),
+            Lost::Abandoned => format!("abandoned by the app after {time}, no answer"),
+            Lost::Closed => format!("closed by the server after {time}, no answer"),
+            Lost::Alert(code) => {
+                let name = match code {
+                    40 => "handshake_failure",
+                    42 => "bad_certificate",
+                    43 => "unsupported_certificate",
+                    44 => "certificate_revoked",
+                    45 => "certificate_expired",
+                    46 => "certificate_unknown",
+                    47 => "illegal_parameter",
+                    48 => "unknown_ca",
+                    70 => "protocol_version",
+                    71 => "insufficient_security",
+                    80 => "internal_error",
+                    112 => "unrecognized_name",
+                    120 => "no_application_protocol",
+                    other => return format!("failed with TLS alert {other} in {time}"),
+                };
+                format!("failed with TLS alert {name} in {time}")
+            }
+        }
+    }
+}
+
+/// `4.2 kB`: bytes under a thousand as they are, then one decimal.
+fn size(bytes: u64) -> String {
+    match bytes {
+        0..1000 => format!("{bytes} B"),
+        1000..1_000_000 => format!("{:.1} kB", bytes as f64 / 1000.0),
+        _ => format!("{:.1} MB", bytes as f64 / 1_000_000.0),
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -43,7 +104,7 @@ pub struct Request {
 
 impl Request {
     pub fn failed(&self) -> bool {
-        matches!(self.outcome, Outcome::Failed)
+        matches!(self.outcome, Outcome::Failed | Outcome::Lost(_))
             || matches!(self.outcome, Outcome::Status(s) if s >= 400)
     }
 
@@ -67,6 +128,11 @@ impl Request {
             Outcome::Status(status) => format!("{method} {path} {status} in {time}"),
             Outcome::Failed => format!("{method} {path} failed in {time}"),
             Outcome::Canceled => format!("{method} {path} canceled in {time}"),
+            Outcome::Opaque(bytes) => format!(
+                "{method} {path} encrypted: status not visible, {} in {time}",
+                size(bytes)
+            ),
+            Outcome::Lost(lost) => format!("{method} {path} {}", lost.words(&time)),
         })
     }
 }
@@ -306,6 +372,49 @@ mod tests {
             shown("https://shop.example/users/Jos%C3%A9%0A/x?flag", PAGE).as_deref(),
             Some("/users/José\u{FFFD}/x?flag")
         );
+    }
+
+    #[test]
+    fn an_encrypted_exchange_says_its_status_is_not_visible_and_a_broken_one_says_how() {
+        let now = Instant::now();
+        let url = "https://api.shop.example/…";
+        let line = |outcome, ms| req("TLS", url, outcome, Some(ms)).line(now).unwrap();
+        assert_eq!(
+            line(Outcome::Opaque(4_213), 310),
+            "TLS api.shop.example/… encrypted: status not visible, 4.2 kB in 310 ms"
+        );
+        assert_eq!(
+            line(Outcome::Opaque(812), 12),
+            "TLS api.shop.example/… encrypted: status not visible, 812 B in 12 ms"
+        );
+        assert_eq!(
+            line(Outcome::Lost(Lost::Reset), 120),
+            "TLS api.shop.example/… reset in 120 ms"
+        );
+        assert_eq!(
+            line(Outcome::Lost(Lost::Refused), 3),
+            "TLS api.shop.example/… refused in 3 ms"
+        );
+        assert_eq!(
+            line(Outcome::Lost(Lost::TimedOut), 10_000),
+            "TLS api.shop.example/… timed out after 10.0 s"
+        );
+        assert_eq!(
+            line(Outcome::Lost(Lost::Abandoned), 4_000),
+            "TLS api.shop.example/… abandoned by the app after 4.0 s, no answer"
+        );
+        assert_eq!(
+            line(Outcome::Lost(Lost::Alert(40)), 80),
+            "TLS api.shop.example/… failed with TLS alert handshake_failure in 80 ms"
+        );
+        assert!(req("TLS", url, Outcome::Lost(Lost::Reset), Some(1)).failed());
+        assert!(!req("TLS", url, Outcome::Opaque(1), Some(1)).failed());
+        let all = [
+            req("TLS", url, Outcome::Opaque(1), Some(1)),
+            req("TLS", url, Outcome::Lost(Lost::Reset), Some(1)),
+        ];
+        assert_eq!(lines(&all, false, now).len(), 1);
+        assert_eq!(lines(&all, true, now).len(), 2);
     }
 
     #[test]

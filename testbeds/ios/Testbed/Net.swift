@@ -60,7 +60,8 @@ final class NetServer {
     }
 }
 
-/// Sends the screen's requests; with the launch argument `-netauto 1` the screen sends `GET /api/orders` every 2 s.
+/// Sends the screen's requests, to the server in this app or, with the launch argument `-netbase http://<host>:<port>`, to
+/// `netserver.py`; with `-netauto 1` the screen sends `GET /api/orders` every 2 s.
 enum NetClient {
     private static let session: URLSession = {
         let c = URLSessionConfiguration.ephemeral
@@ -69,8 +70,9 @@ enum NetClient {
     }()
 
     static func send(_ method: String, _ path: String, host: String = "127.0.0.1", done: ((Int) -> Void)? = nil) {
-        let port = NetServer.shared.start()
-        guard let url = URL(string: "http://\(host):\(port)\(path)") else { return }
+        let base = UserDefaults.standard.string(forKey: "netbase")
+        let address = path.hasPrefix("https://") ? path : (base ?? "http://\(host):\(NetServer.shared.start())") + path
+        guard let url = URL(string: address) else { return }
         var request = URLRequest(url: url)
         request.httpMethod = method
         session.dataTask(with: request) { _, response, error in
@@ -110,6 +112,7 @@ struct NetScreen: View {
                 go("GET", "/api/code/\(escaped)?code=\(escaped)")
             }.accessibilityIdentifier("net.check")
             Button("Moved page") { go("GET", "/api/old") }.accessibilityIdentifier("net.moved")
+            Button("Secure ping") { go("GET", "https://example.com/") }.accessibilityIdentifier("net.secure")
             Button("Three paths") {
                 go("POST", "/api/address")
                 go("GET", "/api/missing")
