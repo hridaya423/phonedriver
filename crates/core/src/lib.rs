@@ -26,6 +26,7 @@ pub mod requests;
 pub mod scope;
 pub mod settings;
 pub mod settle;
+pub mod sight;
 pub mod similar;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;

@@ -142,6 +142,7 @@ const UNUSED_GLOBALS: &[(&str, &[&str])] = &[
     ("screenshot", &["no_settle", "timeout", "expect_change"]),
     ("apps", &["no_settle", "timeout", "expect_change"]),
     ("find", &["no_settle", "timeout", "expect_change"]),
+    ("where", &["no_settle", "timeout", "expect_change"]),
     ("clipboard", &["no_settle", "timeout", "expect_change"]),
     ("files", &["no_settle", "timeout", "expect_change"]),
     ("release", &["no_settle", "timeout", "expect_change"]),
@@ -348,6 +349,9 @@ pub(crate) enum Verb {
         /// under 44x44pt on iOS or 48x48 on Android.
         #[arg(long)]
         audit: bool,
+        /// After each element, the file and line in the app's code that made it: a Flutter debug build gives them.
+        #[arg(long)]
+        source: bool,
         /// Save the device's own tree and a screenshot as a test fixture.
         #[arg(long)]
         save_fixture: Option<String>,
@@ -520,6 +524,12 @@ pub(crate) enum Verb {
         /// Run it even when it commits a payment or another held action, without asking the human. Only when the user has granted full autonomy.
         #[arg(long)]
         autonomous: bool,
+    },
+    /// The file and line in the app's code that made an element: `phonedriver where @e12`. A Flutter debug build
+    /// gives them; other apps answer what is missing.
+    Where {
+        /// The element: `@ref`, `#id` or its text.
+        target: String,
     },
     /// List the elements whose text contains this text, in any case.
     Find {
@@ -1558,6 +1568,7 @@ pub(crate) async fn execute_with(
             max_lines,
             pixels,
             audit,
+            source,
             save_fixture,
             fixture_dir,
         } => {
@@ -1565,6 +1576,10 @@ pub(crate) async fn execute_with(
                 "diff": diff, "interactive": interactive, "max_lines": max_lines, "pixels": pixels, "audit": audit,
                 "no_settle": g.no_settle, "elements": g.json, "capture": save_fixture.is_some(),
             });
+            if source {
+                p["source"] = json!(true);
+                p["folder"] = json!(std::env::current_dir().ok());
+            }
             if let Some(w) = within {
                 p["within"] = json!(w.trim_start_matches('@'));
             }
@@ -1995,6 +2010,16 @@ pub(crate) async fn execute_with(
                 })
                 .collect::<Vec<_>>()
                 .join("\n"))
+        }
+        Verb::Where { target } => {
+            let p =
+                json!({"target": parse_target(&target), "folder": std::env::current_dir().ok()});
+            let r = client.call("where", with(p)).await?;
+            Ok(if g.json {
+                r.to_string()
+            } else {
+                r["line"].as_str().unwrap_or_default().to_string()
+            })
         }
         Verb::Find { text, role } => {
             let mut p = json!({"text": text});

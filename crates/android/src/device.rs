@@ -704,6 +704,10 @@ impl Device for AndroidDevice {
         devtools::page(&self.adb, &self.serial, &front).await
     }
 
+    async fn sight(&self, app: &AppId) -> Result<phonedriver_core::sight::Sight> {
+        crate::flutter::sight(&self.adb, &self.serial, app).await
+    }
+
     async fn logs(&self, req: &LogRequest) -> Result<LogReply> {
         package_name(&req.app)?;
         let seconds = req.since.as_secs() + 1;

@@ -370,6 +370,8 @@ struct SnapshotArgs {
     /// The web page as text (Chrome, debug web views).
     page: Option<bool>,
     notifications: Option<bool>,
+    #[serde(default, deserialize_with = "flag")]
+    source: Option<bool>,
 }
 
 /// `autonomous` is not in the lean tool schema, so a model that reads the refusal text guesses its type: one sent
@@ -2487,6 +2489,7 @@ impl Mcp {
             max_lines: a.max_lines.map(|n| n as usize),
             pixels: a.pixels.unwrap_or(false),
             audit: a.audit.unwrap_or(false),
+            source: a.source.unwrap_or(false),
             save_fixture: None,
             fixture_dir: None,
         };

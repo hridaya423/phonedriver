@@ -227,6 +227,7 @@ pub(super) fn sanitize(method: &str, params: &Value, full: bool) -> Value {
         }
         "wait" => hide_condition(&mut p["condition"], full),
         "check" => hide_action(&mut p, full),
+        "where" => hide_text(&mut p["target"], full),
         "batch" => {
             for step in p["steps"].as_array_mut().into_iter().flatten() {
                 if step["kind"] == "wait" {

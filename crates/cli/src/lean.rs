@@ -8,7 +8,14 @@ use serde_json::{Map, Value};
 const HIDDEN: &[(&str, &[&str])] = &[
     (
         "snapshot",
-        &["diff", "interactive", "within", "max_lines", "pixels"],
+        &[
+            "diff",
+            "interactive",
+            "within",
+            "max_lines",
+            "pixels",
+            "source",
+        ],
     ),
     ("tap", &["role", "count", "autonomous", "expect", "keep"]),
     ("type", &["mode", "append", "autonomous", "expect", "keep"]),

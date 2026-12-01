@@ -208,6 +208,7 @@ pub enum Call {
     Checkpoint(crate::wire::CheckpointParams),
     Batch(BatchParams),
     Find(FindParams),
+    Where(crate::wire::WhereParams),
     Apps,
     App(AppParams),
     Clipboard(ClipboardParams),
@@ -597,6 +598,7 @@ mod person;
 pub mod pick;
 mod report;
 pub mod set;
+mod sight;
 mod teach;
 mod wait;
 
@@ -1273,6 +1275,7 @@ impl Actor {
                 let now = self.fresh(s).await?;
                 to_value(s.find(&now, &p.text, p.role))
             }
+            Call::Where(p) => Box::pin(self.made_where(s, p)).await?,
             Call::Checkpoint(p) => self.checkpoint(s, p).await?,
             Call::Apps => {
                 self.need(Capabilities::APPS, Op::Apps, "this device cannot list apps")?;

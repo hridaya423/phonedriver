@@ -1,0 +1,88 @@
+//! Source Sight (decisions D332 and D333): an element's file and line in the app's code, read only when asked.
+
+use std::path::Path;
+
+use phonedriver_core::sight::{self, Unplaced};
+
+use super::*;
+
+/// How long a source read may take before the snapshot comes back without it. A debug app stopped at a breakpoint
+/// never answers its VM service.
+const SIGHT_LIMIT: Duration = Duration::from_secs(5);
+
+fn why(e: &Error) -> String {
+    match e {
+        Error::Refused { detail } => detail.clone(),
+        Error::Unsupported { reason, .. } => (*reason).to_string(),
+        other => other.to_string(),
+    }
+}
+
+fn front(rendered: &Rendered) -> Option<AppId> {
+    rendered.header.app.as_ref().map(|a| AppId(a.id.clone()))
+}
+
+impl Actor {
+    async fn sight_of(&self, rendered: &Rendered) -> Result<sight::Sight, String> {
+        let app = front(rendered).ok_or("no app is in front")?;
+        let device = self.device().map_err(|e| why(&e))?;
+        match tokio::time::timeout(SIGHT_LIMIT, device.sight(&app)).await {
+            Ok(Ok(sight)) => Ok(sight),
+            Ok(Err(e)) => Err(why(&e)),
+            Err(_) => Err(format!(
+                "{} did not give its source lines within {} s",
+                app.0,
+                SIGHT_LIMIT.as_secs()
+            )),
+        }
+    }
+
+    /// A snapshot's text with each placed element's location and one closing line, or with one line saying why
+    /// there are none.
+    pub(super) async fn sourced(
+        &self,
+        rendered: &Rendered,
+        text: String,
+        folder: Option<&Path>,
+    ) -> String {
+        match self.sight_of(rendered).await {
+            Ok(sight) => sight::annotate(&text, rendered, &sight, folder),
+            Err(why) => format!("{text}\nsource: none: {why}"),
+        }
+    }
+
+    pub(super) async fn made_where(
+        &mut self,
+        s: &mut Session,
+        p: crate::wire::WhereParams,
+    ) -> Result<Value, Error> {
+        let now = self.fresh(s).await?;
+        let found = s.resolve_read(&p.target, &now)?;
+        let e = found.element.ok_or_else(|| Error::Refused {
+            detail: "`where` names an element: a point is not one; give its @ref or its text"
+                .into(),
+        })?;
+        let line = found.line.unwrap_or_else(|| now.line(&e));
+        let no = |why: String| Error::Refused {
+            detail: format!("no source line for {line}: {why}"),
+        };
+        let sight = self.sight_of(&now).await.map_err(|why| {
+            let id =
+                e.id.as_deref()
+                    .map(|i| i.split_once(":id/").map_or(i, |(_, n)| n));
+            match id.filter(|i| !i.is_empty()) {
+                Some(id) => no(format!("{why}; search the project for its id `{id}`")),
+                None => no(why),
+            }
+        })?;
+        match sight.spot(&e, p.folder.as_deref()) {
+            Ok(spot) => Ok(json!({"line": spot.line(), "element": line})),
+            Err(Unplaced::NotMade) => Err(no(
+                "no widget of the app's own code has its id or its text".into(),
+            )),
+            Err(Unplaced::Places(n)) => Err(no(format!(
+                "the app's own widgets with its text were made in {n} places"
+            ))),
+        }
+    }
+}
