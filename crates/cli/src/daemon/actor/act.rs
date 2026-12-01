@@ -6,6 +6,20 @@ use super::*;
 /// The share of its container a `scroll` keeps from each end.
 const SCROLL_MARGIN: f32 = (1.0 - gesture::SCROLL_DISTANCE) / 2.0;
 
+/// A sheet (iOS names its dimming view `dismiss popup`) or alert a tap put up takes a touch only after its
+/// presentation ends: the next tap, sent 100 ms after the reply, was lost 10 of 10 for a sheet's `Not now` and 2 of 4 for an alert's `OK` on an iOS 26.5 Simulator (the app's
+/// log had no touch, the reply said `no change after 1255 ms`), and 0 of 12 with 300 ms or more between them.
+const MODAL_PRESENTS: Duration = Duration::from_millis(400);
+
+fn a_modal_is_in_front(screen: Option<&Rendered>) -> bool {
+    screen.is_some_and(|l| {
+        l.elements.iter().any(|e| {
+            matches!(e.role, Role::Alert | Role::Dialog)
+                || e.label.as_deref() == Some("dismiss popup")
+        })
+    })
+}
+
 /// How long a launch looks for a Simulator app's crash report after the app is gone: 4 looks, 250 ms apart.
 pub(super) const SIMULATOR_CRASH_LOOKS: usize = 4;
 pub(super) const SIMULATOR_CRASH_LOOK_EVERY: Duration = Duration::from_millis(250);
@@ -492,6 +506,7 @@ impl Actor {
                 let approved = self
                     .guard_tap(s, &consent, &target, found.as_ref(), at)
                     .await?;
+                let modal_before = a_modal_is_in_front(s.last.as_ref());
                 let started = self.begin_action();
                 self.bars_touched = device
                     .system_bars()
@@ -545,7 +560,10 @@ impl Actor {
                 if !p.settle {
                     return Ok(landed(r));
                 }
-                Box::pin(self.after_the_press(s, r, ripple_only, cfg, summary, at, target)).await
+                let r = Box::pin(self.after_the_press(s, r, ripple_only, cfg, summary, at, target))
+                    .await?;
+                self.let_a_modal_present(s, modal_before).await;
+                Ok(r)
             }
             Action::Swipe {
                 direction,
@@ -1473,6 +1491,16 @@ impl Actor {
     /// A tap moves input focus a moment after it is sent. Observed on the testbed's sign-up form (API 37 emulators,
     /// 3 of 6 runs, and twice in benchmark pass 9): the field was emptied, the paste that followed at once went
     /// nowhere, and the reply said "NOT verified: shows no text". With the focus read first, 0 of 8.
+    /// Waits out the presentation of a sheet or alert the tap put up, on a Simulator.
+    async fn let_a_modal_present(&self, s: &Session, modal_before: bool) {
+        let simulator = self
+            .device()
+            .is_ok_and(|d| d.info().id.starts_with("sim:") && d.frames_follow());
+        if simulator && !modal_before && a_modal_is_in_front(s.last.as_ref()) {
+            tokio::time::sleep(MODAL_PRESENTS).await;
+        }
+    }
+
     /// Adds why a settled tap changed nothing the tree shows, when the tree and the frames show it (decision D222). On a
     /// Simulator, whose frames are its screen buffer, a tap after which nothing was drawn claims no change, and taps in
     /// a row on different elements after which nothing was drawn say touches may not be arriving (decision D246).

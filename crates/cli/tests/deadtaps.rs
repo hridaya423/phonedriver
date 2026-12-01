@@ -48,6 +48,14 @@ fn alert_screen() -> RawTree {
     RawTree::from_ios_json(json).unwrap()
 }
 
+fn sheet_screen() -> RawTree {
+    let json = r#"{"windows":[{"id":1,"type":"application","package":"com.example","bounds":[0,0,360,800],"layer":1}],"nodes":[
+        {"p":-1,"w":1,"cls":"XCUIElementTypeApplication","b":[0,0,360,800],"f":"vVe"},
+        {"p":0,"w":1,"cls":"XCUIElementTypeOther","text":"dismiss popup","b":[0,0,360,800],"f":"vVe"},
+        {"p":1,"w":1,"cls":"XCUIElementTypeButton","text":"B1","b":[100,420,260,480],"f":"vVe","a":["tap"]}]}"#;
+    RawTree::from_ios_json(json).unwrap()
+}
+
 fn setup(id: &str) -> (Arc<Daemon>, Arc<FakeDevice>, tempfile::TempDir) {
     let fake = Arc::new(
         FakeDevice::new(vec![screen("Home")])
@@ -742,4 +750,31 @@ async fn an_alert_the_tree_put_in_front_is_not_called_undrawn() {
     assert_ne!(one["nochange"], json!({"reason": "undrawn"}), "{one}");
     assert_eq!(one["changed"], true, "{one}");
     assert!(one.get("untouched").is_none(), "{one}");
+}
+
+/// A sheet or alert takes a touch only after it has been presented: the reply to the tap that put it up comes later than
+/// one that put up an ordinary screen (350 ms here).
+#[tokio::test(start_paused = true)]
+async fn a_tap_that_puts_up_a_modal_replies_only_after_it_takes_touches() {
+    async fn took(next: RawTree) -> Duration {
+        let (d, fake, _home) = setup("sim:DEAD");
+        started(&d, &fake).await;
+        let (f, at) = (fake.clone(), tokio::time::Instant::now());
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(30)).await;
+            f.set_tree(next);
+            frame(&f, 40.0);
+        });
+        tap(&d, "B1").await;
+        at.elapsed()
+    }
+    let plain = took(screen("Saved")).await;
+    for modal in [alert_screen(), sheet_screen()] {
+        let with = took(modal).await;
+        assert!(
+            with >= Duration::from_millis(1900),
+            "{with:?}, 1.55 s without the wait"
+        );
+        assert!(plain < Duration::from_millis(1000), "{plain:?}");
+    }
 }
