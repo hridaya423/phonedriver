@@ -279,8 +279,15 @@ fn with_skill(skills: &Path, dry_run: bool) -> Result<String, String> {
 
 /// Adds the server to each agent found and prints one line for each; with `skill`, the line also says what became
 /// of the skill in that agent's folder. Unless `register_only`, the doctor checks follow. False when an agent that
-/// was found could not be given the server, or the skill it was to get.
-pub fn run(home: &Path, dry_run: bool, register_only: bool, skill: bool) -> ExitCode {
+/// was found could not be given the server, or the skill it was to get. The checks probe only `device` when one is
+/// given, as `doctor --device` does.
+pub fn run(
+    home: &Path,
+    device: Option<&str>,
+    dry_run: bool,
+    register_only: bool,
+    skill: bool,
+) -> ExitCode {
     let server = Server::here();
     let user = std::env::home_dir().unwrap_or_default();
     let agents = agents(&server, dry_run);
@@ -318,7 +325,7 @@ pub fn run(home: &Path, dry_run: bool, register_only: bool, skill: bool) -> Exit
             .any(|(_, o, _)| matches!(o, Outcome::Failed(_)));
     if !register_only && !dry_run {
         println!();
-        crate::doctor::run(home, None, false, false);
+        crate::doctor::run(home, device, false, false);
     }
     if failed {
         ExitCode::from(1)
