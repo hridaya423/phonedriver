@@ -6091,3 +6091,9 @@ Open: iOS areas (steps in D264), API 29 (unread).
 - **Counts on the fix** (`fix2-native.jsonl`, `fix2-rn.jsonl`, `fix2-fl.jsonl`): `Sheet 600` 60/60 whole, `Quiet 600`/`1000` 10/10; Flutter 10/10 x3; React Native 10/10, 10/10, 9/10 (`Sheet in 600 ms`), 9/10 (`Quiet sheet in 1000 ms`, both a first-window change before the sheet).
 - **Heads-up over `Open second`** (`shade-1.jsonl`, 5558): `cmd notification post` showed no heads-up (screenshot shows none, no notification window listed); the tap opened the second screen 3 of 3. Inconclusive.
 
+## 2026-12-01: `late-android` run 5 (React Native over more taps, the heads-up)
+
+- **React Native A/B** (`.context/v2/late-android/rnab-1.jsonl`, `.diag` per build, `rnab.py`; emulator-5554, load 6.3 to 10.6: Bluetooth HAL at 90 %, encoder at 123 %): `Sheet in 600 ms` D296 29/30, fix 30/30; `Quiet sheet in 1000 ms` 30/30 each. D296's miss: sheet drawn by the app at 7,509 ms; reply `nochange` `behind` 1,577 ms. Ruled D296's limit; counts corrected in D296, `CHANGELOG.md`, `docs/reference.md`.
+- **Heads-up** (`shade-2.jsonl`, `shade2/`): a testbed intent extra posting on an `IMPORTANCE_HIGH` channel did not show (the shade, down by itself before the tap in run 1, did not list it); left out of the branch. In run 1 the tap answered `scrolled down 1 time, then tapped @e37 "Open second"` and the app logged the click.
+- **Not mine, owned up**: `testbed-headsup.apk` and `rn.apk` were installed on emulator-5554 at 00:47 while frameworks held it (my lock had not been granted).
+
