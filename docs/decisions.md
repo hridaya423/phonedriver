@@ -4721,6 +4721,32 @@ At quiet 200 the early endings include `tap "Close sheet"` (it would have ended 
 
 **Limits.** The Android emulator (API 37) only; a phone's frame timing may differ. The guest's load rose from 1.4 to 11.4 during the sitting, with another project building on the host, so the later runs are a loaded phone. The replay copies the detector, not the settle's whole loop: with today's parameters its end lands within 15 ms of the recorded `settle_ms` in 534 of the 783 settles; the others are settles the loop reopened after the detector first said done (a confirmation that found later frames) and settles whose inputs came in out of time order (an input from before the action fed at the action's start). 555 actions, not 1,000: the mildest setting tried already ended 43 settles early.
 
+## D289. On an Android emulator, a launch ends on the drawing it made, and a launch of the app in front waits as long as a dead tap (2026-11-30, extends D293)
+
+**Question.** D293 brought Simulator launches under the settle's own rule. Does an Android launch sit out its 3,000 ms first-change window the same way, and can the wait go with no reply changing?
+
+**Found.** In the launch phase table (`.context/v2/speed-android/launches/`, emulator-5558, API 37, 16:23 to 17:00 UTC), every launch of an app already in front waited out the whole window: testbed, Settings and Contacts in 30 of 30, Clock in 19 of 20. Cold launches did too when the app reopened onto the screen last shown: Contacts 29 of 30 (it reopens onto the permission controller's dialog), Settings 6 of 10, testbed 2 of 20. Launches from the background never did. The cause is D293's: `am start` and the wait for the app's content ran outside `watching`, so the settle never saw the launch's drawing, and the tree it read equaled the one last shown.
+
+**Choice.** `launch_follows` is shared code. It is true on a `sim:` device or an `android:emulator-` device whose frames follow its screen, and D293's rule then applies unchanged: the launch, the wait for content and the late-start wait run inside `watching`, and a launch of the app in front (no `--restart`, no `expect_change_ms`) waits 1,250 ms (`IN_FRONT_LAUNCH_WAIT`) for a first change. A physical Android phone keeps its 3,000 ms window. `COLD_APP_WINDOW` and the reads after the settle are unchanged. No word of a reply changed.
+
+**Evidence.** Fake device (`run-speed-android-d289-red.log`, `-green.log`): `deadtaps::an_android_emulator_launch_ends_on_the_drawing_it_made_while_it_ran` and `…_of_the_app_in_front_waits_as_long_as_a_dead_tap` failed on `settle_ms` and pass. `deadtaps::a_launch_on_a_physical_android_phone_keeps_its_window` passes before and after. Live, the build before and this one in alternating blocks of 5, with a `snapshot --diff` 1.5 s after each launch (`bench/speed/launch_gate.py`, `.context/v2/speed-android/gate*`). Each case below ran 20 per build. Every reply of this build was also a reply of the build before once refs, times and the clock are masked, and no late diff showed anything but the clock's minute:
+
+| case | whole call, median before → after | settle_ms median before → after |
+|---|---|---|
+| testbed in front (gateB) | 3,142 → 1,392 ms | 3,042 → 1,290 |
+| Settings in front, load under 5 (gateD) | 3,252 → 1,469 ms | 3,053 → 1,292 |
+| Clock in front (gateA) | 3,574 → 2,543 ms | 3,482 → 2,470 |
+| Contacts in front (gateA) | 3,094 → 3,090 ms | 3,038 → 3,038 (the dialog is in front, not Contacts) |
+| testbed cold (gateE) | | 2,808 → 2,644 |
+| Settings cold (gateH) | | 3,372 → 2,676 |
+| Clock cold (gateH) | 4,487 → 3,659 ms | 4,208 → 3,398 |
+| Contacts cold (gateH) | 3,104 → 3,100 ms | 3,024 → 3,024 |
+| testbed from the background (gateI) | | 3,120 → 2,960 |
+
+One reply in gateA was this build's alone: `still animating` on a daemon's first call over Contacts' dialog. Rerun as its own case, 10 per build (gateD), it gave one reply, the same on both builds. The old build gave one reply the new one never did: `still animating`, on testbed from the background. Clock crashed 300 ms into its launch still says so; that is D314.
+
+**Limits.** Android emulators only. A phone, and a device whose frames do not follow its screen, keep the window. A screen that shows its content, stays still for more than 250 ms and changes again later is replied in its first form, as on a Simulator (D293). Not yet taken: Settings, Contacts and Clock launched from the background, and the Flutter and React Native testbeds cold. Their sitting (gateI) ended over load 10 and the guest died (D320); what was seen there agreed with the gate, with every new React Native reply `launched RNTestbed · new screen` with its full list. A timing counts only where the guest's load stayed under 5, so whole-call medians are missing where it did not.
+
 ## D302. On a Simulator, the pulls of a `tap` that looks are played as scrolls; a row found past the end of its list is pulled in before the tap, and no pull starts on a picker (2026-11-30)
 
 **Question.** D300 left `pull` (`gesture::pull`, the drag of 80% with which a `tap` on text that is not on screen looks along a list, D140) going through simio as a gesture. It holds 150 ms before its lift as a scroll does. Does it coast as a scroll did, and if so, does playing it as a scroll keep the look's reach and land its taps?
@@ -4788,3 +4814,28 @@ Accuracy held in every variant: plain 100 of 100 and every other case (an upper-
 **Choice.** Not taken: it makes `--submit` and fields that change what they are given slower, and plain `type` gains at most a little. `type` answers at XCTest's completion as before. What stays is the testbed's typing screen (`-tab typing`: Plain; Exact, without autocorrection; Caps, which upper-cases; Twin; Secret, which logs its length; `submit` logged on return), for the next attempt.
 
 **Limits.** Measured on the Simulator only; a physical iPhone's runner was not tried. An early answer would pay where reads are cheap next to the completion's tail, which is not the case with the keyboard up on this Simulator. The confound that reads move from simio to the runner for some sessions (`the application has no frame`, `hand_over`) affected both builds alike and was not looked into.
+
+## D314. A launch whose app leaves the front during its settle, or sits under the system's crash dialog for it, says so in the words it had (2026-11-30)
+
+**Question.** In D289's gates, Clock crashed 300 ms after its process appeared still answered `launched Clock · new screen` in 2 of 5 launches on the new build and 1 to 2 of 5 on the old. The reply was read over the launcher, or over Android's `Clock keeps stopping` dialog. Why, and what may the reply say instead?
+
+**Found.** A launch checked that its app was in front before its settle, not after it. An app that died during the settle left the launcher, or the app behind, in front, and the reply described that screen. Where Android shows its crash dialog, the dialog's title names the app, so the check took it for the app's own prompt (`names_app`) and the launch counted as in front.
+
+**Choice.** After the settle a launch reads the foreground app once more, lapped as `foreground`. Two cases end the reply with the words a launch already used when its app was not in front before the settle: `, but {name} crashed at start (`logs {id}` prints its last lines)` when the crash log has the app's crash, and otherwise `, but {name} is not in front after {s} s ({front} is): it is still starting, or it quit at start; `snapshot` shows which`. No new wording. The two cases:
+- another app is in front and no prompt names the app;
+- the system's crash dialog for the app is on screen, even over the app itself.
+
+The crash dialog is told by its resource ids, never by its words: an alert from package `android` holding `android:id/aerr_close` and no `android:id/aerr_wait` is the crash dialog (`AlertLine::crash`). Whose crash it is comes from the title, which must contain the app's name. A crash dialog never counts as the app's own prompt. The not-responding dialog (`aerr_close` with `aerr_wait`) is unchanged. All devices.
+
+**Evidence.**
+- Fake device: `daemon::a_launch_whose_app_crashed_during_its_settle_says_so_with_the_crash` and `…_left_the_front_during_its_settle_says_it_is_not_in_front` failed on the summary and pass (`run-speed-android-d314-red.log`, `-green2.log`). `daemon::a_launch_over_the_systems_crash_dialog_for_its_app_says_it_crashed` and `…_in_front_under_its_crash_dialog_says_it_crashed` failed and pass. `…_under_another_apps_crash_dialog_says_launched` and `…_under_the_not_responding_dialog_for_its_app_says_launched_as_before` pass before and after (`run-speed-android-d314b.log`).
+- The ids, live on emulator-5558 (API 37): the dialog's `--json snapshot` carried `android:id/aerr_close` and `android:id/aerr_app_info` in English (4 of 4 dialogs) and French (2 of 2, "Horloge s'arrête systématiquement").
+- Live gate (`.context/v2/speed-android/gateG`, 22:34 to 22:42 UTC, load 2.3 to 3.9): Clock crashed 300 ms after its process appeared, 20 per build in turn. `crashed at start` went from 16 to 20. `launched Clock` over the crash dialog went from 4 to 0, and `launched Clock` with another app in front stayed at 0. In French, 10 of 10 said `…, but Horloge crashed at start`.
+- 10 clean Clock launches all said `launched Clock · new screen` with Clock in front, with no late change (`clockclean`).
+- The extra read: the trace's `foreground` phase, which now holds both reads, had medians of 13.2 → 13.7 ms on Settings in front and 15 → 30 ms on Clock crashed at start (gateD).
+
+**Limits.**
+- An app that crashes after the reply is not caught. Clock crashed 3 s after its process appeared (5 rounds, `late-crash.jsonl`): the launch said `launched Clock`, which was true when it was built. The next `snapshot` showed the launcher in 4 of 5 and the `Clock keeps stopping` dialog in 1, and neither said Clock crashed.
+- The not-responding dialog over the app still answers `launched`, as before: today 59 of 59 such replies did, all on guests whose System UI had hung, not the app.
+- Whose crash a dialog reports is read from its title. An app whose name is inside another app's name (Clock and "Clock Widgets") would be taken for the other's crash.
+- A device that hides crash dialogs (`hide_error_dialogs` 1, as on emulator-5554) shows the launcher instead, which the first case covers.
