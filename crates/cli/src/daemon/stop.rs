@@ -427,6 +427,9 @@ impl Device for Stoppable {
     async fn page(&self, app: Option<&AppId>) -> Result<WebPage> {
         self.inner.page(app).await
     }
+    async fn sight(&self, app: &AppId) -> Result<phonedriver_core::sight::Sight> {
+        self.inner.sight(app).await
+    }
     async fn setting(&self, op: SettingOp) -> Result<SettingReply> {
         self.gate()?;
         self.inner.setting(op).await

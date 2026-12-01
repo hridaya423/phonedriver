@@ -52,12 +52,22 @@ pub enum Call {
     Wake,
     Shell(ShellRequest),
     Page(Option<AppId>),
+    Sight(AppId),
 }
 
 struct Stuck {
     drawn_us: u64,
     frames: Vec<FrameRef>,
     after: std::time::Duration,
+}
+
+/// What a fake device's `sight()` does.
+#[derive(Clone)]
+pub enum FakeSight {
+    Answer(crate::sight::Sight),
+    Refuse,
+    /// Never answers, as a debug app stopped at a breakpoint does.
+    Hang,
 }
 
 pub struct FakeDevice {
@@ -96,6 +106,7 @@ pub struct FakeDevice {
     requests: Option<std::sync::Arc<crate::requests::Requests>>,
     shell: Mutex<ShellReply>,
     page: Mutex<Option<WebPage>>,
+    sight: Mutex<FakeSight>,
     on_text: Mutex<Option<TextHook>>,
     late_next: std::sync::atomic::AtomicBool,
     late: std::sync::atomic::AtomicBool,
@@ -194,6 +205,7 @@ impl FakeDevice {
             requests: None,
             shell: Mutex::new(ShellReply::default()),
             page: Mutex::new(None),
+            sight: Mutex::new(FakeSight::Refuse),
             on_text: Mutex::new(None),
             late_next: std::sync::atomic::AtomicBool::new(false),
             late: std::sync::atomic::AtomicBool::new(false),
@@ -555,6 +567,11 @@ impl FakeDevice {
     /// What `shell()` answers from now on.
     pub fn answer_shell(&self, reply: ShellReply) {
         *lock(&self.shell) = reply;
+    }
+
+    /// What `sight()` answers from now on; by default it refuses, as a native app's does.
+    pub fn show_sight(&self, answer: FakeSight) {
+        *lock(&self.sight) = answer;
     }
 
     /// The web page `page()` reads from now on; without one it refuses, as an app with no web page does.
@@ -1240,6 +1257,21 @@ impl Device for FakeDevice {
         lock(&self.page).clone().ok_or(Error::Refused {
             detail: "com.example has no web page that can be read".into(),
         })
+    }
+
+    async fn sight(&self, app: &AppId) -> Result<crate::sight::Sight> {
+        self.record(Call::Sight(app.clone()))?;
+        let answer = lock(&self.sight).clone();
+        match answer {
+            FakeSight::Answer(sight) => Ok(sight),
+            FakeSight::Refuse => Err(Error::Refused {
+                detail: format!(
+                    "{} gives no source lines: its log has no Dart VM service",
+                    app.0
+                ),
+            }),
+            FakeSight::Hang => std::future::pending().await,
+        }
     }
 
     async fn shell(&self, req: &ShellRequest) -> Result<ShellReply> {

@@ -227,6 +227,7 @@ pub fn on_a_device(method: &str) -> bool {
             | "check"
             | "batch"
             | "find"
+            | "where"
             | "apps"
             | "app"
             | "clipboard"

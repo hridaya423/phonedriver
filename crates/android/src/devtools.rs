@@ -29,7 +29,7 @@ fn refused(detail: impl Into<String>) -> Error {
     }
 }
 
-fn broken(what: &str) -> Error {
+pub(crate) fn broken(what: &str) -> Error {
     Error::Transport {
         detail: format!("the page's debugging socket {what}"),
     }
@@ -100,7 +100,7 @@ fn frame(text: &str, mask: [u8; 4]) -> Vec<u8> {
     out
 }
 
-async fn message<S: AsyncRead + Unpin>(s: &mut S) -> Result<String> {
+pub(crate) async fn message<S: AsyncRead + Unpin>(s: &mut S) -> Result<String> {
     let closed = |_| broken("closed");
     let mut whole = Vec::new();
     loop {
@@ -127,7 +127,10 @@ async fn message<S: AsyncRead + Unpin>(s: &mut S) -> Result<String> {
     }
 }
 
-async fn upgrade<S: AsyncRead + AsyncWrite + Unpin>(s: &mut S, ws_path: &str) -> Result<()> {
+pub(crate) async fn upgrade<S: AsyncRead + AsyncWrite + Unpin>(
+    s: &mut S,
+    ws_path: &str,
+) -> Result<()> {
     let upgrade = format!(
         "GET {ws_path} HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: cGhvbmVkcml2ZXItcGFnZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n"
     );
@@ -141,7 +144,7 @@ async fn upgrade<S: AsyncRead + AsyncWrite + Unpin>(s: &mut S, ws_path: &str) ->
     Ok(())
 }
 
-async fn send<S: AsyncWrite + Unpin>(s: &mut S, call: &Value) -> Result<()> {
+pub(crate) async fn send<S: AsyncWrite + Unpin>(s: &mut S, call: &Value) -> Result<()> {
     let mut mask = [0; 4];
     getrandom::fill(&mut mask).map_err(|_| broken("could not be written to"))?;
     s.write_all(&frame(&call.to_string(), mask))

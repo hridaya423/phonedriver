@@ -443,6 +443,12 @@ impl Adb {
         Ok(bytes)
     }
 
+    /// A duplex stream to TCP `port` on the device's own loopback, through the adb connection: no port is opened on
+    /// this machine and no forward is left behind.
+    pub async fn open_tcp(&self, serial: &str, port: u16) -> Result<TcpStream> {
+        self.transport_stream(serial, &format!("tcp:{port}")).await
+    }
+
     /// A duplex stream to the abstract socket `name` on the device.
     pub async fn open_abstract(&self, serial: &str, name: &str) -> Result<TcpStream> {
         self.transport_stream(serial, &format!("localabstract:{name}"))

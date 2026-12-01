@@ -5139,3 +5139,41 @@ Both routes measured on each screen (`kb-table.sh`): `tap Send` 3 of 3 on each r
 
 **Live gate** (mini, `pd-v3-demo`, iOS 26.5; `open_row` saved again with this build: the row tap saved `changed: false`, the launch, the `List` tap and the scroll `true`, `.context/v2/speed-ios/gates/open_row.d325.steps`; 30 calls through `phonedriver expose` for rows 50 to 54, 3, 17, 40 in turn, `kbexpose.py`): first sitting 0 of 30 failed with `changed nothing this time`, the row asked for logged 29 of 30; the 30th, a call for row 52, failed at its scroll when the Simulator went to Spotlight during the drags (`scrolled 4 times and the list ended at "Dictate"`), the Simulator's log has SpringBoard's system-gesture window taking the touches; why is not known, and the scroll step carries no mark this change reads (`gates/d325.jsonl`, call 10). Second sitting: 30 of 30 ok, the row logged 30 of 30, 0 `changed nothing` (`gates/d325b.jsonl`). Before, with the file saved by the build before: 10 of 20 failed with it (D324's gate).
 
+
+## D332. Source Sight is asked for: `snapshot --source` and `where` show the file and line that made an element, only when the app said it (2026-12-01)
+
+**Question.** An agent changes a button in an app, runs it, and sees `@e12 button "Pay"`. To change it again it greps the source. How often does that grep settle it, and what can phonedriver add without growing the ordinary snapshot or ever guessing?
+
+**Worth, counted.** Ten elements on each of the three testbeds (Flutter, React Native, native Views and Compose; snapshots on the API 37 emulator), each label or id grepped as a quoted literal in the testbed's own source: one place for 14 of 30, several for 6, none for 10. Every "none" is a label the code builds: a row from its index (`Row 0`), a number in a string (`Volume 3`, `Sheet in 600 ms`), or what the framework makes of it (a tab's `Tab 1 of 5`, a React Native `Button` in capitals). One native "one place" was wrong: `b3` is found only in `ids.xml`, where it is declared, while the line that makes the view sets ids by name in a loop. The testbeds are one file each, so a real app has more places, not fewer.
+
+**Choice.**
+- `phonedriver snapshot --source` (MCP: `snapshot` with `source: true`, left out of the tool list as `head` and `net` are) ends each element line whose element the app placed with `  ← lib/main.dart:118`, and adds one closing line: `source: Flutter debug build, 9 of 13 elements`.
+- `phonedriver where <target>` takes any target (`@e12`, `'#id'`, text) and prints `lib/main.dart:118:11  ElevatedButton (label at :121)`. With no location it exits non-zero with one line: `no source line for @e6 button "Pay": <why>`.
+- Without `--source` nothing changes: no character in the reply, no device call (`sight::a_snapshot_not_asked_for_sources_is_the_same_to_the_byte_and_reads_none`). The MCP tool list is 7,409 characters before and after.
+- An app that gives no lines answers in one line and the snapshot stays an ordinary snapshot: `source: none: <app> gives no source lines: its log names no Dart VM service, and Android keeps no creation line for a view. A Flutter debug build gives them (\`flutter run --debug\`)`. `where` adds the element's id to search for (`search the project for its id \`b3\``). A read that does not answer in 5 s ends there and the snapshot comes back with `source: none: <app> did not give its source lines within 5 s`.
+- A session held to one app (`--app`) reads only that app's lines; another app's answer is the scope's refusal.
+
+**A location is shown only when the app said it.** An element's id names the semantics widget that carries it, and the location is the first widget the app's code made below that one. Otherwise its label names the app's own text widgets with exactly that text: when they were all made at one place, that place; when at several, none, and `where` says how many. Several elements made by one line (every row's `Open` button) all point at that line, which is the line that makes them.
+
+**Paths a person can open.** A path is relative to the folder the command runs in when the file is under it and there (`testbeds/flutter/lib/main.dart` from the repository's root), and otherwise relative to the app's package root (`lib/main.dart`). The package root itself, an absolute path on the machine that built the app, is never in a reply, an error, a trace or a debug print (`Sight`'s `Debug` leaves it out; the tests feed a root holding a made-up user name and search replies and every file under the home).
+
+**Limits.** Several elements can share one line: a helper that wraps each control in `Semantics(identifier:)` makes all of them on its own line, so the location is the first widget below it, and the Flutter testbed's five tabs are all made by one `NavigationDestination` line. A label that is not a text widget's text (a text field's `hintText`, a navigation label given as a string) has no location. Only the elements on screen are placed.
+
+**Evidence.** `--test all -- sight::` 7 tests on the fake device: red with the annotation switched off, 6 of 7 failed (`t2-red.log`: the plain snapshot test passed as it should); green, 7 passed. `phonedriver-core --lib sight` 4 passed (the matching on the captured `flutter_taps.json`).
+
+## D333. A Flutter debug build's lines come from its widget inspector, through adb's own stream to the VM service (2026-12-01)
+
+**Question.** A Flutter debug build knows where each widget was made. How does phonedriver read that from the host for an app on an Android device, with no port opened on the host (D9, D105), and match it to the elements of the accessibility tree?
+
+**Seen on the API 37 emulator** (the Flutter testbed, debug build, started from the launcher, not `flutter run`):
+- The app logs `The Dart VM service is listening on http://127.0.0.1:<port>/<code>=/` under the tag `flutter`. The code is the service's auth code.
+- `ext.flutter.inspector.getRootWidgetTree` with `fullDetails` gives every widget with `creationLocation` (file URI, line, column) and a text widget's `textPreview`: `ElevatedButton-[<'b1'>]` at `main.dart:118:11`, its `Text` "Elevated" at `:121`. 38 to 202 ms and 227 to 586 KB a screen, the 200-row list the most (the host was building, so not a benchmark).
+- A `Semantics` widget's `identifier` is in `ext.flutter.inspector.getProperties` (10 to 18 ms a call).
+- `createdByLocalProject` also marks the widgets of a package from the Pub cache, so it is not used: the app's own widgets are those whose file is under the package root, found from the root library (`package:flutter_testbed/main.dart`) with `lookupResolvedPackageUris`.
+- A profile build logs the service too, but has none of the inspector's extensions (`isWidgetCreationTracked` is "Method not found"). A release build was not run.
+
+**Choice.** `Device::sight(app)` reads the app's log line (`pidof`, then `logcat -d -v raw --pid=<pid> -s flutter:I`), opens the device's loopback port through adb's `tcp:<port>` service (the same transport as `localabstract:` for the web page, D71), so nothing listens on the host and no forward is left behind, and speaks the VM service's JSON-RPC over the WebSocket at `/<code>/ws`. It asks for the VM, the isolate (its extensions say whether it is a debug build), the package root, the widget tree, and every app-made `Semantics` widget's properties in one batch, then frees its inspector group. The auth code lives only in that path: `Service` has no `Debug`, and no error names the code or the path (`flutter::tests::a_build_without_the_inspector_or_a_wrong_code_says_so_and_no_error_holds_the_code`).
+
+**Evidence.** `phonedriver-android --lib flutter` 4 passed: a fake VM service over an in-memory stream answers as the testbed's debug build did, and the reader gives the app's widgets with their parents, texts and identifiers and leaves out a Pub cache widget between them; as the profile build did, and the answer names it; and with a wrong code, which it refuses without echoing.
+
+**Limits.** The log line is written once at the app's start, so an app started before its log was cleared or rotated gives no lines until it starts again. A debug app run with `flutter run` hands its VM service to the Dart Development Service on the host; whether the device's service still answers a second client then was not tried.

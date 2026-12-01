@@ -595,6 +595,18 @@ pub struct SnapshotParams {
     pub timeout_ms: Option<u64>,
     #[serde(default)]
     pub audit: bool,
+    /// Each element's file and line in the app's code, from a debug build (decision D332).
+    #[serde(default)]
+    pub source: bool,
+    /// The folder the command runs in, absolute: source paths are shown from it when the file is there.
+    pub folder: Option<std::path::PathBuf>,
+}
+
+/// The file and line in the app's code that made one element (`docs/protocol.md`, `where`; decision D332).
+#[derive(Debug, Deserialize)]
+pub struct WhereParams {
+    pub target: Target,
+    pub folder: Option<std::path::PathBuf>,
 }
 
 #[derive(Debug, Deserialize)]

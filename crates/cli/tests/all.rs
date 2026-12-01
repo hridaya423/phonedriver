@@ -96,6 +96,8 @@ mod setting;
 mod settle;
 #[path = "shell.rs"]
 mod shell;
+#[path = "sight.rs"]
+mod sight;
 #[path = "sources.rs"]
 mod sources;
 #[path = "start.rs"]

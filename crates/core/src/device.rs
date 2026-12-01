@@ -592,6 +592,15 @@ pub trait Device: Send + Sync {
             reason: "this device's web pages cannot be read whole; on Android, Chrome's and a debug build's can",
         })
     }
+    /// Where the app's own code made what `app` shows now, from a framework's debug build (decision D333). It is read
+    /// only when asked: an ordinary snapshot never calls it.
+    async fn sight(&self, app: &AppId) -> Result<crate::sight::Sight> {
+        let _ = app;
+        Err(Error::Unsupported {
+            op: Op::Sight,
+            reason: "this device gives no source lines; on Android, a Flutter debug build does",
+        })
+    }
     /// System settings as typed reads and writes: the index of what there is, one value, or a write (which answers
     /// with the value afterwards).
     async fn setting(&self, _op: SettingOp) -> Result<SettingReply> {

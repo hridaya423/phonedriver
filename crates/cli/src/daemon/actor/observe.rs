@@ -503,6 +503,9 @@ impl Actor {
             )
         };
         let mut text = text;
+        if p.source {
+            text.1 = Box::pin(self.sourced(&rendered, text.1, p.folder.as_deref())).await;
+        }
         if p.audit {
             text.1.push_str(&audited(&rendered));
         }

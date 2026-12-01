@@ -8,6 +8,7 @@ pub mod console;
 pub mod control;
 pub mod device;
 mod devtools;
+mod flutter;
 mod logs;
 pub mod map;
 mod network;

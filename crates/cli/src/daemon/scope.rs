@@ -395,6 +395,18 @@ impl Device for ScopedDevice {
         self.inner.page(Some(&AppId(approved))).await
     }
 
+    async fn sight(&self, app: &AppId) -> Result<phonedriver_core::sight::Sight> {
+        if !self.scope.allows(&app.0) {
+            return Err(refused(format!(
+                "reading source lines is refused: {} is outside the app scope ({}). {}",
+                app.0,
+                self.scope.list(),
+                self.lift()
+            )));
+        }
+        self.inner.sight(app).await
+    }
+
     async fn setting(&self, op: SettingOp) -> Result<SettingReply> {
         self.inner.setting(op).await
     }

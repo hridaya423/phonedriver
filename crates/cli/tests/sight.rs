@@ -1,0 +1,315 @@
+use std::path::Path;
+use std::sync::Arc;
+use std::time::Duration;
+
+use async_trait::async_trait;
+use phonedriver::daemon::rpc::RpcError;
+use phonedriver::daemon::trace::TraceOptions;
+use phonedriver::daemon::{Config, Daemon, DeviceSource, Listed};
+use phonedriver_core::device::{Capabilities, Device};
+use phonedriver_core::error::Error;
+use phonedriver_core::geometry::Scale;
+use phonedriver_core::raw::RawTree;
+use phonedriver_core::scope::AppScope;
+use phonedriver_core::sight::{Made, Sight};
+use phonedriver_core::testing::{Call, FakeDevice, FakeSight};
+use serde_json::{Value, json};
+
+const BUILT_IN: &str = "/home/someone-made-up/src/shop";
+
+struct One(Arc<FakeDevice>);
+
+#[async_trait]
+impl DeviceSource for One {
+    async fn list(&self) -> Result<Vec<Listed>, Error> {
+        Ok(vec![Listed {
+            id: "android:fake".into(),
+            model: "Fake".into(),
+            os: None,
+            tier: "fake".into(),
+            capabilities: self.0.info().capabilities,
+        }])
+    }
+    async fn connect(&self, _id: &str) -> Result<Arc<dyn Device>, Error> {
+        Ok(self.0.clone())
+    }
+}
+
+/// A Flutter screen as the testbed's debug build shows it: two buttons with semantics identifiers, an icon button
+/// with only an identifier, a note, and two rows whose "Open" buttons one line of code makes.
+fn screen(package: &str) -> RawTree {
+    let json = format!(
+        r#"{{"windows":[{{"id":1,"type":"application","package":"{package}","bounds":[0,0,360,800]}}],"nodes":[
+        {{"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"}},
+        {{"p":0,"w":1,"cls":"android.widget.Button","desc":"Elevated","id":"b1","b":[0,100,360,148],"f":"vVe","a":["tap"]}},
+        {{"p":0,"w":1,"cls":"android.widget.Button","id":"icon_star","b":[0,160,48,208],"f":"vVe","a":["tap"]}},
+        {{"p":0,"w":1,"cls":"android.view.View","desc":"Total","b":[0,220,360,240],"f":"vVe"}},
+        {{"p":0,"w":1,"cls":"android.widget.Button","desc":"Open","b":[0,300,100,348],"f":"vVe","a":["tap"]}},
+        {{"p":0,"w":1,"cls":"android.widget.Button","desc":"Open","b":[0,360,100,408],"f":"vVe","a":["tap"]}},
+        {{"p":0,"w":1,"cls":"android.widget.Button","desc":"Pay","b":[0,420,360,468],"f":"vVe","a":["tap"]}}]}}"#
+    );
+    RawTree::from_android_json(&json, Scale { density: 1.0 }).unwrap()
+}
+
+fn made(widget: &str, line: u32, parent: Option<usize>) -> Made {
+    Made {
+        widget: widget.into(),
+        file: "lib/main.dart".into(),
+        line,
+        column: 11,
+        parent,
+        ..Made::default()
+    }
+}
+
+fn sight() -> Sight {
+    let text = |line, parent, t: &str| Made {
+        text: Some(t.into()),
+        ..made("Text", line, Some(parent))
+    };
+    let sem = |id: &str| Made {
+        identifier: Some(id.into()),
+        ..made("Semantics", 105, Some(0))
+    };
+    Sight {
+        framework: "Flutter debug build".into(),
+        root: BUILT_IN.into(),
+        made: vec![
+            made("ListView", 113, None),
+            sem("b1"),
+            made("ElevatedButton", 118, Some(1)),
+            text(121, 2, "Elevated"),
+            sem("icon_star"),
+            made("IconButton", 165, Some(4)),
+            text(172, 0, "Total"),
+            made("TextButton", 340, Some(0)),
+            text(342, 7, "Open"),
+            made("TextButton", 340, Some(0)),
+            text(342, 9, "Open"),
+            text(400, 0, "Pay"),
+            text(410, 0, "Pay"),
+        ],
+    }
+}
+
+fn setup(package: &str, scope: Option<&str>) -> (Arc<Daemon>, Arc<FakeDevice>, tempfile::TempDir) {
+    let fake = Arc::new(FakeDevice::new(vec![screen(package)]).lacking(Capabilities::FRAMES));
+    let home = tempfile::tempdir().unwrap();
+    let d = Daemon::start(
+        Arc::new(One(fake.clone())),
+        Config {
+            home: home.path().to_path_buf(),
+        },
+        TraceOptions {
+            full: true,
+            screens: false,
+        },
+        Vec::new(),
+        phonedriver::daemon::policy::Policy::default(),
+        scope.map(|s| AppScope::parse(s).unwrap().unwrap()),
+    );
+    (d, fake, home)
+}
+
+async fn ok(d: &Daemon, method: &str, params: Value) -> Value {
+    d.call("default", method, params)
+        .await
+        .unwrap_or_else(|e| panic!("{method} failed: {e:?}"))
+}
+
+async fn err(d: &Daemon, method: &str, params: Value) -> RpcError {
+    d.call("default", method, params)
+        .await
+        .expect_err("expected an error")
+}
+
+fn sights(fake: &FakeDevice) -> usize {
+    fake.calls()
+        .iter()
+        .filter(|c| matches!(c, Call::Sight(_)))
+        .count()
+}
+
+fn everything_under(dir: &Path) -> String {
+    let mut all = String::new();
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            all.push_str(&everything_under(&path));
+        } else if let Ok(text) = std::fs::read_to_string(&path) {
+            all.push_str(&text);
+        }
+    }
+    all
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_snapshot_not_asked_for_sources_is_the_same_to_the_byte_and_reads_none() {
+    let (plain, plain_fake, _h1) = setup("com.example.shop", None);
+    let (sighted, sighted_fake, _h2) = setup("com.example.shop", None);
+    sighted_fake.show_sight(FakeSight::Answer(sight()));
+    let a = ok(&plain, "snapshot", json!({})).await;
+    let b = ok(&sighted, "snapshot", json!({})).await;
+    assert_eq!(a.to_string(), b.to_string());
+    assert!(!a["text"].as_str().unwrap().contains('←'));
+    assert_eq!(sights(&sighted_fake), 0);
+    assert_eq!(plain_fake.calls().len(), sighted_fake.calls().len());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_snapshot_with_sources_puts_each_placed_line_beside_its_element_and_counts_them() {
+    let (d, fake, home) = setup("com.example.shop", None);
+    fake.show_sight(FakeSight::Answer(sight()));
+    let r = ok(&d, "snapshot", json!({"source": true})).await;
+    let text = r["text"].as_str().unwrap();
+    assert!(
+        text.contains("@e1 button \"Elevated\"  ← lib/main.dart:118\n"),
+        "{text}"
+    );
+    assert!(
+        text.contains("@e2 button #icon_star  ← lib/main.dart:165\n"),
+        "{text}"
+    );
+    assert!(text.contains("\"Total\"  ← lib/main.dart:172\n"), "{text}");
+    assert!(
+        text.contains("@e4 button \"Open\"  ← lib/main.dart:342\n"),
+        "{text}"
+    );
+    assert!(
+        text.contains("@e6 button \"Pay\"\n"),
+        "two places make Pay: {text}"
+    );
+    assert!(
+        text.ends_with("\nsource: Flutter debug build, 5 of 6 elements"),
+        "{text}"
+    );
+    assert_eq!(sights(&fake), 1);
+    let on_disk = everything_under(home.path());
+    assert!(
+        on_disk.contains("lib/main.dart:118"),
+        "the trace holds the reply"
+    );
+    assert!(!on_disk.contains("someone-made-up"));
+    assert!(!text.contains("someone-made-up"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn where_names_the_file_line_and_widget_and_says_why_when_it_cannot() {
+    let (d, fake, home) = setup("com.example.shop", None);
+    fake.show_sight(FakeSight::Answer(sight()));
+    ok(&d, "snapshot", json!({})).await;
+    let r = ok(&d, "where", json!({"target": {"ref": "e1"}})).await;
+    assert_eq!(
+        r["line"],
+        "lib/main.dart:118:11  ElevatedButton (label at :121)"
+    );
+    let r = ok(&d, "where", json!({"target": {"text": "Total"}})).await;
+    assert_eq!(r["line"], "lib/main.dart:172:11  Text");
+    let e = err(&d, "where", json!({"target": {"text": "Pay"}})).await;
+    assert!(
+        e.message
+            .contains("no source line for @e6 button \"Pay\": the app's own widgets with its text were made in 2 places"),
+        "{}",
+        e.message
+    );
+    let e = err(
+        &d,
+        "where",
+        json!({"target": {"point": {"x": 5.0, "y": 5.0}}}),
+    )
+    .await;
+    assert!(e.message.contains("a point is not one"), "{}", e.message);
+    let on_disk = everything_under(home.path());
+    assert!(
+        on_disk.contains("no source line for"),
+        "the trace holds the error"
+    );
+    assert!(!on_disk.contains("someone-made-up"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_path_is_shown_from_the_folder_the_command_runs_in_when_the_file_is_there() {
+    let (d, fake, _home) = setup("com.example.shop", None);
+    let work = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(work.path().join("apps/shop/lib")).unwrap();
+    std::fs::write(work.path().join("apps/shop/lib/main.dart"), "").unwrap();
+    let mut s = sight();
+    s.root = format!(
+        "{}/apps/shop",
+        work.path().to_string_lossy().replace('\\', "/")
+    );
+    fake.show_sight(FakeSight::Answer(s));
+    let r = ok(
+        &d,
+        "snapshot",
+        json!({"source": true, "folder": work.path()}),
+    )
+    .await;
+    let text = r["text"].as_str().unwrap();
+    assert!(text.contains("← apps/shop/lib/main.dart:118\n"), "{text}");
+    let r = ok(
+        &d,
+        "where",
+        json!({"target": {"id": "icon_star"}, "folder": work.path()}),
+    )
+    .await;
+    assert_eq!(r["line"], "apps/shop/lib/main.dart:165:11  IconButton");
+    let r = ok(&d, "where", json!({"target": {"id": "icon_star"}})).await;
+    assert_eq!(r["line"], "lib/main.dart:165:11  IconButton");
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_app_without_sources_gives_an_ordinary_snapshot_with_one_line_and_where_names_the_id() {
+    let (d, fake, _home) = setup("com.example.shop", None);
+    let plain = ok(&d, "snapshot", json!({})).await;
+    let r = ok(&d, "snapshot", json!({"source": true})).await;
+    let text = r["text"].as_str().unwrap();
+    assert_eq!(
+        text,
+        format!(
+            "{}\nsource: none: com.example.shop gives no source lines: its log has no Dart VM service",
+            plain["text"].as_str().unwrap()
+        )
+    );
+    let e = err(&d, "where", json!({"target": {"id": "icon_star"}})).await;
+    assert_eq!(
+        e.message,
+        "no source line for @e2 button #icon_star: com.example.shop gives no source lines: its log has no Dart VM service; search the project for its id `icon_star`"
+    );
+    assert_eq!(sights(&fake), 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_source_read_that_never_answers_ends_in_its_own_time_and_the_snapshot_comes_back() {
+    let (d, fake, _home) = setup("com.example.shop", None);
+    fake.show_sight(FakeSight::Hang);
+    let started = tokio::time::Instant::now();
+    let r = ok(&d, "snapshot", json!({"source": true})).await;
+    let text = r["text"].as_str().unwrap();
+    assert!(text.contains("@e1 button \"Elevated\"\n"), "{text}");
+    assert!(
+        text.ends_with("\nsource: none: com.example.shop did not give its source lines within 5 s"),
+        "{text}"
+    );
+    assert!(
+        started.elapsed() < Duration::from_secs(7),
+        "{:?}",
+        started.elapsed()
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_session_held_to_one_app_reads_no_other_apps_sources() {
+    let (d, fake, _home) = setup("com.other", Some("com.example.shop"));
+    fake.show_sight(FakeSight::Answer(sight()));
+    let r = ok(&d, "snapshot", json!({"source": true})).await;
+    let text = r["text"].as_str().unwrap();
+    assert!(
+        text.contains(
+            "source: none: reading source lines is refused: com.other is outside the app scope"
+        ),
+        "{text}"
+    );
+    assert!(!text.contains('←'), "{text}");
+    assert_eq!(sights(&fake), 0);
+}

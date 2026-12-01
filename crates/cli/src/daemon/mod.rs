@@ -645,7 +645,7 @@ impl Daemon {
                 Ok(json!({"same": last.as_deref() == Some(line.as_str())}))
             }
             "release" | "snapshot" | "screenshot" | "act" | "wait" | "check" | "batch" | "find"
-            | "apps" | "app" | "clipboard" | "health" | "shell" | "setting" | "logs"
+            | "where" | "apps" | "app" | "clipboard" | "health" | "shell" | "setting" | "logs"
             | "network" | "notifications" | "page" | "record" | "journal" | "build" | "files"
             | "checkpoint" | "teach" => {
                 let common: Common = serde_json::from_value(if params.is_null() {
@@ -669,6 +669,7 @@ impl Daemon {
                     "snapshot" => Call::Snapshot(rpc::params(params)?),
                     "screenshot" => Call::Screenshot(rpc::params(params)?),
                     "find" => Call::Find(rpc::params(params)?),
+                    "where" => Call::Where(rpc::params(params)?),
                     "apps" => Call::Apps,
                     "app" => Call::App(rpc::params(params)?),
                     "health" => Call::Health,
