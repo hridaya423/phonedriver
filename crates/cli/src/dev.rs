@@ -507,11 +507,18 @@ impl Dev {
             ),
         }
         if let Some(mut before) = baseline {
+            // The artifact is what the build is for: its own change during a build is not a person's save.
             // Decision D311: a file saved while a round runs starts one more round when it ends. A file that changed
             // during the build in two rounds running, and at no other time, is the build's own and no longer starts
             // one; a change to it while no build runs is a person's again. A listing that fails keeps the last good
             // one: an empty one would make every file look changed.
-            let (mut own, mut wrote, mut in_a_row) = (BTreeSet::new(), BTreeSet::new(), 0);
+            let mut own = BTreeSet::new();
+            if let Ok(inside) =
+                artifact.strip_prefix(std::path::absolute(&folder).unwrap_or_default())
+            {
+                own.insert(inside.to_string_lossy().replace('\\', "/"));
+            }
+            let (mut wrote, mut in_a_row) = (BTreeSet::new(), 0);
             loop {
                 let (round, built) = on.built(&self.build, &folder, true).await?;
                 let built = built.unwrap_or_else(|| before.clone());

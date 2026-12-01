@@ -855,6 +855,38 @@ async fn dev_with_a_build_that_writes_an_untracked_file_stops_after_one_more_rou
     a_build_that_writes_a_listed_file_stops(false).await;
 }
 
+/// The artifact is what the build is for, so a build that writes it into the folder `dev` watches is not a person's
+/// save: one round at the start, not two.
+#[tokio::test(flavor = "multi_thread")]
+async fn dev_with_a_build_that_writes_the_artifact_into_the_watched_folder_builds_once() {
+    let shop = shop();
+    let (home, socket) = served(shop.fake.clone()).await;
+    let folder = project();
+    let at = folder.path().to_path_buf();
+    std::fs::remove_file(at.join("app.apk")).unwrap();
+    let script = held_build_script(&at);
+    std::fs::write(
+        at.join(".gitignore"),
+        "seen.txt\nbuilding\nhold\nhid\ngit-away\n",
+    )
+    .unwrap();
+    let dev = dev_building(&at, &home, &socket, &script, &[]);
+    let mut seen = Vec::new();
+    tokio::task::block_in_place(|| {
+        dev.rounds(&mut seen, 1);
+        dev.quiet(&mut seen, Duration::from_secs(5));
+    });
+    assert_eq!(rounds(&seen), 1, "{seen:#?}");
+    assert_eq!(installs(&shop.fake), 1);
+    std::fs::write(at.join("src/version.txt"), "2").unwrap();
+    tokio::task::block_in_place(|| {
+        dev.rounds(&mut seen, 2);
+        dev.quiet(&mut seen, Duration::from_secs(5));
+    });
+    assert_eq!(rounds(&seen), 2, "{seen:#?}");
+    assert_eq!(installs(&shop.fake), 2);
+}
+
 /// A save made while a build fails starts the next round too.
 #[tokio::test(flavor = "multi_thread")]
 async fn dev_builds_a_file_saved_while_a_failing_build_ran() {
