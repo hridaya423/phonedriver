@@ -217,6 +217,7 @@ pub enum Call {
     Network,
     Page(PageParams),
     Record(RecordParams),
+    Demo(crate::wire::DemoParams),
     Journal(JournalParams),
     Build(BuildParams),
     /// What `doctor` needs: the device answers a tree read, and a frame arrives.
@@ -341,6 +342,7 @@ pub fn spawn(
         secrets,
         ledger,
         settings_store: None,
+        dressed_here: false,
         scope,
         notices,
         teaching: None,
@@ -567,6 +569,8 @@ struct Actor {
     /// The name of this device's record of changed settings, once a call has needed it; a release reads the
     /// record after the connection is gone.
     settings_store: Option<String>,
+    /// Whether this daemon dressed the screen with `demo on`; a dressing it did not make was left by an earlier one.
+    dressed_here: bool,
     scope: Option<Arc<AppScope>>,
     notices: Arc<super::notify::Desk>,
     teaching: Option<teach::Teaching>,
@@ -584,6 +588,7 @@ macro_rules! own_app_hint {
 mod act;
 mod approval;
 mod checkpoint;
+pub mod demo;
 mod look;
 mod observe;
 mod ops;
@@ -1366,6 +1371,7 @@ impl Actor {
             }
             Call::Page(p) => self.page(p).await?,
             Call::Record(p) => self.record(p).await?,
+            Call::Demo(p) => Box::pin(self.demo(p)).await?,
             Call::Health => self.health().await?,
             Call::Release
             | Call::Forget

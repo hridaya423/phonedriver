@@ -603,6 +603,10 @@ pub(crate) enum Verb {
     Save {
         /// Where to write the steps, one JSON object a line.
         file: PathBuf,
+        /// Save the steps of two or more devices as one scene, in the order they were done, each step naming who
+        /// did it: `--as alice=emulator-5554 --as bob=emulator-5558`. Experimental.
+        #[arg(long = "as", value_name = "NAME=DEVICE", value_parser = crate::scene::parse_person)]
+        people: Vec<(String, String)>,
     },
     /// Run a steps file from `save`, in order, with no model. It stops at the first step that fails, or that
     /// changes nothing where it changed the screen when saved, prints the screen and says how to go on.
@@ -627,6 +631,10 @@ pub(crate) enum Verb {
         /// Stop after this step: an approval given for one step covers that step alone.
         #[arg(skip)]
         until: Option<usize>,
+        /// The device of each person a scene's steps name, such as `--as alice=emulator-5554`; repeat it for each.
+        /// Experimental.
+        #[arg(long = "as", value_name = "NAME=DEVICE", value_parser = crate::scene::parse_person)]
+        people: Vec<(String, String)>,
     },
     /// Watch a built app and land back on the screen being worked on after each build: once the file stops
     /// changing, install it, start it, go down the saved path to that screen (`paths/<app id>/<NAME>.steps`, as
@@ -674,6 +682,14 @@ pub(crate) enum Verb {
         /// With `start`: write the video to this path on the daemon's machine instead of under its `tmp` folder.
         #[arg(short, long)]
         output: Option<PathBuf>,
+    },
+    /// Experimental. Dress the status bar for a recording (Android and the iOS Simulator): `demo on` shows 9:41, a full
+    /// battery and full signal, and no notification icons; `demo off` puts back each value it changed; `demo` alone
+    /// says which it is.
+    Demo {
+        /// `on` or `off`; without it, say whether the status bar is dressed.
+        #[arg(value_parser = ["on", "off"])]
+        action: Option<String>,
     },
     /// Print the last log lines of the app in front, or of the named app, and its last crash (Android).
     Logs {
@@ -1440,6 +1456,7 @@ pub(crate) async fn execute_with(
                 vars,
                 any_build: false,
                 until: None,
+                people: Vec::new(),
             };
             return Box::pin(execute_with(client, down, None, g)).await;
         }
@@ -1726,7 +1743,10 @@ pub(crate) async fn execute_with(
             let r = client.call("shell", with(p)).await?;
             show_shell(&r, g.json)
         }
-        Verb::Save { file } => {
+        Verb::Save { file, people } if !people.is_empty() => {
+            save_scene(client, &with, &file, &people, g).await
+        }
+        Verb::Save { file, .. } => {
             let cannot =
                 |e: std::io::Error| Failure::Local(format!("cannot write {}: {e}", file.display()));
             let r = client.call("journal", with(json!({"keep": true}))).await?;
@@ -1779,8 +1799,18 @@ pub(crate) async fn execute_with(
             vars,
             any_build,
             until,
+            people,
         } => {
+            if !people.is_empty()
+                && g.device.is_some()
+                && std::env::var("PHONEDRIVER_DEVICE").ok() != g.device
+            {
+                return Err(Failure::Local(
+                    "`--as` gives each person of the scene a device: leave out `--device`".into(),
+                ));
+            }
             let mut run = Replay::read(&steps_file(&file), from, vars)?;
+            run.people = people;
             run.screens = screens;
             run.any_build = any_build;
             run.until = until;
@@ -1805,6 +1835,15 @@ pub(crate) async fn execute_with(
                 return Ok(r.to_string());
             }
             Ok(show_record(&r))
+        }
+        Verb::Demo { action } => {
+            let r = client
+                .call("demo", with(json!({ "action": action })))
+                .await?;
+            if g.json {
+                return Ok(r.to_string());
+            }
+            Ok(r["line"].as_str().unwrap_or_default().to_string())
         }
         Verb::Logs {
             app,
@@ -3337,6 +3376,91 @@ pub(crate) fn name_secrets(steps: &mut [Value]) {
     }
 }
 
+/// `save --as`: the steps each person's device kept since its last save, as one scene in the order they were done
+/// (decision D341).
+async fn save_scene(
+    client: &mut Client,
+    with: &(dyn Fn(Value) -> Value + Sync),
+    file: &std::path::Path,
+    people: &[(String, String)],
+    g: &Globals,
+) -> Result<String, Failure> {
+    let shown = file.display().to_string();
+    if people.len() < 2 {
+        return Err(Failure::Local(
+            "`save --as` saves a scene of two or more devices; save one device's steps with `--device`".into(),
+        ));
+    }
+    if paths::named(file).is_some() {
+        return Err(Failure::Local(format!(
+            "a scene is not a path of one app: save it outside {}/",
+            paths::DIR
+        )));
+    }
+    let names: Vec<String> = people.iter().map(|(n, _)| n.clone()).collect();
+    let Some(cast) = crate::scene::bind(&shown, &names, people, client, with).await? else {
+        unreachable!("bind answers None only with no names and no people")
+    };
+    let mut kept = Vec::new();
+    let mut over = false;
+    for (name, _) in people {
+        let mut params = with(json!({"keep": true}));
+        params["device"] = cast.of(name);
+        let r = client.call("journal", params).await?;
+        over |= r["over"] == true;
+        let steps = r["steps"].as_array().cloned().unwrap_or_default();
+        let order = r["order"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_u64)
+            .collect();
+        kept.push((name.clone(), steps, order));
+    }
+    let counts: Vec<(String, usize)> = kept.iter().map(|(n, s, _)| (n.clone(), s.len())).collect();
+    let mut steps = crate::scene::merged(kept);
+    name_secrets(&mut steps);
+    let held = client.call("expect", json!({})).await?;
+    keep_orders(&mut steps, &held["orders"], &g.expect).map_err(Failure::Local)?;
+    if !steps.is_empty() {
+        store_steps(file, &steps)
+            .map_err(|e| Failure::Local(format!("cannot write {shown}: {e}")))?;
+        for (name, n) in counts.iter().filter(|(_, n)| *n > 0) {
+            let mut params = with(json!({"drop": n}));
+            params["device"] = cast.of(name);
+            client.call("journal", params).await?;
+        }
+    }
+    if g.json {
+        return Ok(json!({"path": file, "steps": steps.len(), "over": over}).to_string());
+    }
+    let mut out = show_saved(&shown, &steps, over);
+    if steps.is_empty() {
+        return Ok(out);
+    }
+    let idle: Vec<&str> = counts
+        .iter()
+        .filter(|(_, n)| *n == 0)
+        .map(|(name, _)| name.as_str())
+        .collect();
+    let bound: Vec<(String, String)> = people
+        .iter()
+        .filter(|(name, _)| !idle.contains(&name.as_str()))
+        .cloned()
+        .collect();
+    if !idle.is_empty() {
+        out.push_str(&format!(
+            "\n{} did nothing since the last save, so the scene has no step for them",
+            idle.join(" and ")
+        ));
+    }
+    out.push_str(&format!(
+        "\nreplay the scene with `phonedriver replay {shown}{}`",
+        crate::scene::flags(&bound)
+    ));
+    Ok(out)
+}
+
 /// `save`: the steps that went into the file, one line each, and how many of them a replay cannot be sure of.
 pub(crate) fn show_saved(path: &str, steps: &[Value], over: bool) -> String {
     if steps.is_empty() {
@@ -3521,6 +3645,10 @@ pub(crate) struct Replay {
     pub stop_at_crash: bool,
     /// The last step to run, when not the file's last.
     pub until: Option<usize>,
+    /// The people the steps name, when the file is a scene (decision D340).
+    pub names: Vec<String>,
+    /// The device given to each of them.
+    pub people: Vec<(String, String)>,
 }
 
 /// The screen after a replayed step against the screenshot kept for it.
@@ -3540,20 +3668,26 @@ impl Replay {
     ) -> Result<Replay, Failure> {
         let text = std::fs::read_to_string(file)
             .map_err(|e| Failure::Local(format!("cannot read {}: {e}", file.display())))?;
-        let steps = text
+        let (lines, steps): (Vec<usize>, Vec<Value>) = text
             .lines()
             .enumerate()
             .filter(|(_, l)| !l.trim().is_empty())
             .map(|(i, l)| {
-                serde_json::from_str::<Value>(l).map_err(|e| {
-                    Failure::Local(format!(
-                        "line {} of {} is not a step: {e}",
-                        i + 1,
-                        file.display()
-                    ))
-                })
+                serde_json::from_str::<Value>(l)
+                    .map(|step| (i + 1, step))
+                    .map_err(|e| {
+                        Failure::Local(format!(
+                            "line {} of {} is not a step: {e}",
+                            i + 1,
+                            file.display()
+                        ))
+                    })
             })
-            .collect::<Result<Vec<_>, _>>()?;
+            .collect::<Result<Vec<_>, _>>()?
+            .into_iter()
+            .unzip();
+        let names = crate::scene::names(&file.display().to_string(), &steps, &lines)
+            .map_err(Failure::Local)?;
         let mut values: std::collections::BTreeMap<String, String> = vars.into_iter().collect();
         if values.contains_key(variables::RUN) {
             return Err(Failure::Local(format!(
@@ -3575,11 +3709,20 @@ impl Replay {
             run: used.contains(variables::RUN).then_some(id),
             stop_at_crash: false,
             until: None,
+            names,
+            people: Vec::new(),
         })
     }
 
     /// What a step does, in words that do not depend on the refs of the run it was saved from.
     pub(crate) fn describe(step: &Value) -> String {
+        if let Some(who) = step[crate::scene::WHO].as_str() {
+            let mut own = step.clone();
+            if let Some(fields) = own.as_object_mut() {
+                fields.remove(crate::scene::WHO);
+            }
+            return format!("{who}: {}", Replay::describe(&own));
+        }
         if let Some(what) = step["manual"].as_str() {
             return what.to_string();
         }
@@ -3753,7 +3896,7 @@ impl Replay {
     async fn same_builds(
         &self,
         client: &mut Client,
-        with: &(dyn Fn(Value) -> Value + Sync),
+        with: &(dyn Fn(&Value, Value) -> Value + Sync),
     ) -> Result<(), Failure> {
         let mut checked = std::collections::BTreeSet::new();
         for step in &self.steps[self.from - 1..] {
@@ -3763,15 +3906,20 @@ impl Replay {
             ) else {
                 continue;
             };
-            if !checked.insert(app) {
+            let params = with(step, json!({"app": app}));
+            if !checked.insert((params["device"].to_string(), app)) {
                 continue;
             }
-            let now = client.call("build", with(json!({"app": app}))).await?;
+            let now = client.call("build", params).await?;
             let Some(now) = now["build"].as_str().filter(|b| *b != saved) else {
                 continue;
             };
+            let whose = step[crate::scene::WHO]
+                .as_str()
+                .map(|who| format!(" on {who}'s device"))
+                .unwrap_or_default();
             let Failure::Rpc(mut error) = refused(&format!(
-                "{} was saved on {app} {saved}, and {now} is installed: its screens may differ",
+                "{} was saved on {app} {saved}, and {now} is installed{whose}: its screens may differ",
                 self.file
             )) else {
                 unreachable!()
@@ -3803,14 +3951,35 @@ impl Replay {
                 self.from
             )));
         }
-        let device = client.call("device", with(json!({}))).await?["device"].take();
-        let named = |mut params: Value| {
-            params["device"] = device.clone();
+        let cast = crate::scene::bind(&self.file, &self.names, &self.people, client, with).await?;
+        let device = match &cast {
+            Some(_) => Value::Null,
+            None => client.call("device", with(json!({}))).await?["device"].take(),
+        };
+        let on = |step: &Value, mut params: Value| {
+            params["device"] = cast
+                .as_ref()
+                .map_or_else(|| device.clone(), |c| c.device(step));
             params
         };
-        let (act, with) = (&|action| named(act(action)), &|params| named(with(params)));
+        let last = self.until.map_or(total, |u| u.clamp(self.from, total));
+        if cast.is_some() {
+            for (i, step) in self.steps.iter().enumerate().take(last).skip(self.from - 1) {
+                if let Err(why) = with_secret(&step["params"]["action"]) {
+                    return Err(refused(&format!(
+                        "no step ran: step {} of {total} ({}) needs a secret, and {}",
+                        i + 1,
+                        Replay::describe(step),
+                        why.message()
+                    )));
+                }
+            }
+        }
         if !self.any_build {
-            self.same_builds(client, with).await?;
+            self.same_builds(client, &|step: &Value, params: Value| {
+                on(step, with(params))
+            })
+            .await?;
         }
         let started = std::time::Instant::now();
         let any_field = std::env::var(variables::SECRET_ANY_FIELD).is_ok_and(|v| v == "1");
@@ -3818,8 +3987,10 @@ impl Replay {
         let mut done = Vec::new();
         let mut last_act = None;
         let (mut kept, mut same) = (0u64, 0u64);
-        let last = self.until.map_or(total, |u| u.clamp(self.from, total));
         for (i, step) in self.steps.iter().enumerate().take(last).skip(self.from - 1) {
+            let (act, with) = (&|action| on(step, act(action)), &|params| {
+                on(step, with(params))
+            });
             let mut hint = None;
             crate::client::doing(format!("step {} of {total}", i + 1));
             let outcome = match (step["manual"].as_str(), step["method"].as_str()) {
@@ -3828,11 +3999,15 @@ impl Replay {
                     Ok((action, secret)) => {
                         let field_only = (!secret.is_empty()).then_some(!any_field);
                         typed.extend(secret);
-                        let next = self
-                            .screens
-                            .is_none()
-                            .then(|| touched_next(self.steps.get(i + 1)))
-                            .flatten();
+                        let next =
+                            self.screens
+                                .is_none()
+                                .then(|| {
+                                    touched_next(self.steps.get(i + 1).filter(|n| {
+                                        n[crate::scene::WHO] == step[crate::scene::WHO]
+                                    }))
+                                })
+                                .flatten();
                         Replay::act(
                             client,
                             act,
@@ -3914,8 +4089,9 @@ impl Replay {
             let mut line = match outcome {
                 Ok(r) => {
                     let line = format!(
-                        "{}. {}{}",
+                        "{}. {}{}{}",
                         i + 1,
+                        cast.as_ref().map(|c| c.who(step)).unwrap_or_default(),
                         r["summary"]
                             .as_str()
                             .map_or_else(|| Replay::describe(step), str::to_string),
@@ -3956,6 +4132,11 @@ impl Replay {
             }
             done.push(line);
         }
+        let with = &|params| on(&self.steps[last - 1], with(params));
+        let devices = cast
+            .as_ref()
+            .map(|c| format!(" on {} devices", c.count()))
+            .unwrap_or_default();
         let ran = done.len() as u64;
         let verified = self.steps[self.from - 1..last]
             .iter()
@@ -4012,6 +4193,9 @@ impl Replay {
             if self.screens.is_some() {
                 out["screens"] = json!({"same": same, "kept": kept});
             }
+            if let Some(c) = &cast {
+                out["devices"] = json!(c.count());
+            }
             return Ok(out.to_string());
         }
         let run = self
@@ -4035,13 +4219,13 @@ impl Replay {
                 format!("arrived at {text:?}")
             };
             return Ok(format!(
-                "{landed} · {} in {:.1} s{checked}{run}\n{screen}",
+                "{landed} · {}{devices} in {:.1} s{checked}{run}\n{screen}",
                 plural(ran, "step"),
                 ms as f64 / 1000.0
             ));
         }
         let mut out = format!(
-            "replayed {} in {:.1} s{checked}{run}\n{}",
+            "replayed {}{devices} in {:.1} s{checked}{run}\n{}",
             plural(ran, "step"),
             ms as f64 / 1000.0,
             done.join("\n")
@@ -4062,7 +4246,10 @@ impl Replay {
             });
         }
         if let Some(screen) = screen_now(client, with).await {
-            out.push_str("\nscreen now:\n");
+            match self.steps[last - 1][crate::scene::WHO].as_str() {
+                Some(who) => out.push_str(&format!("\nscreen now ({who}):\n")),
+                None => out.push_str("\nscreen now:\n"),
+            }
             out.push_str(&screen);
         }
         Ok(out)
@@ -4092,12 +4279,25 @@ impl Replay {
             },
         };
         let landmark = paths::arrival(&self.steps[n - 1]);
+        let device = self.steps[n - 1][crate::scene::WHO].as_str().map(|who| {
+            (
+                who,
+                with(json!({}))["device"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_string(),
+            )
+        });
+        let on = device
+            .as_ref()
+            .map(|(_, d)| format!(" on {d}"))
+            .unwrap_or_default();
         let mut text = match landmark {
             Some(mark) => format!(
-                "the path did not arrive at {mark:?}: step {n} of {total} ({step}) failed: {}",
+                "the path did not arrive at {mark:?}: step {n} of {total} ({step}) failed{on}: {}",
                 error.message
             ),
-            None => format!("step {n} of {total} ({step}) failed: {}", error.message),
+            None => format!("step {n} of {total} ({step}) failed{on}: {}", error.message),
         };
         for line in done {
             text.push('\n');
@@ -4112,7 +4312,21 @@ impl Replay {
             .filter(|_| about_the_device(error.code))
             .map(str::to_string);
         let hint = hint.or(own).unwrap_or_else(|| {
-            if landmark.is_some() {
+            if let Some((who, d)) = &device {
+                let rest = if n < total {
+                    format!(
+                        ", then replay the scene from step {} for the {} left: `phonedriver replay {}{} --from {}`",
+                        n + 1,
+                        plural((total - n) as u64, "step"),
+                        self.file,
+                        crate::scene::flags(&self.people),
+                        n + 1
+                    )
+                } else {
+                    "; it is the last one".into()
+                };
+                format!("Do step {n} yourself as {who} on {d}{rest}.")
+            } else if landmark.is_some() {
                 format!(
                     "Every step before it ran, and nothing was tapped after it. Go on from the screen above; if the app changed, save the path again, or edit the last line of {} to what the screen shows now.",
                     self.file

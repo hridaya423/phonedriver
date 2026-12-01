@@ -56,9 +56,14 @@ impl OnScreen {
 /// A session keeps this many steps and says so when more were done: a run that long is not one to replay blind.
 pub const MAX: usize = 500;
 
+static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 #[derive(Default)]
 pub struct Journal {
     steps: Vec<Value>,
+    /// Where each kept step falls among the steps every journal of this daemon kept, so `save --as` writes the steps
+    /// of two devices in the order they were done (decision D341). An order, not a time, and never written to a file.
+    order: Vec<u64>,
     over: bool,
     /// The elements of the screen the last action was aimed at, which the landmark of a saved path must not be
     /// found on (decision D263).
@@ -72,6 +77,8 @@ impl Journal {
         self.fresh.push(step.clone());
         if self.steps.len() < MAX {
             self.steps.push(step);
+            self.order
+                .push(NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
         } else {
             self.over = true;
         }
@@ -87,7 +94,7 @@ impl Journal {
 
     /// The steps so far, whether more were done than are kept, and `before`. The journal starts again empty.
     pub fn take(&mut self) -> Value {
-        let mut taken = json!({"steps": std::mem::take(&mut self.steps), "over": std::mem::take(&mut self.over)});
+        let mut taken = json!({"steps": std::mem::take(&mut self.steps), "order": std::mem::take(&mut self.order), "over": std::mem::take(&mut self.over)});
         if let Some(before) = self.before.take() {
             taken["before"] = before;
         }
@@ -96,7 +103,7 @@ impl Journal {
 
     /// The same as `take`, leaving the steps in the journal.
     pub fn peek(&self) -> Value {
-        let mut peeked = json!({"steps": self.steps, "over": self.over});
+        let mut peeked = json!({"steps": self.steps, "order": self.order, "over": self.over});
         if let Some(before) = &self.before {
             peeked["before"] = before.clone();
         }
@@ -111,6 +118,7 @@ impl Journal {
     /// Removes the first `n` steps, the ones a client has stored after a `peek`.
     pub fn drop_first(&mut self, n: usize) {
         self.steps.drain(..n.min(self.steps.len()));
+        self.order.drain(..n.min(self.order.len()));
         self.over = false;
     }
 }

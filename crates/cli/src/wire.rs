@@ -701,6 +701,20 @@ pub struct PageParams {
     pub all: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DemoAction {
+    On,
+    Off,
+}
+
+/// A clean screen for a recording (decision D315): `on` dresses the status bar, `off` puts back what it changed,
+/// neither says which it is.
+#[derive(Debug, Deserialize)]
+pub struct DemoParams {
+    pub action: Option<DemoAction>,
+}
+
 /// A system setting by key (`docs/protocol.md`, `setting`): `find` searches (`a|b` for several searches), `key`
 /// reads, `key` with `value` writes, `values` writes several, `open` shows the settings screen with that key,
 /// `restore` puts back what the writes replaced.

@@ -251,6 +251,7 @@ pub async fn checks(home: &Path, only: Option<&str>, all_devices: bool) -> Vec<C
     let mut checks = Vec::new();
     checks.extend(ios(home, only, scope).await);
     checks.extend(physical(home, only, scope).await);
+    checks.extend(demo_left_on(home, only));
     checks.extend(socket_permissions(&socket::socket_path()));
     if let Some(why) = &scope.daemon {
         checks.push(Check::bad(
@@ -275,6 +276,43 @@ pub async fn checks(home: &Path, only: Option<&str>, all_devices: bool) -> Vec<C
         ));
     }
     checks
+}
+
+/// A status bar `demo on` dressed and nothing has put back (decision D315): the record outlives the daemon that wrote
+/// it, so a daemon that was stopped or killed left the device dressed.
+fn demo_left_on(home: &Path, only: Option<&str>) -> Vec<Check> {
+    crate::daemon::dressing::all(home)
+        .into_iter()
+        .filter_map(|(name, held)| match held {
+            Ok(d) => wants(only, &d.device).then(|| {
+                Check::bad(
+                    Status::Warn,
+                    format!("demo {}", d.device),
+                    format!(
+                        "demo dressing is still on from {}",
+                        crate::daemon::actor::demo::when(d.on_at_ms)
+                    ),
+                    format!(
+                        "Run `phonedriver --device {} demo off` to put back what it changed.",
+                        d.device
+                    ),
+                )
+            }),
+            Err(e) => only.is_none().then(|| {
+                Check::bad(
+                    Status::Warn,
+                    format!("demo {name}"),
+                    format!("a demo record phonedriver cannot read: {e}"),
+                    format!(
+                        "Fix or delete {}.",
+                        home.join("demo-before")
+                            .join(format!("{name}.json"))
+                            .display()
+                    ),
+                )
+            }),
+        })
+        .collect()
 }
 
 /// The machine's own tools, before any device: the adb server and, on a Mac, Xcode.
@@ -1451,6 +1489,33 @@ pub fn ios_setup(home: &Path, download_ddi: bool, ddi: Option<&Path>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_dressing_no_daemon_put_back_is_named_for_its_device() {
+        let home = tempfile::tempdir().unwrap();
+        let kept = crate::daemon::dressing::Dressing {
+            device: "sim:ABCD".into(),
+            on_at_ms: 0,
+            was: Vec::new(),
+        };
+        crate::daemon::dressing::write(home.path(), "sim:ABCD", Some(&kept)).unwrap();
+        let named = demo_left_on(home.path(), Some("ABCD"));
+        assert_eq!(named.len(), 1, "{named:?}");
+        assert!(
+            named[0]
+                .detail
+                .starts_with("demo dressing is still on from"),
+            "{named:?}"
+        );
+        assert!(
+            named[0]
+                .fix
+                .as_deref()
+                .unwrap()
+                .contains("--device sim:ABCD demo off")
+        );
+        assert!(demo_left_on(home.path(), Some("other")).is_empty());
+    }
 
     fn walk(front: &str, home: &str, swiped: &str, back: &str) -> Walk {
         Walk {

@@ -6,6 +6,7 @@ pub mod appdata;
 pub mod avd;
 pub mod console;
 pub mod control;
+mod demo;
 pub mod device;
 mod devtools;
 mod logs;

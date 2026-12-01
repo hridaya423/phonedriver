@@ -654,6 +654,16 @@ async fn recording_and_saving_the_raw_tree_are_refused() {
     assert_eq!(e.code, -32025, "{e:?}");
 }
 
+/// A dressed status bar is the whole device's, as a video is (decision D317).
+#[tokio::test(start_paused = true)]
+async fn dressing_the_status_bar_is_refused() {
+    let (d, fake, _home) = setup(vec![mine(&["Save"])]);
+    fake.with_demo(&[("global/sysui_demo_allowed", None)]);
+    let e = err(&d, "demo", json!({"action": "on"})).await;
+    assert_eq!(e.code, -32025, "{e:?}");
+    assert!(!fake.calls().iter().any(|c| matches!(c, Call::Demo(_))));
+}
+
 #[tokio::test(start_paused = true)]
 async fn the_networks_name_an_app_outside_the_scope_only_as_one() {
     use phonedriver_core::network::{NetworkLink, NetworkView};

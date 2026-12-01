@@ -245,6 +245,7 @@ pub struct VideoStream {
     tap: Arc<Mutex<Tap>>,
     clock: watch::Sender<Option<ClockSample>>,
     replies: Arc<Mutex<VecDeque<ClockSample>>>,
+    showing: watch::Receiver<Option<(u32, u32)>>,
 }
 
 impl VideoStream {
@@ -291,21 +292,27 @@ impl VideoStream {
 
         let tap = Arc::new(Mutex::new(Tap::default()));
         let reader_tap = tap.clone();
+        let (shown, showing) = watch::channel(None);
         let reader = tokio::spawn(async move {
             let lock = || reader_tap.lock().unwrap_or_else(|e| e.into_inner());
-            let Ok(header) = h264::read_header(&mut reader).await else {
+            let Ok(mut header) = h264::read_header(&mut reader).await else {
                 return;
             };
             lock().header = Some(header);
             while let Ok(packet) = h264::read_packet(&mut reader).await {
                 let item = match packet {
                     WirePacket::Access(unit) => {
+                        if !unit.config && shown.borrow().is_none() {
+                            shown.send_replace(Some((header.width, header.height)));
+                        }
                         let unit = Arc::new(unit);
                         lock().unit(&unit);
                         Item::Unit(unit)
                     }
                     WirePacket::Barrier(id) => Item::Barrier(id),
-                    WirePacket::Reconfigure(header) => {
+                    WirePacket::Reconfigure(next) => {
+                        header = next;
+                        shown.send_replace(None);
                         let mut tap = lock();
                         tap.end(Some("the screen changed size or turned"));
                         tap.header = Some(header);
@@ -330,7 +337,18 @@ impl VideoStream {
             tap,
             clock,
             replies,
+            showing,
         }
+    }
+
+    /// Waits until the stream's header says `width` by `height` and a picture under it has come, so a recording
+    /// started from here is that size from its first frame. False when the stream ended first.
+    pub async fn showing(&self, width: u32, height: u32) -> bool {
+        self.showing
+            .clone()
+            .wait_for(|s| *s == Some((width, height)))
+            .await
+            .is_ok()
     }
 
     fn tap(&self) -> std::sync::MutexGuard<'_, Tap> {

@@ -181,11 +181,17 @@ fn within_is_one_name_and_in_still_works() {
         text.contains("--within") && !text.contains("--in "),
         "{text}"
     );
-    let mut c = phonedriver(&home);
-    c.args(["scroll", "down", "--in", "@e1", "--device", "nope"]);
-    let out = c.assert().failure();
-    let stderr = String::from_utf8(out.get_output().stderr.clone()).unwrap();
-    assert_ne!(out.get_output().status.code(), Some(2), "{stderr}");
+    let out = phonedriver(&home)
+        .args(["scroll", "down", "--in", "@e1", "--device", "nope"])
+        .output()
+        .unwrap();
+    phonedriver(&home)
+        .args(["daemon", "stop"])
+        .assert()
+        .success();
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    assert!(!out.status.success(), "{stderr}");
+    assert_ne!(out.status.code(), Some(2), "{stderr}");
     assert!(!stderr.contains("unexpected argument"), "{stderr}");
 }
 

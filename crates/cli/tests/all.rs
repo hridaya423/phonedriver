@@ -16,6 +16,8 @@ mod coverage;
 mod daemon;
 #[path = "deadtaps.rs"]
 mod deadtaps;
+#[path = "demo.rs"]
+mod demo;
 #[path = "dev.rs"]
 mod dev;
 #[path = "device_choice.rs"]
@@ -86,6 +88,8 @@ mod replay;
 mod requests;
 #[path = "support/rig.rs"]
 mod rig;
+#[path = "scenes.rs"]
+mod scenes;
 #[path = "secret_property.rs"]
 mod secret_property;
 #[path = "set.rs"]
