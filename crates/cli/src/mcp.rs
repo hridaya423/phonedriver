@@ -2403,6 +2403,8 @@ impl Mcp {
                 any_build: a.any_build.unwrap_or(false),
                 until: None,
                 keep_going: false,
+                heal: false,
+                write: false,
                 people,
             }
         };

@@ -208,6 +208,7 @@ pub enum Call {
     Wait(WaitParams),
     Check(CheckParams),
     Assert(crate::wire::AssertParams),
+    Heal(crate::wire::HealParams),
     Notifications(NotificationsParams),
     Files(crate::wire::FilesParams),
     Checkpoint(crate::wire::CheckpointParams),
@@ -1337,6 +1338,23 @@ impl Actor {
                     reply.extend(extra.clone());
                 }
                 reply
+            }
+            Call::Heal(p) => {
+                let now = self.fresh(s).await?;
+                match super::heal::judge(s, &now, &p.target, &p.near) {
+                    super::heal::Verdict::Same => json!({"status": "same"}),
+                    super::heal::Verdict::Refused(detail) => {
+                        return Err(Error::Refused { detail });
+                    }
+                    super::heal::Verdict::Healed { index, why } => {
+                        let (r, near) = (
+                            now.elements[index].r#ref,
+                            super::heal::evidence(&now, index),
+                        );
+                        s.set_last(Some(now));
+                        json!({"status": "healed", "ref": r, "target": journal::kept_ref(r, s), "near": near, "why": why})
+                    }
+                }
             }
             Call::Batch(p) => {
                 let (began, all) = (Instant::now(), every_request(&p.expect));

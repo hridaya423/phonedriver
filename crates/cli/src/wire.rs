@@ -989,6 +989,13 @@ pub enum Assertion {
     Storage,
 }
 
+/// `heal` (decision D385): whether the control a saved step names is still there, and if not, which one took its place.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct HealParams {
+    pub target: Target,
+    pub near: serde_json::Value,
+}
+
 /// One step of a batch: an action, a check (`{"kind": "check", "target": ..., "equals"?: ..., "as"?: ...}`), or a wait (`{"kind": "wait", "condition": ..., "timeout_ms"?: ...}`), whose own
 /// timeout stands in for the batch's.
 #[derive(Debug, Clone, PartialEq)]

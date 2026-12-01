@@ -14,6 +14,7 @@ pub mod dressing;
 pub mod files;
 mod forks;
 pub mod guard;
+pub mod heal;
 pub mod ios;
 pub mod journal;
 pub mod ledger;
@@ -646,9 +647,9 @@ impl Daemon {
                 Ok(json!({"same": last.as_deref() == Some(line.as_str())}))
             }
             "release" | "snapshot" | "screenshot" | "act" | "wait" | "check" | "assert"
-            | "batch" | "find" | "where" | "apps" | "app" | "clipboard" | "health" | "shell"
-            | "setting" | "logs" | "network" | "notifications" | "page" | "record" | "journal"
-            | "build" | "files" | "checkpoint" | "teach" | "demo" => {
+            | "heal" | "batch" | "find" | "where" | "apps" | "app" | "clipboard" | "health"
+            | "shell" | "setting" | "logs" | "network" | "notifications" | "page" | "record"
+            | "journal" | "build" | "files" | "checkpoint" | "teach" | "demo" => {
                 let common: Common = serde_json::from_value(if params.is_null() {
                     json!({})
                 } else {
@@ -786,6 +787,7 @@ impl Daemon {
                     }
                     "check" => Call::Check(rpc::params(params)?),
                     "assert" => Call::Assert(rpc::params(params)?),
+                    "heal" => Call::Heal(rpc::params(params)?),
                     _ => Call::Wait(rpc::params(params)?),
                 };
                 let looked = Instant::now();

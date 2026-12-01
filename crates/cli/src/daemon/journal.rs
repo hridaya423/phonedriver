@@ -144,6 +144,8 @@ pub struct Kept {
     unsure: bool,
     /// The screen the action was saved on (`OnScreen`), for an action aimed at that screen.
     on: Option<OnScreen>,
+    /// Where the control it aims at sat among its neighbours, for `replay --heal` (decision D385).
+    near: Option<Value>,
 }
 
 impl Kept {
@@ -151,6 +153,15 @@ impl Kept {
         let secret = matches!(action, Action::Type { secret: true, .. })
             || matches!(action, Action::Set { fields } if fields.iter().any(|f| f.secret));
         let on = OnScreen::of(action, s);
+        let near = match action {
+            Action::Tap { target, .. } | Action::Clear { target } => {
+                super::heal::evidence_of(target, s)
+            }
+            Action::Type {
+                into: Some(target), ..
+            } => super::heal::evidence_of(target, s),
+            _ => None,
+        };
         let mut action = action.clone();
         if let Action::Type { text, .. } = &mut action
             && secret
@@ -188,6 +199,7 @@ impl Kept {
             secret,
             unsure: s.unsure,
             on,
+            near,
         }
     }
 
@@ -257,6 +269,9 @@ impl Kept {
         if let Some(on) = &self.on {
             step["on"] = json!(on);
         }
+        if let Some(near) = &self.near {
+            step["near"] = near.clone();
+        }
         step
     }
 }
@@ -270,6 +285,11 @@ pub fn check(p: &CheckParams, s: &Session) -> Value {
         ..p.clone()
     };
     call("check", json!(kept))
+}
+
+/// The target that finds element `r` of the screen the session last saw, in the form a step keeps it.
+pub fn kept_ref(r: phonedriver_core::element::Ref, s: &Session) -> Target {
+    lasting(&Target::Ref { r#ref: r }, s, &mut false)
 }
 
 /// An `assert` in the form it is kept in: a value's target as a later run finds it, and none of what a client sent

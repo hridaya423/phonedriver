@@ -83,7 +83,7 @@ final class Screens {
             root.addView(line, new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
         }
-        return root;
+        return Mutate.apply(a, root);
     }
 
     private static EditText field(Activity a, String name, int type, boolean multiline) {

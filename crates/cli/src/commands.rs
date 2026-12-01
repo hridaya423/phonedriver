@@ -646,6 +646,13 @@ pub(crate) enum Verb {
         /// the first.
         #[arg(long)]
         keep_going: bool,
+        /// When the control a step names is gone, find it by where it sat between its neighbours and say what was
+        /// found; it refuses a control of another kind, one that spends or deletes, and a choice between two.
+        #[arg(long)]
+        heal: bool,
+        /// With `--heal`: write the healed steps back to the file, once every step of the run has passed.
+        #[arg(long, requires = "heal")]
+        write: bool,
         /// The device of each person a scene's steps name, such as `--as alice=emulator-5554`; repeat it for each.
         /// Experimental.
         #[arg(long = "as", value_name = "NAME=DEVICE", value_parser = crate::scene::parse_person)]
@@ -1507,6 +1514,8 @@ async fn execute_verb(
                 any_build: false,
                 until: None,
                 keep_going: false,
+                heal: false,
+                write: false,
                 people: Vec::new(),
             };
             return Box::pin(execute_with(client, down, None, g)).await;
@@ -1877,6 +1886,8 @@ async fn execute_verb(
             any_build,
             until,
             keep_going,
+            heal,
+            write,
             people,
         } => {
             if !people.is_empty()
@@ -1893,6 +1904,8 @@ async fn execute_verb(
             run.any_build = any_build;
             run.until = until;
             run.keep_going = keep_going;
+            run.heal = heal;
+            run.write = write;
             run.play(client, &act, &with, g.json).await
         }
         Verb::Record { action, output } => {
@@ -3744,6 +3757,9 @@ pub(crate) struct Replay {
     pub until: Option<usize>,
     /// Go on after an assertion that failed, and answer with all that did (decision D383).
     pub keep_going: bool,
+    /// Find the control of a step again when it is gone (decision D385), and write the steps back when asked.
+    pub heal: bool,
+    pub write: bool,
     /// The people the steps name, when the file is a scene (decision D340).
     pub names: Vec<String>,
     /// The device given to each of them.
@@ -3809,6 +3825,8 @@ impl Replay {
             stop_at_crash: false,
             until: None,
             keep_going: false,
+            heal: false,
+            write: false,
             names,
             people: Vec::new(),
         })
@@ -4089,12 +4107,33 @@ impl Replay {
         let mut last_act = None;
         let mut held: Vec<Value> = Vec::new();
         let mut failed: Vec<Value> = Vec::new();
+        let mut healed: Vec<Value> = Vec::new();
         let (mut kept, mut same) = (0u64, 0u64);
         for (i, step) in self.steps.iter().enumerate().take(last).skip(self.from - 1) {
             let (act, with) = (&|action| on(step, act(action)), &|params| {
                 on(step, with(params))
             });
             let mut hint = None;
+            let mended;
+            let mut mended_note = None;
+            let step = if self.heal {
+                match heal_step(client, with, step).await {
+                    Ok(Some((new, record))) => {
+                        mended_note = record["why"].as_str().map(str::to_string);
+                        healed.push(json!({"step": i, "field": record["field"], "target": record["target"], "near": record["near"], "why": record["why"]}));
+                        mended = new;
+                        &mended
+                    }
+                    Ok(None) => step,
+                    Err(failure) => {
+                        return Err(self
+                            .stopped(client, with, i + 1, &done, failure, None, &typed)
+                            .await);
+                    }
+                }
+            } else {
+                step
+            };
             crate::client::doing(format!("step {} of {total}", i + 1));
             let outcome = match (step["manual"].as_str(), step["method"].as_str()) {
                 (Some(what), _) => Err(refused(what)),
@@ -4218,6 +4257,10 @@ impl Replay {
                             ""
                         }
                     );
+                    let line = match &mended_note {
+                        Some(why) => format!("{line} · healed: {why}"),
+                        None => line,
+                    };
                     if is_assertion(step) {
                         held.push(json!({
                             "step": i + 1,
@@ -4310,6 +4353,9 @@ impl Replay {
             });
             return Err(Failure::Rpc(error));
         }
+        if self.write && !healed.is_empty() {
+            write_healed(&self.file, &healed)?;
+        }
         let devices = cast
             .as_ref()
             .map(|c| format!(" on {}", plural(c.count() as u64, "device")))
@@ -4363,6 +4409,10 @@ impl Replay {
                 out["asserted"] = json!(asserted);
                 out["assertions"] = json!(held);
             }
+            if !healed.is_empty() {
+                out["healed"] = json!(healed);
+                out["written"] = json!(self.write);
+            }
             let mut weak = true;
             if let Some((text, _)) = &landed {
                 out["arrived"] = json!(text);
@@ -4398,6 +4448,14 @@ impl Replay {
         };
         if asserted > 0 {
             checked.push_str(&format!(", {} held", plural(asserted, "assertion")));
+        }
+        if !healed.is_empty() {
+            checked.push_str(&format!(", {} healed", plural(healed.len() as u64, "step")));
+            checked.push_str(&if self.write {
+                format!(" and written to {}", self.file)
+            } else {
+                format!("; `replay {} --heal --write` saves them there", self.file)
+            });
         }
         if self.screens.is_none()
             && let Some((text, screen)) = &landed
@@ -4540,6 +4598,64 @@ impl Replay {
         }
         Failure::Rpc(error)
     }
+}
+
+/// Asks the daemon whether the control a saved step names is still there as it was. A step that names none, or has
+/// no evidence saved with it, is left as it is. A control that was renamed in its place comes back as the step with
+/// the new control as its target, and what to keep in the file.
+async fn heal_step(
+    client: &mut Client,
+    with: &(dyn Fn(Value) -> Value + Sync),
+    step: &Value,
+) -> Result<Option<(Value, Value)>, Failure> {
+    let action = &step["params"]["action"];
+    let field = match action["kind"].as_str() {
+        Some("tap" | "clear") => "target",
+        Some("type") => "into",
+        _ => return Ok(None),
+    };
+    let target = &action[field];
+    if !target.is_object() || target["point"].is_object() || !step["near"].is_object() {
+        return Ok(None);
+    }
+    let r = client
+        .call(
+            "heal",
+            with(json!({"target": target, "near": step["near"]})),
+        )
+        .await?;
+    if r["status"] != "healed" {
+        return Ok(None);
+    }
+    let mut new = step.clone();
+    new["params"]["action"][field] = json!({"ref": r["ref"]});
+    let record = json!({"field": field, "target": r["target"], "near": r["near"], "why": r["why"]});
+    Ok(Some((new, record)))
+}
+
+/// Puts each healed step's new target and evidence in the steps file, leaving every other line as it was.
+fn write_healed(file: &str, healed: &[Value]) -> Result<(), Failure> {
+    let text = std::fs::read_to_string(file)
+        .map_err(|e| Failure::Local(format!("cannot read {file}: {e}")))?;
+    let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
+    let steps: Vec<usize> = (0..lines.len())
+        .filter(|&i| !lines[i].trim().is_empty())
+        .collect();
+    for h in healed {
+        let line = steps[h["step"].as_u64().unwrap_or(0) as usize];
+        let mut step: Value = serde_json::from_str(&lines[line]).map_err(|e| {
+            Failure::Local(format!("line {} of {file} is not a step: {e}", line + 1))
+        })?;
+        let field = h["field"].as_str().unwrap_or("target");
+        step["params"]["action"][field] = h["target"].clone();
+        step["near"] = h["near"].clone();
+        lines[line] = step.to_string();
+    }
+    let mut out = lines.join("\n");
+    if text.ends_with('\n') {
+        out.push('\n');
+    }
+    std::fs::write(file, out).map_err(|e| Failure::Local(format!("cannot write {file}: {e}")))
 }
 
 fn is_assertion(step: &Value) -> bool {

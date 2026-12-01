@@ -416,6 +416,8 @@ impl Run {
             any_build: call.any_build,
             until,
             keep_going: false,
+            heal: false,
+            write: false,
             people: Vec::new(),
         };
         let mut g = g.clone();

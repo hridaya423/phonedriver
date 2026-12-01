@@ -52,6 +52,8 @@ mod guard;
 mod guard_property;
 #[path = "support/guard_rig.rs"]
 mod guard_rig;
+#[path = "heal.rs"]
+mod heal;
 #[path = "hidden_display.rs"]
 mod hidden_display;
 #[path = "human.rs"]

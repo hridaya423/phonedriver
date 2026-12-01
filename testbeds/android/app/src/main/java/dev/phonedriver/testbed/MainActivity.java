@@ -63,6 +63,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
         setContentView(root);
         notifyFrom(getIntent());
+        Mutate.mode = getIntent() == null ? null : getIntent().getStringExtra("mutate");
         touches = touchesFrom(getIntent());
         select(tabFrom(getIntent()), rowFrom(getIntent()));
     }
@@ -106,6 +107,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         notifyFrom(intent);
+        Mutate.mode = intent == null ? null : intent.getStringExtra("mutate");
         touches = touchesFrom(intent);
         select(tabFrom(intent), rowFrom(intent));
     }
