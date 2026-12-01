@@ -6468,3 +6468,42 @@ The guest was read at rest at 05:52:31: load 0.00, nothing over 5 %, up 50 min, 
   - `tap "Sheet 600"` was about 300 ms slower under the cap in this one sitting, which is not explained yet.
   - Today's stream drifted between its two runs: the encode-to-host time grew from 73 to 215 ms as the guest's free memory fell from 782 to 149 MB.
 - Data: `d320-spikeB.log`, `d320-rows-spikeB.jsonl`.
+
+### speed-android, D320 item 2: the size-cap spike, sitting C1 on a 6 GB guest (2026-12-01, emulator-5562)
+
+- **Guest.** 5562 was restarted at about 07:06 with 6 GB: `MemTotal` 6,064,420 kB. Read at rest at 07:10:34: load 2.83, nothing over 4 %. The build is the throwaway on v0.2.0's tip bbc03ee3, so `Quiet 1000` now waits for its sheet (D296). The host had 5 to 10 cargo and rustc processes from other agents. My testbeds were installed at start and at end (native 510b5b8b…, React Native c942e5ce…, Flutter 26ba6fa7…). No daemon of mine was left before unlock.
+- **Memory per block, free MB and swap used MB, start → end:** today 3,006 / 279 → 2,659 / 447; cap 1280 2,638 / 447 → 2,662 / 473; today again 2,625 / 473 → 2,656 / 473. On the 4 GB guest of sitting B, free memory fell to 149 MB.
+- **Today's stream, again: timings do not count.** Its block ended at load 6.06 (start 2.27), so its timings do not count. Its counts stand.
+
+| 07:10 to 07:37 | today | cap 1280 | today, again (timings void) |
+|---|---|---|---|
+| Flutter cold ×5 (rest under 5 before each): encoder % mean | 90.4 | 22.2 | 65.4 |
+| same: surfaceflinger % mean | 13.5 | 8.3 | 6.8 |
+| same: load after, worst | 5.63 | 3.40 | 3.32 |
+| 30 s of `scroll` calls, sampled during: encoder % / surfaceflinger % | 86.0 / 11.0 | 39.5 / 19.0 | 81.0 / 17.5 |
+| same: frames a second / kbit/s | 16.5 / 1,916 | 18.5 / 1,210 | 19.2 / 2,179 |
+| same: `still animating`, median call | 0 of 39, 776 ms | 0 of 39, 789 ms | 0 of 39, 775 ms |
+| dead tap: press reached the settle | 20 of 20 | 20 of 20 | 19 of 20 |
+| dead tap: tap to encoded, median / worst | 78 / 161 ms | 60 / 104 ms | 90 / 138 ms |
+| dead tap: tap to daemon, median / worst | 268 / 478 ms | 180 / 257 ms | 309 / 407 ms |
+| dead tap: median call | 1,748 ms | 1,632 ms | 1,770 ms |
+| `tap "Sheet 600"`: sheet in the reply, median / p90 | 20 of 20, 1,564 / 1,723 ms | 20 of 20, 1,291 / 1,318 ms | 20 of 20, 1,808 / 2,038 ms |
+| `tap "Quiet 1000"`: sheet in the reply, median | 20 of 20, 1,666 ms | 20 of 20, 1,660 ms | 20 of 20, 1,795 ms |
+| `tap "Dark theme"`: the switch's change in the reply, median | 10 of 10, 457 ms | 10 of 10, 433 ms | 10 of 10, 678 ms |
+| `type --into`: verified, median / p90 | 10 of 10, 939 / 3,938 ms | 10 of 10, 668 / 839 ms | 10 of 10, 954 / 1,315 ms |
+| `snapshot` median | 31 ms | 29 ms | 35 ms |
+| `screenshot` | 411×923 | 411×923 | 411×923 |
+| `record` | 1080×2424 | 570×1280 | 1080×2424 |
+
+- **`Sheet 600`'s stages**, medians over 20 traces each (today / cap / today again):
+  - the first settle: 587 / 502 / 668 ms, worst 1,153 / 561 / 967 ms;
+  - `zones`: 36 / 31 / 30 ms;
+  - `resolve`: 13 / 13 / 11 ms;
+  - input: 7 / 6 / 6 ms;
+  - frames fed to the first settle: 12 / 14 / 11.
+  - Under the cap every call settled twice. Under today's stream a call settled 1 to 4 times.
+  - On this guest the cap is 273 ms faster at the median, not 300 ms slower as in sitting B on 4 GB, so that result does not hold here. The tail is where the cap gains: the first settle's worst is 561 ms against 1,153 ms.
+- **The one missed press** was on today's stream, again, in its first tap. The frame was encoded 132 ms after the click and reached the host at 195 ms, but the daemon was fed no frame for the press, and the reply was `no change after 1791ms`.
+- **Scoring fault.** The probe's `hits` count read 0 for `Dark theme`, `type` and `snapshot` because it looked for the wrong text. The rows above are scored from the whole replies kept in the rows: every `Dark theme` reply lists `~ switch "Dark theme" off → on` or back, and every `type` reply says `verified`.
+- **Thresholds.** They are in points after scaling: Android's frame store is built with `FrameStore::fitted` from the screen's long side in points, so a capped frame's pixels are scaled back to points. Rounding at 1280 is about 3 %.
+- Data: `d320-spikeC.log`, `spikeC1/rows.jsonl` rows 65 to 82, `spikeC1/rec-*.mp4`, `spikeC1/shot-*.png`.
