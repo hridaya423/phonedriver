@@ -3,6 +3,7 @@
 
 use std::path::{Component, Path, PathBuf};
 
+use phonedriver_core::render::plain_path as shown;
 use sha2::{Digest, Sha256};
 
 /// The largest file a transfer takes. The daemon holds the whole file in memory to hash it and hand it to the
@@ -10,15 +11,6 @@ use sha2::{Digest, Sha256};
 pub const LIMIT: u64 = 64 * 1024 * 1024;
 
 const HOW: &str = "set PHONEDRIVER_FILES to the one folder files may go to and come from (an absolute path; for the MCP server, in its `env`)";
-
-/// A path as a person types it: Windows' canonical form starts with `\\?\`, which no one wrote.
-fn shown(path: &Path) -> String {
-    let text = path.display().to_string();
-    match text.strip_prefix(r"\\?\") {
-        Some(rest) if !rest.starts_with("UNC\\") => rest.to_string(),
-        _ => text,
-    }
-}
 
 /// The folder the client's environment named, with every link in it resolved.
 pub fn folder(given: Option<&Path>) -> Result<PathBuf, String> {
@@ -106,20 +98,4 @@ pub fn sha256(bytes: &[u8]) -> String {
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect()
-}
-
-#[cfg(test)]
-mod shown_tests {
-    use super::shown;
-    use std::path::Path;
-
-    #[test]
-    fn a_windows_verbatim_prefix_is_left_off_what_a_person_reads() {
-        assert_eq!(shown(Path::new(r"\\?\C:\pd\ff")), r"C:\pd\ff");
-        assert_eq!(
-            shown(Path::new(r"\\?\UNC\host\share")),
-            r"\\?\UNC\host\share"
-        );
-        assert_eq!(shown(Path::new("/tmp/ff")), "/tmp/ff");
-    }
 }

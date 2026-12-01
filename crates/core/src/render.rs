@@ -803,6 +803,15 @@ pub fn plural(n: u64, noun: &str) -> String {
     }
 }
 
+/// A path as a person types it: Windows' canonical form starts with `\\?\`, which no one wrote.
+pub fn plain_path(path: &std::path::Path) -> String {
+    let text = path.display().to_string();
+    match text.strip_prefix(r"\\?\") {
+        Some(rest) if !rest.starts_with("UNC\\") => rest.to_string(),
+        _ => text,
+    }
+}
+
 pub fn quote(s: &str) -> String {
     quote_upto(s, MAX_TEXT)
 }
@@ -900,6 +909,17 @@ pub fn state_words(e: &Element) -> Vec<&'static str> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_windows_verbatim_prefix_is_left_off_what_a_person_reads() {
+        use std::path::Path;
+        assert_eq!(plain_path(Path::new(r"\\?\C:\pd\ff")), r"C:\pd\ff");
+        assert_eq!(
+            plain_path(Path::new(r"\\?\UNC\host\share")),
+            r"\\?\UNC\host\share"
+        );
+        assert_eq!(plain_path(Path::new("/tmp/ff")), "/tmp/ff");
+    }
+
     #[test]
     fn a_noun_that_ends_in_a_hissing_sound_takes_es() {
         assert_eq!(plural(2, "touch"), "2 touches");
