@@ -45,7 +45,14 @@ fn refused(detail: String) -> Error {
     Error::Refused { detail }
 }
 
-fn no_service(app: &str) -> Error {
+/// Seen on the API 37 emulator: the platform logs `nativeloader: Load …/libreactnative.so` under the process of a
+/// React Native app, bundled or dev.
+fn no_service(app: &str, log: &str) -> Error {
+    if log.contains("/libreactnative.so") {
+        return refused(format!(
+            "{app} gives no source lines: it is a React Native app, and phonedriver does not read React Native's yet. They exist only in a dev build that loads its script from Metro (`npx react-native start`), not in a bundled one"
+        ));
+    }
     refused(format!(
         "{app} gives no source lines: its log names no Dart VM service, and Android keeps no creation line for a view. A Flutter debug build gives them (`flutter run --debug`)"
     ))
@@ -73,12 +80,12 @@ pub async fn sight(adb: &Adb, serial: &str, app: &AppId) -> Result<Sight> {
         .shell(
             serial,
             &format!(
-                "p=$(pidof {name}); [ -n \"$p\" ] && logcat -d -v raw --pid=${{p%% *}} -s flutter:I"
+                "p=$(pidof {name}); [ -n \"$p\" ] && logcat -d -v raw --pid=${{p%% *}} -s flutter:I nativeloader:D"
             ),
         )
         .await?
         .stdout_text();
-    let service = service_of(&log).ok_or_else(|| no_service(name))?;
+    let service = service_of(&log).ok_or_else(|| no_service(name, &log))?;
     let mut s = adb
         .open_tcp(serial, service.port)
         .await
@@ -353,6 +360,23 @@ mod tests {
     }
 
     #[test]
+    fn a_react_native_app_is_named_and_sent_to_metro_and_any_other_app_to_a_flutter_debug_build() {
+        let rn = "Load /data/app/~~x==/dev.example.rn-y==/base.apk!/lib/x86_64/libreactnative.so using class loader ns clns-9 (caller=/data/app/~~x==/dev.example.rn-y==/base.apk): ok\n";
+        let e = no_service("dev.example.rn", rn).to_string();
+        assert!(
+            e.contains("is a React Native app") && e.contains("npx react-native start"),
+            "{e}"
+        );
+        assert!(!e.contains("Flutter"), "{e}");
+        let e = no_service("dev.example.views", "").to_string();
+        assert!(
+            e.contains("Android keeps no creation line for a view")
+                && e.contains("flutter run --debug"),
+            "{e}"
+        );
+    }
+
+    #[test]
     fn a_file_uri_is_a_path_and_the_package_root_holds_lib() {
         assert_eq!(
             path_of("file:///C:/Users/made%20up/shop/lib/main.dart").unwrap(),
@@ -556,7 +580,7 @@ mod tests {
             .await
             .unwrap_err();
         assert!(e.to_string().contains("did not answer"), "{e}");
-        for e in [e, no_service("com.example.shop"), no_inspector("x")] {
+        for e in [e, no_service("com.example.shop", ""), no_inspector("x")] {
             let all = format!("{e} {e:?}");
             assert!(!all.contains(CODE) && !all.contains("wrongCode"), "{all}");
         }
