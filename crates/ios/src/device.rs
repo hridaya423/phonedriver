@@ -101,6 +101,23 @@ fn gone_when_not_ready(e: Error, shut_down: bool, udid: &str) -> Error {
     }
 }
 
+/// A Simulator takes up to this long after the lock button for SpringBoard to say it is locked: 0.2 to 1.1 s measured,
+/// and an action sent in between reaches a screen that locks under it (`ok tapped · new screen`, and the app's log
+/// had no tap, 5 of 10 `press lock` then `tap` pairs on an iOS 26.5 Simulator).
+const LOCK_SETTLE: Duration = Duration::from_secs(3);
+
+/// Waits until `locked` is true, for at most `max`; whether it became true.
+async fn until_locked(locked: &AtomicBool, max: Duration) -> bool {
+    let deadline = Instant::now() + max;
+    while !locked.load(Ordering::Relaxed) {
+        if Instant::now() >= deadline {
+            return false;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    true
+}
+
 /// How long a read waits for an app that is not readable yet: longer in the 15 s after a launch.
 fn read_wait(launched_ago: Option<Duration>) -> Duration {
     match launched_ago {
@@ -1404,10 +1421,15 @@ impl Device for IosDevice {
         {
             let _busy = Busy::new(&self.activity);
             let name = if b == Button::Home { "home" } else { "lock" };
-            return match simio.lock().await.button(name).await {
-                Err(e) => Err(self.gone_if_shut_down(e).await),
-                ok => ok,
-            };
+            let was_locked = self.activity.locked.load(Ordering::Relaxed);
+            let pressed = simio.lock().await.button(name).await;
+            if let Err(e) = pressed {
+                return Err(self.gone_if_shut_down(e).await);
+            }
+            if b == Button::Lock && !was_locked {
+                until_locked(&self.activity.locked, LOCK_SETTLE).await;
+            }
+            return Ok(());
         }
         let name = match b {
             Button::Home => "home",
@@ -2048,6 +2070,22 @@ mod tests {
         assert!(matches!(kept, Error::Transport { .. }), "{kept:?}");
         let other = gone_when_not_ready(Error::Refused { detail: "x".into() }, true, "U");
         assert!(matches!(other, Error::Refused { .. }), "{other:?}");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_lock_button_waits_for_the_simulator_to_say_it_is_locked() {
+        let locked = Arc::new(AtomicBool::new(false));
+        let flag = locked.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(1100)).await;
+            flag.store(true, Ordering::Relaxed);
+        });
+        let began = Instant::now();
+        assert!(until_locked(&locked, LOCK_SETTLE).await);
+        assert!(began.elapsed() >= Duration::from_millis(1100));
+        assert!(began.elapsed() < Duration::from_millis(1300));
+        let never = AtomicBool::new(false);
+        assert!(!until_locked(&never, LOCK_SETTLE).await);
     }
 
     #[test]
