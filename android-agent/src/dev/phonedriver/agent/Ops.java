@@ -66,6 +66,12 @@ final class Ops {
             case "sync_frame":
                 Video.requestSyncFrame();
                 return r;
+            case "video_size": {
+                int[] size = Video.size(q.getBoolean("full"));
+                r.put("width", size[0]);
+                r.put("height", size[1]);
+                return r;
+            }
             case "video_barrier":
                 r.put("wait_ms", Video.requestBarrier(q.getLong("barrier")));
                 if (q.optBoolean("presented") && Lane.here().videoTimed) {

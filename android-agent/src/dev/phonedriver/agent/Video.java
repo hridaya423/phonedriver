@@ -5,6 +5,7 @@ import android.hardware.display.VirtualDisplay;
 import android.media.MediaCodec;
 import android.media.MediaCodecInfo;
 import android.media.MediaFormat;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.IBinder;
 import android.view.Surface;
@@ -27,6 +28,12 @@ final class Video {
 
     private static final long REPEAT_US = 100_000L;
 
+    // On the API 37 emulator's software encoder, a stream 1280 pixels on its long side took the encoder from 90 to 22 %
+    // of a core over five Flutter cold launches, and no call the settle answers was slower (D320). A screenshot is one
+    // pixel a point, which is under 1280 on a phone's screen. A recording asks for the full size (`size`).
+    private static final int SOFTWARE_MAX_SIZE = 1280;
+    private static final long SWITCH_WAIT_NS = 3_000_000_000L;
+
     // A phone whose display HAL fails a virtual display that renders straight into the encoder gives no output at
     // all (Galaxy A53, One UI 8, #22). A software encoder is left out: on a loaded API 37 emulator its first frame
     // came up to 5 s late.
@@ -46,6 +53,8 @@ final class Video {
     private int maxSize;
     private final int bitRate;
     private final int fps;
+    private boolean capped;
+    private boolean cappedFull;
 
     Video(DataOutputStream out, int maxSize, int bitRate, int fps) {
         this.out = out;
@@ -56,6 +65,30 @@ final class Video {
 
     static void requestSyncFrame() {
         Lane.here().syncRequested = true;
+    }
+
+    /**
+     * With {@code full}, the stream at the size it was asked for, without a software encoder's cap; without, capped
+     * again. Returns the stream's size once its encoder runs at the one asked for.
+     */
+    static int[] size(boolean full) throws InterruptedException {
+        Lane lane = Lane.here();
+        lane.fullSize = full;
+        long until = System.nanoTime() + SWITCH_WAIT_NS;
+        while (lane.streamW == 0 || !lane.streamFits && lane.streamFull != full) {
+            if (System.nanoTime() > until) {
+                throw new IllegalStateException("the video stream did not restart at the size asked for");
+            }
+            Thread.sleep(5);
+        }
+        return new int[] {lane.streamW, lane.streamH};
+    }
+
+    private void streamed(int w, int h, boolean fits, boolean full) {
+        lane.streamFits = fits;
+        lane.streamFull = full;
+        lane.streamH = h;
+        lane.streamW = w;
     }
 
     /** Milliseconds the barrier may take longer than usual, because the encoder is that far behind the screen. */
@@ -118,6 +151,7 @@ final class Video {
         out.writeInt(Hidden.width());
         out.writeInt(Hidden.height());
         out.flush();
+        streamed(Hidden.width(), Hidden.height(), true, false);
         pump(Hidden.codec(), -1, 0, 0, 0, false);
     }
 
@@ -133,6 +167,8 @@ final class Video {
         // Asked for 400 kbit/s without a rate mode, the HONOR X8's encoder sent 853 kbit/s of its lock screen.
         boolean constantRate = codec.getCodecInfo().getCapabilitiesForType("video/avc").getEncoderCapabilities()
                 .isBitrateModeSupported(MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR);
+        capped = software(codec);
+        lane.fullSize = false;
         boolean first = true;
         int fallback = -1;
         while (true) {
@@ -140,7 +176,9 @@ final class Video {
             int dw = di.getSize().getWidth();
             int dh = di.getSize().getHeight();
             int rotation = di.getRotation();
-            int[] size = fit(dw, dh, maxSize, align);
+            cappedFull = lane.fullSize;
+            int limit = capped && !cappedFull && (maxSize == 0 || maxSize > SOFTWARE_MAX_SIZE) ? SOFTWARE_MAX_SIZE : maxSize;
+            int[] size = fit(dw, dh, limit, align);
             Surface surface = null;
             GlRelay relay = null;
             VirtualDisplay display = null;
@@ -182,7 +220,8 @@ final class Video {
                 out.writeInt(size[0]);
                 out.writeInt(size[1]);
                 out.flush();
-                pump(codec, 0, dw, dh, rotation, relay == null && !software(codec));
+                streamed(size[0], size[1], !capped, cappedFull);
+                pump(codec, 0, dw, dh, rotation, relay == null && !capped);
             } catch (IOException e) {
                 throw e;
             } catch (Exception e) {
@@ -216,9 +255,12 @@ final class Video {
         }
     }
 
+    // Android's own software codecs are named c2.android.* and OMX.google.*; from API 29 the platform also says
+    // whether a vendor's codec runs on the CPU alone.
     private static boolean software(MediaCodec codec) {
         String name = codec.getName();
-        return name.startsWith("c2.android.") || name.startsWith("OMX.google.");
+        return name.startsWith("c2.android.") || name.startsWith("OMX.google.")
+                || Build.VERSION.SDK_INT >= 29 && codec.getCodecInfo().isSoftwareOnly();
     }
 
     private void pump(MediaCodec codec, int displayId, int dw, int dh, int rotation, boolean canRelay) throws IOException {
@@ -249,6 +291,12 @@ final class Video {
                 }
             }
             int id = codec.dequeueOutputBuffer(info, OUTPUT_WAIT_US);
+            if (capped && lane.fullSize != cappedFull) {
+                if (id >= 0) {
+                    codec.releaseOutputBuffer(id, false);
+                }
+                return;
+            }
             long now = System.nanoTime();
             if (id >= 0) {
                 any = true;

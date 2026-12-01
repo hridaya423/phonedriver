@@ -5041,7 +5041,7 @@ The crash dialog is told by its resource ids, never by its words: an alert from 
 
 **Limits.** A session that never starts a runner leaves the two preferences at 1. Turning them off at the daemon's stop was measured and left out: it took about 0.7 s and did not take accessibility out of a running app (5 of 5), and the next session's first read would pay about 0.1 s for turning it on again; a Simulator reverts at its next boot to what its runtime sets. A session whose runner runs ends with all three at 0, as XCTest leaves them. Measured on the iOS 26.5 Simulator only.
 
-## D320. What the screen stream costs an emulator guest, and what was tried to lower it (2026-12-01, open)
+## D320. A software encoder streams at 1280 pixels on the long side, and `record` switches to the full size (2026-12-01)
 
 **Question.** On an Android emulator the agent's H.264 stream comes from Android's software encoder (`c2.android.avc.encoder`) at the full screen size, 1080×2424. What does it cost the guest, and can the cost go without the settle missing what it must see?
 
@@ -5050,8 +5050,32 @@ The crash dialog is told by its resource ids, never by its words: an alert from 
 - On a still screen the encoder uses nothing; on a moving one it uses about a core. `top -H` shows four encoder threads at 44.5, 20.0, 19.0 and 13.5 % with the binder threads near 0, so the work is encoding, not a spin.
 - Three guests died during Flutter cold blocks (5558 at 22:12, 5554 at 23:49, 5558 at 03:42). Each time the watchdog killed `system_server` after a task snapshot's `captureLayers` had waited 62 to 72 s on surfaceflinger. The emulator's composer had taken 1.1 to 3.7 s per call in the minutes before, with our stream attached and the host at 100 % CPU.
 
+**Decision.** When the agent's encoder is a software one, the main screen's stream is at most 1280 pixels on its long side (570×1280 on a 1080×2424 screen). The agent tells a software encoder by its name (`c2.android.*` and `OMX.google.*`, Android's own) and, from API 29, by `MediaCodecInfo.isSoftwareOnly()`. A hardware encoder keeps the display's size, as before. `record start` asks the agent for the full size (`video_size` with `full`), which restarts the encoder, and answers only once the full-size header and a picture under it have reached the host; `record stop` asks for the capped stream again. A recording is 1080×2424 from its first frame, as before. `screenshot` is unchanged: it was already one pixel a point (411×923), below the capped stream's 1.39. The settle's thresholds are in points: `FrameStore::fitted` takes pixels per point from each frame's long side.
+
+**Why.** Sitting C1 (emulator-5562 restarted with 6 GB, throwaway build on v0.2.0 bbc03ee3, today's stream against the cap, rest under load 5 before each block):
+
+| | today | cap 1280 |
+|---|---|---|
+| Flutter cold ×5: encoder % / surfaceflinger % | 90.4 / 13.5 | 22.2 / 8.3 |
+| same: worst load after | 5.63 | 3.40 |
+| 30 s of `scroll` calls: encoder % / surfaceflinger % | 86.0 / 11.0 | 39.5 / 19.0 |
+| dead tap: press seen / median call | 20 of 20 / 1,748 ms | 20 of 20 / 1,632 ms |
+| `Sheet 600` / `Quiet 1000`: sheet in the reply, median | 20 of 20, 1,564 ms / 20 of 20, 1,666 ms | 20 of 20, 1,291 ms / 20 of 20, 1,660 ms |
+| `Dark theme` / `type`: change in the reply, median | 10 of 10, 457 ms / 10 of 10, 939 ms | 10 of 10, 433 ms / 10 of 10, 668 ms |
+| scroll: `still animating` / median call | 0 of 39 / 776 ms | 0 of 39 / 789 ms |
+
+Every count was equal. No median was more than 13 ms slower, and `Sheet 600`'s first settle had a worst of 561 ms under the cap against 1,153 ms. A third block on today's stream gave the same counts (one dead tap's press missed) but ended at load 6.06, so its times do not count. Sitting B on a 4 GB guest had `Sheet 600` 300 ms slower under the cap; on 6 GB it was 273 ms faster, so that was the guest's memory (free memory fell to 149 MB in B, and stayed above 2.6 GB in C1).
+
 **Rejected.**
+- Frame-rate caps (20 frames a second, alone and with the size cap). Not tried further: the size cap alone took the encoder from 90 % to 22 %, and a lower rate would leave a press drawn for 100 ms in two frames.
 - Detaching the stream while the daemon is idle and attaching it again at the next call (`x_idle_ms` 500, throwaway build, emulator-5562, 2026-12-01). It removes the idle cost: on a moving screen with the daemon idle, surfaceflinger was at 1.5 % and the encoder at 0, at 0.4 frames a second. But a fresh encoder wrote its first frame 247 to 463 ms after a `snapshot` arrived and 390 to 646 ms (median 536) after a tap. A `snapshot` 3 s after the last call took 121 ms median against 51 ms attached, and a tap took 1,561 ms against 1,391 ms. In 2 of 10 taps the tap's own press was never seen (`no element changed`), against 0 of 10 attached: the press had come and gone before the first frame. Attaching at the call's start does not close that gap while a fresh encoder needs half a second for its first frame.
+
+**Limits.**
+- Measured on API 37 emulators only. A phone's software encoder is told the same way but was not measured, and no phone with one was at hand; a phone's hardware encoder keeps today's stream.
+- `record start` waits for a new encoder's first picture, 247 to 646 ms on a loaded 4 GB guest, and up to 3 s before it answers with a timeout. `record stop` restarts the encoder again; a frame drawn in that gap reaches the settle late, as after a rotation.
+- A rotation during a recording still ends the recording, as before.
+- A hidden display (D73) keeps its own cap of two pixels a point and 15 frames a second for a software encoder, and `record` on it is that size, as before.
+- A daemon that ends during a recording leaves the agent's stream at the full size until the next stream connection, which starts capped.
 
 ## D321. A settle keeps to its time when the stream is behind, and an unsettled reply says how far behind (2026-12-01, amends D284)
 
