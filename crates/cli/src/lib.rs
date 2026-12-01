@@ -8,6 +8,7 @@ pub mod daemon;
 mod detach;
 mod dev;
 pub mod doctor;
+pub mod expose;
 pub mod init;
 mod ios_wifi;
 mod lean;
