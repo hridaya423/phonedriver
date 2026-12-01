@@ -79,6 +79,7 @@ impl Actor {
                     acted
                 }
                 (Ok(()), Step::Check(check)) => self.check(s, check).await,
+                (Ok(()), Step::Assert(a)) => self.assert_result(s, a).await.map(|(done, _)| done),
                 (
                     Ok(()),
                     Step::Wait {

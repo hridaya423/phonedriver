@@ -5701,3 +5701,37 @@ So the answer is a file and line, not a component name, for every element that h
 **Evidence.** `map::tests::the_drag_that_hides_the_keyboard_starts_clear_of_a_tab_bar_that_rose_above_it` failed first (the start was inside the bar), then passed with the other keyboard tests. Live on the test iPhone: `press hide-keyboard` after `type` into the Plain and Multiline fields in turn, 10 of 10 hid the keyboard (`hid the keyboard via drag`, 1.9 to 2.3 s), 0 of 10 before.
 
 **Limits.** The testbed's Text tab hides its keyboard only because it asks to (`scrollDismissesKeyboard`); an app whose content does not dismiss on a drag, with no Done bar and no hide key, still answers that the keyboard stayed, and says so. The drag starts on whatever is half way up the screen: a draggable item there would be dragged.
+
+## D380. `assert` holds the screen to a condition, and a saved run keeps it as a step (2026-12-02)
+
+**Found.** `check --equals` could fail a replay on one value, and `replay --screens` on a changed screen, but a run had no way to say "this text is there", "that error is not", "the screen has no unnamed controls" or "no request failed", so a saved run proved that its steps worked and not that the app was right.
+
+**Choice.** A daemon method `assert {that, ...}` with eight kinds, a CLI verb `assert` and a `batch` step of kind `assert` (over MCP, `{"tool":"assert","that":...}`). `text` and `no-text` use the text `find` matches; `value` reads what `check` reads (D113) and compares as it does; `screen` is a label that is the whole text, as a path's last step is held to arrive (D263), and says when the text is only inside another label; `audit` is `snapshot --audit` (D90) with no findings; `net clean` and `net seen` read the request log `wait request:` reads (D216, D217) since the last action; `pixels` compares the screen with a baseline picture by the cell comparison `replay --screens` uses. It touches nothing, and a passed assertion is journaled as `{"method":"assert","params":{...},"summary":...}`, so `save` writes it and `replay` runs it. A failed one is not journaled. `perf` and `storage` are accepted and answer `not built: needs #35` and `needs #34`, so the saved form exists when those items do. `assert value` is the one that was `check --equals`: it keeps `check` as it was (a `check` step still replays) and adds waiting and the structured failure.
+
+**Why not more.** Each kind reuses a reader that has a decision of its own; a new reader would have its own false positives. `no-pii-leak` from the plan needs a log and request reader for secrets that no item built; it is not here.
+
+**Limits.** `net` is proven on an Android emulator's web page (see the evidence in `progress.md`) and not on iOS, where there is no request log yet (item #32b is not built). A `value` of a password field is refused, as `check` refuses it.
+
+## D381. A condition that can come true waits; one that says nothing is wrong is read once (2026-12-02)
+
+**Found.** An assertion that reads the screen the instant it is called is flaky by construction: a tap that opens a screen answers before the screen's data arrives.
+
+**Choice.** `text`, `value`, `screen` and `net seen` read again every 200 ms until they hold or 5 s have passed (`--timeout` milliseconds, `0` reads once), and a failure says `(waited 5.0 s)`. `no-text`, `audit`, `net clean` and `pixels` read once, after the screen has settled by the settle `snapshot` uses. Waiting for an absence would pass the moment a late error had not yet appeared, and waiting for a clean audit would hide the finding that flickers; the screen settling first is what a late arrival is given.
+
+**Limits.** The wait is the saved step's `timeout_ms` when it was given, else 5 s; a slower loader needs a longer one.
+
+## D382. A baseline picture says what it was taken on, and what moves is left out (2026-12-02)
+
+**Found.** A baseline from one device size, theme or system will never match another, and `3 regions changed` would send the reader to the app.
+
+**Choice.** `assert pixels FILE --update` writes the picture and `FILE.json` with its size, whether it looks light or dark (the mean brightness below the status bar) and the system. A run on another size, theme or major system fails with `baseline was 1080x2424 light on Android 17, this device is 1170x2532 dark on iOS 27; keep one for this device with --update`. A part of the screen that differs between three pictures a quarter of a second apart (a cursor, a clock below the bar, a looping animation) is left out of the comparison, and the status bar is. `--update` is refused when `CI` is set unless `PHONEDRIVER_BASELINE_UPDATE=1`. A baseline named by a saved step is looked for beside the steps file; an absolute path or one with `..` is refused.
+
+**Limits.** A theme is judged from the picture, not read from the device. An animation slower than the 0.5 s window, or one that happens to be in the same state in all three pictures, is not left out.
+
+## D383. A failed assertion exits 6 and says what it found as data (2026-12-02)
+
+**Choice.** `AssertFailed` is error -32032, `assert_failed`, with `data {kind, expected, actual, waited_ms, detail}` (and `step` in a replay). The CLI exits 6: a test that failed, apart from 1 (could not run for another reason), 3, 4 and 5. With `--json` a failure prints `{"ok":false,"assertions":[{kind, expected, actual, waited_ms, step, error}]}` on stdout. `replay` stops at the first failed assertion; `--keep-going` goes on past failed assertions (and a failed `check --equals`) and answers with all of them, exit 6, `data.assertions`. A step that is not an assertion that fails still stops the run.
+
+## D384. `assert` over MCP is a `batch` step with no tool of its own (2026-12-02)
+
+**Choice.** The tool list is capped by what a model rereads every turn (`crates/cli/tests/mcp.rs`), so `assert` is a step of `batch` as `check` is (D113). `pixels` is not a step of a batch: it reads a file of the person's machine.

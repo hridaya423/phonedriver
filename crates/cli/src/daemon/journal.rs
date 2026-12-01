@@ -4,8 +4,8 @@ use serde_json::{Value, json};
 
 use super::session::Session;
 use crate::wire::{
-    Action, ActionResult, CheckParams, HumanCondition, Kind, OnScreen, PointJson, Target, Until,
-    WaitCondition,
+    Action, ActionResult, AssertParams, Assertion, CheckParams, HumanCondition, Kind, OnScreen,
+    PointJson, Target, Until, WaitCondition,
 };
 use phonedriver_core::render::Rendered;
 
@@ -270,6 +270,22 @@ pub fn check(p: &CheckParams, s: &Session) -> Value {
         ..p.clone()
     };
     call("check", json!(kept))
+}
+
+/// An `assert` in the form it is kept in: a value's target as a later run finds it, and none of what a client sent
+/// with the call (a baseline's picture, what it was taken on) or an `update`.
+pub fn assertion(p: &AssertParams, s: &Session) -> Value {
+    let mut kept = AssertParams {
+        baseline_png: None,
+        baseline_meta: None,
+        ..p.clone()
+    };
+    match &mut kept.that {
+        Assertion::Value { target, .. } => *target = lasting(target, s, &mut false),
+        Assertion::Pixels { update, .. } => *update = false,
+        _ => {}
+    }
+    call("assert", json!(kept))
 }
 
 pub fn wait(condition: &WaitCondition, s: &Session) -> Value {

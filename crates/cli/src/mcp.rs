@@ -738,6 +738,11 @@ fn step_wire(step: serde_json::Value) -> Result<Vec<serde_json::Value>, String> 
         let a = serde_json::from_value::<SetArgsInStep>(rest).map_err(args)?;
         return set_wire(&a.fields).map(|step| vec![step]);
     }
+    if tool == "assert" {
+        let mut step = rest;
+        step["kind"] = json!("assert");
+        return Ok(vec![step]);
+    }
     let wire = |v: Verb| crate::commands::step_json(&v, None).map_err(|f| f.message());
     let taps = |then: Option<Vec<String>>| {
         then.into_iter().flatten().map(|target| Verb::Tap {
@@ -815,7 +820,7 @@ fn step_wire(step: serde_json::Value) -> Result<Vec<serde_json::Value>, String> 
         }
         other => {
             return Err(format!(
-                "`{other}` cannot be a step; use tap, type, swipe, scroll, press, launch, wait or check"
+                "`{other}` cannot be a step; use tap, type, swipe, scroll, press, launch, wait, check or assert"
             ));
         }
     };
@@ -2397,6 +2402,7 @@ impl Mcp {
                 vars: a.vars.unwrap_or_default().into_iter().collect(),
                 any_build: a.any_build.unwrap_or(false),
                 until: None,
+                keep_going: false,
                 people,
             }
         };
@@ -2541,7 +2547,7 @@ impl Mcp {
     }
 
     #[tool(
-        description = "The screen as lines like `@e4 button \"Save\"`; refs name elements for other tools. `find` keeps matching lines (`A|B`). `audit` adds accessibility problems.",
+        description = "The screen as lines like `@e4 button \"Save\"`; refs name elements. `find` keeps matching lines (`A|B`). `audit` adds accessibility problems.",
         annotations(
             title = "Read the screen",
             read_only_hint = true,
@@ -2583,7 +2589,7 @@ impl Mcp {
     }
 
     #[tool(
-        description = "Image of the screen, for what the snapshot lacks (canvas, map, photo): `unexplained` gives just those parts. `marks` boxes @refs; `within` @ref crops; `unlabeled`: only controls without text. `compare`: changes since your last, as text. `record` start/stop: a video (Android, Simulator).",
+        description = "Image of the screen, for what the snapshot lacks (canvas, map, photo): `unexplained` gives just those parts. `marks` boxes @refs; `within` @ref crops; `unlabeled`: unnamed controls. `compare`: changes since your last, as text. `record` start/stop: a video (Android, Simulator).",
         annotations(title = "Screenshot", read_only_hint = true, open_world_hint = true)
     )]
     async fn screenshot(&self, Parameters(a): Parameters<ScreenshotArgs>) -> CallToolResult {
@@ -2708,7 +2714,7 @@ impl Mcp {
     }
 
     #[tool(
-        description = "Tap by @ref, #id, text or x,y (from a screenshot). `long` holds that many ms (context menus). The reply is the new screen; call tools one at a time (they share one screen).",
+        description = "Tap by @ref, #id, text or x,y (from a screenshot). `long` holds that many ms (context menus). The reply is the new screen; tools go one at a time (one screen).",
         annotations(
             title = "Tap",
             read_only_hint = false,
@@ -2851,7 +2857,7 @@ impl Mcp {
     }
 
     #[tool(
-        description = "Steps in order, one diff back; stops at the first failure. A step: {\"tool\":\"tap\",\"target\":\"@e3\"}; tools tap, type, swipe, scroll, press, launch, wait, check (reads `target`'s value; stops unless it `equals`).",
+        description = "Steps in order, one diff back; stops at first failure. A step: {\"tool\":\"tap\",\"target\":\"@e3\"}; tools tap, type, swipe, scroll, press, launch, wait, check (`target`'s value must `equals`), assert (`that` text|no-text|screen|value|audit|net-clean).",
         annotations(
             title = "Run steps",
             read_only_hint = false,

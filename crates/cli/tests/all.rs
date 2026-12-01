@@ -6,6 +6,8 @@ mod adb_source;
 mod ambient;
 #[path = "app_scope.rs"]
 mod app_scope;
+#[path = "assert.rs"]
+mod assert;
 #[path = "checkpoint.rs"]
 mod checkpoint;
 #[path = "cli.rs"]

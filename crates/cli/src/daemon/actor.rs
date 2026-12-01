@@ -207,6 +207,7 @@ pub enum Call {
     Act(ActParams),
     Wait(WaitParams),
     Check(CheckParams),
+    Assert(crate::wire::AssertParams),
     Notifications(NotificationsParams),
     Files(crate::wire::FilesParams),
     Checkpoint(crate::wire::CheckpointParams),
@@ -615,6 +616,7 @@ macro_rules! own_app_hint {
 
 mod act;
 mod approval;
+mod assert;
 mod checkpoint;
 pub mod demo;
 mod look;
@@ -1327,6 +1329,14 @@ impl Actor {
                 };
                 done.observation.empty = nothing_to_act_on(s);
                 to_value(done)
+            }
+            Call::Assert(p) => {
+                let (done, extra) = self.assert_result(s, p).await?;
+                let mut reply = to_value(done);
+                if let (Some(reply), Some(extra)) = (reply.as_object_mut(), extra.as_object()) {
+                    reply.extend(extra.clone());
+                }
+                reply
             }
             Call::Batch(p) => {
                 let (began, all) = (Instant::now(), every_request(&p.expect));

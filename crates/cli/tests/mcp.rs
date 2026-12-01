@@ -930,6 +930,44 @@ async fn a_check_step_reads_a_value_in_the_numbered_reply_and_a_wrong_one_names_
     assert!(texts(&r)[0].contains("equal"), "{r:?}");
 }
 
+#[tokio::test]
+async fn an_assert_step_holds_the_screen_and_a_failed_one_stops_the_batch_naming_what_it_shows() {
+    let rig = rig(vec![receipt("€24.99")]).await;
+    rig.call("snapshot", json!({})).await;
+    let r = rig
+        .call(
+            "batch",
+            json!({"steps": [
+                {"tool": "assert", "that": "text", "text": "Total"},
+                {"tool": "assert", "that": "value", "target": {"text": "Total"}, "equals": "€24.99"},
+                {"tool": "assert", "that": "audit"},
+                {"tool": "tap", "target": "One"},
+            ]}),
+        )
+        .await;
+    assert_ne!(r.is_error, Some(true), "{r:?}");
+    let text = texts(&r).join("\n");
+    assert!(
+        text.contains("1. asserted \"Total\" is on the screen\n2. asserted \"Total\" = \"€24.99\"\n3. asserted no unnamed controls"),
+        "{text}"
+    );
+    let r = rig
+        .call(
+            "batch",
+            json!({"steps": [
+                {"tool": "assert", "that": "no-text", "text": "Total"},
+                {"tool": "tap", "target": "One"},
+            ]}),
+        )
+        .await;
+    assert_eq!(r.is_error, Some(true), "{r:?}");
+    let text = texts(&r).join("\n");
+    assert!(
+        text.starts_with("step 1 of 2 failed: assert failed: \"Total\" is on the screen: "),
+        "{text}"
+    );
+}
+
 /// What a check reads is screen text, which a trace keeps only when asked to (`full`).
 #[tokio::test]
 async fn a_value_a_check_reads_stays_out_of_the_trace() {

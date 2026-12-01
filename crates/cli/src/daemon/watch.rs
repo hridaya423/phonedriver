@@ -225,6 +225,7 @@ pub fn on_a_device(method: &str) -> bool {
             | "act"
             | "wait"
             | "check"
+            | "assert"
             | "batch"
             | "find"
             | "where"

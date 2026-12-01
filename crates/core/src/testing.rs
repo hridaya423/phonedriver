@@ -270,6 +270,11 @@ impl FakeDevice {
         self
     }
 
+    /// The picture `screenshot()` returns from now on.
+    pub fn set_screenshot(&self, image: Image) {
+        *lock(&self.shot) = Some(image);
+    }
+
     /// The next `screenshot()` calls fail with these errors, in order, before one succeeds.
     pub fn fail_screenshots(&self, errors: Vec<Error>) {
         *lock(&self.shot_failures) = errors.into_iter().rev().collect();

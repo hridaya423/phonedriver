@@ -139,6 +139,7 @@ const UNUSED_GLOBALS: &[(&str, &[&str])] = &[
     ("snapshot", &["expect_change"]),
     ("wait", &["no_settle"]),
     ("check", &["no_settle", "timeout", "expect_change"]),
+    ("assert", &["no_settle", "timeout", "expect_change"]),
     ("screenshot", &["no_settle", "timeout", "expect_change"]),
     ("apps", &["no_settle", "timeout", "expect_change"]),
     ("find", &["no_settle", "timeout", "expect_change"]),
@@ -641,6 +642,10 @@ pub(crate) enum Verb {
         /// Stop after this step: an approval given for one step covers that step alone.
         #[arg(skip)]
         until: Option<usize>,
+        /// Go on after a failed assertion and report every one that failed (the exit code is 6), where it stops at
+        /// the first.
+        #[arg(long)]
+        keep_going: bool,
         /// The device of each person a scene's steps name, such as `--as alice=emulator-5554`; repeat it for each.
         /// Experimental.
         #[arg(long = "as", value_name = "NAME=DEVICE", value_parser = crate::scene::parse_person)]
@@ -964,6 +969,22 @@ pub(crate) enum Verb {
         #[command(subcommand)]
         command: IosCommand,
     },
+    /// Hold the screen to a condition and fail, naming what it shows instead, when it does not meet it: `assert text
+    /// "Order placed"`, `no-text "Error"`, `value Total "€24.99"`, `screen "Cart"`, `pixels home.png`, `audit`, `net
+    /// clean` or `net seen "/api/cart"`. It touches nothing; saved with the run, `replay` holds each step to it.
+    Assert {
+        /// What to hold the screen to, and the text, target or file it takes.
+        args: Vec<String>,
+        /// With `pixels`: only this part of the screen, `x,y,width,height` in points.
+        #[arg(long)]
+        region: Option<String>,
+        /// With `pixels`: the share of the picture, in percent, that may differ (default 0).
+        #[arg(long)]
+        tolerance: Option<f32>,
+        /// With `pixels`: keep the screen as it is now as the baseline file.
+        #[arg(long)]
+        update: bool,
+    },
     /// Print the version.
     Version,
 }
@@ -1167,6 +1188,11 @@ pub fn run(cli: Cli) -> ExitCode {
                     ExitCode::SUCCESS
                 }
                 Err(f) => {
+                    if globals.json
+                        && let Some(failed) = f.assertions()
+                    {
+                        println!("{failed}");
+                    }
                     eprintln!("error: {}", f.message());
                     if let Some(h) = f.hint() {
                         eprintln!("hint: {h}");
@@ -1480,6 +1506,7 @@ async fn execute_verb(
                 vars,
                 any_build: false,
                 until: None,
+                keep_going: false,
                 people: Vec::new(),
             };
             return Box::pin(execute_with(client, down, None, g)).await;
@@ -1723,6 +1750,21 @@ async fn execute_verb(
             let r = client.call("check", with(check_json(&verb))).await?;
             show_action(&r, g.json)
         }
+        Verb::Assert {
+            args,
+            region,
+            tolerance,
+            update,
+        } => {
+            crate::assertion::run(
+                client,
+                &with,
+                &args,
+                (region.as_deref(), tolerance, update, g.timeout),
+                g.json,
+            )
+            .await
+        }
         verb @ (Verb::Tap { .. }
         | Verb::Gesture { .. }
         | Verb::Swipe { .. }
@@ -1834,6 +1876,7 @@ async fn execute_verb(
             vars,
             any_build,
             until,
+            keep_going,
             people,
         } => {
             if !people.is_empty()
@@ -1849,6 +1892,7 @@ async fn execute_verb(
             run.screens = screens;
             run.any_build = any_build;
             run.until = until;
+            run.keep_going = keep_going;
             run.play(client, &act, &with, g.json).await
         }
         Verb::Record { action, output } => {
@@ -3698,6 +3742,8 @@ pub(crate) struct Replay {
     pub stop_at_crash: bool,
     /// The last step to run, when not the file's last.
     pub until: Option<usize>,
+    /// Go on after an assertion that failed, and answer with all that did (decision D383).
+    pub keep_going: bool,
     /// The people the steps name, when the file is a scene (decision D340).
     pub names: Vec<String>,
     /// The device given to each of them.
@@ -3762,6 +3808,7 @@ impl Replay {
             run: used.contains(variables::RUN).then_some(id),
             stop_at_crash: false,
             until: None,
+            keep_going: false,
             names,
             people: Vec::new(),
         })
@@ -3846,6 +3893,7 @@ impl Replay {
                     .unwrap_or_default();
                 format!("{kind}{what}{typed}{into}{on}{collect}{select}")
             }
+            "assert" => crate::assertion::describe(params),
             "check" => match params["equals"].as_str() {
                 Some(e) => format!("check{} = \"{e}\"", target(&params["target"])),
                 None => format!("check{}", target(&params["target"])),
@@ -4039,6 +4087,8 @@ impl Replay {
         let mut typed = Vec::new();
         let mut done = Vec::new();
         let mut last_act = None;
+        let mut held: Vec<Value> = Vec::new();
+        let mut failed: Vec<Value> = Vec::new();
         let (mut kept, mut same) = (0u64, 0u64);
         for (i, step) in self.steps.iter().enumerate().take(last).skip(self.from - 1) {
             let (act, with) = (&|action| on(step, act(action)), &|params| {
@@ -4091,6 +4141,20 @@ impl Replay {
                             .as_str()
                             .unwrap_or_default()
                     )))
+                }
+                (None, Some("assert")) => {
+                    let mut params = own_params(&step["params"]);
+                    let folder = std::path::Path::new(&self.file)
+                        .parent()
+                        .unwrap_or(std::path::Path::new(""));
+                    let named = params["baseline"].as_str().map(crate::assertion::beside);
+                    match named {
+                        Some(Err(why)) => Err(refused(&why)),
+                        _ => match crate::assertion::attach_baseline(&mut params, folder) {
+                            Ok(()) => client.call("assert", with(params)).await,
+                            Err(failure) => Err(failure),
+                        },
+                    }
                 }
                 (None, Some(method @ ("wait" | "check" | "shell" | "setting" | "app"))) => {
                     client.call(method, with(own_params(&step["params"]))).await
@@ -4154,10 +4218,39 @@ impl Replay {
                             ""
                         }
                     );
+                    if is_assertion(step) {
+                        held.push(json!({
+                            "step": i + 1,
+                            "ok": true,
+                            "summary": r["summary"],
+                        }));
+                    }
                     if paths::arrival(step).is_none() {
                         last_act = (step["method"] == "act").then_some(r);
                     }
                     line
+                }
+                Err(Failure::Rpc(e))
+                    if self.keep_going
+                        && is_assertion(step)
+                        && matches!(e.code, -32032 | -32027) =>
+                {
+                    failed.push(json!({
+                        "step": i + 1,
+                        "ok": false,
+                        "kind": e.data["kind"],
+                        "expected": e.data["expected"],
+                        "actual": e.data["actual"],
+                        "waited_ms": e.data["waited_ms"],
+                        "error": e.message,
+                    }));
+                    done.push(format!(
+                        "{}. {} failed: {}",
+                        i + 1,
+                        Replay::describe(step),
+                        e.message
+                    ));
+                    continue;
                 }
                 Err(failure) => {
                     return Err(self
@@ -4186,6 +4279,37 @@ impl Replay {
             done.push(line);
         }
         let with = &|params| on(&self.steps[last - 1], with(params));
+        if !failed.is_empty() {
+            let mut all = held.clone();
+            all.extend(failed.iter().cloned());
+            all.sort_by_key(|a| a["step"].as_u64());
+            let lines: Vec<String> = failed
+                .iter()
+                .map(|f| {
+                    format!(
+                        "step {} of {total} ({}): {}",
+                        f["step"],
+                        Replay::describe(&self.steps[f["step"].as_u64().unwrap_or(1) as usize - 1]),
+                        f["error"].as_str().unwrap_or_default()
+                    )
+                })
+                .collect();
+            let Failure::Rpc(mut error) = refused("") else {
+                unreachable!()
+            };
+            error.code = -32032;
+            error.message = format!(
+                "{} of {} failed:\n{}",
+                failed.len(),
+                plural(held.len() as u64 + failed.len() as u64, "assertion"),
+                lines.join("\n")
+            );
+            error.data = json!({
+                "assertions": all,
+                "hint": format!("Fix the app or the expected values, then replay {} again; every other step ran.", self.file),
+            });
+            return Err(Failure::Rpc(error));
+        }
         let devices = cast
             .as_ref()
             .map(|c| format!(" on {}", plural(c.count() as u64, "device")))
@@ -4194,6 +4318,13 @@ impl Replay {
         let verified = self.steps[self.from - 1..last]
             .iter()
             .filter(|s| s["params"]["action"]["kind"] == "type")
+            .count() as u64;
+        let asserted = self.steps[self.from - 1..last]
+            .iter()
+            .filter(|s| {
+                s["method"] == "assert"
+                    || (s["method"] == "check" && s["params"]["equals"].is_string())
+            })
             .count() as u64;
         let ms = started.elapsed().as_millis() as u64;
         let landed = match self.steps[..last]
@@ -4228,6 +4359,10 @@ impl Replay {
         };
         if json {
             let mut out = json!({"ok": true, "steps": ran, "verified": verified, "ms": ms});
+            if asserted > 0 {
+                out["asserted"] = json!(asserted);
+                out["assertions"] = json!(held);
+            }
             let mut weak = true;
             if let Some((text, _)) = &landed {
                 out["arrived"] = json!(text);
@@ -4256,11 +4391,14 @@ impl Replay {
             .as_ref()
             .map(|id| format!(" (run {id})"))
             .unwrap_or_default();
-        let checked = if verified > 0 {
+        let mut checked = if verified > 0 {
             format!(", {} verified", plural(verified, "typed text"))
         } else {
             String::new()
         };
+        if asserted > 0 {
+            checked.push_str(&format!(", {} held", plural(asserted, "assertion")));
+        }
         if self.screens.is_none()
             && let Some((text, screen)) = &landed
         {
@@ -4402,6 +4540,11 @@ impl Replay {
         }
         Failure::Rpc(error)
     }
+}
+
+fn is_assertion(step: &Value) -> bool {
+    step["method"] == "assert"
+        || (step["method"] == "check" && step["params"]["equals"].is_string())
 }
 
 /// Observed on the API 37 emulator, about one replay in seven: a step's screenshot caught a switch's thumb halfway

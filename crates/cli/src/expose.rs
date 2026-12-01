@@ -415,6 +415,7 @@ impl Run {
             vars: call.vars.clone(),
             any_build: call.any_build,
             until,
+            keep_going: false,
             people: Vec::new(),
         };
         let mut g = g.clone();

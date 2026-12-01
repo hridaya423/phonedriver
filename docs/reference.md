@@ -702,6 +702,38 @@ phonedriver batch 'tap "Checkout"' 'check "Total" --equals "€24.99"' 'tap "Pay
 
 Over MCP it is a `batch` step: `{"tool":"check","target":"Total","equals":"€24.99"}`. A check is saved by `save` and replayed, so a saved run can prove a value and not only that a text is somewhere on the screen. A value that looks like an instruction to an agent is marked `(ai-instruction)`, as a snapshot line is. Decision D113.
 
+### Holding the screen to a condition
+
+`phonedriver assert` fails, with a reason you can quote and exit code 6, when the screen is not as it should be. It touches nothing. Each assertion is saved by `save` as a step, and `replay` holds the run to it, so a saved run is a test with no model in it.
+
+```
+$ phonedriver assert text "Order placed"
+asserted "Order placed" is on the screen
+$ phonedriver assert value Total "€24.99"
+error: assert failed: "Total" shows "€25.99", not "€24.99" (waited 5.0 s)
+$ phonedriver assert pixels home.png --region 0,80,360,300 --tolerance 1
+asserted the screen matches home.png (0.0% differs, up to 1% allowed)
+```
+
+| Assertion | Holds when | Waits |
+|---|---|---|
+| `text TEXT` | an element's label or value holds the text | yes |
+| `no-text TEXT` | no element does | no: read once after the screen settled |
+| `value TARGET EXPECTED` | what `check` reads for the target equals the value | yes |
+| `screen TEXT` | a label is the whole text (`A\|B` takes either) | yes |
+| `pixels FILE` | the screen matches the baseline picture, within `--tolerance` percent, in `--region x,y,w,h` (default: the screen below the status bar) | no |
+| `audit` | `snapshot --audit` finds nothing | no |
+| `net clean` | no request failed since the last action (Android Chrome and debug web views) | no |
+| `net seen TEXT` | a request whose address holds the text was seen since the last action | yes |
+
+A condition that can come true by itself waits for it: up to 5 s, or `--timeout` milliseconds (`--timeout 0` reads once). A failure says how long it waited. A condition that says nothing is there, or nothing went wrong, is read once after the screen has settled: waiting for it would only hide a late error.
+
+`pixels` compares against a picture you keep with `assert pixels home.png --update`, which also writes `home.png.json`, what it was taken on (size, light or dark, the system). A baseline taken on another screen fails and says so: `baseline was 1080x2424 light on Android 17, this device is 1170x2532 dark on iOS 27`, not `3 regions changed`. A part that moves between pictures (a clock, a cursor, a looping animation) is left out. `--update` is refused when `CI` is set unless `PHONEDRIVER_BASELINE_UPDATE=1`, because a run that keeps what it sees as the baseline can never fail. A saved run keeps its baseline beside its steps file or below it; a path that leaves that folder is refused.
+
+`assert perf` and `assert storage` answer `not built: needs #35` and `needs #34`; nothing is checked.
+
+`replay` stops at the first failed assertion (exit 6), and `replay --keep-going` goes on and lists every one that failed. `--json` gives one object each: `{"kind", "expected", "actual", "waited_ms", "step", "ok"}`. Exit 6 is a test that failed; exit 1 and 4 are a run that could not run. Over MCP every kind except `pixels` is a `batch` step: `{"tool":"assert","that":"text","text":"Order placed"}`, and a failure's error data has `kind`, `expected`, `actual` and `waited_ms`. Decisions D380 to D384.
+
 ### Filling a form
 
 `phonedriver set` puts the fields of a form in the state their values name, in one call. A field is the text beside it or an `@ref`, and the first `=` splits the pair:

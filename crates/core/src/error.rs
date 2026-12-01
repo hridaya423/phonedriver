@@ -565,6 +565,17 @@ pub enum Error {
     /// Nothing reaches the device until they run `phonedriver resume`. `at` is the time on the clock where they did it.
     #[error("the person stopped the agent {}", stopped_where(*on, at))]
     UserStopped { on: StoppedOn, at: String },
+    /// An `assert` did not hold (decision D380): `detail` says what the screen showed instead.
+    #[error("assert failed: {detail}")]
+    AssertFailed {
+        detail: String,
+        /// Which assertion: `text`, `no-text`, `value`, `screen`, `pixels`, `audit`, `net-clean`, `net-seen`.
+        kind: String,
+        expected: String,
+        actual: String,
+        /// How long it waited for the screen to meet it, in milliseconds.
+        waited_ms: u64,
+    },
 }
 
 /// Where the person stopped the agent.
@@ -729,6 +740,7 @@ impl Error {
             Error::NotSet { .. } => -32029,
             Error::HandedBack { .. } => -32030,
             Error::UserStopped { .. } => -32031,
+            Error::AssertFailed { .. } => -32032,
         }
     }
 
@@ -774,6 +786,7 @@ impl Error {
             }
             Error::NotAsExpected { .. } => "The check did not hold, so no step after it ran.".into(),
             Error::HandedBack { .. } => "Use the screen below: it is the phone as the person left it.".into(),
+            Error::AssertFailed { .. } => "The assertion did not hold, so no step after it ran. Nothing was touched.".into(),
             Error::UserStopped { .. } => "Stop and tell your user; once they say go on, run `phonedriver resume`. Nothing was sent after the stop.".into(),
             Error::NotSet { .. } => "Check the screen below: the fields before this one stay set and the ones after it were not tried. Run `set` again for the rest; a field already as asked is left alone.".into(),
             Error::NotPicked { .. } => "Set it by hand on the screen below, or cancel it: the picker is still open and nothing was confirmed.".into(),
@@ -1316,6 +1329,13 @@ mod tests {
                 on: StoppedOn::Phone,
                 at: "14:02:07".into(),
             },
+            Error::AssertFailed {
+                detail: "\"Receipt\" is not on the screen".into(),
+                kind: "text".into(),
+                expected: "\"Receipt\" on the screen".into(),
+                actual: "\"Cart\"".into(),
+                waited_ms: 5000,
+            },
         ];
         v.extend(
             all_user_actions()
@@ -1357,6 +1377,7 @@ mod tests {
             Error::NotSet { .. } => (-32029, "not_set"),
             Error::HandedBack { .. } => (-32030, "handed_back"),
             Error::UserStopped { .. } => (-32031, "user_stopped"),
+            Error::AssertFailed { .. } => (-32032, "assert_failed"),
         }
     }
 
