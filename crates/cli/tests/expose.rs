@@ -777,3 +777,53 @@ async fn a_run_that_does_not_open_its_app_has_it_opened_first() {
         assert!(first < tapped, "{calls:?}");
     }
 }
+
+/// Decision D324: a call that goes on with `from` fills the row in the step it starts at, and finds that row by its
+/// text, not by the id the run was saved with.
+#[tokio::test(flavor = "multi_thread")]
+async fn from_goes_on_with_a_row_found_by_the_filled_in_text() {
+    let rows = || {
+        let mut nodes = vec![
+            r#"{"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"}"#
+                .to_string(),
+        ];
+        for n in 40..=52u32 {
+            let top = 100 + (n - 40) * 50;
+            nodes.push(format!(
+                r#"{{"p":0,"w":1,"cls":"android.widget.TextView","id":"com.example:id/row_{n}","text":"Row {n}","b":[0,{top},360,{}],"f":"vVe","a":["tap"]}}"#,
+                top + 50
+            ));
+        }
+        let json = format!(
+            r#"{{"windows":[{{"id":1,"type":"application","package":"com.example","bounds":[0,0,360,800]}}],"nodes":[{}]}}"#,
+            nodes.join(",")
+        );
+        RawTree::from_android_json(&json, Scale { density: 1.0 }).unwrap()
+    };
+    let fake = Arc::new(FakeDevice::new(vec![rows(); 40]).lacking(Capabilities::FRAMES));
+    fake.install(&[("com.example", "Example")]);
+    let folder = folder_with(&[(
+        "open_row.steps",
+        steps(&[
+            r#"{"method":"act","params":{"action":{"kind":"tap","target":{"text":"Row 41"}}},"summary":"tapped \"Row 41\"","changed":false}"#,
+            r#"{"method":"act","params":{"action":{"kind":"tap","target":{"id":"com.example:id/row_40","text":"Row {{row:40}}"}}},"summary":"tapped \"Row 40\"","changed":false}"#,
+        ]),
+    )]);
+    let rig = exposed(fake.clone(), folder.path()).await;
+    let r = rig.call("open_row", json!({"from": 2, "row": "52"})).await;
+    let t = text(&r);
+    assert_ne!(r.is_error, Some(true), "{t}");
+    assert_eq!(gestures(&fake), 1, "{t}");
+    let y = fake
+        .calls()
+        .iter()
+        .find_map(|c| match c {
+            Call::Gesture(g) => Some(g.fingers[0][0].at.y),
+            _ => None,
+        })
+        .unwrap();
+    assert!(
+        (700.0..750.0).contains(&y),
+        "Row 52 is at 700 to 750, the tap at {y}: {t}"
+    );
+}
