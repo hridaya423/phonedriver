@@ -6429,3 +6429,96 @@ Queue wait was 0 in every row.
 - **Calls through `phonedriver expose`** (`kbexpose.py`, testbed log read after each; `~/pd-v2/kb-gate/expose3.jsonl`): `write_notes` 10 of 10, `sign_in` 10 of 10, `open_row` 30 of 30 over rows 50 to 54, 3, 17, 40; no error, no "changed nothing", the log right 50 of 50.
 - **Drift**: `open_row_old` with the List tab's target made `{"text":"Lists"}` (a text edit alone kept the tab's id and found it, as the reference says): `step 2 of 5 (tap "Lists") failed: no element matches "Lists"` with the screen and `from: 3`; `tap List` by hand; `open_row_old` `from: 3` row 55 ended on "Taps"; the testbed logged `tab list`, `row 55`.
 - **Docs**: the changelog's and the reference's expose sentences name the Simulator as proven and an iPhone as not tried.
+
+### speed-android, D320's owed rows and the three guest deaths (2026-12-01, 05:52 to 06:09 UTC, emulator-5562)
+
+The guest was read at rest at 05:52:31: load 0.00, nothing over 5 %, up 50 min, no agent of ours. The native testbed was someone else's build, so mine (510b5b8b…) was installed; both testbeds matched at the end. The throwaway `d320x.exe` was used, with no build running. Data: `.context/v2/speed-android/d320-sitting4.log`, `d320-rows-sitting4.jsonl`, `topH-055813.txt`.
+
+- **The three deaths side by side** (`sick-5558-logcat.txt` 22:12:54, `sick-5554-2351-logcat.txt` 23:49:12, `sick-5558-0344/logcat.txt` 03:42:48). Each time the watchdog killed `system_server` after 62 to 72 s, and the blocked thread was in `ScreenCaptureInternal.nativeCaptureLayers` for a task snapshot (`AbsAppSnapshotController.recordSnapshotInner`, on transition ready): `android.anim` at 22:12 and 03:42, and `android.display` after a BLAST sync timeout at 23:49, holding the window manager's lock. In the minutes before, the emulator's composer was slow: `IComposerClient.executeCommands` took 1.1 to 3.7 s, 41 times in 22:06 to 22:11, 11 times in 23:10 to 23:44, and 30 times in 03:33 to 03:41. Apps skipped frames by the hundred. Our `phonedriver` virtual display was ON throughout each, and was released ("application token died") only once the hang had begun, when the daemon replaced its agent. The host was at 100 % CPU with 11 cargo and rustc processes at the first death and 14 at the third.
+- **Our stream during Flutter cold launches** (10 each, `am force-stop` then the launcher intent, no build on the host):
+
+| run | load start → end | surfaceflinger | media.swcodec | skipped frames | slow composer calls |
+|---|---|---|---|---|---|
+| no daemon | 0.24 → 3.18 | 3.2 % | 0 | 1,865 | 0 |
+| daemon attached | 2.98 → 11.46 | 53.7 % | 85.9 % | 2,503 | 0 |
+| no daemon, again | 4.45 → 5.81 | 13.1 % | 0 | 1,920 | 0 |
+
+  With the host not building, the composer did not stall. But the guest load during the Flutter cold blocks that preceded each death was mostly ours: the stream adds about half a core to surfaceflinger and most of a core to the encoder.
+- **`top -H` on media.swcodec, loop screen, daemon attached**: four `avc.encoder` threads at 44.5, 20.0, 19.0 and 13.5 %. The binder threads were at 0 to 0.5 %. The encoder's core is encoding work, not a spin.
+- **The 90 ms link split** (offline, sitting 3's 20 taps against their traces): `link_ms` median 92.8 (p90 118.7) is mostly host work before the tap is sent. `zones` is 47.8 ms median (p90 59.3): the gesture areas are read on the device once per call, though its comment says 14 to 22 ms. `resolve` is 35.2 ms. The input round trip is 13.2 ms. That leaves the frame's one-way trip at about 0 ms median, p90 21 ms, which is inside this estimate's error.
+- **A full-size still**, through `screencap` (SurfaceFlinger's capture of the display, the call `UiAutomation.takeScreenshot` makes), 10 each, load 3.4 to 3.6: raw 463 ms median (p90 521, 10.5 MB), PNG 590 ms median (p90 630, 35 KB).
+- **Idle detach** (`x_idle_ms` 500, loop screen, daemon idle): surfaceflinger 1.5 %, media.swcodec 0 %, 0.4 frames a second, so detaching removes the idle cost. Re-attach: the first frame was written 247 to 463 ms after a `snapshot` arrived and 390 to 646 ms (median 536) after a tap. A `snapshot` after 3 s idle took 121 ms median, against 51 ms attached. A tap after 3 s idle took 1,561 ms median, against 1,391 ms attached in the block after it. In 2 of 10 the tap answered `no element changed`, so its press was never seen; attached, 0 of 10. The first attached block collided with the previous row's daemon and does not count.
+- **`record` switching the stream to full size** would restart the encoder as re-attaching does. Its first frame, a keyframe because the encoder is new, came 247 to 646 ms after the request, and the settle sees no frame in that gap.
+
+### speed-android, D320 item 2: the size-cap spike, first sitting (2026-12-01, emulator-5554)
+
+- **Sitting A void (06:14 to 06:21).** Its first row, 10 Flutter cold launches with our stream attached, took a guest read at rest at load 0.22 to 20.51. The probe saved its logs and stopped (`spikeA-sick/`), but my wrapper loop started the next variant anyway, so two more rows ran on a sick guest (33.59 and 27.51). All three rows are void; the loop now stops at the first sick reading. At 06:18:08, `top` showed 392 % iowait, with 877 MB of swap in use. At 06:19:33 the watchdog killed `system_server`, with its main thread decoding a drawable from disk and the display thread waiting on a notification lock. This was not `captureLayers`, and the composer made no slow calls. 5554 was restarted at 06:22 with the orchestrator's yes (booted in 128 s).
+- **Facts.** Each AVD has `hw.ramSize` 4G and 4 cores. Their own disk files are on C:, the KIOXIA SSD with 29 GB free, which also holds `C:\pd-v2` where the builds write. The system images are under `D:\Android\Sdk`, on a Toshiba spinning hard disk. The host has 17.9 of 63.7 GB free. The guest at rest 9 minutes after boot (06:33:44): 782 MB free of 3,912, and 834 MB of swap in use. At 06:49:46: 149 MB free and 815 MB swap. At 06:57:35: 378 MB free and 994 MB swap, with 5 process records of the native testbed and 3 of the Flutter testbed. The host had 9 to 21 cargo and rustc processes from other agents during the blocks.
+- **Sitting B (06:33 to 06:57)**, read at rest at 06:33:20 (load 2.68, nothing over 5 %, testbeds mine at start and end). Today's stream, the 1280 cap, then today's stream again. The 20 fps run was stopped at its start to keep the sitting short, and 20 fps and "both" are owed.
+
+| | today | cap 1280 | today, again |
+|---|---|---|---|
+| Flutter cold ×5 (rest under 5 before each): encoder % mean | 83.2 | 37.0 | 94.3 |
+| same: surfaceflinger % mean | 10.6 | 14.3 | 18.1 |
+| same: load after, worst | 4.36 | 5.72 | 5.14 |
+| 30 s of `scroll` calls: frames a second / kbit/s | 13.7 / 1,514 | 14.9 / 1,001 | 14.7 / 1,823 |
+| same: `still animating`, median call | 0 of 30, 777 ms | 0 of 32, 781 ms | 0 of 29, 848 ms |
+| dead tap: press reached the settle | 19 of 20 | 20 of 20 | 16 of 20 |
+| dead tap: tap to frame shown / shown to encoded / tap to arrival, medians | 140 / 73 / 265 ms | 179 / 70 / 324 ms | 184 / 215 / 458 ms |
+| `tap "Sheet 600"`: sheet in the reply, median call | 20 of 20, 1,061 ms | 20 of 20, 1,434 ms | 20 of 20, 1,129 ms |
+| `tap "Quiet 1000"` | 0 of 20 | 0 of 20 | 0 of 20 |
+| `type --into`, verified / median | 10 of 10, 1,478 ms | 10 of 10, 1,120 ms | 10 of 10, 1,364 ms |
+| `tap "Dark theme"` median | 585 ms | 541 ms | 623 ms |
+| `snapshot` median | 53 ms | 35 ms | 35 ms |
+| `screenshot` | 411×923 | 411×923 | 411×923 |
+| `record` | 1080×2424 | 570×1280 | 1080×2424 |
+
+- What the table can say:
+  - The cap cut the encoder's share during Flutter cold launches by more than half.
+  - Surfaceflinger did not drop: the virtual display is still composed at full rate.
+  - The scroll row's CPU figures are void, because `top` ran between calls on a still screen.
+  - The throwaway build predates D296, so every build answers `Quiet 1000` before its sheet rises. That row cannot tell the variants apart until the knobs are on the current tree.
+  - `screenshot` already returns the picture in points (411×923), below the capped stream's 570×1280, so its size does not change. Whether it looks softer was not judged.
+  - `record` came out at 570×1280 under the cap, so it would have to switch the stream to full size.
+  - `tap "Sheet 600"` was about 300 ms slower under the cap in this one sitting, which is not explained yet.
+  - Today's stream drifted between its two runs: the encode-to-host time grew from 73 to 215 ms as the guest's free memory fell from 782 to 149 MB.
+- Data: `d320-spikeB.log`, `d320-rows-spikeB.jsonl`.
+
+### speed-android, D320 item 2: the size-cap spike, sitting C1 on a 6 GB guest (2026-12-01, emulator-5562)
+
+- **Guest.** 5562 was restarted at about 07:06 with 6 GB: `MemTotal` 6,064,420 kB. Read at rest at 07:10:34: load 2.83, nothing over 4 %. The build is the throwaway on v0.2.0's tip bbc03ee3, so `Quiet 1000` now waits for its sheet (D296). The host had 5 to 10 cargo and rustc processes from other agents. My testbeds were installed at start and at end (native 510b5b8b…, React Native c942e5ce…, Flutter 26ba6fa7…). No daemon of mine was left before unlock.
+- **Memory per block, free MB and swap used MB, start → end:** today 3,006 / 279 → 2,659 / 447; cap 1280 2,638 / 447 → 2,662 / 473; today again 2,625 / 473 → 2,656 / 473. On the 4 GB guest of sitting B, free memory fell to 149 MB.
+- **Today's stream, again: timings do not count.** Its block ended at load 6.06 (start 2.27), so its timings do not count. Its counts stand.
+
+| 07:10 to 07:37 | today | cap 1280 | today, again (timings void) |
+|---|---|---|---|
+| Flutter cold ×5 (rest under 5 before each): encoder % mean | 90.4 | 22.2 | 65.4 |
+| same: surfaceflinger % mean | 13.5 | 8.3 | 6.8 |
+| same: load after, worst | 5.63 | 3.40 | 3.32 |
+| 30 s of `scroll` calls, sampled during: encoder % / surfaceflinger % | 86.0 / 11.0 | 39.5 / 19.0 | 81.0 / 17.5 |
+| same: frames a second / kbit/s | 16.5 / 1,916 | 18.5 / 1,210 | 19.2 / 2,179 |
+| same: `still animating`, median call | 0 of 39, 776 ms | 0 of 39, 789 ms | 0 of 39, 775 ms |
+| dead tap: press reached the settle | 20 of 20 | 20 of 20 | 19 of 20 |
+| dead tap: tap to encoded, median / worst | 78 / 161 ms | 60 / 104 ms | 90 / 138 ms |
+| dead tap: tap to daemon, median / worst | 268 / 478 ms | 180 / 257 ms | 309 / 407 ms |
+| dead tap: median call | 1,748 ms | 1,632 ms | 1,770 ms |
+| `tap "Sheet 600"`: sheet in the reply, median / p90 | 20 of 20, 1,564 / 1,723 ms | 20 of 20, 1,291 / 1,318 ms | 20 of 20, 1,808 / 2,038 ms |
+| `tap "Quiet 1000"`: sheet in the reply, median | 20 of 20, 1,666 ms | 20 of 20, 1,660 ms | 20 of 20, 1,795 ms |
+| `tap "Dark theme"`: the switch's change in the reply, median | 10 of 10, 457 ms | 10 of 10, 433 ms | 10 of 10, 678 ms |
+| `type --into`: verified, median / p90 | 10 of 10, 939 / 3,938 ms | 10 of 10, 668 / 839 ms | 10 of 10, 954 / 1,315 ms |
+| `snapshot` median | 31 ms | 29 ms | 35 ms |
+| `screenshot` | 411×923 | 411×923 | 411×923 |
+| `record` | 1080×2424 | 570×1280 | 1080×2424 |
+
+- **`Sheet 600`'s stages**, medians over 20 traces each (today / cap / today again):
+  - the first settle: 587 / 502 / 668 ms, worst 1,153 / 561 / 967 ms;
+  - `zones`: 36 / 31 / 30 ms;
+  - `resolve`: 13 / 13 / 11 ms;
+  - input: 7 / 6 / 6 ms;
+  - frames fed to the first settle: 12 / 14 / 11.
+  - Under the cap every call settled twice. Under today's stream a call settled 1 to 4 times.
+  - On this guest the cap is 273 ms faster at the median, not 300 ms slower as in sitting B on 4 GB, so that result does not hold here. The tail is where the cap gains: the first settle's worst is 561 ms against 1,153 ms.
+- **The one missed press** was on today's stream, again, in its first tap. The frame was encoded 132 ms after the click and reached the host at 195 ms, but the daemon was fed no frame for the press, and the reply was `no change after 1791ms`.
+- **Scoring fault.** The probe's `hits` count read 0 for `Dark theme`, `type` and `snapshot` because it looked for the wrong text. The rows above are scored from the whole replies kept in the rows: every `Dark theme` reply lists `~ switch "Dark theme" off → on` or back, and every `type` reply says `verified`.
+- **Thresholds.** They are in points after scaling: Android's frame store is built with `FrameStore::fitted` from the screen's long side in points, so a capped frame's pixels are scaled back to points. Rounding at 1280 is about 3 %.
+- Data: `d320-spikeC.log`, `spikeC1/rows.jsonl` rows 65 to 82, `spikeC1/rec-*.mp4`, `spikeC1/shot-*.png`.
