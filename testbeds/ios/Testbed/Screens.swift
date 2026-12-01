@@ -176,6 +176,7 @@ struct BusyScreen: View {
 struct DialogsScreen: View {
     @State private var alert = false
     @State private var sheet = false
+    @State private var sheetAlert = false
     @State private var biometric = "Not asked"
 
     var body: some View {
@@ -231,8 +232,15 @@ struct DialogsScreen: View {
                     Log.event("sheet", ["choice": "try"])
                     sheet = false
                 }
+                Button("Ask first") { sheetAlert = true }
             }
             .presentationDetents([.medium])
+            .alert("Sheet alert", isPresented: $sheetAlert) {
+                Button("Keep") { Log.event("sheet_alert", ["choice": "keep"]) }
+                Button("Drop", role: .cancel) { Log.event("sheet_alert", ["choice": "drop"]) }
+            } message: {
+                Text("Over the sheet")
+            }
         }
         .alert("Testbed alert", isPresented: $alert) {
             Button("OK") { Log.event("dialog", ["choice": "ok"]) }

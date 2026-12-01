@@ -173,6 +173,23 @@ pub fn on_a_control(rendered: &Rendered, target: Option<Ref>, at: Point) -> bool
     })
 }
 
+/// Whether everything drawn since the tap drew inside the element it went to, enough to be its press, and nothing
+/// outside it: the press or ripple, however late its frames came (decision D296).
+pub fn only_the_press(
+    rendered: &Rendered,
+    target: Option<Ref>,
+    at: Point,
+    drawn: impl Fn(Rect) -> Option<Drawn>,
+) -> bool {
+    let found = match target {
+        Some(r) => rendered.index_of(r),
+        None => under(rendered, at),
+    };
+    found
+        .and_then(|i| drawn(rendered.elements[i].bounds))
+        .is_some_and(|d| d.outside_ever <= noise() && d.inside_ever > noise())
+}
+
 /// The smallest element on the screen whose frame holds `at`.
 fn under(rendered: &Rendered, at: Point) -> Option<usize> {
     (0..rendered.elements.len())

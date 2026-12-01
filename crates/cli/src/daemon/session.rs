@@ -1079,6 +1079,21 @@ mod tests {
         assert!(similar.iter().any(|l| l.contains("Row 364")), "{similar:?}");
     }
 
+    /// A contact list's section letters are inside every name; a letter is no suggestion for a name (decision D312).
+    #[test]
+    fn a_label_inside_the_query_is_close_only_as_whole_words() {
+        let err = picked(&["A", "B"], "Test030 Fanuro").unwrap_err();
+        let Error::NotFound { similar, .. } = err else {
+            panic!("{err:?}")
+        };
+        assert!(similar.is_empty(), "{similar:?}");
+        let err = picked(&["Save", "Cancel"], "Save draft").unwrap_err();
+        let Error::NotFound { similar, .. } = err else {
+            panic!("{err:?}")
+        };
+        assert!(similar.iter().any(|l| l.contains("Save")), "{similar:?}");
+    }
+
     #[test]
     fn a_target_that_is_not_on_screen_names_the_scroll_that_can_bring_it() {
         let json = r#"{"windows":[{"id":1,"type":"application","bounds":[0,0,400,800]}],"nodes":[

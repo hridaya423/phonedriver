@@ -370,7 +370,13 @@ impl Actor {
                     beside_bar,
                 } = {
                     let t = Instant::now();
-                    let r = self.resolve_target(s, &target).await;
+                    let mut r = self.resolve_target(s, &target).await;
+                    if matches!(&r, Err(Error::NotFound { similar, scrolls, .. })
+                        if p.settle && similar.is_empty() && scrolls.is_empty())
+                        && Box::pin(self.device()?.read_what_scrolls()).await
+                    {
+                        r = Box::pin(self.resolve_target(s, &target)).await;
+                    }
                     self.lap("resolve", t);
                     match r {
                         Err(Error::NotFound {
@@ -1425,9 +1431,12 @@ impl Actor {
         // after the quiet window (D246).
         // A control that draws no press (a React Native `Pressable` without feedback) waits as long in all as one
         // that draws it: its first window ran to `expect_change`, a press's ended `quiet` after the press (D258).
+        // On Android a React Native `TouchableOpacity` fades back before the first window ends, and its sheet 600 ms
+        // or more after the tap was answered `no change`, 0 of 10 (D271, D296).
         let device = self.device()?;
         let simulator = device.info().id.starts_with("sim:") && device.frames_follow();
-        let mut wait = if simulator {
+        let watches = simulator || device.info().id.starts_with("android:");
+        let mut wait = if watches {
             PRESSED_LATE_WAIT
         } else {
             LATE_PAGE_WAIT
@@ -1443,51 +1452,104 @@ impl Actor {
                 && s.last
                     .as_ref()
                     .is_some_and(|l| nochange::on_a_control(l, target, at));
-            if drew_nothing {
+            let pressed = r.nochange == Some(nochange::NoChange::Pressed);
+            if !watches || !(pressed || drew_nothing) {
+                return Ok(r);
+            }
+            // A press the settle did not count ran the first window out, as a control that drew nothing does.
+            if !self.drew {
                 let first = cfg.expect_change.unwrap_or_default();
                 wait = PRESSED_LATE_WAIT.saturating_sub(first.saturating_sub(cfg.quiet));
             }
-            if !simulator || !(r.nochange == Some(nochange::NoChange::Pressed) || drew_nothing) {
-                return Ok(r);
-            }
             r
         };
-        let again = self.now();
-        let late = Config {
-            expect_change: Some(wait),
-            ..cfg
-        };
-        let (st, probe) = self.settle_probing(late, again, true, None).await;
-        match st {
-            State::Done {
-                settled,
-                changed: true,
-                still_changing,
-                elapsed,
-            } => {
-                let st = State::Done {
+        let first = Duration::from_millis(r.settle_ms.into());
+        let late_from = self.now();
+        let mut press = None;
+        let (settled, still_changing, probe) = loop {
+            let left = (late_from + wait).saturating_sub(self.now());
+            if let Some(press) = press.take_if(|_| left.is_zero()) {
+                break press;
+            }
+            let late = Config {
+                expect_change: Some(left),
+                ..cfg
+            };
+            let (st, probe) = self.settle_probing(late, self.now(), true, None).await;
+            match st {
+                // On the API 37 emulator under load the ripple's frames came 1.3 to 2.5 s after the tap, which the app
+                // logged within 80 ms, and were answered `changed` 31 of 32 (D296).
+                State::Done {
                     settled,
                     changed: true,
                     still_changing,
-                    elapsed: elapsed + Duration::from_millis(r.settle_ms.into()),
-                };
-                let r = self.report(s, st, probe, summary, None, None, None).await?;
-                self.explain(s, landed(r), at, target).await
-            }
-            st => {
-                let mut r = r;
-                if let State::Done { elapsed, .. } = st
-                    && simulator
-                {
-                    r.settle_ms += elapsed.as_millis() as u32;
+                    ..
+                } if self.drew_only_inside(s, at, target) => {
+                    press = Some((settled, still_changing, probe));
                 }
-                if ripple_only {
-                    self.explain(s, landed(r), at, target).await
-                } else {
-                    Ok(r)
+                State::Done {
+                    settled,
+                    changed: true,
+                    still_changing,
+                    ..
+                } => {
+                    let st = State::Done {
+                        settled,
+                        changed: true,
+                        still_changing,
+                        elapsed: self.now() - late_from + first,
+                    };
+                    let r = self.report(s, st, probe, summary, None, None, None).await?;
+                    return self.explain(s, landed(r), at, target).await;
+                }
+                st => {
+                    if let Some(press) = press {
+                        break press;
+                    }
+                    let mut r = r;
+                    if let State::Done { elapsed, .. } = st
+                        && watches
+                    {
+                        r.settle_ms += elapsed.as_millis() as u32;
+                        r.observation.settle_ms = r.settle_ms;
+                    }
+                    if !ripple_only {
+                        return Ok(r);
+                    }
+                    let r = self.explain(s, landed(r), at, target).await?;
+                    return Ok(if r.nochange == Some(nochange::NoChange::Pressed) {
+                        the_press(r)
+                    } else {
+                        r
+                    });
                 }
             }
-        }
+        };
+        let st = State::Done {
+            settled,
+            changed: true,
+            still_changing,
+            elapsed: self.now() - late_from + first,
+        };
+        let r = self.report(s, st, probe, summary, None, None, None).await?;
+        let r = self.explain(s, landed(r), at, target).await?;
+        Ok(
+            if r.changed && r.observation.kind == Kind::Diff && r.observation.text.is_empty() {
+                the_press(r)
+            } else {
+                r
+            },
+        )
+    }
+
+    /// Whether everything drawn since the tap drew inside the tapped element, enough to be its press.
+    fn drew_only_inside(&self, s: &Session, at: Point, target: Option<Ref>) -> bool {
+        let motion = self.motion();
+        s.last.as_ref().is_some_and(|rendered| {
+            nochange::only_the_press(rendered, target, at, |region| {
+                motion.and_then(|m| m.drawn(region))
+            })
+        })
     }
 
     async fn reason(
@@ -2094,4 +2156,12 @@ async fn app_content(
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     Ok(false)
+}
+
+/// A reply whose only drawing was the press: no change.
+fn the_press(mut r: ActionResult) -> ActionResult {
+    r.changed = false;
+    r.observation.changed = false;
+    r.nochange = Some(nochange::NoChange::Pressed);
+    r
 }

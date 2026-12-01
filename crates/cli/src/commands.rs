@@ -624,6 +624,9 @@ pub(crate) enum Verb {
         /// Run on another build of an app than the one the file was saved on, which it otherwise refuses.
         #[arg(long)]
         any_build: bool,
+        /// Stop after this step: an approval given for one step covers that step alone.
+        #[arg(skip)]
+        until: Option<usize>,
     },
     /// Watch a built app and land back on the screen being worked on after each build: once the file stops
     /// changing, install it, start it, go down the saved path to that screen (`paths/<app id>/<NAME>.steps`, as
@@ -919,6 +922,15 @@ pub(crate) enum Verb {
     },
     /// Serve the tools over MCP on stdio.
     Mcp,
+    /// Serve an app's saved runs as MCP tools on stdio, beside the ordinary ones: each `paths/<APP>/<name>.steps`
+    /// in this folder is a tool `name` whose arguments are the run's blanks (experimental).
+    Expose {
+        /// The app's id, as its folder under `paths/` is named.
+        app: String,
+        /// Print the tools, their arguments and the files they come from, and exit.
+        #[arg(long)]
+        list: bool,
+    },
     /// Print SKILL.md, the instructions an agent reads before it uses phonedriver.
     Skill,
     /// Prepare a physical iOS device: `setup` checks the signing team, pairing, Developer Mode and the developer disk image; `wifi on` drops the cable; `register` adds a new device to the team.
@@ -991,6 +1003,7 @@ pub fn run(cli: Cli) -> ExitCode {
         #[cfg(feature = "android")]
         Verb::Untether => crate::wireless::untether(cli.device.as_deref()),
         Verb::Mcp => crate::mcp::run(cli.device),
+        Verb::Expose { app, list } => crate::expose::run(cli.device, &app, list),
         Verb::Live { port } => crate::live::run(port),
         Verb::Compare {
             before,
@@ -1142,6 +1155,7 @@ pub fn run(cli: Cli) -> ExitCode {
     }
 }
 
+#[derive(Clone)]
 pub(crate) struct Globals {
     pub device: Option<String>,
     pub json: bool,
@@ -1425,6 +1439,7 @@ pub(crate) async fn execute_with(
                 screens: None,
                 vars,
                 any_build: false,
+                until: None,
             };
             return Box::pin(execute_with(client, down, None, g)).await;
         }
@@ -1763,10 +1778,12 @@ pub(crate) async fn execute_with(
             screens,
             vars,
             any_build,
+            until,
         } => {
             let mut run = Replay::read(&steps_file(&file), from, vars)?;
             run.screens = screens;
             run.any_build = any_build;
+            run.until = until;
             run.play(client, &act, &with, g.json).await
         }
         Verb::Record { action, output } => {
@@ -2160,6 +2177,7 @@ pub(crate) async fn execute_with(
         | Verb::Ios { .. }
         | Verb::Live { .. }
         | Verb::Mcp
+        | Verb::Expose { .. }
         | Verb::Skill
         | Verb::Version => Ok(String::new()),
     }
@@ -3501,6 +3519,8 @@ pub(crate) struct Replay {
     pub any_build: bool,
     /// Stop at a step after which the app crashed, with the crash in the failure's `crashed` (decision D235).
     pub stop_at_crash: bool,
+    /// The last step to run, when not the file's last.
+    pub until: Option<usize>,
 }
 
 /// The screen after a replayed step against the screenshot kept for it.
@@ -3554,11 +3574,12 @@ impl Replay {
             any_build: false,
             run: used.contains(variables::RUN).then_some(id),
             stop_at_crash: false,
+            until: None,
         })
     }
 
     /// What a step does, in words that do not depend on the refs of the run it was saved from.
-    fn describe(step: &Value) -> String {
+    pub(crate) fn describe(step: &Value) -> String {
         if let Some(what) = step["manual"].as_str() {
             return what.to_string();
         }
@@ -3795,8 +3816,10 @@ impl Replay {
         let any_field = std::env::var(variables::SECRET_ANY_FIELD).is_ok_and(|v| v == "1");
         let mut typed = Vec::new();
         let mut done = Vec::new();
+        let mut last_act = None;
         let (mut kept, mut same) = (0u64, 0u64);
-        for (i, step) in self.steps.iter().enumerate().skip(self.from - 1) {
+        let last = self.until.map_or(total, |u| u.clamp(self.from, total));
+        for (i, step) in self.steps.iter().enumerate().take(last).skip(self.from - 1) {
             let mut hint = None;
             crate::client::doing(format!("step {} of {total}", i + 1));
             let outcome = match (step["manual"].as_str(), step["method"].as_str()) {
@@ -3888,18 +3911,24 @@ impl Replay {
                 return Err(failure);
             }
             let mut line = match outcome {
-                Ok(r) => format!(
-                    "{}. {}{}",
-                    i + 1,
-                    r["summary"]
-                        .as_str()
-                        .map_or_else(|| Replay::describe(step), str::to_string),
-                    if r["verified"] == true {
-                        " · verified"
-                    } else {
-                        ""
+                Ok(r) => {
+                    let line = format!(
+                        "{}. {}{}",
+                        i + 1,
+                        r["summary"]
+                            .as_str()
+                            .map_or_else(|| Replay::describe(step), str::to_string),
+                        if r["verified"] == true {
+                            " · verified"
+                        } else {
+                            ""
+                        }
+                    );
+                    if paths::arrival(step).is_none() {
+                        last_act = (step["method"] == "act").then_some(r);
                     }
-                ),
+                    line
+                }
                 Err(failure) => {
                     return Err(self
                         .stopped(client, with, i + 1, &done, failure, hint, &typed)
@@ -3927,12 +3956,16 @@ impl Replay {
             done.push(line);
         }
         let ran = done.len() as u64;
-        let verified = self.steps[self.from - 1..]
+        let verified = self.steps[self.from - 1..last]
             .iter()
             .filter(|s| s["params"]["action"]["kind"] == "type")
             .count() as u64;
         let ms = started.elapsed().as_millis() as u64;
-        let landed = match self.steps.last().and_then(paths::arrival) {
+        let landed = match self.steps[..last]
+            .last()
+            .filter(|_| last == total)
+            .and_then(paths::arrival)
+        {
             Some(text) => {
                 let screen = client
                     .call("snapshot", with(json!({"elements": true})))
@@ -3960,11 +3993,17 @@ impl Replay {
         };
         if json {
             let mut out = json!({"ok": true, "steps": ran, "verified": verified, "ms": ms});
+            let mut weak = true;
             if let Some((text, _)) = &landed {
                 out["arrived"] = json!(text);
                 if self.steps[total - 1]["also_before"] == true {
                     out["also_before"] = json!(true);
+                } else {
+                    weak = false;
                 }
+            }
+            if weak && let Some(r) = last_act {
+                out["last_act"] = r;
             }
             if let Some(run) = &self.run {
                 out["run"] = json!(run);
@@ -4067,7 +4106,11 @@ impl Replay {
             text.push_str("\nscreen now:\n");
             text.push_str(&screen);
         }
-        let hint = hint.unwrap_or_else(|| {
+        let own = error.data["hint"]
+            .as_str()
+            .filter(|_| about_the_device(error.code))
+            .map(str::to_string);
+        let hint = hint.or(own).unwrap_or_else(|| {
             if landmark.is_some() {
                 format!(
                     "Every step before it ran, and nothing was tapped after it. Go on from the screen above; if the app changed, save the path again, or edit the last line of {} to what the screen shows now.",
@@ -4280,6 +4323,12 @@ fn unexpected_exit(step: &Value, reply: &Value) -> Option<String> {
     }
     let exit = reply["exit"].as_i64()?;
     (exit != expected).then(|| format!("it exited {exit}; the step expects {expected}"))
+}
+
+/// A refusal about the device rather than the step (another session holds it, another daemon drives it, it is gone,
+/// or the daemon failed partway): doing the step by hand would meet the same refusal, so its own hint stands.
+pub(crate) fn about_the_device(code: i32) -> bool {
+    matches!(code, -32003 | -32004 | -32021 | -32026)
 }
 
 fn refused(detail: &str) -> Failure {

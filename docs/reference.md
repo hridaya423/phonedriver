@@ -578,7 +578,7 @@ Two test apps, `testbeds/react-native` (React Native 0.88.1) and `testbeds/flutt
 - **Typing.** `type --into` was verified in both apps. A Flutter text field ignores a paste; `type` then sets the text (D273), a secret with the sensitive flag and never key by key, and an `--append` as what the field held and the new text (D278). A Flutter password field shows the text as dots once it is set, and is verified by its length.
 - **Forms.** `set` takes a control by the text a person sees beside it: React Native's `Switch` with its `Text` to the left, a slider or a picker under its `Text`, in one parent (D279, the rule `check` reads a value by). Flutter's slider, whose node is only its thumb and says its share in its description, is measured by one drag of the thumb. A control with no text beside it in its own parent is reached by its ref or id.
 - **Tabs.** Flutter's navigation bar names a tab `Form · Tab 2 of 5` (its label is two lines). `tap "Form"` finds it: a text that equals one line of a label matches when no whole label does, and a word inside a line does not (`tap "For"` finds nothing) (D280).
-- **Late screens.** A sheet that rose 600 ms or more after a React Native tap was not in the reply, 0 of 10, though the app showed it; `wait "Close sheet"` or a `snapshot` finds it. In the Flutter app the same sheets were in the reply 28 of 30 times. Not changed in this round: a wait for a late screen after a tap on Android is a decision of its own.
+- **Late screens.** A sheet that rose 600 ms or more after a React Native tap was not in the reply, 0 of 10, though the app showed it. A tap that drew only its press, or nothing on a control, now watches the screen about 1.3 s in all, and the sheets at 600 and 1,000 ms after a `TouchableOpacity` or a `Pressable` without feedback are in the reply 39 or 40 times in 40 (D296). A miss is a change in the tap's first half second, which ends the call before the sheet, or a sheet the app draws seconds late; a reply that says the video was behind the phone may be followed by more. A sheet later than that is answered `no change after N ms`; `wait "Close sheet"` or a `snapshot` finds it. In the Flutter app the same sheets are in the reply 10 of 10.
 - **Starting.** `launch` waits up to 10 s for the app to draw something to read or tap; an app that draws sooner is answered when it does. When the 10 s pass first, the reply says `… has not drawn its first screen after 10 s` (D281). A React Native debug build with dev support on waits 10 to 12 s for its Metro server. React Native's debug manifest asks for `ACCESS_LOCAL_NETWORK`; on Android 17 its prompt came at every start, and `--expect alerts:deny` answers it.
 
 ### What changed between two screenshots
@@ -825,6 +825,8 @@ ok tapped @e8 "Dead" · no change: the app drew the press and did nothing more
 
 Each reason is one fact: the element says it is disabled; a tappable element drawn in front of it holds the tap's point (Android's drawing order; an overlay that takes no taps lets the tap through and is not named); the pixels inside the element differ from before the tap and nothing else on the screen moved, which is a receipt that a canvas, a map or a toggle drawn without text took the tap; the element drew its press and went back, with nothing else moved; the system says the app is not responding. When none can be shown, the reply and its hint are the ones from before. A tap on a disabled element by its label or ref is still refused before it is sent. With `--json` the reason is `nochange`. All five ran on the Android emulator; on iOS only the press was seen, on a Simulator, and `covered` is never said, since iOS gives no drawing order. Decisions D222 and D223.
 
+A tap that drew only its press, or nothing at all on a button or other control, does not answer at once: a sheet can come a moment later, so it watches the screen about 1.3 s from the tap in all (1 s after a press that went quiet), and a change in that time is in the reply. A change drawn only inside the control, with no element changed, is its press however late its frames come, and the reply says `no change` with `pressed` (D296). `no change after N ms` then counts the time watched. A tap on blank space answers after 0.5 s. This holds on a Simulator (D246, D258) and on the Android emulator (D296); a sheet that comes later than that is not in the reply.
+
 On a Simulator a tap is also checked against its screen buffer, which phonedriver reads as it is drawn. A tap after which nothing was drawn never claims the change that came before it: `ok tapped at 100,300 · nothing changed after the tap; the screen had changed before it`, then that screen. When three taps in a row on different elements drew nothing, the reply ends `hint: none of the last 3 taps changed anything, so the Simulator may not be delivering touches: run \`phonedriver doctor --device sim:<udid>\` to check`, which names the Simulator because a plain `doctor` leaves alone a device a live session holds. Over MCP, which has no `doctor` tool, it asks the agent to have the person run that command. With `--json` it is `untouched: {taps, device}`. Decisions D246 and D249. When the app changed its tree with nothing drawn before or after the tap, the reply says `nothing was drawn after the tap; the changes below drew nothing` and lists the change; when the screen was drawing a large change in the quarter second before the tap began, a reply that shows a change ends its first line with `the screen was already changing when the tap began` (`moving` in `--json`), since that change may not be the tap's (D260).
 
 ### Screens that keep moving
@@ -950,6 +952,69 @@ $ PHONEDRIVER_SECRET_1=hunter2-test phonedriver replay login.steps
 ```
 
 The line in the file is `{"method":"act","params":{"action":{"kind":"type","secret":true,"secret_env":"PHONEDRIVER_SECRET_1","into":{...}}}}`. `replay` reads the variable from the environment of the process that runs it (the `phonedriver` command, or for MCP the MCP server, so set it in the server's `env`, never in a tool argument), and types it as a secret: masked in replies and traces, never in an error, a log or a file (D70). The name may be changed in the file, but it must begin `PHONEDRIVER_SECRET_`, so an edited file cannot make a replay type another variable of the process. The daemon types a replayed secret only into a field it sees as a password or one-time code field, and refuses the step before typing otherwise; `PHONEDRIVER_REPLAY_SECRET_ANY_FIELD=1` where the replay runs allows any field (D105). When the variable is not set (or is empty) the replay stops at that step as before, and the hint names it. A file saved by an earlier version, whose secret step has no variable, still stops there for you to type it. Other typed text is in the file.
+
+#### An app's saved runs as tools (experimental)
+
+`phonedriver expose <app id>` is the MCP server of `phonedriver mcp` with one more tool for each run saved under `paths/<app id>/` in the folder it starts in. An agent picks a run from its tool list and goes down it in one call, its blanks named arguments:
+
+```console
+$ phonedriver expose dev.phonedriver.testbed --list
+3 tools from paths/dev.phonedriver.testbed, beside phonedriver's own tools:
+
+open_row(row)
+  row: like "40"
+  5 steps: launch dev.phonedriver.testbed, tap "List", scroll down "Row <row>", tap "Row <row>" → "Taps"
+  paths/dev.phonedriver.testbed/open_row.steps
+
+sign_up(email)
+  email: like "ada@example.com"
+  8 steps: launch dev.phonedriver.testbed, tap "Signup", …, tap "Create account" → "Create your account". Needs PHONEDRIVER_SECRET_1, PHONEDRIVER_SECRET_2 set where this server runs
+  paths/dev.phonedriver.testbed/sign_up.steps
+
+write_notes(first, second)
+  first: like "hello"
+  second: like "two lines"
+  6 steps: launch dev.phonedriver.testbed, tap "Text", …, tap "Send" → "Taps"
+  paths/dev.phonedriver.testbed/write_notes.steps
+```
+
+Wire it in place of `phonedriver mcp`, since it carries every ordinary tool too. Claude Code, from the folder that holds `paths/`:
+
+```console
+claude mcp add testbed -- phonedriver expose dev.phonedriver.testbed
+```
+
+Any other host: `{"command": "phonedriver", "args": ["expose", "dev.phonedriver.testbed"], "cwd": "/path/to/project"}`, or start the host in the project folder where it has no `cwd`.
+
+The tools come from the files and nothing else: a tool is named after its file (`sign-up.steps` is `sign_up`), each blank (`{{title:Milk}}`) is a required string argument whose description is its example, and the description is one line built from the steps, where the run arrives, and the variable each secret step reads. `--list` prints them and exits. A folder that cannot be tools is refused before the server starts, naming the file and why: no saved runs (with the `save` command that makes one), a name that is not letters, digits and `_` or starts with a digit, a name an ordinary tool or another file already has, a blank named `from`, `any_build` or `screen`, or a secret step whose variable does not begin `PHONEDRIVER_SECRET_`.
+
+A call replays the file with its arguments as the blanks, as `replay` does, and opens the app first when the file does not, as `launch` with a path does: the build check, the screen check before each step, typed text verified, the landmark. It answers in one line:
+
+```
+ended on "Create your account", on screen before the last step too · 8 steps in 107.0 s, 3 typed texts verified · last step: tapped @e48 "Create account"
++ @e50 text "Welcome, grace@example.co! Your account is rea…
+```
+
+That is `sign_up` with `email: "grace@example.com"` on an emulator, 214 characters; `launch` with the same path answered with the whole screen, 722. Its landmark was on screen before its last tap too, so it proves nothing, and the reply gives the last step's own result instead: what it did and up to 4 elements it changed. A last step that changed nothing says so (`last step: tapped @e88 "Row 55", which changed nothing on screen`), which is worth a look. A run whose landmark is new on its last screen says only `arrived at "Wi-Fi" · 2 steps in 0.4 s`, and one with no landmark starts `ran 2 steps in 0.8 s` and gives its last step the same way. `screen: true` adds the screen.
+
+When the app has drifted, the reply is the step that failed and why, the steps that ran, the screen now, and the way on:
+
+```
+step 2 of 5 (tap "Lists") failed: no element matches "Lists"
+1. restarted phonedriver testbed
+screen now:
+app dev.phonedriver.testbed (phonedriver testbed)
+@e1 group scrollable→
+  @e2 button "Taps"
+  @e3 button "Text"
+  @e4 button "List"
+...
+hint: Finish step 2 by hand with the tools here, then call open_row_old with from: 3 for the 3 steps left.
+```
+
+That is a copy of `open_row` saved when the tab was called `Lists`. The agent taps `List` and calls `open_row_old` with `from: 3` and its `row`, and the testbed logged the tap on row 55. When the last step failed, the hint says nothing is left. A run saved on another build stops before step 1, names both builds, and says to call again with `any_build: true`.
+
+A secret is never an argument. A step that types one reads its variable (`PHONEDRIVER_SECRET_1`) from the server's environment, as `replay` does, so set it in the server's `env`. A call checks every variable its steps need before the first step, and one that is not set fails with its name and runs nothing. A tap the approval guard asks about (D27) is asked through this server as through `phonedriver mcp`: an Allow runs that step alone, the run goes on from it, and the approval covers no other tap. On an Android emulator, with the three runs above, an agent took 3, 2 to 9 (9 when the run failed and it went on by hand), and 4 turns for the three tasks, against 3, 8 and 6 with `phonedriver mcp`: the saving is on a task the agent would otherwise do by hand, and an agent still looks when a run's end shows nothing. It is proven on Android. On iOS it is not yet named as working: the three runs and the drift case passed on a Simulator on 2026-11-30, before the Simulator's reads changed, and on the current reads a saved run whose landmark is the "Passwords" bar above the keyboard fails at its end (D322). A saved tap keeps the element's id beside its text and finds the element by the id first, so editing only the text in the file still taps the same element: delete the step's `id` as well, so it finds the element by its text, or save the step again. Decisions D305 to D308.
 
 #### Back on the screen you are editing
 

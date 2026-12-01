@@ -46,6 +46,8 @@ pub struct Mcp {
     folder: Option<PathBuf>,
     /// The folder `files` copies from and to, when it is not the one `PHONEDRIVER_FILES` names.
     files: Option<PathBuf>,
+    /// The app whose saved runs are tools beside the ordinary ones, and those runs (decision D305).
+    exposed: Arc<(String, Vec<crate::expose::Run>)>,
 }
 
 /// The call a held question belongs to, as a keyed hash of its tool and arguments: a retry is matched to it without
@@ -829,6 +831,7 @@ impl Mcp {
             last_shot: Arc::default(),
             folder: None,
             files: None,
+            exposed: Arc::default(),
         }
     }
 
@@ -841,6 +844,12 @@ impl Mcp {
     /// The same server, reading relative steps files from `folder` and saving them only there.
     pub fn in_folder(mut self, folder: PathBuf) -> Mcp {
         self.folder = Some(folder);
+        self
+    }
+
+    /// The same server, with each saved run of `app` a tool of its own (decision D305).
+    pub fn exposing(mut self, app: &str, runs: Vec<crate::expose::Run>) -> Mcp {
+        self.exposed = Arc::new((app.to_string(), runs));
         self
     }
 
@@ -1083,15 +1092,36 @@ impl Mcp {
         timeout: Option<u64>,
         extras: Extras,
     ) -> Outcome {
-        let autonomous = extras.autonomous;
         let key = held_key(&json!(["batch", &device, &steps, timeout, &extras.expect]));
         let mut globals = self.globals(device);
         globals.timeout = timeout;
         globals.expect = extras.expect;
+        self.guarded_steps(
+            channel,
+            key,
+            globals,
+            extras.autonomous,
+            0,
+            Steps::Batch(&steps),
+        )
+        .await
+    }
+
+    /// Steps run by `run` from `from`, where one that needs the human's word is asked like a tap (decision D27):
+    /// the steps before it have run, and after an approval `run` goes on from the step `held_at` names, with the
+    /// approval in its globals. A batch and an exposed run (decision D307) share it.
+    async fn guarded_steps(
+        &self,
+        channel: Channel<'_>,
+        key: String,
+        mut globals: Globals,
+        autonomous: bool,
+        mut from: usize,
+        steps: Steps<'_>,
+    ) -> Outcome {
         if autonomous {
             globals.approval = Some(Approval::Autonomous);
         }
-        let mut from = 0;
         if let Channel::Mrtr {
             answer: Some(reply),
             ..
@@ -1117,9 +1147,8 @@ impl Mcp {
             globals.approved = Some(held.shown);
         }
         loop {
-            let rest = steps[from..].to_vec();
             let result = self
-                .with_client(async |client| run_batch(client, rest, &globals).await)
+                .with_client(async |client| steps.run(client, from, &globals).await)
                 .await;
             globals.approval = None;
             globals.approved = None;
@@ -1128,11 +1157,13 @@ impl Mcp {
             else {
                 return Outcome::Done(self.reply(&globals, result).await);
             };
-            let held = result
+            let Some(held) = result
                 .as_ref()
                 .err()
-                .and_then(held_step)
-                .map_or(from, |n| from + n - 1);
+                .map_or(Some(from), |f| steps.held_at(from, f))
+            else {
+                return Outcome::Done(bad(UNNUMBERED));
+            };
             let asked = commitment(&label, app.as_deref(), category, &details);
             let for_page = page_question(&label, app.as_deref(), category, &details);
             let shown = Approved { label, details };
@@ -1387,15 +1418,7 @@ impl Mcp {
         context: &RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, rmcp::ErrorData> {
         let args = serde_json::Value::Object(request.arguments.clone().unwrap_or_default());
-        let can_ask = context
-            .client_capabilities()
-            .and_then(|c| c.elicitation)
-            .is_some_and(|e| e.form.is_some() || e.url.is_none());
-        let answer = request
-            .input_responses
-            .as_ref()
-            .and_then(|r| r.get(APPROVAL_KEY));
-        let channel = Channel::Mrtr { can_ask, answer };
+        let channel = Channel::retrying(&request, context);
         let key = held_key(&json!([&request.name, &args]));
         let tool = Touch::parse(&request.name, args)
             .map_err(|e| rmcp::ErrorData::invalid_params(crate::wire::malformed_reason(&e), None))?
@@ -1405,6 +1428,36 @@ impl Mcp {
             Outcome::Done(r) => r.into(),
             Outcome::Ask(q) => q.into(),
         })
+    }
+
+    /// A call of an exposed run (decisions D306 and D307): its arguments checked before anything runs, then the run,
+    /// with a guarded step asked as in a batch on either protocol.
+    async fn call_run(
+        &self,
+        run: &crate::expose::Run,
+        request: &CallToolRequestParams,
+        context: &RequestContext<RoleServer>,
+        mrtr: bool,
+    ) -> CallToolResponse {
+        let args = request.arguments.clone().unwrap_or_default();
+        let call = match run.call(&args) {
+            Ok(call) => call,
+            Err(why) => return bad(&why).into(),
+        };
+        let channel = if mrtr {
+            Channel::retrying(request, context)
+        } else {
+            Channel::Peer(&context.peer)
+        };
+        let key = held_key(&json!([&request.name, serde_json::Value::Object(args)]));
+        let steps = Steps::Run(run, &call, std::time::Instant::now());
+        let outcome = self
+            .guarded_steps(channel, key, self.globals(None), false, call.from, steps)
+            .await;
+        match outcome {
+            Outcome::Done(r) => r.into(),
+            Outcome::Ask(q) => q.into(),
+        }
     }
 
     /// The tool result for a command's output. A reply that ends by saying its screen gives no element list
@@ -1475,6 +1528,34 @@ impl Mcp {
     }
 }
 
+/// What `guarded_steps` runs: the rest of a batch, or an exposed run from a step.
+enum Steps<'a> {
+    Batch(&'a [serde_json::Value]),
+    Run(
+        &'a crate::expose::Run,
+        &'a crate::expose::Call,
+        std::time::Instant,
+    ),
+}
+
+impl Steps<'_> {
+    async fn run(&self, client: &mut Client, from: usize, g: &Globals) -> Result<String, Failure> {
+        match self {
+            Steps::Batch(steps) => run_batch(client, steps[from..].to_vec(), g).await,
+            Steps::Run(run, call, started) => run.go(call, client, from, g, *started).await,
+        }
+    }
+
+    /// The step the guard held: a batch counts its own from the first it was sent, a replay from the file's first.
+    /// A run's refusal that names no step has none: going on from `from`, which already ran, would do it twice.
+    fn held_at(&self, from: usize, f: &Failure) -> Option<usize> {
+        match self {
+            Steps::Batch(_) => Some(held_step(f).map_or(from, |n| from + n - 1)),
+            Steps::Run(..) => held_step(f),
+        }
+    }
+}
+
 fn chained(mut first: serde_json::Value, then: Vec<String>) -> Vec<serde_json::Value> {
     if let Some(fields) = first.as_object_mut() {
         fields.retain(|_, v| !v.is_null());
@@ -1538,7 +1619,7 @@ fn batch_steps(raw: Vec<serde_json::Value>) -> Result<Vec<serde_json::Value>, St
     Ok(steps)
 }
 
-const NEEDS_APPROVAL: i32 = -32019;
+pub(crate) const NEEDS_APPROVAL: i32 = -32019;
 
 /// The guard's refusal, when `f` is one: the button, the app, what kind of tap it is and the screen text around it.
 fn approval_needed(f: &Failure) -> Option<(String, Option<String>, Category, Vec<String>)> {
@@ -1651,6 +1732,10 @@ fn undone(asked: &str) -> &'static str {
 const RESUME_LABEL: &str = "Let the agent use ";
 
 const APPROVAL_KEY: &str = "approve";
+
+/// The reply when the guard held a step of an exposed run and did not say which: nothing is asked and nothing more
+/// runs, since the run could not go on from the right step.
+const UNNUMBERED: &str = "The approval guard held a step of this run without naming it, so nothing more ran and the human was not asked. Look at the screen, then go on by hand or call the tool again with `from` at the step to run.";
 const ALLOW: &str = "allow";
 const ALLOW_SESSION: &str = "session";
 
@@ -1667,6 +1752,22 @@ enum Channel<'a> {
         can_ask: bool,
         answer: Option<&'a serde_json::Value>,
     },
+}
+
+impl<'a> Channel<'a> {
+    /// How a client on protocol 2026-07-28 is asked: whether it can show a form, and the answer this call carries.
+    fn retrying(request: &'a CallToolRequestParams, context: &RequestContext<RoleServer>) -> Self {
+        Channel::Mrtr {
+            can_ask: context
+                .client_capabilities()
+                .and_then(|c| c.elicitation)
+                .is_some_and(|e| e.form.is_some() || e.url.is_none()),
+            answer: request
+                .input_responses
+                .as_ref()
+                .and_then(|r| r.get(APPROVAL_KEY)),
+        }
+    }
 }
 
 enum Outcome {
@@ -2204,6 +2305,7 @@ impl Mcp {
                 screens,
                 vars: a.vars.unwrap_or_default().into_iter().collect(),
                 any_build: a.any_build.unwrap_or(false),
+                until: None,
             }
         };
         self.run_with_orders(a.device, verb, expect, keep).await
@@ -2761,9 +2863,14 @@ const INSTRUCTIONS: &str = "Operate an Android or iOS device. System settings: `
 impl ServerHandler for Mcp {
     fn get_info(&self) -> rmcp::model::ServerConfig {
         let folder = self.folder.clone().or_else(|| std::env::current_dir().ok());
-        let paths = folder
-            .and_then(|f| crate::paths::known(&f))
-            .unwrap_or_default();
+        let (app, runs) = &*self.exposed;
+        let paths = if runs.is_empty() {
+            folder
+                .and_then(|f| crate::paths::known(&f))
+                .unwrap_or_default()
+        } else {
+            crate::expose::instructions(app, runs)
+        };
         rmcp::model::ServerConfig::new(
             rmcp::model::ServerCapabilities::builder()
                 .enable_tools()
@@ -2793,6 +2900,10 @@ impl ServerHandler for Mcp {
             let mrtr = context
                 .protocol_version()
                 .is_some_and(|v| v >= ProtocolVersion::V_2026_07_28);
+            let exposed = self.exposed.clone();
+            if let Some(run) = exposed.1.iter().find(|r| r.name == request.name) {
+                return Ok(self.call_run(run, &request, &context, mrtr).await);
+            }
             if mrtr
                 && (matches!(
                     request.name.as_ref(),
@@ -2841,6 +2952,7 @@ impl ServerHandler for Mcp {
             crate::lean::lean(&t.name, &mut schema);
             t.input_schema = Arc::new(schema);
         }
+        tools.extend(self.exposed.1.iter().map(crate::expose::Run::tool));
         Ok(rmcp::model::ListToolsResult {
             result_type: Some(rmcp::model::ResultType::COMPLETE),
             tools,
@@ -2896,6 +3008,23 @@ pub fn server_runtime() -> std::io::Result<tokio::runtime::Runtime> {
 }
 
 pub fn run(device: Option<String>) -> ExitCode {
+    serve(device, None)
+}
+
+/// The names of the ordinary tools, which no exposed run may take.
+pub(crate) fn tool_names() -> Vec<String> {
+    Mcp::tool_router()
+        .list_all()
+        .iter()
+        .map(|t| t.name.to_string())
+        .collect()
+}
+
+/// The server on stdio, with the saved runs of an app in a folder as tools when `exposed` names them.
+pub(crate) fn serve(
+    device: Option<String>,
+    exposed: Option<(PathBuf, String, Vec<crate::expose::Run>)>,
+) -> ExitCode {
     let Ok(rt) = server_runtime() else {
         eprintln!("error: cannot start the async runtime");
         return ExitCode::from(1);
@@ -2908,9 +3037,12 @@ pub fn run(device: Option<String>) -> ExitCode {
                 return ExitCode::from(2);
             }
         };
-        let mcp = Mcp::new(None, format!("mcp-{}", std::process::id()))
+        let mut mcp = Mcp::new(None, format!("mcp-{}", std::process::id()))
             .asking(ask)
             .pinned(device);
+        if let Some((folder, app, runs)) = exposed {
+            mcp = mcp.in_folder(folder).exposing(&app, runs);
+        }
         let held = mcp.clone();
         let running = match mcp.serve(rmcp::transport::stdio()).await {
             Ok(r) => r,
@@ -2928,6 +3060,35 @@ pub fn run(device: Option<String>) -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A guard refusal that names no step leaves a batch counting from where it was sent, and a run with nothing to
+    /// resume: re-running the step it began at would do that step twice with an approval in hand.
+    #[test]
+    fn a_runs_guard_refusal_with_no_step_number_resumes_nowhere() {
+        let folder = tempfile::tempdir().unwrap();
+        let app = folder.path().join("paths/com.example");
+        std::fs::create_dir_all(&app).unwrap();
+        std::fs::write(
+            app.join("pay.steps"),
+            "{\"method\":\"act\",\"params\":{\"action\":{\"kind\":\"tap\",\"target\":{\"text\":\"Pay\"}}}}\n",
+        )
+        .unwrap();
+        let runs = crate::expose::read(folder.path(), "com.example").unwrap();
+        let call = runs[0].call(&serde_json::Map::new()).unwrap();
+        let refusal = |data: serde_json::Value| {
+            Failure::Rpc(crate::daemon::rpc::RpcError {
+                code: NEEDS_APPROVAL,
+                message: "needs approval".into(),
+                data,
+            })
+        };
+        let run = Steps::Run(&runs[0], &call, std::time::Instant::now());
+        assert_eq!(run.held_at(1, &refusal(json!({"step": 3}))), Some(3));
+        assert_eq!(run.held_at(1, &refusal(json!({}))), None);
+        let batch = Steps::Batch(&[]);
+        assert_eq!(batch.held_at(2, &refusal(json!({"step": 3}))), Some(4));
+        assert_eq!(batch.held_at(2, &refusal(json!({}))), Some(2));
+    }
 
     #[test]
     fn a_progress_message_holds_no_text_a_caller_gave() {

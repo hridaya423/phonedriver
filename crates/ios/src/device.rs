@@ -72,7 +72,7 @@ const APP_START_RETRY: Duration = Duration::from_millis(100);
 /// in the Simulator, as it is on one booted a minute before and again after an XCTest session ends. phonedriver
 /// writes both preferences when it connects: an app started after that answers at once (36 nodes, 0 s to 3 s after
 /// the write, 2026-11-28), one that was running answers about a second later, and one that started while they were
-/// 0 does not answer until it is started again (`docs/spikes/ios.md` P4).
+/// 0 does not answer until it is started again (`docs/spikes/ios.md` P4) or told with `AX_CHANGED` (decision D318).
 const AX_TURNED_ON_WAIT: Duration = Duration::from_millis(1500);
 /// Characters per second for paste mode. A synthesized Cmd+V does not paste text another app put on the
 /// pasteboard (observed on the iOS 26.5 Simulator), so paste types through the runner's text input at a speed
@@ -164,6 +164,9 @@ struct Reads {
     direct: bool,
     /// How long a read waits for an app that answers with itself alone.
     ready_wait: Duration,
+    /// Accessibility being turned on as the Simulator connected, which a read that finds no frame waits for before
+    /// it turns it on again (decision D318).
+    accessibility: Mutex<Option<JoinHandle<()>>>,
 }
 
 enum Host {
@@ -282,6 +285,7 @@ struct Parts {
     frames: Option<Frames>,
     simio_reads: bool,
     ready_wait: Duration,
+    accessibility: Option<JoinHandle<()>>,
     home_indicator: bool,
 }
 
@@ -353,7 +357,10 @@ impl IosDevice {
     pub async fn connect(sim: &Simulator, home: &Path) -> Result<IosDevice> {
         let forced = std::env::var(SIM_RUNNER).is_ok_and(|v| v == "1");
         crate::rax::log_exchanges(std::env::var("PHONEDRIVER_TRACE_FULL").is_ok_and(|v| v == "1"));
-        drop(tokio::spawn(turn_accessibility_on(sim.udid.clone())));
+        let accessibility = tokio::spawn(run_accessibility(accessibility_commands(
+            &Host::Simulator,
+            &sim.udid,
+        )));
         let (simio, frames) = tokio::join!(
             SimIo::start(home, &sim.udid),
             Frames::start(home, &sim.udid, POLL_SCALE)
@@ -429,6 +436,7 @@ impl IosDevice {
             frames,
             simio_reads: lazy,
             ready_wait,
+            accessibility: Some(accessibility),
             home_indicator,
         })
     }
@@ -496,6 +504,7 @@ impl IosDevice {
             frames: None,
             simio_reads: false,
             ready_wait: Duration::ZERO,
+            accessibility: None,
             home_indicator: false,
         })
     }
@@ -515,6 +524,7 @@ impl IosDevice {
             frames,
             simio_reads,
             ready_wait,
+            accessibility,
             home_indicator,
         } = parts;
         let runner = Arc::new(runner);
@@ -560,6 +570,7 @@ impl IosDevice {
                 simio: AtomicBool::new(simio_reads),
                 direct: simio_reads,
                 ready_wait,
+                accessibility: Mutex::new(accessibility),
             },
             store,
             activity,
@@ -743,11 +754,33 @@ impl IosDevice {
             return Ok(None);
         };
         let deadline = Instant::now() + self.reads.ready_wait;
+        let mut turned_on = false;
         loop {
             let read = simio.lock().await.tree().await?;
             return match simtree::translate(&read) {
+                // 13 fresh sessions in 30 handed over on their first read (2026-11-30): the runner of the session
+                // before had set the preferences false at its stop, and an app running since then stays without
+                // accessibility until told (decision D318).
                 Err(simtree::Unfit::NotYet(_)) if Instant::now() < deadline => {
-                    tokio::time::sleep(APP_START_RETRY).await;
+                    if turned_on {
+                        tokio::time::sleep(APP_START_RETRY).await;
+                    } else {
+                        turned_on = true;
+                        let at_connect = self
+                            .reads
+                            .accessibility
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .take()
+                            .filter(|t| !t.is_finished());
+                        match at_connect {
+                            Some(t) => drop(t.await),
+                            None => {
+                                run_accessibility(accessibility_commands(&self.host, &self.udid))
+                                    .await
+                            }
+                        }
+                    }
                     continue;
                 }
                 Ok(t) if t.middle_empty && self.web_content_runs().await => {
@@ -1007,6 +1040,37 @@ impl Device for IosDevice {
     /// nothing readable in it, and the page 675 ms later (iOS 26.5, decisions D277, D283).
     fn web_page_lags(&self) -> bool {
         matches!(self.host, Host::Simulator) && !self.reads.simio.load(Ordering::Relaxed)
+    }
+
+    /// A Simulator read through simio: the accessibility translator gives a list's rows but no scroll position and
+    /// no scroll bars (iOS 26.5, decision D312), so nothing in its tree says a list scrolls, and a `tap` on a row off
+    /// screen could not look. When this screen holds a table, a collection view or a scroll view, or the runner
+    /// already runs (while XCTest is attached, `AutomationEnabled` 1, the translator's tree of the testbed's SwiftUI
+    /// list held no collection view in 4 reads of 4), the runner reads from now on, as for any screen simio cannot
+    /// show.
+    async fn read_what_scrolls(&self) -> bool {
+        let Some(simio) = self
+            .simio
+            .as_ref()
+            .filter(|_| self.reads.simio.load(Ordering::Relaxed))
+        else {
+            return false;
+        };
+        let started = self.runner.peek().is_some();
+        if !started
+            && !simio
+                .lock()
+                .await
+                .tree()
+                .await
+                .is_ok_and(|read| simtree::holds_a_list(&read))
+        {
+            return false;
+        }
+        self.hand_over(
+            "a tap looks for its text in a list, and only the runner reads where a list is",
+        );
+        true
     }
 
     /// What a Simulator said of its status bar and home indicator (decisions D277, D283); a phone reports none.
@@ -1588,25 +1652,54 @@ impl Device for IosDevice {
     }
 }
 
-async fn turn_accessibility_on(udid: String) {
-    let udid = udid.as_str();
-    let write = async |key: &str| {
-        let _ = simctl(&[
-            "spawn",
-            udid,
-            "defaults",
-            "write",
-            "com.apple.Accessibility",
-            key,
-            "-bool",
-            "true",
-        ])
-        .await;
-    };
-    tokio::join!(
-        write("AccessibilityEnabled"),
-        write("ApplicationAccessibilityEnabled")
+/// The preferences a Simulator's apps read to give the accessibility translator their elements, in the domain
+/// `com.apple.Accessibility`. XCTest sets them, and `AutomationEnabled`, to true when a runner starts and all three to
+/// false when it stops (iOS 26.5 Simulator, decision D318).
+const AX_KEYS: [&str; 2] = ["AccessibilityEnabled", "ApplicationAccessibilityEnabled"];
+/// An app that was running while the preferences were false takes them up when this is posted: its whole tree came
+/// within a second (D318).
+const AX_CHANGED: &str = "com.apple.accessibility.cache.ax";
+
+/// The `simctl` commands that turn accessibility on in a Simulator's apps, running ones included, the writes before
+/// the notice. None for a phone: its accessibility is its owner's.
+fn accessibility_commands(host: &Host, udid: &str) -> Vec<Vec<String>> {
+    if !matches!(host, Host::Simulator) {
+        return Vec::new();
+    }
+    let mut out: Vec<Vec<String>> = AX_KEYS
+        .iter()
+        .map(|key| {
+            [
+                "spawn",
+                udid,
+                "defaults",
+                "write",
+                "com.apple.Accessibility",
+                key,
+                "-bool",
+                "true",
+            ]
+            .map(String::from)
+            .to_vec()
+        })
+        .collect();
+    out.push(
+        ["spawn", udid, "notifyutil", "-p", AX_CHANGED]
+            .map(String::from)
+            .to_vec(),
     );
+    out
+}
+
+async fn run_accessibility(commands: Vec<Vec<String>>) {
+    let run = async |c: &Vec<String>| {
+        let _ = simctl(&c.iter().map(String::as_str).collect::<Vec<_>>()).await;
+    };
+    let Some((notice, writes)) = commands.split_last() else {
+        return;
+    };
+    futures::future::join_all(writes.iter().map(run)).await;
+    run(notice).await;
 }
 
 fn clear_folder(dir: &Path) -> Result<()> {
@@ -1653,6 +1746,21 @@ fn names_a_mac_file(url: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn accessibility_is_turned_on_in_running_apps_only_on_a_simulator() {
+        let on = accessibility_commands(&Host::Simulator, "U");
+        let joined: Vec<String> = on.iter().map(|c| c.join(" ")).collect();
+        assert_eq!(
+            joined,
+            [
+                "spawn U defaults write com.apple.Accessibility AccessibilityEnabled -bool true",
+                "spawn U defaults write com.apple.Accessibility ApplicationAccessibilityEnabled -bool true",
+                "spawn U notifyutil -p com.apple.accessibility.cache.ax",
+            ]
+        );
+        assert!(accessibility_commands(&Host::Network, "U").is_empty());
+    }
 
     mod system_bars {
         use super::*;

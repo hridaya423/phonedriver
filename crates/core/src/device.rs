@@ -437,6 +437,11 @@ pub trait Device: Send + Sync {
     fn web_page_lags(&self) -> bool {
         false
     }
+    /// Moves the reads, for the rest of the session, to a route that tells what scrolls, when the route they take
+    /// cannot tell and the screen may hold a list (decision D312). True when the next read goes by that route.
+    async fn read_what_scrolls(&self) -> bool {
+        false
+    }
     /// Whether `frames()` follows the screen as it is drawn, so a change made during an input shows when it happens.
     fn frames_follow(&self) -> bool {
         self.info().capabilities.contains(Capabilities::FRAMES)
