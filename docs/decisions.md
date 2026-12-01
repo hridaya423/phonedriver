@@ -5195,3 +5195,19 @@ Both routes measured on each screen (`kb-table.sh`): `tap Send` 3 of 3 on each r
 **Evidence.** `phonedriver-android --lib flutter` red with the old refusal (4 passed, 1 failed: `a_react_native_app_is_named_and_sent_to_metro_and_any_other_app_to_a_flutter_debug_build`), then 5 passed. Live on the bundled testbed: `snapshot --source` ended with that line, and `where @e3` exited 1 with it and `; search the project for its id \`b2\``.
 
 **What a reader would need.** A dev build connected to Metro (through `adb reverse`, so nothing listens beyond loopback), then React's DevTools hook through Metro's inspector proxy: each host component's owner fiber, its `_debugStack`, and `/symbolicate` for the bundle frame. The match to the tree would go by `testID` as Flutter's goes by `identifier`.
+
+## D335. Native Views, Compose and iOS give no source line in this round; `where` names the id to search for (2026-12-01)
+
+**Question.** Android's own Views and Compose, and iOS, are most of the apps an agent meets. What can phonedriver say for them without guessing?
+
+**Seen on the API 37 emulator.** `dumpsys activity top` gives a View's class, bounds and `app:id/<name>`, which the accessibility tree already has; Android keeps no line where a View was made. Compose writes `sourceInformation` into the composition's slot table in a debug build, but only code inside the app's process can read it: Android Studio's layout inspector attaches an agent to a debuggable app's process to do so. The native testbed's Views set no resource ids; its Compose screen's `testTag`s reach the tree as ids (`#compose_switch`).
+
+**Choice.** No project search and no in-process agent in this round. For such an app, `snapshot --source` is the ordinary snapshot with one closing line (`source: none: … Android keeps no creation line for a view. A Flutter debug build gives them (\`flutter run --debug\`)`), and `where` exits non-zero with that reason and, when the element has an id, `; search the project for its id \`<id>\``.
+
+**What a project search would need.** The project folder (the command's folder, as for paths in D332); an id found as `@+id/<id>` in layout XML, `R.id.<id>` in Kotlin or Java, or `testTag("<id>")`; a label through its string resource (`@string/<name>`, `R.string.<name>`, `stringResource`). D332's count shows where it fails: labels built in code are found nowhere, and an id is found where it is declared rather than where the view is made. It would be a guess, and D332 shows a location only when the app said it.
+
+**Compose through an agent.** A debuggable app's process takes a JVMTI agent with `cmd activity attach-agent <process> <agent.so>`; inside it, the slot table's `sourceInformation` gives each composable's file and line, and `testTag` matches it to the tree as `identifier` does for Flutter. It needs a native agent built per ABI and pushed beside the jar, and it only works on debuggable builds. Not tried.
+
+**iOS.** The XCUITest tree carries no creation site and SwiftUI keeps none at run time. A Flutter debug build on the Simulator logs the same VM service line and listens on the Mac's loopback, so D333's reader would apply with the log read from the Simulator instead of logcat. Not built.
+
+**Evidence** (emulator-5554, 10:01 to 10:03, load 0.03 to 0.19; the native testbed). Form screen: the plain snapshot and `snapshot --source` differ only by the closing line (31 lines, then 32). `where @e7` exited 1: `no source line for @e7 textbox hint "Name": dev.phonedriver.testbed gives no source lines: …`. Compose screen: `where '#compose_switch'` exited 1 with the same reason and `; search the project for its id \`compose_switch\``.
