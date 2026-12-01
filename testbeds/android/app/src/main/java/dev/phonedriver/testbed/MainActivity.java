@@ -222,6 +222,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             case "skeleton": screen = Ambient.skeleton(this); break;
             case "sheets": screen = Ambient.sheets(this); break;
             case "net": screen = Net.screen(this); break;
+            case "peer": screen = Peer.screen(this); break;
             case "nochange": screen = NoChange.screen(this); break;
             case "compose": screen = ComposeScreen.create(this); break;
             case "latefocus": screen = Screens.lateFocus(this); break;
