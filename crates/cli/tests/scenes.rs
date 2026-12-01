@@ -10,7 +10,7 @@ use phonedriver_core::error::Error;
 use phonedriver_core::testing::FakeDevice;
 use serde_json::{Value, json};
 
-struct Phones(Vec<(&'static str, Arc<FakeDevice>)>);
+pub(crate) struct Phones(pub(crate) Vec<(&'static str, Arc<FakeDevice>)>);
 
 #[async_trait]
 impl DeviceSource for Phones {
@@ -33,11 +33,11 @@ impl DeviceSource for Phones {
     }
 }
 
-type Log = Arc<Mutex<Vec<String>>>;
+pub(crate) type Log = Arc<Mutex<Vec<String>>>;
 
 /// Alice's phone sends: a tap on "Send" puts "see you at 6" on Bob's. Every tap on either phone is logged by who
 /// made it and what it hit.
-fn chat() -> (Arc<FakeDevice>, Arc<FakeDevice>, Log) {
+pub(crate) fn chat() -> (Arc<FakeDevice>, Arc<FakeDevice>, Log) {
     let alice =
         Arc::new(FakeDevice::new(vec![tree(&["Chat", "Send"])]).lacking(Capabilities::FRAMES));
     let bob = Arc::new(FakeDevice::new(vec![tree(&["Chat"])]).lacking(Capabilities::FRAMES));
@@ -66,22 +66,22 @@ fn chat() -> (Arc<FakeDevice>, Arc<FakeDevice>, Log) {
     (alice, bob, log)
 }
 
-fn tap(who: &str, text: &str) -> Value {
+pub(crate) fn tap(who: &str, text: &str) -> Value {
     json!({"as": who, "method": "act", "params": {"action": {"kind": "tap", "target": {"text": text}}}})
 }
 
-fn wait(who: &str, text: &str) -> Value {
+pub(crate) fn wait(who: &str, text: &str) -> Value {
     json!({"as": who, "method": "wait", "params": {"condition": {"appears": {"text": text}}, "timeout_ms": 500}})
 }
 
-fn write(dir: &std::path::Path, name: &str, steps: &[Value]) -> String {
+pub(crate) fn write(dir: &std::path::Path, name: &str, steps: &[Value]) -> String {
     let path = dir.join(name);
     let text: String = steps.iter().map(|s| format!("{s}\n")).collect();
     std::fs::write(&path, text).unwrap();
     path.to_str().unwrap().to_string()
 }
 
-fn the_chat() -> Vec<Value> {
+pub(crate) fn the_chat() -> Vec<Value> {
     vec![
         tap("alice", "Send"),
         wait("bob", "see you at 6"),

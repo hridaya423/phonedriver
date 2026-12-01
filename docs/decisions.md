@@ -5497,4 +5497,19 @@ Each of these is out of the first round of scenes (D340), with what it would tak
 - **A camera fed with the other phone's screen**: the emulator's virtual camera given a stream of the other device's frames, for QR codes and pairing screens.
 - **Android against iOS**: the same scene on an Android and an iOS device, which needs targets that hold on both platforms; most saved targets are platform words and ids.
 - **Devices on two machines**: a scene whose names reach two daemons, one socket per person, with the lease, the guard and the secrets held on each machine.
-- **MCP**: a `replay` argument mapping names to devices, about 120 characters of schema in the ordinary tool list, which is at its budget; or a scene as an `expose` tool whose devices come from the server's environment.
+- **MCP**: built in D345. A scene as an `expose` tool, whose devices would come from the server's environment, is still not built.
+
+## D345. A scene through MCP: `replay` takes `as`, hidden from the tool list (2026-12-01)
+
+**Question.** D340 left a scene to the command line, so an agent could not run one. What is the smallest MCP surface, given a tool list that has a ceiling of 7,410 characters and sits at 7,409?
+
+**Choice.** `replay` takes `as`, an object from a person's name to a device (`{"alice": "emulator-5554", "bob": "emulator-5558"}`). It is in `lean`'s hidden list beside `from`, `screens` and `any_build`, so the list an agent re-reads every turn is the same to the character (the budget test, untouched, passes), and the argument is named in one sentence of `SKILL.md` and in every refusal a scene makes. With `save: true`, `as` is `save --as`: the steps of each device since its last save, written as one scene in the order they were done (D341). That was small, because `Verb::Save` already took people.
+
+**The refusals hold, with the same words.** `replay` sends the verb the command line sends, so each refusal of D340 before step 1 is made by the same code. What changes is the vocabulary: a message or hint that names a `phonedriver replay … --as … --from N` command reads as the tool call (`` `replay` with `file` chat.steps, `as` {"alice":"…","bob":"…"} and `from` 5 ``), and `--as` reads `as` (`for_mcp`, applied to a message only when it holds `--as`). A scene is also refused at the tool, before any call to the daemon, when `device` is given with `as` ("leave out `device`") and when the server is scoped to one device by `--device` or `PHONEDRIVER_DEVICE` ("this server is scoped to <id> … a scene drives several devices"): a scene's second device would be outside the scope the person set, and a scene never reads `PHONEDRIVER_DEVICE` for its own devices (D340).
+
+**Every guard on every phone, through MCP.** The approval guard holds a tap on whichever phone its step names: a replay, one phone or two, is not asked through the client's elicitation (a held step stops it, naming the person, the step and the phone, and the agent does the step with `tap`, which asks, then replays with `from`); nothing is tapped on the held phone and nothing after it. A secret is read from the MCP server's own environment where a replay reads it, a missing one stops the scene before step 1, and the value is in no reply and no file under the home (`scenes_mcp::a_secret_is_read_from_the_servers_environment_and_reaches_no_reply_or_file`). The daemon's device list and app scope apply to each binding, as each step's call names its device (`scenes_mcp::the_device_list_and_the_app_scope_hold_for_each_binding`).
+
+**Evidence.** `--test all scenes_mcp::` on win-pc, the real `phonedriver mcp` over stdio against two fake phones: 9 tests. Red on the code before: 8 of 9 failed (`as` was an unknown argument; the ninth, that the tool list does not show `as`, passed vacuously). Green after: 9 of 9, with `scenes::` 9 of 9, the tool-list budget test and `hints_name_tools_and_arguments` unchanged and passing.
+
+**Limits.** Experimental. A replay does not ask the person through the client for a held tap; it stops, as a one-device replay does. A server pinned to a device cannot run a scene at all. A scene as an `expose` tool is not built.
+

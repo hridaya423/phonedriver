@@ -20,7 +20,7 @@ Every call costs a model turn, so put what you can predict in one call.
 - The code behind a screen of a Flutter debug build: `snapshot` with `source: true` ends each line with the file and line that made it (`← lib/main.dart:118`).
 - A list: `scroll` with `until` reaches a known row, and with `collect: 60` returns every row it passed.
 - A setting: `setting` with `find` for the keys, then `values` to write them. Where it is unsupported, `shell`, which also reaches an emulator's console (`emu geo fix <lon> <lat>`, `emu sms send <number> <text>`).
-- A task you will be asked again: `replay` with `save: true` writes your steps, and `replay` runs the file in one call.
+- A task you will be asked again: `replay` with `save: true` writes your steps, and `replay` runs the file in one call. A file whose steps name people (`"as"`) is a scene: `replay` takes `as: {"alice":"<device>","bob":"<device>"}`, and `save: true` with `as` writes one.
 
 Calls go one at a time, because they share one screen. Actions already wait for the screen; `wait` is for what loads later.
 

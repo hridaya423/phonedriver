@@ -313,6 +313,9 @@ struct ReplayArgs {
     /// For the session.
     #[serde(default, deserialize_with = "flag")]
     keep: Option<bool>,
+    /// A scene: each person its steps name, mapped to a device.
+    #[serde(default, rename = "as")]
+    people: Option<std::collections::BTreeMap<String, String>>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -847,6 +850,50 @@ impl Mcp {
     pub fn in_folder(mut self, folder: PathBuf) -> Mcp {
         self.folder = Some(folder);
         self
+    }
+
+    /// The people a scene's `as` binds, or why it cannot: a server scoped to one device (`--device` or
+    /// `PHONEDRIVER_DEVICE`) cannot bind a scene that drives several, and `as` takes the place of `device`.
+    fn people(
+        &self,
+        given: Option<std::collections::BTreeMap<String, String>>,
+        device: Option<&str>,
+    ) -> Result<Vec<(String, String)>, String> {
+        let Some(given) = given.filter(|g| !g.is_empty()) else {
+            return Ok(Vec::new());
+        };
+        if device.is_some() {
+            return Err("`as` gives each person of the scene a device: leave out `device`".into());
+        }
+        let scoped = self
+            .device
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+            .or_else(|| {
+                std::env::var("PHONEDRIVER_DEVICE")
+                    .ok()
+                    .filter(|d| !d.is_empty())
+            });
+        if let Some(scoped) = scoped {
+            return Err(format!(
+                "this server is scoped to {scoped} (`--device` or PHONEDRIVER_DEVICE): a scene drives several devices, so run it from a server with no device set"
+            ));
+        }
+        given
+            .into_iter()
+            .map(|(name, device)| {
+                if !crate::scene::is_name(&name) {
+                    return Err(format!(
+                        "`as` maps a person's name to a device, and {name:?} is not a name: use letters, digits, `_` or `-`"
+                    ));
+                }
+                if device.is_empty() {
+                    return Err(format!("`as` gives {name} no device"));
+                }
+                Ok((name, device))
+            })
+            .collect()
     }
 
     /// The same server, with each saved run of `app` a tool of its own (decision D305).
@@ -1886,9 +1933,15 @@ fn text_result(text: String) -> CallToolResult {
 }
 
 fn failure(f: &Failure) -> CallToolResult {
+    let message = f.message();
+    let message = if message.contains("--as") {
+        for_mcp(&message).replace("--as ", "as ")
+    } else {
+        message
+    };
     let mut text = match f.hint() {
-        Some(h) => format!("{}\nhint: {}", f.message(), for_mcp(&h)),
-        None => f.message(),
+        Some(h) => format!("{message}\nhint: {}", for_mcp(&h)),
+        None => message,
     };
     if let Some(screen) = f.screen() {
         text.push('\n');
@@ -1905,6 +1958,7 @@ fn success_text(text: String) -> String {
             None if l.starts_with("kept ") => {
                 l.replace("a replay with --screens", "a replay with `screens`")
             }
+            None if l.starts_with("replay the scene with ") => for_mcp(l),
             None => l.to_string(),
         })
         .collect::<Vec<_>>()
@@ -1965,6 +2019,11 @@ fn for_mcp(hint: &str) -> String {
         ("`--device <id>`", "`device`"),
         ("`phonedriver boot <name>`", "`devices` with `boot: <name>`"),
         ("`--timeout`", "`timeout_ms`"),
+        ("`--as`", "`as`"),
+        (
+            "`save --as` saves a scene of two or more devices; save one device's steps with `--device`",
+            "`as` on a save writes a scene of two or more devices: with one device, leave `as` out",
+        ),
         ("`--limit`", "`max_lines`"),
         (
             "run `phonedriver notifications`",
@@ -2006,7 +2065,9 @@ fn for_mcp(hint: &str) -> String {
         let mut words = inner.split_whitespace();
         let tool = words.next().unwrap_or_default().to_string();
         let rest: Vec<&str> = words.collect();
-        let shown = if tool == "doctor" {
+        let shown = if tool == "replay" && rest.contains(&"--as") {
+            scene_call(&rest)
+        } else if tool == "doctor" {
             format!("phonedriver {inner}")
         } else if tool == "scroll" && !rest.is_empty() {
             let args = rest.join(" ");
@@ -2022,6 +2083,30 @@ fn for_mcp(hint: &str) -> String {
         out.replace_range(start..start + len + 2, &shown);
     }
     out
+}
+
+/// `replay FILE --as alice=a --as bob=b --from 3` as the arguments of the `replay` tool.
+fn scene_call(words: &[&str]) -> String {
+    let file = words.first().copied().unwrap_or_default();
+    let mut people = std::collections::BTreeMap::new();
+    let mut from = None;
+    let mut rest = words.iter().skip(1);
+    while let Some(word) = rest.next() {
+        match (*word, rest.next()) {
+            ("--as", Some(pair)) => {
+                if let Some((name, device)) = pair.split_once('=') {
+                    people.insert(name, device);
+                }
+            }
+            ("--from", Some(n)) => from = Some(*n),
+            _ => {}
+        }
+    }
+    let people = serde_json::to_string(&people).unwrap_or_default();
+    match from {
+        Some(n) => format!("`replay` with `file` {file}, `as` {people} and `from` {n}"),
+        None => format!("`replay` with `file` {file} and `as` {people}"),
+    }
 }
 
 /// A replay reads a `.steps` file, relative to `folder` or wherever the person keeps it: the model names the file,
@@ -2274,7 +2359,7 @@ impl Mcp {
             open_world_hint = true
         )
     )]
-    async fn replay(&self, Parameters(a): Parameters<ReplayArgs>) -> CallToolResult {
+    async fn replay(&self, Parameters(mut a): Parameters<ReplayArgs>) -> CallToolResult {
         let folder = match &self.folder {
             Some(f) => f.clone(),
             None => match std::env::current_dir() {
@@ -2285,14 +2370,15 @@ impl Mcp {
         let file = folder.join(&a.file);
         let mut expect = Vec::new();
         let keep = a.keep.unwrap_or(false) && !a.save.unwrap_or(false);
+        let people = match self.people(a.people.take(), a.device.as_deref()) {
+            Ok(people) => people,
+            Err(why) => return bad(&why),
+        };
         let verb = if a.save.unwrap_or(false) {
             if let Err(why) = savable(&folder, std::path::Path::new(&a.file)) {
                 return bad(&why);
             }
-            Verb::Save {
-                file,
-                people: Vec::new(),
-            }
+            Verb::Save { file, people }
         } else {
             expect = a.expect.clone().unwrap_or_default();
             let file = match replayable(&folder, std::path::Path::new(&a.file)) {
@@ -2311,7 +2397,7 @@ impl Mcp {
                 vars: a.vars.unwrap_or_default().into_iter().collect(),
                 any_build: a.any_build.unwrap_or(false),
                 until: None,
-                people: Vec::new(),
+                people,
             }
         };
         self.run_with_orders(a.device, verb, expect, keep).await
@@ -3360,6 +3446,18 @@ mod tests {
         for (from, to) in cases {
             assert_eq!(for_mcp(from), to);
         }
+        assert_eq!(
+            for_mcp(
+                "then replay the scene from step 5 for the 3 left: `phonedriver replay chat.steps --as alice=emulator-5554 --as bob=emulator-5558 --from 5`."
+            ),
+            "then replay the scene from step 5 for the 3 left: `replay` with `file` chat.steps, `as` {\"alice\":\"emulator-5554\",\"bob\":\"emulator-5558\"} and `from` 5."
+        );
+        assert_eq!(
+            for_mcp(
+                "run it with `phonedriver replay chat.steps --as alice=<device> --as bob=<device>`"
+            ),
+            "run it with `replay` with `file` chat.steps and `as` {\"alice\":\"<device>\",\"bob\":\"<device>\"}"
+        );
         assert_eq!(
             for_mcp("`phonedriver snapshot --within @e45` prints @e45 whole"),
             "`snapshot` with `within` @e45 prints @e45 whole"
