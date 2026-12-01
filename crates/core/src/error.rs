@@ -461,6 +461,9 @@ pub enum Error {
         /// to refresh (decision D140); the hint names the `scroll` that does.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         above: bool,
+        /// A dialog is in front, so nothing behind it can be tapped until it is answered.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        dialog: bool,
         /// As `StaleRef::screen`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         screen: Option<Box<str>>,
@@ -735,6 +738,16 @@ impl Error {
     /// The next thing to do, starting with a verb.
     pub fn hint(&self) -> String {
         match self {
+            Error::NotFound { dialog: true, .. } => format!(
+                "A dialog is in front: what is behind it cannot be tapped until it is answered. {}",
+                self.hint_of()
+            ),
+            _ => self.hint_of(),
+        }
+    }
+
+    fn hint_of(&self) -> String {
+        match self {
             Error::NoDevice {
                 requested: Some(requested),
                 off,
@@ -1006,6 +1019,7 @@ impl Error {
             }
             Error::Transport { .. } => "Run `phonedriver doctor` to check the connection.".into(),
             Error::Refused { detail } if detail.contains(ALREADY_SET) => "Check what the message names before you run the command again: the writes it lists as already set were made, the rest were not.".into(),
+            Error::Refused { detail } if detail.starts_with("the emulator console asks for a token") => "phonedriver reads the token from `.emulator_console_auth_token` in its home folder (`HOME`, or `USERPROFILE` on Windows). Copy that file from the home folder of the account that started the emulator, or run phonedriver with `HOME` set to that folder, then run the command again.".into(),
             Error::Refused { detail } if detail.starts_with(NOT_PUT_BACK) => "Run `phonedriver demo off` again: what was there before stays written down until each value is back.".into(),
             Error::Refused { detail } if detail.starts_with("no device named") => "Run `phonedriver devices` to see the devices, and `phonedriver boot` for the ones that can be started.".into(),
             Error::Refused { detail } if detail.starts_with("no source line for") && detail.contains("this device gives no source lines") => "Nothing was changed, and asking again gives the same answer: a Flutter or React Native debug build on Android gives lines of code, this device does not, and `snapshot` and `tap` work on this screen as they are.".into(),
@@ -1188,6 +1202,7 @@ mod tests {
                 scrolls: vec![],
                 looked: Box::default(),
                 stayed: false,
+                dialog: false,
                 above: false,
                 screen: None,
             },
@@ -1507,6 +1522,19 @@ mod tests {
             "{}",
             e.hint()
         );
+    }
+
+    #[test]
+    fn a_console_that_asks_for_a_token_says_where_phonedriver_reads_it_and_not_to_run_doctor() {
+        let e = Error::Refused {
+            detail: "the emulator console asks for a token: `.emulator_console_auth_token`, from the home folder of whoever started the emulator, has to be in the home folder here".into(),
+        };
+        let hint = e.hint();
+        assert!(
+            hint.contains(".emulator_console_auth_token") && hint.contains("`HOME`"),
+            "{hint}"
+        );
+        assert!(!hint.contains("doctor"), "{hint}");
     }
 
     #[test]

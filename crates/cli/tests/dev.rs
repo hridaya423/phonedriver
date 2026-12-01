@@ -192,6 +192,34 @@ fn build(folder: &Path, pieces: &[&[u8]], apart: Duration) {
     }
 }
 
+/// F18 of the first-time-user round of 2026-12-01: `dev nothing.apk --path checkout` printed `watching nothing.apk`
+/// and waited for ever, and only `--once` said the file was not there.
+#[tokio::test(flavor = "multi_thread")]
+async fn dev_for_a_file_that_is_not_there_yet_says_so_in_its_first_line() {
+    let shop = shop();
+    let (home, socket) = served(shop.fake.clone()).await;
+    let folder = project();
+    let mut c = phonedriver(folder.path(), &home, &socket);
+    c.args(["dev", "nothing.apk", "--path", "checkout"])
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::inherit());
+    let mut child = c.spawn().unwrap();
+    let out = std::io::BufReader::new(child.stdout.take().unwrap());
+    let (tx, lines) = mpsc::channel();
+    std::thread::spawn(move || {
+        for line in out.lines().map_while(Result::ok) {
+            let _ = tx.send(line);
+        }
+    });
+    let dev = Watching { child, lines };
+    let first = tokio::task::block_in_place(|| dev.until("watching"));
+    assert_eq!(
+        first[0],
+        "watching nothing.apk, which does not exist yet · path checkout (2 steps)",
+        "{first:#?}"
+    );
+}
+
 /// Decision D235. A developer edits the checkout screen and builds; `dev` installs the build once it has stopped
 /// changing, goes down the saved path back to checkout and prints what changed there. A crash on the way is named
 /// with its first frame in the app's code, a step that finds nothing prints the screen it met, and `dev` keeps

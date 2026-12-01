@@ -21,6 +21,15 @@ impl Actor {
         s: &mut Session,
         target: &Target,
     ) -> Result<Resolved, Error> {
+        self.resolve_target_as(s, target, false).await
+    }
+
+    async fn resolve_target_as(
+        &mut self,
+        s: &mut Session,
+        target: &Target,
+        tap: bool,
+    ) -> Result<Resolved, Error> {
         if let Target::Point { point } = target {
             let screen = self.screen_rect();
             let inside = (screen.x..=screen.x + screen.w).contains(&point.x)
@@ -46,7 +55,11 @@ impl Actor {
             });
         }
         let now = self.fresh(s).await?;
-        s.resolve(target, &now)
+        if tap {
+            s.resolve_tap(target, &now)
+        } else {
+            s.resolve(target, &now)
+        }
     }
 
     /// Wakes a dark screen, swipes a swipe-only lock screen away, and refuses a PIN lock (architecture 6.3).
@@ -388,12 +401,12 @@ impl Actor {
                     beside_bar,
                 } = {
                     let t = Instant::now();
-                    let mut r = self.resolve_target(s, &target).await;
+                    let mut r = self.resolve_target_as(s, &target, true).await;
                     if matches!(&r, Err(Error::NotFound { similar, scrolls, .. })
                         if p.settle && similar.is_empty() && scrolls.is_empty())
                         && Box::pin(self.device()?.read_what_scrolls()).await
                     {
-                        r = Box::pin(self.resolve_target(s, &target)).await;
+                        r = Box::pin(self.resolve_target_as(s, &target, true)).await;
                     }
                     self.lap("resolve", t);
                     match r {

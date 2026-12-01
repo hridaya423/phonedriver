@@ -1265,6 +1265,59 @@ async fn a_tap_that_left_focus_on_another_field_is_made_once_more() {
     assert_eq!(taps.load(std::sync::atomic::Ordering::SeqCst), 2);
 }
 
+fn display_tree() -> RawTree {
+    let json = r#"{"windows":[{"id":1,"type":"application","package":"com.android.settings","bounds":[0,0,360,800]}],"nodes":[
+        {"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"},
+        {"p":0,"w":1,"cls":"android.widget.LinearLayout","b":[0,100,360,180],"f":"vVe","a":["tap"]},
+        {"p":1,"w":1,"cls":"android.widget.TextView","text":"Dark theme","b":[20,100,280,140],"f":"vVe"},
+        {"p":1,"w":1,"cls":"android.widget.TextView","text":"Will turn on at sunset","b":[20,140,280,180],"f":"vVe"},
+        {"p":1,"w":1,"cls":"android.widget.Switch","desc":"Dark theme","sd":"Off","b":[300,110,350,170],"f":"vVce","a":["tap"]},
+        {"p":0,"w":1,"cls":"android.widget.LinearLayout","b":[0,180,360,260],"f":"vVe","a":["tap"]},
+        {"p":5,"w":1,"cls":"android.widget.TextView","text":"Screen timeout","b":[20,180,280,220],"f":"vVe"}]}"#;
+    RawTree::from_android_json(json, Scale { density: 1.0 }).unwrap()
+}
+
+/// F15 of the first-time-user round of 2026-12-01: the README's `tap "Dark theme"` on Android's Display screen said
+/// two elements matched, a row and the switch in it, while `check` of the same text read the switch.
+#[tokio::test(start_paused = true)]
+async fn a_tap_on_a_text_that_names_a_row_and_the_switch_in_it_taps_the_switch() {
+    let (source, fake) = FakeSource::with(vec![display_tree()]);
+    let (d, _home) = daemon(source);
+    ok(&d, "default", "snapshot", json!({})).await;
+    ok(&d, "default", "act", tap_text("Dark theme")).await;
+    assert_eq!(starts(&fake), [Point { x: 325.0, y: 140.0 }], "{:?}", fake.calls());
+}
+
+fn chrome_dialog_tree() -> RawTree {
+    let json = r#"{"windows":[
+        {"id":2,"type":"application","package":"com.android.chrome","layer":1,"bounds":[28,300,332,500]},
+        {"id":1,"type":"application","package":"com.android.chrome","layer":0,"bounds":[0,0,360,800]}],"nodes":[
+        {"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"},
+        {"p":0,"w":1,"cls":"android.widget.TextView","text":"Logout","b":[0,60,360,120],"f":"vVe","a":["tap"]},
+        {"p":-1,"w":2,"cls":"android.widget.FrameLayout","b":[28,300,332,500],"f":"vVe"},
+        {"p":2,"w":2,"cls":"android.widget.TextView","text":"Change your password","b":[40,310,320,360],"f":"vVe"},
+        {"p":2,"w":2,"cls":"android.widget.Button","text":"Change","b":[40,420,160,480],"f":"vVe","a":["tap"]}]}"#;
+    RawTree::from_android_json(json, Scale { density: 1.0 }).unwrap()
+}
+
+/// F16 of the first-time-user round of 2026-12-01: with Chrome's "Change your password" dialog up, `snapshot` printed
+/// its lines with no sign that it was a dialog, and a tap on what was behind it said nothing on the screen matched.
+#[tokio::test(start_paused = true)]
+async fn a_dialog_in_front_is_said_in_the_header_and_in_what_a_tap_behind_it_is_told() {
+    let (source, _fake) = FakeSource::with(vec![chrome_dialog_tree()]);
+    let (d, _home) = daemon(source);
+    let snap = ok(&d, "default", "snapshot", json!({})).await;
+    let text = snap["text"].as_str().unwrap();
+    assert!(text.contains("a dialog is in front"), "{text}");
+    let e = err(&d, "default", "act", tap_text("Zebra")).await;
+    assert_eq!(e.data["code_name"], "not_found", "{e:?}");
+    let hint = e.data["hint"].as_str().unwrap();
+    assert!(
+        hint.starts_with("A dialog is in front: what is behind it cannot be tapped until it is answered."),
+        "{hint}"
+    );
+}
+
 const KEY_TWICE: &str = "the keyboard was slow to answer: this key may have arrived twice";
 const TEXT_TWICE: &str = "the keyboard was slow to answer: the text may have arrived twice";
 

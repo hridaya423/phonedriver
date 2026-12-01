@@ -1823,10 +1823,7 @@ async fn execute_verb(
             if g.json {
                 return Ok(r.to_string());
             }
-            Ok(format!(
-                "ok stopped the teaching · {} for the shell that began it",
-                plural(r["steps"].as_u64().unwrap_or(0), "step")
-            ))
+            Ok(stopped_words(r["steps"].as_u64().unwrap_or(0)))
         }
         Verb::Teach { file, app, .. } => {
             let file =
@@ -2290,6 +2287,15 @@ fn steps_file(file: &std::path::Path) -> PathBuf {
 
 /// `teach`: watches the device until Enter, `teach --stop` or the live page ends it, printing each step as the
 /// daemon reads it, then saves the steps as `save` would, ending with the landmark of the screen it ended on.
+/// What `teach --stop` says. The shell that began the teaching saves the file and counts more than the touches: the
+/// launch `--app` adds, and the landing check.
+fn stopped_words(taught: u64) -> String {
+    format!(
+        "ok stopped the teaching · {} taught; the shell that began it saves them, and counts the app's launch and the landing check as steps too",
+        plural(taught, "step")
+    )
+}
+
 async fn teach(
     client: &mut Client,
     with: &(dyn Fn(Value) -> Value + Sync),
@@ -5893,6 +5899,15 @@ mod tests {
         let shown = show_shell(&shell, false).unwrap();
         assert!(shown.contains("screen: no change after 250ms"), "{shown}");
         assert!(!shown.contains("tap"), "{shown}");
+    }
+
+    #[test]
+    fn a_stopped_teaching_says_what_the_other_shell_counts_beyond_the_touches() {
+        assert_eq!(
+            stopped_words(0),
+            "ok stopped the teaching · 0 steps taught; the shell that began it saves them, and counts the app's launch and the landing check as steps too"
+        );
+        assert!(stopped_words(1).contains("1 step taught"));
     }
 
     #[test]

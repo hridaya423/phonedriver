@@ -501,6 +501,10 @@ impl Dev {
                 "watching {} · path {name} ({})",
                 match &baseline {
                     Some(_) => format!("this folder, building with `{}`", self.build.join(" ")),
+                    None if !artifact.exists() => format!(
+                        "{}, which does not exist yet",
+                        self.artifact.display()
+                    ),
                     None => self.artifact.display().to_string(),
                 },
                 plural(steps as u64, "step")

@@ -111,6 +111,18 @@ impl Rendered {
                 .any(|e| matches!(e.role, Role::Dialog | Role::Alert))
     }
 
+    /// A dialog is in front for certain: a window inset from both edges, a system alert, or an element the platform
+    /// calls a dialog or an alert. `dialog_in_front` also counts a window inset from one edge, which a page sliding
+    /// in is.
+    pub fn dialog_over(&self) -> bool {
+        self.header.popup
+            || !self.header.alerts.is_empty()
+            || self
+                .elements
+                .iter()
+                .any(|e| matches!(e.role, Role::Dialog | Role::Alert))
+    }
+
     /// Whether a dialog is in front cannot be told from this read: the front window may be a page on its way in.
     pub fn front_unclear(&self) -> bool {
         self.header.partial
@@ -498,6 +510,9 @@ impl Rendered {
                 Some(n) => format!("app {} ({})", one_line(&a.id), one_line(n)),
                 None => format!("app {}", one_line(&a.id)),
             });
+        }
+        if h.popup {
+            parts.push("a dialog is in front".into());
         }
         if h.keyboard.is_some() {
             parts.push("keyboard shown".into());
