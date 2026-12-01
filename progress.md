@@ -6468,3 +6468,8 @@ Queue wait was 0 in every row.
 ## 2026-12-01: `scenes` task 4, docs
 
 - `docs/reference.md` "Two phones in one run (experimental)" beside "Saving and replaying a run", with the live `save --as` reply, a passing and a failing replay copied from the sitting above, the by-hand recipe, and `PHONEDRIVER_DEVICE` not read by a scene. `CHANGELOG.md` Unreleased, `docs/architecture.md` (scenes paragraph after named paths), `docs/decisions.md` D340 to D342. A Simulator was not tried: none was free in this round, and the docs say "two Android emulators".
+
+## 2026-12-01: `scenes`, merged v0.2.0 3a9a5550 and the whole run
+
+- **Merge** (0e8baa5d): conflicts only in `docs/decisions.md` (D327 placed before D340, each Limits paragraph under its own decision) and `progress.md` (both sides kept).
+- **Whole run on win-pc** (tree `scenes`, the commands of `farm-test.sh`): `cargo test --locked --no-fail-fast -p phonedriver -p phonedriver-core -p phonedriver-android -p phonedriver-video` 281 + 1,043 + 117 + 17 + 312 + 7 + 26 + 32 = 1,835 passed, 0 failed. `cargo +stable clippy --locked --workspace --all-targets -- -D warnings` and `cargo +stable clippy --locked -p phonedriver --no-default-features --all-targets -- -D warnings` clean (the only output is the existing unused-`qrcode` manifest note). `cargo fmt --all --check` clean on the MacBook. The mini half was not run: nothing in this branch is platform-gated and the iOS crate is untouched.
