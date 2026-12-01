@@ -2007,6 +2007,78 @@ async fn why_writes_the_steps_save_would_from_the_last_restart_and_the_agents_sa
     }
 }
 
+/// Decision D502: `bug` hands the run on as one folder (or as Markdown), with the steps that replay it, the screen
+/// now and the failed requests, and no typed secret, no device id and no folder of this computer in any of it.
+#[tokio::test(flavor = "multi_thread")]
+async fn bug_writes_the_report_the_steps_and_the_screen_and_no_secret() {
+    let (fake, _form) = login();
+    fake.install(&[("com.example", "Example")]);
+    fake.set_app_build("4.37.1 (437001)");
+    let (home, socket) = served(fake.clone()).await;
+    for args in [
+        &["launch", "com.example", "--restart"][..],
+        &["type", "Ada", "--into", "Name"],
+        &["tap", "Dark theme"],
+    ] {
+        let (ok, shown) = run(&home, &socket, args).await;
+        assert!(ok, "{args:?}: {shown}");
+    }
+    let (ok, shown) = run_env(
+        &home,
+        &socket,
+        &[("PHONEDRIVER_SECRET", "hunter2-hunter2")],
+        &["type", "--secret", "--into", "Password"],
+    )
+    .await;
+    assert!(ok, "{shown}");
+
+    let (ok, md) = run(&home, &socket, &["bug", "--md"]).await;
+    assert!(ok, "{md}");
+    assert!(md.starts_with("# Bug report: Example\n"), "{md}");
+    assert!(
+        md.contains("App: Example (com.example), build 4.37.1 (437001)"),
+        "{md}"
+    );
+    assert!(md.contains("## The screen now"), "{md}");
+    assert!(
+        md.contains("source: none:"),
+        "a fake device gives no source lines: {md}"
+    );
+    assert!(md.contains("## Steps file"), "{md}");
+    assert!(md.contains("PHONEDRIVER_SECRET_1"), "{md}");
+
+    let away = tempfile::tempdir().unwrap();
+    let out = away.path().join("FOLDERz9q4");
+    let (ok, shown) = run(
+        &home,
+        &socket,
+        &["bug", "-o", out.to_str().unwrap(), "--last", "2"],
+    )
+    .await;
+    assert!(ok, "{shown}");
+    assert!(shown.contains("nothing was sent anywhere"), "{shown}");
+    let readme = std::fs::read_to_string(out.join("README.md")).unwrap();
+    let steps = std::fs::read_to_string(out.join("steps.steps")).unwrap();
+    assert_eq!(steps.lines().count(), 2, "the last two steps: {steps}");
+    assert!(
+        readme.contains("phonedriver replay steps.steps"),
+        "{readme}"
+    );
+    assert!(
+        !readme.contains("## Steps file"),
+        "the file is beside it: {readme}"
+    );
+    let home_path = home.path().to_string_lossy().to_string();
+    for (what, kept) in [("report", &readme), ("steps", &steps), ("markdown", &md)] {
+        for private in ["hunter2", "FOLDERz9q4", home_path.as_str()] {
+            assert!(
+                !kept.contains(private),
+                "the {what} holds {private}:\n{kept}"
+            );
+        }
+    }
+}
+
 /// A device listed under its own id, as an Android phone is `android:<serial>`.
 struct Itself(Arc<FakeDevice>);
 

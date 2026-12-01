@@ -1,5 +1,6 @@
 //! The `phonedriver` command line, daemon and their wire types.
 
+mod bug;
 pub mod client;
 pub mod commands;
 pub mod compare;
