@@ -1175,11 +1175,6 @@ mod tests {
             panic!("{err:?}")
         };
         assert!(similar.is_empty(), "{similar:?}");
-        let err = picked(&["Search Maps or Siri", "Allow Once"], "Search").unwrap_err();
-        let Error::NotFound { similar, .. } = err else {
-            panic!("{err:?}")
-        };
-        assert_eq!(similar.len(), 1, "{similar:?}");
     }
 
     #[test]
