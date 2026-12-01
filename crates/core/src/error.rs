@@ -684,6 +684,9 @@ pub fn needs_approval(
 /// Ends a `Refused` detail when some of the asked writes were made before the refusal; the writes follow it.
 pub const ALREADY_SET: &str = "; already set: ";
 
+/// Inside a `Refused` from a touch that was aimed at one app and would have landed on another (decision D362).
+pub const TOOK_THE_SCREEN: &str = " took the screen (";
+
 /// Starts a `Refused` from `demo off` that ran and left values not as they were (decision D315).
 pub const NOT_PUT_BACK: &str = "demo off could not put back: ";
 
@@ -1005,6 +1008,8 @@ impl Error {
                 format!("Stop {holder}, then retry the command.")
             }
             Error::Transport { .. } => "Run `phonedriver doctor` to check the connection.".into(),
+            Error::Refused { detail } if detail.starts_with("an incoming call") && detail.contains(TOOK_THE_SCREEN) => "Nothing was touched: the person answers or declines the call on the phone, then run the same command again.".into(),
+            Error::Refused { detail } if detail.contains(TOOK_THE_SCREEN) => "Nothing was touched: `snapshot` shows what is in front; once the app you meant is there again, run the same command again.".into(),
             Error::Refused { detail } if detail.contains(ALREADY_SET) => "Check what the message names before you run the command again: the writes it lists as already set were made, the rest were not.".into(),
             Error::Refused { detail } if detail.starts_with(NOT_PUT_BACK) => "Run `phonedriver demo off` again: what was there before stays written down until each value is back.".into(),
             Error::Refused { detail } if detail.starts_with("no source line for") => "Nothing was changed, and asking again gives the same answer: only a Flutter debug build on Android gives lines of code, and `snapshot` and `tap` work on this screen as they are.".into(),

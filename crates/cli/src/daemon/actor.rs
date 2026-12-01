@@ -361,6 +361,11 @@ pub fn spawn(
         settles: Vec::new(),
         shown: Mutex::new(None),
         guard_view: None,
+        front_seen: Mutex::new(None),
+        aimed: None,
+        aimed_sent: 0,
+        windows_heard: 0,
+        power_heard: false,
         apps: Arc::default(),
         reshaped: None,
         leaving: None,
@@ -577,6 +582,16 @@ struct Actor {
     zones: Option<Vec<Rect>>,
     /// The screen the guard judges a touch on: the newest fresh read, and when it was made.
     guard_view: Option<(Duration, Rendered)>,
+    /// The front window and call banner of the newest tree read, and how many window events had arrived when it began.
+    front_seen: Mutex<Option<aim::Seen>>,
+    /// The front application window the call in hand was aimed at, from its first read (decision D362).
+    aimed: Option<phonedriver_core::taken::Front>,
+    /// The touches the call in hand has been cleared to send.
+    aimed_sent: u32,
+    /// Window events heard since the daemon connected to this device.
+    windows_heard: u64,
+    /// The screen's power or lock state changed since the call in hand began.
+    power_heard: bool,
     /// The apps this connection's device listed, kept for names it holds exactly (`app_named`). The list read at
     /// connect for the header's app names fills it.
     apps: Arc<std::sync::Mutex<Option<Vec<App>>>>,
@@ -614,6 +629,7 @@ macro_rules! own_app_hint {
 }
 
 mod act;
+mod aim;
 mod approval;
 mod checkpoint;
 pub mod demo;
@@ -878,6 +894,7 @@ impl Actor {
                 }
             }
             Signal::Window => {
+                self.windows_heard += 1;
                 self.release_motion();
                 if !self.power_is_pushed() {
                     self.awake = None;

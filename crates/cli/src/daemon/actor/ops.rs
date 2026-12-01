@@ -1307,6 +1307,7 @@ impl Actor {
         settle: Option<SettleLine>,
     ) -> Rendered {
         *self.shown.lock().unwrap_or_else(|e| e.into_inner()) = Some(tree.clone());
+        self.see(tree, self.windows_heard);
         let (info, screen, secure_hidden, notice) = match &self.live {
             Some(l) => (
                 l.device.info().clone(),
