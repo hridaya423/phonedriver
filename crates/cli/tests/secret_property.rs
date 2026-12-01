@@ -1110,3 +1110,161 @@ fn survey() {
     }
     println!("{} kinds of leak", kinds.len());
 }
+
+/// The value `phonedriver expose` reads for the secret steps of a run, from the environment of the server.
+const EXPOSED_VAR: &str = "PHONEDRIVER_SECRET_1";
+const EXPOSED_SECRET: &str = "Ex0pW4zR8nB3c";
+
+#[derive(Debug, Clone)]
+enum RunStep {
+    Tap(Field),
+    Secret(Option<Field>),
+    Plain(Field),
+}
+
+fn run_steps() -> impl Strategy<Value = Vec<RunStep>> {
+    let field = prop_oneof![Just(Field::Note), Just(Field::Password)];
+    let step = prop_oneof![
+        field.clone().prop_map(RunStep::Tap),
+        prop::option::of(field.clone()).prop_map(RunStep::Secret),
+        field.prop_map(RunStep::Plain),
+    ];
+    prop::collection::vec(step, 1..6)
+}
+
+fn label(f: Field) -> &'static str {
+    match f {
+        Field::Note => "Note",
+        Field::Password => "Password",
+    }
+}
+
+fn run_line(i: usize, step: &RunStep) -> Value {
+    let action = match step {
+        RunStep::Tap(f) => json!({"kind": "tap", "target": {"text": label(*f)}}),
+        RunStep::Secret(into) => {
+            let mut a = json!({"kind": "type", "secret": true, "secret_env": EXPOSED_VAR});
+            if let Some(f) = into {
+                a["into"] = json!({"text": label(*f)});
+            }
+            a
+        }
+        RunStep::Plain(f) => {
+            json!({"kind": "type", "text": format!("Pl{i}qX7"), "into": {"text": label(*f)}})
+        }
+    };
+    json!({"method": "act", "params": {"action": action}})
+}
+
+/// A saved run with secret steps, called as a tool of `phonedriver expose` started as a person starts it (decision
+/// D307): the server reads the secret from its environment, and the secret reaches no reply, error or file, and
+/// plain text no password field. Returns the leaks and whether the secret was typed.
+async fn exposed_session(
+    steps: &[RunStep],
+    from: usize,
+    screen_too: bool,
+    dir: &Path,
+) -> (Vec<String>, bool) {
+    let screen = Arc::new(Mutex::new(Screen::default()));
+    let fake = Arc::new(
+        FakeDevice::new(vec![screen.lock().unwrap().tree()]).lacking(Capabilities::FRAMES),
+    );
+    fake.install(&[("com.example", "Example")]);
+    let s = screen.clone();
+    fake.on_gesture(move |g| {
+        let mut s = s.lock().unwrap();
+        let y = g.fingers.first()?.first()?.at.y;
+        s.focus = match y {
+            y if (100.0..160.0).contains(&y) => Some(Field::Note),
+            y if (200.0..260.0).contains(&y) => Some(Field::Password),
+            _ => None,
+        };
+        Some(vec![s.tree()])
+    });
+    let s = screen.clone();
+    fake.on_text(move |t| {
+        let mut s = s.lock().unwrap();
+        s.take(t);
+        Some(vec![s.tree()])
+    });
+    let home = dir.join("home");
+    let daemon = Daemon::new(Arc::new(One(fake.clone())), Config { home: home.clone() });
+    let socket = if cfg!(windows) {
+        PathBuf::from(format!(
+            r"\\.\pipe\phonedriver-test-{}-{}-exposed",
+            std::process::id(),
+            dir.file_name().unwrap().to_string_lossy()
+        ))
+    } else {
+        dir.join("d.sock")
+    };
+    let listener = phonedriver::daemon::socket::listen(&socket).await.unwrap();
+    tokio::spawn(daemon.serve_on(listener));
+    let folder = dir.join("project");
+    std::fs::create_dir_all(folder.join("paths/com.example")).unwrap();
+    let file: String = steps
+        .iter()
+        .enumerate()
+        .map(|(i, s)| format!("{}\n", run_line(i, s)))
+        .collect();
+    std::fs::write(folder.join("paths/com.example/login.steps"), file).unwrap();
+    let mut served =
+        crate::expose::Served::start(&folder, &home, &socket, &[(EXPOSED_VAR, EXPOSED_SECRET)])
+            .await;
+    let mut said = String::new();
+    for (tool, args) in [
+        ("login", json!({"from": from, "screen": screen_too})),
+        ("snapshot", json!({})),
+        ("login", json!({})),
+    ] {
+        let (_, t) = served.call(tool, args).await;
+        said.push_str(&t);
+        said.push('\n');
+    }
+    served.stop().await;
+    let mut leaks = Vec::new();
+    if said.contains(EXPOSED_SECRET) {
+        leaks.push(format!("a reply holds the secret: {said}"));
+    }
+    for f in files(dir) {
+        if std::fs::read(&f).is_ok_and(|b| String::from_utf8_lossy(&b).contains(EXPOSED_SECRET)) {
+            leaks.push(format!("{} holds the secret", f.display()));
+        }
+    }
+    if format!("{:?}", fake.calls()).contains(EXPOSED_SECRET) {
+        leaks.push("the device's call log prints the secret".into());
+    }
+    let took = screen.lock().unwrap().password_took.clone();
+    for t in &took {
+        if !t.is_empty() && !t.ends_with(EXPOSED_SECRET) {
+            leaks.push(format!(
+                "the password field was given text that was not marked secret: {t}"
+            ));
+        }
+    }
+    (leaks, took.iter().any(|t| t.ends_with(EXPOSED_SECRET)))
+}
+
+static TYPED: Mutex<(usize, usize)> = Mutex::new((0, 0));
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 32, failure_persistence: None, ..ProptestConfig::default() })]
+
+    #[test]
+    fn an_exposed_runs_secret_reaches_no_reply_error_or_file_and_plain_text_no_password_field(
+        steps in run_steps(), from in 1usize..6, screen_too in any::<bool>(),
+    ) {
+        let from = from.min(steps.len());
+        let dir = tempfile::tempdir().unwrap();
+        let (leaks, typed) = tokio::runtime::Runtime::new()
+            .unwrap()
+            .block_on(exposed_session(&steps, from, screen_too, dir.path()));
+        {
+            let mut c = TYPED.lock().unwrap();
+            c.0 += 1;
+            c.1 += usize::from(typed);
+            eprintln!("coverage: {} exposed runs, {} typed the secret into the password field", c.0, c.1);
+        }
+        prop_assert!(leaks.is_empty(), "\n{}\nsteps: {steps:?}, from {from}, screen {screen_too}", leaks.join("\n"));
+    }
+}

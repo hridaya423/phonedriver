@@ -250,24 +250,42 @@ final class Ambient {
         sheet.addView(close);
         root.addView(sheet, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, (int) dp(a, 280), Gravity.BOTTOM));
-        for (int delay : new int[] {0, 300, 600, 1000}) {
-            Button b = new Button(a);
-            b.setAllCaps(false);
-            b.setText("Sheet " + delay);
-            b.setOnClickListener(
-                    v -> {
-                        Events.emit(Events.put(Events.event("click"), "id", "sheet_" + delay));
-                        v.postDelayed(
-                                () -> {
-                                    title.setText("Sheet after " + delay + " ms");
-                                    sheet.setTranslationY(dp(a, 280));
-                                    sheet.setVisibility(View.VISIBLE);
-                                    sheet.animate().translationY(0).setDuration(250).start();
-                                    Events.emit(Events.put(Events.event("sheet_shown"), "delay", delay));
-                                },
-                                delay);
-                    });
-            buttons.addView(b);
+        for (String kind : new String[] {"Sheet", "Quiet"}) {
+            for (int delay : new int[] {0, 300, 600, 1000, 1250, 1500, -1}) {
+                if (kind.equals("Quiet") && delay == 0) {
+                    continue;
+                }
+                String label = kind + " " + (delay < 0 ? "nothing" : String.valueOf(delay));
+                String id = label.toLowerCase().replace(' ', '_');
+                TextView b;
+                if (kind.equals("Sheet")) {
+                    Button button = new Button(a);
+                    button.setAllCaps(false);
+                    b = button;
+                } else {
+                    b = new TextView(a);
+                    b.setTextSize(16);
+                    b.setPadding((int) dp(a, 16), (int) dp(a, 10), (int) dp(a, 16), (int) dp(a, 10));
+                }
+                b.setText(label);
+                b.setOnClickListener(
+                        v -> {
+                            Events.emit(Events.put(Events.event("click"), "id", id));
+                            if (delay < 0) {
+                                return;
+                            }
+                            v.postDelayed(
+                                    () -> {
+                                        title.setText("Sheet after " + delay + " ms");
+                                        sheet.setTranslationY(dp(a, 280));
+                                        sheet.setVisibility(View.VISIBLE);
+                                        sheet.animate().translationY(0).setDuration(250).start();
+                                        Events.emit(Events.put(Events.put(Events.event("sheet_shown"), "delay", delay), "id", id));
+                                    },
+                                    delay);
+                        });
+                buttons.addView(b);
+            }
         }
         return root;
     }

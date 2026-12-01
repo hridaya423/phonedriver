@@ -345,6 +345,13 @@ function Sheets() {
       >
         <Text>Quiet sheet</Text>
       </Pressable>
+      <Pressable
+        testID="sheet_quiet_1000"
+        style={styles.quiet}
+        onPress={later('sheet_quiet_1000', 1000)}
+      >
+        <Text>Quiet sheet in 1000 ms</Text>
+      </Pressable>
       <TouchableOpacity testID="dialog" style={styles.button} onPress={dialog}>
         <Text style={styles.buttonText}>Open dialog</Text>
       </TouchableOpacity>
