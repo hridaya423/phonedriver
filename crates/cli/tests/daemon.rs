@@ -1456,6 +1456,34 @@ async fn a_call_that_waited_behind_another_says_so_in_its_summary() {
     );
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_set_of_a_name_the_screen_lacks_whose_value_is_a_segment_says_to_set_the_segment() {
+    let json = r#"{"windows":[{"id":1,"type":"application","package":"com.example","bounds":[0,0,360,800]}],"nodes":[
+        {"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"},
+        {"p":0,"w":1,"cls":"android.widget.LinearLayout","b":[0,100,360,160],"f":"vVe"},
+        {"p":1,"w":1,"cls":"android.widget.Button","text":"Free","b":[0,100,120,160],"f":"vVe","a":["tap"]},
+        {"p":1,"w":1,"cls":"android.widget.Button","text":"Pro","b":[120,100,240,160],"f":"vVe","a":["tap"]},
+        {"p":1,"w":1,"cls":"android.widget.Button","text":"Team","b":[240,100,360,160],"f":"vVe","a":["tap"]}]}"#;
+    let (source, _fake) = FakeSource::with(vec![
+        RawTree::from_android_json(json, Scale { density: 1.0 }).unwrap(),
+    ]);
+    let (d, _home) = daemon(source);
+    ok(&d, "s", "snapshot", json!({})).await;
+    let e = err(
+        &d,
+        "s",
+        "act",
+        json!({"action": {"kind": "set", "fields": [{"field": {"text": "Plan"}, "value": "Pro"}]}}),
+    )
+    .await;
+    let hint = e.data["set"]["error"]["data"]["hint"]
+        .as_str()
+        .or_else(|| e.data["hint"].as_str())
+        .unwrap_or_default()
+        .to_string();
+    assert!(hint.contains("\"Pro=on\""), "{hint} / {:?}", e.data);
+}
+
 fn blank_web_view_tree() -> RawTree {
     let json = r#"{"windows":[{"id":1,"type":"application","package":"com.example","bounds":[0,0,360,800]}],"nodes":[
         {"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"},

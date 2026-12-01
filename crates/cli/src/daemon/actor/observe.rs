@@ -575,10 +575,13 @@ impl Actor {
                 Err(_) => return e,
             },
         };
-        *screen = Some(match s.diff_for_reply(&now) {
-            Some(DiffOrFull::Diff(changes)) => DiffOrFull::Diff(changes).text(&now),
-            _ => now.text(&Filters::default()).unwrap_or_default(),
-        });
+        *screen = Some(
+            match s.diff_for_reply(&now) {
+                Some(DiffOrFull::Diff(changes)) => DiffOrFull::Diff(changes).text(&now),
+                _ => now.text(&Filters::default()).unwrap_or_default(),
+            }
+            .into(),
+        );
         s.set_last(Some(now));
         e
     }

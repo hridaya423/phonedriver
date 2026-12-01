@@ -120,9 +120,13 @@ const PAGE_ZOOMED: f32 = 1.3;
 /// How many text fields a `not_focused` error names.
 const NOT_FOCUSED_FIELDS: usize = 5;
 
-/// A `no_app` error lists every installed app when there are at most this many (a Simulator has about 25), so the
-/// agent need not call `apps` next.
+/// A `no_app` error lists every installed app when there are at most this many, so the agent need not call `apps`
+/// next.
 const NO_APP_LIST: usize = 40;
+
+/// How many of them it names, the apps the person installed before the system's: a Simulator has about 40, and the
+/// system posters in it are no use to an agent that asked for a missing app.
+const NO_APP_SHOWN: usize = 12;
 
 /// How many drags `type` makes to bring back a field the keyboard pushed out of its list.
 const BRING_BACK_DRAGS: u32 = 4;
@@ -1864,12 +1868,22 @@ fn find_app<'a>(installed: &'a [App], query: &str) -> Result<&'a App, Error> {
         .filter(|(d, _)| *d <= SUGGEST_WITHIN)
         .collect();
     close.sort_by(|a, b| a.0.total_cmp(&b.0));
-    let mut installed: Vec<String> = if close.is_empty() && installed.len() <= NO_APP_LIST {
-        installed.iter().map(|a| a.name.clone()).collect()
+    let installed: Vec<String> = if close.is_empty() && installed.len() <= NO_APP_LIST {
+        let mut all: Vec<&App> = installed.iter().collect();
+        all.sort_by_key(|a| (a.system, a.name.to_lowercase()));
+        let more = all.len().saturating_sub(NO_APP_SHOWN);
+        let mut names: Vec<String> = all
+            .into_iter()
+            .take(NO_APP_SHOWN)
+            .map(|a| a.name.clone())
+            .collect();
+        if more > 0 {
+            names.push(format!("and {more} more (`phonedriver apps` lists them)"));
+        }
+        names
     } else {
         Vec::new()
     };
-    installed.sort_by_key(|n| n.to_lowercase());
     Err(Error::NoApp {
         query: query.to_string(),
         similar: close
@@ -2153,6 +2167,30 @@ mod tests {
         let form = screen("Email", "", &[]);
         let filled = screen("Email", "a@b.c", &[]);
         assert!(!search_unanswered(Some(&form), &filled, field(&filled)));
+    }
+
+    #[test]
+    fn a_missing_app_is_answered_with_the_persons_apps_first_and_not_the_whole_system() {
+        let mut installed = apps(&[("Testbed", "dev.example.testbed")]);
+        for i in 0..30 {
+            installed.push(App {
+                id: AppId(format!("com.apple.poster{i}")),
+                name: format!("Poster {i:02}"),
+                system: true,
+            });
+        }
+        let Err(Error::NoApp {
+            installed: shown, ..
+        }) = find_app(&installed, "Nonexistent")
+        else {
+            panic!("found");
+        };
+        assert_eq!(shown[0], "Testbed", "{shown:?}");
+        assert_eq!(shown.len(), NO_APP_SHOWN + 1, "{shown:?}");
+        assert!(
+            shown.last().unwrap().starts_with("and 19 more"),
+            "{shown:?}"
+        );
     }
 
     #[test]
