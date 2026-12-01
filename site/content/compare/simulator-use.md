@@ -1,8 +1,8 @@
 ---
 title: phonedriver vs simulator-use
 seo: phonedriver vs simulator-use: iOS Simulator & real phones
-updated: 2026-11-29
-meta: On simulator-use's benchmark, phonedriver read in 29 ms vs 45 ms and tapped in 316 ms vs 435 ms; simulator-use typed faster. Real iPhone & Android limits.
+updated: 2026-11-18
+meta: On simulator-use's benchmark, phonedriver read in 29 ms vs 45 ms and tapped in 316 ms vs 435 ms; simulator-use typed faster (578 ms vs 848 ms).
 description: Two MCP servers that let an AI agent use the iOS Simulator. On simulator-use's own benchmark phonedriver was faster at reading and tapping, and simulator-use was faster at typing, at the one-batch sign-in and at the first call. What each builds, installs and sends, and what I have not measured.
 ---
 
@@ -24,7 +24,7 @@ simulator-use is built for the iOS Simulator: it builds the Xcode project, runs 
 | Builds and tests an Xcode project | No tool for it; it installs a built `.app` ([testing your app](/docs/test-a-mobile-app/)) | Yes: `app_run` builds, installs and launches; `tests_run` runs XCTest and Swift Testing case by case (its README) |
 | Test runner on the device | Its own XCTest runner, built with Xcode on first use | None: "There is no test runner to build" (its README) |
 | Approval before spending money | Yes, through MCP elicitation | Not documented |
-| MCP tools | 17 in the 0.1.5 benchmark (19 since 0.1.8) | 12; "a dozen tools" (its README) |
+| MCP tools | 17 (in the benchmark, 0.1.5; 19 since 0.1.8) | 12; "a dozen tools" (its README) |
 | Telemetry | None | None for the local tools: "There is no telemetry and no network access at runtime". Cloud mode sends the project and the tools' calls to NoMac (its README) |
 | Install | `claude mcp add phonedriver -- npx -y phonedriver mcp`, or Homebrew or a shell installer ([install](/docs/install/)) | `claude mcp add simulator-use -- npx -y simulator-use mcp`; needs macOS with Xcode, a Simulator runtime and Node 20 or newer (its README) |
 | License | AGPL-3.0-only | MIT (its README) |
@@ -86,12 +86,6 @@ phonedriver has no tool for building, running tests, StoreKit or a cloud phone. 
 - The run used 0.17.0. Its README now describes 0.18.0, which I have not run.
 
 If you maintain simulator-use and think it was set up wrong, open an issue and I will rerun it.
-
-:::receipts How we compared
-- **Author & disclosure:** Written by the author of phonedriver. No affiliate links or sponsorships.
-- **Versions & date:** phonedriver `0.1.5` vs. `simulator-use 0.17.0` measured 17 November 2026 on a Mac mini (Apple M4, 16 GB, iPhone 17 Simulator, iOS 26.5); README checked 18 November 2026 (`0.18.0`).
-- **Criteria & raw data:** `simulator-use`'s own 5-step SwiftUI sign-in benchmark and scoring script with phonedriver added. Full patch and raw JSON on [the benchmarks page](/benchmarks/#data) and [`docs/bench/simulator.md`]({{REPO}}/blob/main/docs/bench/simulator.md).
-:::
 
 ## Use which
 

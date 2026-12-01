@@ -48,7 +48,7 @@ Its one failed run was `chrome-prefs`, which finished with "Always use secure co
 
 Pick **phonedriver** if you want dramatically lower token usage, settled diffs, an approval prompt before payments, and zero telemetry.
 
-Pick **mobile-mcp** if you need Mobile Next Cloud devices, Apache-2.0 licensing, location override, or a more battle-tested community. You can install both on the same machine, just don't point them at the same Android device simultaneously—Android only allows one `UiAutomation` client at a time.
+Pick **mobile-mcp** if you need Mobile Next Cloud devices, Apache-2.0 licensing, location override, or a more battle-tested community. For the other options, see [mobile-mcp alternatives](/compare/mobile-mcp-alternatives/). You can install both on the same machine, just don't point them at the same Android device simultaneously—Android only allows one `UiAutomation` client at a time.
 
 ## Questions
 

@@ -62,7 +62,7 @@ const RACE: [string, string][] = [
   ["tap_diff", "Tap and see what changed"],
 ];
 
-const TOOLS = ["devices", "apps", "snapshot", "screenshot", "tap", "type", "swipe", "scroll", "press", "launch", "wait", "batch", "clipboard", "files", "shell", "setting", "logs", "network", "replay"];
+const TOOLS = ["devices", "apps", "snapshot", "screenshot", "tap", "type", "swipe", "scroll", "press", "launch", "wait", "batch", "clipboard", "shell", "setting", "logs", "replay", "files", "network"];
 
 const RUNS = [
   ["Agent run", "an agent, with a model"],
@@ -88,7 +88,7 @@ const DEVICES: [string, React.ReactNode][] = [
   [
     "iPhone or iPad",
     <>
-      a Mac with Xcode (<code>phonedriver ios setup</code>) or Windows with a free Apple ID (<Link href="/docs/iphone/">guide</Link>)
+      a Mac with Xcode and an Apple Development certificate. <code>phonedriver ios setup</code> sets up the phone (<Link href="/docs/iphone/">guide</Link>)
     </>,
   ],
 ];
@@ -171,16 +171,14 @@ export default function Home() {
       note: (
         <>
           <b>Why simulator-use types faster.</b> It presses keys on the Simulator&apos;s hardware keyboard, so the on-screen keyboard never opens. An iPhone has no such shortcut. phonedriver types the
-          way it does on an iPhone and waits for the keyboard. Side-by-sides:{" "}
-          <Link href="/compare/simulator-use/">simulator-use</Link>, <Link href="/compare/agent-device/">agent-device</Link>,{" "}
-          <Link href="/compare/argent/">Argent</Link>.
+          way it does on an iPhone and waits for the keyboard.
         </>
       ),
     },
   ];
   const read = race[0].o;
   const LIMITS = [
-    ["Which devices is it tested on?", `Android emulators (API 26 and 37), a ${PHONE.name} (${PHONE.os}), the iOS Simulator, an iPhone 13 Pro Max, an iPhone 14 Plus, an iPhone 16e (from Windows) and an iPad Pro. Other Android phones use the same path.`],
+    ["Which devices is it tested on?", `Android emulators (API 26 and 37), a ${PHONE.name} (${PHONE.os}), the iOS Simulator, an iPhone 13 Pro Max, an iPhone 14 Plus and an iPad Pro. Other Android phones use the same path.`],
     ["How long does a tap take?", `${Math.round(op("tap_paced").phonedriver)} to ${Math.round(op("tap").phonedriver)} ms on an Android emulator and 450 to 530 ms on a real iPhone.`],
     ["Should I let it run on my own phone unattended?", "The model can do anything on the phone you could do with your finger. For unattended runs, use an emulator or a spare phone."],
     ["What happens if the phone locks?", "The task stops. phonedriver never enters a passcode and can't pass Face ID or a fingerprint check."],
@@ -624,7 +622,7 @@ export default function Home() {
                 <div className="ln-s" data-lane={l.id} data-steps={JSON.stringify(l.steps)} style={{ "--n": i } as React.CSSProperties} key={l.id}>
                   <p className="ln-id">{l.app}</p>
                   <div className="ln-shot">
-                    <video src={l.src} poster={l.poster} width={320} height={718} muted playsInline preload="none" aria-label={`A recording of agent ${l.id}'s hidden screen, in ${l.app}`} />
+                    <video src={l.src} poster={l.poster} width={320} height={718} muted playsInline preload="metadata" aria-label={`A recording of agent ${l.id}'s hidden screen, in ${l.app}`} />
                     <i className="ln-tap" aria-hidden="true" />
                   </div>
                   <p className="ln-now">{l.steps[l.steps.length - 1].cmd}</p>
@@ -696,7 +694,7 @@ export default function Home() {
               </figure>
               <div className="rp-phone">
                 {replay.passes.map((p, i) => (
-                  <video key={p.src} src={p.src} poster={p.poster} width={360} height={808} muted playsInline preload="none" data-run={i} data-on={i === 2 ? "" : undefined} aria-label={`A recording of the phone: ${RUNS[i][0]}`} />
+                  <video key={p.src} src={p.src} poster={p.poster} width={360} height={808} muted playsInline preload="metadata" data-run={i} data-on={i === 2 ? "" : undefined} aria-label={`A recording of the phone: ${RUNS[i][0]}`} />
                 ))}
                 <i className="ln-tap" aria-hidden="true" />
                 <i className="rp-box" aria-hidden="true" style={{ left: `${replay.box[0] * 100}%`, top: `${replay.box[1] * 100}%`, width: `${replay.box[2] * 100}%`, height: `${replay.box[3] * 100}%` }} />
@@ -764,7 +762,7 @@ export default function Home() {
               <div className="tr-n tr-phone">
                 <h3>Phone helper</h3>
                 <div className="tr-shot">
-                  <video src={replay.passes[0].src} poster={replay.passes[0].poster} width={360} height={808} muted playsInline preload="none" aria-label="A recording of the phone taking the tap" />
+                  <video src={replay.passes[0].src} poster={replay.passes[0].poster} width={360} height={808} muted playsInline preload="metadata" aria-label="A recording of the phone taking the tap" />
                   <i className="ln-tap" aria-hidden="true" />
                 </div>
                 <p className="tr-d">Nothing to install: it goes over adb on Android, and Xcode builds a small runner for iOS.</p>
@@ -854,7 +852,7 @@ export default function Home() {
                     {(items as string[][]).map(([q, a], i) => (
                       <details className="qa" name="faq" key={q} open={g === 0 && i === 0}>
                         <summary>
-                          <h4>{q}</h4>
+                          <h3>{q}</h3>
                         </summary>
                         <Html html={`<p>${inline(a)}</p>`} />
                       </details>

@@ -1,9 +1,9 @@
 ---
 title: phonedriver vs agent-device
-seo: phonedriver vs agent-device: speed, tokens and tool lists
+seo: phonedriver vs agent-device: tokens, speed, and targets
 date: 2026-11-28
-updated: 2026-11-29
-meta: iOS Simulator benchmark: phonedriver read screens in 29 ms and 59 tokens vs agent-device 0.21.39 at 33 ms and 125 tokens. Tool lists and limits compared.
+updated: 2026-11-28
+meta: On the iOS Simulator benchmark, phonedriver read in 29 ms and 59 tokens vs 33 ms and 125 for agent-device 0.21.39. Tool lists, targets and license compared.
 description: Two CLIs with an MCP server that let an AI agent read and use a phone screen as text. On simulator-use's benchmark phonedriver's replies were shorter and its tool list 15 times smaller; agent-device reads about as fast, starts faster, and covers TVs, web, desktop and cloud devices, which phonedriver does not.
 ---
 
@@ -68,7 +68,7 @@ From its README, read on 2026-11-28:
 ## What phonedriver does differently
 
 - **Shorter replies and a shorter tool list**, measured above.
-- **Several agents on one Android phone**, each on a hidden screen of its own, while the phone's own screen stays free. See [several agents on one phone](/docs/android-phone/#several-agents-on-one-phone).
+- **Several agents on one Android phone**, each on a hidden screen of its own, while the phone's own screen stays free. See [several agents on one phone](/docs/several-agents-on-one-phone/).
 - **The approval guard.** phonedriver asks the human before a tap that spends money or deletes an account. See [the guard](/docs/approval-guard/).
 - **No telemetry**, with a test that fails if the process opens a socket to anything but the device. See [no telemetry](/docs/no-telemetry/).
 - **Setup for every agent at once.** `npx -y phonedriver init` adds the server to Claude Code, Codex, Cursor, VS Code and Gemini CLI where it finds them, then checks the devices.
@@ -82,12 +82,6 @@ From its README, read on 2026-11-28:
 - The run used agent-device 0.21.39. It releases often and may have changed since.
 
 If you maintain agent-device and think it was set up wrong, open an issue and I will rerun it.
-
-:::receipts How we compared
-- **Author & disclosure:** Written by the author of phonedriver. No affiliate links or sponsorships.
-- **Versions & date:** phonedriver `0.1.5` vs. `agent-device 0.21.39` measured 17 November 2026 on a Mac mini (Apple M4, 16 GB, iPhone 17 Simulator, iOS 26.5); README and `package.json` checked 28 November 2026.
-- **Criteria & raw data:** Same 5-step SwiftUI sign-in harness from `simulator-use` (with selector adapter fix for `agent-device 0.21.38+`). Full patch and raw JSON on [the benchmarks page](/benchmarks/#data) and [`docs/bench/simulator.md`]({{REPO}}/blob/main/docs/bench/simulator.md).
-:::
 
 ## Use which
 
