@@ -19,6 +19,8 @@ use crate::devtools::{message, send, upgrade_to};
 const READ_FIBERS: &str = include_str!("react_native.js");
 const DEFAULT_PORT: u16 = 8081;
 const LARGEST_ANSWER: u64 = 32 << 20;
+/// Seen on Windows: a connection to a loopback port nobody listens on is retried for about 2 s before it fails.
+const CONNECT_WAIT: std::time::Duration = std::time::Duration::from_millis(300);
 
 fn refused(detail: String) -> Error {
     Error::Refused { detail }
@@ -115,7 +117,9 @@ enum Found {
 async fn find_metro(ports: &[u16], app: &str) -> Result<Found> {
     let mut elsewhere = None;
     for &port in ports {
-        let Ok(mut s) = TcpStream::connect(("127.0.0.1", port)).await else {
+        let Ok(Ok(mut s)) =
+            tokio::time::timeout(CONNECT_WAIT, TcpStream::connect(("127.0.0.1", port))).await
+        else {
             continue;
         };
         let Ok(targets) = http(&mut s, "GET", "/json/list", None).await else {
@@ -748,10 +752,18 @@ mod tests {
             find_metro(&[none, other], "dev.example.shop").await.unwrap(),
             Found::Elsewhere(p) if p == other
         ));
+        let started = std::time::Instant::now();
         assert!(matches!(
-            find_metro(&[none], "dev.example.shop").await.unwrap(),
+            find_metro(&[none, closed().await, closed().await], "dev.example.shop")
+                .await
+                .unwrap(),
             Found::Nowhere
         ));
+        assert!(
+            started.elapsed() < std::time::Duration::from_millis(1500),
+            "{:?}",
+            started.elapsed()
+        );
         let e = not_listed("dev.example.shop", other).to_string();
         assert!(
             e.contains(&format!(
