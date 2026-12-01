@@ -63,3 +63,23 @@ On emulator-5554 (guest load 3.8 to 5.6), 30 drags with the agent that capped ea
 A copy of the testbed whose activity logs each change of a `ScrollView`'s offset with the stack that made it, 30 drags with the agent that restarts its plan at the real down. One moved after the lift (−87 dp; the reply's first row, Row 69, is where the list came to rest). Every change while the finger was down came from `ScrollView.onTouchEvent`. The two after the lift came from `ScrollView.computeScroll`, `overScrollBy` and `onOverScrolled` (−31 px, then −198 px): Android's own `ScrollView` flinging, which React Native's `ReactScrollView` extends. No change came from a Fabric state update or a `scrollTo` from JavaScript. The app handled that lift 453 ms after its event time, and drew about every 350 ms after it: the app's main thread was starved.
 
 React Native 0.88.1's `VelocityHelper` adds the lift to its tracker before it reads the velocity, so its `onScrollEndDrag` velocity can read 0 while `ScrollView`, which reads its own tracker before adding the lift, flings.
+
+## The tracker at the lift
+
+A copy of the testbed whose activity reads `ScrollView`'s own velocity tracker just before the lift reaches it, and the fling it starts just after, on a healthy emulator-5554 (surfaceflinger, the composer, the software codec and the Bluetooth HAL each under 20 % at rest). In every drag that flung, the tracker read −4,639.5 px/s, which is 116 px in 25 ms, the speed of the drag's last moves; the fling started at 4,639 px/s and carried the list 522 dp (1,370 px). One rule gave the tracker's reading in 15 of 15 drags to a tenth of a pixel a second (−4,639.5, −1,075.4, +1,723.4 and 0): drop every sample after the first point the app's input consumer resampled once the finger stopped, then fit a quadratic over the last 100 ms. The tracker drops a sample at the same place as the one before it once a resampled point is in its history, so the held samples, all at one place, never reached it, and it kept the speed of the moves. An app that draws often resamples often, which is why the healthy guest flung more than the slow one.
+
+## The spike: held samples that move
+
+Three agents in turn on the same guest, 03:48 to 03:59 UTC on 2026-12-01, 30 plain `scroll down` each:
+
+| held samples | moved after the lift | tracker at the lift (px/s) |
+|---|---|---|
+| at one place (the agent as it was) | 24 of 30, 17 of them more than a row | −4,639 in 17, −1,075 in 7, 0 in 6 |
+| half a pixel back and forth | 0 of 30 | −23 in all 30 |
+| the moves eased into the stop | 18 of 30 | 0 to 2,678 |
+
+With the samples half a pixel apart, the input consumer still resampled a point after the stop in 23 of the 30 drags, and the tracker still read −23 px/s every time: the samples it dropped were the ones at the same place, not the resampled ones. Easing leaves the held samples at one place, so the tracker keeps whatever the last moves' speed was. The fix (D310) is the half pixel, made in `map::gesture_request` for a scroll only, as D300 does on the Simulator; the last move before the lift and the lift itself are on the held point.
+
+## On a phone at 90 or 120 Hz
+
+Not measured. The same reasoning holds and points the same way: a phone that draws at 90 or 120 Hz resamples more often than an emulator at 60, so a scroll whose held samples sat at one place would fling more often there. To check a build, run plain `scroll down` on a React Native list (the testbed's `List` tab) and read, per drag, where the list was at the lift and where it came to rest (`lift` and `scroll` in the testbed's log); a rest more than a row past the lift is a fling. The build before this fix should fling in most drags, and this one in none.
