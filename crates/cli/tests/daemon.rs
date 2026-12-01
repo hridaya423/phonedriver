@@ -4564,6 +4564,88 @@ async fn a_launch_whose_app_crashed_at_start_says_so_with_the_crash() {
     );
 }
 
+/// Seen on an iOS 26.5 Simulator: Testbed crashed at every launch, the reply waited 11 s and said "still starting, or it
+/// quit at start". macOS keeps the crash report (decision D356), and a Simulator has no `logs` to point at.
+#[tokio::test(start_paused = true)]
+async fn a_simulator_launch_whose_app_crashed_at_start_names_the_crash_and_not_a_logs_command() {
+    let (source, fake) = FakeSource::of(
+        FakeDevice::new(vec![
+            list_tree(&["Row 0"]),
+            list_tree(&["Calculator", "7", "8"]),
+        ])
+        .with_id("sim:FAKE-UDID"),
+    );
+    fake.install(&[("com.android.calculator2", "Calculator")]);
+    fake.launch(&AppId("com.launcher".into()), false)
+        .await
+        .unwrap();
+    fake.set_quits_at_launch(true);
+    fake.answer_logs(phonedriver_core::device::LogReply {
+        text: String::new(),
+        crash: Some("EXC_BREAKPOINT (SIGTRAP) in AppDelegate.start()".into()),
+    });
+    let (d, _home) = daemon(source);
+    let r = ok(
+        &d,
+        "default",
+        "act",
+        act_with(json!({"kind": "launch", "app": "Calculator"})),
+    )
+    .await;
+    let summary = r["summary"].as_str().unwrap();
+    assert!(
+        summary.contains(
+            "Calculator crashed at start: EXC_BREAKPOINT (SIGTRAP) in AppDelegate.start()"
+        ),
+        "{summary}"
+    );
+    assert!(!summary.contains("`logs"), "{summary}");
+    assert_eq!(r["crashed"]["app"], "com.android.calculator2", "{r}");
+}
+
+/// Seen on an iOS 26.5 Simulator: macOS wrote the crash report a moment after the launch had waited out its 11 s, and
+/// the reply said `still starting` for an app that had crashed (decision D356).
+#[tokio::test(start_paused = true)]
+async fn a_simulator_launch_looks_a_moment_for_a_crash_report_that_macos_writes_late() {
+    let (source, fake) = FakeSource::of(
+        FakeDevice::new(vec![
+            list_tree(&["Row 0"]),
+            list_tree(&["Calculator", "7", "8"]),
+        ])
+        .with_id("sim:FAKE-UDID"),
+    );
+    fake.install(&[("com.android.calculator2", "Calculator")]);
+    fake.launch(&AppId("com.launcher".into()), false)
+        .await
+        .unwrap();
+    fake.set_quits_at_launch(true);
+    fake.answer_logs(phonedriver_core::device::LogReply::default());
+    let late = fake.clone();
+    tokio::spawn(async move {
+        while !late.calls().iter().any(|c| matches!(c, Call::Logs(..))) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        tokio::time::sleep(Duration::from_millis(600)).await;
+        late.answer_logs(phonedriver_core::device::LogReply {
+            text: String::new(),
+            crash: Some("EXC_BAD_ACCESS (SIGSEGV) in Late.start()".into()),
+        });
+    });
+    let (d, _home) = daemon(source);
+    let r = ok(
+        &d,
+        "default",
+        "act",
+        act_with(json!({"kind": "launch", "app": "Calculator"})),
+    )
+    .await;
+    let summary = r["summary"].as_str().unwrap();
+    assert!(
+        summary.contains("crashed at start: EXC_BAD_ACCESS (SIGSEGV) in Late.start()"),
+        "{summary}"
+    );
+}
+
 /// Calculator is in front when the launch looks, and 300 ms after it started the launcher is back, as Clock was on the
 /// API 37 emulator when it crashed during the launch's settle.
 async fn launch_gone_during_settle(crash: Option<&str>) -> Value {
@@ -5887,6 +5969,32 @@ async fn a_swipe_only_keyguard_is_swiped_away_before_the_action() {
     let path = &swipe.fingers[0];
     assert!(path.last().unwrap().at.y < path[0].at.y, "{swipe:?}");
     assert!(matches!(calls[1], Call::Gesture(_)));
+}
+
+/// Seen on an iOS 26.5 Simulator after `press lock`: a swipe from 90% of the height did not open the lock screen (it
+/// opens for one that starts on the home indicator), and a tap sent as soon as the lock was gone reached nothing (D355).
+#[tokio::test(start_paused = true)]
+async fn a_locked_simulator_is_swiped_open_from_its_bottom_edge_and_given_time_before_the_action() {
+    async fn run(id: &str) -> (f32, std::time::Duration) {
+        let (source, fake) = FakeSource::of(FakeDevice::new(vec![tree(&["One"])]).with_id(id));
+        fake.set_screen(screen(true, true, false));
+        let (d, _home) = daemon(source);
+        let began = tokio::time::Instant::now();
+        let r = ok(&d, "default", "act", tap_point(10.0, 10.0)).await;
+        assert_eq!(r["unlocked"], true, "{r}");
+        let calls = fake.calls();
+        let Call::Gesture(swipe) = &calls[0] else {
+            panic!("{calls:?}")
+        };
+        (swipe.fingers[0][0].at.y, began.elapsed())
+    }
+    let (phone_y, phone_took) = run("android:emulator-5554").await;
+    let (sim_y, sim_took) = run("sim:FAKE").await;
+    assert!(sim_y > phone_y + 20.0, "{sim_y} against {phone_y}");
+    assert!(
+        sim_took >= phone_took + std::time::Duration::from_millis(900),
+        "{sim_took:?} against {phone_took:?}"
+    );
 }
 
 #[tokio::test(start_paused = true)]
@@ -7402,7 +7510,7 @@ async fn stop_clear_and_uninstall_on_an_emulator_reach_the_device_by_name() {
     let e = err(&d, "default", "app", app_call("stop", "nonexistent app")).await;
     assert_eq!(e.code, -32017);
     let e = err(&d, "default", "app", json!({"action": "install"})).await;
-    assert_eq!(e.code, -32011);
+    assert_eq!(e.code, -32025);
 }
 
 fn physical() -> (Arc<FakeSource>, Arc<FakeDevice>) {
@@ -7947,7 +8055,11 @@ async fn apps_grant_without_permissions_says_what_it_needs() {
         json!({"action": "grant", "app": "Settings"}),
     )
     .await;
-    assert!(e.message.contains("`permissions`"), "{}", e.message);
+    assert!(
+        e.message.contains("needs a permission to grant"),
+        "{}",
+        e.message
+    );
     assert!(fake.calls().is_empty(), "{:?}", fake.calls());
 }
 

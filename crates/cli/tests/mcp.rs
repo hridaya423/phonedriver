@@ -1645,6 +1645,34 @@ async fn apps_grant_and_revoke_take_permissions_and_say_what_they_did() {
     );
 }
 
+#[tokio::test]
+async fn an_apps_call_with_a_missing_argument_says_what_to_add_not_that_the_device_cannot() {
+    let fake = Arc::new(phonedriver_core::testing::FakeDevice::new(vec![tree(&[
+        "One",
+    ])]));
+    fake.install(&[("com.example.app", "Example")]);
+    let rig = rig_with(fake).await;
+    for (args, wants) in [
+        (
+            json!({"action": "grant", "app": "Example"}),
+            "grant needs a permission",
+        ),
+        (
+            json!({"action": "revoke", "app": "Example"}),
+            "revoke needs a permission",
+        ),
+        (json!({"action": "install"}), "needs an app or a path"),
+        (json!({"action": "stop"}), "needs an app or a path"),
+    ] {
+        let r = rig.call("apps", args.clone()).await;
+        assert_eq!(r.is_error, Some(true), "{r:?}");
+        let said = texts(&r).join("\n");
+        assert!(said.contains(wants), "{args}: {said}");
+        assert!(!said.contains("not supported"), "{args}: {said}");
+        assert!(!said.contains("doctor"), "{args}: {said}");
+    }
+}
+
 fn bare_screen() -> RawTree {
     RawTree::from_android_json(
         r#"{"windows":[{"id":1,"type":"application","package":"com.game","bounds":[0,0,360,800]}],"nodes":[

@@ -6,6 +6,13 @@ use super::*;
 /// The share of its container a `scroll` keeps from each end.
 const SCROLL_MARGIN: f32 = (1.0 - gesture::SCROLL_DISTANCE) / 2.0;
 
+/// How long a launch looks for a Simulator app's crash report after the app is gone: 4 looks, 250 ms apart.
+const SIMULATOR_CRASH_LOOKS: usize = 4;
+const SIMULATOR_CRASH_LOOK_EVERY: Duration = Duration::from_millis(250);
+
+/// How long a Simulator takes after its lock screen is gone before its app takes touches.
+const SIMULATOR_UNLOCK_SETTLE: Duration = Duration::from_millis(1_000);
+
 impl Actor {
     /// Where a target is now. Only a ref or text target needs the screen, so a point costs no tree read.
     pub(super) async fn resolve_target(
@@ -81,15 +88,25 @@ impl Actor {
             }
             let screen = self.screen_rect();
             // A drag that starts on a notification card (the middle of the screen on API 26) does not unlock.
+            // An iPhone's lock screen opens only for a swipe that starts on its home indicator, at the very bottom.
             let start = Point {
                 x: screen.w / 2.0,
-                y: screen.h * 0.9,
+                y: if device.info().id.starts_with("sim:") {
+                    screen.h - 4.0
+                } else {
+                    screen.h * 0.9
+                },
             };
             device
                 .gesture(gesture::swipe_from(start, screen, Direction::Up, 0.6, true))
                 .await?;
             self.until_screen(false, "the lock screen to go away")
                 .await?;
+            if device.info().id.starts_with("sim:") {
+                // Observed on the iOS 26.5 Simulator: the app is drawn and the lock is gone about 1.7 s before the app
+                // is active again, and a tap sent in between reaches nothing, though the reply says it was made.
+                tokio::time::sleep(SIMULATOR_UNLOCK_SETTLE).await;
+            }
             unlocked = true;
         }
         if woke || unlocked {
@@ -2184,8 +2201,22 @@ async fn not_in_front(
         since: started_launch.elapsed() + CRASH_MARGIN,
         crashes: true,
     };
-    let crashed = device.logs(&asked).await.ok().and_then(|r| r.crash);
+    let mut crashed = device.logs(&asked).await.ok().and_then(|r| r.crash);
+    // Observed on the iOS 26.5 Simulator: macOS wrote the crash report a moment after the launch had waited out its
+    // 11 s, and 1 of 2 replies said `still starting` for an app that had crashed.
+    if crashed.is_none() && device.info().id.starts_with("sim:") {
+        for _ in 0..SIMULATOR_CRASH_LOOKS {
+            tokio::time::sleep(SIMULATOR_CRASH_LOOK_EVERY).await;
+            crashed = device.logs(&asked).await.ok().and_then(|r| r.crash);
+            if crashed.is_some() {
+                break;
+            }
+        }
+    }
     let but = match &crashed {
+        Some(what) if device.info().id.starts_with("sim:") => {
+            format!(", but {} crashed at start: {what}", found.name)
+        }
         Some(_) => format!(
             ", but {} crashed at start (`logs {}` prints its last lines)",
             found.name, found.id.0
