@@ -79,16 +79,42 @@ pub fn fill(
 
 type Lookup<'a> = dyn FnMut(&str, Option<&str>) -> Option<String> + 'a;
 
+/// A target is an object with an `id` beside its `text` (decision D244). When that text held an input, the id is
+/// the element the run was saved on, not the one the input names, so it is dropped and the filled-in text finds the
+/// element (decision D324). A typed text is the action's own `text` string, never such an object, so a field found
+/// by its id keeps it.
 fn walk(value: &mut Value, lookup: &mut Lookup) {
     match value {
         Value::String(text) => *text = replace(text, lookup),
         Value::Array(items) => items.iter_mut().for_each(|v| walk(v, lookup)),
-        Value::Object(fields) => fields
-            .iter_mut()
-            .filter(|(key, _)| *key != "secret_env")
-            .for_each(|(_, v)| walk(v, lookup)),
+        Value::Object(fields) => {
+            let input_in_target = fields.contains_key("id")
+                && fields
+                    .get("text")
+                    .and_then(Value::as_str)
+                    .is_some_and(holds_blank);
+            fields
+                .iter_mut()
+                .filter(|(key, _)| *key != "secret_env")
+                .for_each(|(_, v)| walk(v, lookup));
+            if input_in_target {
+                fields.remove("id");
+            }
+        }
         _ => {}
     }
+}
+
+fn holds_blank(text: &str) -> bool {
+    let mut rest = text;
+    while let Some(open) = rest.find("{{") {
+        let after = &rest[open + 2..];
+        match after.find("}}") {
+            Some(end) if is_name(blank(&after[..end]).0) => return true,
+            _ => rest = after,
+        }
+    }
+    false
 }
 
 fn replace(text: &str, lookup: &mut Lookup) -> String {
