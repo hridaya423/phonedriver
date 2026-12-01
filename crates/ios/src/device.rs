@@ -78,6 +78,60 @@ const EVENT_BACKLOG: usize = 16;
 /// Settings (iOS 26.5 Simulator, every launch).
 const APP_START_WAIT: Duration = Duration::from_secs(5);
 const APP_START_RETRY: Duration = Duration::from_millis(100);
+/// The first reads after a `launch` wait this long for the app's accessibility server. Observed once in about 40
+/// `dev --once` runs on the iOS 26.5 Simulator (a machine in use by other builds): a launch step failed with
+/// `runner tree: Error getting main window kAXErrorServerNotFound` after the 5 s above, and 100 launches later
+/// (25 of them under a CPU load of 80) it did not come back. A read that finds the app answers at once, so the
+/// longer wait costs only an app that never becomes readable.
+const LAUNCH_READ_WAIT: Duration = Duration::from_secs(15);
+
+/// A Simulator's helper that fails because the Simulator was shut down (`the Simulator's display has no screen buffer`,
+/// `Mach port not connected`) says so in the words every other call uses, and not `run doctor`.
+fn gone_when_shut_down(e: Error, shut_down: bool, udid: &str) -> Error {
+    match e {
+        Error::Transport { .. } if shut_down => Error::DeviceGone {
+            id: format!("sim:{udid}"),
+        },
+        other => other,
+    }
+}
+
+/// How long a read waits for an app that is not readable yet: longer in the 15 s after a launch.
+fn read_wait(launched_ago: Option<Duration>) -> Duration {
+    match launched_ago {
+        Some(ago) if ago < LAUNCH_READ_WAIT => LAUNCH_READ_WAIT,
+        _ => APP_START_WAIT,
+    }
+}
+
+/// Runs `read` until it answers or fails with something other than an app that is not readable yet; an app still not
+/// readable after `wait` ends with the reader's own text and how long it waited.
+async fn read_when_the_app_registers<F, Fut>(wait: Duration, mut read: F) -> Result<Value>
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = Result<Value>>,
+{
+    let deadline = Instant::now() + wait;
+    loop {
+        match read().await {
+            Err(e) if map::app_not_readable_yet(&e) => {
+                if Instant::now() >= deadline {
+                    return Err(match e {
+                        Error::Transport { detail } => Error::Transport {
+                            detail: format!(
+                                "{detail} (the app was not readable after {} s)",
+                                wait.as_secs()
+                            ),
+                        },
+                        other => other,
+                    });
+                }
+                tokio::time::sleep(APP_START_RETRY).await;
+            }
+            other => return other,
+        }
+    }
+}
 /// The translator answers with the application alone, no frame and no children, while `AccessibilityEnabled` is 0
 /// in the Simulator, as it is on one booted a minute before and again after an XCTest session ends. phonedriver
 /// writes both preferences when it connects: an app started after that answers at once (36 nodes, 0 s to 3 s after
@@ -208,6 +262,8 @@ pub struct IosDevice {
     /// The screen width the status bar was last asked for: once per width, since a Simulator that said nothing about
     /// it once (a status bar hidden by the app) has nothing to say on the next read either.
     asked: Mutex<Option<f32>>,
+    /// When the last `launch` began: reads in the 15 s after it wait longer for the app.
+    launched: Mutex<Option<Instant>>,
 }
 
 /// What a Simulator said of its own bars (decision D283).
@@ -590,6 +646,7 @@ impl IosDevice {
             simio: simio.map(|io| Arc::new(tokio::sync::Mutex::new(io))),
             system: tokio::sync::OnceCell::new(),
             asked: Mutex::new(None),
+            launched: Mutex::new(None),
             known: Arc::new(Mutex::new(Known {
                 status_bar: None,
                 home_indicator,
@@ -670,7 +727,10 @@ impl IosDevice {
             && !self.banner_covers(path).await
         {
             let _busy = Busy::new(&self.activity);
-            return simio.lock().await.touch(path, rest).await;
+            return match simio.lock().await.touch(path, rest).await {
+                Err(e) => Err(self.gone_if_shut_down(e).await),
+                ok => ok,
+            };
         }
         self.input(Op::Gesture, map::gesture_request(&g)).await?;
         Ok(())
@@ -703,18 +763,15 @@ impl IosDevice {
                 Err(e) => self.hand_over(&format!("simio's read failed: {e}")),
             }
         }
-        let deadline = Instant::now() + APP_START_WAIT;
-        loop {
-            let reply = self
-                .request(Op::Tree, json!({"op": "snapshot", "max_depth": max_depth}))
-                .await;
-            match reply {
-                Err(e) if map::app_not_readable_yet(&e) && Instant::now() < deadline => {
-                    tokio::time::sleep(APP_START_RETRY).await
-                }
-                other => return other,
-            }
-        }
+        let launched_ago = self
+            .launched
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .map(|at| at.elapsed());
+        read_when_the_app_registers(read_wait(launched_ago), || {
+            self.request(Op::Tree, json!({"op": "snapshot", "max_depth": max_depth}))
+        })
+        .await
     }
 
     /// Keeps where SpringBoard's status bar ends at this width, once a read says: the runner's `bar`, or simio's hit
@@ -750,6 +807,13 @@ impl IosDevice {
                     Some((screen.w, bottom));
             }
         });
+    }
+
+    async fn gone_if_shut_down(&self, e: Error) -> Error {
+        let shut = matches!(e, Error::Transport { .. })
+            && matches!(self.host, Host::Simulator)
+            && crate::simulator::shut_down(&self.udid).await;
+        gone_when_shut_down(e, shut, &self.udid)
     }
 
     fn hand_over(&self, why: &str) {
@@ -1277,7 +1341,10 @@ impl Device for IosDevice {
             &self.simio,
             self.screen().w < self.screen().h,
         ) {
-            let (width, height, bytes) = simio.lock().await.screenshot().await?;
+            let (width, height, bytes) = match simio.lock().await.screenshot().await {
+                Ok(shot) => shot,
+                Err(e) => return Err(self.gone_if_shut_down(e).await),
+            };
             return Ok(Image {
                 width,
                 height,
@@ -1332,7 +1399,10 @@ impl Device for IosDevice {
         {
             let _busy = Busy::new(&self.activity);
             let name = if b == Button::Home { "home" } else { "lock" };
-            return simio.lock().await.button(name).await;
+            return match simio.lock().await.button(name).await {
+                Err(e) => Err(self.gone_if_shut_down(e).await),
+                ok => ok,
+            };
         }
         let name = match b {
             Button::Home => "home",
@@ -1544,6 +1614,7 @@ impl Device for IosDevice {
     }
 
     async fn launch(&self, app: &AppId, _fresh: bool) -> Result<()> {
+        *self.launched.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
         {
             let _busy = Busy::new(&self.activity);
             match self.host {
@@ -1911,6 +1982,74 @@ fn names_a_mac_file(url: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn not_registered() -> Error {
+        Error::Transport {
+            detail: "runner tree: Error getting main window kAXErrorServerNotFound".into(),
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_app_readable_at_nine_seconds_is_read_in_the_wait_after_a_launch() {
+        let began = Instant::now();
+        let read = read_when_the_app_registers(read_wait(Some(Duration::ZERO)), || async {
+            if began.elapsed() < Duration::from_secs(9) {
+                Err(not_registered())
+            } else {
+                Ok(json!({"app": {"bundle_id": "x"}}))
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(read["app"]["bundle_id"], "x");
+        assert!(began.elapsed() < Duration::from_secs(10));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_app_never_readable_fails_with_the_same_text_and_the_wait() {
+        let began = Instant::now();
+        let e = read_when_the_app_registers(read_wait(Some(Duration::ZERO)), || async {
+            Err(not_registered())
+        })
+        .await
+        .unwrap_err();
+        let said = e.to_string();
+        assert!(
+            said.contains("runner tree: Error getting main window kAXErrorServerNotFound"),
+            "{said}"
+        );
+        assert!(said.contains("not readable after 15 s"), "{said}");
+        assert!(began.elapsed() >= Duration::from_secs(15));
+    }
+
+    #[test]
+    fn a_helper_that_failed_on_a_simulator_that_is_shut_down_says_the_device_is_gone() {
+        let transport = || Error::Transport {
+            detail: "simio: the Simulator's display has no screen buffer".into(),
+        };
+        let gone = gone_when_shut_down(transport(), true, "U");
+        assert!(
+            matches!(&gone, Error::DeviceGone { id } if id == "sim:U"),
+            "{gone:?}"
+        );
+        let kept = gone_when_shut_down(transport(), false, "U");
+        assert!(matches!(kept, Error::Transport { .. }), "{kept:?}");
+        let other = gone_when_shut_down(Error::Refused { detail: "x".into() }, true, "U");
+        assert!(matches!(other, Error::Refused { .. }), "{other:?}");
+    }
+
+    #[test]
+    fn only_the_fifteen_seconds_after_a_launch_wait_longer() {
+        assert_eq!(read_wait(None), Duration::from_secs(5));
+        assert_eq!(
+            read_wait(Some(Duration::from_secs(14))),
+            Duration::from_secs(15)
+        );
+        assert_eq!(
+            read_wait(Some(Duration::from_secs(60))),
+            Duration::from_secs(5)
+        );
+    }
 
     #[test]
     fn an_iphones_status_bar_is_refused_with_words() {
