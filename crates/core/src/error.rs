@@ -1007,6 +1007,7 @@ impl Error {
             Error::Transport { .. } => "Run `phonedriver doctor` to check the connection.".into(),
             Error::Refused { detail } if detail.contains(ALREADY_SET) => "Check what the message names before you run the command again: the writes it lists as already set were made, the rest were not.".into(),
             Error::Refused { detail } if detail.starts_with(NOT_PUT_BACK) => "Run `phonedriver demo off` again: what was there before stays written down until each value is back.".into(),
+            Error::Refused { detail } if detail.starts_with("no device named") => "Run `phonedriver devices` to see the devices, and `phonedriver boot` for the ones that can be started.".into(),
             Error::Refused { detail } if detail.starts_with("no source line for") => "Nothing was changed, and asking again gives the same answer: only a Flutter debug build on Android gives lines of code, and `snapshot` and `tap` work on this screen as they are.".into(),
             Error::Refused { .. } => String::new(),
         }
