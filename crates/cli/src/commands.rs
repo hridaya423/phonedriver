@@ -1056,7 +1056,9 @@ pub fn run(cli: Cli) -> ExitCode {
             register_only,
             skill,
         } => crate::init::run(&socket::home(), dry_run, register_only, skill),
-        Verb::Start { yes } => crate::start::run(&socket::home(), cli.device.as_deref(), yes),
+        Verb::Start { yes } => {
+            crate::start::run(&socket::home(), cli.device.as_deref(), yes, &cli.session)
+        }
         Verb::Skill => {
             print!("{}", crate::init::SKILL);
             ExitCode::SUCCESS

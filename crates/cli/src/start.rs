@@ -627,8 +627,8 @@ fn agents(machine: &dyn Machine, out: &mut Out<'_, '_>) -> bool {
     quiet
 }
 
-/// `phonedriver start`.
-pub fn run(home: &Path, device: Option<&str>, yes: bool) -> ExitCode {
+/// `phonedriver start`: `start` holds its device as the caller's own session, so the next command is not refused for the lease's 30 s.
+pub fn run(home: &Path, device: Option<&str>, yes: bool, session: &str) -> ExitCode {
     use std::io::IsTerminal;
     let Ok(rt) = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -650,7 +650,7 @@ pub fn run(home: &Path, device: Option<&str>, yes: bool) -> ExitCode {
         home: home.to_path_buf(),
     };
     let code = rt.block_on(async {
-        match Client::connect("start".into()).await {
+        match Client::connect(session.to_string()).await {
             Ok(mut client) => sequence(&mut client, &machine, &mut term, home, device).await,
             Err(e) => {
                 eprintln!("error: {}", e.message());
