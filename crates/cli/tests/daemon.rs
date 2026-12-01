@@ -1484,6 +1484,31 @@ async fn a_set_of_a_name_the_screen_lacks_whose_value_is_a_segment_says_to_set_t
     assert!(hint.contains("\"Pro=on\""), "{hint} / {:?}", e.data);
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_snapshot_that_waited_behind_another_call_says_how_long_and_an_ordinary_one_says_nothing()
+{
+    let (source, _fake) = FakeSource::with(vec![tree(&["One"])]);
+    let (d, _home) = daemon(source);
+    let plain = ok(&d, "s", "snapshot", json!({})).await;
+    assert!(plain.get("waited_ms").is_none(), "{plain}");
+    let waiting = {
+        let d = d.clone();
+        tokio::spawn(async move {
+            d.call(
+                "other",
+                "wait",
+                json!({"condition": {"appears": {"text": "Never"}}, "timeout_ms": 6000, "share": true}),
+            )
+            .await
+        })
+    };
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let r = ok(&d, "s", "snapshot", json!({"share": true})).await;
+    let _ = waiting.await;
+    assert!(r["waited_ms"].as_u64().unwrap_or(0) >= 2000, "{r}");
+    assert_eq!(r["waited_for"], "wait", "{r}");
+}
+
 fn blank_web_view_tree() -> RawTree {
     let json = r#"{"windows":[{"id":1,"type":"application","package":"com.example","bounds":[0,0,360,800]}],"nodes":[
         {"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"},

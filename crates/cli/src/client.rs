@@ -130,6 +130,8 @@ pub struct Client {
     write: WriteHalf<Stream>,
     next: u64,
     session: String,
+    /// What the last reply says of the time its call queued behind another, when its text has no summary to say it.
+    pub late: Option<String>,
 }
 
 impl Client {
@@ -184,6 +186,7 @@ impl Client {
             write,
             next: 1,
             session: session.to_string(),
+            late: None,
         })
     }
 
@@ -217,7 +220,9 @@ impl Client {
 
     pub async fn call(&mut self, method: &str, mut params: Value) -> Result<Value, Failure> {
         params["session"] = Value::String(self.session.clone());
-        Ok(self.call_raw(method, params).await?)
+        let reply = self.call_raw(method, params).await?;
+        self.late = late_line(&reply).or(self.late.take());
+        Ok(reply)
     }
 
     /// `call`, handing each progress line of the call to `progress`.
@@ -235,7 +240,9 @@ impl Client {
             .write_all(format!("{request}\n").as_bytes())
             .await
             .map_err(|e| lost(format!("lost the daemon: {e}")))?;
-        Ok(read_reply(&mut self.read, id, progress).await?)
+        let reply = read_reply(&mut self.read, id, progress).await?;
+        self.late = late_line(&reply).or(self.late.take());
+        Ok(reply)
     }
 
     pub fn session(&self) -> &str {
@@ -598,5 +605,36 @@ mod tests {
     #[test]
     fn hello_names_the_session_the_calls_carry() {
         assert_eq!(hello("mcp", "mcp-4242")["session"], json!("mcp-4242"));
+    }
+}
+
+/// A reply with no summary of its own that queued behind another call for 2 s or more says so on a closing line, in the
+/// words of an action's summary (decision D354).
+fn late_line(reply: &Value) -> Option<String> {
+    if reply["summary"].is_string() {
+        return None;
+    }
+    let ms = reply["waited_ms"].as_u64()?;
+    let behind = reply["waited_for"].as_str().unwrap_or("call");
+    Some(format!(
+        "waited {:.1} s for the {behind} before it on this device",
+        ms as f64 / 1000.0
+    ))
+}
+
+#[cfg(test)]
+mod late_tests {
+    use super::*;
+
+    #[test]
+    fn a_reply_without_a_summary_that_queued_says_so_and_one_that_did_not_says_nothing() {
+        let queued = json!({"elements": [], "waited_ms": 10047, "waited_for": "wait"});
+        assert_eq!(
+            late_line(&queued).as_deref(),
+            Some("waited 10.0 s for the wait before it on this device")
+        );
+        assert_eq!(late_line(&json!({"elements": []})), None);
+        let acted = json!({"summary": "tapped @e2 · waited 6.0 s for the wait before it on this device", "waited_ms": 6000, "waited_for": "wait"});
+        assert_eq!(late_line(&acted), None);
     }
 }

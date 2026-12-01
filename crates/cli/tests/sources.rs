@@ -23,6 +23,7 @@ impl DeviceSource for Fixed {
                     capabilities: Capabilities::empty(),
                 })
                 .collect()),
+            Err("ios gone") => Err(Error::DeviceGone { id: "ios".into() }),
             Err(detail) => Err(Error::Transport {
                 detail: detail.to_string(),
             }),
@@ -171,4 +172,27 @@ async fn a_bare_id_a_later_source_has_is_found_although_an_earlier_one_failed() 
         Fixed(Ok(vec!["sim:b"])),
     );
     assert_eq!(ids(s.list_for(Some("b")).await.unwrap()), ["sim:b"]);
+}
+
+#[tokio::test]
+async fn a_machine_without_xcode_does_not_add_it_to_a_refusal_about_a_device_that_is_not_there() {
+    let s = sources(
+        Fixed(Ok(vec!["android:a"])),
+        Fixed(Err(
+            "cannot run xcrun simctl (is Xcode installed?): program not found",
+        )),
+    );
+    let got = s.list_for(Some("bogus")).await.unwrap();
+    assert_eq!(ids(got), ["android:a"]);
+}
+
+#[cfg(not(target_os = "macos"))]
+#[tokio::test]
+async fn a_machine_that_is_not_a_mac_does_not_add_its_missing_iphone_service_to_a_refusal() {
+    let s = Sources(vec![
+        ("android:", Arc::new(Fixed(Ok(vec!["android:a"])))),
+        ("ios:", Arc::new(Fixed(Err("ios gone")))),
+    ]);
+    let got = s.list_for(Some("bogus")).await.unwrap();
+    assert_eq!(ids(got), ["android:a"]);
 }

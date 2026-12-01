@@ -1407,6 +1407,20 @@ pub(crate) async fn execute_with(
     secret: Option<String>,
     g: &Globals,
 ) -> Result<String, Failure> {
+    client.late = None;
+    let out = execute_verb(client, verb, secret, g).await?;
+    Ok(match client.late.take() {
+        Some(late) if !g.json && !out.ends_with(&late) => format!("{out}\n{late}"),
+        _ => out,
+    })
+}
+
+async fn execute_verb(
+    client: &mut Client,
+    verb: Verb,
+    secret: Option<String>,
+    g: &Globals,
+) -> Result<String, Failure> {
     let with = |mut params: Value| {
         if let Some(d) = &g.device {
             params["device"] = json!(d);
@@ -1484,7 +1498,13 @@ pub(crate) async fn execute_with(
             let mut out = if result.as_array().is_some_and(Vec::is_empty) {
                 no_devices(&client.call("boot", json!({})).await?)
             } else {
-                with_default_device(device_table(&result), g.device.as_deref())
+                let listed: Vec<&str> = result
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|d| d["id"].as_str())
+                    .collect();
+                with_default_device(device_table(&result), g.device.as_deref(), &listed)
             };
             if hidden > 0 {
                 out.push_str(&format!(
@@ -2981,9 +3001,17 @@ fn decode<T: serde::de::DeserializeOwned>(v: &Value) -> Result<T, Failure> {
         .map_err(|e| Failure::Local(format!("the daemon sent an unexpected reply: {e}")))
 }
 
-fn with_default_device(table: String, default: Option<&str>) -> String {
+fn with_default_device(table: String, default: Option<&str>, listed: &[&str]) -> String {
+    let here = |id: &str| {
+        listed
+            .iter()
+            .any(|l| *l == id || l.split_once(':').is_some_and(|(_, bare)| bare == id))
+    };
     match default {
-        Some(id) => format!("{table}\ndefault device: {id} (used when `device` is omitted)"),
+        Some(id) if here(id) => {
+            format!("{table}\ndefault device: {id} (used when `device` is omitted)")
+        }
+        Some(id) => format!("{table}\ndefault device: {id}, which is not one of these"),
         None => table,
     }
 }
@@ -6212,11 +6240,20 @@ mod tests {
     #[test]
     fn devices_names_the_default_device_when_one_is_set() {
         let table = "ID\nandroid:a".to_string();
+        let listed = ["android:a"];
         assert!(
-            with_default_device(table.clone(), Some("android:a"))
+            with_default_device(table.clone(), Some("android:a"), &listed)
                 .ends_with("default device: android:a (used when `device` is omitted)")
         );
-        assert_eq!(with_default_device(table.clone(), None), table);
+        assert!(
+            with_default_device(table.clone(), Some("a"), &listed)
+                .ends_with("default device: a (used when `device` is omitted)")
+        );
+        assert!(
+            with_default_device(table.clone(), Some("android:emulator-9999"), &listed)
+                .ends_with("default device: android:emulator-9999, which is not one of these")
+        );
+        assert_eq!(with_default_device(table.clone(), None, &listed), table);
     }
 
     #[test]

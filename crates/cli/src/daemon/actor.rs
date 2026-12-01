@@ -712,6 +712,10 @@ impl Actor {
                     self.previous = name;
                     let result = match result {
                         Ok(mut done) if waited >= QUEUE_NOTICE => {
+                            if let Value::Object(fields) = &mut done {
+                                fields.insert("waited_ms".into(), Value::from(waited.as_millis() as u64));
+                                fields.insert("waited_for".into(), Value::from(behind));
+                            }
                             if let Some(Value::String(summary)) = done.get_mut("summary") {
                                 summary.push_str(&format!(
                                     " · waited {:.1} s for the {behind} before it on this device",
