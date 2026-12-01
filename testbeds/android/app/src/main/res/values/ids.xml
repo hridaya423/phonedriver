@@ -29,6 +29,7 @@
     <item name="search_field" type="id" />
     <item name="next_field" type="id" />
     <item name="done_field" type="id" />
+    <item name="keep_field" type="id" />
     <item name="late" type="id" />
     <item name="stubborn" type="id" />
     <item name="multiline" type="id" />

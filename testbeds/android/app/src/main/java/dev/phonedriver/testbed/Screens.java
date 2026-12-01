@@ -141,13 +141,15 @@ final class Screens {
     /** Single-line fields whose keyboard action is Send, Search, Next and Done, and a Compose field that sends, for
      * comparing Enter as a key with the keyboard's own Enter. Each logs what its editor-action listener got (`editor`:
      * the action id and the key, if any), a `submit` when it reacts as an app that sends on its action or on the
-     * Enter key does, each field taking focus, and the keyboard showing or hiding. */
+     * Enter key does, each field taking focus, and the keyboard showing or hiding. `keep_field` is an app that sends on
+     * its Send action only and reports every call to its listener handled. */
     static View enter(Activity a) {
         LinearLayout root = column(a);
         root.addView(editor(a, "send_field", android.view.inputmethod.EditorInfo.IME_ACTION_SEND));
         root.addView(editor(a, "search_field", android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH));
         root.addView(editor(a, "next_field", android.view.inputmethod.EditorInfo.IME_ACTION_NEXT));
         root.addView(editor(a, "done_field", android.view.inputmethod.EditorInfo.IME_ACTION_DONE));
+        root.addView(editor(a, "keep_field", android.view.inputmethod.EditorInfo.IME_ACTION_SEND));
         root.addView(ComposeScreen.sendField(a));
         if (Build.VERSION.SDK_INT >= 30) {
             boolean[] shown = {false};
@@ -198,6 +200,12 @@ final class Screens {
                     && ev.getAction() == android.view.KeyEvent.ACTION_DOWN;
             boolean sends = action == android.view.inputmethod.EditorInfo.IME_ACTION_SEND
                     || action == android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH;
+            if (name.equals("keep_field")) {
+                if (actionId == action) {
+                    Events.emit(Events.put(Events.event("submit"), "field", name));
+                }
+                return true;
+            }
             if (sends && (actionId == action || enterDown)) {
                 Events.emit(Events.put(Events.event("submit"), "field", name));
                 return true;
