@@ -5428,6 +5428,8 @@ Both routes measured on each screen (`kb-table.sh`): `tap Send` 3 of 3 on each r
 
 ## D334. React Native is not read in this round; its refusal says so and names Metro (2026-12-01)
 
+**Amended by D343 and D344**: the second attempt below failed at `10.0.2.2`, and with `adb reverse` and the bundler host set to `localhost:8081` it reached Metro on the first try; a React Native dev build is read, and only a bundled or release build, or no Metro, is refused as below.
+
 **Question.** A React Native dev build knows each element's source: its fibers carry `_debugStack` (React 19) or `_debugSource`, and Metro's `/symbolicate` turns a bundle position into a file and line. Can phonedriver reach that from the host for the testbed, as it reaches Flutter's (D333)?
 
 **Seen on the API 37 emulator**, two attempts, the second the last the plan allowed:
@@ -5546,3 +5548,51 @@ Each of these is out of the first round of scenes (D340), with what it would tak
 
 **Left as found.** Both guests' earlier testbeds put back (`a9faab7c…`, `510b5b8b…`), no forward or reverse, agent jar removed, daemon stopped, both locks released.
 
+## D343. A React Native dev build's fibers know the line that wrote each tag, and Metro on this machine turns it into a file (2026-12-01)
+
+**Question.** D334 stopped at "the dev build could not reach Metro", before any React code was looked at. Can an agent on this machine reach a React Native dev build's fibers, and does `_debugStack` through Metro's `/symbolicate` give a file and line for the elements the accessibility tree shows?
+
+**Reaching Metro** (the API 37 emulator, Metro and the emulator on one Windows PC, the testbed's dev-support build, Metro 0.88's `react-native start`):
+- Default: the app asked for `10.0.2.2:8081` (`ReconnectingWebSocket: Couldn't connect to "ws://10.0.2.2:8081/message…"`, then its bundled script). Metro bound to `127.0.0.1` and bound to `0.0.0.0` made no difference, the app held the local-network permission (`ACCESS_LOCAL_NETWORK: granted=true`), and Windows Defender Firewall has inbound Allow rules for `node.exe` on Private and Public (read, not changed). The cause was not found; the emulator's `10.0.2.2` alias did not reach Metro on this PC.
+- `adb reverse tcp:8081 tcp:8081` and the app's `debug_http_host` preference set to `localhost:8081` (the dev menu's "Change Bundler Location", or `run-as <app>` writing `shared_prefs/<app>_preferences.xml`): the app loaded its script from Metro (`loadJSBundleFromMetro`), and `GET /json/list` listed it: `appId` the package, `description` "React Native Bridgeless [C++ connection]", `capabilities.supportsMultipleDebuggers` true. On the first try. A person with the default setup of `react-native run-android` runs the reverse for them.
+- The inspector socket answers `401 Unauthorized` to a client with no `Origin`. With `Origin: http://127.0.0.1:8081` it upgrades, and `Runtime.evaluate` with `returnByValue` runs in the app's Hermes: 56 to 96 ms on the Taps screen.
+
+**What React gives** (React 19.3 in RN 0.88.1, the dev build):
+- `__REACT_DEVTOOLS_GLOBAL_HOOK__` has one renderer and one fiber root. `_debugSource` is gone. `_debugStack` is an `Error("react-stack-top-frame")` whose first frame is the JSX wrapper and whose second is the code that wrote the tag: `at Shell (http://localhost:8081/index.bundle//&platform=android&…:86248:51)`. `_debugOwner` is the fiber whose render made the element.
+- Metro's `POST /symbolicate` turns each such position into the project's absolute path, line and column of the `<` (58 positions in 78 ms): `<Button title="Primary" testID="b1" …>` is `App.tsx:129:7`, which is where line 129 of the testbed starts it.
+- A host view (`RCTView`, `RCTText`) is made by library code (`Libraries/Components/View/View.js:120`), so its own position is the library's. The tag the app wrote is found by following `_debugOwner` up to the first fiber whose position is not under `node_modules`. `Button`, `Pressable`, `TouchableOpacity` and `TextInput` fibers made by the app carry the app's `testID`, and the `RCTText` a `Button` makes ("PRIMARY", its title upper-cased) has the `Button` as its owner.
+- After Fast Refresh, a changed component's positions come from the hot update's own address (`App.bundle//…&modulesOnly=true…`), and Metro symbolicates those too: with a line inserted above, the note's tag read `App.tsx:160:7`, one more than before and right. Each position is sent with its own address.
+- A fiber's host view can be measured: `nativeFabricUIManager.getBoundingClientRect(fiber.stateNode.node, false)` gives `[x, y, width, height]` in the same points as the snapshot's bounds (`b1`: `16, 131.81, 379.43, 35.43` from both).
+
+**Matching to the accessibility tree.** `testID` is the element's id. The text of a host `RCTText` is the element's label (and a host view's `accessibilityLabel`). `nativeID` does not reach the Android tree and is not read.
+
+**Ten elements before the design** (a plain `snapshot --json` against the fibers on each of five screens, matched as above, each line opened in `testbeds/react-native/App.tsx`):
+
+| Screen | File and line | Component name only | Nothing |
+|---|---|---|---|
+| Taps | 14 of 14 | 0 | 0 |
+| Form | 16 of 17 | 0 | 1 (a `ScrollView` with no id and no label) |
+| List (first 35) | 35 of 35 | 0 | 0 |
+| Sheet | 14 of 14 | 0 | 0 |
+| Deep | 9 of 10 | 0 | 1 (the same `ScrollView`) |
+
+Opened in the file and right: `PRIMARY` 129 (`Button`), `Opacity` 130, `Highlight` 133, `Ripple` and `Quiet` 141 and 149, `#icon_star` 152, "Nothing here changes when you tap." 159, `#name` 176 (`TextInput`), `#notify` 200 (`Switch`), "Accept terms" 209, "Volume 3" 222 (a `Text` of `Volume {volume}`), `#volume` 223 (`Slider`), the picker 235, `#rows` 267 (`FlatList`), every row 287 and every Open 293, the sheet buttons 334, "Deep button" 389, "Sixty wrappers below." 408, the six tabs 107. The screen's title "Taps" was made at 94 and the tab's label at 115, both with the text "Taps": the label alone is two places, and the heading's own measured bounds name 94.
+
+So the answer is a file and line, not a component name, for every element that has an id or a text of its own.
+
+## D344. A React Native dev build is read from React's fibers through the Metro this machine runs; the elements are placed by id, then by text, then by the view's bounds (2026-12-01)
+
+**Question.** D343 showed that the fibers hold the line that wrote each tag. What does phonedriver read, from where, and what does it say when it cannot?
+
+**Choice.**
+- `Device::sight` on an Android app: the log read of D333 stays. A Dart VM service line goes to the Flutter reader. Otherwise the reader looks for a Metro: the host ports that the device's `adb reverse` maps to (the adb server's `reverse:list-forward`), and 8081, each asked `GET /json/list` on `127.0.0.1`. A target whose `appId` is the app's package is the app; two are refused (the app on two devices). An app whose log showed `libreactnative.so` and that no Metro lists is refused with a line that says what it is. An app that the log does not show and that no Metro lists gets the answer it had before (a native app); so a cleared log does not hide a dev build (seen live: after `logcat -c`).
+- One `Runtime.evaluate` over the inspector socket (an `Origin` of the Metro's own address, which it requires) runs `crates/android/src/react_native.js`: every fiber of the devtools hook with its parent, its owner, its `testID`, its `accessibilityLabel`, the text of a host view whose children are a string, the measured bounds of such a view, and the script position of the second frame of `_debugStack`. One `POST /symbolicate` with each position once gives files and lines. 56 to 439 ms for the five screens, the most for the list of 200 rows (one reply of 470 KB before the script kept only the second frame).
+- The answer is `core::sight::Sight` as for Flutter. Every fiber the app's own file made becomes an entry, with the tree's nearest such fiber as its parent. A fiber with a `testID` that no entry above it carries also gets a carrier entry above it with that id (React Native's id sits on the element, where Flutter's sits on a `Semantics` above it, so the core's rule "the first widget below the id" is unchanged). A host view that shows text is an entry with that text, placed by the first owner the app made (a library's `Text` inside the app's `Button` is the `Button`'s line), and with its bounds. The root is the folder that holds `node_modules`, found among the sites; a file outside it is not placed.
+- `core::sight::locate` is unchanged for an id and for a text made at one place. A text made at several places is placed when exactly one of them has bounds the element's bounds equal within 1.5 points; otherwise it is still "made in N places". The heading "Taps" and a tab's label "Taps" are two places by text, and the measured bounds name the heading.
+- Refusals, one line each, none holding a path: no Metro answers (ports named, `npx react-native start`, `adb reverse tcp:8081 tcp:8081`); Metro lists no target for the app (a bundled or release build, or one not started from this Metro); several targets; no DevTools hook in the script (a release build); nothing drawn yet.
+- A read gives up at the 5 s of D332. The app scope, the byte-identical plain snapshot, the closing line (`source: React Native dev build, 14 of 14 elements`) and `where`'s output are the code of D332 and D333.
+- Paths: relative to the command's folder when the file is there, otherwise to the folder that holds `node_modules`; the Metro machine's absolute path is in no reply, error or trace (`Sight` has no `Debug` for it; the tests give a root with a made-up user name, in Unix and Windows form).
+
+**Limits.** Seen on one build: React 19.3 in React Native 0.88.1 with Hermes and the new architecture. `nativeID` is not read. A fiber made by library code with no owner of the app's has no place; a component the app wraps in its own file and uses with a `testID` is named by the outer tag, where the id was written. A text made by joining strings with elements between them has no text. A line is the line of the tag, so every row of a list shows the one line that makes it. A Metro on another machine is not read. The 10.0.2.2 route to Metro on the PC of D343 stays unexplained.
+
+**Evidence.** Unit tests on fakes (`phonedriver-android --lib react_native`, 5): a fake inspector socket and a fake `/symbolicate` reply, the reduction, a Windows path, a file outside the folder, the refusal lines, the Metro choice over real loopback sockets; `--lib adb` (the reverse list); `phonedriver-core --lib sight` (the bounds tie-break, red with the tie-break off: `Places(2)` instead of 310); `--test all sight::` 8 (the plain snapshot the same to the byte, 5 s, the app scope, a React Native answer by id and text). Live, on the API 37 emulator with the testbed's dev build and Metro on the PC: see `progress.md`.

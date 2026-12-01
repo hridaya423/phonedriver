@@ -131,8 +131,20 @@ pub(crate) async fn upgrade<S: AsyncRead + AsyncWrite + Unpin>(
     s: &mut S,
     ws_path: &str,
 ) -> Result<()> {
+    upgrade_to(s, ws_path, "localhost", None).await
+}
+
+/// The upgrade to a WebSocket at `ws_path` on `host`, with the `Origin` a server such as Metro's inspector proxy
+/// wants to see from a local tool.
+pub(crate) async fn upgrade_to<S: AsyncRead + AsyncWrite + Unpin>(
+    s: &mut S,
+    ws_path: &str,
+    host: &str,
+    origin: Option<&str>,
+) -> Result<()> {
+    let origin = origin.map_or_else(String::new, |o| format!("Origin: {o}\r\n"));
     let upgrade = format!(
-        "GET {ws_path} HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: cGhvbmVkcml2ZXItcGFnZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n"
+        "GET {ws_path} HTTP/1.1\r\nHost: {host}\r\n{origin}Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: cGhvbmVkcml2ZXItcGFnZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n"
     );
     s.write_all(upgrade.as_bytes())
         .await
