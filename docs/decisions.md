@@ -5254,3 +5254,19 @@ Both routes measured on each screen (`kb-table.sh`): `tap Send` 3 of 3 on each r
 
 **Limit.** A target that was saved with an id and whose text held an input is found by text alone, so two elements that show the same filled-in text are now ambiguous where the saved id would have told them apart. That is the ordinary answer for a text target, and the step can be saved again with an id of its own text.
 
+## D325. `save` marks a step as having changed the screen only when its reply listed a change (2026-12-01)
+
+**Question.** Audit row 24. A replay stops at a step that changes nothing where it changed the screen when it was saved. `save` took that mark from the reply's `changed`, which is also true when the screen only drew: on a Simulator a tap on a list row fades the list's scroll indicator about 1.1 s later, frame boxes of 94 to 120 pt² beside the first-change threshold of 128 pt². `open_row`'s tap was saved with the mark from that fade, and replayed, the tap answered `changed: false` in 10 of 30 calls by hand and failed 13 of 30 through `expose` with `changed nothing this time`, while the testbed's log had the row opened 30 of 30.
+
+**Choice.** In `save` (`journal::Kept::step`): a step is marked `changed: true` only when its reply listed a change, a new screen (`kind: full`) or a diff with a line in it; one that only drew is saved `changed: false`. The replay's check is as it was, and so is a reply's own `changed`.
+
+**What the check still catches.** A step whose saved reply listed a change and that on replay changes nothing at all: a tap on a button that does nothing this time, a launch onto the same screen, a `press back` with nowhere to go.
+
+**What it no longer catches.** A step whose only effect when saved was drawing that the element tree does not show: a tap on a canvas, a game, a map or a chart; a video's control; an image swapped in place; a highlight the app does not expose. Replayed, such a step that does nothing passes. A canvas or game app's steps never get the mark.
+
+**Files saved before** keep their marks: `save` writes the mark, the replay only reads it, so a file whose step was marked from a drawing fails as before until it is saved again. The reference says so.
+
+**Evidence.** `replay::a_tap_that_only_drew_is_not_saved_as_having_changed_the_screen` (fake device with frames: a tap whose frame changed 10,000 pt² and whose tree did not answers `changed: true` with an empty diff, and a tap that adds an element): red on win-pc (`steps[0]["changed"]` true), green after; `replay::`, `expose::` and `mcp::` 150 passed, clippy clean, the replay's own check still failing a marked step in `mcp::replay_saves_what_the_session_did_and_runs_it_again_step_by_step` (step 4), and D308's weak-end reply in `expose::a_run_ending_on_a_landmark_seen_before_answers_with_what_the_last_step_changed`.
+
+**Live gate** (mini, `pd-v3-demo`, iOS 26.5; `open_row` saved again with this build: the row tap saved `changed: false`, the launch, the `List` tap and the scroll `true`, `.context/v2/speed-ios/gates/open_row.d325.steps`; 30 calls through `phonedriver expose` for rows 50 to 54, 3, 17, 40 in turn, `kbexpose.py`): first sitting 0 of 30 failed with `changed nothing this time`, the row asked for logged 29 of 30; the 30th, a call for row 52, failed at its scroll when the Simulator went to Spotlight during the drags (`scrolled 4 times and the list ended at "Dictate"`), the Simulator's log has SpringBoard's system-gesture window taking the touches; why is not known, and the scroll step carries no mark this change reads (`gates/d325.jsonl`, call 10). Second sitting: 30 of 30 ok, the row logged 30 of 30, 0 `changed nothing` (`gates/d325b.jsonl`). Before, with the file saved by the build before: 10 of 20 failed with it (D324's gate).
+

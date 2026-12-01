@@ -2436,3 +2436,54 @@ async fn a_scroll_until_an_input_already_on_screen_has_done_what_it_was_saved_fo
     assert!(shown.contains("2. already on screen, no scroll"), "{shown}");
     assert_eq!(tapped_row(&fake), Some(45), "{shown}");
 }
+
+/// Decision D325: a list's scroll bar fading after a tap on a row was drawn but changed no element, and `save`
+/// marked the tap as having changed the screen, so a replay whose tap drew nothing failed with `changed nothing
+/// this time` though the row opened (row 24 of the release audit). A step is marked only when its reply listed a
+/// change.
+#[tokio::test(start_paused = true)]
+async fn a_tap_that_only_drew_is_not_saved_as_having_changed_the_screen() {
+    let drawn = || phonedriver_core::device::FrameRef {
+        seq: 1,
+        shown_by: None,
+        device_us: None,
+        changed_area_pt2: 10_000.0,
+        changed_box: Some(phonedriver_core::geometry::Rect {
+            x: 0.0,
+            y: 100.0,
+            w: 360.0,
+            h: 300.0,
+        }),
+    };
+    let fake = Arc::new(FakeDevice::new(vec![tree(&["One", "Two"])]));
+    let home = tempfile::tempdir().unwrap();
+    let d = Daemon::new(
+        Arc::new(One(fake.clone())),
+        Config {
+            home: home.path().to_path_buf(),
+        },
+    );
+    ok(&d, "snapshot", json!({})).await;
+    let shown = fake.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        shown.push_frame(drawn());
+    });
+    let r = ok(&d, "act", tap_ref("e1")).await;
+    assert_eq!(r["changed"], true, "the tap drew: {r}");
+    assert_eq!(r["observation"]["text"], "", "and listed no change: {r}");
+    fake.set_trees(vec![tree(&["One", "Two", "Three"])]);
+    let r = ok(&d, "act", tap_ref("e2")).await;
+    assert!(
+        r["observation"]["text"].as_str().unwrap().contains("Three"),
+        "{r}"
+    );
+
+    let saved = ok(&d, "journal", json!({})).await;
+    let steps = saved["steps"].as_array().unwrap();
+    assert_eq!(steps[0]["changed"], false, "{saved}");
+    assert_eq!(
+        steps[1]["changed"], true,
+        "a listed change is still marked: {saved}"
+    );
+}
