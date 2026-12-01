@@ -2,7 +2,7 @@
 title: How to install phonedriver
 nav: Install
 description: Set up phonedriver in one command with npx, Homebrew, a plugin, or a single prompt pasted into your agent—then check your machine with phonedriver doctor.
-updated: 2026-11-29
+updated: 2026-12-01
 seo: Install phonedriver: npx, Homebrew, plugin or one prompt
 ---
 
@@ -18,7 +18,9 @@ npx -y phonedriver init
 
 `init` finds supported clients on your machine (Claude Code, Codex, Cursor, VS Code, Gemini CLI), wires up the MCP server without clobbering existing configs, and checks your tools and connected devices. Want to see what it will touch first? Run `npx -y phonedriver init --dry-run`.
 
-Pick either `init` or a plugin install below—doing both registers the tools twice.
+Pick one of `init`, a plugin, or a manual `mcp add`: the plugin together with either of the others registers the tools twice.
+
+`npx` does not put a `phonedriver` command on your `PATH`. Where the guides write `phonedriver`, use `npx -y phonedriver`, or do the [permanent install](#permanent-install).
 
 ## Or let your agent set itself up
 
@@ -130,17 +132,3 @@ Wire up your client—[Claude Code](/docs/claude-code/), [Codex](/docs/codex/), 
 | `PHONEDRIVER_SECRET` | none | Secret input for `type --secret` when not piping on stdin. |
 | `PHONEDRIVER_TRACE_FULL`, `PHONEDRIVER_TRACE_SCREENS` | off | Include full screen text or screenshots inside local traces. |
 | `ADB_SERVER_SOCKET` | `tcp:127.0.0.1:5037` | Target `adb` server address (handy for SSH tunnels). |
-
-## Questions
-
-### What does npx -y phonedriver init change on my machine?
-
-It checks which supported agents are installed (Claude Code, Codex, Cursor, VS Code, Gemini CLI), adds the `phonedriver` MCP server entry without overwriting existing config, and runs `phonedriver doctor`. Pass `--dry-run` first to preview every file it would touch.
-
-### Should I use phonedriver init or the Claude Code plugin?
-
-Pick one, not both. Using `npx -y phonedriver init` and the plugin at the same time registers all 19 MCP tools twice.
-
-### Does npx -y phonedriver require internet access on every run?
-
-No. The first run for a version downloads the platform binary from GitHub Releases, verifies its SHA-256 checksum, and caches it locally. Every later run stays offline ([no telemetry](/docs/no-telemetry/)).

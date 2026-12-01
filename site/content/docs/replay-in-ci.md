@@ -1,14 +1,14 @@
 ---
 title: How to replay an agent's run in CI with GitHub Actions
-seo: Replay mobile app tests in GitHub Actions | phonedriver
+seo: Replay AI mobile test runs in GitHub Actions with no model
 nav: Replay in CI
 description: Save what an agent did on your app as a steps file, replay it with no model, and run the files on every commit with the phonedriver GitHub Action on an Android emulator or an iOS Simulator.
-meta: Save an agent's run on your app as a steps file and replay it without a model on every commit in GitHub Actions on Android or iOS.
-updated: 2026-11-29
+meta: Save what an AI agent did on your app as a steps file and replay it on every commit in GitHub Actions, with zero model calls.
+updated: 2026-11-22
 date: 2026-11-17
 ---
 
-An agent that finds its way through your app once has written a test, if you keep what it did. `phonedriver save` writes the session's steps to a file, `phonedriver replay` runs them again with no model, and the phonedriver GitHub Action replays the files on an [Android emulator](/docs/android-emulator/) or an [iOS Simulator](/docs/ios-simulator/) on every commit. See [testing your mobile app](/docs/test-a-mobile-app/) for the full QA loop before saving.
+An agent that finds its way through your app once has written a test, if you keep what it did. `phonedriver save` writes the session's steps to a file, `phonedriver replay` runs them again with no model, and the phonedriver GitHub Action replays the files on an emulator or a Simulator on every commit.
 
 ## Save a run
 
@@ -51,7 +51,7 @@ saved 3 steps to login.steps
 the secret text is not in the file: set PHONEDRIVER_SECRET_1 before replaying (rename a variable in the file if you like)
 ```
 
-A replay reads that variable from the environment of the process that runs it and types it as a secret, so it is hidden in replies and traces like any `--secret` text. If the variable is not set, the replay stops at that step and the hint names it. A renamed variable must still begin `PHONEDRIVER_SECRET_`, so a steps file cannot make a replay type another variable. With MCP, put the variable in the MCP server's `env`, not in a tool argument.
+A replay reads that variable from the environment of the process that runs it and types it as a secret, so it is hidden in replies and traces like any `--secret` text. If the variable is not set, the replay stops at that step and the hint names it. A renamed variable must still begin `PHONEDRIVER_SECRET_`, so a steps file cannot make a replay type another variable. With MCP, put the variable in the MCP server's `env`, not in a tool argument. See [keeping passwords from the agent](/docs/passwords/) for what is hidden and what is not.
 
 A replay types a secret only into a password field or a one-time code field. A steps file is text an agent can edit, and a secret typed into a plain field shows on the screen, where a screenshot can read it. If your flow types a secret into a plain field, such as an API key in a settings form, set `PHONEDRIVER_REPLAY_SECRET_ANY_FIELD=1` where the replay runs: in the job's `env`, or the MCP server's.
 
@@ -137,17 +137,3 @@ The outputs `passed` and `failed` count the runs.
 - A replay finds each element again by its text. A run saved on one language or screen size can miss on another; save the run on the device size and language CI uses.
 - The Action runs the Android emulator only on Linux runners, which have hardware acceleration; GitHub's macOS runners cannot run it.
 - A step that waited on something outside the app (an email, a push notification) has nothing to wait on in CI.
-
-## Questions
-
-### Does phonedriver replay call an LLM or use API tokens in CI?
-
-No. `phonedriver replay` executes the saved `.steps` file locally with no model and no API key, finding each element again by its text and role and stopping at the first step that fails or changes.
-
-### Are passwords stored in saved .steps files?
-
-Never. Text typed with `--secret` is replaced in the `.steps` file by an environment variable name such as `$PHONEDRIVER_SECRET_1`, which you pass from GitHub Actions secrets at replay time.
-
-### When should I use phonedriver replay vs Maestro or Appium in CI?
-
-Use `phonedriver replay` when an AI agent already explored a flow and you want to lock it down as a zero-model regression check with one command. For large hand-written test suites or cloud device farms, see [phonedriver vs Maestro](/compare/maestro/) and [phonedriver vs Appium](/compare/appium/).
