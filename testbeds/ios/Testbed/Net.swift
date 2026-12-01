@@ -60,28 +60,39 @@ final class NetServer {
     }
 }
 
-struct NetScreen: View {
-    @State private var out = ""
-    @State private var code = ""
-    private let port = NetServer.shared.start()
-    private let session: URLSession = {
+/// Sends the screen's requests; with the launch argument `-netauto 1` the screen sends `GET /api/orders` every 2 s.
+enum NetClient {
+    private static let session: URLSession = {
         let c = URLSessionConfiguration.ephemeral
         c.timeoutIntervalForRequest = 4
         return URLSession(configuration: c)
     }()
 
-    private func go(_ method: String, _ path: String, host: String = "127.0.0.1") {
+    static func send(_ method: String, _ path: String, host: String = "127.0.0.1", done: ((Int) -> Void)? = nil) {
+        let port = NetServer.shared.start()
         guard let url = URL(string: "http://\(host):\(port)\(path)") else { return }
         var request = URLRequest(url: url)
         request.httpMethod = method
         session.dataTask(with: request) { _, response, error in
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
             Log.event("net_client", ["method": method, "status": status, "error": (error as NSError?)?.code ?? 0])
+            done?(status)
+        }.resume()
+    }
+}
+
+struct NetScreen: View {
+    @State private var out = ""
+    @State private var code = ""
+    private let port = NetServer.shared.start()
+
+    private func go(_ method: String, _ path: String, host: String = "127.0.0.1") {
+        NetClient.send(method, path, host: host) { status in
             DispatchQueue.main.async {
                 if status == 200 && path == "/api/orders" { out = "3 orders" }
                 if status == 200 && path == "/api/sync" { out = "Synced" }
             }
-        }.resume()
+        }
     }
 
     var body: some View {
@@ -99,6 +110,11 @@ struct NetScreen: View {
                 go("GET", "/api/code/\(escaped)?code=\(escaped)")
             }.accessibilityIdentifier("net.check")
             Button("Moved page") { go("GET", "/api/old") }.accessibilityIdentifier("net.moved")
+            Button("Three paths") {
+                go("POST", "/api/address")
+                go("GET", "/api/missing")
+                go("GET", "/api/orders")
+            }.accessibilityIdentifier("net.three")
             Button("Both at once") {
                 go("POST", "/api/address")
                 go("GET", "/api/missing", host: "localhost")
@@ -109,5 +125,12 @@ struct NetScreen: View {
         }
         .buttonStyle(.bordered)
         .padding()
+        .task {
+            guard UserDefaults.standard.bool(forKey: "netauto") else { return }
+            while !Task.isCancelled {
+                NetClient.send("GET", "/api/orders")
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
+            }
+        }
     }
 }

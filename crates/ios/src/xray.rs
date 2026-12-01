@@ -404,6 +404,81 @@ mod tests {
         );
     }
 
+    fn dump(conn: u32, bytes: &[u8]) -> String {
+        let mut out = format!(
+            "{{ fd: {conn} }} RAW-SEND {}: (null)\nRAW-SEND ({conn}) | > data [ {} ] bytes {{\n",
+            bytes.len(),
+            bytes.len()
+        );
+        for (i, row) in bytes.chunks(16).enumerate() {
+            let mut hex = String::new();
+            for pair in row.chunks(2) {
+                for b in pair {
+                    hex.push_str(&format!("{b:02x}"));
+                }
+                hex.push(' ');
+            }
+            out.push_str(&format!(
+                "RAW-SEND ({conn}) | > {:08x}: {hex:<40}   x\n",
+                i * 16
+            ));
+        }
+        out.push_str(&format!("RAW-SEND ({conn}) | > }}\n}}"));
+        out
+    }
+
+    #[tokio::test]
+    async fn two_requests_to_one_host_keep_their_own_path_method_and_status_whatever_order_their_enqueues_came_in()
+     {
+        let log = Arc::new(Requests::default());
+        let mut reader = Reader::new(log.clone());
+        let began = Instant::now();
+        let say = |reader: &mut Reader, m: &str| {
+            reader.feed(&serde_json::json!({"eventMessage": m}).to_string());
+        };
+        say(&mut reader, "Task <A>.<1> resuming, timeouts(60.0, 1.0)");
+        say(&mut reader, "Task <B>.<2> resuming, timeouts(60.0, 1.0)");
+        say(
+            &mut reader,
+            "{\nProtocol Enqueue: request POST http://127.0.0.1/<redacted>\n}",
+        );
+        say(
+            &mut reader,
+            "{\nProtocol Enqueue: request GET http://127.0.0.1/<redacted>\n}",
+        );
+        say(&mut reader, "Task <A>.<1> now using Connection 1");
+        say(&mut reader, "Task <B>.<2> now using Connection 3");
+        say(
+            &mut reader,
+            &dump(1, b"GET /api/orders HTTP/1.1\r\nHost: 127.0.0.1:80\r\n"),
+        );
+        say(
+            &mut reader,
+            &dump(3, b"POST /api/address HTTP/1.1\r\nHost: 127.0.0.1:80\r\n"),
+        );
+        say(
+            &mut reader,
+            "Task <B>.<2> summary for task success {transaction_duration_ms=6, response_status=422, response_start_ms=5}",
+        );
+        say(
+            &mut reader,
+            "Task <A>.<1> summary for task success {transaction_duration_ms=3, response_status=200, response_start_ms=2}",
+        );
+        let mut out: Vec<String> = log
+            .since(began)
+            .iter()
+            .filter_map(|r| r.line(Instant::now()))
+            .collect();
+        out.sort();
+        assert_eq!(
+            out,
+            [
+                "GET 127.0.0.1:80/api/orders 200 in 2 ms",
+                "POST 127.0.0.1:80/api/address 422 in 5 ms"
+            ]
+        );
+    }
+
     #[tokio::test]
     async fn a_task_that_never_enqueued_is_not_a_request_and_does_not_shift_the_next() {
         let log = Arc::new(Requests::default());
