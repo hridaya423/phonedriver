@@ -6113,3 +6113,9 @@ Open: iOS areas (steps in D264), API 29 (unread).
 - **Gap for expose** closed by expose at 23:27:53; the run after it waited out a load of 78 (the machine's `simslim watch` on a freshly booted Simulator) until under 3.
 - **Spike** `spikes/simattrs` deleted; its result in `docs/spikes/ios.md` P5.
 
+
+## 2026-12-01: `expose` task 6 again, on the Simulator after v0.2.0's 1b5f7581 (D308)
+
+- **Merged** v0.2.0 1b5f7581 (dba70540, progress.md kept both). Mini sitting 23:51:21 to 00:00:43 UTC under `~/pd-v2/GAP`: the binary built into `base/target` (13 s) and copied out, the two task 6 scripts again, then the mini half of the whole run; GAP removed last, Simulator deleted, no process of mine.
+- **Replies differ** from the first set: `save` chose `button "Passwords"` (the bar above the keyboard) as the landmark of `write_notes` and `sign_in`, so both failed at it (812 and 788 characters; `launch` 931 and 903), and the drift case's `from: 3` answered `arrived at "Passwords"` (65 characters). `open_row` 125 as before; the row's `changed nothing this time` again in `open_row_old` and `launch`. Logs `t6-ios.log`, `t6-ios-drift.log`; the first set kept as `t6-ios-7be9dd44.log`, `t6-ios-drift-7be9dd44.log`.
+- **Gates at dba70540**: win-pc `--test all` 993 passed, `--lib` 277, the rest green, `cargo +stable clippy` clean; mini `--test all` 1017 passed, `--lib` 285, `phonedriver-ios` 240, clippy clean, 6.7 GB free after; `tools/list` of `phonedriver mcp` sha256 `a767b69c…` (11,442 characters) the same from 1b5f7581's build and from this tip; `cargo fmt --all --check` clean.
