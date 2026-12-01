@@ -770,6 +770,16 @@ impl Actor {
                     summary.push_str(&but);
                     crashed = crash;
                 }
+                // Observed on the API 37 emulator: 8 of 20 cold launches of the Flutter testbed read its tree before
+                // Flutter listed anything, after the launch's drawing had gone quiet (D289).
+                if follows && !gone_before && !prompted && device.info().id.starts_with("android:")
+                {
+                    let t = Instant::now();
+                    let wait = cfg.expect_change.unwrap_or_default();
+                    Box::pin(self.watching(until_app_lists(&*device, screen, &found.id, wait)))
+                        .await?;
+                    self.lap("app_lists", t);
+                }
                 cfg.timeout += self.now().saturating_sub(started);
                 let mut r = self
                     .finish(s, p.settle, cfg, started, summary, None, None)
@@ -2110,6 +2120,35 @@ fn ends_of(g: &Gesture) -> Vec<Point> {
         .first()
         .and_then(|f| Some(vec![f.first()?.at, f.last()?.at]))
         .unwrap_or_default()
+}
+
+async fn until_app_lists(
+    device: &dyn Device,
+    screen: Size,
+    app: &AppId,
+    wait: Duration,
+) -> Result<(), Error> {
+    let started = Instant::now();
+    loop {
+        let tree = device.tree().await?;
+        if app_lists(&tree, screen, app) || started.elapsed() >= wait {
+            return Ok(());
+        }
+        tokio::time::sleep(TREE_STEP).await;
+    }
+}
+
+fn app_lists(tree: &RawTree, screen: Size, app: &AppId) -> bool {
+    let own = tree.nodes.iter().any(|n| {
+        n.flags.contains(NodeFlags::VISIBLE_TO_USER)
+            && (n.label.is_some() || n.value.is_some() || n.actions.contains(Actions::TAP))
+            && tree.windows.iter().any(|w| {
+                w.id == n.window
+                    && w.kind == "application"
+                    && w.package.as_deref() == Some(app.0.as_str())
+            })
+    });
+    own || !phonedriver_core::alert::find(tree, screen).is_empty()
 }
 
 async fn app_content(

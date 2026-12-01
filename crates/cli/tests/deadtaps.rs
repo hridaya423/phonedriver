@@ -695,11 +695,12 @@ async fn launch_listing(id: &str, listed: Option<Duration>) -> Value {
     .unwrap()
 }
 
-/// On the API 37 emulator 12 of 15 cold launches of the Flutter testbed answered `launched … · new screen` with no
-/// element: the launch's drawing had gone quiet, and its tree was read before Flutter listed anything (decision D289).
+/// On the API 37 emulator 8 of 20 cold launches of the Flutter testbed answered `launched … · new screen` with no
+/// element, against 2 of 20 before D289: the launch's drawing had gone quiet, its tree was read for 7 s before Flutter
+/// listed anything, and a snapshot 1.5 s later listed 13 (decision D289).
 #[tokio::test(start_paused = true)]
 async fn an_android_emulator_launch_waits_for_the_app_to_list_what_it_drew() {
-    let r = launch_listing("android:emulator-5554", Some(Duration::from_millis(4200))).await;
+    let r = launch_listing("android:emulator-5554", Some(Duration::from_millis(6000))).await;
     let text = r["observation"]["text"].as_str().unwrap_or_default();
     assert!(text.contains("button \"B1\""), "{r}");
 }
