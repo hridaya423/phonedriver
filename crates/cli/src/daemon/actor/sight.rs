@@ -46,7 +46,7 @@ impl Actor {
         folder: Option<&Path>,
     ) -> String {
         match self.sight_of(rendered).await {
-            Ok(sight) => sight::annotate(&text, rendered, &sight, folder),
+            Ok(sight) => sight::annotate(&text, rendered, &sight.placed(folder), folder),
             Err(why) => format!("{text}\nsource: none: {why}"),
         }
     }
@@ -75,6 +75,7 @@ impl Actor {
                 None => no(why),
             }
         })?;
+        let sight = sight.placed(p.folder.as_deref());
         match sight.spot(&e, p.folder.as_deref()) {
             Ok(spot) => Ok(json!({"line": spot.line(), "element": line})),
             Err(Unplaced::NotMade) => Err(no(

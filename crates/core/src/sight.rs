@@ -51,6 +51,10 @@ pub struct Made {
     pub identifier: Option<String>,
     /// Where the view that shows the text is on screen, when the build can measure it.
     pub bounds: Option<Rect>,
+    /// This entry is the element's own view or node (an Android layout's view, a Compose semantics node), so an id,
+    /// a label or a place on screen names it directly. A Flutter widget entry is part of a tree and is found through
+    /// its parents.
+    pub exact: bool,
 }
 
 /// Where one element was made.
@@ -91,6 +95,9 @@ impl Sight {
 
     /// The widget that made `e`, by its id first and then by its label.
     pub fn locate(&self, e: &Element) -> Result<(usize, Option<usize>), Unplaced> {
+        if self.made.iter().any(|m| m.exact) {
+            return self.locate_exact(e).map(|i| (i, None));
+        }
         let label = e.label.as_deref().map(str::trim).filter(|l| !l.is_empty());
         if let Some(id) = e.id.as_deref().map(short_id).filter(|id| !id.is_empty()) {
             let carriers: Vec<usize> = (0..self.made.len())
@@ -132,18 +139,58 @@ impl Sight {
         }
     }
 
+    /// The entry for `e` among the entries that are views or nodes themselves: by its id; else the one that is where
+    /// it is on screen; else by its text. Several entries at one place are that place; several places are none.
+    fn locate_exact(&self, e: &Element) -> Result<usize, Unplaced> {
+        let label = e.label.as_deref().map(str::trim).filter(|l| !l.is_empty());
+        let here = |m: &Made| m.bounds.as_ref().is_some_and(|b| near(b, &e.bounds));
+        let id = e.id.as_deref().map(short_id).filter(|id| !id.is_empty());
+        let labelled = |m: &Made| label.is_some() && m.text.as_deref().map(str::trim) == label;
+        let said = |m: &Made| labelled(m) && (id.is_none() || m.identifier.is_none());
+        let all: Vec<usize> = (0..self.made.len())
+            .filter(|&i| self.made[i].exact)
+            .collect();
+        let keep = |v: &[usize], f: &dyn Fn(&Made) -> bool| -> Vec<usize> {
+            v.iter().copied().filter(|&i| f(&self.made[i])).collect()
+        };
+        let mut found = match id {
+            Some(id) => keep(&all, &|m| m.identifier.as_deref() == Some(id)),
+            None => Vec::new(),
+        };
+        if found.is_empty() {
+            found = keep(&all, &here);
+        }
+        if found.is_empty() {
+            found = keep(&all, &said);
+        }
+        if self.places(&found) > 1 {
+            for narrow in [keep(&found, &here), keep(&found, &labelled)] {
+                if !narrow.is_empty() {
+                    found = narrow;
+                    break;
+                }
+            }
+        }
+        match self.places(&found) {
+            0 => Err(Unplaced::NotMade),
+            1 => Ok(found[0]),
+            n => Err(Unplaced::Places(n)),
+        }
+    }
+
+    fn places(&self, v: &[usize]) -> usize {
+        let mut p: Vec<(&str, u32)> = v
+            .iter()
+            .map(|&i| (self.made[i].file.as_str(), self.made[i].line))
+            .collect();
+        p.sort_unstable();
+        p.dedup();
+        p.len()
+    }
+
     /// The one place among `texts` whose view is where `e` is, when the build measured the views.
     fn by_bounds(&self, texts: &[usize], e: &Element) -> Option<(usize, Option<usize>)> {
-        let same = |b: &Rect| {
-            [
-                (b.x, e.bounds.x),
-                (b.y, e.bounds.y),
-                (b.w, e.bounds.w),
-                (b.h, e.bounds.h),
-            ]
-            .iter()
-            .all(|(a, b)| (a - b).abs() <= BOUNDS_SLACK)
-        };
+        let same = |b: &Rect| near(b, &e.bounds);
         let here: Vec<usize> = texts
             .iter()
             .copied()
@@ -173,6 +220,36 @@ impl Sight {
         })
     }
 
+    /// For an Android app, whose files are named by their place in the package (`res/layout/shop.xml`) or by their
+    /// name (`Cart.kt`): each file found once under `folder` gets its path from there, a file found nowhere under it
+    /// is the library's and not the app's, so its entries go, and a file found twice keeps its name. A folder that
+    /// holds none of the files is not the project, and nothing changes.
+    pub fn placed(mut self, folder: Option<&Path>) -> Sight {
+        let Some(folder) = folder.filter(|_| self.root.is_empty()) else {
+            return self;
+        };
+        let mut wanted: Vec<String> = self
+            .made
+            .iter()
+            .filter(|m| m.exact)
+            .map(|m| m.file.clone())
+            .collect();
+        wanted.sort_unstable();
+        wanted.dedup();
+        let found = under(folder, &wanted);
+        if found.values().all(Vec::is_empty) {
+            return self;
+        }
+        self.made
+            .retain(|m| !m.exact || found.get(&m.file).is_some_and(|f| !f.is_empty()));
+        for m in &mut self.made {
+            if let Some([one]) = found.get(&m.file).map(Vec::as_slice) {
+                m.file = one.clone();
+            }
+        }
+        self
+    }
+
     /// `file` relative to `folder` when it is under it and there, else relative to the package root.
     pub fn shown(&self, file: &str, folder: Option<&Path>) -> String {
         let whole = format!("{}/{file}", self.root.trim_end_matches('/'));
@@ -195,6 +272,61 @@ impl Sight {
     }
 }
 
+const SKIPPED: [&str; 9] = [
+    "build",
+    "target",
+    ".git",
+    ".gradle",
+    ".idea",
+    "node_modules",
+    "Pods",
+    ".dart_tool",
+    ".cxx",
+];
+
+/// For each wanted file (a name or a path ending in one), the paths under `folder` that are it, from `folder`.
+fn under(folder: &Path, wanted: &[String]) -> std::collections::HashMap<String, Vec<String>> {
+    let mut found: std::collections::HashMap<String, Vec<String>> =
+        wanted.iter().map(|w| (w.clone(), Vec::new())).collect();
+    let mut todo = vec![(folder.to_path_buf(), String::new(), 0)];
+    let mut seen = 0;
+    while let Some((dir, rel, depth)) = todo.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            seen += 1;
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let path = if rel.is_empty() {
+                name.clone()
+            } else {
+                format!("{rel}/{name}")
+            };
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
+            if kind.is_dir() {
+                if depth < 14 && seen < 200_000 && !SKIPPED.contains(&name.as_str()) {
+                    todo.push((entry.path(), path, depth + 1));
+                }
+            } else {
+                for w in wanted {
+                    if path == *w || path.ends_with(&format!("/{w}")) {
+                        found.entry(w.clone()).or_default().push(path.clone());
+                    }
+                }
+            }
+        }
+    }
+    found
+}
+
+fn near(a: &Rect, b: &Rect) -> bool {
+    [(a.x, b.x), (a.y, b.y), (a.w, b.w), (a.h, b.h)]
+        .iter()
+        .all(|(a, b)| (a - b).abs() <= BOUNDS_SLACK)
+}
+
 /// The part of an Android resource name after `:id/`: Flutter gives a semantics identifier as the whole name.
 fn short_id(id: &str) -> &str {
     id.split_once(":id/").map_or(id, |(_, name)| name)
@@ -203,10 +335,10 @@ fn short_id(id: &str) -> &str {
 impl Spot {
     /// `lib/main.dart:118:11  ElevatedButton (label at :121)`, as `where` prints it.
     pub fn line(&self) -> String {
-        let mut s = format!(
-            "{}:{}:{}  {}",
-            self.path, self.line, self.column, self.widget
-        );
+        let mut s = match self.column {
+            0 => format!("{}:{}  {}", self.path, self.line, self.widget),
+            c => format!("{}:{}:{c}  {}", self.path, self.line, self.widget),
+        };
         if let Some(l) = self.label_line {
             s.push_str(&format!(" (label at :{l})"));
         }
@@ -447,5 +579,118 @@ mod tests {
         );
         assert_eq!(out.lines().count(), text.lines().count() + 1);
         assert!(!out.contains("someone-made-up"));
+    }
+
+    fn view(widget: &str, file: &str, line: u32, id: Option<&str>, text: Option<&str>) -> Made {
+        Made {
+            widget: widget.into(),
+            file: file.into(),
+            line,
+            identifier: id.map(Into::into),
+            text: text.map(Into::into),
+            exact: true,
+            ..Made::default()
+        }
+    }
+
+    fn native(made: Vec<Made>) -> Sight {
+        Sight {
+            framework: "Android layouts".into(),
+            root: String::new(),
+            made,
+        }
+    }
+
+    #[test]
+    fn a_view_is_placed_by_its_id_at_the_line_its_layout_declares_it() {
+        let r = screen();
+        let s = native(vec![
+            view(
+                "Button",
+                "res/layout/taps.xml",
+                10,
+                Some("b1"),
+                Some("Elevated"),
+            ),
+            view(
+                "Button",
+                "res/layout/taps.xml",
+                17,
+                Some("b2"),
+                Some("Filled"),
+            ),
+        ]);
+        let e = element(&r, Some("Elevated"), None);
+        assert_eq!(
+            s.spot(e, None).unwrap().line(),
+            "res/layout/taps.xml:10  Button"
+        );
+    }
+
+    #[test]
+    fn an_id_in_two_layouts_is_told_apart_by_the_label_and_otherwise_names_none() {
+        let r = screen();
+        let e = element(&r, Some("Elevated"), None);
+        let mut s = native(vec![
+            view("Button", "res/layout/a.xml", 4, Some("b1"), Some("Other")),
+            view(
+                "Button",
+                "res/layout/b.xml",
+                9,
+                Some("b1"),
+                Some("Elevated"),
+            ),
+        ]);
+        assert_eq!(
+            s.spot(e, None).unwrap().line(),
+            "res/layout/b.xml:9  Button"
+        );
+        s.made[0].text = Some("Elevated".into());
+        assert_eq!(s.spot(e, None), Err(Unplaced::Places(2)));
+        s.made[0].line = 9;
+        s.made[0].file = "res/layout/b.xml".into();
+        assert_eq!(s.spot(e, None).unwrap().line, 9, "one place declared both");
+    }
+
+    #[test]
+    fn a_label_alone_places_a_view_only_when_the_view_has_no_other_id() {
+        let r = screen();
+        let e = element(&r, Some("Elevated"), None);
+        let s = native(vec![view(
+            "Button",
+            "res/layout/a.xml",
+            4,
+            Some("other"),
+            Some("Elevated"),
+        )]);
+        assert_eq!(s.spot(e, None), Err(Unplaced::NotMade));
+        let s = native(vec![view(
+            "Button",
+            "res/layout/a.xml",
+            4,
+            None,
+            Some("Elevated"),
+        )]);
+        assert_eq!(s.spot(e, None).unwrap().line, 4);
+    }
+
+    #[test]
+    fn a_composable_is_placed_by_where_it_is_on_screen_with_no_column() {
+        let r = screen();
+        let e = element(&r, Some("Elevated"), None);
+        let at = |line, dx: f32| Made {
+            bounds: Some(Rect {
+                x: e.bounds.x + dx,
+                ..e.bounds
+            }),
+            ..view("Button", "ComposeScreen.kt", line, None, None)
+        };
+        let s = native(vec![at(40, 90.0), at(52, 0.5)]);
+        assert_eq!(
+            s.spot(e, None).unwrap().line(),
+            "ComposeScreen.kt:52  Button"
+        );
+        let s = native(vec![at(40, 0.0), at(52, 0.5)]);
+        assert_eq!(s.spot(e, None), Err(Unplaced::Places(2)));
     }
 }

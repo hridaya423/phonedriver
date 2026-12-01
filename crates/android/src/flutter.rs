@@ -45,12 +45,6 @@ fn refused(detail: String) -> Error {
     Error::Refused { detail }
 }
 
-fn no_service(app: &str) -> Error {
-    refused(format!(
-        "{app} gives no source lines: its log names no Dart VM service, and Android keeps no creation line for a view. A Flutter debug build gives them (`flutter run --debug`)"
-    ))
-}
-
 fn no_inspector(app: &str) -> Error {
     refused(format!(
         "{app} gives no source lines: its Dart VM service has no widget inspector, as in a profile or release build. A debug build gives them (`flutter run --debug`)"
@@ -82,9 +76,10 @@ pub async fn sight(adb: &Adb, serial: &str, app: &AppId) -> Result<Sight> {
         // Seen on the API 37 emulator: the platform logs `nativeloader: Load …/libreactnative.so` at a React Native
         // app's start, bundled or dev.
         let known = log.contains("/libreactnative.so");
-        return crate::react_native::sight(adb, serial, app, known)
-            .await?
-            .ok_or_else(|| no_service(name));
+        return match crate::react_native::sight(adb, serial, app, known).await? {
+            Some(sight) => Ok(sight),
+            None => crate::native::sight(adb, serial, app).await,
+        };
     };
     let mut s = adb
         .open_tcp(serial, service.port)
@@ -250,6 +245,7 @@ fn made_under(tree: &Value, root: &str) -> (Vec<Made>, Vec<(usize, String)>) {
                 text: node["textPreview"].as_str().map(str::to_string),
                 identifier: None,
                 bounds: None,
+                exact: false,
             });
             kept = Some(made.len() - 1);
         }
@@ -357,16 +353,6 @@ pub(crate) mod tests {
         assert!(service_of("flutter: hello").is_none());
         assert!(
             service_of("The Dart VM service is listening on http://127.0.0.1:9/a b/").is_none()
-        );
-    }
-
-    #[test]
-    fn an_app_whose_log_names_no_service_is_sent_to_a_flutter_debug_build() {
-        let e = no_service("dev.example.views").to_string();
-        assert!(
-            e.contains("Android keeps no creation line for a view")
-                && e.contains("flutter run --debug"),
-            "{e}"
         );
     }
 
@@ -574,7 +560,7 @@ pub(crate) mod tests {
             .await
             .unwrap_err();
         assert!(e.to_string().contains("did not answer"), "{e}");
-        for e in [e, no_service("com.example.shop"), no_inspector("x")] {
+        for e in [e, no_inspector("x")] {
             let all = format!("{e} {e:?}");
             assert!(!all.contains(CODE) && !all.contains("wrongCode"), "{all}");
         }
