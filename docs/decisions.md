@@ -5052,19 +5052,25 @@ The crash dialog is told by its resource ids, never by its words: an alert from 
 
 **Decision.** When the agent's encoder is a software one, the main screen's stream is at most 1280 pixels on its long side (570×1280 on a 1080×2424 screen). The agent tells a software encoder by its name (`c2.android.*` and `OMX.google.*`, Android's own) and, from API 29, by `MediaCodecInfo.isSoftwareOnly()`. A hardware encoder keeps the display's size, as before. `record start` asks the agent for the full size (`video_size` with `full`), which restarts the encoder, and answers only once the full-size header and a picture under it have reached the host; `record stop` asks for the capped stream again. A recording is 1080×2424 from its first frame, as before. `screenshot` is unchanged: it was already one pixel a point (411×923), below the capped stream's 1.39. The settle's thresholds are in points: `FrameStore::fitted` takes pixels per point from each frame's long side.
 
-**Why.** Sitting C1 (emulator-5562 restarted with 6 GB, throwaway build on v0.2.0 bbc03ee3, today's stream against the cap, rest under load 5 before each block):
+**Why.** The gate on the built code (branch `v2/stream-cap` 7650f1c3 against v0.2.0 bbc03ee3, debug builds; emulator-5562 with 6 GB, booted from the SSD at 08:40, read at rest at load 0.67; old, new, old, new from 08:42 to 09:03, the owner's own build running on the host):
 
-| | today | cap 1280 |
-|---|---|---|
-| Flutter cold ×5: encoder % / surfaceflinger % | 90.4 / 13.5 | 22.2 / 8.3 |
-| same: worst load after | 5.63 | 3.40 |
-| 30 s of `scroll` calls: encoder % / surfaceflinger % | 86.0 / 11.0 | 39.5 / 19.0 |
-| dead tap: press seen / median call | 20 of 20 / 1,748 ms | 20 of 20 / 1,632 ms |
-| `Sheet 600` / `Quiet 1000`: sheet in the reply, median | 20 of 20, 1,564 ms / 20 of 20, 1,666 ms | 20 of 20, 1,291 ms / 20 of 20, 1,660 ms |
-| `Dark theme` / `type`: change in the reply, median | 10 of 10, 457 ms / 10 of 10, 939 ms | 10 of 10, 433 ms / 10 of 10, 668 ms |
-| scroll: `still animating` / median call | 0 of 39 / 776 ms | 0 of 39 / 789 ms |
+| | old | new | old again |
+|---|---|---|---|
+| Flutter cold ×5: encoder % / surfaceflinger % | 47.9 / 7.6 | 13.9 / 3.2 | 24.2 / 1.7 |
+| 30 s of `scroll` calls: encoder % / surfaceflinger % | 77.0 / 12.5 | 42.5 / 13.5 | 81.0 / 16.0 |
+| scroll: `still animating` / median call | 0 of 38 / 788 ms | 0 of 38 / 790 ms | 0 of 39 / 779 ms |
+| dead tap: press seen / median call | 10 of 10 / 1,661 ms | 10 of 10 / 1,593 ms | 10 of 10 / 1,661 ms |
+| `Sheet 600`: sheet in the reply / median | 10 of 10 / 1,286 ms | 10 of 10 / 1,255 ms | 10 of 10 / 1,348 ms |
+| `Quiet 1000`: sheet in the reply / median | 10 of 10 / 1,635 ms | 10 of 10 / 1,661 ms | 10 of 10 / 1,700 ms |
+| `Dark theme`: change in the reply / median | 10 of 10 / 548 ms | 10 of 10 / 477 ms | 10 of 10 / 560 ms |
+| `type`: verified / median | 10 of 10 / 697 ms | 10 of 10 / 688 ms | 10 of 10 / 933 ms |
+| `snapshot` / median | 10 of 10 / 31 ms | 10 of 10 / 49 ms | 10 of 10 / 40 ms |
+| `screenshot` | 411×923 | 411×923 | 411×923 |
+| `record` (3 s on the moving loop screen) | 1080×2424, 3.2 s, 107 frames | 1080×2424, 3.5 s, 84 frames | 1080×2424, 4.5 s, 48 frames |
 
-Every count was equal. No median was more than 13 ms slower, and `Sheet 600`'s first settle had a worst of 561 ms under the cap against 1,153 ms. A third block on today's stream gave the same counts (one dead tap's press missed) but ended at load 6.06, so its times do not count. Sitting B on a 4 GB guest had `Sheet 600` 300 ms slower under the cap; on 6 GB it was 273 ms faster, so that was the guest's memory (free memory fell to 149 MB in B, and stayed above 2.6 GB in C1).
+Every count was equal. A fourth block, new again, also counted 10 of 10 everywhere, with the encoder at 49.0 % over the scrolls, but it ended at load 5.0, so its times do not count. Every frame of every recording is 1080×2424 and each file opens on a keyframe; the first frames under the cap were looked at and are as sharp as today's. The two screenshots were looked at side by side and show the same picture. Under the cap `record start` answered in 464 ms and `record stop` in 713 ms, against 600 and 246 ms (old) and 44 and 1,533 ms (old again): the stop now restarts the encoder. The cold launches' encoder share swings from launch to launch (6.5 to 94.5 % in one old block), so the scrolls' figure is the steady one.
+
+The throwaway build's sitting C1 (2026-12-01 07:10, fresh 6 GB guest, 20 of each) found the same counts and a larger drop on cold launches, 90.4 % to 22.2 %; sitting B on a 4 GB guest had `Sheet 600` 300 ms slower under the cap, which on 6 GB was 273 ms faster, so that was the guest's memory.
 
 **Rejected.**
 - Frame-rate caps (20 frames a second, alone and with the size cap). Not tried further: the size cap alone took the encoder from 90 % to 22 %, and a lower rate would leave a press drawn for 100 ms in two frames.
@@ -5074,6 +5080,7 @@ Every count was equal. No median was more than 13 ms slower, and `Sheet 600`'s f
 - Measured on API 37 emulators only. A phone's software encoder is told the same way but was not measured, and no phone with one was at hand; a phone's hardware encoder keeps today's stream.
 - `record start` waits for a new encoder's first picture, 247 to 646 ms on a loaded 4 GB guest, and up to 3 s before it answers with a timeout. `record stop` restarts the encoder again; a frame drawn in that gap reaches the settle late, as after a rotation.
 - A rotation during a recording still ends the recording, as before.
+- A vendor's encoder that reports itself software-only now also skips the OpenGL relay the agent tries when an encoder gives no frame for 1.5 s, as Android's own software encoders already did. Not seen on a device. It would matter only on a phone whose display cannot render straight into such an encoder (as the Galaxy A53 could not into its own, #22): that phone would give no video, so its screenshots and recordings would fail and every tap would wait out its settle.
 - A hidden display (D73) keeps its own cap of two pixels a point and 15 frames a second for a software encoder, and `record` on it is that size, as before.
 - A daemon that ends during a recording leaves the agent's stream at the full size until the next stream connection, which starts capped.
 

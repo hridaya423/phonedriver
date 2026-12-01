@@ -28,9 +28,9 @@ final class Video {
 
     private static final long REPEAT_US = 100_000L;
 
-    // On the API 37 emulator's software encoder, a stream 1280 pixels on its long side took the encoder from 90 to 22 %
-    // of a core over five Flutter cold launches, and no call the settle answers was slower (D320). A screenshot is one
-    // pixel a point, which is under 1280 on a phone's screen. A recording asks for the full size (`size`).
+    // On the API 37 emulator's software encoder, a stream 1280 pixels on its long side took the encoder from about 80
+    // to 43 % of a core over 30 s of scrolling, with every reply the same (D320). A screenshot is one pixel a point,
+    // which is under 1280 on a phone's screen. A recording asks for the full size (`size`).
     private static final int SOFTWARE_MAX_SIZE = 1280;
     private static final long SWITCH_WAIT_NS = 3_000_000_000L;
 
