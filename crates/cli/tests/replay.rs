@@ -914,13 +914,25 @@ fn keyboard_with_its_bar() -> RawTree {
     .unwrap()
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn a_path_never_lands_on_the_keyboards_own_bar() {
+/// Android gives the keyboard as its input method's window, which on the API 37 emulator with Gboard ran from just
+/// under the status bar to the bottom of the screen (0, 54, 411 × 869), over the app's controls.
+fn keyboard_as_its_whole_window() -> RawTree {
+    RawTree::from_ios_json(
+        r#"{"nodes":[
+        {"p":-1,"cls":"XCUIElementTypeApplication","b":[0,0,411,923],"f":"vVe","text":"Testbed"},
+        {"p":0,"cls":"XCUIElementTypeButton","text":"Taps","b":[0,54,88,102],"f":"vVe","a":["tap"]},
+        {"p":0,"cls":"XCUIElementTypeTextField","hint":"Plain","b":[0,102,411,147],"f":"vVeEF","a":["tap","set_text"]},
+        {"p":0,"cls":"XCUIElementTypeKeyboard","b":[0,54,411,923],"f":"vVe"}]}"#,
+    )
+    .unwrap()
+}
+
+async fn landmark_saved_over(tree: fn() -> RawTree) -> Value {
     let fake = Arc::new(
         FakeDevice::new(vec![page("Testbed", &["Taps", "Text"])]).lacking(Capabilities::FRAMES),
     );
     fake.install(&[("com.example", "Example")]);
-    fake.on_gesture(|_| Some(vec![keyboard_with_its_bar()]));
+    fake.on_gesture(move |_| Some(vec![tree()]));
     let (home, socket) = served(fake).await;
     let folder = tempfile::tempdir().unwrap();
     let at = folder.path();
@@ -942,11 +954,26 @@ async fn a_path_never_lands_on_the_keyboards_own_bar() {
     let text = std::fs::read_to_string(at.join("paths/com.example/notes.steps")).unwrap();
     let last: Value = serde_json::from_str(text.lines().last().unwrap()).unwrap();
     assert_eq!(last["landmark"], true, "{text}");
+    last
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_path_never_lands_on_the_keyboards_own_bar() {
+    let last = landmark_saved_over(keyboard_with_its_bar).await;
     assert_eq!(
         last["params"]["condition"]["appears"]["text"], "Taps",
-        "{text}"
+        "{last}"
     );
-    assert_eq!(last["also_before"], true, "{text}");
+    assert_eq!(last["also_before"], true, "{last}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_keyboard_given_as_its_whole_window_leaves_the_landmark_alone() {
+    let last = landmark_saved_over(keyboard_as_its_whole_window).await;
+    assert_eq!(
+        last["params"]["condition"]["appears"]["text"], "Taps",
+        "{last}"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

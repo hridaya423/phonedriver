@@ -37,9 +37,10 @@ pub fn named(file: &Path) -> Option<(String, String)> {
 
 /// The step that waits for the screen a run ended on: its first heading, else the first label that is no control
 /// (on the API 37 emulator a Settings page's title is a group, "Internet", above the texts of its list), else its
-/// first labelled element, and of those one without digits (a count, a clock) before one with. Nothing that reaches
+/// first labelled element, and of those one without digits (a count, a clock) before one with. Nothing that ends on
 /// a shown keyboard's top edge is a landmark: the keyboard's own bar sits there (AutoFill's "Passwords", decision
-/// D322), and whether a route lists it must not change what `save` writes. What a person typed
+/// D322), and whether a route lists it must not change what `save` writes. Only the edge: Android gives the keyboard
+/// as its input method's window, which reached from under the status bar to the screen's bottom. What a person typed
 /// into a field is content and never a landmark, and neither is text the daemon masked. `before` is the elements of
 /// the screen the run's last step was aimed at (decision D263): a label it did not show comes first, so a replay
 /// whose last step missed does not find it. When every label was there before too (a tab bar on every screen), the
@@ -62,10 +63,10 @@ pub fn landmark_after(elements: &[Value], before: Option<&[Value]>) -> Option<Va
         .iter()
         .find(|e| e["role"] == "keyboard")
         .and_then(|e| e["bounds"]["y"].as_f64());
-    let above_the_keyboard = |e: &Value| {
+    let off_the_keyboards_edge = |e: &Value| {
         let bottom = e["bounds"]["y"].as_f64().zip(e["bounds"]["h"].as_f64());
         match (keyboard_top, bottom) {
-            (Some(top), Some((y, h))) => y + h < top - 1.0,
+            (Some(top), Some((y, h))) => (y + h - top).abs() > 1.0,
             _ => true,
         }
     };
@@ -79,7 +80,7 @@ pub fn landmark_after(elements: &[Value], before: Option<&[Value]>) -> Option<Va
         kinds.iter().find_map(|kind| {
             elements
                 .iter()
-                .filter(|e| above_the_keyboard(e))
+                .filter(|e| off_the_keyboards_edge(e))
                 .find_map(|e| {
                     let role = e["role"].as_str().filter(|r| kind(r))?;
                     let label = label(e)
