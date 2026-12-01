@@ -81,7 +81,7 @@ def cases(dev):
 def settle_load(dev):
     t = time.time()
     load = dev.load()
-    while load >= QUIET and time.time() - t < 30:
+    while load >= QUIET and time.time() - t < 120:
         time.sleep(5)
         load = dev.load()
     return load
