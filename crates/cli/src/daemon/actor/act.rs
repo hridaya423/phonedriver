@@ -6,6 +6,10 @@ use super::*;
 /// The share of its container a `scroll` keeps from each end.
 const SCROLL_MARGIN: f32 = (1.0 - gesture::SCROLL_DISTANCE) / 2.0;
 
+/// How long a launch looks for a Simulator app's crash report after the app is gone: 4 looks, 250 ms apart.
+const SIMULATOR_CRASH_LOOKS: usize = 4;
+const SIMULATOR_CRASH_LOOK_EVERY: Duration = Duration::from_millis(250);
+
 /// How long a Simulator takes after its lock screen is gone before its app takes touches.
 const SIMULATOR_UNLOCK_SETTLE: Duration = Duration::from_millis(1_000);
 
@@ -2197,7 +2201,18 @@ async fn not_in_front(
         since: started_launch.elapsed() + CRASH_MARGIN,
         crashes: true,
     };
-    let crashed = device.logs(&asked).await.ok().and_then(|r| r.crash);
+    let mut crashed = device.logs(&asked).await.ok().and_then(|r| r.crash);
+    // Observed on the iOS 26.5 Simulator: macOS wrote the crash report a moment after the launch had waited out its
+    // 11 s, and 1 of 2 replies said `still starting` for an app that had crashed.
+    if crashed.is_none() && device.info().id.starts_with("sim:") {
+        for _ in 0..SIMULATOR_CRASH_LOOKS {
+            tokio::time::sleep(SIMULATOR_CRASH_LOOK_EVERY).await;
+            crashed = device.logs(&asked).await.ok().and_then(|r| r.crash);
+            if crashed.is_some() {
+                break;
+            }
+        }
+    }
     let but = match &crashed {
         Some(what) if device.info().id.starts_with("sim:") => {
             format!(", but {} crashed at start: {what}", found.name)

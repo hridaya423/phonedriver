@@ -4487,6 +4487,49 @@ async fn a_simulator_launch_whose_app_crashed_at_start_names_the_crash_and_not_a
     assert_eq!(r["crashed"]["app"], "com.android.calculator2", "{r}");
 }
 
+/// Seen on an iOS 26.5 Simulator: macOS wrote the crash report a moment after the launch had waited out its 11 s, and
+/// the reply said `still starting` for an app that had crashed (decision D356).
+#[tokio::test(start_paused = true)]
+async fn a_simulator_launch_looks_a_moment_for_a_crash_report_that_macos_writes_late() {
+    let (source, fake) = FakeSource::of(
+        FakeDevice::new(vec![
+            list_tree(&["Row 0"]),
+            list_tree(&["Calculator", "7", "8"]),
+        ])
+        .with_id("sim:FAKE-UDID"),
+    );
+    fake.install(&[("com.android.calculator2", "Calculator")]);
+    fake.launch(&AppId("com.launcher".into()), false)
+        .await
+        .unwrap();
+    fake.set_quits_at_launch(true);
+    fake.answer_logs(phonedriver_core::device::LogReply::default());
+    let late = fake.clone();
+    tokio::spawn(async move {
+        while !late.calls().iter().any(|c| matches!(c, Call::Logs(..))) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        tokio::time::sleep(Duration::from_millis(600)).await;
+        late.answer_logs(phonedriver_core::device::LogReply {
+            text: String::new(),
+            crash: Some("EXC_BAD_ACCESS (SIGSEGV) in Late.start()".into()),
+        });
+    });
+    let (d, _home) = daemon(source);
+    let r = ok(
+        &d,
+        "default",
+        "act",
+        act_with(json!({"kind": "launch", "app": "Calculator"})),
+    )
+    .await;
+    let summary = r["summary"].as_str().unwrap();
+    assert!(
+        summary.contains("crashed at start: EXC_BAD_ACCESS (SIGSEGV) in Late.start()"),
+        "{summary}"
+    );
+}
+
 /// Calculator is in front when the launch looks, and 300 ms after it started the launcher is back, as Clock was on the
 /// API 37 emulator when it crashed during the launch's settle.
 async fn launch_gone_during_settle(crash: Option<&str>) -> Value {
