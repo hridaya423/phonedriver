@@ -4188,7 +4188,7 @@ async fn a_launch_whose_app_left_the_front_during_its_settle_says_it_is_not_in_f
 /// `aerr_app_info`, its not-responding dialog `aerr_close` with `aerr_wait`.
 fn system_dialog(under: &str, title: &str, buttons: &[(&str, &str)]) -> RawTree {
     let mut nodes = vec![
-        format!(r#"{{"p":-1,"w":3,"cls":"android.widget.TextView","text":"Behind","b":[0,0,360,100],"f":"vVe"}}"#),
+        r#"{"p":-1,"w":3,"cls":"android.widget.TextView","text":"Behind","b":[0,0,360,100],"f":"vVe"}"#.to_string(),
         r#"{"p":-1,"w":9,"cls":"android.widget.LinearLayout","id":"android:id/parentPanel","b":[20,300,340,560],"f":"vVe"}"#.to_string(),
         format!(r#"{{"p":1,"w":9,"cls":"android.widget.TextView","id":"android:id/alertTitle","text":"{title}","b":[30,310,330,350],"f":"vVe"}}"#),
     ];
