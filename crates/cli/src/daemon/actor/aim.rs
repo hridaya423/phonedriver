@@ -167,7 +167,7 @@ impl Actor {
         Some(format!("{} is over the screen ({app})", kind.what()))
     }
 
-    fn took(&self, kind: Took, package: Option<&str>) -> Error {
+    pub(super) fn took(&self, kind: Took, package: Option<&str>) -> Error {
         let app = package.map_or_else(|| "unknown".to_string(), |p| self.app_called(p));
         self.refusal(format!("{} took the screen ({app})", kind.what()))
     }

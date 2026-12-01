@@ -79,6 +79,14 @@ impl Actor {
                     action: UserAction::UnlockDevice,
                 });
             }
+            let tree = device.tree().await?;
+            let front = phonedriver_core::taken::front(&tree, self.screen_size());
+            if front.call {
+                return Err(self.took(
+                    phonedriver_core::taken::Took::Call,
+                    front.package.as_deref(),
+                ));
+            }
             let screen = self.screen_rect();
             // A drag that starts on a notification card (the middle of the screen on API 26) does not unlock.
             let start = Point {

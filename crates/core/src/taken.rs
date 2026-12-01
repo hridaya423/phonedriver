@@ -67,6 +67,12 @@ fn rings(tree: &RawTree, w: &RawWindow) -> bool {
         .as_deref()
         .is_some_and(|p| CALL_PACKAGES.contains(&p))
         || answer_and_decline(tree, w.id).is_some()
+        || tree.nodes.iter().any(|n| {
+            n.window == w.id
+                && n.label
+                    .as_deref()
+                    .is_some_and(|l| l.trim().to_lowercase().starts_with("incoming call"))
+        })
 }
 
 fn says(n: &RawNode, words: &[&str]) -> bool {
@@ -228,6 +234,17 @@ mod tests {
         let f = front(&tree, PHONE);
         assert_eq!(f.package.as_deref(), Some("com.chat.app"));
         assert!(f.call);
+    }
+
+    #[test]
+    fn a_window_that_says_incoming_call_is_a_call_before_its_buttons_show() {
+        let tree = android(
+            r#"{"windows":[{"id":4,"type":"system","package":"com.android.systemui","layer":2,"bounds":[0,0,360,100]},
+                {"id":1,"type":"application","package":"com.example","bounds":[0,0,360,800]}],
+                "nodes":[{"p":-1,"w":4,"cls":"android.widget.TextView","text":"Incoming call","b":[0,0,360,100],"f":"vVe"},
+                         {"p":-1,"w":1,"cls":"android.widget.TextView","text":"Row","b":[0,100,360,150],"f":"vVe"}]}"#,
+        );
+        assert!(covering(&tree, PHONE, &here(10.0, 10.0), None).is_some_and(|c| c.call));
     }
 
     #[test]
