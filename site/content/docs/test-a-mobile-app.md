@@ -54,7 +54,7 @@ Wire up your client ([Claude Code](/docs/claude-code/), [Codex](/docs/codex/), [
 
 > Walk through onboarding in dark mode and light mode, and flag any screen where text is hard to read.
 
-Every tap settles and returns just the diff, so the agent sees what broke immediately. For password or OTP fields, plain `type` is refused—the agent passes test passwords via `secret` so they stay out of logs and traces. Flipping dark mode takes one shell call:
+Every tap settles and returns just the diff, so the agent sees what broke immediately. For password or OTP fields, plain `type` is refused—the agent passes test passwords via `secret` so they stay out of logs and traces (see [keeping passwords from the agent](/docs/passwords/) to keep a real password from the model itself). Flipping dark mode takes one shell call:
 
 ```sh
 phonedriver shell "cmd uimode night yes"        # Android

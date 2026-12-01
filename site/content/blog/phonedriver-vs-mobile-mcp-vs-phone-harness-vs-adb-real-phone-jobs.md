@@ -1,6 +1,6 @@
 ---
 title: "phonedriver vs mobile-mcp vs phone-harness vs adb: benchmarked on real phone jobs"
-seo: phonedriver vs mobile-mcp vs phone-harness vs adb on real phone jobs
+seo: phonedriver vs mobile-mcp, phone-harness and adb benchmark
 short: Benchmarked on real phone jobs
 meta: Nine real Android jobs run with Claude Sonnet 5.5 across phonedriver, mobile-mcp, phone-harness, and adb—why context compounding creates a 6.9x token gap.
 description: Nine jobs only a phone can do, run across four tools and checked against the phone's own databases. 27/27 for phonedriver at 6.9x fewer tokens than mobile-mcp, plus where it lost.

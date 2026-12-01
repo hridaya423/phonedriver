@@ -8,8 +8,8 @@ import { meta } from "@/lib/meta";
 
 export const metadata = meta({
   path: "/compare/",
-  title: "Mobile MCP servers compared: phonedriver, mobile-mcp, agent-device and more",
-  description: "Which tool should an AI agent use to control a phone? phonedriver against mobile-mcp, phone-harness, adb, Appium, simulator-use, Argent and agent-device on tokens, passed runs and speed.",
+  title: "Mobile MCP servers compared: phonedriver and alternatives",
+  description: "phonedriver compared with mobile-mcp, agent-device, Appium, Argent, simulator-use, phone-harness and adb on tokens, speed, reliability and license.",
   og: "/og/compare-adb.png",
 });
 

@@ -1,9 +1,9 @@
 ---
 title: How to replay an agent's run in CI with GitHub Actions
-seo: Replay an AI agent's mobile app run in GitHub Actions on an Android emulator or iOS Simulator
+seo: Replay AI mobile test runs in GitHub Actions with no model
 nav: Replay in CI
 description: Save what an agent did on your app as a steps file, replay it with no model, and run the files on every commit with the phonedriver GitHub Action on an Android emulator or an iOS Simulator.
-meta: Save an agent's run on your app as a steps file and replay it on every commit with the phonedriver GitHub Action, on an Android emulator or the iOS Simulator.
+meta: Save what an AI agent did on your app as a steps file and replay it on every commit in GitHub Actions, with zero model calls.
 updated: 2026-11-22
 date: 2026-11-17
 ---
@@ -51,7 +51,7 @@ saved 3 steps to login.steps
 the secret text is not in the file: set PHONEDRIVER_SECRET_1 before replaying (rename a variable in the file if you like)
 ```
 
-A replay reads that variable from the environment of the process that runs it and types it as a secret, so it is hidden in replies and traces like any `--secret` text. If the variable is not set, the replay stops at that step and the hint names it. A renamed variable must still begin `PHONEDRIVER_SECRET_`, so a steps file cannot make a replay type another variable. With MCP, put the variable in the MCP server's `env`, not in a tool argument.
+A replay reads that variable from the environment of the process that runs it and types it as a secret, so it is hidden in replies and traces like any `--secret` text. If the variable is not set, the replay stops at that step and the hint names it. A renamed variable must still begin `PHONEDRIVER_SECRET_`, so a steps file cannot make a replay type another variable. With MCP, put the variable in the MCP server's `env`, not in a tool argument. See [keeping passwords from the agent](/docs/passwords/) for what is hidden and what is not.
 
 A replay types a secret only into a password field or a one-time code field. A steps file is text an agent can edit, and a secret typed into a plain field shows on the screen, where a screenshot can read it. If your flow types a secret into a plain field, such as an API key in a settings form, set `PHONEDRIVER_REPLAY_SECRET_ANY_FIELD=1` where the replay runs: in the job's `env`, or the MCP server's.
 

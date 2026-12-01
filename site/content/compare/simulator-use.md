@@ -1,8 +1,8 @@
 ---
 title: phonedriver vs simulator-use
-seo: phonedriver vs simulator-use: an alternative that also drives real phones
+seo: phonedriver vs simulator-use: iOS Simulator & real phones
 updated: 2026-11-18
-meta: On simulator-use's own benchmark phonedriver read the screen in 29 ms against 45 ms and tapped in 316 ms against 435 ms. simulator-use typed faster, 578 ms against 848 ms.
+meta: On simulator-use's benchmark, phonedriver read in 29 ms vs 45 ms and tapped in 316 ms vs 435 ms; simulator-use typed faster (578 ms vs 848 ms).
 description: Two MCP servers that let an AI agent use the iOS Simulator. On simulator-use's own benchmark phonedriver was faster at reading and tapping, and simulator-use was faster at typing, at the one-batch sign-in and at the first call. What each builds, installs and sends, and what I have not measured.
 ---
 

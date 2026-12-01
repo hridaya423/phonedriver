@@ -1,9 +1,9 @@
 ---
 title: phonedriver vs agent-device
-seo: phonedriver vs agent-device: an agent-device alternative with a shorter tool list
+seo: phonedriver vs agent-device: tokens, speed, and targets
 date: 2026-11-28
 updated: 2026-11-28
-meta: On one iOS Simulator benchmark phonedriver read the screen in 29 ms and 59 tokens, and agent-device 0.21.39 in 33 ms and 125 tokens. Tool lists, targets, replay and license compared.
+meta: On the iOS Simulator benchmark, phonedriver read in 29 ms and 59 tokens vs 33 ms and 125 for agent-device 0.21.39. Tool lists, targets and license compared.
 description: Two CLIs with an MCP server that let an AI agent read and use a phone screen as text. On simulator-use's benchmark phonedriver's replies were shorter and its tool list 15 times smaller; agent-device reads about as fast, starts faster, and covers TVs, web, desktop and cloud devices, which phonedriver does not.
 ---
 

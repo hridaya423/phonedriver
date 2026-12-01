@@ -42,7 +42,7 @@ const fail = (...m) => {
   bad++;
 };
 for (const [f, p] of pages) {
-  const rel = relative(OUT, f);
+  const rel = relative(OUT, f).replaceAll("\\", "/");
   for (const t of p.tags) {
     const refs = t.name === "a" ? [t.a.href] : t.name === "link" && t.a.rel !== "canonical" && t.a.rel !== "alternate" ? [t.a.href] : t.name === "img" ? [t.a.src] : t.name === "source" ? (t.a.srcset ?? t.a.src ?? "").split(",").map((x) => x.trim().split(" ")[0]) : [];
     for (const ref of refs.filter(Boolean)) {

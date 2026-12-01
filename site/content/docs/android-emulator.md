@@ -66,7 +66,7 @@ Other console commands act on your computer, not on the emulator: `screenrecord`
 
 ## Keep the agent on a hidden screen
 
-On Android 13 (API 33) or later, `PHONEDRIVER_DISPLAY=hidden` (or `--display hidden`) gives the agent a virtual display separate from the main screen. On a headless emulator that barely changes anything, though it's handy for testing the same switch you'd use on [a real phone](/docs/android-phone/#a-hidden-screen-for-the-agent). Switching modes restarts the helper (a few seconds); API levels below 33 report unsupported.
+On Android 13 (API 33) or later, `PHONEDRIVER_DISPLAY=hidden` (or `--display hidden`) gives the agent a virtual display separate from the main screen. On a headless emulator that barely changes anything, though it's handy for testing the same switch you'd use on [a real phone](/docs/android-phone/#a-hidden-screen-for-the-agent), or for running [several agents on one phone](/docs/several-agents-on-one-phone/) at the same time with `+a` and `+b` lanes. Switching modes restarts the helper (a few seconds); API levels below 33 report unsupported.
 
 ## Use a device on another machine
 

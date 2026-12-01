@@ -1,6 +1,7 @@
 ---
 title: How to control a real iPhone or iPad with phonedriver
 nav: Real iPhone
+meta: Control a real iPhone or iPad from an AI agent over USB or Wi-Fi (Mac or Windows, free Apple ID). Tested on iPhone 13 Pro Max, 14 Plus, 16e, and iPad Pro.
 description: Plug in an iPhone or iPad, run phonedriver ios setup once (from a Mac or from Windows), and optionally unplug the cable over Wi-Fi. Tested on iPhone 13 Pro Max, 14 Plus, 16e, and iPad Pro.
 updated: 2026-11-30
 seo: How to let an AI agent control a real iPhone or iPad over MCP

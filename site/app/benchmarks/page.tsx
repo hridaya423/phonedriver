@@ -37,7 +37,7 @@ export function generateMetadata() {
   return meta({
     path: "/benchmarks/",
     title: `phonedriver benchmarks: ${fewer} fewer tokens, ${ratio(read.adb / read.phonedriver)} faster than adb`,
-    description: `Nine real phone jobs with Claude Sonnet 5.5: phonedriver used ${fewer} fewer tokens than mobile-mcp. Speed against adb, and the iOS Simulator against simulator-use, agent-device and Argent. Raw data.`,
+    description: `Nine phone jobs with Claude Sonnet 5.5: ${fewer} fewer tokens than mobile-mcp, speed vs adb, and iOS Simulator vs simulator-use, agent-device and Argent.`,
     og: "/og/benchmarks.png",
     md: true,
   });
