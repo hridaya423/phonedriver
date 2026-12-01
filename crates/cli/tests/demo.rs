@@ -186,3 +186,22 @@ async fn a_device_without_a_status_bar_to_dress_says_so() {
     assert!(e.message.contains("status bar"), "{e:?}");
     assert!(!home.path().join("demo-before").exists());
 }
+
+#[tokio::test(start_paused = true)]
+async fn on_a_bar_with_no_demo_clock_the_line_leaves_9_41_out_and_says_the_clock_stays() {
+    let (d, fake, _home) = setup();
+    fake.with_demo_clock_ignored();
+    let r = demo(&d, json!({"action": "on"})).await;
+    assert_eq!(r["state"], "on", "{r}");
+    let line = r["line"].as_str().unwrap();
+    assert!(
+        !line.contains("9:41"),
+        "the line claims a clock that was not drawn: {r}"
+    );
+    assert!(line.contains("keeps its own clock"), "{r}");
+    assert!(
+        line.contains("battery full, full signal, no notification icons"),
+        "{r}"
+    );
+    assert_eq!(value(&fake, ALLOWED).as_deref(), Some("1"));
+}
