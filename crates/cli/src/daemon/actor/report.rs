@@ -334,7 +334,7 @@ impl Actor {
             nochange: self
                 .behind_us
                 .take()
-                .filter(|_| !changed)
+                .filter(|_| !changed || !settled)
                 .map(|us| nochange::NoChange::Behind { ms: us / 1000 }),
             unchanged_repeats: None,
             untouched: None,

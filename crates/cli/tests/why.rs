@@ -420,6 +420,65 @@ async fn a_tap_whose_stream_does_not_answer_the_catch_up_says_the_video_is_behin
     assert!(r["nochange"]["ms"].as_u64().unwrap() >= 1_500, "{r}");
 }
 
+/// The sick emulator of D321: a scroll's frames reached the daemon 8 s after the screen showed them, and the settle,
+/// asking whether the stream was current, waited as long as the agent said the stream was behind.
+#[tokio::test]
+async fn a_tap_whose_stream_catches_up_eight_seconds_late_answers_inside_its_timeout() {
+    let fake = Arc::new(FakeDevice::new(vec![tree(&["One", "Two"])]));
+    let s = served(fake.clone()).await;
+    s.daemon.call("agent", "snapshot", json!({})).await.unwrap();
+    fake.catch_up_late(
+        std::time::Duration::from_secs(8),
+        vec![stamped(2, 9_000_000, 22_178.0)],
+    );
+    let r = s
+        .daemon
+        .call("agent", "act", crate::watch::tap("Two"))
+        .await
+        .unwrap();
+    let ms = r["settle_ms"].as_u64().unwrap();
+    assert!(ms <= 5_500, "a settle keeps to its 5 s: {r}");
+    assert_eq!(r["nochange"]["reason"], "behind", "{r}");
+}
+
+#[tokio::test]
+async fn a_tap_whose_stream_catches_up_inside_the_time_left_counts_its_late_frame() {
+    let fake = Arc::new(FakeDevice::new(vec![tree(&["One", "Two"])]));
+    let s = served(fake.clone()).await;
+    s.daemon.call("agent", "snapshot", json!({})).await.unwrap();
+    fake.catch_up_late(
+        std::time::Duration::from_secs(1),
+        vec![stamped(2, 9_000_000, 56_737.0)],
+    );
+    let r = s
+        .daemon
+        .call("agent", "act", crate::watch::tap("Two"))
+        .await
+        .unwrap();
+    assert_eq!(r["changed"], true, "{r}");
+}
+
+/// Both can be true at once: the screen was still changing when the settle gave up, and the stream was behind.
+#[tokio::test]
+async fn a_screen_that_moves_while_the_stream_is_behind_says_both() {
+    let fake = Arc::new(FakeDevice::new(vec![tree(&["One", "Two"])]));
+    let s = served(fake.clone()).await;
+    s.daemon.call("agent", "snapshot", json!({})).await.unwrap();
+    fake.catch_up_unanswered(std::time::Duration::from_millis(1_500));
+    let later = fake.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(700)).await;
+        frames_for_six_seconds(later, || Some(std::time::Instant::now()));
+    });
+    let r = s
+        .daemon
+        .call("agent", "act", crate::watch::tap("Two"))
+        .await
+        .unwrap();
+    assert_eq!(r["settled"], false, "{r}");
+    assert_eq!(r["nochange"]["reason"], "behind", "{r}");
+}
+
 #[tokio::test]
 async fn a_dead_tap_whose_frames_already_reach_what_the_device_presented_does_not_wait() {
     let fake = Arc::new(FakeDevice::new(vec![tree(&["One", "Two"])]));
