@@ -240,6 +240,26 @@ pub enum Call {
     Resume,
 }
 
+impl Call {
+    fn name(&self) -> &'static str {
+        match self {
+            Call::Wait(_) => "wait",
+            Call::Act(_) => "action",
+            Call::Batch(_) => "batch",
+            Call::Snapshot(_) => "snapshot",
+            _ => "call",
+        }
+    }
+
+    /// A call that only watches: nothing of it has reached the device, so it ends when its client goes away (D354).
+    fn only_watches(&self) -> bool {
+        matches!(self, Call::Wait(_))
+    }
+}
+
+/// A call that waited this long behind another says so (D354).
+const QUEUE_NOTICE: Duration = Duration::from_secs(2);
+
 /// Where an action's time went, in call order: `(phase, ms)`. In microseconds; written into the trace line as milliseconds.
 pub type Phases = Vec<(&'static str, u32)>;
 
@@ -259,6 +279,7 @@ pub struct Job {
     /// Where the progress lines of this call go: the connection that sent it.
     pub tell: Option<crate::daemon::progress::Sink>,
     pub reply: oneshot::Sender<Answer>,
+    pub queued: Instant,
 }
 
 /// Who holds the device, read without waiting for the call the actor is in. Seen 2026-11-20 on an iPhone on
@@ -298,6 +319,7 @@ pub fn spawn(
     let why = Arc::<super::why::Ring>::default();
     tokio::spawn(super::why::keep_video(why.clone(), seen.clone()));
     let actor = Actor {
+        previous: "call",
         id,
         held,
         source,
@@ -486,6 +508,7 @@ const GUARD_VIEW_REUSE: Duration = Duration::from_secs(1);
 
 struct Actor {
     id: String,
+    previous: &'static str,
     held: watch::Sender<Held>,
     source: Arc<dyn DeviceSource>,
     home: PathBuf,
@@ -658,20 +681,52 @@ impl Actor {
                     let Some(job) = job else { break };
                     let teaches = matches!(&job.call, Call::Teach(p) if !p.stop);
                     let tell = job.tell.clone();
-                    let result = crate::daemon::progress::told(
-                        job.tell,
-                        self.handle(job.session, job.terminal, job.share, job.display, job.call),
-                    )
-                    .await;
+                    let name = job.call.name();
+                    let watches = job.call.only_watches();
+                    let waited = job.queued.elapsed();
+                    let behind = self.previous;
+                    let mut reply = job.reply;
+                    let work = crate::daemon::progress::told(job.tell, async {
+                        if waited >= QUEUE_NOTICE {
+                            crate::daemon::progress::say(format!(
+                                "this {name} waited {:.1} s for the {behind} before it on this device to end",
+                                waited.as_secs_f32()
+                            ));
+                        }
+                        self.handle(job.session, job.terminal, job.share, job.display, job.call).await
+                    });
+                    let result = if watches {
+                        tokio::select! {
+                            result = work => result,
+                            () = reply.closed() => Err(Error::Refused {
+                                detail: "the client went away, so the wait ended".into(),
+                            }),
+                        }
+                    } else {
+                        work.await
+                    };
+                    self.previous = name;
+                    let result = match result {
+                        Ok(mut done) if waited >= QUEUE_NOTICE => {
+                            if let Some(Value::String(summary)) = done.get_mut("summary") {
+                                summary.push_str(&format!(
+                                    " · waited {:.1} s for the {behind} before it on this device",
+                                    waited.as_secs_f32()
+                                ));
+                            }
+                            Ok(done)
+                        }
+                        other => other,
+                    };
                     let phases = std::mem::take(&mut self.phases);
                     let settles = std::mem::take(&mut self.settles);
                     match self.teaching.as_mut().filter(|t| teaches && result.is_ok() && t.reply.is_none()) {
                         Some(t) => {
-                            t.reply = Some(job.reply);
+                            t.reply = Some(reply);
                             t.tell = tell;
                         }
                         None => {
-                            let _ = job.reply.send((result, phases, settles));
+                            let _ = reply.send((result, phases, settles));
                         }
                     }
                 }

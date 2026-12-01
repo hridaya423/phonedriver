@@ -1394,6 +1394,68 @@ async fn a_wait_answers_with_what_changed_since_the_screen_the_agent_saw() {
     );
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_wait_ends_when_its_client_goes_away_and_the_next_call_does_not_queue_behind_it() {
+    let (source, _fake) = FakeSource::with(vec![tree(&["One"])]);
+    let (d, home) = daemon(source);
+    let path = local_socket(home.path(), "d.sock");
+    tokio::spawn(d.clone().serve(path.clone()));
+    wait_for_socket(&path).await;
+    rpc(&path, "s", "snapshot", json!({})).await;
+    let stream = phonedriver::daemon::socket::connect(&path).await.unwrap();
+    let (read, mut write) = tokio::io::split(stream);
+    let req = json!({"jsonrpc": "2.0", "id": 1, "method": "wait", "params": {
+        "session": "s", "condition": {"appears": {"text": "Never"}}, "timeout_ms": 60000}});
+    write
+        .write_all(format!("{req}\n").as_bytes())
+        .await
+        .unwrap();
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    drop(write);
+    drop(read);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let started = tokio::time::Instant::now();
+    let reply = rpc(&path, "s", "snapshot", json!({})).await;
+    assert!(reply.get("result").is_some(), "{reply}");
+    assert!(
+        started.elapsed() < Duration::from_secs(5),
+        "the next call waited {:?} behind a wait nobody was listening to",
+        started.elapsed()
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_call_that_waited_behind_another_says_so_in_its_summary() {
+    let (source, _fake) = FakeSource::with(vec![tree(&["One"])]);
+    let (d, _home) = daemon(source);
+    ok(&d, "s", "snapshot", json!({})).await;
+    let waiting = {
+        let d = d.clone();
+        tokio::spawn(async move {
+            d.call(
+                "other",
+                "wait",
+                json!({"condition": {"appears": {"text": "Never"}}, "timeout_ms": 6000, "share": true}),
+            )
+            .await
+        })
+    };
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let r = ok(
+        &d,
+        "s",
+        "act",
+        json!({"action": {"kind": "tap", "target": {"text": "One"}}, "share": true}),
+    )
+    .await;
+    let _ = waiting.await;
+    let summary = r["summary"].as_str().unwrap_or_default();
+    assert!(
+        summary.contains("waited") && summary.contains("for the wait before it"),
+        "{r}"
+    );
+}
+
 fn blank_web_view_tree() -> RawTree {
     let json = r#"{"windows":[{"id":1,"type":"application","package":"com.example","bounds":[0,0,360,800]}],"nodes":[
         {"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"},
