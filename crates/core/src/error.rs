@@ -975,6 +975,12 @@ impl Error {
             Error::Unsupported { op: Op::Ocr, .. } => {
                 "Use `phonedriver screenshot` to look at the screen instead.".into()
             }
+            Error::Unsupported { op: Op::Record, .. } => {
+                "Use `phonedriver screenshot` for a still of the screen, or record on a device that can (`phonedriver devices` lists them).".into()
+            }
+            Error::Unsupported { op: Op::Demo, .. } => {
+                "Use an iOS Simulator or an Android device to dress a status bar; nothing was changed on this one.".into()
+            }
             Error::Unsupported { .. } => {
                 "Run `phonedriver doctor` to see what this device supports.".into()
             }
@@ -1410,6 +1416,18 @@ mod tests {
                 "hint of {name} starts with {first:?}: {hint}"
             );
         }
+    }
+
+    #[test]
+    fn a_recording_or_a_demo_a_phone_cannot_do_says_what_to_use_instead_of_doctor() {
+        let hint = |op| Error::Unsupported { op, reason: "x" }.hint();
+        assert!(
+            hint(Op::Record).contains("screenshot"),
+            "{}",
+            hint(Op::Record)
+        );
+        assert!(hint(Op::Demo).contains("Simulator"), "{}", hint(Op::Demo));
+        assert!(!hint(Op::Record).contains("doctor") && !hint(Op::Demo).contains("doctor"));
     }
 
     #[test]
