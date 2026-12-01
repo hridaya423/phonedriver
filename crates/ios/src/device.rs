@@ -1096,6 +1096,73 @@ impl Device for IosDevice {
         Some(self.store.motion())
     }
 
+    /// The Simulator's status bar through `simctl status_bar` (decision D315). It has no notification icons to hide,
+    /// and its overrides are one list, so `Read` gives one key and `Off` clears the list.
+    async fn demo(
+        &self,
+        step: &phonedriver_core::demo::DemoStep,
+    ) -> Result<Vec<phonedriver_core::demo::Before>> {
+        use phonedriver_core::demo::{Before, DemoStep};
+        let run = async |args: Vec<String>| {
+            let args: Vec<&str> = args.iter().map(String::as_str).collect();
+            simctl(&args).await
+        };
+        let listed = async || {
+            run(status_bar_command(
+                &self.host,
+                &self.udid,
+                &StatusBar::List,
+            )?)
+            .await
+            .map(|out| status_bar_overrides(&out))
+        };
+        match step {
+            DemoStep::Read => {
+                let set = listed().await?;
+                if !set.is_empty() {
+                    return Err(Error::Refused {
+                        detail: format!(
+                            "the status bar is in demo mode already, set by something other than phonedriver: `simctl status_bar list` shows {}; `xcrun simctl status_bar {} clear` removes it",
+                            set.join("; "),
+                            self.udid
+                        ),
+                    });
+                }
+                Ok(vec![Before {
+                    key: STATUS_BAR_KEY.into(),
+                    was: None,
+                }])
+            }
+            DemoStep::On => {
+                run(status_bar_command(
+                    &self.host,
+                    &self.udid,
+                    &StatusBar::Dress,
+                )?)
+                .await?;
+                Ok(Vec::new())
+            }
+            DemoStep::Off { .. } => {
+                run(status_bar_command(
+                    &self.host,
+                    &self.udid,
+                    &StatusBar::Clear,
+                )?)
+                .await?;
+                let left = listed().await?;
+                if !left.is_empty() {
+                    return Err(Error::Transport {
+                        detail: format!(
+                            "`simctl status_bar clear` left overrides in place: {}",
+                            left.join("; ")
+                        ),
+                    });
+                }
+                Ok(Vec::new())
+            }
+        }
+    }
+
     /// The Simulator records itself: `simctl io recordVideo` writes H.264 into an MP4. It says `Recording started`
     /// about 300 ms after it is run, and this waits for that line so that the next action is in the video.
     async fn record_start(&self, path: &Path) -> Result<()> {
@@ -1664,6 +1731,69 @@ const AX_KEYS: [&str; 2] = ["AccessibilityEnabled", "ApplicationAccessibilityEna
 /// within a second (D318).
 const AX_CHANGED: &str = "com.apple.accessibility.cache.ax";
 
+const STATUS_BAR_KEY: &str = "status bar overrides";
+
+pub(crate) const IPHONE_STATUS_BAR: &str = "an iPhone's status bar cannot be dressed: iOS gives no way to set its clock, battery or signal; the iOS Simulator and Android devices can";
+
+enum StatusBar {
+    List,
+    Dress,
+    Clear,
+}
+
+/// The `simctl status_bar` command for a demo step. A phone's status bar has no override: Apple gives one only to
+/// the Simulator.
+fn status_bar_command(host: &Host, udid: &str, what: &StatusBar) -> Result<Vec<String>> {
+    if !matches!(host, Host::Simulator) {
+        return Err(Error::Unsupported {
+            op: Op::Demo,
+            reason: IPHONE_STATUS_BAR,
+        });
+    }
+    let tail: &[&str] = match what {
+        StatusBar::List => &["list"],
+        StatusBar::Clear => &["clear"],
+        StatusBar::Dress => &[
+            "override",
+            "--time",
+            "9:41",
+            "--batteryState",
+            "discharging",
+            "--batteryLevel",
+            "100",
+            "--wifiBars",
+            "3",
+            "--cellularMode",
+            "active",
+            "--cellularBars",
+            "4",
+            "--dataNetwork",
+            "wifi",
+            "--operatorName",
+            "",
+        ],
+    };
+    Ok(["status_bar", udid]
+        .iter()
+        .chain(tail)
+        .map(|s| s.to_string())
+        .collect())
+}
+
+/// The overrides `simctl status_bar list` shows, one per line, without its heading and rule.
+fn status_bar_overrides(listed: &str) -> Vec<String> {
+    listed
+        .lines()
+        .map(str::trim)
+        .filter(|l| {
+            !l.is_empty()
+                && !l.starts_with("Current Status Bar Overrides")
+                && !l.chars().all(|c| c == '=')
+        })
+        .map(String::from)
+        .collect()
+}
+
 /// The `simctl` commands that turn accessibility on in a Simulator's apps, running ones included, the writes before
 /// the notice. None for a phone: its accessibility is its owner's.
 fn accessibility_commands(host: &Host, udid: &str) -> Vec<Vec<String>> {
@@ -1750,6 +1880,27 @@ fn names_a_mac_file(url: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_iphones_status_bar_is_refused_with_words() {
+        let e = status_bar_command(&Host::Network, "U", &StatusBar::Dress).unwrap_err();
+        assert!(e.to_string().contains("iPhone"), "{e}");
+        let dress = status_bar_command(&Host::Simulator, "U", &StatusBar::Dress).unwrap();
+        assert_eq!(&dress[..4], ["status_bar", "U", "override", "--time"]);
+        assert_eq!(dress[4], "9:41");
+    }
+
+    #[test]
+    fn an_empty_override_list_is_its_heading_and_rule() {
+        assert!(
+            status_bar_overrides("Current Status Bar Overrides:\n=============================\n")
+                .is_empty()
+        );
+        let set = status_bar_overrides(
+            "Current Status Bar Overrides:\n=============================\nTime: 9:41\nBattery: discharging, 100%\n",
+        );
+        assert_eq!(set, ["Time: 9:41", "Battery: discharging, 100%"]);
+    }
 
     #[test]
     fn accessibility_is_turned_on_in_running_apps_only_on_a_simulator() {

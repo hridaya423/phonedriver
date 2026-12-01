@@ -507,6 +507,13 @@ pub trait Device: Send + Sync {
             reason: "this device cannot be sent a push notification to test an app with",
         })
     }
+    /// Reads, dresses or puts back the screen for a recording (decision D315).
+    async fn demo(&self, _step: &crate::demo::DemoStep) -> Result<Vec<crate::demo::Before>> {
+        Err(Error::Unsupported {
+            op: Op::Demo,
+            reason: "this device has no status bar phonedriver can dress; Android devices and the iOS Simulator do",
+        })
+    }
     /// Starts writing the screen's video to an MP4 file at `path`, from the picture now on screen.
     async fn record_start(&self, _path: &std::path::Path) -> Result<()> {
         Err(Error::Unsupported {

@@ -10,6 +10,7 @@ pub mod check;
 pub mod checkbox;
 mod checkpoints;
 pub mod collect;
+pub mod dressing;
 pub mod files;
 mod forks;
 pub mod guard;
@@ -647,7 +648,7 @@ impl Daemon {
             "release" | "snapshot" | "screenshot" | "act" | "wait" | "check" | "batch" | "find"
             | "apps" | "app" | "clipboard" | "health" | "shell" | "setting" | "logs"
             | "network" | "notifications" | "page" | "record" | "journal" | "build" | "files"
-            | "checkpoint" | "teach" => {
+            | "checkpoint" | "teach" | "demo" => {
                 let common: Common = serde_json::from_value(if params.is_null() {
                     json!({})
                 } else {
@@ -709,6 +710,7 @@ impl Daemon {
                         Call::Checkpoint(p)
                     }
                     "page" => Call::Page(rpc::params(params)?),
+                    "demo" => Call::Demo(rpc::params(params)?),
                     "record" => {
                         let p: RecordParams = rpc::params(params)?;
                         if p.path.as_ref().is_some_and(|path| !path.is_absolute()) {

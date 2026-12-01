@@ -675,6 +675,14 @@ pub(crate) enum Verb {
         #[arg(short, long)]
         output: Option<PathBuf>,
     },
+    /// Experimental. Dress the status bar for a recording (Android and the iOS Simulator): `demo on` shows 9:41, a full
+    /// battery and full signal, and no notification icons; `demo off` puts back each value it changed; `demo` alone
+    /// says which it is.
+    Demo {
+        /// `on` or `off`; without it, say whether the status bar is dressed.
+        #[arg(value_parser = ["on", "off"])]
+        action: Option<String>,
+    },
     /// Print the last log lines of the app in front, or of the named app, and its last crash (Android).
     Logs {
         /// The app's name or id; the default is the app in front.
@@ -1805,6 +1813,15 @@ pub(crate) async fn execute_with(
                 return Ok(r.to_string());
             }
             Ok(show_record(&r))
+        }
+        Verb::Demo { action } => {
+            let r = client
+                .call("demo", with(json!({ "action": action })))
+                .await?;
+            if g.json {
+                return Ok(r.to_string());
+            }
+            Ok(r["line"].as_str().unwrap_or_default().to_string())
         }
         Verb::Logs {
             app,

@@ -1203,6 +1203,30 @@ The video is the H.264 stream the phone already sends, in an MP4 file, with no s
 
 A turned screen ends the recording, and `record stop` says so. Stop a recording before you stop the daemon: a daemon that is killed leaves a file players cannot open. The Simulator records itself (`xcrun simctl io recordVideo`): it writes a frame only when the screen changes, so the video of a still screen has one frame, and a turned screen does not end it. An iPhone answers that recording it is not built. Decisions D59 and D66.
 
+### A clean status bar for a recording (experimental)
+
+Before a recording, `phonedriver demo on` sets the status bar to 9:41, a full battery that is not charging and full signal, with no notification icons. `phonedriver demo off` puts back what it changed:
+
+```
+$ phonedriver demo on
+demo on: 9:41, battery full, full signal, no notification icons. `phonedriver demo off` puts it back
+$ phonedriver record start -o run.mp4
+…
+$ phonedriver record stop
+$ phonedriver demo off
+demo off: status bar overrides removed
+```
+
+`demo` alone says whether the bar is dressed. `demo on` twice changes nothing the second time. There are no touch marks in this version: phonedriver's own taps and drags draw none in a recording, on Android or on the Simulator.
+
+Before it changes anything, `on` writes down each value as it was, in `~/.phonedriver/demo-before/`, and `off` puts each back, deleting one that was absent. The record outlives the daemon: after a daemon stops or is killed, the next `demo` and `doctor --device <id>` say `demo dressing is still on from <when>`, and `demo off` puts it back. Nothing else changes: notifications stay, and do-not-disturb is left alone.
+
+On the Simulator it runs `xcrun simctl status_bar`, and `off` clears its overrides. If the bar already had overrides that phonedriver did not make, `on` refuses and names them. The Simulator's status bar has no notification icons.
+
+On Android it turns on the system UI's demo mode (global `sysui_demo_allowed`, the `com.android.systemui.demo` broadcasts) and hides the notification icons with the status bar's own flag (`cmd statusbar send-disable-flag notification-icons`); the notification shade still lists every notification. `off` ends demo mode, puts the setting back and clears the flag (`demo off: global/sysui_demo_allowed back to 0, statusbar/notification-icons back to shown`). If the system UI says the bar is in demo mode already (its `DemoModeController` dump says `isInDemoMode=true`), or the notification icons are hidden already, `on` refuses. If `off` finds a value still not as it was, it says which and keeps the record, so `demo off` again tries once more. The flag outlives the daemon, as the setting does, until `demo off`. On the API 37 emulator the mobile signal is drawn as `3G` with full bars on some screens and not at all on others. `on` and `off` change settings and send broadcasts only. Before it ends demo mode, `off` hands the system UI the phone's real battery level and charger, since the system UI keeps the demo's last battery on the bar after demo mode ends; with a charger in, the system UI then shows its charging chip over the battery for up to about 3.5 s, and `off` answers once it is gone, about 4 s in all. `on` answers once the system UI says it is in demo mode and 1.2 s after that, once the notification icons have faded; `off` answers once the system UI says demo mode has ended and every value it wrote down reads as it was, and 3.6 s after that, for the chip. Neither reads the drawing itself. On an Android 17 (API 37) emulator with 6 GB, `off` answered over the real clock and battery with no chip in 9 of 9 rounds, five of them the first after a boot, at guest loads between 12.6 and 44.0 in all but one, and `dumpsys battery` read the same before `on` and after `off` in 9 of 9; with airplane mode on it was proven in 5 rounds on a 4 GB guest before the last change to `on`, and not re-run since. On a heavily loaded device `on` can answer while the notification icons are still leaving the bar (seen once in 9, at guest load 28: the screenshot taken as `on` answered still had both icons, the one 2 s later did not): on a slow device, take the screenshot a second or two after `on`, or look at it. After `off` the mobile signal can keep a `3G` label it did not show before, until the phone restarts. These were seen on the API 37 emulator; a phone's system UI is its maker's and has not been checked. On the Simulator the bar after `off` is the bar before, pixel for pixel. On a physical phone this is not yet proven: a maker's system UI may have no demo mode, and then `on` changes nothing you can see.
+
+An iPhone is refused, since iOS has no way to set its status bar. `demo on` is refused in a session scoped with `--app`, as `record` is; `demo off` is not. `demo` has no MCP tool. Experimental: the words and the values may change. Decisions D315 to D317.
+
 ### Files to and from the device
 
 ```

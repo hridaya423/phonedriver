@@ -552,6 +552,80 @@ impl Device for AndroidDevice {
         self.pm_permissions("revoke", app, permissions).await
     }
 
+    /// SystemUI's demo mode (decision D315), through `settings` and `am broadcast` as the shell user. Not yet proven
+    /// on a phone: a maker's SystemUI may leave out the demo receiver, and then `on` changes nothing on screen.
+    async fn demo(
+        &self,
+        step: &phonedriver_core::demo::DemoStep,
+    ) -> Result<Vec<phonedriver_core::demo::Before>> {
+        use phonedriver_core::demo::DemoStep;
+        let sh = async |cmd: String| -> Result<String> {
+            let out = self.adb.shell(&self.serial, &cmd).await?;
+            if out.exit_code != 0 {
+                return Err(Error::Transport {
+                    detail: format!(
+                        "demo: the device said {}",
+                        String::from_utf8_lossy(&out.stderr).trim()
+                    ),
+                });
+            }
+            Ok(out.stdout_text())
+        };
+        let read = async || {
+            crate::demo::parse_read(&sh(crate::demo::read_command()).await?)
+                .map_err(|detail| Error::Transport { detail })
+        };
+        match step {
+            DemoStep::Read => {
+                let (was, in_demo) = read().await?;
+                if let Some(detail) = crate::demo::dressed_by_another(in_demo, &was) {
+                    return Err(Error::Refused { detail });
+                }
+                Ok(was)
+            }
+            DemoStep::On => {
+                sh(crate::demo::on_command()).await?;
+                let (_, mut in_demo) = read().await?;
+                // Seen on the API 37 emulator under load (2026-12-01, 1 round of 10): SystemUI took `enter` before it
+                // saw `sysui_demo_allowed` at 1 and ignored the dressing, while the icon flag took.
+                if !in_demo {
+                    sh(crate::demo::dress_command()).await?;
+                    let until = tokio::time::Instant::now() + std::time::Duration::from_secs(2);
+                    (_, in_demo) = read().await?;
+                    while !in_demo && tokio::time::Instant::now() < until {
+                        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+                        (_, in_demo) = read().await?;
+                    }
+                }
+                if !in_demo {
+                    return Err(crate::demo::not_dressed());
+                }
+                tokio::time::sleep(crate::demo::ON_DRAWN).await;
+                Ok(Vec::new())
+            }
+            DemoStep::Off { was } => {
+                let battery = crate::demo::real_battery(&sh("dumpsys battery".into()).await?)
+                    .ok_or_else(|| Error::Transport {
+                        detail: "demo off: `dumpsys battery` gave no level, so the bar's battery could not be put back; nothing was changed".into(),
+                    })?;
+                let off = crate::demo::off_command(was, battery)
+                    .map_err(|detail| Error::Refused { detail })?;
+                sh(off).await?;
+                // SystemUI handles `exit` after the broadcast returns: on the API 37 emulator a read straight after
+                // it still said isInDemoMode=true, and a moment later false.
+                let until = tokio::time::Instant::now() + std::time::Duration::from_secs(2);
+                let (mut now, mut in_demo) = read().await?;
+                while in_demo && tokio::time::Instant::now() < until {
+                    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+                    (now, in_demo) = read().await?;
+                }
+                crate::demo::left_after_off(was, &now, in_demo)?;
+                tokio::time::sleep(crate::demo::OFF_DRAWN).await;
+                Ok(Vec::new())
+            }
+        }
+    }
+
     /// Observed with a debug build on a loaded host: the reader was 1.0 s behind the stream, so a recording held
     /// 1.0 s from before its start and its steps file ran that much ahead of the picture. Both ends wait for the
     /// stream to catch up first.
