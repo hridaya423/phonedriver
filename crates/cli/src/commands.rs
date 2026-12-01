@@ -5123,7 +5123,14 @@ pub(crate) fn show_action(result: &Value, json: bool) -> Result<String, Failure>
         && (r.summary.starts_with("tapped") || r.summary.starts_with("long-pressed"))
     {
         out.push_str("\nhint: nothing changed; the tap may have missed, or changed only what the element list does not show (a web checkbox): `phonedriver screenshot` shows the picture");
-    } else if r.settled && !r.changed && net.is_empty() && r.summary != "screen settled" {
+    } else if r.settled
+        && !r.changed
+        && net.is_empty()
+        && !matches!(
+            r.summary.as_str(),
+            "screen settled" | "keyboard already hidden"
+        )
+    {
         out.push_str(
             "\nhint: nothing changed on screen: `phonedriver screenshot` shows the picture",
         );
@@ -6056,6 +6063,14 @@ mod tests {
                 "hint: the screen did not turn: it was already that way, or the app in front supports one orientation only (an iPhone's home screen, most launchers)"
             );
         }
+    }
+
+    #[test]
+    fn a_keyboard_that_was_already_hidden_does_not_say_nothing_changed() {
+        let mut v = action(false, "diff", "");
+        v["summary"] = json!("keyboard already hidden");
+        let shown = show_action(&v, false).unwrap();
+        assert!(!shown.contains("hint:"), "{shown}");
     }
 
     #[test]

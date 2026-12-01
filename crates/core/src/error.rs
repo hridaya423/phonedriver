@@ -969,6 +969,9 @@ impl Error {
             Error::Unsupported {
                 op: Op::OpenUrl, ..
             } => "Use a link an installed app opens, such as `https:`, or `phonedriver launch` an app by name.".into(),
+            Error::Unsupported { op: Op::Page, .. } => {
+                "`phonedriver snapshot` lists a web view's text as the app draws it, and `phonedriver find` and `scroll --until` look further down it.".into()
+            }
             Error::Unsupported { op: Op::Ocr, .. } => {
                 "Use `phonedriver screenshot` to look at the screen instead.".into()
             }
@@ -1477,6 +1480,17 @@ mod tests {
         assert_eq!(v["data"]["action"]["kind"], json!("approve_system_prompt"));
         assert_eq!(v["data"]["action"]["text"], json!("Use Face ID?"));
         assert!(v["message"].as_str().unwrap().contains("Use Face ID?"));
+    }
+
+    #[test]
+    fn a_page_a_device_cannot_read_whole_sends_the_reader_to_snapshot_and_not_doctor() {
+        let e = Error::Unsupported {
+            op: Op::Page,
+            reason: "this device's web pages cannot be read whole",
+        };
+        let hint = e.hint();
+        assert!(hint.contains("`phonedriver snapshot`"), "{hint}");
+        assert!(!hint.contains("doctor"), "{hint}");
     }
 
     #[test]
