@@ -85,11 +85,16 @@ const APP_START_RETRY: Duration = Duration::from_millis(100);
 /// longer wait costs only an app that never becomes readable.
 const LAUNCH_READ_WAIT: Duration = Duration::from_secs(15);
 
-/// A Simulator's helper that fails because the Simulator was shut down (`the Simulator's display has no screen buffer`,
-/// `Mach port not connected`) says so in the words every other call uses, and not `run doctor`.
-fn gone_when_shut_down(e: Error, shut_down: bool, udid: &str) -> Error {
+/// A Simulator's helper that fails because the Simulator was shut down, or is starting again (`the Simulator's display
+/// has no screen buffer`, `Mach port not connected, device may not be ready yet`: seen on a Simulator the runner's
+/// `xcodebuild` was booting again after a shutdown), says so in the words every other call uses, and not `run doctor`.
+fn gone_when_not_ready(e: Error, shut_down: bool, udid: &str) -> Error {
+    let not_ready = |detail: &str| {
+        detail.contains("display has no screen buffer")
+            || detail.contains("Mach port not connected")
+    };
     match e {
-        Error::Transport { .. } if shut_down => Error::DeviceGone {
+        Error::Transport { detail } if shut_down || not_ready(&detail) => Error::DeviceGone {
             id: format!("sim:{udid}"),
         },
         other => other,
@@ -813,7 +818,7 @@ impl IosDevice {
         let shut = matches!(e, Error::Transport { .. })
             && matches!(self.host, Host::Simulator)
             && crate::simulator::shut_down(&self.udid).await;
-        gone_when_shut_down(e, shut, &self.udid)
+        gone_when_not_ready(e, shut, &self.udid)
     }
 
     fn hand_over(&self, why: &str) {
@@ -2023,18 +2028,25 @@ mod tests {
     }
 
     #[test]
-    fn a_helper_that_failed_on_a_simulator_that_is_shut_down_says_the_device_is_gone() {
-        let transport = || Error::Transport {
-            detail: "simio: the Simulator's display has no screen buffer".into(),
-        };
-        let gone = gone_when_shut_down(transport(), true, "U");
-        assert!(
-            matches!(&gone, Error::DeviceGone { id } if id == "sim:U"),
-            "{gone:?}"
-        );
-        let kept = gone_when_shut_down(transport(), false, "U");
+    fn a_helper_that_failed_on_a_simulator_that_is_not_ready_says_the_device_is_gone() {
+        let transport = |d: &str| Error::Transport { detail: d.into() };
+        for (detail, shut) in [
+            ("simio: the Simulator's display has no screen buffer", false),
+            (
+                "simio: Mach port not connected, device may not be ready yet",
+                false,
+            ),
+            ("simio: something else", true),
+        ] {
+            let gone = gone_when_not_ready(transport(detail), shut, "U");
+            assert!(
+                matches!(&gone, Error::DeviceGone { id } if id == "sim:U"),
+                "{detail}: {gone:?}"
+            );
+        }
+        let kept = gone_when_not_ready(transport("simio: something else"), false, "U");
         assert!(matches!(kept, Error::Transport { .. }), "{kept:?}");
-        let other = gone_when_shut_down(Error::Refused { detail: "x".into() }, true, "U");
+        let other = gone_when_not_ready(Error::Refused { detail: "x".into() }, true, "U");
         assert!(matches!(other, Error::Refused { .. }), "{other:?}");
     }
 
