@@ -2186,6 +2186,9 @@ async fn not_in_front(
     };
     let crashed = device.logs(&asked).await.ok().and_then(|r| r.crash);
     let but = match &crashed {
+        Some(what) if device.info().id.starts_with("sim:") => {
+            format!(", but {} crashed at start: {what}", found.name)
+        }
         Some(_) => format!(
             ", but {} crashed at start (`logs {}` prints its last lines)",
             found.name, found.id.0

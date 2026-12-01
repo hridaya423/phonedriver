@@ -4448,6 +4448,45 @@ async fn a_launch_whose_app_crashed_at_start_says_so_with_the_crash() {
     );
 }
 
+/// Seen on an iOS 26.5 Simulator: Testbed crashed at every launch, the reply waited 11 s and said "still starting, or it
+/// quit at start". macOS keeps the crash report (decision D356), and a Simulator has no `logs` to point at.
+#[tokio::test(start_paused = true)]
+async fn a_simulator_launch_whose_app_crashed_at_start_names_the_crash_and_not_a_logs_command() {
+    let (source, fake) = FakeSource::of(
+        FakeDevice::new(vec![
+            list_tree(&["Row 0"]),
+            list_tree(&["Calculator", "7", "8"]),
+        ])
+        .with_id("sim:FAKE-UDID"),
+    );
+    fake.install(&[("com.android.calculator2", "Calculator")]);
+    fake.launch(&AppId("com.launcher".into()), false)
+        .await
+        .unwrap();
+    fake.set_quits_at_launch(true);
+    fake.answer_logs(phonedriver_core::device::LogReply {
+        text: String::new(),
+        crash: Some("EXC_BREAKPOINT (SIGTRAP) in AppDelegate.start()".into()),
+    });
+    let (d, _home) = daemon(source);
+    let r = ok(
+        &d,
+        "default",
+        "act",
+        act_with(json!({"kind": "launch", "app": "Calculator"})),
+    )
+    .await;
+    let summary = r["summary"].as_str().unwrap();
+    assert!(
+        summary.contains(
+            "Calculator crashed at start: EXC_BREAKPOINT (SIGTRAP) in AppDelegate.start()"
+        ),
+        "{summary}"
+    );
+    assert!(!summary.contains("`logs"), "{summary}");
+    assert_eq!(r["crashed"]["app"], "com.android.calculator2", "{r}");
+}
+
 /// Calculator is in front when the launch looks, and 300 ms after it started the launcher is back, as Clock was on the
 /// API 37 emulator when it crashed during the launch's settle.
 async fn launch_gone_during_settle(crash: Option<&str>) -> Value {

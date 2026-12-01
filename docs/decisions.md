@@ -5517,3 +5517,19 @@ Each of these is out of the first round of scenes (D340), with what it would tak
 **Why.** A hunt on an iOS 26.5 Simulator: Ctrl-C of `wait --timeout 15000` and `--timeout 30000` left the actor in the wait, and the next call took 13.7 s and 28.9 s with no word why. Dropping an action would leave a finger down or a form half set, and the approval guard's "ask, then tap" must not be cut between the answer and the tap, so only a call that sends nothing to the device is cancelled.
 
 **Limits.** The notice names the call that ran just before, not every call in the queue. A `scroll --until`, a `launch` or a `wait human` waiting for a person is not dropped (`wait human` is a `wait`, and is). Tested on a fake device and on one iOS Simulator; Android shares the code and was not run here.
+
+## D355. A locked Simulator is opened by a swipe, as an Android phone with no PIN is (2026-12-01)
+
+**Decision.** `screen_state` reports a locked iOS Simulator as locked and not secure, so the call that follows a `press lock` swipes up from the bottom and goes on. A locked iPhone is still secure whether or not it has a passcode (D53), and its calls still answer `The device is locked. Unlock it by hand`.
+
+**Why.** On an iOS 26.5 Simulator `press lock` worked, and then every call, `press home` and `launch` among them, answered `The device is locked. Unlock it by hand; phonedriver never enters passcodes`, with the lock screen's own text `Swipe up to unlock` in the next `snapshot`. A Simulator has no passcode to enter, and one started with no window has no hand to open it. Our own `press lock` left it where nothing of ours could go on. D53 reported every locked iOS screen as secure because past an iPhone's lock screen is a passcode.
+
+**Limits.** The swipe is the Android path's (`act.rs`, 0.6 of the height up from 0.9). Its effect on the Simulator is run live and said in `progress.md`; a Simulator with a passcode set by hand would stop at the passcode screen, which is the person's.
+
+## D356. An iOS Simulator launch names the app's crash from the report macOS keeps (2026-12-01)
+
+**Decision.** `logs` on a Simulator answers a crash-only request: the newest `.ips` under `~/Library/Logs/DiagnosticReports` whose `bundleID` is the app's and that was written since the launch began, as the exception and the first frame whose image lies under `Containers/Bundle/Application` on the thread that crashed. A text `logs` request is refused as before. A `sim:` launch says `, but {app} crashed at start: {what}`; the Android line, which points at `logs`, is unchanged. The call's `crashed` field is set, so `why` names that app and shows the banner.
+
+**Why.** Testbed with `crashAtStart` set: `launch --restart` took 12 s and said `is not in front after 11 s (com.apple.springboard is): it is still starting, or it quit at start`, and `why --text` named `App: SpringBoard (com.apple.springboard)` and said no launch of SpringBoard with `--restart` was among its steps. The report was on the Mac the whole time, three of them for three launches.
+
+**Limits.** The 11 s are still waited: the reply is truer, not faster. An iPhone's crash is on the phone. A crash after the reply is not caught, as on Android (D314).
