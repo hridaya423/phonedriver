@@ -286,13 +286,11 @@ impl Actor {
             && let Ok(state) = self.device()?.screen_state().await
             && (!state.on || state.locked)
         {
-            return Err(self.refusal(
-                if state.on {
-                    "the screen locked during the search".to_string()
-                } else {
-                    "the screen turned off during the search".to_string()
-                },
-            ));
+            return Err(self.refusal(if state.on {
+                "the screen locked during the search".to_string()
+            } else {
+                "the screen turned off during the search".to_string()
+            }));
         }
         let mut result = acted?;
         if let Some(taping) = &mut self.recording {

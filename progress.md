@@ -6951,3 +6951,11 @@ Binary: a debug build of 038612bf from the Mac mini on the MacBook; testbeds nat
 - **Left as found.** Both emulators: testbed apps force-stopped, home, no forward or reverse, agent jar `fc541242` removed, daemon stopped by path, locks released. emulator-5562's system server restarted once under load (watchdog in its log, saved by `pdv2 emu restart`).
 
 - Merge evidence, 2026-12-01 20:10 UTC: `v4/hunt-android` 6c713dc3 (the `where` refusal names its real cause; a scene bound to a device that is not connected says to bind it with `as`) into `v0.2.0`. The staged tree equals the agent tip, whose win-pc whole run passed (290, 1100, 145, 17, 325, 7, 26, 33; 0 failed; clippy clean); Mac mini run `a3`: 1123, 298, 254 and 6 passed, 0 failed, clippy clean.
+
+## 2026-12-01: `guard2` part 1 (a touch lands on the screen it was aimed at; D362)
+
+- **Code**: `core/src/taken.rs`, `cli/src/daemon/actor/aim.rs`, calls in `approval.rs`/`act.rs`/`observe.rs`/`ops.rs`, hints in `core/src/error.rs`. Tests `crates/cli/tests/aimed.rs` (10) and `taken::` (12).
+- **Red then green** (win-pc): check switched off, `--test all aimed::` 7 failed 3 passed; on: 10 passed. Whole run before the last merge: 1,095 passed, 0 failed but the new point-tap test, which then passed.
+- **Live** (emulator-5558 and emulator-5554, API 37, 6 GB; airplane mode on 5558 turned off for the sitting and back on at its end): see D362 Evidence for each count; the call was never answered or declined (`mCallState=1` after each case).
+- **Not done**: the Honor X8 counts, D361 (the half sheet), event lateness in milliseconds, `wait` naming a crashed app.
+
