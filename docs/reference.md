@@ -1220,7 +1220,13 @@ $ sed 's/^{/{"as":"bob",/' bob.steps > b.steps
 $ cat a.steps b.steps > chat.steps   # then move each line to where it happens
 ```
 
-Every guard holds on each phone: the approval guard asks per tap, a secret is read from the environment as `replay` reads it, and the app scope and the device list hold per device. When the scene ends, each phone is left as a one-device replay leaves it, held by the session until it has been idle 30 s, and `phonedriver release` lets go of both. Scenes run from the command line only: MCP `replay`, `expose`, `launch --path` and `dev` refuse one, and `save` does not write one under `paths/`. Steps on two phones at the same moment are not in it. Decisions D340 to D342.
+Every guard holds on each phone: the approval guard asks per tap, a secret is read from the environment as `replay` reads it, and the app scope and the device list hold per device. When the scene ends, each phone is left as a one-device replay leaves it, held by the session until it has been idle 30 s, and `phonedriver release` lets go of both. Through MCP, `replay` takes `as`, an object from each name to a device, and with `save: true` it writes the scene; the argument is left out of the tool list an agent re-reads every turn, so `SKILL.md` names it and each refusal repeats it:
+
+```json
+{"file": "chat.steps", "as": {"alice": "emulator-5554", "bob": "emulator-5558"}}
+```
+
+Every refusal of the command line holds, in tool words (`` `replay` with `file` chat.steps, `as` {…} and `from` 5 `` in place of the command). A scene is also refused when `device` is given with `as`, and by a server scoped to one device with `--device` or `PHONEDRIVER_DEVICE`, since its second device would be outside that scope. A held tap (the guard) stops the scene as it stops a replay; do the step with `tap`, which asks, then replay with `from`. The `expose`, `launch --path` and `dev` commands refuse a scene, and `save` does not write one under `paths/`. Steps on two phones at the same moment are not in it. Decisions D340 to D342, D345.
 
 ### Teaching a run by hand
 

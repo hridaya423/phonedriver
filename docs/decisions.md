@@ -5517,3 +5517,32 @@ Each of these is out of the first round of scenes (D340), with what it would tak
 **Why.** A hunt on an iOS 26.5 Simulator: Ctrl-C of `wait --timeout 15000` and `--timeout 30000` left the actor in the wait, and the next call took 13.7 s and 28.9 s with no word why. Dropping an action would leave a finger down or a form half set, and the approval guard's "ask, then tap" must not be cut between the answer and the tap, so only a call that sends nothing to the device is cancelled.
 
 **Limits.** The notice names the call that ran just before, not every call in the queue. A `scroll --until`, a `launch` or a `wait human` waiting for a person is not dropped (`wait human` is a `wait`, and is). Tested on a fake device and on one iOS Simulator; Android shares the code and was not run here.
+
+- **MCP**: built in D345. A scene as an `expose` tool, whose devices would come from the server's environment, is still not built.
+
+## D345. A scene through MCP: `replay` takes `as`, hidden from the tool list (2026-12-01)
+
+**Question.** D340 left a scene to the command line, so an agent could not run one. What is the smallest MCP surface, given a tool list that has a ceiling of 7,410 characters and sits at 7,409?
+
+**Choice.** `replay` takes `as`, an object from a person's name to a device (`{"alice": "emulator-5554", "bob": "emulator-5558"}`). It is in `lean`'s hidden list beside `from`, `screens` and `any_build`, so the list an agent re-reads every turn is the same to the character (the budget test, untouched, passes), and the argument is named in one sentence of `SKILL.md` and in every refusal a scene makes. With `save: true`, `as` is `save --as`: the steps of each device since its last save, written as one scene in the order they were done (D341). That was small, because `Verb::Save` already took people.
+
+**The refusals hold, with the same words.** `replay` sends the verb the command line sends, so each refusal of D340 before step 1 is made by the same code. What changes is the vocabulary: a message or hint that names a `phonedriver replay … --as … --from N` command reads as the tool call (`` `replay` with `file` chat.steps, `as` {"alice":"…","bob":"…"} and `from` 5 ``), and `--as` reads `as` (`for_mcp`, applied to a message only when it holds `--as`). A scene is also refused at the tool, before any call to the daemon, when `device` is given with `as` ("leave out `device`") and when the server is scoped to one device by `--device` or `PHONEDRIVER_DEVICE` ("this server is scoped to <id> … a scene drives several devices"): a scene's second device would be outside the scope the person set, and a scene never reads `PHONEDRIVER_DEVICE` for its own devices (D340).
+
+**Every guard on every phone, through MCP.** The approval guard holds a tap on whichever phone its step names: a replay, one phone or two, is not asked through the client's elicitation (a held step stops it, naming the person, the step and the phone, and the agent does the step with `tap`, which asks, then replays with `from`); nothing is tapped on the held phone and nothing after it. A secret is read from the MCP server's own environment where a replay reads it, a missing one stops the scene before step 1, and the value is in no reply and no file under the home (`scenes_mcp::a_secret_is_read_from_the_servers_environment_and_reaches_no_reply_or_file`). The daemon's device list and app scope apply to each binding, as each step's call names its device (`scenes_mcp::the_device_list_and_the_app_scope_hold_for_each_binding`).
+
+**Evidence.** `--test all scenes_mcp::` on win-pc, the real `phonedriver mcp` over stdio against two fake phones: 9 tests. Red on the code before: 8 of 9 failed (`as` was an unknown argument; the ninth, that the tool list does not show `as`, passed vacuously). Green after: 9 of 9, with `scenes::` 9 of 9, the tool-list budget test and `hints_name_tools_and_arguments` unchanged and passing.
+
+**Limits.** Experimental. A replay does not ask the person through the client for a held tap; it stops, as a one-device replay does. A server pinned to a device cannot run a scene at all. A scene as an `expose` tool is not built.
+
+## D346. A scene through MCP, shown live on two emulators, saved and replayed by an agent's own tool calls (2026-12-01)
+
+**What was run.** The real `phonedriver mcp` over stdio, driven by a small client, against two API 37 emulators on win-pc (6 GB each, at rest 0 % iowait, load 0.0 and 0.6 at the start; the testbed's peer tab, build `3729b4b5…`, joined with `adb reverse` on the sender and `adb forward` on the receiver, as in D340). One session recorded the scene by tool calls (`launch` with `restart`, `launch` with a `url`, `type`, `tap`, `wait`, each with `device`), then `replay` with `save: true` and `as` wrote the 7 steps in the order they were done (D345); `{{run}}` was put by hand after the typed and the waited text, as in D340.
+
+**Five of five.** Each `replay` with `as` was a new server and a new session. Every one answered `replayed 7 steps on 2 devices in 13.7 to 15.6 s, 1 typed text verified`, and for each run id (`49f51e92 dca049f4 70a68f92 cc0f4d0f 531e9713`) the sender's log held one `peer_sent` and the receiver's own log one `peer_got` with `see you at 6 <id>`. Guest loads at each start: 1.9 to 7.8 (alice) and 4.3 to 4.9 (bob), under the 10 a count needs.
+
+**One failing scene.** Bob's waited text changed to `see you at 7 {{run}}` (5 s): `step 7 of 7 (bob: wait "see you at 7 4720b748") failed on android:emulator-5562: timed out after 5018 ms waiting for "see you at 7 4720b748" to appear`, the six steps that ran, bob's screen, and `hint: Do step 7 yourself as bob on android:emulator-5562; it is the last one.` A scene file replayed with no `as` was refused before step 1 with `` run it with `replay` with `file … and `as` {"alice":"<device>","bob":"<device>"} ``.
+
+**A replay through MCP takes about twice as long as the command line's** (14 s against 6.3 s in D340). Each call here started a server and a daemon connection and took each phone's lease; the steps were the same and no timing was taken, so it is not a measurement of MCP.
+
+**Left as found.** Both guests' earlier testbeds put back (`a9faab7c…`, `510b5b8b…`), no forward or reverse, agent jar removed, daemon stopped, both locks released.
+

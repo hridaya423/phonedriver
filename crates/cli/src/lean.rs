@@ -32,7 +32,7 @@ const HIDDEN: &[(&str, &[&str])] = &[
     ("logs", &["head", "since", "net", "failed"]),
     (
         "replay",
-        &["screens", "from", "any_build", "expect", "keep"],
+        &["screens", "from", "any_build", "expect", "keep", "as"],
     ),
     ("screenshot", &["within", "unlabeled", "unexplained"]),
     ("files", &["list", "to"]),
