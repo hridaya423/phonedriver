@@ -119,7 +119,9 @@ final class TextInput {
         AccessibilityNodeInfo focus = Accessibility.focusedInput();
         AccessibilityNodeInfo n = focus == null ? null : focus.isEditable() ? focus : focusedEditableIn(focus);
         int enter = AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.getId();
-        if (n == null || !offers(n, enter)) {
+        // On a multi-line TextView the action sends Enter flagged as an editor action, which TextView takes without
+        // writing a newline (measured on API 37, decision D319).
+        if (n == null || n.isMultiLine() || !offers(n, enter)) {
             return false;
         }
         n.performAction(enter);
