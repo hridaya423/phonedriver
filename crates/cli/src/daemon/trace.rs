@@ -249,6 +249,13 @@ pub(super) fn sanitize(method: &str, params: &Value, full: bool) -> Value {
                 p["command"] = length("secret_len", &s);
             }
         }
+        "camera" => {
+            for key in ["qr", "image_b64"] {
+                if let Some(s) = p.get(key).cloned() {
+                    p[key] = length("text_len", &s);
+                }
+            }
+        }
         "clipboard" => {
             if let Some(s) = p.get("set").cloned() {
                 p["set"] = length("text_len", &s);

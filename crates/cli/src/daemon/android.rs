@@ -241,11 +241,23 @@ impl AdbSource {
         })?;
         let port = free_port(&self.devices().await?)
             .ok_or_else(|| refused("no emulator port is free (5554 to 5584)".into()))?;
+        let serial = format!("emulator-{port}");
+        let home = super::socket::home();
+        let feed = crate::camera::feed(&home, &serial);
+        std::fs::create_dir_all(feed.parent().unwrap_or(&home))
+            .and_then(|()| std::fs::write(&feed, crate::camera::blank()))
+            .map_err(|e| refused(format!("cannot write {}: {e}", feed.display())))?;
         let log = std::env::temp_dir().join(format!("phonedriver-emulator-{port}.log"));
         let out = std::fs::File::create(&log)
             .map_err(|e| refused(format!("cannot write {}: {e}", log.display())))?;
         let mut cmd = std::process::Command::new(&emulator);
         cmd.args(["-avd", name, "-port", &port.to_string()])
+            .args(["-camera-back", &format!("imagefile:{}", feed.display())])
+            .args(
+                std::env::var("PHONEDRIVER_EMULATOR_ARGS")
+                    .unwrap_or_default()
+                    .split_whitespace(),
+            )
             .stdin(std::process::Stdio::null())
             .stderr(out.try_clone().map_err(|e| refused(e.to_string()))?)
             .stdout(out);
@@ -256,7 +268,6 @@ impl AdbSource {
         let mut child = cmd
             .spawn()
             .map_err(|e| refused(format!("cannot run {}: {e}", emulator.display())))?;
-        let serial = format!("emulator-{port}");
         loop {
             if let Ok(Some(status)) = child.try_wait() {
                 let said = std::fs::read_to_string(&log).unwrap_or_default();
@@ -276,6 +287,16 @@ impl AdbSource {
                 && let Ok(done) = self.adb.shell(&serial, "getprop sys.boot_completed").await
                 && done.stdout_text().trim() == "1"
             {
+                if let Ok(boot) = self
+                    .adb
+                    .shell(&serial, "cat /proc/sys/kernel/random/boot_id")
+                    .await
+                {
+                    let _ = std::fs::write(
+                        crate::camera::marker(&home, &serial),
+                        boot.stdout_text().trim(),
+                    );
+                }
                 return Ok(serial);
             }
             tokio::time::sleep(std::time::Duration::from_secs(1)).await;

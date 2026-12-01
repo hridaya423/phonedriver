@@ -747,6 +747,17 @@ pub struct SettingParams {
     pub expect_change_ms: Option<u64>,
 }
 
+/// What an emulator's camera shows (decision D480): `qr` text drawn as a QR code, `image_b64` a PNG, or `clear` for
+/// nothing. `from` is the device whose screenshot `image_b64` is, kept in the saved step so a scene can name it.
+#[derive(Debug, Default, Deserialize)]
+pub struct CameraParams {
+    pub qr: Option<String>,
+    pub image_b64: Option<String>,
+    #[serde(default)]
+    pub clear: bool,
+    pub from: Option<String>,
+}
+
 /// One file to or from the device, or what is there (`docs/protocol.md`, `files`): `push` names a file in `folder`,
 /// `pull` a path under the device's Download, Pictures or DCIM, `list` one of those folders or a folder under one,
 /// and a call with none of them lists all three. `folder` is the one folder the person allowed, from the client's

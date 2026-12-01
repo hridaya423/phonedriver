@@ -63,6 +63,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
         setContentView(root);
         notifyFrom(getIntent());
+        Qr.fromIntent(getIntent());
         touches = touchesFrom(getIntent());
         select(tabFrom(getIntent()), rowFrom(getIntent()));
     }
@@ -106,6 +107,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         notifyFrom(intent);
+        Qr.fromIntent(intent);
         touches = touchesFrom(intent);
         select(tabFrom(intent), rowFrom(intent));
     }
@@ -223,6 +225,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             case "skeleton": screen = Ambient.skeleton(this); break;
             case "sheets": screen = Ambient.sheets(this); break;
             case "net": screen = Net.screen(this); break;
+            case "qr": screen = Qr.screen(this); break;
+            case "scan": screen = Scan.screen(this); break;
             case "peer": screen = Peer.screen(this); break;
             case "nochange": screen = NoChange.screen(this); break;
             case "compose": screen = ComposeScreen.create(this); break;

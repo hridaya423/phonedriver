@@ -243,6 +243,7 @@ pub fn on_a_device(method: &str) -> bool {
             | "journal"
             | "build"
             | "files"
+            | "camera"
             | "resume"
     )
 }

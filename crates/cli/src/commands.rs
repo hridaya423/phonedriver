@@ -145,6 +145,7 @@ const UNUSED_GLOBALS: &[(&str, &[&str])] = &[
     ("where", &["no_settle", "timeout", "expect_change"]),
     ("clipboard", &["no_settle", "timeout", "expect_change"]),
     ("files", &["no_settle", "timeout", "expect_change"]),
+    ("camera", &["no_settle", "timeout", "expect_change"]),
     ("release", &["no_settle", "timeout", "expect_change"]),
     (
         "resume",
@@ -720,6 +721,20 @@ pub(crate) enum Verb {
         /// With `--net`, only the requests that failed.
         #[arg(long, requires = "net")]
         failed: bool,
+    },
+    /// Put a picture in front of an Android emulator's camera (an emulator `phonedriver boot` started): `camera show
+    /// qr:phonedriver://login/ab12` a QR code, `camera show shot.png` a PNG, `camera show --from <device>` what
+    /// another device's screen shows now, and `camera clear` nothing. An app sees it the next time it opens the
+    /// camera. A phone, the iOS Simulator and an iPhone have no camera phonedriver can feed.
+    Camera {
+        /// `show` or `clear`.
+        #[arg(value_parser = ["show", "clear"])]
+        action: String,
+        /// For `show`: a PNG file, or `qr:` and the text to draw as a QR code.
+        what: Option<String>,
+        /// For `show`: use a screenshot of this device (an id or a name), not a file.
+        #[arg(long)]
+        from: Option<String>,
     },
     /// Print the device's networks: which are up and by what (Wi-Fi, cellular, VPN), the default one, the app and
     /// user ids a VPN carries, DNS, and always-on VPN state (Android).
@@ -1910,6 +1925,33 @@ async fn execute_verb(
                 return Ok(r.to_string());
             }
             Ok(show_network(&r))
+        }
+        Verb::Camera { action, what, from } => {
+            let params = match (action.as_str(), what, from) {
+                ("clear", None, None) => json!({"clear": true}),
+                ("show", Some(what), None) => match what.strip_prefix("qr:") {
+                    Some(text) => json!({"qr": text}),
+                    None => {
+                        let bytes = std::fs::read(&what)
+                            .map_err(|e| Failure::Local(format!("cannot read {what}: {e}")))?;
+                        json!({"image_b64": base64::engine::general_purpose::STANDARD.encode(bytes)})
+                    }
+                },
+                ("show", None, Some(from)) => {
+                    let image = screen_of(client, json!(from)).await?;
+                    json!({"image_b64": image, "from": from})
+                }
+                _ => {
+                    return Err(Failure::Local(
+                        "camera takes `show` and a PNG file, `qr:TEXT` or `--from <device>`, or `clear`".into(),
+                    ));
+                }
+            };
+            let r = client.call("camera", with(params)).await?;
+            if g.json {
+                return Ok(r.to_string());
+            }
+            Ok(format!("ok {}", r["summary"].as_str().unwrap_or_default()))
         }
         Verb::Notifications { app, limit } => {
             let r = client
@@ -3366,6 +3408,17 @@ fn touched_next(step: Option<&Value>) -> Option<Value> {
     Some(next)
 }
 
+/// A screenshot of `device`, as base64 of a PNG.
+async fn screen_of(client: &mut Client, device: Value) -> Result<String, Failure> {
+    let r = client
+        .call("screenshot", json!({"inline": true, "device": device}))
+        .await?;
+    r["data_b64"]
+        .as_str()
+        .map(str::to_string)
+        .ok_or_else(|| Failure::Local("the daemon sent no picture of that screen".into()))
+}
+
 fn own_params(params: &Value) -> Value {
     let mut params = params.clone();
     if let Some(fields) = params.as_object_mut() {
@@ -3472,6 +3525,7 @@ async fn save_scene(
     }
     let counts: Vec<(String, usize)> = kept.iter().map(|(n, s, _)| (n.clone(), s.len())).collect();
     let mut steps = crate::scene::merged(kept);
+    crate::scene::name_screens(&mut steps, &cast);
     name_secrets(&mut steps);
     let held = client.call("expect", json!({})).await?;
     keep_orders(&mut steps, &held["orders"], &g.expect).map_err(Failure::Local)?;
@@ -3874,6 +3928,15 @@ impl Replay {
                 }
             }
             "shell" => format!("shell {}", params["command"].as_str().unwrap_or_default()),
+            "camera" => match (
+                params["qr"].as_str(),
+                params["from"].as_str().or(params["from_device"].as_str()),
+            ) {
+                (Some(text), _) => format!("camera show qr:{text}"),
+                (None, Some(from)) => format!("camera shows the screen of {from}"),
+                _ if params["clear"] == true => "camera clear".into(),
+                _ => "camera show".into(),
+            },
             method => format!("{method} {params}"),
         }
     }
@@ -4094,6 +4157,30 @@ impl Replay {
                 }
                 (None, Some(method @ ("wait" | "check" | "shell" | "setting" | "app"))) => {
                     client.call(method, with(own_params(&step["params"]))).await
+                }
+                (None, Some("camera")) => {
+                    let mut params = own_params(&step["params"]);
+                    let from = params
+                        .as_object_mut()
+                        .and_then(|p| p.remove("from"))
+                        .and_then(|f| f.as_str().map(str::to_string));
+                    match (from, &cast) {
+                        (Some(name), Some(c)) if !c.has(&name) => Err(refused(&format!(
+                            "this step shows {name}'s screen, and {name} is not in this scene"
+                        ))),
+                        (Some(name), cast) => {
+                            let device = cast.as_ref().map_or_else(|| json!(name), |c| c.of(&name));
+                            match screen_of(client, device).await {
+                                Ok(image) => {
+                                    params["image_b64"] = json!(image);
+                                    params["from"] = json!(name);
+                                    client.call("camera", with(params)).await
+                                }
+                                Err(e) => Err(e),
+                            }
+                        }
+                        (None, _) => client.call("camera", with(params)).await,
+                    }
                 }
                 (None, Some("files")) => {
                     let mut params = own_params(&step["params"]);

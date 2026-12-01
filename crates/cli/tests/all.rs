@@ -6,6 +6,8 @@ mod adb_source;
 mod ambient;
 #[path = "app_scope.rs"]
 mod app_scope;
+#[path = "camera.rs"]
+mod camera;
 #[path = "checkpoint.rs"]
 mod checkpoint;
 #[path = "cli.rs"]
