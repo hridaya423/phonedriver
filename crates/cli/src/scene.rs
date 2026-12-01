@@ -143,6 +143,14 @@ pub(crate) async fn bind(
             Ok(mut r) => r["device"].take(),
             Err(Failure::Rpc(mut e)) => {
                 e.message = format!("--as {name}={given}: {}", e.message);
+                if let Some(hint) = e.data["hint"].as_str()
+                    && let Some((_, ids)) = hint.split_once(" to one of: ")
+                    && hint.starts_with("Pass `--device <id>`")
+                {
+                    e.data["hint"] = json!(format!(
+                        "Give {name} one of the connected devices instead: {ids}"
+                    ));
+                }
                 return Err(Failure::Rpc(e));
             }
             Err(other) => return Err(other),
