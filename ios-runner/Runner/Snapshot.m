@@ -127,7 +127,8 @@ static void PUFlatten(id<XCElementSnapshot> s, NSInteger parent, NSInteger level
     if (hint) n[@"hint"] = hint;
 
     NSMutableString *flags = [NSMutableString string];
-    if (!CGRectIsEmpty(CGRectIntersection(f, screen))) [flags appendString:@"vV"];
+    BOOL unplaced = f.origin.x == 0 && f.origin.y == 0 && f.size.width < screen.size.width * 0.9;
+    if (!unplaced && !CGRectIsEmpty(CGRectIntersection(f, screen))) [flags appendString:@"vV"];
     if (s.enabled) [flags appendString:@"e"];
     if (s.selected) [flags appendString:@"s"];
     if (s.hasKeyboardFocus || s.hasFocus) [flags appendString:@"F"];

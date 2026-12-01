@@ -505,6 +505,9 @@ pub(super) fn picker_rows(now: &Rendered) -> Vec<Rect> {
 /// The date the wheels inside `scope` show as `2026-01-15`, when one wheel names a month, one shows a year and one a
 /// day: a date picker with wheels inline in a form has no value of its own to read.
 pub(super) fn wheels_show(now: &Rendered, scope: Rect, names: &CalendarNames) -> Option<String> {
+    if let Some(time) = time_wheels_show(now, scope, names) {
+        return Some(time);
+    }
     let (mut year, mut month, mut day) = (None, None, None);
     for wheel in wheels(now, Some(scope)) {
         if !inside(&scope, wheel.bounds.center()) {
@@ -526,6 +529,43 @@ pub(super) fn wheels_show(now: &Rendered, scope: Rect, names: &CalendarNames) ->
         }
     }
     Some(format!("{:04}-{:02}-{:02}", year?, month?, day?))
+}
+
+/// An hour wheel then a minute wheel (and the half of the day's), each showing a number, read as `HH:MM`.
+fn time_wheels_show(now: &Rendered, scope: Rect, names: &CalendarNames) -> Option<String> {
+    let wheels = wheels(now, Some(scope));
+    if !(2..=3).contains(&wheels.len()) || wheels.iter().any(|w| !inside(&scope, w.bounds.center()))
+    {
+        return None;
+    }
+    let value = |w: &Element| w.value.clone().unwrap_or_default();
+    let named = |text: &str| {
+        names
+            .months
+            .iter()
+            .any(|forms| forms.iter().any(|f| fold(f) == fold(text)))
+    };
+    if wheels.iter().any(|w| named(&value(w))) {
+        return None;
+    }
+    let one = |w: &Element| match numbers(&value(w)).as_slice() {
+        [(n, 1 | 2)] => Some(*n),
+        _ => None,
+    };
+    let (hour, minute) = (one(wheels[0])?, one(wheels[1])?);
+    if minute > 59 {
+        return None;
+    }
+    let hour24 = match wheels.get(2) {
+        Some(w) => {
+            let pm = fold(&value(w))
+                .split_whitespace()
+                .find_map(|x| names.half_named(x))?;
+            hour % 12 + if pm { 12 } else { 0 }
+        }
+        None => hour,
+    };
+    (hour24 < 24).then(|| format!("{hour24:02}:{minute:02}"))
 }
 
 fn fields(now: &Rendered) -> Vec<&Element> {

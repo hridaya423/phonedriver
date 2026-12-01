@@ -120,9 +120,13 @@ const PAGE_ZOOMED: f32 = 1.3;
 /// How many text fields a `not_focused` error names.
 const NOT_FOCUSED_FIELDS: usize = 5;
 
-/// A `no_app` error lists every installed app when there are at most this many (a Simulator has about 25), so the
-/// agent need not call `apps` next.
+/// A `no_app` error lists every installed app when there are at most this many, so the agent need not call `apps`
+/// next.
 const NO_APP_LIST: usize = 40;
+
+/// How many of them it names, the apps the person installed before the system's: a Simulator has about 40, and the
+/// system posters in it are no use to an agent that asked for a missing app.
+const NO_APP_SHOWN: usize = 12;
 
 /// How many drags `type` makes to bring back a field the keyboard pushed out of its list.
 const BRING_BACK_DRAGS: u32 = 4;
@@ -240,6 +244,26 @@ pub enum Call {
     Resume,
 }
 
+impl Call {
+    fn name(&self) -> &'static str {
+        match self {
+            Call::Wait(_) => "wait",
+            Call::Act(_) => "action",
+            Call::Batch(_) => "batch",
+            Call::Snapshot(_) => "snapshot",
+            _ => "call",
+        }
+    }
+
+    /// A call that only watches: nothing of it has reached the device, so it ends when its client goes away (D354).
+    fn only_watches(&self) -> bool {
+        matches!(self, Call::Wait(_))
+    }
+}
+
+/// A call that waited this long behind another says so (D354).
+const QUEUE_NOTICE: Duration = Duration::from_secs(2);
+
 /// Where an action's time went, in call order: `(phase, ms)`. In microseconds; written into the trace line as milliseconds.
 pub type Phases = Vec<(&'static str, u32)>;
 
@@ -259,6 +283,7 @@ pub struct Job {
     /// Where the progress lines of this call go: the connection that sent it.
     pub tell: Option<crate::daemon::progress::Sink>,
     pub reply: oneshot::Sender<Answer>,
+    pub queued: Instant,
 }
 
 /// Who holds the device, read without waiting for the call the actor is in. Seen 2026-11-20 on an iPhone on
@@ -298,6 +323,7 @@ pub fn spawn(
     let why = Arc::<super::why::Ring>::default();
     tokio::spawn(super::why::keep_video(why.clone(), seen.clone()));
     let actor = Actor {
+        previous: "call",
         id,
         held,
         source,
@@ -486,6 +512,7 @@ const GUARD_VIEW_REUSE: Duration = Duration::from_secs(1);
 
 struct Actor {
     id: String,
+    previous: &'static str,
     held: watch::Sender<Held>,
     source: Arc<dyn DeviceSource>,
     home: PathBuf,
@@ -658,20 +685,52 @@ impl Actor {
                     let Some(job) = job else { break };
                     let teaches = matches!(&job.call, Call::Teach(p) if !p.stop);
                     let tell = job.tell.clone();
-                    let result = crate::daemon::progress::told(
-                        job.tell,
-                        self.handle(job.session, job.terminal, job.share, job.display, job.call),
-                    )
-                    .await;
+                    let name = job.call.name();
+                    let watches = job.call.only_watches();
+                    let waited = job.queued.elapsed();
+                    let behind = self.previous;
+                    let mut reply = job.reply;
+                    let work = crate::daemon::progress::told(job.tell, async {
+                        if waited >= QUEUE_NOTICE {
+                            crate::daemon::progress::say(format!(
+                                "this {name} waited {:.1} s for the {behind} before it on this device to end",
+                                waited.as_secs_f32()
+                            ));
+                        }
+                        self.handle(job.session, job.terminal, job.share, job.display, job.call).await
+                    });
+                    let result = if watches {
+                        tokio::select! {
+                            result = work => result,
+                            () = reply.closed() => Err(Error::Refused {
+                                detail: "the client went away, so the wait ended".into(),
+                            }),
+                        }
+                    } else {
+                        work.await
+                    };
+                    self.previous = name;
+                    let result = match result {
+                        Ok(mut done) if waited >= QUEUE_NOTICE => {
+                            if let Some(Value::String(summary)) = done.get_mut("summary") {
+                                summary.push_str(&format!(
+                                    " · waited {:.1} s for the {behind} before it on this device",
+                                    waited.as_secs_f32()
+                                ));
+                            }
+                            Ok(done)
+                        }
+                        other => other,
+                    };
                     let phases = std::mem::take(&mut self.phases);
                     let settles = std::mem::take(&mut self.settles);
                     match self.teaching.as_mut().filter(|t| teaches && result.is_ok() && t.reply.is_none()) {
                         Some(t) => {
-                            t.reply = Some(job.reply);
+                            t.reply = Some(reply);
                             t.tell = tell;
                         }
                         None => {
-                            let _ = job.reply.send((result, phases, settles));
+                            let _ = reply.send((result, phases, settles));
                         }
                     }
                 }
@@ -1809,12 +1868,22 @@ fn find_app<'a>(installed: &'a [App], query: &str) -> Result<&'a App, Error> {
         .filter(|(d, _)| *d <= SUGGEST_WITHIN)
         .collect();
     close.sort_by(|a, b| a.0.total_cmp(&b.0));
-    let mut installed: Vec<String> = if close.is_empty() && installed.len() <= NO_APP_LIST {
-        installed.iter().map(|a| a.name.clone()).collect()
+    let installed: Vec<String> = if close.is_empty() && installed.len() <= NO_APP_LIST {
+        let mut all: Vec<&App> = installed.iter().collect();
+        all.sort_by_key(|a| (a.system, a.name.to_lowercase()));
+        let more = all.len().saturating_sub(NO_APP_SHOWN);
+        let mut names: Vec<String> = all
+            .into_iter()
+            .take(NO_APP_SHOWN)
+            .map(|a| a.name.clone())
+            .collect();
+        if more > 0 {
+            names.push(format!("and {more} more (`phonedriver apps` lists them)"));
+        }
+        names
     } else {
         Vec::new()
     };
-    installed.sort_by_key(|n| n.to_lowercase());
     Err(Error::NoApp {
         query: query.to_string(),
         similar: close
@@ -2098,6 +2167,30 @@ mod tests {
         let form = screen("Email", "", &[]);
         let filled = screen("Email", "a@b.c", &[]);
         assert!(!search_unanswered(Some(&form), &filled, field(&filled)));
+    }
+
+    #[test]
+    fn a_missing_app_is_answered_with_the_persons_apps_first_and_not_the_whole_system() {
+        let mut installed = apps(&[("Testbed", "dev.example.testbed")]);
+        for i in 0..30 {
+            installed.push(App {
+                id: AppId(format!("com.apple.poster{i}")),
+                name: format!("Poster {i:02}"),
+                system: true,
+            });
+        }
+        let Err(Error::NoApp {
+            installed: shown, ..
+        }) = find_app(&installed, "Nonexistent")
+        else {
+            panic!("found");
+        };
+        assert_eq!(shown[0], "Testbed", "{shown:?}");
+        assert_eq!(shown.len(), NO_APP_SHOWN + 1, "{shown:?}");
+        assert!(
+            shown.last().unwrap().starts_with("and 19 more"),
+            "{shown:?}"
+        );
     }
 
     #[test]

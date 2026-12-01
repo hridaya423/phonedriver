@@ -1796,6 +1796,23 @@ async fn the_reply_after_wheels_shows_where_they_stopped_and_not_a_row_they_pass
 }
 
 #[tokio::test]
+async fn a_set_of_time_wheels_that_already_show_the_time_sends_nothing_and_says_so() {
+    let mut phone = Phone::new(english_names(), false);
+    phone.time = (19, 45);
+    let rig = picker(phone);
+    let set =
+        json!({"kind": "set", "fields": [{"field": {"text": "Time wheel"}, "value": "19:45"}]});
+    rig.taps.lock().unwrap().clear();
+    let r = rig
+        .daemon
+        .call("s", "act", json!({"action": set}))
+        .await
+        .unwrap();
+    assert!(r["summary"].as_str().unwrap().contains("1 already"), "{r}");
+    assert!(rig.taps().is_empty(), "{:?}", rig.taps());
+}
+
+#[tokio::test]
 async fn a_wheel_further_than_a_tap_reaches_is_dragged_there_and_the_rest_tapped() {
     let rig = picker(Phone::new(english_names(), false));
     let r = rig.select("Time wheel", "20:59").await.unwrap();
