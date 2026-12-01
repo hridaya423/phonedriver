@@ -3884,7 +3884,8 @@ impl Replay {
                 Ok(r)
                     if step["changed"] == true
                         && r["changed"] == false
-                        && step["params"]["action"]["kind"] != "set" =>
+                        && step["params"]["action"]["kind"] != "set"
+                        && step["params"]["action"]["until"].is_null() =>
                 {
                     Err(refused(
                         "it changed nothing this time; when it was saved it changed the screen",

@@ -2315,3 +2315,36 @@ async fn a_typed_input_leaves_the_fields_id_in_place() {
     assert!(replayed, "the field found by its id: {shown}");
     assert!(shown.contains("typed into @e"), "{shown}");
 }
+
+/// Decision D324: a saved `scroll until "Row {{row}}"` moved the list when it was saved, so it is marked as having
+/// changed the screen. Called for a row already on screen, the scroll answers "already on screen" without a gesture,
+/// and that met what the step asks; it is not a step that changed nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_scroll_until_an_input_already_on_screen_has_done_what_it_was_saved_for() {
+    let fake = Arc::new(
+        FakeDevice::new(vec![list_rows(|_| None, None); 40]).lacking(Capabilities::FRAMES),
+    );
+    let (home, socket) = served(fake.clone()).await;
+    let file = home.path().join("open_row.steps");
+    std::fs::write(
+        &file,
+        concat!(
+            r#"{"method":"act","params":{"action":{"kind":"tap","target":{"text":"Row 41","role":null},"count":null,"long":null}},"summary":"tapped @e1 \"Row 41\"","changed":false,"on":{"app":"com.example","over":false}}"#,
+            "\n",
+            r#"{"changed":true,"method":"act","on":{"app":"com.example","over":false},"params":{"action":{"direction":"down","in":null,"kind":"scroll","max":null,"until":{"role":null,"text":"Row {{row:60}}"}}},"summary":"scrolled down 4 times to @e83 \"Row 60\""}"#,
+            "\n",
+            r#"{"method":"act","params":{"action":{"kind":"tap","target":{"text":"Row {{row:60}}","role":null},"count":null,"long":null}},"summary":"tapped @e1 \"Row 60\"","changed":false,"on":{"app":"com.example","over":false}}"#,
+            "\n",
+        ),
+    )
+    .unwrap();
+    let (replayed, shown) = run(
+        &home,
+        &socket,
+        &["replay", file.to_str().unwrap(), "--var", "row=45"],
+    )
+    .await;
+    assert!(replayed, "{shown}");
+    assert!(shown.contains("2. already on screen, no scroll"), "{shown}");
+    assert_eq!(tapped_row(&fake), Some(45), "{shown}");
+}
