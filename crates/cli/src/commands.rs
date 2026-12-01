@@ -2061,7 +2061,9 @@ async fn execute_verb(
                 .map(|a| a.iter().filter_map(Value::as_str).collect())
                 .unwrap_or_default();
             Ok(if lines.is_empty() {
-                format!("no match on this screen; to look further, scroll with until: {text:?}")
+                format!(
+                    "no match on this screen\nhint: `phonedriver scroll down --until {text:?}` looks further down the list"
+                )
             } else {
                 lines.join("\n")
             })
@@ -4973,7 +4975,8 @@ fn show_orders(reply: &Value, cleared: bool, set: bool) -> String {
     }
 }
 
-/// ` · animating: @e12` for what kept moving by itself while the action settled, or nothing (D154).
+/// ` · animating: @e12` for what kept moving by itself while the action settled, or nothing (D154). A region no
+/// element holds is `the 281x216 region at 17,706`: size, then where its corner is.
 fn animating_words(animating: &[crate::wire::Animating]) -> String {
     if animating.is_empty() {
         return String::new();
@@ -4983,11 +4986,11 @@ fn animating_words(animating: &[crate::wire::Animating]) -> String {
         .map(|a| match a.r#ref {
             Some(r) => format!("@{r}"),
             None => format!(
-                "{},{} {}x{}",
-                a.region.x.round(),
-                a.region.y.round(),
+                "the {}x{} region at {},{}",
                 a.region.w.round(),
-                a.region.h.round()
+                a.region.h.round(),
+                a.region.x.round(),
+                a.region.y.round()
             ),
         })
         .collect();
@@ -5909,7 +5912,7 @@ mod tests {
         let shown = show_action(&v, false).unwrap();
         assert_eq!(
             shown.lines().next().unwrap(),
-            "ok tapped @e1 · animating: @e12, 8,40 100x60"
+            "ok tapped @e1 · animating: @e12, the 100x60 region at 8,40"
         );
         assert!(
             !show_action(&action(true, "diff", "~ @e1 x → y"), false)

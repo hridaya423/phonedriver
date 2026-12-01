@@ -1219,6 +1219,52 @@ async fn text_for_a_field_that_was_just_tapped_is_sent_once_the_field_has_focus(
     assert!(reads >= 3, "text was sent after {reads} reads");
 }
 
+fn type_into_email() -> Value {
+    json!({"action": {"kind": "type", "text": "new", "into": {"text": "Email"}}})
+}
+
+/// F9 of the first-time-user round of 2026-12-01: a tap on the second field of a form left focus on the first, and the
+/// text of the second overwrote the first.
+#[tokio::test(start_paused = true)]
+async fn text_is_not_typed_when_the_tap_left_focus_on_another_field() {
+    let (source, fake) = FakeSource::of(
+        FakeDevice::new(vec![two_fields_tree("old", false)]).with_id("android:emulator-5554"),
+    );
+    let (d, _home) = daemon(source);
+    ok(&d, "default", "snapshot", json!({})).await;
+    let e = err(&d, "default", "act", type_into_email()).await;
+    assert_eq!(e.data["code_name"], "refused", "{e:?}");
+    assert!(
+        e.message.contains("did not take focus") && e.message.contains("so nothing was typed"),
+        "{e:?}"
+    );
+    let calls = fake.calls();
+    assert!(
+        !calls.iter().any(|c| matches!(c, Call::Text(_))),
+        "{calls:?}"
+    );
+}
+
+/// A tap that did not move focus is made once more, and the text goes in when that one does.
+#[tokio::test(start_paused = true)]
+async fn a_tap_that_left_focus_on_another_field_is_made_once_more() {
+    let (source, fake) = FakeSource::of(
+        FakeDevice::new(vec![two_fields_tree("old", false)]).with_id("android:emulator-5554"),
+    );
+    let (d, _home) = daemon(source);
+    ok(&d, "default", "snapshot", json!({})).await;
+    let taps = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counted = taps.clone();
+    fake.on_gesture(move |_| {
+        (counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 1)
+            .then(|| vec![two_fields_tree("old", true)])
+    });
+    fake.on_text(|_| Some(vec![two_fields_tree("new", true)]));
+    let r = ok(&d, "default", "act", type_into_email()).await;
+    assert_eq!(r["verified"], true, "{r}");
+    assert_eq!(taps.load(std::sync::atomic::Ordering::SeqCst), 2);
+}
+
 const KEY_TWICE: &str = "the keyboard was slow to answer: this key may have arrived twice";
 const TEXT_TWICE: &str = "the keyboard was slow to answer: the text may have arrived twice";
 
@@ -9527,12 +9573,97 @@ async fn a_tap_on_a_row_the_home_area_covers_whole_is_refused_with_the_reason() 
     let (d, _home) = daemon(source);
     ok(&d, "default", "snapshot", json!({})).await;
     let e = err(&d, "default", "act", tap_text("Lotus")).await;
-    assert_eq!(e.data["code_name"], "unsupported", "{e:?}");
+    assert_eq!(e.data["code_name"], "off_screen", "{e:?}");
     assert!(
-        e.message.contains("gesture area covers all of it") && e.message.contains("`tap x,y`"),
+        e.message.contains("under the system gesture area") && !e.message.contains("not supported"),
         "{e:?}"
     );
+    let hint = e.data["hint"].as_str().unwrap();
+    assert!(
+        hint.contains("`phonedriver scroll down`") && !hint.contains("doctor"),
+        "{hint}"
+    );
     assert!(starts(&fake).is_empty(), "{:?}", fake.calls());
+}
+
+fn row_pages(rows: &[(&str, i32)]) -> RawTree {
+    let mut nodes = vec![
+        r#"{"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"}"#
+            .to_string(),
+        r#"{"p":0,"w":1,"cls":"androidx.recyclerview.widget.RecyclerView","b":[0,0,360,800],"f":"vVeS","a":["scroll_down","scroll_up"],"coll":{"rows":1000,"cols":1}}"#
+            .to_string(),
+    ];
+    for (label, top) in rows {
+        nodes.push(format!(
+            r#"{{"p":1,"w":1,"cls":"android.widget.TextView","text":"{label}","b":[0,{top},360,{}],"f":"vVe","a":["tap"]}}"#,
+            top + 24
+        ));
+    }
+    let json = format!(
+        r#"{{"windows":[{{"id":1,"type":"application","package":"com.example","bounds":[0,0,360,800]}}],"nodes":[{}]}}"#,
+        nodes.join(",")
+    );
+    RawTree::from_android_json(&json, Scale { density: 1.0 }).unwrap()
+}
+
+/// F6 of the first-time-user round of 2026-12-01: `scroll --until "Delete"` said `already on screen, no scroll` for a
+/// row the Home area covers whole, after which the tap was refused for that reason.
+#[tokio::test(start_paused = true)]
+async fn a_scroll_until_does_not_stop_on_a_row_the_home_area_covers_whole() {
+    let home_area = Rect {
+        x: 0.0,
+        y: 768.0,
+        w: 360.0,
+        h: 32.0,
+    };
+    let pages = vec![
+        row_pages(&[("Name", 100), ("Delete", 772)]),
+        row_pages(&[("Name", 0), ("Delete", 500)]),
+    ];
+    let (source, fake) = FakeSource::with(vec![pages[0].clone()]);
+    fake.set_gesture_zones(&[home_area]);
+    turns_pages_unless_in(&fake, pages, &[home_area]);
+    let (d, _home) = daemon(source);
+    ok(&d, "default", "snapshot", json!({})).await;
+    let r = ok(
+        &d,
+        "default",
+        "act",
+        scroll(json!({"until": {"text": "Delete"}})),
+    )
+    .await;
+    let summary = r["summary"].as_str().unwrap();
+    assert!(
+        summary.starts_with("scrolled down 1 time to"),
+        "{summary}"
+    );
+    ok(&d, "default", "act", tap_text("Delete")).await;
+}
+
+/// A list that ends with the row still under the Home area says so, and does not report the row as found.
+#[tokio::test(start_paused = true)]
+async fn a_scroll_until_that_ends_with_the_row_under_the_home_area_says_so() {
+    let home_area = Rect {
+        x: 0.0,
+        y: 768.0,
+        w: 360.0,
+        h: 32.0,
+    };
+    let page = row_pages(&[("Name", 100), ("Delete", 772)]);
+    let (source, fake) = FakeSource::with(vec![page.clone()]);
+    fake.set_gesture_zones(&[home_area]);
+    turns_pages_unless_in(&fake, vec![page], &[home_area]);
+    let (d, _home) = daemon(source);
+    ok(&d, "default", "snapshot", json!({})).await;
+    let e = err(
+        &d,
+        "default",
+        "act",
+        scroll(json!({"until": {"text": "Delete"}})),
+    )
+    .await;
+    assert_eq!(e.data["code_name"], "off_screen", "{e:?}");
+    assert!(e.message.contains("under the system gesture area"), "{e:?}");
 }
 
 /// Three-button navigation reports no areas, and each drag is the one phonedriver made before D264.

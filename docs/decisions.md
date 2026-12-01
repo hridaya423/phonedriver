@@ -2789,6 +2789,8 @@ From the start of the action's input to the end of the call, the frames the acto
 
 **Rejected.** Putting `animating` on the header line of every snapshot: a snapshot does not use the mask. Naming the ref of the first element found at the region's centre: it names the page.
 
+**Amended 2026-12-01 (hunt-android, finding F10 of the first-time-user round).** A region no element holds is written `the 281x216 region at 17,706`, not `17,706 281x216`: a reader took the first pair for a number with a thousands separator. The size comes first, then where its corner is.
+
 ## D155. The motion history lives in the frame store, and the actor reads it through `Device::motion` (2026-11-28)
 
 **Question.** The frame channel is a `watch`: it keeps the newest `FrameRef` and drops the rest, and a `FrameRef` has an area and a box, not the samples that changed. Where can the per-sample history be kept so that it sees every frame?

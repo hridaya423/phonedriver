@@ -920,17 +920,17 @@ A video that autoplays, a carousel that rotates, a shimmer and a looping banner 
 
 ```
 $ phonedriver tap "Beside"
-ok tapped @e7 "Beside" · animating: 0,142 411x256
+ok tapped @e7 "Beside" · animating: the 411x256 region at 0,142
 - @e10 @e11 @e12 @e13
 + @e7 button "Beside 1"
 + @e8 button
 ```
 
-`animating: 0,142 411x256` says that a stretch of the screen at that place was moving by itself and the settle did not wait for it; the testbed's looping stripes took 5.2 s to settle before and 0.58 s now. When an element holds the region, the reply names it (`animating: @e12`). A tap on the moving part itself is read whole around the finger, so it reports a change even when nothing on the tree moved:
+`animating: the 411x256 region at 0,142` says that a stretch of the screen at that place was moving by itself and the settle did not wait for it; the testbed's looping stripes took 5.2 s to settle before and 0.58 s now. When an element holds the region, the reply names it (`animating: @e12`). A tap on the moving part itself is read whole around the finger, so it reports a change even when nothing on the tree moved:
 
 ```
 $ phonedriver tap 40,190
-ok tapped at 40,190 · no element changed · animating: 0,142 411x256
+ok tapped at 40,190 · no element changed · animating: the 411x256 region at 0,142
 ```
 
 A change in the tree always counts, so a tap that changes a line of the screen says so wherever it is. What it cannot see is a change that stays inside the moving part, is not under the finger and changes no line (a carousel's slide replacing the one before while it was already sliding); a tap that changed nothing else then says `no change` with a hint that a change inside what moves is not watched. A new window (a dialog, a menu, the keyboard, another page) lifts the mask, and a burst of change that is not the pattern (a shimmer resolving to content) counts. `snapshot` and `wait settled` do not use it, so `wait settled` on a playing video still says the screen is not still. A device that is polled for its picture while idle (an iPhone before iOS 27, and a Simulator whose screen simio cannot follow) shows no pattern, and its actions wait as before. Decisions D153 to D155.
