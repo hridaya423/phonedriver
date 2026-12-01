@@ -11,6 +11,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -24,11 +26,36 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import org.json.JSONObject
 
 @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 object ComposeScreen {
+    /** A single-line Compose field whose keyboard action is Send; it logs `compose_text` and, on Send, `submit`. */
+    @JvmStatic
+    fun sendField(activity: Activity): View {
+        val view = ComposeView(activity)
+        view.setContent {
+            var text by remember { mutableStateOf("") }
+            BasicTextField(
+                value = text,
+                onValueChange = {
+                    text = it
+                    Events.emit(Events.put(Events.put(Events.event("text"), "field", "compose_send"), "value", it))
+                },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                keyboardActions = KeyboardActions(onSend = {
+                    Events.emit(Events.put(Events.event("submit"), "field", "compose_send"))
+                }),
+                modifier = Modifier.fillMaxWidth().padding(8.dp)
+                    .semantics { testTagsAsResourceId = true }.testTag("compose_send"),
+            )
+        }
+        return view
+    }
+
     @JvmStatic
     fun create(activity: Activity): View {
         val view = ComposeView(activity)

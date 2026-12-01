@@ -184,6 +184,7 @@ OPS = {
     "snapshot": (setup_tab("taps"), lambda pd: pd.call("snapshot")),
     "tap": (setup_tab("taps"), alternate(("tap", "B3"), ("tap", "B4"))),
     "type": (setup_tab("text"), alternate(("type", "hello", "--into", "Plain"), ("type", "world", "--into", "Plain"))),
+    "type no bar": (setup_tab("composerquiet"), alternate(("type", "hello", "--into", "Message"), ("type", "world", "--into", "Message"))),
     "set": (lambda pd: (fresh(pd.udid, "form"), pd.call("snapshot")), alternate(("set", *SET_A), ("set", *SET_B))),
     "scroll": (setup_tab("list"), alternate(("scroll", "down"), ("scroll", "up"))),
     "press back": (setup_tab("nav"), back_round),
@@ -249,6 +250,10 @@ def corpus_flows(u):
         ("web page first read", [tab("web"), ("snapshot",)]),
         ("Settings", [("app", "com.apple.Preferences"), ("tap", "General"), ("press", "back")]),
         ("Contacts", [("app", "com.apple.MobileAddressBook"), ("snapshot",), ("press", "home")]),
+        ("composer above the keyboard's bar", [tab("composer"), ("type", "hello", "--into", "Message"), ("tap", "Send")]),
+        ("composer on the keys", [tab("composerquiet"), ("type", "hello", "--into", "Message"), ("tap", "Send")]),
+        ("accessory Done", [tab("accessory"), ("type", "hello", "--into", "Note"), ("tap", "Done")]),
+        ("password with AutoFill's bar", [tab("text"), ("tap", "Password"), ("snapshot",)]),
     ]
 
 

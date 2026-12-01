@@ -939,11 +939,15 @@ impl Actor {
                         key == "home" && app != SPRINGBOARD && device.info().id.starts_with("sim:")
                     })
                     .map(|app| (app, started));
+                device.key_maybe_twice();
                 let via = self.watching(press(&*device, &key)).await?;
-                let summary = match via {
+                let mut summary = match via {
                     Some(how) => format!("pressed {key} via {how}"),
                     None => format!("pressed {key}"),
                 };
+                if device.key_maybe_twice() {
+                    summary.push_str(KEY_TWICE);
+                }
                 let summary = approved_summary(summary, approved);
                 let mut r = self
                     .finish(s, p.settle, cfg, started, summary, via, None)
@@ -1196,6 +1200,7 @@ impl Actor {
                     self.lap("focus", focus);
                 }
                 let before = held.clone().unwrap_or_default();
+                device.key_maybe_twice();
                 if let Some(held) = held.filter(|_| wipe) {
                     let emptied = if can_set {
                         TextInput::SetValue(String::new())
@@ -1254,8 +1259,13 @@ impl Actor {
                 } else {
                     ""
                 };
+                let twice = if device.key_maybe_twice() {
+                    TEXT_TWICE
+                } else {
+                    ""
+                };
                 let summary =
-                    approved_summary(format!("{brought}typed {what}{unzoomed}"), approved);
+                    approved_summary(format!("{brought}typed {what}{unzoomed}{twice}"), approved);
                 let expect = if replace {
                     Expect::Exactly(text.clone())
                 } else {
@@ -1325,6 +1335,11 @@ impl Actor {
                 };
                 let started = self.begin_action();
                 device.text(input).await?;
+                let summary = if device.key_maybe_twice() && !summary.contains(TEXT_TWICE) {
+                    format!("{summary}{TEXT_TWICE}")
+                } else {
+                    summary
+                };
                 let verify = Verify {
                     mode: Some(mode_name(mode)),
                     ..verify

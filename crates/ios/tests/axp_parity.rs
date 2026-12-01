@@ -72,9 +72,33 @@ fn the_testbeds_taps_tab_renders_the_same_lines_through_either_tree() {
     same("taps");
 }
 
+/// The bar above the keys (three empty prediction slots on this screen) ends on the keyboard's top edge, where the
+/// translator cannot tell it from an app's controls (decision D322).
 #[test]
-fn the_testbeds_text_tab_with_the_keyboard_up_renders_the_same_lines_through_either_tree() {
-    same("keyboard");
+fn the_testbeds_text_tab_with_the_keyboards_bar_is_left_to_the_runner() {
+    let Err(Unfit::Why(why)) = by_axp("keyboard") else {
+        panic!("the keyboard's bar was taken");
+    };
+    assert!(why.contains("keyboard's top edge"), "{why}");
+}
+
+/// The same screen less the bar's three slots, as the keyboard shows it with no predictions: the keys and the
+/// keyboard read through simio render the runner's lines.
+#[test]
+fn the_testbeds_text_tab_with_the_keyboard_up_and_no_bar_renders_the_same_lines_through_either_tree()
+ {
+    let mut axp = fixture("keyboard", "axp");
+    let nodes = axp["nodes"].as_array_mut().unwrap();
+    let before = nodes.len();
+    nodes.retain(|n| n["b"][1] != 539);
+    assert_eq!(before - nodes.len(), 3, "the bar's three slots");
+    let (axp_text, axp_windows, axp_keyboard) = simtree::translate(&axp)
+        .map(|t| rendered(&t.wire))
+        .unwrap_or_else(|e| panic!("{e:?}"));
+    let (text, windows, keyboard) = by_runner("keyboard");
+    assert_eq!(axp_text, text, "the lines differ");
+    assert_eq!(axp_windows, windows, "the windows differ");
+    assert_eq!(axp_keyboard, keyboard, "the keyboard differs");
 }
 
 #[test]

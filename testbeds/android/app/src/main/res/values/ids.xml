@@ -25,6 +25,11 @@
     <item name="b22" type="id" />
     <item name="b23" type="id" />
     <item name="plain" type="id" />
+    <item name="send_field" type="id" />
+    <item name="search_field" type="id" />
+    <item name="next_field" type="id" />
+    <item name="done_field" type="id" />
+    <item name="keep_field" type="id" />
     <item name="late" type="id" />
     <item name="stubborn" type="id" />
     <item name="multiline" type="id" />

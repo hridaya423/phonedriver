@@ -170,6 +170,10 @@ const UPDATE_WAIT: Duration = Duration::from_secs(5);
 const LATE_START_WAIT: Duration = Duration::from_secs(6);
 const LATE_START_STEP: Duration = Duration::from_millis(250);
 const KEYBOARD_STAYED: &str = ", and enter left the keyboard up (`press hide-keyboard` closes it)";
+/// Decision D319: an app gives the keyboard 2.5 s to answer each key, then handles the key itself and handles it again
+/// when the keyboard answers.
+const KEY_TWICE: &str = " · the keyboard was slow to answer: this key may have arrived twice";
+const TEXT_TWICE: &str = " · the keyboard was slow to answer: the text may have arrived twice";
 /// Observed on the API 37 tablet emulator: the first "Add alarm" tap after a cold Clock launch opened its time picker
 /// after more than 500 ms, so the reply said "no change" while the dialog was on its way, and the agent tapped again.
 const COLD_APP_WINDOW: Duration = Duration::from_secs(30);
