@@ -586,7 +586,7 @@ at 152,440 · 104x104 px · /…/tmp/…/01M….png
 hint: a pixel is its part's top left plus the pixel: 52,52 in the first is `tap 204,492`
 ```
 
-A pixel `x,y` of a part is the point `152+x,440+y`. Text, labeled buttons and rows, the edges of every element, the keyboard and the status bar count as described; detail elsewhere is a part, at most 4, largest first, none under 40 points on a side. On a screen the snapshot describes whole it takes no picture: `ok the snapshot has text for all of this screen, so no picture was taken`. On the testbed's canvas on the Android emulator the part was 104 by 104 pixels against 411 by 923 for the screen; a map and iOS were not run. In MCP it is `screenshot` with `unexplained`, which returns each part as an image. Decision D224.
+A pixel `x,y` of a part is the point `152+x,440+y`. Text of any height (a paragraph is its words), labeled buttons and rows, the edges of every element, the keyboard and the status bar count as described; detail elsewhere is a part, at most 4, largest first, none under 40 points on a side. On a screen the snapshot describes whole it takes no picture: `ok the snapshot has text for all of this screen, so no picture was taken`. On the testbed's canvas on the Android emulator the part was 104 by 104 pixels against 411 by 923 for the screen; a map and iOS were not run. In MCP it is `screenshot` with `unexplained`, which returns each part as an image. Decision D224.
 
 ### Controls with no label
 
@@ -841,7 +841,7 @@ GET /api/feed 500 in 7 ms
 GET /api/ping still running after 41.2 s
 ```
 
-Which requests are seen: on Android, those of a web view in an app that is a debug build (or that turned web debugging on), read from the same debugging socket as `page` (D217), and those of a page in Chrome, read the same way and not yet run. They are followed from the first screen read that shows the web view, so a request sent in the first moments after a page first appears may be missed. A native screen, a release build's web view, and an app's own requests outside its web view are not seen, and nothing is printed for them. iOS sees no requests yet: `wait request:` and `logs --net` answer that they cannot. `phonedriver doctor` says the same on each Android device's `requests` line.
+Which requests are seen: on Android, those of a web view in an app that is a debug build (or that turned web debugging on), read from the same debugging socket as `page` (D217), and those of a page in Chrome, read the same way (run on the API 37 emulator: a link tapped in Chrome showed `net GET /help/example-domains still running after 458 ms`, and `logs --net` listed the page's four requests with their statuses). They are followed from the first screen read that shows the web view, so a request sent in the first moments after a page first appears may be missed. A native screen, a release build's web view, and an app's own requests outside its web view are not seen, and nothing is printed for them. iOS sees no requests yet: `wait request:` and `logs --net` answer that they cannot. `phonedriver doctor` says the same on each Android device's `requests` line.
 
 ### The code behind an element
 

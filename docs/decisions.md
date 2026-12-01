@@ -5498,3 +5498,14 @@ Each of these is out of the first round of scenes (D340), with what it would tak
 - **Android against iOS**: the same scene on an Android and an iOS device, which needs targets that hold on both platforms; most saved targets are platform words and ids.
 - **Devices on two machines**: a scene whose names reach two daemons, one socket per person, with the lease, the guard and the secrets held on each machine.
 - **MCP**: a `replay` argument mapping names to devices, about 120 characters of schema in the ordinary tool list, which is at its budget; or a scene as an `expose` tool whose devices come from the server's environment.
+
+## D348. Four small faults found by using 0.2.0 on an Android emulator (2026-12-01)
+
+**Found by** the bug hunt (`v4/hunt-android`), each reproduced two or three times on the API 37 emulator before it was changed.
+
+- **`type --append --into` taps at the end of the text.** The focus tap went to the middle of the field, and the paste landed at the caret there. The tap that a replacing `type` makes before it deletes the old text, at `end_of_text`, is now made for an append too, except where the value is set rather than pasted. Test: `daemon::an_append_into_a_field_taps_at_the_end_of_its_text_so_the_caret_is_there`.
+- **A text element is explained at any height.** D224 let a line of text explain its frame only up to 80 points, so a web paragraph of four lines was a part. Role `text` is now exempt from the height; a labeled control, row or card still is not. Test: `unlabeled::a_paragraph_of_text_taller_than_a_line_is_explained_by_its_words`.
+- **A permission name that is no name is a refusal, not a connection error.** Test: `permission_tests::short_names_expand_and_full_names_pass`.
+- **`press lock` with nothing changed has a hint of its own**, and a one-device scene says `1 device`. Test: `commands::a_lock_that_changed_nothing_says_the_screen_is_off_and_the_next_action_wakes_it`.
+
+**Limits.** The append fix was run on the Android emulator only; an iOS field with `--append` was not run. The lock hint was seen on a screen whose tree did not change; on a screen whose tree changed after the lock the reply is `no element changed` (unchanged).
