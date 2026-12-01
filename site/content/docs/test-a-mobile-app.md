@@ -54,7 +54,7 @@ Wire up your client ([Claude Code](/docs/claude-code/), [Codex](/docs/codex/), [
 
 > Walk through onboarding in dark mode and light mode, and flag any screen where text is hard to read.
 
-Every tap settles and returns just the diff, so the agent sees what broke immediately. For password or OTP fields, plain `type` is refused—the agent passes test passwords via `secret` so they stay out of logs and traces. Flipping dark mode takes one shell call:
+Every tap settles and returns just the diff, so the agent sees what broke immediately. For password or OTP fields, plain `type` is refused—the agent passes test passwords via `secret` so they stay out of logs and traces (see [keeping passwords from the agent](/docs/passwords/) to keep a real password from the model itself). Flipping dark mode takes one shell call:
 
 ```sh
 phonedriver shell "cmd uimode night yes"        # Android
@@ -71,7 +71,7 @@ phonedriver replay signup.steps
 phonedriver replay signup.steps --screens screens/signup
 ```
 
-Replay halts on the first failing step and shows where it stopped. With `--screens`, the first replay captures baseline screenshots and later runs flag changed text (ignoring status-bar clocks). Secret values are stripped from saved `.steps` files, so replay pauses when it reaches one. You can replay the same `.steps` files on every commit with [the GitHub Action](/docs/replay-in-ci/).
+Replay halts on the first failing step and shows where it stopped. With `--screens`, the first replay captures baseline screenshots and later runs flag changed text (ignoring status-bar clocks). Secret values are never in a saved `.steps` file: the step names an environment variable (`PHONEDRIVER_SECRET_1`), and replay stops there if it is not set. You can replay the same `.steps` files on every commit with [the GitHub Action](/docs/replay-in-ci/).
 
 While the agent works, `phonedriver record start` and `record stop` save an MP4 of the screen with a timed action log; it works on Android and the iOS Simulator (not physical iPhones). `phonedriver compare before.png after.png` says in text what changed between two screenshots.
 

@@ -4,14 +4,14 @@ nav: Android emulator
 meta: Start an Android emulator, check that phonedriver sees it, and drive it—including headless flags, hidden displays, and remote SSH forwarding.
 description: Boot an Android emulator, verify with phonedriver doctor, and drive it locally or over SSH—including the exact headless flags used in the benchmarks.
 seo: How to let an AI agent control an Android emulator over MCP
-updated: 2026-11-20
+updated: 2026-12-01
 ---
 
-Android emulators (API 26 and API 37) are phonedriver's most thoroughly exercised target: the full 21-scenario suite passes on both. All you need is `adb`; nothing gets installed inside the emulator.
+Android emulators (API 26 and API 37) are phonedriver's most thoroughly exercised target: the full 21-scenario suite passes on both. phonedriver itself needs only `adb`, and nothing gets installed inside the emulator. To have an emulator at all you need the Android SDK's emulator and a system image, which [Android Studio](https://developer.android.com/studio) installs for you.
 
 ## Start an emulator
 
-Create an AVD in Android Studio's Device Manager (or with `avdmanager`), then let phonedriver start it and wait for it to boot:
+Create an AVD in Android Studio's Device Manager (or with `avdmanager`), then let phonedriver start it and wait for it to boot. Put your own device's name in place of `Pixel_API_37`; `emulator -list-avds` prints the names. If you set up with `npx` and have no `phonedriver` command, write `npx -y phonedriver` for `phonedriver` in every command on this page.
 
 ```console
 $ phonedriver boot Pixel_API_37
@@ -66,7 +66,7 @@ Other console commands act on your computer, not on the emulator: `screenrecord`
 
 ## Keep the agent on a hidden screen
 
-On Android 13 (API 33) or later, `PHONEDRIVER_DISPLAY=hidden` (or `--display hidden`) gives the agent a virtual display separate from the main screen. On a headless emulator that barely changes anything, though it's handy for testing the same switch you'd use on [a real phone](/docs/android-phone/#a-hidden-screen-for-the-agent). Switching modes restarts the helper (a few seconds); API levels below 33 report unsupported.
+On Android 13 (API 33) or later, `PHONEDRIVER_DISPLAY=hidden` (or `--display hidden`) gives the agent a virtual display separate from the main screen. On a headless emulator that barely changes anything, though it's handy for testing the same switch you'd use on [a real phone](/docs/android-phone/#a-hidden-screen-for-the-agent), or for running [several agents on one phone](/docs/several-agents-on-one-phone/) at the same time with `+a` and `+b` lanes. Switching modes restarts the helper (a few seconds); API levels below 33 report unsupported.
 
 ## Use a device on another machine
 

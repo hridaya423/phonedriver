@@ -7021,3 +7021,11 @@ Binary: a debug build of 038612bf from the Mac mini on the MacBook; testbeds nat
   - *D368:* 10 `scroll down` and 10 `scroll up` on the form: 0 form events in the app's log (no wheel value changed), and all 20 touches at x 364 (the strip beside the wheels).
   - *D369:* `press hide-keyboard` after `type` into Plain and Multiline in turn: 7 of 10 (Plain 5 of 5, Multiline 2 of 5); two more rounds of 10: 5 of 10 and 5 of 10, without and with a 2 s wait after the `type`. A second `press hide-keyboard` after a failure hid it 0 of 10 times. The orchestrator's earlier `base` build gave 7 of 10 too (Plain 4 of 5, Multiline 3 of 5), so the Simulator does not show the 10 of 10 the phone gave. The reply on failure is true (`this screen kept the keyboard when it was told to hide`).
 
+
+## 2026-12-01: site pages and facts for AI answers
+
+- **Measured** (clean contexts, search on): 1 of 36 answers to category questions named phonedriver; 0 of 24 to questions in buyers' plain words; 12 of 12 asked by name described it correctly apart from third-party tool counts and prices. Not tested: ChatGPT, Gemini, Perplexity, Copilot.
+- **Added**: `docs/iphone-from-windows`, `docs/several-agents-on-one-phone`, `docs/passwords`, `compare/mobile-mcp-alternatives`. The docs index lists every page and the build fails when one is missing.
+- **Fixed**: the home page counted 17 MCP tools, 0.1.8 has 19; the emulator page named only adb as a need; `npx` users were told to run a bare `phonedriver`; `test-a-mobile-app` said replay pauses at a secret, which disagreed with `replay-in-ci`.
+- **Proof** (win-pc): `pnpm build` exit 0, `tsc --noEmit` passed, the rendered home page reads `19 tools`. `check.mjs` on that output, run on macOS: `problems 0`. On Windows it reports 10 false problems for the 404 pages, because it compares `/` paths with `\` ones.
+- **Not done**: the docs commands were not run on a device; the effect on answers is unmeasured.
