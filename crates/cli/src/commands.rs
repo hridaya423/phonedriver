@@ -349,7 +349,7 @@ pub(crate) enum Verb {
         /// under 44x44pt on iOS or 48x48 on Android.
         #[arg(long)]
         audit: bool,
-        /// After each element, the file and line in the app's code that made it: a Flutter debug build gives them.
+        /// After each element, the file and line in the app's code that made it: a Flutter or React Native debug build gives them.
         #[arg(long)]
         source: bool,
         /// Save the device's own tree and a screenshot as a test fixture.
@@ -525,8 +525,8 @@ pub(crate) enum Verb {
         #[arg(long)]
         autonomous: bool,
     },
-    /// The file and line in the app's code that made an element: `phonedriver where @e12`. A Flutter debug build
-    /// gives them; other apps answer what is missing.
+    /// The file and line in the app's code that made an element: `phonedriver where @e12`. A Flutter or React Native
+    /// debug build gives them; other apps answer what is missing.
     Where {
         /// The element: `@ref`, `#id` or its text.
         target: String,

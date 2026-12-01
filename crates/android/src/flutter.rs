@@ -79,11 +79,12 @@ pub async fn sight(adb: &Adb, serial: &str, app: &AppId) -> Result<Sight> {
         .await?
         .stdout_text();
     let Some(service) = service_of(&log) else {
-        return if log.contains("/libreactnative.so") {
-            crate::react_native::sight(adb, serial, app).await
-        } else {
-            Err(no_service(name))
-        };
+        // Seen on the API 37 emulator: the platform logs `nativeloader: Load …/libreactnative.so` at a React Native
+        // app's start, bundled or dev.
+        let known = log.contains("/libreactnative.so");
+        return crate::react_native::sight(adb, serial, app, known)
+            .await?
+            .ok_or_else(|| no_service(name));
     };
     let mut s = adb
         .open_tcp(serial, service.port)

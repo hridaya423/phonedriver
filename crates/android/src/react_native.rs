@@ -70,15 +70,25 @@ fn no_folder(app: &str) -> Error {
     ))
 }
 
-/// Where the app in front's own code made what it shows now, through the Metro on this machine that the app is
-/// connected to.
-pub(crate) async fn sight(adb: &Adb, serial: &str, app: &AppId) -> Result<Sight> {
+/// Where the app's own code made what it shows now, through the Metro on this machine that lists the app. `known` is
+/// whether the app's log showed a React Native app; an app that log does not show and Metro does not list gives `None`.
+pub(crate) async fn sight(
+    adb: &Adb,
+    serial: &str,
+    app: &AppId,
+    known: bool,
+) -> Result<Option<Sight>> {
     let name = &app.0;
     let mut ports = adb.reverse_ports(serial).await?;
     if !ports.contains(&DEFAULT_PORT) {
         ports.push(DEFAULT_PORT);
     }
-    let (port, ws_path) = find_metro(&ports, name).await?;
+    let (port, ws_path) = match find_metro(&ports, name).await? {
+        Found::Here(port, ws_path) => (port, ws_path),
+        _ if !known => return Ok(None),
+        Found::Elsewhere(port) => return Err(not_listed(name, port)),
+        Found::Nowhere => return Err(no_metro(name, &ports)),
+    };
     let connect = || async {
         TcpStream::connect(("127.0.0.1", port))
             .await
@@ -93,10 +103,17 @@ pub(crate) async fn sight(adb: &Adb, serial: &str, app: &AppId) -> Result<Sight>
         name,
     )
     .await
+    .map(Some)
 }
 
-async fn find_metro(ports: &[u16], app: &str) -> Result<(u16, String)> {
-    let mut listed = None;
+enum Found {
+    Here(u16, String),
+    Elsewhere(u16),
+    Nowhere,
+}
+
+async fn find_metro(ports: &[u16], app: &str) -> Result<Found> {
+    let mut elsewhere = None;
     for &port in ports {
         let Ok(mut s) = TcpStream::connect(("127.0.0.1", port)).await else {
             continue;
@@ -111,18 +128,15 @@ async fn find_metro(ports: &[u16], app: &str) -> Result<(u16, String)> {
             .filter(|t| t["appId"] == app)
             .collect();
         match mine[..] {
-            [] => listed = listed.or(Some(port)),
+            [] => elsewhere = elsewhere.or(Some(port)),
             [one] => {
                 let path = ws_path(one).ok_or_else(|| silent(app))?;
-                return Ok((port, path));
+                return Ok(Found::Here(port, path));
             }
             _ => return Err(several(app, mine.len())),
         }
     }
-    Err(match listed {
-        Some(port) => not_listed(app, port),
-        None => no_metro(app, ports),
-    })
+    Ok(elsewhere.map_or(Found::Nowhere, Found::Elsewhere))
 }
 
 fn ws_path(target: &Value) -> Option<String> {
@@ -713,9 +727,12 @@ mod tests {
                 .await;
         let none = closed().await;
 
-        let (port, path) = find_metro(&[none, other, one], "dev.example.shop")
+        let Found::Here(port, path) = find_metro(&[none, other, one], "dev.example.shop")
             .await
-            .unwrap();
+            .unwrap()
+        else {
+            panic!("the listed Metro is found")
+        };
         assert_eq!(
             (port, path.as_str()),
             (one, "/inspector/debug?device=d&page=1")
@@ -723,21 +740,26 @@ mod tests {
 
         let e = find_metro(&[none, two], "dev.example.shop")
             .await
-            .unwrap_err()
+            .err()
+            .unwrap()
             .to_string();
         assert!(e.contains("lists 2 debugger targets"), "{e}");
-        let e = find_metro(&[none, other], "dev.example.shop")
-            .await
-            .unwrap_err()
-            .to_string();
+        assert!(matches!(
+            find_metro(&[none, other], "dev.example.shop").await.unwrap(),
+            Found::Elsewhere(p) if p == other
+        ));
+        assert!(matches!(
+            find_metro(&[none], "dev.example.shop").await.unwrap(),
+            Found::Nowhere
+        ));
+        let e = not_listed("dev.example.shop", other).to_string();
         assert!(
-            e.contains(&format!("Metro at port {other} lists no debugger target for it, as for a bundled or release build")),
+            e.contains(&format!(
+                "Metro at port {other} lists no debugger target for it, as for a bundled or release build"
+            )),
             "{e}"
         );
-        let e = find_metro(&[none], "dev.example.shop")
-            .await
-            .unwrap_err()
-            .to_string();
+        let e = no_metro("dev.example.shop", &[none]).to_string();
         assert!(
             e.contains(&format!("no Metro answers on this machine at port {none}"))
                 && e.contains("npx react-native start"),
