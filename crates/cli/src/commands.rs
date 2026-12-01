@@ -1505,6 +1505,7 @@ async fn execute_verb(
                     .filter_map(|d| d["id"].as_str())
                     .collect();
                 with_default_device(device_table(&result), g.device.as_deref(), &listed)
+                    .map_err(Failure::Local)?
             };
             if hidden > 0 {
                 out.push_str(&format!(
@@ -3001,18 +3002,24 @@ fn decode<T: serde::de::DeserializeOwned>(v: &Value) -> Result<T, Failure> {
         .map_err(|e| Failure::Local(format!("the daemon sent an unexpected reply: {e}")))
 }
 
-fn with_default_device(table: String, default: Option<&str>, listed: &[&str]) -> String {
+fn with_default_device(
+    table: String,
+    default: Option<&str>,
+    listed: &[&str],
+) -> Result<String, String> {
     let here = |id: &str| {
         listed
             .iter()
             .any(|l| *l == id || l.split_once(':').is_some_and(|(_, bare)| bare == id))
     };
     match default {
-        Some(id) if here(id) => {
-            format!("{table}\ndefault device: {id} (used when `device` is omitted)")
-        }
-        Some(id) => format!("{table}\ndefault device: {id}, which is not one of these"),
-        None => table,
+        Some(id) if here(id) => Ok(format!(
+            "{table}\ndefault device: {id} (used when `device` is omitted)"
+        )),
+        Some(id) => Err(format!(
+            "device {id} is not connected\nhint: `phonedriver devices` with no `--device` lists what is connected."
+        )),
+        None => Ok(table),
     }
 }
 
@@ -6243,17 +6250,32 @@ mod tests {
         let listed = ["android:a"];
         assert!(
             with_default_device(table.clone(), Some("android:a"), &listed)
+                .unwrap()
                 .ends_with("default device: android:a (used when `device` is omitted)")
         );
         assert!(
             with_default_device(table.clone(), Some("a"), &listed)
+                .unwrap()
                 .ends_with("default device: a (used when `device` is omitted)")
         );
-        assert!(
-            with_default_device(table.clone(), Some("android:emulator-9999"), &listed)
-                .ends_with("default device: android:emulator-9999, which is not one of these")
+        assert_eq!(
+            with_default_device(table.clone(), None, &listed).unwrap(),
+            table
         );
-        assert_eq!(with_default_device(table.clone(), None, &listed), table);
+    }
+
+    #[test]
+    fn devices_asked_for_one_that_is_not_connected_says_so_and_lists_no_other() {
+        let table = "ID\nsim:S  iPhone".to_string();
+        let said = with_default_device(table, Some("ios:00008110-ABC"), &["sim:S"]).unwrap_err();
+        assert!(
+            said.starts_with("device ios:00008110-ABC is not connected\nhint: "),
+            "{said}"
+        );
+        assert!(
+            !said.contains("sim:S") && !said.contains("iPhone"),
+            "{said}"
+        );
     }
 
     #[test]
