@@ -6820,3 +6820,9 @@ The guest was read at rest at 05:52:31: load 0.00, nothing over 5 %, up 50 min, 
 ## 2026-12-01: `sight` task 6 (docs)
 
 - `docs/reference.md` "The code behind an element" after "The request behind a tap" (the network X-ray): the surface, the matching, paths, cost, and one line for each app that gives none. `CHANGELOG.md` `## Unreleased`: one experimental entry. `docs/architecture.md`: `Device::sight` in the port and §6.4 on where the reads live. D332 to D335 written with their evidence in tasks 2 to 5.
+
+## 2026-12-01: `sight` merge of v0.2.0 350e794e and the whole run
+
+- **Merge** (d3d7fe58): conflicts in `crates/core/src/testing.rs` (the fake's `Call::Sight` and `Call::Demo`, both kept), `CHANGELOG.md`, `docs/decisions.md` (D327, then D332 to D335, then D340 to D342) and `progress.md`, all both sides. The verify-secrets skill keeps the `scenes` and `sight` record lines. `ScopedDevice` and `Stoppable` pass both `demo` and `sight`.
+- **Whole run** (`farm-test.sh sight1`, 10:08 to 10:17 UTC): win-pc 286 + 1,071 + 137 + 17 + 317 + 7 + 26 + 33 passed, 0 failed, clippy `--workspace --all-targets -D warnings` clean; the mini (cleaned first) 294 + 1,095 + 246 + 6 passed, 0 failed, clippy clean, 5.6 GB free; `cargo fmt --all --check` clean on the MacBook. The MCP tool-list test is in `--test all` and passed untouched.
+- **Secrets** on the merged tree: win-pc `PROPTEST_CASES=3000` main property passed (178 s), the exposed property at 256 cases passed (1,294 s), the other two passed, `--lib secrets` 6 passed; the mini (cleaned first) B1 failed as it should. A first mini run with every property at 3,000 cases was stopped after 40 minutes: the exposed property starts the binary for each case (about 4.5 hours at 3,000).
