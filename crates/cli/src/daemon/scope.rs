@@ -219,6 +219,11 @@ impl Device for ScopedDevice {
         self.inner.scroll(g).await
     }
 
+    async fn drag(&self, g: Gesture) -> Result<()> {
+        self.clear("a touch").await?;
+        self.inner.drag(g).await
+    }
+
     fn key_maybe_twice(&self) -> bool {
         self.inner.key_maybe_twice()
     }

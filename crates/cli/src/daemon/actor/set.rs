@@ -95,6 +95,32 @@ fn control_within(now: &Rendered, row: &Element) -> Option<Element> {
     (inner.role == Role::Button && inner.children.is_empty()).then(|| inner.clone())
 }
 
+/// The control a label that takes no touch stands for: a switch on its row, a slider or a dropdown right under it,
+/// as React Native and Flutter forms put a `Text` beside a control with no name of its own. It is where `check` reads a
+/// label's value (D113, D279).
+fn control_beside(now: &Rendered, label: &Element) -> Option<Element> {
+    if !label.actions.is_empty() {
+        return None;
+    }
+    let control = |n: &Element| {
+        n.role.is_text_entry()
+            || matches!(
+                n.role,
+                Role::Slider | Role::Switch | Role::Checkbox | Role::Radio | Role::Menu
+            )
+            || n.state.contains(ElementState::CHECKABLE)
+    };
+    let j = check::beside_of(now, now.index_of(label.r#ref)?, control, control)?;
+    Some(now.elements[j].clone())
+}
+
+/// The field a found element stands for: the button inside a row that names it, else the control beside a label.
+fn field_of(now: &Rendered, found: Element) -> Element {
+    control_within(now, &found)
+        .or_else(|| control_beside(now, &found))
+        .unwrap_or(found)
+}
+
 fn goal(text: &str) -> Option<Goal> {
     let text = text.trim();
     match text.strip_suffix('%') {
@@ -308,6 +334,9 @@ impl Actor {
         {
             return Ok(Way::Toggle(e));
         }
+        if let Some(control) = control_beside(now, &e) {
+            return self.way(_s, now, control, value, label);
+        }
         let onoff = matches!(value, "on" | "off");
         if matches!(e.role, Role::Tab | Role::MenuItem)
             || (onoff && matches!(e.role, Role::Cell | Role::Button))
@@ -505,12 +534,70 @@ impl Actor {
             };
             return Ok((result, None, Some(e.r#ref)));
         }
-        let (left, width) = (e.bounds.x, e.bounds.w);
-        let y = e.bounds.y + e.bounds.h / 2.0;
+        let mut probed = None;
+        let mut shown = shown;
+        // Flutter's slider is a node the size of its thumb, at the thumb (Flutter 3.50 on API 37), so its track is
+        // measured by one drag of the thumb: how far the thumb went for how much its share changed.
+        let track = if percent && e.bounds.w < 2.0 * e.bounds.h {
+            let aim = match goal {
+                Goal::Share(p) | Goal::Number(p) => p,
+            };
+            let from = e.bounds.center();
+            let to = Point {
+                x: from.x + (aim - shown).signum() * 2.0 * e.bounds.w,
+                y: from.y,
+            };
+            let moved = Box::pin(self.act_now(
+                s,
+                sub(Action::Gesture {
+                    fingers: vec![eased(from, to)],
+                }),
+            ))
+            .await?;
+            let now = self.fresh(s).await?;
+            let Some((after, thumb)) = now.index_of(e.r#ref).and_then(|i| {
+                let t = &now.elements[i];
+                reading(t).filter(|r| r.1).map(|r| (r.0, t.bounds))
+            }) else {
+                return Err(Error::NotSet {
+                    detail: format!("{label} left the screen when it was moved"),
+                });
+            };
+            let per = (thumb.center().x - from.x) / (after - shown);
+            if !per.is_finite() || per <= 0.0 {
+                return Err(Error::NotSet {
+                    detail: format!(
+                        "{label} shows {} after its thumb was dragged",
+                        say(after, percent)
+                    ),
+                });
+            }
+            if met(after, percent) {
+                let result = FieldResult {
+                    field: label.to_string(),
+                    shows: say(after, percent),
+                    already: false,
+                    dismissed: Vec::new(),
+                };
+                return Ok((result, Some(moved), Some(e.r#ref)));
+            }
+            shown = after;
+            probed = Some(moved);
+            Rect {
+                x: thumb.center().x - after * per - e.bounds.w / 2.0,
+                y: e.bounds.y,
+                w: 100.0 * per + e.bounds.w,
+                h: e.bounds.h,
+            }
+        } else {
+            e.bounds
+        };
+        let (left, width) = (track.x, track.w);
+        let y = track.y + track.h / 2.0;
         // The thumb's middle runs on a track inset by half the thumb from each end: at 100% on the testbed's slider
         // the thumb was 13 points left of where a share of the whole element puts it, and drags begun there missed
         // it, 8 in a row (iPhone 17 Simulator).
-        let inset = (e.bounds.h / 2.0).min(width / 4.0);
+        let inset = (track.h / 2.0).min(width / 4.0);
         let track = width - 2.0 * inset;
         let place = |share: f32| left + inset + share.clamp(0.0, 100.0) / 100.0 * track;
         let mut at = if percent {
@@ -518,7 +605,7 @@ impl Actor {
         } else {
             left + width / 2.0
         };
-        let mut last: Option<ActionResult> = None;
+        let mut last: Option<ActionResult> = probed;
         let slide = async |this: &mut Actor, s: &mut Session, to: f32, at: &mut f32| {
             let path = eased(Point { x: *at, y }, Point { x: to, y });
             let moved = Box::pin(this.act_now(
@@ -752,11 +839,17 @@ impl Actor {
         e: &Element,
     ) -> Result<Option<String>, Error> {
         let now = self.set_read(s).await?;
-        let i = match now.index_of(e.r#ref) {
+        // React Native's Picker is a new element with a new ref after an option is chosen, the same Spinner at the same
+        // place (0.88 on API 37).
+        let same = |n: &Element| n.role == e.role && n.bounds == e.bounds;
+        let i = match now.index_of(e.r#ref).or_else(|| {
+            let mut alike = (0..now.elements.len()).filter(|&j| same(&now.elements[j]));
+            alike.next().filter(|_| alike.next().is_none())
+        }) {
             Some(i) => i,
             None => match s.resolve_read(&f.field, &now).ok().and_then(|r| r.element) {
                 Some(found) => {
-                    let found = control_within(&now, &found).unwrap_or(found);
+                    let found = field_of(&now, found);
                     now.index_of(found.r#ref).ok_or_else(unreachable_state)?
                 }
                 None => return Ok(None),
@@ -899,5 +992,64 @@ impl Actor {
             dismissed: Vec::new(),
         };
         Ok((result, Some(picked), Some(e.r#ref)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use phonedriver_core::geometry::Scale;
+    use phonedriver_core::prune::prune;
+    use phonedriver_core::raw::RawTree;
+    use phonedriver_core::refs::RefTable;
+    use phonedriver_core::render::Header;
+
+    use super::*;
+
+    fn form(json: &str) -> Rendered {
+        let tree = RawTree::from_android_json(json, Scale { density: 2.625 }).unwrap();
+        let nodes = prune(&tree);
+        let refs = RefTable::default().assign(&tree, &nodes);
+        Rendered::build(nodes, &refs, Header::default())
+    }
+
+    fn named<'a>(now: &'a Rendered, label: &str) -> &'a Element {
+        now.elements
+            .iter()
+            .find(|e| e.label.as_deref() == Some(label))
+            .unwrap()
+    }
+
+    /// D279, from the testbeds' Form screens on the API 37 emulator.
+    #[test]
+    fn a_label_that_takes_no_touch_stands_for_the_control_beside_it() {
+        let rn = form(include_str!(
+            "../../../../core/tests/fixtures/android/rn_form.json"
+        ));
+        let beside = |now: &Rendered, label: &str| {
+            control_beside(now, named(now, label)).map(|c| (c.role, c.id))
+        };
+        assert_eq!(
+            beside(&rn, "Notifications"),
+            Some((Role::Switch, Some("notify".into())))
+        );
+        assert_eq!(
+            beside(&rn, "Volume 3"),
+            Some((Role::Slider, Some("volume".into())))
+        );
+        assert_eq!(
+            beside(&rn, "Fruit"),
+            Some((Role::Menu, Some("fruit".into())))
+        );
+        assert_eq!(beside(&rn, "Form"), None);
+        assert_eq!(beside(&rn, "Accept terms"), None);
+
+        let flutter = form(include_str!(
+            "../../../../core/tests/fixtures/android/flutter_form.json"
+        ));
+        let slider = control_beside(&flutter, named(&flutter, "Volume 3")).unwrap();
+        assert_eq!(slider.role, Role::Slider);
+        assert_eq!(reading(&slider), Some((30.0, true)));
+        assert!(slider.bounds.w < 2.0 * slider.bounds.h);
+        assert_eq!(beside(&flutter, "Form"), None);
     }
 }

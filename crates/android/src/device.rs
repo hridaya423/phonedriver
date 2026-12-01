@@ -194,6 +194,23 @@ impl AndroidDevice {
             .map_err(|detail| Error::Transport { detail })
     }
 
+    async fn play(&self, g: Gesture, rest: bool) -> Result<()> {
+        let length = g
+            .fingers
+            .iter()
+            .filter_map(|f| f.last())
+            .map(|p| p.t_ms)
+            .max()
+            .unwrap_or(0);
+        self.timed(
+            Op::Gesture,
+            map::gesture_request(&g, self.density, rest),
+            std::time::Duration::from_millis(length.into()),
+        )
+        .await?;
+        Ok(())
+    }
+
     async fn simple(&self, op: Op, req: Value) -> Result<Value> {
         self.timed(op, req, std::time::Duration::ZERO).await
     }
@@ -434,20 +451,15 @@ impl Device for AndroidDevice {
     }
 
     async fn gesture(&self, g: Gesture) -> Result<()> {
-        let length = g
-            .fingers
-            .iter()
-            .filter_map(|f| f.last())
-            .map(|p| p.t_ms)
-            .max()
-            .unwrap_or(0);
-        self.timed(
-            Op::Gesture,
-            map::gesture_request(&g, self.density),
-            std::time::Duration::from_millis(length.into()),
-        )
-        .await?;
-        Ok(())
+        self.play(g, false).await
+    }
+
+    async fn scroll(&self, g: Gesture) -> Result<()> {
+        self.play(g, true).await
+    }
+
+    async fn drag(&self, g: Gesture) -> Result<()> {
+        self.play(g, true).await
     }
 
     async fn key(&self, k: Key) -> Result<()> {

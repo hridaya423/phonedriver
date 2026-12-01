@@ -458,6 +458,11 @@ pub trait Device: Send + Sync {
     async fn scroll(&self, g: Gesture) -> Result<()> {
         self.gesture(g).await
     }
+    /// A drag that ends held still before the lift (`drag`), after which what it moved rests where the finger held. A
+    /// device whose `gesture` already rests it there plays it as a gesture.
+    async fn drag(&self, g: Gesture) -> Result<()> {
+        self.gesture(g).await
+    }
     /// The parts of the screen where a touch that goes down starts a system gesture (Back at the sides, Home at the
     /// bottom, the notification shade at the top), in points, as the platform reports them now (decision D264).
     /// Empty when it reports none: three-button navigation has no side areas, and an iOS device says nothing.

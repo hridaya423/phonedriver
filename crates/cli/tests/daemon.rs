@@ -1670,6 +1670,85 @@ async fn a_native_field_that_ignores_a_paste_gets_the_text_set() {
     );
 }
 
+fn flutter_password_tree(held: usize, focused: bool) -> RawTree {
+    let text = if held == 0 {
+        r#""hint":"Password""#.to_string()
+    } else {
+        format!(r#""text":"{}""#, "\u{2022}".repeat(held))
+    };
+    let (flags, actions) = if focused {
+        ("vVeEPF", r#"["tap","set_text"]"#)
+    } else {
+        ("vVeEP", r#"["tap"]"#)
+    };
+    let json = format!(
+        r#"{{"windows":[{{"id":1,"type":"application","package":"dev.phonedriver.testbed.flutter","bounds":[0,0,360,800]}}],"nodes":[
+        {{"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"}},
+        {{"p":0,"w":1,"cls":"android.view.View","b":[0,0,360,800],"f":"vVe"}},
+        {{"p":1,"w":1,"cls":"android.widget.EditText",{text},"id":"password","b":[16,174,395,222],"f":"{flags}","a":{actions}}}]}}"#
+    );
+    RawTree::from_android_json(&json, Scale { density: 1.0 }).unwrap()
+}
+
+/// D278: Flutter's password field ignores the paste key as its other fields do, offers set-text once focused, and
+/// then shows the text it was set to as dots (Flutter 3.50, API 37).
+#[tokio::test(start_paused = true)]
+async fn a_password_field_that_ignores_a_paste_gets_the_secret_set_and_never_typed() {
+    let (source, fake) = FakeSource::with(vec![flutter_password_tree(0, false)]);
+    fake.on_gesture(|_| Some(vec![flutter_password_tree(0, true)]));
+    fake.on_text(|t| match t {
+        TextInput::SetSecret(s) => Some(vec![flutter_password_tree(s.chars().count(), true)]),
+        _ => None,
+    });
+    let (d, _home) = daemon(source);
+    ok(&d, "default", "snapshot", json!({})).await;
+    let params = json!({"action": {"kind": "type", "text": "hunter22", "into": {"id": "password"}, "secret": true}});
+    let r = ok(&d, "default", "act", params).await;
+    assert_eq!(r["verified"], true, "{r}");
+    assert_eq!(r["via"], "set", "{r}");
+    assert!(!r.to_string().contains("hunter22"), "{r}");
+    let texts: Vec<Call> = fake
+        .calls()
+        .into_iter()
+        .filter(|c| matches!(c, Call::Text(_)))
+        .collect();
+    assert_eq!(
+        texts,
+        [
+            Call::Text(TextInput::PasteSecret("hunter22".into())),
+            Call::Text(TextInput::SetSecret("hunter22".into()))
+        ]
+    );
+}
+
+/// D278: text appended to a Flutter field that ignored the paste is set as what the field held and the text.
+#[tokio::test(start_paused = true)]
+async fn an_append_that_a_field_ignores_sets_the_text_it_held_and_the_new_text() {
+    let (source, fake) = FakeSource::with(vec![flutter_field_tree("Ada", true)]);
+    fake.on_text(|t| match t {
+        TextInput::SetValue(v) => Some(vec![flutter_field_tree(v, true)]),
+        _ => None,
+    });
+    let (d, _home) = daemon(source);
+    ok(&d, "default", "snapshot", json!({})).await;
+    let params = json!({"action": {"kind": "type", "text": " Lovelace", "append": true}});
+    let r = ok(&d, "default", "act", params).await;
+    assert_eq!(r["verified"], true, "{r}");
+    assert_eq!(r["via"], "set", "{r}");
+    let texts: Vec<Call> = fake
+        .calls()
+        .into_iter()
+        .filter(|c| matches!(c, Call::Text(_)))
+        .collect();
+    assert_eq!(
+        texts,
+        [
+            Call::Text(TextInput::Paste(" Lovelace".into())),
+            Call::Text(TextInput::SetValue("Ada Lovelace".into()))
+        ]
+    );
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_paste_asked_for_by_name_is_not_retried_another_way() {
     let (source, fake) = FakeSource::with(vec![web_field_tree("")]);
@@ -3417,8 +3496,8 @@ async fn scroll_until_does_not_stop_at_a_sentence_already_on_the_first_screen() 
 async fn scroll_until_row_3_does_not_stop_at_row_364() {
     let (source, fake) = FakeSource::with(vec![
         list_tree(&["Row 0", "Row 1"]),
-        list_tree(&["Row 364", "Row 365"]),
-        list_tree(&["Row 2", "Row 3"]),
+        list_tree(&["Row 1", "Row 364"]),
+        list_tree(&["Row 364", "Row 3"]),
     ]);
     let (d, _home) = daemon(source);
     let r = ok(
@@ -3607,8 +3686,8 @@ async fn scroll_until_reports_unsettled_when_the_last_scroll_never_settled() {
 async fn scroll_until_says_the_list_ended_where_it_ended_after_it_had_moved() {
     let (source, fake) = FakeSource::with(vec![
         list_tree(&["Row 0", "Row 1"]),
-        list_tree(&["Row 5", "Row 6"]),
-        list_tree(&["Row 998", "Row 999"]),
+        list_tree(&["Row 1", "Row 6"]),
+        list_tree(&["Row 6", "Row 999"]),
     ]);
     let (d, _home) = daemon(source);
     let e = err(
@@ -4149,6 +4228,60 @@ async fn a_launch_waits_while_the_app_has_drawn_nothing_to_read_or_tap() {
     .await;
     let text = r["observation"]["text"].as_str().unwrap();
     assert!(text.contains("Stay signed out"), "{r}");
+}
+
+fn undrawn(package: &str) -> RawTree {
+    RawTree::from_android_json(
+        &format!(
+            r#"{{"windows":[{{"id":1,"type":"application","package":"{package}","bounds":[0,0,360,800]}}],"nodes":[
+            {{"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"}},
+            {{"p":0,"w":1,"cls":"android.view.View","b":[0,0,360,800],"f":"vVe"}}]}}"#
+        ),
+        Scale { density: 1.0 },
+    )
+    .unwrap()
+}
+
+/// D281: a Flutter debug build drew its first screen 3.7 to 6.2 s after a cold start (API 37 emulator).
+#[tokio::test(start_paused = true)]
+async fn a_launch_waits_for_an_app_that_draws_its_first_screen_after_six_seconds() {
+    let mut trees: Vec<RawTree> = (0..60).map(|_| undrawn("com.example.flutter")).collect();
+    trees.push(tree_of("com.example.flutter", &["Elevated", "Filled"]));
+    let (source, fake) = FakeSource::with(trees);
+    fake.install(&[("com.example.flutter", "Flutter Testbed")]);
+    let (d, _home) = daemon(source);
+    let r = ok(
+        &d,
+        "default",
+        "act",
+        act_with(json!({"kind": "launch", "app": "Flutter Testbed"})),
+    )
+    .await;
+    let text = r["observation"]["text"].as_str().unwrap();
+    assert!(text.contains("Elevated"), "{r}");
+    assert_eq!(r["summary"], "launched Flutter Testbed", "{r}");
+}
+
+/// D281: a launch that outwaits its bound says the app has not drawn, rather than answering with an empty screen.
+#[tokio::test(start_paused = true)]
+async fn a_launch_whose_app_has_drawn_nothing_says_so() {
+    let (source, fake) = FakeSource::with(vec![undrawn("com.example.flutter")]);
+    fake.install(&[("com.example.flutter", "Flutter Testbed")]);
+    let (d, _home) = daemon(source);
+    let r = ok(
+        &d,
+        "default",
+        "act",
+        act_with(json!({"kind": "launch", "app": "Flutter Testbed"})),
+    )
+    .await;
+    let summary = r["summary"].as_str().unwrap();
+    assert!(
+        summary.starts_with(
+            "launched Flutter Testbed, but Flutter Testbed has not drawn its first screen after "
+        ),
+        "{r}"
+    );
 }
 
 #[tokio::test(start_paused = true)]
@@ -6587,6 +6720,41 @@ async fn press_hide_keyboard_fails_with_a_way_forward_when_the_keyboard_stays() 
     assert!(e.data["hint"].as_str().unwrap().contains("press enter"));
 }
 
+/// Flutter testbed, API 37 emulator at load 6: the settle went quiet on a 562 pt² frame 330 ms after `back`, the
+/// tree still held the keyboard's window, and the app saw the keyboard go about 700 ms after the press.
+#[tokio::test(start_paused = true)]
+async fn press_hide_keyboard_waits_for_a_keyboard_that_goes_after_the_screen_went_quiet() {
+    let (source, fake) = FakeSource::with(vec![ime_tree(true)]);
+    let (d, _home) = daemon(source);
+    ok(&d, "default", "snapshot", json!({})).await;
+    let later = tokio::spawn({
+        let fake = fake.clone();
+        async move {
+            tokio::time::sleep(Duration::from_millis(80)).await;
+            fake.push_frame(FrameRef {
+                seq: 1,
+                shown_by: None,
+                device_us: None,
+                changed_area_pt2: 562.0,
+                changed_box: Some(Rect {
+                    x: 0.0,
+                    y: 760.0,
+                    w: 40.0,
+                    h: 40.0,
+                }),
+            });
+            tokio::time::sleep(Duration::from_millis(620)).await;
+            fake.set_tree(ime_tree(false));
+        }
+    });
+    let r = ok(&d, "default", "act", press_key("hide-keyboard")).await;
+    later.abort();
+    assert!(
+        r["summary"].as_str().unwrap().contains("hid the keyboard"),
+        "{r}"
+    );
+}
+
 fn batch(steps: Value) -> Value {
     json!({"steps": steps})
 }
@@ -7631,8 +7799,8 @@ async fn kept_steps(d: &Daemon) -> Vec<Value> {
 async fn a_tap_on_text_further_down_the_list_scrolls_to_it_and_taps_it() {
     let pages = vec![
         list_tree(&["Row 0", "Row 1"]),
-        list_tree(&["Row 5", "Row 6"]),
-        list_tree(&["Row 8", "Shop"]),
+        list_tree(&["Row 1", "Row 6"]),
+        list_tree(&["Row 6", "Shop"]),
     ];
     let (source, fake) = FakeSource::with(vec![pages[0].clone()]);
     turns_pages(&fake, pages);
@@ -7652,7 +7820,7 @@ async fn a_tap_on_text_further_down_the_list_scrolls_to_it_and_taps_it() {
     assert_eq!(tap.fingers[0][0].at, Point { x: 180.0, y: 175.0 });
     let text = r["observation"]["text"].as_str().unwrap();
     assert!(
-        text.contains("\"Row 8\"") && text.contains("\"Shop\""),
+        text.contains("\"Row 6\"") && text.contains("\"Shop\""),
         "the reply is against the screen the agent last saw, so it lists what the scrolls brought: {text}"
     );
     let kept = kept_steps(&d).await;
@@ -8220,7 +8388,8 @@ async fn a_tap_on_text_on_no_screen_where_no_route_tells_of_a_list_is_refused_at
 }
 
 /// A feed of cards as tall as the window shares no row between one drag and the next, so how far it moved cannot
-/// be read off the screen, and a drag back by guess could pull on at the top.
+/// be read off the screen, and a drag back by guess could pull on at the top. The first drag's pull back over rows
+/// it may have carried past (decision D309) shows the first card again, so the look pulls back no more.
 #[tokio::test(start_paused = true)]
 async fn a_look_that_cannot_tell_how_far_it_scrolled_leaves_the_list_there_and_says_so() {
     let pages = vec![
@@ -8238,9 +8407,10 @@ async fn a_look_that_cannot_tell_how_far_it_scrolled_leaves_the_list_there_and_s
         "Scrolled down to the end without finding it. The screen is where that left it."
     );
     assert_eq!(
-        fake.calls().len(),
-        4,
-        "two drags that move the list, two that do not, none back: {:?}",
+        ways(&fake),
+        [true, false, true, true, true, true],
+        "a drag, a pull back that showed the first card again, the drag again, one more that moves the list, two \
+         that do not, none back: {:?}",
         fake.calls()
     );
     let screen = e.data["screen"].as_str().unwrap();
@@ -9183,4 +9353,133 @@ async fn a_search_along_a_strip_the_back_area_shortens_reaches_as_far_as_before(
             "{taps:?}"
         );
     }
+}
+
+/// A list of 60 rows that shows 12 and, like the React Native testbed's on the API 37 emulator (15 to 17 rows of the
+/// 14 it showed, decision D309), goes on past a screen on each drag up of more than 20 points: 14 rows. A drag down
+/// moves it back as far as the finger went. Row 13 is `odd`.
+fn flings_past_a_screen(fake: &FakeDevice, odd: &'static str) -> RawTree {
+    const ROWS: usize = 60;
+    const SHOWN: usize = 12;
+    let page = move |at: usize| {
+        let labels: Vec<String> = (at..at + SHOWN)
+            .map(|n| match n {
+                13 => odd.to_string(),
+                n => format!("Row {n}"),
+            })
+            .collect();
+        let labels: Vec<&str> = labels.iter().map(String::as_str).collect();
+        list_page(&labels, at + SHOWN < ROWS)
+    };
+    let at = std::sync::atomic::AtomicUsize::new(0);
+    fake.on_gesture(move |g| {
+        let path = &g.fingers[0];
+        let pulled = path.first()?.at.y - path.last()?.at.y;
+        if pulled.abs() <= 20.0 {
+            return None;
+        }
+        let was = at.load(std::sync::atomic::Ordering::Relaxed);
+        let next = if pulled > 0.0 {
+            (was + 14).min(ROWS - SHOWN)
+        } else {
+            was.saturating_sub((-pulled / 50.0).round() as usize)
+        };
+        at.store(next, std::sync::atomic::Ordering::Relaxed);
+        Some(vec![page(next)])
+    });
+    page(0)
+}
+
+/// Each gesture that moved the finger more than 20 points: `true` when it went up (a scroll down).
+fn ways(fake: &FakeDevice) -> Vec<bool> {
+    drags(fake).iter().map(|(from, to)| to.y < from.y).collect()
+}
+
+#[tokio::test(start_paused = true)]
+async fn scroll_until_pulls_back_over_rows_a_drag_carried_past_unread() {
+    let (source, fake) = FakeSource::with(vec![]);
+    let first = flings_past_a_screen(&fake, "Kestrel");
+    fake.set_tree(first);
+    let (d, _home) = daemon(source);
+    let r = ok(
+        &d,
+        "default",
+        "act",
+        scroll(json!({"until": {"text": "Kestrel"}})),
+    )
+    .await;
+    let summary = r["summary"].as_str().unwrap();
+    assert!(
+        summary.starts_with("scrolled down 1 time to") && summary.contains("\"Kestrel\""),
+        "{r}"
+    );
+    assert_eq!(ways(&fake), [true, false], "a drag, then one pull back");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_collecting_scroll_gathers_the_rows_a_drag_carried_past_unread_once_each_in_order() {
+    let (source, fake) = FakeSource::with(vec![]);
+    let first = flings_past_a_screen(&fake, "Row 13");
+    fake.set_tree(first);
+    let (d, _home) = daemon(source);
+    let r = ok(&d, "default", "act", scroll(json!({"collect": 100}))).await;
+    let want: Vec<String> = (0..60).map(|n| format!("cell \"Row {n}\"")).collect();
+    assert_eq!(rows(&r), want, "{r}");
+    assert!(
+        r["summary"]
+            .as_str()
+            .unwrap()
+            .ends_with("scrolls down: the list ended"),
+        "{r}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_tap_on_text_a_drag_carried_past_unread_pulls_back_and_taps_it() {
+    let (source, fake) = FakeSource::with(vec![]);
+    let first = flings_past_a_screen(&fake, "Kestrel");
+    fake.set_tree(first);
+    let (d, _home) = daemon(source);
+    ok(&d, "default", "snapshot", json!({})).await;
+    let r = ok(&d, "default", "act", tap_text("Kestrel")).await;
+    let summary = r["summary"].as_str().unwrap();
+    assert!(
+        summary.starts_with("scrolled down 1 time, then tapped @e")
+            && summary.contains("\"Kestrel\""),
+        "{r}"
+    );
+    assert_eq!(ways(&fake), [true, false]);
+}
+
+/// A carousel that shows the next card on any drag shares nothing between two reads, and a pull back shows a card
+/// neither read had. The search pulls back at most once a drag and goes on.
+#[tokio::test(start_paused = true)]
+async fn scroll_until_on_a_carousel_that_shares_nothing_pulls_back_at_most_once_a_drag_and_goes_on()
+{
+    let card = |n: usize| list_page(&[&format!("Card {n}")], true);
+    let (source, fake) = FakeSource::with(vec![card(0)]);
+    let at = std::sync::atomic::AtomicUsize::new(0);
+    fake.on_gesture(move |g| {
+        let path = &g.fingers[0];
+        let pulled = path.first()?.at.y - path.last()?.at.y;
+        if pulled.abs() <= 20.0 {
+            return None;
+        }
+        let next = at.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+        Some(vec![card(next)])
+    });
+    let (d, _home) = daemon(source);
+    let r = ok(
+        &d,
+        "default",
+        "act",
+        scroll(json!({"until": {"text": "Card 6"}})),
+    )
+    .await;
+    assert!(r["summary"].as_str().unwrap().contains("\"Card 6\""), "{r}");
+    let ways = ways(&fake);
+    assert!(
+        ways.len() <= 6 && ways.windows(2).all(|w| w[0] || w[1]),
+        "never two pulls back in a row: {ways:?}"
+    );
 }

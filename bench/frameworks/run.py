@@ -48,6 +48,7 @@ class Run:
         self.app = APPS[a.app]
         self.name = a.app
         self.n = a.n
+        self.replays = a.replays
         self.out = a.out
         os.makedirs(os.path.join(self.out, "screens"), exist_ok=True)
         self.replies = open(os.path.join(self.out, "replies.log"), "a", encoding="utf-8")
@@ -189,16 +190,12 @@ class Run:
         self.launch()
         self.tab("Form")
         self.clear_log()
-        fields = ["Name=Grace", "Notifications=on", "Accept terms=on", f"{a['slider']}=70%",
-                  f"{a['dropdown'][0]}={a['dropdown'][1]}"]
-        if a["date"]:
-            fields.append(f"{a['date'][0]}={a['date'][1]}")
-        self.set_check("set every field in one call, by name", fields, env)
+        self.set_check("set every field in one call, by name", self.form_fields(), env)
         self.launch()
         self.tab("Form")
         snap = self.snapshot()
         by_role = [("textbox", "Grace"), ("switch", "on"), ("checkbox", "on"), ("slider", "70%"),
-                   ("menu", a["dropdown"][1])]
+                   ("Apple", a["dropdown"][1])]
         if a["date"]:
             by_role.append(("Date", a["date"][1]))
         refs = []
@@ -237,6 +234,38 @@ class Run:
         self.row(check, sum(want.values()), len(want),
                  f"exit {rc}; fields {fields}; missing: {[k for k, v in want.items() if not v]}",
                  [l for l in reply.splitlines()[:12]])
+        return rc == 0 and all(want.values())
+
+    def form_fields(self):
+        a = self.app
+        fields = ["Name=Grace", "Notifications=on", "Accept terms=on", f"{a['slider']}=70%",
+                  f"{a['dropdown'][0]}={a['dropdown'][1]}"]
+        if a["date"]:
+            fields.append(f"{a['date'][0]}={a['date'][1]}")
+        return fields
+
+    def launchn(self):
+        drew = said = 0
+        for k in range(self.n):
+            _, reply = self.pd_call("launch", self.app["package"], "--restart")
+            listed = [l for l in reply.splitlines() if REF.match(l)]
+            first = bool(listed) and any(t in reply for t in self.app["tabs"])
+            line = "has not drawn its first screen" in reply
+            drew += first
+            said += line and not first
+            if not first and not line:
+                self.row(f"launch {k + 1}", 0, 1, reply.splitlines()[0] if reply else "", reply.splitlines()[:8])
+        self.row("cold launch: first screen in the reply, or the not-drawn line", drew + said, self.n,
+                 f"{drew} first screen, {said} said not drawn")
+
+    def setn(self):
+        env = dict(os.environ, PHONEDRIVER_SECRET="hunter22")
+        whole = 0
+        for k in range(self.n):
+            self.launch()
+            self.tab("Form")
+            whole += self.set_check(f"set by name, run {k + 1}", self.form_fields(), env)
+        self.row("set every field by name in one call", whole, self.n)
 
     def list_(self):
         self.launch()
@@ -340,7 +369,7 @@ class Run:
                  reply.splitlines()[:10])
         good = 0
         fails = []
-        for _ in range(3):
+        for _ in range(self.replays):
             self.clear_log()
             rc, reply = self.pd_call("replay", steps)
             ev = self.events()
@@ -349,7 +378,7 @@ class Run:
             good += int(ok)
             if not ok:
                 fails.append(" / ".join(reply.splitlines()[:3]))
-        self.row("replay the flow", good, 3, "", fails)
+        self.row("replay the flow", good, self.replays, "", fails)
         self.launch()
         self.tab("Sheet")
         self.pd_call("--no-settle", "tap", "Sheet in 1000 ms")
@@ -387,6 +416,7 @@ def main():
     p.add_argument("--app", choices=sorted(APPS), required=True)
     p.add_argument("--out", required=True)
     p.add_argument("--n", type=int, default=20)
+    p.add_argument("--replays", type=int, default=3)
     p.add_argument("--only", default="screens,taps,form,list,sheets,deep,flows,web")
     a = p.parse_args()
     r = Run(a)

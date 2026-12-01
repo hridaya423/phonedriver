@@ -2126,6 +2126,94 @@ async fn a_hash_word_that_is_no_id_and_no_text_scrolls_nothing_and_names_both_re
     assert!(tapped, "a text still looks down the list: {shown}");
 }
 
+/// A tap whose reply named no change (`no element changed`: only its press drew) is saved without demanding a change,
+/// and replays whether or not it draws; a tap whose reply named an element that changed still demands one (D299).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_saved_tap_that_only_drew_its_press_replays_either_way_and_one_that_changed_an_element_demands_a_change()
+ {
+    use phonedriver_core::device::FrameRef;
+    use phonedriver_core::geometry::Rect;
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+    let fake = Arc::new(FakeDevice::new(vec![tree(&["One", "Two"])]));
+    let draws = Arc::new(AtomicBool::new(true));
+    fake.on_gesture({
+        let fake = Arc::downgrade(&fake);
+        let draws = draws.clone();
+        let seq = AtomicU64::new(0);
+        move |_| {
+            if let (true, Some(f)) = (draws.load(Ordering::SeqCst), fake.upgrade()) {
+                f.push_frame(FrameRef {
+                    seq: seq.fetch_add(1, Ordering::SeqCst) + 1,
+                    shown_by: None,
+                    device_us: None,
+                    changed_area_pt2: 685.0,
+                    changed_box: Some(Rect {
+                        x: 0.0,
+                        y: 0.0,
+                        w: 40.0,
+                        h: 40.0,
+                    }),
+                });
+            }
+            None
+        }
+    });
+    let (home, socket) = served(fake.clone()).await;
+    let pressed = home.path().join("pressed.steps");
+    let pressed = pressed.to_str().unwrap();
+    let mut wrong = Vec::new();
+    run(&home, &socket, &["snapshot"]).await;
+    let (_, said) = run(&home, &socket, &["tap", "One"]).await;
+    if !said.contains("no element changed") {
+        wrong.push(format!("the press: {said}"));
+    }
+    let (saved, said) = run(&home, &socket, &["save", pressed]).await;
+    assert!(saved, "{said}");
+    let file = std::fs::read_to_string(pressed).unwrap();
+    if file.contains(r#""changed":true"#) {
+        wrong.push(format!("saved as a change: {file}"));
+    }
+    for drawn in [false, true] {
+        draws.store(drawn, Ordering::SeqCst);
+        let (replayed, said) = run(&home, &socket, &["replay", pressed]).await;
+        if !replayed {
+            wrong.push(format!("replayed with the press drawn {drawn}: {said}"));
+        }
+    }
+
+    let fake = Arc::new(FakeDevice::new(vec![tree(&["One", "Two"])]).lacking(Capabilities::FRAMES));
+    let opens = Arc::new(AtomicBool::new(true));
+    fake.on_gesture({
+        let opens = opens.clone();
+        move |_| {
+            opens
+                .load(Ordering::SeqCst)
+                .then(|| vec![tree(&["One", "Two", "Three"])])
+        }
+    });
+    let (home, socket) = served(fake.clone()).await;
+    let changed = home.path().join("changed.steps");
+    let changed = changed.to_str().unwrap();
+    run(&home, &socket, &["snapshot"]).await;
+    run(&home, &socket, &["tap", "One"]).await;
+    let (saved, said) = run(&home, &socket, &["save", changed]).await;
+    assert!(saved, "{said}");
+    let file = std::fs::read_to_string(changed).unwrap();
+    if !file.contains(r#""changed":true"#) {
+        wrong.push(format!(
+            "an element change saved without its demand: {file}"
+        ));
+    }
+    opens.store(false, Ordering::SeqCst);
+    fake.set_tree(tree(&["One", "Two"]));
+    run(&home, &socket, &["snapshot"]).await;
+    let (replayed, said) = run(&home, &socket, &["replay", changed]).await;
+    if replayed || !said.contains("it changed nothing this time") {
+        wrong.push(format!("an element change that did not come: {said}"));
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 /// Rows 40 to 52 of a list, 50 points each from y 100, Android-shaped: `id` gives a row its resource id, and `last`
 /// labels one more row at the bottom (y 750).
 fn list_rows(id: impl Fn(u32) -> Option<String>, last: Option<&str>) -> RawTree {
