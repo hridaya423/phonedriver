@@ -1014,7 +1014,8 @@ impl Error {
             Error::Refused { detail } if detail.contains(ALREADY_SET) => "Check what the message names before you run the command again: the writes it lists as already set were made, the rest were not.".into(),
             Error::Refused { detail } if detail.starts_with(NOT_PUT_BACK) => "Run `phonedriver demo off` again: what was there before stays written down until each value is back.".into(),
             Error::Refused { detail } if detail.starts_with("no device named") => "Run `phonedriver devices` to see the devices, and `phonedriver boot` for the ones that can be started.".into(),
-            Error::Refused { detail } if detail.starts_with("no source line for") => "Nothing was changed, and asking again gives the same answer: only a Flutter debug build on Android gives lines of code, and `snapshot` and `tap` work on this screen as they are.".into(),
+            Error::Refused { detail } if detail.starts_with("no source line for") && detail.contains("this device gives no source lines") => "Nothing was changed, and asking again gives the same answer: a Flutter or React Native debug build on Android gives lines of code, this device does not, and `snapshot` and `tap` work on this screen as they are.".into(),
+            Error::Refused { detail } if detail.starts_with("no source line for") => "Nothing was changed: the message says what the app or the project needs, and `snapshot` and `tap` work on this screen as they are.".into(),
             Error::Refused { .. } => String::new(),
         }
     }
@@ -1512,6 +1513,26 @@ mod tests {
             "{}",
             e.hint()
         );
+    }
+
+    #[test]
+    fn a_refused_where_that_a_change_would_fix_does_not_say_asking_again_gives_the_same_answer() {
+        for detail in [
+            "no source line for @e5 button \"Taps\": com.example.rn gives no source lines: it is a React Native app, and no Metro answers on this machine at port 8081",
+            "no source line for @e5 button \"Taps\": com.example.rn gives no source lines: React has drawn nothing yet; read again once its screen is up",
+            "no source line for @e6 button \"Pay\": the app's own widgets with its text were made in 2 places",
+        ] {
+            let hint = Error::Refused {
+                detail: detail.into(),
+            }
+            .hint();
+            assert!(
+                !hint.contains("asking again gives the same answer"),
+                "{hint}"
+            );
+            assert!(!hint.contains("only a Flutter debug build"), "{hint}");
+            assert!(hint.contains("`snapshot` and `tap` work"), "{hint}");
+        }
     }
 
     #[test]
