@@ -5152,6 +5152,10 @@ fn stop_daemon() -> ExitCode {
             return ExitCode::from(f.exit_code());
         }
     }
+    let left = phonedriver_ios::runner::end_orphans(&socket::home());
+    if left > 0 {
+        println!("ended {left} iOS runner a daemon that was killed had left running");
+    }
     ExitCode::SUCCESS
 }
 

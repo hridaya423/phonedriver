@@ -950,6 +950,38 @@ fn test_without_building(xctestrun: &Path, udid: &str, home: &Path) -> Command {
     xcodebuild
 }
 
+/// The pids of the runners of `home` in a `ps -axo pid=,command=` listing: each `xcodebuild test-without-building`
+/// whose `xctestrun` is under `home/runner`.
+fn runners_of(listing: &str, home: &Path) -> Vec<u32> {
+    let under = format!("{}/runner/", home.display());
+    listing
+        .lines()
+        .filter_map(|line| {
+            let (pid, command) = line.trim_start().split_once(' ')?;
+            (command.contains("xcodebuild test-without-building") && command.contains(&under))
+                .then(|| pid.parse().ok())?
+        })
+        .collect()
+}
+
+/// Ends the runners of `home` that no daemon owns, which a daemon killed with `kill -9` leaves running: the next
+/// daemon reuses one by its token and never stops it, since it did not start it. Called after the daemon has stopped.
+pub fn end_orphans(home: &Path) -> usize {
+    let Ok(out) = std::process::Command::new("ps")
+        .args(["-axo", "pid=,command="])
+        .output()
+    else {
+        return 0;
+    };
+    let pids = runners_of(&String::from_utf8_lossy(&out.stdout), home);
+    for pid in &pids {
+        let _ = std::process::Command::new("kill")
+            .arg(pid.to_string())
+            .status();
+    }
+    pids.len()
+}
+
 impl Runner {
     /// Starts the runner on a attached device with `xcodebuild test-without-building` (signed build from
     /// `build_for(home, Some(team))`) or reuses one that answers `hello` with this udid and build.
@@ -1330,6 +1362,16 @@ pub(crate) mod fake {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_the_runners_of_this_home_are_orphans_to_end() {
+        let home = Path::new("/Users/me/.phonedriver");
+        let listing = "  101 /Applications/Xcode.app/usr/bin/xcodebuild test-without-building -xctestrun /Users/me/.phonedriver/runner/ab12/dd/x.xctestrun -destination id=U1\n\
+  102 /Applications/Xcode.app/usr/bin/xcodebuild test-without-building -xctestrun /Users/me/other/runner/ab12/dd/x.xctestrun -destination id=U1\n\
+  103 /Applications/Xcode.app/usr/bin/xcodebuild build -project /Users/me/.phonedriver/runner/ab12/p.xcodeproj\n\
+  104 /usr/bin/vim /Users/me/.phonedriver/runner/notes\n";
+        assert_eq!(runners_of(listing, home), [101]);
+    }
+
     use super::*;
 
     const TOKEN: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
