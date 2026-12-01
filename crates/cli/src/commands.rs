@@ -105,7 +105,7 @@ pub struct Cli {
     #[arg(long, global = true, action = clap::ArgAction::Append, value_name = "ORDER")]
     expect: Vec<String>,
     /// Name every request the page made during the action in the reply, the slowest first, not only the failed and
-    /// the unfinished ones (`--expect net`; Chrome and debug web views on Android).
+    /// the unfinished ones (`--expect net`; Chrome and debug web views on Android, and on the iOS Simulator an app started by `launch --net`).
     #[arg(long, global = true)]
     net: bool,
     /// Use a device that another session holds the lease on.
