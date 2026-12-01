@@ -816,6 +816,32 @@ GET /api/ping still running after 41.2 s
 
 Which requests are seen: on Android, those of a web view in an app that is a debug build (or that turned web debugging on), read from the same debugging socket as `page` (D217), and those of a page in Chrome, read the same way and not yet run. They are followed from the first screen read that shows the web view, so a request sent in the first moments after a page first appears may be missed. A native screen, a release build's web view, and an app's own requests outside its web view are not seen, and nothing is printed for them. iOS sees no requests yet: `wait request:` and `logs --net` answer that they cannot. `phonedriver doctor` says the same on each Android device's `requests` line.
 
+### The code behind an element
+
+Experimental. On a Flutter debug build, `snapshot --source` ends each element line with the file and line of the app's code that made it, and `where` gives one element's:
+
+```
+$ phonedriver snapshot --source
+app dev.phonedriver.testbed.flutter (Flutter Testbed)
+@e1 group "Taps"  ← lib/main.dart:83
+@e2 button "Elevated"  ← lib/main.dart:118
+…
+source: Flutter debug build, 8 of 13 elements
+$ phonedriver where "#b1"
+lib/main.dart:118:11  ElevatedButton (label at :121)
+```
+
+The line is the widget the app's own code made: under a `Semantics(identifier:)`, the first widget below it; otherwise the `Text` with exactly the element's text. When the same text was made in two places, no line is shown and `where` says how many. Several elements made by one line, every row of a list, all show that line. A path is relative to the folder the command runs in when the file is under it, otherwise to the app's package (`lib/main.dart`); a widget from a package in the Pub cache is never shown. An element with no id and no text widget of its own (a slider, a tab label given as a string) has no line. In MCP it is `snapshot` with `source: true`. Without `--source` the snapshot is unchanged and nothing more is read. Decisions D332 to D335.
+
+The line comes from the app's widget inspector, through adb to the Dart VM service the app's log names; nothing listens on your machine. A read takes about 110 ms on the API 37 emulator (`snapshot` 55 ms, `snapshot --source` 166 ms) and gives up after 5 s. The app must have started since its log was last cleared.
+
+Other apps answer in one line, and `where` exits non-zero with it, adding the id to search the project for when the element has one:
+
+- **Flutter profile and release builds** have no widget inspector: `… as in a profile or release build. A debug build gives them (\`flutter run --debug\`)`. A profile build was seen on the emulator; a release build was not run.
+- **React Native** is not read yet: `… it is a React Native app, and phonedriver does not read React Native's yet. They exist only in a dev build that loads its script from Metro (\`npx react-native start\`), not in a bundled one`.
+- **Android Views and Compose**: `… Android keeps no creation line for a view`; `where` adds `; search the project for its id \`compose_switch\``.
+- **iOS** gives no lines yet.
+
 ### Why a tap changed nothing
 
 A tap that changed no line of the screen says why when the device shows it, on the summary line, in place of `no change after` or `no element changed`:

@@ -6462,3 +6462,7 @@ Queue wait was 0 in every row.
 - **Live** (emulator-5554, 10:01 to 10:03 UTC, load 0.03 at the start, 0.40 at the end, 6 GB; testbeds Flutter c97ed546, React Native f7305bc2 at both ends, the native testbed as found; the build from task 3, the native path unchanged since): Form screen `snapshot --source` exit 0, `diff` against a plain snapshot taken just before it: only `> source: none: dev.phonedriver.testbed gives no source lines: its log names no Dart VM service, and Android keeps no creation line for a view. A Flutter debug build gives them (\`flutter run --debug\`)`. `where @e7` and `where "Accept terms"` exit 1 with `no source line for …: <that reason>` (the testbed's Views carry no resource id). Compose screen: `where '#compose_switch'` exit 1, the reason and `; search the project for its id \`compose_switch\``.
 - **Sitting end**: daemon stopped, jar removed (0 left), no forward or reverse, no phonedriver process, unlocked.
 - No code changed: the refusal and the id hint were built in task 2 and tested on the fake device (`sight::` tests).
+
+## 2026-12-01: `sight` task 6 (docs)
+
+- `docs/reference.md` "The code behind an element" after "The request behind a tap" (the network X-ray): the surface, the matching, paths, cost, and one line for each app that gives none. `CHANGELOG.md` `## Unreleased`: one experimental entry. `docs/architecture.md`: `Device::sight` in the port and §6.4 on where the reads live. D332 to D335 written with their evidence in tasks 2 to 5.
