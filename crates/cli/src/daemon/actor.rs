@@ -1790,7 +1790,11 @@ fn mode_name(m: TypeMode) -> &'static str {
 }
 
 /// `snapshot --audit`'s lines: how many problems the screen has and the first `AUDIT_LINES` of them (decision D90).
-fn audited(r: &Rendered) -> String {
+fn audited(
+    r: &Rendered,
+    sight: Option<&phonedriver_core::sight::Sight>,
+    folder: Option<&std::path::Path>,
+) -> String {
     use phonedriver_core::audit::Finding;
     let found = phonedriver_core::audit::audit(r);
     if found.is_empty() {
@@ -1800,11 +1804,17 @@ fn audited(r: &Rendered) -> String {
     for f in found.iter().take(AUDIT_LINES) {
         out.push('\n');
         out.push_str(f.line());
+        if let Some(fix) = sight
+            .and_then(|s| phonedriver_core::fix::fix(s, f, r.elements.get(f.element())?, folder))
+        {
+            out.push_str("\n  ");
+            out.push_str(&fix);
+        }
     }
     if found.len() > AUDIT_LINES {
         out.push_str(&format!("\nand {} more", found.len() - AUDIT_LINES));
     }
-    if found.iter().any(|f| matches!(f, Finding::SmallTarget(_))) {
+    if found.iter().any(|f| matches!(f, Finding::SmallTarget(..))) {
         out.push('\n');
         out.push_str(phonedriver_core::audit::MEASURED_FROM);
     }

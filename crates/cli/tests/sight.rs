@@ -461,3 +461,25 @@ async fn an_android_layout_view_is_placed_at_its_line_and_a_library_layout_is_le
     let e = err(&d, "where", json!({"target": {"text": "Pay"}})).await;
     assert!(format!("{e:?}").contains("made in 2 places"), "{e:?}");
 }
+
+#[tokio::test(start_paused = true)]
+async fn an_audit_finding_on_a_placed_element_gets_its_fix_only_when_the_source_is_asked_for() {
+    let (d, fake, _home) = setup("com.example.shop", None);
+    fake.show_sight(FakeSight::Answer(layout_sight()));
+    let plain = ok(&d, "snapshot", json!({"audit": true})).await;
+    let text = plain["text"].as_str().unwrap();
+    assert!(
+        text.contains("@e2 button #icon_star: no name a screen reader can say"),
+        "{text}"
+    );
+    assert!(!text.contains("fix "), "no source was asked for: {text}");
+    assert_eq!(sights(&fake), 0);
+    let r = ok(&d, "snapshot", json!({"audit": true, "source": true})).await;
+    let text = r["text"].as_str().unwrap();
+    assert!(
+        text.contains(
+            "@e2 button #icon_star: no name a screen reader can say\n  fix res/layout/shop.xml:19: add android:contentDescription=\"Icon star\" to the <ImageButton>\n"
+        ),
+        "{text}"
+    );
+}

@@ -57,6 +57,9 @@ pub struct Made {
     /// a label or a place on screen names it directly. A Flutter widget entry is part of a tree and is found through
     /// its parents.
     pub exact: bool,
+    /// The few attributes of a layout element that an accessibility fix reads, as the layout wrote them:
+    /// `layout_width` `24dp`, `contentDescription` `Share`.
+    pub attrs: Vec<(String, String)>,
 }
 
 /// Where one element was made.
@@ -143,7 +146,7 @@ impl Sight {
 
     /// The entry for `e` among the entries that are views or nodes themselves: by its id; else the one that is where
     /// it is on screen; else by its text. Several entries at one place are that place; several places are none.
-    fn locate_exact(&self, e: &Element) -> Result<usize, Unplaced> {
+    pub(crate) fn locate_exact(&self, e: &Element) -> Result<usize, Unplaced> {
         let label = e.label.as_deref().map(str::trim).filter(|l| !l.is_empty());
         let here = |m: &Made| m.bounds.as_ref().is_some_and(|b| near(b, &e.bounds));
         let id = e.id.as_deref().map(short_id).filter(|id| !id.is_empty());

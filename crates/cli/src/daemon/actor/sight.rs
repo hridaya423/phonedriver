@@ -44,10 +44,16 @@ impl Actor {
         rendered: &Rendered,
         text: String,
         folder: Option<&Path>,
-    ) -> String {
+    ) -> (String, Option<sight::Sight>) {
         match self.sight_of(rendered).await {
-            Ok(sight) => sight::annotate(&text, rendered, &sight.placed(folder), folder),
-            Err(why) => format!("{text}\nsource: none: {why}"),
+            Ok(sight) => {
+                let sight = sight.placed(folder);
+                (
+                    sight::annotate(&text, rendered, &sight, folder),
+                    Some(sight),
+                )
+            }
+            Err(why) => (format!("{text}\nsource: none: {why}"), None),
         }
     }
 
