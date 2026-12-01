@@ -90,6 +90,18 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         return super.dispatchTouchEvent(e);
     }
 
+    /** In a debug build every key event the window receives is logged, so a test counts presses and repeats. */
+    @Override
+    public boolean dispatchKeyEvent(android.view.KeyEvent e) {
+        if ((getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
+            Events.emit(Events.put(Events.put(Events.put(Events.put(Events.put(Events.put(Events.event("key"),
+                    "a", e.getAction() == android.view.KeyEvent.ACTION_DOWN ? "down" : "up"),
+                    "code", e.getKeyCode()), "rep", e.getRepeatCount()), "t", e.getEventTime()),
+                    "dt", e.getDownTime()), "fl", Integer.toHexString(e.getFlags())));
+        }
+        return super.dispatchKeyEvent(e);
+    }
+
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
@@ -181,6 +193,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         View screen;
         switch (tab) {
             case "text": screen = Screens.text(this); break;
+            case "enter": screen = Screens.enter(this); break;
             case "list": screen = Screens.list(this, row); break;
             case "gestures": screen = Screens.gestures(this); break;
             case "busy": screen = Screens.busy(this); break;
@@ -207,6 +220,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             case "carousel": screen = Ambient.carousel(this); break;
             case "shimmer": screen = Ambient.shimmer(this); break;
             case "skeleton": screen = Ambient.skeleton(this); break;
+            case "sheets": screen = Ambient.sheets(this); break;
             case "net": screen = Net.screen(this); break;
             case "nochange": screen = NoChange.screen(this); break;
             case "compose": screen = ComposeScreen.create(this); break;
