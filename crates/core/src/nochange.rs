@@ -76,12 +76,14 @@ impl NoChange {
                 "nothing was drawn after the tap; the changes below drew nothing".into()
             }
             NoChange::WebBack => "no change: the page did not go back from the edge swipe; tap a link on the page that leads back, or open the previous page's address".into(),
-            NoChange::Behind { ms } => format!(
-                "no change seen, but the video was at least {} ms behind the phone",
-                grouped(*ms)
-            ),
+            NoChange::Behind { ms } => format!("no change seen, but {}", behind(*ms)),
         }
     }
+}
+
+/// How far the video was behind the phone, as a reply says it (decisions D284, D321).
+pub fn behind(ms: u64) -> String {
+    format!("the video was at least {} ms behind the phone", grouped(ms))
 }
 
 fn grouped(n: u64) -> String {

@@ -1548,8 +1548,13 @@ impl Actor {
         };
         let r = self.report(s, st, probe, summary, None, None, None).await?;
         let r = self.explain(s, landed(r), at, target).await?;
+        let drew = matches!(r.nochange, Some(nochange::NoChange::Drew { .. }));
         Ok(
-            if r.changed && r.observation.kind == Kind::Diff && r.observation.text.is_empty() {
+            if r.changed
+                && !drew
+                && r.observation.kind == Kind::Diff
+                && r.observation.text.is_empty()
+            {
                 the_press(r)
             } else {
                 r

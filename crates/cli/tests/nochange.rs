@@ -526,8 +526,10 @@ async fn on_android_a_press_drawn_after_the_first_window_is_no_change() {
     assert_eq!(r["nochange"], json!({"reason": "pressed"}), "{r}");
 }
 
+/// Pixels alone cannot tell a ripple still showing in a video that lags from a control that redrew itself: both say
+/// what they drew.
 #[tokio::test(start_paused = true)]
-async fn on_android_a_press_still_drawn_when_the_wait_ends_is_no_change() {
+async fn on_android_a_late_press_still_drawn_when_the_wait_ends_says_what_it_drew() {
     let (d, fake, _home) = setup_on(screen(&[], None), EMULATOR.into());
     started(&d, &fake).await;
     draws(
@@ -537,8 +539,7 @@ async fn on_android_a_press_still_drawn_when_the_wait_ends_is_no_change() {
         None,
     );
     let r = tap(&d, json!({"text": "Dead"})).await;
-    assert_eq!(r["changed"], false, "{r}");
-    assert_eq!(r["nochange"], json!({"reason": "pressed"}), "{r}");
+    assert_eq!(r["nochange"]["reason"], "drew", "{r}");
 }
 
 #[tokio::test(start_paused = true)]
@@ -550,6 +551,16 @@ async fn on_android_a_press_counted_in_the_first_window_with_nothing_after_is_no
     assert_eq!(r["changed"], false, "{r}");
     assert_eq!(r["observation"]["changed"], false, "{r}");
     assert_eq!(r["nochange"], json!({"reason": "pressed"}), "{r}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn on_android_a_canvas_that_draws_after_the_first_window_and_stays_drawn_gives_the_area() {
+    let (d, fake, _home) = setup_on(screen(&[], None), EMULATOR.into());
+    started(&d, &fake).await;
+    draws(&fake, LATE_PRESS_MS, vec![vec![(CANVAS, 200)]], None);
+    let r = tap(&d, json!({"text": "Canvas"})).await;
+    assert_eq!(r["nochange"]["reason"], "drew", "{r}");
+    assert_eq!(r["nochange"]["area_pt2"], 10_000.0, "{r}");
 }
 
 #[tokio::test(start_paused = true)]
