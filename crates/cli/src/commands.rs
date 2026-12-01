@@ -158,6 +158,9 @@ const UNUSED_GLOBALS: &[(&str, &[&str])] = &[
         ],
     ),
     ("daemon", ALL_GLOBALS),
+    ("up", ALL_GLOBALS),
+    ("down", ALL_GLOBALS),
+    ("status", ALL_GLOBALS),
     ("doctor", ALL_GLOBALS),
     ("pair", ALL_GLOBALS),
     (
@@ -884,7 +887,23 @@ pub(crate) enum Verb {
         /// Keep a copy of every screenshot next to the trace file.
         #[arg(long, env = "PHONEDRIVER_TRACE_SCREENS", value_parser = BoolishValueParser::new())]
         trace_screens: bool,
+        /// The host's side of the farm: speak the daemon's protocol on stdin and stdout, for `ssh host phonedriver daemon --stdio`.
+        #[arg(long, conflicts_with = "detach")]
+        stdio: bool,
+        /// With `--stdio`: set NAME=VALUE for the daemon it starts (`phonedriver.toml` names them).
+        #[arg(long, requires = "stdio", value_name = "NAME=VALUE")]
+        env: Vec<String>,
     },
+    /// Connect to every host in phonedriver.toml and keep the links up, so their devices work like local ones: `--device host/android:emulator-5554`.
+    Up {
+        /// The file to read, instead of the nearest phonedriver.toml.
+        #[arg(long, value_name = "FILE")]
+        config: Option<PathBuf>,
+    },
+    /// Close the links `up` made. The daemons on the hosts keep running and end on their own when idle.
+    Down,
+    /// Show each host of the farm: up or down, its version and devices, and why it is down.
+    Status,
     /// Check adb, Android devices and their agent, Xcode, booted simulators and their runners, attached iPhones, and the daemon socket; each line says ok, warn or fail, with a fix. Emulators and Simulators that no live session holds are probed; a physical phone or tablet, or a device another session holds, is listed and left alone. With `--device`, only that device is probed.
     Doctor {
         /// Also probe physical phones and tablets, which are otherwise only listed. A device another live session holds is still left alone unless `--device` names it.
@@ -1016,6 +1035,12 @@ pub fn run(cli: Cli) -> ExitCode {
             command: Some(DaemonCommand::Stop),
             ..
         } => stop_daemon(),
+        Verb::Daemon {
+            stdio: true, env, ..
+        } => run_stdio(&env),
+        Verb::Up { config } => crate::farm::report::up(config),
+        Verb::Down => crate::farm::report::down(),
+        Verb::Status => crate::farm::report::status(),
         Verb::Daemon {
             trace_full,
             trace_screens,
@@ -2254,6 +2279,9 @@ async fn execute_verb(
         #[cfg(feature = "android")]
         Verb::Pair | Verb::Untether => Ok(String::new()),
         Verb::Daemon { .. }
+        | Verb::Up { .. }
+        | Verb::Down
+        | Verb::Status
         | Verb::Dev { .. }
         | Verb::Doctor { .. }
         | Verb::Init { .. }
@@ -5209,6 +5237,24 @@ fn daemon_runtime() -> std::io::Result<tokio::runtime::Runtime> {
         .thread_stack_size(DAEMON_STACK)
         .enable_all()
         .build()
+}
+
+fn run_stdio(env: &[String]) -> ExitCode {
+    if let Err(why) = crate::farm::bridge::apply_env(env) {
+        eprintln!("error: {why}");
+        return ExitCode::from(2);
+    }
+    let Ok(rt) = daemon_runtime() else {
+        eprintln!("error: cannot start the async runtime");
+        return ExitCode::from(1);
+    };
+    match rt.block_on(crate::farm::bridge::run()) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(why) => {
+            eprintln!("error: {why}");
+            ExitCode::from(1)
+        }
+    }
 }
 
 fn run_daemon(trace: TraceOptions) -> ExitCode {
