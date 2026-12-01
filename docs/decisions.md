@@ -5660,7 +5660,6 @@ So the answer is a file and line, not a component name, for every element that h
 
 **Limits.** The line is rebuilt from a dump this phone's maker could change; another phone that draws the clock without a receiver in the dump would be told its clock stays. A status bar service keeps one empty disable record (flags 0, the shell command's token) after the first `off` until the system restarts: `sysui_demo_allowed` and `mDisabled1` read as before and nothing shows. Not run again on an emulator since the change.
 
-<<<<<<< HEAD
 ## D357. A touch on a Simulator lands only on the app it was aimed at (2026-12-01)
 
 **Decision.** The guard of D362 holds on a Simulator in the same words: `another app took the screen (Settings); nothing more was sent`, `(the home screen)` for SpringBoard, an `app` that is gone named by its crash when macOS kept a report (`Testbed crashed (EXC_BREAKPOINT (SIGTRAP) in AppDelegate...); the home screen took the screen; nothing more was sent`), and the error is `Refused` (-32025) with a hint to run `snapshot`. The check is each call's own tree, as on Android, with no extra read: a Simulator raises no window events, and a read of the front app per touch cost 18 ms (a tap's median 72.7 ms went to 90.9 ms), so the newest tree read for each `fresh()` is what is compared. A `batch` keeps the aim it began with (`hold_aim`): a step after another app took the screen is not sent even for a name both apps have. A replayed step's `on` (the app it was saved on) is also checked against the front app by a read of it, and that holds while the step waits for its screen. A call that opens another app (`launch`, `open`, `press home`, a tap that itself opens another app), an alert the caller named, the keyboard and a share sheet the app opened are not refused: one test each in `crates/cli/tests/aimed_ios.rs`.
@@ -5683,7 +5682,6 @@ So the answer is a file and line, not a component name, for every element that h
 
 **Limits.** The 14 s are still waited. Whether the launched app is running behind the alert is not known to the reply, and it says so by saying only what is in front.
 
-=======
 ## D366. `find` matches what a `snapshot` prints from an element's value (2026-12-01)
 
 **Found.** On the test iPhone (13 Pro Max, iOS 27.0.1) `snapshot` listed `group "Page 7 of 7"` on the home screen and `find "Page 7 of 7"`, `find Page` and `find "7 of 7"` all said `no match on this screen`, while `find Dock` found its group. The page control has no label: its text is its value, which `snapshot` prints in the label's place and `find` did not search (a label, a hint and a text field's id).
@@ -5725,4 +5723,3 @@ So the answer is a file and line, not a component name, for every element that h
 **Evidence.** `map::tests::the_drag_that_hides_the_keyboard_starts_clear_of_a_tab_bar_that_rose_above_it` failed first (the start was inside the bar), then passed with the other keyboard tests. Live on the test iPhone: `press hide-keyboard` after `type` into the Plain and Multiline fields in turn, 10 of 10 hid the keyboard (`hid the keyboard via drag`, 1.9 to 2.3 s), 0 of 10 before.
 
 **Limits.** The testbed's Text tab hides its keyboard only because it asks to (`scrollDismissesKeyboard`); an app whose content does not dismiss on a drag, with no Done bar and no hide key, still answers that the keyboard stayed, and says so. The drag starts on whatever is half way up the screen: a draggable item there would be dragged.
->>>>>>> v0.2.0
