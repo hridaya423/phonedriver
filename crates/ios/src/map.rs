@@ -521,9 +521,37 @@ pub fn hide_keyboard_plan(reply: &Value, screen: Size) -> Option<HidePlan> {
     }
     // A tab bar rises above the keyboard with it, and a drag that goes down on the bar moves nothing (the test iPhone's
     // testbed: from 40 points above the keyboard 0 of 10 hid it, from 160 or more above 10 of 10).
+    // A drag that goes down in a text field moves the text, not the form: the start is the nearest height to the
+    // middle that is not inside one.
+    let typing: Vec<(f32, f32)> = nodes
+        .iter()
+        .filter(|n| {
+            n["cls"].as_str().is_some_and(|c| {
+                matches!(
+                    c,
+                    "XCUIElementTypeTextField"
+                        | "XCUIElementTypeTextView"
+                        | "XCUIElementTypeSecureTextField"
+                        | "XCUIElementTypeSearchField"
+                )
+            })
+        })
+        .filter_map(|n| bounds(n).map(|[_, t, _, b]| (t, b)))
+        .collect();
+    let middle = top / 2.0;
+    let start = (0..=((top - 100.0 - middle).max(0.0) / 10.0) as i32)
+        .flat_map(|k| [middle + k as f32 * 10.0, middle - k as f32 * 10.0])
+        .find(|y| {
+            *y > screen.h * 0.1
+                && *y < top - 100.0
+                && !typing
+                    .iter()
+                    .any(|(t, b)| (*t - 8.0..=*b + 8.0).contains(y))
+        })
+        .unwrap_or(middle);
     let from = Point {
         x: screen.w / 2.0,
-        y: top / 2.0,
+        y: start,
     };
     let to = Point {
         x: screen.w / 2.0,
@@ -1054,6 +1082,26 @@ mod tests {
         assert!(
             start < 535.0 - 40.0,
             "starts at {start}, on or beside the bar"
+        );
+    }
+
+    #[test]
+    fn the_drag_that_hides_the_keyboard_does_not_start_in_a_text_field() {
+        let mut reply = keyboard_reply();
+        reply["nodes"].as_array_mut().unwrap().push(json!({
+            "p": 1, "cls": "XCUIElementTypeTextView", "text": "Notes", "a": ["tap"],
+            "b": [32, 160, 370, 440], "f": "vVeF"}));
+        let HidePlan::Drag(g) = hide_keyboard_plan(&reply, SCREEN).unwrap() else {
+            panic!("no drag")
+        };
+        let start = g.fingers[0][0].at.y;
+        assert!(
+            !(160.0..=440.0).contains(&start),
+            "starts at {start}, inside the text view"
+        );
+        assert!(
+            start < 583.0 - 100.0,
+            "starts at {start}, near the keyboard"
         );
     }
 
