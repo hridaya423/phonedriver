@@ -5718,8 +5718,19 @@ So the answer is a file and line, not a component name, for every element that h
 
 **Found.** On the test iPhone, `press hide-keyboard` on the testbed's Text tab answered `this screen kept the keyboard when it was told to hide` in 10 of 10 tries, also after the tab was given `scrollDismissesKeyboard(.immediately)`. The plan's drag began 40 points above the keyboard, where the testbed's tab bar had risen with it, and a drag that goes down on a bar moves nothing. By hand, `swipe up` from 187,350 or 187,250 (160 and 260 points above the keyboard's top) hid it 3 of 3, and from 187,470 (40 above) or 0.3 of the screen from there 0 of 2.
 
-**Choice.** The drag starts half way down the area above the keyboard and goes up 160 points (not above a tenth of the screen).
+**Choice.** The drag starts at the height nearest to the middle of the area above the keyboard that is clear of every text field and text view (and at least 100 points above the keyboard), and goes up 160 points (not above a tenth of the screen). A first version that always started half way up failed 2 of 14 tries when the multiline field had grown over that height, where a drag scrolls the text, not the form.
 
-**Evidence.** `map::tests::the_drag_that_hides_the_keyboard_starts_clear_of_a_tab_bar_that_rose_above_it` failed first (the start was inside the bar), then passed with the other keyboard tests. Live on the test iPhone: `press hide-keyboard` after `type` into the Plain and Multiline fields in turn, 10 of 10 hid the keyboard (`hid the keyboard via drag`, 1.9 to 2.3 s), 0 of 10 before.
+**Evidence.** `map::tests::the_drag_that_hides_the_keyboard_starts_clear_of_a_tab_bar_that_rose_above_it` and `…does_not_start_in_a_text_field` each failed first, then passed with the other keyboard tests. Live on the test iPhone: `press hide-keyboard` after `type` into the Plain and Multiline fields in turn, 0 of 10 before; with the first version 10 of 10, then 5 of 7 and 1 of 1 through MCP; with this one 18 of 18 hid it (`hid the keyboard via drag`, 1.9 to 2.3 s) and 2 more found it already hidden.
 
-**Limits.** The testbed's Text tab hides its keyboard only because it asks to (`scrollDismissesKeyboard`); an app whose content does not dismiss on a drag, with no Done bar and no hide key, still answers that the keyboard stayed, and says so. The drag starts on whatever is half way up the screen: a draggable item there would be dragged.
+**Limits.** The testbed's Text tab hides its keyboard only because it asks to (`scrollDismissesKeyboard`); an app whose content does not dismiss on a drag, with no Done bar and no hide key, still answers that the keyboard stayed, and says so. The drag starts on whatever is clear of the text fields near the middle of the screen: a draggable item there would be dragged. `press enter` hides the keyboard of a plain SwiftUI field with no submit handler (1 of 1 on the testbed's `typing` screen), but `hide-keyboard` does not send it: return can submit a form or send a message, so the refusal keeps naming `press enter` for the agent to choose.
+
+## D370. A check given the whole label holds, and its failure line shows the text it was given (2026-12-01)
+
+**Found.** On the test iPhone, `check "Last tap" --equals "Last tap: b4"` on the testbed's Taps tab, with the screen saying `Last tap: b4`, failed with `"Last tap" shows "b4", not "Last tap: b4"`. The value is cut from the label by the rule of D113, so the reply was true but the comparison could never hold for the text a person copies from a snapshot.
+
+**Choice.** A value cut from a label (`b4` from `Last tap: b4`) also equals the whole label. When the failure's expected text holds the part that was cut away, the line shows the whole label, otherwise the value as before: `shows "Last tap: b4", not "Last tap: b5"` and `shows "b4", not "b5"`.
+
+**Evidence.** `daemon::check::tests::a_check_holds_against_the_whole_label_as_well_as_the_rest_and_the_reply_shows_the_text_it_was_given` failed first (the whole label did not match), then passed with the 15 other check tests. Live on the test iPhone after tapping `#taps.b4`: `--equals "Last tap: b4"` and `--equals "b4"` held, `"Last tap: b5"` and `"b5"` failed with the line above.
+
+**Limits.** A bare `--equals "Last tap"` (the asked text alone) still fails, so a check cannot pass by naming only itself. A target that is a ref has no asked text, and its value is the whole label as before.
+

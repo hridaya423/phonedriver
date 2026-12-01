@@ -299,9 +299,10 @@ impl Actor {
             detail: format!("{why}; nothing was read"),
         })?;
         if let Some(expected) = p.equals.as_deref().filter(|e| !reading.equals(e)) {
+            let shows = reading.shown_against(expected);
             return Err(Error::NotAsExpected {
                 what: reading.name,
-                shows: reading.value,
+                shows,
                 expected: expected.to_string(),
             });
         }
