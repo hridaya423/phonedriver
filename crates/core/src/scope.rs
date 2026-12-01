@@ -180,7 +180,7 @@ fn is_chooser(tree: &RawTree, w: &RawWindow) -> bool {
         })
 }
 
-fn is_bar(w: &RawWindow, screen: Size) -> bool {
+pub(crate) fn is_bar(w: &RawWindow, screen: Size) -> bool {
     w.kind == "system"
         && w.package.as_deref() == Some(SYSTEM_UI)
         && w.bounds.w >= 0.98 * screen.w

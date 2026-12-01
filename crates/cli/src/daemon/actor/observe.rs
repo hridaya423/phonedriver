@@ -17,7 +17,6 @@ impl Actor {
         self.behind_us = None;
         self.during.clear();
         self.animating.clear();
-        let mut gone = false;
         if let Some(l) = &mut self.live {
             if let Some(m) = &l.motion {
                 m.arm();
@@ -29,18 +28,8 @@ impl Actor {
                     .device_us
                     .map(|t| self.shown_to.map_or(t, |s| s.max(t)));
             }
-            while let Ok(event) = l.events.try_recv() {
-                match event {
-                    DeviceEvent::Locked(_) => self.awake = None,
-                    DeviceEvent::DisplayChanged { screen, .. } => {
-                        l.screen = screen;
-                        self.awake = None;
-                    }
-                    DeviceEvent::Gone | DeviceEvent::DensityChanged => gone = true,
-                    DeviceEvent::WindowChanged { .. } | DeviceEvent::Stopped { .. } => {}
-                }
-            }
         }
+        let gone = self.hear_events();
         if gone {
             self.live = None;
             self.awake = None;
@@ -545,8 +534,11 @@ impl Actor {
 
     /// Fetches the screen as it is now for resolving a target. It does not replace what the agent was last shown.
     pub(super) async fn fresh(&mut self, s: &mut Session) -> Result<Rendered, Error> {
+        self.hear_events();
+        let heard = self.windows_heard;
         let tree = self.device()?.tree().await?;
         let mut rendered = self.build(s, &tree, None);
+        self.aim_read(&tree, heard);
         if s.ocr {
             self.merge_pixels(s, &mut rendered).await?;
         }

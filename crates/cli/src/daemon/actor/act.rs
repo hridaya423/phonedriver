@@ -202,6 +202,7 @@ impl Actor {
     ) -> Result<ActionResult, Error> {
         s.acted_at = Some(self.now());
         self.zones = None;
+        let reads_before = self.seen_serial();
         let t = Instant::now();
         let prepared = self.prepare(&p.action).await;
         self.lap("prepare", t);
@@ -309,6 +310,9 @@ impl Actor {
             _ => Some((result.summary.clone(), 1)),
         };
         result.unchanged_repeats = s.idle.as_ref().map(|(_, n)| *n).filter(|n| *n >= 3);
+        if let Some(over) = self.over_the_screen(reads_before) {
+            result.summary = format!("{} · {over}", result.summary);
+        }
         Ok(result)
     }
 
@@ -317,6 +321,7 @@ impl Actor {
         s: &mut Session,
         p: ActParams,
     ) -> Result<ActionResult, Error> {
+        self.aim_afresh();
         if let Action::Set { fields } = p.action.clone() {
             return Box::pin(self.set(s, p, fields)).await;
         }
@@ -1809,8 +1814,10 @@ impl Actor {
             };
             let area = above_keyboard(list.bounds, now.header.keyboard);
             let area = self.drag_room(area, direction, SCROLL_MARGIN).await?;
+            let drag = gesture::scroll(area, direction);
+            self.still_aimed(s, &aim::path_of(&drag), None, false).await?;
             let started = self.begin_action();
-            device.scroll(gesture::scroll(area, direction)).await?;
+            device.scroll(drag).await?;
             drags += 1;
             self.settle(cfg, started).await;
             now = self.fresh(s).await?;
@@ -1978,10 +1985,11 @@ impl Actor {
             .map_or_else(|| self.screen_rect(), |e| e.bounds);
         let area = above_keyboard(area, now.header.keyboard);
         let area = self.drag_room(area, direction, SCROLL_MARGIN).await?;
+        let held = holder.clone();
         let holder = holder.map(|e| e.r#ref);
         let first = gesture::scroll(area, direction);
         let approved = self
-            .guard_touch(s, consent, &first, false, Some(&now), None)
+            .guard_touch(s, consent, &first, false, Some(&now), held.as_ref())
             .await?;
         let Some(until) = until else {
             let started = self.begin_action();
@@ -2110,7 +2118,7 @@ impl Actor {
             } else {
                 gesture::scroll(area, dir)
             };
-            self.guard_touch(s, consent, &g, false, Some(&now), None)
+            self.guard_touch(s, consent, &g, false, Some(&now), held.as_ref())
                 .await?;
             if fling {
                 device.gesture(g).await?;
