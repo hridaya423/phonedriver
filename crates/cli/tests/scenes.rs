@@ -561,3 +561,31 @@ async fn save_with_two_people_writes_one_scene_in_the_order_the_steps_were_done(
         "{shown}"
     );
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_scenes_devices_come_from_as_and_not_from_phonedriver_device() {
+    let (alice, bob, log) = chat();
+    let (home, socket) =
+        served_from(Arc::new(Phones(vec![("fake:1", alice), ("fake:2", bob)]))).await;
+    let file = write(home.path(), "chat.steps", &the_chat());
+    let (ok, shown) = run_env(
+        &home,
+        &socket,
+        &[("PHONEDRIVER_DEVICE", "fake:2")],
+        &[
+            "replay",
+            &file,
+            "--as",
+            "alice=fake:1",
+            "--as",
+            "bob=fake:2",
+        ],
+    )
+    .await;
+    assert!(ok, "{shown}");
+    assert_eq!(
+        *log.lock().unwrap(),
+        ["alice Send", "bob see you at 6", "alice Chat"],
+        "{shown}"
+    );
+}
