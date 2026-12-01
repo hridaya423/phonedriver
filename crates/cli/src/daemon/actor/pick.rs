@@ -252,6 +252,8 @@ fn said(text: &str, names: &CalendarNames) -> Option<Said> {
         match digits {
             4 if year.is_none() => year = Some(n as i32),
             1 | 2 if day.is_none() && (1..=31).contains(&n) => day = Some(n),
+            // Flutter's calendar names a day with its number first: `18, Wednesday, November 18, 2026` (D279).
+            1 | 2 if day == Some(n) => {}
             _ => return None,
         }
     }
@@ -2068,6 +2070,39 @@ mod tests {
         assert_eq!(said("18 décembre 2026", &en), None);
         assert_eq!(said("Maybe 18, 2026", &en), None);
         assert_eq!(said("March 18, 2026 at 10:30", &en), None);
+        assert_eq!(
+            date(said("18, Wednesday, November 18, 2026", &en)),
+            full(2026, 11, 18)
+        );
+        assert_eq!(said("1, Sunday, November 2, 2026", &en), None);
+    }
+
+    /// D279: Flutter's date picker (3.50, API 37), every day of the month it shows.
+    #[test]
+    fn every_day_of_a_flutter_calendar_is_read() {
+        use phonedriver_core::geometry::Scale;
+        use phonedriver_core::prune::prune;
+        use phonedriver_core::raw::RawTree;
+        use phonedriver_core::refs::RefTable;
+        use phonedriver_core::render::Header;
+        let tree = RawTree::from_android_json(
+            include_str!("../../../../core/tests/fixtures/android/flutter_date.json"),
+            Scale { density: 2.625 },
+        )
+        .unwrap();
+        let nodes = prune(&tree);
+        let refs = RefTable::default().assign(&tree, &nodes);
+        let now = Rendered::build(nodes, &refs, Header::default());
+        let en = english_names();
+        let days: Vec<u32> = now
+            .elements
+            .iter()
+            .filter(|e| e.role == Role::Button)
+            .filter_map(|e| said(e.label.as_deref()?, &en))
+            .filter(|s| (s.year, s.month) == (Some(2026), 11))
+            .filter_map(|s| s.day)
+            .collect();
+        assert_eq!(days, (1..=30).collect::<Vec<u32>>());
     }
 
     fn names(months: [&str; 12]) -> CalendarNames {

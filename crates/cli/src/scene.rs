@@ -1,0 +1,245 @@
+//! A scene: a steps file whose steps name who does them, replayed with a device for each name (decision D340) and
+//! saved from several devices in the order the steps were done (decision D341).
+
+use std::collections::BTreeMap;
+
+use serde_json::{Value, json};
+
+use crate::client::{Client, Failure};
+
+/// The field of a step that names who does it.
+pub(crate) const WHO: &str = "as";
+
+/// A name in a scene: letters, digits, `_` and `-`.
+pub(crate) fn is_name(name: &str) -> bool {
+    !name.is_empty()
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+}
+
+/// `--as alice=emulator-5554`.
+pub(crate) fn parse_person(text: &str) -> Result<(String, String), String> {
+    match text.split_once('=') {
+        Some((name, device)) if is_name(name) && !device.is_empty() => {
+            Ok((name.into(), device.into()))
+        }
+        _ => Err("expected NAME=DEVICE, where NAME has letters, digits, `_` or `-`".into()),
+    }
+}
+
+/// The names the steps of `file` use, in the order they first appear; empty when no step names anyone. `lines` holds
+/// each step's line in the file. A scene where some step names nobody, or names someone with a value that is not a
+/// name, is refused with that line.
+pub(crate) fn names(file: &str, steps: &[Value], lines: &[usize]) -> Result<Vec<String>, String> {
+    if steps.iter().all(|s| s.get(WHO).is_none()) {
+        return Ok(Vec::new());
+    }
+    let mut names: Vec<String> = Vec::new();
+    for (step, line) in steps.iter().zip(lines) {
+        match step[WHO].as_str().filter(|n| is_name(n)) {
+            Some(name) if !names.iter().any(|n| n == name) => names.push(name.to_string()),
+            Some(_) => {}
+            None if step.get(WHO).is_none() => {
+                return Err(format!(
+                    "line {line} of {file} names nobody: in a scene every step says who does it, as \"{WHO}\": \"alice\""
+                ));
+            }
+            None => {
+                return Err(format!(
+                    "line {line} of {file} has \"{WHO}\": {}, which is not a name: use letters, digits, `_` or `-`",
+                    step[WHO]
+                ));
+            }
+        }
+    }
+    Ok(names)
+}
+
+/// The device each name of a scene runs on, as the daemon resolved it.
+pub(crate) struct Cast {
+    devices: BTreeMap<String, Value>,
+    width: usize,
+}
+
+impl Cast {
+    /// The device of the step's person.
+    pub fn device(&self, step: &Value) -> Value {
+        step[WHO]
+            .as_str()
+            .and_then(|n| self.devices.get(n))
+            .cloned()
+            .unwrap_or(Value::Null)
+    }
+
+    /// The device of `name`.
+    pub fn of(&self, name: &str) -> Value {
+        self.devices.get(name).cloned().unwrap_or(Value::Null)
+    }
+
+    /// The step's person, padded so the steps of all of them line up.
+    pub fn who(&self, step: &Value) -> String {
+        format!(
+            "{:<w$}  ",
+            step[WHO].as_str().unwrap_or_default(),
+            w = self.width
+        )
+    }
+
+    pub fn count(&self) -> usize {
+        self.devices.len()
+    }
+}
+
+/// The `--as` pairs as the person gave them, for a hint to run the scene again.
+pub(crate) fn flags(people: &[(String, String)]) -> String {
+    people
+        .iter()
+        .map(|(name, device)| format!(" --as {name}={device}"))
+        .collect()
+}
+
+/// Binds each name of the file to a device the daemon knows, before any step runs. `names` are the file's, `people`
+/// the `--as` pairs given. None when neither has any: the file is replayed on one device, as before scenes.
+pub(crate) async fn bind(
+    file: &str,
+    names: &[String],
+    people: &[(String, String)],
+    client: &mut Client,
+    with: &(dyn Fn(Value) -> Value + Sync),
+) -> Result<Option<Cast>, Failure> {
+    if names.is_empty() && people.is_empty() {
+        return Ok(None);
+    }
+    if people.is_empty() {
+        let given: String = names
+            .iter()
+            .map(|n| format!(" --as {n}=<device>"))
+            .collect();
+        return Err(refused(&format!(
+            "{file} is a scene of {}: run it with `phonedriver replay {file}{given}`",
+            and(names)
+        )));
+    }
+    if names.is_empty() {
+        return Err(refused(&format!(
+            "{file} names nobody, so `--as` binds no one: replay it with `--device`, or put \"{WHO}\" in each of its steps"
+        )));
+    }
+    let mut devices = BTreeMap::new();
+    for (name, given) in people {
+        if devices.contains_key(name) {
+            return Err(refused(&format!("{name} is given twice with `--as`")));
+        }
+        if !names.contains(name) {
+            return Err(refused(&format!(
+                "{file} has no step for {name}: its steps name {}",
+                and(names)
+            )));
+        }
+        let mut params = with(json!({}));
+        params["device"] = json!(given);
+        let id = match client.call("device", params).await {
+            Ok(mut r) => r["device"].take(),
+            Err(Failure::Rpc(mut e)) => {
+                e.message = format!("--as {name}={given}: {}", e.message);
+                return Err(Failure::Rpc(e));
+            }
+            Err(other) => return Err(other),
+        };
+        if let Some((other, _)) = devices.iter().find(|(_, d)| **d == id) {
+            return Err(refused(&format!(
+                "{other} and {name} are both on {}: a scene needs a device for each",
+                id.as_str().unwrap_or(given)
+            )));
+        }
+        devices.insert(name.clone(), id);
+    }
+    let unbound: Vec<String> = names
+        .iter()
+        .filter(|n| !devices.contains_key(*n))
+        .cloned()
+        .collect();
+    if !unbound.is_empty() {
+        return Err(refused(&format!(
+            "{file} has steps for {} and no `--as` gives {} a device",
+            and(&unbound),
+            if unbound.len() == 1 { "it" } else { "them" }
+        )));
+    }
+    let width = names.iter().map(|n| n.chars().count()).max().unwrap_or(0);
+    Ok(Some(Cast { devices, width }))
+}
+
+/// Puts the steps of each person's journal into one list, in the order the daemon kept them, each step naming its
+/// person. `kept` holds, per person, the steps and their places from `journal`.
+pub(crate) fn merged(kept: Vec<(String, Vec<Value>, Vec<u64>)>) -> Vec<Value> {
+    let mut all: Vec<(u64, Value)> = kept
+        .into_iter()
+        .flat_map(|(name, steps, order)| {
+            steps.into_iter().zip(order).map(move |(mut step, at)| {
+                step[WHO] = json!(name);
+                (at, step)
+            })
+        })
+        .collect();
+    all.sort_by_key(|(at, _)| *at);
+    all.into_iter().map(|(_, step)| step).collect()
+}
+
+fn and(names: &[String]) -> String {
+    match names {
+        [] => String::new(),
+        [one] => one.clone(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    }
+}
+
+fn refused(detail: &str) -> Failure {
+    Failure::Rpc(
+        phonedriver_core::error::Error::Refused {
+            detail: detail.to_string(),
+        }
+        .into(),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn steps_of_two_journals_go_in_the_order_they_were_kept() {
+        let s = |t: &str| json!({"method": "act", "params": {"t": t}});
+        let all = merged(vec![
+            ("alice".into(), vec![s("a1"), s("a2")], vec![3, 7]),
+            ("bob".into(), vec![s("b1"), s("b2")], vec![5, 9]),
+        ]);
+        let got: Vec<(&str, &str)> = all
+            .iter()
+            .map(|v| (v[WHO].as_str().unwrap(), v["params"]["t"].as_str().unwrap()))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("alice", "a1"),
+                ("bob", "b1"),
+                ("alice", "a2"),
+                ("bob", "b2")
+            ]
+        );
+    }
+
+    #[test]
+    fn a_scene_with_a_step_that_names_nobody_is_refused_with_its_line() {
+        let steps = [json!({"as": "alice"}), json!({}), json!({"as": "bob"})];
+        let e = names("chat.steps", &steps, &[1, 3, 4]).unwrap_err();
+        assert!(e.starts_with("line 3 of chat.steps names nobody"), "{e}");
+        assert_eq!(
+            names("chat.steps", &[json!({}), json!({})], &[1, 2]).unwrap(),
+            Vec::<String>::new()
+        );
+        let e = names("chat.steps", &[json!({"as": "a b"})], &[1]).unwrap_err();
+        assert!(e.contains("line 1") && e.contains("not a name"), "{e}");
+    }
+}

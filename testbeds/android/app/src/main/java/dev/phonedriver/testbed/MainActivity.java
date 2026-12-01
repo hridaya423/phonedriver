@@ -195,6 +195,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             case "text": screen = Screens.text(this); break;
             case "enter": screen = Screens.enter(this); break;
             case "list": screen = Screens.list(this, row); break;
+            case "reorder": screen = Screens.reorder(this); break;
             case "gestures": screen = Screens.gestures(this); break;
             case "busy": screen = Screens.busy(this); break;
             case "secure":
@@ -222,6 +223,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             case "skeleton": screen = Ambient.skeleton(this); break;
             case "sheets": screen = Ambient.sheets(this); break;
             case "net": screen = Net.screen(this); break;
+            case "peer": screen = Peer.screen(this); break;
             case "nochange": screen = NoChange.screen(this); break;
             case "compose": screen = ComposeScreen.create(this); break;
             case "latefocus": screen = Screens.lateFocus(this); break;

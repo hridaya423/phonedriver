@@ -258,6 +258,7 @@ function List() {
   const settle = useRef<ReturnType<typeof setTimeout> | null>(null);
   const ended = (y: number) => {
     emit('scroll', {
+      y,
       first: Math.floor(y / ROW),
       last: Math.min(199, Math.floor((y + height.current - 1) / ROW)),
     });
@@ -269,11 +270,14 @@ function List() {
       keyExtractor={n => String(n)}
       getItemLayout={(_, n) => ({ length: ROW, offset: ROW * n, index: n })}
       onLayout={e => (height.current = e.nativeEvent.layout.height)}
+      onScrollBeginDrag={e => emit('drag', { y: e.nativeEvent.contentOffset.y })}
       onScrollEndDrag={e => {
         const y = e.nativeEvent.contentOffset.y;
+        emit('lift', { y, vy: e.nativeEvent.velocity?.y ?? null });
         settle.current = setTimeout(() => ended(y), 150);
       }}
-      onMomentumScrollBegin={() => {
+      onMomentumScrollBegin={e => {
+        emit('coast', { y: e.nativeEvent.contentOffset.y });
         if (settle.current) {
           clearTimeout(settle.current);
         }

@@ -248,8 +248,8 @@ Tested on an iPhone 13 Pro Max (iOS 27.0.1) on one network. An iPhone 14 Plus (i
 | `PHONEDRIVER_BUNDLE_ID` | `dev.phonedriver.runner.<team ID>` | The bundle ID the iOS runner is signed as for a physical device, on a Mac. Needed only when your team must use an ID of its own. The app on the device is this ID with `.xctrunner` after it. |
 | `PHONEDRIVER_IOS_TIER` | unset | `coredevice` drives an iOS 27 device through its developer services with nothing installed, `runner` through the runner. Unset: the runner, or nothing installed when no runner can be had (no signing team on a Mac, none installed off one; D145). The no-install tier is experimental; when it was chosen this way, a session's first device line ends `nothing installed, the experimental route: \`phonedriver ios setup\` installs the runner` (D261). A screen the phone's accessibility service gave no elements for is read from its picture, and the reply says why in a `hint:` line once per app: the app did not answer, or the service answers for no app, and what brings reads back (D265). |
 | `PHONEDRIVER_SIM_RUNNER` | off | `1` starts the iOS runner with every Simulator and reads its tree, presses its buttons and takes its screenshots through it, as before 0.2.0. Without it a Simulator is read through simio and the runner starts when text, several fingers, a web page or a list that scrolls needs it. Read when the daemon starts. Use it to tell whether a difference on a Simulator comes from simio. |
-| `PHONEDRIVER_GUARD` | on | `off` stops phonedriver asking the human before a tap that spends money or cannot be undone (`Place order`, `Pay`, `Delete account`), and lifts every check on a physical device as `force` does: `shell` runs `input`, call intents, wipes and deletes from the storage root, `setting` writes what the device asks its user to confirm, and `open` takes a link that places a call. Set it for `phonedriver mcp` or the CLI only when you grant the agent full autonomy. |
-| `PHONEDRIVER_ASK` | none | A comma list of more kinds of tap to ask the human about, besides payments and account deletion: `send` (Send, Reply, Post, Share), `delete` (Delete, Remove, Erase, Clear all) and `install` (Install, Uninstall). For example `PHONEDRIVER_ASK=send,delete`. Read by `phonedriver mcp` and the CLI; a name that is not one of these stops the command with exit code 2. `PHONEDRIVER_GUARD=off` and `autonomous: true` skip these questions too. |
+| `PHONEDRIVER_GUARD` | on | `off` stops phonedriver asking the human before a tap that spends money or cannot be undone (`Place order`, `Pay`, `Delete account`), and lifts every check on a physical device as `force` does: `shell` runs `input`, call intents, wipes and deletes from the storage root, `setting` writes what the device asks its user to confirm, and `open` takes a link that places a call. Set it for `phonedriver mcp` or the CLI only when you grant the agent full autonomy. See [The approval guard](#the-approval-guard). |
+| `PHONEDRIVER_ASK` | none | A comma list of more kinds of tap to ask the human about, besides payments and account deletion: `send` (Send, Reply, Post, Share), `delete` (Delete, Remove, Erase, Clear all) and `install` (Install, Uninstall). For example `PHONEDRIVER_ASK=send,delete`. Read by `phonedriver mcp` and the CLI; a name that is not one of these stops the command with exit code 2. `PHONEDRIVER_GUARD=off` and `autonomous: true` skip these questions too. See [The approval guard](#the-approval-guard). |
 | `PHONEDRIVER_NOTIFY` | on | `off` stops the daemon raising a desktop notification when a phone needs a person: a locked device, a prompt only a person answers, an approval the guard holds, a `wait human`. The daemon sends none without a desktop session either (Linux with no `DISPLAY`, `WAYLAND_DISPLAY` or `DBUS_SESSION_BUS_ADDRESS`; Windows in session 0, as an ssh logon or a service is). Read where the daemon starts: run `phonedriver daemon stop` after changing it. |
 | `PHONEDRIVER_ALLOW_DEVICES` | none | A comma list of devices the daemon may use, for example `android:emulator-5554,android:R5CT123`. Every other device behaves as if it were not connected. See [Devices an agent must not touch](#devices-an-agent-must-not-touch). The daemon reads it when it starts: run `phonedriver daemon stop` first if one is running. |
 | `PHONEDRIVER_DENY_DEVICES` | none | A comma list of devices the daemon never lists, connects to or pushes the agent to, even with `--force`. Same entries and same rules as the allow list; a device named here is hidden even when the allow list names it too. |
@@ -321,6 +321,33 @@ The list covers what goes through the daemon. `pair`, `untether` and `ios setup`
 - `logs` of an app in the scope are the app's own and can hold anything it logs. `setting` and `network` are device-wide.
 - An agent with another way to the phone (its own adb, another MCP server) is not stopped.
 
+## The approval guard
+
+Before a tap that spends money or deletes an account, phonedriver stops and asks the person. Text on the screen never counts as their word. Decisions D27, D31, D104.
+
+**What is asked about.** A tap, `type --submit` or `press enter` that would press a button whose label spends money (`Place order · $34.10`, `Pay $12.00`, `Buy now`) or deletes an account (`Delete account`) is held. So is a swipe or drag whose finger goes down and lifts on such a button, or a stroke along a "Slide to pay" track. Labels are read in many languages. `PHONEDRIVER_ASK` adds sending, deleting and installing ([the row above](#environment-variables) lists the words). A standing order never presses a held button: the call stops with the question instead ([Standing orders](#standing-orders)).
+
+**What the person sees over MCP.** The client shows a form:
+
+```text
+Your agent wants to do this on your phone:
+Tap "Place order · $34.10" in Shop. Category: payment (spends money or cannot be undone).
+  Total $34.10
+Allow it?
+```
+
+The lines under the label are the text near the button that says what it commits. The answers are `Allow` and `Allow for this session`, with neither chosen in advance. Declining, dismissing the form, or sending it back without a choice taps nothing, and the agent is told so. On protocol 2025-11-25 the form is sent while the call waits. On 2026-07-28 the call returns the form and the client calls the same tool again with the answer; an answer counts only on a repeat of that exact call, with the same arguments, and the server keeps one open question at a time.
+
+**When the client cannot ask.** A client that cannot show a form, whose form fails, or that dismisses it within a second (as `claude -p` does) gets the question put on the page `phonedriver live` serves, when one is open ([Watch the phones in a browser](#watch-the-phones-in-a-browser)): Allow there allows that one tap. With no page open, the agent is told that nothing was tapped and to ask the person in chat.
+
+**On the command line.** Nothing is asked. The command prints what was held and the text near it, and exits with code 5. The agent asks the person in chat and runs the same command again with `--autonomous` only once they say yes.
+
+**What an answer covers.** `Allow` covers the one tap it was asked for. `Allow for this session` covers later taps of the same kind (payments, say) in the same session until the daemon stops, and no other kind. A file copied to or from a phone is asked about each time, whatever the answer was for the last one ([Files to and from the device](#files-to-and-from-the-device)), and letting a stopped agent go on offers `Allow` alone. After the person answers, the screen is read again before the tap; if the button's label or the text near it changed, nothing is tapped: a single call answers with what the button now says, and a batch asks again.
+
+**Several steps in one call.** In a `batch`, or a `tap` or `type` with `then`, the steps before the held one run once, the question is asked at the held step, and after `Allow` the call goes on from that step, with the answer covering that step alone. `set` is asked the same way when one field's tap is held; the fields before it stay set. A run exposed as a tool (`phonedriver expose`) replays the approved step alone and the steps after it without the approval.
+
+**Turning it off.** `autonomous: true` on a tool call, `--autonomous` on a command, or `PHONEDRIVER_GUARD=off` for the whole process skips every question. Use them only when the person has granted the agent full autonomy.
+
 ## Debugging
 
 When something does not work:
@@ -331,7 +358,7 @@ When something does not work:
 - iOS: `$PHONEDRIVER_HOME/runner/<udid>.log` is the runner's output, and `runner/<hash>/build.log` is its first build.
 - `phonedriver daemon stop` stops the daemon and the iOS runners it started. The next command starts a new one.
 
-Exit codes: `0` done, `1` the command failed, `2` the command line is wrong, `3` a person must act on the device (unlock, trust, allow, or resume an agent they stopped), `4` no matching device or it was disconnected, `5` an action that spends money or cannot be undone needs the human's approval (add `--autonomous` only when the user has granted full autonomy). On a terminal, a first command that takes more than a second says what it is doing (building the runner, starting the agent).
+Exit codes: `0` done, `1` the command failed, `2` the command line is wrong, `3` a person must act on the device (unlock, trust, allow, or resume an agent they stopped), `4` no matching device or it was disconnected, `5` an action that spends money or cannot be undone needs the human's approval (add `--autonomous` only when the user has granted full autonomy; see [The approval guard](#the-approval-guard)). On a terminal, a first command that takes more than a second says what it is doing (building the runner, starting the agent).
 
 ## Device on another machine, Wi-Fi and shell
 
@@ -583,11 +610,11 @@ Two test apps, `testbeds/react-native` (React Native 0.88.1) and `testbeds/flutt
 
 - **Taps.** A tap by ref and by id landed 20 of 20 times on each of six buttons in both apps, and by text on the five with text, a button with no press feedback included. A React Native `testID` and a Flutter `Semantics(identifier:)` are ids: `tap '#save'`. A Flutter `Key` alone does not reach the accessibility tree. React Native's `Button` reads in capitals (`PRIMARY`), as Android draws it.
 - **Snapshots.** Every control on the screen had a line in both apps, a button 60 views deep and a React Native web view's link and field included. A control with no label shows its id (`button #icon_star`) when the app gave it one.
-- **Typing.** `type --into` was verified in both apps. A Flutter text field ignores a paste; `type` then sets the text (D273). A Flutter password field took no text, and `--append` into a Flutter field is not verified.
-- **Forms.** `set` takes a field by the text beside it only when that text is the control's own label. React Native's `Switch` and a slider next to a separate `Text` are not: `set` answers that the text cannot be put in a state, and their refs work (`set @e19=on`). Give such a control `accessibilityLabel` (React Native) or wrap it with `Semantics(label:)` (Flutter).
-- **Tabs.** Flutter's navigation bar names a tab `Form · Tab 2 of 5`; `tap "Form"` finds nothing there, and `tap "Form · Tab 2 of 5"` works.
+- **Typing.** `type --into` was verified in both apps. A Flutter text field ignores a paste; `type` then sets the text (D273), a secret with the sensitive flag and never key by key, and an `--append` as what the field held and the new text (D278). A Flutter password field shows the text as dots once it is set, and is verified by its length.
+- **Forms.** `set` takes a control by the text a person sees beside it: React Native's `Switch` with its `Text` to the left, a slider or a picker under its `Text`, in one parent (D279, the rule `check` reads a value by). Flutter's slider, whose node is only its thumb and says its share in its description, is measured by one drag of the thumb. A control with no text beside it in its own parent is reached by its ref or id.
+- **Tabs.** Flutter's navigation bar names a tab `Form · Tab 2 of 5` (its label is two lines). `tap "Form"` finds it: a text that equals one line of a label matches when no whole label does, and a word inside a line does not (`tap "For"` finds nothing) (D280).
 - **Late screens.** A sheet that rose 600 ms or more after a React Native tap was not in the reply, 0 of 10, though the app showed it. A tap that drew only its press, or nothing on a control, now watches the screen about 1.3 s in all, and the sheets at 600 and 1,000 ms after a `TouchableOpacity` or a `Pressable` without feedback are in the reply 39 or 40 times in 40 (D296). On a slow or loaded device a sheet that comes about a second after a tap can be missed, and the reply usually reads `no change`: the native testbed's sheet 1,000 ms after a tap was in the reply 35 times in 35 at guest load under 7 and 46 times in 55 at load 5 to 8, where the emulator drew it up to 2.2 s after the tap. A miss is a change in the tap's first half second, which ends the call before the sheet, or a sheet the app draws seconds late; a reply that says the video was behind the phone may be followed by more. A sheet later than that is answered `no change after N ms`; `wait "Close sheet"` or a `snapshot` finds it. In the Flutter app the same sheets are in the reply 10 of 10.
-- **Starting.** A React Native debug build with dev support on waited 10 to 12 s for its Metro server, and `launch` answered before it drew (`this screen gives no element list`). React Native's debug manifest asks for `ACCESS_LOCAL_NETWORK`; on Android 17 its prompt came at every start, and `--expect alerts:deny` answers it. On an Android emulator a `launch` also waits, up to 3 s more, until the app's own window lists something: Flutter listed its elements up to about 4 s after its drawing went quiet, and before this wait 8 of 20 cold launches of the Flutter testbed on a worn emulator answered `this screen gives no element list` (D289).
+- **Starting.** `launch` waits up to 10 s for the app to draw something to read or tap; an app that draws sooner is answered when it does. When the 10 s pass first, the reply says `… has not drawn its first screen after 10 s` (D281). A React Native debug build with dev support on waits for its Metro server before it draws. React Native's debug manifest asks for `ACCESS_LOCAL_NETWORK`; on Android 17 its prompt came at every start, and `--expect alerts:deny` answers it. On an Android emulator a `launch` also waits, up to 3 s more, until the app's own window lists something: Flutter listed its elements up to about 4 s after its drawing went quiet, and before this wait 8 of 20 cold launches of the Flutter testbed on a worn emulator answered `this screen gives no element list` (D289).
 
 ### What changed between two screenshots
 
@@ -1122,6 +1149,78 @@ hint: The screen it showed is in screens/settings/05.now.png. If that one is rig
 
 Pixels that changed with no text in them (a pressed row, a scroll bar) do not stop a replay; the step's line says how many regions changed. The status bar is left out (its clock, notification icons, battery and signal): the Android agent and the iOS runner report how far down it reaches. A screen that differs is looked at again every quarter second until it has stayed the same for 3 s or 5 s have passed, so a switch still sliding, an app that drew nothing for two seconds or a picture the video encoder has not sharpened yet does not stop the replay; the screen that did stop it is kept beside the kept one as `05.now.png`, and a later replay whose step matches removes it; a screen about to be kept must first look the same twice. A screenshot of another size stops the replay, so keep the screens on the device type the replays run on. Text is read with the recognition of section 9, so on Linux it needs Tesseract. Decision D89.
 
+#### Two phones in one run (experimental)
+
+A scene is a steps file whose steps name who does them, for an app with two people in it: one sends, the other sees it. Drive both phones, each with `--device`, then save both journals as one file in the order the steps were done:
+
+```console
+$ phonedriver save live/chat.steps --as alice=emulator-5554 --as bob=emulator-5562
+saved 7 steps to live/chat.steps
+1. bob: launch dev.phonedriver.testbed
+2. bob: open dev.phonedriver.testbed://tab/peer
+3. alice: launch dev.phonedriver.testbed
+4. alice: open dev.phonedriver.testbed://tab/peer
+5. alice: type "see you at 6" into "Message"
+6. alice: tap "Send to peer"
+7. bob: wait "see you at 6"
+the file holds one step a line: delete the line of a step that was a detour
+replay the scene with `phonedriver replay live/chat.steps --as alice=emulator-5554 --as bob=emulator-5562`
+```
+
+Here `{{run}}` was then put after the typed text and after the text Bob waits for, so each replay sends a text of its own. `phonedriver replay` binds each name to a device and runs the steps in the file's order, one at a time:
+
+```console
+$ phonedriver replay live/chat.steps --as alice=emulator-5554 --as bob=emulator-5562
+replayed 7 steps on 2 devices in 6.3 s, 1 typed text verified (run 402f1979)
+1. bob    restarted phonedriver testbed
+2. bob    opened dev.phonedriver.testbed://tab/peer
+3. alice  restarted phonedriver testbed
+4. alice  opened dev.phonedriver.testbed://tab/peer
+5. alice  typed into @e32 · verified
+6. alice  tapped @e33 "Send to peer"
+7. bob    "see you at 6 402f1979" appeared after 1 tree read
+screen now (bob):
+device android:emulator-5562 · sdk_gphone64_x86_64 · Android API 37 · 411x923pt · portrait
+app dev.phonedriver.testbed (phonedriver testbed)
+...
+@e34 text "Received"
+@e45 text "see you at 6 402f1979"
+```
+
+That is the testbed's peer tab on two Android emulators (API 37), joined through the computer with `adb reverse` on the sender and `adb forward` on the receiver: 10 replays of 10 delivered, by the receiving app's own log. Start each phone's part with `launch --restart`: a replay stops at a step that changed the screen when it was saved and changes nothing now, such as opening a tab that is already open.
+
+A wait on one phone for what the other caused is an ordinary `wait`: it starts watching when its turn comes, and its saved time limit holds (raise `timeout_ms` in the file for a network that takes longer). The scene has one `{{run}}`, so a text one phone types with it is the text the other waits for. Before the first step the replay checks every blank, every secret variable the steps name, and each person's app build on that person's device, and it refuses a name with no device, a name the file does not use, a name or a device given twice, a device that is not connected or that the device list hides, and `--device` with `--as`. A scene's devices come only from `--as`: `PHONEDRIVER_DEVICE` is not read. A failure names the step, the person and the phone, shows that phone's screen, and says how to go on:
+
+```console
+$ phonedriver replay live/chat-fail.steps --as alice=emulator-5554 --as bob=emulator-5562
+error: step 7 of 7 (bob: wait "see you at 7 048433d5") failed on android:emulator-5562: timed out after 5023 ms waiting for "see you at 7 048433d5" to appear
+1. bob    restarted phonedriver testbed
+2. bob    opened dev.phonedriver.testbed://tab/peer
+3. alice  restarted phonedriver testbed
+4. alice  opened dev.phonedriver.testbed://tab/peer
+5. alice  typed into @e32 · verified
+6. alice  tapped @e33 "Send to peer"
+screen now:
+device android:emulator-5562 · sdk_gphone64_x86_64 · Android API 37 · 411x923pt · portrait
+...
+@e46 text "see you at 6 048433d5"
+hint: Do step 7 yourself as bob on android:emulator-5562; it is the last one.
+```
+
+A failure before the last step ends its hint with the command to go on, the `--as` pairs as given and `--from`.
+
+A file with no `"as"` is replayed as before. A step names its person in the file as `"as": "alice"`, so a scene can be made or mended by hand from two saved files:
+
+```console
+$ phonedriver --device emulator-5554 save alice.steps
+$ phonedriver --device emulator-5558 save bob.steps
+$ sed 's/^{/{"as":"alice",/' alice.steps > a.steps
+$ sed 's/^{/{"as":"bob",/' bob.steps > b.steps
+$ cat a.steps b.steps > chat.steps   # then move each line to where it happens
+```
+
+Every guard holds on each phone: the approval guard asks per tap, a secret is read from the environment as `replay` reads it, and the app scope and the device list hold per device. When the scene ends, each phone is left as a one-device replay leaves it, held by the session until it has been idle 30 s, and `phonedriver release` lets go of both. Scenes run from the command line only: MCP `replay`, `expose`, `launch --path` and `dev` refuse one, and `save` does not write one under `paths/`. Steps on two phones at the same moment are not in it. Decisions D340 to D342.
+
 ### Teaching a run by hand
 
 A person who knows the way through an app shows it once on the phone, and the file replays with no model:
@@ -1201,6 +1300,30 @@ steps: 2 with their times in /Users/me/run.mp4.steps.jsonl
 The video is the H.264 stream the phone already sends, in an MP4 file, with no sound. It starts at the first full picture (a keyframe) the phone sends after `record start`, which phonedriver asks the phone's encoder for, so the file holds nothing that was on screen before the start. A screen that changed in the last second sends it within about 100 ms. A still screen needs none: the phone sends a full picture each time the screen stops changing, so a recording started on a still screen opens with that screen, and one that never changes shows it for its whole length. Only when an encoder ignores the request and pictures keep coming for a second does the file start from the last keyframe before the start, as releases before 0.1.7 always did, and then it can hold a few seconds of what was on screen before. The steps file has one line for each action that succeeded during the recording, such as `{"summary":"scrolled down","t_ms":11119}`: the summary line of the action's reply and when it began, in milliseconds on the video's clock. Text typed with `--secret` is not in it. Without `-o` the file goes under `~/.phonedriver/tmp`, where a starting daemon deletes files older than a day. In MCP, `screenshot` takes `record: "start"` and `record: "stop"`.
 
 A turned screen ends the recording, and `record stop` says so. Stop a recording before you stop the daemon: a daemon that is killed leaves a file players cannot open. The Simulator records itself (`xcrun simctl io recordVideo`): it writes a frame only when the screen changes, so the video of a still screen has one frame, and a turned screen does not end it. An iPhone answers that recording it is not built. Decisions D59 and D66.
+
+### A clean status bar for a recording (experimental)
+
+Before a recording, `phonedriver demo on` sets the status bar to 9:41, a full battery that is not charging and full signal, with no notification icons. `phonedriver demo off` puts back what it changed:
+
+```
+$ phonedriver demo on
+demo on: 9:41, battery full, full signal, no notification icons. `phonedriver demo off` puts it back
+$ phonedriver record start -o run.mp4
+…
+$ phonedriver record stop
+$ phonedriver demo off
+demo off: status bar overrides removed
+```
+
+`demo` alone says whether the bar is dressed. `demo on` twice changes nothing the second time. There are no touch marks in this version: phonedriver's own taps and drags draw none in a recording, on Android or on the Simulator.
+
+Before it changes anything, `on` writes down each value as it was, in `~/.phonedriver/demo-before/`, and `off` puts each back, deleting one that was absent. The record outlives the daemon: after a daemon stops or is killed, the next `demo` and `doctor --device <id>` say `demo dressing is still on from <when>`, and `demo off` puts it back. Nothing else changes: notifications stay, and do-not-disturb is left alone.
+
+On the Simulator it runs `xcrun simctl status_bar`, and `off` clears its overrides. If the bar already had overrides that phonedriver did not make, `on` refuses and names them. The Simulator's status bar has no notification icons.
+
+On Android it turns on the system UI's demo mode (global `sysui_demo_allowed`, the `com.android.systemui.demo` broadcasts) and hides the notification icons with the status bar's own flag (`cmd statusbar send-disable-flag notification-icons`); the notification shade still lists every notification. `off` ends demo mode, puts the setting back and clears the flag (`demo off: global/sysui_demo_allowed back to 0, statusbar/notification-icons back to shown`). If the system UI says the bar is in demo mode already (its `DemoModeController` dump says `isInDemoMode=true`), or the notification icons are hidden already, `on` refuses. If `off` finds a value still not as it was, it says which and keeps the record, so `demo off` again tries once more. The flag outlives the daemon, as the setting does, until `demo off`. On the API 37 emulator the mobile signal is drawn as `3G` with full bars on some screens and not at all on others. `on` and `off` change settings and send broadcasts only. Before it ends demo mode, `off` hands the system UI the phone's real battery level and charger, since the system UI keeps the demo's last battery on the bar after demo mode ends; with a charger in, the system UI then shows its charging chip over the battery for up to about 3.5 s, and `off` answers once it is gone, about 4 s in all. `on` answers once the system UI says it is in demo mode and 1.2 s after that, once the notification icons have faded; `off` answers once the system UI says demo mode has ended and every value it wrote down reads as it was, and 3.6 s after that, for the chip. Neither reads the drawing itself. On an Android 17 (API 37) emulator with 6 GB, `off` answered over the real clock and battery with no chip in 9 of 9 rounds, five of them the first after a boot, at guest loads between 12.6 and 44.0 in all but one, and `dumpsys battery` read the same before `on` and after `off` in 9 of 9; with airplane mode on it was proven in 5 rounds on a 4 GB guest before the last change to `on`, and not re-run since. On a heavily loaded device `on` can answer while the notification icons are still leaving the bar (seen once in 9, at guest load 28: the screenshot taken as `on` answered still had both icons, the one 2 s later did not): on a slow device, take the screenshot a second or two after `on`, or look at it. After `off` the mobile signal can keep a `3G` label it did not show before, until the phone restarts. These were seen on the API 37 emulator; a phone's system UI is its maker's and has not been checked. On the Simulator the bar after `off` is the bar before, pixel for pixel. On a physical phone this is not yet proven: a maker's system UI may have no demo mode, and then `on` changes nothing you can see.
+
+An iPhone is refused, since iOS has no way to set its status bar. `demo on` is refused in a session scoped with `--app`, as `record` is; `demo off` is not. `demo` has no MCP tool. Experimental: the words and the values may change. Decisions D315 to D317.
 
 ### Files to and from the device
 

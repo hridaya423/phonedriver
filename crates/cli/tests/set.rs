@@ -47,6 +47,8 @@ struct N {
     range: Option<(f32, f32, f32, &'static str)>,
     id: &'static str,
     within: Option<&'static str>,
+    inert: bool,
+    source: Option<String>,
 }
 
 fn n(key: impl Into<String>, class: &'static str, at: [f32; 4]) -> N {
@@ -61,6 +63,8 @@ fn n(key: impl Into<String>, class: &'static str, at: [f32; 4]) -> N {
         range: None,
         id: "",
         within: None,
+        inert: false,
+        source: None,
     }
 }
 
@@ -83,6 +87,10 @@ impl N {
     }
     fn within(mut self, key: &'static str) -> N {
         self.within = Some(key);
+        self
+    }
+    fn inert(mut self) -> N {
+        self.inert = true;
         self
     }
     fn on(self, on: bool) -> N {
@@ -115,11 +123,19 @@ fn drawn(nodes: &[N]) -> RawTree {
             one["desc"] = json!(n.label);
             one["text"] = json!(n.value);
             one["a"] = json!(["tap", "set_text"]);
+        } else if n.class == SLIDER && n.range.is_none() {
+            one["desc"] = json!(n.value);
         } else {
             one["text"] = json!(n.label);
             if !n.value.is_empty() {
                 one["sd"] = json!(n.value);
             }
+        }
+        if n.inert {
+            one["a"] = json!([]);
+        }
+        if let Some(source) = &n.source {
+            one["n"] = json!(source);
         }
         if let Some((cur, min, max, kind)) = n.range {
             one["range"] = json!({"cur": cur, "min": min, "max": max, "type": kind});
@@ -184,6 +200,11 @@ struct Form {
     segments: bool,
     /// The plan is a SwiftUI menu in a form: a row "Plan" around a button "Plan, Free" that has no value.
     menu_in_row: bool,
+    /// React Native's form: a `Text` on the switch's row and over the slider and the picker, which have no name of
+    /// their own, and a picker that is a new element after each choice.
+    beside: bool,
+    /// Flutter's slider: a node the size of its thumb, at the thumb, its share in its description, in steps of ten.
+    thumb_node: bool,
 }
 
 fn top(i: usize) -> f32 {
@@ -231,6 +252,8 @@ impl Form {
             date_in_row: false,
             segments: false,
             menu_in_row: false,
+            beside: false,
+            thumb_node: false,
         }
     }
 
@@ -287,16 +310,57 @@ impl Form {
                 .label("Email")
                 .value(self.email.clone())
                 .flags(&format!("E{}", focused("email"))),
-            n("dark", SWITCH, row(2)).label("Dark theme").on(self.dark),
-            n("terms", BOX, row(3)).label("Accept terms").on(self.terms),
         ];
-        let mut volume = n("volume", SLIDER, row(4)).label("Volume");
-        volume.range = Some((self.volume, 0.0, 100.0, "percent"));
+        if self.beside {
+            all.push(
+                n("dark label", TEXT, [0.0, top(2), 150.0, 50.0])
+                    .label("Dark theme")
+                    .inert(),
+            );
+            all.push(
+                n("dark", SWITCH, [200.0, top(2), 80.0, 50.0])
+                    .label("")
+                    .on(self.dark),
+            );
+        } else {
+            all.push(n("dark", SWITCH, row(2)).label("Dark theme").on(self.dark));
+        }
+        all.push(n("terms", BOX, row(3)).label("Accept terms").on(self.terms));
+        let under = |i: usize| [0.0, top(i) + 20.0, 360.0, 25.0];
+        let mut volume = if self.thumb_node {
+            let thumb = 24.0 + self.volume / 100.0 * 312.0;
+            n("volume", SLIDER, [thumb - 24.0, top(4) + 20.0, 48.0, 48.0])
+                .label("")
+                .value(format!("{}%", self.volume))
+        } else if self.beside {
+            n("volume", SLIDER, under(4)).label("")
+        } else {
+            n("volume", SLIDER, row(4)).label("Volume")
+        };
+        if self.beside || self.thumb_node {
+            all.push(
+                n("volume label", TEXT, [0.0, top(4), 360.0, 20.0])
+                    .label(format!("Volume {}", self.volume / 10.0))
+                    .inert(),
+            );
+        }
+        if !self.thumb_node {
+            volume.range = Some((self.volume, 0.0, 100.0, "percent"));
+        }
         let mut brightness = n("brightness", SLIDER, row(5)).label("Brightness");
         brightness.range = Some((self.brightness, 0.0, 10.0, "int"));
         all.push(volume);
         all.push(brightness);
-        if self.menu_in_row {
+        if self.beside {
+            all.push(
+                n("plan label", TEXT, [0.0, top(6), 360.0, 20.0])
+                    .label("Plan")
+                    .inert(),
+            );
+            let mut plan = n("plan", SPINNER, under(6)).label(self.plan);
+            plan.source = Some(format!("plan {}", self.plan));
+            all.push(plan);
+        } else if self.menu_in_row {
             all.push(n("plan_row", "android.widget.LinearLayout", row(6)).label("Plan"));
             all.push(
                 n("plan", BUTTON, [200.0, top(6), 160.0, 50.0])
@@ -450,6 +514,13 @@ impl Form {
             self.volume = (self.volume + moved).round().clamp(0.0, 100.0) + 0.0;
             return;
         }
+        if self.thumb_node && key == "volume" {
+            if (from.x - (24.0 + self.volume / 100.0 * 312.0)).abs() > 24.0 {
+                return;
+            }
+            self.volume = (((at.x - 24.0) / 312.0).clamp(0.0, 1.0) * 10.0).round() * 10.0;
+            return;
+        }
         let thumb = 360.0
             * match key {
                 "volume" => self.volume / 100.0,
@@ -501,15 +572,19 @@ fn rig(form: Form) -> Rig {
         let path = g.fingers.first()?;
         let (from, to) = (path.first()?.at, path.last()?.at);
         let mut form = f.lock().unwrap();
-        let hit = form
-            .draw()
-            .into_iter()
-            .rev()
-            .find(|n| {
-                (n.at[0]..n.at[0] + n.at[2]).contains(&to.x)
-                    && (n.at[1]..n.at[1] + n.at[3]).contains(&to.y)
-            })
-            .map(|n| n.key);
+        let at = |p: Point| {
+            move |n: &N| {
+                (n.at[0]..n.at[0] + n.at[2]).contains(&p.x)
+                    && (n.at[1]..n.at[1] + n.at[3]).contains(&p.y)
+            }
+        };
+        let drawn = form.draw();
+        let thumb = drawn
+            .iter()
+            .find(|n| form.thumb_node && n.key == "volume")
+            .filter(|n| at(from)(n) && from != to)
+            .map(|n| n.key.clone());
+        let hit = thumb.or_else(|| drawn.into_iter().rev().find(|n| at(to)(n)).map(|n| n.key));
         match hit {
             Some(key) if key == "volume" || key == "brightness" => {
                 log.lock().unwrap().push(format!("slide {key}"));
@@ -1144,4 +1219,64 @@ async fn an_order_between_fields_never_taps_what_the_guard_would_ask_about() {
         "{r}"
     );
     assert_eq!(rig.taps(), ["dark"]);
+}
+
+/// D279: React Native's form names a switch, a slider and a picker by a `Text` beside them.
+#[tokio::test]
+async fn a_switch_a_slider_and_a_picker_are_set_by_the_text_beside_them() {
+    let mut form = Form::new();
+    form.beside = true;
+    let rig = rig(form);
+    let r = rig
+        .set(&[("Dark theme", "on"), ("Volume", "70%"), ("Plan", "Pro")])
+        .await
+        .unwrap();
+    assert_eq!(
+        r["fields"],
+        json!([
+            line("Dark theme", "on"),
+            line("Volume", "70%"),
+            line("Plan", "Pro")
+        ]),
+        "{r}"
+    );
+    {
+        let form = rig.form.lock().unwrap();
+        assert!(form.dark);
+        assert_eq!((form.volume, form.plan), (70.0, "Pro"));
+    }
+    let snap = rig.daemon.call("s", "snapshot", json!({})).await.unwrap();
+    let text = snap["text"].as_str().unwrap();
+    let picker = text
+        .lines()
+        .find(|l| l.contains("menu \"Pro\""))
+        .and_then(|l| l.split_whitespace().next())
+        .unwrap()
+        .trim_start_matches('@')
+        .to_string();
+    let r = rig
+        .daemon
+        .call(
+            "s",
+            "act",
+            json!({"action": {"kind": "set", "fields": [{"field": {"ref": picker}, "value": "Team"}]}}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(r["fields"][0]["shows"], "Team", "{r}");
+    assert_eq!(rig.form.lock().unwrap().plan, "Team");
+}
+
+/// D279: Flutter's slider is a node the size of its thumb with its share in its description.
+#[tokio::test]
+async fn a_slider_whose_node_is_its_thumb_is_set_by_measuring_one_drag() {
+    let mut form = Form::new();
+    form.thumb_node = true;
+    let rig = rig(form);
+    let r = rig.set(&[("Volume", "70%")]).await.unwrap();
+    assert_eq!(r["fields"], json!([line("Volume", "70%")]), "{r}");
+    assert_eq!(rig.form.lock().unwrap().volume, 70.0);
+    let r = rig.set(&[("Volume", "20%")]).await.unwrap();
+    assert_eq!(r["fields"], json!([line("Volume", "20%")]), "{r}");
+    assert_eq!(rig.form.lock().unwrap().volume, 20.0);
 }

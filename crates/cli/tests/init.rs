@@ -81,6 +81,20 @@ impl Machine {
     }
 }
 
+/// `init` ends with the doctor checks, which start a daemon in the machine's home; it would outlive the home.
+impl Drop for Machine {
+    fn drop(&mut self) {
+        let _ = Command::cargo_bin("phonedriver")
+            .unwrap()
+            .args(["daemon", "stop"])
+            .env_clear()
+            .env("HOME", self.0.path())
+            .env("PATH", self.path("bin"))
+            .env("PHONEDRIVER_HOME", self.path("pd"))
+            .output();
+    }
+}
+
 fn json(path: &Path) -> Value {
     serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap()
 }

@@ -2289,7 +2289,10 @@ impl Mcp {
             if let Err(why) = savable(&folder, std::path::Path::new(&a.file)) {
                 return bad(&why);
             }
-            Verb::Save { file }
+            Verb::Save {
+                file,
+                people: Vec::new(),
+            }
         } else {
             expect = a.expect.clone().unwrap_or_default();
             let file = match replayable(&folder, std::path::Path::new(&a.file)) {
@@ -2308,6 +2311,7 @@ impl Mcp {
                 vars: a.vars.unwrap_or_default().into_iter().collect(),
                 any_build: a.any_build.unwrap_or(false),
                 until: None,
+                people: Vec::new(),
             }
         };
         self.run_with_orders(a.device, verb, expect, keep).await

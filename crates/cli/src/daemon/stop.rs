@@ -342,6 +342,10 @@ impl Device for Stoppable {
         self.gate()?;
         self.inner.scroll(g).await
     }
+    async fn drag(&self, g: Gesture) -> Result<()> {
+        self.gate()?;
+        self.inner.drag(g).await
+    }
     fn key_maybe_twice(&self) -> bool {
         self.inner.key_maybe_twice()
     }
@@ -391,6 +395,12 @@ impl Device for Stoppable {
     async fn push(&self, app: &AppId, payload: &str) -> Result<()> {
         self.gate()?;
         self.inner.push(app, payload).await
+    }
+    async fn demo(
+        &self,
+        step: &phonedriver_core::demo::DemoStep,
+    ) -> Result<Vec<phonedriver_core::demo::Before>> {
+        self.inner.demo(step).await
     }
     async fn record_start(&self, path: &Path) -> Result<()> {
         self.inner.record_start(path).await

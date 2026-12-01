@@ -629,7 +629,7 @@ fn spinner() -> RawTree {
 #[tokio::test(start_paused = true)]
 async fn a_cold_app_still_on_its_spinner_after_the_launch_is_waited_for_at_the_next_step() {
     let rig = late_rig(0);
-    let mut trees = vec![spinner(); 100];
+    let mut trees = vec![spinner(); 70];
     trees.push(screen(&["Sign in"], &["Stay signed out", "Sign in"]));
     rig.fake.set_trees(trees);
     let r = rig.ok("batch", chain()).await;

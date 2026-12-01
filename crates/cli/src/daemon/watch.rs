@@ -239,6 +239,7 @@ pub fn on_a_device(method: &str) -> bool {
             | "notifications"
             | "page"
             | "record"
+            | "demo"
             | "journal"
             | "build"
             | "files"

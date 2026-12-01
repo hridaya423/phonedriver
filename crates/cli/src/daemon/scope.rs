@@ -219,6 +219,11 @@ impl Device for ScopedDevice {
         self.inner.scroll(g).await
     }
 
+    async fn drag(&self, g: Gesture) -> Result<()> {
+        self.clear("a touch").await?;
+        self.inner.drag(g).await
+    }
+
     fn key_maybe_twice(&self) -> bool {
         self.inner.key_maybe_twice()
     }
@@ -325,6 +330,20 @@ impl Device for ScopedDevice {
 
     async fn record_stop(&self) -> Result<Option<Recorded>> {
         self.inner.record_stop().await
+    }
+
+    /// A dressed status bar is the whole device's, as a video is (decision D317); putting one back is allowed.
+    async fn demo(
+        &self,
+        step: &phonedriver_core::demo::DemoStep,
+    ) -> Result<Vec<phonedriver_core::demo::Before>> {
+        if matches!(step, phonedriver_core::demo::DemoStep::Off { .. }) {
+            return self.inner.demo(step).await;
+        }
+        Err(refused(format!(
+            "dressing the status bar is refused under an app scope: it changes what every app shows. {}",
+            self.lift()
+        )))
     }
 
     async fn logs(&self, req: &LogRequest) -> Result<LogReply> {

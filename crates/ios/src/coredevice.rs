@@ -1062,6 +1062,16 @@ impl Device for CoreDevice {
         })
     }
 
+    async fn demo(
+        &self,
+        _step: &phonedriver_core::demo::DemoStep,
+    ) -> Result<Vec<phonedriver_core::demo::Before>> {
+        Err(Error::Unsupported {
+            op: Op::Demo,
+            reason: crate::device::IPHONE_STATUS_BAR,
+        })
+    }
+
     /// The elements the accessibility service lists (decision D143). When it does not answer, as DIYgod/pinky saw
     /// on an iPad in every session of one day and on an iPhone for minutes at a time, the tree is one window and no
     /// nodes, and the session reads the screen with OCR as it did before.

@@ -16,6 +16,11 @@ pub struct Original {
 pub type Originals = BTreeMap<String, Original>;
 
 fn path(home: &Path, device: &str) -> PathBuf {
+    file(home, "settings-before", device)
+}
+
+/// The file a device's record of changes kept in `folder` under the home lives in.
+pub fn file(home: &Path, folder: &str, device: &str) -> PathBuf {
     let name: String = device
         .chars()
         .map(|c| {
@@ -26,7 +31,7 @@ fn path(home: &Path, device: &str) -> PathBuf {
             }
         })
         .collect();
-    home.join("settings-before").join(format!("{name}.json"))
+    home.join(folder).join(format!("{name}.json"))
 }
 
 pub fn read(home: &Path, device: &str) -> Result<Originals, String> {

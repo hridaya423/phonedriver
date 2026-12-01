@@ -1,5 +1,6 @@
 //! Touches: resolving a target, the actions themselves, focus, and scrolling to an element.
 
+use super::look::Skip;
 use super::*;
 
 /// The share of its container a `scroll` keeps from each end.
@@ -92,7 +93,7 @@ impl Actor {
             unlocked = true;
         }
         if woke || unlocked {
-            self.until_app_content(None).await?;
+            self.until_app_content(None, SCREEN_WAIT).await?;
         }
         self.awake = Some(self.now());
         Ok((woke, unlocked))
@@ -118,8 +119,13 @@ impl Actor {
         Ok(())
     }
 
-    pub(super) async fn until_app_content(&self, leaving: Option<&AppId>) -> Result<(), Error> {
-        app_content(&*self.device()?, self.screen_size(), leaving).await
+    /// Whether the app drew something to read or tap within `bound`.
+    pub(super) async fn until_app_content(
+        &self,
+        leaving: Option<&AppId>,
+        bound: Duration,
+    ) -> Result<bool, Error> {
+        app_content(&*self.device()?, self.screen_size(), leaving, bound).await
     }
 
     pub(super) async fn until_screen(
@@ -560,7 +566,7 @@ impl Actor {
                     .await?;
                 let started = self.begin_action();
                 let t = Instant::now();
-                let sent = self.watching(device.gesture(g)).await;
+                let sent = self.watching(device.drag(g)).await;
                 self.lap("gesture", t);
                 sent?;
                 let label = |r: &Resolved| {
@@ -712,9 +718,10 @@ impl Actor {
                 self.lap("launch", t);
                 let t = Instant::now();
                 let screen = self.screen_size();
-                Box::pin(
-                    self.watching_if(follows, app_content(&*device, screen, leaving.as_ref())),
-                )
+                let mut drawn = Box::pin(self.watching_if(
+                    follows,
+                    app_content(&*device, screen, leaving.as_ref(), LAUNCH_DRAW_WAIT),
+                ))
                 .await?;
                 self.lap("app_content", t);
                 self.cold_until = Some(self.now() + COLD_APP_WINDOW);
@@ -753,17 +760,22 @@ impl Actor {
                     Box::pin(self.watching_if(follows, tokio::time::sleep(LATE_START_STEP))).await;
                     front = device.foreground().await?;
                     if front.as_ref() == Some(&found.id) {
-                        Box::pin(
-                            self.watching_if(
-                                follows,
-                                app_content(&*device, screen, leaving.as_ref()),
-                            ),
-                        )
+                        drawn = Box::pin(self.watching_if(
+                            follows,
+                            app_content(&*device, screen, leaving.as_ref(), LAUNCH_DRAW_WAIT),
+                        ))
                         .await?;
                     }
                 }
                 let mut crashed = None;
                 let gone_before = elsewhere(&front) && !prompted;
+                if !drawn && !gone_before && !prompted {
+                    summary = format!(
+                        "{summary}, but {} has not drawn its first screen after {} s: `snapshot` reads it once it has",
+                        found.name,
+                        started_launch.elapsed().as_secs()
+                    );
+                }
                 if gone_before {
                     let (but, crash) =
                         Box::pin(not_in_front(&*device, &found, &front, started_launch)).await;
@@ -772,7 +784,11 @@ impl Actor {
                 }
                 // Observed on the API 37 emulator: 8 of 20 cold launches of the Flutter testbed read its tree before
                 // Flutter listed anything, after the launch's drawing had gone quiet (D289).
-                if follows && !gone_before && !prompted && device.info().id.starts_with("android:")
+                if follows
+                    && drawn
+                    && !gone_before
+                    && !prompted
+                    && device.info().id.starts_with("android:")
                 {
                     let t = Instant::now();
                     let wait = cfg.expect_change.unwrap_or_default();
@@ -851,7 +867,8 @@ impl Actor {
                 }
                 let leaving = leaving.filter(|l| handler.as_ref() != Some(l));
                 let t = Instant::now();
-                self.until_app_content(leaving.as_ref()).await?;
+                self.until_app_content(leaving.as_ref(), SCREEN_WAIT)
+                    .await?;
                 self.lap("app_content", t);
                 let waited = Instant::now();
                 while waited.elapsed() < PAGE_WAIT && device.tree().await?.web_view_pending() {
@@ -917,6 +934,19 @@ impl Actor {
                 }
                 let started = self.begin_action();
                 let via = device.hide_keyboard().await?;
+                if p.settle {
+                    let until = Instant::now() + KEYBOARD_GONE_WAIT;
+                    while Instant::now() < until
+                        && self
+                            .watching(device.tree())
+                            .await?
+                            .windows
+                            .iter()
+                            .any(|w| w.kind == "input_method")
+                    {
+                        self.watching(tokio::time::sleep(TREE_STEP)).await;
+                    }
+                }
                 let summary = format!("hid the keyboard via {}", via.unwrap_or("back"));
                 let result = self
                     .finish(s, p.settle, cfg, started, summary, via, None)
@@ -1295,17 +1325,32 @@ impl Actor {
                     mode: Some(mode_name(mode)),
                     submitted: submit,
                 };
-                let again = !chosen && !secure && !submit && replace && !text.is_empty();
+                let again = !chosen && !submit && !text.is_empty();
                 let rekey = again
+                    && !secure
+                    && replace
                     && field_ref.is_some_and(|r| s.last.as_ref().is_some_and(|l| l.in_web_view(r)));
-                // Observed in a Flutter app on the API 37 emulator (D273): a paste into a `TextField` left it empty 4
-                // of 4 times, and setting the text landed and read back. Flutter offers setting a field's text only
-                // once the field has focus, so the field is judged as the reply read it.
+                // Observed in a Flutter app on the API 37 emulator (D273, D278): a paste into a `TextField` changed
+                // nothing (4 of 4 into an empty field; also into a password field and after the text a field held),
+                // and setting the text landed and read back. Flutter offers setting a field's text only once the field has
+                // focus, so the field is judged as the reply read it. A secret is set with the sensitive flag and
+                // never typed key by key; a secret is not added to a password field's text, which reads as dots.
+                let left = if replace {
+                    String::new()
+                } else {
+                    before.clone()
+                };
                 let retry = if rekey {
                     Some((TextInput::Keystrokes(text.clone()), TypeMode::Keys))
                 } else {
-                    (again && mode == TypeMode::Paste && can_set)
-                        .then(|| (TextInput::SetValue(text.clone()), TypeMode::Set))
+                    let whole = format!("{left}{text}");
+                    let input = if secure {
+                        TextInput::SetSecret(whole)
+                    } else {
+                        TextInput::SetValue(whole)
+                    };
+                    (again && mode == TypeMode::Paste && can_set && (replace || !secure))
+                        .then_some((input, TypeMode::Set))
                 };
                 let cfg = if submit || p.expect_change_ms.is_some() {
                     cfg
@@ -1338,13 +1383,13 @@ impl Actor {
                 }
                 let Some((input, mode)) = retry.filter(|(_, mode)| {
                     first.verified == Some(false)
-                        && field_empty(s.last.as_ref(), field_ref)
+                        && field_shows(s.last.as_ref(), field_ref, &left)
                         && (*mode == TypeMode::Keys || takes_text(s.last.as_ref(), field_ref))
                 }) else {
                     return Ok(first);
                 };
                 let started = self.begin_action();
-                device.text(input).await?;
+                device.text(input).await.map_err(|e| withhold(e, secure))?;
                 let summary = if device.key_maybe_twice() && !summary.contains(TEXT_TWICE) {
                     format!("{summary}{TEXT_TWICE}")
                 } else {
@@ -1798,12 +1843,15 @@ impl Actor {
         let max = max.unwrap_or(DEFAULT_SCROLLS);
         let mut all = Vec::new();
         let (mut scrolls, mut idle, mut last) = (0u32, 0u32, None);
+        let (mut pulls, mut pulling, mut merged, mut ahead) = (0u32, true, None, None);
         let why = loop {
             let holder = now
                 .index_of(chosen)
                 .or_else(|| scroll_container(&now, direction).and_then(|e| now.index_of(e.r#ref)))
                 .ok_or_else(nothing)?;
-            let added = collect::merge(&mut all, collect::rows(&now, holder), forward);
+            let added = merged
+                .take()
+                .unwrap_or_else(|| collect::merge(&mut all, collect::rows(&now, holder), forward));
             idle = if scrolls > 0 && added == 0 {
                 idle + 1
             } else {
@@ -1815,7 +1863,7 @@ impl Actor {
             if !now.elements[holder].actions.contains(way) || idle >= 2 {
                 break "the list ended".to_string();
             }
-            if scrolls >= max {
+            if scrolls + pulls >= max {
                 break format!("stopped after {}", plural(max.into(), "scroll"));
             }
             let area = above_keyboard(now.elements[holder].bounds, now.header.keyboard);
@@ -1829,7 +1877,38 @@ impl Actor {
             device.scroll(g).await?;
             scrolls += 1;
             last = Some(self.settle(cfg, started).await);
-            now = self.fresh(s).await?;
+            let next = Box::new(self.fresh(s).await?);
+            let before = ahead.take();
+            let skip = match pulling {
+                true => {
+                    let before = before.as_deref().unwrap_or(&now);
+                    Box::pin(self.over_a_skip(s, consent, cfg, before, &next, chosen, direction))
+                        .await?
+                }
+                false => Skip::No,
+            };
+            let mut page = |from: &Rendered| {
+                from.index_of(chosen).map_or(0, |i| {
+                    collect::merge(&mut all, collect::rows(from, i), forward)
+                })
+            };
+            now = match skip {
+                Skip::No => *next,
+                Skip::Pager(back) => {
+                    (pulls, pulling) = (pulls + 1, false);
+                    merged = Some(page(&next));
+                    *back
+                }
+                Skip::Pulled(back, bridged) => {
+                    pulls += 1;
+                    merged = Some(match bridged {
+                        true => page(&back) + page(&next),
+                        false => page(&next) + page(&back),
+                    });
+                    ahead = bridged.then_some(next);
+                    *back
+                }
+            };
         };
         if forward {
             all.truncate(limit);
@@ -1902,6 +1981,7 @@ impl Actor {
         let may_fling = device.info().capabilities.contains(Capabilities::FRAMES);
         let max = max.unwrap_or_else(|| default_scroll_limit(&until, &now, direction));
         let mut sorted = true;
+        let (mut pulls, mut pulling, mut ahead) = (0u32, true, None);
         loop {
             match s.seek(&until, &now, holder, gestures > 0) {
                 Ok(found) if found.covered.is_none() || idle >= 2 => {
@@ -1912,7 +1992,7 @@ impl Actor {
                         format!(
                             "scrolled {} {} to {}",
                             direction.name(),
-                            plural(gestures.into(), "time"),
+                            plural((gestures - pulls).into(), "time"),
                             short(&line)
                         )
                     };
@@ -1964,7 +2044,7 @@ impl Actor {
             if idle >= 2 {
                 return Err(Error::NotReached {
                     query: query(),
-                    scrolls: gestures,
+                    scrolls: gestures - pulls,
                     end: if moved_any {
                         ScrollEnd::Ended
                     } else {
@@ -1978,7 +2058,7 @@ impl Actor {
             if gestures >= max {
                 return Err(Error::NotReached {
                     query: query(),
-                    scrolls: gestures,
+                    scrolls: gestures - pulls,
                     end: ScrollEnd::Limit,
                     last: None,
                 });
@@ -2020,11 +2100,31 @@ impl Actor {
             }
             gestures += 1;
             last = Some(self.settle(cfg, started).await);
-            let next = self.fresh(s).await?;
+            let mut next = Box::new(self.fresh(s).await?);
             let moved = !matches!(diff(&now, &next), DiffOrFull::Diff(c) if c.is_empty());
             idle = if moved { 0 } else { idle + 1 };
             moved_any |= moved;
-            now = next;
+            let before = ahead.take();
+            let missing = match s.seek(&until, &next, holder, true) {
+                Ok(found) => found.covered.is_some(),
+                Err(Error::NotFound { .. } | Error::StaleRef { .. }) => true,
+                Err(_) => false,
+            };
+            if let Some(h) = holder.filter(|_| moved && pulling && missing && !far) {
+                let before = before.as_deref().unwrap_or(&now);
+                match Box::pin(self.over_a_skip(s, consent, cfg, before, &next, h, dir)).await? {
+                    Skip::No => {}
+                    Skip::Pager(back) => {
+                        (gestures, pulls, pulling, next) = (gestures + 1, pulls + 1, false, back);
+                    }
+                    Skip::Pulled(back, bridged) => {
+                        (gestures, pulls) = (gestures + 1, pulls + 1);
+                        let seen = std::mem::replace(&mut next, back);
+                        ahead = bridged.then_some(seen);
+                    }
+                }
+            }
+            now = *next;
         }
     }
 }
@@ -2160,7 +2260,8 @@ async fn app_content(
     device: &dyn Device,
     screen: Size,
     leaving: Option<&AppId>,
-) -> Result<(), Error> {
+    bound: Duration,
+) -> Result<bool, Error> {
     // Observed on API 26 and 37: input sent as soon as the screen is on and unlocked is rejected
     // by the dispatcher until a window has input focus again, and on API 26 the tree lists only
     // system windows, then part of the app, until the app's window is back. A cold-started Settings
@@ -2177,7 +2278,7 @@ async fn app_content(
     } else {
         3
     };
-    while started.elapsed() < SCREEN_WAIT {
+    while started.elapsed() < bound {
         let tree = device.tree().await?;
         equal_reads = if tree.nodes.len() == last_len {
             equal_reads + 1
@@ -2195,7 +2296,10 @@ async fn app_content(
         // its texts and buttons in the tree but not yet visible, and the launch reply listed only an empty pager.
         let app_is_back = tree.nodes.iter().any(|n| {
             n.flags.contains(NodeFlags::VISIBLE_TO_USER)
-                && (n.label.is_some() || n.value.is_some() || n.actions.contains(Actions::TAP))
+                && (n.label.is_some()
+                    || n.value.is_some()
+                    || n.actions.contains(Actions::TAP)
+                    || n.role == Role::ProgressIndicator)
                 && tree.windows.iter().any(|w| {
                     w.id == n.window
                         && w.kind == "application"
@@ -2211,11 +2315,11 @@ async fn app_content(
             && !page_pending
             && device.screen_state().await?.focused
         {
-            break;
+            return Ok(true);
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
-    Ok(())
+    Ok(false)
 }
 
 /// A reply whose only drawing was the press: no change.

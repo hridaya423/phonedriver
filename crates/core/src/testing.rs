@@ -53,7 +53,14 @@ pub enum Call {
     Shell(ShellRequest),
     Page(Option<AppId>),
     Sight(AppId),
+    Demo(crate::demo::DemoStep),
 }
+
+struct FakeDemo {
+    values: std::collections::BTreeMap<String, Option<String>>,
+}
+
+const DEMO_KEYS: [&str; 2] = ["global/sysui_demo_allowed", "global/sysui_tuner_demo_on"];
 
 struct Stuck {
     drawn_us: u64,
@@ -132,6 +139,7 @@ pub struct FakeDevice {
     notices: Mutex<Vec<Notices>>,
     names: Mutex<Option<crate::calendar::CalendarNames>>,
     recorder: Mutex<Option<Option<std::path::PathBuf>>>,
+    demo: Mutex<Option<FakeDemo>>,
     text_shows: Mutex<Option<(Duration, Duration)>>,
     follows: bool,
     installs: Mutex<Vec<AppId>>,
@@ -231,6 +239,7 @@ impl FakeDevice {
             notices: Mutex::new(Vec::new()),
             names: Mutex::new(Some(english_names())),
             recorder: Mutex::new(None),
+            demo: Mutex::new(None),
             text_shows: Mutex::new(None),
             follows: false,
             installs: Mutex::new(vec![AppId("com.example.installed".into())]),
@@ -494,6 +503,22 @@ impl FakeDevice {
     /// The bytes of a file on the device's shared storage.
     pub fn file(&self, path: &str) -> Option<Vec<u8>> {
         lock(&self.files).get(path).cloned()
+    }
+
+    /// The device has a status bar `demo` can dress, holding these values (`None`: the device has none for the key).
+    /// `demo on` sets `global/sysui_demo_allowed` and `global/sysui_tuner_demo_on` to 1.
+    pub fn with_demo(&self, values: &[(&str, Option<&str>)]) {
+        *lock(&self.demo) = Some(FakeDemo {
+            values: values
+                .iter()
+                .map(|(k, v)| ((*k).to_string(), v.map(str::to_string)))
+                .collect(),
+        });
+    }
+
+    /// The status bar's values now; `None` without `with_demo`.
+    pub fn demo_values(&self) -> Option<std::collections::BTreeMap<String, Option<String>>> {
+        lock(&self.demo).as_ref().map(|d| d.values.clone())
     }
 
     /// The device can record its screen: a start writes a small file, a stop answers 2 frames over 1500 ms.
@@ -970,6 +995,54 @@ impl Device for FakeDevice {
 
     async fn push(&self, app: &AppId, payload: &str) -> Result<()> {
         self.record(Call::Push(app.clone(), payload.to_string()))
+    }
+
+    async fn demo(&self, step: &crate::demo::DemoStep) -> Result<Vec<crate::demo::Before>> {
+        use crate::demo::{Before, DemoStep};
+        let mut demo = lock(&self.demo);
+        let Some(demo) = demo.as_mut() else {
+            return Err(Error::Unsupported {
+                op: Op::Demo,
+                reason: "this fake has no status bar",
+            });
+        };
+        lock(&self.calls).push(Call::Demo(step.clone()));
+        match step {
+            DemoStep::Read => {
+                if demo
+                    .values
+                    .get("global/sysui_tuner_demo_on")
+                    .cloned()
+                    .flatten()
+                    .as_deref()
+                    == Some("1")
+                {
+                    return Err(Error::Refused {
+                        detail: "the status bar is in demo mode already, set by something other than phonedriver"
+                            .into(),
+                    });
+                }
+                Ok(DEMO_KEYS
+                    .iter()
+                    .map(|k| Before {
+                        key: (*k).to_string(),
+                        was: demo.values.get(*k).cloned().flatten(),
+                    })
+                    .collect())
+            }
+            DemoStep::On => {
+                for key in &DEMO_KEYS {
+                    demo.values.insert((*key).to_string(), Some("1".into()));
+                }
+                Ok(Vec::new())
+            }
+            DemoStep::Off { was } => {
+                for b in was {
+                    demo.values.insert(b.key.clone(), b.was.clone());
+                }
+                Ok(Vec::new())
+            }
+        }
     }
 
     async fn record_start(&self, path: &std::path::Path) -> Result<()> {

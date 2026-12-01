@@ -419,6 +419,61 @@ async fn a_recording_started_after_the_screen_changed_holds_no_picture_from_befo
     assert!(stopped.recorded.ms >= 250, "{}", stopped.recorded.ms);
 }
 
+/// The fixture's stream as an encoder capped at 1280 sends it: its header says 570 by 1280, and the fixture's own
+/// 1080 by 2424 header comes after a reconfigure, then its config, keyframe and pictures (D320).
+fn capped_then_full() -> (Vec<u8>, usize) {
+    let mut out = b"h264".to_vec();
+    out.extend_from_slice(&570u32.to_be_bytes());
+    out.extend_from_slice(&1280u32.to_be_bytes());
+    out.extend_from_slice(&FIXTURE[12..offset_after(10)]);
+    let switch = out.len();
+    out.extend_from_slice(&u64::MAX.to_be_bytes());
+    out.push(0);
+    out.extend_from_slice(&0u32.to_be_bytes());
+    out.extend_from_slice(&FIXTURE[..offset_after(10)]);
+    (out, switch)
+}
+
+#[tokio::test]
+async fn a_stream_shows_a_size_only_once_a_picture_came_under_that_header() {
+    let (mut agent, host) = tokio::io::duplex(1 << 22);
+    let video = VideoStream::spawn(host, FrameStore::fitted(923.0));
+    let (wire, switch) = capped_then_full();
+    agent.write_all(&wire[..switch]).await.unwrap();
+    assert!(
+        tokio::time::timeout(Duration::from_millis(300), video.showing(570, 1280))
+            .await
+            .is_ok(),
+        "the capped stream's first picture came"
+    );
+    assert!(
+        tokio::time::timeout(Duration::from_millis(300), video.showing(1080, 2424))
+            .await
+            .is_err(),
+        "no full-size header yet"
+    );
+    let header_only = switch + 13 + 12;
+    agent.write_all(&wire[switch..header_only]).await.unwrap();
+    assert!(
+        tokio::time::timeout(Duration::from_millis(300), video.showing(1080, 2424))
+            .await
+            .is_err(),
+        "the full-size header without a picture under it"
+    );
+    agent.write_all(&wire[header_only..]).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(30), video.showing(1080, 2424))
+        .await
+        .expect("the full-size keyframe came");
+
+    let dir = tempfile::tempdir().unwrap();
+    video.record_start(&dir.path().join("full.mp4")).unwrap();
+    let stopped = video.record_stop().unwrap().expect("a recording");
+    assert_eq!(
+        (stopped.recorded.width, stopped.recorded.height),
+        (1080, 2424)
+    );
+}
+
 #[tokio::test]
 async fn a_stream_that_ends_finishes_the_recording_and_stop_says_why() {
     let (mut agent, host) = tokio::io::duplex(1 << 22);

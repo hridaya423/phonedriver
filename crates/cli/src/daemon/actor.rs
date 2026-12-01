@@ -82,6 +82,12 @@ const UNTOUCHED_TAPS: usize = 3;
 const SETTING_LINES_OF_MANY: usize = 4;
 const SETTING_SCREENS_NEAR: usize = 4;
 const SCREEN_WAIT: Duration = Duration::from_secs(3);
+/// How long a launch waits for the app to draw something to read or tap. A Flutter debug build logged its first screen
+/// 3.7 to 6.2 s after a cold start on the API 37 emulator (guest load about 6), past `SCREEN_WAIT` (D281).
+const LAUNCH_DRAW_WAIT: Duration = Duration::from_secs(10);
+/// How long `hide-keyboard` waits for the keyboard's window to leave the tree. On the API 37 emulator at load 6 the
+/// screen went quiet 330 ms after `back` and the app saw the keyboard go about 700 ms after it (Flutter testbed).
+const KEYBOARD_GONE_WAIT: Duration = Duration::from_secs(2);
 /// About 2,000 tokens: a mobile Wikipedia article with its sections closed is 6,086 characters.
 const PAGE_CHARS: usize = 8000;
 /// A page puts a label and its value on separate lines: Wikipedia's "Born" is followed by the birth name, then the date.
@@ -212,6 +218,7 @@ pub enum Call {
     Network,
     Page(PageParams),
     Record(RecordParams),
+    Demo(crate::wire::DemoParams),
     Journal(JournalParams),
     Build(BuildParams),
     /// What `doctor` needs: the device answers a tree read, and a frame arrives.
@@ -336,6 +343,7 @@ pub fn spawn(
         secrets,
         ledger,
         settings_store: None,
+        dressed_here: false,
         scope,
         notices,
         teaching: None,
@@ -562,6 +570,8 @@ struct Actor {
     /// The name of this device's record of changed settings, once a call has needed it; a release reads the
     /// record after the connection is gone.
     settings_store: Option<String>,
+    /// Whether this daemon dressed the screen with `demo on`; a dressing it did not make was left by an earlier one.
+    dressed_here: bool,
     scope: Option<Arc<AppScope>>,
     notices: Arc<super::notify::Desk>,
     teaching: Option<teach::Teaching>,
@@ -579,6 +589,7 @@ macro_rules! own_app_hint {
 mod act;
 mod approval;
 mod checkpoint;
+pub mod demo;
 mod look;
 mod observe;
 mod ops;
@@ -1363,6 +1374,7 @@ impl Actor {
             }
             Call::Page(p) => self.page(p).await?,
             Call::Record(p) => self.record(p).await?,
+            Call::Demo(p) => Box::pin(self.demo(p)).await?,
             Call::Health => self.health().await?,
             Call::Release
             | Call::Forget
@@ -1950,10 +1962,11 @@ fn approved_summary(summary: String, note: Option<&str>) -> String {
     }
 }
 
-fn field_empty(now: Option<&Rendered>, field: Option<Ref>) -> bool {
+/// The field shows `text` and nothing else, or is gone.
+fn field_shows(now: Option<&Rendered>, field: Option<Ref>, text: &str) -> bool {
     now.zip(field)
         .and_then(|(n, r)| n.index_of(r).map(|i| &n.elements[i]))
-        .is_none_or(|e| e.value.as_deref().is_none_or(str::is_empty))
+        .is_none_or(|e| e.value.as_deref().unwrap_or_default() == text)
 }
 
 /// The field offers to have its text set and is not in a web page, whose fields keep paste and keys.
