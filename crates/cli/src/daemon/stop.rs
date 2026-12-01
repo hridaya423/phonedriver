@@ -342,6 +342,10 @@ impl Device for Stoppable {
         self.gate()?;
         self.inner.scroll(g).await
     }
+    async fn drag(&self, g: Gesture) -> Result<()> {
+        self.gate()?;
+        self.inner.drag(g).await
+    }
     fn key_maybe_twice(&self) -> bool {
         self.inner.key_maybe_twice()
     }

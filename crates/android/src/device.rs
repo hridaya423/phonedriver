@@ -437,6 +437,10 @@ impl Device for AndroidDevice {
         self.play(g, true).await
     }
 
+    async fn drag(&self, g: Gesture) -> Result<()> {
+        self.play(g, true).await
+    }
+
     async fn key(&self, k: Key) -> Result<()> {
         self.press(Op::Key, map::keycode(k)).await
     }

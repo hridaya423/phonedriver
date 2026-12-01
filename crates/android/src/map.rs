@@ -65,8 +65,9 @@ pub fn button_keycode(b: Button) -> Option<i32> {
 
 /// Points become device pixels here and nowhere else.
 ///
-/// With `rest`, each point held where the one before it was is sent half a pixel off it, back and forth, until the
-/// last move before the lift, which is back on the held point, as is the lift. Sent at one place, Android's velocity
+/// With `rest`, each point held where the one before it was, once the finger has moved, is sent half a pixel off it,
+/// back and forth, until the last move before the lift, which is back on the held point, as is the lift. A hold before
+/// the finger moves (a drag's pick-up, a long press) is sent as it is. Sent at one place, Android's velocity
 /// tracker dropped the held samples once the app had resampled one, kept the speed of the last real move, and a React
 /// Native list flung 522 dp on after a scroll held still before its lift (API 37 emulator, decision D310). The
 /// Simulator's scroll does the same (D300).
@@ -76,14 +77,15 @@ pub fn gesture_request(g: &Gesture, density: f32, rest: bool) -> Value {
         .iter()
         .enumerate()
         .map(|(id, path)| {
-            let mut held = 0u32;
+            let (mut held, mut moved) = (0u32, false);
             let path: Vec<Value> = path
                 .iter()
                 .enumerate()
                 .map(|(i, p)| {
                     let x = (p.at.x * density).round() as i64;
                     let y = (p.at.y * density).round() as i64;
-                    if rest && i > 0 && i + 2 < path.len() && path[i - 1].at == p.at {
+                    moved |= i > 0 && path[i - 1].at != p.at;
+                    if rest && moved && i + 2 < path.len() && path[i - 1].at == p.at {
                         held += 1;
                         let off = if held % 2 == 1 { 0.5 } else { -0.5 };
                         json!({"x": x, "y": y as f64 + off, "t_ms": p.t_ms})
@@ -330,6 +332,48 @@ mod tests {
                 "{y} is more than half a pixel off {}",
                 end.1
             );
+        }
+    }
+
+    #[test]
+    fn a_held_sample_moves_half_a_pixel_only_after_the_finger_has_moved() {
+        use phonedriver_core::gesture::{press_drag, tap};
+        let at = Point { x: 200.0, y: 700.0 };
+        let to = Point { x: 200.0, y: 300.0 };
+        for still in [tap(at, 1, None), tap(at, 1, Some(600)), tap(at, 2, None)] {
+            assert_eq!(
+                gesture_request(&still, 2.625, true).to_string(),
+                gesture_request(&still, 2.625, false).to_string()
+            );
+        }
+        let g = press_drag(at, to);
+        let plain = gesture_request(&g, 2.625, false);
+        let rested = gesture_request(&g, 2.625, true);
+        let points = |r: &Value| r["pointers"][0]["path"].as_array().unwrap().clone();
+        let (plain, rested) = (points(&plain), points(&rested));
+        let first_move = plain.iter().position(|p| p["y"] != plain[0]["y"]).unwrap();
+        assert_eq!(
+            rested[..first_move],
+            plain[..first_move],
+            "the pick-up hold"
+        );
+        let n = rested.len();
+        assert_eq!(
+            rested[n - 2..],
+            plain[n - 2..],
+            "the last move and the lift"
+        );
+        let y = |p: &Value| p["y"].as_f64().unwrap();
+        for pair in rested[first_move..n - 1].windows(2) {
+            assert_ne!(
+                pair[0], pair[1],
+                "two samples in a row at one place: {rested:?}"
+            );
+        }
+        for (r, p) in rested.iter().zip(&plain) {
+            assert_eq!(r["x"], p["x"]);
+            let off = (y(r) - y(p)).abs();
+            assert!(off == 0.0 || off == 0.5, "{off} px off the plan");
         }
     }
 

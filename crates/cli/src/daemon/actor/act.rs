@@ -566,7 +566,7 @@ impl Actor {
                     .await?;
                 let started = self.begin_action();
                 let t = Instant::now();
-                let sent = self.watching(device.gesture(g)).await;
+                let sent = self.watching(device.drag(g)).await;
                 self.lap("gesture", t);
                 sent?;
                 let label = |r: &Resolved| {
