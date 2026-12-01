@@ -437,6 +437,14 @@ hint: `phonedriver logs dev.phonedriver.testbed` prints its last log lines
 
 iOS devices and the Simulator answer that logs cannot be read. Decision D58.
 
+A `launch` whose app is not in front once the screen has settled, or sits under Android's dialog for its crash, says so at the end of its first line. When the app's crash is in its crash log:
+
+```
+ok launched Clock, but Clock crashed at start (`logs com.google.android.deskclock` prints its last lines) · new screen
+```
+
+When no crash was logged, the line ends `` , but {name} is not in front after {s} s ({package in front} is): it is still starting, or it quit at start; `snapshot` shows which ``. The crash dialog is recognised by its ids, not its words, so a device in another language gets the same reply with the app's name in that language (`…, but Horloge crashed at start` in French). An app that crashes after the reply is not caught: the next `snapshot` shows the launcher or the dialog. Decision D314.
+
 ### Reading a whole list
 
 `scroll down --collect` scrolls a list a page at a time and prints every row it passed, each once and in the list's order:
@@ -579,7 +587,7 @@ Two test apps, `testbeds/react-native` (React Native 0.88.1) and `testbeds/flutt
 - **Forms.** `set` takes a field by the text beside it only when that text is the control's own label. React Native's `Switch` and a slider next to a separate `Text` are not: `set` answers that the text cannot be put in a state, and their refs work (`set @e19=on`). Give such a control `accessibilityLabel` (React Native) or wrap it with `Semantics(label:)` (Flutter).
 - **Tabs.** Flutter's navigation bar names a tab `Form · Tab 2 of 5`; `tap "Form"` finds nothing there, and `tap "Form · Tab 2 of 5"` works.
 - **Late screens.** A sheet that rose 600 ms or more after a React Native tap was not in the reply, 0 of 10, though the app showed it. A tap that drew only its press, or nothing on a control, now watches the screen about 1.3 s in all, and the sheets at 600 and 1,000 ms after a `TouchableOpacity` or a `Pressable` without feedback are in the reply 39 or 40 times in 40 (D296). On a slow or loaded device a sheet that comes about a second after a tap can be missed, and the reply usually reads `no change`: the native testbed's sheet 1,000 ms after a tap was in the reply 35 times in 35 at guest load under 7 and 46 times in 55 at load 5 to 8, where the emulator drew it up to 2.2 s after the tap. A miss is a change in the tap's first half second, which ends the call before the sheet, or a sheet the app draws seconds late; a reply that says the video was behind the phone may be followed by more. A sheet later than that is answered `no change after N ms`; `wait "Close sheet"` or a `snapshot` finds it. In the Flutter app the same sheets are in the reply 10 of 10.
-- **Starting.** A React Native debug build with dev support on waited 10 to 12 s for its Metro server, and `launch` answered before it drew (`this screen gives no element list`). React Native's debug manifest asks for `ACCESS_LOCAL_NETWORK`; on Android 17 its prompt came at every start, and `--expect alerts:deny` answers it.
+- **Starting.** A React Native debug build with dev support on waited 10 to 12 s for its Metro server, and `launch` answered before it drew (`this screen gives no element list`). React Native's debug manifest asks for `ACCESS_LOCAL_NETWORK`; on Android 17 its prompt came at every start, and `--expect alerts:deny` answers it. On an Android emulator a `launch` also waits, up to 3 s more, until the app's own window lists something: Flutter listed its elements up to about 4 s after its drawing went quiet, and before this wait 8 of 20 cold launches of the Flutter testbed on a worn emulator answered `this screen gives no element list` (D289).
 
 ### What changed between two screenshots
 
