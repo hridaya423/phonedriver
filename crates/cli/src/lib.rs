@@ -17,6 +17,7 @@ pub mod mcp;
 pub mod ocr;
 mod paths;
 mod private;
+mod scene;
 pub mod start;
 mod variables;
 pub mod why;

@@ -323,7 +323,7 @@ async fn served(fake: Arc<FakeDevice>) -> (tempfile::TempDir, PathBuf) {
     served_from(Arc::new(One(fake))).await
 }
 
-async fn served_from(source: Arc<dyn DeviceSource>) -> (tempfile::TempDir, PathBuf) {
+pub(crate) async fn served_from(source: Arc<dyn DeviceSource>) -> (tempfile::TempDir, PathBuf) {
     let home = tempfile::tempdir().unwrap();
     let daemon = Daemon::new(
         source,
@@ -346,7 +346,11 @@ async fn served_from(source: Arc<dyn DeviceSource>) -> (tempfile::TempDir, PathB
 }
 
 /// Runs the CLI against that daemon: whether it succeeded, and what it printed (stdout and stderr).
-async fn run(home: &tempfile::TempDir, socket: &PathBuf, args: &[&str]) -> (bool, String) {
+pub(crate) async fn run(
+    home: &tempfile::TempDir,
+    socket: &PathBuf,
+    args: &[&str],
+) -> (bool, String) {
     let mut c = Command::cargo_bin("phonedriver").unwrap();
     c.env("PHONEDRIVER_HOME", home.path())
         .env("PHONEDRIVER_SOCKET", socket)
@@ -1377,10 +1381,10 @@ async fn a_replay_with_no_terminal_stops_at_a_handoff_and_says_a_person_is_neede
     assert_eq!(fake.calls(), vec![], "nothing was touched: {shown}");
 }
 
-struct Login {
+pub(crate) struct Login {
     name: String,
     dark: bool,
-    password: String,
+    pub(crate) password: String,
     focus: usize,
 }
 
@@ -1431,7 +1435,7 @@ impl Login {
     }
 }
 
-fn login() -> (Arc<FakeDevice>, Arc<std::sync::Mutex<Login>>) {
+pub(crate) fn login() -> (Arc<FakeDevice>, Arc<std::sync::Mutex<Login>>) {
     let form = Arc::new(std::sync::Mutex::new(Login {
         name: String::new(),
         dark: false,
@@ -1470,7 +1474,7 @@ fn login() -> (Arc<FakeDevice>, Arc<std::sync::Mutex<Login>>) {
     (fake, form)
 }
 
-async fn run_env(
+pub(crate) async fn run_env(
     home: &tempfile::TempDir,
     socket: &PathBuf,
     env: &[(&str, &str)],

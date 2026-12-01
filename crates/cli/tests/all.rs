@@ -86,6 +86,8 @@ mod replay;
 mod requests;
 #[path = "support/rig.rs"]
 mod rig;
+#[path = "scenes.rs"]
+mod scenes;
 #[path = "secret_property.rs"]
 mod secret_property;
 #[path = "set.rs"]
