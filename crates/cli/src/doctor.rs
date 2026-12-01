@@ -1672,7 +1672,7 @@ mod tests {
             "Volume Down twice on a phone stops the agent; tell the agent to go on, or run `phonedriver resume`"
         );
         assert!(stop_check("android:emulator-5554").is_none());
-        assert!(stop_check("ios:00008110-001E04900239801E").is_none());
+        assert!(stop_check("ios:00008110-000000000000001E").is_none());
     }
 
     #[test]
