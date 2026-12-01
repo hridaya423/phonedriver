@@ -22,6 +22,8 @@ pub struct Sight {
     pub root: String,
     /// The widgets made by files under `root`, parents before their children.
     pub made: Vec<Made>,
+    /// Something the read could not do that a person should know, ended on the closing line.
+    pub note: Option<String>,
 }
 
 /// The build machine's folders hold a person's user name, so they stay out of every debug print and trace.
@@ -369,6 +371,9 @@ pub fn annotate(text: &str, rendered: &Rendered, sight: &Sight, folder: Option<&
         "\nsource: {}, {placed} of {lines} elements",
         sight.framework
     ));
+    if let Some(note) = &sight.note {
+        out.push_str(&format!("; {note}"));
+    }
     out
 }
 
@@ -443,6 +448,7 @@ mod tests {
         });
         Sight {
             framework: "Flutter debug build".into(),
+            note: None,
             root: "/home/someone-made-up/src/shop".into(),
             made: m,
         }
@@ -596,6 +602,7 @@ mod tests {
     fn native(made: Vec<Made>) -> Sight {
         Sight {
             framework: "Android layouts".into(),
+            note: None,
             root: String::new(),
             made,
         }

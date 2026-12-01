@@ -78,9 +78,12 @@ impl Actor {
         let sight = sight.placed(p.folder.as_deref());
         match sight.spot(&e, p.folder.as_deref()) {
             Ok(spot) => Ok(json!({"line": spot.line(), "element": line})),
-            Err(Unplaced::NotMade) => Err(no(
-                "no widget of the app's own code has its id or its text".into(),
-            )),
+            Err(Unplaced::NotMade) => Err(no(match &sight.note {
+                Some(note) => {
+                    format!("no widget of the app's own code has its id or its text; {note}")
+                }
+                None => "no widget of the app's own code has its id or its text".into(),
+            })),
             Err(Unplaced::Places(n)) => Err(no(format!(
                 "the app's own widgets with its text were made in {n} places"
             ))),

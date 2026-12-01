@@ -54,6 +54,19 @@ pub struct Deployed {
     pub pushed: bool,
 }
 
+/// The agent's code as a bare dex file, for a class loader in another app's process (decision D497).
+pub(crate) fn dex() -> Result<Vec<u8>> {
+    use std::io::Read;
+    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(JAR))
+        .map_err(|e| transport(format!("the agent jar is not readable: {e}")))?;
+    let mut bytes = Vec::new();
+    zip.by_name("classes.dex")
+        .map_err(|e| transport(format!("the agent jar has no classes.dex: {e}")))?
+        .read_to_end(&mut bytes)
+        .map_err(|e| transport(e.to_string()))?;
+    Ok(bytes)
+}
+
 /// The name carries the jar's hash, so a path that exists is the right jar.
 fn jar_path() -> String {
     let digest = Sha256::digest(JAR);

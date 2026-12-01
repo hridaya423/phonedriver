@@ -73,6 +73,7 @@ fn sight() -> Sight {
     };
     Sight {
         framework: "Flutter debug build".into(),
+        note: None,
         root: BUILT_IN.into(),
         made: vec![
             made("ListView", 113, None),
@@ -339,6 +340,7 @@ async fn a_react_native_dev_build_names_its_elements_by_id_and_by_text_and_never
     };
     fake.show_sight(FakeSight::Answer(Sight {
         framework: "React Native dev build".into(),
+        note: None,
         root: "C:/Users/someone-made-up/shop".into(),
         made: vec![
             carrier("b1", at("Button", 129, 7)),
@@ -383,6 +385,7 @@ fn layout_sight() -> Sight {
     };
     Sight {
         framework: "Android layouts".into(),
+        note: None,
         root: String::new(),
         made: vec![
             view(
