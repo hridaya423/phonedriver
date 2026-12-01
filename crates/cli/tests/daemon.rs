@@ -1484,6 +1484,31 @@ async fn a_set_of_a_name_the_screen_lacks_whose_value_is_a_segment_says_to_set_t
     assert!(hint.contains("\"Pro=on\""), "{hint} / {:?}", e.data);
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_snapshot_that_waited_behind_another_call_says_how_long_and_an_ordinary_one_says_nothing()
+{
+    let (source, _fake) = FakeSource::with(vec![tree(&["One"])]);
+    let (d, _home) = daemon(source);
+    let plain = ok(&d, "s", "snapshot", json!({})).await;
+    assert!(plain.get("waited_ms").is_none(), "{plain}");
+    let waiting = {
+        let d = d.clone();
+        tokio::spawn(async move {
+            d.call(
+                "other",
+                "wait",
+                json!({"condition": {"appears": {"text": "Never"}}, "timeout_ms": 6000, "share": true}),
+            )
+            .await
+        })
+    };
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let r = ok(&d, "s", "snapshot", json!({"share": true})).await;
+    let _ = waiting.await;
+    assert!(r["waited_ms"].as_u64().unwrap_or(0) >= 2000, "{r}");
+    assert_eq!(r["waited_for"], "wait", "{r}");
+}
+
 fn blank_web_view_tree() -> RawTree {
     let json = r#"{"windows":[{"id":1,"type":"application","package":"com.example","bounds":[0,0,360,800]}],"nodes":[
         {"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"},
@@ -2279,6 +2304,97 @@ async fn an_append_into_a_field_taps_at_the_end_of_its_text_so_the_caret_is_ther
     };
     let at = g.fingers[0][0].at;
     assert!(at.x > 300.0, "{at:?}");
+}
+
+fn named_fields(fields: &[(&str, &str, &str)]) -> RawTree {
+    let nodes: String = fields
+        .iter()
+        .enumerate()
+        .map(|(i, (id, hint, text))| {
+            let y = 100 + 60 * i;
+            format!(
+                r#",{{"p":0,"w":1,"id":"{id}","cls":"android.widget.EditText","text":"{text}","hint":"{hint}","b":[0,{y},360,{}],"f":"vVeEF","a":["tap","set_text"]}}"#,
+                y + 50
+            )
+        })
+        .collect();
+    let json = format!(
+        r#"{{"windows":[{{"id":1,"type":"application","package":"com.example","bounds":[0,0,360,800]}}],"nodes":[
+        {{"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"}}{nodes}]}}"#
+    );
+    RawTree::from_android_json(&json, Scale { density: 1.0 }).unwrap()
+}
+
+/// D349: a Flutter text field loses its hint once it holds text, so its line has the id and the text and no name.
+#[tokio::test(start_paused = true)]
+async fn a_field_that_showed_its_hint_while_empty_is_still_named_by_it_once_it_holds_text() {
+    let (source, fake) = FakeSource::with(vec![
+        named_fields(&[("name", "Name", ""), ("email", "Email", "")]),
+        named_fields(&[("name", "", "Ada"), ("email", "", "")]),
+        named_fields(&[("name", "", "Ada"), ("email", "", "")]),
+    ]);
+    let (d, _home) = daemon(source);
+    ok(&d, "default", "snapshot", json!({})).await;
+    ok(
+        &d,
+        "default",
+        "act",
+        json!({"action": {"kind": "tap", "target": {"text": "Name"}}}),
+    )
+    .await;
+    let called = fake.calls().len();
+    assert!(called > 0, "{:?}", fake.calls());
+    let set = ok(
+        &d,
+        "default",
+        "act",
+        json!({"action": {"kind": "set", "fields": [{"field": {"text": "Name"}, "value": "Ada"}]}}),
+    )
+    .await;
+    assert_eq!(
+        set["fields"][0]["field"], "\"Name\" (hint it showed when empty)",
+        "{set}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn two_fields_that_showed_the_same_hint_are_not_guessed_between() {
+    let (source, _fake) = FakeSource::with(vec![
+        named_fields(&[("home", "Address", ""), ("work", "Address", "")]),
+        named_fields(&[("home", "", "1 Main"), ("work", "", "2 Side")]),
+        named_fields(&[("home", "", "1 Main"), ("work", "", "2 Side")]),
+    ]);
+    let (d, _home) = daemon(source);
+    ok(&d, "default", "snapshot", json!({})).await;
+    let e = err(
+        &d,
+        "default",
+        "act",
+        json!({"action": {"kind": "tap", "target": {"text": "Address"}}}),
+    )
+    .await;
+    assert_eq!(e.code, -32008, "{e:?}");
+    assert!(e.message.contains("2 elements match"), "{e:?}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_field_never_seen_empty_is_offered_by_its_id_when_its_name_is_asked_for() {
+    let (source, _fake) = FakeSource::with(vec![
+        named_fields(&[("name", "", "Ada")]),
+        named_fields(&[("name", "", "Ada")]),
+    ]);
+    let (d, _home) = daemon(source);
+    ok(&d, "default", "snapshot", json!({})).await;
+    let e = err(
+        &d,
+        "default",
+        "act",
+        json!({"action": {"kind": "tap", "target": {"text": "Name"}}}),
+    )
+    .await;
+    assert_eq!(e.code, -32007, "{e:?}");
+    let similar = e.data["similar"].to_string();
+    assert!(similar.contains("#name"), "{similar}");
 }
 
 /// Settings' search field on the test iPhone (13 Pro Max, iOS 27.0.1) draws a Dictate button 17 points wide at its
@@ -5572,6 +5688,50 @@ async fn launching_an_app_a_short_list_lacks_names_every_installed_app() {
     let hint = e.data["hint"].as_str().unwrap();
     assert!(hint.contains("Reminders, Safari, Settings"), "{hint}");
     assert!(!hint.contains("com.apple"), "{hint}");
+}
+
+async fn launch_refusal(apps: &[(&str, &str)], app: &str) -> (String, String) {
+    let (source, fake) = FakeSource::with(vec![tree(&["One"])]);
+    fake.install(apps);
+    let (d, _home) = daemon(source);
+    let e = err(
+        &d,
+        "default",
+        "act",
+        act_with(json!({"kind": "launch", "app": app})),
+    )
+    .await;
+    assert_eq!(e.code, -32017, "{e:?}");
+    (
+        e.message.clone(),
+        e.data["hint"].as_str().unwrap().to_string(),
+    )
+}
+
+const GOOGLE_APPS: [(&str, &str); 3] = [
+    ("com.google.android.deskclock", "Clock"),
+    ("com.google.android.googlequicksearchbox", "Google"),
+    ("com.google.android.contacts", "Contacts"),
+];
+
+#[tokio::test(start_paused = true)]
+async fn a_package_that_is_not_installed_suggests_no_app_that_only_shares_a_word_of_it() {
+    let (message, hint) = launch_refusal(&GOOGLE_APPS, "com.google.android.nothing.here").await;
+    assert_eq!(message, "no app named \"com.google.android.nothing.here\"");
+    assert!(!hint.contains("Google"), "{hint}");
+    assert!(!hint.contains("Contacts"), "{hint}");
+    assert!(hint.contains("phonedriver apps"), "{hint}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_package_with_a_typo_suggests_the_app_whose_package_it_nearly_is() {
+    let (_, hint) = launch_refusal(&GOOGLE_APPS, "com.google.android.deskclok").await;
+    assert!(
+        hint.contains("Clock (com.google.android.deskclock)"),
+        "{hint}"
+    );
+    assert!(!hint.contains("Google"), "{hint}");
+    assert!(!hint.contains("Contacts"), "{hint}");
 }
 
 fn chrome_tree(page: Option<&str>) -> RawTree {
