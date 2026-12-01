@@ -1716,9 +1716,9 @@ impl Actor {
             kept = had_focus.filter(|r| {
                 waiting
                     && *r != field
-                    && now.index_of(*r).is_some_and(|i| {
-                        now.elements[i].state.contains(ElementState::FOCUSED)
-                    })
+                    && now
+                        .index_of(*r)
+                        .is_some_and(|i| now.elements[i].state.contains(ElementState::FOCUSED))
             });
             if !waiting {
                 break;
@@ -1910,14 +1910,14 @@ impl Actor {
             Direction::Left => Actions::SCROLL_LEFT,
             Direction::Right => Actions::SCROLL_RIGHT,
         };
+        let axis = match direction {
+            Direction::Up | Direction::Down => Actions::SCROLL_UP | Actions::SCROLL_DOWN,
+            Direction::Left | Direction::Right => Actions::SCROLL_LEFT | Actions::SCROLL_RIGHT,
+        };
         let chosen = match &within {
             Some(t) => s.resolve(t, &now)?.element.map(|e| e.r#ref),
-            None => now
-                .elements
-                .iter()
-                .filter(|e| e.actions.contains(way))
-                .max_by(|a, b| a.bounds.area().total_cmp(&b.bounds.area()))
-                .or_else(|| scroll_container(&now, direction))
+            None => innermost_scroller(&now, way)
+                .or_else(|| innermost_scroller(&now, axis))
                 .map(|e| e.r#ref),
         }
         .ok_or_else(nothing)?;

@@ -1706,6 +1706,25 @@ fn scroll_container(now: &Rendered, direction: Direction) -> Option<&Element> {
         .max_by(|a, b| a.bounds.area().total_cmp(&b.bounds.area()))
 }
 
+/// The largest element with one of `actions` that has no element with one inside it: a group around a list scrolls
+/// as well and is the larger, but the rows are the list's.
+fn innermost_scroller(now: &Rendered, actions: Actions) -> Option<&Element> {
+    let mut around = vec![false; now.elements.len()];
+    for i in (0..now.elements.len()).filter(|&i| now.elements[i].actions.intersects(actions)) {
+        let mut up = now.parents[i];
+        while let Some(p) = up {
+            around[p] = true;
+            up = now.parents[p];
+        }
+    }
+    now.elements
+        .iter()
+        .enumerate()
+        .filter(|(i, e)| e.actions.intersects(actions) && !around[*i])
+        .map(|(_, e)| e)
+        .max_by(|a, b| a.bounds.area().total_cmp(&b.bounds.area()))
+}
+
 /// The reply to an input sent with `settle: false`: delivered, nothing observed.
 fn delivered(s: &Session, summary: String, via: Option<&'static str>) -> ActionResult {
     ActionResult {

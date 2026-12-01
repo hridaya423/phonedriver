@@ -214,8 +214,7 @@ async fn dev_for_a_file_that_is_not_there_yet_says_so_in_its_first_line() {
     let dev = Watching { child, lines };
     let first = tokio::task::block_in_place(|| dev.until("watching"));
     assert_eq!(
-        first[0],
-        "watching nothing.apk, which does not exist yet · path checkout (2 steps)",
+        first[0], "watching nothing.apk, which does not exist yet · path checkout (2 steps)",
         "{first:#?}"
     );
 }

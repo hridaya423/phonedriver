@@ -1285,7 +1285,12 @@ async fn a_tap_on_a_text_that_names_a_row_and_the_switch_in_it_taps_the_switch()
     let (d, _home) = daemon(source);
     ok(&d, "default", "snapshot", json!({})).await;
     ok(&d, "default", "act", tap_text("Dark theme")).await;
-    assert_eq!(starts(&fake), [Point { x: 325.0, y: 140.0 }], "{:?}", fake.calls());
+    assert_eq!(
+        starts(&fake),
+        [Point { x: 325.0, y: 140.0 }],
+        "{:?}",
+        fake.calls()
+    );
 }
 
 fn chrome_dialog_tree() -> RawTree {
@@ -1313,7 +1318,9 @@ async fn a_dialog_in_front_is_said_in_the_header_and_in_what_a_tap_behind_it_is_
     assert_eq!(e.data["code_name"], "not_found", "{e:?}");
     let hint = e.data["hint"].as_str().unwrap();
     assert!(
-        hint.starts_with("A dialog is in front: what is behind it cannot be tapped until it is answered."),
+        hint.starts_with(
+            "A dialog is in front: what is behind it cannot be tapped until it is answered."
+        ),
         "{hint}"
     );
 }
@@ -3647,6 +3654,69 @@ fn rows(r: &Value) -> Vec<&str> {
         .as_array()
         .map(|rows| rows.iter().filter_map(Value::as_str).collect())
         .unwrap_or_default()
+}
+
+fn wrapped_list_page(labels: &[&str], more: bool) -> RawTree {
+    let actions = if more { r#"["scroll_down"]"# } else { "[]" };
+    let mut nodes = vec![
+        format!(
+            r#"{{"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVeS","a":{actions}}}"#
+        ),
+        format!(
+            r#"{{"p":0,"w":1,"cls":"androidx.recyclerview.widget.RecyclerView","b":[0,100,360,700],"f":"vVeS","a":{actions}}}"#
+        ),
+    ];
+    for (i, l) in labels.iter().enumerate() {
+        let top = 100 + 50 * i as i32;
+        nodes.push(format!(
+            r#"{{"p":1,"w":1,"cls":"android.widget.TextView","text":"{l}","b":[0,{top},360,{}],"f":"vVe"}}"#,
+            top + 50
+        ));
+    }
+    let json = format!(
+        r#"{{"windows":[{{"id":1,"type":"application","package":"com.example","bounds":[0,0,360,800]}}],"nodes":[{}]}}"#,
+        nodes.join(",")
+    );
+    RawTree::from_android_json(&json, Scale { density: 1.0 }).unwrap()
+}
+
+/// F10 of the first-time-user round of 2026-12-01: on Settings' About screen `scroll up --collect 30` said it
+/// collected 2 rows, the screen's two top groups, because the group around the list scrolls too and is the larger.
+#[tokio::test(start_paused = true)]
+async fn a_scroll_that_collects_reads_the_rows_of_the_list_and_not_of_the_group_around_it() {
+    let (source, _fake) = FakeSource::with(vec![
+        wrapped_list_page(&["Row 0", "Row 1", "Row 2"], true),
+        wrapped_list_page(&["Row 2", "Row 3", "Row 4"], true),
+        wrapped_list_page(&["Row 4", "Row 5"], false),
+    ]);
+    let (d, _home) = daemon(source);
+    let r = ok(&d, "default", "act", scroll(json!({"collect": 60}))).await;
+    assert_eq!(
+        rows(&r),
+        [
+            "cell \"Row 0\"",
+            "cell \"Row 1\"",
+            "cell \"Row 2\"",
+            "cell \"Row 3\"",
+            "cell \"Row 4\"",
+            "cell \"Row 5\""
+        ]
+    );
+}
+
+/// At the top of the list nothing scrolls up, and the rows are still the list's, not the group's around it.
+#[tokio::test(start_paused = true)]
+async fn a_scroll_that_collects_at_the_end_of_a_list_reads_the_list_and_not_the_group_around_it() {
+    let (source, _fake) = FakeSource::with(vec![wrapped_list_page(&["Row 0", "Row 1"], true)]);
+    let (d, _home) = daemon(source);
+    let r = ok(
+        &d,
+        "default",
+        "act",
+        scroll(json!({"collect": 60, "direction": "up"})),
+    )
+    .await;
+    assert_eq!(rows(&r), ["cell \"Row 0\"", "cell \"Row 1\""], "{r}");
 }
 
 /// Issue #52: two scrolls in a batch showed 11 of the 17 rows two single scrolls showed, since a batch answers with
@@ -9686,10 +9756,7 @@ async fn a_scroll_until_does_not_stop_on_a_row_the_home_area_covers_whole() {
     )
     .await;
     let summary = r["summary"].as_str().unwrap();
-    assert!(
-        summary.starts_with("scrolled down 1 time to"),
-        "{summary}"
-    );
+    assert!(summary.starts_with("scrolled down 1 time to"), "{summary}");
     ok(&d, "default", "act", tap_text("Delete")).await;
 }
 
