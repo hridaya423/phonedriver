@@ -7183,6 +7183,65 @@ async fn press_hide_keyboard_with_no_keyboard_sends_nothing_because_back_would_l
     assert!(fake.calls().is_empty(), "{:?}", fake.calls());
 }
 
+/// Test iPhone: right after a `type` the runner listed no keyboard for up to a second while the field was focused and
+/// the keyboard was up, and `press hide-keyboard` answered `keyboard already hidden` and left it there.
+#[tokio::test(start_paused = true)]
+async fn press_hide_keyboard_gives_a_focused_field_a_moment_to_show_a_keyboard_the_tree_does_not_list_yet()
+ {
+    let (source, fake) = FakeSource::with(vec![
+        ime_tree(false),
+        ime_tree(false),
+        ime_tree(true),
+        ime_tree(false),
+    ]);
+    let (d, _home) = daemon(source);
+    let r = ok(&d, "default", "act", press_key("hide-keyboard")).await;
+    assert!(
+        r["summary"].as_str().unwrap().contains("hid the keyboard"),
+        "{r}"
+    );
+    assert!(
+        fake.calls()
+            .contains(&Call::Button(phonedriver_core::device::Button::Back))
+    );
+}
+
+fn ime_tree_with_send(shown: bool) -> RawTree {
+    let keyboard = if shown {
+        r#",{"id":2,"type":"input_method","bounds":[0,500,360,800]}"#
+    } else {
+        ""
+    };
+    let json = format!(
+        r#"{{"windows":[{{"id":1,"type":"application","package":"com.example","bounds":[0,0,360,800]}}{keyboard}],"nodes":[
+        {{"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"}},
+        {{"p":0,"w":1,"cls":"android.widget.EditText","text":"","desc":"Field","b":[0,100,360,160],"f":"vVeEF","a":["tap","set_text"]}},
+        {{"p":0,"w":1,"cls":"android.widget.Button","text":"Send","b":[0,600,360,660],"f":"vVe","a":["tap"]}}]}}"#
+    );
+    RawTree::from_android_json(&json, Scale { density: 1.0 }).unwrap()
+}
+
+/// Test iPhone: after a `type` the runner listed no keyboard for up to a second while it was up, so a tap on a button
+/// under it went through to the keyboard and the reply said `tapped`.
+#[tokio::test(start_paused = true)]
+async fn a_tap_waits_for_a_keyboard_the_tree_stopped_listing_while_a_field_is_still_focused() {
+    let (source, fake) = FakeSource::with(vec![
+        ime_tree_with_send(true),
+        ime_tree_with_send(false),
+        ime_tree_with_send(true),
+        ime_tree_with_send(false),
+    ]);
+    let (d, _home) = daemon(source);
+    ok(&d, "default", "snapshot", json!({})).await;
+    ok(&d, "default", "act", tap_text("Send")).await;
+    let calls = fake.calls();
+    let back = calls
+        .iter()
+        .position(|c| *c == Call::Button(phonedriver_core::device::Button::Back));
+    let tap = calls.iter().position(|c| matches!(c, Call::Gesture(_)));
+    assert!(back.is_some() && back < tap, "{calls:?}");
+}
+
 #[tokio::test(start_paused = true)]
 async fn press_hide_keyboard_fails_with_a_way_forward_when_the_keyboard_stays() {
     let (source, _fake) = FakeSource::with(vec![ime_tree(true)]);

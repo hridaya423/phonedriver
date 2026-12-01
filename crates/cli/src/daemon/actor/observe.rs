@@ -536,7 +536,18 @@ impl Actor {
     pub(super) async fn fresh(&mut self, s: &mut Session) -> Result<Rendered, Error> {
         self.hear_events();
         let heard = self.windows_heard;
-        let tree = self.device()?.tree().await?;
+        let device = self.device()?;
+        let mut tree = device.tree().await?;
+        if !keyboard_up(&tree)
+            && field_focused(&tree)
+            && s.last.as_ref().is_some_and(|l| l.header.keyboard.is_some())
+        {
+            let until = Instant::now() + KEYBOARD_APPEARS_WAIT;
+            while !keyboard_up(&tree) && Instant::now() < until {
+                tokio::time::sleep(TREE_STEP).await;
+                tree = device.tree().await?;
+            }
+        }
         let mut rendered = self.build(s, &tree, None);
         self.aim_read(&tree, heard);
         if s.ocr {
@@ -795,4 +806,14 @@ impl Fed<'_> {
     fn last_significant(&self) -> Option<Duration> {
         self.det.last_significant()
     }
+}
+
+pub(super) fn keyboard_up(tree: &RawTree) -> bool {
+    tree.windows.iter().any(|w| w.kind == "input_method")
+}
+
+pub(super) fn field_focused(tree: &RawTree) -> bool {
+    tree.nodes
+        .iter()
+        .any(|n| n.flags.contains(NodeFlags::FOCUSED | NodeFlags::EDITABLE))
 }

@@ -971,13 +971,16 @@ impl Actor {
                     .await
             }
             Action::Press { key } if key == "hide-keyboard" => {
-                let shown = device
-                    .tree()
-                    .await?
-                    .windows
-                    .iter()
-                    .any(|w| w.kind == "input_method");
-                if !shown {
+                let mut tree = device.tree().await?;
+                let until = Instant::now() + KEYBOARD_APPEARS_WAIT;
+                while !observe::keyboard_up(&tree)
+                    && observe::field_focused(&tree)
+                    && Instant::now() < until
+                {
+                    self.watching(tokio::time::sleep(TREE_STEP)).await;
+                    tree = self.watching(device.tree()).await?;
+                }
+                if !observe::keyboard_up(&tree) {
                     let st = State::Done {
                         settled: true,
                         changed: false,

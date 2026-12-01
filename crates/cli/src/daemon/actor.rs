@@ -88,6 +88,10 @@ const LAUNCH_DRAW_WAIT: Duration = Duration::from_secs(10);
 /// How long `hide-keyboard` waits for the keyboard's window to leave the tree. On the API 37 emulator at load 6 the
 /// screen went quiet 330 ms after `back` and the app saw the keyboard go about 700 ms after it (Flutter testbed).
 const KEYBOARD_GONE_WAIT: Duration = Duration::from_secs(2);
+
+/// How long a focused text field with no keyboard window in the tree is given to show one: the test iPhone's runner
+/// listed none for up to a second after a `type` into a field with the keyboard up.
+const KEYBOARD_APPEARS_WAIT: Duration = Duration::from_millis(1500);
 /// About 2,000 tokens: a mobile Wikipedia article with its sections closed is 6,086 characters.
 const PAGE_CHARS: usize = 8000;
 /// A page puts a label and its value on separate lines: Wikipedia's "Born" is followed by the birth name, then the date.
