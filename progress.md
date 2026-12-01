@@ -6434,3 +6434,37 @@ The guest was read at rest at 05:52:31: load 0.00, nothing over 5 %, up 50 min, 
 - **A full-size still**, through `screencap` (SurfaceFlinger's capture of the display, the call `UiAutomation.takeScreenshot` makes), 10 each, load 3.4 to 3.6: raw 463 ms median (p90 521, 10.5 MB), PNG 590 ms median (p90 630, 35 KB).
 - **Idle detach** (`x_idle_ms` 500, loop screen, daemon idle): surfaceflinger 1.5 %, media.swcodec 0 %, 0.4 frames a second, so detaching removes the idle cost. Re-attach: the first frame was written 247 to 463 ms after a `snapshot` arrived and 390 to 646 ms (median 536) after a tap. A `snapshot` after 3 s idle took 121 ms median, against 51 ms attached. A tap after 3 s idle took 1,561 ms median, against 1,391 ms attached in the block after it. In 2 of 10 the tap answered `no element changed`, so its press was never seen; attached, 0 of 10. The first attached block collided with the previous row's daemon and does not count.
 - **`record` switching the stream to full size** would restart the encoder as re-attaching does. Its first frame, a keyframe because the encoder is new, came 247 to 646 ms after the request, and the settle sees no frame in that gap.
+
+### speed-android, D320 item 2: the size-cap spike, first sitting (2026-12-01, emulator-5554)
+
+- **Sitting A void (06:14 to 06:21).** Its first row, 10 Flutter cold launches with our stream attached, took a guest read at rest at load 0.22 to 20.51. The probe saved its logs and stopped (`spikeA-sick/`), but my wrapper loop started the next variant anyway, so two more rows ran on a sick guest (33.59 and 27.51). All three rows are void; the loop now stops at the first sick reading. At 06:18:08, `top` showed 392 % iowait, with 877 MB of swap in use. At 06:19:33 the watchdog killed `system_server`, with its main thread decoding a drawable from disk and the display thread waiting on a notification lock. This was not `captureLayers`, and the composer made no slow calls. 5554 was restarted at 06:22 with the orchestrator's yes (booted in 128 s).
+- **Facts.** Each AVD has `hw.ramSize` 4G and 4 cores. Their own disk files are on C:, the KIOXIA SSD with 29 GB free, which also holds `C:\pd-v2` where the builds write. The system images are under `D:\Android\Sdk`, on a Toshiba spinning hard disk. The host has 17.9 of 63.7 GB free. The guest at rest 9 minutes after boot (06:33:44): 782 MB free of 3,912, and 834 MB of swap in use. At 06:49:46: 149 MB free and 815 MB swap. At 06:57:35: 378 MB free and 994 MB swap, with 5 process records of the native testbed and 3 of the Flutter testbed. The host had 9 to 21 cargo and rustc processes from other agents during the blocks.
+- **Sitting B (06:33 to 06:57)**, read at rest at 06:33:20 (load 2.68, nothing over 5 %, testbeds mine at start and end). Today's stream, the 1280 cap, then today's stream again. The 20 fps run was stopped at its start to keep the sitting short, and 20 fps and "both" are owed.
+
+| | today | cap 1280 | today, again |
+|---|---|---|---|
+| Flutter cold ×5 (rest under 5 before each): encoder % mean | 83.2 | 37.0 | 94.3 |
+| same: surfaceflinger % mean | 10.6 | 14.3 | 18.1 |
+| same: load after, worst | 4.36 | 5.72 | 5.14 |
+| 30 s of `scroll` calls: frames a second / kbit/s | 13.7 / 1,514 | 14.9 / 1,001 | 14.7 / 1,823 |
+| same: `still animating`, median call | 0 of 30, 777 ms | 0 of 32, 781 ms | 0 of 29, 848 ms |
+| dead tap: press reached the settle | 19 of 20 | 20 of 20 | 16 of 20 |
+| dead tap: tap to frame shown / shown to encoded / tap to arrival, medians | 140 / 73 / 265 ms | 179 / 70 / 324 ms | 184 / 215 / 458 ms |
+| `tap "Sheet 600"`: sheet in the reply, median call | 20 of 20, 1,061 ms | 20 of 20, 1,434 ms | 20 of 20, 1,129 ms |
+| `tap "Quiet 1000"` | 0 of 20 | 0 of 20 | 0 of 20 |
+| `type --into`, verified / median | 10 of 10, 1,478 ms | 10 of 10, 1,120 ms | 10 of 10, 1,364 ms |
+| `tap "Dark theme"` median | 585 ms | 541 ms | 623 ms |
+| `snapshot` median | 53 ms | 35 ms | 35 ms |
+| `screenshot` | 411×923 | 411×923 | 411×923 |
+| `record` | 1080×2424 | 570×1280 | 1080×2424 |
+
+- What the table can say:
+  - The cap cut the encoder's share during Flutter cold launches by more than half.
+  - Surfaceflinger did not drop: the virtual display is still composed at full rate.
+  - The scroll row's CPU figures are void, because `top` ran between calls on a still screen.
+  - The throwaway build predates D296, so every build answers `Quiet 1000` before its sheet rises. That row cannot tell the variants apart until the knobs are on the current tree.
+  - `screenshot` already returns the picture in points (411×923), below the capped stream's 570×1280, so its size does not change. Whether it looks softer was not judged.
+  - `record` came out at 570×1280 under the cap, so it would have to switch the stream to full size.
+  - `tap "Sheet 600"` was about 300 ms slower under the cap in this one sitting, which is not explained yet.
+  - Today's stream drifted between its two runs: the encode-to-host time grew from 73 to 215 ms as the guest's free memory fell from 782 to 149 MB.
+- Data: `d320-spikeB.log`, `d320-rows-spikeB.jsonl`.
