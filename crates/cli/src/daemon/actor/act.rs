@@ -892,7 +892,8 @@ impl Actor {
                     None => None,
                 };
                 self.past_update_screen().await?;
-                let leaving = device.foreground().await?;
+                let front = device.foreground().await?;
+                let leaving = front.clone();
                 let running = match &target {
                     Some(app) if self.warm.is_some() => device.running(app).await?,
                     _ => None,
@@ -909,6 +910,18 @@ impl Actor {
                 let t = Instant::now();
                 self.until_app_content(leaving.as_ref(), SCREEN_WAIT)
                     .await?;
+                let mut summary = format!("opened {url}");
+                // Another app's window with content is what the link opened, whatever the old app still shows after
+                // `LEAVE_WAIT`: Chrome drew 5 s after a link opened from Settings and the reply listed Settings (D396).
+                if let (Some(handler), Some(before)) = (&handler, &front)
+                    && handler != before
+                    && !app_window_drawn(&*device, before, LAUNCH_DRAW_WAIT).await?
+                {
+                    summary = format!(
+                        "{summary}, but {} has not drawn yet and {} is still shown: `snapshot` reads it once it has",
+                        handler.0, before.0
+                    );
+                }
                 self.lap("app_content", t);
                 let waited = Instant::now();
                 while waited.elapsed() < PAGE_WAIT && device.tree().await?.web_view_pending() {
@@ -917,7 +930,6 @@ impl Actor {
                 self.lap("page", waited);
                 self.cold_until = Some(self.now() + COLD_APP_WINDOW);
                 cfg.timeout += self.now().saturating_sub(started);
-                let summary = format!("opened {url}");
                 self.finish(s, p.settle, cfg, started, summary, None, None)
                     .await
             }
@@ -2385,6 +2397,34 @@ async fn app_content(
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     Ok(false)
+}
+
+/// Whether an application window of another app than `before` has something visible to read or tap within `bound`.
+async fn app_window_drawn(
+    device: &dyn Device,
+    before: &AppId,
+    bound: Duration,
+) -> Result<bool, Error> {
+    let started = Instant::now();
+    loop {
+        let tree = device.tree().await?;
+        let drawn = tree.nodes.iter().any(|n| {
+            n.flags.contains(NodeFlags::VISIBLE_TO_USER)
+                && (n.label.is_some() || n.value.is_some() || n.actions.contains(Actions::TAP))
+                && tree.windows.iter().any(|w| {
+                    w.id == n.window
+                        && w.kind == "application"
+                        && w.package.as_deref() != Some(before.0.as_str())
+                })
+        });
+        if drawn {
+            return Ok(true);
+        }
+        if started.elapsed() >= bound {
+            return Ok(false);
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
 }
 
 /// A reply whose only drawing was the press: no change.

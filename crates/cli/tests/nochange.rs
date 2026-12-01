@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use phonedriver::daemon::{Config, Daemon};
-use phonedriver_core::device::FrameRef;
+use phonedriver_core::device::{AppId, FrameRef};
 use phonedriver_core::geometry::{Rect, Scale};
 use phonedriver_core::motion::{Cells, Picture};
 use phonedriver_core::raw::RawTree;
@@ -771,4 +771,54 @@ async fn a_tap_with_nothing_to_show_keeps_the_reply_it_had() {
     let r = tap(&d, json!({"text": "Dead"})).await;
     assert!(r.get("nochange").is_none(), "{r}");
     assert_eq!(r["changed"], false, "{r}");
+}
+
+fn page_of(package: &str, text: &str) -> RawTree {
+    let json = format!(
+        r#"{{"windows":[{{"id":1,"type":"application","package":"{package}","bounds":[0,0,360,800],"layer":1}}],"nodes":[{{"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"}},{{"p":0,"w":1,"cls":"android.widget.TextView","text":"{text}","b":[0,100,360,160],"f":"vVe"}}]}}"#
+    );
+    RawTree::from_android_json(&json, Scale { density: 1.0 }).unwrap()
+}
+
+async fn open_from_another_app(arrives_at: Option<u64>) -> Value {
+    let (d, fake, _home) = setup_on(screen(&[], None), EMULATOR.into());
+    fake.set_foreground(Some(AppId("com.example".into())));
+    fake.set_url_handler(Some(AppId("org.browser".into())));
+    started(&d, &fake).await;
+    if let Some(at) = arrives_at {
+        draws(
+            &fake,
+            at,
+            vec![vec![(ELSEWHERE, 150)]],
+            Some(page_of("org.browser", "Example Domain")),
+        );
+    }
+    d.call(
+        "default",
+        "act",
+        json!({"action": {"kind": "open", "url": "https://example.com"}}),
+    )
+    .await
+    .unwrap_or_else(|e| panic!("act failed: {e:?}"))
+}
+
+/// A link opened from another app: the app that handles it drew 5 s after the call, and the reply listed the app that
+/// was in front before it (D396).
+#[tokio::test(start_paused = true)]
+async fn on_android_an_open_waits_for_the_app_that_handles_the_link_to_draw() {
+    let r = open_from_another_app(Some(5000)).await;
+    let text = r["observation"]["text"].as_str().unwrap();
+    assert!(text.contains("Example Domain"), "{r}");
+    assert!(!r["summary"].as_str().unwrap().contains("not drawn"), "{r}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn on_android_an_open_whose_app_never_draws_says_the_old_app_is_still_shown() {
+    let r = open_from_another_app(None).await;
+    let summary = r["summary"].as_str().unwrap();
+    assert!(
+        summary.contains("org.browser has not drawn yet")
+            && summary.contains("com.example is still shown"),
+        "{r}"
+    );
 }
