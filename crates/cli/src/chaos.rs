@@ -58,13 +58,30 @@ pub fn spends_or_deletes(described: &str) -> bool {
 const FOREGROUND: &str =
     "P=$(dumpsys window | grep -m1 mCurrentFocus | sed 's/.* \\([^ /]*\\)\\/.*/\\1/')";
 
+/// Two interruptions close together share one record of what the device was, written by the first and taken by
+/// whichever restore runs first, so a restore never writes back what an earlier interruption had set. Each restore
+/// runs twice, at once after the interruption and again from a detached job, so a killed phonedriver still leaves the
+/// device as it was.
+const ROTATION: &str = "/data/local/tmp/pd-chaos-rotation";
+const NETWORK: &str = "/data/local/tmp/pd-chaos-network";
+const ROTATION_BACK: &str = "F=/data/local/tmp/pd-chaos-rotation; [ -f $F ] || exit 0; A=$(cat $F); settings put system user_rotation 0; if [ x$A = xnull ]; then settings delete system accelerometer_rotation; else settings put system accelerometer_rotation $A; fi; rm -f $F";
+const NETWORK_BACK: &str = "F=/data/local/tmp/pd-chaos-network; [ -f $F ] || exit 0; set -- $(cat $F); case $1 in 1|2) svc wifi enable;; esac; [ x$2 = x1 ] && svc data enable; rm -f $F";
+
 fn command(kind: &str) -> String {
     match kind {
-        "rotate" => "A=$(settings get system accelerometer_rotation); nohup sh -c \"sleep 5; settings put system user_rotation 0; if [ '$A' = null ]; then settings delete system accelerometer_rotation; else settings put system accelerometer_rotation $A; fi\" >/dev/null 2>&1 & settings put system accelerometer_rotation 0; settings put system user_rotation 1; sleep 3; settings put system user_rotation 0; if [ \"$A\" = null ]; then settings delete system accelerometer_rotation; else settings put system accelerometer_rotation $A; fi".to_string(),
-        "background" => format!("{FOREGROUND}; input keyevent KEYCODE_HOME; sleep 3; monkey -p $P -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1"),
+        "rotate" => format!(
+            "B='{ROTATION_BACK}'; [ -f {ROTATION} ] || settings get system accelerometer_rotation > {ROTATION}; nohup sh -c \"sleep 5; $B\" >/dev/null 2>&1 & settings put system accelerometer_rotation 0; settings put system user_rotation 1; sleep 3; eval \"$B\""
+        ),
+        "background" => format!(
+            "{FOREGROUND}; input keyevent KEYCODE_HOME; sleep 3; monkey -p $P -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1"
+        ),
         "memory" => format!("{FOREGROUND}; am send-trim-memory $P RUNNING_CRITICAL"),
-        "notification" => "cmd notification post -t Chaos chaos 'A notification arrived'".to_string(),
-        _ => "W=$(settings get global wifi_on); D=$(settings get global mobile_data); nohup sh -c \"sleep 6; [ '$W' = 1 ] && svc wifi enable; [ '$D' = 1 ] && svc data enable\" >/dev/null 2>&1 & svc wifi disable; svc data disable; sleep 3; [ \"$W\" = 1 ] && svc wifi enable; [ \"$D\" = 1 ] && svc data enable; true".to_string(),
+        "notification" => {
+            "cmd notification post -t Chaos chaos 'A notification arrived'".to_string()
+        }
+        _ => format!(
+            "B='{NETWORK_BACK}'; [ -f {NETWORK} ] || echo $(settings get global wifi_on) $(settings get global mobile_data) > {NETWORK}; nohup sh -c \"sleep 6; $B\" >/dev/null 2>&1 & svc wifi disable; svc data disable; sleep 3; eval \"$B\"; true"
+        ),
     }
 }
 

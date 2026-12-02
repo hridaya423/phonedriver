@@ -5779,7 +5779,7 @@ See D477.
 
 ## D474. `replay --chaos SEED[:PERCENT]` shakes a run between its steps (2026-12-02)
 
-**Choice.** Between steps (never before the first), each gap gets an interruption with PERCENT probability (30 when not said), chosen by a splitmix64 of the seed and the step number, so the same seed shakes the same gaps with the same interruptions, whatever the timing. The kinds, on an Android emulator through the shell: `rotate` (landscape for 3 s, then back, with the auto-rotate setting put back), `background` (home, 3 s, the app launched again), `memory` (`am send-trim-memory <app> RUNNING_CRITICAL`), `notification` (`cmd notification post`), `network` (Wi-Fi and mobile data off for 3 s, then on as they were). The two that change a setting start a detached job that puts it back after 5 or 6 s before they change it, so a daemon or CLI killed in the middle leaves nothing off.
+**Choice.** Between steps (never before the first), each gap gets an interruption with PERCENT probability (30 when not said), chosen by a splitmix64 of the seed and the step number, so the same seed shakes the same gaps with the same interruptions, whatever the timing. The kinds, on an Android emulator through the shell: `rotate` (landscape for 3 s, then back, with the auto-rotate setting put back), `background` (home, 3 s, the app launched again), `memory` (`am send-trim-memory <app> RUNNING_CRITICAL`), `notification` (`cmd notification post`), `network` (Wi-Fi and mobile data off for 3 s, then on as they were). The two that change a setting write what it was to a file on the device first and start a detached job that puts it back from that file after 5 or 6 s, so a daemon or CLI killed in the middle leaves nothing off (D479).
 
 **The reply.** After a good run `chaos seed 7 (50%): rotate before step 2, notification before step 3`; after a failure the failed step's message, then the same line: the interruptions that came before it. The first reader of that line sees which interruption the break followed.
 
@@ -5789,4 +5789,16 @@ See D477.
 
 ## D477. `env size=1080x1920@420` sets an Android emulator's screen size and density (2026-12-02)
 
-**Choice.** A key of `env`, `wm size` and `wm density` as the shell user, read back from their `Override` lines; taking it away is `wm size reset` and `wm density reset`. The Simulator refuses it (its screen is its model's). It is what `store-shots` pins for an Android size and what a matrix of sizes would pin; the crash-safe record of D467 puts it back.
+**Choice.** A key of `env`, `wm size` and `wm density` as the shell user, read back from their `Override` lines; taking it away is `wm size reset` and `wm density reset`. The Simulator refuses it (its screen is its model's). It is what `store-shots` pins for an Android size and what a matrix of sizes would pin; the crash-safe record of D467 puts it back. The density is read from the `Override density` line, or from `Physical density` when a size is set and the density asked for equals the physical one, which Android then prints no override line for (seen 2026-12-02: `size=1080x1920@420` on a 420 dpi emulator read back as `1080x1920@` and the pin was refused).
+
+## D478. A store picture is the screen's own pixels, not the agent's picture (2026-12-02)
+
+**Observed.** `screenshot` on an Android emulator is one pixel to the point (411x923 on a 1080x1920 screen at 420 dpi, 519x923 on one pinned to 1080x1920), the picture an agent reads. A store takes the screen's pixels.
+
+**Choice.** `Device::screenshot_pixels` (default: `screenshot`) and a `native` parameter of the daemon's `screenshot` call, which only `store-shots` sends (not in the MCP schema, which is at its size budget). On an Android emulator it is `screencap -p` over the shell protocol, the size read from the PNG header; on a hidden display it falls back to `screenshot`. The iOS path is the existing screenshot and is not proven at store sizes.
+
+## D479. Two shakes close together put back what the device was, not what the first one set (2026-12-02)
+
+**Observed.** `replay --chaos 4:40` with a rotation before step 6 and another before step 7 left `accelerometer_rotation` at 0 where it began at 1: the second shake read the setting while the first one's detached restore was still waiting. Also the network restore enabled Wi-Fi only when `wifi_on` was 1, and an emulator in this state holds 2.
+
+**Choice.** `rotate` and `network` record the original in a file on the device (`/data/local/tmp/pd-chaos-rotation`, `pd-chaos-network`) only when none is there; the restore reads it, puts it back and removes it, and does nothing when it is gone. The immediate restore and the detached one both run it, whichever is first wins, and a second shake starting inside the first one's window finds the original, not the first one's value. Wi-Fi comes back when it was 1 or 2.

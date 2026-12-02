@@ -426,6 +426,28 @@ impl Device for AndroidDevice {
         })
     }
 
+    async fn screenshot_pixels(&self) -> Result<Image> {
+        if self.hidden_display.is_some() {
+            return self.screenshot(Quality(100)).await;
+        }
+        let out = self.adb.shell(&self.serial, "screencap -p").await?;
+        let size = out.stdout.get(..24).and_then(crate::env::png_size);
+        match (out.exit_code, size) {
+            (0, Some((width, height))) => Ok(Image {
+                width,
+                height,
+                format: ImageFormat::Png,
+                bytes: out.stdout,
+            }),
+            _ => Err(Error::Transport {
+                detail: format!(
+                    "screencap gave no picture ({})",
+                    String::from_utf8_lossy(&out.stderr).trim()
+                ),
+            }),
+        }
+    }
+
     fn events(&self) -> broadcast::Receiver<DeviceEvent> {
         self.events.subscribe()
     }

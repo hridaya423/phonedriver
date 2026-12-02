@@ -325,6 +325,9 @@ impl Device for Stoppable {
     async fn screenshot(&self, q: Quality) -> Result<Image> {
         self.inner.screenshot(q).await
     }
+    async fn screenshot_pixels(&self) -> Result<Image> {
+        self.inner.screenshot_pixels().await
+    }
     fn events(&self) -> broadcast::Receiver<DeviceEvent> {
         self.inner.events()
     }

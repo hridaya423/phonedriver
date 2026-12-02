@@ -329,20 +329,22 @@ pub async fn run(client: &mut Client, g: &Globals, args: Args) -> Result<String,
 struct Finding {
     kind: &'static str,
     step: usize,
+    key: String,
     what: String,
     cells: Vec<String>,
 }
 
 fn findings(args: &Args, results: &[(Option<String>, Outcome)]) -> Vec<Finding> {
     let mut out: Vec<Finding> = Vec::new();
-    let mut add = |kind: &'static str, step: usize, what: String, cell: &str| match out
+    let mut add = |kind: &'static str, step: usize, key: String, what: String, cell: &str| match out
         .iter_mut()
-        .find(|f| f.kind == kind && f.step == step && f.what == what)
+        .find(|f| f.kind == kind && f.step == step && f.key == key)
     {
         Some(f) => f.cells.push(cell.to_string()),
         None => out.push(Finding {
             kind,
             step,
+            key,
             what,
             cells: vec![cell.to_string()],
         }),
@@ -353,6 +355,7 @@ fn findings(args: &Args, results: &[(Option<String>, Outcome)]) -> Vec<Finding> 
                 add(
                     "clipped",
                     s.step,
+                    c.label.clone(),
                     format!("\"{}\" shows \"{}\"", c.label, c.shows),
                     &o.cell.id,
                 );
@@ -383,6 +386,7 @@ fn findings(args: &Args, results: &[(Option<String>, Outcome)]) -> Vec<Finding> 
                     add(
                         "untranslated",
                         s.step,
+                        text.clone(),
                         format!("\"{text}\" is as in {base}"),
                         &o.cell.id,
                     );

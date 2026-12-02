@@ -447,6 +447,10 @@ pub trait Device: Send + Sync {
         self.info().capabilities.contains(Capabilities::FRAMES)
     }
     async fn screenshot(&self, q: Quality) -> Result<Image>;
+    /// The screen at its own pixels, which a store asks for: `screenshot` is one pixel to the point.
+    async fn screenshot_pixels(&self) -> Result<Image> {
+        self.screenshot(Quality(100)).await
+    }
     fn events(&self) -> broadcast::Receiver<DeviceEvent>;
     /// The encoded stream, for a watcher that decodes it itself. `None` when the device sends no H.264.
     fn video(&self) -> Option<VideoFeed> {
