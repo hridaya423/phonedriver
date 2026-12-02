@@ -5823,3 +5823,18 @@ So the answer is a file and line, not a component name, for every element that h
 **Evidence.** `daemon::a_tap_on_an_iphone_waits_for_a_keyboard_that_has_only_just_been_listed_to_stop_moving` (an iPhone's tap takes at least 400 ms longer than the same tap on an Android device).
 
 **Limits.** A tap right after a keyboard first shows takes up to 450 ms longer.
+
+## D379. A tap on a tab, switch, checkbox or radio is confirmed by that control's state (2026-12-02)
+
+**Found.** The reply to a tap said `tapped` when the tree changed at all. A tap that went to the keyboard's window as it was hiding (D377) changed the tree only by the keyboard leaving, and `replay` could not tell it from a tap that landed: its check fires only when a step that changed the screen when saved changed nothing this time. The runner cannot say where a touch landed either: `PUSynthesize` returns when the system's event synthesizer calls back, which means the events were handed to the system, not that a view in the app got them.
+
+**Choice.** A tap on one of these controls is judged by that control's state in the screen after it:
+- a tab, or a button of a row of two or more of the same kind (equal top and height, same parent) in which another is selected: it must be selected afterwards (the Testbed's tab bar is nine buttons, one carrying the selected trait; a system bar lists tabs);
+- a switch or a checkbox that reports its state (checkable): it must have flipped;
+- a radio that reports its state and was off: it must be on.
+If the screen after the tap shows the control in the other state, the reply polls for up to 1 s, then says `not confirmed: "Taps" is not selected` (or `is still off`, `is still on`, `is still unchecked`, `is still checked`) in place of `tapped`, with `verified: false` and a hint, and `replay` (CLI and MCP) fails that step with the same words. A tap that is confirmed reads as before. No claim either way when the platform reports no state (a bar with nothing selected), when a dialog came up that was not there, when the control is gone from the screen, inside a web view, for a double tap or a long press, or when the control has no label or id to name. A button beside or under a row is not judged. It is in the shared actor, so Android is covered.
+
+**Evidence.** Tests first: with the check off the two `not confirmed` daemon tests fail; with it on, 9 daemon tests and `mcp::replay_fails_a_tap_that_did_not_select_its_tab` pass, and an ordinary button beside the tab row is not judged (my first version judged it, and a test caught it). Live on the test iPhone: 50 tab taps and 50 taps on the Testbed's `Dark theme` switch, 0 `not confirmed`, and the app's log held a tab or toggle event for each. The provocation, the same build with only the D377 and D378 waits turned off (a tree-only edit, reverted): 100 replays, the Taps tab event was missing in 6, and all 6 replies said `not confirmed: "Taps" is not selected`; none missed, none said it when the tab landed. iOS Simulator (`pd-v3-demo`, iOS 26.5): 30 tab and 30 switch taps, 0 false. Android API 37 emulator: 30 tab taps (the Testbed's row had no selected state then, so not judged) and 30 switch taps, 0 false.
+
+**Limits.** A tab bar that reports no selection, or a switch that reports no state, is not judged. A switch that opens a confirmation first is not judged either (a dialog is up). The check needs the control to keep its ref across the tap: a tap that moves to another screen with no such control says nothing. Cost: none when the tap works (the screen the reply read anyway); up to 1 s when the control did not change, and then the reply says so.
+
