@@ -14,6 +14,7 @@ use phonedriver_core::device::{
     Gesture, Image, Key, LogReply, LogRequest, Quality, Recorded, Result, ScreenState, ShellReply,
     ShellRequest, Shortcut, TextInput, Url, VideoFeed, WebPage, lane_of,
 };
+use phonedriver_core::element::Element;
 use phonedriver_core::error::{Error, StoppedOn};
 use phonedriver_core::files::{Listing, Shelf};
 use phonedriver_core::geometry::{Rect, Size};
@@ -290,6 +291,12 @@ impl Device for Stoppable {
     fn notice(&self) -> Option<&'static str> {
         self.inner.notice()
     }
+    fn call_begins(&self, only_looks: bool) {
+        self.inner.call_begins(only_looks)
+    }
+    fn take_remarks(&self) -> Vec<String> {
+        self.inner.take_remarks()
+    }
     async fn tree(&self) -> Result<RawTree> {
         self.inner.tree().await
     }
@@ -370,6 +377,10 @@ impl Device for Stoppable {
     async fn text(&self, t: TextInput) -> Result<()> {
         self.gate()?;
         self.inner.text(t).await
+    }
+    async fn set_field(&self, app: &AppId, field: &Element, t: TextInput) -> Result<bool> {
+        self.gate()?;
+        self.inner.set_field(app, field, t).await
     }
     async fn clipboard(&self, op: ClipboardOp) -> Result<Option<String>> {
         if matches!(op, ClipboardOp::Set(_)) {

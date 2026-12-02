@@ -11,6 +11,7 @@ use crate::device::{
     FrameRef, Gesture, Image, Key, LogReply, LogRequest, Quality, Recorded, Result, ScreenState,
     ShellReply, ShellRequest, Shortcut, TextInput, Touch, Url, WebPage,
 };
+use crate::element::Element;
 use crate::error::{Error, Op};
 use crate::files::Shelf;
 use crate::geometry::{Rect, Size};
@@ -27,6 +28,8 @@ pub enum Call {
     Button(Button),
     OpenUrl(Url, Option<AppId>),
     Text(TextInput),
+    /// A value put on a named field of this app (`set_field`).
+    FieldSet(AppId, TextInput),
     Launch(AppId),
     /// A launch that asked for the app's first screen.
     Relaunch(AppId),
@@ -96,6 +99,9 @@ pub struct FakeDevice {
     bars: Vec<Rect>,
     web_page_lags: bool,
     trees: Mutex<Vec<RawTree>>,
+    looking: std::sync::atomic::AtomicBool,
+    reads_may_rest: Mutex<Vec<bool>>,
+    remarks: Mutex<Vec<String>>,
     calls: Mutex<Vec<Call>>,
     clipboard: Mutex<Option<String>>,
     foreground: Mutex<Option<AppId>>,
@@ -145,6 +151,7 @@ pub struct FakeDevice {
     page: Mutex<Option<WebPage>>,
     sight: Mutex<FakeSight>,
     on_text: Mutex<Option<TextHook>>,
+    on_field: Mutex<Option<FieldHook>>,
     late_next: std::sync::atomic::AtomicBool,
     late: std::sync::atomic::AtomicBool,
     text_failures: Mutex<Vec<Error>>,
@@ -193,6 +200,8 @@ pub struct FakeDevice {
 type Snapshots = std::collections::BTreeMap<String, Vec<u8>>;
 type FakeSettings = (std::sync::Arc<SettingsIndex>, Vec<(String, String)>);
 type TextHook = Box<dyn Fn(&TextInput) -> Option<Vec<RawTree>> + Send + Sync>;
+type FieldHook =
+    Box<dyn Fn(&Element, &TextInput) -> (Result<bool>, Option<Vec<RawTree>>) + Send + Sync>;
 type GestureHook = Box<dyn Fn(&Gesture) -> Option<Vec<RawTree>> + Send + Sync>;
 type LaunchHook = Box<dyn Fn(&AppId) -> Option<Vec<RawTree>> + Send + Sync>;
 
@@ -211,8 +220,12 @@ impl FakeDevice {
                 density: 3.0,
                 capabilities: Capabilities::all()
                     - Capabilities::SCREENSHOT
-                    - Capabilities::LIVE_TREE,
+                    - Capabilities::LIVE_TREE
+                    - Capabilities::FIELD_SET,
             },
+            looking: Default::default(),
+            reads_may_rest: Default::default(),
+            remarks: Default::default(),
             trees: Mutex::new(trees.into_iter().rev().collect()),
             calls: Mutex::new(Vec::new()),
             clipboard: Mutex::new(None),
@@ -268,6 +281,7 @@ impl FakeDevice {
             page: Mutex::new(None),
             sight: Mutex::new(FakeSight::Refuse),
             on_text: Mutex::new(None),
+            on_field: Mutex::new(None),
             late_next: std::sync::atomic::AtomicBool::new(false),
             late: std::sync::atomic::AtomicBool::new(false),
             text_failures: Mutex::new(Vec::new()),
@@ -363,6 +377,21 @@ impl FakeDevice {
     /// that ignores one kind of input, or shows the text a few reads late.
     pub fn on_text(&self, f: impl Fn(&TextInput) -> Option<Vec<RawTree>> + Send + Sync + 'static) {
         *lock(&self.on_text) = Some(Box::new(f));
+    }
+
+    /// A device that can set a field of a named app where it is, as simio does on the iOS Simulator.
+    pub fn setting_fields(mut self) -> FakeDevice {
+        self.info.capabilities |= Capabilities::FIELD_SET;
+        self
+    }
+
+    /// What a `set_field` call does: whether the field took the value, and the trees `tree()` returns after it.
+    /// Without this every field takes it and the screen stays as it was.
+    pub fn on_field(
+        &self,
+        f: impl Fn(&Element, &TextInput) -> (Result<bool>, Option<Vec<RawTree>>) + Send + Sync + 'static,
+    ) {
+        *lock(&self.on_field) = Some(Box::new(f));
     }
 
     /// After a `gesture` call for which `f` returns trees, `tree()` returns those in order, then keeps the last.
@@ -747,6 +776,16 @@ impl FakeDevice {
         self.tree_reads.load(std::sync::atomic::Ordering::SeqCst)
     }
 
+    /// For each tree read since this was last asked, whether it was allowed to rest on an earlier walk.
+    pub fn reads_that_may_rest(&self) -> Vec<bool> {
+        std::mem::take(&mut *lock(&self.reads_may_rest))
+    }
+
+    /// Something the device learned, for the next call to take with `take_remarks`.
+    pub fn remark(&self, line: &str) {
+        lock(&self.remarks).push(line.into());
+    }
+
     pub fn calls(&self) -> Vec<Call> {
         lock(&self.calls).clone()
     }
@@ -966,8 +1005,18 @@ impl Device for FakeDevice {
         self.notice
     }
 
+    fn call_begins(&self, only_looks: bool) {
+        self.looking
+            .store(only_looks, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    fn take_remarks(&self) -> Vec<String> {
+        std::mem::take(&mut *lock(&self.remarks))
+    }
+
     async fn tree(&self) -> Result<RawTree> {
         lock(&self.order).push("tree");
+        lock(&self.reads_may_rest).push(self.looking.load(std::sync::atomic::Ordering::SeqCst));
         self.tree_reads
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         for event in lock(&self.during_tree).drain(..) {
@@ -1234,6 +1283,16 @@ impl Device for FakeDevice {
             tokio::time::sleep(confirmed.saturating_sub(shown)).await;
         }
         self.record(Call::Text(t))
+    }
+
+    async fn set_field(&self, app: &AppId, field: &Element, t: TextInput) -> Result<bool> {
+        let answer = lock(&self.on_field).as_ref().map(|f| f(field, &t));
+        let (took, trees) = answer.unwrap_or((Ok(true), None));
+        if let Some(trees) = trees {
+            *lock(&self.trees) = trees.into_iter().rev().collect();
+        }
+        self.record(Call::FieldSet(app.clone(), t))?;
+        took
     }
 
     async fn clipboard(&self, op: ClipboardOp) -> Result<Option<String>> {

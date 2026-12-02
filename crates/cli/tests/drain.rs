@@ -1,8 +1,9 @@
 use std::sync::Arc;
+use std::time::Duration;
 
 use async_trait::async_trait;
 use phonedriver::daemon::rpc::RpcError;
-use phonedriver::daemon::{Config, Daemon, DeviceSource, Listed};
+use phonedriver::daemon::{Config, Daemon, DeviceSource, Listed, progress};
 use phonedriver_core::device::Button;
 use phonedriver_core::device::{Capabilities, Device};
 use phonedriver_core::drain::{Reading, WakeLock};
@@ -141,4 +142,40 @@ async fn a_device_that_reads_no_battery_counters_refuses_and_says_so() {
     launched(&d).await;
     let e = err(&d, "drain", json!({"idle_s": 1})).await;
     assert!(e.message.contains("drain"), "{}", e.message);
+}
+
+/// The flag a connection sets when its client goes away, set after `after`.
+fn leaving(after: Duration) -> Arc<std::sync::atomic::AtomicBool> {
+    let gone = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let leave = gone.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(after).await;
+        leave.store(true, std::sync::atomic::Ordering::SeqCst);
+    });
+    gone
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_drain_stops_waiting_when_its_client_goes_away_and_brings_the_app_back() {
+    let (d, fake, _home) = setup(true);
+    launched(&d).await;
+    fake.queue_drain(reading(0, 1_000, &[], true));
+    fake.queue_drain(reading(600_000, 1_100, &[], true));
+    let began = tokio::time::Instant::now();
+    let e = progress::hung_up_by(
+        Some(leaving(Duration::from_secs(3))),
+        err(&d, "drain", json!({"idle_s": 600})),
+    )
+    .await;
+    assert!(e.message.contains("the client went away"), "{e:?}");
+    assert!(
+        began.elapsed() < Duration::from_secs(5),
+        "{:?}",
+        began.elapsed()
+    );
+    assert!(
+        matches!(fake.calls().last(), Some(Call::Launch(a)) if a.0 == "com.example"),
+        "{:?}",
+        fake.calls()
+    );
 }

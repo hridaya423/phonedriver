@@ -585,10 +585,13 @@ fn swipe(from: Point, to: Point, ms: u32) -> Gesture {
 
 /// Whether a failed tree read is an app that is still starting (kAXErrorServerNotFound) or going away: on the iOS 26.5
 /// Simulator, Photos crashed at every launch, and reads failed with kAXErrorCannotComplete until the home screen was in
-/// front again. Both pass once the screen has one app in front.
+/// front again; the first read after `launch --restart` failed with kAXErrorInvalidUIElement naming an element of one
+/// process (2 of about 50, 2026-12-02). All pass once the screen has one app in front.
 pub fn app_not_readable_yet(e: &Error) -> bool {
     matches!(e, Error::Transport { detail }
-        if detail.contains("kAXErrorServerNotFound") || detail.contains("kAXErrorCannotComplete"))
+        if ["kAXErrorServerNotFound", "kAXErrorCannotComplete", "kAXErrorInvalidUIElement"]
+            .iter()
+            .any(|said| detail.contains(said)))
 }
 
 /// Whether a failed tree read is the app's accessibility server not answering yet, which an app that just started does
@@ -1005,6 +1008,9 @@ mod tests {
         )));
         assert!(app_not_readable_yet(&read(
             "runner tree: kAXErrorServerNotFound"
+        )));
+        assert!(app_not_readable_yet(&read(
+            "runner tree: Failed to resolve query: Failed to resolve remote element AX element pid: 89450. (Underlying Error: Error kAXErrorInvalidUIElement getting snapshot for element)"
         )));
         assert!(!app_not_readable_yet(&read(
             "the runner closed the connection"

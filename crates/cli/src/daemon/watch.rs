@@ -202,6 +202,8 @@ pub struct Seen {
     pub started: Instant,
     pub device: Option<String>,
     pub told: bool,
+    /// What was learned about the device during the call (D641).
+    pub remarks: Vec<String>,
 }
 
 impl Seen {
@@ -211,6 +213,7 @@ impl Seen {
             started: Instant::now(),
             device: None,
             told: false,
+            remarks: Vec::new(),
         }
     }
 }
