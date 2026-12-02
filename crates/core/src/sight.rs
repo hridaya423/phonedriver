@@ -260,6 +260,17 @@ impl Sight {
             !m.exact || m.file.is_empty() || found.get(&m.file).is_some_and(|f| !f.is_empty())
         });
         for m in &mut self.made {
+            if m.exact
+                && m.file.ends_with(".kt")
+                && !m.widget.is_empty()
+                && let Some([one]) = found.get(&m.file).map(Vec::as_slice)
+                && !calls_there(&folder.join(one), m.line, &m.widget)
+            {
+                m.file.clear();
+                m.line = 0;
+            }
+        }
+        for m in &mut self.made {
             if let Some([one]) = found.get(&m.file).map(Vec::as_slice) {
                 m.file = one.clone();
                 if m.exact
@@ -342,6 +353,16 @@ fn under(folder: &Path, wanted: &[String]) -> std::collections::HashMap<String, 
         }
     }
     found
+}
+
+/// Whether the line of a Kotlin file names the call: a line the compiler's numbers put elsewhere (a file edited since
+/// the build) is not shown.
+fn calls_there(file: &Path, line: u32, name: &str) -> bool {
+    std::fs::read_to_string(file).is_ok_and(|src| {
+        src.lines()
+            .nth((line as usize).wrapping_sub(1))
+            .is_some_and(|l| l.contains(name))
+    })
 }
 
 /// The compiled XML keeps the line a start tag ends on; the tag begins on the nearest line above that opens one.
@@ -586,6 +607,34 @@ mod tests {
         assert_eq!(s.spot(e, None), Err(Unplaced::NotMade));
         let kept = s.placed(Some(&std::env::temp_dir()));
         assert_eq!(kept.made.len(), 2);
+    }
+
+    #[test]
+    fn a_kotlin_line_that_does_not_name_the_call_is_not_shown() {
+        let dir = std::env::temp_dir().join(format!("pd-sight-kt-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("app")).unwrap();
+        std::fs::write(
+            dir.join("app/Screen.kt"),
+            "fun a() {\n    Button(onClick = {}) {\n        Text(\"x\")\n    }\n}\n",
+        )
+        .unwrap();
+        let call = |widget: &str, line: u32| Made {
+            widget: widget.into(),
+            file: "Screen.kt".into(),
+            line,
+            exact: true,
+            ..Made::default()
+        };
+        let s = Sight {
+            framework: "Compose".into(),
+            root: String::new(),
+            made: vec![call("Button", 2), call("Text", 2), call("Text", 3)],
+            note: None,
+        }
+        .placed(Some(&dir));
+        let shown: Vec<(&str, u32)> = s.made.iter().map(|m| (m.file.as_str(), m.line)).collect();
+        assert_eq!(shown, [("app/Screen.kt", 2), ("", 0), ("app/Screen.kt", 3)]);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

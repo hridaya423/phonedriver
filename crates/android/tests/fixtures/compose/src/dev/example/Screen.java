@@ -25,6 +25,13 @@ public final class Screen {
         ComposerKt.sourceInformation(c, "C(AfterWide)2@1L1:Screen.kt#abc12");
     }
 
+    public static void lambdaBody(Composer c, int changed) {
+        ComposerKt.sourceInformation(c, "C46@100L5,47@130L9:Screen.kt#abc12");
+        if (changed > 1) {
+            ComposerKt.traceEventStart(51907373, changed, -1, "dev.example.Screen.lambda (Screen.kt:45)");
+        }
+    }
+
     public static int table(int x) {
         switch (x) {
             case 1: return 5;

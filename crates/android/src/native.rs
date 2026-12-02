@@ -312,4 +312,55 @@ mod tests {
             ]
         );
     }
+
+    #[test]
+    #[ignore = "a spike: PD_APK_FILE and PD_JSON name the app's APK and one read of its Compose"]
+    fn spike_keys() {
+        let apk = std::fs::read(std::env::var("PD_APK_FILE").unwrap()).unwrap();
+        let p = parse(&apk, "dev.phonedriver.testbed").unwrap();
+        println!("infos {} hashes {}", p.infos.len(), p.hashes);
+        let json = std::fs::read_to_string(std::env::var("PD_JSON").unwrap()).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&json).unwrap();
+        let groups = v["groups"].as_array().unwrap();
+        let known = groups
+            .iter()
+            .filter(|g| {
+                g[1].as_i64()
+                    .is_some_and(|k| p.infos.contains_key(&(k as i32)))
+            })
+            .count();
+        println!("groups {} known {}", groups.len(), known);
+        let nodes: Vec<i64> = v["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|n| n["g"].as_i64())
+            .collect();
+        for (i, g) in groups.iter().enumerate() {
+            if g[2] != 1 {
+                continue;
+            }
+            let k = g[1].as_i64().map(|k| k as i32);
+            let info = k.and_then(|k| p.infos.get(&k)).map(|s| &s[..s.len().min(70)]);
+            println!(
+                "{i} d{} {:?}{} {:?}",
+                g[0],
+                g[1],
+                if nodes.contains(&(i as i64)) { " NODE" } else { "" },
+                info
+            );
+        }
+        for k in [51907373, -1446569784, 125, 439770924, -1073795767] {
+            println!("KEY {k} => {:?}", p.infos.get(&k));
+        }
+        let made = crate::compose::made(&json, 2.625, &p.infos, &p.hashes).unwrap();
+        println!(
+            "made {} with a line {}",
+            made.len(),
+            made.iter().filter(|m| m.line > 0).count()
+        );
+        for m in made.iter().take(40) {
+            println!("{} {} {} {:?}", m.widget, m.file, m.line, m.identifier);
+        }
+    }
 }

@@ -4,6 +4,7 @@
 //! ends, however it ends.
 
 use std::collections::VecDeque;
+use std::time::Duration;
 
 use phonedriver_core::error::Error;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
@@ -23,6 +24,7 @@ const TAG_STRING: u8 = b's';
 const TYPE_CLASS: u8 = 1;
 const PACKET_LIMIT: usize = 32 << 20;
 const WRITE_CHUNK: usize = 16 << 10;
+const ANSWER_LIMIT: Duration = Duration::from_secs(10);
 
 fn transport(detail: impl Into<String>) -> Error {
     Error::Transport {
@@ -72,6 +74,8 @@ pub struct Jdwp<S> {
     next: u32,
     sizes: Sizes,
     events: VecDeque<(u16, Vec<u8>)>,
+    limit: Duration,
+    last: (u8, u8),
 }
 
 fn id(v: u64, width: usize) -> Vec<u8> {
@@ -136,6 +140,8 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Jdwp<S> {
                 ref_type: 8,
             },
             events: VecDeque::new(),
+            limit: ANSWER_LIMIT,
+            last: (0, 0),
         };
         let body = j.command(1, 7, Vec::new()).await?;
         let mut r = Reader { b: &body, at: 0 };
@@ -172,7 +178,20 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Jdwp<S> {
     }
 
     async fn command(&mut self, set: u8, cmd: u8, data: Vec<u8>) -> Result<Vec<u8>> {
+        let limit = self.limit;
+        tokio::time::timeout(limit, self.exchange(set, cmd, data))
+            .await
+            .unwrap_or_else(|_| {
+                Err(transport(format!(
+                    "the app did not answer a debugger command within {} s",
+                    limit.as_secs_f32()
+                )))
+            })
+    }
+
+    async fn exchange(&mut self, set: u8, cmd: u8, data: Vec<u8>) -> Result<Vec<u8>> {
         self.next += 1;
+        self.last = (set, cmd);
         let want = self.next;
         let mut packet = ((11 + data.len()) as u32).to_be_bytes().to_vec();
         packet.extend_from_slice(&want.to_be_bytes());
@@ -201,6 +220,18 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Jdwp<S> {
             }
             return Ok(body);
         }
+    }
+
+    /// The command set and number of the last command sent, for saying which one an app stopped answering.
+    pub fn last_command(&self) -> (u8, u8) {
+        self.last
+    }
+
+    /// Tells the app this debugger is done, so it drops every request and lets go of every thread and takes the
+    /// next debugger at once. Without it the app held on to a debugger whose connection had closed, and the next
+    /// read was refused as if one were attached.
+    pub async fn dispose(&mut self) -> Result<()> {
+        self.command(1, 6, Vec::new()).await.map(|_| ())
     }
 
     /// The id of the class with this signature (`Landroid/app/ActivityThread;`), when the app has loaded it.
@@ -602,5 +633,37 @@ mod tests {
         .await;
         let data = vec![7u8; WRITE_CHUNK + 5];
         assert_eq!(j.bytes(1, &data).await.unwrap(), 0x30);
+    }
+
+    #[tokio::test]
+    async fn a_reader_that_is_done_says_so_to_the_app_before_it_closes() {
+        let mut j = connected(vec![
+            Step::Reply(1, 7, sizes_reply()),
+            Step::Reply(1, 6, Vec::new()),
+        ])
+        .await;
+        j.dispose().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn an_app_that_stops_answering_is_an_error_after_the_limit_and_not_a_wait_without_end() {
+        let (a, mut b) = tokio::io::duplex(1 << 16);
+        tokio::spawn(async move {
+            let mut hello = [0u8; 14];
+            b.read_exact(&mut hello).await.unwrap();
+            b.write_all(&hello).await.unwrap();
+            let mut head = [0u8; 11];
+            b.read_exact(&mut head).await.unwrap();
+            let mut p = 31u32.to_be_bytes().to_vec();
+            p.extend_from_slice(&head[4..8]);
+            p.extend_from_slice(&[0x80, 0, 0]);
+            p.extend_from_slice(&sizes_reply());
+            b.write_all(&p).await.unwrap();
+            std::future::pending::<()>().await;
+        });
+        let mut j = Jdwp::connect(a).await.unwrap();
+        j.limit = Duration::from_millis(50);
+        let e = j.class("Lx;").await.unwrap_err();
+        assert!(e.to_string().contains("did not answer"), "{e}");
     }
 }

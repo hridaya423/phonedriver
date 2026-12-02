@@ -12,6 +12,7 @@ use phonedriver_core::geometry::Rect;
 use phonedriver_core::sight::Made;
 use serde_json::Value;
 use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::net::TcpStream;
 
 use crate::adb::Adb;
 use crate::jdwp::{Arg, Jdwp};
@@ -20,6 +21,8 @@ const COMPOSE_VIEW: &str = "Landroidx/compose/ui/platform/AndroidComposeView;";
 const ACTIVITY_THREAD: &str = "Landroid/app/ActivityThread;";
 const STOP_LIMIT: Duration = Duration::from_secs(4);
 const ATTACH_LIMIT: Duration = Duration::from_secs(3);
+const HOLD_LIMIT: Duration = Duration::from_secs(8);
+const DETACH_LIMIT: Duration = Duration::from_secs(2);
 
 /// What one read of an app's Compose screens gave.
 #[derive(Debug)]
@@ -203,8 +206,8 @@ pub fn made(
 }
 
 /// For each group, where the call that made it is (from the source information of its parent, at the number of
-/// calls before it) and the group above it. A group after one whose information is not known has no place: the
-/// calls before it cannot be counted.
+/// calls before it) and the group above it. A group whose key no string is written for is no call: the compiler
+/// writes a string for every group that holds one.
 fn resolve(
     groups: &[(usize, Option<i32>)],
     infos: &HashMap<i32, String>,
@@ -225,7 +228,6 @@ fn resolve(
         stack.push(i);
     }
     let mut calls = vec![0usize; groups.len()];
-    let mut sure = vec![true; groups.len()];
     let mut own: Vec<Option<Info>> = Vec::with_capacity(groups.len());
     let mut out: Vec<(Option<Place>, Option<usize>)> = Vec::with_capacity(groups.len());
     for i in 0..groups.len() {
@@ -236,10 +238,7 @@ fn resolve(
             ..Place::default()
         };
         if let Some(p) = parent[i] {
-            if info.is_none() {
-                sure[p] = false;
-            }
-            if let (Some(pi), true) = (own[p].as_ref(), sure[p] && info.is_some()) {
+            if let Some(pi) = own[p].as_ref() {
                 let lines = &pi.lines;
                 let mut at = calls[p];
                 if at >= lines.len()
@@ -293,7 +292,7 @@ pub async fn read(
     let flags = adb
         .shell(
             serial,
-            &format!("dumpsys package {app} | grep -m1 -E '^ +(pkgFlags|flags)='"),
+            &format!("dumpsys package {app} | grep -m1 -E '^ +(pkgFlags|flags)=\\['"),
         )
         .await?
         .stdout_text();
@@ -312,6 +311,20 @@ pub async fn read(
         Ok(Ok(j)) => j,
         _ => return Err(attached()),
     };
+    let out = session(&mut j, adb, serial, app, density, hashes, infos).await;
+    let _ = tokio::time::timeout(DETACH_LIMIT, j.dispose()).await;
+    out
+}
+
+async fn session(
+    j: &mut Jdwp<TcpStream>,
+    adb: &Adb,
+    serial: &str,
+    app: &str,
+    density: f32,
+    hashes: &str,
+    infos: &HashMap<i32, String>,
+) -> Result<Option<Read>> {
     let Some(view_class) = j.class(COMPOSE_VIEW).await? else {
         return Ok(None);
     };
@@ -342,7 +355,16 @@ pub async fn read(
         }
     };
     let began = Instant::now();
-    let answers = run(&mut j, thread, view_class).await;
+    let answers = match tokio::time::timeout(HOLD_LIMIT, run(j, thread, view_class)).await {
+        Ok(answers) => answers,
+        Err(_) => {
+            let (set, cmd) = j.last_command();
+            Err(refused(format!(
+                "reading {app}'s Compose took more than {} s (waiting on debugger command {set}/{cmd}), so phonedriver let go of its main thread",
+                HOLD_LIMIT.as_secs()
+            )))
+        }
+    };
     let _ = j.clear_break(request).await;
     let _ = j.resume(thread).await;
     let held = began.elapsed();
@@ -530,12 +552,11 @@ mod tests {
     }
 
     #[test]
-    fn a_group_after_one_whose_information_is_unknown_gets_no_line_because_the_calls_before_it_cannot_be_counted()
-     {
+    fn a_group_with_no_string_is_not_a_call_and_is_not_counted() {
         let json = r#"{"groups":[[0,1,1],[1,999,0],[1,2,1]],"nodes":[{"b":[0,0,10,10],"g":2}]}"#;
         let made = made(json, 1.0, &infos(), "mine1").unwrap();
         assert_eq!(made.len(), 1);
-        assert!(made[0].file.is_empty());
+        assert_eq!(made[0].line, 11, "{made:#?}");
     }
 
     #[test]
@@ -572,7 +593,11 @@ mod tests {
         let infos = HashMap::new();
         let adb = Adb::from_socket_spec(None);
         let mut held = Vec::new();
-        for _ in 0..20 {
+        let reads = std::env::var("PHONEDRIVER_LIVE_READS")
+            .ok()
+            .and_then(|n| n.parse().ok())
+            .unwrap_or(20);
+        for _ in 0..reads {
             let read = read(&adb, &serial, &app, 2.625, &hashes, &infos)
                 .await
                 .unwrap()

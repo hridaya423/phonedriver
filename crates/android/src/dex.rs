@@ -107,6 +107,7 @@ enum Role {
     Information,
     MarkerStart,
     Group,
+    Trace,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -160,6 +161,7 @@ impl<'a> Scan<'a> {
                     "sourceInformationMarkerStart",
                     Role::MarkerStart,
                 ),
+                (COMPOSER_KT, "traceEventStart", Role::Trace),
                 (COMPOSER, "startRestartGroup", Role::Group),
                 (COMPOSER, "startReplaceGroup", Role::Group),
                 (COMPOSER, "startReplaceableGroup", Role::Group),
@@ -251,6 +253,7 @@ impl<'a> Scan<'a> {
             .collect();
         let mut regs: Vec<Option<Val>> = vec![None; registers + 1];
         let mut group: Option<(i32, usize)> = None;
+        let (mut body, mut trace): (Option<String>, Option<i32>) = (None, None);
         let (mut pc, mut n) = (0usize, 0usize);
         while pc < units.len() {
             let Some(step) = decode(&units, pc) else {
@@ -290,17 +293,27 @@ impl<'a> Scan<'a> {
                         }
                     }
                     Role::Information => {
-                        if let (Some((k, at)), Some(info)) = (group, text(args.get(1)))
+                        let info = text(args.get(1));
+                        if body.is_none() {
+                            body.clone_from(&info);
+                        }
+                        if let (Some((k, at)), Some(info)) = (group, info)
                             && n - at <= INFO_NEAR
                         {
                             out.push((k, info));
                             group = None;
                         }
                     }
+                    Role::Trace => trace = trace.or(int(args.first())),
                 }
             }
             pc += step.width;
             n += 1;
+        }
+        if let (Some(key), Some(info)) = (trace, body)
+            && !out.contains(&(key, info.clone()))
+        {
+            out.push((key, info));
         }
     }
 }
@@ -488,8 +501,13 @@ mod tests {
             Some("C(AfterWide)2@1L1:Screen.kt#abc12")
         );
         assert_eq!(
+            got.get(&51907373).map(String::as_str),
+            Some("C46@100L5,47@130L9:Screen.kt#abc12"),
+            "a body's own string goes with the key of its trace event"
+        );
+        assert_eq!(
             got.len(),
-            5,
+            6,
             "a key that is not a constant is left out: {got:?}"
         );
         assert!(compose_infos(&[b"not a dex"]).is_empty());
