@@ -10,8 +10,8 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 use phonedriver_core::calendar::CalendarNames;
 use phonedriver_core::device::{
-    App, AppId, AppOp, Button, ClipboardOp, Device, DeviceEvent, DeviceInfo, FrameRef, Gesture,
-    Image, Key, LogReply, LogRequest, Quality, Recorded, Result, ScreenState, ShellReply,
+    App, AppExit, AppId, AppOp, Button, ClipboardOp, Device, DeviceEvent, DeviceInfo, FrameRef,
+    Gesture, Image, Key, LogReply, LogRequest, Quality, Recorded, Result, ScreenState, ShellReply,
     ShellRequest, TextInput, Url, VideoFeed, WebPage, lane_of,
 };
 use phonedriver_core::error::{Error, StoppedOn};
@@ -435,6 +435,9 @@ impl Device for Stoppable {
     }
     async fn logs(&self, req: &LogRequest) -> Result<LogReply> {
         self.inner.logs(req).await
+    }
+    async fn app_exit(&self, app: &AppId, since: std::time::Duration) -> Result<AppExit> {
+        self.inner.app_exit(app, since).await
     }
     async fn log_wait(&self, req: &LogWait) -> Result<LogWaited> {
         self.inner.log_wait(req).await

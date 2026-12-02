@@ -7,7 +7,7 @@ use async_trait::async_trait;
 use tokio::sync::{broadcast, watch};
 
 use crate::device::{
-    App, AppId, AppOp, Button, Capabilities, ClipboardOp, Device, DeviceEvent, DeviceInfo,
+    App, AppExit, AppId, AppOp, Button, Capabilities, ClipboardOp, Device, DeviceEvent, DeviceInfo,
     FrameRef, Gesture, Image, Key, LogReply, LogRequest, Quality, Recorded, Result, ScreenState,
     ShellReply, ShellRequest, TextInput, Touch, Url, WebPage,
 };
@@ -153,6 +153,7 @@ pub struct FakeDevice {
     files: Mutex<std::collections::BTreeMap<String, Vec<u8>>>,
     file_times: Mutex<std::collections::BTreeMap<String, u64>>,
     logs: Mutex<Option<LogReply>>,
+    exit: Mutex<Option<AppExit>>,
     log_lines: Mutex<Option<Vec<String>>>,
     log_wait_takes: Mutex<Duration>,
     launch_lasts: Mutex<Duration>,
@@ -269,6 +270,7 @@ impl FakeDevice {
             files: Mutex::default(),
             file_times: Mutex::default(),
             logs: Mutex::new(None),
+            exit: Mutex::new(None),
             log_lines: Mutex::new(None),
             log_wait_takes: Mutex::new(Duration::ZERO),
             launch_lasts: Mutex::new(Duration::ZERO),
@@ -616,6 +618,11 @@ impl FakeDevice {
     /// What `logs()` answers from now on; without it the device has no logs.
     pub fn answer_logs(&self, reply: LogReply) {
         *lock(&self.logs) = Some(reply);
+    }
+
+    /// What `app_exit()` answers from now on; without it the device's log does not say.
+    pub fn answer_exit(&self, exit: AppExit) {
+        *lock(&self.exit) = Some(exit);
     }
 
     /// The lines a `log_wait` finds arriving; without them the device cannot follow its log.
@@ -1396,6 +1403,13 @@ impl Device for FakeDevice {
         self.record(Call::Logs(req.app.clone(), req.crashes))?;
         lock(&self.log_windows).push(req.since);
         Ok(reply)
+    }
+
+    async fn app_exit(&self, _app: &AppId, _since: Duration) -> Result<AppExit> {
+        lock(&self.exit).clone().ok_or(Error::Unsupported {
+            op: Op::Logs,
+            reason: "this fake's log does not say how an app ended",
+        })
     }
 
     async fn log_wait(&self, req: &LogWait) -> Result<LogWaited> {

@@ -1,5 +1,6 @@
 //! Touches: resolving a target, the actions themselves, focus, and scrolling to an element.
 
+use super::aim::{exit_of, only_the_signal};
 use super::look::Skip;
 use super::*;
 
@@ -380,7 +381,17 @@ impl Actor {
                     .is_some_and(|now| now.id == SPRINGBOARD);
             match crash {
                 Some(what) => result.crashed = Some(Crashed { app, what }),
-                None if gone => self.why.went_home(app, sent),
+                None if gone => {
+                    match exit_of(&*device, &app, began.elapsed() + CRASH_MARGIN).await {
+                        Some(AppExit::Alive | AppExit::Ended) => {}
+                        Some(AppExit::Crashed(signal)) => {
+                            self.why.went_home(app.clone(), sent);
+                            let what = only_the_signal(&signal);
+                            result.crashed = Some(Crashed { app, what });
+                        }
+                        None => self.why.went_home(app, sent),
+                    }
+                }
                 None => {}
             }
             self.lap("crash_log", t);
@@ -2514,15 +2525,21 @@ async fn not_in_front(
         crashes: true,
     };
     let mut crashed = device.logs(&asked).await.ok().and_then(|r| r.crash);
+    let mut looks = 0;
+    if crashed.is_none() && device.info().id.starts_with("sim:") {
+        match exit_of(device, &found.id.0, started_launch.elapsed() + CRASH_MARGIN).await {
+            Some(AppExit::Crashed(signal)) => crashed = Some(only_the_signal(&signal)),
+            Some(AppExit::Alive | AppExit::Ended) => {}
+            None => looks = SIMULATOR_CRASH_LOOKS,
+        }
+    }
     // Observed on the iOS 26.5 Simulator: macOS wrote the crash report a moment after the launch had waited out its
     // 11 s, and 1 of 2 replies said `still starting` for an app that had crashed.
-    if crashed.is_none() && device.info().id.starts_with("sim:") {
-        for _ in 0..SIMULATOR_CRASH_LOOKS {
-            tokio::time::sleep(SIMULATOR_CRASH_LOOK_EVERY).await;
-            crashed = device.logs(&asked).await.ok().and_then(|r| r.crash);
-            if crashed.is_some() {
-                break;
-            }
+    for _ in 0..looks {
+        tokio::time::sleep(SIMULATOR_CRASH_LOOK_EVERY).await;
+        crashed = device.logs(&asked).await.ok().and_then(|r| r.crash);
+        if crashed.is_some() {
+            break;
         }
     }
     let alert = match crashed {

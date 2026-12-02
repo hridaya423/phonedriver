@@ -7,8 +7,8 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use phonedriver_core::device::{
-    App, AppId, AppOp, Button, ClipboardOp, Device, DeviceEvent, DeviceInfo, FrameRef, Gesture,
-    Image, Key, LogReply, LogRequest, Quality, Recorded, Result, ScreenState, ShellReply,
+    App, AppExit, AppId, AppOp, Button, ClipboardOp, Device, DeviceEvent, DeviceInfo, FrameRef,
+    Gesture, Image, Key, LogReply, LogRequest, Quality, Recorded, Result, ScreenState, ShellReply,
     ShellRequest, TextInput, Url, WebPage,
 };
 use phonedriver_core::error::Error;
@@ -388,6 +388,11 @@ impl Device for ScopedDevice {
     async fn logs(&self, req: &LogRequest) -> Result<LogReply> {
         self.in_scope(&req.app, "reading this log")?;
         self.inner.logs(req).await
+    }
+
+    async fn app_exit(&self, app: &AppId, since: std::time::Duration) -> Result<AppExit> {
+        self.in_scope(app, "reading this log")?;
+        self.inner.app_exit(app, since).await
     }
 
     async fn log_wait(&self, req: &LogWait) -> Result<LogWaited> {

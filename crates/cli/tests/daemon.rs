@@ -4986,6 +4986,41 @@ async fn a_simulator_launch_looks_a_moment_for_a_crash_report_that_macos_writes_
     );
 }
 
+/// macOS writes the report 21 to 24 s after the crash, long past what a launch waits; the Simulator's log has the
+/// signal at once.
+#[tokio::test(start_paused = true)]
+async fn a_simulator_launch_names_a_crash_at_start_from_the_log_before_the_report_is_written() {
+    let (source, fake) = FakeSource::of(
+        FakeDevice::new(vec![
+            list_tree(&["Row 0"]),
+            list_tree(&["Calculator", "7", "8"]),
+        ])
+        .with_id("sim:FAKE-UDID"),
+    );
+    fake.install(&[("com.android.calculator2", "Calculator")]);
+    fake.launch(&AppId("com.launcher".into()), false)
+        .await
+        .unwrap();
+    fake.set_quits_at_launch(true);
+    fake.answer_logs(phonedriver_core::device::LogReply::default());
+    fake.answer_exit(phonedriver_core::device::AppExit::Crashed("SIGTRAP".into()));
+    let (d, _home) = daemon(source);
+    let r = ok(
+        &d,
+        "default",
+        "act",
+        act_with(json!({"kind": "launch", "app": "Calculator"})),
+    )
+    .await;
+    let summary = r["summary"].as_str().unwrap();
+    assert!(
+        summary
+            .contains("Calculator crashed at start: exited on SIGTRAP (from the Simulator's log"),
+        "{summary}"
+    );
+    assert_eq!(r["crashed"]["app"], "com.android.calculator2", "{r}");
+}
+
 /// Calculator is in front when the launch looks, and 300 ms after it started the launcher is back, as Clock was on the
 /// API 37 emulator when it crashed during the launch's settle.
 async fn launch_gone_during_settle(crash: Option<&str>) -> Value {

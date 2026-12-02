@@ -9,7 +9,7 @@ use async_trait::async_trait;
 use base64::Engine;
 use phonedriver_core::calendar::CalendarNames;
 use phonedriver_core::device::{
-    App, AppId, AppOp, Button, Capabilities, ClipboardOp, Device, DeviceEvent, DeviceInfo,
+    App, AppExit, AppId, AppOp, Button, Capabilities, ClipboardOp, Device, DeviceEvent, DeviceInfo,
     FrameRef, Gesture, Image, ImageFormat, Key, LogReply, LogRequest, Quality, Recorded, Result,
     ScreenState, ShellReply, ShellRequest, TextInput, Url, host_shell,
 };
@@ -2101,6 +2101,40 @@ impl Device for IosDevice {
             text: String::new(),
             crash,
         })
+    }
+
+    /// A Simulator's SpringBoard logs how each app's process ended as it ends (decision D605).
+    async fn app_exit(&self, app: &AppId, since: Duration) -> Result<AppExit> {
+        let plain = app
+            .0
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || ".-_".contains(c));
+        if !matches!(self.host, Host::Simulator) || !plain {
+            return Err(Error::Unsupported {
+                op: Op::Logs,
+                reason: "this device's log does not say how an app ended",
+            });
+        }
+        let last = format!("{}s", since.as_secs() + 1);
+        let predicate = format!(
+            "process == \"SpringBoard\" AND eventMessage CONTAINS \"[app<{}>:\" AND eventMessage CONTAINS \"{}\"",
+            app.0,
+            crate::crash::EXITED
+        );
+        let log = simctl(&[
+            "spawn",
+            &self.udid,
+            "log",
+            "show",
+            "--last",
+            &last,
+            "--style",
+            "compact",
+            "--predicate",
+            &predicate,
+        ])
+        .await?;
+        Ok(crate::crash::exit_in(&log, &app.0))
     }
 
     async fn calendar_names(&self, _app: Option<&AppId>) -> Result<Option<CalendarNames>> {

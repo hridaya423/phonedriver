@@ -6331,8 +6331,8 @@ pub(crate) fn show_action(result: &Value, json: bool) -> Result<String, Failure>
     }
     if let Some(crash) = &r.crashed {
         out.push_str(&format!(
-            "\ncrashed: {} stopped during this action: {}\nhint: `phonedriver logs {}` prints its last log lines",
-            crash.app, crash.what, crash.app
+            "\ncrashed: {} stopped during this action: {}",
+            crash.app, crash.what
         ));
     }
     if r.observation.empty {
@@ -6392,6 +6392,15 @@ async fn save_fixture_files(
 ) -> Result<(), Failure> {
     let id = obs
         .header
+        let device = r.observation.header.device.as_ref();
+        if !device.is_some_and(|d| d.id.starts_with("sim:")) {
+            out.push_str(&format!(
+                "\nhint: `phonedriver logs {}` prints its last log lines",
+                crash.app
+            ));
+        } else if crash.what.starts_with("exited on ") {
+            out.push_str("\nhint: `phonedriver why --text` names the function once macOS has written the report");
+        }
         .device
         .as_ref()
         .map(|d| d.id.clone())
@@ -7549,6 +7558,25 @@ mod tests {
             "storage a.b baseline kept: 3 preference entries, 2 files, 1 tables"
         );
         let none = show_storage(
+    #[test]
+    fn a_crash_on_a_simulator_is_not_told_to_read_logs_it_cannot() {
+        let mut v = action(true, "full", "@e1 button \"Apps\"");
+        v["observation"]["header"]["device"] =
+            unchanged("tapped")["observation"]["header"]["device"].clone();
+        v["observation"]["header"]["device"]["id"] = json!("sim:UDID");
+        v["crashed"] = json!({"app": "com.example", "what": "exited on SIGTRAP (from the Simulator's log; macOS's report with the function is not written yet)"});
+        let shown = show_action(&v, false).unwrap();
+        assert!(!shown.contains("phonedriver logs"), "{shown}");
+        assert!(
+            shown.ends_with("not written yet)\nhint: `phonedriver why --text` names the function once macOS has written the report"),
+            "{shown}"
+        );
+        v["crashed"] =
+            json!({"app": "com.example", "what": "EXC_BREAKPOINT (SIGTRAP) in Form.send()"});
+        let shown = show_action(&v, false).unwrap();
+        assert!(shown.ends_with("in Form.send()"), "{shown}");
+    }
+
             &json!({"app": "a.b", "changes": [], "unread_databases": ["databases/x.db"]}),
         );
         assert_eq!(

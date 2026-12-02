@@ -284,6 +284,17 @@ pub struct LogReply {
     pub crash: Option<String>,
 }
 
+/// What a device's own log says became of an app's process in a stretch of time.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AppExit {
+    /// Nothing says it ended.
+    Alive,
+    /// It ended on a signal that a crash raises, named: `SIGTRAP`.
+    Crashed(String),
+    /// It ended some other way: stopped, killed or quit.
+    Ended,
+}
+
 /// The web page in front as its browser has it: the text a person can read on it, whole, in reading order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct WebPage {
@@ -622,6 +633,14 @@ pub trait Device: Send + Sync {
     async fn log_wait(&self, _req: &LogWait) -> Result<LogWaited> {
         Err(Error::Unsupported {
             op: Op::Logs,
+    /// What became of `app`'s process in the last `since`, from the device's log: faster than a crash report, and
+    /// without the function.
+    async fn app_exit(&self, _app: &AppId, _since: std::time::Duration) -> Result<AppExit> {
+        Err(Error::Unsupported {
+            op: Op::Logs,
+            reason: "this device's log does not say how an app ended",
+        })
+    }
             reason: "this device's log cannot be followed; Android devices and the iOS Simulator can",
         })
     }

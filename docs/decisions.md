@@ -6732,3 +6732,22 @@ Under load (4 busy loops on the guest, `nproc` 4, guest load 9 to 12 at the end 
 **Choice.** The screen under a tap is the newest screenshot its trace kept before it (`PHONEDRIVER_TRACE_SCREENS=1`). Pictures whose 16x32 brightness grids differ by under 6 of 255 on average are one screen (a clock or a pressed button is not a new screen), the four busiest are drawn side by side, faded, with a disc per spot (blue, orange dead, red rage) and its count. Without a picture the panel is a grey sheet the size of the taps.
 
 **Limits.** Screens are told apart by their pictures only: a screen that scrolled is another screen, and two screens that look alike are one.
+
+## D605. An iOS Simulator crash is named from the Simulator's log in the reply (2026-12-02)
+
+**Observed.** macOS wrote a Simulator app's crash report 12 to 26 s after the crash, and none once it held its limit for the app. SpringBoard's log held `Process exited: ... domain:signal(2) code:SIGTRAP(5)` on the first query, 1.0 to 1.7 s after the signal, for SIGTRAP, SIGSEGV, SIGABRT and SIGKILL (iOS 26.5 Simulator). `simctl terminate` and a relaunch over a running app log `domain:frontboard(10) code:force-quit`, and a backgrounded app that lives logs no exit.
+
+**Choice.** `Device::app_exit` reads those lines (Simulator only) and answers alive, ended, or crashed with the signal. It is asked only when an action or a launch left the app and no report is there yet: an action that went to the home screen, a launch whose app is not in front, and a call another app took the screen from. A crash signal (SIGTRAP, SIGABRT, SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGSYS) is named at once: `exited on SIGTRAP (from the Simulator's log; macOS's report with the function is not written yet)`. `why` and `bug` still wait for the report (D504) and replace the words with the exception and the function. An app the log says is alive, or ended without a crash signal, is not called crashed and nothing is waited for.
+
+**Rejected.** `launchctl list`, which says that a process is gone and not why. Reading `runningboardd`'s lines, which need the process id the daemon does not have.
+
+**Limits.** The words name the signal, not the function. A SIGKILL is not called a crash, so an app the system killed for memory reads as ended. A physical iPhone's log is not read.
+
+## D606. A crash report is dated by when the app crashed (2026-12-02)
+
+**Observed.** In ten crashes of one app in a row on the Mac mini, the fifth tap's reply named a function from a report that macOS had written during that tap for a crash 12 to 26 s earlier. The same planted crash each time, so the words happened to be right.
+
+**Choice.** A report counts since a moment when its `captureTime` is after it, and the newest by that time wins. The file's creation time (D505) still rules out older files without reading them, and dates a report that has no `captureTime`.
+
+**Limits.** Two crashes of one app less than 2 s apart can still share a report: the window starts 2 s before the action (`CRASH_MARGIN`).
+
