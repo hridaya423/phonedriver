@@ -61,6 +61,15 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
             model.select(tab)
         }
         options.urlContexts.forEach { open($0.url) }
+        for (name, phase) in [
+            (UIResponder.keyboardWillShowNotification, "will_show"), (UIResponder.keyboardDidShowNotification, "did_show"),
+            (UIResponder.keyboardWillHideNotification, "will_hide"), (UIResponder.keyboardDidHideNotification, "did_hide"),
+        ] {
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { note in
+                let frame = (note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect) ?? .zero
+                Log.event("keyboard", ["phase": phase, "y": frame.minY])
+            }
+        }
     }
 
     func scene(_ scene: UIScene, openURLContexts contexts: Set<UIOpenURLContext>) {
