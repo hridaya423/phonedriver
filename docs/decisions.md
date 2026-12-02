@@ -7321,6 +7321,36 @@ Under load (4 busy loops on the guest, `nproc` 4, guest load 9 to 12 at the end 
 
 **Limits.** While it is off, XCTest's own log of anything else on that Simulator is not written either, a developer's own UI tests included. Another XCTest tool that reads the field after phonedriver released the device logs it. An iPhone's `testmanagerd` logs on the phone, where this cannot be set; not looked at, no phone was used. Setting it takes about 0.25 s, once per daemon at its first use of the runner; the reset at release is not waited for.
 
+## D634. A daemon that starts puts XCTest's log back where its home left it off, and `doctor` says when it is off (2026-12-02, amends D633)
+
+**Why.** D633 reset the subsystem when the device was released. A daemon killed with `kill -9` releases nothing, so the Simulator kept no XCTest log until a later daemon happened to use it and let it go: a developer's own UI tests there wrote nothing, and nothing said why. A Simulator shut down while it was held had the same end, since the reset cannot run in it and the mark was removed as soon as `simctl` was started.
+
+**Choice.** Before a starting daemon serves its first call, and after `daemon stop`, every Simulator this home holds a mark for is put back; the mark goes only once the log is back (the release's reset now removes it only when `simctl` succeeds). A booted Simulator gets `log config --reset`. A shut-down one cannot be asked, so its setting file is removed, only when it holds nothing but what `log config` wrote. A runner outlives a killed daemon, so waiting for "no runner of ours is up" would never end after the case this is for: instead, one that is still listed must answer `hello` first. It runs its requests on one loop, so the answer says the dead daemon's last read is done, and every later read through it turns the log off again before it reads. `doctor` prints `xctest log` for each Simulator where it is off: `ok` and why when this home turned it off, `warn` with the reset command when it did not.
+
+**Rejected.** Ending the old runner at the daemon's start: the next daemon reuses it, and it reads nothing until asked. Leaving the log off while that runner lives: that is the developer without logs. Resetting a log this home holds no mark for: someone turned it off on purpose.
+
+**Proof.** `phonedriver-ios` unit tests (marks, the setting file, a mark forgotten, the mark kept when `simctl` fails) and `doctor::tests::a_simulator_whose_xctest_log_is_off_says_so_and_why`, red then green. On `pd-v3-demo`: after `kill -9` the file and mark stayed and the runner lived; the next daemon's start removed both with that runner still up. `daemon stop` after a `kill -9` ended the runner and put the log back. Killed and then shut down: the next start removed the file with the Simulator off, and it stayed away after a boot. Shut down while held: `daemon stop` removed it. Turned off by hand: `doctor` warned with the command, and `daemon stop` left it. While phonedriver used the runner, `doctor` said `off ... phonedriver turns XCTest's log off`.
+
+**Limits.** Nothing runs between the kill and the next phonedriver command, so the log stays off until then. Two daemons with different homes on one Simulator: one that starts and puts its own mark back while the other is in the middle of a read lets that read be logged; the other turns it off again before its next. A runner of an older phonedriver cannot prove itself, so its Simulator keeps the log off until `daemon stop` ends it.
+
+## D665. `--heal` leaves a step whose target is filled from a blank (2026-12-02, amends D385)
+
+**Why.** A run saved with `{"text": "{{plan}}"}` and replayed with `--var plan=Platinum` on a screen with no `Platinum` tapped the control that sat where the saved one had (`"Platinum" is gone; the button now called "Starter" ...`), and `--write` put that control's ref into the file in place of the blank.
+
+**Choice.** A step whose `target` or `into` holds `{{...}}` in the file is not healed. It fails as it does without `--heal`.
+
+**Proof.** `--test all heal::a_target_filled_from_a_variable_is_never_healed_to_another_control`, red (it tapped and rewrote the file) then green, with a literal target beside it that still heals. On `pd-v3-demo`, a saved tap on the testbed's `B7` made `{{plan}}`: with `--heal --write --var plan=Platinum` the step failed, 0 taps in the testbed's log, the file unchanged; the same step with `Platinum` written out was healed to `B7` and tapped.
+
+## D666. `heatmap` draws taps only over a picture of the whole screen in points (2026-12-02, amends D541)
+
+**Why.** `heatmap` took the newest screenshot a trace kept as the screen under the taps that followed. After `screenshot --within`, `--unlabeled` or `--unexplained` that was a cut-out, and after a `store-shots` step a picture at three or more pixels a point, so the spots, which are in points, were drawn in the wrong places or off the picture.
+
+**Choice.** Those screenshots are passed over; the last whole one stays under the taps.
+
+**Proof.** `heatmap::tests::a_picture_of_part_of_the_screen_or_at_its_own_pixels_is_not_drawn_under_later_taps`, red then green. On `pd-v3-demo`: a screenshot, a `--within B7` cut-out, taps on `B7` and `B2`: one 402x874 panel with both spots on their buttons (looked at).
+
+**Limits.** A session that drives two devices can still draw one's taps over the other's picture: a trace line does not name the device a call went to. Read in the code, not run.
+
 ## D658. The SDKs' assertions are `batch` steps, and `pixels` is one the server runs itself (2026-12-02, amends D384, D397 and D403)
 
 **Found.** `assert` shipped (D380 to D384) and both SDKs still threw `NotBuilt` from all eight assert methods. Wiring them met three gaps: a `value` step over MCP wanted its target as an object (`{"text": "Total"}`) where `check` takes the words; the SDKs moved a step's `timeout_ms` to the batch, which an assertion does not read, so a given limit would have been dropped; and `pixels` was refused in a batch.

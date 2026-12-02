@@ -6,6 +6,9 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 - **The TypeScript and Python SDKs' `assert` methods work** (D658): all eight threw `NotBuilt`. One that does not hold throws `AssertFailed` with `kind`, `expected`, `actual` and `waited_ms`. Over MCP `assert value` takes its target as `check` does, and `assert pixels` is accepted as the only step of a `batch`.
 - **`assert pixels` says a baseline was taken in another theme or system** (D659): `FILE.json` was written and never read, so only another size was named and the rest read as changed regions.
+- **XCTest's log comes back after a daemon that was killed** (D634): the next daemon's start and `daemon stop` put it back, also on a Simulator since shut down, and `doctor` says when it is off and why.
+- **`replay --heal` leaves a target filled from a `{{blank}}`** (D665): with a value that was not on the screen it tapped whatever sat in the saved place, and `--write` replaced the blank.
+- **`heatmap` no longer draws taps over a cut-out** (D666): after `screenshot --within`, `--unlabeled`, `--unexplained` or a `store-shots` picture the spots were in the wrong places.
 - **A secret typed on a Simulator no longer reaches its system log** (D633): XCTest logged the value of a plain field at every screen read; its log is off while phonedriver uses the runner there.
 - **A link that starts an app and crashes it names that app** (D632): from the home screen or another app, the reply showed only the home screen.
 - **A bug report no longer carries your device's name** (D631): `why`, `bug` and `doctor` name a Simulator by its device type and an iPhone by its model.

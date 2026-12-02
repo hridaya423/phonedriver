@@ -5000,6 +5000,8 @@ pub(crate) struct Replay {
     /// Find the control of a step again when it is gone (decision D385), and write the steps back when asked.
     pub heal: bool,
     pub write: bool,
+    /// The steps whose target holds a blank: what fills it is the caller's word, so none of them is healed (D665).
+    blanked: std::collections::BTreeSet<usize>,
     /// The people the steps name, when the file is a scene (decision D340).
     pub names: Vec<String>,
     /// The device given to each of them.
@@ -5069,6 +5071,16 @@ impl Replay {
         let id = variables::run_id();
         values.insert(variables::RUN.into(), id.clone());
         let name = file.display().to_string();
+        let blanked = steps
+            .iter()
+            .enumerate()
+            .filter(|(_, step)| {
+                ["target", "into"]
+                    .iter()
+                    .any(|field| !variables::names_in(&step["params"]["action"][field]).is_empty())
+            })
+            .map(|(i, _)| i)
+            .collect();
         let (steps, used) = variables::fill(&steps, from, &values)
             .map_err(|missing| missing_variables(&name, &missing))?;
         Ok(Replay {
@@ -5083,6 +5095,7 @@ impl Replay {
             keep_going: false,
             heal: false,
             write: false,
+            blanked,
             names,
             people: Vec::new(),
             probe: None,
@@ -5434,7 +5447,7 @@ impl Replay {
             let mut hint = None;
             let mended;
             let mut mended_note = None;
-            let step = if self.heal {
+            let step = if self.heal && !self.blanked.contains(&i) {
                 match heal_step(client, with, step).await {
                     Ok(Some((new, record))) => {
                         mended_note = record["why"].as_str().map(str::to_string);
@@ -7059,6 +7072,10 @@ fn stop_daemon() -> ExitCode {
     if left > 0 {
         println!("ended {left} iOS runner a daemon that was killed had left running");
     }
+    phonedriver_ios::simulator::keep_forks_in(socket::home().join("sims"));
+    rt.block_on(phonedriver_ios::device::put_back_xctest_logs(
+        &socket::home(),
+    ));
     ExitCode::SUCCESS
 }
 
@@ -7147,6 +7164,7 @@ fn run_daemon(trace: TraceOptions) -> ExitCode {
             }
         };
         println!("ready {}", std::process::id());
+        phonedriver_ios::device::put_back_xctest_logs(&socket::home()).await;
         match daemon.serve_on(listener).await {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
