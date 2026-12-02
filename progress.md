@@ -7613,3 +7613,4 @@ Not done: `perf` and `drain` on an iPhone, and their counts on the Honor X8. Nei
 - **verify-secrets**: break B1 applied by hand on win-pc failed the property (`step 0 (shell): the reply holds the secret`); restored, it passed, `--lib secrets` 6 passed.
 - **Left as found**: emulator-5562 on its home screen, daemon stopped, agent jar removed, lock released. Mini: my Simulator `pd-v2-tokens` deleted, my target and `.home` removed.
 
+- 2026-12-02: tokens2 merged (4cc68fad, D570 to D572): iOS list rows keep role and ref across a tap (testbed 24 of 24, was 9 of 23), a diff reports a list's row count, `launch --jump` opens an Android app shortcut in 1 call (Clock, Phone, Settings: 3 calls to 1). Whole suite on the merged tree: win-pc 358, 1302, 166, 17, 413, 7, 29, 33 passed, mini 364, 1325, 316, 6 passed, 0 failed, clippy clean on both, packaging 20 of 20.
