@@ -340,7 +340,9 @@ The runner is started with a token, 64 hex characters in its environment (`PHONE
 ← {"id":1,"ok":true,...,"proof":"<hex HMAC-SHA256 under the token of runner:<nonce>>"}
 ```
 
-The runner compares the proof in constant time and refuses a nonce it has accepted before. Any other first frame, a wrong proof, or a first frame over 4 KB gets `{"ok":false,"error":{"code":"unauthorized",...}}` and the connection is closed. The daemon uses the runner only when the reply's `proof` checks. The token never crosses the connection. One connection at a time: a new connection that proves the token closes the previous one; one that does not leaves it alone. Requests run one at a time.
+The runner compares the proof in constant time and refuses a nonce it has accepted before. Any other first frame, a wrong proof, or a first frame over 4 KB gets `{"ok":false,"error":{"code":"unauthorized",...}}` and the connection is closed. The daemon uses the runner only when the reply's `proof` checks. The token never crosses the connection. One connection at a time: a new connection that proves the token closes the previous one; one that does not leaves it alone.
+
+After the first frame the runner reads the next one without waiting for its reply, and a reply is matched to its request by `id`, not by order (decision D671). `gesture`, `type`, `key`, `awake`, `button`, `activate` and `open_url` run one at a time in the order they came, since XCTest fails an event given while another plays. The other ops only read and are answered at once, also while an input runs. The daemon sends one request at a time.
 
 Every request carries `id` and `op`. A reply echoes `id` and adds `ok: true` plus the op's fields, or `ok: false` and `error: {code, message}` with `code` one of `bad_request` (malformed frame, unknown op, missing or ill-typed field), `unsupported` (the op cannot work here), `failed` (XCTest refused or failed; `message` is XCTest's first line).
 

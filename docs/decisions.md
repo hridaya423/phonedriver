@@ -7212,3 +7212,23 @@ Under load (4 busy loops on the guest, `nproc` 4, guest load 9 to 12 at the end 
 **Evidence.** `e2e_ios::with_hid_touches_off_a_tap_goes_through_the_runner`: red (the tap started no runner), then green, the testbed logging the tap.
 
 **Rejected.** Making `PHONEDRIVER_SIM_RUNNER=1` move touches too: it says it restores the paths of before D156, and touches went through HID before that.
+
+## D671. The runner reads ahead: what acts runs in order, what reads runs at once (2026-12-02)
+
+**Observed** (iPhone 17 Simulator, iOS 26.5, `docs/spikes/ios-runner-dispatch.md`). The runner read the next frame only after it had answered, so a snapshot sent 0.5 s into a 2 s drag answered after the drag. XCTest fails an event given while another plays: of 20 taps sent together, 1 reached the testbed.
+
+**Choice.** The server reads the next frame at once and every reply carries its request's id. `gesture`, `type`, `key`, `awake`, `button`, `activate` and `open_url` run one at a time in the order they came. Everything else only reads and runs at once, also from inside the run loop of an input that waits for XCTest.
+
+**Cost.** A read that runs inside an input's wait delays that input's reply by up to the read's own time (55 ms for a snapshot, 133 ms for a screenshot in the spike). The daemon sends one request at a time, so nothing it does today reads during an input; a client that does gets its read.
+
+**Evidence.** `ios-runner/tests/test_runner.py`: `test_a_snapshot_sent_during_a_long_drag_answers_before_it` failed (the drag answered first). With the server reading ahead and no order it passed and `test_taps_sent_together_all_land_in_order` failed (no reply in 60 s). With both, 15 of 15 pass; `test_server.py` 9 of 9.
+
+**Rejected.** A second connection for reads: the server serves one connection, and its token handshake would run twice. Reads on a background queue: XCTest's calls belong to the main thread.
+
+## D674. A screenshot is still taken on the runner's main run loop (2026-12-02)
+
+**Measured** (the spike above). A half-size luma screenshot takes 64 ms to capture on the main thread and 109 ms on a global queue; turning it to luma takes 14 ms on either, base64 0.2 ms. Back to back during a 2 s drag it left no gap between the finger's moves wider than 45 ms.
+
+**Choice.** Capture and encoding stay where they were. Moving the capture off the main run loop, as planned, costs 46 ms a frame. The encoding could move, but the daemon sends nothing while a screenshot is out and pauses its screenshots during an input, so nothing waits for those 14 ms.
+
+**Rejected.** Moving it anyway for the plan's sake.

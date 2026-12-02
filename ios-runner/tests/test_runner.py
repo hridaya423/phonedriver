@@ -291,6 +291,28 @@ class GestureTests(Base):
             self.assertAlmostEqual(duration, 0.4, delta=0.1)
 
 
+class MultiplexTests(Base):
+    def test_a_snapshot_sent_during_a_long_drag_answers_before_it(self):
+        drag = [{"path": [{"x": 100 + i * 10, "y": 600, "t_ms": i * 100} for i in range(21)]}]
+        self.r.send({"id": 100, "op": "gesture", "pointers": drag})
+        time.sleep(0.5)
+        self.r.send({"id": 101, "op": "snapshot", "max_depth": 30})
+        replies = [self.r.receive(), self.r.receive()]
+        self.assertEqual([(m["id"], m["ok"]) for m in replies], [(101, True), (100, True)], [m.get("error") for m in replies])
+
+    # XCTest fails an event given while another plays (docs/spikes/ios-runner-dispatch.md), so inputs wait their turn.
+    def test_taps_sent_together_all_land_in_order(self):
+        nodes = self.snapshot()["nodes"]
+        want = [f"b{i}" for i in (3, 7, 1, 9, 4, 2, 8, 5, 10, 6)]
+        for n, ident in enumerate(want):
+            self.r.send({"id": 200 + n, "op": "gesture", "pointers": tap_path(*center(find(nodes, f"taps.{ident}")))})
+        replies = [self.r.receive() for _ in want]
+        self.assertEqual([(m["id"], m["ok"]) for m in replies], [(200 + n, True) for n in range(len(want))],
+                         [m.get("error") for m in replies])
+        events = wait_log(lambda log: sum(e["ev"] == "tap" for e in log) >= len(want))
+        self.assertEqual([e["id"] for e in events if e["ev"] == "tap"], want)
+
+
 class ListTests(Base):
     tab = "list"
 
