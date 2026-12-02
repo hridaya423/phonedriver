@@ -5804,3 +5804,22 @@ So the answer is a file and line, not a component name, for every element that h
 
 **Limits.** The runner tier does not use these reports and was not changed; it moved 8 to 12 rows. The Simulator's input has its own path.
 
+## D377. The keep-awake nudge waits while the keyboard is up (2026-12-02)
+
+**Found.** A replay of `tap` Text tab, `tap #text.plain`, `type`, `tap` Taps tab answered `tapped` on every run, and in 4 to 5 runs of each 50 to 60 the Testbed logged no tab event for the last tap (5 of 50, 4 of 60, 5 of 60, 4 of 60 over four loops, plain and with `--secret`). In some wrong runs the Testbed logged the touch with no tab event (it landed on the keyboard or beside the tab bar), in others it logged no touch for that tap at all. The cause is the keep-awake nudge (D56): every 10 s while the device was used in the last 10 minutes the poller sends the runner a Shift press, and on an iPhone with a field focused that hides the software keyboard for about 1.2 s. The Testbed now logs `keyboard` events (`will_show`, `did_show`, `will_hide`, `did_hide`, with the frame's top edge): they came every 10.4 s, and each wrong run had a tap inside the window. The reply could not know, as the tree read before the tap listed the keyboard.
+
+**Choice.** When the last snapshot listed a keyboard (`XCUIElementTypeKeyboard`), the nudge waits until 20 s have passed without a call, then repeats every 25 s, inside Auto-Lock's shortest setting of 30 s. With no keyboard up nothing changed (every 10 s). A session that types and taps never nudges.
+
+**Evidence.** `ios::device::tests::with_the_keyboard_up_a_nudge_waits_for_20_seconds_without_a_call` and `a_snapshot_that_holds_the_keyboard_says_so`. Live: after `tap #text.plain` and a `snapshot`, the keyboard first left at 19.9 s, then every 10 s of idleness; before, at 5 s, 15 s and 25 s. The same replay, plain and with `--secret`, 60 of 60 and 60 of 60 runs with 3 touches, both tab events and the Taps screen in front each time (before 5 of 50, 4 of 60 and 5 of 60 and 4 of 60 wrong).
+
+**Limits.** After 20 s idle with a keyboard up, the nudge still hides it for 1.2 s; D378 makes the next call wait for it. Why a tap in a hide window sometimes leaves no touch in the app's log, and not always a touch without a tab event, was not found; the replies no longer depend on it.
+
+## D378. A tap on an iPhone waits for the keyboard to settle (2026-12-02)
+
+**Found.** Even without the nudge, a keyboard that the runner lists again after a hide has only begun to rise: a tap 260 ms after it was first listed reached the bar still moving.
+
+**Choice.** On an iOS device, a read that lists a keyboard waits until 450 ms have passed since the keyboard was first listed, then reads again. The wait for a keyboard the tree stopped listing (D374) now also counts a keyboard shown by the last snapshot of the session. An Android device is not slowed.
+
+**Evidence.** `daemon::a_tap_on_an_iphone_waits_for_a_keyboard_that_has_only_just_been_listed_to_stop_moving` (an iPhone's tap takes at least 400 ms longer than the same tap on an Android device).
+
+**Limits.** A tap right after a keyboard first shows takes up to 450 ms longer.

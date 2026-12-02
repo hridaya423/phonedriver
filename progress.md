@@ -7048,3 +7048,9 @@ Builds: `v4/iphone5` with `v0.2.0` eccd9e24 and `v4/hunt-ios` 541e9a13 (D357 str
 - **Efficiency:** 8 incremental builds of 12 to 15 s each and one 2 min 48 s build (0.1.8), 1 whole run (cleaned first, about 7 minutes, the `all` binary 249 s) and 4 clippy passes of 20 s; the longest wait was the whole run. The mini disk held 1.8 to 11 GB free during the round.
 - **Left on the phone:** the Testbed with the form, rows and icons screens, the runner; the phone on its home screen after the last run; no daemon of mine, no `xcodebuild`, one scratch home on this MacBook (`~/.cache/pd-v2/iphone5`).
 
+## 2026-12-02: `iphone5` round 4, item 1 (a tap with no touch in the app's log)
+
+- **Cause:** the keep-awake nudge (D56) hid the iPhone's keyboard for 1.2 s every 10 s while a field was focused. The Testbed's new `keyboard` events showed it (will_hide every 10.4 s); each wrong run had its tab tap inside a hide window. In some wrong runs the app logged the touch without a tab event, in others no touch; why the second kind leaves no touch was not found.
+- **Fix:** D377 (nudge waits 20 s without a call while a keyboard is listed, then every 25 s) and D378 (a tap on an iPhone waits 450 ms for a freshly listed keyboard to settle; the wait for a keyboard the tree stopped listing needs a keyboard seen on this session).
+- **Proof:** before, over four loops of the same replay, 5 of 50, 4 of 60, 5 of 60 and 4 of 60 runs did not log the tab event. After: 60 of 60 plain and 60 of 60 with `--secret`, each run 3 touches, both tab events, Taps in front.
+
