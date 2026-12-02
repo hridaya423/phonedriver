@@ -7564,3 +7564,35 @@ Emulator notes: emulator-5558 left adb during a fuzz sitting (the saved log hold
 
 
 - 2026-12-02: sensors merged (a2364441, D480 to D494: camera show, location and walks, network, posture, listen). Conflicts in CHANGELOG and progress only; 11 shared code files auto-merged, so the whole suite ran on the merged tree: win-pc 358, 1290, 167, 17, 408, 7, 29, 33 passed, mini 364, 1313, 308, 6 passed, 0 failed, clippy clean on both, fmt clean, packaging 20 of 20. An older duplicate changelog entry ("A missed target is answered…") removed.
+
+## deepsight2: failing-first runs for four fixes made in the live sittings (v5/deepsight2, 2026-12-02)
+
+The fixes for these four were written with their tests and no failing run was seen. On win-pc each fixed line was reverted, its test run, and the line restored (`cargo test --locked -p phonedriver-core --lib -- <test>`):
+
+- row cells masked (`shown_row` returning the row as it is): `a_row_cell_that_looks_like_a_secret_is_masked_by_its_shape` FAILED, the line holding `eyJhbGci...|sk-live1234`; restored, 1 passed.
+- rewritten file named (the `modified` arm removed): `a_file_rewritten_at_the_same_size_is_named` FAILED, `left: []`; restored, 1 passed.
+- one line a table (the count and each row pushed as lines of their own): `the_diff_names_each_changed_entry_row_and_file_and_masks_secrets` FAILED, `"row orders.db/orders: 1 -> 2 rows", "row orders.db/orders: added 2|tea|2"`; restored, 1 passed.
+- `drain` times a lock within its window (`within` replaced by the lock as read): `a_lock_held_before_the_window_counts_only_the_window_and_one_taken_inside_is_cut_at_it` FAILED, `left: Some(19000)`, `right: Some(9000)`; restored, 1 passed.
+
+## deepsight2: routes and storage on the iOS Simulator (2026-12-02, D595 to D603)
+
+Changed: `crates/ios/src/simsight.rs` (Info.plist routes, data folder storage), `crates/ios/src/crash.rs` (this Simulator only, by `captureTime`), the fuzzer waits for a late report and skips an address the device cannot send, the testbed has a storage screen and a planted crash behind `putb://<number>`.
+
+Mac mini, iOS 26.5, a Simulator made for this and deleted after:
+
+- `routes`: `link putb://*  dev.phonedriver.testbed`. `open putb://tab/<text,list,taps,gestures,storage>` landed 5 of 5 by the testbed's log.
+- `storage`, 10 rounds of `Write pref`, `Write row`, `Write file`: 10 of 10 named exactly those three (value, row count and file name checked against the testbed's log) beside the testbed's own `putb.log`. 5 quiet rounds named nothing else.
+- Token and secret: `authToken: added •••(58)`, `note: added •••`; the app's preferences held both on disk; raw token 0 and secret 0 in the output and the daemon's home files.
+- `routes --fuzz`, 10 runs: the planted crash reported 10 of 10 as `EXC_BREAKPOINT (SIGTRAP) in SceneDelegate.open(_:)`, no other crash line, 17 inputs and 1 unsent, 50 to 52 s a run. The first run after a fresh build waited for its report and took 73 s.
+
+Found while proving it, and fixed: a Simulator's crash went unnamed (the report was written 23.9 s after the crash; with the testbed past macOS's 25 reports, `Log limit exceeded`, none was written at all, so these runs used the testbed built as `PRODUCT_NAME=DsBed`); reports of another Simulator's testbed lay in the same folder and `crash_of` matched the bundle id alone.
+
+Failing first (win-pc): the two `crash_of` tests and the two late-report fuzz tests failed before the change (`one wait of 35 s for the run, not one a crash: 95s`), 5 of 5 `crash::` and 7 of 7 `routes::` pass after; clippy `-D warnings` clean.
+
+## deepsight2: v0.2.0 (bbb78617) merged, whole runs (2026-12-02)
+
+v0.2.0 had gained D504 and D505 for the same late reports. `crash.rs` keeps the capture time and the Simulator's udid; D505's test of a re-touched report holds against it, and D504's wait in `why` is unchanged. The Simulator counts above were taken before this merge.
+
+Whole runs on `d6226a96`: win-pc 2629 passed, 0 failed, 104 ignored; Mac mini (with `phonedriver-ios`) 2672 passed, 0 failed, 144 ignored; clippy `-D warnings` clean on both; `cargo fmt --all --check` clean.
+
+Not done: `perf` and `drain` on an iPhone, and their counts on the Honor X8. Neither phone was reachable: `adb devices` on the MacBook listed nothing, and the test iPhone was paired over the local network only, where `phonedriver --device` says it is not connected.

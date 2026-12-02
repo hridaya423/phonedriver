@@ -6911,3 +6911,49 @@ Under load (4 busy loops on the guest, `nproc` 4, guest load 9 to 12 at the end 
 **Observed** on an iPhone 17 Simulator over MCP with elicitation, `batch` and `tap` with `then`, `[Save card, Pay now, Save card]`, each 2 of 2. The payment was held and sent exactly as answered. But after `Allow` the reply numbered the steps from the held one (`ok 2 steps`, and with another app in front `step 1 of 2 failed`) and did not list the first tap, so an agent would take nothing as done and run the whole batch again. After a decline, a dismissal or a client that cannot ask, the reply said `nothing was tapped` though the step before the held one had been.
 
 **Choice.** The reply after an answer lists the steps that ran before the question and numbers all of them as the call gave them. An answer that does not allow the held step says `the step it held was not run`, then `Already done before it, so leave it out of another call:` and those steps (a held `set` lists the fields it had set, a saved run names its steps). `nothing was tapped` is said only when nothing was.
+
+## D595. On a Simulator `routes` reads the app's Info.plist (2026-12-02)
+
+**Choice.** `routes <app>` on an iOS Simulator finds the app's bundle with `simctl get_app_container` and lists the schemes of `CFBundleURLTypes`, each as `scheme://*`, with the URL type's name where it has one. No entry points are listed: iOS has no exported components. Universal links are in the app's entitlements and a server file, and are not read.
+
+## D596. A link that is a scheme alone is fuzzed where the host goes (2026-12-02)
+
+**Observed.** An Info.plist declares a scheme and nothing under it, and the fuzzer put its inputs after a host, so such a link got none.
+
+**Choice.** A link with no host that answers any path is shown as `scheme://*`, and each input is sent as `scheme://<input>`. A hostless link that answers only some paths still gets no inputs.
+
+## D597. On a Simulator `storage` reads the app's data folder where it is (2026-12-02)
+
+**Choice.** The data folder `simctl get_app_container <udid> <bundle> data` names is a folder of this Mac, so nothing is copied: preferences from `Library/Preferences/*.plist`, every file with its size and time, and tables from files that begin with `SQLite format 3`. `Library/Caches`, `tmp`, `SystemData` and the container manager's own plist are left out, as Android's cache folders are. Masking is D455's.
+
+## D598. A Simulator's preferences are read through `defaults export` (2026-12-02)
+
+**Observed.** A value the app wrote with `UserDefaults` reached the plist file up to about 8 s later: reading the file missed the change in 8 of 10 rounds made one after another. `simctl spawn <udid> defaults export <data>/Library/Preferences/<domain> -` answered the current value in 6 of 6.
+
+**Choice.** Each preference domain with a file, and the domain named by the bundle id whether or not it has one yet, is read with that command, and its answer replaces what the file said.
+
+## D599. A Simulator's SQLite tables are read with the Mac's `sqlite3` (2026-12-02)
+
+**Choice.** `/usr/bin/sqlite3 -readonly` runs the same statements the Android side sends the device (D454), and one parser in `core::storage` reads both.
+
+## D600. An iPhone's `storage` and `routes` are refused with the reason (2026-12-02)
+
+**Choice.** An iPhone app's folder is reached only by copying it to this Mac, which D452 promises not to do, and its Info.plist is not read yet. Both answer `unsupported` and say which.
+
+## D601. An address the device cannot send is skipped and counted (2026-12-02)
+
+**Observed.** The iOS runner refuses an address with a bad percent escape (`url is not a valid URL`), and the fuzzer stopped at that input.
+
+**Choice.** A refusal from `open_url` is not a failure of the run: the input is counted as `unsent` and the next one is sent. Unsent inputs count toward D461's 300.
+
+## D602. A Simulator's crash is the report of that Simulator, dated by when the app crashed (2026-12-02)
+
+**Observed.** `~/Library/Logs/DiagnosticReports` holds the reports of every Simulator, and reports of the testbed from another one lay there; D356 matched the bundle id alone. macOS writes a report after the crash (23.9 s on this Mac), writes none past 25 for one app (`osanalyticshelper: Report of type '309' not saved because the limit of 25 logs has been reached`), and was seen the same day to touch an old report again, so a file's time does not date a crash.
+
+**Choice.** A report counts when its `procPath` lies under this Simulator's folder and its `captureTime` is inside the window asked for. This replaces D505's rule, the file's creation time: it also refused a report macOS wrote to again, but a report of an earlier crash written late was made inside the window all the same.
+
+## D603. The fuzzer waits for a Simulator's late report, and stops waiting after one that never comes (2026-12-02)
+
+**Choice.** `Device::crash_report_delay` is zero except on a Simulator, where it is 40 s, as D504 waits. When the app's process ended and no crash was named, the fuzzer looks again every 2 s up to that long, once for each link; nothing is sent meanwhile, so the report is the last input's. After one wait that ends with nothing the run waits no more.
+
+**Limits.** A later crash of a link already waited for may be reported unnamed. Past macOS's 25 reports no crash of that app is named until old reports are removed; the crash is still reported. `launch` still looks for 1 s (D356), so a report this late is named only by a later `why` or `bug` (D504).

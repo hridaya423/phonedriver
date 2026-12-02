@@ -385,6 +385,10 @@ impl Device for ScopedDevice {
         self.inner.env(step).await
     }
 
+    fn crash_report_delay(&self) -> std::time::Duration {
+        self.inner.crash_report_delay()
+    }
+
     async fn logs(&self, req: &LogRequest) -> Result<LogReply> {
         self.in_scope(&req.app, "reading this log")?;
         self.inner.logs(req).await

@@ -642,6 +642,11 @@ fn elapsed_secs(etime: &str) -> Option<u64> {
 /// handles the link, which `connection error ... run doctor` did not say.
 pub fn unhandled_url(e: Error, url: &str) -> Error {
     match e {
+        Error::Transport { detail } if detail.contains("url is not a valid URL") => {
+            Error::Refused {
+                detail: format!("{url} is not a valid URL, so this device cannot open it"),
+            }
+        }
         Error::Transport { detail }
             if detail.contains("Failed to open the default app for a URL")
                 && detail.contains("error 115") =>
@@ -817,6 +822,20 @@ pub fn devicectl_apps(json: &Value) -> Vec<App> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_address_the_runner_cannot_parse_is_refused_by_name() {
+        let e = unhandled_url(
+            Error::Transport {
+                detail: "runner open_url: url is not a valid URL".into(),
+            },
+            "putb://%zz",
+        );
+        assert!(
+            matches!(&e, Error::Refused { detail } if detail == "putb://%zz is not a valid URL, so this device cannot open it"),
+            "{e:?}"
+        );
+    }
 
     #[test]
     fn a_web_content_extension_counts_for_the_simulator_whose_launchd_started_it() {
