@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="l10n_title">会計</string>
+    <string name="l10n_pay">今すぐ支払う</string>
+    <string name="l10n_save_card">カードを保存</string>
+    <string name="l10n_sign_out">サインアウト</string>
+</resources>

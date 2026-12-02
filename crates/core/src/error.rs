@@ -219,6 +219,7 @@ pub enum Op {
     Teach,
     Demo,
     Sensor,
+    Env,
 }
 
 impl Op {
@@ -250,6 +251,7 @@ impl Op {
             Op::Teach => "teach",
             Op::Demo => "demo",
             Op::Sensor => "sensor",
+            Op::Env => "env",
         }
     }
 }

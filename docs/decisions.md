@@ -6202,6 +6202,18 @@ If the screen after the tap shows the control in the other state, the reply poll
 
 **Limits.** A stall long enough that the tree has not changed either when the reply is read still answers `no change`, as before; the replay then stops, which is true at that moment. The 218 s first screen and the 169 s runner stall are the CI runner's, not changed here. A tapped control that the app changes without taking the touch (a clock in its label) would be believed.
 
+## D531. A replayed tap on a Simulator whose touch was dropped is sent once more (2026-12-02)
+
+**Decision.** In `replay`, a tap step saved as having changed the screen, run on a `sim:` device, whose reply says `changed: false`, whose tree difference is empty and whose reason is none, `undrawn` or `before` (nothing was drawn after it, the tree is as it was), is sent once more only after the Simulator answers promptly and the screen is still as it was, and the step's summary says `(tapped again: the first touch drew nothing)`. Before the second tap the replay reads the screen with `snapshot --diff` (no settle) until two reads in a row each come back in under 1 s, for up to 10 s. A diff that shows any change means the first touch was queued and landed late: the step counts as passed, says `(the first touch landed late; not tapped again)`, and no second tap is sent. A stall that outlasts the 10 s stops the run with `the Simulator stopped answering for 10 s after the tap, so the tap was not repeated`. The second tap is an ordinary `act`, through the same guard path as any tap. A second tap that also changes nothing stops the replay as before. A reason the reply gives (disabled, covered, pressed, not responding, web back, behind) is an answer and is not tapped again, and no other device is tapped twice.
+
+**Why.** main's CI replay action, iOS job, run 46803167153 on 1ee970ab (which has D530; iPhone 17 Pro, iOS 26.5): `step 2 of 5 (tap "General") failed: it changed nothing this time; when it was saved it changed the screen`, with the Settings root on screen, so this time the tap really did not navigate. Step 1 had restarted Settings. The runner's log shows eight tree reads in the first 2.3 s, then no read for 44 s (the shared runner stalled), then the tap's reads from 46.95 s: the tap was sent into a Simulator that had only just come back, and the app took no touch. D246's check already knows this case (nothing drawn, tree as it was); it could only say so, since a replay of a saved run is the one caller that knows what the tap was meant to do.
+
+**Amended 2026-12-02 (the orchestrator's hole).** The first version sent the second tap at once. Every stall made on the mini queued the touch and delivered it on resume, so a touch that was merely late would have been followed by a tap nobody asked for, on whatever sits at that point of the next page (a row of General). The wait, the diff and the stop above close that; `replay::a_replayed_tap_that_landed_late_is_not_tapped_again` was red on the first version (2 taps) and is green (1 tap), and `a_replayed_tap_is_not_repeated_while_the_simulator_stays_slow` (reads of 1.3 s after the tap) stops with 1 tap and the words above. The fake got `stall_trees(takes)` for it.
+
+**Evidence.** `replay::a_replayed_tap_a_simulator_dropped_is_sent_once_more_and_only_once` on the fake: a `sim:` device that drops the first touch passes with 2 taps (red before: failed with the CI's line and 1 tap); one that drops two stops with 2 taps; a non-Simulator that drops one stops with 1 tap. On the mini (`pd-v3-demo`): `replay testbeds/ios/runs/settings.steps` six times on a fresh daemon passed in 6.7 to 7.3 s with no `tapped again`, and `--from 2` with Settings stopped for 3 s and 6 s passed (the touch waited in the queue and landed).
+
+**Limits.** A true dropped touch could not be made on the mini: a stopped or frozen app, SpringBoard or backboardd queued the touch and delivered it on resume, so the retry is proven on the fake device and on the CI log's reading of the stall, not on a Simulator that dropped one. The retry cannot tell a dropped touch from an app that ignores it; a step saved as changing the screen is the evidence that this app does not. A tap that toggles something and whose first touch landed without any drawing would toggle twice; a Simulator draws a toggle, so the tap would not have been `changed: false`.
+
 ## D405. A host is reached through `phonedriver daemon --stdio` over ssh, with no listener and no tunnel (2026-12-02)
 
 **Found.** Driving a device on another machine meant a hand-made `ssh -N -L` of the daemon's socket (the old "Use a device on another machine" recipe): one more thing to start, to keep alive and to notice dead, and a socket path to name per machine.
@@ -6280,6 +6292,23 @@ The secrets property of an exposed run (`an_exposed_runs_secret…`, 32 runs) al
 
 **Limits.** The hang-up reaches the host up to 50 ms late, and it ends the connection to the host's daemon, so anything bound to that connection there (a video stream, a takeover) ends with it, as it does when a local client goes away.
 
+## D525. A tap made inside a sheet that redraws most of the screen is answered 1.5 s after it, from reads that agree (2026-12-02)
+
+**Decision.** On a Simulator, when the screen before a tap had a sheet over it (a dismissing view, or a `Sheet Grabber`) and the frames since the tap changed at least 40% of the screen, the reply is read no sooner than 1.5 s after the tap (`SHEET_AWAY`), and then, as a reply that changed the screen always is, from two reads that agree. Taps that redraw less (a field taking focus, a keyboard rising) pay nothing.
+
+**Why.** Contacts' `Done` and Maps' `Done` on an iOS 26.5 Simulator answered with the sheet half torn down: `ok tapped @e30 "Done"`, then a difference of 14 lines (`Sheet Grabber → (none)`, `Last name focused → (none)`, the sheet's other rows still listed) and no `new screen`. Cause, from the traces and a loop of reads after the tap (`ax2.sh`): the Simulator's accessibility tree stays on the sheet's tail for up to a second after its pixels are gone (a read 0.8 s after the tap listed 30 elements, a read that blocked 0.5 s returned the final 14 at 1.35 s), and two reads in that time agree on the stale tree, so the report's shortcut for a probe that was `stable` took it. The runs that took the long path (`stabilize`, 1.6 s) were right. This is D361's cause (a tree that lags content) on the Simulator, where the late-content wait is not reached because the tap changed the screen in its first window.
+
+**Evidence.** Loop of 30 to 80 Contacts adds (`Add`, two `type`, `Done`) with two busy loops on the mini: 7 of 15, 16 of 30 and 7 of 30 answered half torn down on the old code (2 of about 40 unloaded). With a 1.5 s wait on every tap in a sheet: 0 of 30, but a tap that only moved focus took 1.9 s (was 0.6 to 0.8 s), so the wait is gated on the frames: at 50% of the screen 1 of 30, at 40% 0 of 40 (mean 1.94 s for `Done`, was 1.4 s mixed). Focus taps in the sheet: 600 to 955 ms. Test `a_tap_made_inside_a_sheet_is_answered_with_the_screen_the_tree_ends_on` red, green.
+
+**Limits.** A tap in a sheet that scrolls the form a long way (Notes in New Contact) redraws more than 40% and takes 1.9 s instead of 0.8 s. A 1.5 s wait is not a proof that the tree has caught up: a stale tree that outlasts it (loaded CI runners stalled for minutes) is read as it is. A sheet in another language is recognised by its id (`PopoverDismissRegion`) only for a popover; a page sheet's grabber is matched by its English label.
+
+## D526. A popover's dismissing view is found by its id and by both English spellings (2026-12-02)
+
+**Decision.** `Element::dismisses_a_popup` is true for the id `PopoverDismissRegion` and for the labels `dismiss popup` and `dismiss pop-up`; the D355 modal wait, the D358 sheet buttons and D525 use it.
+
+**Why.** On this Simulator (British English) the view is named `dismiss pop-up`; the checks compared with `dismiss popup`, so the modal wait and the sheet's buttons never applied there. Maps' sheets listed `dismiss pop-up`.
+
+**Evidence.** `session::a_target_missed_with_a_sheet_in_front_is_answered_with_the_sheets_buttons` now uses the British label and the id. **Limits.** Another language names the view otherwise; its id still matches.
 ## D515. A daemon's newer hello takes its own lane, and the daemon no longer waits for the old one to close (2026-12-02)
 
 **Question.** The replay action on `main` (run 46777311335, commit 9682e123) failed `text.steps` on the API 35 emulator at `type "hello from CI" into "plain"` with `lane the phone's own screen of this device is already open from this daemon`, the third time after D73's amendment (a 5 s wait for the agent to free the lane) and D128 (the screenshot's handle dropped before its reconnect). The text had been typed: the step's journal line `typed into @e48` was written, and the failure came from the reconnect that followed. What decides who holds a lane?
@@ -6291,3 +6320,113 @@ The secrets property of an exposed run (`an_exposed_runs_secret…`, 32 runs) al
 **Evidence (API 37 emulator, emulator-5566, win-pc, 2026-12-02).** The mechanism is a connection of this daemon held while the same daemon connects again. `device_live::a_second_connection_while_the_first_is_still_held_takes_the_phones_screen` holds an `AndroidDevice` and connects another, in a loop. Old agent with the old daemon wait: 10 of 10 refused, each after the 5 s wait (56.3 s for the 10), with the CI's own words. New: 50 of 50 connected (100.8 s, about 2 s a connect), each new device read the screen, and the old one was gone. At the agent, `agent_live::a_newer_hello_with_the_token_takes_the_lane_and_a_hello_with_another_token_does_not`: old agent 0 of 50 hellos accepted; new 50 of 50, the older socket closed within 2 s each time, and a hello with another token was dropped with no reply while the held connection kept answering. A hidden lane takes over the same way (`two_lanes_of_one_phone_take_their_own_taps_at_the_same_time`: a second connection to open lane `a` connects, the older one stops answering, lane `b` keeps working). The lifecycle tests and the rest of `agent_live` pass (23 of 23 with `--test-threads=1`); `accessibility_tree_of_the_taps_tab_has_24_buttons` fails the same way with the old jar (an app's 1080x174 `system` window on this emulator), and `start_connects_both_streams_and_a_stale_agent_is_killed` failed three times in a row while another run's agent owned the device and passed on the next run.
 
 **Limits.** The loop holds a connection; it does not make the video stream end, which is what began the CI failure, and why the stream ends on the runner is still not known (the Action keeps the daemon's log for that). A reconnect that finds the old connection's thread stuck for more than 3 s is still refused with the same words.
+
+## D465. `env`: the environment a run depends on is pinned, written down and put back (2026-12-02)
+
+**Choice.** `phonedriver env set locale=de-DE tz=Europe/Berlin clock=24 font=1.3 theme=dark animations=off demo=on` pins each value on an Android emulator or the iOS Simulator and answers what each was; `env restore` puts it all back; `env` alone says what is pinned, or what the device holds now. Keys and how each is written: `locale` a BCP 47 tag (`de_de` is written `de-DE`), `tz` a tz database name, `clock` `12` or `24`, `font` a scale from 0.5 to 3 (1 is the default), `theme` `light` or `dark`, `animations` `on` or `off`, `demo` `on` or `off` (the status bar of D315, whose own record is kept).
+
+**Why these seven.** They are what makes a screenshot or a replay differ between two machines or two days: language, region clock, text size, appearance, animation timing and the status bar. Each was run on the API 37 emulator and an iOS 26.5 Simulator.
+
+**How each is set.**
+- **Android emulator** (the shell user): `cmd locale set-device-locale` (read with `get-device-locale`), `cmd alarm set-timezone` (read from `persist.sys.timezone`), `settings put system time_12_24`, `settings put system font_scale`, `cmd uimode night yes|no|auto`, and the three animation scales under `global`. A value the device holds none of is taken away again (`settings delete`, `cmd uimode night auto`).
+- **iOS Simulator**: `simctl ui appearance` and `simctl ui content_size` (the scale is written as the nearest of the 12 text size categories, and a category reads back as the scale it stands for), and the Simulator's global preferences through `simctl spawn defaults` (`AppleLanguages` and `AppleLocale` for `locale`, `AppleICUForce24HourTime` for `clock`). A running app keeps the language it started with; the next start uses the new one.
+- **Not pinned**: `tz` on the Simulator (it takes the Mac's time zone) and `animations` on iOS (no animation scale exist) are refused with that reason. A physical phone refuses every key: its language, clock and theme are its owner's.
+
+**Refused.** A value that is not one (`locale=german`, `clock=13`) says what is right. A write the device did not take (the device reads back the old value for five seconds) pins nothing: the call's other keys are put back and the reply names the key and what the device says. A pin under an app scope is refused (it changes what every app shows); `env restore` is not.
+
+**Evidence.** `env::tests` in `crates/core`, `crates/android/src/env.rs`, `crates/ios/src/simenv.rs` and `crates/cli/tests/env.rs` (the fake device).
+
+**Limits.** `locale` on the Simulator sets the global language and region; an app's own override (`-AppleLanguages` in its launch) wins. A font scale is rounded to a text size category on iOS, so `1.3` reads back as `1.35`.
+
+## D466. `replay` pins the `.env` file beside the steps, and puts it back (2026-12-02)
+
+**Choice.** A `.env` file is one `key=value` a line (blank lines and `#` lines ignored). `env set ... --save run.env` writes one, `--from run.env` reads one. `replay run.steps` pins `run.env` when it sits beside the steps with the same name, before the first step, and puts it back after the last, a failed step included; `--env FILE` pins another file, `--no-env` pins nothing. The reply starts with `env locale=de-DE, clock=24 pinned for this run, from run.env` and ends with `env put back ...`. MCP `replay` does the same, with no new tool (the tool list is at its size cap).
+
+**Why automatic.** A run saved under a lock is only reproducible if `replay` cannot forget the lock; an agent that replays a file by name gets the environment the file was made for. The first line says so, `--no-env` is the way out, and `launch --path`, `dev` and `expose`, which replay a path of the app to reach a screen, do not pin anything.
+
+**Refused.** A replay finds the device already pinned (by `env set`, or by another run) and says so, with `env restore` and `--no-env` as the ways on: it never takes over a pin it did not make.
+
+## D467. A pin is a file, and three things put it back (2026-12-02)
+
+**Choice.** Before the first change `env set` writes `env-before/<device>.json` under the daemon's home (the pattern of `demo-before/` and `settings-before/`, owner-only): each key's value before and the value pinned, whether `demo on` was pinned, whether a replay made the pin, and the daemon's process id. Putting back writes each value, reads it back until the device shows it, and removes the file only when every key did.
+
+A pin a replay made is put back by, in this order: (1) the `replay` command, when its steps end; if the daemon died it starts one again and restores through it (`lost the daemon` is the failure observed when the daemon is killed mid-run); (2) a new daemon, at the first call it serves for that device, when the file names another daemon's process id (a replay killed along with its daemon: no process was left to do it); (3) `env restore`. A pin `env set` made stays until `env restore`; `env` says so.
+
+**Observed, written next to the code.** After a kill of the daemon in the middle of a pin, the device goes on running the rest of that pin's commands, which land after the first put-back: the put-back writes the keys that did not take once more. A read right after a put-back showed old locale, theme and animation values and the right ones seconds later: reads are repeated for up to five seconds.
+
+**Evidence.** `env::a_pin_a_replay_left_behind_is_put_back_by_the_next_call_of_a_new_daemon`, `env::a_pin_a_person_made_stays_until_they_restore_it_and_env_says_so`, and the counts in `progress.md`.
+
+**Limits.** With the daemon and the `replay` process both killed, the device stays pinned until the next phonedriver call that reaches it; nothing else is running to put it back.
+
+## D468. `matrix`: one saved run under every combination of settings (2026-12-02)
+
+**Choice.** `phonedriver matrix run.steps --locale en-US,de-DE,ja-JP --theme light,dark --font 1,1.3` replays the run once for each combination (12 here), each with its values pinned by `env` (D465 to D467) and put back after, and answers one line of totals, a line for each run that failed (the first line of why, and a screenshot of the screen it stopped on in `--out`, default `matrix-<name>/`), and, with `--text`, the findings of D470. The lists are `--locale`, `--theme`, `--font`, `--tz`, `--clock`; the `.env` beside the steps supplies the values the lists do not vary.
+
+**Sequential by default, parallel by device.** One device runs its runs one after another (a device has one screen). `--on a,b,c` spreads the runs over those devices, each with a client of its own and each device running its share in order. Forks of a Simulator (`fork`) and several emulators are devices like any other, so the parallel case needs no new mechanism; `matrix` creates and deletes no device.
+
+**Sizes.** There is no `--size` list: an Android emulator's size is a pin of `env` (`size=1080x1920@420`, D477), and a Simulator is the size of its model, so sizes are devices: `--on` a phone and a tablet.
+
+**Not built.** The iPhone `ConditionInducer` (slow network, thermal) and `coredevice.configuration` (dark mode, text size) of the probe: they act on a person's phone and need the orchestrator's word.
+
+**Limits.** A run that fails stops at its failing step; the other runs go on. Counted on an Android emulator and an iPhone 17 Simulator (D532); not run on a physical phone.
+
+## D469. `i18n`: `matrix` over locales with the text checks on (2026-12-02)
+
+**Choice.** `phonedriver i18n run.steps --locales en-US,de-DE,ja-JP` is `matrix --locale` with `--text`: the first locale is the one the others are compared with.
+
+## D470. What `--text` looks for, and how it avoids false hits (2026-12-02)
+
+**Cut text.** After each step the run reads the tree (each element with no children and its text and bounds) and the screen's pixels (the OCR of the screenshot, the platform's own: Vision on macOS, Windows OCR on Windows). A label counts as cut when the pixels inside its bounds end with an ellipsis the label does not have, or are the start of the label with a quarter of it missing. A label of under 8 characters, and one the OCR read nothing of, are left alone (a language the OCR has no pack for is not checked: Windows reads the languages it has installed). The finding gives the label and what the screen shows, and a screenshot of the step is kept in `--out`.
+
+**Untranslated text.** A string that a non-base language shows exactly as the base locale does, at the same step. Not reported: a name (every word starts with a capital letter or a digit: `Acme Pay`, `Wi-Fi`, `OK`), a string of under 4 letters, a link or an address, and what `--keep a,b` lists. A locale of the base's language (`en-GB` beside `en-US`) is not compared. So a one-word string that starts with a capital is read as a name and never reported; `--keep` is for the others.
+
+**Evidence.** `l10n::tests` in `crates/core`, and the counts in `progress.md`.
+
+## D471. `shot "name"` marks a moment and `store-shots` takes it (2026-12-02)
+
+**Choice.** `phonedriver shot home` leaves a `shot "home"` step in the run that `save` writes; a plain `replay` passes it by (`shot "home" passed by: store-shots takes it`). `phonedriver store-shots run.steps --sizes android-phone,android-tablet-10 --locales en-US,de-DE` replays the run once for each locale and size with the environment pinned (the locale, the size on an Android emulator, and `demo=on`, the dressed status bar of D315), and at each `shot` step writes `<out>/<size>/<locale>/<name>.png` (`--out`, default `store-shots-<name>/`), and `manifest.json`: for each picture its name, locale, size, file, pixel size, the size the store takes, and whether they are exactly equal. The pixel size is read from the PNG file's own header, not from the daemon's reply.
+
+## D472. The store sizes (2026-12-02)
+
+**Sizes** (portrait, pixels), read on 2026-12-02: Apple's "Screenshot specifications" (developer.apple.com/help/app-store-connect/reference/app-information/screenshot-specifications): `iphone-6.9` 1320x2868, `iphone-6.7` 1290x2796, `iphone-6.5` 1284x2778, `iphone-6.3` 1206x2622 (the one every iPhone app must have), `ipad-13` 2064x2752 (required for iPad apps; 2048x2732 is also accepted). Google Play's "Add preview assets" (support.google.com/googleplay/android-developer/answer/9866151): a phone takes 320 to 3840 px a side, 2 to 8 pictures; a 7-inch or 10-inch tablet 16:9 between 1080 and 7680 px, at least 4: `android-phone` 1080x1920, `android-tablet-7` 1080x1920, `android-tablet-10` 1440x2560, set with `wm size` and `wm density` on an emulator (420, 280 and 240 dpi). Apple also takes the landscape of each, and a few older sizes, which are not offered.
+
+**iPhone and iPad.** A Simulator or a phone is the size of its model and phonedriver cannot resize it: `--sizes` names the size this device is (`iphone-6.3` on an iPhone 17), the manifest says when the pictures are not that size, and a size that is another platform's is refused with the sizes that fit. On the iPhone 17 Simulator `iphone-6.3` is exact and `iphone-6.9` is written and marked not exact (D532).
+
+## D473. A run's `size` is an `env` key on Android (2026-12-02)
+
+See D477.
+
+## D474. `replay --chaos SEED[:PERCENT]` shakes a run between its steps (2026-12-02)
+
+**Choice.** Between steps (never before the first), each gap gets an interruption with PERCENT probability (30 when not said), chosen by a splitmix64 of the seed and the step number, so the same seed shakes the same gaps with the same interruptions, whatever the timing. The kinds, on an Android emulator through the shell: `rotate` (landscape for 3 s, then back, with the auto-rotate setting put back), `background` (home, 3 s, the app launched again), `memory` (`am send-trim-memory <app> RUNNING_CRITICAL`), `notification` (`cmd notification post`), `network` (Wi-Fi and mobile data off for 3 s, then on as they were). The two that change a setting write what it was to a file on the device first and start a detached job that puts it back from that file after 5 or 6 s, so a daemon or CLI killed in the middle leaves nothing off (D479).
+
+**The reply.** After a good run `chaos seed 7 (50%): rotate before step 2, notification before step 3`; after a failure the failed step's message, then the same line: the interruptions that came before it. The first reader of that line sees which interruption the break followed.
+
+**Never.** An interruption is not injected before a step the guard classes as a payment, a deletion or an account change (its own words for the target), so a shake cannot choose where money moves. A physical device and the iOS Simulator refuse: `--chaos shakes an Android emulator only`, with the reason (the Simulator has no rotation, memory warning or network switch that phonedriver can send and put back).
+
+**Not built.** The low-memory signal of a real iPhone (`sendmemorywarningtoprocess` in `appservice`, the probe's finding), an incoming call and a 5 % battery of the plan: each needs a device or a state this release cannot restore. The iOS Simulator has no command for a memory warning or a rotation that phonedriver can send.
+
+## D477. `env size=1080x1920@420` sets an Android emulator's screen size and density (2026-12-02)
+
+**Choice.** A key of `env`, `wm size` and `wm density` as the shell user, read back from their `Override` lines; taking it away is `wm size reset` and `wm density reset`. The Simulator refuses it (its screen is its model's). It is what `store-shots` pins for an Android size and what a matrix of sizes would pin; the crash-safe record of D467 puts it back. The density is read from the `Override density` line, or from `Physical density` when a size is set and the density asked for equals the physical one, which Android then prints no override line for (seen 2026-12-02: `size=1080x1920@420` on a 420 dpi emulator read back as `1080x1920@` and the pin was refused).
+
+## D478. A store picture is the screen's own pixels, not the agent's picture (2026-12-02)
+
+**Observed.** `screenshot` on an Android emulator is one pixel to the point (411x923 on a 1080x1920 screen at 420 dpi, 519x923 on one pinned to 1080x1920), the picture an agent reads. A store takes the screen's pixels.
+
+**Choice.** `Device::screenshot_pixels` (default: `screenshot`) and a `pixels` parameter of the daemon's `screenshot` call, which only `store-shots` sends (not in the MCP schema, which is at its size budget). On an Android emulator it is `screencap -p` over the shell protocol, the size read from the PNG header; on a hidden display it falls back to `screenshot`. The iOS path is the existing screenshot and is not proven at store sizes.
+
+## D479. Two shakes close together put back what the device was, not what the first one set (2026-12-02)
+
+**Observed.** `replay --chaos 4:40` with a rotation before step 6 and another before step 7 left `accelerometer_rotation` at 0 where it began at 1: the second shake read the setting while the first one's detached restore was still waiting. Also the network restore enabled Wi-Fi only when `wifi_on` was 1, and an emulator in this state holds 2.
+
+**Choice.** `rotate` and `network` record the original in a file on the device (`/data/local/tmp/pd-chaos-rotation`, `pd-chaos-network`) only when none is there; the restore reads it, puts it back and removes it, and does nothing when it is gone. The immediate restore and the detached one both run it, whichever is first wins, and a second shake starting inside the first one's window finds the original, not the first one's value. Wi-Fi comes back when it was 1 or 2.
+
+## D532. `env`, `matrix` and `store-shots` on the iOS Simulator (2026-12-02)
+
+**Observed** on an iPhone 17 Simulator (iOS 26.5, the one runtime on the mini). (1) `env` with no arguments asked every key and the Simulator refused `tz`; (2) `font=1.3` was refused after the write, because the Simulator holds the nearest of 12 text sizes and reads back `1.35`; (3) `screenshot` is one pixel to the point (402x874), a store wants 1206x2622.
+
+**Choice.** (1) A read of the Simulator skips the keys it cannot pin; a write of them still refuses with the reason. (2) After a write, a font whose nearest size is the one the Simulator now holds reads back as the scale that was asked, so the pin holds and the record keeps `1.3`. (3) On a Simulator `Device::screenshot_pixels` is `simctl io <udid> screenshot --type=png`, the size read from the PNG header (`phonedriver_core::device::png_size`, one function for the Android, iOS and CLI sides); a physical iPhone keeps the point-sized picture and its manifest says so. The iOS testbed has an `l10n` screen (`-tab l10n` or `putb://tab/l10n`) with `de` and `ja` strings: a 150 pt label German cuts, a brand name, a string left in English.
+
+**Limits.** `--chaos` refuses on the Simulator with its reason. A physical iPhone is not touched.
+

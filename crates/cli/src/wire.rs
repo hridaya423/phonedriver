@@ -554,6 +554,9 @@ pub struct Part {
 pub struct ScreenshotParams {
     #[serde(default)]
     pub inline: bool,
+    /// The whole screen at its own pixels, for `store-shots`.
+    #[serde(default)]
+    pub pixels: bool,
     #[serde(default)]
     pub marks: bool,
     /// The picture is this element with [`CROP_MARGIN`] points around it, not the whole screen.
@@ -728,6 +731,31 @@ pub enum DemoAction {
 #[derive(Debug, Deserialize)]
 pub struct DemoParams {
     pub action: Option<DemoAction>,
+}
+
+/// A moment of the run marked for `store-shots` (decision D471): the steps keep it as a `shot` step.
+#[derive(Debug, Deserialize)]
+pub struct MarkParams {
+    pub name: String,
+}
+
+/// The environment a run depends on (decision D465): no `action` says what is pinned, `set` pins `values` (a
+/// key and its value each; `demo` is `on` or `off`), `restore` puts back what was pinned. A `scoped` pin is one a
+/// replay made for its own run.
+#[derive(Debug, Deserialize)]
+pub struct EnvParams {
+    pub action: Option<EnvAction>,
+    #[serde(default)]
+    pub values: std::collections::BTreeMap<String, String>,
+    #[serde(default)]
+    pub scoped: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EnvAction {
+    Set,
+    Restore,
 }
 
 /// A system setting by key (`docs/protocol.md`, `setting`): `find` searches (`a|b` for several searches), `key`

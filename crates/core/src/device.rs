@@ -101,6 +101,15 @@ pub struct ClockSample {
     pub device_us: u64,
 }
 
+/// The width and height a PNG file says in its header, or `None` when the bytes do not start as a PNG.
+pub fn png_size(bytes: &[u8]) -> Option<(u32, u32)> {
+    if bytes.len() < 24 || &bytes[..8] != b"\x89PNG\r\n\x1a\n" {
+        return None;
+    }
+    let be = |i: usize| u32::from_be_bytes([bytes[i], bytes[i + 1], bytes[i + 2], bytes[i + 3]]);
+    Some((be(16), be(20)))
+}
+
 /// Screenshot quality, 0 to 100.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Quality(pub u8);
@@ -448,6 +457,10 @@ pub trait Device: Send + Sync {
         self.info().capabilities.contains(Capabilities::FRAMES)
     }
     async fn screenshot(&self, q: Quality) -> Result<Image>;
+    /// The screen at its own pixels, which a store asks for: `screenshot` is one pixel to the point.
+    async fn screenshot_pixels(&self) -> Result<Image> {
+        self.screenshot(Quality(100)).await
+    }
     fn events(&self) -> broadcast::Receiver<DeviceEvent>;
     /// The encoded stream, for a watcher that decodes it itself. `None` when the device sends no H.264.
     fn video(&self) -> Option<VideoFeed> {
@@ -538,6 +551,14 @@ pub trait Device: Send + Sync {
         Err(Error::Unsupported {
             op: Op::Demo,
             reason: "this device has no status bar phonedriver can dress; Android devices and the iOS Simulator do",
+        })
+    }
+    /// Reads or writes the environment a run depends on (decision D465): locale, time zone, clock, font scale, theme
+    /// and animation scale.
+    async fn env(&self, _step: &crate::env::EnvStep) -> Result<crate::env::Values> {
+        Err(Error::Unsupported {
+            op: Op::Env,
+            reason: "this device's locale, clock, font and theme are not pinned by phonedriver; an emulator and the iOS Simulator are",
         })
     }
     /// Starts writing the screen's video to an MP4 file at `path`, from the picture now on screen.

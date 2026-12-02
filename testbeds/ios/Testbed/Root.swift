@@ -23,7 +23,7 @@ enum Tab: String, CaseIterable, Identifiable {
 
 /// Screens with no tab, opened with `-tab <name>` at launch.
 enum Extra: String {
-    case pickers, form, icons, loop, deep, sheets, title, words, typing, composer, composerquiet, accessory, peer, rows, net, map
+    case pickers, form, icons, loop, deep, sheets, title, words, typing, composer, composerquiet, accessory, peer, rows, net, map, l10n
 
     @ViewBuilder var screen: some View {
         switch self {
@@ -43,6 +43,7 @@ enum Extra: String {
         case .rows: RowsScreen()
         case .net: NetScreen()
         case .map: MapScreen()
+        case .l10n: L10nScreen()
         }
     }
 }
