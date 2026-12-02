@@ -140,6 +140,7 @@ const UNUSED_GLOBALS: &[(&str, &[&str])] = &[
     ("wait", &["no_settle"]),
     ("check", &["no_settle", "timeout", "expect_change"]),
     ("assert", &["no_settle", "timeout", "expect_change"]),
+    ("bisect", &["no_settle", "timeout", "expect_change"]),
     ("screenshot", &["no_settle", "timeout", "expect_change"]),
     ("apps", &["no_settle", "timeout", "expect_change"]),
     ("find", &["no_settle", "timeout", "expect_change"]),
@@ -991,6 +992,25 @@ pub(crate) enum Verb {
         /// With `pixels`: keep the screen as it is now as the baseline file.
         #[arg(long)]
         update: bool,
+    },
+    /// Find the first build that fails a saved run, by replaying it on builds from the oldest to the newest: the
+    /// first must pass it and the last must fail it. `phonedriver bisect run.steps old.apk mid.apk new.apk`, or build
+    /// each from git: `bisect run.steps --build './build.sh {rev}' --revs good..bad` (the command's last line is the
+    /// built `.apk` or `.app`). Each replay installs the build on the device and runs with `--any-build`.
+    Bisect {
+        /// The steps file the newest build fails.
+        file: PathBuf,
+        /// The builds, oldest first: `.apk` files, or Simulator `.app` folders.
+        builds: Vec<String>,
+        /// Build each from a git revision: a shell command with `{rev}` in it whose last line of output is the file.
+        #[arg(long, value_name = "COMMAND", requires = "revs")]
+        build: Option<String>,
+        /// The revisions to build, oldest first: `a,b,c`, or `good..bad` for `good` and every commit after it to `bad`.
+        #[arg(long, value_delimiter = ',', requires = "build")]
+        revs: Vec<String>,
+        /// A value for `{{name}}` in the file's text, as `replay --var`.
+        #[arg(long = "var", value_name = "NAME=VALUE", value_parser = parse_var)]
+        vars: Vec<(String, String)>,
     },
     /// Print the version.
     Version,
@@ -1907,6 +1927,23 @@ async fn execute_verb(
             run.heal = heal;
             run.write = write;
             run.play(client, &act, &with, g.json).await
+        }
+        Verb::Bisect {
+            file,
+            builds,
+            build,
+            revs,
+            vars,
+        } => {
+            let file = steps_file(&file);
+            let options = crate::bisect::Options {
+                file: &file,
+                builds: &builds,
+                build: build.as_deref(),
+                revs: &revs,
+                vars: &vars,
+            };
+            crate::bisect::run(client, &act, &with, options, g.json).await
         }
         Verb::Record { action, output } => {
             let mut params = json!({"action": action});

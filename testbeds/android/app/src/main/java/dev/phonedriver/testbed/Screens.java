@@ -32,6 +32,16 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 final class Screens {
+    /** `-Pgen=N` at build time: from build 2 on the Taps screen's switch is called "Night mode", as a release might rename it. */
+    private static int generation(Context c) {
+        int res = c.getResources().getIdentifier("gen", "string", c.getPackageName());
+        try {
+            return res == 0 ? 1 : Integer.parseInt(c.getString(res));
+        } catch (NumberFormatException e) {
+            return 1;
+        }
+    }
+
     static int id(Context c, String name) {
         return c.getResources().getIdentifier(name, "id", c.getPackageName());
     }
@@ -51,7 +61,7 @@ final class Screens {
         LinearLayout root = column(a);
         Switch toggle = new Switch(a);
         toggle.setId(id(a, "toggle"));
-        toggle.setText("Dark theme");
+        toggle.setText(generation(a) >= 2 ? "Night mode" : "Dark theme");
         toggle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
         toggle.setOnCheckedChangeListener(
                 (v, on) -> Events.emit(Events.put(Events.event("toggle"), "on", on)));

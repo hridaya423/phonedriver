@@ -1,6 +1,7 @@
 //! The `phonedriver` command line, daemon and their wire types.
 
 mod assertion;
+mod bisect;
 pub mod client;
 pub mod commands;
 pub mod compare;
