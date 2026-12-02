@@ -6364,7 +6364,7 @@ A build whose app crashes during the replay fails it, as `dev` counts a crash: a
 
 ## D399. One error class per kind, with the server's own text (2026-12-02)
 
-**Choice.** `PhonedriverError` has `code`, `kind`, `reason`, `hint`, `screen` and `data`; each kind in `errors.json` is a subclass (`NotFound`, `Ambiguous`, ...). Its message is the text the server sent (reason, `hint:` line, `screen now` block), so a test runner's failure output reads as the CLI's. A result with no `_meta` that is an error, or a kind this SDK does not know, is the base class with `kind` `failed` or the name sent. `ServerError` is a binary that cannot be started, exits, or does not answer within `callTimeoutMs` (300 s). In Python `AssertionFailed` is also an `AssertionError`.
+**Choice.** `PhonedriverError` has `code`, `kind`, `reason`, `hint`, `screen` and `data`; each kind in `errors.json` is a subclass (`NotFound`, `Ambiguous`, ...). Its message is the text the server sent (reason, `hint:` line, `screen now` block), so a test runner's failure output reads as the CLI's. A result with no `_meta` that is an error, or a kind this SDK does not know, is the base class with `kind` `failed` or the name sent. `ServerError` is a binary that cannot be started, exits, or does not answer within `callTimeoutMs` (300 s). In Python `AssertFailed` (the `assert_failed` kind, D383) is also an `AssertionError`.
 
 ## D400. Secrets stay out of the SDKs (2026-12-02)
 
@@ -6382,7 +6382,7 @@ A build whose app crashes during the replay fails it, as `dev` counts a crash: a
 
 ## D403. `assert` is a stub until the command lands (2026-12-02)
 
-**Choice.** `assertText`, `assertNoText`, `assertValue`, `assertScreen`, `assertPixels`, `assertAudit`, `assertNetClean` and `assertNetSeen` (Python `assert_text` and so on) exist, take the arguments of the `assert` command's design (a kind, an expected value, `timeout`), and throw `NotBuilt`, whose hint says to use `check`. They reach the server as a step in `batch` like `check`, and a failure arrives as `AssertionFailed` (an `AssertionError` in Python) with `kind`, `expected`, `actual` and `waited_ms` in `data`, once the command is in this tree.
+**Choice.** `assertText`, `assertNoText`, `assertValue`, `assertScreen`, `assertPixels`, `assertAudit`, `assertNetClean` and `assertNetSeen` (Python `assert_text` and so on) exist, take the arguments of the `assert` command's design (a kind, an expected value, `timeout`), and throw `NotBuilt`, whose hint says to use `check`. They reach the server as a step in `batch` like `check`, and a failure arrives as `AssertFailed` (an `AssertionError` in Python) with `kind`, `expected`, `actual` and `waited_ms` in `data`, once the command is in this tree.
 
 ## D404. The packages are named and not published (2026-12-02)
 
@@ -6921,7 +6921,7 @@ See D477.
 
 **Rejected.** Writing it false once and leaving it (the doubled rows). Not starting the runner for the banner check: the translator's tree does not hold SpringBoard's banner (D156), and typing starts the runner anyway. Remembering a list the translator stopped giving: that would print a tree the device did not report.
 
-**Limits.** iOS 26.5 Simulator only; an iPhone or iPad is read through the runner and its preferences are not written. A runner left running by a daemon that died left the value true; D573 writes it at connect.
+**Limits.** iOS 26.5 Simulator only; an iPhone or iPad is read through the runner and its preferences are not written. A runner left running by a daemon that died left the value true; since D574 every read sets what it needs.
 
 
 ## D571. A diff says when a list's row count changed (2026-12-02)
@@ -6956,7 +6956,35 @@ See D477.
 
 **Rejected.** Writing it before every simio read: each write is a `simctl spawn`, 0.22 s on every read. Writing it when a daemon stops: a killed daemon runs no stop, which is the case at hand.
 
-**Limits.** iOS 26.5 Simulator only. Something else that attaches XCTest while a daemon holds the Simulator (a person's own UI tests, or a second daemon with another `PHONEDRIVER_HOME`) still sets the value true until this daemon next starts a runner or connects again.
+**Limits.** iOS 26.5 Simulator only. Something else that attaches XCTest while a daemon holds the Simulator (a person's own UI tests, or a second daemon with another `PHONEDRIVER_HOME`) still sets the value true until this daemon next starts a runner or connects again. D574 replaces this write and D570's with a check before every read.
+
+## D574. Every read of a Simulator's tree first sets `AutomationEnabled` as it needs it (2026-12-02)
+
+**Observed** (iPhone 17 Simulator, iOS 26.5, two daemons with two `PHONEDRIVER_HOME`s). The first read the testbed's list with simio; the second started its runner, and XCTest wrote the value true: the first daemon's next read listed 14 rows as `text` under new refs, and so did the one 5 s later. The other way round, a daemon reading Settings' General page through its runner listed `About` twice after the other had connected and written false (D573).
+
+**Choice.** Before a read by simio the value is made false, before one by the runner true. The daemon reads the Simulator's `com.apple.Accessibility.plist` on this Mac (in the default device set or its own fork set) and runs `simctl spawn … defaults write` only when the value there is not the one needed, or the file cannot be read. This replaces the writes at connect, after a runner's start and at a hand-over, so who changed the value no longer matters.
+
+**Cost.** One file read before each tree read of a Simulator. The 0.22 s write is paid only after something changed the value. Two daemons that take turns on one Simulator, one on each side, pay it at each turn.
+
+**Evidence.** The file showed each of 6 `defaults write`s by the time `simctl` returned (217 to 239 ms), and showed XCTest's own write as a runner attached. `e2e_ios::another_daemon_s_runner_does_not_change_how_this_one_lists_rows` and `another_daemon_s_reads_do_not_double_the_rows_this_one_s_runner_lists` both failed before (rows as `text`; `About` 2 times) and passed after, with the killed-daemon test (D573) and the rest of `e2e_ios`, 12 of 12. Unit: `device::tests::automation_is_read_from_the_preferences_file_and_is_unknown_without_one`.
+
+**Rejected.** `defaults read` or a write before every read: a `simctl spawn` on each. Watching the file: a read is the only moment the value matters. Refusing a second daemon on a Simulator: someone's own UI tests set the value too.
+
+**Limits.** iOS 26.5 Simulator only. A change that lands between the check and the end of that read is seen by the next read. Only the preference is put right: two XCTest runners on one Simulator can end each other, which this does not address. A person's own UI test run was not tried; the second daemon's runner attaches XCTest the same way.
+
+## D575. A runner given at the start is replaced for the same Simulator and home (2026-12-02)
+
+**Observed** (iPhone 17 Simulator, iOS 26.5). A Simulator started with its runner (`PHONEDRIVER_SIM_RUNNER=1`, or simio unavailable) kept the runner without the Simulator's id or `PHONEDRIVER_HOME`. When that runner stopped, the read that found it gone (the D270 retry) started a new one for an empty id in a folder `runner/` under the daemon's working directory. The reply was `the runner built but no .xctestrun file is in runner/<hash>/dd/Build/Products`, and the 52 MB folder stayed. It was first seen with two daemons on one Simulator, one runner ending the other. The retry came after 0.1.8, so no release has this.
+
+**Choice.** The runner given at the start is kept with the same id and home as one started later.
+
+**Cost.** None on the paths that worked. A read after the runner stopped now waits for a new runner, as a Simulator that started without one already did.
+
+**Evidence.** `e2e_ios::a_runner_started_with_the_device_is_started_again_after_it_stops` failed with the reply above and left `crates/cli/runner/` (52 MB), and passes now. `lost_runner::a_runner_given_at_the_start_is_replaced_for_the_same_device_and_home` covers it without a Simulator.
+
+**Rejected.** Never replacing a runner given at the start: the D270 failure would stay for these Simulators.
+
+**Limits.** iOS 26.5 Simulator only. A physical device's reads are not retried, so its path is unchanged.
 
 ## D561. A newer video connection takes its lane too (2026-12-02)
 
@@ -7121,6 +7149,60 @@ Under load (4 busy loops on the guest, `nproc` 4, guest load 9 to 12 at the end 
 
 **Limits.** A later crash of a link already waited for may be reported unnamed. Past macOS's 25 reports no crash of that app is named until old reports are removed; the crash is still reported. `launch` still looks for 1 s (D356), so a report this late is named only by a later `why` or `bug` (D504).
 
+## D625. A Simulator's secret is set on the aimed field, and no key carries it (2026-12-02)
+
+**Observed** on an iPhone 17 Simulator (iOS 26.5): with Contacts launched 0.2 to 0.7 s into a `type`, some or all of its keys reached Contacts, whatever app had been asked for just before (D566's limit): the Simulator goes on naming the app it is leaving for a moment. For a secret that is a leak into another app.
+
+**Spiked.** The accessibility translator that already reads the tree can also set `AXValue` on an element. The element belongs to its app's process: one held from the testbed and set after Contacts had come up changed nothing anywhere. A SwiftUI `TextField` and `SecureField`, Contacts' UIKit fields (its `Done` enabled) and Settings' search bar (the search ran) took the value and told their apps. A `UITextView`, the testbed's vertical `TextField` included, showed the value and never told its app: the app logged no change and the text was gone when the view was drawn again. A web page's field reports its value settable and keeps nothing; its element is of WebKit's process, not the app's.
+
+**Choice.** On a Simulator whose translator serves, `type --secret` sends no key. `simio` sets the value only while the aimed app is frontmost, on the element at the middle of the field that is of that app's process and is where and what the field was read as (frame within 3 points, id, label or placeholder, secure when the field was), and only for search, plain and secure text fields. Anything else is refused with nothing typed, and the refusal says what to do: a web page's field, a multi-line view, and appending to a password field that holds text (its value reads as dots, so the whole cannot be written). A field that holds text is emptied the same way, which also keeps D566's run of backspaces out of other apps. `PHONEDRIVER_SIM_SECRET_KEYS=1` where the daemon runs types secrets as keys as before; there is no tool argument for it, and such a reply says an app that came up could have received some of the secret. A physical iPhone has no such call and types as before, with that note.
+
+**Not chosen.** Sending a short run of keys and confirming it before the rest: the first run can already be in the other app. Refusing `--secret` outright during a switch: nothing on iOS says one is under way.
+
+**Proof.** On the testbed's plain field, with Contacts launched into `type --secret` while its new-contact form held a name: 10 trials each at 0, 0.05, 0.1, 0.15, 0.2, 0.4 and 0.7 s. 28 were refused with nothing typed anywhere, 42 set the secret in the testbed (25 `verified`, 17 `NOT verified: com.apple.MobileAddressBook came to the front`). Contacts' field, read by a separate translator tool that masks nothing, was unchanged in 70 of 70. A search of the Simulator's files for all 70 secrets found none in Contacts' container (621 files), the daemon's home (3,917) or the pasteboard. Besides the testbed's own log, the only hits were three of the Simulator's system log files: Apple's `testmanagerd` writes each value it reads while the XCTest runner reads a screen. It does the same when the secret is typed as keys (6 lines either way) and never for a password field, whose value is dots. Nothing of phonedriver's controls it. The property `secret_property` now also drives a Simulator that sets fields.
+
+## D626. Long text on a Simulator goes in runs of 16, each sent once the field shows the last (2026-12-02)
+
+**Why.** Plain text has the same window as D566's limit, and the front app's name is the stale signal. The field's own value is not: keys that went to another app do not show in it.
+
+**Choice.** More than 16 characters go in runs of at most 16, never splitting a character made of several. Before the next run, within 1.5 s, the field must have grown by what was sent while its app is still in front. When it has not, the call is refused: how many characters were sent of how many, that at most the last run reached another app, and that a field which rewrites or cuts what is typed stops here too; nothing more follows, `--submit`'s Enter included. Past a tab or a line end the field cannot be read on (the keyboard may have moved on), so only the app in front is asked for.
+
+**Proof.** 112 characters of plain text with Contacts launched 0.2, 0.4, 0.7 and 1.5 s into the call, 100 trials: Contacts received nothing or one run of at most 16 characters, never more, and every call stopped with how many characters had been sent. Before, some or all of the text could arrive (D566). In 2 of the first 40 trials the tool that reads Contacts afterwards found no name in its field (once SpringBoard was still in front 3 s later); it did not happen again in 60 more with a screenshot armed, and is not explained.
+
+## D627. A long erase that left old text is sent again, and what it left is not counted as typed (2026-12-02)
+
+**Why.** D566's resend waited for the field to show exactly one `char` fewer. A Simulator's dropped select-all lets the delete take one character as the person sees it, and an emoji of a family or a skin tone is four `char`s: a persona run that replaced a bio ending in one with Arabic text removed only the emoji and appended. D626's runs then counted the leftover as arrived.
+
+**Choice.** After a long erase the field is read for up to 1 s. When it still shows its old text with at most one stretch taken out (it settles shorter, or stays as it was), the erase is sent once more, long enough to select all again. What is still left after that is the base the first run's growth is measured from. A field that empties, or shows something else, costs one read.
+
+**Proof.** `--test all aimed_ios::` (the emoji, an unchanged field, and a leftover that must stop at `16 of 40`), red then green. On `pd-v3-demo`, personas `edge-unicode` and `rtl-arabic` alternating after an app restart: before, 2 of 2 first `rtl-arabic` runs of a session failed with the old bio kept; after, 12 of 12 passed, and in one the app's log shows the field go from 37 to 33 (the dropped select-all) and then to empty.
+
+## D628. A walk, the fuzzer and an idle drain stop when their client goes away (2026-12-02)
+
+**Why.** Ctrl-C of `location walk` on a Simulator left it walking, and the next command waited 19 s for it. Ctrl-C of `routes --fuzz` kept opening links (19 s). `drain --idle` waits the same way.
+
+**Choice.** Each looks for the client before its next step (D523's signal): the walk between places, saying how many it told; the fuzzer before each input and while it waits for a late crash report; the drain every 100 ms of its wait, and it brings the app back first.
+
+**Proof.** `--test all` `a_walk_stops_when_its_client_goes_away`, `the_fuzzer_stops_when_its_client_goes_away`, `a_drain_stops_waiting_when_its_client_goes_away_and_brings_the_app_back`: red 3 of 3, then green. On `pd-v3-demo`: `location walk` ended by Ctrl-C or `kill -9` told the app no further place in the next 8 s and the next command answered in 0.1 s; `routes --fuzz` ended by Ctrl-C after 5 links opened none in the next 20 s and the next `snapshot` took 0.2 s (before: 19 s both). `drain` is refused on iOS, so its proof is the test.
+
+## D629. A read that names an invalid element is read again (2026-12-02)
+
+**Why.** The first step after `launch --restart` failed with `runner tree: ... kAXErrorInvalidUIElement getting snapshot for element` (2 of about 50 on `pd-v3-demo`).
+
+**Choice.** It joins `kAXErrorServerNotFound` and `kAXErrorCannotComplete`: the read is tried again within the same wait. Reads only; no input is sent twice.
+
+**Proof.** Unit test `a_read_of_an_app_that_starts_or_crashed_is_told_apart_from_a_lost_runner`, red then green. Not made to happen on purpose: 30 restarts followed at once by `open` or a replay gave none, so there is no live before and after.
+
+## D630. An `open` that crashes the app in front says so (2026-12-02)
+
+**Why.** D58 left `open` out of the crash read together with `launch`. On `pd-v3-demo` a deep link that crashes the testbed answered `ok opened putb://… · new screen` over the home screen, `bug` finished in 0.2 s without naming a crash, and the report's last step looked passed.
+
+**Choice.** Only `launch`, which has its own words (D314, D356), skips the read. An `open` is read like a tap, for the app that was in front before it.
+
+**Proof.** `--test all aimed_ios::an_address_that_ends_the_app_in_front_says_so_as_a_tap_does`, red then green. Live after: the reply ends `crashed: dev.phonedriver.testbed stopped during this action`, `bug` waits for macOS's report and marks the step, and a replay of its steps prints `· crashed:` on that line.
+
+**Limits.** An address that starts an app which was not in front, and crashes it, is not read: which app took the address is not known on a Simulator.
+
 ## D655. A path in a call is the caller's, resolved before it is sent (2026-12-02)
 
 **Found.** `apps install <relative path>` sent the path as written, and the daemon, which keeps the working directory of whichever command first started it, opened it there. Every other file a command names was read or written by the command line itself (`replay`, `save`, `camera show`, `location walk`, `listen -o`, `env --from` and `--save`, `why` and `bug`, `heatmap`, `compare`, `matrix`, `store-shots`, `screenshot -o`, `teach`, `ios setup --ddi`), made absolute before it was sent (`record start -o`, `bisect`, `dev`, `snapshot --source`'s folder), or names a file inside a folder that has to be absolute (`files`). `storage`, `drain`, `routes` and `perf` take no host path. `up --config` sent the path as written only to be shown by `status`.
@@ -7130,18 +7212,6 @@ Under load (4 busy loops on the guest, `nproc` 4, guest load 9 to 12 at the end 
 **Rejected.** Sending only the absolute path: `save` would write the person's home folder into a file meant to be committed. Resolving a step's path against the steps file's folder: what replayed before did so only when the daemon happened to start there, and CI runs from the checkout's root.
 
 **Limits.** A client that speaks the daemon's protocol itself and sends a relative path is still read from the daemon's folder.
-
-## D657. An iPad Simulator's home indicator is a bar too (2026-12-02, amends D283 and D392)
-
-**Found.** D392 refused nothing on an iPad that it should not have: its Evidence never ran one, and the claim that an iPad Simulator names no top bar was wrong, since D283 had found the iPad's status bar by hit test and `pixels` without `--region` kept and matched a baseline at once (iPad Pro 11-inch (M5), iOS 26.5, 834 x 1210). What did fail was the bottom: the home indicator, 270 x 5 points at y 1197 to 1202, is drawn for about a second after a launch and then faded. A baseline kept right after `simctl launch` and checked 4 s later failed 18 of 20, and 10 of 10 on a second run of the same build, each at `280,1192 (280x16)`.
-
-**Choice.** The bottom 20 points of a Simulator iPad whose device type says it has no Home button are one of its bars, as the bottom 34 are on such an iPhone (D277). `pixels` ends its default region there, and a change drawn wholly inside is not a tap's answer.
-
-**Rejected.** Excluding the strip in `pixels` alone: the same fading line would still count as what a tap changed, which is why the iPhone's strip is a bar. Waiting the indicator out before a baseline: it comes back with every launch.
-
-**Evidence.** Red then green: `device::tests::system_bars::an_ipad_with_no_home_button_has_its_indicator_s_strip`; `-p phonedriver-ios` 317 and 6 passed. Live, the same 20 rounds: 20 of 20 passed. Saved runs with no `--region`: a restart and the assertion 10 of 10, a restart, a tap and the assertion 10 of 10, mini load 17 to 81. Dark appearance, a changed label and another tab each exit 6; two taps in the tab bar and back matches the baseline.
-
-**Limits.** An iPad Simulator held sideways still names no bar and needs `--region`; it was not rotated here. Physical iPhones and iPads report no bars (D277) and need `--region`. Measured on one iPad model and iOS 26.5. What an app draws in the bottom 20 points of an iPad is not compared unless `--region` takes it in.
 
 ## D656. An answered barrier that is late is a slow encoder, not a lost device (2026-12-02, amends D74)
 
@@ -7157,3 +7227,14 @@ Under load (4 busy loops on the guest, `nproc` 4, guest load 9 to 12 at the end 
 
 **Limits.** A video stream that stops while its agent still answers is now found after 30 s plus `wait_ms`, not 1.5 s. The CI run on 4587cfea failed differently, `adb refused host:transport:emulator-5554: device offline` while recording: adb itself had dropped the emulator, which this does not touch; its cause is not established, and nothing from the run said why, which is what the action now keeps. The workflow was not run on GitHub: nothing was pushed. The CI trace does not say which of the two waits ran out in the run on 0a1f775c.
 
+## D657. An iPad Simulator's home indicator is a bar too (2026-12-02, amends D283 and D392)
+
+**Found.** D392 refused nothing on an iPad that it should not have: its Evidence never ran one, and the claim that an iPad Simulator names no top bar was wrong, since D283 had found the iPad's status bar by hit test and `pixels` without `--region` kept and matched a baseline at once (iPad Pro 11-inch (M5), iOS 26.5, 834 x 1210). What did fail was the bottom: the home indicator, 270 x 5 points at y 1197 to 1202, is drawn for about a second after a launch and then faded. A baseline kept right after `simctl launch` and checked 4 s later failed 18 of 20, and 10 of 10 on a second run of the same build, each at `280,1192 (280x16)`.
+
+**Choice.** The bottom 20 points of a Simulator iPad whose device type says it has no Home button are one of its bars, as the bottom 34 are on such an iPhone (D277). `pixels` ends its default region there, and a change drawn wholly inside is not a tap's answer.
+
+**Rejected.** Excluding the strip in `pixels` alone: the same fading line would still count as what a tap changed, which is why the iPhone's strip is a bar. Waiting the indicator out before a baseline: it comes back with every launch.
+
+**Evidence.** Red then green: `device::tests::system_bars::an_ipad_with_no_home_button_has_its_indicator_s_strip`; `-p phonedriver-ios` 317 and 6 passed. Live, the same 20 rounds: 20 of 20 passed. Saved runs with no `--region`: a restart and the assertion 10 of 10, a restart, a tap and the assertion 10 of 10, mini load 17 to 81. Dark appearance, a changed label and another tab each exit 6; two taps in the tab bar and back matches the baseline.
+
+**Limits.** An iPad Simulator held sideways still names no bar and needs `--region`; it was not rotated here. Physical iPhones and iPads report no bars (D277) and need `--region`. Measured on one iPad model and iOS 26.5. What an app draws in the bottom 20 points of an iPad is not compared unless `--region` takes it in.

@@ -143,8 +143,14 @@ impl Actor {
         let speed = p.speed.unwrap_or(WALK_SPEED);
         let (stops, meters) = sensor::walk(&places, speed).map_err(refused)?;
         let started = tokio::time::Instant::now();
-        for stop in &stops {
+        for (told, stop) in stops.iter().enumerate() {
             tokio::time::sleep_until(started + stop.at).await;
+            if crate::daemon::progress::client_gone() {
+                return Err(refused(format!(
+                    "the client went away; the walk stopped after {told} of {} places · `location clear` undoes it",
+                    stops.len()
+                )));
+            }
             device.sensor(SensorOp::Location(stop.fix)).await?;
         }
         let end = places[places.len() - 1];

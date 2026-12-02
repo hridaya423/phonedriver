@@ -7669,6 +7669,48 @@ All live counts on `pd-v2-ci` (iOS 26.5, iPhone 17, own short-lived Simulator on
 - **`why` lost its wait for the late report** (fixed, 0ce02217). D393 as first built put `crashed:` on the reply and so skipped `why`'s D504 wait: `aimed_ios::why_waits_for_the_crash_report_a_simulator_writes_after_the_reply` and `aimed_ios::why_gives_up_on_a_crash_report_that_never_comes_and_does_not_wait_after_the_home_button` failed on both machines' whole runs of 56606655, the tree v0.2.0 merged as 7782942c. Now the reply says the process ended at once and `why` still waits and puts the exception in its place; the second test now holds both an app that lives on (no crash told) and one whose process ended (the note stays).
 - **Whole run on the fixed tree** (c64258c1), Mac mini, in the build lock: `-p phonedriver -p phonedriver-ios` 369, 1359, 316 and 6 passed, 0 failed (`aimed_ios` 17 of 17, `why::` 22 of 22); clippy `--workspace --all-targets -- -D warnings` clean.
 - 2026-12-02: ci merged (7782942c, 748608f3; #38 `assert`, #46b `replay --heal`, #53 `bisect` on Android and the iOS Simulator, D390 to D393; two CI flakes) and tokens3 (fa394851, D573). The first merge failed 2 `aimed_ios` why tests on both machines (a process-ended note skipped D504's late crash wait); ci fixed it test first (0ce02217). Whole suite on fa394851: win-pc 363, 1336, 168, 17, 413, 7, 29, 33 passed, mini 369, 1359, 316, 6 passed, 0 failed, clippy clean on both, packaging 20 of 20.
+- 2026-12-02: main CI's sdk job failed on ce87474e: the Python test imported `AssertionFailed`, which the generator had renamed `AssertFailed` (D383) and no longer made an `AssertionError`. Fixed in ba4767c2; on win-pc `generate.mjs --check` exit 0, check-tools 4 of 4, TypeScript SDK 48 of 48, Python SDK 49 of 49. farm-test.sh now runs these SDK checks on win-pc too.
+
+## 2026-12-02 v4/hunt-ios round 10: secrets and a switch, personas, `bug`, interrupted calls (D625 to D630)
+
+Live on `pd-v3-demo` (iOS 26.5). The testbed's own log and Contacts' files are the judges.
+
+- **`type --secret` into another app** (D625): the secret is set on the aimed field and no key carries it. Contacts launched 0 to 0.7 s into the call, 10 each at seven delays: Contacts' First name changed 0 of 70; every file in Contacts' container, the daemon home and the pasteboard: 0 hits. Plain `type` in the same window: runs of 16 (D626), Contacts received at most one run, 100 trials. Apple's `testmanagerd` writes plain field values it reads into the Simulator's own log, before and after; password fields never.
+- **Persona replace kept the old text** (D627): a dropped select-all left a delete that took one emoji of four `char`s. Red `aimed_ios::` 3, then green. Live: 12 of 12 `rtl-arabic` after restarts; one log shows 37, 33, then empty.
+- **Ctrl-C did not stop `location walk`, `routes --fuzz`, `drain`** (D628): red 3, then green; live, no further place or link in 8 and 20 s, next command 0.1 and 0.2 s (before 19 s).
+- **First read after `launch --restart` failed with `kAXErrorInvalidUIElement`** (D629): 2 of about 50. Unit red, then green. Not reproduced on purpose (0 of 30).
+- **A deep link that crashed the app said only `new screen`** (D630): red, then green (220 related tests on win-pc); live, `crashed:` on the reply, `bug` waits and marks the step, replay prints it. A secret typed into a password field shows `•••` in `net` paths and is in no file of the `bug` folder (3 of 3 files).
+- **Seen, not changed**: a Simulator's `bug` and replies name it by its own name, which its owner chose.
+- **Not exercised**: a physical iPhone; Android live (D628 and D630 change Android too, tests only).
+- **Whole run** (b01dcca2, v0.2.0 50ab197e merged), Mac mini in the build lock, cleaned first: `-p phonedriver -p phonedriver-ios` 370, 1375, 316 and 6 passed, 0 failed; clippy `--workspace --all-targets -- -D warnings` clean. win-pc, cleaned first: 364, 1352, 168, 17, 413, 7, 29, 33 passed, 0 failed; clippy and `+stable` clippy clean. `cargo fmt --all --check`, the SKILL.md copy and packaging tests (20 of 20) pass. `pd-v3-demo` is as it was found; the mini's build folder is deleted.
+- 2026-12-02: hunt-ios round 10 merged (D625 to D630). On a Simulator `type --secret` sets the aimed field and sends no keys: Contacts launched 0 to 0.7 s into the call got the secret 0 of 70, and 0 hits in its files, the daemon home and the pasteboard. Plain `type` goes in runs of 16 (100 trials: another app got at most one run). Also fixed: emoji replace, Ctrl-C for `location walk`/`routes --fuzz`/`drain`, an AX read after `launch --restart`, a crashing deep link. The merged tree equals the branch tree; its whole runs: mini 370, 1375, 316, 6, win-pc 364, 1352, 168, 17, 413, 7, 29, 33 passed, 0 failed, clippy clean.
+
+## 2026-12-02: every ignored Simulator test run, two product bugs fixed (D574, D575), v5/tokens3
+
+iPhone 17 Simulator, iOS 26.5, on the Mac mini, one test file at a time under the build lock. "Before" is ea160211 (v0.2.0 7782942c merged).
+
+| Test | Before | Cause | After |
+|---|---|---|---|
+| `e2e_ios`, the 10 tests there on ea160211 | 10 of 10 pass | | pass (13 of 13 with the 3 new ones, 90 s) |
+| `e2e_ios::a_daemon_killed_alone_leaves_its_runner...` | failed on 4cc68fad: 0 runners, 1 wanted | test stale since D156; fixed in a3de87ae | pass |
+| `e2e_ios::another_daemon_s_runner_does_not_change_how_this_one_lists_rows` (new) | fail: rows `text`, new refs | product, D574 | pass |
+| `e2e_ios::another_daemon_s_reads_do_not_double_the_rows...` (new) | fail: `About` listed 2 times | product, D574 | pass |
+| `e2e_ios::a_runner_started_with_the_device_is_started_again_after_it_stops` (new) | fail: `no .xctestrun file is in runner/<hash>/...`, 52 MB left in `crates/cli/runner` | product, D575 | pass |
+| `device_live`, 23 tests | 23 of 23 pass | | 23 of 23 pass |
+| `runner_live::list_returns...`, `the_runner_builds_once...`, `hold_runner` | pass | | pass |
+| `runner_live::a_runner_left_by_a_killed_owner...` | fail: `the owner printed no port` | test stale since 773e968c: `--exact hold_runner` matched 0 tests (`--list`: 0, and 1 for `runner_live::hold_runner`) | pass |
+| the same test in one process with `device_live` | fail: `assertion failed: again.reused()` | test shared `device_live`'s home, so it reused the runner that binary still held | pass |
+| `runner_live::two_simulators_get_two_runners_on_two_ports` | fail: `the runner did not prove the token` | test stale since D106 (375f6a25): a second hello on one connection carries no proof | 1 of 1 pass on the D574 tree; D575 does not touch `runner.rs` |
+| `runner_live::a_device_build_is_signed_under_the_id_that_holds_the_team` | not run | needs a valid signing certificate; run once on the final tree: `NeedsUser FixSigningCertificate CSSMERR_TP_CERT_EXPIRED`, the mini's certificate has expired | not proven |
+| `physical_live`, 4 tests | not run | physical devices | not run |
+
+Also `ios-runner/tests/test_runner.py` (not `#[ignore]`, needs a Simulator): 13 of 13 pass on the D574 tree.
+
+- **Second daemon (the XCTest-attach case).** Reproduced live: daemon A listed the testbed's rows as cells; daemon B's runner attached 4.42 s into the watch and `AutomationEnabled` turned true; A's next two reads listed the rows as `text` under new refs. The reverse (B reading with simio while A reads Settings General through its runner) doubled A's rows. Both are e2e tests now.
+- **D575** was found from a stray `runner/` folder in this tree on the mini after the two-daemon reproduction.
+- **Final tree.** Mac mini: `e2e_ios::` 13 passed; `--ignored device_live:: runner_live::` 27 passed, 2 failed (the signing test above, and `two_simulators` without a second Simulator in that run); `cargo test -p phonedriver-ios` 317 and 6 passed; clippy `-p phonedriver -p phonedriver-ios --all-targets -D warnings` clean. win-pc: `cargo test -p phonedriver-ios` 312 and 6 passed; clippy `--workspace --all-targets -D warnings` clean on the default and `stable` toolchains; `device.rs` sha1 320a05fb on both sides.
+- **Disk.** Every run started with 5 GB or more free. Other agents shared the disk and it dropped under the 4 GB floor twice during my runs (3.0 GB in a second-Simulator step, 3.8 GB at the end of the last run). Each time the Simulator holding the space was deleted.
+- **Left on the machines.** Mac mini: no Simulator of mine, no target, no process; `~/pd-v2/tokens` holds source (35 MB).
 
 ## 2026-12-02 v5/ci2: `apps install` takes a path from the caller's folder (D655)
 
