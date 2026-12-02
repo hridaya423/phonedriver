@@ -6310,3 +6310,15 @@ See D477.
 
 **Limits.** `--chaos` refuses on the Simulator with its reason. A physical iPhone is not touched.
 
+
+## D536. Test personas are fixed tables in the binary (2026-12-02)
+
+**Choice.** `phonedriver_core::personas`: `edge-unicode`, `rtl-arabic`, `long-names`, `leap-day`, `invalid-email`, each a value for the same eleven blanks (`name first last email phone username birthday address city company bio`). Written by hand, so a run is the same every time and needs no model and no network (D9). `invalid-email` is a run that passes when its steps run: whether the app accepts the address is what a `check` in the file asks.
+
+**Rejected.** Generated or random identities (a failure could not be repeated), and personas with passwords or codes (a secret is read from the environment, D98, and a table of passwords would be one more place for them to leak).
+
+## D537. `replay --persona` is the matrix loop with one more axis (2026-12-02)
+
+**Choice.** The persona is an axis of `matrix`'s cells, run by the same loop, report and failure screenshot, with no second loop; a persona cell pins nothing unless the `.env` beside the file does. Before any step: an unknown persona is refused with the list; a blank that the persona and `--var` leave unfilled is refused naming the persona and what a persona gives; and a blank inside a step that types a secret (`secret`, `secret_env`) that only a persona would fill is refused. It takes `--var` and no other `replay` option.
+
+**Evidence.** The testbeds' `register` screen (new, both platforms) logs each field exactly as it arrived; counts in `progress.md`.

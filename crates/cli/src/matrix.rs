@@ -24,6 +24,8 @@ pub struct Args {
     pub keep: Vec<String>,
     pub out: Option<PathBuf>,
     pub vars: Vec<(String, String)>,
+    /// The test personas (D536) the run is repeated with: each fills the blanks of the steps with its values.
+    pub personas: Vec<String>,
 }
 
 #[derive(Clone)]
@@ -31,6 +33,7 @@ struct Cell {
     id: String,
     pairs: Vec<(String, String)>,
     locale: Option<String>,
+    persona: Option<String>,
 }
 
 /// What the screen after each step of a run showed.
@@ -173,12 +176,20 @@ fn cells(axes: &Axes, base: &[(String, String)]) -> Vec<Cell> {
                 .filter(|(k, _)| !row.iter().any(|(rk, _)| rk == k))
                 .cloned()
                 .collect();
-            pairs.extend(row.iter().map(|(k, v)| (k.to_string(), v.clone())));
+            pairs.extend(
+                row.iter()
+                    .filter(|(k, _)| *k != "persona")
+                    .map(|(k, v)| (k.to_string(), v.clone())),
+            );
             Cell {
                 id,
                 locale: row
                     .iter()
                     .find(|(k, _)| *k == "locale")
+                    .map(|(_, v)| v.clone()),
+                persona: row
+                    .iter()
+                    .find(|(k, _)| *k == "persona")
                     .map(|(_, v)| v.clone()),
                 pairs,
             }
@@ -218,13 +229,25 @@ async fn run_cell(
         shot: None,
         seen: Vec::new(),
     };
-    if let Err(f) = pin_for_a_run(client, &with, Path::new("this cell"), &cell.pairs).await {
+    let pinned = !cell.pairs.is_empty();
+    if pinned
+        && let Err(f) = pin_for_a_run(client, &with, Path::new("this cell"), &cell.pairs).await
+    {
         return fail(cell, f.message());
     }
-    let mut run = match Replay::read(&args.file, 1, args.vars.clone()) {
+    let mut vars = cell
+        .persona
+        .as_deref()
+        .and_then(phonedriver_core::personas::get)
+        .map(|p| p.vars())
+        .unwrap_or_default();
+    vars.extend(args.vars.clone());
+    let mut run = match Replay::read(&args.file, 1, vars) {
         Ok(run) => run,
         Err(f) => {
-            let _ = put_back_after_a_run(client, &with).await;
+            if pinned {
+                let _ = put_back_after_a_run(client, &with).await;
+            }
             return fail(cell, f.message());
         }
     };
@@ -252,7 +275,11 @@ async fn run_cell(
             Some(f.message().lines().next().unwrap_or_default().to_string())
         }
     };
-    let back = put_back_after_a_run(client, &with).await;
+    let back = if pinned {
+        put_back_after_a_run(client, &with).await
+    } else {
+        Ok(String::new())
+    };
     let failed = match (failed, back) {
         (f, Ok(_)) => f,
         (f, Err(why)) => Some(format!(
@@ -278,8 +305,13 @@ pub async fn run(client: &mut Client, g: &Globals, args: Args) -> Result<String,
         .map_err(Failure::Local)?
         .map(|(_, pairs)| pairs)
         .unwrap_or_default();
-    let all = cells(&args.axes, &base);
-    if all.is_empty() {
+    check_personas(&args)?;
+    let mut axes = args.axes.clone();
+    if !args.personas.is_empty() {
+        axes.push(("persona", args.personas.clone()));
+    }
+    let all = cells(&axes, &base);
+    if all.is_empty() || (args.axes.is_empty() && args.personas.is_empty()) {
         return Err(Failure::Local(
             "matrix needs at least one list of values, such as `--locale en-US,de-DE --theme light,dark`".into(),
         ));
@@ -322,8 +354,83 @@ pub async fn run(client: &mut Client, g: &Globals, args: Args) -> Result<String,
     while let Some(joined) = set.join_next().await {
         results.extend(joined.map_err(|e| Failure::Local(format!("a run stopped: {e}")))??);
     }
-    results.sort_by(|a, b| a.1.cell.id.cmp(&b.1.cell.id));
+    if args.axes.is_empty() {
+        results.sort_by_key(|(_, o)| all.iter().position(|c| c.id == o.cell.id));
+    } else {
+        results.sort_by(|a, b| a.1.cell.id.cmp(&b.1.cell.id));
+    }
     Ok(report(&args, &all, &devices, &results, g.json))
+}
+
+/// What a persona run is refused for, before any step runs (decision D537): a name that is no persona, a blank a
+/// persona does not define, and a blank of a step that types a secret, which a persona never fills.
+fn check_personas(args: &Args) -> Result<(), Failure> {
+    use phonedriver_core::personas::{self, BLANKS};
+    if args.personas.is_empty() {
+        return Ok(());
+    }
+    let text = std::fs::read_to_string(&args.file)
+        .map_err(|e| Failure::Local(format!("cannot read {}: {e}", args.file.display())))?;
+    let steps: Vec<Value> = text
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .filter_map(|l| serde_json::from_str(l).ok())
+        .collect();
+    let given: std::collections::BTreeSet<&str> =
+        args.vars.iter().map(|(k, _)| k.as_str()).collect();
+    for (i, step) in steps.iter().enumerate() {
+        if !holds_secret(&step["params"]) {
+            continue;
+        }
+        let blanks = crate::variables::names_in(&step["params"]);
+        if let Some(blank) = blanks
+            .iter()
+            .find(|b| !given.contains(b.as_str()) && BLANKS.contains(&b.as_str()))
+        {
+            return Err(Failure::Local(format!(
+                "step {} types a secret and holds {{{{{blank}}}}}: a persona never fills a blank of a secret step. Give it with `--var {blank}=VALUE`",
+                i + 1
+            )));
+        }
+    }
+    for name in &args.personas {
+        let Some(p) = personas::get(name) else {
+            return Err(Failure::Local(format!(
+                "`{name}` is not a persona; the personas are {}",
+                personas::names()
+            )));
+        };
+        let mut values: std::collections::BTreeMap<String, String> = p.vars().into_iter().collect();
+        values.extend(args.vars.iter().cloned());
+        if let Err(missing) = crate::variables::fill(&steps, 1, &values) {
+            let names: Vec<String> = missing
+                .iter()
+                .map(|b| format!("{{{{{}}}}}", b.name))
+                .collect();
+            return Err(Failure::Local(format!(
+                "persona `{name}` does not give {}: add `--var NAME=VALUE`. A persona gives {}",
+                names.join(", "),
+                BLANKS
+                    .iter()
+                    .map(|b| format!("{{{{{b}}}}}"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn holds_secret(v: &Value) -> bool {
+    match v {
+        Value::Object(o) => {
+            o.get("secret").and_then(Value::as_bool) == Some(true)
+                || o.contains_key("secret_env")
+                || o.values().any(holds_secret)
+        }
+        Value::Array(a) => a.iter().any(holds_secret),
+        _ => false,
+    }
 }
 
 struct Finding {
@@ -415,12 +522,15 @@ fn report(
     let failed: Vec<&(Option<String>, Outcome)> =
         results.iter().filter(|(_, o)| o.failed.is_some()).collect();
     let found = findings(args, results);
-    let shape = args
+    let mut shape: Vec<String> = args
         .axes
         .iter()
         .map(|(k, v)| format!("{} {k}", v.len()))
-        .collect::<Vec<_>>()
-        .join(" x ");
+        .collect();
+    if !args.personas.is_empty() {
+        shape.push(plural(args.personas.len() as u64, "persona"));
+    }
+    let shape = shape.join(" x ");
     let on = if devices.len() > 1 {
         format!(" on {}", plural(devices.len() as u64, "device"))
     } else {
@@ -429,7 +539,12 @@ fn report(
     let clipped = found.iter().filter(|f| f.kind == "clipped").count();
     let untranslated = found.iter().filter(|f| f.kind == "untranslated").count();
     let mut head = format!(
-        "matrix {} · {shape} = {}{on} · {} passed, {} failed",
+        "{} {} · {shape} = {}{on} · {} passed, {} failed",
+        if args.axes.is_empty() {
+            "replay"
+        } else {
+            "matrix"
+        },
         args.file.display(),
         plural(all.len() as u64, "run"),
         all.len() - failed.len(),
@@ -449,6 +564,11 @@ fn report(
         .to_string();
     }
     let mut lines = vec![head];
+    if args.axes.is_empty() {
+        for (_, o) in results.iter().filter(|(_, o)| o.failed.is_none()) {
+            lines.push(format!("ok {}", o.cell.id));
+        }
+    }
     for (d, o) in &failed {
         let dev = d.as_deref().map(|d| format!(" on {d}")).unwrap_or_default();
         let shot = o
@@ -506,6 +626,86 @@ mod tests {
                 ("clock".to_string(), "24".to_string()),
                 ("theme".to_string(), "dark".to_string())
             ]
+        );
+    }
+
+    fn steps(name: &str, lines: &[&str]) -> PathBuf {
+        let path = std::env::temp_dir().join(format!(
+            "phonedriver-persona-{}-{name}.steps",
+            std::process::id()
+        ));
+        std::fs::write(&path, lines.join("\n")).unwrap();
+        path
+    }
+
+    fn persona_args(file: PathBuf, personas: &[&str], vars: &[(&str, &str)]) -> Args {
+        Args {
+            file,
+            axes: Vec::new(),
+            on: Vec::new(),
+            text: false,
+            keep: Vec::new(),
+            out: None,
+            vars: vars
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect(),
+            personas: personas.iter().map(|p| p.to_string()).collect(),
+        }
+    }
+
+    const TYPE_EMAIL: &str =
+        r#"{"method":"act","params":{"action":{"kind":"type","text":"{{email}}"}}}"#;
+
+    #[test]
+    fn a_persona_is_a_run_that_pins_nothing() {
+        let axes: Axes = vec![("persona", vec!["leap-day".into(), "rtl-arabic".into()])];
+        let all = cells(&axes, &[]);
+        assert_eq!(all.len(), 2);
+        assert_eq!(all[1].persona.as_deref(), Some("rtl-arabic"));
+        assert!(all[1].pairs.is_empty());
+    }
+
+    #[test]
+    fn a_persona_run_is_refused_before_any_step_for_what_it_cannot_fill() {
+        let ok = steps("ok", &[TYPE_EMAIL]);
+        assert!(
+            check_personas(&persona_args(ok.clone(), &["leap-day", "rtl-arabic"], &[])).is_ok()
+        );
+        let why = check_personas(&persona_args(ok.clone(), &["nobody"], &[]))
+            .unwrap_err()
+            .message();
+        assert!(
+            why.contains("`nobody` is not a persona") && why.contains("edge-unicode"),
+            "{why}"
+        );
+        let blank = steps(
+            "blank",
+            &[r#"{"method":"act","params":{"action":{"kind":"type","text":"{{promo}}"}}}"#],
+        );
+        let why = check_personas(&persona_args(blank.clone(), &["leap-day"], &[]))
+            .unwrap_err()
+            .message();
+        assert!(
+            why.contains("persona `leap-day` does not give {{promo}}"),
+            "{why}"
+        );
+        assert!(check_personas(&persona_args(blank, &["leap-day"], &[("promo", "X")])).is_ok());
+        let secret = steps(
+            "secret",
+            &[
+                r#"{"method":"act","params":{"action":{"kind":"type","secret":true,"secret_env":"PHONEDRIVER_SECRET_1","into":{"text":"{{email}}"}}}}"#,
+            ],
+        );
+        let why = check_personas(&persona_args(secret.clone(), &["leap-day"], &[]))
+            .unwrap_err()
+            .message();
+        assert!(
+            why.contains("never fills a blank of a secret step"),
+            "{why}"
+        );
+        assert!(
+            check_personas(&persona_args(secret, &["leap-day"], &[("email", "a@b.c")])).is_ok()
         );
     }
 

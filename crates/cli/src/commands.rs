@@ -662,6 +662,12 @@ pub(crate) enum Verb {
         /// spends money or deletes is never interrupted before it.
         #[arg(long, value_name = "SEED[:PERCENT]")]
         chaos: Option<String>,
+        /// Run once for each test persona and say how each went (`edge-unicode,rtl-arabic`): a persona is a fixed
+        /// set of values that fill the file's `{{name}}`, `{{first}}`, `{{last}}`, `{{email}}`, `{{phone}}`,
+        /// `{{username}}`, `{{birthday}}`, `{{address}}`, `{{city}}`, `{{company}}` and `{{bio}}`. The personas are
+        /// edge-unicode, rtl-arabic, long-names, leap-day and invalid-email. A `--var` beats a persona's value.
+        #[arg(long, value_name = "PERSONA", value_delimiter = ',')]
+        persona: Vec<String>,
     },
     /// Watch a built app and land back on the screen being worked on after each build: once the file stops
     /// changing, install it, start it, go down the saved path to that screen (`paths/<app id>/<NAME>.steps`, as
@@ -1650,6 +1656,7 @@ async fn execute_verb(
                 env: None,
                 no_env: true,
                 chaos: None,
+                persona: Vec::new(),
             };
             return Box::pin(execute_with(client, down, None, g)).await;
         }
@@ -2008,7 +2015,38 @@ async fn execute_verb(
             env,
             no_env,
             chaos,
+            persona,
         } => {
+            if !persona.is_empty() {
+                if from != 1
+                    || screens.is_some()
+                    || any_build
+                    || until.is_some()
+                    || !people.is_empty()
+                    || env.is_some()
+                    || no_env
+                    || chaos.is_some()
+                {
+                    return Err(Failure::Local(
+                        "`--persona` replays the whole file once for each persona: it takes `--var` and nothing else of `replay`'s options".into(),
+                    ));
+                }
+                return crate::matrix::run(
+                    client,
+                    g,
+                    crate::matrix::Args {
+                        file: steps_file(&file),
+                        axes: Vec::new(),
+                        on: Vec::new(),
+                        text: false,
+                        keep: Vec::new(),
+                        out: None,
+                        vars,
+                        personas: persona,
+                    },
+                )
+                .await;
+            }
             if !people.is_empty()
                 && g.device.is_some()
                 && std::env::var("PHONEDRIVER_DEVICE").ok() != g.device
@@ -2797,6 +2835,7 @@ fn matrix_args(
         keep,
         out,
         vars,
+        personas: Vec::new(),
     })
 }
 
