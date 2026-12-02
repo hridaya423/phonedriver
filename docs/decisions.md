@@ -6911,3 +6911,23 @@ Under load (4 busy loops on the guest, `nproc` 4, guest load 9 to 12 at the end 
 **Observed** on an iPhone 17 Simulator over MCP with elicitation, `batch` and `tap` with `then`, `[Save card, Pay now, Save card]`, each 2 of 2. The payment was held and sent exactly as answered. But after `Allow` the reply numbered the steps from the held one (`ok 2 steps`, and with another app in front `step 1 of 2 failed`) and did not list the first tap, so an agent would take nothing as done and run the whole batch again. After a decline, a dismissal or a client that cannot ask, the reply said `nothing was tapped` though the step before the held one had been.
 
 **Choice.** The reply after an answer lists the steps that ran before the question and numbers all of them as the call gave them. An answer that does not allow the held step says `the step it held was not run`, then `Already done before it, so leave it out of another call:` and those steps (a held `set` lists the fields it had set, a saved run names its steps). `nothing was tapped` is said only when nothing was.
+
+## D625. A Simulator's secret is set on the aimed field, and no key carries it (2026-12-02)
+
+**Observed** on an iPhone 17 Simulator (iOS 26.5): with Contacts launched 0.2 to 0.7 s into a `type`, some or all of its keys reached Contacts, whatever app had been asked for just before (D566's limit): the Simulator goes on naming the app it is leaving for a moment. For a secret that is a leak into another app.
+
+**Spiked.** The accessibility translator that already reads the tree can also set `AXValue` on an element. The element belongs to its app's process: one held from the testbed and set after Contacts had come up changed nothing anywhere. A SwiftUI `TextField` and `SecureField`, Contacts' UIKit fields (its `Done` enabled) and Settings' search bar (the search ran) took the value and told their apps. A `UITextView`, the testbed's vertical `TextField` included, showed the value and never told its app: the app logged no change and the text was gone when the view was drawn again. A web page's field reports its value settable and keeps nothing; its element is of WebKit's process, not the app's.
+
+**Choice.** On a Simulator whose translator serves, `type --secret` sends no key. `simio` sets the value only while the aimed app is frontmost, on the element at the middle of the field that is of that app's process and is where and what the field was read as (frame within 3 points, id, label or placeholder, secure when the field was), and only for search, plain and secure text fields. Anything else is refused with nothing typed, and the refusal says what to do: a web page's field, a multi-line view, and appending to a password field that holds text (its value reads as dots, so the whole cannot be written). A field that holds text is emptied the same way, which also keeps D566's run of backspaces out of other apps. `PHONEDRIVER_SIM_SECRET_KEYS=1` where the daemon runs types secrets as keys as before; there is no tool argument for it, and such a reply says an app that came up could have received some of the secret. A physical iPhone has no such call and types as before, with that note.
+
+**Not chosen.** Sending a short run of keys and confirming it before the rest: the first run can already be in the other app. Refusing `--secret` outright during a switch: nothing on iOS says one is under way.
+
+**Proof.** @@PROOF625@@
+
+## D626. Long text on a Simulator goes in runs of 16, each sent once the field shows the last (2026-12-02)
+
+**Why.** Plain text has the same window as D566's limit, and the front app's name is the stale signal. The field's own value is not: keys that went to another app do not show in it.
+
+**Choice.** More than 16 characters go in runs of at most 16, never splitting a character made of several. Before the next run, within 1.5 s, the field must have grown by what was sent while its app is still in front. When it has not, the call is refused: how many characters were sent of how many, that at most the last run reached another app, and that a field which rewrites or cuts what is typed stops here too; nothing more follows, `--submit`'s Enter included. Past a tab or a line end the field cannot be read on (the keyboard may have moved on), so only the app in front is asked for.
+
+**Proof.** @@PROOF626@@
