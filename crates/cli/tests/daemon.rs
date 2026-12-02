@@ -8496,6 +8496,57 @@ async fn install_apk(d: &Daemon) -> Value {
     .await
 }
 
+fn replacing_the_front_app(returns: Option<usize>) -> (Arc<FakeSource>, Arc<FakeDevice>) {
+    let (source, fake) = physical();
+    fake.set_installs(&[]);
+    fake.set_foreground(Some(AppId("com.example".into())));
+    fake.set_home(Some(AppId("com.android.launcher".into())));
+    fake.set_replaces_front(returns);
+    (source, fake)
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_install_over_the_app_in_front_answers_once_it_is_back_and_says_it_was_started_again() {
+    let (source, fake) = replacing_the_front_app(Some(6));
+    let (d, _home) = daemon(source);
+    let r = install_apk(&d).await;
+    let summary = r["summary"].as_str().unwrap();
+    assert!(
+        summary.ends_with("; it was the app in front (com.example): Android stopped it and started it again, without the extras or link it was opened with, and it is on screen again"),
+        "{summary}"
+    );
+    assert_eq!(
+        fake.foreground().await.unwrap(),
+        Some(AppId("com.example".into()))
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_install_over_the_app_in_front_that_stays_closed_says_so() {
+    let (source, _fake) = replacing_the_front_app(None);
+    let (d, _home) = daemon(source);
+    let r = install_apk(&d).await;
+    let summary = r["summary"].as_str().unwrap();
+    assert!(
+        summary.ends_with(
+            "; it was the app in front (com.example), and Android closed it: `launch` it to go on"
+        ),
+        "{summary}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_install_over_the_app_in_front_that_never_comes_back_says_so() {
+    let (source, _fake) = replacing_the_front_app(Some(100_000));
+    let (d, _home) = daemon(source);
+    let r = install_apk(&d).await;
+    let summary = r["summary"].as_str().unwrap();
+    assert!(
+        summary.ends_with("; it was the app in front (com.example) and was not back after 20 s: `snapshot` shows the screen now"),
+        "{summary}"
+    );
+}
+
 #[tokio::test]
 async fn an_install_that_adds_several_packages_records_none_of_them_and_says_so() {
     let (source, fake) = physical();

@@ -4,6 +4,7 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 ## Unreleased
 
+- **`apps install` over the app in front answers once the app is back** (Android, D776): it said `ok installed` while Android 17 showed "Updating..." and restarted the app, and the next tap failed 2 of 3 times. The reply now waits, and says the app was started again without what it was opened with.
 - **A request's path is left out after a password or code field was on screen** (D775): `logs --net` could print a path holding what a person typed, which phonedriver never reads and so cannot mask. The method, status and time stay; `logs --net --paths` shows the paths.
 - **A swipe that closes what is under it no longer reads as a lost connection** (Android 8, D584): scrolling with a crash dialog in front answered `connection error … the system rejected an input event` and `Run phonedriver doctor`; it now says the window closed on the way and to take a `snapshot`. The agent also stops writing a stack trace to logcat for every touch and key there.
 - **A phone that has just started is no longer reported disconnected** (Android, D583): on an emulator minutes after its boot, listing the installed apps took half a minute and held back every request behind it, so the first command failed with `device … disconnected`.

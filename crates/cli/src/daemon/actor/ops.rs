@@ -5,6 +5,12 @@ use super::*;
 /// How many files a listing shows, newest first: of each shelf when it reads all three, and of one folder.
 const LISTED_OF_A_SHELF: usize = 10;
 const LISTED_OF_A_FOLDER: usize = 50;
+/// How long an install waits for the app in front that it replaced: Android 17 shows "Updating..." and starts it again.
+const BACK_WITHIN: Duration = Duration::from_secs(20);
+/// This long with another app or the home screen in front, and the replaced app is not coming back.
+const CLOSED_AFTER: Duration = Duration::from_secs(4);
+/// The package of the "Updating..." screen.
+const UPDATE_SCREEN: &str = "com.android.systemui";
 
 impl Actor {
     /// Install, stop, clear data or uninstall. On a physical device only an app phonedriver installed (recorded in
@@ -15,6 +21,7 @@ impl Actor {
             let path = p.path.ok_or_else(|| Error::Refused {
                 detail: "install needs the path of an app file".into(),
             })?;
+            let front = front_and_stamp(&*device).await;
             let added = device.install(std::path::Path::new(&path)).await?;
             self.forget_apps();
             let summary = match added.as_slice() {
@@ -47,6 +54,18 @@ impl Actor {
                     )
                 }
             };
+            let mut summary = summary;
+            if let Some((app, before)) = front
+                && device
+                    .updated_at(&app)
+                    .await
+                    .ok()
+                    .flatten()
+                    .is_some_and(|after| after != before)
+            {
+                summary.push_str(&self.after_replacement(&*device, &app).await);
+                s.set_last(None);
+            }
             let apps: Vec<&str> = added.iter().map(|a| a.0.as_str()).collect();
             return Ok(json!({"ok": true, "summary": summary, "apps": apps}));
         }
@@ -339,6 +358,43 @@ impl Actor {
         let ended = self.finish_recording(&*device, taping).await.ok()?;
         self.ended_by_release = Some(ended.clone());
         Some(ended)
+    }
+
+    /// Waits for the app in front that an install replaced, and says what became of it (decision D776): Android stops
+    /// a replaced app, and Android 17 starts it again behind an "Updating..." screen, where a touch is lost.
+    async fn after_replacement(&mut self, device: &dyn Device, app: &AppId) -> String {
+        let began = tokio::time::Instant::now();
+        let mut elsewhere = None;
+        let was = format!("; it was the app in front ({})", app.0);
+        while began.elapsed() < BACK_WITHIN {
+            match device.foreground().await.ok().flatten() {
+                Some(front) if front == *app => {
+                    elsewhere = None;
+                    if on_top(device, app).await {
+                        let (cfg, started) = self.observe(Config::action(), None);
+                        self.settle(cfg, started).await;
+                        return format!(
+                            "{was}: Android stopped it and started it again, without the extras or link it was opened with, and it is on screen again"
+                        );
+                    }
+                }
+                Some(front) if front.0 != UPDATE_SCREEN => {
+                    if elsewhere
+                        .get_or_insert_with(tokio::time::Instant::now)
+                        .elapsed()
+                        >= CLOSED_AFTER
+                    {
+                        return format!("{was}, and Android closed it: `launch` it to go on");
+                    }
+                }
+                _ => elsewhere = None,
+            }
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+        format!(
+            "{was} and was not back after {} s: `snapshot` shows the screen now",
+            BACK_WITHIN.as_secs()
+        )
     }
 
     /// A new file name under this device's folder in the daemon's `tmp`.
@@ -1457,6 +1513,26 @@ impl Actor {
         }
         built
     }
+}
+
+/// The app in front and the token that replacing it changes, where there is one; never the home app.
+async fn front_and_stamp(device: &dyn Device) -> Option<(AppId, String)> {
+    let app = device.foreground().await.ok()??;
+    if device.home_app().await.ok().flatten().as_ref() == Some(&app) {
+        return None;
+    }
+    let stamp = device.updated_at(&app).await.ok()??;
+    Some((app, stamp))
+}
+
+/// Whether the top application window is the app's: the "Updating..." screen can lie over it after it has focus.
+async fn on_top(device: &dyn Device, app: &AppId) -> bool {
+    device.tree().await.is_ok_and(|tree| {
+        tree.windows
+            .iter()
+            .find(|w| w.kind == "application" && w.package.is_some())
+            .is_some_and(|w| w.package.as_deref() == Some(app.0.as_str()))
+    })
 }
 
 /// The reply of an `unlabeled` screenshot of a screen with nothing to show: no capture, no file, no image.

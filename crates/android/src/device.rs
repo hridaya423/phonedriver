@@ -1445,6 +1445,18 @@ impl Device for AndroidDevice {
             })
     }
 
+    async fn updated_at(&self, app: &AppId) -> Result<Option<String>> {
+        package_name(app)?;
+        let out = self
+            .adb
+            .shell(
+                &self.serial,
+                &format!("dumpsys package {} | grep lastUpdateTime", app.0),
+            )
+            .await?;
+        Ok(dumped(&out.stdout_text(), "lastUpdateTime="))
+    }
+
     async fn app_build(&self, app: &AppId) -> Result<Option<String>> {
         package_name(app)?;
         let out = self
@@ -1828,8 +1840,12 @@ fn version(dump: &str) -> Option<String> {
 }
 
 fn first_install_time(dump: &str) -> Option<String> {
+    dumped(dump, "firstInstallTime=")
+}
+
+fn dumped(dump: &str, key: &str) -> Option<String> {
     dump.lines()
-        .find_map(|l| l.trim().strip_prefix("firstInstallTime="))
+        .find_map(|l| l.trim().strip_prefix(key))
         .map(|t| t.trim().to_string())
 }
 

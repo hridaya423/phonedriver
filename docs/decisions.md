@@ -8207,3 +8207,13 @@ A restarted app said so on both; a baseline of an app that was not running said 
 **Limits.** As D651: a field seen before the session opened, or only while no screen was read (a person typing during a takeover), does not count.
 
 **Proof.** `--test all requests::once_a_password_field_was_on_screen_request_paths_are_left_out_unless_asked`, red then green.
+
+## D776. An install over the app in front answers once the app is back (2026-12-02)
+
+**Observed** (API 37 emulator). `apps install` over the app in front answered `ok installed` after about 1 s while Android 17 had `com.android.wm.shell.packageupdate.PackageUpdateActivity` ("Updating...") on the screen; it started the app again about 1 s later, without the extras it was launched with, and the window of the update screen lay over it until about 2.5 s after `pm install` returned. The next `tap` failed in 2 of 3 runs.
+
+**Choice.** The daemon notes the app in front (never the home app) and its `updated_at` token (`lastUpdateTime` on Android; other devices have none). When the install changed that token, it waits until the app is in front with its window on top and the screen has settled, and the reply says Android stopped and started it, without the extras or link it was opened with. With another app or the home screen in front for 4 s the reply says the app closed; after 20 s it says it was not back. The session's last screen is dropped.
+
+**Limits.** The closed and not-back replies are proven on the fake only: the shared emulators are API 37, which starts the app again. An install over an app that is not in front is unchanged.
+
+**Proof.** `--test all daemon::an_install_over_the_app_in_front`, three tests, red then green. Live, API 37: the tap right after `apps install` reached the testbed (its event log) in 3 of 3 runs, 1 of 3 before.

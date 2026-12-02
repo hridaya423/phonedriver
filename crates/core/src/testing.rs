@@ -198,6 +198,8 @@ pub struct FakeDevice {
     follows: bool,
     installs: Mutex<Vec<AppId>>,
     installed_at: Mutex<Option<String>>,
+    replaces_front: Mutex<Option<Option<usize>>>,
+    updates: Mutex<u32>,
     app_build: Mutex<Option<String>>,
     builds_asked: Mutex<Vec<AppId>>,
     hardware_serial: Mutex<Option<String>>,
@@ -338,6 +340,8 @@ impl FakeDevice {
             follows: false,
             installs: Mutex::new(vec![AppId("com.example.installed".into())]),
             installed_at: Mutex::new(None),
+            replaces_front: Mutex::new(None),
+            updates: Mutex::new(0),
             app_build: Mutex::new(None),
             builds_asked: Mutex::new(Vec::new()),
             hardware_serial: Mutex::new(None),
@@ -616,6 +620,12 @@ impl FakeDevice {
     /// What `installed_at` answers for every app from now on.
     pub fn set_installed_at(&self, stamp: &str) {
         *lock(&self.installed_at) = Some(stamp.into());
+    }
+
+    /// Each install from now on replaces the app in front: it comes back only at the `returns`th `foreground()` call
+    /// after the install, with `com.android.systemui` in front until then, or with `None` the home app takes its place.
+    pub fn set_replaces_front(&self, returns: Option<usize>) {
+        *lock(&self.replaces_front) = Some(returns);
     }
 
     /// The apps whose build was asked for, in order.
@@ -1870,8 +1880,23 @@ impl Device for FakeDevice {
         Ok(lock(&self.home).clone())
     }
 
+    async fn updated_at(&self, _app: &AppId) -> Result<Option<String>> {
+        Ok(Some(lock(&self.updates).to_string()))
+    }
+
     async fn install(&self, path: &std::path::Path) -> Result<Vec<AppId>> {
         self.record(Call::Install(path.to_path_buf()))?;
+        let front = lock(&self.foreground).clone();
+        if let (Some(returns), Some(app)) = (*lock(&self.replaces_front), front) {
+            *lock(&self.updates) += 1;
+            match returns {
+                Some(reads) => {
+                    *lock(&self.foreground) = Some(AppId("com.android.systemui".into()));
+                    *lock(&self.slow_launch) = Some((reads, app));
+                }
+                None => *lock(&self.foreground) = lock(&self.home).clone(),
+            }
+        }
         Ok(lock(&self.installs).clone())
     }
 

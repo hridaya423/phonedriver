@@ -8353,3 +8353,11 @@ Seen, not fixed:
 - **Evidence** (win-pc): `cargo test --locked --no-fail-fast -p phonedriver -p phonedriver-core` 406, 1454 (69 ignored), 437, 7 passed, 0 failed; after the last wording change, the same filtered to `requests secret mcp lean`: 35, 185 (3 ignored), 13 passed; `clippy -p phonedriver -p phonedriver-core --all-targets -- -D warnings` clean. Break: the mask skipping `requests` fails the secrets property (`step 1 (requests): the reply holds the secret`).
 - **Not done**: no device run; the lines are formed in the daemon from the same log on every platform.
 
+## 2026-12-02: `hunt-android` round 3, fix 1: `apps install` over the app in front (D776)
+
+- **Reproduced** (win-pc, emulator-5562, Pixel_API_37_c, load 0.7 to 2.9): launch the testbed, `apps install` its own APK, `tap b3` at once. With the binary of 8d510da9: `error: no element matches "b3"` in 2 of 3. Probe with adb (emulator-5554): focus was `PackageUpdateActivity` from the install's return to about 1.1 s, its window left the list between 2.0 and 2.5 s.
+- **Test first**: the three `daemon::an_install_over_the_app_in_front*` tests failed with the old summary.
+- **Changed**: `Device::updated_at` (Android: `lastUpdateTime`; fake; forwarded by `stop` and `scope`); `Actor::after_replacement` in `daemon/actor/ops.rs`.
+- **Evidence**: `--test all daemon::` 360 passed; `-p phonedriver-android --lib` 194 passed. Live, new binary: 3 of 3 `tapped @e11 "b3"` with the testbed's `"ev":"tap","id":"b3"` each time; install took 3.1 to 3.3 s (0.9 to 1.0 s before).
+- **Not exercised**: the closed and not-back replies (no emulator below API 37 in the shared set); iOS has no `updated_at` and is unchanged.
+
