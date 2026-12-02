@@ -387,18 +387,16 @@ impl Actor {
                     .as_ref()
                     .and_then(|last| last.header.app.as_ref())
                     .is_some_and(|now| now.id == SPRINGBOARD);
-            // Observed on the iOS 26.5 Simulator: 6 of 6 taps that crashed the app replied before macOS had written
-            // the report, and the app was already out of `launchctl list` (decision D393).
-            if gone
-                && crash.is_none()
-                && device.running(&AppId(app.clone())).await.ok().flatten() == Some(false)
-            {
-                crash = Some(PROCESS_ENDED.into());
+            if gone && crash.is_none() {
+                self.why.went_home(app.clone(), sent);
+                // Observed on the iOS 26.5 Simulator: 6 of 6 taps that crashed the app replied before macOS had
+                // written the report, and the app was already out of `launchctl list` (decision D393).
+                if device.running(&AppId(app.clone())).await.ok().flatten() == Some(false) {
+                    crash = Some(PROCESS_ENDED.into());
+                }
             }
-            match crash {
-                Some(what) => result.crashed = Some(Crashed { app, what }),
-                None if gone => self.why.went_home(app, sent),
-                None => {}
+            if let Some(what) = crash {
+                result.crashed = Some(Crashed { app, what });
             }
             self.lap("crash_log", t);
         }

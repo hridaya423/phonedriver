@@ -7055,7 +7055,7 @@ Under load (4 busy loops on the guest, `nproc` 4, guest load 9 to 12 at the end 
 
 **Question.** `bisect` counts a crash as a failed build. A Simulator's crash is read from the report macOS writes (D356), which can come seconds later or, past about 25 for one app, never (D505). What does a run whose last step crashes the app say?
 
-**Choice.** When a step leaves SpringBoard in front, was not a press of home, no report is there yet and the app that was in front is out of `launchctl list`, the reply holds `crashed:` with that said. An app sent home keeps its process.
+**Choice.** When a step leaves SpringBoard in front, was not a press of home, no report is there yet and the app that was in front is out of `launchctl list`, the reply holds `crashed:` with that said, and `why` still waits for the report as D504 does and puts the exception in its place. An app sent home keeps its process.
 
 **Rejected.** Waiting for the report: it took about 24 s when measured and may not come.
 
