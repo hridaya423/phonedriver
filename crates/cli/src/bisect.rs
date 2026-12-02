@@ -178,6 +178,24 @@ pub struct Options<'a> {
     pub vars: &'a [(String, String)],
 }
 
+/// A step of the run that installs an app: replayed after the build being tried, it would put another build in its place.
+fn installs(steps: &str) -> Option<(usize, String)> {
+    steps
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .enumerate()
+        .find_map(|(i, line)| {
+            let step: Value = serde_json::from_str(line).ok()?;
+            let action = &step["params"];
+            (step["method"] == "app" && action["action"] == "install").then(|| {
+                (
+                    i + 1,
+                    action["path"].as_str().unwrap_or_default().to_string(),
+                )
+            })
+        })
+}
+
 /// Finds the first of the builds, oldest first, that the saved run fails on. The first must pass and the last fail.
 pub async fn run(
     client: &mut Client,
@@ -186,6 +204,14 @@ pub async fn run(
     o: Options<'_>,
     json: bool,
 ) -> Result<String, Failure> {
+    if let Ok(steps) = std::fs::read_to_string(o.file)
+        && let Some((n, path)) = installs(&steps)
+    {
+        return Err(local(format!(
+            "step {n} of {} installs {path}, which would put it in place of the build being tried: delete that line, bisect installs each build itself",
+            o.file.display()
+        )));
+    }
     let names: Vec<String> = match (o.build, o.builds.is_empty(), o.revs.is_empty()) {
         (None, false, true) => o.builds.to_vec(),
         (Some(_), true, false) => revisions(o.revs)?,
@@ -300,6 +326,17 @@ mod tests {
         ] {
             assert!(revision(bad).is_err(), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn a_run_that_installs_an_app_itself_is_named_by_its_step() {
+        let steps = r#"{"method":"act","params":{"action":{"kind":"launch"}}}
+{"method":"app","params":{"action":"install","path":"old.apk"}}"#;
+        assert_eq!(installs(steps), Some((2, "old.apk".into())));
+        assert_eq!(
+            installs(r#"{"method":"app","params":{"action":"stop","app":"x"}}"#),
+            None
+        );
     }
 
     #[test]

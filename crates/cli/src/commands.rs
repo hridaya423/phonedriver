@@ -139,7 +139,7 @@ const UNUSED_GLOBALS: &[(&str, &[&str])] = &[
     ("snapshot", &["expect_change"]),
     ("wait", &["no_settle"]),
     ("check", &["no_settle", "timeout", "expect_change"]),
-    ("assert", &["no_settle", "timeout", "expect_change"]),
+    ("assert", &["no_settle", "expect_change"]),
     ("bisect", &["no_settle", "timeout", "expect_change"]),
     ("screenshot", &["no_settle", "timeout", "expect_change"]),
     ("apps", &["no_settle", "timeout", "expect_change"]),

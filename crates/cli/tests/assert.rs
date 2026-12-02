@@ -564,6 +564,11 @@ async fn a_saved_run_holds_the_screen_to_its_assertions_and_a_failed_one_exits_6
     let (code, out, err) = r.cli(&socket, &["assert", "text", "Cart"]).await;
     assert_eq!(code, Some(0), "{out}{err}");
     assert_eq!(out.trim(), "asserted \"Cart\" is on the screen");
+    let (code, out, err) = r
+        .cli(&socket, &["assert", "text", "Gone", "--timeout", "0"])
+        .await;
+    assert_eq!(code, Some(6), "{out}{err}");
+    assert!(err.contains("\"Gone\" is not on the screen"), "{err}");
     let (code, ..) = r
         .cli(&socket, &["assert", "value", "Total", "€24.99"])
         .await;
