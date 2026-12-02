@@ -458,6 +458,12 @@ pub async fn ios(home: &Path, only: Option<&str>, scope: &Scope) -> Vec<Check> {
             Vec::new()
         }
     };
+    checks.extend(xctest_logs(
+        home,
+        sims.iter().map(|s| s.udid.clone()).collect(),
+        only,
+        scope,
+    ));
     let (probed, left): (Vec<_>, Vec<_>) = sims
         .iter()
         .partition(|s| scope.verdict(&format!("sim:{}", s.udid)) == Verdict::Probe);
@@ -501,6 +507,48 @@ pub async fn ios(home: &Path, only: Option<&str>, scope: &Scope) -> Vec<Check> {
         scope,
     ));
     checks
+}
+
+fn xctest_log_check(udid: &str, state: phonedriver_ios::device::XctestLog) -> Option<Check> {
+    use phonedriver_ios::device::XctestLog;
+    match state {
+        XctestLog::Kept => None,
+        XctestLog::OffByUs => Some(Check::ok(
+            "xctest log",
+            format!(
+                "off on sim:{udid}: phonedriver turns XCTest's log off while it uses the Simulator, so XCTest writes no field value into it (D633); releasing the device or `phonedriver daemon stop` puts it back"
+            ),
+        )),
+        XctestLog::OffByOther => Some(Check::bad(
+            Status::Warn,
+            "xctest log",
+            format!(
+                "off on sim:{udid}, and not by this phonedriver home, so XCTest keeps no log there"
+            ),
+            format!(
+                "`xcrun simctl spawn {udid} log config --subsystem com.apple.dt.xctest --reset` puts it back."
+            ),
+        )),
+    }
+}
+
+/// Read before the probes below, which use the runner and so turn the log off themselves.
+fn xctest_logs(home: &Path, listed: Vec<String>, only: Option<&str>, scope: &Scope) -> Vec<Check> {
+    let mut udids = listed;
+    udids.extend(
+        phonedriver_ios::device::marked(home)
+            .into_iter()
+            .filter(|u| {
+                let id = format!("sim:{u}");
+                wants(only, &id) && !scope.is_hidden(&id)
+            }),
+    );
+    udids.sort();
+    udids.dedup();
+    udids
+        .iter()
+        .filter_map(|u| xctest_log_check(u, phonedriver_ios::device::xctest_log(u, home)))
+        .collect()
 }
 
 async fn xcode_check() -> Option<Check> {
@@ -1495,6 +1543,23 @@ pub fn ios_setup(home: &Path, download_ddi: bool, ddi: Option<&Path>) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_simulator_whose_xctest_log_is_off_says_so_and_why() {
+        use phonedriver_ios::device::XctestLog;
+        assert!(xctest_log_check("U", XctestLog::Kept).is_none());
+        let ours = xctest_log_check("U", XctestLog::OffByUs).unwrap();
+        assert_eq!(ours.status, Status::Ok);
+        assert!(ours.detail.contains("sim:U") && ours.detail.contains("phonedriver daemon stop"));
+        let theirs = xctest_log_check("U", XctestLog::OffByOther).unwrap();
+        assert_eq!(theirs.status, Status::Warn);
+        assert!(theirs.detail.contains("sim:U"));
+        assert!(
+            theirs.fix.unwrap().contains(
+                "xcrun simctl spawn U log config --subsystem com.apple.dt.xctest --reset"
+            )
+        );
+    }
+
     #[test]
     fn no_name_a_person_gave_a_device_is_printed_since_the_output_is_pasted_into_issues() {
         let sim = phonedriver_ios::simulator::Simulator {

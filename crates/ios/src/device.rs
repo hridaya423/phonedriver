@@ -2398,12 +2398,13 @@ fn log_is_off(file: &Path) -> bool {
 /// Kept in phonedriver's home while XCTest's log is off by its doing, so a daemon that was killed leaves the next one
 /// to put it back.
 fn log_mark(home: &Path, udid: &str) -> PathBuf {
-    home.join(format!("xctest-log-off-{udid}"))
+    home.join(format!("{LOG_MARK}{udid}"))
 }
 
+const LOG_MARK: &str = "xctest-log-off-";
+
 async fn keep_xctest_quiet(udid: &str, home: &Path) {
-    let file = in_preferences(udid, &format!("Logging/Subsystems/{XCTEST_LOG}.plist"));
-    if file.is_some_and(|f| log_is_off(&f)) {
+    if log_setting(udid).is_some_and(|f| log_is_off(&f)) {
         return;
     }
     if let Err(e) = std::fs::write(log_mark(home, udid), "") {
@@ -2416,6 +2417,104 @@ async fn keep_xctest_quiet(udid: &str, home: &Path) {
     }
 }
 
+/// How XCTest's log stands on a Simulator.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum XctestLog {
+    Kept,
+    /// Off, and the home holds the mark that says it turned it off.
+    OffByUs,
+    OffByOther,
+}
+
+pub fn xctest_log(udid: &str, home: &Path) -> XctestLog {
+    if !log_setting(udid).is_some_and(|f| log_is_off(&f)) {
+        XctestLog::Kept
+    } else if log_mark(home, udid).exists() {
+        XctestLog::OffByUs
+    } else {
+        XctestLog::OffByOther
+    }
+}
+
+fn log_setting(udid: &str) -> Option<PathBuf> {
+    in_preferences(udid, &format!("Logging/Subsystems/{XCTEST_LOG}.plist"))
+}
+
+/// The Simulators whose XCTest log `home` turned off and has not seen come back.
+pub fn marked(home: &Path) -> Vec<String> {
+    let mut udids: Vec<String> = std::fs::read_dir(home)
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| {
+            let name = entry.ok()?.file_name().into_string().ok()?;
+            name.strip_prefix(LOG_MARK).map(str::to_string)
+        })
+        .collect();
+    udids.sort();
+    udids
+}
+
+/// Whether the setting file holds what `log config --mode level:off` writes and nothing more, so removing it is what
+/// `--reset` would do.
+fn only_ours(file: &Path) -> bool {
+    let Ok(value) = plist::Value::from_file(file) else {
+        return false;
+    };
+    let sole = |v: &plist::Value, key: &str| -> Option<plist::Value> {
+        let d = v.as_dictionary()?;
+        (d.len() == 1).then(|| d.get(key).cloned())?
+    };
+    sole(&value, "DEFAULT-OPTIONS")
+        .and_then(|options| sole(&options, "Level"))
+        .and_then(|level| level.into_dictionary())
+        .is_some_and(|level| {
+            level.iter().all(|(k, v)| {
+                matches!(k.as_str(), "Enable" | "Persist") && v.as_string() == Some("off")
+            })
+        })
+}
+
+/// Puts XCTest's log back where `home` turned it off and nothing is left to: a daemon that was killed releases
+/// nothing. Called while no call is being served, and every read through a runner turns the log off again first. A
+/// shut-down Simulator cannot be asked, so its setting file is removed.
+pub async fn put_back_xctest_logs(home: &Path) {
+    for udid in marked(home) {
+        let down = crate::simulator::shut_down(&udid).await;
+        let Some(file) = log_setting(&udid) else {
+            continue;
+        };
+        let back = if !log_is_off(&file) {
+            true
+        } else if down {
+            only_ours(&file) && std::fs::remove_file(&file).is_ok()
+        } else {
+            crate::runner::idle(&udid, home).await
+                && simctl(&xctest_log_command(&udid, false)).await.is_ok()
+        };
+        if back {
+            let _ = std::fs::remove_file(log_mark(home, &udid));
+        } else {
+            eprintln!("{udid}: XCTest's log is still off; `phonedriver daemon stop` tries again");
+        }
+    }
+}
+
+fn reset_then_forget<S: AsRef<std::ffi::OsStr>>(
+    program: &str,
+    args: &[S],
+    mark: &Path,
+) -> std::io::Result<std::process::Child> {
+    std::process::Command::new("/bin/sh")
+        .args(["-c", r#"mark=$1; shift; "$@" && rm -f "$mark""#, "sh"])
+        .arg(mark)
+        .arg(program)
+        .args(args)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+}
+
 /// Runs as the device is dropped, so it does not wait for `simctl`.
 fn restore_xctest_log(udid: &str, home: &Path) {
     let mark = log_mark(home, udid);
@@ -2426,14 +2525,8 @@ fn restore_xctest_log(udid: &str, home: &Path) {
         crate::simulator::fork_set().as_deref(),
         &xctest_log_command(udid, false),
     );
-    let reset = std::process::Command::new("xcrun")
-        .args(args)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn();
-    if reset.is_ok() {
-        let _ = std::fs::remove_file(mark);
+    if let Err(e) = reset_then_forget("xcrun", &args, &mark) {
+        eprintln!("{udid}: XCTest's log was not put back: {e}");
     }
 }
 
@@ -2905,6 +2998,61 @@ mod tests {
             top.insert("DEFAULT-OPTIONS".into(), plist::Value::Dictionary(options));
             plist::Value::Dictionary(top).to_file_binary(&file).unwrap();
             assert_eq!(log_is_off(&file), off, "{enable}");
+        }
+    }
+
+    #[test]
+    fn the_marks_a_home_holds_name_the_simulators_it_turned_the_log_off_on() {
+        let home = tempfile::tempdir().unwrap();
+        assert!(marked(home.path()).is_empty());
+        std::fs::write(log_mark(home.path(), "AB-12"), "").unwrap();
+        std::fs::write(home.path().join("daemon.log"), "").unwrap();
+        assert_eq!(marked(home.path()), ["AB-12"]);
+    }
+
+    /// `log config --mode level:off` writes `Enable` and `Persist`, and `--reset` removes the file (iOS 26.5).
+    #[test]
+    fn a_shut_down_simulator_s_setting_is_removed_only_when_it_holds_nothing_else() {
+        let home = tempfile::tempdir().unwrap();
+        let file = home.path().join("com.apple.dt.xctest.plist");
+        let ours = r#"<plist version="1.0"><dict><key>DEFAULT-OPTIONS</key><dict><key>Level</key>
+            <dict><key>Enable</key><string>off</string><key>Persist</key><string>off</string></dict>
+            </dict></dict></plist>"#;
+        std::fs::write(&file, ours).unwrap();
+        assert!(only_ours(&file));
+        let more = ours.replace("</dict></plist>", "<key>Theirs</key><true/></dict></plist>");
+        std::fs::write(&file, more).unwrap();
+        assert!(!only_ours(&file));
+        std::fs::write(
+            &file,
+            ours.replace("<string>off</string><key>", "<string>debug</string><key>"),
+        )
+        .unwrap();
+        assert!(!only_ours(&file));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn a_mark_whose_simulator_logs_again_is_forgotten() {
+        let home = tempfile::tempdir().unwrap();
+        let mark = log_mark(home.path(), "00000000-0000-0000-0000-000000000000");
+        std::fs::write(&mark, "").unwrap();
+        put_back_xctest_logs(home.path()).await;
+        assert!(!mark.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_mark_goes_only_when_simctl_put_the_log_back() {
+        let home = tempfile::tempdir().unwrap();
+        for (program, kept) in [("false", true), ("true", false)] {
+            let mark = log_mark(home.path(), "U");
+            std::fs::write(&mark, "").unwrap();
+            reset_then_forget::<&str>(program, &[], &mark)
+                .unwrap()
+                .wait()
+                .unwrap();
+            assert_eq!(mark.exists(), kept, "{program}");
         }
     }
 
