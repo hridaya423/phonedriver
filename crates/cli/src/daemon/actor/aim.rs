@@ -6,6 +6,9 @@ use phonedriver_core::taken::{self, Aimed, Front, Took};
 use super::act::{SIMULATOR_CRASH_LOOK_EVERY, SIMULATOR_CRASH_LOOKS};
 use super::*;
 
+const SWITCH_LOOKS: u32 = 15;
+const SWITCH_LOOK_EVERY: Duration = Duration::from_millis(200);
+
 /// The newest tree read, and how many window events had been heard when the read began: an event heard since means
 /// this read may be out of date.
 pub(super) struct Seen {
@@ -280,6 +283,37 @@ impl Actor {
             "{} is over the screen",
             self.over_words(kind, cover.package.as_deref())
         ))
+    }
+
+    /// The error of a call whose touch the device could not put in: when another app or a call has the screen by
+    /// then, that is what the call ends as. Android rejects the rest of a drag whose app left the screen under it,
+    /// before the app that took it is listed (up to 2 s later on the Honor X8).
+    pub(super) async fn or_took(&mut self, failed: Error) -> Error {
+        if !matches!(failed, Error::Transport { .. }) || self.aimed_sent == 0 {
+            return failed;
+        }
+        let Some(want) = self.aimed.clone() else {
+            return failed;
+        };
+        let Ok(device) = self.device() else {
+            return failed;
+        };
+        for look in 0..SWITCH_LOOKS {
+            if look > 0 {
+                tokio::time::sleep(SWITCH_LOOK_EVERY).await;
+            }
+            let Ok(tree) = device.tree().await else {
+                break;
+            };
+            let front = taken::front(&tree, self.screen_size());
+            if front.call && !want.call {
+                return self.took(Took::Call, front.package.as_deref());
+            }
+            if front.package.is_some() && want.package.is_some() && front.package != want.package {
+                return self.took(Took::App, front.package.as_deref());
+            }
+        }
+        failed
     }
 
     pub(super) fn took(&self, kind: Took, package: Option<&str>) -> Error {
