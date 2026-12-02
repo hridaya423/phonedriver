@@ -7204,3 +7204,11 @@ Builds: `v4/iphone5` with `v0.2.0` eccd9e24 and `v4/hunt-ios` 541e9a13 (D357 str
   - aim.rs held the `front_seen` guard across the springboard crash check's `.await` (not `Send`); hunt-ios's scoped-lock fix cherry-picked as 9e7c0583.
   - iphone5's D372 and hunt-ios's D523 both added a "may have acted" hint for a lost daemon, so a read said it too and `client::tests::a_daemon_lost_during_an_action_says_it_may_have_run_and_during_a_read_does_not` failed on both machines. Now one wording (D372's), added only for calls that are not reads.
 - `farm-test.sh a12` on win-pc and the Mac mini: every target green except that client test (win: 300 passed 1 failed, then 1175, 146, 17, 343, 7, 26, 33 passed; mini: 306/1, then 1198, 282, 6); clippy `-D warnings` clean on both; no merge markers; fmt clean. After the fix, on the mini: `cargo test -p phonedriver --lib client::` 10 passed, clippy clean. `node --test` packaging 20 of 20; plugin SKILL.md equals the root one.
+
+## 2026-12-02: `guard3`, D362 gate and D517
+
+- **D362 gate** (accepted by the orchestrator, merged at ae073835): counts and the two limits in D362's recount. Found and fixed on the way: a probe's tree was noted with the current window-event count; a call on the lock screen was called `another app`; `wait` did not say what took the screen; `snapshot` said nothing of a window over the app.
+- **D517** (92fe92b1): red 3 of 3 with the retry off, green: `cargo test --locked -p phonedriver --test all -- aimed::` on win-pc `test result: ok. 20 passed`.
+- **D517 live** (emulator-5570, testbed APK sha d9c6fafb… equal at start and end): race sweep 27 runs per build (before: 2 sent, 1 never reached the app; after: 1 sent and logged by the app, 3 refused by the agent, 0 reached the call); `phases.aim` median 0.1 ms over 32 taps; saved 4-step path with the timer card: `replay` 10/10 and `expose` 10/10 refused at step 1, 0 tab changes, steps 2 to 4 alone 3/3 each. Screenshot of the card over the tab row looked at.
+- **Not met**: a harmless window causing one retry and a landing was not reproduced live (about 70 timed taps).
+- **Farm**: emulator-5570 dropped off adb once during a volume-key probe (restarted with `pdv2 emu restart`); win-pc's sshd reset new connections for several minutes around 04:28 UTC.
