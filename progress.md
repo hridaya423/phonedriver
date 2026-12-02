@@ -7709,3 +7709,7 @@ step 3 tap "Load total": 2 regions of the screen differ (0.9% of it)
 ```
 
 **Not met on the emulator: the 150 ms slowdown.** The step settled in 444, 645 and 432 ms on the old build and 753, 493 and 628 ms on the new, under loads of 12 to 15. An earlier sitting at a guest load of 2.6 to 2.8 gave 1,082 and 2,460 ms (old) against 604 and 1,714 ms (new), and with phonedriver stopped one tap of the old build took up to 86 ms on the UI thread and 309 ms to the finished frame (new: 159 and 367 ms). It is caught on the iOS Simulator.
+
+**Whole runs on the final tree** (2ea61288, v0.2.0 at ba4767c2 merged). win-pc `-p phonedriver -p phonedriver-core -p phonedriver-android -p phonedriver-video`: 2,389 passed, 0 failed, 100 ignored; clippy `--workspace --all-targets -D warnings` clean. Mac mini, same plus `-p phonedriver-ios`, after `cargo clean -p` of the five crates: 2,753 passed, 0 failed, 145 ignored; clippy clean. `cargo fmt --all --check` clean. `breaks.py B1-replies-are-not-masked` on win-pc failed the secrets property (exit 101); its first try ran out of memory while compiling and was not counted.
+
+**Left on the machines.** Simulator `pd-v2-sight3`, the Mac mini tree and the win-pc tree and builds deleted. The testbed installed on a win-pc emulator is whichever build ran last.

@@ -109,6 +109,8 @@ git diff --stat 4810ba8 -- crates/cli/src/daemon/secrets.rs crates/cli/src/daemo
 
 Empty output means the check still describes the code. Otherwise read the diff for: a new method or action that takes secret text (add it to `secrets::carried` and to `Step` in the test); a new place the daemon writes (a file, a log line, a new process: F5 was one, and such a place must mask with `Secrets::masked` itself); a reply that leaves by another door than `Daemon::call`; a new string field whose content must not be masked (as `data_b64` is skipped); a change to when plain text is refused. Run the check. When it passes and you have confirmed the generators still reach the changed code, move the sync commit to the new hash. Do not move it only because the test passes: a new secret-carrying call the generators never send passes too.
 
+2026-12-02, `sight3` (D605, D607 to D614): `act` takes `drawn` and answers `drawn_ms`, a number; the new `memory` method answers a number and an app id; the `install` reply gains `apps`, ids read from the file; a Simulator crash's words are a signal name from its log, no text a caller gave. All leave through `Daemon::call`. `diff-builds` writes `report.html` and `report.json` from the CLI: their screen words come from `snapshot` replies, masked there, and each step and difference passes `mask` again; the pictures are the screens (D613). The property does not generate a `diff-builds` run. `--test all secret_property::` passed in the whole runs on win-pc and the Mac mini; break B1 on win-pc failed it (`step 0 (type): the reply holds the secret Ty0mW4zR8nB3c`). The sync commit is not moved.
+
 ## Run
 
 ```
