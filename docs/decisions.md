@@ -7323,7 +7323,7 @@ The 3:1 rule is replaced by D592.
 
 ## D591. A recipe may only drive the screen, and `pull` takes only text from the address named (2026-12-02)
 
-**Choice.** Every recipe, built in or pulled, is checked when it is read: methods `act`, `wait`, `check` and `shot`; no secret step (a stranger's file could name a variable that holds your password and type it into its own page); no `device`, `on` or standing orders. `recipe pull` accepts https, ssh, `git@` and `file` addresses (`ext::` runs a command), clones one commit with `GIT_ALLOW_PROTOCOL` set and no prompt, refuses a set holding anything but `.steps`, `.md`, `.txt` and a licence, or any file over 256 KB, and keeps nothing it refused. Nothing is fetched at any other time (D9).
+**Choice.** Every recipe, built in or pulled, is checked when it is read: methods `act`, `wait`, `check` and `shot`; no secret step (a stranger's file could name a variable that holds your password and type it into its own page); no `device` or standing orders; no `launch` that grants permissions (D750); no `shot` name that is not one (D751). A step's `on` is allowed (D748). `recipe pull` accepts https, ssh, `git@` and `file` addresses (`ext::` runs a command), clones one commit with `GIT_ALLOW_PROTOCOL` set and no prompt, refuses a set holding anything but `.steps`, `.md`, `.txt` and a licence, or any file over 256 KB, and keeps nothing it refused. Nothing is fetched at any other time (D9).
 
 **Limits.** A recipe's taps are not read for meaning: one can open an address or press a button that buys or deletes. The reply of `pull` says to read it first.
 
@@ -7934,9 +7934,9 @@ The same emulator freshly restarted read far fewer: three runs of the 25-frame s
 
 **Found, from the code.** The iOS device reads no touches of its own (`Device::touches` is not implemented there) and no frame counters (`Device::perf` is not either). It does have a request log after `launch --net`, pixel changes, and crash reports, which macOS writes up to 40 s late (D603).
 
-**Choice.** `ghost` on a device with no touches of its own is refused with what it needs. A teaching driven from the live page's takeover (D231) could carry the watcher, but it would judge no jank and would close most windows before a crash report exists, so it was not built.
+**Choice.** `ghost` on a device with no touches of its own is refused with what it needs, under its own name (it read `teach is not supported on this device: ghost ...`, seen on an iOS 26.5 Simulator in round 15). A teaching driven from the live page's takeover (D231) could carry the watcher, but it would judge no jank and would close most windows before a crash report exists, so it was not built.
 
-**Not proven.** No Simulator was run for this: the refusal is tested against a fake with no touches.
+**Proven.** The refusal was read on an iOS 26.5 Simulator (2026-12-02), and is tested against a fake with no touches.
 
 ## D654. A touch carries the moment it arrived (2026-12-02)
 
@@ -8087,3 +8087,56 @@ The emulator's rule (D448) would have flagged none of the 20: the phone draws 51
 **Choice.** Android lists its capabilities one by one, and a test pins the list by name. A flag added to `Capabilities` is off on Android until someone adds it there and to the test, as both iOS device types already do.
 
 **Evidence.** The pinning test failed on `Capabilities::all()` with `FIELD_SET` in the list. Live on an API 37 emulator on a Windows PC: `ok typed into @e9 · verified`, the testbed logged `"field":"password","len":14`, the reply, the files under the daemon's home and the device log held the secret 0 times, and a plain `type` into that field was refused with the password-field error.
+
+## D747. An attached iPhone is asked nothing a call is not about (2026-12-02, amends D696)
+
+**Found.** D696 made a listing ask only the devices the call is about, and physical iPhones never took it up: `--device sim:... devices`, a name nothing has, a device list that hides the phone and `boot` each described an attached iPhone, over lockdown and its CoreDevice tunnel. Seen on a MacBook with an iPhone attached, where `beam` with an unknown name listed it.
+
+**Choice.** `PhysicalSource` answers `list_asking` and `list_for`: a phone the call is not about is listed by its id alone, with no model, system or capability read from it, and one a device list refuses is left out unasked.
+
+**Proof.** `daemon::ios::tests::a_request_about_another_device_asks_an_attached_iphone_nothing`, red (`DeviceGone` for a phone that is not there) then green. No physical iPhone was used.
+
+## D748. A saved step's screen is not a device (2026-12-02, amends D591)
+
+**Found.** A flow made with `save`, committed to a repository and pulled, was refused with `names a device: a recipe runs on the one you give it`. D591 refused the key `on`, which is not a device: `save` writes it on a tap or typed text as the screen the step was saved on (D128), and a replay only refuses on it.
+
+**Choice.** A recipe keeps `on`. `device` is refused as before.
+
+**Proof.** `recipe::tests::a_recipe_may_only_drive_the_screen_and_holds_no_secret`, red then green; a saved flow pulled and run on an iOS 26.5 Simulator.
+
+## D749. A step that held a secret outside typed text is left to a person (2026-12-02, amends D16)
+
+**Found.** With a `--secret` given, `open putb://tab/taps?token=<it>` was saved as `token=•••`. `replay` answered `replayed 3 steps` and the testbed app received the address with the three dots in it. No file held the secret.
+
+**Choice.** In the steps `journal`, `teach` and `why` hand out, a step whose parameters held a secret other than as a secret field is replaced by a manual step that names it and says to do it again. A replay stops there, as at any manual step.
+
+**Rejected.** Asking for the value as a `{{blank}}`: only typed text has a variable the command line names, and a link built from it would need its own escaping.
+
+**Proof.** `replay::a_step_that_carried_a_secret_outside_what_was_typed_is_left_to_a_person`, red then green; live on an iOS 26.5 Simulator.
+
+## D750. A recipe grants no permission (2026-12-02, amends D591)
+
+**Found.** A pulled recipe whose `launch` named `"grant":["photos","location","microphone"]` ran, answered `restarted Testbed (granted photos, location, microphone)`, and the Simulator's permission database held the grants. D591 refuses `setting` and `app` steps for this reason.
+
+**Choice.** A `launch` that grants anything is refused when the recipe is read.
+
+**Proof.** The same unit test as D748, red then green; the same repository refused live.
+
+## D751. A shot's name is checked where its picture is written (2026-12-02, amends D471)
+
+**Found, from the code.** `phonedriver shot` takes only letters, digits, `-`, `_` and `.`, and `store-shots` wrote the name a steps file held as it was, so `../` or a full path in a file from someone else put the picture anywhere this user may write.
+
+**Choice.** One rule (`storeshots::is_shot_name`) is held by `shot`, by `store-shots` before it writes, and by a recipe when it is read.
+
+**Proof.** `replay::store_shots_writes_no_picture_outside_the_folder_it_was_given`, red then green.
+
+## D752. A Simulator helper that died is started again before the next request (2026-12-02, amends D247)
+
+**Observed** (iPhone 17 Pro Simulator, iOS 26.5): with `simio`'s touch process killed under a running daemon, every later `tap` and `screenshot` answered `connection error: simio: Broken pipe`, also after a `launch`, until the daemon stopped, and `doctor` advised shutting the Simulator down, which starts its apps over.
+
+**Choice.** A helper that has exited is started again before a request is written to it. A request it dies under still fails: it may have reached the screen.
+
+**Proof.** `simio::tests::a_helper_that_died_is_started_again_before_the_next_request`, red then green; live with the helper killed.
+
+**Limits.** Why the helper would die by itself was not seen; it was killed.
+

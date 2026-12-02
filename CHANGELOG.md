@@ -4,6 +4,13 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 ## Unreleased
 
+- **A Simulator survives its touch helper dying** (D752): after the `simio` process was gone, every tap and screenshot answered `simio: Broken pipe` until the daemon stopped. It is started again.
+- **A pulled recipe can no longer grant an app permissions** (D750): a `launch` step with `grant` ran, and gave photos, location and microphone on a Simulator. It is refused when the recipe is read.
+- **A flow made with `save` can be pulled as a recipe** (D748): it was refused as one that `names a device`, for the screen each tap was saved on.
+- **`store-shots` writes no picture outside its folder** (D751): a `shot` name with `../` or a full path in a steps file was taken as it stood.
+- **A saved step that held a secret in a link or a command is left to a person** (D749): it was saved masked, and `replay` sent the three dots and answered that the step passed. It is now a manual step, where a replay stops.
+- **An attached iPhone is asked nothing by a command about another device** (D747): `--device <simulator> devices`, an unknown name or `boot` still read from it.
+- **`ghost` is refused under its own name** on a Simulator and an iPhone, where it said `teach is not supported`.
 - **A connection adb drops for a moment no longer ends a replay by itself** (D697): the replay action once stopped on `adb refused ... device offline`. A call now waits up to 10 s for the device to come back, and a step that only reads, or a `launch --restart`, is run once more; a tap or typed text is never repeated. The action now keeps `adb devices -l`, adb's server log and the emulator's log when a run fails; it kept none of them that time.
 - **`--device` asks no other device anything** (D696): `phonedriver --device X devices`, a command with a name nothing has, and a device list's allow list still read from every connected emulator, so one wedged emulator held them all. A device that answers nothing is now listed as `not answering`, with why, and the AVD name read is kept and bounded.
 - **A reply to `check`, `assert` or `wait` in a batch no longer says `not settled after 0ms`** (D698): nothing had acted, so there was nothing to settle. The header is `ok 1 step`.
