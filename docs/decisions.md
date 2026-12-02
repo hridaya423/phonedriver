@@ -8088,6 +8088,20 @@ The emulator's rule (D448) would have flagged none of the 20: the phone draws 51
 
 **Evidence.** The pinning test failed on `Capabilities::all()` with `FIELD_SET` in the list. Live on an API 37 emulator on a Windows PC: `ok typed into @e9 · verified`, the testbed logged `"field":"password","len":14`, the reply, the files under the daemon's home and the device log held the secret 0 times, and a plain `type` into that field was refused with the password-field error.
 
+## D757. The no-install tier stamps its HID reports in the device's ticks (2026-12-02, amends D144)
+
+**Question.** idevice stamps the keyboard's and the touchscreen's reports with the wall clock in nanoseconds, and the tier sent keys 25 ms apart because 10 ms dropped the character after a Shift (spike I1). What unit does the device read?
+
+**Choice.** Mach ticks of 24 MHz, counted from when the device was connected, in the 48 bits a report holds (`crates/ios/src/hid.rs`). Touch reports pass the stamp to `send_multitouch`; the keyboard's report is built here and sent to the surface that appeared when the keyboard was made, since idevice keeps that id to itself. Keys go 12 ms apart. Buttons go through Indigo, carry no stamp, and keep their 25 ms.
+
+**Why.** DIYgod/pinky (Apache-2.0, `docs/notes/ios.md`, iPhone 13 mini, iOS 27): with nanoseconds every interval looked 41.7 times longer, a 12 ms key press opened the press-and-hold accent menu and swallowed the rest of the text; stamping in ticks fixed it.
+
+**Rejected.** A change to the idevice fork for a stamp on the keyboard report: a push for 20 lines that the public `send_report` already allows.
+
+**Evidence.** `cargo test --locked -p phonedriver-ios --lib -- hid:: the_keyboard_just_made` on the Mac mini: a second is 24,000,000 ticks, the report holds the pressed usages and the stamp where idevice puts them, and the new keyboard's surface is the one not listed before.
+
+**Limits.** Not yet run on a device.
+
 ## D758. A Mac decodes the iOS display stream with VideoToolbox (2026-12-02, amends D3)
 
 **Observed.** On the capture of an iPad's display stream that the tests keep (`crates/video/tests/fixtures/ipad_testbed_h264.rtp`, High profile, level 5.2), `openh264` gave pictures that differ from ffmpeg 8's from the third picture on, and the differences stayed until the capture ended: the spinning arrows on the testbed's busy screen came out broken into specks. Spike I3 had checked that `openh264` decodes the stream, not that the pictures are right. VideoToolbox gives ffmpeg's pictures on all 95, byte for byte. On the Android agent's stream (Constrained Baseline) `openh264` and VideoToolbox give the same pictures.

@@ -7,9 +7,8 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use futures::TryStreamExt;
-use idevice::core_device::KeyboardUsage;
 use idevice::core_device::{
-    AppListEntry, AppServiceClient, ButtonState, CallInfoBlob, DisplayServiceClient,
+    AppListEntry, AppServiceClient, ButtonState, CallInfoBlob, DisplayServiceClient, HidSurface,
     IndigoHidClient, MainKeyboardService, ReportBlock, RtpPacket, UniversalHidServiceClient,
     build_frame_ack, build_keyframe_request, build_liveness, build_rctl, build_screen_audio_offer,
     build_screen_video_offer, build_start_audio_parameters, build_start_video_parameters, is_rtcp,
@@ -32,6 +31,7 @@ use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
 use crate::display::{self, Display, DisplayInfo};
+use crate::hid;
 use crate::pasteboard::{self, Held, Pasteboard};
 use crate::rax;
 use crate::touch::{self, MOD_GUI, MOD_SHIFT, USAGE_V};
@@ -48,6 +48,8 @@ const RCTL_INTERVAL: Duration = Duration::from_millis(50);
 const EVENT_BACKLOG: usize = 16;
 const DATAGRAM_QUEUE: usize = 512;
 const KEY_HOLD: Duration = Duration::from_millis(25);
+/// Between the keyboard's reports, which are stamped in the device's own ticks (decision D757).
+const KEY_STEP: Duration = Duration::from_millis(12);
 const HID_USAGE_PAGE_CONSUMER: u64 = 0x0C;
 /// What a read of the element tree may take before it returns what it has: DIYgod/pinky's limits, set after walks
 /// of 0.2 to 0.3 s on a cable and 1.7 to 2.3 s over Wi-Fi, where each element is a round trip.
@@ -111,7 +113,8 @@ fn button_usage(b: Button) -> Result<u64> {
 }
 
 struct Keyboard {
-    service: Option<MainKeyboardService>,
+    /// The virtual keyboard while it is attached, and the surface its reports go to.
+    service: Option<(MainKeyboardService, u64)>,
 }
 
 /// The display as it was last read, and when.
@@ -337,6 +340,8 @@ pub struct CoreDevice {
     reader: Arc<Mutex<Reader>>,
     tree_within: Duration,
     shown: std::sync::Mutex<Shown>,
+    /// The origin of every HID report's timestamp.
+    started: Instant,
     turn: Arc<AtomicU8>,
     display_info: Mutex<DisplayInfo<Socket>>,
     store: Arc<FrameStore>,
@@ -590,6 +595,7 @@ impl CoreDevice {
                 Link::Usb { .. } => TREE_WITHIN_CABLE,
                 Link::Network { .. } => TREE_WITHIN_WIFI,
             },
+            started: Instant::now(),
             shown: std::sync::Mutex::new(Shown {
                 display: shown,
                 at: Instant::now(),
@@ -682,7 +688,7 @@ impl CoreDevice {
     /// hardware keyboard and hides the one on screen, for the person too.
     async fn put_keyboard_away(&self) {
         let mut keyboard = self.keyboard.lock().await;
-        if let Some(mut service) = keyboard.service.take() {
+        if let Some((mut service, _)) = keyboard.service.take() {
             let _ = self
                 .hid
                 .lock()
@@ -925,23 +931,49 @@ impl CoreDevice {
     async fn press_usages(&self, usages: &[u16]) -> Result<()> {
         let mut keyboard = self.keyboard.lock().await;
         let mut hid = self.hid.lock().await;
-        if keyboard.service.is_none() {
-            keyboard.service = Some(hid.create_main_keyboard().await.map_err(|e| self.lost(e))?);
-            tokio::time::sleep(KEYBOARD_ATTACH).await;
-        }
-        let service = keyboard.service.as_mut().expect("created above");
-        let keys: Vec<KeyboardUsage> = usages
-            .iter()
-            .map(|u| KeyboardUsage::new(*u).map_err(|e| self.lost(e)))
-            .collect::<Result<_>>()?;
-        for held in (1..=keys.len()).chain((0..keys.len()).rev()) {
-            hid.set_main_keyboard_usages(service, keys[..held].iter().copied())
+        let surface = match &keyboard.service {
+            Some((_, surface)) => *surface,
+            None => {
+                let before = hid
+                    .list_connected_services()
+                    .await
+                    .map_err(|e| self.lost(e))?;
+                let service = hid.create_main_keyboard().await.map_err(|e| self.lost(e))?;
+                let after = hid
+                    .list_connected_services()
+                    .await
+                    .map_err(|e| self.lost(e))?;
+                let Some(surface) = new_keyboard(&before, &after) else {
+                    return Err(self.lost("the device lists no new keyboard surface"));
+                };
+                keyboard.service = Some((service, surface));
+                tokio::time::sleep(KEYBOARD_ATTACH).await;
+                surface
+            }
+        };
+        for held in (1..=usages.len()).chain((0..usages.len()).rev()) {
+            hid.send_report(surface, hid::keyboard_report(&usages[..held], self.stamp()))
                 .await
                 .map_err(|e| self.lost(e))?;
-            tokio::time::sleep(KEY_HOLD).await;
+            tokio::time::sleep(KEY_STEP).await;
         }
         Ok(())
     }
+
+    /// The time a HID report is stamped with.
+    fn stamp(&self) -> u64 {
+        hid::ticks(self.started.elapsed())
+    }
+}
+
+/// The keyboard surface among `after` that was not among `before`: the one just made. idevice keeps the id of the
+/// keyboard it makes to itself, and its reports are stamped in nanoseconds, so ours name the surface themselves.
+fn new_keyboard(before: &[HidSurface], after: &[HidSurface]) -> Option<u64> {
+    after
+        .iter()
+        .find(|s| !before.iter().any(|b| b.service_id == s.service_id))
+        .filter(|s| (s.primary_usage_page, s.primary_usage) == (Some(1), Some(6)))
+        .map(|s| s.service_id)
 }
 
 enum Feedback {
@@ -1157,7 +1189,7 @@ impl Device for CoreDevice {
         let mut hid = self.hid.lock().await;
         for step in steps {
             tokio::time::sleep_until(start + Duration::from_millis(u64::from(step.at_ms))).await;
-            hid.send_multitouch(&step.contacts, None)
+            hid.send_multitouch(&step.contacts, Some(self.stamp()))
                 .await
                 .map_err(|e| transport::classify(&self.info.id, &e))?;
         }
@@ -1370,6 +1402,29 @@ async fn list_apps<R: ReadWrite>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_keyboard_just_made_is_the_surface_that_was_not_listed_before() {
+        let surface = |id, product: &str| HidSurface {
+            service_id: id,
+            product: Some(product.into()),
+            primary_usage: Some(6),
+            primary_usage_page: Some(1),
+        };
+        let before = [
+            surface(257, "CoreDevice touchscreen(nil)"),
+            surface(512, "CoreDevice keyboard"),
+        ];
+        let after = [
+            before[0].clone(),
+            before[1].clone(),
+            surface(4_294_975_489, "idevice mainKeyboard"),
+        ];
+        assert_eq!(new_keyboard(&before, &after), Some(4_294_975_489));
+        assert_eq!(new_keyboard(&after, &after), None);
+        let two = [after[2].clone(), surface(900, "someone else's keyboard")];
+        assert_eq!(new_keyboard(&before, &two), Some(4_294_975_489));
+    }
 
     #[test]
     fn an_action_that_sends_the_app_in_front_away_marks_it_leaving_and_one_that_keeps_it_does_not()
