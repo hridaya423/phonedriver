@@ -795,3 +795,44 @@ async fn text_an_erase_left_behind_is_not_taken_for_the_run_that_was_sent() {
     .unwrap_err();
     assert!(e.message.contains("16 of 40 characters were sent"), "{e:?}");
 }
+
+/// A deep link can crash the app in front as a tap can; the reply said `opened ... · new screen` over the home
+/// screen and `bug` did not name it (the testbed's `putb://<too large a number>`, iOS 26.5).
+#[tokio::test(start_paused = true)]
+async fn an_address_that_ends_the_app_in_front_says_so_as_a_tap_does() {
+    for (still_running, written, said) in [
+        (&["com.example"][..], None, None),
+        (&[][..], None, Some("process ended")),
+        (
+            &[][..],
+            Some("EXC_BREAKPOINT (SIGTRAP) in Link.open()"),
+            Some("Link.open()"),
+        ),
+    ] {
+        let (d, fake, _home) = setup(vec![screen("com.example", &["Send"], false)]);
+        front(&fake, "com.example").await;
+        fake.set_running(still_running);
+        fake.answer_logs(report(None));
+        let later = fake.clone();
+        fake.on_open(move |_| {
+            later.set_trees(vec![screen(HOME, &["Fitness", "Watch"], false)]);
+            written.map(str::to_string)
+        });
+        d.call("default", "snapshot", json!({})).await.unwrap();
+        let r = act(
+            &d,
+            json!({"action": {"kind": "open", "url": "com.example://boom"}}),
+        )
+        .await
+        .unwrap();
+        match said {
+            Some(said) => assert!(
+                r["crashed"]["what"]
+                    .as_str()
+                    .is_some_and(|w| w.contains(said)),
+                "{r:#}"
+            ),
+            None => assert_eq!(r["crashed"], Value::Null, "{r:#}"),
+        }
+    }
+}

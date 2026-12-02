@@ -7164,3 +7164,13 @@ Under load (4 busy loops on the guest, `nproc` 4, guest load 9 to 12 at the end 
 **Choice.** It joins `kAXErrorServerNotFound` and `kAXErrorCannotComplete`: the read is tried again within the same wait. Reads only; no input is sent twice.
 
 **Proof.** Unit test `a_read_of_an_app_that_starts_or_crashed_is_told_apart_from_a_lost_runner`, red then green. Not made to happen on purpose: 30 restarts followed at once by `open` or a replay gave none, so there is no live before and after.
+
+## D630. An `open` that crashes the app in front says so (2026-12-02)
+
+**Why.** D58 left `open` out of the crash read together with `launch`. On `pd-v3-demo` a deep link that crashes the testbed answered `ok opened putb://… · new screen` over the home screen, `bug` finished in 0.2 s without naming a crash, and the report's last step looked passed.
+
+**Choice.** Only `launch`, which has its own words (D314, D356), skips the read. An `open` is read like a tap, for the app that was in front before it.
+
+**Proof.** `--test all aimed_ios::an_address_that_ends_the_app_in_front_says_so_as_a_tap_does`, red then green. Live after: the reply ends `crashed: dev.phonedriver.testbed stopped during this action`, `bug` waits for macOS's report and marks the step, and a replay of its steps prints `· crashed:` on that line.
+
+**Limits.** An address that starts an app which was not in front, and crashes it, is not read: which app took the address is not known on a Simulator.

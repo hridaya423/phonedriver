@@ -297,6 +297,7 @@ impl Actor {
             self.guard_view = None;
         }
         let leaves = matches!(&p.action, Action::Launch { .. } | Action::Open { .. });
+        let launches = matches!(&p.action, Action::Launch { .. });
         let mut standing = Standing::of(&p, leaves, s.last.clone())?;
         if matches!(p.action, Action::Set { .. }) {
             standing.orders.clear();
@@ -373,7 +374,7 @@ impl Actor {
                 return Err(e);
             }
         };
-        if let Some(app) = front.filter(|_| !leaves && result.observation.kind == Kind::Full) {
+        if let Some(app) = front.filter(|_| !launches && result.observation.kind == Kind::Full) {
             let t = Instant::now();
             let asked = LogRequest {
                 app: AppId(app.clone()),

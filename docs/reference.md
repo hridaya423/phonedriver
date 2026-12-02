@@ -500,7 +500,7 @@ The API 37 emulator lists 182 settings on 196 screens; 105 can be written. A wri
 
 ### Logs and crashes
 
-On Android, `phonedriver logs` prints the last 40 log lines of the app in front (`logs <app>` for another, `--grep "error|warn"`, `--head 0` for all, `--since 300` to read five minutes back) and, first, its last crash. An action during which the app in front crashed carries the crash in its own reply:
+On Android, `phonedriver logs` prints the last 40 log lines of the app in front (`logs <app>` for another, `--grep "error|warn"`, `--head 0` for all, `--since 300` to read five minutes back) and, first, its last crash. An action during which the app in front crashed carries the crash in its own reply, an `open` of an address included (D630; `launch` has its own words, below):
 
 ```
 ok tapped @e6 "Busy" · new screen
@@ -510,7 +510,7 @@ crashed: dev.phonedriver.testbed stopped during this action: android.app.RemoteS
 hint: `phonedriver logs dev.phonedriver.testbed` prints its last log lines
 ```
 
-iOS devices and the Simulator answer that logs cannot be read. Decision D58.
+On an iOS Simulator the reply says `crashed:` when an action leaves the home screen in front and the app's process is gone (D393). An iPhone's logs cannot be read. Decision D58.
 
 A `launch` whose app is not in front once the screen has settled, or sits under Android's dialog for its crash, says so at the end of its first line. When the app's crash is in its crash log:
 
