@@ -60,16 +60,22 @@ struct Machine {
 }
 
 async fn machine(id: &str, model: &str, labels: &[&str]) -> Machine {
-    let device = Arc::new(
-        FakeDevice::new(vec![fakes::tree(labels)])
-            .with_id(id)
-            .with_screenshot(phonedriver_core::device::Image {
-                width: 360,
-                height: 800,
-                format: phonedriver_core::device::ImageFormat::Png,
-                bytes: fakes::PNG.to_vec(),
-            }),
-    );
+    machine_showing(id, model, vec![fakes::tree(labels)]).await
+}
+
+async fn machine_showing(
+    id: &str,
+    model: &str,
+    trees: Vec<phonedriver_core::raw::RawTree>,
+) -> Machine {
+    let device = Arc::new(FakeDevice::new(trees).with_id(id).with_screenshot(
+        phonedriver_core::device::Image {
+            width: 360,
+            height: 800,
+            format: phonedriver_core::device::ImageFormat::Png,
+            bytes: fakes::PNG.to_vec(),
+        },
+    ));
     device.with_recorder();
     let home = tempfile::tempdir().unwrap();
     let daemon = Daemon::new(
@@ -664,4 +670,88 @@ async fn a_live_pages_screen_of_a_host_device_arrives_as_the_host_makes_it() {
         }
     }
     assert!(frames >= 1);
+}
+
+fn list_tree(labels: &[&str]) -> phonedriver_core::raw::RawTree {
+    let mut nodes = vec![
+        r#"{"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"}"#
+            .to_string(),
+        r#"{"p":0,"w":1,"cls":"androidx.recyclerview.widget.RecyclerView","b":[0,100,360,700],"f":"vVeS","a":["scroll_down"],"coll":{"rows":1000,"cols":1}}"#
+            .to_string(),
+    ];
+    for (i, l) in labels.iter().enumerate() {
+        let top = 100 + 50 * i as i32;
+        nodes.push(format!(
+            r#"{{"p":1,"w":1,"cls":"android.widget.TextView","text":"{l}","b":[0,{top},360,{}],"f":"vVe"}}"#,
+            top + 50
+        ));
+    }
+    let json = format!(
+        r#"{{"windows":[{{"id":1,"type":"application","package":"com.example","bounds":[0,0,360,800]}}],"nodes":[{}]}}"#,
+        nodes.join(",")
+    );
+    phonedriver_core::raw::RawTree::from_android_json(
+        &json,
+        phonedriver_core::geometry::Scale { density: 1.0 },
+    )
+    .unwrap()
+}
+
+fn drags(device: &FakeDevice) -> usize {
+    device
+        .calls()
+        .iter()
+        .filter(|c| matches!(c, Call::Gesture(_)))
+        .count()
+}
+
+#[tokio::test]
+async fn a_scroll_stops_on_the_host_between_drags_when_its_client_goes_away() {
+    let rows: Vec<String> = (0..60).map(|i| format!("Row {i}")).collect();
+    let trees = (0..60)
+        .map(|i| {
+            list_tree(&[
+                rows[i].as_str(),
+                rows[i + 1 - usize::from(i == 59)].as_str(),
+            ])
+        })
+        .collect();
+    let local = machine("fake:local", "Local phone", &["Local"]).await;
+    let host = machine_showing("android:emu-1", "Pixel", trees).await;
+    let kills: Kills = Default::default();
+    local
+        .daemon
+        .farm_add("winbox", "winbox", pipe_to(&host, kills))
+        .await
+        .unwrap();
+    let device = "winbox/android:emu-1";
+    let mut agent = Client::connect_to(&local.socket, "s").await.unwrap();
+    agent
+        .call("snapshot", json!({"device": device}))
+        .await
+        .unwrap();
+    let stream = phonedriver::daemon::socket::connect(&local.socket)
+        .await
+        .unwrap();
+    let (read, mut write) = tokio::io::split(stream);
+    let hello = json!({"jsonrpc": "2.0", "id": 0, "method": "hello", "params": {"version": phonedriver::wire::VERSION, "client": "cli", "progress": false, "session": "s"}});
+    let scroll = json!({"jsonrpc": "2.0", "id": 1, "method": "act", "params": {"session": "s", "device": device, "action": {"kind": "scroll", "direction": "down", "until": {"text": "Never appears"}, "max": 50}}});
+    use tokio::io::AsyncWriteExt;
+    write
+        .write_all(format!("{hello}\n{scroll}\n").as_bytes())
+        .await
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    let before = drags(&host.device);
+    assert!(before >= 1, "the scroll had not begun on the host");
+    drop(write);
+    drop(read);
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    let stopped = drags(&host.device);
+    tokio::time::sleep(Duration::from_millis(2000)).await;
+    let later = drags(&host.device);
+    assert!(
+        stopped == later && later < 15,
+        "{before} drags had gone out when the client left; {stopped} after 1.5 s and {later} after 3.5 s: the host kept scrolling"
+    );
 }
