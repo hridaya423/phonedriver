@@ -8003,7 +8003,7 @@ The same emulator freshly restarted read far fewer: three runs of the 25-frame s
 
 **Rejected.** `nav` on every reply, `same` included: three reads of the settings provider on a path the agent answers in 0.03 to 0.06 ms (D639). Asking for it with a call's first tree read: a tap that aims on the last screen reads no tree before it needs the areas.
 
-**Measured.** In the same sitting as D684's, 120 taps a side: the `dumpsys` was 67 ms at the median of every tap before and none after, and a whole tap 674 ms before and 593 ms after, with D684's read also in the new build, whose own share of that was not shown. No reply differed from the testbed's log.
+**Measured.** Through the MacBook-to-win-pc adb tunnel, API 37, the tip against the tip with this change reversed, 60 taps a side in blocks of old, new, new, old: the `dumpsys` was 71 ms at the median of every tap before and none after; a whole tap went from 675 to 604 ms at the median and from 787 to 693 ms at the 95th percentile; the settle's median was 534 and 540 ms. Every one of the 120 replies matched the testbed's log.
 
 **Limits.** A navigation setting changed while nothing on screen changes, as by `adb shell settings put`, is heard with the next tree that differs.
 
