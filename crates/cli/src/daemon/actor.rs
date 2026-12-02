@@ -1340,6 +1340,12 @@ impl Actor {
                 reply
             }
             Call::Heal(p) => {
+                let id = self.device()?.info().id.to_string();
+                if id.starts_with("sim:") || id.starts_with("ios:") {
+                    return Err(Error::Refused {
+                        detail: "`replay --heal` is proven on an Android emulator and not yet on an iPhone or the iOS Simulator, so it does not run there; replay without --heal".into(),
+                    });
+                }
                 let now = self.fresh(s).await?;
                 match super::heal::judge(s, &now, &p.target, &p.near) {
                     super::heal::Verdict::Same => json!({"status": "same"}),

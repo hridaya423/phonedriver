@@ -22,13 +22,21 @@ pub fn evidence(now: &Rendered, i: usize) -> Value {
             .clone()
             .filter(|l| !l.trim().is_empty())
     };
-    json!({
+    let mut near = json!({
         "role": now.elements[i].role,
         "i": at,
         "before": at.checked_sub(1).and_then(|k| label(siblings[k])),
         "after": siblings.get(at + 1).and_then(|&j| label(j)),
-    })
+    });
+    if siblings.len() <= MOST_SIBLINGS {
+        near["siblings"] = siblings.iter().filter_map(|&j| label(j)).collect();
+    }
+    near
 }
+
+/// A step keeps the labels of the controls beside its own so that heal can tell a control that took the old place
+/// from the renamed one. A list longer than this keeps none, and heal then has only the two neighbours to go by.
+const MOST_SIBLINGS: usize = 60;
 
 /// The evidence for the control a target names on the screen the session last saw.
 pub fn evidence_of(target: &Target, s: &Session) -> Option<Value> {
@@ -118,6 +126,16 @@ pub fn judge(s: &Session, now: &Rendered, target: &Target, near: &Value) -> Verd
             if crate::daemon::guard::classify(e.role, &label).is_some() {
                 return Verdict::Refused(format!(
                     "{name} is gone, and the {} in its place is now {}, which spends or deletes: heal does not rebind onto it",
+                    e.role.name(),
+                    quote(&label)
+                ));
+            }
+            if near["siblings"].as_array().is_some_and(|all| {
+                all.iter()
+                    .any(|l| l.as_str().map(fold) == Some(fold(&label)))
+            }) {
+                return Verdict::Refused(format!(
+                    "{name} is gone, and the {} in its place, {}, was on the screen the run was saved on, elsewhere: another control, not the one renamed",
                     e.role.name(),
                     quote(&label)
                 ));

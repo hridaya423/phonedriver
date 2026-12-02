@@ -71,7 +71,8 @@ impl Rig {
 }
 
 fn near_b7() -> Value {
-    json!({"role": "button", "i": 3, "before": "b6", "after": null})
+    json!({"role": "button", "i": 3, "before": "b6", "after": null,
+           "siblings": ["b4", "b5", "b6", "b7"]})
 }
 
 #[tokio::test(start_paused = true)]
@@ -162,6 +163,24 @@ async fn a_removed_control_a_moved_one_and_a_twin_are_refused() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_control_the_saved_screen_had_elsewhere_is_another_control_even_where_the_old_one_sat() {
+    let near = json!({"role": "button", "i": 1, "before": "b6", "after": "b8",
+                      "siblings": ["b6", "b7", "b8", "b20"]});
+    let renamed = rig(row(&["b6", "Seven", "b8", "b20"]));
+    assert_eq!(
+        renamed.heal("b7", near.clone()).await.unwrap()["target"]["text"],
+        "Seven"
+    );
+    let moved = rig(row(&["b6", "b20", "b8", "Seven"]));
+    let e = moved.heal("b7", near).await.unwrap_err();
+    assert!(
+        e.message.contains("\"b20\"") && e.message.contains("elsewhere"),
+        "{}",
+        e.message
+    );
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_control_that_spends_or_deletes_is_never_rebound_to_or_from() {
     let onto = rig(row(&["b4", "b5", "b6", "Pay now"]));
     let e = onto.heal("b7", near_b7()).await.unwrap_err();
@@ -176,4 +195,32 @@ async fn a_control_that_spends_or_deletes_is_never_rebound_to_or_from() {
         .unwrap_err();
     assert!(e.message.contains("spends or deletes"), "{}", e.message);
     let _ = &from.fake;
+}
+
+#[tokio::test(start_paused = true)]
+async fn on_a_simulator_heal_is_refused_with_the_reason() {
+    let fake =
+        Arc::new(FakeDevice::new(vec![row(&["b4", "b5", "b6", "Seven"])]).with_id("sim:ABCD"));
+    let home = tempfile::tempdir().unwrap();
+    let device: Arc<dyn Device> = fake;
+    let d = Daemon::new(
+        Arc::new(OneDevice(device)),
+        Config {
+            home: home.path().to_path_buf(),
+        },
+    );
+    let e = d
+        .call(
+            "s",
+            "heal",
+            json!({"target": {"text": "b7"}, "near": near_b7()}),
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        e.message
+            .contains("not yet on an iPhone or the iOS Simulator"),
+        "{}",
+        e.message
+    );
 }

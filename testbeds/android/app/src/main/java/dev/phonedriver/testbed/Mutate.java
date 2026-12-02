@@ -31,6 +31,9 @@ final class Mutate {
             case "newid":
                 b7.setId(Screens.id(a, "q7"));
                 break;
+            case "onechar":
+                b7.setText("b8");
+                break;
             case "renameid":
                 b7.setText("Seven");
                 b7.setId(Screens.id(a, "q7"));
