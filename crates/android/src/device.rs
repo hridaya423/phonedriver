@@ -1297,8 +1297,10 @@ impl Device for AndroidDevice {
         Ok(Some(phonedriver_core::audio::Heard {
             rate: reply["rate"].as_u64().unwrap_or(16000) as u32,
             pcm: bytes
-                .chunks_exact(2)
-                .map(|b| i16::from_le_bytes([b[0], b[1]]))
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|b| i16::from_le_bytes(*b))
                 .collect(),
         }))
     }
