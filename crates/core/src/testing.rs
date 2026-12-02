@@ -37,6 +37,8 @@ pub enum Call {
     Revoke(AppId, Vec<String>),
     Push(AppId, String),
     Setting(SettingOp),
+    Sensor(crate::sensor::SensorOp),
+    Listen(crate::audio::Listen),
     /// A file written to this path, with its size.
     FilePush(String, usize),
     FilePull(String),
@@ -57,6 +59,10 @@ pub enum Call {
     Page(Option<AppId>),
     Sight(AppId),
     Demo(crate::demo::DemoStep),
+    /// A performance read of this app, with whether it reset the frame counters first.
+    Perf(AppId, bool),
+    Storage(AppId),
+    Drain(AppId),
     Env(crate::env::EnvStep),
 }
 
@@ -81,6 +87,8 @@ pub enum FakeSight {
     /// Never answers, as a debug app stopped at a breakpoint does.
     Hang,
 }
+
+type OpenHook = Box<dyn Fn(&str) -> Option<String> + Send>;
 
 pub struct FakeDevice {
     info: DeviceInfo,
@@ -121,6 +129,12 @@ pub struct FakeDevice {
     caught_up_late: Mutex<Option<(std::time::Duration, Vec<FrameRef>)>>,
     motion: Option<std::sync::Arc<crate::motion::Tracker>>,
     requests: Option<std::sync::Arc<crate::requests::Requests>>,
+    perf: Option<Mutex<std::collections::VecDeque<crate::perf::Reading>>>,
+    storage: Option<Mutex<crate::storage::Snapshot>>,
+    drain: Option<Mutex<std::collections::VecDeque<crate::drain::Reading>>>,
+    routes: Option<crate::routes::Routes>,
+    on_open: Mutex<Option<OpenHook>>,
+    log_windows: Mutex<Vec<std::time::Duration>>,
     watches: bool,
     watch_restarts: bool,
     watched: Mutex<Option<AppId>>,
@@ -157,6 +171,7 @@ pub struct FakeDevice {
     demo: Mutex<Option<FakeDemo>>,
     env: Mutex<Option<std::collections::BTreeMap<String, Option<String>>>>,
     env_ignores: Mutex<Vec<String>>,
+    env_refuses: Mutex<Vec<(String, String, String)>>,
     text_shows: Mutex<Option<(Duration, Duration)>>,
     follows: bool,
     installs: Mutex<Vec<AppId>>,
@@ -233,6 +248,12 @@ impl FakeDevice {
             caught_up_late: Mutex::new(None),
             motion: None,
             requests: None,
+            perf: None,
+            storage: None,
+            drain: None,
+            routes: None,
+            on_open: Mutex::new(None),
+            log_windows: Mutex::default(),
             watches: false,
             watch_restarts: true,
             watched: Mutex::new(None),
@@ -269,6 +290,7 @@ impl FakeDevice {
             demo: Mutex::new(None),
             env: Mutex::new(None),
             env_ignores: Mutex::new(Vec::new()),
+            env_refuses: Mutex::new(Vec::new()),
             text_shows: Mutex::new(None),
             follows: false,
             installs: Mutex::new(vec![AppId("com.example.installed".into())]),
@@ -589,6 +611,11 @@ impl FakeDevice {
         lock(&self.env_ignores).push(key.to_string());
     }
 
+    /// The device does not have `value` for `key`, and says `why` when asked.
+    pub fn env_refuses(&self, key: &str, value: &str, why: &str) {
+        lock(&self.env_refuses).push((key.into(), value.into(), why.into()));
+    }
+
     /// What the device holds for each key of its environment.
     pub fn env_values(&self) -> Option<std::collections::BTreeMap<String, Option<String>>> {
         lock(&self.env).clone()
@@ -807,6 +834,54 @@ impl FakeDevice {
         self
     }
 
+    /// The same device that reads performance: each read answers with the next reading `queue_perf` gave, then with
+    /// an empty one.
+    pub fn with_perf(mut self) -> FakeDevice {
+        self.perf = Some(Mutex::default());
+        self
+    }
+
+    /// The same device that reads an app's data: each `storage` read answers with what `set_storage` last gave.
+    pub fn with_storage(mut self) -> FakeDevice {
+        self.storage = Some(Mutex::default());
+        self
+    }
+
+    /// The same device that reads battery counters: each read answers with the next reading `queue_drain` gave.
+    pub fn with_drain(mut self) -> FakeDevice {
+        self.drain = Some(Mutex::default());
+        self
+    }
+
+    /// The same device whose `routes` answer with these.
+    pub fn with_routes(mut self, routes: crate::routes::Routes) -> FakeDevice {
+        self.routes = Some(routes);
+        self
+    }
+
+    /// Each address opened is given to `f`; when it answers a crash, the app is gone from the running apps and its
+    /// log says so, until it is launched again.
+    pub fn on_open(&self, f: impl Fn(&str) -> Option<String> + Send + 'static) {
+        *lock(&self.on_open) = Some(Box::new(f));
+    }
+
+    /// How far back each `logs` read asked, in order.
+    pub fn log_windows(&self) -> Vec<std::time::Duration> {
+        lock(&self.log_windows).clone()
+    }
+
+    pub fn queue_drain(&self, reading: crate::drain::Reading) {
+        lock(self.drain.as_ref().expect("a device made `with_drain`")).push_back(reading);
+    }
+
+    pub fn set_storage(&self, snapshot: crate::storage::Snapshot) {
+        *lock(self.storage.as_ref().expect("a device made `with_storage`")) = snapshot;
+    }
+
+    pub fn queue_perf(&self, reading: crate::perf::Reading) {
+        lock(self.perf.as_ref().expect("a device made `with_perf`")).push_back(reading);
+    }
+
     /// The same device, whose requests are heard only from an app started for them (`launch_watched`).
     pub fn with_watched_launches(mut self) -> FakeDevice {
         self.watches = true;
@@ -900,6 +975,46 @@ impl Device for FakeDevice {
 
     fn motion(&self) -> Option<std::sync::Arc<crate::motion::Tracker>> {
         self.motion.clone()
+    }
+
+    async fn routes(&self, _app: &AppId) -> Result<crate::routes::Routes> {
+        self.routes.clone().ok_or(Error::Unsupported {
+            op: Op::Routes,
+            reason: "this device lists no routes",
+        })
+    }
+
+    async fn drain(&self, app: &AppId) -> Result<crate::drain::Reading> {
+        let Some(queue) = &self.drain else {
+            return Err(Error::Unsupported {
+                op: Op::Drain,
+                reason: "this device reads no battery counters",
+            });
+        };
+        self.record(Call::Drain(app.clone()))?;
+        Ok(lock(queue).pop_front().unwrap_or_default())
+    }
+
+    async fn storage(&self, app: &AppId) -> Result<crate::storage::Snapshot> {
+        let Some(data) = &self.storage else {
+            return Err(Error::Unsupported {
+                op: Op::Storage,
+                reason: "this device cannot read an app's data",
+            });
+        };
+        self.record(Call::Storage(app.clone()))?;
+        Ok(lock(data).clone())
+    }
+
+    async fn perf(&self, app: &AppId, reset: bool) -> Result<crate::perf::Reading> {
+        let Some(queue) = &self.perf else {
+            return Err(Error::Unsupported {
+                op: Op::Perf,
+                reason: "this device has no performance counters",
+            });
+        };
+        self.record(Call::Perf(app.clone(), reset))?;
+        Ok(lock(queue).pop_front().unwrap_or_default())
     }
 
     async fn stream_current(&self) -> Option<Result<Option<u64>>> {
@@ -1040,6 +1155,18 @@ impl Device for FakeDevice {
     async fn open_url(&self, url: &Url, app: Option<&AppId>) -> Result<Option<AppId>> {
         lock(&self.order).push("open");
         self.record(Call::OpenUrl(url.clone(), app.cloned()))?;
+        if let Some(hook) = lock(&self.on_open).as_ref() {
+            let crash = hook(&url.0);
+            if let Some(app) = app
+                && crash.is_some()
+            {
+                lock(&self.running).retain(|a| a != app);
+            }
+            *lock(&self.logs) = Some(LogReply {
+                text: String::new(),
+                crash,
+            });
+        }
         Ok(app.cloned().or_else(|| lock(&self.url_handler).clone()))
     }
 
@@ -1120,6 +1247,12 @@ impl Device for FakeDevice {
         }
         if let Some(trees) = lock(&self.on_launch).as_ref().and_then(|f| f(app)) {
             *lock(&self.trees) = trees.into_iter().rev().collect();
+        }
+        if lock(&self.on_open).is_some() {
+            let mut running = lock(&self.running);
+            if !running.contains(app) {
+                running.push(app.clone());
+            }
         }
         self.record(if fresh {
             Call::Relaunch(app.clone())
@@ -1231,6 +1364,19 @@ impl Device for FakeDevice {
                 reason: "this fake has no environment",
             });
         };
+        if let EnvStep::Check(values) = step {
+            let refused = lock(&self.env_refuses);
+            return match values.iter().find_map(|(k, v)| {
+                refused
+                    .iter()
+                    .find(|(key, value, _)| key == k && v.as_deref() == Some(value))
+            }) {
+                Some((_, _, why)) => Err(Error::Refused {
+                    detail: why.clone(),
+                }),
+                None => Ok(Vec::new()),
+            };
+        }
         lock(&self.calls).push(Call::Env(step.clone()));
         if let EnvStep::Put(values) = step {
             let ignored = lock(&self.env_ignores);
@@ -1242,7 +1388,9 @@ impl Device for FakeDevice {
         }
         let keys: Vec<String> = match step {
             EnvStep::Read(keys) => keys.clone(),
-            EnvStep::Put(values) => values.iter().map(|(k, _)| k.clone()).collect(),
+            EnvStep::Put(values) | EnvStep::Check(values) => {
+                values.iter().map(|(k, _)| k.clone()).collect()
+            }
         };
         Ok(keys
             .into_iter()
@@ -1300,6 +1448,7 @@ impl Device for FakeDevice {
             });
         };
         self.record(Call::Logs(req.app.clone(), req.crashes))?;
+        lock(&self.log_windows).push(req.since);
         Ok(reply)
     }
 
@@ -1408,6 +1557,24 @@ impl Device for FakeDevice {
         Ok(crate::files::Listing {
             now: Self::FILES_NOW,
             files,
+        })
+    }
+
+    async fn sensor(&self, op: crate::sensor::SensorOp) -> Result<()> {
+        self.record(Call::Sensor(op))
+    }
+
+    async fn listen(&self, op: crate::audio::Listen) -> Result<Option<crate::audio::Heard>> {
+        self.record(Call::Listen(op))?;
+        Ok(match op {
+            crate::audio::Listen::Seconds(millis) => Some(crate::audio::tone(
+                440.0,
+                16000,
+                millis as f64 / 1000.0,
+                0.5,
+            )),
+            crate::audio::Listen::Start => None,
+            crate::audio::Listen::Stop => Some(crate::audio::tone(440.0, 16000, 1.0, 0.5)),
         })
     }
 

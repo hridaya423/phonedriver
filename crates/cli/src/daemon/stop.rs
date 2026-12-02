@@ -486,6 +486,18 @@ impl Device for Stoppable {
     async fn app_build(&self, app: &AppId) -> Result<Option<String>> {
         self.inner.app_build(app).await
     }
+    async fn routes(&self, app: &AppId) -> Result<phonedriver_core::routes::Routes> {
+        self.inner.routes(app).await
+    }
+    async fn drain(&self, app: &AppId) -> Result<phonedriver_core::drain::Reading> {
+        self.inner.drain(app).await
+    }
+    async fn storage(&self, app: &AppId) -> Result<phonedriver_core::storage::Snapshot> {
+        self.inner.storage(app).await
+    }
+    async fn perf(&self, app: &AppId, reset: bool) -> Result<phonedriver_core::perf::Reading> {
+        self.inner.perf(app, reset).await
+    }
     async fn hardware_serial(&self) -> Result<Option<String>> {
         self.inner.hardware_serial().await
     }
@@ -509,6 +521,17 @@ impl Device for Stoppable {
     async fn app_data_restore(&self, app: &AppId, from: &Path) -> Result<()> {
         self.gate()?;
         self.inner.app_data_restore(app, from).await
+    }
+    async fn sensor(&self, op: phonedriver_core::sensor::SensorOp) -> Result<()> {
+        self.gate()?;
+        self.inner.sensor(op).await
+    }
+    async fn listen(
+        &self,
+        op: phonedriver_core::audio::Listen,
+    ) -> Result<Option<phonedriver_core::audio::Heard>> {
+        self.gate()?;
+        self.inner.listen(op).await
     }
     async fn shell(&self, req: &ShellRequest) -> Result<ShellReply> {
         self.gate()?;

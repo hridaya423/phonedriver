@@ -22,6 +22,8 @@ pub struct Sight {
     pub root: String,
     /// The widgets made by files under `root`, parents before their children.
     pub made: Vec<Made>,
+    /// Something the read could not do that a person should know, ended on the closing line.
+    pub note: Option<String>,
 }
 
 /// The build machine's folders hold a person's user name, so they stay out of every debug print and trace.
@@ -51,6 +53,12 @@ pub struct Made {
     pub identifier: Option<String>,
     /// Where the view that shows the text is on screen, when the build can measure it.
     pub bounds: Option<Rect>,
+    /// This entry is the element's own view (one an Android layout declares), so its id or its label names it
+    /// directly. A Flutter widget entry is part of a tree and is found through its parents.
+    pub exact: bool,
+    /// The few attributes of a layout element that an accessibility fix reads, as the layout wrote them:
+    /// `layout_width` `24dp`, `contentDescription` `Share`.
+    pub attrs: Vec<(String, String)>,
 }
 
 /// Where one element was made.
@@ -91,6 +99,9 @@ impl Sight {
 
     /// The widget that made `e`, by its id first and then by its label.
     pub fn locate(&self, e: &Element) -> Result<(usize, Option<usize>), Unplaced> {
+        if self.made.iter().any(|m| m.exact) {
+            return self.locate_exact(e).map(|i| (i, None));
+        }
         let label = e.label.as_deref().map(str::trim).filter(|l| !l.is_empty());
         if let Some(id) = e.id.as_deref().map(short_id).filter(|id| !id.is_empty()) {
             let carriers: Vec<usize> = (0..self.made.len())
@@ -132,18 +143,56 @@ impl Sight {
         }
     }
 
+    /// The entry for `e` among the entries that are views themselves: by its id, else by its text when the element
+    /// or the view has no id; an id declared more than once is told apart by the text. Several entries at one line
+    /// are that line; several lines are none.
+    pub(crate) fn locate_exact(&self, e: &Element) -> Result<usize, Unplaced> {
+        let label = e.label.as_deref().map(str::trim).filter(|l| !l.is_empty());
+        let id = e.id.as_deref().map(short_id).filter(|id| !id.is_empty());
+        let labelled = |m: &Made| label.is_some() && m.text.as_deref().map(str::trim) == label;
+        let said = |m: &Made| labelled(m) && (id.is_none() || m.identifier.is_none());
+        let keep = |f: &dyn Fn(&Made) -> bool| -> Vec<usize> {
+            (0..self.made.len())
+                .filter(|&i| self.made[i].exact && f(&self.made[i]))
+                .collect()
+        };
+        let mut found = match id {
+            Some(id) => keep(&|m| m.identifier.as_deref() == Some(id)),
+            None => Vec::new(),
+        };
+        if found.is_empty() {
+            found = keep(&said);
+        }
+        if self.places(&found) > 1 {
+            let narrow: Vec<usize> = found
+                .iter()
+                .copied()
+                .filter(|&i| labelled(&self.made[i]))
+                .collect();
+            if !narrow.is_empty() {
+                found = narrow;
+            }
+        }
+        match self.places(&found) {
+            0 => Err(Unplaced::NotMade),
+            1 => Ok(found[0]),
+            n => Err(Unplaced::Places(n)),
+        }
+    }
+
+    fn places(&self, v: &[usize]) -> usize {
+        let mut p: Vec<(&str, u32)> = v
+            .iter()
+            .map(|&i| (self.made[i].file.as_str(), self.made[i].line))
+            .collect();
+        p.sort_unstable();
+        p.dedup();
+        p.len()
+    }
+
     /// The one place among `texts` whose view is where `e` is, when the build measured the views.
     fn by_bounds(&self, texts: &[usize], e: &Element) -> Option<(usize, Option<usize>)> {
-        let same = |b: &Rect| {
-            [
-                (b.x, e.bounds.x),
-                (b.y, e.bounds.y),
-                (b.w, e.bounds.w),
-                (b.h, e.bounds.h),
-            ]
-            .iter()
-            .all(|(a, b)| (a - b).abs() <= BOUNDS_SLACK)
-        };
+        let same = |b: &Rect| near(b, &e.bounds);
         let here: Vec<usize> = texts
             .iter()
             .copied()
@@ -173,6 +222,42 @@ impl Sight {
         })
     }
 
+    /// For an Android app, whose layout files are named by their place in the package (`res/layout/shop.xml`):
+    /// each file found once under `folder` gets its path from there and its line moves to where the tag begins, a
+    /// file found nowhere under it is a library's and not the app's, so its entries go, and a file found twice keeps
+    /// its name. A folder that
+    /// holds none of the files is not the project, and nothing changes.
+    pub fn placed(mut self, folder: Option<&Path>) -> Sight {
+        let Some(folder) = folder.filter(|_| self.root.is_empty()) else {
+            return self;
+        };
+        let mut wanted: Vec<String> = self
+            .made
+            .iter()
+            .filter(|m| m.exact)
+            .map(|m| m.file.clone())
+            .collect();
+        wanted.sort_unstable();
+        wanted.dedup();
+        let found = under(folder, &wanted);
+        if found.values().all(Vec::is_empty) {
+            return self;
+        }
+        self.made
+            .retain(|m| !m.exact || found.get(&m.file).is_some_and(|f| !f.is_empty()));
+        for m in &mut self.made {
+            if let Some([one]) = found.get(&m.file).map(Vec::as_slice) {
+                m.file = one.clone();
+                if m.exact
+                    && let Ok(src) = std::fs::read_to_string(folder.join(one))
+                {
+                    m.line = tag_start(&src, m.line);
+                }
+            }
+        }
+        self
+    }
+
     /// `file` relative to `folder` when it is under it and there, else relative to the package root.
     pub fn shown(&self, file: &str, folder: Option<&Path>) -> String {
         let whole = format!("{}/{file}", self.root.trim_end_matches('/'));
@@ -195,6 +280,82 @@ impl Sight {
     }
 }
 
+const SKIPPED: [&str; 9] = [
+    "build",
+    "target",
+    ".git",
+    ".gradle",
+    ".idea",
+    "node_modules",
+    "Pods",
+    ".dart_tool",
+    ".cxx",
+];
+
+/// For each wanted file (a name or a path ending in one), the paths under `folder` that are it, from `folder`.
+fn under(folder: &Path, wanted: &[String]) -> std::collections::HashMap<String, Vec<String>> {
+    let mut found: std::collections::HashMap<String, Vec<String>> =
+        wanted.iter().map(|w| (w.clone(), Vec::new())).collect();
+    let mut todo = vec![(folder.to_path_buf(), String::new(), 0)];
+    let mut seen = 0;
+    while let Some((dir, rel, depth)) = todo.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            seen += 1;
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let path = if rel.is_empty() {
+                name.clone()
+            } else {
+                format!("{rel}/{name}")
+            };
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
+            if kind.is_dir() {
+                if depth < 14 && seen < 200_000 && !SKIPPED.contains(&name.as_str()) {
+                    todo.push((entry.path(), path, depth + 1));
+                }
+            } else {
+                for w in wanted {
+                    if path == *w || path.ends_with(&format!("/{w}")) {
+                        found.entry(w.clone()).or_default().push(path.clone());
+                    }
+                }
+            }
+        }
+    }
+    found
+}
+
+/// The compiled XML keeps the line a start tag ends on; the tag begins on the nearest line above that opens one.
+fn tag_start(src: &str, line: u32) -> u32 {
+    let lines: Vec<&str> = src.lines().collect();
+    let mut at = line as usize;
+    if at == 0 || at > lines.len() {
+        return line;
+    }
+    while at > 1 {
+        let t = lines[at - 1].trim_start();
+        if t.starts_with('<')
+            && !t.starts_with("</")
+            && !t.starts_with("<!--")
+            && !t.starts_with("<?")
+        {
+            break;
+        }
+        at -= 1;
+    }
+    at as u32
+}
+
+fn near(a: &Rect, b: &Rect) -> bool {
+    [(a.x, b.x), (a.y, b.y), (a.w, b.w), (a.h, b.h)]
+        .iter()
+        .all(|(a, b)| (a - b).abs() <= BOUNDS_SLACK)
+}
+
 /// The part of an Android resource name after `:id/`: Flutter gives a semantics identifier as the whole name.
 fn short_id(id: &str) -> &str {
     id.split_once(":id/").map_or(id, |(_, name)| name)
@@ -203,10 +364,10 @@ fn short_id(id: &str) -> &str {
 impl Spot {
     /// `lib/main.dart:118:11  ElevatedButton (label at :121)`, as `where` prints it.
     pub fn line(&self) -> String {
-        let mut s = format!(
-            "{}:{}:{}  {}",
-            self.path, self.line, self.column, self.widget
-        );
+        let mut s = match self.column {
+            0 => format!("{}:{}  {}", self.path, self.line, self.widget),
+            c => format!("{}:{}:{c}  {}", self.path, self.line, self.widget),
+        };
         if let Some(l) = self.label_line {
             s.push_str(&format!(" (label at :{l})"));
         }
@@ -237,6 +398,9 @@ pub fn annotate(text: &str, rendered: &Rendered, sight: &Sight, folder: Option<&
         "\nsource: {}, {placed} of {lines} elements",
         sight.framework
     ));
+    if let Some(note) = &sight.note {
+        out.push_str(&format!("; {note}"));
+    }
     out
 }
 
@@ -311,6 +475,7 @@ mod tests {
         });
         Sight {
             framework: "Flutter debug build".into(),
+            note: None,
             root: "/home/someone-made-up/src/shop".into(),
             made: m,
         }
@@ -426,6 +591,35 @@ mod tests {
     }
 
     #[test]
+    fn a_layout_line_moves_up_from_where_the_tag_ends_to_where_it_begins() {
+        let dir = std::env::temp_dir().join(format!("pd-sight-open-{}", std::process::id()));
+        let res = dir.join("res/layout");
+        std::fs::create_dir_all(&res).unwrap();
+        std::fs::write(
+            res.join("shop.xml"),
+            "<LinearLayout>\n    <!-- one -->\n    <Button\n        android:id=\"@+id/buy\"\n        android:text=\"Buy\" />\n    <Button android:id=\"@+id/sell\" />\n</LinearLayout>\n",
+        )
+        .unwrap();
+        let entry = |id: &str, line: u32| Made {
+            file: "res/layout/shop.xml".into(),
+            line,
+            identifier: Some(id.into()),
+            exact: true,
+            ..Made::default()
+        };
+        let s = Sight {
+            framework: "Android layouts".into(),
+            root: String::new(),
+            made: vec![entry("buy", 5), entry("sell", 6)],
+            note: None,
+        }
+        .placed(Some(&dir));
+        assert_eq!(s.made[0].line, 3);
+        assert_eq!(s.made[1].line, 6);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn the_snapshot_gains_a_location_after_each_placed_line_and_one_closing_line() {
         let r = screen();
         let text = r.text(&Filters::default()).unwrap();
@@ -447,5 +641,99 @@ mod tests {
         );
         assert_eq!(out.lines().count(), text.lines().count() + 1);
         assert!(!out.contains("someone-made-up"));
+    }
+
+    fn view(widget: &str, file: &str, line: u32, id: Option<&str>, text: Option<&str>) -> Made {
+        Made {
+            widget: widget.into(),
+            file: file.into(),
+            line,
+            identifier: id.map(Into::into),
+            text: text.map(Into::into),
+            exact: true,
+            ..Made::default()
+        }
+    }
+
+    fn native(made: Vec<Made>) -> Sight {
+        Sight {
+            framework: "Android layouts".into(),
+            note: None,
+            root: String::new(),
+            made,
+        }
+    }
+
+    #[test]
+    fn a_view_is_placed_by_its_id_at_the_line_its_layout_declares_it() {
+        let r = screen();
+        let s = native(vec![
+            view(
+                "Button",
+                "res/layout/taps.xml",
+                10,
+                Some("b1"),
+                Some("Elevated"),
+            ),
+            view(
+                "Button",
+                "res/layout/taps.xml",
+                17,
+                Some("b2"),
+                Some("Filled"),
+            ),
+        ]);
+        let e = element(&r, Some("Elevated"), None);
+        assert_eq!(
+            s.spot(e, None).unwrap().line(),
+            "res/layout/taps.xml:10  Button"
+        );
+    }
+
+    #[test]
+    fn an_id_in_two_layouts_is_told_apart_by_the_label_and_otherwise_names_none() {
+        let r = screen();
+        let e = element(&r, Some("Elevated"), None);
+        let mut s = native(vec![
+            view("Button", "res/layout/a.xml", 4, Some("b1"), Some("Other")),
+            view(
+                "Button",
+                "res/layout/b.xml",
+                9,
+                Some("b1"),
+                Some("Elevated"),
+            ),
+        ]);
+        assert_eq!(
+            s.spot(e, None).unwrap().line(),
+            "res/layout/b.xml:9  Button"
+        );
+        s.made[0].text = Some("Elevated".into());
+        assert_eq!(s.spot(e, None), Err(Unplaced::Places(2)));
+        s.made[0].line = 9;
+        s.made[0].file = "res/layout/b.xml".into();
+        assert_eq!(s.spot(e, None).unwrap().line, 9, "one place declared both");
+    }
+
+    #[test]
+    fn a_label_alone_places_a_view_only_when_the_view_has_no_other_id() {
+        let r = screen();
+        let e = element(&r, Some("Elevated"), None);
+        let s = native(vec![view(
+            "Button",
+            "res/layout/a.xml",
+            4,
+            Some("other"),
+            Some("Elevated"),
+        )]);
+        assert_eq!(s.spot(e, None), Err(Unplaced::NotMade));
+        let s = native(vec![view(
+            "Button",
+            "res/layout/a.xml",
+            4,
+            None,
+            Some("Elevated"),
+        )]);
+        assert_eq!(s.spot(e, None).unwrap().line, 4);
     }
 }

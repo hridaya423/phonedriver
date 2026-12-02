@@ -833,7 +833,8 @@ async fn every_command_either_reaches_a_hosts_device_or_says_to_run_it_on_the_ho
         "boot", "fork", "doctor", "pair", "untether", "init", "start", "ios",
     ];
     const NAMES_NO_DEVICE: &[&str] = &[
-        "devices", "daemon", "up", "down", "status", "compare", "live", "skill", "version",
+        "devices", "daemon", "up", "down", "status", "compare", "heatmap", "live", "skill",
+        "version",
     ];
     let runs: &[(&str, &[&str])] = &[
         ("checkpoint", &["list"]),
@@ -871,6 +872,10 @@ async fn every_command_either_reaches_a_hosts_device_or_says_to_run_it_on_the_ho
         ("shot", &["home"]),
         ("logs", &[]),
         ("network", &[]),
+        ("camera", &["clear"]),
+        ("location", &["37.77,-122.41"]),
+        ("listen", &["1"]),
+        ("posture", &["open"]),
         ("notifications", &[]),
         ("page", &[]),
         ("setting", &["get", "dark"]),
@@ -886,8 +891,13 @@ async fn every_command_either_reaches_a_hosts_device_or_says_to_run_it_on_the_ho
         ("release", &[]),
         ("resume", &[]),
         ("why", &[]),
+        ("bug", &["--md"]),
         ("mcp", &[]),
         ("expose", &["com.example", "--list"]),
+        ("perf", &[]),
+        ("storage", &["com.example"]),
+        ("drain", &["com.example", "--begin"]),
+        ("routes", &["com.example"]),
     ];
     let mut wrong = Vec::new();
     for command in &commands {

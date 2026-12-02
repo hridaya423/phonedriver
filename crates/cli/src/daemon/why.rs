@@ -7,11 +7,11 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use base64::Engine;
-use phonedriver_core::device::{ClockSample, VideoUnit};
+use phonedriver_core::device::{AppId, ClockSample, LogRequest, VideoUnit};
 use serde_json::{Value, json};
 use tokio::sync::{broadcast, watch};
 
-use super::actor::Held;
+use super::actor::{CRASH_MARGIN, Held};
 use super::rpc::RpcError;
 use super::{Daemon, DeviceSource};
 
@@ -46,6 +46,9 @@ struct Kept {
     /// The calls on this device that are no longer kept, and when the first call on it began.
     earlier: u64,
     first: Option<Instant>,
+    /// A Simulator app that went to the home screen in an action with no crash report written yet, and when the
+    /// action began (decision D504).
+    unreported: Option<(String, Instant)>,
     /// What each call left in its session's journal, in the form `save` writes, kept as long as the calls are, so
     /// `why` can hand over the run as steps to replay (decision D275).
     steps: VecDeque<(Instant, Value)>,
@@ -131,6 +134,25 @@ impl Ring {
             secrets,
         });
         k.trim(ended);
+    }
+
+    /// Notes that `app`, on a Simulator, went to the home screen in the action that began at `at`, before macOS had
+    /// written a crash report for it.
+    pub fn went_home(&self, app: String, at: Instant) {
+        self.kept().unreported = Some((app, at));
+    }
+
+    fn unreported(&self) -> Option<(String, Instant)> {
+        self.kept().unreported.clone()
+    }
+
+    /// Marks the call that was running at `at` as the one that crashed `app`.
+    fn crashed(&self, app: &str, what: &str, at: Instant) {
+        let mut k = self.kept();
+        k.unreported = None;
+        if let Some(c) = k.calls.iter_mut().find(|c| c.began <= at && at <= c.ended) {
+            c.call["crashed"] = json!({"app": app, "what": what});
+        }
     }
 
     pub fn step(&self, step: Value) {
@@ -413,6 +435,35 @@ pub fn screen(
     v
 }
 
+/// How long after an action `why` still waits for the report of a crash in it. Observed on an iOS 26.5 Simulator on
+/// the Mac mini: the tap had answered, and macOS wrote the report 24 s after the crash.
+const LATE_REPORT: Duration = Duration::from_secs(40);
+
+async fn late_report(
+    device: &dyn phonedriver_core::device::Device,
+    ring: &Ring,
+    app: String,
+    at: Instant,
+) {
+    let until = tokio::time::Instant::now() + LATE_REPORT.saturating_sub(at.elapsed());
+    loop {
+        let asked = LogRequest {
+            app: AppId(app.clone()),
+            since: at.elapsed() + CRASH_MARGIN,
+            crashes: true,
+        };
+        if let Ok(Ok(reply)) = tokio::time::timeout(LOOKUP_WAIT, device.logs(&asked)).await
+            && let Some(what) = reply.crash
+        {
+            return ring.crashed(&app, &what, at);
+        }
+        if tokio::time::Instant::now() >= until {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+}
+
 /// How long `why` waits for each thing it asks beyond the ring: the app's build, the device's name. Observed on
 /// win-pc: listing every device without a limit held `why` for 250,527 ms while another emulator hung.
 const LOOKUP_WAIT: Duration = Duration::from_secs(2);
@@ -584,6 +635,14 @@ impl Daemon {
             ),
             None => false,
         };
+        if let (Some(device), Some((app, at))) = (&device, handle.why.unreported()) {
+            let waiting = format!("waiting for macOS to write the crash report of {app}");
+            super::progress::after_a_second(
+                || waiting,
+                late_report(&**device, &handle.why, app, at),
+            )
+            .await;
+        }
         let mut out = handle.why.export(current.then_some(asked));
         let kept = out["calls"].as_array().cloned().unwrap_or_default();
         let last = kept
@@ -617,7 +676,7 @@ impl Daemon {
             .or_else(|| listed.as_ref().and_then(|d| d.os.clone()))
             .map_or(Value::Null, Value::from);
         if let (Some(device), Some(app)) = (&device, out["app"]["id"].as_str()) {
-            let app = phonedriver_core::device::AppId(app.to_string());
+            let app = AppId(app.to_string());
             if let Ok(Ok(Some(build))) =
                 tokio::time::timeout(LOOKUP_WAIT, device.app_build(&app)).await
             {

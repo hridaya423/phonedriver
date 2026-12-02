@@ -97,6 +97,8 @@ Three unit tests in `daemon/secrets.rs` cover what the property's fixed secrets 
 
 2026-12-02, #21 (D546): a reply that would be a full screen may now be `screen from N calls ago … is back` with `+ - ~` lines against a screen kept in `Session` (`session.rs`, memory only, nothing written). It leaves through `Daemon::call` like any diff, old values in `from → to` included, so the same mask applies. `secret_property::` 4 passed and break B1 failed as it should on the Mac mini. The property's fake phone keeps one screen, so it does not generate such a reply. The sync commit is not moved.
 
+2026-12-02, `heatmap` (D540): `trace.rs`'s line of an `act` gains `changed`, the boolean the daemon already put in the reply; no text and no new file. `heatmap` and `replay --persona` write no secret: the first reads traces, the second refuses to fill a blank of a secret step (D537). On win-pc, tree b8cc15a6: `PROPTEST_CASES=3000 --test all secret_property::a_secret_reaches` passed (456 s), `--lib secrets` 6 passed; B1 and B13 each failed the property and the fixed sessions as they should. The sync commit is not moved.
+
 When you finish a change, run:
 
 ```

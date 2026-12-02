@@ -420,6 +420,7 @@ impl Run {
             env: None,
             no_env: true,
             chaos: None,
+            persona: Vec::new(),
         };
         let mut g = g.clone();
         g.json = true;

@@ -503,11 +503,13 @@ impl Actor {
             )
         };
         let mut text = text;
+        let mut sight = None;
         if p.source {
-            text.1 = Box::pin(self.sourced(&rendered, text.1, p.folder.as_deref())).await;
+            (text.1, sight) = Box::pin(self.sourced(&rendered, text.1, p.folder.as_deref())).await;
         }
         if p.audit {
-            text.1.push_str(&audited(&rendered));
+            text.1
+                .push_str(&audited(&rendered, sight.as_ref(), p.folder.as_deref()));
         }
         if unreadable {
             text.1.push_str(WEB_VIEW_UNREADABLE);
@@ -626,6 +628,9 @@ impl Actor {
             .into(),
         );
         s.set_last(Some(now));
+        if let Error::NotFound { covered, .. } = &mut e {
+            *covered = self.banner().map(Box::new);
+        }
         e
     }
 

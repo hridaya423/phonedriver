@@ -12,6 +12,7 @@ use crate::geometry::{Point, Rect, Size};
 use crate::network::{LogWait, LogWaited, NetworkView};
 use crate::notice::Notices;
 use crate::raw::RawTree;
+use crate::sensor::SensorOp;
 use crate::settings::{SettingOp, SettingReply};
 
 pub type Result<T> = std::result::Result<T, Error>;
@@ -209,6 +210,11 @@ pub enum Button {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Url(pub String);
+
+/// More backspaces than this, alone in a [`TextInput::Keystrokes`], empty a field on an iPhone or Simulator by
+/// selecting all and deleting once. An app with a long field deletes about 20 characters a second, so a longer run was
+/// still deleting after the reply, into whatever came to the front.
+pub const LONG_ERASE: usize = 32;
 
 /// Text to enter. `Debug` never prints the text, because it may be a secret.
 #[derive(Clone, PartialEq, Eq)]
@@ -449,6 +455,36 @@ pub trait Device: Send + Sync {
     fn requests(&self) -> Option<std::sync::Arc<crate::requests::Requests>> {
         None
     }
+    /// What `app` drew since the counters were last reset, and the memory it holds now (decision D445). With `reset`
+    /// the frame counters start again after the read, so the next read counts the frames of what comes between.
+    async fn perf(&self, _app: &AppId, _reset: bool) -> Result<crate::perf::Reading> {
+        Err(Error::Unsupported {
+            op: Op::Perf,
+            reason: "this device reads no frame times or memory per app; an Android device does",
+        })
+    }
+    /// What `app` keeps on disk now: its preference files, its files and its SQLite tables (decision D452).
+    async fn storage(&self, _app: &AppId) -> Result<crate::storage::Snapshot> {
+        Err(Error::Unsupported {
+            op: Op::Storage,
+            reason: "this device cannot read an app's data; an Android emulator, or a debuggable app on a phone, can",
+        })
+    }
+    /// The counters that say what `app` costs a battery: the wake locks its uid holds now, its CPU time and the
+    /// device's power estimate for it (decision D449).
+    async fn drain(&self, _app: &AppId) -> Result<crate::drain::Reading> {
+        Err(Error::Unsupported {
+            op: Op::Drain,
+            reason: "this device reads no battery counters per app; an Android device does",
+        })
+    }
+    /// The links `app` answers and the components that answer an intent filter (decision D456).
+    async fn routes(&self, _app: &AppId) -> Result<crate::routes::Routes> {
+        Err(Error::Unsupported {
+            op: Op::Routes,
+            reason: "this device lists no routes of an app; an Android device does",
+        })
+    }
     /// Waits until `frames()` has delivered what the screen showed when this was called. `None` when the device
     /// cannot tell, and its stream is taken as current. `Some(Ok(Some(t)))`: the device last presented a frame at
     /// `t` on its own clock (`FrameRef::device_us`), so the frames are not all delivered until one stamped `t` or
@@ -687,7 +723,7 @@ pub trait Device: Send + Sync {
         let _ = app;
         Err(Error::Unsupported {
             op: Op::Sight,
-            reason: "this device gives no source lines; on Android, a Flutter or React Native debug build does",
+            reason: "this device gives no source lines; on Android, a Flutter or React Native debug build and an app's layout views do",
         })
     }
     /// System settings as typed reads and writes: the index of what there is, one value, or a write (which answers
@@ -762,6 +798,20 @@ pub trait Device: Send + Sync {
         Err(Error::Unsupported {
             op: Op::App,
             reason: "this device cannot put an app's data back",
+        })
+    }
+    /// Sets what the device senses (decision D485): its place, until it is cleared.
+    async fn sensor(&self, _op: SensorOp) -> Result<()> {
+        Err(Error::Unsupported {
+            op: Op::Sensor,
+            reason: "this device cannot be given a place to be",
+        })
+    }
+    /// Records what the device plays for `millis` (decision D490): mono 16-bit samples.
+    async fn listen(&self, _op: crate::audio::Listen) -> Result<Option<crate::audio::Heard>> {
+        Err(Error::Unsupported {
+            op: Op::Sensor,
+            reason: "this device cannot be listened to",
         })
     }
     /// Runs a command in the device's shell and waits for it, killing it after `req.timeout`.

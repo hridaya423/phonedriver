@@ -517,6 +517,23 @@ impl Device for ScopedDevice {
         self.inner.app_op(op, app).await
     }
 
+    async fn sensor(&self, _op: phonedriver_core::sensor::SensorOp) -> Result<()> {
+        Err(refused(format!(
+            "`location`, `network`, `posture` and `camera` are refused under an app scope: a device's place, network and hinge are not one app's. To use it, stop the daemon (`phonedriver daemon stop`) and start it without PHONEDRIVER_APP_SCOPE. {}",
+            self.lift()
+        )))
+    }
+
+    async fn listen(
+        &self,
+        _op: phonedriver_core::audio::Listen,
+    ) -> Result<Option<phonedriver_core::audio::Heard>> {
+        Err(refused(format!(
+            "`listen` is refused under an app scope: what a device plays is not one app's. To use it, stop the daemon (`phonedriver daemon stop`) and start it without PHONEDRIVER_APP_SCOPE. {}",
+            self.lift()
+        )))
+    }
+
     async fn shell(&self, _req: &ShellRequest) -> Result<ShellReply> {
         Err(refused(format!(
             "`shell` is refused under an app scope: a command such as `am start`, `input` or `content query` goes around every other rule of it. To use it, stop the daemon (`phonedriver daemon stop`) and start it without PHONEDRIVER_APP_SCOPE. {}",
@@ -533,6 +550,26 @@ impl Device for ScopedDevice {
 
     async fn app_build(&self, app: &AppId) -> Result<Option<String>> {
         self.inner.app_build(app).await
+    }
+
+    async fn routes(&self, app: &AppId) -> Result<phonedriver_core::routes::Routes> {
+        self.in_scope(app, "this read")?;
+        self.inner.routes(app).await
+    }
+
+    async fn drain(&self, app: &AppId) -> Result<phonedriver_core::drain::Reading> {
+        self.in_scope(app, "this read")?;
+        self.inner.drain(app).await
+    }
+
+    async fn storage(&self, app: &AppId) -> Result<phonedriver_core::storage::Snapshot> {
+        self.in_scope(app, "this read")?;
+        self.inner.storage(app).await
+    }
+
+    async fn perf(&self, app: &AppId, reset: bool) -> Result<phonedriver_core::perf::Reading> {
+        self.in_scope(app, "this measurement")?;
+        self.inner.perf(app, reset).await
     }
 
     async fn snapshot_save(&self, _name: &str) -> Result<Option<u64>> {

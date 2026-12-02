@@ -77,7 +77,7 @@ const NOTICES_LISTED: u32 = 20;
 const NOTICE_LOOK_BACK: Duration = Duration::from_secs(120);
 const LOG_LINE_CHARS: usize = 400;
 /// Added to an action's own time when its crash log is read, for the action's preparation before the clock started.
-const CRASH_MARGIN: Duration = Duration::from_secs(2);
+pub(super) const CRASH_MARGIN: Duration = Duration::from_secs(2);
 /// The taps in a row after which nothing was drawn, on different elements, that make a Simulator suspect (D246).
 const UNTOUCHED_TAPS: usize = 3;
 const SETTING_LINES_OF_MANY: usize = 4;
@@ -235,7 +235,15 @@ pub enum Call {
     Shell(ShellParams),
     Setting(SettingParams),
     Logs(LogsParams),
-    Network,
+    Network(crate::wire::NetworkParams),
+    Posture(crate::wire::PostureParams),
+    Listen(crate::wire::ListenParams),
+    Camera(crate::wire::CameraParams),
+    Location(crate::wire::LocationParams),
+    Perf,
+    Storage(crate::wire::StorageParams),
+    Drain(crate::wire::DrainParams),
+    Routes(crate::wire::RoutesParams),
     Page(PageParams),
     Record(RecordParams),
     Demo(crate::wire::DemoParams),
@@ -679,6 +687,7 @@ macro_rules! own_app_hint {
 mod act;
 mod aim;
 mod approval;
+mod appsight;
 mod checkpoint;
 pub mod demo;
 pub mod env;
@@ -687,10 +696,12 @@ mod look;
 mod observe;
 mod ops;
 mod orders;
+mod perf;
 mod person;
 pub mod pick;
 mod press;
 mod report;
+mod sensor;
 pub mod set;
 mod sight;
 mod teach;
@@ -974,6 +985,7 @@ impl Actor {
             }
             Signal::Power => {
                 self.awake = None;
+                self.power_heard = true;
                 return None;
             }
             Signal::Stopped => {
@@ -1389,12 +1401,16 @@ impl Actor {
             Call::Screenshot(p) => to_value(self.screenshot(s, p).await?),
             Call::Act(p) => {
                 let (began, all) = (Instant::now(), every_request(&p.expect));
+                let perf = self
+                    .perf_begin(asks_perf(&p.expect), Some(&p.action))
+                    .await?;
                 let mut done = match self.act(s, p).await {
                     Ok(done) => done,
                     Err(e) => return Err(self.with_screen(s, e).await),
                 };
                 done.observation.empty = nothing_to_act_on(s);
-                self.with_requests(to_value(done), began, all).await
+                let reply = self.with_requests(to_value(done), began, all).await;
+                self.perf_end(s, perf, reply).await
             }
             Call::Wait(p) => {
                 let mut done = self.wait(s, p).await?;
@@ -1411,9 +1427,11 @@ impl Actor {
             }
             Call::Batch(p) => {
                 let (began, all) = (Instant::now(), every_request(&p.expect));
+                let perf = self.perf_begin(asks_perf(&p.expect), None).await?;
                 let mut done = self.batch(s, p).await?;
                 done.observation.empty = nothing_to_act_on(s);
-                self.with_requests(to_value(done), began, all).await
+                let reply = self.with_requests(to_value(done), began, all).await;
+                self.perf_end(s, perf, reply).await
             }
             Call::Find(p) => {
                 let now = self.fresh(s).await?;
@@ -1516,7 +1534,15 @@ impl Actor {
                 json!({"build": build, "app": app.id, "name": app.name})
             }
             Call::Logs(p) => self.logs(s, p).await?,
-            Call::Network => to_value(self.device()?.network().await?),
+            Call::Network(p) => self.network_call(s, p).await?,
+            Call::Posture(p) => self.posture(s, p).await?,
+            Call::Listen(p) => self.listen(p).await?,
+            Call::Camera(p) => self.camera(s, p).await?,
+            Call::Location(p) => self.location(s, p).await?,
+            Call::Perf => self.perf_summary(s).await?,
+            Call::Storage(p) => self.storage(s, p).await?,
+            Call::Drain(p) => self.drain(s, p).await?,
+            Call::Routes(p) => self.routes(s, p).await?,
             Call::Notifications(p) => self.notifications(p).await?,
             Call::Files(p) => {
                 let done = self.files(s, p).await?;
@@ -1577,6 +1603,10 @@ fn acts(call: &Call) -> bool {
             | Call::Page(_)
             | Call::Files(_)
             | Call::Checkpoint(_)
+            | Call::Camera(_)
+            | Call::Location(_)
+            | Call::Posture(_)
+            | Call::Listen(_)
     )
 }
 
@@ -1921,7 +1951,11 @@ fn mode_name(m: TypeMode) -> &'static str {
 }
 
 /// `snapshot --audit`'s lines: how many problems the screen has and the first `AUDIT_LINES` of them (decision D90).
-fn audited(r: &Rendered) -> String {
+fn audited(
+    r: &Rendered,
+    sight: Option<&phonedriver_core::sight::Sight>,
+    folder: Option<&std::path::Path>,
+) -> String {
     use phonedriver_core::audit::Finding;
     let found = phonedriver_core::audit::audit(r);
     if found.is_empty() {
@@ -1931,11 +1965,17 @@ fn audited(r: &Rendered) -> String {
     for f in found.iter().take(AUDIT_LINES) {
         out.push('\n');
         out.push_str(f.line());
+        if let Some(fix) = sight
+            .and_then(|s| phonedriver_core::fix::fix(s, f, r.elements.get(f.element())?, folder))
+        {
+            out.push_str("\n  ");
+            out.push_str(&fix);
+        }
     }
     if found.len() > AUDIT_LINES {
         out.push_str(&format!("\nand {} more", found.len() - AUDIT_LINES));
     }
-    if found.iter().any(|f| matches!(f, Finding::SmallTarget(_))) {
+    if found.iter().any(|f| matches!(f, Finding::SmallTarget(..))) {
         out.push('\n');
         out.push_str(phonedriver_core::audit::MEASURED_FROM);
     }
@@ -2194,6 +2234,12 @@ fn takes_text(now: Option<&Rendered>, field: Option<Ref>) -> bool {
 fn every_request(expect: &[String]) -> bool {
     phonedriver_core::orders::Order::parse_all(expect)
         .is_ok_and(|orders| orders.contains(&phonedriver_core::orders::Order::Net))
+}
+
+/// The call's orders ask for what the action cost the app (decision D445).
+fn asks_perf(expect: &[String]) -> bool {
+    phonedriver_core::orders::Order::parse_all(expect)
+        .is_ok_and(|orders| orders.contains(&phonedriver_core::orders::Order::Perf))
 }
 
 fn unix_ms() -> u64 {

@@ -22,6 +22,8 @@ pub struct Verify {
     pub mode: Option<&'static str>,
     /// Enter followed the text.
     pub submitted: bool,
+    /// The app the keys were meant for, where the app in front is asked for before each run of them (D566).
+    pub app: Option<String>,
 }
 
 /// `Unknown`: Enter was sent and the field is gone (a form that submits, a search overlay that closes), so the text
@@ -109,12 +111,29 @@ impl Verify {
     }
 
     pub fn check(&self, now: &Rendered, navigated: bool) -> Verdict {
+        if let Some(u) = self.came_up_instead(now) {
+            return Verdict::Failed(u);
+        }
         let secure = self.secure
             || self.field.and_then(|r| now.index_of(r)).is_some_and(|i| {
                 let e = &now.elements[i];
                 e.role == Role::SecureField || e.state.contains(ElementState::PASSWORD)
             });
         self.verdict(&self.view(now), secure, navigated)
+    }
+
+    /// A Simulator names the app it is leaving for a moment, so keys sent as another one came up can reach that one
+    /// with the app asked for just before having answered as before.
+    fn came_up_instead(&self, now: &Rendered) -> Option<Unverified> {
+        let want = self.app.as_deref().filter(|_| !self.submitted)?;
+        let front = now.header.app.as_ref()?.id.as_str();
+        (!takes_keys_of(want, front)).then(|| Unverified {
+            shows: format!("{front} came to the front while this was typed"),
+            hint: format!(
+                "some or all of the keys may have gone into {front}; look at what both apps hold before typing again"
+            ),
+            wrong: true,
+        })
     }
 
     /// `navigated`: the screen changed beyond the field. After Enter that means the text was sent somewhere, and
@@ -240,6 +259,12 @@ impl Verify {
     }
 }
 
+/// Keys meant for `want` are right in `front`: the same app, or Spotlight, which the Home Screen's own search field
+/// opens.
+pub fn takes_keys_of(want: &str, front: &str) -> bool {
+    want == front || (want == "com.apple.springboard" && front == "com.apple.Spotlight")
+}
+
 /// `shown` is the number `typed` as an app formats it: a phone field rewrites `3710658` as `+1 371-065-8`, so the
 /// digits typed are the last digits shown, behind at most a three-digit country code. A number typed with its
 /// national 0 (`0622222222`) loses that 0 to a country code, so a code in front of the 0 (`+10622222222`) is a `+1`
@@ -285,6 +310,7 @@ mod tests {
             secure: false,
             mode: Some("paste"),
             submitted: false,
+            app: None,
         }
     }
 

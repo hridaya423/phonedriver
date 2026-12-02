@@ -145,6 +145,10 @@ const UNUSED_GLOBALS: &[(&str, &[&str])] = &[
     ("where", &["no_settle", "timeout", "expect_change"]),
     ("clipboard", &["no_settle", "timeout", "expect_change"]),
     ("files", &["no_settle", "timeout", "expect_change"]),
+    ("camera", &["no_settle", "timeout", "expect_change"]),
+    ("location", &["no_settle", "timeout", "expect_change"]),
+    ("posture", &["no_settle", "timeout", "expect_change"]),
+    ("listen", &["no_settle", "timeout", "expect_change"]),
     ("release", &["no_settle", "timeout", "expect_change"]),
     (
         "resume",
@@ -297,7 +301,7 @@ pub(crate) enum Verb {
     },
     /// Copy an iOS Simulator into `-n` devices of their own, each booted with no window and holding the source's
     /// apps, data and sign-ins, so that many agents start from one state: `phonedriver fork "iPhone 17" -n 4`.
-    /// A copy is only consistent from a Simulator that is shut down; `--stop` shuts an on one down for the copy and
+    /// A copy is only consistent from a Simulator that is shut down; `--stop` shuts a running one down for the copy and
     /// starts it again. `fork list` shows the forks and what each came from; `fork rm <id>...` or `fork rm --all`
     /// deletes forks, never any other device.
     Fork {
@@ -349,10 +353,11 @@ pub(crate) enum Verb {
         #[arg(long)]
         pixels: bool,
         /// Add the screen's accessibility problems: controls with no name a screen reader can say, and tap targets
-        /// under 44x44pt on iOS or 48x48 on Android.
+        /// under 44x44pt on iOS or 48x48 on Android. With `--source`, a finding on an Android layout view gets the
+        /// attribute change that ends it.
         #[arg(long)]
         audit: bool,
-        /// After each element, the file and line in the app's code that made it: a Flutter or React Native debug build gives them.
+        /// After each element, the file and line of the app's code that made it: a Flutter or React Native debug build, or an Android app's layout views.
         #[arg(long)]
         source: bool,
         /// Save the device's own tree and a screenshot as a test fixture.
@@ -531,8 +536,8 @@ pub(crate) enum Verb {
         #[arg(long)]
         autonomous: bool,
     },
-    /// The file and line in the app's code that made an element: `phonedriver where @e12`. A Flutter or React Native
-    /// debug build gives them; other apps answer what is missing.
+    /// The file and line of the app's code that made an element: `phonedriver where @e12`. A Flutter or React Native
+    /// debug build gives them, as does an Android app's layout view; others answer what is missing.
     Where {
         /// The element: `@ref`, `#id` or its text.
         target: String,
@@ -665,6 +670,12 @@ pub(crate) enum Verb {
         /// spends money or deletes is never interrupted before it.
         #[arg(long, value_name = "SEED[:PERCENT]")]
         chaos: Option<String>,
+        /// Run once for each test persona and say how each went (`edge-unicode,rtl-arabic`): a persona is a fixed
+        /// set of values that fill the file's `{{name}}`, `{{first}}`, `{{last}}`, `{{email}}`, `{{phone}}`,
+        /// `{{username}}`, `{{birthday}}`, `{{address}}`, `{{city}}`, `{{company}}` and `{{bio}}`. The personas are
+        /// edge-unicode, rtl-arabic, long-names, leap-day and invalid-email. A `--var` beats a persona's value.
+        #[arg(long, value_name = "PERSONA", value_delimiter = ',')]
+        persona: Vec<String>,
     },
     /// Watch a built app and land back on the screen being worked on after each build: once the file stops
     /// changing, install it, start it, go down the saved path to that screen (`paths/<app id>/<NAME>.steps`, as
@@ -721,8 +732,8 @@ pub(crate) enum Verb {
         #[arg(value_parser = ["on", "off"])]
         action: Option<String>,
     },
-    /// Pin the environment a run depends on (Android emulators and the iOS Simulator): `env set locale=de-DE tz=Europe/Berlin
-    /// clock=24 font=1.3 theme=dark animations=off demo=on` pins each and writes down what it was, `env restore` puts
+    /// Pin the environment a run depends on (Android emulators and the iOS Simulator): `env set locale=de-DE clock=24
+    /// font=1.3 theme=dark demo=on`, and on Android `tz` and `animations` too, pins each and writes down what it was, `env restore` puts
     /// it all back, and `env` alone says what is pinned. `--from run.env` reads the pairs from a file and `--save
     /// run.env` writes them to one; `replay run.steps` pins the `run.env` beside the steps, and puts it back
     /// afterwards, also when the run fails or the daemon dies.
@@ -738,6 +749,18 @@ pub(crate) enum Verb {
         /// With `set`: write the pairs to this file, for `replay` to pin beside the steps.
         #[arg(long, value_name = "FILE")]
         save: Option<PathBuf>,
+    },
+    /// Draw every tap of recorded runs on the screens they landed on, and mark the spots tapped to no effect:
+    /// `phonedriver heatmap traces/01J.jsonl -o map.png`. It reads the daemon's traces (their folder, a file or an
+    /// id; every trace when none is named). Start the daemon with `PHONEDRIVER_TRACE_SCREENS=1` to get the screens
+    /// under the spots. A dead zone is a spot every tap of which changed nothing; a rage-tap is three or more such
+    /// taps within two seconds.
+    Heatmap {
+        /// Trace files, folders of them, or trace ids.
+        traces: Vec<PathBuf>,
+        /// The picture to write.
+        #[arg(short, long, value_name = "FILE", default_value = "heatmap.png")]
+        out: PathBuf,
     },
     /// Run a saved run under every combination of settings and say which runs failed and where:
     /// `phonedriver matrix checkout.steps --locale en-US,de-DE --theme light,dark --font 1,1.3`. Each run pins its
@@ -849,9 +872,59 @@ pub(crate) enum Verb {
         #[arg(long, requires = "net")]
         failed: bool,
     },
+    /// Put a picture in front of an Android emulator's camera (an emulator `phonedriver boot` started): `camera show
+    /// qr:phonedriver://login/ab12` a QR code, `camera show shot.png` a PNG, `camera show --from <device>` what
+    /// another device's screen shows now, and `camera clear` nothing. An app sees it the next time it opens the
+    /// camera. A phone, the iOS Simulator and an iPhone have no camera phonedriver can feed.
+    Camera {
+        /// `show` or `clear`.
+        #[arg(value_parser = ["show", "clear"])]
+        action: String,
+        /// For `show`: a PNG file, or `qr:` and the text to draw as a QR code.
+        what: Option<String>,
+        /// For `show`: use a screenshot of this device (an id or a name), not a file.
+        #[arg(long)]
+        from: Option<String>,
+    },
+    /// Put a device somewhere (an Android emulator or phone, an iOS Simulator): `location 37.7749,-122.4194`;
+    /// `location walk route.gpx` or `location walk "37.77,-122.41;37.78,-122.40"` walks the places in order, a place
+    /// each second, at `--speed` meters a second (default 5), and ends when the walk does; `location clear` lets the
+    /// device find its own place again. An app sees it with the location permission the app already has. The
+    /// device stays there until `clear`. An iPhone is not built.
+    Location {
+        /// `latitude,longitude`; `walk` and then a GPX file or places joined by `;`; or `clear`.
+        args: Vec<String>,
+        /// For `walk`: meters a second.
+        #[arg(long)]
+        speed: Option<f64>,
+    },
+    /// Record what the device plays and say what it heard: how long, the peak level, the loudest frequency and where
+    /// there was sound (an Android emulator; an iPhone and the Simulator are refused). `listen start`, then make the
+    /// sound, then `listen stop` (the device sends a sound to the recorder when the sound begins, so one already
+    /// playing is not heard); `listen 5` records 5 seconds from now (default 3, at most 30). `--out heard.wav` keeps
+    /// the recording. No speech is read.
+    Listen {
+        /// `start`, `stop`, or how many seconds to record.
+        what: Option<String>,
+        /// Write the recording to this WAV file.
+        #[arg(long)]
+        out: Option<std::path::PathBuf>,
+    },
+    /// Fold or open a foldable Android emulator: `posture folded`, `half` or `open`. The screen changes as it does
+    /// on a real foldable (the window's size, the display in use). Undo with `posture open`. A phone and the iOS
+    /// Simulator are refused; so is an emulator that is not a foldable.
+    Posture {
+        /// `folded`, `half` or `open`.
+        state: String,
+    },
     /// Print the device's networks: which are up and by what (Wi-Fi, cellular, VPN), the default one, the app and
-    /// user ids a VPN carries, DNS, and always-on VPN state (Android).
-    Network,
+    /// user ids a VPN carries, DNS, and always-on VPN state (Android). `network offline`, `2g`, `3g` or `lte` puts
+    /// an Android emulator on that network until `network clear`; `lossy` is refused (the emulator cannot lose
+    /// packets). The iOS Simulator and a phone are refused: they use the computer's or their own network.
+    Network {
+        /// `offline`, `2g`, `3g`, `lte` or `lossy` to put an Android emulator on that network, `clear` to put it back.
+        profile: Option<String>,
+    },
     /// List the notifications the device is showing, newest first: app, title, text and age, without opening the
     /// shade (Android).
     Notifications {
@@ -999,6 +1072,20 @@ pub(crate) enum Verb {
         #[arg(long)]
         text: bool,
     },
+    /// Write a bug report: the device and app with its build, the steps and what each replied, the screen now with the
+    /// code line behind each element, the requests that failed and a steps file that replays the run. It is written to
+    /// a folder here and sent nowhere.
+    Bug {
+        /// The folder to write; `bug-<date>-<time>` (UTC) in the current folder by default.
+        #[arg(short, long)]
+        output: Option<PathBuf>,
+        /// Print the report as Markdown with the steps in it, and write no folder.
+        #[arg(long)]
+        md: bool,
+        /// Keep only the last N steps in the steps file.
+        #[arg(long, value_name = "N")]
+        last: Option<usize>,
+    },
     /// Run the daemon in the foreground or detached; `daemon stop` ends the running one.
     Daemon {
         #[command(subcommand)]
@@ -1110,6 +1197,43 @@ pub(crate) enum Verb {
     },
     /// Print the version.
     Version,
+    /// List the links an app answers (each is an address `open` takes, `*` where any path fits) and the components
+    /// that answer an intent filter (Android). With `--fuzz`, send each link a fixed list of awkward inputs one at a
+    /// time and say which ones crash the app: empty, very long, unicode, percent escapes, `../`, quotes, numbers at
+    /// their limits, and missing or repeated query keys. It takes about 1.5 s an input.
+    Routes {
+        /// The app, by name or id; the one in front by default.
+        app: Option<String>,
+        /// Send each link the awkward inputs.
+        #[arg(long)]
+        fuzz: bool,
+    },
+    /// Say what an app costs the battery: the wake locks it holds, its CPU time and, on a phone, the device's power
+    /// estimate (Android). `--begin` keeps the counters now and `drain` prints the cost since; with no baseline it
+    /// sends the app home for `--idle` seconds (60 by default) and prints what it cost there.
+    Drain {
+        /// The app, by name or id; the one in front by default.
+        app: Option<String>,
+        /// Keep the counters now, to compare against.
+        #[arg(long)]
+        begin: bool,
+        /// Send the app home for this many seconds and measure there, even when a baseline was kept.
+        #[arg(long)]
+        idle: Option<u64>,
+    },
+    /// Say what an app changed on disk: its preferences, files and SQLite tables (Android, a debuggable app or an
+    /// emulator). `--begin` keeps the app's data as it is now; without it the changes since are printed. Values that
+    /// look like secrets are shown as `•••` and their length. Nothing is written to this computer.
+    Storage {
+        /// The app, by name or id; the one in front by default.
+        app: Option<String>,
+        /// Keep the data as it is now, to compare against.
+        #[arg(long)]
+        begin: bool,
+    },
+    /// Print what the actions of this session cost the app in front: frames drawn, janky frames, the worst frame and
+    /// memory, for the actions run under `--expect perf` (Android). A reply names an action only when it was notable.
+    Perf,
 }
 
 #[derive(Subcommand, Clone)]
@@ -1162,6 +1286,7 @@ fn stays_here(verb: &Verb) -> Option<&'static str> {
         | Verb::Daemon { .. }
         | Verb::Up { .. }
         | Verb::Down
+        | Verb::Heatmap { .. }
         | Verb::Status
         | Verb::Compare { .. }
         | Verb::Live { .. }
@@ -1198,7 +1323,11 @@ fn stays_here(verb: &Verb) -> Option<&'static str> {
         | Verb::StoreShots { .. }
         | Verb::Shot { .. }
         | Verb::Logs { .. }
-        | Verb::Network
+        | Verb::Network { .. }
+        | Verb::Camera { .. }
+        | Verb::Location { .. }
+        | Verb::Listen { .. }
+        | Verb::Posture { .. }
         | Verb::Notifications { .. }
         | Verb::Page { .. }
         | Verb::Setting { .. }
@@ -1214,8 +1343,13 @@ fn stays_here(verb: &Verb) -> Option<&'static str> {
         | Verb::Release
         | Verb::Resume
         | Verb::Why { .. }
+        | Verb::Bug { .. }
         | Verb::Mcp
-        | Verb::Expose { .. } => None,
+        | Verb::Expose { .. }
+        | Verb::Perf
+        | Verb::Storage { .. }
+        | Verb::Drain { .. }
+        | Verb::Routes { .. } => None,
     }
 }
 
@@ -1277,6 +1411,18 @@ pub fn run(cli: Cli) -> ExitCode {
         #[cfg(feature = "android")]
         Verb::Untether => crate::wireless::untether(cli.device.as_deref()),
         Verb::Mcp => crate::mcp::run(cli.device),
+        Verb::Heatmap { traces, out } => {
+            match crate::heatmap::run(&traces, &out, &socket::home().join("traces")) {
+                Ok(text) => {
+                    println!("{text}");
+                    ExitCode::SUCCESS
+                }
+                Err(why) => {
+                    eprintln!("error: {why}");
+                    ExitCode::from(1)
+                }
+            }
+        }
         Verb::Expose { app, list } => crate::expose::run(cli.device, &app, list),
         Verb::Live { port } => crate::live::run(port),
         Verb::Compare {
@@ -1756,6 +1902,7 @@ async fn execute_verb(
                 env: None,
                 no_env: true,
                 chaos: None,
+                persona: Vec::new(),
             };
             return Box::pin(execute_with(client, down, None, g)).await;
         }
@@ -2124,7 +2271,38 @@ async fn execute_verb(
             env,
             no_env,
             chaos,
+            persona,
         } => {
+            if !persona.is_empty() {
+                if from != 1
+                    || screens.is_some()
+                    || any_build
+                    || until.is_some()
+                    || !people.is_empty()
+                    || env.is_some()
+                    || no_env
+                    || chaos.is_some()
+                {
+                    return Err(Failure::Local(
+                        "`--persona` replays the whole file once for each persona: it takes `--var` and nothing else of `replay`'s options".into(),
+                    ));
+                }
+                return crate::matrix::run(
+                    client,
+                    g,
+                    crate::matrix::Args {
+                        file: steps_file(&file),
+                        axes: Vec::new(),
+                        on: Vec::new(),
+                        text: false,
+                        keep: Vec::new(),
+                        out: None,
+                        vars,
+                        personas: persona,
+                    },
+                )
+                .await;
+            }
             if !people.is_empty()
                 && g.device.is_some()
                 && std::env::var("PHONEDRIVER_DEVICE").ok() != g.device
@@ -2294,12 +2472,112 @@ async fn execute_verb(
             }
             Ok(show_logs(&r, since.unwrap_or(60)))
         }
-        Verb::Network => {
-            let r = client.call("network", with(json!({}))).await?;
+        Verb::Network { profile } => {
+            let params = match profile.as_deref() {
+                Some("clear") => json!({"clear": true}),
+                Some(name) => json!({"profile": name}),
+                None => json!({}),
+            };
+            let r = client.call("network", with(params)).await?;
             if g.json {
                 return Ok(r.to_string());
             }
-            Ok(show_network(&r))
+            match profile {
+                Some(_) => Ok(format!("ok {}", r["summary"].as_str().unwrap_or_default())),
+                None => Ok(show_network(&r)),
+            }
+        }
+        Verb::Camera { action, what, from } => {
+            let params = match (action.as_str(), what, from) {
+                ("clear", None, None) => json!({"clear": true}),
+                ("show", Some(what), None) => match what.strip_prefix("qr:") {
+                    Some(text) => json!({"qr": text}),
+                    None => {
+                        let bytes = std::fs::read(&what)
+                            .map_err(|e| Failure::Local(format!("cannot read {what}: {e}")))?;
+                        json!({"image_b64": base64::engine::general_purpose::STANDARD.encode(bytes)})
+                    }
+                },
+                ("show", None, Some(from)) => {
+                    let image = screen_of(client, json!(from)).await?;
+                    json!({"image_b64": image, "from": from})
+                }
+                _ => {
+                    return Err(Failure::Local(
+                        "camera takes `show` and a PNG file, `qr:TEXT` or `--from <device>`, or `clear`".into(),
+                    ));
+                }
+            };
+            let r = client.call("camera", with(params)).await?;
+            if g.json {
+                return Ok(r.to_string());
+            }
+            Ok(format!("ok {}", r["summary"].as_str().unwrap_or_default()))
+        }
+        Verb::Location { args, speed } => {
+            let params = match args.as_slice() {
+                [clear] if clear == "clear" && speed.is_none() => json!({"clear": true}),
+                [walk, route] if walk == "walk" => {
+                    let text = if std::path::Path::new(route).is_file() {
+                        std::fs::read_to_string(route)
+                            .map_err(|e| Failure::Local(format!("cannot read {route}: {e}")))?
+                    } else if route.to_ascii_lowercase().ends_with(".gpx") {
+                        return Err(Failure::Local(format!("{route} is not a file here")));
+                    } else {
+                        route.clone()
+                    };
+                    json!({"route": text, "speed": speed})
+                }
+                [at] if speed.is_none() => json!({"at": at}),
+                _ => {
+                    return Err(Failure::Local(
+                        "location takes `latitude,longitude`, `walk` and a GPX file or places joined by `;` (with `--speed`), or `clear`".into(),
+                    ));
+                }
+            };
+            let r = client.call("location", with(params)).await?;
+            if g.json {
+                return Ok(r.to_string());
+            }
+            Ok(format!("ok {}", r["summary"].as_str().unwrap_or_default()))
+        }
+        Verb::Listen { what, out } => {
+            let mut params = json!({"wav": out.is_some()});
+            match what.as_deref() {
+                None => {}
+                Some("start") => params["start"] = json!(true),
+                Some("stop") => params["stop"] = json!(true),
+                Some(text) => {
+                    params["seconds"] = json!(text.parse::<f64>().map_err(|_| {
+                        Failure::Local("listen takes `start`, `stop` or a number of seconds".into())
+                    })?);
+                }
+            }
+            let r = client.call("listen", with(params)).await?;
+            let mut said = r["summary"].as_str().unwrap_or_default().to_string();
+            if let Some(path) = out {
+                let wav = base64::engine::general_purpose::STANDARD
+                    .decode(r["wav_b64"].as_str().unwrap_or_default())
+                    .map_err(|e| Failure::Local(format!("the recording is not valid: {e}")))?;
+                std::fs::write(&path, wav)
+                    .map_err(|e| Failure::Local(format!("cannot write {}: {e}", path.display())))?;
+                said = format!("{said} · saved {}", path.display());
+            }
+            if g.json {
+                let mut r = r;
+                r.as_object_mut().map(|o| o.remove("wav_b64"));
+                return Ok(r.to_string());
+            }
+            Ok(format!("ok {said}"))
+        }
+        Verb::Posture { state } => {
+            let r = client
+                .call("posture", with(json!({"state": state})))
+                .await?;
+            if g.json {
+                return Ok(r.to_string());
+            }
+            Ok(format!("ok {}", r["summary"].as_str().unwrap_or_default()))
         }
         Verb::Notifications { app, limit } => {
             let r = client
@@ -2358,7 +2636,7 @@ async fn execute_verb(
         }
         verb @ Verb::Set { .. } => {
             let step = step_json(&verb, secret.as_deref())?;
-            run_batch(client, vec![step], g).await
+            run_batch(client, vec![step], g, &Earlier::default()).await
         }
         Verb::Batch { steps } => {
             let steps = steps
@@ -2369,7 +2647,7 @@ async fn execute_verb(
                         .map_err(|why| Failure::Local(format!("step {}: {why}", i + 1)))
                 })
                 .collect::<Result<Vec<_>, _>>()?;
-            run_batch(client, steps, g).await
+            run_batch(client, steps, g, &Earlier::default()).await
         }
         Verb::Apps {
             action: Some(action),
@@ -2585,6 +2863,103 @@ async fn execute_verb(
             }
             Ok(crate::why::wrote(&path, written.as_deref(), &d, bytes))
         }
+        Verb::Bug { output, md, last } => {
+            let mut d = client.call("why", with(json!({}))).await?;
+            if d["calls"].as_array().is_none_or(Vec::is_empty) {
+                return Err(Failure::Local(format!(
+                    "nothing was kept for {}: the daemon keeps a device's last calls while it holds the device, so run `phonedriver bug` in the session that met the bug",
+                    d["device"].as_str().unwrap_or("the device")
+                )));
+            }
+            let (mut steps, from_launch) = crate::why::replay_steps(&d);
+            let all = steps.len();
+            if let Some(n) = last {
+                steps.drain(..all.saturating_sub(n));
+            }
+            name_secrets(&mut steps);
+            if !steps.is_empty() {
+                d["replay"] = json!({"file": "steps.steps", "steps": steps.len(),
+                    "from_launch": from_launch && steps.len() == all, "notes": replay_notes(&steps)});
+            }
+            let folders = [
+                (crate::daemon::socket::home(), "<phonedriver home>"),
+                (std::env::home_dir().unwrap_or_default(), "~"),
+            ]
+            .map(|(f, words)| (f.display().to_string(), words));
+            let id = d["device"].clone();
+            let d = crate::why::shared(&d, &folders);
+            let shot = match client
+                .call("screenshot", with(json!({"marks": false, "inline": true})))
+                .await
+            {
+                Ok(r) => decode::<ScreenshotResult>(&r)
+                    .ok()
+                    .and_then(|s| s.data_b64)
+                    .and_then(|b| base64::engine::general_purpose::STANDARD.decode(b).ok()),
+                Err(_) => None,
+            };
+            let screen = match client
+                .call(
+                    "snapshot",
+                    with(json!({"source": true, "folder": std::env::current_dir().ok()})),
+                )
+                .await
+            {
+                Ok(r) => decode::<Observation>(&r).ok().map(|o| o.text),
+                Err(_) => None,
+            };
+            let requests = client
+                .call(
+                    "logs",
+                    with(json!({"net": true, "failed": true, "head": 20})),
+                )
+                .await
+                .ok()
+                .map(|r| show_requests(&r, true));
+            let steps_text: String = steps.iter().map(|s| format!("{s}\n")).collect();
+            let seen = crate::why::shared(
+                &json!({"device": id, "screen": screen, "requests": requests}),
+                &folders,
+            );
+            let extra = crate::bug::Extras {
+                screen: seen["screen"].as_str().map(str::to_string),
+                requests: seen["requests"].as_str().map(str::to_string),
+                steps: (md && !steps.is_empty()).then(|| steps_text.clone()),
+            };
+            let report = masked(client, &crate::bug::markdown(&d, &extra)).await?;
+            if md {
+                return Ok(report.trim_end().to_string());
+            }
+            let dir = output.unwrap_or_else(|| {
+                PathBuf::from(crate::bug::default_dir(d["now"].as_u64().unwrap_or(0)))
+            });
+            let write = |name: &str, bytes: &[u8]| {
+                stage(&dir.join(name), bytes).map_err(|e| {
+                    Failure::Local(format!("cannot write {}: {e}", dir.join(name).display()))
+                })
+            };
+            std::fs::create_dir_all(&dir)
+                .map_err(|e| Failure::Local(format!("cannot write {}: {e}", dir.display())))?;
+            write("README.md", report.as_bytes())?;
+            let mut files = vec!["README.md"];
+            if !steps.is_empty() {
+                write("steps.steps", steps_text.as_bytes())?;
+                files.push("steps.steps");
+            }
+            if let Some(png) = &shot {
+                write("screen.png", png)?;
+                files.push("screen.png");
+            }
+            if g.json {
+                return Ok(json!({"folder": dir, "files": files, "steps": steps.len()}).to_string());
+            }
+            Ok(format!(
+                "ok wrote {} ({}) · {} · nothing was sent anywhere",
+                dir.display(),
+                files.join(", "),
+                plural(steps.len() as u64, "step")
+            ))
+        }
         Verb::Release => {
             let r = client.call("release", with(json!({}))).await?;
             if g.json {
@@ -2651,6 +3026,43 @@ async fn execute_verb(
         }
         #[cfg(feature = "android")]
         Verb::Pair | Verb::Untether => Ok(String::new()),
+        Verb::Routes { app, fuzz } => {
+            let r = client
+                .call("routes", with(json!({"app": app, "fuzz": fuzz})))
+                .await?;
+            if g.json {
+                return Ok(r.to_string());
+            }
+            Ok(show_routes(&r))
+        }
+        Verb::Drain { app, begin, idle } => {
+            let r = client
+                .call(
+                    "drain",
+                    with(json!({"app": app, "begin": begin, "idle_s": idle})),
+                )
+                .await?;
+            if g.json {
+                return Ok(r.to_string());
+            }
+            Ok(show_drain(&r))
+        }
+        Verb::Storage { app, begin } => {
+            let r = client
+                .call("storage", with(json!({"app": app, "begin": begin})))
+                .await?;
+            if g.json {
+                return Ok(r.to_string());
+            }
+            Ok(show_storage(&r))
+        }
+        Verb::Perf => {
+            let r = client.call("perf", with(json!({}))).await?;
+            if g.json {
+                return Ok(r.to_string());
+            }
+            Ok(show_perf(&r))
+        }
         Verb::Daemon { .. }
         | Verb::Up { .. }
         | Verb::Down
@@ -2663,6 +3075,7 @@ async fn execute_verb(
         | Verb::Live { .. }
         | Verb::Mcp
         | Verb::Expose { .. }
+        | Verb::Heatmap { .. }
         | Verb::Skill
         | Verb::Version => Ok(String::new()),
     }
@@ -2917,6 +3330,7 @@ fn matrix_args(
         keep,
         out,
         vars,
+        personas: Vec::new(),
     })
 }
 
@@ -3521,6 +3935,7 @@ pub(crate) async fn run_batch(
     client: &mut Client,
     steps: Vec<Value>,
     g: &Globals,
+    earlier: &Earlier,
 ) -> Result<String, Failure> {
     let sent = steps.len();
     let mut p = json!({"steps": steps});
@@ -3552,14 +3967,30 @@ pub(crate) async fn run_batch(
         p["expect"] = json!(g.expect);
     }
     let r = client.call("batch", p).await?;
-    show_batch(&r, g.json, sent)
+    show_batch(&r, g.json, sent, earlier)
 }
 
-fn show_batch(result: &Value, json: bool, sent: usize) -> Result<String, Failure> {
+/// The steps a call ran before the ones now sent: a batch goes on from the step the guard held, and its reply counts
+/// and lists the steps as the call gave them (decision D567).
+#[derive(Debug, Default, Clone)]
+pub(crate) struct Earlier {
+    pub steps: usize,
+    pub lines: Vec<String>,
+}
+
+fn show_batch(
+    result: &Value,
+    json: bool,
+    sent: usize,
+    earlier: &Earlier,
+) -> Result<String, Failure> {
     let r: BatchResult = decode(result)?;
-    let total = result["steps"].as_array().map_or(0, Vec::len);
-    let alone = sent == 1;
+    let total = earlier.steps + result["steps"].as_array().map_or(0, Vec::len);
+    let alone = sent == 1 && earlier.steps == 0;
     let mut lines = net_lines(result);
+    lines.extend(perf_lines(result));
+    let said_before = lines.len();
+    lines.extend(earlier.lines.iter().cloned());
     for (i, s) in r.steps.iter().enumerate() {
         if alone && !s.fields.is_empty() {
             lines.extend(s.fields.iter().map(FieldResult::line));
@@ -3571,7 +4002,11 @@ fn show_batch(result: &Value, json: bool, sent: usize) -> Result<String, Failure
             (Some(false), None) => " · NOT verified".to_string(),
             _ => String::new(),
         };
-        lines.push(format!("{}. {}{verified}", i + 1, s.summary));
+        lines.push(format!(
+            "{}. {}{verified}",
+            earlier.steps + i + 1,
+            s.summary
+        ));
         lines.extend(s.rows.iter().map(|row| format!("   {row}")));
         lines.extend(s.fields.iter().map(|f| format!("   {}", f.line())));
         if let Some(u) = &s.unverified {
@@ -3592,10 +4027,18 @@ fn show_batch(result: &Value, json: bool, sent: usize) -> Result<String, Failure
                 if alone {
                     stopped
                 } else {
-                    format!("step {} of {sent} failed: {stopped}", f.step)
+                    format!(
+                        "step {} of {} failed: {stopped}",
+                        earlier.steps + f.step,
+                        earlier.steps + sent
+                    )
                 }
             }
-            None => format!("step {} of {sent} failed: {message}", f.step),
+            None => format!(
+                "step {} of {} failed: {message}",
+                earlier.steps + f.step,
+                earlier.steps + sent
+            ),
         };
         for l in &lines {
             text.push('\n');
@@ -3620,6 +4063,11 @@ fn show_batch(result: &Value, json: bool, sent: usize) -> Result<String, Failure
         let mut data = f.error["data"].clone();
         if let Some(o) = data.as_object_mut() {
             o.insert("step".into(), json!(f.step));
+            o.insert("done".into(), json!(lines[said_before..]));
+            if let Some(set) = &f.set {
+                let fields: Vec<String> = set.done.iter().map(FieldResult::line).collect();
+                o.insert("done_fields".into(), json!(fields));
+            }
         }
         return Err(Failure::Rpc(crate::daemon::rpc::RpcError::new(
             code, text, data,
@@ -4090,6 +4538,17 @@ fn touched_next(step: Option<&Value>) -> Option<Value> {
     Some(next)
 }
 
+/// A screenshot of `device`, as base64 of a PNG.
+async fn screen_of(client: &mut Client, device: Value) -> Result<String, Failure> {
+    let r = client
+        .call("screenshot", json!({"inline": true, "device": device}))
+        .await?;
+    r["data_b64"]
+        .as_str()
+        .map(str::to_string)
+        .ok_or_else(|| Failure::Local("the daemon sent no picture of that screen".into()))
+}
+
 fn own_params(params: &Value) -> Value {
     let mut params = params.clone();
     if let Some(fields) = params.as_object_mut() {
@@ -4196,6 +4655,7 @@ async fn save_scene(
     }
     let counts: Vec<(String, usize)> = kept.iter().map(|(n, s, _)| (n.clone(), s.len())).collect();
     let mut steps = crate::scene::merged(kept);
+    crate::scene::name_screens(&mut steps, &cast);
     name_secrets(&mut steps);
     let held = client.call("expect", json!({})).await?;
     keep_orders(&mut steps, &held["orders"], &g.expect).map_err(Failure::Local)?;
@@ -4434,6 +4894,14 @@ pub(crate) struct Replay {
     pub chaos: Option<crate::chaos::Chaos>,
 }
 
+/// ` · crashed: <what>` for a replayed step after which the app stopped, so a replay of a bug report shows the bug.
+fn crash_note(reply: &Value) -> String {
+    reply["crashed"]["what"]
+        .as_str()
+        .map(|what| format!(" · crashed: {what}"))
+        .unwrap_or_default()
+}
+
 /// The screen after a replayed step against the screenshot kept for it.
 enum Screen {
     Kept,
@@ -4607,6 +5075,52 @@ impl Replay {
                 }
             }
             "shell" => format!("shell {}", params["command"].as_str().unwrap_or_default()),
+            "posture" => format!("posture {}", params["state"].as_str().unwrap_or_default()),
+            "network" => match params["profile"].as_str() {
+                Some(name) => format!("network {name}"),
+                None => "network clear".into(),
+            },
+            "location" => match (params["at"].as_str(), params["route"].as_str()) {
+                (Some(at), _) => format!("location {at}"),
+                (None, Some(route)) => format!(
+                    "location walk {}",
+                    route
+                        .lines()
+                        .next()
+                        .unwrap_or_default()
+                        .chars()
+                        .take(40)
+                        .collect::<String>()
+                ),
+                _ => "location clear".into(),
+            },
+            "camera" => match (
+                params["qr"].as_str(),
+                params["from"].as_str().or(params["from_device"].as_str()),
+            ) {
+                (Some(text), _) => format!("camera show qr:{text}"),
+                (None, Some(from)) => format!("camera shows the screen of {from}"),
+                _ if params["clear"] == true => "camera clear".into(),
+                _ => "camera show".into(),
+            },
+            "app" => {
+                let target = ["path", "app"]
+                    .iter()
+                    .find_map(|f| params[*f].as_str())
+                    .map(|v| format!(" {v}"))
+                    .unwrap_or_default();
+                let permissions: String = params["permissions"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .map(|p| format!(" {p}"))
+                    .collect();
+                format!(
+                    "apps {}{target}{permissions}",
+                    params["action"].as_str().unwrap_or_default()
+                )
+            }
             "shot" => format!("shot \"{}\"", params["name"].as_str().unwrap_or_default()),
             method => format!("{method} {params}"),
         }
@@ -4887,8 +5401,36 @@ impl Replay {
                             .unwrap_or_default()
                     )))
                 }
-                (None, Some(method @ ("wait" | "check" | "shell" | "setting" | "app"))) => {
-                    client.call(method, with(own_params(&step["params"]))).await
+                (
+                    None,
+                    Some(
+                        method @ ("wait" | "check" | "shell" | "setting" | "app" | "location"
+                        | "network" | "posture"),
+                    ),
+                ) => client.call(method, with(own_params(&step["params"]))).await,
+                (None, Some("camera")) => {
+                    let mut params = own_params(&step["params"]);
+                    let from = params
+                        .as_object_mut()
+                        .and_then(|p| p.remove("from"))
+                        .and_then(|f| f.as_str().map(str::to_string));
+                    match (from, &cast) {
+                        (Some(name), Some(c)) if !c.has(&name) => Err(refused(&format!(
+                            "this step shows {name}'s screen, and {name} is not in this scene"
+                        ))),
+                        (Some(name), cast) => {
+                            let device = cast.as_ref().map_or_else(|| json!(name), |c| c.of(&name));
+                            match screen_of(client, device).await {
+                                Ok(image) => {
+                                    params["image_b64"] = json!(image);
+                                    params["from"] = json!(name);
+                                    client.call("camera", with(params)).await
+                                }
+                                Err(e) => Err(e),
+                            }
+                        }
+                        (None, _) => client.call("camera", with(params)).await,
+                    }
                 }
                 (None, Some("shot")) => {
                     crate::storeshots::take(self.shots.as_ref(), client, with, &step["params"])
@@ -4952,7 +5494,7 @@ impl Replay {
                         } else {
                             ""
                         }
-                    );
+                    ) + &crash_note(&r);
                     if paths::arrival(step).is_none() {
                         last_act = (step["method"] == "act").then_some(r);
                     }
@@ -5803,6 +6345,181 @@ fn net_lines(result: &Value) -> Vec<String> {
         .collect()
 }
 
+/// A reply's `perf` line: what the action cost the app, printed only when it was notable (decision D445).
+fn perf_lines(result: &Value) -> Vec<String> {
+    let perf = &result["perf"];
+    let Some(line) = perf["line"].as_str().filter(|l| !l.is_empty()) else {
+        return Vec::new();
+    };
+    match perf["notable"].as_bool() {
+        Some(true) => vec![format!("perf {line}")],
+        Some(false) => Vec::new(),
+        None => vec![format!(
+            "perf {line} ({})",
+            phonedriver_core::perf::NOT_JUDGED
+        )],
+    }
+}
+
+/// `phonedriver routes`: the links and entry points, or what the fuzzer found (decisions D456, D457).
+pub(crate) fn show_routes(result: &Value) -> String {
+    let app = result["app"].as_str().unwrap_or_default();
+    if let Some(crashes) = result["crashes"].as_array() {
+        let n = crashes.len();
+        let mut head = format!(
+            "routes {app} fuzzed {} links with {} inputs in {} s: {}",
+            result["links"],
+            result["inputs"],
+            result["seconds"],
+            match n {
+                0 => "no crash".to_string(),
+                1 => "1 crash".to_string(),
+                n => format!("{n} crashes"),
+            }
+        );
+        if result["cut"] == true {
+            head.push_str(" (stopped at the most inputs one run sends)");
+        }
+        let mut out = vec![head];
+        out.extend(crashes.iter().filter_map(Value::as_str).map(str::to_string));
+        return out.join("\n");
+    }
+    let links = result["links"].as_array().cloned().unwrap_or_default();
+    let entries = result["entries"].as_array().cloned().unwrap_or_default();
+    let mut out = vec![format!(
+        "routes {app}: {} links, {} entry points",
+        links.len(),
+        entries.len()
+    )];
+    for l in &links {
+        out.push(format!(
+            "link {}  {}",
+            l["address"].as_str().unwrap_or_default(),
+            l["activity"].as_str().unwrap_or_default()
+        ));
+    }
+    for e in &entries {
+        let answers: Vec<&str> = e["answers"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .collect();
+        out.push(format!(
+            "entry {} {} answers {}",
+            e["kind"].as_str().unwrap_or_default(),
+            e["name"].as_str().unwrap_or_default(),
+            answers.join(", ")
+        ));
+    }
+    out.join("\n")
+}
+
+/// `phonedriver drain`: the counters kept, or what the app cost (decision D450).
+pub(crate) fn show_drain(result: &Value) -> String {
+    if result["begun"] == true {
+        return format!(
+            "drain {} baseline kept (uid {}, {} wake locks held now)",
+            result["app"].as_str().unwrap_or_default(),
+            result["uid"],
+            result["wake_locks"]
+        );
+    }
+    format!("drain {}", result["line"].as_str().unwrap_or_default())
+}
+
+/// `phonedriver storage`: the baseline taken, or what changed since it (decision D453).
+pub(crate) fn show_storage(result: &Value) -> String {
+    let app = result["app"].as_str().unwrap_or_default();
+    let mut unread = String::new();
+    if let Some(dbs) = result["unread_databases"]
+        .as_array()
+        .filter(|d| !d.is_empty())
+    {
+        let names: Vec<&str> = dbs.iter().filter_map(Value::as_str).collect();
+        unread = format!(
+            "\nno sqlite3 on this device, so its tables are not read: {} (file sizes only)",
+            names.join(", ")
+        );
+    }
+    if result["begun"] == true {
+        return format!(
+            "storage {app} baseline kept: {} preference entries, {} files, {} tables{unread}",
+            result["preferences"], result["files"], result["tables"]
+        );
+    }
+    let changes: Vec<&str> = result["changes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    if changes.is_empty() {
+        return format!("storage {app} no change since the baseline{unread}");
+    }
+    format!(
+        "storage {app} {} changes since the baseline\n{}{unread}",
+        changes.len(),
+        changes.join("\n")
+    )
+}
+
+/// `phonedriver perf`: what the session's measured actions cost, the notable ones named (decision D446).
+pub(crate) fn show_perf(result: &Value) -> String {
+    let measured = result["measured"].as_u64().unwrap_or(0);
+    let unread = result["unmeasured"].as_u64().unwrap_or(0);
+    let notable = result["notable"].as_array().cloned().unwrap_or_default();
+    if measured == 0 {
+        let unread = match unread {
+            0 => String::new(),
+            n => format!(" ({n} could not be read)"),
+        };
+        return format!(
+            "perf no action measured yet{unread}: run them with `--expect perf`, or set `phonedriver expect perf` for the session"
+        );
+    }
+    let mut head = if result["judged"] == false {
+        format!(
+            "perf {measured} actions measured ({})",
+            phonedriver_core::perf::NOT_JUDGED
+        )
+    } else {
+        format!(
+            "perf {measured} actions measured, {} notable",
+            notable.len()
+        )
+    };
+    if unread > 0 {
+        head.push_str(&format!(", {unread} could not be read"));
+    }
+    let mut out = vec![head];
+    for n in &notable {
+        out.push(format!(
+            "  step {} {}: {}",
+            n["step"],
+            n["did"].as_str().unwrap_or_default(),
+            n["line"].as_str().unwrap_or_default()
+        ));
+    }
+    let mut tail = Vec::new();
+    if let (Some(a), Some(b)) = (
+        result["mem_first_mb"].as_u64(),
+        result["mem_last_mb"].as_u64(),
+    ) {
+        tail.push(format!("memory {a} to {b} MB over the session"));
+    }
+    if let Some(w) = result["worst_ms"].as_u64() {
+        tail.push(format!(
+            "worst frame {w} ms (step {})",
+            result["worst_step"]
+        ));
+    }
+    if !tail.is_empty() {
+        out.push(tail.join(", "));
+    }
+    out.join("\n")
+}
+
 pub(crate) fn show_action(result: &Value, json: bool) -> Result<String, Failure> {
     if json {
         return Ok(result.to_string());
@@ -5871,7 +6588,7 @@ pub(crate) fn show_action(result: &Value, json: bool) -> Result<String, Failure>
     }
     let mut out = head;
     let net = net_lines(result);
-    for line in &net {
+    for line in net.iter().chain(&perf_lines(result)) {
         out.push('\n');
         out.push_str(line);
     }
@@ -6878,6 +7595,23 @@ mod tests {
     }
 
     #[test]
+    fn a_saved_apps_step_reads_as_the_command_that_made_it() {
+        let d = |p: Value| Replay::describe(&json!({"method": "app", "params": p}));
+        assert_eq!(
+            d(json!({"action": "install", "path": "app/build/app-debug.apk"})),
+            "apps install app/build/app-debug.apk"
+        );
+        assert_eq!(
+            d(json!({"action": "grant", "app": "Maps", "permissions": ["location", "camera"]})),
+            "apps grant Maps location camera"
+        );
+        assert_eq!(
+            d(json!({"action": "clear", "app": "Shop", "permissions": []})),
+            "apps clear Shop"
+        );
+    }
+
+    #[test]
     fn the_network_view_prints_a_line_for_each_network_then_what_was_not_given() {
         let shown = show_network(&json!({
             "networks": [
@@ -7015,6 +7749,16 @@ mod tests {
     }
 
     #[test]
+    fn a_replayed_step_after_which_the_app_stopped_says_so() {
+        let crashed = json!({"crashed": {"app": "com.example", "what": "java.lang.IllegalStateException: boom"}});
+        assert_eq!(
+            crash_note(&crashed),
+            " · crashed: java.lang.IllegalStateException: boom"
+        );
+        assert_eq!(crash_note(&json!({"changed": true})), "");
+    }
+
+    #[test]
     fn an_action_that_crashed_the_app_prints_the_crash_and_how_to_read_the_log() {
         let mut v = action(true, "full", "@e1 button \"Apps\"");
         v["crashed"] = json!({"app": "com.example", "what": "java.lang.IllegalStateException: boom at com.example.Main.onClick(Main.kt:12)"});
@@ -7033,6 +7777,94 @@ mod tests {
             show_action(&v, false).unwrap(),
             "ok tapped @e1 · no change after 400ms\nnet POST /api/checkout 422 in 310 ms"
         );
+    }
+
+    #[test]
+    fn a_notable_perf_sample_prints_its_line_and_a_quiet_one_prints_nothing() {
+        let mut v = action(true, "diff", "");
+        v["perf"] =
+            json!({"notable": true, "line": "29 frames, 29 janky, 26 slow ui, worst 150 ms"});
+        assert!(
+            show_action(&v, false)
+                .unwrap()
+                .contains("\nperf 29 frames, 29 janky, 26 slow ui, worst 150 ms")
+        );
+        v["perf"] = json!({"notable": false, "line": "12 frames, 0 janky, worst 17 ms"});
+        assert!(!show_action(&v, false).unwrap().contains("perf "));
+        v["perf"] = json!({"notable": null, "line": "12 frames, 0 janky, worst 17 ms"});
+        assert!(
+            show_action(&v, false)
+                .unwrap()
+                .contains("\nperf 12 frames, 0 janky, worst 17 ms (not judged on this device yet)")
+        );
+    }
+
+    #[test]
+    fn perf_prints_the_notable_actions_of_the_session_and_says_when_none_was_measured() {
+        let none = show_perf(&json!({"measured": 0, "unmeasured": 2, "notable": []}));
+        assert!(
+            none.starts_with("perf no action measured yet (2 could not be read)"),
+            "{none}"
+        );
+        let sum = show_perf(&json!({
+            "measured": 14, "unmeasured": 0, "worst_ms": 150, "worst_step": 7,
+            "mem_first_mb": 108, "mem_last_mb": 131,
+            "notable": [{"step": 7, "did": "tapped \"Jank\"", "line": "29 frames, 26 slow ui"}]
+        }));
+        assert_eq!(
+            sum,
+            "perf 14 actions measured, 1 notable\n  step 7 tapped \"Jank\": 29 frames, 26 slow ui\nmemory 108 to 131 MB over the session, worst frame 150 ms (step 7)"
+        );
+    }
+
+    #[test]
+    fn storage_prints_the_baseline_then_the_changes_and_says_when_a_database_was_not_read() {
+        let begun = show_storage(
+            &json!({"app": "a.b", "begun": true, "preferences": 3, "files": 2, "tables": 1, "unread_databases": []}),
+        );
+        assert_eq!(
+            begun,
+            "storage a.b baseline kept: 3 preference entries, 2 files, 1 tables"
+        );
+        let none = show_storage(
+            &json!({"app": "a.b", "changes": [], "unread_databases": ["databases/x.db"]}),
+        );
+        assert_eq!(
+            none,
+            "storage a.b no change since the baseline\nno sqlite3 on this device, so its tables are not read: databases/x.db (file sizes only)"
+        );
+        let two = show_storage(
+            &json!({"app": "a.b", "changes": ["pref s k: 1 -> 2", "file f: removed"], "unread_databases": []}),
+        );
+        assert_eq!(
+            two,
+            "storage a.b 2 changes since the baseline\npref s k: 1 -> 2\nfile f: removed"
+        );
+    }
+
+    #[test]
+    fn routes_lists_the_links_and_entries_and_the_fuzzer_names_each_crash() {
+        let listed = show_routes(&json!({
+            "app": "a.b",
+            "links": [{"address": "a.b://tab/*", "activity": ".Main"}],
+            "entries": [{"kind": "activity", "name": "a.b/.Main", "answers": ["android.intent.action.MAIN"]}]
+        }));
+        assert_eq!(
+            listed,
+            "routes a.b: 1 links, 1 entry points\nlink a.b://tab/*  .Main\nentry activity a.b/.Main answers android.intent.action.MAIN"
+        );
+        let fuzzed = show_routes(&json!({
+            "app": "a.b", "links": 3, "inputs": 54, "seconds": 71, "cut": false,
+            "crashes": ["crash a.b://product/abc: java.lang.NumberFormatException (+5 more inputs, same exception)"]
+        }));
+        assert_eq!(
+            fuzzed,
+            "routes a.b fuzzed 3 links with 54 inputs in 71 s: 1 crash\ncrash a.b://product/abc: java.lang.NumberFormatException (+5 more inputs, same exception)"
+        );
+        let clean = show_routes(
+            &json!({"app": "a.b", "links": 2, "inputs": 36, "seconds": 50, "cut": false, "crashes": []}),
+        );
+        assert!(clean.ends_with("no crash"), "{clean}");
     }
 
     #[test]
@@ -7207,7 +8039,7 @@ mod tests {
                 {"field": "\"Name\"", "shows": "Ada", "already": true},
                 {"field": "\"Volume\"", "shows": "70%"}]}]});
         assert_eq!(
-            show_batch(&done, false, 1).unwrap(),
+            show_batch(&done, false, 1, &Earlier::default()).unwrap(),
             "ok set 2 fields · 1 already\n= \"Name\" Ada\n✓ \"Volume\" 70%"
         );
         let unchanged = json!({"ok": true, "settled": true, "settle_ms": 400, "changed": true,
@@ -7216,7 +8048,7 @@ mod tests {
             "steps": [{"summary": "set 1 field · 1 already", "fields": [
                 {"field": "\"Name\"", "shows": "Ada", "already": true}]}]});
         assert!(
-            show_batch(&unchanged, false, 1)
+            show_batch(&unchanged, false, 1, &Earlier::default())
                 .unwrap()
                 .starts_with("ok set 1 field · 1 already · no element changed"),
         );
@@ -7230,12 +8062,12 @@ mod tests {
             "steps": [{"summary": "set 2 fields · 1 already", "fields": [
                 {"field": "\"Name\"", "shows": "Ada"},
                 {"field": "\"Dark theme\"", "shows": "on", "already": true}]}]});
-        let text = show_batch(&done, false, 1).unwrap();
+        let text = show_batch(&done, false, 1, &Earlier::default()).unwrap();
         assert_eq!(
             text,
             "ok set 2 fields · 1 already\n✓ \"Name\" Ada\n= \"Dark theme\" on\n~ @e9 button \"Save\" enabled"
         );
-        let in_a_batch = show_batch(&done, false, 2).unwrap();
+        let in_a_batch = show_batch(&done, false, 2, &Earlier::default()).unwrap();
         assert!(
             in_a_batch.contains(
                 "\n1. set 2 fields · 1 already\n   ✓ \"Name\" Ada\n   = \"Dark theme\" on"
@@ -7250,7 +8082,7 @@ mod tests {
                 "error": {"code": -32007, "message": "no element matches \"Date\"", "data": {"hint": "Use one of these instead: @e4"}},
                 "set": {"done": [{"field": "\"Name\"", "shows": "Ada"}], "field": "\"Date\"",
                     "not_tried": ["\"Volume\"", "\"Plan\""]}}});
-        let Err(Failure::Rpc(e)) = show_batch(&stopped, false, 1) else {
+        let Err(Failure::Rpc(e)) = show_batch(&stopped, false, 1, &Earlier::default()) else {
             panic!("a stopped set is a failure")
         };
         assert_eq!(e.code, -32007);

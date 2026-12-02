@@ -218,6 +218,11 @@ pub enum Op {
     Files,
     Teach,
     Demo,
+    Sensor,
+    Perf,
+    Storage,
+    Drain,
+    Routes,
     Env,
 }
 
@@ -249,6 +254,11 @@ impl Op {
             Op::Files => "files",
             Op::Teach => "teach",
             Op::Demo => "demo",
+            Op::Sensor => "sensor",
+            Op::Perf => "perf",
+            Op::Storage => "storage",
+            Op::Drain => "drain",
+            Op::Routes => "routes",
             Op::Env => "env",
         }
     }
@@ -385,6 +395,14 @@ impl UserAction {
     }
 }
 
+/// A system window over part of the app: whose it is, whether it is a call's, and whether it lies at the top.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Banner {
+    pub who: String,
+    pub call: bool,
+    pub top: bool,
+}
+
 /// Every failure an agent can see, each written to be acted on.
 #[derive(Debug, Clone, PartialEq, thiserror::Error, Serialize)]
 #[serde(tag = "code_name", rename_all = "snake_case")]
@@ -444,7 +462,7 @@ pub enum Error {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         screen: Option<Box<str>>,
     },
-    #[error("{}", not_found(query))]
+    #[error("{}", not_found(query, covered.as_deref()))]
     NotFound {
         query: String,
         similar: Vec<ElementLine>,
@@ -466,6 +484,10 @@ pub enum Error {
         /// A dialog is in front, so nothing behind it can be tapped until it is answered.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         dialog: bool,
+        /// A system window lies over part of the app, so what was looked for may be under it (decision D568). Boxed
+        /// for the same limit as `looked`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        covered: Option<Box<Banner>>,
         /// As `StaleRef::screen`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         screen: Option<Box<str>>,
@@ -654,14 +676,28 @@ fn above_hint(query: &str, above: &bool) -> String {
     }
 }
 
-fn not_found(query: &str) -> String {
-    match query
+fn not_found(query: &str, covered: Option<&Banner>) -> String {
+    let said = match query
         .strip_prefix('#')
         .filter(|id| !id.is_empty() && !id.contains(char::is_whitespace))
     {
         Some(id) => format!("no element has the id \"{id}\", and no text \"{query}\" is on screen"),
         None => format!("no element matches \"{query}\""),
-    }
+    };
+    let Some(b) = covered else {
+        return said;
+    };
+    let thing = match (b.call, b.top) {
+        (true, _) => "an incoming call's banner".to_string(),
+        (false, true) => format!("a {} banner", b.who),
+        (false, false) => format!("a {} window", b.who),
+    };
+    let place = if b.top {
+        "the top of the screen"
+    } else {
+        "part of the screen"
+    };
+    format!("{said}; {thing} covers {place}, so the element may be under it: wait or dismiss it")
 }
 
 /// The refusal's message: what the tap is, and the screen text that says what it commits.
@@ -743,6 +779,9 @@ impl Error {
     /// The next thing to do, starting with a verb.
     pub fn hint(&self) -> String {
         match self {
+            Error::NotFound {
+                covered: Some(_), ..
+            } => "Run the same command again once it is gone. `phonedriver snapshot` shows what is over the app.".into(),
             Error::NotFound { dialog: true, .. } => format!(
                 "A dialog is in front: what is behind it cannot be tapped until it is answered. {}",
                 self.hint_of()
@@ -1039,8 +1078,9 @@ impl Error {
             Error::Refused { detail } if detail.contains(ALREADY_SET) => "Check what the message names before you run the command again: the writes it lists as already set were made, the rest were not.".into(),
             Error::Refused { detail } if detail.starts_with("the emulator console asks for a token") => "phonedriver reads the token from `.emulator_console_auth_token` in its home folder (`HOME`, or `USERPROFILE` on Windows). Copy that file from the home folder of the account that started the emulator, or run phonedriver with `HOME` set to that folder, then run the command again.".into(),
             Error::Refused { detail } if detail.starts_with(NOT_PUT_BACK) => "Run `phonedriver demo off` again: what was there before stays written down until each value is back.".into(),
+            Error::Refused { detail } if detail.starts_with("no app on this device opens ") => "Use a link an installed app opens, such as `https:`, or `phonedriver launch` an app by name.".into(),
             Error::Refused { detail } if detail.starts_with("no device named") => "Run `phonedriver devices` to see the devices, and `phonedriver boot` for the ones that can be started.".into(),
-            Error::Refused { detail } if detail.starts_with("no source line for") && detail.contains("this device gives no source lines") => "Nothing was changed, and asking again gives the same answer: a Flutter or React Native debug build on Android gives lines of code, this device does not, and `snapshot` and `tap` work on this screen as they are.".into(),
+            Error::Refused { detail } if detail.starts_with("no source line for") && detail.contains("this device gives no source lines") => "Nothing was changed, and asking again gives the same answer: a Flutter or React Native debug build and layout views on Android give lines of code, this device does not, and `snapshot` and `tap` work on this screen as they are.".into(),
             Error::Refused { detail } if detail.starts_with("no source line for") => "Nothing was changed: the message says what the app or the project needs, and `snapshot` and `tap` work on this screen as they are.".into(),
             Error::Refused { .. } => String::new(),
         }
@@ -1221,6 +1261,7 @@ mod tests {
                 looked: Box::default(),
                 stayed: false,
                 dialog: false,
+                covered: None,
                 above: false,
                 screen: None,
             },

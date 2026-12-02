@@ -236,6 +236,10 @@ pub fn on_a_device(method: &str) -> bool {
             | "setting"
             | "logs"
             | "network"
+            | "perf"
+            | "storage"
+            | "drain"
+            | "routes"
             | "notifications"
             | "page"
             | "record"
@@ -245,6 +249,10 @@ pub fn on_a_device(method: &str) -> bool {
             | "journal"
             | "build"
             | "files"
+            | "camera"
+            | "location"
+            | "posture"
+            | "listen"
             | "resume"
     )
 }

@@ -41,21 +41,21 @@ fn glyph(c: char) -> [u8; 5] {
     }
 }
 
-struct Canvas {
-    w: usize,
-    h: usize,
-    rgb: Vec<u8>,
+pub(crate) struct Canvas {
+    pub(crate) w: usize,
+    pub(crate) h: usize,
+    pub(crate) rgb: Vec<u8>,
 }
 
 impl Canvas {
-    fn put(&mut self, x: i64, y: i64, c: [u8; 3]) {
+    pub(crate) fn put(&mut self, x: i64, y: i64, c: [u8; 3]) {
         if x >= 0 && y >= 0 && (x as usize) < self.w && (y as usize) < self.h {
             let i = (y as usize * self.w + x as usize) * 3;
             self.rgb[i..i + 3].copy_from_slice(&c);
         }
     }
 
-    fn fill(&mut self, x: i64, y: i64, w: usize, h: usize, c: [u8; 3]) {
+    pub(crate) fn fill(&mut self, x: i64, y: i64, w: usize, h: usize, c: [u8; 3]) {
         for dy in 0..h as i64 {
             for dx in 0..w as i64 {
                 self.put(x + dx, y + dy, c);
@@ -63,18 +63,18 @@ impl Canvas {
         }
     }
 
-    fn outline(&mut self, x: i64, y: i64, w: usize, h: usize, c: [u8; 3]) {
+    pub(crate) fn outline(&mut self, x: i64, y: i64, w: usize, h: usize, c: [u8; 3]) {
         self.fill(x, y, w, 2, c);
         self.fill(x, y + h as i64 - 2, w, 2, c);
         self.fill(x, y, 2, h, c);
         self.fill(x + w as i64 - 2, y, 2, h, c);
     }
 
-    fn label(&mut self, x: i64, y: i64, text: &str, c: [u8; 3]) {
+    pub(crate) fn label(&mut self, x: i64, y: i64, text: &str, c: [u8; 3]) {
         self.label_at(x, y, text, c, SCALE);
     }
 
-    fn label_at(&mut self, x: i64, y: i64, text: &str, c: [u8; 3], scale: usize) {
+    pub(crate) fn label_at(&mut self, x: i64, y: i64, text: &str, c: [u8; 3], scale: usize) {
         let n = text.chars().count();
         let (bw, bh) = (n * (GLYPH_W + 1) * scale + scale, (GLYPH_H + 2) * scale);
         self.fill(x, y, bw, bh, c);
@@ -396,7 +396,7 @@ pub fn unexplained(
     Ok(out)
 }
 
-fn decode(png: &[u8]) -> Result<Canvas, String> {
+pub(crate) fn decode(png: &[u8]) -> Result<Canvas, String> {
     let mut decoder = png::Decoder::new(std::io::Cursor::new(png));
     decoder.set_transformations(png::Transformations::EXPAND);
     let mut reader = decoder.read_info().map_err(|e| e.to_string())?;
@@ -423,7 +423,13 @@ fn decode(png: &[u8]) -> Result<Canvas, String> {
     Ok(Canvas { w, h, rgb })
 }
 
-fn encode(w: usize, h: usize, rgb: &[u8]) -> Result<Vec<u8>, String> {
+/// A PNG's width, height and pixels, three bytes each.
+pub fn rgb(png: &[u8]) -> Result<(u32, u32, Vec<u8>), String> {
+    let c = decode(png)?;
+    Ok((c.w as u32, c.h as u32, c.rgb))
+}
+
+pub(crate) fn encode(w: usize, h: usize, rgb: &[u8]) -> Result<Vec<u8>, String> {
     let mut out = Vec::new();
     let mut encoder = png::Encoder::new(&mut out, w as u32, h as u32);
     encoder.set_color(png::ColorType::Rgb);
