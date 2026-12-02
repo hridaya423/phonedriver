@@ -122,6 +122,7 @@ pub struct FakeDevice {
     zones: Mutex<Vec<Rect>>,
     zone_reads: std::sync::atomic::AtomicUsize,
     landing: Mutex<std::time::Duration>,
+    lost_inputs: Mutex<Vec<Error>>,
     landings: std::sync::atomic::AtomicUsize,
     events: broadcast::Sender<DeviceEvent>,
     video: Option<broadcast::Sender<std::sync::Arc<crate::device::VideoUnit>>>,
@@ -253,6 +254,7 @@ impl FakeDevice {
             zones: Mutex::new(Vec::new()),
             zone_reads: Default::default(),
             landing: Default::default(),
+            lost_inputs: Default::default(),
             landings: Default::default(),
             events: broadcast::channel(64).0,
             video: None,
@@ -533,6 +535,11 @@ impl FakeDevice {
     /// How long `landed()` takes from now on, as a device that confirms its inputs late does.
     pub fn take_to_land(&self, wait: std::time::Duration) {
         *lock(&self.landing) = wait;
+    }
+
+    /// The next `landed()` calls fail with these errors, in order: inputs answered before the device lost them.
+    pub fn lose_inputs(&self, errors: Vec<Error>) {
+        *lock(&self.lost_inputs) = errors.into_iter().rev().collect();
     }
 
     /// How many times `landed()` was asked.
@@ -1168,11 +1175,12 @@ impl Device for FakeDevice {
         Ok(rx)
     }
 
-    async fn landed(&self) {
+    async fn landed(&self) -> Result<()> {
         self.landings
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let wait = *lock(&self.landing);
         tokio::time::sleep(wait).await;
+        lock(&self.lost_inputs).pop().map_or(Ok(()), Err)
     }
 
     fn frames_follow(&self) -> bool {

@@ -863,7 +863,7 @@ impl IosDevice {
         let mut tap = self.tap.lock().await;
         let early = req["early"] == true;
         if let Tap::Lost(e) = std::mem::take(&mut *tap) {
-            return Err(e);
+            return Err(before_this(e));
         }
         let reply = self.runner.send(op, req).await?;
         if early {
@@ -884,13 +884,9 @@ impl IosDevice {
         }
     }
 
-    /// `await_tap` before an input that goes past the runner: a tap XCTest failed is this input's error.
+    /// `landed` before an input that goes past the runner: a tap XCTest failed is this input's error.
     async fn landed_to_act(&self) -> Result<()> {
-        self.await_tap().await;
-        match std::mem::take(&mut *self.tap.lock().await) {
-            Tap::Lost(e) => Err(e),
-            _ => Ok(()),
-        }
+        self.landed().await.map_err(before_this)
     }
 
     /// One finger on an upright screen goes through simio, unless a banner covers where it starts; the rest goes to
@@ -1140,6 +1136,18 @@ impl Drop for IosDevice {
     }
 }
 
+/// The error of a tap answered at its lift, as the next input reports it.
+fn before_this(e: Error) -> Error {
+    match e {
+        Error::Transport { detail } => Error::Transport {
+            detail: format!(
+                "the tap before this was not delivered ({detail}), so nothing was sent"
+            ),
+        },
+        e => e,
+    }
+}
+
 /// Feeds the frame store with simio's pictures of the Simulator's screen buffer, and announces its lock state,
 /// until the helper stops.
 async fn follow(
@@ -1317,8 +1325,12 @@ impl Device for IosDevice {
         Some(self.screen())
     }
 
-    async fn landed(&self) {
-        self.await_tap().await
+    async fn landed(&self) -> Result<()> {
+        self.await_tap().await;
+        match std::mem::take(&mut *self.tap.lock().await) {
+            Tap::Lost(e) => Err(e),
+            _ => Ok(()),
+        }
     }
 
     /// While simio follows the Simulator's screen; the runner's polled screenshots fall behind it.
@@ -2918,9 +2930,17 @@ mod tests {
             let (phone, mut received, _home) = phone("LOST-TAP", "loses-a-tap").await;
             phone.gesture(tap()).await.unwrap();
             let _ = phone.foreground().await;
-            let e = phone.gesture(tap()).await.unwrap_err();
-            assert!(e.to_string().contains("event synthesis failed"), "{e}");
-            assert_eq!(asked(&mut received), ["gesture", "landed", "snapshot"]);
+            let e = phone.gesture(tap()).await.unwrap_err().to_string();
+            assert!(e.contains("event synthesis failed"), "{e}");
+            assert!(e.contains("so nothing was sent"), "{e}");
+            phone.gesture(tap()).await.unwrap();
+            let e = phone.landed().await.unwrap_err().to_string();
+            assert!(e.contains("event synthesis failed"), "{e}");
+            assert!(!e.contains("nothing was sent"), "{e}");
+            assert_eq!(
+                asked(&mut received),
+                ["gesture", "landed", "snapshot", "gesture", "landed"]
+            );
             phone.gesture(tap()).await.unwrap();
             assert_eq!(asked(&mut received), ["gesture"]);
         }

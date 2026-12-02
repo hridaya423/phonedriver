@@ -115,11 +115,14 @@ static BOOL PUActs(id op)
 static NSDictionary *PUPerform(NSDictionary *request, NSError **error)
 {
     NSString *op = request[@"op"];
-    if (PUActs(op) && !PUDrain(error)) {
-        return nil;
-    }
     if ([op isEqualToString:@"landed"]) {
-        return @{};
+        return PUDrain(error) ? @{} : nil;
+    }
+    NSError *lost = nil;
+    if (PUActs(op) && !PUDrain(&lost)) {
+        NSString *message = [NSString stringWithFormat:@"the tap before this was not delivered (%@), so nothing was sent", lost.localizedDescription];
+        if (error) *error = PUError(PURunnerErrorFailed, message);
+        return nil;
     }
     if ([op isEqualToString:@"hello"]) {
         return PUHello();

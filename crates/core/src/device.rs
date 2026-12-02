@@ -519,10 +519,12 @@ pub trait Device: Send + Sync {
     async fn read_what_scrolls(&self) -> bool {
         false
     }
-    /// Returns once every input sent before has been confirmed. The iOS runner answers a tap when the finger is up,
-    /// before XCTest confirms it (decision D672), and a device whose settle window starts when its input returns
-    /// waits for the confirmation there (D673). Other inputs answer once confirmed.
-    async fn landed(&self) {}
+    /// Returns once every input sent before has been confirmed, with the failure of one that was not delivered. The
+    /// iOS runner answers a tap when the finger is up, before XCTest confirms it (decision D672), and the daemon asks
+    /// here before it settles (D673). Other inputs answer once confirmed.
+    async fn landed(&self) -> Result<()> {
+        Ok(())
+    }
     /// Whether `frames()` follows the screen as it is drawn, so a change made during an input shows when it happens.
     fn frames_follow(&self) -> bool {
         self.info().capabilities.contains(Capabilities::FRAMES)

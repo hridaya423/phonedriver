@@ -157,13 +157,7 @@ BOOL PUDrain(NSError **error)
     PUEvent *event = PUUnfinished;
     if (!event) return YES;
     PUUnfinished = nil;
-    NSError *failure = nil;
-    if (PUFinish(event, &failure)) return YES;
-    if (error) {
-        NSString *message = [NSString stringWithFormat:@"the tap before this was not delivered (%@), so nothing was sent", failure.localizedDescription];
-        *error = PUError(PURunnerErrorFailed, message);
-    }
-    return NO;
+    return PUFinish(event, error);
 }
 
 BOOL PUGesture(NSArray *pointers, BOOL early, NSError **error)
