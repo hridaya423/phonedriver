@@ -7445,3 +7445,23 @@ Hosts below are named `winbox` (a Windows PC with Android emulators) and `minibo
 - The tree agent's lead, `scroll down` on the testbed `form` after typing on `text`, on an API 26 emulator: 2 of 2 `connection error: the agent could not run gesture: java.lang.IllegalStateException: the system rejected an input event`. The testbed had crashed on the `form` tab (`NoSuchMethodError setStateDescription`, API 30) and the swipe closed the crash dialog under itself: `Asynchronous input event injection failed`, then the lift was refused. With the dialog up, 3 of 3.
 - Red then green: `map::tests::a_gesture_android_took_only_part_of_is_said_in_words_and_not_as_a_lost_connection`; the map tests 14 of 14.
 - Live (API 26, emulator-5566, guest load 0.45): the two-screen steps 2 of 2 with no crash and `ok scrolled down` (the form fits the screen, screenshot looked at; the `list` tab moved to rows 12 and on); `am crash` then `scroll down` 3 of 3 `Android did not take the whole gesture: the window under it closed or changed on the way …`, exit 1; 0 `Cannot associate a display id` lines in logcat after the two runs.
+
+## 2026-12-02: hunt-android, the ignored Android emulator tests
+
+Every ignored test of `phonedriver-android` and `phonedriver` that needs an Android emulator, one file at a time on API 37 emulators on win-pc. `pixels` (2) needs macOS and was not run.
+
+| Test | Before | Cause | After |
+|---|---|---|---|
+| `agent_live` (several) | 1 to 4 of 13 a pass `AutomationConflict` or the agent dead with a `NullPointerException` | product (D581) | file 14 of 14 |
+| `agent_lifecycle_live::another_ui_automation_client_is_reported_as_a_conflict` | 3 of 3 failed once D581 was in | test: its holder started 36 ms after an agent exited and was refused itself | file 9 of 9 |
+| `testbed_live::every_tab_logs_its_selection` | `web` failed on a first boot | test: 3 s for the tab's event, the first WebView took 4.9 s | passed on a fresh boot |
+| `actions::typing_into_a_field_returns_a_value_line` | 4 of 4 failed | test: D87 leaves a verified replace's new value out | rewritten (append still prints it); file 35 of 35 |
+| `actions::open_a_deep_link_…`, `actions::opening_pages_…` | failed on an AVD whose Chrome was never opened | test: Chrome's first run and its notifications prompt were not answered | both passed from `pm clear com.android.chrome` (cleared again after) |
+| `settle::a_tap_that_does_nothing_…` | 5 of 5 `settle_ms` about 1,320 | test: older than D296's late wait | range 1,200 to 1,800; file 5 of 5, 3 times |
+| `settle::a_400_ms_animation_…`, `e2e::a_busy_screen_…` | `no element matches "Animate"`; the `taps` tab instead of `busy` | test helper: Android 17 starts an updated app that was in front, without its extras, after `pm install -r` | the testbed is stopped before the install: the shell steps left the asked tab 10 of 10 (0 of 10 clean before) |
+
+Passed unchanged: `adb_live` 1, `device_live` 9, `coverage` 9, `e2e` 10, `states` 9. `device_live::text_clipboard_…` (paste keys arrived, no text) and `…_hidden_display_…` (no `b1`) failed once each right after an install, the shape of the line above but not proven, and 9 of 9 on the rerun.
+
+Not counted, host CPU 68 to 91% and guest load 4 to 14 at the end: settle timings (3), `device_live` screenshot with `DeviceGone` and `two_lanes_…` with no first picture, `agent_live` `tap_gesture_…` with an empty log, `video_header_…`, `the_shade_kick_…`, `accessibility_tree_…` keeping a status bar window with no root, `e2e::a_busy_screen_…` over its 100 ms and 600 ms, `e2e::a_secure_screen_…`.
+
+The product's own `apps install` over the testbed in front, then `open` of a deep link at once: the link's tab, 5 of 5, and no second start in the app's log.
