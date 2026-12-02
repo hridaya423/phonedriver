@@ -69,10 +69,19 @@ fn covered(word: Option<&str>) -> String {
     word.unwrap_or("(none)").into()
 }
 
+/// A screen that is back is compared with how the agent saw it calls ago, not with the field the call just wrote, so
+/// nothing is left out of it as an echo.
+fn is_back(changes: &[Change]) -> bool {
+    matches!(changes.first(), Some(Change::Back { .. }))
+}
+
 /// Leaves out what a verified `type` into `target` already says (decision D87): the field taking focus, a secure
 /// field's text changing, and, after a replace (`replaced`), its new text, which is the text the reply names. A new
 /// label stays: on iOS a field's name can change when it takes text.
 pub fn drop_echo(changes: &mut Vec<Change>, next: &Rendered, target: Ref, replaced: bool) {
+    if is_back(changes) {
+        return;
+    }
     let secure = next
         .index_of(target)
         .is_some_and(|i| is_secure(&next.elements[i]));
@@ -103,6 +112,9 @@ pub fn drop_echo(changes: &mut Vec<Change>, next: &Rendered, target: Ref, replac
 /// Leaves out the changes of state and value of the fields a `set` read back itself (decision D147): its reply says
 /// what each field shows, so the diff does not say it again. Anything else that changed stays.
 pub fn drop_set(changes: &mut Vec<Change>, fields: &[Ref]) {
+    if is_back(changes) {
+        return;
+    }
     changes.retain(|c| {
         !matches!(c, Change::Changed { r#ref, field: Field::State | Field::Value, .. } if fields.contains(r#ref))
     });
@@ -1164,6 +1176,32 @@ mod tests {
             back_to(&back, &[(2, &list)]).unwrap().1.text(&back),
             "screen from 2 calls ago is back, unchanged"
         );
+    }
+
+    #[test]
+    fn a_screen_that_is_back_keeps_the_new_values_of_the_fields_a_call_wrote() {
+        let mut t = RefTable::default();
+        let next = screen(&mut t, &buttons(&["A"]));
+        let field = next.elements[0].r#ref;
+        let changed = Change::Changed {
+            r#ref: field,
+            field: Field::Value,
+            from: "\"old\"".into(),
+            to: "\"new\"".into(),
+        };
+        let back = vec![
+            Change::Back {
+                calls: 3,
+                title: String::new(),
+            },
+            changed,
+        ];
+        let mut set = back.clone();
+        drop_set(&mut set, &[field]);
+        assert_eq!(set, back);
+        let mut typed = back.clone();
+        drop_echo(&mut typed, &next, field, true);
+        assert_eq!(typed, back);
     }
 
     #[test]
