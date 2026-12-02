@@ -348,6 +348,10 @@ The lines under the label are the text near the button that says what it commits
 
 **Turning it off.** `autonomous: true` on a tool call, `--autonomous` on a command, or `PHONEDRIVER_GUARD=off` for the whole process skips every question. Use them only when the person has granted the agent full autonomy.
 
+## A touch that would land elsewhere
+
+Before a touch, phonedriver checks what it would land on. It sends nothing, and says `an incoming call took the screen (System UI); nothing was sent` or `another app took the screen (<app>); nothing was sent`, when another app is in front that the call was not aimed at, a call's screen is in front, or a window over the app holds a point of the touch (a call's heads-up pill, an alarm's banner). A tap on a control of the pill itself is sent. The keyboard, a permission dialog, the status and navigation bars and the app's own popups never stop a touch. The person answers or declines the call, then the same command runs again. `nothing more was sent` says earlier touches of the same call went (a search that scrolled before the call came). Decision D362; proved on an emulator.
+
 ## Debugging
 
 When something does not work:

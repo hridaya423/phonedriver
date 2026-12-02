@@ -361,6 +361,12 @@ pub fn spawn(
         settles: Vec::new(),
         shown: Mutex::new(None),
         guard_view: None,
+        front_seen: Mutex::new(None),
+        aimed: None,
+        aimed_sent: 0,
+        windows_heard: 0,
+        window_heard_at: Vec::new(),
+        power_heard: false,
         apps: Arc::default(),
         reshaped: None,
         leaving: None,
@@ -446,11 +452,13 @@ impl Live {
 
 struct Read {
     at: Duration,
+    heard: u64,
     tree: RawTree,
 }
 
 type Inflight = (
     Duration,
+    u64,
     std::pin::Pin<Box<dyn std::future::Future<Output = Result<RawTree, Error>> + Send>>,
 );
 
@@ -459,6 +467,8 @@ type Inflight = (
 struct Probe {
     tree: RawTree,
     at: Duration,
+    /// How many window events had been heard when the read began (see `aim.rs`).
+    heard: u64,
     stable: bool,
     /// The settle ended on the next step's target (`Actor::ready`), so this tree is one of two that agree on it.
     ready: bool,
@@ -479,19 +489,20 @@ fn probe_of(mut reads: Vec<Read>, last: Duration) -> Option<Probe> {
     Some(Probe {
         tree: newest.tree,
         at: newest.at,
+        heard: newest.heard,
         stable,
         ready: false,
     })
 }
 
-async fn finished(inflight: &mut Option<Inflight>) -> (Duration, Result<RawTree, Error>) {
-    let Some((at, read)) = inflight.as_mut() else {
+async fn finished(inflight: &mut Option<Inflight>) -> (Duration, u64, Result<RawTree, Error>) {
+    let Some((at, heard, read)) = inflight.as_mut() else {
         return pending().await;
     };
-    let at = *at;
+    let (at, heard) = (*at, *heard);
     let result = read.as_mut().await;
     *inflight = None;
-    (at, result)
+    (at, heard, result)
 }
 
 enum Signal {
@@ -577,6 +588,18 @@ struct Actor {
     zones: Option<Vec<Rect>>,
     /// The screen the guard judges a touch on: the newest fresh read, and when it was made.
     guard_view: Option<(Duration, Rendered)>,
+    /// The front window and call banner of the newest tree read, and how many window events had arrived when it began.
+    front_seen: Mutex<Option<aim::Seen>>,
+    /// The front application window the call in hand was aimed at, from its first read (decision D362).
+    aimed: Option<phonedriver_core::taken::Front>,
+    /// The touches the call in hand has been cleared to send.
+    aimed_sent: u32,
+    /// Window events heard since the daemon connected to this device.
+    windows_heard: u64,
+    /// When each window event was heard, in milliseconds since 1970, for the trace of the next touch.
+    window_heard_at: Vec<u64>,
+    /// The screen's power or lock state changed since the call in hand began.
+    power_heard: bool,
     /// The apps this connection's device listed, kept for names it holds exactly (`app_named`). The list read at
     /// connect for the header's app names fills it.
     apps: Arc<std::sync::Mutex<Option<Vec<App>>>>,
@@ -614,6 +637,7 @@ macro_rules! own_app_hint {
 }
 
 mod act;
+mod aim;
 mod approval;
 mod checkpoint;
 pub mod demo;
@@ -882,6 +906,10 @@ impl Actor {
                 }
             }
             Signal::Window => {
+                self.windows_heard += 1;
+                if self.window_heard_at.len() < 16 {
+                    self.window_heard_at.push(unix_ms());
+                }
                 self.release_motion();
                 if !self.power_is_pushed() {
                     self.awake = None;
@@ -2082,6 +2110,12 @@ fn takes_text(now: Option<&Rendered>, field: Option<Ref>) -> bool {
 fn every_request(expect: &[String]) -> bool {
     phonedriver_core::orders::Order::parse_all(expect)
         .is_ok_and(|orders| orders.contains(&phonedriver_core::orders::Order::Net))
+}
+
+fn unix_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
 }
 
 #[cfg(test)]

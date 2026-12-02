@@ -131,6 +131,7 @@ impl Actor {
         let until = t + REPORT_WAIT;
         let open = || Instant::now() < until;
         let mut ready = probe.as_ref().is_some_and(|p| p.ready);
+        let mut tree_heard = probe.as_ref().map(|p| p.heard);
         let (mut tree, mut agreed, mut read_at) = match probe {
             Some(p) => (p.tree, p.stable, Some(p.at)),
             None => (self.device()?.tree().await?, false, None),
@@ -142,7 +143,7 @@ impl Actor {
             {
                 tokio::time::sleep(TREE_STEP).await;
                 tree = self.device()?.tree().await?;
-                (agreed, read_at, ready) = (false, None, false);
+                (agreed, read_at, ready, tree_heard) = (false, None, false, None);
             }
         }
         self.lap("tree", t);
@@ -150,7 +151,7 @@ impl Actor {
         // from before the action: on the test iPhone (iOS 27.0.1) a read after `press home` could give the app that
         // had left.
         let still = matches!(st, State::Done { settled: true, .. }) && self.live_tree() && {
-            let now = self.build(s, &tree, None);
+            let now = self.build_noted(s, &tree, tree_heard);
             s.last
                 .as_ref()
                 .is_some_and(|prev| shows_a_change(prev, &now))
@@ -164,11 +165,12 @@ impl Actor {
             let t = Instant::now();
             let on = next.map(|next| (&mut *s, next));
             (tree, ready) = self.stabilize(tree, read_at, until, on).await?;
+            tree_heard = None;
             self.lap("stabilize", t);
         }
         let render = Instant::now();
         let st = Some(st);
-        let mut rendered = self.build(s, &tree, None);
+        let mut rendered = self.build_noted(s, &tree, tree_heard);
         if !ready && only_lost_lines(s, &rendered) {
             let started = Instant::now();
             while started.elapsed() < CONTENT_WAIT && open() {

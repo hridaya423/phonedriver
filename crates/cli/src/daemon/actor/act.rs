@@ -100,6 +100,14 @@ impl Actor {
                     action: UserAction::UnlockDevice,
                 });
             }
+            let tree = device.tree().await?;
+            let front = phonedriver_core::taken::front(&tree, self.screen_size());
+            if front.call {
+                return Err(self.took(
+                    phonedriver_core::taken::Took::Call,
+                    front.package.as_deref(),
+                ));
+            }
             let screen = self.screen_rect();
             // A drag that starts on a notification card (the middle of the screen on API 26) does not unlock.
             // An iPhone's lock screen opens only for a swipe that starts on its home indicator, at the very bottom.
@@ -216,6 +224,7 @@ impl Actor {
     ) -> Result<ActionResult, Error> {
         s.acted_at = Some(self.now());
         self.zones = None;
+        let reads_before = self.seen_serial();
         let t = Instant::now();
         let prepared = self.prepare(&p.action).await;
         self.lap("prepare", t);
@@ -287,6 +296,16 @@ impl Actor {
             self.awake = None;
             s.unsure = true;
         }
+        if let Err(Error::NotReached { .. }) = &acted
+            && let Ok(state) = self.device()?.screen_state().await
+            && (!state.on || state.locked)
+        {
+            return Err(self.refusal(if state.on {
+                "the screen locked during the search".to_string()
+            } else {
+                "the screen turned off during the search".to_string()
+            }));
+        }
         let mut result = acted?;
         if let Some(taping) = &mut self.recording {
             taping.step(began, &self.secrets.masked(&result.summary), result.at);
@@ -323,6 +342,9 @@ impl Actor {
             _ => Some((result.summary.clone(), 1)),
         };
         result.unchanged_repeats = s.idle.as_ref().map(|(_, n)| *n).filter(|n| *n >= 3);
+        if let Some(over) = self.over_the_screen(reads_before) {
+            result.summary = format!("{} · {over}", result.summary);
+        }
         Ok(result)
     }
 
@@ -331,6 +353,7 @@ impl Actor {
         s: &mut Session,
         p: ActParams,
     ) -> Result<ActionResult, Error> {
+        self.aim_afresh();
         if let Action::Set { fields } = p.action.clone() {
             return Box::pin(self.set(s, p, fields)).await;
         }
@@ -1900,8 +1923,11 @@ impl Actor {
             };
             let area = above_keyboard(list.bounds, now.header.keyboard);
             let area = self.drag_room(area, direction, SCROLL_MARGIN).await?;
+            let drag = gesture::scroll(area, direction);
+            self.still_aimed(s, &aim::path_of(&drag), None, false)
+                .await?;
             let started = self.begin_action();
-            device.scroll(gesture::scroll(area, direction)).await?;
+            device.scroll(drag).await?;
             drags += 1;
             self.settle(cfg, started).await;
             now = self.fresh(s).await?;

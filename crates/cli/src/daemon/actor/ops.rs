@@ -1301,7 +1301,36 @@ impl Actor {
         })
     }
 
+    /// Renders a tree read just now: it is also the newest window list, good for the events heard so far. A tree
+    /// read earlier, while events were still being heard, is rendered with `rendered` and noted with the count its
+    /// read began at.
     pub(super) fn build(
+        &self,
+        s: &mut Session,
+        tree: &RawTree,
+        settle: Option<SettleLine>,
+    ) -> Rendered {
+        self.see(tree, self.windows_heard);
+        self.rendered(s, tree, settle)
+    }
+
+    /// `build` for a tree whose read began after `heard` window events, when that is known.
+    pub(super) fn build_noted(
+        &self,
+        s: &mut Session,
+        tree: &RawTree,
+        heard: Option<u64>,
+    ) -> Rendered {
+        match heard {
+            Some(heard) => {
+                self.see(tree, heard);
+                self.rendered(s, tree, None)
+            }
+            None => self.build(s, tree, None),
+        }
+    }
+
+    pub(super) fn rendered(
         &self,
         s: &mut Session,
         tree: &RawTree,

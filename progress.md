@@ -6998,6 +6998,13 @@ Binary: a debug build of 038612bf from the Mac mini on the MacBook; testbeds nat
 
 - Merge evidence, 2026-12-01 21:17 UTC: `v4/hunt-android` cc15e794 (`2 touches`, a Windows folder shown without the `\\?\` prefix, the round-4 coverage) into `v0.2.0` on top of cb3be02d. Whole run `a6` on the merged tree: win-pc 1103, 291, 326, 145, 33, 26, 17 and 7 passed, Mac mini 1126, 299, 255 and 6 passed, 0 failed on both, clippy clean on both. Two paths in this file that held a machine user name were reworded.
 
+## 2026-12-01: `guard2` part 1 (a touch lands on the screen it was aimed at; D362)
+
+- **Code**: `core/src/taken.rs`, `cli/src/daemon/actor/aim.rs`, calls in `approval.rs`/`act.rs`/`observe.rs`/`ops.rs`, hints in `core/src/error.rs`. Tests `crates/cli/tests/aimed.rs` (10) and `taken::` (12).
+- **Red then green** (win-pc): check switched off, `--test all aimed::` 7 failed 3 passed; on: 10 passed. Whole run before the last merge: 1,095 passed, 0 failed but the new point-tap test, which then passed.
+- **Live** (emulator-5558 and emulator-5554, API 37, 6 GB; airplane mode on 5558 turned off for the sitting and back on at its end): see D362 Evidence for each count; the call was never answered or declined (`mCallState=1` after each case).
+- **Not done**: the Honor X8 counts, D361 (the half sheet), event lateness in milliseconds, `wait` naming a crashed app.
+
 ## 2026-12-01: site pages and facts for AI answers
 
 - **Measured** (clean contexts, search on): 1 of 36 answers to category questions named phonedriver; 0 of 24 to questions in buyers' plain words; 12 of 12 asked by name described it correctly apart from third-party tool counts and prices. Not tested: ChatGPT, Gemini, Perplexity, Copilot.
