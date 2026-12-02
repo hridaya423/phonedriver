@@ -6090,7 +6090,7 @@ If the screen after the tap shows the control in the other state, the reply poll
 
 **Why.** The Mac mini held 25 reports of the testbed, which macOS logged as `25 of max 25`. Five more crashes got no report, and the file of the last one was written to again at each: D356's reader then named the old report's exception for each new crash. Here the crash was the same one, so the words happened to fit; another crash of the same app would have been named wrong.
 
-**Limits.** Past 25 kept reports of an app, macOS writes none and no crash of it is named. The reply then says what it saw (the home screen), and the old reports in `~/Library/Logs/DiagnosticReports` are the person's to delete.
+**Limits.** Past macOS's limit of reports for an app, it writes none and no crash of it is named: the reply says what it saw, the home screen. Moving two of the 25 files out of `~/Library/Logs/DiagnosticReports` did not lift it (`xpc log creation type 309 result FAILED: Log limit exceeded`, 23 files kept); a build of the same app under another product name got reports again.
 
 ## D361. A reply of content that came late waits for the tree to hold still (2026-12-01)
 
