@@ -284,7 +284,9 @@ fn frames_without_end(
     shown: impl Fn() -> Option<std::time::Instant> + Send + 'static,
 ) {
     tokio::spawn(async move {
-        for seq in 1u64.. {
+        let mut seq = 0;
+        loop {
+            seq += 1;
             fake.push_frame(phonedriver_core::device::FrameRef {
                 seq,
                 shown_by: shown(),
