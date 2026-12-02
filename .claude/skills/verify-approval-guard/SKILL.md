@@ -104,6 +104,8 @@ Before a commit that touches the covered files, run at least one break whose are
 
 2026-12-02, D560: `approved` carries the app the question named, and `Actor::act` refuses before any touch or scroll when another app is in front (`actor/approval.rs`: `still_in_the_approved_app`). The property's screens stay in one app, so it does not generate this; `--test all guard::an_approval_given_in_one_app_sends_nothing_in_another` and `guard::an_allow_after_the_app_changed_*` (both protocols) do, and fail without it. On the Mac mini: 296 passed over the guard, expect, set, teach, stop, files, replay, scenes, expose and live tests, 94 for `guard::` through the farm, and break B9 failed two `guard_property` tests as it should. The sync commit is not moved.
 
+2026-12-02, D567: `mcp.rs` (`guarded_steps`, the refusal texts, `Held`) and `commands.rs` (`run_batch`, `show_batch`) changed what a reply says after an answer, not what is held or approved. On the Mac mini `--test all -- guard:: expose` 113 passed and `guard_property::` 16; breaks B2b (14 failed) and B6 (4 failed) are caught. B2b, B3, B4, B6b, B7 and B9 no longer matched the code and were rewritten; all twelve match once, and only B2b and B6 were run. After a break on a copy without `.git`, put the file back and rebuild before using the binary: the test build leaves a broken `target/debug/phonedriver`. The sync commit is not moved.
+
 ## Findings, fixed
 
 F1, F2 and F3 were found at sync commit `4fc2204` and fixed in the commit that follows `55741c4`. Their tests now run by default.

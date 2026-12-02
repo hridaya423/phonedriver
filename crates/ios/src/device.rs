@@ -211,6 +211,33 @@ const AX_TURNED_ON_WAIT: Duration = Duration::from_millis(1500);
 /// the Simulator's HID keys: those lost shift and took smart punctuation where the runner's text was exact (D93).
 const PASTE_SPEED: u32 = 5000;
 
+/// The runner requests that enter `t`. The first modified key after an app starts is dropped (iOS 26.5), so a bare
+/// Shift goes before the select-all of a long erase.
+fn typed(t: &TextInput) -> Result<Vec<serde_json::Value>> {
+    Ok(match t {
+        TextInput::Paste(text) | TextInput::PasteSecret(text) => {
+            vec![json!({"op": "type", "text": text, "speed": PASTE_SPEED})]
+        }
+        TextInput::Keystrokes(text)
+            if text.len() > phonedriver_core::device::LONG_ERASE
+                && text.bytes().all(|b| b == 8) =>
+        {
+            vec![
+                json!({"op": "awake"}),
+                json!({"op": "key", "key": "a", "modifiers": ["command"]}),
+                json!({"op": "type", "text": "\u{8}"}),
+            ]
+        }
+        TextInput::Keystrokes(text) => vec![json!({"op": "type", "text": text})],
+        TextInput::SetValue(_) | TextInput::SetSecret(_) => {
+            return Err(Error::Unsupported {
+                op: Op::Text,
+                reason: "the iOS runner cannot set a field's value; use paste or keys",
+            });
+        }
+    })
+}
+
 /// `1` makes a Simulator read its tree and press its buttons through the runner, which is started with the device,
 /// as before decision D156: one run with it tells whether a change in a Simulator's behaviour comes from simio's reads.
 pub const SIM_RUNNER: &str = "PHONEDRIVER_SIM_RUNNER";
@@ -1304,6 +1331,28 @@ impl Device for IosDevice {
             simctl(&args).await
         };
         let keys: Vec<String> = match step {
+            EnvStep::Check(values) => {
+                for (key, value) in values {
+                    let Some(locale) = value
+                        .as_deref()
+                        .filter(|_| key == phonedriver_core::env::LOCALE)
+                    else {
+                        continue;
+                    };
+                    let system = self
+                        .system
+                        .get_or_try_init(|| crate::simulator::runtime_root(&self.udid))
+                        .await?;
+                    if let Some(missing) =
+                        crate::simenv::Locales::of(system).and_then(|l| l.missing(locale))
+                    {
+                        return Err(refused(format!(
+                            "locale={locale}: this Simulator's iOS has no {missing}"
+                        )));
+                    }
+                }
+                return Ok(Vec::new());
+            }
             EnvStep::Read(keys) => keys.clone(),
             EnvStep::Put(values) => {
                 for (key, value) in values {
@@ -1333,7 +1382,7 @@ impl Device for IosDevice {
                     .iter()
                     .find(|(k, _)| *k == key)
                     .and_then(|(_, v)| v.as_deref()),
-                EnvStep::Read(_) => None,
+                EnvStep::Read(_) | EnvStep::Check(_) => None,
             };
             let value =
                 crate::simenv::reported(&key, wanted, crate::simenv::parse(&key, &out, failed));
@@ -1700,19 +1749,9 @@ impl Device for IosDevice {
     }
 
     async fn text(&self, t: TextInput) -> Result<()> {
-        let req = match &t {
-            TextInput::Paste(text) | TextInput::PasteSecret(text) => {
-                json!({"op": "type", "text": text, "speed": PASTE_SPEED})
-            }
-            TextInput::Keystrokes(text) => json!({"op": "type", "text": text}),
-            TextInput::SetValue(_) | TextInput::SetSecret(_) => {
-                return Err(Error::Unsupported {
-                    op: Op::Text,
-                    reason: "the iOS runner cannot set a field's value; use paste or keys",
-                });
-            }
-        };
-        self.input(Op::Text, req).await?;
+        for request in typed(&t)? {
+            self.input(Op::Text, request).await?;
+        }
         Ok(())
     }
 
@@ -2290,6 +2329,29 @@ fn names_a_mac_file(url: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_long_field_is_emptied_by_selecting_all_and_one_delete() {
+        use phonedriver_core::device::TextInput;
+        let erase = |n: usize| super::typed(&TextInput::Keystrokes("\u{8}".repeat(n))).unwrap();
+        assert_eq!(
+            erase(32),
+            [serde_json::json!({"op": "type", "text": "\u{8}".repeat(32)})]
+        );
+        assert_eq!(
+            erase(400),
+            [
+                serde_json::json!({"op": "awake"}),
+                serde_json::json!({"op": "key", "key": "a", "modifiers": ["command"]}),
+                serde_json::json!({"op": "type", "text": "\u{8}"}),
+            ]
+        );
+        let words = format!("{}a", "\u{8}".repeat(40));
+        assert_eq!(
+            super::typed(&TextInput::Keystrokes(words.clone())).unwrap(),
+            [serde_json::json!({"op": "type", "text": words})]
+        );
+    }
+
     use super::*;
 
     fn not_registered() -> Error {

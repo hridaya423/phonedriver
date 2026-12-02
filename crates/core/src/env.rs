@@ -17,14 +17,16 @@ pub const DEMO: &str = "demo";
 /// The keys a device reads and writes, in the order a reply lists them.
 pub const KEYS: [&str; 7] = [LOCALE, TZ, CLOCK, FONT, THEME, ANIMATIONS, SIZE];
 
-pub const WORDS: &str =
-    "locale=de-DE tz=Europe/Berlin clock=24 font=1.3 theme=dark animations=off demo=on";
+/// Pairs an Android emulator and the iOS Simulator both take, for a refusal to offer.
+pub const WORDS: &str = "locale=de-DE clock=24 font=1.3 theme=dark demo=on";
 
 /// A value as the device holds it: `None` where the device holds none, so that putting it back deletes the value.
 pub type Values = Vec<(String, Option<String>)>;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EnvStep {
+    /// Whether the device has each value, asked before anything is written; answers nothing.
+    Check(Values),
     /// What each key is now.
     Read(Vec<String>),
     /// Writes each key, `None` taking the value away, and answers what each is afterwards.
@@ -77,7 +79,7 @@ pub fn check(key: &str, value: &str) -> Result<String, String> {
                 Ok(value.to_string())
             } else {
                 Err(wrong(
-                    "a time zone is a name from the tz database: `Europe/Berlin`, `Asia/Kolkata`, `UTC`",
+                    "a time zone is a name from the tz database, on an Android emulator: `Europe/Berlin`, `Asia/Kolkata`, `UTC`",
                 ))
             }
         }
@@ -99,7 +101,9 @@ pub fn check(key: &str, value: &str) -> Result<String, String> {
         },
         ANIMATIONS => match value {
             "on" | "off" => Ok(value.to_string()),
-            _ => Err(wrong("animations are on or off: `animations=off`")),
+            _ => Err(wrong(
+                "animations, which an Android emulator pins, are on or off",
+            )),
         },
         SIZE => {
             let ok = value.split_once('@').is_some_and(|(px, dpi)| {
@@ -112,7 +116,9 @@ pub fn check(key: &str, value: &str) -> Result<String, String> {
             if ok {
                 Ok(value.to_string())
             } else {
-                Err(wrong("a size is pixels and density: `size=1080x1920@420`"))
+                Err(wrong(
+                    "a size is pixels and density, `<width>x<height>@<density>`, and only an Android emulator takes one",
+                ))
             }
         }
         _ => Err(format!(
@@ -247,6 +253,16 @@ mod tests {
         ] {
             let why = parse(pair).unwrap_err();
             assert!(why.contains(said), "{pair}: {why}");
+        }
+    }
+
+    #[test]
+    fn a_refusal_offers_no_value_that_a_simulator_would_then_refuse() {
+        let why = parse("size=1080x1920").unwrap_err();
+        assert!(!why.contains("@420"), "{why}");
+        for pair in ["size=1080x1920", "tz=Berlin", "animations=slow"] {
+            let why = parse(pair).unwrap_err();
+            assert!(why.contains("Android emulator"), "{pair}: {why}");
         }
     }
 

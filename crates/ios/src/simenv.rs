@@ -3,6 +3,9 @@
 //! clock. A running app keeps the language it started with; the next start uses the new one. Each command was run
 //! on an iOS 26.5 Simulator (Settings showed `Einstellungen` in dark, in the largest text, with a 22:42 clock).
 
+use std::collections::BTreeSet;
+use std::path::Path;
+
 use phonedriver_core::env::{self, CLOCK, FONT, LOCALE, THEME};
 
 const LANGUAGES: &str = "AppleLanguages";
@@ -64,6 +67,85 @@ pub fn reported(key: &str, wanted: Option<&str>, read: Option<String>) -> Option
             Some(want.to_string())
         }
         _ => read,
+    }
+}
+
+/// The languages, scripts and regions a runtime has locale data for, read from the names in the table of contents of
+/// its ICU data file, `usr/share/icu/icudt*.dat`: a header whose length is its first two bytes, then a count and, for
+/// each entry, the offsets of its name and its data, little endian.
+#[derive(Default)]
+pub struct Locales {
+    languages: BTreeSet<String>,
+    scripts: BTreeSet<String>,
+    regions: BTreeSet<String>,
+}
+
+impl Locales {
+    /// Those of the runtime whose system folder is `system`; `None` where it has no such file to read.
+    pub fn of(system: &Path) -> Option<Locales> {
+        let file = std::fs::read_dir(system.join("usr/share/icu"))
+            .ok()?
+            .flatten()
+            .map(|e| e.path())
+            .find(|p| {
+                p.file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n.starts_with("icudt") && n.ends_with(".dat"))
+            })?;
+        Locales::read(&std::fs::read(file).ok()?)
+    }
+
+    fn read(data: &[u8]) -> Option<Locales> {
+        let word = |at: usize| {
+            let bytes = data.get(at..at.checked_add(4)?)?;
+            Some(u32::from_le_bytes(bytes.try_into().ok()?) as usize)
+        };
+        let base = usize::from(u16::from_le_bytes(data.get(..2)?.try_into().ok()?));
+        let mut found = Locales::default();
+        for entry in 0..word(base)? {
+            let at = base.checked_add(word(base + 4 + 8 * entry)?)?;
+            let name = data.get(at..)?.split(|b| *b == 0).next()?;
+            let Some(locale) = std::str::from_utf8(name)
+                .ok()
+                .and_then(|n| n.split_once('/'))
+                .and_then(|(_, n)| n.strip_suffix(".res"))
+                .filter(|n| !n.contains('/') && *n != "res_index")
+            else {
+                continue;
+            };
+            let mut parts = locale.split('_');
+            let Some(language) = parts.next().filter(|l| {
+                (2..=3).contains(&l.len()) && l.bytes().all(|b| b.is_ascii_lowercase())
+            }) else {
+                continue;
+            };
+            found.languages.insert(language.into());
+            for part in parts {
+                match part.len() {
+                    4 => found.scripts.insert(part.into()),
+                    2 | 3 => found.regions.insert(part.into()),
+                    _ => false,
+                };
+            }
+        }
+        (!found.languages.is_empty()).then_some(found)
+    }
+
+    /// What of `locale`, written as `env::check` writes one, the runtime does not have.
+    pub fn missing(&self, locale: &str) -> Option<String> {
+        let mut parts = locale.split('-');
+        let language = parts.next().unwrap_or_default();
+        if !self.languages.contains(language) {
+            return Some(format!("language `{language}`"));
+        }
+        parts.find_map(|part| {
+            let (kind, known) = if part.len() == 4 {
+                ("script", &self.scripts)
+            } else {
+                ("region", &self.regions)
+            };
+            (!known.contains(part)).then(|| format!("{kind} `{part}`"))
+        })
     }
 }
 
@@ -170,6 +252,59 @@ mod tests {
         let write = write("U", "theme", Some("dark")).unwrap().remove(0);
         let outcome = run_write(write, |_| async { Err::<String, _>("exit 1") }).await;
         assert!(outcome.is_err());
+    }
+
+    fn icu(names: &[&str]) -> Vec<u8> {
+        let mut data = vec![0u8; 32];
+        data[0] = 32;
+        let table = 4 + 8 * names.len();
+        data.extend((names.len() as u32).to_le_bytes());
+        let mut text = Vec::new();
+        for name in names {
+            data.extend(((table + text.len()) as u32).to_le_bytes());
+            data.extend(0u32.to_le_bytes());
+            text.extend(name.bytes());
+            text.push(0);
+        }
+        data.extend(text);
+        data
+    }
+
+    #[test]
+    fn a_locale_the_runtime_has_no_data_for_is_named_by_the_part_it_lacks() {
+        let held = Locales::read(&icu(&[
+            "icudt78l/de.res",
+            "icudt78l/de_CH.res",
+            "icudt78l/en_US.res",
+            "icudt78l/es_419.res",
+            "icudt78l/zh_Hans_CN.res",
+            "icudt78l/res_index.res",
+            "icudt78l/lang/zz.res",
+        ]))
+        .unwrap();
+        for has in ["de", "de-CH", "de-US", "es-419", "zh-Hans-CN", "zh-Hans"] {
+            assert_eq!(held.missing(has), None, "{has}");
+        }
+        for (locale, lacks) in [
+            ("zz", "language `zz`"),
+            ("xx-YY", "language `xx`"),
+            ("res", "language `res`"),
+            ("de-YY", "region `YY`"),
+            ("zh-Abcd", "script `Abcd`"),
+        ] {
+            assert_eq!(held.missing(locale).as_deref(), Some(lacks), "{locale}");
+        }
+        assert!(Locales::read(&[]).is_none() && Locales::read(&icu(&[])).is_none());
+    }
+
+    #[test]
+    fn every_value_of_the_example_a_refusal_gives_is_one_the_simulator_takes() {
+        for pair in env::WORDS.split(' ') {
+            let (key, value) = env::parse(pair).unwrap();
+            if key != env::DEMO {
+                assert!(write("U", &key, Some(&value)).is_ok(), "{pair}");
+            }
+        }
     }
 
     #[test]

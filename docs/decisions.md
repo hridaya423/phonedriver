@@ -6411,6 +6411,29 @@ If the screen after the tap shows the control in the other state, the reply poll
 
 **Rejected.** Asking again instead of refusing (there is no button in the other app to ask about). Checking only where the guard finds a button (the scroll went out before any button was found).
 
+
+## D563. A Simulator is asked whether it has a locale before it is pinned (2026-12-02)
+
+**What was wrong.** `env set locale=zz` and `locale=xx-YY` on a Simulator answered `ok pinned`: `defaults` stores any string, and every run under it showed the fallback language while saying otherwise.
+
+**Choice.** `env set` asks the device about each value before it reads or writes any (`EnvStep::Check`). The Simulator reads the names in the table of contents of its runtime's own ICU data (`usr/share/icu/icudt*.dat`, 303 languages and 258 regions on iOS 26.5) and refuses by the part it lacks: ``locale=de-YY: this Simulator's iOS has no region `YY` ``. A language, a script and a region are judged apart, since iOS takes pairs that have no file of their own (German in the United States). Live: `zz`, `xx-YY` and `de-YY` refused with nothing pinned; `de-CH`, `en-IN`, `zh-Hans-CN`, `es-419` and `yue-HK` pinned and restored.
+
+**Limit.** A runtime whose file cannot be read refuses nothing. An Android emulator is not asked: it answers `Check` with yes. `matrix --locale zz` on a Simulator fails that run with the same words.
+
+**Rejected.** The UI languages of a system app (55 on this runtime, a small part of the locales it formats). A table in phonedriver (another list to fall behind Apple's).
+
+## D564. A refusal offers no value the device would then refuse (2026-12-02)
+
+`env set size=1080x1920` offered `size=1080x1920@420`, which a Simulator refuses. The message now gives the shape, `<width>x<height>@<density>`, and says only an Android emulator takes one; the messages for a bad `tz` or `animations` say the same of those keys; and the example pairs offered when a pair is malformed or missing are ones both an emulator and a Simulator take (a test writes each through the Simulator's own commands).
+
+## D565. A `log stream` in a Simulator is ended with SIGTERM (2026-12-02)
+
+**What was wrong.** After `launch --net`, `daemon stop` left the `log stream` running inside the Simulator (1 left after each of 3 cycles, 2 found at the end of a session). phonedriver killed `simctl spawn` with SIGKILL, which `simctl` cannot pass on; the program inside went on until it next had a line to write.
+
+**Choice.** The `simctl spawn` of a followed log, for `net` and for `wait log:`, is ended with SIGTERM when dropped, which `simctl` passes to the program inside. Of KILL, TERM, INT and HUP sent by hand, only KILL left the program running. After: 0 left in the Simulator after each of 3 `launch --net` and `daemon stop` cycles, after two watched launches in a row and after `release`.
+
+**Limit.** A daemon killed with `kill -9` runs no cleanup: its stream goes on until the app next logs.
+
 ## D405. A host is reached through `phonedriver daemon --stdio` over ssh, with no listener and no tunnel (2026-12-02)
 
 **Found.** Driving a device on another machine meant a hand-made `ssh -N -L` of the daemon's socket (the old "Use a device on another machine" recipe): one more thing to start, to keep alive and to notice dead, and a socket path to name per machine.
@@ -6749,3 +6772,22 @@ Under load (4 busy loops on the guest, `nproc` 4, guest load 9 to 12 at the end 
 **In `snapshot --layout`**, WCAG AA asks 4.5:1 of small text and 3:1 of large, and a text's size and weight cannot be read for certain from a screen, so only text under 3:1, which fails at every size, is a finding, measured in the boxes the text reader found inside the element. Disabled controls (WCAG exempts them) and password fields are not read. The fix names the readable grey.
 
 **Limits.** A failure between 3:1 and 4.5:1 is not reported; iOS's own secondary labels are about 3.4:1. Text the reader cannot read at all is not measured. A few strong pixels of an icon or a border inside the box raise what it measures.
+
+
+## D566. Keys are sent only into the app they were meant for (iPhone and Simulator, 2026-12-02)
+
+**Observed** on an iPhone 17 Simulator (iOS 26.5). A testbed field held 300 characters; `type <text> --into` it, and Contacts' new-contact form brought to the front 2.5 s later (2 of 2): the backspaces still queued erased Contacts' first name, the text landed there, and the reply was `ok typed … verified`. D362 asks for the front app before a touch; keys name no point and were not asked about.
+
+**Choice.** Where the app in front is asked for (D357), it is asked for again before the erase of a `type`, before its text, before a second attempt, before its Enter, and before a `press` of a keyboard key. A different app, confirmed by a tree, ends the call: `another app took the screen (Contacts); nothing more was sent`. A reply read in another app than the keys were meant for is `NOT verified: <app> came to the front while this was typed`, whatever its fields hold, and a batch stops there; after `--submit`, whose Enter may open another app, the old verdicts stand. The Home Screen's own search opening Spotlight counts as the same typing: without that, `type --into Search` on the Home Screen was refused (seen live).
+
+**Limit.** The Simulator goes on naming the app it is leaving for a moment, so a switch that is under way as the keys go can take them: with Contacts launched 0.2 to 0.7 s into the command, some or all of the keys still reached it, and at 2.5 s none did. The reply says `NOT verified` and names the app. Nothing outside iOS can make a key's delivery depend on which app gets it. A physical iPhone was not tried. An Android device checks in its agent (D517) and is unchanged.
+
+**A long field, observed** (iOS 26.5). Backspaces are applied at about 20 a second: `clear` of a field with 400 characters replied `NOT verified: the field would not clear` at 12 s while the deleting went on to about 18 s, and text typed meanwhile was eaten.
+
+**So** more than 32 backspaces are a Command-A and one delete, with a bare Shift sent first. The first modified key after an app starts is still dropped at times: after `launch --restart`, `clear` of a long field left all but one character (3 of 3 at 400, 2 of 3 at 60) and a replace kept 59 of 60. So the daemon reads the field after a long erase, and when exactly one character went, in two reads, sends the erase once more for the rest. After: `clear` and replace 12 of 12 and a further 6 of 6 after a restart; a replace of a 300-character field replies in 1.4 s.
+
+## D567. A batch that goes on after the human's answer counts its steps as the call listed them (2026-12-02)
+
+**Observed** on an iPhone 17 Simulator over MCP with elicitation, `batch` and `tap` with `then`, `[Save card, Pay now, Save card]`, each 2 of 2. The payment was held and sent exactly as answered. But after `Allow` the reply numbered the steps from the held one (`ok 2 steps`, and with another app in front `step 1 of 2 failed`) and did not list the first tap, so an agent would take nothing as done and run the whole batch again. After a decline, a dismissal or a client that cannot ask, the reply said `nothing was tapped` though the step before the held one had been.
+
+**Choice.** The reply after an answer lists the steps that ran before the question and numbers all of them as the call gave them. An answer that does not allow the held step says `the step it held was not run`, then `Already done before it, so leave it out of another call:` and those steps (a held `set` lists the fields it had set, a saved run names its steps). `nothing was tapped` is said only when nothing was.

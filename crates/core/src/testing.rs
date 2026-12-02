@@ -166,6 +166,7 @@ pub struct FakeDevice {
     demo: Mutex<Option<FakeDemo>>,
     env: Mutex<Option<std::collections::BTreeMap<String, Option<String>>>>,
     env_ignores: Mutex<Vec<String>>,
+    env_refuses: Mutex<Vec<(String, String, String)>>,
     text_shows: Mutex<Option<(Duration, Duration)>>,
     follows: bool,
     installs: Mutex<Vec<AppId>>,
@@ -282,6 +283,7 @@ impl FakeDevice {
             demo: Mutex::new(None),
             env: Mutex::new(None),
             env_ignores: Mutex::new(Vec::new()),
+            env_refuses: Mutex::new(Vec::new()),
             text_shows: Mutex::new(None),
             follows: false,
             installs: Mutex::new(vec![AppId("com.example.installed".into())]),
@@ -590,6 +592,11 @@ impl FakeDevice {
     /// A write of `key` leaves the value as it was.
     pub fn env_ignores(&self, key: &str) {
         lock(&self.env_ignores).push(key.to_string());
+    }
+
+    /// The device does not have `value` for `key`, and says `why` when asked.
+    pub fn env_refuses(&self, key: &str, value: &str, why: &str) {
+        lock(&self.env_refuses).push((key.into(), value.into(), why.into()));
     }
 
     /// What the device holds for each key of its environment.
@@ -1325,6 +1332,19 @@ impl Device for FakeDevice {
                 reason: "this fake has no environment",
             });
         };
+        if let EnvStep::Check(values) = step {
+            let refused = lock(&self.env_refuses);
+            return match values.iter().find_map(|(k, v)| {
+                refused
+                    .iter()
+                    .find(|(key, value, _)| key == k && v.as_deref() == Some(value))
+            }) {
+                Some((_, _, why)) => Err(Error::Refused {
+                    detail: why.clone(),
+                }),
+                None => Ok(Vec::new()),
+            };
+        }
         lock(&self.calls).push(Call::Env(step.clone()));
         if let EnvStep::Put(values) = step {
             let ignored = lock(&self.env_ignores);
@@ -1336,7 +1356,9 @@ impl Device for FakeDevice {
         }
         let keys: Vec<String> = match step {
             EnvStep::Read(keys) => keys.clone(),
-            EnvStep::Put(values) => values.iter().map(|(k, _)| k.clone()).collect(),
+            EnvStep::Put(values) | EnvStep::Check(values) => {
+                values.iter().map(|(k, _)| k.clone()).collect()
+            }
         };
         Ok(keys
             .into_iter()

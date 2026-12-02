@@ -725,8 +725,8 @@ pub(crate) enum Verb {
         #[arg(value_parser = ["on", "off"])]
         action: Option<String>,
     },
-    /// Pin the environment a run depends on (Android emulators and the iOS Simulator): `env set locale=de-DE tz=Europe/Berlin
-    /// clock=24 font=1.3 theme=dark animations=off demo=on` pins each and writes down what it was, `env restore` puts
+    /// Pin the environment a run depends on (Android emulators and the iOS Simulator): `env set locale=de-DE clock=24
+    /// font=1.3 theme=dark demo=on`, and on Android `tz` and `animations` too, pins each and writes down what it was, `env restore` puts
     /// it all back, and `env` alone says what is pinned. `--from run.env` reads the pairs from a file and `--save
     /// run.env` writes them to one; `replay run.steps` pins the `run.env` beside the steps, and puts it back
     /// afterwards, also when the run fails or the daemon dies.
@@ -2464,7 +2464,7 @@ async fn execute_verb(
         }
         verb @ Verb::Set { .. } => {
             let step = step_json(&verb, secret.as_deref())?;
-            run_batch(client, vec![step], g).await
+            run_batch(client, vec![step], g, &Earlier::default()).await
         }
         Verb::Batch { steps } => {
             let steps = steps
@@ -2475,7 +2475,7 @@ async fn execute_verb(
                         .map_err(|why| Failure::Local(format!("step {}: {why}", i + 1)))
                 })
                 .collect::<Result<Vec<_>, _>>()?;
-            run_batch(client, steps, g).await
+            run_batch(client, steps, g, &Earlier::default()).await
         }
         Verb::Apps {
             action: Some(action),
@@ -3758,6 +3758,7 @@ pub(crate) async fn run_batch(
     client: &mut Client,
     steps: Vec<Value>,
     g: &Globals,
+    earlier: &Earlier,
 ) -> Result<String, Failure> {
     let sent = steps.len();
     let mut p = json!({"steps": steps});
@@ -3789,15 +3790,30 @@ pub(crate) async fn run_batch(
         p["expect"] = json!(g.expect);
     }
     let r = client.call("batch", p).await?;
-    show_batch(&r, g.json, sent)
+    show_batch(&r, g.json, sent, earlier)
 }
 
-fn show_batch(result: &Value, json: bool, sent: usize) -> Result<String, Failure> {
+/// The steps a call ran before the ones now sent: a batch goes on from the step the guard held, and its reply counts
+/// and lists the steps as the call gave them (decision D567).
+#[derive(Debug, Default, Clone)]
+pub(crate) struct Earlier {
+    pub steps: usize,
+    pub lines: Vec<String>,
+}
+
+fn show_batch(
+    result: &Value,
+    json: bool,
+    sent: usize,
+    earlier: &Earlier,
+) -> Result<String, Failure> {
     let r: BatchResult = decode(result)?;
-    let total = result["steps"].as_array().map_or(0, Vec::len);
-    let alone = sent == 1;
+    let total = earlier.steps + result["steps"].as_array().map_or(0, Vec::len);
+    let alone = sent == 1 && earlier.steps == 0;
     let mut lines = net_lines(result);
     lines.extend(perf_lines(result));
+    let said_before = lines.len();
+    lines.extend(earlier.lines.iter().cloned());
     for (i, s) in r.steps.iter().enumerate() {
         if alone && !s.fields.is_empty() {
             lines.extend(s.fields.iter().map(FieldResult::line));
@@ -3809,7 +3825,11 @@ fn show_batch(result: &Value, json: bool, sent: usize) -> Result<String, Failure
             (Some(false), None) => " · NOT verified".to_string(),
             _ => String::new(),
         };
-        lines.push(format!("{}. {}{verified}", i + 1, s.summary));
+        lines.push(format!(
+            "{}. {}{verified}",
+            earlier.steps + i + 1,
+            s.summary
+        ));
         lines.extend(s.rows.iter().map(|row| format!("   {row}")));
         lines.extend(s.fields.iter().map(|f| format!("   {}", f.line())));
         if let Some(u) = &s.unverified {
@@ -3830,10 +3850,18 @@ fn show_batch(result: &Value, json: bool, sent: usize) -> Result<String, Failure
                 if alone {
                     stopped
                 } else {
-                    format!("step {} of {sent} failed: {stopped}", f.step)
+                    format!(
+                        "step {} of {} failed: {stopped}",
+                        earlier.steps + f.step,
+                        earlier.steps + sent
+                    )
                 }
             }
-            None => format!("step {} of {sent} failed: {message}", f.step),
+            None => format!(
+                "step {} of {} failed: {message}",
+                earlier.steps + f.step,
+                earlier.steps + sent
+            ),
         };
         for l in &lines {
             text.push('\n');
@@ -3858,6 +3886,11 @@ fn show_batch(result: &Value, json: bool, sent: usize) -> Result<String, Failure
         let mut data = f.error["data"].clone();
         if let Some(o) = data.as_object_mut() {
             o.insert("step".into(), json!(f.step));
+            o.insert("done".into(), json!(lines[said_before..]));
+            if let Some(set) = &f.set {
+                let fields: Vec<String> = set.done.iter().map(FieldResult::line).collect();
+                o.insert("done_fields".into(), json!(fields));
+            }
         }
         return Err(Failure::Rpc(crate::daemon::rpc::RpcError::new(
             code, text, data,
@@ -7761,7 +7794,7 @@ mod tests {
                 {"field": "\"Name\"", "shows": "Ada", "already": true},
                 {"field": "\"Volume\"", "shows": "70%"}]}]});
         assert_eq!(
-            show_batch(&done, false, 1).unwrap(),
+            show_batch(&done, false, 1, &Earlier::default()).unwrap(),
             "ok set 2 fields · 1 already\n= \"Name\" Ada\n✓ \"Volume\" 70%"
         );
         let unchanged = json!({"ok": true, "settled": true, "settle_ms": 400, "changed": true,
@@ -7770,7 +7803,7 @@ mod tests {
             "steps": [{"summary": "set 1 field · 1 already", "fields": [
                 {"field": "\"Name\"", "shows": "Ada", "already": true}]}]});
         assert!(
-            show_batch(&unchanged, false, 1)
+            show_batch(&unchanged, false, 1, &Earlier::default())
                 .unwrap()
                 .starts_with("ok set 1 field · 1 already · no element changed"),
         );
@@ -7784,12 +7817,12 @@ mod tests {
             "steps": [{"summary": "set 2 fields · 1 already", "fields": [
                 {"field": "\"Name\"", "shows": "Ada"},
                 {"field": "\"Dark theme\"", "shows": "on", "already": true}]}]});
-        let text = show_batch(&done, false, 1).unwrap();
+        let text = show_batch(&done, false, 1, &Earlier::default()).unwrap();
         assert_eq!(
             text,
             "ok set 2 fields · 1 already\n✓ \"Name\" Ada\n= \"Dark theme\" on\n~ @e9 button \"Save\" enabled"
         );
-        let in_a_batch = show_batch(&done, false, 2).unwrap();
+        let in_a_batch = show_batch(&done, false, 2, &Earlier::default()).unwrap();
         assert!(
             in_a_batch.contains(
                 "\n1. set 2 fields · 1 already\n   ✓ \"Name\" Ada\n   = \"Dark theme\" on"
@@ -7804,7 +7837,7 @@ mod tests {
                 "error": {"code": -32007, "message": "no element matches \"Date\"", "data": {"hint": "Use one of these instead: @e4"}},
                 "set": {"done": [{"field": "\"Name\"", "shows": "Ada"}], "field": "\"Date\"",
                     "not_tried": ["\"Volume\"", "\"Plan\""]}}});
-        let Err(Failure::Rpc(e)) = show_batch(&stopped, false, 1) else {
+        let Err(Failure::Rpc(e)) = show_batch(&stopped, false, 1, &Earlier::default()) else {
             panic!("a stopped set is a failure")
         };
         assert_eq!(e.code, -32007);
