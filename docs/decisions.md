@@ -5877,3 +5877,22 @@ So the answer is a file and line, not a component name, for every element that h
 
 **Limits.** A tap that changes the whole screen without drawing it is now believed; a page that the app replaced in the tree while the display kept the old picture is reported as changed.
 
+## D519. `clear` on a device that cannot set values types an empty text (2026-12-02)
+
+**Decision.** When the device has no set-value capability (the iOS Simulator), `clear <target>` is sent as `type ""` into that target, with the field's own text selected and deleted as `type` does, and the reply reads `cleared`, not `typed into`.
+
+**Why.** `clear @e2` on the testbed's field answered `Unsupported: this device cannot set values` while `type` into the same field worked: the person asked for a thing the device can do.
+
+**Evidence.** Test `clear_on_a_device_that_cannot_set_values_empties_the_field_by_replacing_it` red before, green after; live on `pd-v3-demo`: `ok cleared @e2 · verified` and the testbed's log shows the value empty.
+
+**Limits.** A field whose text the keyboard cannot select and delete is cleared only as far as `type` clears it.
+
+## D520. `open` of a link no app handles says so (2026-12-02)
+
+**Decision.** On iOS, when the system reports that no app handles the URL, `open` is refused with `no app on this device opens <url>`. Every other failure is passed on unchanged.
+
+**Why.** `open nope://x` returned the system's raw error code, which tells an agent nothing to act on.
+
+**Evidence.** Test `a_link_no_app_handles_is_refused_in_words_and_any_other_failure_is_left_alone`; live: `error: no app on this device opens nope://x`.
+
+**Limits.** Only the one system error is reworded; a link some app claims but cannot show is the app's to answer.

@@ -745,6 +745,8 @@ A field below the fold is scrolled to as a `tap` scrolls to text, and a text fie
 
 An Android slider shows a percentage whatever its range, so on Android `Volume=50` and `Volume=50%` are the same. A slider that shows a plain number is dragged to both ends first, so a number outside them (`Brightness=70` on a track of 0 to 10) fails with the ends in the message. `50%` of a slider that shows a plain number is dragged there and the line shows the number read. A dropdown option that is not on the open list fails with the options it shows.
 
+`clear` empties a field. A device that cannot set a field's value (an iOS Simulator) clears it by typing an empty text into it, and the reply says `cleared` (decision D519). `open <url>` on a device where no app handles the link fails with `no app on this device opens <url>`, not the system's code (decision D520).
+
 ### Dates and times
 
 A field that opens a date or time picker is set in one call: the tap opens the picker, `--select` sets it, reads the value back from the picker and confirms. When the picker is already open, send `--select` to the button that confirms it (`tap "OK" --select 07:30`): the picker is set first and the button is tapped once.
