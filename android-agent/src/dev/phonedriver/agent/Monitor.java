@@ -50,6 +50,11 @@ final class Monitor {
                 boolean on = Hidden.active() || ServiceManager.getPowerManager().isScreenOn(0);
                 boolean changed = screenOn != null && on != screenOn;
                 screenOn = on;
+                Lane lane = Lane.here();
+                if (lane.dark == on) {
+                    lane.dark = !on;
+                    lane.stir();
+                }
                 if (changed || SystemClock.uptimeMillis() - keyguardAt >= KEYGUARD_POLL_MS) {
                     keyguardAt = SystemClock.uptimeMillis();
                     boolean l = Keyguard.locked();

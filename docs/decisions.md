@@ -7149,6 +7149,52 @@ Under load (4 busy loops on the guest, `nproc` 4, guest load 9 to 12 at the end 
 
 **Limits.** A later crash of a link already waited for may be reported unnamed. Past macOS's 25 reports no crash of that app is named until old reports are removed; the crash is still reported. `launch` still looks for 1 s (D356), so a report this late is named only by a later `why` or `bug` (D504).
 
+## D635. A tree read answers `same` only when nothing was heard, drawn or done since its walk (Android, 2026-12-02)
+
+**Measured first** on an API 37 emulator with a throwaway probe (`docs/spikes/incremental-tree.md`). A Compose text change, a WebView DOM change and a text set inside a view group that swallows its accessibility events all changed the tree and sent `UiAutomation` no event. Events alone would have answered `same` for each. `getWindowContentFrameStats` costs 1.1 to 1.5 ms a window there and leaves the newest frame's present time undefined, so it cannot carry an under-1 ms read.
+
+**Choice.** The agent keeps each lane's last walk, and three things dirty it: any accessibility event on the lane's display (every type is now subscribed; content events of the bars left out of the tree are ignored; settle still hears only window-state and windows-changed), a frame composed on a mirror of the display at a sixteenth of its size that nobody reads the pixels of (`Sentinel`), and any op that acts. A walk is trusted for `same` only if it began 300 ms after the last of those, the screen is on, the mirror is open, no WebView is on it (its tree is built behind its drawing), no Compose view on it is childless, and no app on it has been caught changing unannounced.
+
+**Not chosen.** Re-walking only the subtree an event names, which the plan's wording allows: apps that send nothing have no subtree to name, and a view that grows moves its neighbours without naming them. Frame stats, for their cost and their gap.
+
+**Limits.** A change is seen as soon as its event or frame arrives: a read inside the 80 to 100 ms an emulator takes from an app changing a view to composing it, for a change with no event, can still answer `same`. A change that draws nothing and says nothing is only found by D637. Each lane keeps one more virtual display open while a host reads it.
+
+## D636. A changed screen is walked whole and sent as a patch of the last walk (Android, 2026-12-02)
+
+**Choice.** The `tree` request names the generation the host holds (`have`). After a walk the agent answers `same` if it equals that walk, else a patch (runs of the old nodes and the new ones, plus every parent index) when that is shorter than the nodes, else the whole tree. The host (`crates/android/src/treecache.rs`) rebuilds the wire tree and parses it with the same code as a whole reply, so refs come from the same input. A reply that does not fit what is held is an error and the next read asks for the whole tree.
+
+**Proof.** The patch planner (`TreeDelta`, plain Java, `android-agent/test.sh`) rebuilds 3,788 random edits on a desktop JVM, and the host applies 24 of its patches in `treecache::tests`. Live, `PHONEDRIVER_TREE_AUDIT=1` sends a whole walk beside every reply (D638).
+
+## D637. A change nobody hears or sees is sampled, and its app is walked from then on (Android, 2026-12-02)
+
+**Choice.** The 32nd read in a row that would answer `same`, or the first more than 10 s after its walk, walks and compares. A difference with no event, frame or act since the cached walk, still none 250 ms later, marks the packages of the changed windows. While one of them is on screen every read walks, for as long as the agent runs. The reply that found it carries the walked tree and `distrusted`; the daemon's log names the packages once, and so do the trace and `why` of the call that learned it (D641). It is not put in a command's reply: the reply is already right and an agent has nothing to do with it.
+
+**Limits.** Until the sample, a call that only looks reads such a change as unchanged: at most 31 reads, or 10 s. A call that can act never does (D640). A WebView is never trusted, so it does not wait for the sample.
+
+## D638. `PHONEDRIVER_TREE_AUDIT` counts replies that differ from a whole walk (Android, 2026-12-02)
+
+**Choice.** With the variable set where the daemon starts, every `tree` request asks for `audit`; the daemon's log gets one line a read, `tree audit same|patch|whole match|raced|MISMATCH (n nodes)`. `raced` is a difference while something was heard or drawn during the audit walk itself. It writes no tree text. It exists to count the gate and to check a device that behaves oddly; it doubles the work of a read.
+
+## D639. The under-1 ms gate for an unchanged read is met inside the agent; from the host the floor is the adb round trip (Android, 2026-12-02)
+
+**Measured** on API 37, 33 and 26 emulators, guest load under 5, 200 reads a block from the host and 300 inside the agent. A `same` answered inside the agent takes 0.03 to 0.06 ms at p50 and 0.04 to 0.08 ms at p95. The same read from the host over a local adb server takes 1.6 to 4.4 ms at p50, which was 11 to 52 ms before the cache. What is left is the request and reply crossing adb.
+
+**Choice.** The gate counts the agent's side. Getting the host's side under 1 ms would need the agent to push trees nobody asked for, which spends the saving on a screen that animates and is a different protocol; nothing yet shows an agent waiting on those milliseconds.
+
+**Limits.** A block's p95 from the host can be a walk: the sample, or the 300 ms of walks after a redraw.
+
+## D640. Only a call that only looks may be told `same`; every read of a call that can act is walked (Android, 2026-12-02)
+
+**Choice.** The daemon tells the device as each call starts whether it only looks (`snapshot`, `screenshot`, `find`, `where`, `wait`, `assert`). For every other call each `tree` request carries `fresh`, which has the agent walk and compare even when nothing was heard or drawn; it may still answer `same` or a patch of that walk. The first looking call after such a call also names no tree held, so a change made past the agent (an `adb` command) is not answered from an earlier walk. A device that is never told walks every time.
+
+**Why.** A change that draws nothing and announces nothing is found only by sampling (D637). That is tolerable for a look and not for a call that aims a tap, asks the approval guard, or reports what an action did.
+
+**Limits.** A tap or a batch gains nothing from the cache but the bytes: its reads cost a walk, as before. A `wait` or `assert` is a look, so it can see an invisible, unannounced change up to 31 reads or 10 s late.
+
+## D641. What a read learns about the device goes to the trace and `why`, not into replies (2026-12-02)
+
+**Choice.** A device may leave remarks, today only D637's distrusted packages. The daemon takes them after each call, writes them as `remarks` on that call's trace line and `why` entry, and `why --text` and `bug` list them under "Noted about the device".
+
 ## D625. A Simulator's secret is set on the aimed field, and no key carries it (2026-12-02)
 
 **Observed** on an iPhone 17 Simulator (iOS 26.5): with Contacts launched 0.2 to 0.7 s into a `type`, some or all of its keys reached Contacts, whatever app had been asked for just before (D566's limit): the Simulator goes on naming the app it is leaving for a moment. For a secret that is a leak into another app.
