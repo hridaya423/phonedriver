@@ -5,7 +5,8 @@ use phonedriver_core::calendar::CalendarNames;
 use phonedriver_core::device::{
     App, AppId, AppOp, Button, Capabilities, ClipboardOp, Device, DeviceEvent, DeviceInfo,
     DisplayMode, FrameRef, Gesture, Image, ImageFormat, Key, LogReply, LogRequest, Quality,
-    Recorded, Result, ScreenState, ShellReply, ShellRequest, TextInput, Touch, Url, WebPage,
+    Recorded, Result, ScreenState, ShellReply, ShellRequest, Shortcut, TextInput, Touch, Url,
+    WebPage,
 };
 use phonedriver_core::error::{Error, Op};
 use phonedriver_core::files::Shelf;
@@ -696,6 +697,26 @@ impl Device for AndroidDevice {
         self.simple(
             Op::Launch,
             json!({"op": "launch", "package": app.0, "fresh": fresh}),
+        )
+        .await?;
+        Ok(())
+    }
+
+    async fn shortcuts(&self, app: &AppId) -> Result<Option<Vec<Shortcut>>> {
+        let reply = self
+            .simple(Op::Launch, json!({"op": "shortcuts", "package": app.0}))
+            .await?;
+        serde_json::from_value(reply["shortcuts"].clone())
+            .map(Some)
+            .map_err(|e| Error::Transport {
+                detail: format!("the agent's shortcuts did not parse: {e}"),
+            })
+    }
+
+    async fn start_shortcut(&self, app: &AppId, id: &str) -> Result<()> {
+        self.simple(
+            Op::Launch,
+            json!({"op": "start_shortcut", "package": app.0, "shortcut": id}),
         )
         .await?;
         Ok(())

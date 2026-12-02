@@ -12,7 +12,7 @@ use phonedriver_core::calendar::CalendarNames;
 use phonedriver_core::device::{
     App, AppId, AppOp, Button, ClipboardOp, Device, DeviceEvent, DeviceInfo, FrameRef, Gesture,
     Image, Key, LogReply, LogRequest, Quality, Recorded, Result, ScreenState, ShellReply,
-    ShellRequest, TextInput, Url, VideoFeed, WebPage, lane_of,
+    ShellRequest, Shortcut, TextInput, Url, VideoFeed, WebPage, lane_of,
 };
 use phonedriver_core::error::{Error, StoppedOn};
 use phonedriver_core::files::{Listing, Shelf};
@@ -383,6 +383,13 @@ impl Device for Stoppable {
     async fn launch(&self, app: &AppId, fresh: bool) -> Result<()> {
         self.gate()?;
         self.inner.launch(app, fresh).await
+    }
+    async fn shortcuts(&self, app: &AppId) -> Result<Option<Vec<Shortcut>>> {
+        self.inner.shortcuts(app).await
+    }
+    async fn start_shortcut(&self, app: &AppId, id: &str) -> Result<()> {
+        self.gate()?;
+        self.inner.start_shortcut(app, id).await
     }
     fn watches_launches(&self) -> bool {
         self.inner.watches_launches()

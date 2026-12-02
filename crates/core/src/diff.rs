@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use crate::element::{Element, ElementState, Ref, Role};
-use crate::render::{Plan, Rendered, quote, shown_hint, shown_value, state_words};
+use crate::render::{Plan, Rendered, list_size, quote, shown_hint, shown_value, state_words};
 
 /// Above this share of changed refs the agent is on a new screen and gets a full snapshot.
 const NEW_SCREEN_SHARE: f32 = 0.6;
@@ -19,6 +19,8 @@ pub enum Field {
     Hint,
     State,
     Covered,
+    /// How large a list says it is.
+    Rows,
     /// The element's place among its siblings: `to` is `before @e6`, `last`, or `reordered` for a parent whose
     /// children moved in more places than are worth listing.
     Order,
@@ -67,6 +69,10 @@ fn words(e: &Element) -> String {
 
 fn covered(word: Option<&str>) -> String {
     word.unwrap_or("(none)").into()
+}
+
+fn size(e: &Element) -> String {
+    list_size(e).unwrap_or_else(|| "(none)".into())
 }
 
 /// A screen that is back is compared with how the agent saw it calls ago, not with the field the call just wrote, so
@@ -260,6 +266,7 @@ pub fn diff(prev: &Rendered, next: &Rendered) -> DiffOrFull {
                 covered(prev.cover_word(old)),
                 covered(next.cover_word(e)),
             ),
+            (Field::Rows, size(old), size(e)),
         ];
         for (field, from, to) in fields {
             if from != to {
@@ -1202,6 +1209,43 @@ mod tests {
         let mut typed = back.clone();
         drop_echo(&mut typed, &next, field, true);
         assert_eq!(typed, back);
+    }
+
+    fn listed(t: &mut RefTable, rows: u32) -> Rendered {
+        let mut nodes = vec![node(
+            0,
+            "list",
+            "androidx.recyclerview.widget.RecyclerView",
+            &format!(r#""f":"vVe","a":["scroll_fwd"],"coll":{{"rows":{rows},"cols":1}}"#),
+        )];
+        nodes.extend(buttons(&TEN));
+        screen(t, &nodes)
+    }
+
+    #[test]
+    fn a_list_that_grew_or_shrank_says_how_many_rows_it_has_now() {
+        let mut t = RefTable::default();
+        let a = listed(&mut t, 12);
+        let grown = listed(&mut t, 13);
+        assert_eq!(
+            diff(&a, &grown).text(&grown),
+            "~ @e1 list 12 rows → 13 rows"
+        );
+        let one = listed(&mut t, 1);
+        assert_eq!(diff(&grown, &one).text(&one), "~ @e1 list 13 rows → 1 row");
+        let same = listed(&mut t, 1);
+        assert_eq!(diff(&one, &same).text(&same), "");
+    }
+
+    #[test]
+    fn a_screen_that_is_back_with_a_longer_list_is_not_unchanged() {
+        let mut t = RefTable::default();
+        let then = listed(&mut t, 12);
+        let now = listed(&mut t, 13);
+        assert_eq!(
+            back_to(&now, &[(3, &then)]).unwrap().1.text(&now),
+            "screen from 3 calls ago is back, except:\n~ @e1 list 12 rows → 13 rows"
+        );
     }
 
     #[test]

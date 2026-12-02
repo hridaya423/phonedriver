@@ -457,6 +457,9 @@ pub(crate) enum Verb {
         /// Stop the app first, so it opens on its first screen instead of where it was left.
         #[arg(long)]
         restart: bool,
+        /// Start the app's launcher shortcut of this name instead, as `launch` lists them under `jumps` (Android).
+        #[arg(long, value_name = "NAME", conflicts_with = "path")]
+        jump: Option<String>,
         /// Go down this saved path of the app (`paths/<app id>/<NAME>.steps`, which `launch` lists) and answer with
         /// the screen it arrives on.
         #[arg(long, value_name = "NAME")]
@@ -1875,6 +1878,7 @@ async fn execute_verb(
             restart,
             path: Some(name),
             vars,
+            jump: _,
         } => {
             let folder = g.folder.as_deref().unwrap_or(".".as_ref());
             let found = client.call("build", with(json!({"app": app}))).await?;
@@ -2165,6 +2169,16 @@ async fn execute_verb(
             {
                 shown.push('\n');
                 shown.push_str(&line);
+            }
+            if let Verb::Launch {
+                app, jump: None, ..
+            } = &verb
+                && !g.json
+                && let Ok(jumps) = client.call("jumps", with(json!({"app": app}))).await
+                && let Some(line) = jumps["line"].as_str()
+            {
+                shown.push('\n');
+                shown.push_str(line);
             }
             Ok(shown)
         }
@@ -3738,9 +3752,14 @@ pub(crate) fn step_json(verb: &Verb, secret: Option<&str>) -> Result<Value, Fail
             app,
             grant,
             restart,
+            jump,
             ..
         } => {
-            json!({"kind": "launch", "app": app, "grant": grant, "restart": restart})
+            let mut a = json!({"kind": "launch", "app": app, "grant": grant, "restart": restart});
+            if let Some(name) = jump {
+                a["jump"] = json!(name);
+            }
+            a
         }
         Verb::Open { url, app } => json!({"kind": "open", "url": url, "app": app}),
         Verb::Type {
