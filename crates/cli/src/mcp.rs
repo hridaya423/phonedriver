@@ -2534,6 +2534,7 @@ impl Mcp {
                 heal: false,
                 write: false,
                 people,
+                profiles: Vec::new(),
                 env: None,
                 no_env: false,
                 chaos: None,

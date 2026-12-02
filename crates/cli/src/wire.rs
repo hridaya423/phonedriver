@@ -500,6 +500,9 @@ pub struct DeviceEntry {
     /// The virtual display the live device works on, when it works on one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hidden_display: Option<u32>,
+    /// The Android user a lane's apps run as, when phonedriver made a profile for it (decision D615).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<u32>,
     /// The daemon holds a connection to the device, so a watcher can see its screen without opening one.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub connected: bool,
@@ -782,6 +785,26 @@ pub struct EnvParams {
     pub values: std::collections::BTreeMap<String, String>,
     #[serde(default)]
     pub scoped: bool,
+}
+
+/// `profile` (decision D615): `new` gives a lane an Android user of its own and installs `apps` into it, `rm` removes
+/// it. A `scoped` one is a replay's own, which goes when the replay's connection does.
+#[derive(Debug, Deserialize)]
+pub struct ProfileParams {
+    pub action: ProfileAction,
+    #[serde(default)]
+    pub apps: Vec<String>,
+    #[serde(default)]
+    pub on_phone: bool,
+    #[serde(default)]
+    pub scoped: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProfileAction {
+    New,
+    Rm,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]

@@ -150,6 +150,24 @@ impl Device for ScopedDevice {
         self.inner.hidden_display()
     }
 
+    fn profile(&self) -> Option<phonedriver_core::device::Profile> {
+        self.inner.profile()
+    }
+
+    async fn profile_new(
+        &self,
+        apps: &[AppId],
+    ) -> Result<(phonedriver_core::device::Profile, bool)> {
+        for app in apps {
+            self.in_scope(app, "this change")?;
+        }
+        self.inner.profile_new(apps).await
+    }
+
+    async fn profile_remove(&self) -> Result<Option<phonedriver_core::device::Profile>> {
+        self.inner.profile_remove().await
+    }
+
     fn notice(&self) -> Option<&'static str> {
         self.inner.notice()
     }
