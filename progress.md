@@ -7676,7 +7676,7 @@ All live counts on `pd-v2-ci` (iOS 26.5, iPhone 17, own short-lived Simulator on
 
 **Tests.** `android-agent/test.sh`: red first (`file not found: src/dev/phonedriver/agent/TreeDelta.java`), then `ok: 3788 patches rebuilt`. `cargo test -p phonedriver-android --lib treecache` on win-pc: `5 passed`. The Rust tests were written with the module, so no red run of them was seen.
 
-**Audit** (`PHONEDRIVER_TREE_AUDIT=1`, testbed screens, planted changes, the two saved runs, Settings on the suite): API 26 `same 236 patch 40 whole 9 raced 0 MISMATCH 0`; API 33 `225 / 41 / 7, 0, 0`, the replays again `36` and `35` matches, 0, and the hidden lane `153 / 17 / 2, 0, 0`; API 37 `82 / 10 / 2, 0, 0` on a first script and the rows below.
+**Audit** (`PHONEDRIVER_TREE_AUDIT=1`, testbed screens, planted changes, the two saved runs, Settings on the suite): API 26 `same 236 patch 40 whole 9 raced 0 MISMATCH 0`; API 33 `225 / 41 / 7, 0, 0`, the replays again `36` and `35` matches, 0, and the hidden lane `153 / 17 / 2, 0, 0`; API 37, the merged build, `238 / 48 / 9, raced 1, MISMATCH 0` (the raced one is a Settings screen of 154 nodes that changed during the audit walk), then a `scroll down --until "Row 60"` on `list`: `19 matches, 0 raced, 0`.
 
 **Read time**, host side (`AndroidDevice::tree`, 200 reads 20 ms apart, base `a2364441` and new in turn, guest load under 5):
 
@@ -7689,12 +7689,18 @@ All live counts on `pd-v2-ci` (iOS 26.5, iPhone 17, own short-lived Simulator on
 | API 33 testbed, 46 nodes | 11.5 / 14.5, 11.1 / 14.8 | 2.2 / 3.1, 2.2 / 11.5 |
 | API 33 Settings, 142 nodes | 26.6 / 33.6, 25.7 / 36.8 | 2.3 / 3.1, 2.2 / 34.4 |
 
-Device side (the cache called inside the agent, 300 reads): API 37 `same p50 0.03 p95 0.04`, API 26 `0.05 to 0.06 / 0.07 to 0.08`, API 33 `0.03 / 0.05 to 0.06` ms. A new p95 near a walk is a block in which more than 1 read in 20 walked: the sample, or the 300 ms of walks after a redraw.
+Device side (the cache called inside the agent, 300 reads a block, percentiles of the `same` reads only; 10 to 38 of each 300 walked): API 37 `same p50 0.03 p95 0.04`, API 26 `0.05 to 0.06 / 0.07 to 0.08`, API 33 `0.03 / 0.05 to 0.06` ms. A new p95 near a walk is a block in which more than 1 read in 20 walked: the sample, or the 300 ms of walks after a redraw.
 
 **Planted.** On API 26, 33 and 37 the muted container, Compose, WebView, secure-window and slide changes read right on the next `snapshot`, against the testbed's own log line. The change nothing draws or announces: `read 31 after the change: Ghost 1 distrusted ["dev.phonedriver.testbed"]`, then every read walked (API 37 2 of 2 valid rounds, API 26 3 of 3, API 33 2 of 3, the third showing it at read 16 after an unrelated redraw).
 
 **No regression** (API 37, 20 taps and 20 snapshots a block, old and new in turn): tap p50 3874/3888 ms base, 3705/3819 new; snapshot p50 194/173 base, 190/207 new; the testbed logged 20 of 20 in all four.
 
 **Seen on base too, not from this work.** On the shared API 37 emulator a tap on the testbed that changes no text takes 3.5 to 4 s. On API 26, `scroll down` on the `form` screen after typing on `text` fails `the system rejected an input event` (2 of 2 on base and on this branch).
+
+**Whole run on the merged branch** (win-pc): `cargo test --locked --no-fail-fast -p phonedriver -p phonedriver-core -p phonedriver-android -p phonedriver-video` `TOTAL passed 2371 failed 0 ignored 100`; `cargo clippy --locked --workspace --all-targets -- -D warnings` finished clean; on the MacBook `cargo fmt --all --check` and `android-agent/test.sh` (`ok: 3788 patches rebuilt`). API 37 replays on the merged build and on base: `replayed 3 steps` (`taps`) and `replayed 4 steps, 1 typed text verified` (`text`), exit 0 both.
+
+**Gate.** Under 1 ms is met only for a `same` answered inside the agent. Read from the host it is 1.6 to 4.4 ms at p50 (the adb round trip) and a block's p95 can be a walk.
+
+**Not built.** #4 (`act` in one round trip, crash push). Where a tap's time goes on win-pc's local adb, 5 taps on `Grow`: the traced `act` took 569 to 946 ms, of which settle 435 to 779, input 7 to 29, resolve 4 to 73, zones 33 to 115, tree 0. #11 would find a new connection holding no tree (`TreeMemo` starts empty), so its first read is whole.
 
 **Not proven.** Physical phones; Flutter and games; the mirror's cost in SurfaceFlinger and battery; `replay taps` failed once at step 1 on a minutes-old API 33 guest and passed 2 of 2 after.
