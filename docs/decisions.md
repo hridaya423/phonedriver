@@ -7140,3 +7140,27 @@ Under load (4 busy loops on the guest, `nproc` 4, guest load 9 to 12 at the end 
 **Choice.** More than 16 characters go in runs of at most 16, never splitting a character made of several. Before the next run, within 1.5 s, the field must have grown by what was sent while its app is still in front. When it has not, the call is refused: how many characters were sent of how many, that at most the last run reached another app, and that a field which rewrites or cuts what is typed stops here too; nothing more follows, `--submit`'s Enter included. Past a tab or a line end the field cannot be read on (the keyboard may have moved on), so only the app in front is asked for.
 
 **Proof.** 112 characters of plain text with Contacts launched 0.2, 0.4, 0.7 and 1.5 s into the call, 100 trials: Contacts received nothing or one run of at most 16 characters, never more, and every call stopped with how many characters had been sent. Before, some or all of the text could arrive (D566). In 2 of the first 40 trials the tool that reads Contacts afterwards found no name in its field (once SpringBoard was still in front 3 s later); it did not happen again in 60 more with a screenshot armed, and is not explained.
+
+## D627. A long erase that left old text is sent again, and what it left is not counted as typed (2026-12-02)
+
+**Why.** D566's resend waited for the field to show exactly one `char` fewer. A Simulator's dropped select-all lets the delete take one character as the person sees it, and an emoji of a family or a skin tone is four `char`s: a persona run that replaced a bio ending in one with Arabic text removed only the emoji and appended. D626's runs then counted the leftover as arrived.
+
+**Choice.** After a long erase the field is read for up to 1 s. When it still shows its old text with at most one stretch taken out (it settles shorter, or stays as it was), the erase is sent once more, long enough to select all again. What is still left after that is the base the first run's growth is measured from. A field that empties, or shows something else, costs one read.
+
+**Proof.** `--test all aimed_ios::` (the emoji, an unchanged field, and a leftover that must stop at `16 of 40`), red then green. On `pd-v3-demo`, personas `edge-unicode` and `rtl-arabic` alternating after an app restart: before, 2 of 2 first `rtl-arabic` runs of a session failed with the old bio kept; after, 12 of 12 passed, and in one the app's log shows the field go from 37 to 33 (the dropped select-all) and then to empty.
+
+## D628. A walk, the fuzzer and an idle drain stop when their client goes away (2026-12-02)
+
+**Why.** Ctrl-C of `location walk` on a Simulator left it walking, and the next command waited 19 s for it. Ctrl-C of `routes --fuzz` kept opening links (19 s). `drain --idle` waits the same way.
+
+**Choice.** Each looks for the client before its next step (D523's signal): the walk between places, saying how many it told; the fuzzer before each input and while it waits for a late crash report; the drain every 100 ms of its wait, and it brings the app back first.
+
+**Proof.** `--test all` `a_walk_stops_when_its_client_goes_away`, `the_fuzzer_stops_when_its_client_goes_away`, `a_drain_stops_waiting_when_its_client_goes_away_and_brings_the_app_back`: red 3 of 3, then green. On `pd-v3-demo`: `location walk` ended by Ctrl-C or `kill -9` told the app no further place in the next 8 s and the next command answered in 0.1 s; `routes --fuzz` ended by Ctrl-C after 5 links opened none in the next 20 s and the next `snapshot` took 0.2 s (before: 19 s both). `drain` is refused on iOS, so its proof is the test.
+
+## D629. A read that names an invalid element is read again (2026-12-02)
+
+**Why.** The first step after `launch --restart` failed with `runner tree: ... kAXErrorInvalidUIElement getting snapshot for element` (2 of about 50 on `pd-v3-demo`).
+
+**Choice.** It joins `kAXErrorServerNotFound` and `kAXErrorCannotComplete`: the read is tried again within the same wait. Reads only; no input is sent twice.
+
+**Proof.** Unit test `a_read_of_an_app_that_starts_or_crashed_is_told_apart_from_a_lost_runner`, red then green. Not made to happen on purpose: 30 restarts followed at once by `open` or a replay gave none, so there is no live before and after.

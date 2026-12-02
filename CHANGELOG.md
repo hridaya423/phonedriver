@@ -4,6 +4,9 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 ## Unreleased
 
+- **A long field that kept its old text is erased again** (D627, iPhone and Simulator): replacing a bio that ended in an emoji removed only the emoji and appended the new text.
+- **Ctrl-C stops `location walk`, `routes --fuzz` and `drain`** (D628): they ran on after the client had gone, and the next command waited for them.
+- **A read right after `launch --restart` no longer fails with `kAXErrorInvalidUIElement`** (D629, iOS Simulator): it is read again.
 - **`type --secret` can no longer put a secret into another app** (D625, iOS Simulator): keys go to whatever has the keyboard, and Contacts launched 0.2 to 0.7 s into a `type` received some or all of it. A Simulator's secret is now set on the aimed app's own field, and no key carries it. A web page's field, a multi-line text view and a password field being appended to cannot be set and are refused, with nothing typed; `PHONEDRIVER_SIM_SECRET_KEYS=1` where the daemon runs types such secrets as keys. A field there is also emptied by setting it, so no run of backspaces reaches another app. A physical iPhone and Android are unchanged.
 - **Long text on a Simulator goes in runs of 16 characters, each confirmed in the field** (D626): an app that comes up mid-way takes at most 16 characters. The call stops there, says how many were sent, and sends nothing more.
 - **`launch --restart --net` of an app already watched starts it watched again, and a saved launch keeps `net`** (D391, iOS): the restart brought the app back unheard, and a replayed run lost `--net`.
