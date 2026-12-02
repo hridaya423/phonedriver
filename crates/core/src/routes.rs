@@ -27,6 +27,9 @@ impl Link {
     /// The link as an address to give `open`: a wildcard path is shown as `*`, and a path pattern as it is written
     /// (`.` for any character and `*` for any run of them).
     pub fn address(&self) -> String {
+        if self.is_scheme_alone() {
+            return format!("{}://*", self.scheme);
+        }
         let host = self.host.as_deref().unwrap_or("");
         let path = match &self.path {
             Path::Any => "/*".to_string(),
@@ -37,9 +40,16 @@ impl Link {
         format!("{}://{host}{path}", self.scheme)
     }
 
-    /// An address with the wildcard filled in by `segment`, or `None` for a link that has no host (it cannot be
-    /// sent as one address).
+    fn is_scheme_alone(&self) -> bool {
+        self.host.is_none() && self.path == Path::Any
+    }
+
+    /// An address with the wildcard filled in by `segment`. A link that is a scheme alone takes the segment where
+    /// the host goes; one with a path and no host cannot be sent as one address.
     pub fn with_segment(&self, segment: &str) -> Option<String> {
+        if self.is_scheme_alone() {
+            return Some(format!("{}://{segment}", self.scheme));
+        }
         let host = self.host.as_deref()?;
         let path = match &self.path {
             Path::Any => format!("/{segment}"),
@@ -130,7 +140,7 @@ pub struct Input {
 }
 
 /// The fixed inputs for one link: the wildcard filled with each segment, then the link with each query form. A link
-/// with no host gives none.
+/// with a path and no host gives none.
 pub fn inputs(link: &Link) -> Vec<Input> {
     let long = "a".repeat(2000);
     let mut out = Vec::new();
@@ -246,9 +256,27 @@ mod tests {
         assert_eq!(exact.len(), QUERIES.len());
         let none = inputs(&Link {
             host: None,
-            ..link(Path::Any)
+            ..link(Path::Exact("/a".into()))
         });
         assert!(none.is_empty());
+    }
+
+    #[test]
+    fn a_link_that_is_a_scheme_alone_is_shown_so_and_gets_each_segment_where_the_host_goes() {
+        let bare = Link {
+            host: None,
+            ..link(Path::Any)
+        };
+        assert_eq!(bare.address(), "dev.example://*");
+        let sent = inputs(&bare);
+        assert_eq!(sent.len(), SEGMENTS.len() + QUERIES.len());
+        for url in [
+            "dev.example://",
+            "dev.example://abc",
+            "dev.example://1?a=1&a=2",
+        ] {
+            assert!(sent.iter().any(|i| i.url == url), "{url}: {sent:?}");
+        }
     }
 
     #[test]

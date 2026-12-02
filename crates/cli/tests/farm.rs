@@ -869,6 +869,8 @@ async fn every_command_either_reaches_a_hosts_device_or_says_to_run_it_on_the_ho
         ("shell", &["echo hi"]),
         ("save", &["saved.steps"]),
         ("replay", &["r.steps"]),
+        ("assert", &["text", "Remote one"]),
+        ("bisect", &["r.steps", "old.apk", "new.apk"]),
         ("dev", &["absent.apk", "--once"]),
         ("teach", &["--stop"]),
         ("record", &["stop"]),

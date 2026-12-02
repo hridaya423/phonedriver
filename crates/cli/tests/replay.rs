@@ -99,6 +99,7 @@ async fn the_journal_holds_each_action_that_worked_with_a_target_that_outlives_i
             "summary": "tapped @e1 \"One\"",
             "changed": false,
             "on": {"app": "com.example", "over": false},
+            "near": {"role": "button", "i": 0, "before": null, "after": "Two", "siblings": ["One", "Two"]},
         })
     );
     assert_eq!(

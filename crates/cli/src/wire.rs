@@ -88,6 +88,9 @@ pub enum Action {
         grant: Vec<String>,
         #[serde(default)]
         restart: bool,
+        /// Start the app's launcher shortcut of this name instead (decision D572).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        jump: Option<String>,
     },
     Open {
         url: String,
@@ -1052,12 +1055,71 @@ pub struct CheckParams {
     pub name: Option<String>,
 }
 
+/// `assert` (decision D380): a condition the screen must meet, kept as a step that a replay holds the screen to.
+/// `baseline_png` is the baseline picture a client read from its file, and `baseline_meta` what it was taken on:
+/// both are sent with the call and never kept. `timeout_ms` is how long a condition that can come true waits for it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AssertParams {
+    #[serde(flatten)]
+    pub that: Assertion,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeout_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub baseline_png: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub baseline_meta: Option<serde_json::Value>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "that", rename_all = "kebab-case")]
+pub enum Assertion {
+    Text {
+        text: String,
+    },
+    NoText {
+        text: String,
+    },
+    Screen {
+        text: String,
+    },
+    Value {
+        target: Target,
+        equals: String,
+    },
+    Audit,
+    NetClean,
+    NetSeen {
+        text: String,
+    },
+    Pixels {
+        baseline: String,
+        /// `[x, y, width, height]` in points; the whole screen below the status bar when absent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        region: Option<[f32; 4]>,
+        /// The share of the region, in percent, that may differ.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tolerance: Option<f32>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        update: bool,
+    },
+    Perf,
+    Storage,
+}
+
+/// `heal` (decision D385): whether the control a saved step names is still there, and if not, which one took its place.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct HealParams {
+    pub target: Target,
+    pub near: serde_json::Value,
+}
+
 /// One step of a batch: an action, a check (`{"kind": "check", "target": ..., "equals"?: ..., "as"?: ...}`), or a wait (`{"kind": "wait", "condition": ..., "timeout_ms"?: ...}`), whose own
 /// timeout stands in for the batch's.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Step {
     Act(Action),
     Check(CheckParams),
+    Assert(AssertParams),
     Wait {
         condition: WaitCondition,
         timeout_ms: Option<u64>,
@@ -1080,6 +1142,23 @@ impl Step {
                 condition,
                 timeout_ms,
             });
+        }
+        if v["kind"] == "assert" {
+            let mut own = v.clone();
+            if let Some(fields) = own.as_object_mut() {
+                fields.remove("kind");
+                if let Some(other) = fields.keys().find(|k| k.starts_with("baseline_")) {
+                    return Err(format!("an assert step has no `{other}`"));
+                }
+            }
+            let step = serde_json::from_value::<AssertParams>(own)
+                .map_err(|e| format!("the assertion is malformed: {}", malformed_reason(&e)))?;
+            if matches!(step.that, Assertion::Pixels { .. }) {
+                return Err(
+                    "`pixels` reads a baseline file, so it is not a step of a batch".into(),
+                );
+            }
+            return Ok(Step::Assert(step));
         }
         if v["kind"] == "check" {
             let mut own = v.clone();

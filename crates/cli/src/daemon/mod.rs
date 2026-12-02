@@ -16,6 +16,7 @@ pub mod farm;
 pub mod files;
 mod forks;
 pub mod guard;
+pub mod heal;
 pub mod ios;
 pub mod journal;
 pub mod ledger;
@@ -76,6 +77,8 @@ pub const ACTOR_METHODS: &[&str] = &[
     "act",
     "wait",
     "check",
+    "assert",
+    "heal",
     "batch",
     "find",
     "where",
@@ -92,6 +95,7 @@ pub const ACTOR_METHODS: &[&str] = &[
     "record",
     "journal",
     "build",
+    "jumps",
     "files",
     "checkpoint",
     "teach",
@@ -695,6 +699,16 @@ impl Daemon {
                     .insert(session.to_string(), line.clone());
                 Ok(json!({"same": last.as_deref() == Some(line.as_str())}))
             }
+            // An agent's client has no argument to start a jump with, so it is not told of any (decision D572).
+            "jumps"
+                if self
+                    .agents
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .contains(session) =>
+            {
+                Ok(json!({"line": null}))
+            }
             m if ACTOR_METHODS.contains(&m) => {
                 let common: Common = serde_json::from_value(if params.is_null() {
                     json!({})
@@ -727,6 +741,7 @@ impl Daemon {
                     "journal" => Call::Journal(rpc::params(params)?),
                     "teach" => Call::Teach(rpc::params(params)?),
                     "build" => Call::Build(rpc::params(params)?),
+                    "jumps" => Call::Jumps(rpc::params(params)?),
                     "clipboard" => Call::Clipboard(rpc::params(params)?),
                     "shell" => {
                         let p: ShellParams = rpc::params(params)?;
@@ -846,6 +861,8 @@ impl Daemon {
                         Call::Batch(batch)
                     }
                     "check" => Call::Check(rpc::params(params)?),
+                    "assert" => Call::Assert(rpc::params(params)?),
+                    "heal" => Call::Heal(rpc::params(params)?),
                     _ => Call::Wait(rpc::params(params)?),
                 };
                 let looked = Instant::now();

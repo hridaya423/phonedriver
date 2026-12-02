@@ -134,8 +134,10 @@ fn report(crash: Option<&str>) -> phonedriver_core::device::LogReply {
 
 async fn on_the_home_screen_after(
     action: Value,
+    still_running: &[&str],
 ) -> (Arc<Daemon>, Arc<FakeDevice>, tempfile::TempDir) {
     let (d, fake, home) = setup(vec![screen("com.example", &["Send"], false)]);
+    fake.set_running(still_running);
     fake.on_gesture(|_| Some(vec![screen(HOME, &["Fitness", "Watch"], false)]));
     fake.answer_logs(report(None));
     front(&fake, "com.example").await;
@@ -183,20 +185,28 @@ async fn a_tap_that_crashes_a_simulator_app_says_so_in_its_own_reply_from_the_lo
 }
 
 #[tokio::test(start_paused = true)]
-async fn an_app_the_log_says_lives_or_stopped_without_a_crash_is_neither_called_crashed_nor_waited_for()
- {
-    for exit in [AppExit::Alive, AppExit::Ended] {
-        let (reply, d, _fake, _home) = sent_with_the_log_saying(exit.clone()).await;
-        assert!(reply["crashed"].is_null(), "{exit:?}: {reply}");
-        let began = tokio::time::Instant::now();
-        let kept = d.call("person", "why", json!({})).await.unwrap();
-        assert!(
-            began.elapsed() < std::time::Duration::from_secs(1),
-            "{exit:?}: {:?}",
-            began.elapsed()
-        );
-        assert!(!kept.to_string().contains("\"crashed\""), "{kept}");
-    }
+async fn an_app_the_log_says_lives_is_neither_called_crashed_nor_waited_for() {
+    let (reply, d, _fake, _home) = sent_with_the_log_saying(AppExit::Alive).await;
+    assert!(reply["crashed"].is_null(), "{reply}");
+    let began = tokio::time::Instant::now();
+    let kept = d.call("person", "why", json!({})).await.unwrap();
+    assert!(
+        began.elapsed() < std::time::Duration::from_secs(1),
+        "{:?}",
+        began.elapsed()
+    );
+    assert!(!kept.to_string().contains("\"crashed\""), "{kept}");
+}
+
+/// An exit that is no crash signal is left to the process list (D393): the fake lists no process for the app.
+#[tokio::test(start_paused = true)]
+async fn another_exit_the_log_shows_is_left_to_the_process_list() {
+    let (reply, _d, _fake, _home) = sent_with_the_log_saying(AppExit::Ended).await;
+    assert_eq!(
+        reply["crashed"]["what"],
+        "the app's process ended during this step; macOS had written no crash report yet",
+        "{reply}"
+    );
 }
 
 #[tokio::test(start_paused = true)]
@@ -219,7 +229,7 @@ async fn a_search_the_home_screen_took_names_the_crash_from_the_log_when_no_repo
 #[tokio::test(start_paused = true)]
 async fn why_waits_for_the_crash_report_a_simulator_writes_after_the_reply() {
     let (d, fake, _home) =
-        on_the_home_screen_after(json!({"kind": "tap", "target": {"text": "Send"}})).await;
+        on_the_home_screen_after(json!({"kind": "tap", "target": {"text": "Send"}}), &[]).await;
     let late = fake.clone();
     tokio::spawn(async move {
         tokio::time::sleep(std::time::Duration::from_secs(24)).await;
@@ -241,13 +251,19 @@ async fn why_waits_for_the_crash_report_a_simulator_writes_after_the_reply() {
 
 #[tokio::test(start_paused = true)]
 async fn why_gives_up_on_a_crash_report_that_never_comes_and_does_not_wait_after_the_home_button() {
-    let (d, _fake, _home) =
-        on_the_home_screen_after(json!({"kind": "tap", "target": {"text": "Send"}})).await;
-    let began = tokio::time::Instant::now();
-    let kept = d.call("person", "why", json!({})).await.unwrap();
-    let waited = began.elapsed().as_secs();
-    assert!((35..=45).contains(&waited), "{waited}");
-    assert!(!kept.to_string().contains("\"crashed\""), "{kept}");
+    for (still_running, said) in [(&["com.example"][..], false), (&[][..], true)] {
+        let (d, _fake, _home) = on_the_home_screen_after(
+            json!({"kind": "tap", "target": {"text": "Send"}}),
+            still_running,
+        )
+        .await;
+        let began = tokio::time::Instant::now();
+        let kept = d.call("person", "why", json!({})).await.unwrap();
+        let waited = began.elapsed().as_secs();
+        assert!((35..=45).contains(&waited), "{waited}");
+        assert_eq!(kept.to_string().contains("process ended"), said, "{kept}");
+        assert_eq!(kept.to_string().contains("\"crashed\""), said, "{kept}");
+    }
 
     let (d, fake, _home) = setup(vec![
         screen("com.example", &["Send"], false),

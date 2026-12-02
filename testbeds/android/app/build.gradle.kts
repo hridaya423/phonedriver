@@ -3,6 +3,7 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+val generation = (project.findProperty("gen") ?: "1").toString()
 val diffNew = providers.gradleProperty("diffNew").isPresent
 
 android {
@@ -13,13 +14,15 @@ android {
         applicationId = "dev.phonedriver.testbed"
         minSdk = 26
         targetSdk = 37
-        versionCode = if (diffNew) 2 else 1
+        versionCode = 1
         versionName = if (diffNew) "2" else "1"
+        resValue("string", "gen", generation)
         buildConfigField("boolean", "DIFF_NEW", diffNew.toString())
     }
 
     buildFeatures {
         buildConfig = true
+        resValues = true
     }
 
     compileOptions {
