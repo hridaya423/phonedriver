@@ -2326,7 +2326,8 @@ impl Mcp {
         )
     )]
     async fn network(&self, Parameters(a): Parameters<NetworkArgs>) -> CallToolResult {
-        self.run(a.device, Verb::Network, None).await
+        self.run(a.device, Verb::Network { profile: None }, None)
+            .await
     }
 
     #[tool(

@@ -1,6 +1,7 @@
 //! Pure domain logic for phonedriver: geometry, elements, refs, rendering, diff, settle, errors.
 
 pub mod alert;
+pub mod audio;
 pub mod audit;
 pub mod calendar;
 pub mod demo;

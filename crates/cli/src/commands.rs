@@ -147,6 +147,8 @@ const UNUSED_GLOBALS: &[(&str, &[&str])] = &[
     ("files", &["no_settle", "timeout", "expect_change"]),
     ("camera", &["no_settle", "timeout", "expect_change"]),
     ("location", &["no_settle", "timeout", "expect_change"]),
+    ("posture", &["no_settle", "timeout", "expect_change"]),
+    ("listen", &["no_settle", "timeout", "expect_change"]),
     ("release", &["no_settle", "timeout", "expect_change"]),
     (
         "resume",
@@ -749,9 +751,33 @@ pub(crate) enum Verb {
         #[arg(long)]
         speed: Option<f64>,
     },
+    /// Record what the device plays and say what it heard: how long, the peak level, the loudest frequency and where
+    /// there was sound (an Android emulator; an iPhone and the Simulator are refused). `listen start`, then make the
+    /// sound, then `listen stop` (the device sends a sound to the recorder when the sound begins, so one already
+    /// playing is not heard); `listen 5` records 5 seconds from now (default 3, at most 30). `--out heard.wav` keeps
+    /// the recording. No speech is read.
+    Listen {
+        /// `start`, `stop`, or how many seconds to record.
+        what: Option<String>,
+        /// Write the recording to this WAV file.
+        #[arg(long)]
+        out: Option<std::path::PathBuf>,
+    },
+    /// Fold or open a foldable Android emulator: `posture folded`, `half` or `open`. The screen changes as it does
+    /// on a real foldable (the window's size, the display in use). Undo with `posture open`. A phone and the iOS
+    /// Simulator are refused; so is an emulator that is not a foldable.
+    Posture {
+        /// `folded`, `half` or `open`.
+        state: String,
+    },
     /// Print the device's networks: which are up and by what (Wi-Fi, cellular, VPN), the default one, the app and
-    /// user ids a VPN carries, DNS, and always-on VPN state (Android).
-    Network,
+    /// user ids a VPN carries, DNS, and always-on VPN state (Android). `network offline`, `2g`, `3g` or `lte` puts
+    /// an Android emulator on that network until `network clear`; `lossy` is refused (the emulator cannot lose
+    /// packets). The iOS Simulator and a phone are refused: they use the computer's or their own network.
+    Network {
+        /// `offline`, `2g`, `3g`, `lte` or `lossy` to put an Android emulator on that network, `clear` to put it back.
+        profile: Option<String>,
+    },
     /// List the notifications the device is showing, newest first: app, title, text and age, without opening the
     /// shade (Android).
     Notifications {
@@ -1932,12 +1958,20 @@ async fn execute_verb(
             }
             Ok(show_logs(&r, since.unwrap_or(60)))
         }
-        Verb::Network => {
-            let r = client.call("network", with(json!({}))).await?;
+        Verb::Network { profile } => {
+            let params = match profile.as_deref() {
+                Some("clear") => json!({"clear": true}),
+                Some(name) => json!({"profile": name}),
+                None => json!({}),
+            };
+            let r = client.call("network", with(params)).await?;
             if g.json {
                 return Ok(r.to_string());
             }
-            Ok(show_network(&r))
+            match profile {
+                Some(_) => Ok(format!("ok {}", r["summary"].as_str().unwrap_or_default())),
+                None => Ok(show_network(&r)),
+            }
         }
         Verb::Camera { action, what, from } => {
             let params = match (action.as_str(), what, from) {
@@ -1988,6 +2022,44 @@ async fn execute_verb(
                 }
             };
             let r = client.call("location", with(params)).await?;
+            if g.json {
+                return Ok(r.to_string());
+            }
+            Ok(format!("ok {}", r["summary"].as_str().unwrap_or_default()))
+        }
+        Verb::Listen { what, out } => {
+            let mut params = json!({"wav": out.is_some()});
+            match what.as_deref() {
+                None => {}
+                Some("start") => params["start"] = json!(true),
+                Some("stop") => params["stop"] = json!(true),
+                Some(text) => {
+                    params["seconds"] = json!(text.parse::<f64>().map_err(|_| {
+                        Failure::Local("listen takes `start`, `stop` or a number of seconds".into())
+                    })?);
+                }
+            }
+            let r = client.call("listen", with(params)).await?;
+            let mut said = r["summary"].as_str().unwrap_or_default().to_string();
+            if let Some(path) = out {
+                let wav = base64::engine::general_purpose::STANDARD
+                    .decode(r["wav_b64"].as_str().unwrap_or_default())
+                    .map_err(|e| Failure::Local(format!("the recording is not valid: {e}")))?;
+                std::fs::write(&path, wav)
+                    .map_err(|e| Failure::Local(format!("cannot write {}: {e}", path.display())))?;
+                said = format!("{said} · saved {}", path.display());
+            }
+            if g.json {
+                let mut r = r;
+                r.as_object_mut().map(|o| o.remove("wav_b64"));
+                return Ok(r.to_string());
+            }
+            Ok(format!("ok {said}"))
+        }
+        Verb::Posture { state } => {
+            let r = client
+                .call("posture", with(json!({"state": state})))
+                .await?;
             if g.json {
                 return Ok(r.to_string());
             }
@@ -3968,6 +4040,11 @@ impl Replay {
                 }
             }
             "shell" => format!("shell {}", params["command"].as_str().unwrap_or_default()),
+            "posture" => format!("posture {}", params["state"].as_str().unwrap_or_default()),
+            "network" => match params["profile"].as_str() {
+                Some(name) => format!("network {name}"),
+                None => "network clear".into(),
+            },
             "location" => match (params["at"].as_str(), params["route"].as_str()) {
                 (Some(at), _) => format!("location {at}"),
                 (None, Some(route)) => format!(
@@ -4211,7 +4288,10 @@ impl Replay {
                 }
                 (
                     None,
-                    Some(method @ ("wait" | "check" | "shell" | "setting" | "app" | "location")),
+                    Some(
+                        method @ ("wait" | "check" | "shell" | "setting" | "app" | "location"
+                        | "network" | "posture"),
+                    ),
                 ) => client.call(method, with(own_params(&step["params"]))).await,
                 (None, Some("camera")) => {
                     let mut params = own_params(&step["params"]);

@@ -98,6 +98,8 @@ mod scenes;
 mod scenes_mcp;
 #[path = "secret_property.rs"]
 mod secret_property;
+#[path = "sensors.rs"]
+mod sensors;
 #[path = "set.rs"]
 mod set;
 #[path = "setting.rs"]

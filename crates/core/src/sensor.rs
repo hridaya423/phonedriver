@@ -111,6 +111,87 @@ pub enum SensorOp {
     Location(Fix),
     /// The device finds its own place again.
     LocationClear,
+    /// The device's network is this, until `NetworkClear`.
+    Network(Link),
+    /// The device's network is as it was.
+    NetworkClear,
+    /// A foldable's hinge is in this posture.
+    Posture(Posture),
+}
+
+/// How far a foldable's hinge is open (decision D489).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Posture {
+    Folded,
+    Half,
+    Open,
+}
+
+impl Posture {
+    pub const NAMES: &'static str = "folded, half or open";
+
+    pub fn parse(text: &str) -> Result<Posture, String> {
+        match text.to_ascii_lowercase().as_str() {
+            "folded" | "closed" => Ok(Posture::Folded),
+            "half" | "flex" | "tent" => Ok(Posture::Half),
+            "open" | "unfolded" => Ok(Posture::Open),
+            _ => Err(format!("{text:?} is not a posture: use {}", Posture::NAMES)),
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Posture::Folded => "folded",
+            Posture::Half => "half",
+            Posture::Open => "open",
+        }
+    }
+
+    pub fn angle(self) -> u32 {
+        match self {
+            Posture::Folded => 0,
+            Posture::Half => 90,
+            Posture::Open => 180,
+        }
+    }
+}
+
+/// A network a test puts a device on (decision D488).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Link {
+    Offline,
+    G2,
+    G3,
+    Lte,
+    Lossy,
+}
+
+impl Link {
+    pub const NAMES: &'static str = "offline, 2g, 3g, lte or lossy";
+
+    pub fn parse(text: &str) -> Result<Link, String> {
+        match text.to_ascii_lowercase().as_str() {
+            "offline" => Ok(Link::Offline),
+            "2g" | "edge" => Ok(Link::G2),
+            "3g" | "umts" => Ok(Link::G3),
+            "lte" | "4g" => Ok(Link::Lte),
+            "lossy" => Ok(Link::Lossy),
+            _ => Err(format!(
+                "{text:?} is not a network: use {}, or `clear` to put the network back",
+                Link::NAMES
+            )),
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Link::Offline => "offline",
+            Link::G2 => "2g",
+            Link::G3 => "3g",
+            Link::Lte => "lte",
+            Link::Lossy => "lossy",
+        }
+    }
 }
 
 /// One place the device is told at a time into a walk.
@@ -165,6 +246,17 @@ pub fn walk(route: &[Fix], speed: f64) -> Result<(Vec<Stop>, f64), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_network_is_named_by_its_generation_and_anything_else_is_refused_with_the_list() {
+        assert_eq!(Link::parse("2G").unwrap(), Link::G2);
+        assert_eq!(Link::parse("offline").unwrap().name(), "offline");
+        let said = Link::parse("5g").unwrap_err();
+        assert!(
+            said.contains("offline, 2g, 3g, lte or lossy") && said.contains("`clear`"),
+            "{said}"
+        );
+    }
 
     #[test]
     fn a_place_is_latitude_then_longitude_and_a_swapped_or_off_the_map_one_is_refused() {

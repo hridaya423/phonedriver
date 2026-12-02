@@ -64,6 +64,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         setContentView(root);
         notifyFrom(getIntent());
         Qr.fromIntent(getIntent());
+        Tone.fromIntent(getIntent());
         touches = touchesFrom(getIntent());
         select(tabFrom(getIntent()), rowFrom(getIntent()));
     }
@@ -108,6 +109,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         super.onNewIntent(intent);
         notifyFrom(intent);
         Qr.fromIntent(intent);
+        Tone.fromIntent(intent);
         touches = touchesFrom(intent);
         select(tabFrom(intent), rowFrom(intent));
     }
@@ -228,6 +230,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             case "qr": screen = Qr.screen(this); break;
             case "scan": screen = Scan.screen(this); break;
             case "map": screen = MapScreen.screen(this); break;
+            case "reach": screen = Reach.screen(this); break;
+            case "tone": screen = Tone.screen(this); break;
             case "peer": screen = Peer.screen(this); break;
             case "nochange": screen = NoChange.screen(this); break;
             case "compose": screen = ComposeScreen.create(this); break;

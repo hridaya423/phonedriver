@@ -5727,7 +5727,7 @@ So the answer is a file and line, not a component name, for every element that h
 
 **Choice.** `camera show --from <device>` screenshots that device and feeds it. In a steps file the step is `{"as":"bob","method":"camera","params":{"from":"alice"}}`: `from` is a person of the scene, and a replay screenshots that person's device. `save --as` writes `from` as the person whose device the command named, and a step naming a device that is none of the scene's becomes a manual step. A name that is not in the scene is refused before anything runs.
 
-**Evidence.** `scene::tests::a_camera_step_that_shows_a_screen_names_the_person_on_it_and_one_that_cannot_is_manual`; the live run is in `progress.md`.
+**Evidence.** `scene::tests::a_camera_step_that_shows_a_screen_names_the_person_on_it_and_one_that_cannot_is_manual`; the live run is in `progress.md`: the QR login scene (alice shows a code, bob's camera scans it, a fresh code each replay) read 5 of 5 across two emulators, the code in alice's log and in bob's `qr_scanned` log each time.
 
 ## D483. `camera` and `location` are CLI and steps only (2026-12-02)
 
@@ -5758,3 +5758,37 @@ So the answer is a file and line, not a component name, for every element that h
 ## D487. The Simulator takes a place through `simctl location`; an iPhone does not (2026-12-02)
 
 **Choice.** On a Simulator `location` runs `simctl location <udid> set lat,lon` (a walk sets each place in turn, as on Android) and `clear` runs `simctl location <udid> clear`. An iPhone or iPad refuses: its place is set through Xcode's own tools, which phonedriver does not drive.
+
+**Evidence.** Live on an iPhone 17 Pro Simulator (iOS 26.5) on the Mac mini, the testbed's `map` screen (`-tab map`, Core Location, location permission granted with `simctl privacy` and reset afterwards): 10 places 10 of 10 in the app's own `putb.log`; a 5 place walk of 393 m at 50 m/s showed all 5 places in order (12 fixes); `clear` ran. The Simulator made for the count was deleted afterwards.
+
+**Limits.** A physical iPhone or iPad is refused and was not tried. On an Android phone the verb is not counted: proven on emulators only; the same commands on a phone are not counted.
+
+## D488. `network` puts an emulator on offline, 2g, 3g or lte, and reads the state back (2026-12-02)
+
+**Choice.** `network offline|2g|3g|lte` and `network clear` act on an Android emulator. `2g` is the console's `network speed edge` with `network delay edge`, `3g` is `umts` with `umts`, `lte` is `lte` with no delay; `offline` is airplane mode (`cmd connectivity airplane-mode enable`), because the console has no way to cut the network; `clear` is `speed full`, `delay none` and airplane mode off. Airplane mode is read back (`settings get global airplane_mode_on`) before the reply. `lossy` is refused on an emulator: its console cannot lose packets. A phone, a Simulator and an iPhone are refused with the reason (a phone's network is its own; a Simulator uses the Mac's network and phonedriver cannot slow it for one Simulator). `network` with no argument still prints the device's networks.
+
+**Reason.** One verb the person already has, so no new tool: an argument of `network`. The measured way to cut an emulator is airplane mode; the console route would leave Wi-Fi up.
+
+**Found.** On an API 37 emulator an app is kept off the local network, so a testbed that connects to the computer at 10.0.2.2 timed out 10 of 10 even with the network up, while `nc` from the shell reached it: the app needs the runtime permission `ACCESS_LOCAL_NETWORK` (the testbed declares it and the test grants it with `pm grant`, then revokes it).
+
+**Evidence.** Live on an API 37 emulator, the testbed's `reach` screen (a TCP connect to the computer's adb port, 3 s limit, logged as `{"ev":"reach","ok":..}`): baseline `up`; `network offline` made it fail 10 of 10; `network clear` made it succeed again 10 of 10; `2g`, `3g`, `lte` took (reply `ok network 2g ...`); `lossy` refused with the reason; after the run airplane mode read 0 and the permission was revoked.
+
+**Limits.** The speed profiles were not measured as throughput. A phone and `lossy` are not built.
+
+## D489. `posture` folds a foldable emulator through its hinge sensor and reads the device's state back (2026-12-02)
+
+**Choice.** `posture folded|half|open` sends `sensor set hinge-angle0 0|90|180` on the emulator console and waits until `cmd device_state print-state` says 0, 1 or 2. An emulator that is not a foldable (no `HALF_OPENED` state) is refused with the reason; a phone, the Simulator and an iPhone are refused. `posture open` is the undo. Closing a foldable sleeps and locks it, as on a real one: the next unlock shows the app on the outer display.
+
+**Evidence.** A foldable AVD (`pixel_fold` profile, API 37 image already in use, data on D:) run inside the sensors lock in place of the held emulator, which was restored with its own task afterwards. The testbed's `FoldActivity` (`dev.phonedriver.testbed://fold`, handles its own size change) logs the window's width in dp: folded 411 dp narrow 10 of 10, open 841 dp wide 10 of 10 (the first run read 9 of 10 because the script waited a fixed 2 s; with a wait for the event it was 10 of 10 twice), half `device_state` 1 10 of 10. `wm size` was 1080x2092 folded and 2208x1840 open.
+
+**Limits.** Foldable emulators only; no physical foldable was tried. The posture is not part of the saved scene's replay on a device that is not foldable (it is refused there).
+
+## D490. `listen` records what the device plays; a sound is heard only if it starts after the recorder opens (2026-12-02)
+
+**Choice.** `listen start`, make the sound, `listen stop`; or `listen 5` for five seconds from now (default 3, at most 30). The agent opens an `AudioRecord` on the remote submix and the reply is `heard 2.0 s · peak -41.2 dBFS · loudest 440 Hz · sound 0.0-2.0 s`, plus a timeline in tenths of a second as dB with `--json`; `--out heard.wav` keeps the recording (16 kHz, mono, 16-bit). The loudest frequency is the peak of an FFT of the loudest window. No speech is read (D9).
+
+**Found.** (1) scrcpy's reflection (`Workarounds.createAudioRecord`) fails on Android 17: `NoSuchFieldException: mChannelCount`. There the builder takes the agent's fake context (`AudioRecord.Builder.setContext`); older releases keep the reflection. (2) The device sends a sound to the remote submix when the sound starts: a tone already playing when `listen` began read as silence 1 of 1, and a tone started after read as the right frequency, so a call is `start`, the action, `stop`. (3) One device's calls run one at a time, so `listen 5` followed by an `open` that starts the sound waited for the listen to end: that is why `start` and `stop` exist. The level is after the device's media volume (-41 dBFS for a tone written at -9 dBFS).
+
+**Evidence.** Live on an API 37 emulator, the testbed's `tone` screen (`tab/tone?hz=N`, an `AudioTrack` for 6 s): 10 tones from 262 to 988 Hz, each started between `listen start` and `listen stop`, each reported within 2% of its frequency, 10 of 10 (the loudest-frequency answers were exact to the Hz); silence reported `silence`; the WAV of each was written.
+
+**Not built.** `say <file>` (feeding the microphone): a headless emulator (`-no-audio`) has no microphone to feed and no console command for one, so it is not offered. A phone: the probe read from the remote submix on a phone, the verb is not counted there. iOS: refused with the reason.

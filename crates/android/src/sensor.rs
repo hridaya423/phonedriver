@@ -102,3 +102,28 @@ pub(crate) async fn clear(adb: &Adb, serial: &str, ready: &AtomicBool) -> Result
     }
     Ok(())
 }
+
+const AIRPLANE: &str = "settings get global airplane_mode_on";
+
+pub(crate) async fn airplane(adb: &Adb, serial: &str, on: bool) -> Result<()> {
+    let verb = if on { "enable" } else { "disable" };
+    run(
+        adb,
+        serial,
+        &format!("cmd connectivity airplane-mode {verb}"),
+    )
+    .await?;
+    let want = if on { "1" } else { "0" };
+    for _ in 0..10 {
+        if run(adb, serial, AIRPLANE).await?.trim() == want {
+            return Ok(());
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    }
+    Err(Error::Transport {
+        detail: format!(
+            "the device did not turn airplane mode {}",
+            if on { "on" } else { "off" }
+        ),
+    })
+}

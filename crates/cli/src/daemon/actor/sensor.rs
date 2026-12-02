@@ -1,12 +1,13 @@
 //! `camera`: what an Android emulator's camera shows (decision D480), and `location`: where a device is (D485).
 
 use base64::Engine;
+use phonedriver_core::audio::{self, Listen};
 use phonedriver_core::device::ShellRequest;
-use phonedriver_core::sensor::{self, Fix, SensorOp};
+use phonedriver_core::sensor::{self, Fix, Posture, SensorOp};
 
 use super::*;
 use crate::camera;
-use crate::wire::{CameraParams, LocationParams};
+use crate::wire::{CameraParams, ListenParams, LocationParams, NetworkParams, PostureParams};
 
 const BOOT_ID: &str = "cat /proc/sys/kernel/random/boot_id";
 
@@ -163,6 +164,113 @@ impl Actor {
             "meters": meters,
             "seconds": took,
         }))
+    }
+}
+
+impl Actor {
+    pub(super) async fn network_call(
+        &mut self,
+        s: &mut Session,
+        p: NetworkParams,
+    ) -> Result<Value, Error> {
+        let device = self.device()?;
+        if p.profile.is_some() && p.clear {
+            return Err(Error::Refused {
+                detail: "network takes a profile or `clear`, not both".into(),
+            });
+        }
+        if p.clear {
+            device.sensor(SensorOp::NetworkClear).await?;
+            s.journal
+                .push(journal::call("network", json!({"clear": true})));
+            return Ok(json!({"summary": "network is the device's own again"}));
+        }
+        let Some(name) = p.profile else {
+            return Ok(to_value(device.network().await?));
+        };
+        let link = sensor::Link::parse(&name).map_err(|detail| Error::Refused { detail })?;
+        device.sensor(SensorOp::Network(link)).await?;
+        s.journal
+            .push(journal::call("network", json!({"profile": link.name()})));
+        Ok(json!({
+            "summary": format!("network {} · undo with `network clear`", link.name()),
+            "profile": link.name(),
+        }))
+    }
+}
+
+impl Actor {
+    pub(super) async fn posture(
+        &mut self,
+        s: &mut Session,
+        p: PostureParams,
+    ) -> Result<Value, Error> {
+        let posture = Posture::parse(&p.state).map_err(|detail| Error::Refused { detail })?;
+        self.device()?.sensor(SensorOp::Posture(posture)).await?;
+        s.journal
+            .push(journal::call("posture", json!({"state": posture.name()})));
+        Ok(json!({
+            "summary": format!("posture {} · the hinge is at {}°; undo with `posture open`", posture.name(), posture.angle()),
+            "state": posture.name(),
+        }))
+    }
+}
+
+impl Actor {
+    pub(super) async fn listen(&mut self, p: ListenParams) -> Result<Value, Error> {
+        let asked = [p.seconds.is_some(), p.start, p.stop];
+        if asked.iter().filter(|a| **a).count() > 1 {
+            return Err(Error::Refused {
+                detail: "listen takes seconds, `start` or `stop`, one of them".into(),
+            });
+        }
+        let op = if p.start {
+            Listen::Start
+        } else if p.stop {
+            Listen::Stop
+        } else {
+            let seconds = p.seconds.unwrap_or(3.0);
+            if !(0.1..=30.0).contains(&seconds) {
+                return Err(Error::Refused {
+                    detail: "listen takes 0.1 to 30 seconds".into(),
+                });
+            }
+            Listen::Seconds((seconds * 1000.0) as u64)
+        };
+        let heard = self.device()?.listen(op).await?;
+        let Some(heard) = heard else {
+            return Ok(json!({
+                "summary": "listening · do the thing that makes the sound, then `listen stop` (a sound already playing is not heard)",
+            }));
+        };
+        let a = audio::analyse(&heard);
+        let spans: Vec<String> = a
+            .sound
+            .iter()
+            .map(|(from, to)| format!("{from:.1}–{to:.1} s"))
+            .collect();
+        let tone =
+            a.hz.map(|hz| format!(" · loudest {hz:.0} Hz"))
+                .unwrap_or_default();
+        let sound = if spans.is_empty() {
+            "silence".to_string()
+        } else {
+            format!("sound {}", spans.join(", "))
+        };
+        let mut reply = json!({
+            "summary": format!("heard {:.1} s · peak {:.1} dBFS{tone} · {sound}", a.seconds, a.peak_db),
+            "seconds": a.seconds,
+            "peak_db": a.peak_db,
+            "rms_db": a.rms_db,
+            "hz": a.hz,
+            "sound": a.sound,
+            "timeline_db": a.timeline.iter().map(|b| b.db.round()).collect::<Vec<_>>(),
+        });
+        if p.wav {
+            reply["wav_b64"] =
+                json!(base64::engine::general_purpose::STANDARD.encode(audio::wav(&heard)));
+        }
+        Ok(reply)
     }
 }
 

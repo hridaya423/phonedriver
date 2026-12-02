@@ -63,6 +63,13 @@ final class Ops {
                 return DeviceState.navigation();
             case "shell":
                 return Shell.run(q.getString("command"), q.optLong("timeout_ms", 30000));
+            case "audio_start":
+                Audio.start(q.optString("source", "output"), q.optInt("rate", 16000));
+                return r;
+            case "audio_stop":
+                return Audio.stop();
+            case "audio_capture":
+                return Audio.capture(q.optString("source", "output"), q.getLong("millis"), q.optInt("rate", 16000));
             case "sync_frame":
                 Video.requestSyncFrame();
                 return r;
