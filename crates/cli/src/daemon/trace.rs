@@ -239,6 +239,14 @@ pub(super) fn sanitize(method: &str, params: &Value, full: bool) -> Value {
         "wait" => hide_condition(&mut p["condition"], full),
         "check" => hide_action(&mut p, full),
         "where" => hide_text(&mut p["target"], full),
+        "assert" => {
+            if let Some(o) = p.as_object_mut() {
+                o.remove("baseline_png");
+            }
+            if !full && let Some(s) = p.get("text").cloned() {
+                p["text"] = length("text_len", &s);
+            }
+        }
         "batch" => {
             for step in p["steps"].as_array_mut().into_iter().flatten() {
                 if step["kind"] == "wait" {
@@ -258,6 +266,13 @@ pub(super) fn sanitize(method: &str, params: &Value, full: bool) -> Value {
                 && p["secret"].as_bool().unwrap_or(false)
             {
                 p["command"] = length("secret_len", &s);
+            }
+        }
+        "camera" => {
+            for key in ["qr", "image_b64"] {
+                if let Some(s) = p.get(key).cloned() {
+                    p[key] = length("text_len", &s);
+                }
             }
         }
         "clipboard" => {
@@ -343,6 +358,16 @@ mod wait_tests {
     use serde_json::json;
 
     use super::sanitize;
+
+    #[test]
+    fn a_camera_call_is_traced_by_the_length_of_what_it_shows_even_when_the_trace_is_full() {
+        for full in [false, true] {
+            let qr = sanitize("camera", &json!({"qr": "app://login/s3cretT0ken"}), full);
+            assert_eq!(qr, json!({"qr": {"text_len": 23}}));
+            let picture = sanitize("camera", &json!({"image_b64": "aGVsbG8="}), full);
+            assert_eq!(picture, json!({"image_b64": {"text_len": 8}}));
+        }
+    }
 
     #[test]
     fn a_malformed_condition_in_a_batch_is_traced_as_it_came() {

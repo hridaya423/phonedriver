@@ -145,6 +145,72 @@ pub fn shown(key: &str, value: &str) -> String {
     }
 }
 
+/// A table name that can go into a command without quoting.
+pub fn plain_name(name: &str) -> bool {
+    !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+/// The tables of a `.tables` listing worth reading: the app's own, with names that need no quoting.
+pub fn own_tables(listing: &str) -> Vec<String> {
+    listing
+        .split_whitespace()
+        .filter(|t| {
+            plain_name(t)
+                && !["android_metadata", "room_master_table", "sqlite_sequence"].contains(t)
+        })
+        .map(str::to_string)
+        .collect()
+}
+
+/// The `sqlite3` statements that print each table's mark, count, first rows and end mark, for [`parse_tables`].
+pub fn table_statements(tables: &[String]) -> Vec<String> {
+    tables
+        .iter()
+        .flat_map(|t| {
+            [
+                format!(".print T {t}"),
+                format!("select count(*) from {t}"),
+                format!("select * from {t} limit {}", SMALL_TABLE + 1),
+                ".print END".to_string(),
+            ]
+        })
+        .collect()
+}
+
+/// The tables of one database from what [`table_statements`] printed, by `<db>/<table>`.
+pub fn parse_tables(db: &str, out: &str) -> BTreeMap<String, Table> {
+    let mut tables = BTreeMap::new();
+    let mut lines = out.lines();
+    while let Some(line) = lines.next() {
+        let Some(name) = line.strip_prefix("T ") else {
+            continue;
+        };
+        let rows: u64 = lines
+            .next()
+            .and_then(|l| l.trim().parse().ok())
+            .unwrap_or(0);
+        let mut body = Vec::new();
+        for l in lines.by_ref() {
+            if l == "END" {
+                break;
+            }
+            body.push(l);
+        }
+        let small = (rows <= SMALL_TABLE).then(|| {
+            body.iter()
+                .map(|r| {
+                    (
+                        r.split('|').next().unwrap_or("").to_string(),
+                        (*r).to_string(),
+                    )
+                })
+                .collect()
+        });
+        tables.insert(format!("{db}/{name}"), Table { rows, small });
+    }
+    tables
+}
+
 /// A table row as shown: each cell by its shape alone, since the row carries no column names.
 fn shown_row(row: &str) -> String {
     row.split('|')
@@ -386,6 +452,35 @@ mod tests {
         assert_eq!(p["note"], "a & b");
         assert_eq!(p["empty"], "");
         assert_eq!(p["tags"], "x,y");
+    }
+
+    #[test]
+    fn tables_come_with_their_counts_and_small_ones_with_their_rows() {
+        let out = "T orders\n2\n1|tea|1\n2|tea|2\nEND\nT big\n500\n1|x\nEND\n";
+        let t = parse_tables("databases/orders.db", out);
+        assert_eq!(t["databases/orders.db/orders"].rows, 2);
+        assert_eq!(
+            t["databases/orders.db/orders"].small.as_ref().unwrap()["2"],
+            "2|tea|2"
+        );
+        assert!(t["databases/orders.db/big"].small.is_none());
+    }
+
+    #[test]
+    fn each_table_is_asked_for_its_count_and_rows_and_the_platforms_own_are_left_out() {
+        assert_eq!(
+            own_tables("android_metadata orders  room_master_table sqlite_sequence we\"ird"),
+            ["orders"]
+        );
+        assert_eq!(
+            table_statements(&["orders".to_string()]),
+            [
+                ".print T orders",
+                "select count(*) from orders",
+                "select * from orders limit 51",
+                ".print END"
+            ]
+        );
     }
 
     #[test]

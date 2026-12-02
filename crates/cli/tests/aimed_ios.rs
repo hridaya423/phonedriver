@@ -4,16 +4,18 @@
 use crate::fakes::OneDevice;
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use phonedriver::daemon::rpc::RpcError;
 use phonedriver::daemon::{Config, Daemon};
-use phonedriver_core::device::{AppId, Device};
+use phonedriver_core::device::{AppId, Capabilities, Device};
 use phonedriver_core::geometry::Scale;
 use phonedriver_core::raw::RawTree;
 use phonedriver_core::testing::{Call, FakeDevice};
 use serde_json::{Value, json};
 
 const HOME: &str = "com.apple.springboard";
+const SPOTLIGHT: &str = "com.apple.Spotlight";
 const ROW: &str = r#""cls":"android.widget.TextView""#;
 
 fn screen(package: &str, labels: &[&str], alert: bool) -> RawTree {
@@ -132,8 +134,10 @@ fn report(crash: Option<&str>) -> phonedriver_core::device::LogReply {
 
 async fn on_the_home_screen_after(
     action: Value,
+    still_running: &[&str],
 ) -> (Arc<Daemon>, Arc<FakeDevice>, tempfile::TempDir) {
     let (d, fake, home) = setup(vec![screen("com.example", &["Send"], false)]);
+    fake.set_running(still_running);
     fake.on_gesture(|_| Some(vec![screen(HOME, &["Fitness", "Watch"], false)]));
     fake.answer_logs(report(None));
     front(&fake, "com.example").await;
@@ -145,7 +149,7 @@ async fn on_the_home_screen_after(
 #[tokio::test(start_paused = true)]
 async fn why_waits_for_the_crash_report_a_simulator_writes_after_the_reply() {
     let (d, fake, _home) =
-        on_the_home_screen_after(json!({"kind": "tap", "target": {"text": "Send"}})).await;
+        on_the_home_screen_after(json!({"kind": "tap", "target": {"text": "Send"}}), &[]).await;
     let late = fake.clone();
     tokio::spawn(async move {
         tokio::time::sleep(std::time::Duration::from_secs(24)).await;
@@ -167,13 +171,19 @@ async fn why_waits_for_the_crash_report_a_simulator_writes_after_the_reply() {
 
 #[tokio::test(start_paused = true)]
 async fn why_gives_up_on_a_crash_report_that_never_comes_and_does_not_wait_after_the_home_button() {
-    let (d, _fake, _home) =
-        on_the_home_screen_after(json!({"kind": "tap", "target": {"text": "Send"}})).await;
-    let began = tokio::time::Instant::now();
-    let kept = d.call("person", "why", json!({})).await.unwrap();
-    let waited = began.elapsed().as_secs();
-    assert!((35..=45).contains(&waited), "{waited}");
-    assert!(!kept.to_string().contains("\"crashed\""), "{kept}");
+    for (still_running, said) in [(&["com.example"][..], false), (&[][..], true)] {
+        let (d, _fake, _home) = on_the_home_screen_after(
+            json!({"kind": "tap", "target": {"text": "Send"}}),
+            still_running,
+        )
+        .await;
+        let began = tokio::time::Instant::now();
+        let kept = d.call("person", "why", json!({})).await.unwrap();
+        let waited = began.elapsed().as_secs();
+        assert!((35..=45).contains(&waited), "{waited}");
+        assert_eq!(kept.to_string().contains("process ended"), said, "{kept}");
+        assert_eq!(kept.to_string().contains("\"crashed\""), said, "{kept}");
+    }
 
     let (d, fake, _home) = setup(vec![
         screen("com.example", &["Send"], false),
@@ -291,4 +301,204 @@ async fn the_keyboard_and_the_apps_own_screens_are_not_another_app() {
         act(&d, tap(text)).await.unwrap();
     }
     assert_eq!(sent(&fake), 3);
+}
+
+fn form(package: &str, held: &str) -> RawTree {
+    let json = format!(
+        r#"{{"windows":[{{"id":1,"type":"application","package":"{package}","bounds":[0,0,360,800]}}],"nodes":[
+        {{"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"}},
+        {{"p":0,"w":1,"cls":"android.widget.EditText","desc":"Name","text":"{held}","b":[0,100,360,150],"f":"vVeEF","a":["tap"]}}]}}"#
+    );
+    RawTree::from_android_json(&json, Scale { density: 1.0 }).unwrap()
+}
+
+/// A Simulator: no field's value can be set, so a field is emptied with keys.
+fn typing(held: &str) -> (Arc<Daemon>, Arc<FakeDevice>, tempfile::TempDir) {
+    let fake = Arc::new(
+        FakeDevice::new(vec![form("com.example", held)])
+            .with_id("sim:FAKE-UDID")
+            .lacking(Capabilities::TEXT_SET),
+    );
+    fake.install(&[("com.example", "Example"), ("com.other.app", "Other")]);
+    let home = tempfile::tempdir().unwrap();
+    let d = Daemon::new(
+        Arc::new(OneDevice(fake.clone())),
+        Config {
+            home: home.path().to_path_buf(),
+        },
+    );
+    (d, fake, home)
+}
+
+fn another_app_comes_up(fake: &std::sync::Weak<FakeDevice>) -> Option<Vec<RawTree>> {
+    fake.upgrade()?
+        .set_foreground(Some(AppId("com.other.app".into())));
+    Some(vec![form("com.other.app", "Keep me")])
+}
+
+fn keyed(fake: &FakeDevice) -> Vec<String> {
+    fake.calls()
+        .iter()
+        .filter_map(|c| match c {
+            Call::Text(t) => Some(format!("{t:?}")),
+            Call::Key(k) => Some(format!("{k:?}")),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The refusal names the other app, by its id until the daemon has read the list of apps.
+fn took(message: &str, end: &str) -> bool {
+    ["Other", "com.other.app"]
+        .iter()
+        .any(|app| message == format!("another app took the screen ({app}); {end}"))
+}
+
+/// Decision D566: keys go to whatever has the keyboard, so the app in front is asked for again before each run.
+#[tokio::test(start_paused = true)]
+async fn nothing_is_typed_or_erased_when_another_app_came_up_after_the_focus_tap() {
+    for held in ["", "old text"] {
+        let (d, fake, _home) = typing(held);
+        front(&fake, "com.example").await;
+        let weak = Arc::downgrade(&fake);
+        fake.on_gesture(move |_| another_app_comes_up(&weak));
+        let e = act(
+            &d,
+            json!({"action": {"kind": "type", "text": "hunter2", "into": {"text": "Name"}}}),
+        )
+        .await
+        .unwrap_err();
+        assert!(took(&e.message, "nothing more was sent"), "{held:?}: {e:?}");
+        assert!(keyed(&fake).is_empty(), "{held:?}: {:?}", keyed(&fake));
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_new_text_and_the_enter_are_not_sent_into_an_app_that_came_up_before_them() {
+    for (held, sent_before) in [("old text", 1), ("", 1)] {
+        let (d, fake, _home) = typing(held);
+        front(&fake, "com.example").await;
+        let weak = Arc::downgrade(&fake);
+        fake.on_text(move |_| another_app_comes_up(&weak));
+        let e = act(
+            &d,
+            json!({"action": {"kind": "type", "text": "hunter2", "into": {"text": "Name"}, "submit": true}}),
+        )
+        .await
+        .unwrap_err();
+        assert!(took(&e.message, "nothing more was sent"), "{held:?}: {e:?}");
+        assert_eq!(
+            keyed(&fake).len(),
+            sent_before,
+            "{held:?}: {:?}",
+            keyed(&fake)
+        );
+    }
+}
+
+/// A Simulator names the app it is leaving for a moment, so keys sent as another one comes up can reach that one
+/// with the app asked for first having answered as before. A field there that holds the text proves nothing.
+#[tokio::test(start_paused = true)]
+async fn text_found_in_an_app_that_came_up_while_it_was_typed_is_not_called_landed() {
+    let (d, fake, _home) = typing("");
+    front(&fake, "com.example").await;
+    fake.on_text(|_| Some(vec![form("com.other.app", "hunter2")]));
+    let r = act(
+        &d,
+        json!({"action": {"kind": "type", "text": "hunter2", "into": {"text": "Name"}}}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(r["verified"], false, "{r:#}");
+    assert_eq!(
+        r["unverified"]["shows"], "com.other.app came to the front while this was typed",
+        "{r:#}"
+    );
+}
+
+/// A Simulator drops the first modified key after an app starts, so the select-all of a long erase did nothing and
+/// its delete took one character.
+#[tokio::test(start_paused = true)]
+async fn a_long_erase_the_app_took_as_one_delete_is_sent_again() {
+    for (left, erases) in [(59, 2), (0, 1)] {
+        let (d, fake, _home) = typing(&"x".repeat(60));
+        front(&fake, "com.example").await;
+        let sent = AtomicUsize::new(0);
+        fake.on_text(move |_| {
+            let held = match sent.fetch_add(1, Ordering::SeqCst) {
+                0 => "x".repeat(left),
+                n if n < erases => String::new(),
+                _ => "zz".to_string(),
+            };
+            Some(vec![form("com.example", &held)])
+        });
+        let r = act(
+            &d,
+            json!({"action": {"kind": "type", "text": "zz", "into": {"text": "Name"}}}),
+        )
+        .await
+        .unwrap();
+        let keyed = keyed(&fake);
+        assert_eq!(keyed.len(), erases + 1, "{left}: {keyed:?}");
+        if left > 0 {
+            assert_eq!(keyed[1], "Keystrokes(59 chars)", "{keyed:?}");
+        }
+        assert_eq!(r["verified"], true, "{left}: {r:#}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_home_screens_search_opening_spotlight_is_typed_into() {
+    let fake = Arc::new(
+        FakeDevice::new(vec![form(HOME, "")])
+            .with_id("sim:FAKE-UDID")
+            .lacking(Capabilities::TEXT_SET),
+    );
+    fake.install(&[(HOME, "SpringBoard"), (SPOTLIGHT, "Spotlight")]);
+    let home = tempfile::tempdir().unwrap();
+    let d = Daemon::new(
+        Arc::new(OneDevice(fake.clone())),
+        Config {
+            home: home.path().to_path_buf(),
+        },
+    );
+    front(&fake, HOME).await;
+    let weak = Arc::downgrade(&fake);
+    fake.on_gesture(move |_| {
+        weak.upgrade()?
+            .set_foreground(Some(AppId(SPOTLIGHT.into())));
+        Some(vec![form(SPOTLIGHT, "")])
+    });
+    fake.on_text(|_| Some(vec![form(SPOTLIGHT, "safari")]));
+    let r = act(
+        &d,
+        json!({"action": {"kind": "type", "text": "safari", "into": {"text": "Name"}}}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(r["verified"], true, "{r:#}");
+    assert_eq!(keyed(&fake).len(), 1, "{:?}", keyed(&fake));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_key_is_not_pressed_into_another_app_than_the_screen_last_read() {
+    let (d, fake, _home) = typing("");
+    front(&fake, "com.example").await;
+    d.call("default", "snapshot", json!({})).await.unwrap();
+    front(&fake, "com.other.app").await;
+    fake.set_tree(form("com.other.app", "Keep me"));
+    for action in [
+        json!({"kind": "press", "key": "enter"}),
+        json!({"kind": "type", "text": "hunter2"}),
+    ] {
+        d.call("default", "snapshot", json!({})).await.unwrap();
+        front(&fake, "com.example").await;
+        fake.set_tree(form("com.example", ""));
+        d.call("default", "snapshot", json!({})).await.unwrap();
+        front(&fake, "com.other.app").await;
+        fake.set_tree(form("com.other.app", "Keep me"));
+        let e = act(&d, json!({"action": action})).await.unwrap_err();
+        assert!(took(&e.message, "nothing was sent"), "{action}: {e:?}");
+    }
+    assert!(keyed(&fake).is_empty(), "{:?}", keyed(&fake));
 }

@@ -9,7 +9,7 @@ use async_trait::async_trait;
 use phonedriver_core::device::{
     App, AppId, AppOp, Button, ClipboardOp, Device, DeviceEvent, DeviceInfo, FrameRef, Gesture,
     Image, Key, LogReply, LogRequest, Quality, Recorded, Result, ScreenState, ShellReply,
-    ShellRequest, TextInput, Url, WebPage,
+    ShellRequest, Shortcut, TextInput, Url, WebPage,
 };
 use phonedriver_core::error::Error;
 use phonedriver_core::files::Shelf;
@@ -330,6 +330,16 @@ impl Device for ScopedDevice {
         self.inner.launch(app, fresh).await
     }
 
+    async fn shortcuts(&self, app: &AppId) -> Result<Option<Vec<Shortcut>>> {
+        self.in_scope(app, "`launch`")?;
+        self.inner.shortcuts(app).await
+    }
+
+    async fn start_shortcut(&self, app: &AppId, id: &str) -> Result<()> {
+        self.in_scope(app, "`launch`")?;
+        self.inner.start_shortcut(app, id).await
+    }
+
     fn watches_launches(&self) -> bool {
         self.inner.watches_launches()
     }
@@ -401,6 +411,10 @@ impl Device for ScopedDevice {
         step: &phonedriver_core::env::EnvStep,
     ) -> Result<phonedriver_core::env::Values> {
         self.inner.env(step).await
+    }
+
+    fn crash_report_delay(&self) -> std::time::Duration {
+        self.inner.crash_report_delay()
     }
 
     async fn logs(&self, req: &LogRequest) -> Result<LogReply> {
@@ -523,6 +537,23 @@ impl Device for ScopedDevice {
     async fn app_op(&self, op: AppOp, app: &AppId) -> Result<()> {
         self.in_scope(app, "this change")?;
         self.inner.app_op(op, app).await
+    }
+
+    async fn sensor(&self, _op: phonedriver_core::sensor::SensorOp) -> Result<()> {
+        Err(refused(format!(
+            "`location`, `network`, `posture` and `camera` are refused under an app scope: a device's place, network and hinge are not one app's. To use it, stop the daemon (`phonedriver daemon stop`) and start it without PHONEDRIVER_APP_SCOPE. {}",
+            self.lift()
+        )))
+    }
+
+    async fn listen(
+        &self,
+        _op: phonedriver_core::audio::Listen,
+    ) -> Result<Option<phonedriver_core::audio::Heard>> {
+        Err(refused(format!(
+            "`listen` is refused under an app scope: what a device plays is not one app's. To use it, stop the daemon (`phonedriver daemon stop`) and start it without PHONEDRIVER_APP_SCOPE. {}",
+            self.lift()
+        )))
     }
 
     async fn shell(&self, _req: &ShellRequest) -> Result<ShellReply> {

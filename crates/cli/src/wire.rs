@@ -88,6 +88,9 @@ pub enum Action {
         grant: Vec<String>,
         #[serde(default)]
         restart: bool,
+        /// Start the app's launcher shortcut of this name instead (decision D572).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        jump: Option<String>,
     },
     Open {
         url: String,
@@ -828,6 +831,56 @@ pub struct SettingParams {
     pub expect_change_ms: Option<u64>,
 }
 
+/// What an emulator's camera shows (decision D480): `qr` text drawn as a QR code, `image_b64` a PNG, or `clear` for
+/// nothing. `from` is the device whose screenshot `image_b64` is, kept in the saved step so a scene can name it.
+#[derive(Debug, Default, Deserialize)]
+pub struct CameraParams {
+    pub qr: Option<String>,
+    pub image_b64: Option<String>,
+    #[serde(default)]
+    pub clear: bool,
+    pub from: Option<String>,
+}
+
+/// Where the device is (decision D485): `at` a place (`37.77,-122.41`), `route` places joined by `;` or the text of a
+/// GPX file to walk at `speed` meters a second, or `clear` to let the device find its own place again.
+#[derive(Debug, Default, Deserialize)]
+pub struct LocationParams {
+    pub at: Option<String>,
+    pub route: Option<String>,
+    pub speed: Option<f64>,
+    #[serde(default)]
+    pub clear: bool,
+}
+
+/// `network` with no `profile` prints the device's networks; a `profile` (`offline`, `2g`, `3g`, `lte`, `lossy`)
+/// puts the device on that one and `clear` puts the network back (decision D488).
+#[derive(Debug, Default, Deserialize)]
+pub struct NetworkParams {
+    pub profile: Option<String>,
+    #[serde(default)]
+    pub clear: bool,
+}
+
+/// `listen` records what the device plays for `seconds` (default 3, at most 30) and says what it heard; `wav` also
+/// returns the recording (decision D490).
+#[derive(Debug, Default, Deserialize)]
+pub struct ListenParams {
+    pub seconds: Option<f64>,
+    #[serde(default)]
+    pub start: bool,
+    #[serde(default)]
+    pub stop: bool,
+    #[serde(default)]
+    pub wav: bool,
+}
+
+/// `posture` puts a foldable emulator's hinge in `state`: `folded`, `half` or `open` (decision D489).
+#[derive(Debug, Deserialize)]
+pub struct PostureParams {
+    pub state: String,
+}
+
 /// One file to or from the device, or what is there (`docs/protocol.md`, `files`): `push` names a file in `folder`,
 /// `pull` a path under the device's Download, Pictures or DCIM, `list` one of those folders or a folder under one,
 /// and a call with none of them lists all three. `folder` is the one folder the person allowed, from the client's
@@ -1021,12 +1074,71 @@ pub struct CheckParams {
     pub name: Option<String>,
 }
 
+/// `assert` (decision D380): a condition the screen must meet, kept as a step that a replay holds the screen to.
+/// `baseline_png` is the baseline picture a client read from its file, and `baseline_meta` what it was taken on:
+/// both are sent with the call and never kept. `timeout_ms` is how long a condition that can come true waits for it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AssertParams {
+    #[serde(flatten)]
+    pub that: Assertion,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeout_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub baseline_png: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub baseline_meta: Option<serde_json::Value>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "that", rename_all = "kebab-case")]
+pub enum Assertion {
+    Text {
+        text: String,
+    },
+    NoText {
+        text: String,
+    },
+    Screen {
+        text: String,
+    },
+    Value {
+        target: Target,
+        equals: String,
+    },
+    Audit,
+    NetClean,
+    NetSeen {
+        text: String,
+    },
+    Pixels {
+        baseline: String,
+        /// `[x, y, width, height]` in points; the whole screen below the status bar when absent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        region: Option<[f32; 4]>,
+        /// The share of the region, in percent, that may differ.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tolerance: Option<f32>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        update: bool,
+    },
+    Perf,
+    Storage,
+}
+
+/// `heal` (decision D385): whether the control a saved step names is still there, and if not, which one took its place.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct HealParams {
+    pub target: Target,
+    pub near: serde_json::Value,
+}
+
 /// One step of a batch: an action, a check (`{"kind": "check", "target": ..., "equals"?: ..., "as"?: ...}`), or a wait (`{"kind": "wait", "condition": ..., "timeout_ms"?: ...}`), whose own
 /// timeout stands in for the batch's.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Step {
     Act(Action),
     Check(CheckParams),
+    Assert(AssertParams),
     Wait {
         condition: WaitCondition,
         timeout_ms: Option<u64>,
@@ -1049,6 +1161,23 @@ impl Step {
                 condition,
                 timeout_ms,
             });
+        }
+        if v["kind"] == "assert" {
+            let mut own = v.clone();
+            if let Some(fields) = own.as_object_mut() {
+                fields.remove("kind");
+                if let Some(other) = fields.keys().find(|k| k.starts_with("baseline_")) {
+                    return Err(format!("an assert step has no `{other}`"));
+                }
+            }
+            let step = serde_json::from_value::<AssertParams>(own)
+                .map_err(|e| format!("the assertion is malformed: {}", malformed_reason(&e)))?;
+            if matches!(step.that, Assertion::Pixels { .. }) {
+                return Err(
+                    "`pixels` reads a baseline file, so it is not a step of a batch".into(),
+                );
+            }
+            return Ok(Step::Assert(step));
         }
         if v["kind"] == "check" {
             let mut own = v.clone();

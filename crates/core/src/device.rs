@@ -12,6 +12,7 @@ use crate::geometry::{Point, Rect, Size};
 use crate::network::{LogWait, LogWaited, NetworkView};
 use crate::notice::Notices;
 use crate::raw::RawTree;
+use crate::sensor::SensorOp;
 use crate::settings::{SettingOp, SettingReply};
 
 pub type Result<T> = std::result::Result<T, Error>;
@@ -210,6 +211,11 @@ pub enum Button {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Url(pub String);
 
+/// More backspaces than this, alone in a [`TextInput::Keystrokes`], empty a field on an iPhone or Simulator by
+/// selecting all and deleting once. An app with a long field deletes about 20 characters a second, so a longer run was
+/// still deleting after the reply, into whatever came to the front.
+pub const LONG_ERASE: usize = 32;
+
 /// Text to enter. `Debug` never prints the text, because it may be a secret.
 #[derive(Clone, PartialEq, Eq)]
 pub enum TextInput {
@@ -266,6 +272,23 @@ pub struct Profile {
     pub user: u32,
     /// Its name on the device, which marks it as phonedriver's to remove.
     pub name: String,
+}
+
+/// One of an app's launcher shortcuts, as its home screen icon lists them (decision D572).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Shortcut {
+    pub id: String,
+    /// The short label.
+    pub name: String,
+    #[serde(default)]
+    pub long: Option<String>,
+    pub enabled: bool,
+    /// What the app says about a shortcut it disabled.
+    #[serde(default)]
+    pub message: Option<String>,
+    /// Declared in the app's manifest rather than set while it ran.
+    pub manifest: bool,
+    pub rank: i32,
 }
 
 /// What `Device::app_op` does to an installed app.
@@ -559,6 +582,17 @@ pub trait Device: Send + Sync {
     /// Brings `app` to the front. With `fresh` it opens on its first screen, whatever screens its task still holds.
     async fn launch(&self, app: &AppId, fresh: bool) -> Result<()>;
     async fn foreground(&self) -> Result<Option<AppId>>;
+    /// `app`'s launcher shortcuts, read now; `None` where the platform gives no way to list another app's.
+    async fn shortcuts(&self, _app: &AppId) -> Result<Option<Vec<Shortcut>>> {
+        Ok(None)
+    }
+    /// Starts the shortcut `id` of `app`.
+    async fn start_shortcut(&self, _app: &AppId, _id: &str) -> Result<()> {
+        Err(Error::Unsupported {
+            op: Op::Launch,
+            reason: "this device gives no way to start an app's shortcuts",
+        })
+    }
     /// Whether this device hears of an app's requests only from a launch made for them (decision D420).
     fn watches_launches(&self) -> bool {
         false
@@ -634,6 +668,10 @@ pub trait Device: Send + Sync {
             op: Op::Record,
             reason: "this device has no video stream to record; Android devices and the iOS Simulator record",
         })
+    }
+    /// How long after a crash [`Device::logs`] may still not name it; zero where the log has it at once.
+    fn crash_report_delay(&self) -> std::time::Duration {
+        std::time::Duration::ZERO
     }
     async fn logs(&self, _req: &LogRequest) -> Result<LogReply> {
         Err(Error::Unsupported {
@@ -787,6 +825,20 @@ pub trait Device: Send + Sync {
         Err(Error::Unsupported {
             op: Op::App,
             reason: "this device cannot put an app's data back",
+        })
+    }
+    /// Sets what the device senses (decision D485): its place, until it is cleared.
+    async fn sensor(&self, _op: SensorOp) -> Result<()> {
+        Err(Error::Unsupported {
+            op: Op::Sensor,
+            reason: "this device cannot be given a place to be",
+        })
+    }
+    /// Records what the device plays for `millis` (decision D490): mono 16-bit samples.
+    async fn listen(&self, _op: crate::audio::Listen) -> Result<Option<crate::audio::Heard>> {
+        Err(Error::Unsupported {
+            op: Op::Sensor,
+            reason: "this device cannot be listened to",
         })
     }
     /// Runs a command in the device's shell and waits for it, killing it after `req.timeout`.

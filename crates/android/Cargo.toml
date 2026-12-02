@@ -9,6 +9,7 @@ license.workspace = true
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "1.0.154", features = ["unbounded_depth"] }
 async-trait = "0.1.92"
+base64 = "0.23.1"
 getrandom = "0.4.3"
 phonedriver-core = { version = "0.1.8", path = "../core" }
 sha2 = "0.11.1"

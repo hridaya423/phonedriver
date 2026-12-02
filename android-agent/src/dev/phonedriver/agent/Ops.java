@@ -4,7 +4,8 @@ import org.json.JSONObject;
 
 final class Ops {
     private static final java.util.Set<String> ACTS = new java.util.HashSet<>(java.util.Arrays.asList(
-            "gesture", "key", "text", "clipboard_set", "launch", "open_url", "notifications", "shell", "wake"));
+            "gesture", "key", "text", "clipboard_set", "launch", "start_shortcut", "open_url", "notifications", "shell",
+            "wake"));
 
     private static JSONObject keyed(JSONObject r) throws org.json.JSONException {
         long ms = Input.slowestKeyMs();
@@ -50,6 +51,12 @@ final class Ops {
                 Input.collapsePanels();
                 Apps.launch(q.getString("package"), q.optBoolean("fresh"), user(q));
                 return r;
+            case "shortcuts":
+                return Json.put(r, "shortcuts", Apps.shortcuts(q.getString("package")));
+            case "start_shortcut":
+                Input.collapsePanels();
+                Apps.startShortcut(q.getString("package"), q.getString("shortcut"));
+                return r;
             case "open_url":
                 Input.collapsePanels();
                 return Json.put(r, "package", Apps.openUrl(q.getString("url"),
@@ -67,6 +74,13 @@ final class Ops {
                 return DeviceState.navigation();
             case "shell":
                 return Shell.run(q.getString("command"), q.optLong("timeout_ms", 30000));
+            case "audio_start":
+                Audio.start(q.optString("source", "output"), q.optInt("rate", 16000));
+                return r;
+            case "audio_stop":
+                return Audio.stop();
+            case "audio_capture":
+                return Audio.capture(q.optString("source", "output"), q.getLong("millis"), q.optInt("rate", 16000));
             case "sync_frame":
                 Video.requestSyncFrame();
                 return r;

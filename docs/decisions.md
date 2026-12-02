@@ -5896,6 +5896,168 @@ If the screen after the tap shows the control in the other state, the reply poll
 
 **Limits.** The testbed's Text tab hides its keyboard only because it asks to (`scrollDismissesKeyboard`); an app whose content does not dismiss on a drag, with no Done bar and no hide key, still answers that the keyboard stayed, and says so. The drag starts on whatever is half way up the screen: a draggable item there would be dragged.
 
+## D380. `assert` holds the screen to a condition, and a saved run keeps it as a step (2026-12-02)
+
+**Found.** `check --equals` could fail a replay on one value, and `replay --screens` on a changed screen, but a run had no way to say "this text is there", "that error is not", "the screen has no unnamed controls" or "no request failed", so a saved run proved that its steps worked and not that the app was right.
+
+**Choice.** A daemon method `assert {that, ...}` with eight kinds, a CLI verb `assert` and a `batch` step of kind `assert` (over MCP, `{"tool":"assert","that":...}`). `text` and `no-text` use the text `find` matches; `value` reads what `check` reads (D113) and compares as it does; `screen` is a label that is the whole text, as a path's last step is held to arrive (D263), and says when the text is only inside another label; `audit` is `snapshot --audit` (D90) with no findings; `net clean` and `net seen` read the request log `wait request:` reads (D216, D217) since the last action; `pixels` compares the screen with a baseline picture by the cell comparison `replay --screens` uses. It touches nothing, and a passed assertion is journaled as `{"method":"assert","params":{...},"summary":...}`, so `save` writes it and `replay` runs it. A failed one is not journaled. `perf` and `storage` are accepted and refused, naming the command that shows the numbers: those commands (D445 to D455) came after this one, and `assert` reads neither yet. `assert value` is the one that was `check --equals`: it keeps `check` as it was (a `check` step still replays) and adds waiting and the structured failure.
+
+**Why not more.** Each kind reuses a reader that has a decision of its own; a new reader would have its own false positives. `no-pii-leak` from the plan needs a log and request reader for secrets that no item built; it is not here.
+
+**Limits.** `net` is proven on an Android emulator's web page (see the evidence in `progress.md`) and not on iOS, where there was no request log yet (D391 for iOS). A `value` of a password field is refused, as `check` refuses it.
+
+## D381. A condition that can come true waits; one that says nothing is wrong is read once (2026-12-02)
+
+**Found.** An assertion that reads the screen the instant it is called is flaky by construction: a tap that opens a screen answers before the screen's data arrives.
+
+**Choice.** `text`, `value`, `screen` and `net seen` read again every 200 ms until they hold or 5 s have passed (`--timeout` milliseconds, `0` reads once), and a failure says `(waited 5.0 s)`. `no-text`, `audit`, `net clean` and `pixels` read once, after the screen has settled by the settle `snapshot` uses. Waiting for an absence would pass the moment a late error had not yet appeared, and waiting for a clean audit would hide the finding that flickers; the screen settling first is what a late arrival is given.
+
+**Limits.** The wait is the saved step's `timeout_ms` when it was given, else 5 s; a slower loader needs a longer one.
+
+## D382. A baseline picture says what it was taken on, and what moves is left out (2026-12-02)
+
+**Found.** A baseline from one device size, theme or system will never match another, and `3 regions changed` would send the reader to the app.
+
+**Choice.** `assert pixels FILE --update` writes the picture and `FILE.json` with its size, whether it looks light or dark (the mean brightness below the status bar) and the system. A run on another size, theme or major system fails with `baseline was 1080x2424 light on Android 17, this device is 1170x2532 dark on iOS 27; keep one for this device with --update`. A part of the screen that differs between three pictures a quarter of a second apart (a cursor, a clock below the bar, a looping animation) is left out of the comparison, and the status bar is. `--update` is refused when `CI` is set unless `PHONEDRIVER_BASELINE_UPDATE=1`. A baseline named by a saved step is looked for beside the steps file; an absolute path or one with `..` is refused.
+
+**Limits.** On the iOS Simulator the status bar's end is not reported (its reply has no `status_bar`), and a clock that turns over a minute between two replays differs: the first count there passed 9 of 10 and the failure was the clock at 48,24, 56x16. So where the bar is unknown, `pixels` without `--region` is refused with that reason (D392 for the Simulator). A theme is judged from the picture, not read from the device. An animation slower than the 0.5 s window, or one that happens to be in the same state in all three pictures, is not left out.
+
+## D383. A failed assertion exits 6 and says what it found as data (2026-12-02)
+
+**Choice.** `AssertFailed` is error -32032, `assert_failed`, with `data {kind, expected, actual, waited_ms, detail}` (and `step` in a replay). The CLI exits 6: a test that failed, apart from 1 (could not run for another reason), 3, 4 and 5. With `--json` a failure prints `{"ok":false,"assertions":[{kind, expected, actual, waited_ms, step, error}]}` on stdout. `replay` stops at the first failed assertion; `--keep-going` goes on past failed assertions (and a failed `check --equals`) and answers with all of them, exit 6, `data.assertions`. A step that is not an assertion that fails still stops the run.
+
+## D384. `assert` over MCP is a `batch` step with no tool of its own (2026-12-02)
+
+**Choice.** The tool list is capped by what a model rereads every turn (`crates/cli/tests/mcp.rs`), so `assert` is a step of `batch` as `check` is (D113). `pixels` is not a step of a batch: it reads a file of the person's machine.
+
+## D385. `replay --heal` finds a renamed control by its place, and refuses what a person would not call the same control (2026-12-02)
+
+**Found.** A saved tap names a label and an id. A release that renames the label and the id ends the replay with `no element matches "b7"`, though the control is where it was.
+
+**Choice.** A tap or swipe is saved with `near`: the control's kind, its place among the controls that share its parent, the labels either side, and the labels of all of them (up to 60, D388). With `--heal`, a step whose target is not on the screen is looked for by that: the one control of the same kind in the same place with the same neighbours. The step's line says what it did and why (`"b7" is gone; the button now called "Seven" (id q7) sits between "b6" and "b8", where it was`), and the file is changed only by `--write`, after every step passed. It refuses: a name that is on the screen as another kind of control; two controls answering to the name, or two that fit the place; none that fits; a control in the place whose label the saved screen had elsewhere (D388); and a step, or a control in its place, that the approval guard asks about. The check for the last is the guard's own `classify`.
+
+**Rejected.** Healing by position alone: it taps whatever moved in. A fuzzy match on the label: `Seven` is not near `b7`.
+
+**Limits.** A list longer than 60 keeps no row, so heal there has the two neighbours only. A step saved before this has no `near` and is not healed. Two rows that repeat one label refuse. Proven on an Android emulator; on a Simulator or an iPhone `--heal` is refused with the reason, because the place is read from the Android tree and nothing here ran it on iOS (D390 for the Simulator).
+
+## D386. Heal is counted against the testbed's own log, on ten changes of one release (2026-12-02)
+
+**Choice.** The testbed's Taps tab takes `--es mutate MODE` on its launch intent and changes the grid as a release might: `rename`, `newid`, `renameid`, `reorder`, `swap`, `renameid_moved`, `role` (the button is a switch), `remove`, `twin` (another control is called `b7`), `pay` (it is now "Pay now"), and `onechar` for the screens check (D510). `b7` logs its taps as `b7` whatever it is called, so a tap on any other control is a wrong tap in the log. The count is each mode with and without `--heal`: the ones a person would call the same control must tap it, the rest must refuse, and the log must show no tap on another control.
+
+## D387. `bisect` replays a saved run on builds, oldest first, and names the first that fails it (2026-12-02)
+
+**Choice.** `bisect run.steps a.apk b.apk c.apk` checks that the first build passes and the last fails, then halves: each probe installs the build and replays the run with `--any-build`. `--build 'COMMAND {rev}' --revs good..bad` builds each from git: the command's last line is the file it built. A revision is checked against a short list of characters before it reaches a shell. A Simulator `.app` folder is refused: it is not proven (D390). Replies name the first failing build, the passing one before it, the step and its error, and list every probe; `--json` gives the same as an object.
+
+A build whose app crashes during the replay fails it, as `dev` counts a crash: a crash after the last step would otherwise pass.
+
+**Limits.** A run that fails for a reason that depends on the day (a clock, a server) finds a wrong build; the first build must pass and the last must fail, and it says so when they do not. It tries about log2 of the builds and no fewer, each one an install.
+
+## D388. Heal keeps the labels of the whole row, to tell a control swapped into the place from the one renamed (2026-12-02)
+
+**Found.** The first count on the emulator (10 changes of the testbed, each with and without `--heal`, the testbed's log counting the taps) tapped `b20` where the run said `b7`, once of ten: the testbed renamed `b7` and moved it, and the control `b20` stood in its old place, between `b6` and `b8`. The place, the kind and both neighbours fit, so D385's rule as first built took it. Without `--heal` the same change was refused.
+
+**Choice.** A step also saves the labels of all the controls that share its parent (up to 60). A control in the place whose label was among them, elsewhere, is another control that moved in, and heal refuses with that reason. A renamed control has a label the saved screen did not.
+
+**Rejected.** Two neighbours each side: `b20` fits those too.
+
+## D389. A video stream that ended before its first frame is gone, not late (2026-12-02)
+
+**Found.** `assert pixels` replays on the API 37 emulator under four busy loops on the guest failed 9 of 10 with `timed out after 2000 ms waiting for the first video frame`, and every screenshot after the first failure said the same until `release`. The agent had dropped the new connection's video (`video stream for a lane that is not open or has one, dropping`; why, and the fix on the device, are D561). On the host the dropped stream had ended, but `screenshot` waited for a first frame before it asked whether the stream had ended, so it answered "late" every time and the daemon never reconnected.
+
+**Choice.** A stream that has ended is `DeviceGone` whether or not it ever gave a frame, so the daemon reconnects; an open stream with no frame yet is still a timeout. This stays beside D561 because the agent still drops a new video when the older one has not let go in time.
+
+**Evidence.** `barrier_tests::a_stream_that_ended_before_its_first_frame_is_gone_not_late` failed with `Timeout` before and passes. On emulator-5566 with the agent from before D561 and this change, a reconnect loop's screenshots say `device android:emulator-5566 disconnected` where they said late.
+
+## D480. `phonedriver boot` starts an emulator with a camera that reads a picture file (2026-12-02)
+
+**Found.** Probe P11b (`docs/spikes/camera-sensors.md`): of three ways to put a picture in front of an emulator's camera headlessly, only `-camera-back imagefile:<png>` works. Overwriting the file is seen the next time an app opens the camera. The default camera cannot be changed after the emulator started, and the console's `virtualscene-image` answers `OK` for a file that does not exist.
+
+**Choice.** `boot` starts every emulator with `-camera-back imagefile:<home>/camera/<serial>.png`, seeded with a white frame, and when the guest has booted writes the guest's `boot_id` beside it as `<serial>.boot`. `camera show` and `camera clear` write the file only when that marker is there and the guest's `/proc/sys/kernel/random/boot_id` is the same. An emulator started any other way (Android Studio, `emulator` by hand) or restarted since is refused with the reason and `phonedriver boot <avd name>`. The check is the guest's id, so a file left from an earlier emulator on the same port is never believed.
+
+**Evidence.** `camera::an_emulator_boot_did_not_start_or_that_restarted_since_is_refused_with_what_to_do` and four more in `tests/camera.rs`. Live on an API 37 emulator started by `phonedriver boot`: `camera show qr:...` then the testbed's `scan` screen read the text 10 of 10 from the app's own log.
+
+**Limits.** An emulator on another machine than the daemon has no marker here and is refused. A running emulator cannot be given the camera after the fact. The camera is the back one; the AVD's front camera is none.
+
+## D481. The frame is a white 1280 by 960 canvas; a picture is fitted upright inside its left 540 px (2026-12-02)
+
+**Found.** The testbed's scanner saves the third frame it reads (`files/scan-frame.png`), so what an app gets was read, not guessed. With a 16:9 stream (1280x720, the largest size the emulator lists up to 1280 wide) the app's frame is the canvas turned a quarter to the left and shows only the left 540 px of the canvas, whole from top to bottom (a QR code in a box at x=180 to 540 was whole, one at x=240 to 620 was cut and not read; a 4:3 stream shows the whole canvas). A first version turned a portrait screenshot a quarter to the left on the file, which gave an app a picture turned half a turn and cut: a QR screen's screenshot was read 0 of 5.
+
+**Choice.** A QR code is drawn at the P11b geometry (a box of 360 px at x=180, y=300, a quiet zone of four modules, at least 3 px a module, so a text that needs a finer code is refused with its size). Any other PNG (a file, or a screenshot) is fitted whole and upright, centered in the band x 0 to 540, on the white canvas; the app's frame is then the picture turned a quarter to the left, as a sensor's frames are and as an app expects when it turns them to show a portrait preview. A JPEG or anything not a PNG is refused with the `sips` line that converts it.
+
+**Evidence.** `camera::tests` (the code stays inside its box, grey and see-through PNGs are read, a portrait picture lands upright inside the band). Live, API 37 emulator, the testbed's own log: a screenshot of the testbed's QR screen fed with `camera show --from` and opened in the `scan` screen was read 10 of 10 with the exact text; `qr:` text 10 of 10.
+
+**Limits.** A picture wider than 540 px is made smaller to fit the band, so a wide picture (a receipt photographed flat) is small in a 4:3 stream. Which way up an ordinary picture stands in the stock camera's viewfinder was not looked at (that app asked its first-run location question, and answering changes its settings); the saved frame shows the turn an app's buffer has.
+
+## D482. A scene shows one person's screen to another person's camera (2026-12-02)
+
+**Choice.** `camera show --from <device>` screenshots that device and feeds it. In a steps file the step is `{"as":"bob","method":"camera","params":{"from":"alice"}}`: `from` is a person of the scene, and a replay screenshots that person's device. `save --as` writes `from` as the person whose device the command named, and a step naming a device that is none of the scene's becomes a manual step. A name that is not in the scene is refused before anything runs.
+
+**Evidence.** `scene::tests::a_camera_step_that_shows_a_screen_names_the_person_on_it_and_one_that_cannot_is_manual`; the live run is in `progress.md`: the QR login scene (alice shows a code, bob's camera scans it, a fresh code each replay) read 5 of 5 across two emulators, the code in alice's log and in bob's `qr_scanned` log each time.
+
+## D483. `camera` and `location` are CLI and steps only (2026-12-02)
+
+**Choice.** The MCP tool list is at 7,404 of 7,410 characters (`crates/cli/tests/mcp.rs`), so no tool is added. An agent in a session runs the CLI or a saved scene; an agent that only has MCP has `shell "emu geo fix ..."` for a place on an emulator and nothing for the camera. A call carrying a picture or a QR text is traced as a length (`trace::sanitize`), never as the text.
+
+## D484. `PHONEDRIVER_EMULATOR_ARGS` adds flags to the emulator `boot` starts (2026-12-02)
+
+**Found.** `boot` started `emulator -avd <name> -port <port>` only, so a CI machine with no display could not use it (`-no-window`), and the win-pc emulators need `-memory` and `-sysdir`.
+
+**Choice.** The whitespace-separated words of `PHONEDRIVER_EMULATOR_ARGS` in the daemon's environment are put after the ones `boot` sets. Nothing else is configurable.
+
+## D485. `location` puts a device somewhere and walks it along a route (2026-12-02)
+
+**Choice.** `location 37.7749,-122.4194` sets a place; `location walk route.gpx|"lat,lon;lat,lon" [--speed m/s]` tells the device a place each second along the route at the speed (default 5 m/s), and every place of the route at the second the walker reaches it, so the route's places arrive in order; `location clear` lets the device find its own place. One reply shape on every platform: `ok location 10.01000,20.01000 · undo with `location clear``, and for a walk `walked 5 places, 393 m in 7 s at 50 m/s · now at ...`. A walk is at most 600 s (the refusal gives the speed that fits). The command ends when the walk does. Latitude is first; a pair that is off the map is refused and says so. A GPX file's track points, else route points, else waypoints, are read by the CLI, so the daemon never opens a file.
+
+**Evidence.** `sensor::tests` (core), `tests/location.rs` (the fake device is told each place in order, refusals tell nothing to the device).
+
+## D486. An Android device takes a place through test location providers, and says so only after reading it back (2026-12-02)
+
+**Found.** On the API 37 emulator, `cmd location providers add-test-provider gps` answers 0 and prints nothing whether or not it took, and the device kept its own place until `appops set com.android.shell android:mock_location allow` was run; a first version of this verb said `ok` and the app saw nothing (0 of 10). A real failure prints a Java exception, also with exit code 0. The P11/physical-android probe found the same grant needed on a phone, with `--uid 2000` too.
+
+**Choice.** The first place after a `clear` grants the mock-location permission to the shell package and its uid, adds and enables test providers `gps`, `network` and `fused`, sends the place, and reads it back from `dumpsys location` (`Location[gps lat,lon ... mock]`); a device that does not show it is refused with the reason. Later places of a walk send only the place, one shell call. `clear` removes the three providers and puts the permission back to `default` when it was `allow`.
+
+**Evidence.** Live on the API 37 emulator, the testbed's `map` screen: 10 places 10 of 10 in the app's own log; a 5 place walk of 393 m at 50 m/s showed all 5 places in order (12 fixes); `clear` left 0 test providers and the permission `default`; the location permission the test granted to the testbed was revoked.
+
+**Limits.** After `clear` the device keeps the last place as its last known one until it gets a new fix (the testbed's screen kept it). A physical phone: this route was probed by hand on the Honor X8 and is not run through phonedriver yet.
+
+## D487. The Simulator takes a place through `simctl location`; an iPhone does not (2026-12-02)
+
+**Choice.** On a Simulator `location` runs `simctl location <udid> set lat,lon` (a walk sets each place in turn, as on Android) and `clear` runs `simctl location <udid> clear`. An iPhone or iPad refuses: its place is set through Xcode's own tools, which phonedriver does not drive.
+
+**Evidence.** Live on an iPhone 17 Pro Simulator (iOS 26.5) on the Mac mini, the testbed's `map` screen (`-tab map`, Core Location, location permission granted with `simctl privacy` and reset afterwards): 10 places 10 of 10 in the app's own `putb.log`; a 5 place walk of 393 m at 50 m/s showed all 5 places in order (12 fixes); `clear` ran. The Simulator made for the count was deleted afterwards.
+
+**Limits.** A physical iPhone or iPad is refused and was not tried. On an Android phone the verb is not counted: proven on emulators only; the same commands on a phone are not counted.
+
+## D488. `network` puts an emulator on offline, 2g, 3g or lte, and reads the state back (2026-12-02)
+
+**Choice.** `network offline|2g|3g|lte` and `network clear` act on an Android emulator. `2g` is the console's `network speed edge` with `network delay edge`, `3g` is `umts` with `umts`, `lte` is `lte` with no delay; `offline` is airplane mode (`cmd connectivity airplane-mode enable`), because the console has no way to cut the network; `clear` is `speed full`, `delay none` and airplane mode off. Airplane mode is read back (`settings get global airplane_mode_on`) before the reply. `lossy` is refused on an emulator: its console cannot lose packets. A phone, a Simulator and an iPhone are refused with the reason (a phone's network is its own; a Simulator uses the Mac's network and phonedriver cannot slow it for one Simulator). `network` with no argument still prints the device's networks.
+
+**Reason.** One verb the person already has, so no new tool: an argument of `network`. The measured way to cut an emulator is airplane mode; the console route would leave Wi-Fi up.
+
+**Found.** On an API 37 emulator an app is kept off the local network, so a testbed that connects to the computer at 10.0.2.2 timed out 10 of 10 even with the network up, while `nc` from the shell reached it: the app needs the runtime permission `ACCESS_LOCAL_NETWORK` (the testbed declares it and the test grants it with `pm grant`, then revokes it).
+
+**Evidence.** Live on an API 37 emulator, the testbed's `reach` screen (a TCP connect to the computer's adb port, 3 s limit, logged as `{"ev":"reach","ok":..}`): baseline `up`; `network offline` made it fail 10 of 10; `network clear` made it succeed again 10 of 10; `2g`, `3g`, `lte` took (reply `ok network 2g ...`); `lossy` refused with the reason; after the run airplane mode read 0 and the permission was revoked.
+
+**Limits.** The speed profiles were not measured as throughput. A phone and `lossy` are not built.
+
+## D489. `posture` folds a foldable emulator through its hinge sensor and reads the device's state back (2026-12-02)
+
+**Choice.** `posture folded|half|open` sends `sensor set hinge-angle0 0|90|180` on the emulator console and waits until `cmd device_state print-state` says 0, 1 or 2. An emulator that is not a foldable (no `HALF_OPENED` state) is refused with the reason; a phone, the Simulator and an iPhone are refused. `posture open` is the undo. Closing a foldable sleeps and locks it, as on a real one: the next unlock shows the app on the outer display.
+
+**Evidence.** A foldable AVD (`pixel_fold` profile, API 37 image already in use, data on D:) run inside the sensors lock in place of the held emulator, which was restored with its own task afterwards. The testbed's `FoldActivity` (`dev.phonedriver.testbed://fold`, handles its own size change) logs the window's width in dp: folded 411 dp narrow 10 of 10, open 841 dp wide 10 of 10 (the first run read 9 of 10 because the script waited a fixed 2 s; with a wait for the event it was 10 of 10 twice), half `device_state` 1 10 of 10. `wm size` was 1080x2092 folded and 2208x1840 open.
+
+**Limits.** Foldable emulators only; no physical foldable was tried. The posture is not part of the saved scene's replay on a device that is not foldable (it is refused there).
+
+## D490. `listen` records what the device plays; a sound is heard only if it starts after the recorder opens (2026-12-02)
+
+**Choice.** `listen start`, make the sound, `listen stop`; or `listen 5` for five seconds from now (default 3, at most 30). The agent opens an `AudioRecord` on the remote submix and the reply is `heard 2.0 s · peak -41.2 dBFS · loudest 440 Hz · sound 0.0-2.0 s`, plus a timeline in tenths of a second as dB with `--json`; `--out heard.wav` keeps the recording (16 kHz, mono, 16-bit). The loudest frequency is the peak of an FFT of the loudest window. No speech is read (D9).
+
+**Found.** (1) scrcpy's reflection (`Workarounds.createAudioRecord`) fails on Android 17: `NoSuchFieldException: mChannelCount`. There the builder takes the agent's fake context (`AudioRecord.Builder.setContext`); older releases keep the reflection. (2) The device sends a sound to the remote submix when the sound starts: a tone already playing when `listen` began read as silence 1 of 1, and a tone started after read as the right frequency, so a call is `start`, the action, `stop`. (3) One device's calls run one at a time, so `listen 5` followed by an `open` that starts the sound waited for the listen to end: that is why `start` and `stop` exist. The level is after the device's media volume (-41 dBFS for a tone written at -9 dBFS).
+
+**Evidence.** Live on an API 37 emulator, the testbed's `tone` screen (`tab/tone?hz=N`, an `AudioTrack` for 6 s): 10 tones from 262 to 988 Hz, each started between `listen start` and `listen stop`, each reported within 2% of its frequency, 10 of 10 (the loudest-frequency answers were exact to the Hz); silence reported `silence`; the WAV of each was written.
+
+**Not built.** `say <file>` (feeding the microphone): a headless emulator (`-no-audio`) has no microphone to feed and no console command for one, so it is not offered. A phone: the probe read from the remote submix on a phone, the verb is not counted there. iOS: refused with the reason.
+
 ## D445. What an action cost the app is asked for with the `perf` order; the reply always carries the numbers, the line only when they matter (2026-12-02)
 
 **Question.** An agent that changes an app wants to know whether its taps made the screen hitch or grew its memory, and a screenshot driver cannot say. How does it ask, what does the reply hold, and what does it cost the call that did not ask?
@@ -6202,7 +6364,7 @@ If the screen after the tap shows the control in the other state, the reply poll
 
 ## D399. One error class per kind, with the server's own text (2026-12-02)
 
-**Choice.** `PhonedriverError` has `code`, `kind`, `reason`, `hint`, `screen` and `data`; each kind in `errors.json` is a subclass (`NotFound`, `Ambiguous`, ...). Its message is the text the server sent (reason, `hint:` line, `screen now` block), so a test runner's failure output reads as the CLI's. A result with no `_meta` that is an error, or a kind this SDK does not know, is the base class with `kind` `failed` or the name sent. `ServerError` is a binary that cannot be started, exits, or does not answer within `callTimeoutMs` (300 s). In Python `AssertionFailed` is also an `AssertionError`.
+**Choice.** `PhonedriverError` has `code`, `kind`, `reason`, `hint`, `screen` and `data`; each kind in `errors.json` is a subclass (`NotFound`, `Ambiguous`, ...). Its message is the text the server sent (reason, `hint:` line, `screen now` block), so a test runner's failure output reads as the CLI's. A result with no `_meta` that is an error, or a kind this SDK does not know, is the base class with `kind` `failed` or the name sent. `ServerError` is a binary that cannot be started, exits, or does not answer within `callTimeoutMs` (300 s). In Python `AssertFailed` (the `assert_failed` kind, D383) is also an `AssertionError`.
 
 ## D400. Secrets stay out of the SDKs (2026-12-02)
 
@@ -6220,7 +6382,7 @@ If the screen after the tap shows the control in the other state, the reply poll
 
 ## D403. `assert` is a stub until the command lands (2026-12-02)
 
-**Choice.** `assertText`, `assertNoText`, `assertValue`, `assertScreen`, `assertPixels`, `assertAudit`, `assertNetClean` and `assertNetSeen` (Python `assert_text` and so on) exist, take the arguments of the `assert` command's design (a kind, an expected value, `timeout`), and throw `NotBuilt`, whose hint says to use `check`. They reach the server as a step in `batch` like `check`, and a failure arrives as `AssertionFailed` (an `AssertionError` in Python) with `kind`, `expected`, `actual` and `waited_ms` in `data`, once the command is in this tree.
+**Choice.** `assertText`, `assertNoText`, `assertValue`, `assertScreen`, `assertPixels`, `assertAudit`, `assertNetClean` and `assertNetSeen` (Python `assert_text` and so on) exist, take the arguments of the `assert` command's design (a kind, an expected value, `timeout`), and throw `NotBuilt`, whose hint says to use `check`. They reach the server as a step in `batch` like `check`, and a failure arrives as `AssertFailed` (an `AssertionError` in Python) with `kind`, `expected`, `actual` and `waited_ms` in `data`, once the command is in this tree.
 
 ## D404. The packages are named and not published (2026-12-02)
 
@@ -6410,6 +6572,29 @@ If the screen after the tap shows the control in the other state, the reply poll
 **Limit.** A different screen of the same app is still told apart only by the label and the lines near it (D104). The CLI asks nobody and sends no `approved`.
 
 **Rejected.** Asking again instead of refusing (there is no button in the other app to ask about). Checking only where the guard finds a button (the scroll went out before any button was found).
+
+
+## D563. A Simulator is asked whether it has a locale before it is pinned (2026-12-02)
+
+**What was wrong.** `env set locale=zz` and `locale=xx-YY` on a Simulator answered `ok pinned`: `defaults` stores any string, and every run under it showed the fallback language while saying otherwise.
+
+**Choice.** `env set` asks the device about each value before it reads or writes any (`EnvStep::Check`). The Simulator reads the names in the table of contents of its runtime's own ICU data (`usr/share/icu/icudt*.dat`, 303 languages and 258 regions on iOS 26.5) and refuses by the part it lacks: ``locale=de-YY: this Simulator's iOS has no region `YY` ``. A language, a script and a region are judged apart, since iOS takes pairs that have no file of their own (German in the United States). Live: `zz`, `xx-YY` and `de-YY` refused with nothing pinned; `de-CH`, `en-IN`, `zh-Hans-CN`, `es-419` and `yue-HK` pinned and restored.
+
+**Limit.** A runtime whose file cannot be read refuses nothing. An Android emulator is not asked: it answers `Check` with yes. `matrix --locale zz` on a Simulator fails that run with the same words.
+
+**Rejected.** The UI languages of a system app (55 on this runtime, a small part of the locales it formats). A table in phonedriver (another list to fall behind Apple's).
+
+## D564. A refusal offers no value the device would then refuse (2026-12-02)
+
+`env set size=1080x1920` offered `size=1080x1920@420`, which a Simulator refuses. The message now gives the shape, `<width>x<height>@<density>`, and says only an Android emulator takes one; the messages for a bad `tz` or `animations` say the same of those keys; and the example pairs offered when a pair is malformed or missing are ones both an emulator and a Simulator take (a test writes each through the Simulator's own commands).
+
+## D565. A `log stream` in a Simulator is ended with SIGTERM (2026-12-02)
+
+**What was wrong.** After `launch --net`, `daemon stop` left the `log stream` running inside the Simulator (1 left after each of 3 cycles, 2 found at the end of a session). phonedriver killed `simctl spawn` with SIGKILL, which `simctl` cannot pass on; the program inside went on until it next had a line to write.
+
+**Choice.** The `simctl spawn` of a followed log, for `net` and for `wait log:`, is ended with SIGTERM when dropped, which `simctl` passes to the program inside. Of KILL, TERM, INT and HUP sent by hand, only KILL left the program running. After: 0 left in the Simulator after each of 3 `launch --net` and `daemon stop` cycles, after two watched launches in a row and after `release`.
+
+**Limit.** A daemon killed with `kill -9` runs no cleanup: its stream goes on until the app next logs.
 
 ## D405. A host is reached through `phonedriver daemon --stdio` over ssh, with no listener and no tunnel (2026-12-02)
 
@@ -6629,6 +6814,35 @@ See D477.
 
 **Limits.** `--chaos` refuses on the Simulator with its reason. A physical iPhone is not touched.
 
+
+## D491. A server that ends under a test says why (2026-12-02)
+
+**Found.** `secret_property::an_exposed_runs_secret_reaches_no_reply_error_or_file_and_plain_text_no_password_field` failed once in a whole run on win-pc under load: `the server ended` at `expose.rs:557`. That line was the end of the server's output, not the 60 s wait, which panicked with another message. The harness discarded the server's stderr and never read its exit status, so the run says nothing more. One case panicked and no shrunk one did. win-pc's Application and System event logs hold no crash, no resource exhaustion and no Defender detection between 01:10 and 01:30 UTC.
+
+**Tried.** 45 minutes of the test alone, 4 copies at once, other builds running in 9 of 16 rounds: 64 runs of 32 cases, 0 failed.
+
+**Not found.** Two explanations are left and neither is shown: the process was ended from outside (a kill by image name is forbidden on win-pc and has happened before; `bench/experiments/webview-hang.sh` still runs `taskkill /F /IM phonedriver.exe`, and no run of it was found in that window), or it ended by itself and said why on the discarded stderr.
+
+**Choice.** The harness keeps the server's stderr. A closed output, a closed input or 60 s of silence panics with which, the method that waited, the exit status and the stderr. The server is unchanged: no failure of it was observed.
+
+**Evidence.** `expose::a_server_that_ends_under_a_test_is_reported_with_its_exit_and_what_it_said`: with stderr discarded it failed on `exit Ok(Ok(ExitStatus(ExitStatus(2)))), stderr: ` (empty); with it kept it passes.
+
+## D492. The network interruption of `replay --chaos` leaves a device in airplane mode alone (2026-12-02)
+
+**Found.** The merge of `network offline` (airplane mode, D488) with `replay --chaos` (D474): chaos's network command, run on an API 37 emulator while `network offline` held, left the device offline as it should, and after `network clear` Wi-Fi stayed off (`wifi_on` 1 before, 0 after, 5 of 5 rounds; `offline` then `clear` alone returns `wifi_on` to 1, 3 of 3). In airplane mode `wifi_on` reads 3; `svc wifi disable` there turns it into a plain "off", and chaos's restore, which turns Wi-Fi on again only for 1 or 2, did nothing.
+
+**Choice.** The command ends at once when `airplane_mode_on` is 1: there is no network to cut. Restoring from 3 with `svc wifi enable` was not taken: in airplane mode it would turn Wi-Fi on under a test that asked for no network.
+
+**Evidence.** `chaos::tests::a_device_in_airplane_mode_is_not_touched_by_the_network_interruption`, red without the line; the live count is in `progress.md`.
+
+## D493. The sensor verbs reach a farm host's device (2026-12-02)
+
+**Found.** On merging v0.2.0 03cbc789, `farm::every_command_either_reaches_a_hosts_device_or_says_to_run_it_on_the_host` (D557) failed with `camera`, `location`, `listen` and `posture` not listed.
+
+**Choice.** All four join `ACTOR_METHODS`, so a host's device takes them, and no file transfer is added: the CLI reads the picture and the GPX file and sends their contents, and `listen` returns the recording in the reply, which the CLI writes where `--out` says. `camera show` on a host's emulator that `phonedriver boot` did not start there refuses with the host's reason. `posture open` no longer offers `posture open` as its undo.
+
+**Evidence.** The farm test passes with the four listed, each answered by the host's daemon; red then green `sensors::opening_a_posture_offers_nothing_to_undo`.
+
 ## D510. Letters drawn a little heavier in one of two pictures are not a change in what the screen says (2026-12-02)
 
 **Found.** On GitHub's Linux runner the replay action's Android job stopped at step 1 with `its screen is not the one in screens/taps/01.png` in three runs of `main` (46766071529, 46796898182, 46810856859): 30 regions, 2.6% to 2.7% of the screen. The screen was not unsettled: the replay looks again until the screen has stayed the same for 3 s. In each pair every label differs, the same letters drawn a little heavier in one picture (why the renderer or the video encoder does that on the runner is not known). 152 to 153 cells passed the pixel threshold (4), the largest by 22.2 to 22.3 and none by more than 30. Tesseract then read the two pictures differently in one or two of the 30 regions (`b5` as `bS`; in the Ubuntu on win-pc, 4.1.1, also `b0` dropped), and a text change in a changed region stops a replay. Another character put in the place of `b5` in the kept picture changes a cell by 43 to 58.
@@ -6674,7 +6888,7 @@ See D477.
 
 **Evidence.** `daemon::session::tests::over_thousands_of_random_returns_every_line_a_short_reply_leaves_out_is_the_line_a_full_screen_prints` walks 200 sessions of 60 screens, applies each reply to what an agent holds and compares it with the full render, and passes with more than 1,000 `screen from` replies. Live on the iOS Simulator (iPhone 17, iOS 26.5), a loop of 28 calls over the testbed's Taps, List and Text tabs: every `screen from` reply (15) was compared with a `snapshot` taken straight after, 350 lines, 0 differed; 10 of 10 taps on refs taken only from the replies hit the control the testbed's log named. The same loop on an Android emulator (API 37, win-pc): 15 `screen from` replies, 315 lines compared, 0 differed, 10 of 10 ref taps hit.
 
-**Limits.** A list's row count and an element's position in a collection are not compared by any diff, so a short reply does not mention a change in them either.
+**Limits.** An element's position in a collection is not compared by any diff, so a short reply does not mention a change in it either (a list's row count is, since D571).
 
 ## D548. What the screen memory saves, measured (2026-12-02)
 
@@ -6693,6 +6907,56 @@ See D477.
 **Choice.** Nothing new retries inside the daemon. The plan's `under-keyboard` is already a reflex: a tap on an element under the keyboard hides it, finds the element again and replies `hid the keyboard, then tapped …`. The other two candidates fall short of the bar, so their hints stay hints. The script is the gate for any future promotion.
 
 **Limits.** The traces are mostly test and bug-hunt sessions on the farm; 64 files came from MCP clients. A person's own traces were never read. The count of error-recovery turns before and after is the same, since nothing new retries.
+
+
+## D570. `AutomationEnabled` is false while simio reads a Simulator and true while the runner does (2026-12-02)
+
+**Observed** (iPhone 17 Simulator, iOS 26.5, the testbed's List tab, a SwiftUI `List`). A tap on `Row 1` at y 175 starts the runner, which is asked whether a banner covers the point (D48, D156). The next reply listed every row again as `text` under a new ref: 9 of 23 labelled lines kept role and ref, and the reply was 517 characters where the same tap now answers in 209. Anything else that starts the runner, such as `type`, did the same. The two captured trees differ in one node: the `CollectionView` is gone and its rows hang under the application, so the roles are ours working on a tree Apple's translator changed. XCTest writes `AutomationEnabled` true in `com.apple.Accessibility` as it attaches; written false again, the list was back on the next read, with no notification posted, and stayed through the runner's banner checks and typing. With it false, XCTest's own tree of Settings' General page listed the rows twice (22 lines with a `group` of copies and `About` two times, against 13 and one).
+
+**Choice.** The value follows the reader. A runner started while simio reads has it written false after its start; when the reads go to the runner, for any reason, it is written true, and so it is when a Simulator reads through the runner from the start. The write is serialized with a starting runner. D312's second trigger, a runner already running, is gone: its reason was this missing list.
+
+**Cost.** One `simctl spawn … defaults write` took 0.22 s on the Mac mini. A session pays it once when the runner starts and once when its reads move to the runner.
+
+**Evidence.** On the testbed: 24 of 24 labelled lines kept role and ref across the tap that starts the runner (before: 9 of 23) and again after typing on another tab and coming back; a tap by `Row 2`'s first ref was logged as row 2. Settings' General page read by the runner: 13 lines, `About` once. D312's case with the runner already up: `tap "Vafofe"` (row 30 of the words list) answered `scrolled down 2 times, then tapped` 3 of 3, each logged by the testbed as row 30. Settings' root (14 of 14) and General (11 of 11) kept role and ref across a visit in the build before too: the Settings pages tried did not show the fault, only the SwiftUI list did. Unit: `device::tests::automation_is_written_in_the_simulator_s_accessibility_preferences`, `only_a_runner_beside_simio_s_reads_has_automation_turned_off`.
+
+**Rejected.** Writing it false once and leaving it (the doubled rows). Not starting the runner for the banner check: the translator's tree does not hold SpringBoard's banner (D156), and typing starts the runner anyway. Remembering a list the translator stopped giving: that would print a tree the device did not report.
+
+**Limits.** iOS 26.5 Simulator only; an iPhone or iPad is read through the runner and its preferences are not written. A runner left running by a daemon that died left the value true; D573 writes it at connect.
+
+
+## D571. A diff says when a list's row count changed (2026-12-02)
+
+**Observed.** A list's line prints its size (`list 12 rows`), and no diff compared it. A list that grew below the fold answered `no change`, and `screen from 3 calls ago is back, unchanged` could be said of a screen whose list had another length.
+
+**Choice.** The size the line prints is a compared field (`Field::Rows`): `~ @e1 list 12 rows → 13 rows`, or the whole line when something else about the list changed too. It counts as a difference everywhere a diff does, so a screen that is back with a longer list answers `except:` and names it.
+
+**Evidence.** `diff::tests::a_list_that_grew_or_shrank_says_how_many_rows_it_has_now` and `a_screen_that_is_back_with_a_longer_list_is_not_unchanged`.
+
+**Limits.** Only what the line prints is compared: a list the platform gives no collection information (an iOS list, whose pages are in its label and compared as such) has no size, and a size that disappears reads `→ (none)`. An element's position within a collection is still not compared.
+
+## D572. `launch --jump` starts one of an Android app's shortcuts, read from the device each time (2026-12-02)
+
+**Observed** (API 37 emulator). Shell holds `ACCESS_SHORTCUTS`, and a `LauncherApps` built over scrcpy's shell context lists any app's manifest and dynamic shortcuts and starts one. A start sent while the publishing app showed no activity opened nothing and raised no error (`Background activity launch blocked`); asking for `MODE_BACKGROUND_ACTIVITY_START_ALLOWED` did not change that. A cold Calendar was not yet visible when the wait for the app's first screen gave up on the app being left, and the start was dropped. Phone's `New contact` opens the Contacts app's editor, and the launch's wait for Phone to come back answered `Phone is not in front after 15 s … it is still starting, or it quit at start`.
+
+**Choice.** `launch <app>` on the command line ends with `jumps:` and up to five labels in a launcher's order (manifest shortcuts first, then by rank), and how many more. `launch <app> --jump "<name>"` matches a short label, else a long one, as screen text is matched. The app is opened first unless it is in front, and the start is sent once it is. When another app is in front after the start, the launch does not wait for the first app: the reply says `, and <package> is in front`; a crash or an alert is reported as for any launch. Nothing is stored, so a list cannot go stale. A name that is missing or shared, a disabled shortcut and a label the approval guard knows for paying, deleting or deleting an account are refused before anything is stopped or started. iOS refuses `--jump`: no interface lists or starts another app's shortcuts from a computer. The MCP server gets no argument: `tools/list` is at its budget, and the line is not added to its `launch` replies.
+
+**Evidence** (API 37 emulator; calls and reply characters, jump against the menu path to the same screen). Clock `New alarm` from the Timers tab: 1 call and 669 characters against 3 (`launch --restart`, `tap Alarms`, `tap "Add alarm"`) and 1,483; both end on the `Select time` dialog under the same refs. Phone `New contact`: 1 and 678 against 3 (`launch`, `tap "View contacts"`, `tap "Create contact"`) and 1,568; both end on `Create contact`. Settings `wi-fi`: 1 and 686 against 3 (`launch`, `tap "Network & internet"`, `tap "Internet"`) and 1,869; both end on `Internet`. Nothing was saved in any editor. Units: `daemon::jumps` (9 tests).
+
+**Rejected.** Parsing `dumpsys shortcut` and starting the intent with `am start`: the dump omits the extras a shortcut's intent needs. Pressing the launcher icon and reading its popup: several calls, and it depends on the launcher. Sending the start without opening the app (dropped, observed). A `jump` argument on the MCP `app` tool: characters in every turn for a call agents have not asked for.
+
+**Limits.** Emulator only; no physical phone. A shortcut does what its app wrote: on the same emulator Calendar's `New event` showed the month view (the guest has no account), and the reply listed what was there. The guard rule reads labels only, so a shortcut with an innocent name that sends or deletes is not caught. Pinned shortcuts the person added to a home screen are not listed. A jump costs a cold start and then the shortcut's own screen; no time saving is claimed (the emulator's load rose past 5 during the sitting).
+
+## D573. A connecting Simulator writes `AutomationEnabled` false before its first read (2026-12-02)
+
+**Observed** (iPhone 17 Simulator, iOS 26.5, the testbed's List tab). A daemon reading through the runner was killed with `kill -9`: the runner stayed and the preference read 1. The next daemon read with simio and listed all 14 rows on screen as `text`, with no list, because D570 wrote the value only when a runner started or the reads moved.
+
+**Choice.** Connecting a Simulator writes it false, beside the start of simio and of the frame stream, so it is written before anything is read. A Simulator that reads through the runner from the start writes it true after the runner starts, as before. Nothing depends on how the last daemon ended.
+
+**Evidence.** `e2e_ios::rows_keep_their_role_and_ref_after_a_daemon_was_killed_while_its_runner_read` kills a daemon that reads through the runner, checks the preference is 1, and reads with a new daemon: the rows are a list's, `Row 1` tapped by its ref is logged by the testbed, the tap starts the runner beside simio, and every row keeps its ref and role. Before the change it failed with the rows as `text`; after it passed 3 of 3.
+
+**Rejected.** Writing it before every simio read: each write is a `simctl spawn`, 0.22 s on every read. Writing it when a daemon stops: a killed daemon runs no stop, which is the case at hand.
+
+**Limits.** iOS 26.5 Simulator only. Something else that attaches XCTest while a daemon holds the Simulator (a person's own UI tests, or a second daemon with another `PHONEDRIVER_HOME`) still sets the value true until this daemon next starts a runner or connects again.
 
 ## D561. A newer video connection takes its lane too (2026-12-02)
 
@@ -6740,6 +7004,122 @@ Under load (4 busy loops on the guest, `nproc` 4, guest load 9 to 12 at the end 
 **Measured** on emulators: settle p50 on API 37 went from 667 to 535 ms (20 %, against a 30 % gate), and on API 26 it went from 483 to 531 ms (10 % slower). Some flows were slower on both. A looping animation still ran to the 5 s limit in 1 of 20 taps on API 26 and in 3 of 3 under load on API 37, which the shipped settle never does. Under a scroll the agent used 15.9 to 25.5 % of a core, against 3.3 to 3.7 %. What held: 0 early settles in 199 replies and the `Load` skeleton 20 of 20, but the shipped settle also had 0 early settles in its 79 counted actions.
 
 **Choice.** The shipped settle stays. The work is kept on the local branch `v5/settle` (82277c8b, decisions D431 to D438 there). Any retry starts from computing the changed area on the device and fixing the looping-animation timeout, before a new speed count.
+
+
+## D587. A text's contrast is measured from pixels in one place, and a layout check reports only under 3:1 (2026-12-02)
+
+**Choice.** `phonedriver_core::contrast`: given a screenshot's pixels and a box (a text's frame, or the box a text reader found), `measure` answers the background, the one colour that fills at least 40% of the box, and the ratio the strongest ink reaches against it (the 0.5% of the box's pixels with the most contrast, at least 12), so margins and the soft edges of letters do not lower it. A box with no one background (a photo, a gradient) or nothing drawn measures nothing. `passes_aa` is WCAG AA's 4.5:1, or 3:1 for large text, and `readable_grey` the grey nearest the background that reaches 4.5:1. It knows no device, so two pictures can be compared with it.
+
+**In `snapshot --layout`**, WCAG AA asks 4.5:1 of small text and 3:1 of large, and a text's size and weight cannot be read for certain from a screen, so only text under 3:1, which fails at every size, is a finding, measured in the boxes the text reader found inside the element. Disabled controls (WCAG exempts them) and password fields are not read. The fix names the readable grey.
+
+**Limits.** A failure between 3:1 and 4.5:1 is not reported; iOS's own secondary labels are about 3.4:1. Text the reader cannot read at all is not measured. A few strong pixels of an icon or a border inside the box raise what it measures.
+
+
+## D566. Keys are sent only into the app they were meant for (iPhone and Simulator, 2026-12-02)
+
+**Observed** on an iPhone 17 Simulator (iOS 26.5). A testbed field held 300 characters; `type <text> --into` it, and Contacts' new-contact form brought to the front 2.5 s later (2 of 2): the backspaces still queued erased Contacts' first name, the text landed there, and the reply was `ok typed … verified`. D362 asks for the front app before a touch; keys name no point and were not asked about.
+
+**Choice.** Where the app in front is asked for (D357), it is asked for again before the erase of a `type`, before its text, before a second attempt, before its Enter, and before a `press` of a keyboard key. A different app, confirmed by a tree, ends the call: `another app took the screen (Contacts); nothing more was sent`. A reply read in another app than the keys were meant for is `NOT verified: <app> came to the front while this was typed`, whatever its fields hold, and a batch stops there; after `--submit`, whose Enter may open another app, the old verdicts stand. The Home Screen's own search opening Spotlight counts as the same typing: without that, `type --into Search` on the Home Screen was refused (seen live).
+
+**Limit.** The Simulator goes on naming the app it is leaving for a moment, so a switch that is under way as the keys go can take them: with Contacts launched 0.2 to 0.7 s into the command, some or all of the keys still reached it, and at 2.5 s none did. The reply says `NOT verified` and names the app. Nothing outside iOS can make a key's delivery depend on which app gets it. A physical iPhone was not tried. An Android device checks in its agent (D517) and is unchanged.
+
+**A long field, observed** (iOS 26.5). Backspaces are applied at about 20 a second: `clear` of a field with 400 characters replied `NOT verified: the field would not clear` at 12 s while the deleting went on to about 18 s, and text typed meanwhile was eaten.
+
+**So** more than 32 backspaces are a Command-A and one delete, with a bare Shift sent first. The first modified key after an app starts is still dropped at times: after `launch --restart`, `clear` of a long field left all but one character (3 of 3 at 400, 2 of 3 at 60) and a replace kept 59 of 60. So the daemon reads the field after a long erase, and when exactly one character went, in two reads, sends the erase once more for the rest. After: `clear` and replace 12 of 12 and a further 6 of 6 after a restart; a replace of a 300-character field replies in 1.4 s.
+
+## D567. A batch that goes on after the human's answer counts its steps as the call listed them (2026-12-02)
+
+**Observed** on an iPhone 17 Simulator over MCP with elicitation, `batch` and `tap` with `then`, `[Save card, Pay now, Save card]`, each 2 of 2. The payment was held and sent exactly as answered. But after `Allow` the reply numbered the steps from the held one (`ok 2 steps`, and with another app in front `step 1 of 2 failed`) and did not list the first tap, so an agent would take nothing as done and run the whole batch again. After a decline, a dismissal or a client that cannot ask, the reply said `nothing was tapped` though the step before the held one had been.
+
+**Choice.** The reply after an answer lists the steps that ran before the question and numbers all of them as the call gave them. An answer that does not allow the held step says `the step it held was not run`, then `Already done before it, so leave it out of another call:` and those steps (a held `set` lists the fields it had set, a saved run names its steps). `nothing was tapped` is said only when nothing was.
+
+## D390. `replay --heal` and `bisect` run on an iOS Simulator (2026-12-02)
+
+**Question.** D385 and D387 refused iOS because nothing had run them there. Does the same rule hold on a Simulator's tree, which is flat where Android's has rows?
+
+**Choice.** `--heal` runs on `sim:` devices with the Android rule unchanged and is refused on `ios:` devices. A flat tree makes one long row, under D388's 60 labels on the testbed's screen, so a control that moved into the place is still known by its label. `bisect` takes `.app` folders; a physical iPhone's install already refuses.
+
+**Rejected.** A rule of its own for iOS: the count gave Android's table with the rule as it was.
+
+**Evidence** (iOS 26.5 Simulator `pd-v2-ci`, iPhone 17; the testbed's new `-mutate` launch argument, the ten changes of D386, taps counted in the testbed's log). With `--heal`: `rename`, `newid`, `swap`, `reorder` and `renameid` tapped `b7` once each, `renameid_moved`, `role`, `remove`, `twin` and `pay` were refused, 0 taps on another control. Without it, `role` tapped the switch and `renameid` and the four others that refuse failed. `renameid --heal` five more times tapped `b7`; `--write` wrote the new target and the file then replayed without `--heal`. `bisect` on three `.app` builds whose second renames "Dark theme" named build 2 in 17 s; `--revs good..bad` over eight commits with a build command named the fifth in 27 s; a last build that passes and a first that fails were each refused with the step.
+
+**Limits.** No physical iPhone or iPad. A screen of more than 60 labels keeps no row, so on iOS that bound is reached sooner than on Android.
+
+## D391. On iOS a `net` assertion that heard nothing needs a watched app, and a launch under `net` stays under it (2026-12-02)
+
+**Question.** D420 hears an app only when it was started to be watched. What does `assert net clean` say of one that was not?
+
+**Choice.** With nothing heard since the last action and the app in front not watched, both `net` assertions are refused, naming `launch <app> --net`; nothing is checked. Two faults found on the way amend D421: `launch --restart --net` of a watched app restarted it plain, and now starts it watched; and a launch asked for under `net` is saved with it, because it is how the app was started, where D152 saves only the session's orders and `save --expect`. `save` now adds those to a step's own instead of replacing them.
+
+**Rejected.** Passing with `0 seen`: a saved run would report a clean network it never heard. Watching every launch on a Simulator: D421 keeps the diagnostics to those who ask.
+
+**Evidence** (`pd-v2-ci`, the testbed's `net` screen; its server's log agrees). An app started plain: both assertions refused. Watched: `net seen /api/orders` held, `net clean` held, then failed naming `POST .../api/address 422` and `GET .../api/missing 404` with exit 6, `net seen /api/nothing --timeout 2000` failed after 2.0 s, `net seen /api/sync` waited for the 3.2 s answer. Before the two fixes, a saved run passed 0 of 10 because its launch step had lost `net`, and with the order written in by hand 5 of 10 in strict alternation, each second run restarting the app unheard.
+
+## D392. A Simulator's status bar is read from what it draws by itself (2026-12-02)
+
+**Question.** D382 refused `pixels` without `--region` on a Simulator, whose tree names no status bar.
+
+**Choice.** Where the tree names none, `pixels` takes the top of the device's system bars (D283), waiting up to 600 ms because SpringBoard's bar is learned beside the first read of a session, and its default region ends above a system strip at the bottom: on an unchanged screen the home indicator differed from its baseline after a tap on 4 of 6 restarts. A device that names no top bar (an iPad Simulator) is still refused with the region to give.
+
+**Evidence** (`pd-v2-ci`). The first command of a fresh daemon, `assert pixels first.png --update`, was taken; a saved run of seven assertions with `pixels` and no region passed 10 of 10 as found and 10 of 10 with four busy loops added (mini load 15 to 61 from other work), and once more after the clock moved on two minutes; six broken variants each exited 6 naming what differed, the pixels one `144,203 (112x24)`.
+
+## D393. On a Simulator an app whose process ended during a tap has crashed, report or not (2026-12-02)
+
+**Question.** `bisect` counts a crash as a failed build. A Simulator's crash is read from the report macOS writes (D356), which can come seconds later or, past about 25 for one app, never (D505). What does a run whose last step crashes the app say?
+
+**Choice.** When a step leaves SpringBoard in front, was not a press of home, no report is there yet and the app that was in front is out of `launchctl list`, the reply holds `crashed:` with that said, and `why` still waits for the report as D504 does and puts the exception in its place. An app sent home keeps its process.
+
+**Rejected.** Waiting for the report: it took about 24 s when measured and may not come.
+
+**Evidence** (`pd-v2-ci`, a testbed build that crashes in the theme switch). Before: `bisect` over the good and the crashing build, the run's last step the crashing tap, said the last build passes. The process was out of `launchctl list` right after the reply 6 of 6 times, and listed after the same tap on the good build and after `press home`.
+
+**Limits.** An app that ends itself on a tap on purpose is read as a crash. No iPhone: there the process list is not asked.
+
+## D595. On a Simulator `routes` reads the app's Info.plist (2026-12-02)
+
+**Choice.** `routes <app>` on an iOS Simulator finds the app's bundle with `simctl get_app_container` and lists the schemes of `CFBundleURLTypes`, each as `scheme://*`, with the URL type's name where it has one. No entry points are listed: iOS has no exported components. Universal links are in the app's entitlements and a server file, and are not read.
+
+## D596. A link that is a scheme alone is fuzzed where the host goes (2026-12-02)
+
+**Observed.** An Info.plist declares a scheme and nothing under it, and the fuzzer put its inputs after a host, so such a link got none.
+
+**Choice.** A link with no host that answers any path is shown as `scheme://*`, and each input is sent as `scheme://<input>`. A hostless link that answers only some paths still gets no inputs.
+
+## D597. On a Simulator `storage` reads the app's data folder where it is (2026-12-02)
+
+**Choice.** The data folder `simctl get_app_container <udid> <bundle> data` names is a folder of this Mac, so nothing is copied: preferences from `Library/Preferences/*.plist`, every file with its size and time, and tables from files that begin with `SQLite format 3`. `Library/Caches`, `tmp`, `SystemData` and the container manager's own plist are left out, as Android's cache folders are. Masking is D455's.
+
+## D598. A Simulator's preferences are read through `defaults export` (2026-12-02)
+
+**Observed.** A value the app wrote with `UserDefaults` reached the plist file up to about 8 s later: reading the file missed the change in 8 of 10 rounds made one after another. `simctl spawn <udid> defaults export <data>/Library/Preferences/<domain> -` answered the current value in 6 of 6.
+
+**Choice.** Each preference domain with a file, and the domain named by the bundle id whether or not it has one yet, is read with that command, and its answer replaces what the file said.
+
+## D599. A Simulator's SQLite tables are read with the Mac's `sqlite3` (2026-12-02)
+
+**Choice.** `/usr/bin/sqlite3 -readonly` runs the same statements the Android side sends the device (D454), and one parser in `core::storage` reads both.
+
+## D600. An iPhone's `storage` and `routes` are refused with the reason (2026-12-02)
+
+**Choice.** An iPhone app's folder is reached only by copying it to this Mac, which D452 promises not to do, and its Info.plist is not read yet. Both answer `unsupported` and say which.
+
+## D601. An address the device cannot send is skipped and counted (2026-12-02)
+
+**Observed.** The iOS runner refuses an address with a bad percent escape (`url is not a valid URL`), and the fuzzer stopped at that input.
+
+**Choice.** A refusal from `open_url` is not a failure of the run: the input is counted as `unsent` and the next one is sent. Unsent inputs count toward D461's 300.
+
+## D602. A Simulator's crash is the report of that Simulator, dated by when the app crashed (2026-12-02)
+
+**Observed.** `~/Library/Logs/DiagnosticReports` holds the reports of every Simulator, and reports of the testbed from another one lay there; D356 matched the bundle id alone. macOS writes a report after the crash (23.9 s on this Mac), writes none past 25 for one app (`osanalyticshelper: Report of type '309' not saved because the limit of 25 logs has been reached`), and was seen the same day to touch an old report again, so a file's time does not date a crash.
+
+**Choice.** A report counts when its `procPath` lies under this Simulator's folder and its `captureTime` is inside the window asked for. This replaces D505's rule, the file's creation time: it also refused a report macOS wrote to again, but a report of an earlier crash written late was made inside the window all the same.
+
+## D603. The fuzzer waits for a Simulator's late report, and stops waiting after one that never comes (2026-12-02)
+
+**Choice.** `Device::crash_report_delay` is zero except on a Simulator, where it is 40 s, as D504 waits. When the app's process ended and no crash was named, the fuzzer looks again every 2 s up to that long, once for each link; nothing is sent meanwhile, so the report is the last input's. After one wait that ends with nothing the run waits no more.
+
+**Limits.** A later crash of a link already waited for may be reported unnamed. Past macOS's 25 reports no crash of that app is named until old reports are removed; the crash is still reported. `launch` still looks for 1 s (D356), so a report this late is named only by a later `why` or `bug` (D504).
 
 ## D615. A lane gets an Android user of its own only when asked: a clone profile named after the lane (2026-12-02)
 

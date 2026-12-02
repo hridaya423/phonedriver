@@ -50,7 +50,7 @@ Every result has `.text`, exactly what the CLI and MCP print.
 
 ## Refusals are typed
 
-A call that phonedriver refuses raises `PhonedriverError` (or the subclass for its kind: `NotFound`, `Ambiguous`, `StaleRef`, `OffScreen`, `Timeout`, `NotAsExpected`, `NeedsApproval`, `SecretField`, and the rest of the table in [docs/protocol.md](../../docs/protocol.md)). It carries `.code`, `.kind`, `.reason`, `.hint`, `.screen` and `.data`; `str(error)` is the server's own text. `AssertionFailed` is also an `AssertionError`, so pytest prints it as a failed assert.
+A call that phonedriver refuses raises `PhonedriverError` (or the subclass for its kind: `NotFound`, `Ambiguous`, `StaleRef`, `OffScreen`, `Timeout`, `NotAsExpected`, `NeedsApproval`, `SecretField`, and the rest of the table in [docs/protocol.md](../../docs/protocol.md)). It carries `.code`, `.kind`, `.reason`, `.hint`, `.screen` and `.data`; `str(error)` is the server's own text. `AssertFailed` is also an `AssertionError`, so pytest prints it as a failed assert.
 
 ```python
 try:

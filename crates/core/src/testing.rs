@@ -9,7 +9,7 @@ use tokio::sync::{broadcast, watch};
 use crate::device::{
     App, AppId, AppOp, Button, Capabilities, ClipboardOp, Device, DeviceEvent, DeviceInfo,
     FrameRef, Gesture, Image, Key, LogReply, LogRequest, Quality, Recorded, Result, ScreenState,
-    ShellReply, ShellRequest, TextInput, Touch, Url, WebPage,
+    ShellReply, ShellRequest, Shortcut, TextInput, Touch, Url, WebPage,
 };
 use crate::error::{Error, Op};
 use crate::files::Shelf;
@@ -34,10 +34,13 @@ pub enum Call {
     Relaunch(AppId),
     /// A launch made so that the app's requests are heard.
     LaunchWatched(AppId),
+    Shortcut(AppId, String),
     Grant(AppId, Vec<String>),
     Revoke(AppId, Vec<String>),
     Push(AppId, String),
     Setting(SettingOp),
+    Sensor(crate::sensor::SensorOp),
+    Listen(crate::audio::Listen),
     /// A file written to this path, with its size.
     FilePush(String, usize),
     FilePull(String),
@@ -109,6 +112,8 @@ pub struct FakeDevice {
     tree_reads: std::sync::atomic::AtomicUsize,
     app_lists: std::sync::atomic::AtomicUsize,
     apps: Mutex<Vec<App>>,
+    shortcuts: Mutex<Option<Vec<Shortcut>>>,
+    shortcut_opens: Mutex<Option<AppId>>,
     display: Mutex<Option<Size>>,
     zones: Mutex<Vec<Rect>>,
     zone_reads: std::sync::atomic::AtomicUsize,
@@ -133,7 +138,10 @@ pub struct FakeDevice {
     profiles: bool,
     profile: Mutex<Option<crate::device::Profile>>,
     on_open: Mutex<Option<OpenHook>>,
+    unopenable: Mutex<Option<String>>,
     log_windows: Mutex<Vec<std::time::Duration>>,
+    late_reports: Mutex<Option<(std::time::Duration, std::time::Duration)>>,
+    opened: Mutex<Option<tokio::time::Instant>>,
     watches: bool,
     watch_restarts: bool,
     watched: Mutex<Option<AppId>>,
@@ -170,6 +178,7 @@ pub struct FakeDevice {
     demo: Mutex<Option<FakeDemo>>,
     env: Mutex<Option<std::collections::BTreeMap<String, Option<String>>>>,
     env_ignores: Mutex<Vec<String>>,
+    env_refuses: Mutex<Vec<(String, String, String)>>,
     text_shows: Mutex<Option<(Duration, Duration)>>,
     follows: bool,
     installs: Mutex<Vec<AppId>>,
@@ -227,6 +236,8 @@ impl FakeDevice {
                 focused: true,
             }),
             apps: Mutex::new(Vec::new()),
+            shortcuts: Mutex::new(None),
+            shortcut_opens: Mutex::new(None),
             display: Mutex::new(None),
             zones: Mutex::new(Vec::new()),
             zone_reads: Default::default(),
@@ -251,7 +262,10 @@ impl FakeDevice {
             profiles: false,
             profile: Mutex::new(None),
             on_open: Mutex::new(None),
+            unopenable: Mutex::new(None),
             log_windows: Mutex::default(),
+            late_reports: Mutex::default(),
+            opened: Mutex::default(),
             watches: false,
             watch_restarts: true,
             watched: Mutex::new(None),
@@ -288,6 +302,7 @@ impl FakeDevice {
             demo: Mutex::new(None),
             env: Mutex::new(None),
             env_ignores: Mutex::new(Vec::new()),
+            env_refuses: Mutex::new(Vec::new()),
             text_shows: Mutex::new(None),
             follows: false,
             installs: Mutex::new(vec![AppId("com.example.installed".into())]),
@@ -315,6 +330,11 @@ impl FakeDevice {
         self.info.capabilities |= Capabilities::SCREENSHOT;
         *lock(&self.shot) = Some(image);
         self
+    }
+
+    /// The picture `screenshot()` returns from now on.
+    pub fn set_screenshot(&self, image: Image) {
+        *lock(&self.shot) = Some(image);
     }
 
     /// The next `screenshot()` calls fail with these errors, in order, before one succeeds.
@@ -529,6 +549,16 @@ impl FakeDevice {
         *lock(&self.hardware_serial) = Some(serial.into());
     }
 
+    /// What `shortcuts()` answers for every app; unset, the device is one that cannot list them.
+    pub fn set_shortcuts(&self, shortcuts: Vec<Shortcut>) {
+        *lock(&self.shortcuts) = Some(shortcuts);
+    }
+
+    /// A started shortcut brings `app` to the front, as Phone's "New contact" brings Contacts.
+    pub fn set_shortcut_opens(&self, app: AppId) {
+        *lock(&self.shortcut_opens) = Some(app);
+    }
+
     /// The launchable apps `apps()` reports, as `(id, name)`.
     pub fn install(&self, apps: &[(&str, &str)]) {
         *lock(&self.apps) = apps
@@ -602,6 +632,11 @@ impl FakeDevice {
     /// A write of `key` leaves the value as it was.
     pub fn env_ignores(&self, key: &str) {
         lock(&self.env_ignores).push(key.to_string());
+    }
+
+    /// The device does not have `value` for `key`, and says `why` when asked.
+    pub fn env_refuses(&self, key: &str, value: &str, why: &str) {
+        lock(&self.env_refuses).push((key.into(), value.into(), why.into()));
     }
 
     /// What the device holds for each key of its environment.
@@ -853,9 +888,20 @@ impl FakeDevice {
         *lock(&self.on_open) = Some(Box::new(f));
     }
 
+    /// A crash `on_open` answers is named by the log only `after` the address was opened, and
+    /// `crash_report_delay` answers `delay`.
+    pub fn write_crash_reports_late(&self, after: std::time::Duration, delay: std::time::Duration) {
+        *lock(&self.late_reports) = Some((after, delay));
+    }
+
     /// How far back each `logs` read asked, in order.
     pub fn log_windows(&self) -> Vec<std::time::Duration> {
         lock(&self.log_windows).clone()
+    }
+
+    /// An address that holds `part` is refused, as a device that cannot parse it refuses it.
+    pub fn refuse_opening(&self, part: &str) {
+        *lock(&self.unopenable) = Some(part.to_string());
     }
 
     pub fn queue_drain(&self, reading: crate::drain::Reading) {
@@ -1174,6 +1220,15 @@ impl Device for FakeDevice {
     async fn open_url(&self, url: &Url, app: Option<&AppId>) -> Result<Option<AppId>> {
         lock(&self.order).push("open");
         self.record(Call::OpenUrl(url.clone(), app.cloned()))?;
+        if lock(&self.unopenable)
+            .as_ref()
+            .is_some_and(|part| url.0.contains(part))
+        {
+            return Err(Error::Refused {
+                detail: format!("{} is not a valid URL", url.0),
+            });
+        }
+        *lock(&self.opened) = Some(tokio::time::Instant::now());
         if let Some(hook) = lock(&self.on_open).as_ref() {
             let crash = hook(&url.0);
             if let Some(app) = app
@@ -1232,6 +1287,21 @@ impl Device for FakeDevice {
         self.app_lists
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         Ok(lock(&self.apps).clone())
+    }
+
+    async fn shortcuts(&self, _app: &AppId) -> Result<Option<Vec<Shortcut>>> {
+        Ok(lock(&self.shortcuts).clone())
+    }
+
+    /// As Android 14 does, a start is dropped without an error while the shortcut's app is not in front.
+    async fn start_shortcut(&self, app: &AppId, id: &str) -> Result<()> {
+        if lock(&self.foreground).as_ref() != Some(app) {
+            return Ok(());
+        }
+        if let Some(opened) = lock(&self.shortcut_opens).clone() {
+            *lock(&self.foreground) = Some(opened);
+        }
+        self.record(Call::Shortcut(app.clone(), id.into()))
     }
 
     async fn launch(&self, app: &AppId, fresh: bool) -> Result<()> {
@@ -1368,6 +1438,19 @@ impl Device for FakeDevice {
                 reason: "this fake has no environment",
             });
         };
+        if let EnvStep::Check(values) = step {
+            let refused = lock(&self.env_refuses);
+            return match values.iter().find_map(|(k, v)| {
+                refused
+                    .iter()
+                    .find(|(key, value, _)| key == k && v.as_deref() == Some(value))
+            }) {
+                Some((_, _, why)) => Err(Error::Refused {
+                    detail: why.clone(),
+                }),
+                None => Ok(Vec::new()),
+            };
+        }
         lock(&self.calls).push(Call::Env(step.clone()));
         if let EnvStep::Put(values) = step {
             let ignored = lock(&self.env_ignores);
@@ -1379,7 +1462,9 @@ impl Device for FakeDevice {
         }
         let keys: Vec<String> = match step {
             EnvStep::Read(keys) => keys.clone(),
-            EnvStep::Put(values) => values.iter().map(|(k, _)| k.clone()).collect(),
+            EnvStep::Put(values) | EnvStep::Check(values) => {
+                values.iter().map(|(k, _)| k.clone()).collect()
+            }
         };
         Ok(keys
             .into_iter()
@@ -1429,8 +1514,12 @@ impl Device for FakeDevice {
         }))
     }
 
+    fn crash_report_delay(&self) -> std::time::Duration {
+        lock(&self.late_reports).map_or(std::time::Duration::ZERO, |(_, delay)| delay)
+    }
+
     async fn logs(&self, req: &LogRequest) -> Result<LogReply> {
-        let Some(reply) = lock(&self.logs).clone() else {
+        let Some(mut reply) = lock(&self.logs).clone() else {
             return Err(Error::Unsupported {
                 op: Op::Logs,
                 reason: "this fake has no logs",
@@ -1438,6 +1527,11 @@ impl Device for FakeDevice {
         };
         self.record(Call::Logs(req.app.clone(), req.crashes))?;
         lock(&self.log_windows).push(req.since);
+        if let (Some((after, _)), Some(opened)) = (*lock(&self.late_reports), *lock(&self.opened))
+            && opened.elapsed() < after
+        {
+            reply.crash = None;
+        }
         Ok(reply)
     }
 
@@ -1546,6 +1640,24 @@ impl Device for FakeDevice {
         Ok(crate::files::Listing {
             now: Self::FILES_NOW,
             files,
+        })
+    }
+
+    async fn sensor(&self, op: crate::sensor::SensorOp) -> Result<()> {
+        self.record(Call::Sensor(op))
+    }
+
+    async fn listen(&self, op: crate::audio::Listen) -> Result<Option<crate::audio::Heard>> {
+        self.record(Call::Listen(op))?;
+        Ok(match op {
+            crate::audio::Listen::Seconds(millis) => Some(crate::audio::tone(
+                440.0,
+                16000,
+                millis as f64 / 1000.0,
+                0.5,
+            )),
+            crate::audio::Listen::Start => None,
+            crate::audio::Listen::Stop => Some(crate::audio::tone(440.0, 16000, 1.0, 0.5)),
         })
     }
 

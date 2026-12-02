@@ -12,7 +12,7 @@ use phonedriver_core::calendar::CalendarNames;
 use phonedriver_core::device::{
     App, AppId, AppOp, Button, ClipboardOp, Device, DeviceEvent, DeviceInfo, FrameRef, Gesture,
     Image, Key, LogReply, LogRequest, Quality, Recorded, Result, ScreenState, ShellReply,
-    ShellRequest, TextInput, Url, VideoFeed, WebPage, lane_of,
+    ShellRequest, Shortcut, TextInput, Url, VideoFeed, WebPage, lane_of,
 };
 use phonedriver_core::error::{Error, StoppedOn};
 use phonedriver_core::files::{Listing, Shelf};
@@ -397,6 +397,13 @@ impl Device for Stoppable {
         self.gate()?;
         self.inner.launch(app, fresh).await
     }
+    async fn shortcuts(&self, app: &AppId) -> Result<Option<Vec<Shortcut>>> {
+        self.inner.shortcuts(app).await
+    }
+    async fn start_shortcut(&self, app: &AppId, id: &str) -> Result<()> {
+        self.gate()?;
+        self.inner.start_shortcut(app, id).await
+    }
     fn watches_launches(&self) -> bool {
         self.inner.watches_launches()
     }
@@ -446,6 +453,10 @@ impl Device for Stoppable {
     async fn record_stop(&self) -> Result<Option<Recorded>> {
         self.inner.record_stop().await
     }
+    fn crash_report_delay(&self) -> std::time::Duration {
+        self.inner.crash_report_delay()
+    }
+
     async fn logs(&self, req: &LogRequest) -> Result<LogReply> {
         self.inner.logs(req).await
     }
@@ -527,6 +538,17 @@ impl Device for Stoppable {
     async fn app_data_restore(&self, app: &AppId, from: &Path) -> Result<()> {
         self.gate()?;
         self.inner.app_data_restore(app, from).await
+    }
+    async fn sensor(&self, op: phonedriver_core::sensor::SensorOp) -> Result<()> {
+        self.gate()?;
+        self.inner.sensor(op).await
+    }
+    async fn listen(
+        &self,
+        op: phonedriver_core::audio::Listen,
+    ) -> Result<Option<phonedriver_core::audio::Heard>> {
+        self.gate()?;
+        self.inner.listen(op).await
     }
     async fn shell(&self, req: &ShellRequest) -> Result<ShellReply> {
         self.gate()?;

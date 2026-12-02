@@ -23,6 +23,7 @@ pub mod platform_tools;
 mod profile;
 mod react_native;
 mod routes;
+mod sensor;
 mod settings;
 mod shelves;
 mod storage;

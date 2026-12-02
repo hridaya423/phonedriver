@@ -3,6 +3,8 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+val generation = (project.findProperty("gen") ?: "1").toString()
+
 android {
     namespace = "dev.phonedriver.testbed"
     compileSdk = 37
@@ -13,6 +15,11 @@ android {
         targetSdk = 37
         versionCode = 1
         versionName = "1"
+        resValue("string", "gen", generation)
+    }
+
+    buildFeatures {
+        resValues = true
     }
 
     compileOptions {
@@ -22,6 +29,7 @@ android {
 }
 
 dependencies {
+    implementation("com.google.zxing:core:3.5.3")
     implementation("androidx.recyclerview:recyclerview:1.4.0")
     implementation("com.google.android.material:material:1.13.0")
     implementation("androidx.fragment:fragment:1.8.9")

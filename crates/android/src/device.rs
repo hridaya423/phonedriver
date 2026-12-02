@@ -5,8 +5,8 @@ use phonedriver_core::calendar::CalendarNames;
 use phonedriver_core::device::{
     App, AppId, AppOp, Button, Capabilities, ClipboardOp, Device, DeviceEvent, DeviceInfo,
     DisplayMode, FrameRef, Gesture, Image, ImageFormat, Key, LogReply, LogRequest, Profile,
-    Quality, Recorded, Result, ScreenState, ShellReply, ShellRequest, TextInput, Touch, Url,
-    WebPage,
+    Quality, Recorded, Result, ScreenState, ShellReply, ShellRequest, Shortcut, TextInput, Touch,
+    Url, WebPage,
 };
 use phonedriver_core::error::{Error, Op};
 use phonedriver_core::files::Shelf;
@@ -60,6 +60,7 @@ pub struct AndroidDevice {
     net: devtools::Follower,
     zones: crate::zones::Zones,
     late_key: std::sync::atomic::AtomicBool,
+    placed: std::sync::atomic::AtomicBool,
     aim: std::sync::Mutex<Option<(Vec<i32>, std::time::Instant)>>,
     lane: Option<String>,
     profile: std::sync::Mutex<Option<Profile>>,
@@ -133,6 +134,7 @@ impl AndroidDevice {
             video,
             zones: crate::zones::Zones::default(),
             late_key: std::sync::atomic::AtomicBool::new(false),
+            placed: std::sync::atomic::AtomicBool::new(false),
             aim: std::sync::Mutex::new(None),
             events,
             log,
@@ -232,6 +234,85 @@ impl AndroidDevice {
         console::snapshot_on(stream, token.as_deref(), verb, name)
             .await
             .map_err(console_failed)
+    }
+
+    /// Puts this emulator on `link`, or back to full speed (`None`), through the console's speed and delay and, for
+    /// `offline`, airplane mode (decision D488): the console has no way to cut the network.
+    async fn set_network(&self, link: Option<phonedriver_core::sensor::Link>) -> Result<()> {
+        use phonedriver_core::sensor::Link;
+        let (speed, delay, offline) = match link {
+            None => ("full", "none", false),
+            Some(Link::Offline) => ("full", "none", true),
+            Some(Link::G2) => ("edge", "edge", false),
+            Some(Link::G3) => ("umts", "umts", false),
+            Some(Link::Lte) => ("lte", "none", false),
+            Some(Link::Lossy) => {
+                return Err(Error::Refused {
+                    detail: "an emulator's console can slow and delay the network (2g, 3g, lte) and cut it (offline), but it cannot lose packets, so `lossy` is not offered".into(),
+                });
+            }
+        };
+        for command in [
+            format!("network speed {speed}"),
+            format!("network delay {delay}"),
+        ] {
+            let (stream, token) = self
+                .console(
+                    Op::Sensor,
+                    "a phone's network is its own: phonedriver can slow or cut only an emulator's. Use an emulator",
+                )
+                .await?;
+            console::command_on(stream, token.as_deref(), &command)
+                .await
+                .map_err(|detail| Error::Transport { detail })?;
+        }
+        crate::sensor::airplane(&self.adb, &self.serial, offline).await
+    }
+
+    /// Folds or opens a foldable emulator through its hinge sensor and waits until the device's own state (`cmd
+    /// device_state`: 0 closed, 1 half open, 2 open) says it took (decision D489).
+    async fn set_posture(&self, posture: phonedriver_core::sensor::Posture) -> Result<()> {
+        use phonedriver_core::sensor::Posture;
+        let (stream, token) = self
+            .console(
+                Op::Sensor,
+                "a phone's hinge is its own: phonedriver can fold only a foldable emulator. Use a foldable AVD",
+            )
+            .await?;
+        let states = self
+            .adb
+            .shell(&self.serial, "cmd device_state print-states")
+            .await?
+            .stdout_text();
+        if !states.contains("HALF_OPENED") {
+            return Err(Error::Unsupported {
+                op: Op::Sensor,
+                reason: "this emulator is not a foldable: it has no hinge. Start a foldable AVD (a `pixel_fold` profile)",
+            });
+        }
+        let command = format!("sensor set hinge-angle0 {}", posture.angle());
+        console::command_on(stream, token.as_deref(), &command)
+            .await
+            .map_err(|detail| Error::Transport { detail })?;
+        let want = match posture {
+            Posture::Folded => "0",
+            Posture::Half => "1",
+            Posture::Open => "2",
+        };
+        for _ in 0..20 {
+            let state = self
+                .adb
+                .shell(&self.serial, "cmd device_state print-state")
+                .await?
+                .stdout_text();
+            if state.trim() == want {
+                return Ok(());
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+        }
+        Err(Error::Transport {
+            detail: format!("the device did not report the posture {}", posture.name()),
+        })
     }
 
     /// Touches the emulator's fingerprint sensor through its console (decision D63).
@@ -502,27 +583,17 @@ impl Device for AndroidDevice {
 
     async fn screenshot(&self, _q: Quality) -> Result<Image> {
         let store = &self.video.store;
-        if store.latest().is_none() {
-            let mut rx = store.subscribe();
-            let first = tokio::time::timeout(FIRST_FRAME_WAIT, rx.wait_for(|f| f.seq > 0)).await;
-            if first.is_err() {
-                return Err(Error::Timeout {
-                    waited_ms: FIRST_FRAME_WAIT.as_millis() as u32,
-                    condition: "the first video frame".into(),
-                });
+        if let Err(e) = watchable(&self.video, &self.info.id, FIRST_FRAME_WAIT).await {
+            if matches!(e, Error::DeviceGone { .. }) {
+                // Observed on GitHub's Linux runner (2026-11-17, 2026-11-24): the stream ended while the keyboard
+                // came up, and nothing kept why. The agent prints the reason; the daemon's log is where it is read.
+                eprintln!(
+                    "the video stream of {} ended; the agent said: {}",
+                    self.info.id,
+                    video_lines(&self.log.recent()).join(" | ")
+                );
             }
-        }
-        if self.video.ended() {
-            // Observed on GitHub's Linux runner (2026-11-17, 2026-11-24): the stream ended while the keyboard
-            // came up, and nothing kept why. The agent prints the reason; the daemon's log is where it is read.
-            eprintln!(
-                "the video stream of {} ended; the agent said: {}",
-                self.info.id,
-                video_lines(&self.log.recent()).join(" | ")
-            );
-            return Err(Error::DeviceGone {
-                id: self.info.id.clone(),
-            });
+            return Err(e);
         }
         let barrier = self.video_caught_up(Op::Screenshot);
         let (width, height, bytes) = newest_png(store, barrier).await?;
@@ -723,6 +794,26 @@ impl Device for AndroidDevice {
         }
     }
 
+    async fn shortcuts(&self, app: &AppId) -> Result<Option<Vec<Shortcut>>> {
+        let reply = self
+            .simple(Op::Launch, json!({"op": "shortcuts", "package": app.0}))
+            .await?;
+        serde_json::from_value(reply["shortcuts"].clone())
+            .map(Some)
+            .map_err(|e| Error::Transport {
+                detail: format!("the agent's shortcuts did not parse: {e}"),
+            })
+    }
+
+    async fn start_shortcut(&self, app: &AppId, id: &str) -> Result<()> {
+        self.simple(
+            Op::Launch,
+            json!({"op": "start_shortcut", "package": app.0, "shortcut": id}),
+        )
+        .await?;
+        Ok(())
+    }
+
     async fn running(&self, app: &AppId) -> Result<Option<bool>> {
         package_name(app)?;
         if let Some(p) = self.profile() {
@@ -774,6 +865,7 @@ impl Device for AndroidDevice {
         };
         let refused = |detail: String| Error::Refused { detail };
         let keys = match step {
+            EnvStep::Check(_) => return Ok(Vec::new()),
             EnvStep::Read(keys) => keys.clone(),
             EnvStep::Put(values) => {
                 sh(crate::env::put_command(values).map_err(refused)?).await?;
@@ -1425,6 +1517,61 @@ impl Device for AndroidDevice {
         crate::appdata::restore(&self.adb, &self.serial, &app.0, from).await
     }
 
+    async fn sensor(&self, op: phonedriver_core::sensor::SensorOp) -> Result<()> {
+        use phonedriver_core::sensor::SensorOp;
+        match op {
+            SensorOp::Location(fix) => {
+                crate::sensor::set(&self.adb, &self.serial, &self.placed, fix).await
+            }
+            SensorOp::LocationClear => {
+                crate::sensor::clear(&self.adb, &self.serial, &self.placed).await
+            }
+            SensorOp::Network(link) => self.set_network(Some(link)).await,
+            SensorOp::NetworkClear => self.set_network(None).await,
+            SensorOp::Posture(posture) => self.set_posture(posture).await,
+        }
+    }
+
+    async fn listen(
+        &self,
+        op: phonedriver_core::audio::Listen,
+    ) -> Result<Option<phonedriver_core::audio::Heard>> {
+        use base64::Engine;
+        use phonedriver_core::audio::Listen;
+        let (request, wait) = match op {
+            Listen::Seconds(millis) => (
+                json!({"op": "audio_capture", "source": "output", "millis": millis, "rate": 16000}),
+                millis + 15_000,
+            ),
+            Listen::Start => (
+                json!({"op": "audio_start", "source": "output", "rate": 16000}),
+                15_000,
+            ),
+            Listen::Stop => (json!({"op": "audio_stop"}), 15_000),
+        };
+        let reply = self
+            .control
+            .request(Op::Sensor, request, std::time::Duration::from_millis(wait))
+            .await?;
+        if op == Listen::Start {
+            return Ok(None);
+        }
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(reply["pcm_b64"].as_str().unwrap_or_default())
+            .map_err(|e| Error::Transport {
+                detail: format!("the device's recording is not valid base64: {e}"),
+            })?;
+        Ok(Some(phonedriver_core::audio::Heard {
+            rate: reply["rate"].as_u64().unwrap_or(16000) as u32,
+            pcm: bytes
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|b| i16::from_le_bytes(*b))
+                .collect(),
+        }))
+    }
+
     async fn shell(&self, req: &ShellRequest) -> Result<ShellReply> {
         if let Some(command) = req.command.trim_start().strip_prefix("emu ") {
             console::check(command.trim(), phonedriver_core::device::host_shell())
@@ -1746,6 +1893,29 @@ async fn newest_png(
     }
 }
 
+/// Whether there is a picture to serve: the stream is open and has given a frame, waiting up to `limit` for the first.
+async fn watchable(video: &VideoStream, device: &str, limit: std::time::Duration) -> Result<()> {
+    if video.store.latest().is_none() {
+        let mut rx = video.store.subscribe();
+        let first = async {
+            tokio::select! {
+                _ = rx.wait_for(|f| f.seq > 0) => {}
+                () = video.finished() => {}
+            }
+        };
+        if tokio::time::timeout(limit, first).await.is_err() {
+            return Err(Error::Timeout {
+                waited_ms: limit.as_millis() as u32,
+                condition: "the first video frame".into(),
+            });
+        }
+    }
+    if video.ended() {
+        return Err(Error::DeviceGone { id: device.into() });
+    }
+    Ok(())
+}
+
 /// Asks the agent to write barrier `id` into the video stream and waits for it to arrive, so the frame a screenshot
 /// serves is the newest the agent has produced. Observed on API 26 through an adb tunnel: after the agent was
 /// killed (which is what a second daemon does), neither socket reported it for 5 to 21 s, the stream looked open,
@@ -1819,7 +1989,7 @@ mod barrier_tests {
     use serde_json::json;
     use tokio::io::{AsyncWriteExt, DuplexStream};
 
-    use super::{caught_up, newest_png};
+    use super::{caught_up, newest_png, watchable};
 
     const LIMIT: Duration = Duration::from_millis(300);
     /// A barrier reaches `passed` through the decoder's own thread, which tokio's paused clock does not wait for, and
@@ -1846,6 +2016,29 @@ mod barrier_tests {
         h.extend_from_slice(&64u32.to_be_bytes());
         h.extend_from_slice(&64u32.to_be_bytes());
         h
+    }
+
+    /// Observed on the API 37 emulator under four busy loops (2026-12-02): the agent dropped a new connection's video
+    /// stream, and every screenshot after it said the first frame was late, so the daemon never reconnected.
+    #[tokio::test]
+    async fn a_stream_that_ended_before_its_first_frame_is_gone_not_late() {
+        let (agent, video) = open_stream();
+        drop(agent);
+        video.finished().await;
+        let e = watchable(&video, "android:x", LIMIT).await.unwrap_err();
+        assert_eq!(
+            e,
+            Error::DeviceGone {
+                id: "android:x".into()
+            }
+        );
+    }
+
+    #[tokio::test]
+    async fn an_open_stream_with_no_frame_yet_is_late() {
+        let (_agent, video) = open_stream();
+        let e = watchable(&video, "android:x", LIMIT).await.unwrap_err();
+        assert!(matches!(e, Error::Timeout { .. }), "{e:?}");
     }
 
     #[tokio::test]

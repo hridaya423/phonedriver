@@ -332,6 +332,7 @@ impl Run {
                 restart: false,
                 path: None,
                 vars: Vec::new(),
+                jump: None,
             };
             Box::pin(execute_with(client, open, None, g)).await?;
         }
@@ -415,6 +416,9 @@ impl Run {
             vars: call.vars.clone(),
             any_build: call.any_build,
             until,
+            keep_going: false,
+            heal: false,
+            write: false,
             people: Vec::new(),
             profiles: Vec::new(),
             env: None,

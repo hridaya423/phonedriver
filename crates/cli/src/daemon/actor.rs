@@ -223,6 +223,8 @@ pub enum Call {
     Act(ActParams),
     Wait(WaitParams),
     Check(CheckParams),
+    Assert(crate::wire::AssertParams),
+    Heal(crate::wire::HealParams),
     Notifications(NotificationsParams),
     Files(crate::wire::FilesParams),
     Checkpoint(crate::wire::CheckpointParams),
@@ -238,7 +240,11 @@ pub enum Call {
     Shell(ShellParams),
     Setting(SettingParams),
     Logs(LogsParams),
-    Network,
+    Network(crate::wire::NetworkParams),
+    Posture(crate::wire::PostureParams),
+    Listen(crate::wire::ListenParams),
+    Camera(crate::wire::CameraParams),
+    Location(crate::wire::LocationParams),
     Perf,
     Storage(crate::wire::StorageParams),
     Drain(crate::wire::DrainParams),
@@ -250,6 +256,7 @@ pub enum Call {
     Mark(crate::wire::MarkParams),
     Journal(JournalParams),
     Build(BuildParams),
+    Jumps(BuildParams),
     /// What `doctor` needs: the device answers a tree read, and a frame arrives.
     Health,
     /// A watcher asks to see the device: when nobody holds it, a lease that yields to anyone and the connection.
@@ -686,9 +693,11 @@ mod act;
 mod aim;
 mod approval;
 mod appsight;
+mod assert;
 mod checkpoint;
 pub mod demo;
 pub mod env;
+mod jumps;
 mod look;
 mod observe;
 mod ops;
@@ -699,6 +708,7 @@ pub mod pick;
 mod press;
 mod profile;
 mod report;
+mod sensor;
 pub mod set;
 mod sight;
 mod teach;
@@ -1428,6 +1438,37 @@ impl Actor {
                 done.observation.empty = nothing_to_act_on(s);
                 to_value(done)
             }
+            Call::Assert(p) => {
+                let (done, extra) = self.assert_result(s, p).await?;
+                let mut reply = to_value(done);
+                if let (Some(reply), Some(extra)) = (reply.as_object_mut(), extra.as_object()) {
+                    reply.extend(extra.clone());
+                }
+                reply
+            }
+            Call::Heal(p) => {
+                let id = self.device()?.info().id.to_string();
+                if id.starts_with("ios:") {
+                    return Err(Error::Refused {
+                        detail: "`replay --heal` is proven on an Android emulator and the iOS Simulator and not yet on an iPhone or iPad, so it does not run there; replay without --heal".into(),
+                    });
+                }
+                let now = self.fresh(s).await?;
+                match super::heal::judge(s, &now, &p.target, &p.near) {
+                    super::heal::Verdict::Same => json!({"status": "same"}),
+                    super::heal::Verdict::Refused(detail) => {
+                        return Err(Error::Refused { detail });
+                    }
+                    super::heal::Verdict::Healed { index, why } => {
+                        let (r, near) = (
+                            now.elements[index].r#ref,
+                            super::heal::evidence(&now, index),
+                        );
+                        s.set_last(Some(now));
+                        json!({"status": "healed", "ref": r, "target": journal::kept_ref(r, s), "near": near, "why": why})
+                    }
+                }
+            }
             Call::Batch(p) => {
                 let (began, all) = (Instant::now(), every_request(&p.expect));
                 let perf = self.perf_begin(asks_perf(&p.expect), None).await?;
@@ -1521,12 +1562,28 @@ impl Actor {
                 None if p.keep => self.with_builds(s.journal.peek()).await,
                 None => self.with_builds(s.journal.take()).await,
             },
+            Call::Jumps(p) => {
+                let device = self.device()?;
+                let app = self.app_named(&*device, &p.app).await?;
+                let line = match device.shortcuts(&app.id).await {
+                    Ok(all) => all.and_then(jumps::line),
+                    Err(e) => {
+                        eprintln!("the shortcuts of {} were not read: {e}", app.id.0);
+                        None
+                    }
+                };
+                json!({"line": line})
+            }
             Call::Build(p) => {
                 let (app, build) = self.built(&p.app).await?;
                 json!({"build": build, "app": app.id, "name": app.name})
             }
             Call::Logs(p) => self.logs(s, p).await?,
-            Call::Network => to_value(self.device()?.network().await?),
+            Call::Network(p) => self.network_call(s, p).await?,
+            Call::Posture(p) => self.posture(s, p).await?,
+            Call::Listen(p) => self.listen(p).await?,
+            Call::Camera(p) => self.camera(s, p).await?,
+            Call::Location(p) => self.location(s, p).await?,
             Call::Perf => self.perf_summary(s).await?,
             Call::Storage(p) => self.storage(s, p).await?,
             Call::Drain(p) => self.drain(s, p).await?,
@@ -1593,6 +1650,10 @@ fn acts(call: &Call) -> bool {
             | Call::Page(_)
             | Call::Files(_)
             | Call::Checkpoint(_)
+            | Call::Camera(_)
+            | Call::Location(_)
+            | Call::Posture(_)
+            | Call::Listen(_)
     )
 }
 

@@ -52,6 +52,21 @@ impl Rig {
         self.command().args(args).output().unwrap()
     }
 
+    /// A snapshot whose daemon, if this call starts one, reads through the runner and starts it with the device.
+    fn read_through_runner(&self) {
+        let out = self
+            .command()
+            .env("PHONEDRIVER_SIM_RUNNER", "1")
+            .args(["snapshot", "--no-settle"])
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
     fn ok(&self, args: &[&str]) -> String {
         let out = self.cli(args);
         assert!(
@@ -310,7 +325,7 @@ async fn a_daemon_killed_alone_leaves_its_runner_to_the_next_and_its_process_gro
         .args(["-f", &format!("test-without-building.*id={}", rig.udid)])
         .status();
     tokio::time::sleep(Duration::from_secs(2)).await;
-    rig.ok(&["snapshot", "--no-settle"]);
+    rig.read_through_runner();
     assert_eq!(rig.runners(), 1);
     let first = rig.daemon_pid().await;
     std::process::Command::new("kill")
@@ -321,7 +336,7 @@ async fn a_daemon_killed_alone_leaves_its_runner_to_the_next_and_its_process_gro
     assert_eq!(rig.runners(), 1, "the runner died with the daemon alone");
 
     let started = Instant::now();
-    rig.ok(&["snapshot", "--no-settle"]);
+    rig.read_through_runner();
     let took = started.elapsed();
     assert_eq!(rig.runners(), 1, "the second daemon started another runner");
     assert!(took < Duration::from_secs(3), "{took:?}");
@@ -338,6 +353,66 @@ async fn a_daemon_killed_alone_leaves_its_runner_to_the_next_and_its_process_gro
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
     assert_eq!(rig.runners(), 0, "the runner outlived its process group");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PHONEDRIVER_TEST_DEVICE=sim:<udid>"]
+async fn rows_keep_their_role_and_ref_after_a_daemon_was_killed_while_its_runner_read() {
+    let rig = Rig::new();
+    rig.tab("list");
+    rig.cli(&["daemon", "stop"]);
+    rig.read_through_runner();
+    let first = rig.daemon_pid().await;
+    std::process::Command::new("kill")
+        .args(["-KILL", &first.to_string()])
+        .status()
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(
+        automation(&rig.udid),
+        "1",
+        "the daemon that died while its runner read left nothing to put right"
+    );
+
+    let rows = |els: &[Value]| -> Vec<(String, String, String)> {
+        els.iter()
+            .filter(|e| e["label"].as_str().is_some_and(|l| l.starts_with("Row ")))
+            .map(|e| (ref_of(e), e["role"].to_string(), e["label"].to_string()))
+            .collect()
+    };
+    let before = rig.elements();
+    let listed = rows(&before);
+    assert!(listed.len() > 5, "{before:#?}");
+    assert!(
+        listed.iter().all(|(_, role, _)| role != "\"text\"")
+            && before.iter().any(|e| e["role"] == "list"),
+        "the rows are not listed as a list's: {listed:?}"
+    );
+    assert_eq!(automation(&rig.udid), "0");
+    // Row 1 is high enough that the runner is asked about a banner first (decision D156).
+    rig.ok(&["tap", &ref_of(find_labelled(&before, "Row 1"))]);
+    testbed::wait_for(&rig.udid, "row 1", |e| e["ev"] == "row" && e["n"] == 1);
+    assert_eq!(rows(&rig.elements()), listed);
+    rig.ok(&["daemon", "stop"]);
+    let _ = std::process::Command::new("pkill")
+        .args(["-f", &format!("test-without-building.*id={}", rig.udid)])
+        .status();
+}
+
+fn find_labelled<'a>(elements: &'a [Value], label: &str) -> &'a Value {
+    elements
+        .iter()
+        .find(|e| e["label"] == label)
+        .unwrap_or_else(|| panic!("nothing labelled {label:?} in {elements:#?}"))
+}
+
+fn automation(udid: &str) -> String {
+    let out = std::process::Command::new("xcrun")
+        .args(["simctl", "spawn", udid, "defaults", "read"])
+        .args(["com.apple.Accessibility", "AutomationEnabled"])
+        .output()
+        .unwrap();
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
 }
 
 #[test]
