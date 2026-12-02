@@ -1,5 +1,6 @@
 #import "Buttons.h"
 
+#import "Gesture.h"
 #import "Json.h"
 #import "XCTestPrivate.h"
 
@@ -26,4 +27,30 @@ BOOL PUButton(NSString *name, NSError **error)
         return NO;
     }
     return YES;
+}
+
+// XCUISystem's openURL:, and the session's own open call, write the address into XCTest's activity log: the
+// runner's log and its result bundle, where no mask reaches. The daemon proxy under them writes nothing
+// (Xcode 27.0, seen on a Simulator 2026-12-02).
+BOOL PUOpenURL(NSURL *url, NSError **error)
+{
+    __block BOOL finished = NO;
+    __block BOOL opened = NO;
+    __block NSError *failure = nil;
+    [XCTRunnerDaemonSession.sharedSession.daemonProxy
+        _XCT_openDefaultApplicationForURL:url
+                               completion:^(BOOL success, NSError *openError) {
+                                   opened = success;
+                                   failure = openError;
+                                   finished = YES;
+                               }];
+    if (!PUSpinUntil(^BOOL { return finished; }, 30)) {
+        if (error) *error = PUError(PURunnerErrorFailed, @"the system did not answer the request to open the URL");
+        return NO;
+    }
+    if (!opened && error) {
+        *error = PUError(PURunnerErrorFailed, [NSString stringWithFormat:@"Failed to open the default app for a URL: %@",
+                                                                         failure.localizedDescription]);
+    }
+    return opened;
 }

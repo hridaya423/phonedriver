@@ -8177,6 +8177,21 @@ Whole run on the merged tree (7382579d) on win-pc: 2828 passed, 0 failed, 104 ig
 At the last check the testbed was running again. Android logs a start from recents at 20:16:56 UTC, three minutes after the cleanup, right after a swipe on the navigation bar, with the shell user as caller. This work ran nothing on the phone then, and what did is not known. No touch was logged afterwards; the testbed was force-stopped again, home screen, unlocked, no agent file.
 - beam and deepsight2 merged at 9bfa95d6: farm-test beamds green: win-pc 403/1426/186/17/433/7/30/33 passed 0 failed, clippy clean, SDK 4/56/57; mini 409/1449/333/6 passed 0 failed, clippy clean; packaging 20/20; fmt clean; privacy grep empty.
 
+## hunt-ios round 14: the iOS Simulator after v0.2.0 1e5e6b90 and 5a0819c6 (2026-12-02, D669, D691 to D694, D712)
+
+Mac mini `pd-v3-demo` (iOS 26.5) and the MacBook's `pd-mb-1` (iOS 27.0), binaries built on the mini; beam's other end was emulator-5562 over an SSH adb tunnel.
+
+Found and fixed, each with a test red first:
+
+- `heatmap` drew a tap over a screen it had not landed on (D691).
+- `replay --screens` reported the home indicator as a changed region on the same build (D692).
+- A session was idle from when its last call began: a 35 s `wait` lost the device the moment it ended (D693).
+- With a `--secret` registered, an opened address holding it stood whole in `runner/<udid>.log` and the result bundle (D694, a lead from the beam agent). `--test all e2e_ios::a_secret_in_an_opened_address_is_never_written_down` red then green on pd-v3-demo; on pd-mb-1 no file under the home and no unified-log line held it.
+- `open example.com` answered `connection error` with a hint to run `doctor` (D669).
+- A second `beam url` right after the first failed, 3 rounds of 3 on iOS 27.0: Safari dropped the one tap on its bar (D712, amended). With the fix 9 of 9 back to back, 3 of 3 of a scrolled article and 10 of 10 in a row.
+
+Checked on iOS 27.0 and found as documented: tap, type, `type --secret`, `press backspace`, the five bad addresses, `snapshot --layout` on the testbed's planted bugs (every one named, `frozen` after `Update total`), the changed-window refusal (a system dialog raced against the check, delays 0.35, 0.5 and 0.7 s), six built-in recipes and their refusals, beam `url` both ways, `clipboard` both ways, `screenshot` to the emulator, the screenshot, same-device and secret refusals, no typed secret in the system log and XCTest's log setting back after `daemon stop`.
+
 ## 2026-12-02: `lanes2`, the third and fourth account: not shipped (D623, D624)
 
 - **What was tried.** API 37 emulators on win-pc, the two-account scene's lane and typing path, per-user `run-as` reads, only user 0 left after each counted run.
@@ -8257,3 +8272,28 @@ At the last check the testbed was running again. Android logs a start from recen
 **Not run: an address beamed to the iPhone.** `open <https url>` on this phone goes to its default browser, which is not Safari, and the permission for the phone covers the testbed, Safari and Settings. It is proven against a fake device only. One such page was opened there by a plain `open` before this was known; nothing in that browser was touched. Safari was loaded with `open x-safari-https://…`, which opens Safari.
 
 **Seen on the phone.** While Safari's field is open its tree lists the start page, the owner's saved links among it: `beam` returns the field alone, and the daemon traces of this sitting were deleted. The runner's log recorded the phone being turned face down during the sitting, and the testbed came to the front then with no call of ours.
+Whole run on de357448 (this branch with v0.2.0 at cd4d9751): win-pc 2542 passed, 0 failed, 100 ignored; Mac mini 2202 passed, 0 failed, 123 ignored; packaging 20 of 20; `cargo fmt --all --check` clean; the plugin's `SKILL.md` equals the root one. Clippy first failed on both over one test of this round (`fetch_update`, deprecated in newer Rust); after 7e3b0750 clippy `-D warnings` was clean on both (win-pc default and stable) and the 19 beam tests passed on both.
+
+Not exercised: a physical iPhone or iPad (so D677, and D694 and D712 on a phone), a live Android heatmap beside a Simulator's (D667), beam between two Simulators.
+
+Seen on the machines: emulator-5562 exited during this round's cleanup (its log ends `DisplaySurfaceGlContextHelper context was preempted`; no `nvlddmkm` event in the 15 minutes) and was restarted with `pdv2 emu restart`.
+- hunt-ios r14 merged at 28366533: farm-test hios14 green: win-pc 405/1448/187/17/434/7/30/33 passed 0 failed, clippy clean, SDK 4/58/59; mini 411/1471/333/6 passed 0 failed, clippy clean; packaging 20/20; fmt clean.
+
+## deepsight3: iOS `perf` and `drain`, and D677 on the test iPhone (2026-12-02, D719 to D722)
+
+`perf` reads memory and `drain` CPU time on a Simulator, an iPhone and an iPad; frame times, wake locks and power are named as not read. Binaries built on the Mac mini; the testbed's log is the witness. New testbed screens `-tab perf` (`Grow` holds 24 MB, `Smooth`) and `-tab drain` (`Burn in background`, 4.00 s of CPU).
+
+Red first on win-pc: 3 core tests, 3 of the meters tests, 4 daemon tests (`perf`, `drain`, `ghost`) and later the message-shape test of the process monitor. Green: those, clippy `-D warnings`.
+
+Counts (`tap <ref> --expect perf --json`, `drain dev.phonedriver.testbed --idle 8 --json`):
+
+- iOS 27.0 Simulator `pd-mb-1`: smooth flagged 0 of 100, grow 20 of 20 (+24 to +25 MB; log 110 smooth with 10 unmeasured, 20 grow, held 480 MB); drain 4.06 to 4.07 s for 5 burns, 0.55 to 1.18 s for 5 rests; not running and restarted both named.
+- The test iPhone (13 Pro Max, iOS 27.0.1, USB), runner tier: smooth 0 of 30, grow 10 of 10 (+24 MB; log 40 smooth with 10 unmeasured, 10 grow, held 240 MB); drain 4.07 to 4.21 s for 5 burns, 0.09 to 0.14 s for 5 rests; restarted named. No-install tier: one grow tap +24 MB, one drain window. A tap with the order took 4.6 to 5.5 s median against 2.4 s without.
+- Found on the phone: idevice's `SysmontapClient` dropped the process list (12 samples without it), so the channel's messages are read directly; a failed instruments read said `device disconnected`, it now names the step.
+
+D677 on the phone: order, keys and backspace pass; the `--no-settle` gain does not show (628 → 650 ms p50). `input` fell 461 → 286 ms and the read before the next tap rose 176 → 300 ms. Table under D677.
+
+Not run: `ghost` and `diff-builds` on a physical iPhone; `perf` over Wi-Fi.
+
+Whole runs: win-pc 2904 passed, 0 failed, 104 ignored; Mac mini 2949 passed, 0 failed, 153 ignored. Both then failed clippy on one needless `drop` in `meters.rs`; removed, clippy `-D warnings` clean on both, the iOS crate's tests again 330 and 337, `cargo fmt --all --check` clean.
+- deepsight2 iPhone batch merged at 85e5ca26: tree equals 492e3dab; agent whole runs win-pc 2904 passed 0 failed, mini 2949 passed 0 failed; clippy clean both after a needless drop removed (iOS crate 330/337 rerun); fmt clean; privacy grep empty.

@@ -80,6 +80,13 @@ fn safari_device(start: Bar, field: &'static str) -> Arc<FakeDevice> {
 /// The same, whose first `notices` reads show the notice Safari puts where the bar was for about a second after a
 /// page in another language loads.
 fn safari_after(notices: usize, start: Bar, field: &'static str) -> Arc<FakeDevice> {
+    safari_that(notices, 0, start, field)
+}
+
+/// The same, which drops the first `dropped` taps on its bar, as the iOS 27.0 Simulator did with a tap sent right
+/// after the field closed.
+fn safari_that(notices: usize, dropped: usize, start: Bar, field: &'static str) -> Arc<FakeDevice> {
+    let to_drop = Mutex::new(dropped);
     let mut trees = vec![safari(Bar::Notice, field); notices];
     trees.push(safari(start, field));
     Arc::new(answering(FakeDevice::new(trees).with_id(SIM), start, field))
@@ -97,6 +104,11 @@ fn answering(fake: FakeDevice, start: Bar, field: &'static str) -> FakeDevice {
     fake.on_gesture(move |g: &Gesture| {
         let at = g.fingers[0][0].at;
         let mut bar = bar.lock().unwrap();
+        let mut left = to_drop.lock().unwrap();
+        if *bar != Bar::Focused && *left > 0 {
+            *left -= 1;
+            return None;
+        }
         let next = match *bar {
             Bar::Compact if at.y > 830.0 => Bar::Shown,
             Bar::Shown if (806.0..826.0).contains(&at.y) => {
@@ -271,6 +283,18 @@ async fn a_bar_safari_shrank_is_tapped_once_to_grow_and_once_to_open() {
     assert_eq!(code, Some(0), "{err}");
     assert_eq!(opened(&to), [LONG]);
     assert_eq!(taps(&from), 4);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_tap_on_the_bar_that_safari_drops_is_sent_again() {
+    for (start, sent) in [(Bar::Shown, 4), (Bar::Compact, 5)] {
+        let (from, to) = (safari_that(0, 1, start, LONG), android());
+        let r = rig(vec![(SIM, from.clone()), (ANDROID, to.clone())]).await;
+        let (code, _, err) = r.beam(SIM, ANDROID, &[]).await;
+        assert_eq!(code, Some(0), "{err}");
+        assert_eq!(opened(&to), [LONG]);
+        assert_eq!(taps(&from), sent, "{:?}", from.calls());
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

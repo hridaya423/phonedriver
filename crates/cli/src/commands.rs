@@ -648,7 +648,7 @@ pub(crate) enum Verb {
         #[arg(long, default_value_t = 1)]
         from: usize,
         /// Compare the screen after each step with the screenshot this folder keeps for it, and stop at the first
-        /// whose text changed. A step with no screenshot there keeps its own. The status bar is left out.
+        /// whose text changed. A step with no screenshot there keeps its own. The status bar and a Simulator's home indicator are left out.
         #[arg(long, value_name = "DIR")]
         screens: Option<PathBuf>,
         /// A value for `{{name}}` in the file's text, such as `--var user=ada`; repeat it for more. `{{run}}` is a
@@ -1330,7 +1330,7 @@ pub(crate) enum Verb {
         fuzz: bool,
     },
     /// Say what an app costs the battery: the wake locks it holds, its CPU time and, on a phone that is not charging,
-    /// the device's power estimate (Android). `--begin` keeps the counters now and `drain` prints the cost since; with no baseline it
+    /// the device's power estimate (Android; on iOS the CPU time only). `--begin` keeps the counters now and `drain` prints the cost since; with no baseline it
     /// sends the app home for `--idle` seconds (60 by default) and prints what it cost there.
     Drain {
         /// The app, by name or id; the one in front by default.
@@ -1353,7 +1353,8 @@ pub(crate) enum Verb {
         begin: bool,
     },
     /// Print what the actions of this session cost the app in front: frames drawn, janky frames, the worst frame and
-    /// memory, for the actions run under `--expect perf` (Android). A reply names an action only when it was notable.
+    /// memory, for the actions run under `--expect perf` (Android; on iOS the memory only). A reply names an action only
+    /// when it was notable.
     Perf,
     /// Copy from one device to another: `beam --from sim:… --to emulator-5554` opens there the page Safari or Chrome
     /// shows here; `clipboard` copies the clipboard's text, and `screenshot` saves this screen in an Android emulator's
@@ -6538,9 +6539,9 @@ async fn screen(
 ) -> Result<Screen, (Failure, Option<String>)> {
     let path = dir.join(format!("{n:02}.png"));
     let local = |m: String| (refused(&m), None);
-    let (mut now, bar) = shoot(client, with).await?;
+    let (mut now, bar, end) = shoot(client, with).await?;
     let still = |a: &[u8], b: &[u8]| {
-        crate::compare::still(a, b, bar)
+        crate::compare::still_above(a, b, bar, end)
             .map_err(|e| local(format!("its screen cannot be compared with itself: {e}")))
     };
     let kept = match std::fs::read(&path) {
@@ -6549,7 +6550,7 @@ async fn screen(
             let started = std::time::Instant::now();
             loop {
                 tokio::time::sleep(LOOK_AGAIN).await;
-                let (next, _) = shoot(client, with).await?;
+                let (next, ..) = shoot(client, with).await?;
                 let settled = still(&now, &next)?;
                 now = next;
                 if settled || started.elapsed() >= LOOK_FOR {
@@ -6564,7 +6565,7 @@ async fn screen(
         Err(e) => return Err(local(format!("cannot read {}: {e}", path.display()))),
     };
     let compare = |now: &[u8]| {
-        crate::compare::compare(&kept, now, bar).map_err(|e| {
+        crate::compare::compare_above(&kept, now, bar, end).map_err(|e| {
             local(format!(
                 "its screen cannot be compared with {}: {e}",
                 path.display()
@@ -6626,7 +6627,7 @@ struct Phone<'a> {
 #[async_trait::async_trait]
 impl Shots<(Failure, Option<String>)> for Phone<'_> {
     async fn next(&mut self) -> Result<Vec<u8>, (Failure, Option<String>)> {
-        shoot(self.client, self.with).await.map(|(png, _)| png)
+        shoot(self.client, self.with).await.map(|(png, ..)| png)
     }
 }
 
@@ -6661,11 +6662,12 @@ async fn look<E>(
     }
 }
 
-/// A screenshot's PNG and the rows its status bar covers.
+/// A screenshot's PNG, the rows its status bar covers, and the row at which a strip the system draws along the bottom
+/// begins.
 async fn shoot(
     client: &mut Client,
     with: &(dyn Fn(Value) -> Value + Sync),
-) -> Result<(Vec<u8>, f32), (Failure, Option<String>)> {
+) -> Result<(Vec<u8>, f32, usize), (Failure, Option<String>)> {
     let result = client
         .call("screenshot", with(json!({"marks": false, "inline": true})))
         .await
@@ -6679,7 +6681,8 @@ async fn shoot(
                 None,
             )
         })?;
-    Ok((png, shot.status_bar.unwrap_or(0) as f32))
+    let end = shot.system_strip.map_or(usize::MAX, |end| end as usize);
+    Ok((png, shot.status_bar.unwrap_or(0) as f32, end))
 }
 
 fn unexpected_exit(step: &Value, reply: &Value) -> Option<String> {
@@ -7193,11 +7196,16 @@ pub(crate) fn show_routes(result: &Value) -> String {
 /// `phonedriver drain`: the counters kept, or what the app cost (decision D450).
 pub(crate) fn show_drain(result: &Value) -> String {
     if result["begun"] == true {
+        let held = match result["wake_locks"].as_u64() {
+            Some(n) => format!("uid {}, {n} wake locks held now", result["uid"]),
+            None => match result["pid"].as_u64() {
+                Some(pid) => format!("process {pid}"),
+                None => "not running now".to_string(),
+            },
+        };
         return format!(
-            "drain {} baseline kept (uid {}, {} wake locks held now)",
-            result["app"].as_str().unwrap_or_default(),
-            result["uid"],
-            result["wake_locks"]
+            "drain {} baseline kept ({held})",
+            result["app"].as_str().unwrap_or_default()
         );
     }
     format!("drain {}", result["line"].as_str().unwrap_or_default())
@@ -7284,6 +7292,9 @@ pub(crate) fn show_perf(result: &Value) -> String {
     }
     if !tail.is_empty() {
         out.push(tail.join(", "));
+    }
+    if let Some(why) = result["frames_unread"].as_str() {
+        out.push(format!("frame times: {why}"));
     }
     out.join("\n")
 }
@@ -7972,6 +7983,7 @@ mod tests {
             data_b64: None,
             marks: None,
             status_bar: None,
+            system_strip: None,
             origin: None,
             unlabeled: None,
             unexplained: None,
@@ -8655,6 +8667,30 @@ mod tests {
         assert_eq!(
             sum,
             "perf 14 actions measured, 1 notable\n  step 7 tapped \"Jank\": 29 frames, 26 slow ui\nmemory 108 to 131 MB over the session, worst frame 150 ms (step 7)"
+        );
+    }
+
+    #[test]
+    fn perf_and_drain_say_what_a_device_does_not_read() {
+        let sum = show_perf(&json!({
+            "measured": 2, "unmeasured": 0, "notable": [],
+            "frames_unread": "this device keeps no frame times per app"
+        }));
+        assert_eq!(
+            sum,
+            "perf 2 actions measured, 0 notable\nframe times: this device keeps no frame times per app"
+        );
+        assert_eq!(
+            show_drain(&json!({"app": "a.b", "begun": true, "pid": 41, "wake_locks": null})),
+            "drain a.b baseline kept (process 41)"
+        );
+        assert_eq!(
+            show_drain(&json!({"app": "a.b", "begun": true, "pid": null, "wake_locks": null})),
+            "drain a.b baseline kept (not running now)"
+        );
+        assert_eq!(
+            show_drain(&json!({"app": "a.b", "begun": true, "uid": 10234, "wake_locks": 1})),
+            "drain a.b baseline kept (uid 10234, 1 wake locks held now)"
         );
     }
 

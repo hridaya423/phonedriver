@@ -6066,7 +6066,7 @@ A build whose app crashes during the replay fails it, as `dev` counts a crash: a
 
 **Choice.** `perf` joins the standing orders (D150, D215): `--expect perf` for one call, `phonedriver expect perf` for the session, `expect: ["perf"]` in MCP. It follows `net` and adds no verb to the tool list. Under it the daemon reads the app's frame statistics and memory before the action, starts the frame count again, runs the action, and reads again. A `launch` measures the app it launches; every other action measures the app in front when it began, and the line names the app (`(com.example)`) when the action left another in front or the session measured another app last. The reply carries `perf`, an object, on every action under the order: `frames`, `janky`, `slow_ui`, `worst_ms`, `mem_before_mb`, `mem_after_mb`, `app`, `emulator`, `judged`, `notable` and `line`. The CLI prints `line` under the summary only when `notable` is true: `perf 29 frames, 29 janky, 26 slow ui, worst 150 ms, memory 112 to 113 MB (+1)`. A program takes the numbers with `phonedriver_core::perf::Sample::from_reply`, so a comparison such as `assert perf` reads numbers, not a line. A call with no order reads nothing: no device call, no field, one comparison.
 
-**Refuses.** A device with no frame statistics (iOS: its DVT `GraphicsClient` is not built) answers `Unsupported` at the first action that asks, and at `phonedriver perf`. An app with no process, or whose statistics read nothing, adds no field and counts as `could not be read` in the summary.
+**Refuses.** (iOS reads memory since D719.) A device with no frame statistics (iOS: its DVT `GraphicsClient` is not built) answers `Unsupported` at the first action that asks, and at `phonedriver perf`. An app with no process, or whose statistics read nothing, adds no field and counts as `could not be read` in the summary.
 
 **Why.** The order is the pattern an agent learned for `net`; a `perf` argument on six tools would cost tool-list characters the budget test counts (D195). The numbers are always in the object because a threshold comparison on a smooth action needs them.
 
@@ -6098,7 +6098,7 @@ A build whose app crashes during the replay fails it, as `dev` counts a crash: a
 
 **Choice.** `phonedriver drain <app>` sends the app home, waits `--idle` seconds (60 by default, at most 600) and brings it back, and reports the app's counters over that time. `drain <app> --begin` keeps the counters now, and the next `drain <app>` reports the difference since, with the time between the two on the device's own uptime. Nothing is reset: no `batterystats --reset`, which belongs to the person who owns the phone and would erase the history a bug report needs. CLI only (the tool list is at its budget, D195).
 
-**Refuses.** A device that reads no battery counters (iOS) answers `Unsupported`. An app that is not installed is named.
+**Refuses.** A device that reads no battery counters answers `Unsupported` (iOS answers with CPU time since D721). An app that is not installed is named.
 
 ## D450. An emulator reports wake locks and CPU time, and says its power estimate needs a phone (2026-12-02)
 
@@ -7561,7 +7561,7 @@ The 3:1 rule is replaced by D592.
 
 **Choice.** A daemon method `memory` (command line only, no MCP tool): Android's `dumpsys meminfo` as `perf` reads it (D445), and on a Simulator the resident size of the processes whose executable is inside the app's bundle. Memory grew when the new median is 20 MB and 10% above the old.
 
-**Limits.** One reading a run, after the last step. A Simulator's resident size counts shared pages. A physical iPhone is not read.
+**Limits.** One reading a run, after the last step. A Simulator's resident size counts shared pages. A physical iPhone was not read here; since D720 `memory` reads one, which no `diff-builds` run has used.
 
 ## D613. The report's words are masked; its pictures are the screens (2026-12-02)
 
@@ -7763,7 +7763,16 @@ The read-ahead of D671 therefore serves a client of the runner's protocol, and n
 
 ## D677. What an iPhone should show for the early tap reply, and how it is measured (2026-12-02)
 
-**Status.** Not measured: no phone was connected. The expectations are from a Simulator read as a phone is (D672, D673).
+**Status.** Measured 2026-12-02 on the test iPhone (13 Pro Max, iOS 27.0.1, USB), `418f25c1` against `v0.2.0` at `78d1a2ed`, as under How. **The `--no-settle` gain expected below is not there.**
+
+| command, start to exit, 30 taps per build | before p50 / p95 | after p50 / p95 | computer load |
+|---|---|---|---|
+| `tap --no-settle` | 628 / 805 ms | 650 / 822 ms | 8 to 14 |
+| `tap`, settled | 1829 / 1926 ms | 1643 / 2270 ms | 8 to 14 |
+| `tap --no-settle`, a first run | 670 / 952 ms | 698 / 1182 ms | 16 to 20 |
+| `tap`, settled, the first run | 1988 / 2189 ms | 1890 / 2411 ms | 16 to 20 |
+
+The daemon's own phases, the median of both runs (60 taps of each kind per build), say why: for a `--no-settle` tap `input` fell from 461 to 286 ms, the early reply doing what D672 says, and `resolve`, the read of the screen before the next tap, rose from 176 to 300 ms. Why that read is slower after an early-answered tap on this phone is not known. The rest held: every timed tap is in the testbed's log in the order sent; 50 `--no-settle` taps on ten buttons arrived in order; over the 8 rounds on the `text` tab the field ended `0011223344556677`, each `press backspace` erased one character (D675), and taps and swipes alternated in the log; no reply named a lost tap. The blocks ran against the testbed of that `v0.2.0` commit.
 
 **Where it applies.** Only where touches go through the runner: iOS 17 to 26, or iOS 27 with `PHONEDRIVER_IOS_TIER=runner`. On the CoreDevice tier touches go through the device's own input service and nothing changed.
 
@@ -7841,6 +7850,40 @@ The script rewrites a picture link only on a line that is wholly one `diff-build
 **Limits.** An app that hides the status bar on a Simulator has whatever it draws in those rows left out too, as in `assert pixels`. A Simulator held sideways and an iPhone name none.
 
 **Evidence.** `assert::a_screenshot_names_the_status_bar_a_device_knows_beside_its_tree` failed (`left: Null, right: 96`) and passes. On the same Simulator the same probe then answered `status_bar 43` of 874 rows each time.
+
+## D691. `heatmap` draws a tap over a picture only while the screen it shows was the one tapped (2026-12-02, amends D541, D668)
+
+**Observed** (iPhone 17 Pro Simulator, iOS 26.5). `screenshot`, `tap General`, `tap About`: `heatmap` answered `2 taps on 1 screen` and drew the About tap on the Action Button row of Settings' first page, a control nobody touched. D668 had written this down as a limit.
+
+**Choice.** The trace line of an `act`, `batch` or `wait` that reached another screen (the reply's `new screen`) keeps `new_screen`, and a `batch` marks `after_new_screen` on the touches made after one of its own steps reached one. `heatmap` forgets a device's picture after such a call, after a drag that changed the screen, and after a call that failed once it had touched. Later taps lie on the grey sheet until the next `screenshot`.
+
+**Rejected.** A screenshot taken by the daemon before every tap: `heatmap` records nothing (D540), and a picture a tap costs time on every action. Comparing screens inside `heatmap`: it has only the pictures someone took.
+
+**Proof.** `heatmap::tests::a_tap_after_the_screen_moved_on_lies_over_no_earlier_picture` and `--test all trace::a_line_says_when_a_call_reached_another_screen`, red then green, and live on `pd-v3-demo`.
+
+**Limits.** A screen that changes with no call (a late load, a notification, a rotation, `setting`, `app stop`) is not seen. A call with no earlier screen to compare with counts as reaching a new one when it changed anything. A trace from before has no such mark. More taps now lie on the grey sheet in a session with one screenshot: there they are true.
+
+## D692. `replay --screens` leaves out a Simulator's home indicator (2026-12-02, amends D89)
+
+**Observed** (iPhone 17 Pro Simulator, iOS 26.5). On one build, screens kept right after an install and replayed again answered `1. restarted Testbed · screen: 1 region changed, no text` in two rounds of two. Pixel by pixel, the only difference below the status bar was rows 860 to 865: the home indicator, absent from the kept picture and drawn in the later one. `assert pixels` has left that strip out since D277.
+
+**Choice.** A screenshot's reply names `system_strip`, the row at which a strip the system draws along the bottom begins, from the device's own bars, and `replay --screens` compares only what is above it. The kept pictures stay whole.
+
+**Rejected.** Cropping the kept pictures: folders kept before would no longer have the screen's size.
+
+**Proof.** `--test all assert::replay_screens_leaves_out_a_strip_the_system_draws_along_the_bottom`, red (`screen: 1 region changed, no text`) then green, and live on `pd-v3-demo`.
+
+**Limits.** `diff-builds` still compares the strip: its runs each install the build afresh, and no difference from the indicator was seen there (1 comparison of 3 rounds). An Android device names no bottom strip, so nothing changes there. A change under the indicator is not seen. On the same build, step 3 of the testbed rounds still sometimes says `screen: 1 region changed`: the `Load total` button fading back after the press.
+
+## D693. A session is idle from when its last call ends (2026-12-02, amends D52)
+
+**Observed** (iPhone 17 Pro Simulator, iOS 26.5). Session `a` ran `wait "Nothing here" --timeout 35000`; the moment it ended, a plain `snapshot` from session `b` took the device. Queued during the wait, `b` got it too. `devices` 32 s into a 40 s wait answered `lease_idle_s: 33` with no `lease_live`, so a `doctor` without `--device` would have probed the device in the middle of the call (D246). After an 8 s press, a refusal read `idle 8s`.
+
+**Choice.** The lease's clock starts again when a call that took or shared it ends. While a call runs, the holder reads as idle 0 s and live.
+
+**Proof.** `--test all daemon::a_call_longer_than_30_seconds_does_not_leave_its_session_idle`, red (`lease_idle_s: 33`) then green, and live on `pd-v3-demo`.
+
+**Limits.** A command-line session that Ctrl-C ends a long `wait` of holds the device for 30 s from that moment, not from when the wait began. A call with `--share` by another session starts the holder's clock again, as its start already did.
 
 ## D645. `ghost` is a teaching that also watches (2026-12-02)
 
@@ -7936,6 +7979,18 @@ The same emulator freshly restarted read far fewer: three runs of the 25-frame s
 
 **Evidence.** `action/test_pr_visuals.py` runs the replay step's own script out of `action.yml` with a stand-in `phonedriver`: with `a/pay`, `b/Pay`, `pay-1`, `why? stops`, `x stops` and `x stops.logs` every run keeps its own files, none with a refused character, and `pr-visuals` gives the same runs the same names; kept screens are taken from the folders the rule names. Both tests failed on the old script. `**`, a line given twice, a literal path with a `?` beside one it would match, and a path with no file, under `/bin/bash` 3.2: the replay listed fewer files under `**` before, and both sides list and name the same runs now. No runner has uploaded such an artifact.
 
+## D694. The iOS runner opens a link through XCTest's daemon proxy (2026-12-02)
+
+**Observed** (iPhone 17 Pro Simulator, iOS 26.5, Xcode 27.0). With a secret registered, `open putb://tab/taps?token=<secret>` and `open https://example.com/?q=<secret>` answered with the secret masked, and so did the trace, but both addresses stood whole in `runner/<udid>.log` (`Opening default application for URL …`) and in the runner's result bundle (its output file, and 18 lines of the session log).
+
+**Choice.** `open_url` sends `_XCT_openDefaultApplicationForURL:completion:` on `XCTRunnerDaemonSession`'s daemon proxy, which writes no XCTest activity. A failure keeps XCTest's words (`Failed to open the default app for a URL: …`), which `map::unhandled_url` reads. It applies to every address: the runner is never told which text is secret.
+
+**Rejected.** `XCUIDevice.system openURL:` and the session's `openDefaultApplicationForURL:completion:`: both log above the proxy. `simctl openurl`: it writes the address into the Simulator's unified log (`CoreSimulatorBridge`, `Opening URL (…)`), asks "Open in …?" for a custom scheme, and a phone has no such command.
+
+**Proof.** `--test all e2e_ios::a_secret_in_an_opened_address_is_never_written_down`, red (the session log held the secret) then green. Live: after both addresses were opened no file under the home held the secret, the Simulator's unified log held Safari's own `webpageURL` line alone, and `nosuchscheme://x` and `http://[bad` answered as before. On an iOS 27.0 Simulator, no file under the home held either secret.
+
+**Limits.** The app that receives the address logs what it likes: Safari writes its own page address into the Simulator's unified log. Not run on a physical iPhone. The method is private XCTest, as the rest of `XCTestPrivate.h`.
+
 ## D711. `beam` is a command that copies one of three things, and never swaps one for another (2026-12-02)
 
 **Question.** Plan item #61: copy the current link, the clipboard or a screenshot from one connected device to another in one command.
@@ -7955,6 +8010,8 @@ The same emulator freshly restarted read far fewer: three runs of the 25-frame s
 **Rejected.** The raw tree (it has no full address). Safari's tab database on the host (written late, so a page just opened would beam the one before). WebKit's inspector socket (a second way into the device, with no way to tell which tab is in front from its listing alone). The bar's long-press `Copy` (it replaces the person's clipboard).
 
 **Limits.** Safari shows the search words of a search results page in place of its address: refused, since they are not one. A page with no bar (a full-screen video, a start page) is refused after 4 s.
+
+**Amended 2026-12-02** (iOS 27.0 Simulator). A second `beam url` run as the first ended answered `took the tap on its address bar and did not open it in 4 s`, 3 rounds of 3, and the third worked: the tap sent within about half a second of the field closing was dropped (paused 0 s: failed; 0.3, 0.6, 1 and 1.5 s plus a read: opened). A bar that stands still a second after a tap is tapped again. `--test all beam::a_tap_on_the_bar_that_safari_drops_is_sent_again`, red then green. Live with the fix: 3 rounds of 3 beams back to back, 3 of a scrolled article and 10 in a row (1.7 to 3.2 s each), all opened on the emulator.
 
 ## D713. Safari's field is closed after the other device took the link, and Close is sent again if the field stayed (2026-12-02)
 
@@ -7992,7 +8049,7 @@ The same emulator freshly restarted read far fewer: three runs of the 25-frame s
 
 **Choice.** The client writes the PNG to a new owner-only folder under the phonedriver home, names that folder as the push's allowed folder, and removes it after. `files` takes `unsaved: true`, so `save` keeps no step that would push a file that is gone. `PHONEDRIVER_FILES` is not needed: the file is one phonedriver made, not one of the person's.
 
-**Refused.** A Simulator: `xcrun simctl addmedia` failed with `PHPhotosErrorDomain error 3301` on a new iOS 26.5 Simulator, before and after Photos had been opened, as it did on 2026-11-25. A physical Android device: a push there needs the person's approval, and `beam` asks for none.
+**Refused.** A Simulator: `xcrun simctl addmedia` failed with `PHPhotosErrorDomain error 3301` on a new iOS 26.5 Simulator, before and after Photos had been opened, as it did on 2026-11-25, and on an iOS 27.0 Simulator (2026-12-02). A physical Android device: a push there needs the person's approval, and `beam` asks for none.
 
 **Proven**: `/sdcard/Pictures/beam-….png`, 58,934 bytes, in the media index as 402x874, and opened in Google Photos on the emulator, which showed the Simulator's screen.
 
@@ -8023,6 +8080,14 @@ The emulator's rule (D448) would have flagged none of the 20: the phone draws 51
 **Memory on that phone.** The growing tap holds 24 MB more each time. The first two taps after a fresh start moved the resident set by 3 and 0 MB and the third by 48, the same in two runs and in `/proc/<pid>/status` read beside it: the figures are the phone's, and the collector gave back as much as the first block took.
 
 **Limits.** One phone, one refresh rate. The margin is two frames on each side. The settle cut the janky animation short (760 to 1,061 ms of 1,250). A hitch of fewer than 13 frames is not named. An iPhone has no frame statistics here.
+
+## D669. On iOS an address with no scheme is a link nothing opens (2026-12-02)
+
+**Observed** (iPhone 17 Pro Simulator, iOS 26.5). `open example.com` and `open "not a url"` answered `connection error: runner open_url: … (OSStatus error -50.)` with the hint to run `doctor`, before and after D694.
+
+**Choice.** That error, for an address with no `:`, is `no app on this device opens …`, with the hint to use a link such as `https:`. It is the wording an unhandled scheme already gets. The iOS 27.0 Simulator answers the same. A `-50` for an address with a scheme stays as it was: none was seen.
+
+**Proof.** `-p phonedriver-ios a_link_no_app_handles_is_refused_in_words_and_any_other_failure_is_left_alone`, red then green.
 
 ## D737. Android names each capability it has (2026-12-02)
 
@@ -8058,3 +8123,35 @@ The emulator's rule (D448) would have flagged none of the 20: the phone draws 51
 
 **Evidence** on the test iPhone: 375x812, 37,670 bytes, in an emulator's `Pictures` and media index in 0.96 s; the pulled file showed the testbed's screen. The beam onto the phone was refused. After a secret was typed into the testbed there, the beam off it was refused and no picture was added.
 
+## D719. On iOS `perf` reads the app's memory and no frame times, and its replies say which (2026-12-02)
+
+**Question.** Neither the Simulator nor an iPhone gives an app's frame times as `dumpsys gfxinfo` does. Does `perf` refuse on iOS, or answer with what is there?
+
+**Choice.** It answers with memory. `Reading::frames_unread` carries the reason; the sample's object leaves out `frames`, `janky`, `slow_ui` and `worst_ms` and carries `frames_unread`, the line ends `frame times not read`, and `phonedriver perf` ends with the reason. An action is notable by the 20 MB of memory that D448 and D604 already use. `ghost` asks such a device once and lists `frame times` as missing with the reason, as it did while the read was refused.
+
+**Why not zeros or a screen-wide figure.** `janky: 0` would pass any threshold. The instruments' graphics service gives the whole screen's frames per second at steps of a second (`docs/spikes/ios-probes-v2.md`), which says nothing about one app in one tap.
+
+## D720. A Simulator's figures come from the Mac's process list, a device's from its instruments service (2026-12-02)
+
+**Choice.** A Simulator: `ps -axo pid=,rss=,time=,command=`, the processes whose program is inside the bundle `simctl get_app_container` names, added up (the same list `memory` read, D612). An iPhone or iPad, on both tiers: the installation proxy names the app's folder and program; the instruments service's DeviceInfo lists the running processes with their program paths; the process monitor (`com.apple.instruments.server.services.sysmontap`), asked for the attribute lists the device itself offers, gives each process `physFootprint` in bytes and `cpuTotalUser` and `cpuTotalSystem` in nanoseconds. The runner tier opens a CoreDevice tunnel per read; the no-install tier reads through the tunnel its stream is on. A Mac does not read a device over Wi-Fi. A read that fails names the step and fails only that call: it is not reported as the device being gone, which would drop the session.
+
+**Found on the phone.** idevice's `SysmontapClient` returns the first row it recognises in each message and drops the rest, and 12 of its samples in a row held no process list; reading the channel's messages and taking the row with `Processes` works. A first version that asked for four process attributes and no system attributes ended in `device socket io failed`; whether the short list was the cause was not separated from the second change, and the device's own lists are what is asked for now.
+
+## D721. iOS `drain` is the CPU time of the app's processes over the window (2026-12-02)
+
+**Choice.** The same verb and windows as D449. `drain::Reading` says whose time it holds: an Android user id, or on iOS the app's running process. By process, a window in which the app started again has no CPU figure and says so, as does one that ends with the app not running; a process that began in the window spent all its time in it. There are no wake locks to read on iOS and no per-app power figure is read, and the line says both rather than `no wake lock held`. The instruments' energy gauge answers on the phone (`docs/spikes/ios-probes-v2.md`) in units Apple does not document; it is not read.
+
+## D722. What was counted for iOS `perf` and `drain` (2026-12-02)
+
+With the testbed's log as the witness: `tap "Grow"` holds 24 MB of random bytes more, `tap "Smooth"` nothing, and `Burn in background` makes the testbed spend 4.00 s of CPU, by its thread's own clock, after it is sent home.
+
+| | iOS 27.0 Simulator on the MacBook | the test iPhone (13 Pro Max, iOS 27.0.1, USB) |
+|---|---|---|
+| `perf`, smooth taps flagged | 0 of 100, growth 0 MB (one of 2) | 0 of 30, growth -1 to 0 MB |
+| `perf`, growing taps flagged | 20 of 20, +24 to +25 MB | 10 of 10, +24 MB |
+| `drain`, CPU time of 5 windows with the 4 s burn | 4.06 to 4.07 s | 4.07 to 4.21 s |
+| `drain`, CPU time of 5 windows without | 0.55 to 1.18 s | 0.09 to 0.14 s |
+
+A restarted app said so on both; a baseline of an app that was not running said so on the Simulator. One `perf` tap and one `drain` window were read on the phone's no-install tier; the counts above are the runner tier's. 
+
+**Limits.** One phone, one Simulator runtime. On the Simulator an app at rest used up to 1.2 s of CPU in an 8 s window, so a smaller cost cannot be told apart there. On the phone the tap with the order took a median 4.6 to 5.5 s against 2.4 s without it: each of the two reads opens its connections anew. `ghost` on iOS and `diff-builds`' memory on a physical iPhone were not run.

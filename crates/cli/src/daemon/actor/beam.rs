@@ -16,6 +16,9 @@ const CLOSES_WITHIN: Duration = Duration::from_secs(3);
 // Seen on the iOS 26.5 Simulator: Close does nothing while the field still rises. Sent 0 to 0.3 s after the tap on
 // the bar returned it was dropped in 12 of 12 tries, at 0.45 s in 3 of 4, and at 0.7 s in 0 of 4.
 const CLOSE_AGAIN: Duration = Duration::from_millis(600);
+// Seen on the iOS 27.0 Simulator: a tap on the bar sent within about half a second of the field closing, as a second
+// `beam` at once sends it, was dropped in 3 rounds of 3, and the bar stood as before.
+const TAP_AGAIN: Duration = Duration::from_secs(1);
 const BAR_STEP: Duration = Duration::from_millis(50);
 const OTHERS: &str = "`beam` also takes `clipboard` or `screenshot`";
 
@@ -130,7 +133,7 @@ impl Actor {
             return Ok(json!({"url": url, "app": "Safari", "opened": false}));
         }
         let began = Instant::now();
-        let mut tapped: Option<Role> = None;
+        let mut tapped: Option<(Role, Instant)> = None;
         let mut was = None;
         let url = loop {
             if let Some(url) = address_in(&tree) {
@@ -143,11 +146,13 @@ impl Actor {
                 // on a second, sent once it has stopped moving.
                 let ready = match tapped {
                     None => true,
-                    Some(first) => bar.role != first && was == Some(bar.bounds),
+                    Some((role, at)) => {
+                        was == Some(bar.bounds) && (bar.role != role || at.elapsed() >= TAP_AGAIN)
+                    }
                 };
                 was = Some(bar.bounds);
                 if ready {
-                    tapped = Some(bar.role);
+                    tapped = Some((bar.role, Instant::now()));
                     device
                         .gesture(gesture::tap(bar.bounds.center(), 1, None))
                         .await?;

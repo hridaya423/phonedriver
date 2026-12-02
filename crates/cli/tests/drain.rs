@@ -6,7 +6,7 @@ use phonedriver::daemon::rpc::RpcError;
 use phonedriver::daemon::{Config, Daemon, DeviceSource, Listed, progress};
 use phonedriver_core::device::Button;
 use phonedriver_core::device::{Capabilities, Device};
-use phonedriver_core::drain::{Reading, WakeLock};
+use phonedriver_core::drain::{Counted, Reading, WakeLock};
 use phonedriver_core::error::Error;
 use phonedriver_core::geometry::Scale;
 use phonedriver_core::raw::RawTree;
@@ -69,7 +69,7 @@ async fn err(d: &Daemon, method: &str, params: Value) -> RpcError {
 
 fn reading(up_ms: u64, cpu_ms: u64, locks: &[(&str, u64)], emulator: bool) -> Reading {
     Reading {
-        uid: 10234,
+        counted: Counted::User(10234),
         up_ms,
         wake_locks: locks
             .iter()
@@ -82,6 +82,7 @@ fn reading(up_ms: u64, cpu_ms: u64, locks: &[(&str, u64)], emulator: bool) -> Re
         power_mah: Some(up_ms as f64 / 1e6),
         on_battery_ms: None,
         emulator,
+        ..Reading::default()
     }
 }
 
@@ -128,11 +129,39 @@ async fn an_app_with_no_wake_lock_says_so_and_a_baseline_brackets_a_run() {
     fake.queue_drain(reading(0, 1_000, &[], false));
     let begun = ok(&d, "drain", json!({"begin": true})).await;
     assert_eq!(begun["begun"], true, "{begun}");
+    assert_eq!(begun["uid"], 10234, "{begun}");
     fake.queue_drain(reading(120_000, 1_100, &[], false));
     let r = ok(&d, "drain", json!({})).await;
     assert_eq!(
         r["line"],
         "com.example over 120 s since the baseline: no wake lock held, cpu 0.1 s, 0.12 mAh (0.06 mAh/min)",
+        "{r}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_baseline_of_a_device_that_counts_by_process_names_no_user_and_no_locks() {
+    let (d, fake, _home) = setup(true);
+    launched(&d).await;
+    let read = |up_ms: u64, cpu_ms: u64| Reading {
+        counted: Counted::Process(Some(41)),
+        up_ms,
+        cpu_ms: Some(cpu_ms),
+        locks_unread: Some("this system has no wake locks"),
+        power_unread: Some("no power figure is read"),
+        emulator: true,
+        ..Reading::default()
+    };
+    fake.queue_drain(read(0, 100));
+    let begun = ok(&d, "drain", json!({"begin": true})).await;
+    assert_eq!(begun["pid"], 41, "{begun}");
+    assert!(begun.get("uid").is_none(), "{begun}");
+    assert!(begun["wake_locks"].is_null(), "{begun}");
+    fake.queue_drain(read(2_000, 1_600));
+    let r = ok(&d, "drain", json!({})).await;
+    assert_eq!(
+        r["line"],
+        "com.example over 2 s since the baseline: cpu 1.5 s, no power figure is read, this system has no wake locks",
         "{r}"
     );
 }
