@@ -7,7 +7,7 @@ use assert_cmd::Command;
 use async_trait::async_trait;
 use fakes::tree;
 use phonedriver::daemon::{Config, Daemon, DeviceSource, Listed};
-use phonedriver_core::device::{AppOp, Capabilities, Device, TextInput};
+use phonedriver_core::device::{AppOp, Capabilities, Device, Image, ImageFormat, TextInput};
 use phonedriver_core::error::Error;
 use phonedriver_core::geometry::Scale;
 use phonedriver_core::raw::RawTree;
@@ -3015,6 +3015,20 @@ async fn diff_builds_installs_each_build_in_turn_and_reports_a_label_only_one_of
     if !report.contains("now reads") || !page.contains("data:image/png;base64,") {
         wrong.push(format!("the report: {report}"));
     }
+    let summary = std::fs::read_to_string(format!("{out}/summary.md")).unwrap_or_default();
+    let pair = std::fs::read(format!("{out}/step-1.png"))
+        .ok()
+        .and_then(|png| phonedriver_video::marks::rgb(&png).ok())
+        .map(|(w, h, _)| (w, h));
+    if !summary.starts_with("**diff-builds: ")
+        || !summary.contains("](step-1.png)")
+        || !summary.contains("\"Pay\" now reads \"Pay now\"")
+        || pair != Some((736, 800))
+    {
+        wrong.push(format!(
+            "the Markdown report and its pictures {pair:?}: {summary}"
+        ));
+    }
 
     let phone = Arc::new(
         FakeDevice::new(vec![tree(&["Pay"])])
@@ -3035,6 +3049,83 @@ async fn diff_builds_installs_each_build_in_turn_and_reports_a_label_only_one_of
         ));
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// What `diff-builds` writes for a pull request masks a secret a step typed, also where only the new build's screen
+/// shows it back.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_markdown_report_of_diff_builds_masks_a_secret_a_build_shows_back() {
+    let screen = |value: &str, label: &str| {
+        let json = format!(
+            r#"{{"windows":[{{"id":1,"type":"application","package":"com.example","bounds":[0,0,360,800]}}],"nodes":[
+        {{"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"}},
+        {{"p":0,"w":1,"cls":"android.widget.EditText","text":"{value}","desc":"Field","b":[0,100,360,160],"f":"vVeEF","a":["tap","set_text"]}},
+        {{"p":0,"w":1,"cls":"android.widget.TextView","text":"{label}","b":[0,200,360,260],"f":"vVe"}}]}}"#
+        );
+        RawTree::from_android_json(&json, Scale { density: 1.0 }).unwrap()
+    };
+    let fake = Arc::new(FakeDevice::new(vec![screen("", "Hello")]).lacking(Capabilities::FRAMES));
+    fake.install(&[("dev.x", "Shop")]);
+    fake.set_installs(&["dev.x"]);
+    fake.on_launch(move |_| Some(vec![screen("", "Hello")]));
+    let at = Arc::downgrade(&fake);
+    fake.on_text(move |t| {
+        let (TextInput::Paste(v)
+        | TextInput::PasteSecret(v)
+        | TextInput::SetValue(v)
+        | TextInput::SetSecret(v)
+        | TextInput::Keystrokes(v)) = t;
+        let calls = at.upgrade()?.calls();
+        let new = calls.iter().rev().find_map(|c| match c {
+            Call::Install(path) => Some(path.file_name()? == "new.apk"),
+            _ => None,
+        })?;
+        Some(vec![screen(v, if new { v } else { "Welcome" })])
+    });
+    let (home, socket) = served(fake.clone()).await;
+    let path = |n: &str| home.path().join(n).to_str().unwrap().to_string();
+    for build in ["old.apk", "new.apk"] {
+        std::fs::write(path(build), build).unwrap();
+    }
+    let launch = r#"{"method":"act","params":{"action":{"kind":"launch","app":"dev.x","restart":true}},"summary":"l"}"#;
+    let typed = r#"{"method":"act","params":{"action":{"kind":"type","text":"","secret":true,"secret_env":"PHONEDRIVER_SECRET_1","into":{"text":"Field","role":"text_field"}}},"summary":"typed"}"#;
+    std::fs::write(path("pay.steps"), format!("{launch}\n{typed}\n")).unwrap();
+    let (flow, old, new, out) = (
+        path("pay.steps"),
+        path("old.apk"),
+        path("new.apk"),
+        path("report"),
+    );
+    let (ok, said) = run_env(
+        &home,
+        &socket,
+        &[
+            ("PHONEDRIVER_SECRET_1", "hunter2-hunter2"),
+            ("PHONEDRIVER_REPLAY_SECRET_ANY_FIELD", "1"),
+        ],
+        &[
+            "diff-builds",
+            &flow,
+            "--old",
+            &old,
+            "--new",
+            &new,
+            "--runs",
+            "2",
+            "--out",
+            &out,
+        ],
+    )
+    .await;
+    let summary = std::fs::read_to_string(format!("{out}/summary.md")).unwrap_or_default();
+    assert!(
+        !ok && summary.contains("now reads") && summary.contains("•••"),
+        "{said}\n{summary}"
+    );
+    assert!(
+        !summary.contains("hunter2") && !said.contains("hunter2"),
+        "{said}\n{summary}"
+    );
 }
 
 /// `replay --persona` runs the saved file once for each persona, in the order given, with that persona's values in
@@ -3120,6 +3211,226 @@ async fn a_persona_replay_types_each_personas_values_into_the_device() {
     let (ok, said) = replay(&["promo.steps", "--persona", "leap-day", "--var", "promo=X"]).await;
     assert!(ok, "{said}");
     assert_eq!(typed()[2], format!("{} X", name("leap-day")), "{said}");
+}
+
+/// `snapshot --layout` and `matrix --layout` say what is drawn wrong, from the screen alone (D585, D586).
+#[tokio::test(flavor = "multi_thread")]
+async fn snapshot_layout_and_matrix_layout_report_two_buttons_that_cover_each_other() {
+    let json = r#"{"windows":[{"id":1,"type":"application","package":"com.example","bounds":[0,0,360,800]}],"nodes":[
+        {"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"},
+        {"p":0,"w":1,"cls":"android.widget.Button","text":"Pay now","b":[16,100,186,156],"f":"vVe","a":["tap"]},
+        {"p":0,"w":1,"cls":"android.widget.Button","text":"Cancel order","b":[110,130,280,186],"f":"vVe","a":["tap"]}]}"#;
+    let tree = RawTree::from_android_json(json, Scale { density: 1.0 }).unwrap();
+    let fake = Arc::new(FakeDevice::new(vec![tree]).lacking(Capabilities::FRAMES));
+    fake.with_env(&[("theme", Some("light"))]);
+    let (home, socket) = served(fake).await;
+    let line = "@e1 button \"Pay now\": overlaps @e2 button \"Cancel order\" by 76x26pt";
+    let (ok, said) = run(&home, &socket, &["snapshot", "--layout"]).await;
+    assert!(ok, "{said}");
+    assert!(
+        said.contains("layout: 1 finding") && said.contains(line),
+        "{said}"
+    );
+    let steps = home.path().join("seen.steps");
+    std::fs::write(
+        &steps,
+        r#"{"method":"wait","params":{"condition":{"appears":{"role":null,"text":"Pay now"}},"timeout_ms":300},"summary":"w"}
+"#,
+    )
+    .unwrap();
+    let out = home.path().join("out");
+    let (ok, said) = run(
+        &home,
+        &socket,
+        &[
+            "matrix",
+            steps.to_str().unwrap(),
+            "--theme",
+            "light,dark",
+            "--layout",
+            "--out",
+            out.to_str().unwrap(),
+        ],
+    )
+    .await;
+    assert!(ok, "{said}");
+    assert!(said.contains("1 layout finding"), "{said}");
+    assert!(
+        said.contains("overlap at step 1: button \"Pay now\": overlaps")
+            && said.contains("2 of the runs: dark; light"),
+        "{said}"
+    );
+    assert!(
+        said.contains("layout not checked at step 1: cut text, contrast and frozen frames (")
+            && said.contains("FakeDevice has no pixels"),
+        "a check that could read no picture says so: {said}"
+    );
+}
+
+/// A permission dialog can open between the tree and the picture, and its scrim dims what the tree still lists
+/// (the testbed's `map` screen: six tab buttons read as 2.6:1).
+#[tokio::test(flavor = "multi_thread")]
+async fn snapshot_layout_reports_nothing_when_a_window_opens_while_it_is_read() {
+    let screen = r#"{"windows":[{"id":1,"type":"application","package":"com.example","bounds":[0,0,360,800]}],"nodes":[
+        {"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"},
+        {"p":0,"w":1,"cls":"android.widget.Button","text":"Pay now","b":[16,100,186,156],"f":"vVe","a":["tap"]},
+        {"p":0,"w":1,"cls":"android.widget.Button","text":"Cancel order","b":[110,130,280,186],"f":"vVe","a":["tap"]}]}"#;
+    let dialog = r#"{"windows":[{"id":2,"type":"application","package":"com.example","bounds":[20,200,340,600]}],"nodes":[
+        {"p":-1,"w":2,"cls":"android.widget.FrameLayout","b":[20,200,340,600],"f":"vVe"},
+        {"p":0,"w":2,"cls":"android.widget.Button","text":"Allow","b":[40,500,320,560],"f":"vVe","a":["tap"]}]}"#;
+    let read = |json| RawTree::from_android_json(json, Scale { density: 1.0 }).unwrap();
+    let fake =
+        Arc::new(FakeDevice::new(vec![read(screen), read(dialog)]).lacking(Capabilities::FRAMES));
+    let (home, socket) = served(fake).await;
+    let (ok, said) = run(&home, &socket, &["snapshot", "--layout", "--no-settle"]).await;
+    assert!(ok, "{said}");
+    assert!(
+        said.contains("Pay now")
+            && said.contains("layout: a window opened or closed while the screen was checked")
+            && !said.contains(": overlaps "),
+        "{said}"
+    );
+}
+
+/// A step whose window changes while its layout is checked is looked at once more, and the report says when that look
+/// could not check it either (D586).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_matrix_step_whose_window_changed_is_looked_at_again_and_never_passes_in_silence() {
+    // Without `covered` the screen has nothing drawn wrong, and a check across two windows must still say so.
+    let screen = |window: u32, covered: bool| {
+        let second = if covered {
+            format!(
+                r#",{{"p":0,"w":{window},"cls":"android.widget.Button","text":"Cancel order","b":[110,130,280,186],"f":"vVe","a":["tap"]}}"#
+            )
+        } else {
+            String::new()
+        };
+        let json = format!(
+            r#"{{"windows":[{{"id":{window},"type":"application","package":"com.example","bounds":[0,0,360,800]}}],"nodes":[
+            {{"p":-1,"w":{window},"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"}},
+            {{"p":0,"w":{window},"cls":"android.widget.Button","text":"Pay now","b":[16,100,186,156],"f":"vVe","a":["tap"]}}{second}]}}"#
+        );
+        RawTree::from_android_json(&json, Scale { density: 1.0 }).unwrap()
+    };
+    let mut white = Vec::new();
+    let mut encoder = png::Encoder::new(&mut white, 36, 80);
+    encoder.set_color(png::ColorType::Rgb);
+    encoder
+        .write_header()
+        .unwrap()
+        .write_image_data(&[255; 36 * 80 * 3])
+        .unwrap();
+    let image = Image {
+        bytes: white,
+        format: ImageFormat::Png,
+        width: 36,
+        height: 80,
+    };
+    let matrix = async |fake: Arc<FakeDevice>| {
+        fake.with_env(&[("theme", Some("light"))]);
+        let (home, socket) = served(fake).await;
+        let steps = home.path().join("seen.steps");
+        std::fs::write(
+            &steps,
+            r#"{"method":"wait","params":{"condition":{"appears":{"role":null,"text":"Pay now"}},"timeout_ms":300},"summary":"w"}
+"#,
+        )
+        .unwrap();
+        let out = home.path().join("out");
+        let (ok, said) = run(
+            &home,
+            &socket,
+            &[
+                "matrix",
+                steps.to_str().unwrap(),
+                "--theme",
+                "light",
+                "--layout",
+                "--out",
+                out.to_str().unwrap(),
+            ],
+        )
+        .await;
+        assert!(ok, "{said}");
+        said
+    };
+    let restless = (0..400).map(|n| screen(1 + n % 2, false)).collect();
+    let said = matrix(Arc::new(
+        FakeDevice::new(restless)
+            .lacking(Capabilities::FRAMES)
+            .with_screenshot(image.clone()),
+    ))
+    .await;
+    assert!(
+        said.contains("layout not checked at step 1: a window opened or closed during the check")
+            && said.contains("0 layout findings, 1 step not checked"),
+        "{said}"
+    );
+    let once = Arc::new(
+        FakeDevice::new(vec![screen(1, true)])
+            .lacking(Capabilities::FRAMES)
+            .with_screenshot(image),
+    );
+    once.after_screenshot(vec![screen(2, true)]);
+    let said = matrix(once).await;
+    assert!(
+        said.contains("1 layout finding") && !said.contains("a window opened or closed"),
+        "{said}"
+    );
+}
+
+/// A recipe is a saved run the binary carries; it replays in one call, refuses the other platform before anything is
+/// sent, and a steps file may open with `#` lines (D590).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_recipe_runs_in_one_call_and_the_other_platforms_is_refused_before_anything_is_sent() {
+    let fake = Arc::new(FakeDevice::new(vec![tree(&["One"])]).lacking(Capabilities::FRAMES));
+    let (home, socket) = served(fake.clone()).await;
+    let (ok, said) = run(&home, &socket, &["recipe", "list"]).await;
+    assert!(
+        ok && said.contains("open-url") && said.contains("--var url="),
+        "{said}"
+    );
+    let (ok, said) = run(
+        &home,
+        &socket,
+        &[
+            "recipe",
+            "run",
+            "open-url",
+            "--var",
+            "url=https://example.com",
+        ],
+    )
+    .await;
+    assert!(ok, "{said}");
+    let opened = fake
+        .calls()
+        .into_iter()
+        .filter(|c| matches!(c, phonedriver_core::testing::Call::OpenUrl(..)))
+        .count();
+    assert_eq!(opened, 1, "{:?}", fake.calls());
+    let sim = Arc::new(
+        FakeDevice::new(vec![tree(&["One"])])
+            .lacking(Capabilities::FRAMES)
+            .with_id("sim:E02F"),
+    );
+    let (home, socket) = served(sim.clone()).await;
+    let (ok, said) = run(
+        &home,
+        &socket,
+        &["recipe", "run", "android-settings-display"],
+    )
+    .await;
+    assert!(!ok && said.contains("is for Android"), "{said}");
+    assert!(sim.calls().is_empty(), "{:?}", sim.calls());
+    let steps = home.path().join("headed.steps");
+    std::fs::write(
+        &steps,
+        "# A title\n# platform: any\n{\"method\":\"wait\",\"params\":{\"condition\":{\"appears\":{\"role\":null,\"text\":\"One\"}},\"timeout_ms\":300},\"summary\":\"w\"}\n",
+    )
+    .unwrap();
+    let (ok, said) = run(&home, &socket, &["replay", steps.to_str().unwrap()]).await;
+    assert!(ok, "{said}");
 }
 
 /// Rows 40 to 52 of a list, 50 points each from y 100, Android-shaped: `id` gives a row its resource id, and `last`

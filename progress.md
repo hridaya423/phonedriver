@@ -8028,6 +8028,155 @@ On emulator-5570 `android.hardware.bluetooth-service.default` held 90 % of a CPU
 - **Whole run and lints**, v0.2.0 as of `b1e0c88e` merged in: win-pc `cargo test --locked --no-fail-fast -p phonedriver -p phonedriver-core -p phonedriver-android -p phonedriver-video` 2439 passed, 0 failed, 100 ignored; `cargo clippy --workspace --all-targets -- -D warnings`, `cargo fmt --all --check` and `generate.mjs --check --bin` clean. No mini run: `crates/ios` is untouched.
 - 2026-12-02: ci2 items 5 and 6 merged (D658, D659, D695): the SDKs' eight assert methods run the real `assert` (live pass and fail from both SDKs on an API 37 emulator), and the Android device listing gives each device 5 s, so one wedged emulator no longer hangs `devices` or `--device` (paused emulator: old build still waiting at 45 s, new 14.5 s, 5 of 5). Whole suite on the merged tree: win-pc 380, 1390, 186, 17, 421, 7, 29, 33 passed, mini 386, 1413, 332, 6 passed, 0 failed, clippy clean, SDK tools 4, TS 56. Python SDK: 1 of 57 failed under load and passed 57 of 57 ten times in a row alone; the cause (the call timeout also bounds `initialize`) is with the ci agent.
 
+## 2026-12-02: `v5/runner2`, the handoff test's clock and two notes on the runner (D676, D677)
+
+- **The test.** `mcp::a_handoff_is_one_call_that_says_what_it_waits_for_and_returns_the_screen` slept 3 s and then wanted `3s` in the reply and exactly one progress line. The person now signs in once the wait line has been told, and the test holds the reply's wording and `waited <= the time since the call was made`.
+- **Red, then green** (Mac mini). With a temporary 1.2 s sleep in `wait_human` before its clock starts, the old test failed (`ok a person finished · 1s · new screen`) and the new one passed. The sleep was not committed.
+- **20 runs under load** (win-pc, 5 rounds of 4 concurrent `--exact` runs while the whole `--test all` ran with `--test-threads=32`): new test 20 of 20, load suite 1361 passed, 0 failed, 69 ignored. The old test also passed 20 of 20 the same way, so this load does not reproduce the one failure seen in the whole run of `v5/runner`; the injected delay above is what shows the difference.
+- **A read during a long gesture** was not built; D676 says why. **The iPhone table** is not measured; D677 says what to expect and the seven steps.
+- **Whole run and lints**, v0.2.0 as of `4c0e631f` merged in: win-pc `cargo test --locked --no-fail-fast -p phonedriver -p phonedriver-core -p phonedriver-android -p phonedriver-video` 2463 passed, 0 failed, 100 ignored; `cargo clippy --locked --workspace --all-targets -- -D warnings` clean with the default and the stable toolchain; `cargo fmt --all --check` clean. Mac mini on the same tree: clippy `-D warnings` clean and `--test all -- mcp::` 107 passed; no whole run there, since only a test and two documents changed. No changelog entry: nothing a user sees changed.
+- runner2 merged at f79e7313: tree equals fb0bbeeb; agent whole run on win-pc 2463 passed 0 failed, clippy clean on win-pc and mini, mini mcp:: 107 passed; fmt clean, no markers, privacy grep empty.
+
+## 2026-12-02: `prvisuals`, the Action keeps one pull request comment with before and after screens (D700 to D706)
+
+- **What changed.** `diff-builds --out` also writes `summary.md` and `step-<n>.png` (base left, head right, status bar painted out, changed regions boxed; D700). `action.yml` has `pr-visuals` and `base-app`; `action/pr_visuals.py` (standard library only) runs `diff-builds` for each steps file, pushes the pictures to `phonedriver-pr-visuals/pr-<n>-<artifact>`, keeps one comment by marker, and deletes the branches on `closed` (D701 to D705). A screenshot names the status bar on a Simulator read without XCTest (D706).
+- **Red, then green.** `python3 -m unittest discover -s action`: import error before the script existed, 11 of 11 after; the legend line failed first and passes; with the secret replacement removed, `test_a_secret_of_the_step_is_masked_in_the_comment_and_the_summary` fails. `--test all assert::a_screenshot_names_the_status_bar_a_device_knows_beside_its_tree` (mini): `left: Null, right: 96`, then passes. New in Rust besides: `marks::tests::two_screens_stand_side_by_side_with_the_bar_painted_out_and_the_change_boxed`, `diffbuilds::tests::the_markdown_report_keeps_the_apps_words_inside_code_blocks`, `replay::the_markdown_report_of_diff_builds_masks_a_secret_a_build_shows_back`.
+- **iOS, the Action's script end to end** (Mac mini, a new iPhone 17 Simulator on iOS 26.5, testbed builds from `testbeds/ios/testbed.py diff-builds`, the tests' stand-in for GitHub's API). First push: 5 differences (`"Pay" now reads "Pay now"`, 2 regions 1.1 %, `new finding: text "Prices include tax": contrast under 3:1`, `last drew 55 → 211 ms`), one comment, one branch. Second push with the old build as head: the same comment, `no difference in 3 steps`. Closed: the branch deleted. The first pictures kept the clock and battery (D706); the rerun's have 43 rows painted out. The comment was drawn with headless Chrome from its own Markdown and looked at. The bottom of the Dynamic Island shows under the painted rows.
+- **Android, the Action's script end to end** (win-pc, emulator-5562, API 37, testbed builds old `8c30200934ffe527` and new `-PdiffNew` `fc16809124634294`, the same stand-in). Guest load 1.0 at the start, 9.9 at the end. Both pushes with the new build as head: 5 differences (`"Pay" now reads "Pay now"`, 2 regions 0.9 %, the contrast finding, `the UI thread was held up 3 → 148 ms (median of 3)`). The second push edited the same comment and moved the branch to a new commit; closed deleted it. Looked at both pairs and the drawn comment: status bar painted out, both planted changes boxed, base left.
+- **Left as found.** emulator-5562: the testbed that was there reinstalled (`f2456f8eff428a42`), animation settings as before, home screen, my daemon stopped, agent jar and owner file removed, lock released. One other file with `phonedriver` in its name stayed in `/data/local/tmp`; this work writes no other that stays, and the lock had passed on before it could be listed. Mac mini: my Simulator and folders deleted.
+- **Whole runs** (v0.2.0 as of `4c0e631f` merged). win-pc `cargo test --locked --no-fail-fast -p phonedriver -p phonedriver-core -p phonedriver-android -p phonedriver-video`: 2467 passed, 0 failed, 100 ignored. Mac mini, with `-p phonedriver-ios`: 2843 passed, 0 failed, 152 ignored. `cargo clippy --locked --workspace --all-targets -- -D warnings` clean on both; `cargo fmt --all --check` clean; the Action's Python tests 11 of 11.
+- **Not proven.** Nothing has run on GitHub: not how it draws the linked pictures (a private repository above all), not `action.yml`'s step conditions on a runner (no `act`), not a real fork's token. The owner's steps are in `.context/v2/prvisuals-owner-steps.md`.
+- prvisuals merged at 360e4b0d: tree equals cf0f21ec; agent whole runs on the 4c0e631f merge: win-pc 2467 passed 0 failed, mini 2843 passed 0 failed, clippy clean both; action unittest 11 passed here; fmt clean, no markers, privacy grep empty. Real-PR gate waits on the owner (scratch repo).
+
+## 2026-12-02 v4/hunt-ios round 13: heatmap with two devices and batches, a restart against a busy runner (D667, D668, D690)
+
+- **D667, the lead from round 12, reproduced.** iPhone 17 Pro and an iPhone SE Simulator in one daemon: `heatmap` drew 3 taps on 1 screen, two of the Pro's over the SE's picture. After the fix: 3 taps on 2 screens (looked at). Trace lines now name their device. An emulator beside a Simulator was not run.
+- **D668, free hunt.** `heatmap` saw no tap of a `batch` (`no tap in those traces` with three touches in the trace), counted the drag of a `tap` that scrolled to its text as a second tap, and drew that tap over the unscrolled screen. Red then green on win-pc (`heatmap::` 11 passed, `--test all trace::` 12 passed). Live on `pd-v3-demo`: a batch of 5 taps is 5 taps (looked at: B1 once, B6 four times); `tap "Developer"` in Settings is 1 tap (looked at: it lay over the unscrolled list, which led to the grey-sheet fix, proven by its unit test only). Limit: any other change of screen after a `screenshot` is not seen.
+- **D690, free hunt.** Since D671 the runner answers `hello` while an input runs, so a daemon started after `kill -9` put XCTest's log back 5.7 s before the old runner finished a 9 s press. It now asks `landed`. `runner::` red then green on the mini (18 passed); live the log came back 0.5 s after the lift.
+- **The gaps round 12 listed.** On the Simulator: `matrix` over en-GB and de-DE, light and dark, two font sizes, 8 of 8 with the state restored, also after Ctrl-C; 5 of 5 personas; a killed runner replaced on the next read; a second daemon left the first's runner alone; two homes sharing the XCTest log setting ended at the default; `press backspace` on a field, a secure field and no focus; tree #5 left 0 remarks in 322 trace lines (no iOS code).
+- **Not run.** `snapshot --layout` and `recipe run` on iOS: layout had not merged. A physical iPhone or iPad, a live Android device.
+- **Whole run** on 81ed2930 (v0.2.0 4c0e631f merged). Mac mini, `phonedriver` and `phonedriver-ios`: 392, 1415, 333, 6 passed, 0 failed, clippy `-D warnings` clean. win-pc, `phonedriver`, `-core`, `-android`, `-video`: 386, 1392, 186, 17, 421, 7, 29, 33 passed, 0 failed, clippy clean on default and stable. `cargo fmt --all --check` clean, the plugin's SKILL.md equals the root one, packaging 20 of 20.
+- **A slip.** The first start of the mini whole run ran from the home folder: every cargo command failed for want of a `Cargo.toml`, and the script's last `rm -rf target` ran there. Free space read 8 GB before and after, the mini keeps no local snapshot to look in, and I found nothing that builds into `~/target`; I cannot rule out that a small one existed.
+- **Left as found.** `pd-v3-demo` booted at light, large, en-GB, no status bar override, XCTest log at its default, no runner or daemon of mine. The second Simulator I made is deleted, as are my binaries and build folder.
+- hunt-ios r13 merged at cafe708c: farm-test hios13 green: win-pc 387/1394/186/17/421/7/30/33 passed 0 failed, clippy clean, SDK tools 4, sdk-ts 56, sdk-py 57 passed; mini 393/1417/333/6 passed 0 failed, clippy clean; packaging 20/20; fmt clean; privacy grep empty.
+
+## 2026-12-02 v5/ghost: Ghost Mode on Android (D645 to D654)
+
+- **What changed**: `phonedriver ghost [--out f.md] [--steps f] [--app A] | --stop` is `teach` with a watcher: it flags, by step, a request sent twice for one touch, a stall on the UI thread, a crash, an unanswered app, a dead or rage tap and a refused request the screen never showed. Nothing is sent to the phone. A Simulator is refused (D653). v0.2.0 at 1cc5e6ff merged.
+- **Gate, live** (win-pc `emulator-5562`, Pixel_API_37_c; binary 925abc28d55c63a7, testbed a2ea65306d4e4670, sha256 the same at the start and end of each sitting). A script outside phonedriver drove the emulator console's mouse for 30 s a session. Planted (duplicate POST, 60-frame stall): 10 of 10 sessions flagged exactly step 2 duplicate request and step 4 jank, the app's log showing both. Clean: 10 of 10 with 0 findings. `replay` of the 20 saved files: 20 of 20 exit 0, the app's log showing the same taps.
+- **Other flags, once each live**: `error not shown` (422 on Save address), `crash` (planted crash, named with its class, message and line), `rage tap` (4 taps on a dead button), `dead tap` (1 tap). `not responding` was seen once on a starved emulator, not planted.
+- **Input latency** (pad touch to committed frame, 4 x 30 touches each, in turn, guest load under 5 at both ends): none 26 ms median (p90 36), connected idle 25 (34), `ghost` 26.5 (38).
+- **Found by the live runs and fixed, each red first**: a run of late frames split between two looks (D646); D447's share rule missing a stall among smooth frames, then flagging 12 late of 16 (D648); a late-read touch putting the next step's refused request under the step before (D654); the findings lost when the device went away at the end (D652).
+- **Limits**: a stall of 25 frames of 50 ms was flagged on some boots of an emulator and missed on others (D648, with the counts); requests only from Chrome and debug web views; jank only judged on an emulator; connection slows heavy frame runs on a software-encoding emulator (D646).
+- **Secrets**: the property draws a watched teaching (path and crash message hold a typed password); `secret_property::` passes, break B17 fails it. Outside this task: `logs --net` after a person typed a password prints a path that holds it, since phonedriver never read it (verify-secrets, Not covered).
+- **Whole run** (win-pc): `cargo test --locked --no-fail-fast -p phonedriver -p phonedriver-core -p phonedriver-android -p phonedriver-video`: 2418 passed, 0 failed, 100 ignored (the secret property 4 of 4; B17 run after it fails the property); `cargo clippy --locked --workspace --all-targets -- -D warnings` clean; `cargo fmt --all --check` clean.
+
+- ghost merged at bd4a26a8: farm-test ghost3 green: win-pc 396/1404/186/17/422/7/30/33 passed 0 failed, clippy clean, SDK 4/56/57; mini 402/1427/333/6 passed 0 failed, clippy clean; packaging 20/20; fmt clean; privacy grep empty. Two test initializers needed stall_ms (sight3 r2 field) after the merge.
+
+## 2026-12-02: `prvisuals`, the comment on a real pull request
+
+- **What ran.** With the owner's yes, a private repository `pd-visuals-scratch` and one pull request, `ubuntu-latest`, phonedriver built from `main` at `480d9b06` (the steps file and workflow in `.context/v2/prvisuals-owner-steps.md`).
+- **Push 1** (head built with `-PdiffNew`; run 46953200774, success, 19 min): one comment by `github-actions[bot]`, `diff-builds: 4 differences`: `button "Pay" now reads "Pay now"`, 2 regions of 0.8 % on steps 2 and 3, `new finding: text "Prices include tax": contrast under 3:1`. One branch, `phonedriver-pr-visuals/pr-1-phonedriver-visuals`, holding one parentless commit with `step-2.png` and `step-3.png`, equal byte for byte to the run's artifact. A signed-in browser drew both inside the comment (838x914, looked at); without a login the link answers 404.
+- **Not reported: the planted 150 ms.** `stall_ms` on step 3: old 402, 344, 444; new 531, 298, 20. The hosted runner's own hold-ups are larger than the planted one, so D662 counts nothing, and with the draw times no later the reply says nothing about time.
+- **Push 2** (head built plain; run 46957230180, success): the same comment (id unchanged), `no difference in 3 steps`, and one `note:` under step 3 that it drew 1042 → 1177 ms seen from outside and was not counted. No new picture, so the branch did not move.
+- **Closed** (run 46960865698, success, 7 s of job): `deleted refs/heads/phonedriver-pr-visuals/pr-1-phonedriver-visuals`; no `phonedriver-pr-visuals` ref left.
+- **The repository was not deleted.** `gh repo delete` answered 403: the token has no `delete_repo` scope. It stays private for the owner to delete.
+- **Seen.** GitHub apps installed on the account took up the new private repository by themselves (check suites from six, a review status from Devin).
+
+## 2026-12-02: `prvisuals`, four faults a review reproduced
+
+- **Fixed.** Picture links are percent-encoded; each steps file has a folder of its own; only `diff-builds`' own picture lines outside code blocks are rewritten, and a missing picture is said instead of raising (D704). A run the pull request's build stops opens the comment and does not fail the job (D707).
+- **Red, then green.** `python3 -m unittest discover -s action`: 7 new tests, 18 in all. With the new tests against the old `pr_visuals.py` and `action.yml`, 5 fail and 2 raise `FileNotFoundError`; after the fix 18 of 18 pass. `action.yml` parses. No Rust changed, so no whole run. Not run on a runner or an emulator again.
+
+## 2026-12-02: `prvisuals`, the replay step's run names (D708)
+
+- **Fixed.** One naming function (`action/run_names.py`) for the replay step and `pr-visuals`; a spaced path under `runs` stays whole.
+- **Red, then green.** `python3 -m unittest discover -s action`: the two new tests failed on the old `action.yml` (a run's reply written over, the wrong kept screens folder), and the first still failed with the names fixed until the spaced path was kept whole; 20 of 20 pass, bash 3.2. `action.yml` parses. No Rust changed. Not run on a runner.
+- **`runs` expanded in one place** (D708): `action/run_names.py` lists and names the runs for both steps. Red under the MacBook's `/bin/bash` 3.2 (the replay's list differed under `**`), 22 of 22 pass after. The testbed's runs list as `taps`, `text` and `no-such-button`, as before.
+- prvisuals fixes merged at 1ef679cd (3f714233): no Rust changed; action unittest all pass here, action.yml parses; privacy grep empty. Real PR run on pd-visuals-scratch: comment and pictures right, edited in place, branch deleted on close.
+
+## 2026-12-02 v5/layout: `snapshot --layout` and `matrix --layout` (#39), recipes (#24), D585 to D591
+
+- **#39**: `core::contrast` (D587, merged early), `core::layout` (overlap, cut, offscreen, contrast under 3:1 with a fix line, frozen), `snapshot --layout`, `matrix --layout`, `matrix --size` (`default` is the device's own). MCP tool list unchanged. One planted bug of each kind in both testbeds: tab `drawn`.
+- **#24**: nine recipes in `recipes/`, built into the binary; `recipe list`, `recipe run`, `recipe pull`.
+- **Red then green** (win-pc unless said): contrast and layout units 9 with stubbed functions, recipe units 5, the two CLI tests (`unexpected argument '--layout'`, `unrecognized subcommand 'recipe'`); offscreen of a one-line button (Mac mini); Compose touch areas, a sliding page, `size=default` cell; `matrix_args` refusing `default`; picker wheels and a frozen text with a new ref (Mac mini); a secret quoted from a cut line; a window opening under the check. Each failed for its reason, then passed.
+- **Android, API 37 emulators, testbed `drawn`**: five findings (overlap of two buttons, of two texts, cut, offscreen, contrast 1.9:1 with its fix) and after `Update total` a sixth, frozen. 0 findings on every other testbed screen, Settings, Clock and Contacts, after three false positives found there were fixed test first: Compose's grown touch areas (overlap threshold 8pt), and on `map` a permission dialog that opened between the tree and the picture (nothing is reported then). Matrix `--font 1,2 --size default,720x1280@320`: planted bugs found, Settings 4 of 4 runs with 0 findings, after a sliding page read 8pt past the edge was fixed.
+- **iOS 26.5 Simulator (iPhone 17)**: the same six; 0 findings on 27 other testbed screens, Settings and Contacts. The `net` screen has 12 findings I count as true: stock bordered buttons, system blue on grey, 2.9:1. Picker wheels fixed there. Matrix `--font 1,2`: planted bugs found, Settings > General 0.
+- **Recipes**: `android-settings-internet`, `android-settings-display`, `android-contacts-new` (Contacts opened once before), `open-url` and `android-chrome-url` on API 37 emulators (a local page through `adb reverse`; the emulator was offline); `ios-settings-about`, `ios-settings-display`, `ios-contacts-new`, `ios-safari-url`, `open-url` on the Simulator; each one call from a fresh home. A Chrome never set up shows its first-run screen, which asks to accept Google's terms; I did not.
+- **Limits**: contrast between 3:1 and 4.5:1 is not reported; Android offscreen needs OCR to read the shown part (missed once at 200% font where Windows OCR read `Apply dk`); a window that opens during a `matrix` step's check leaves that step unread.
+- **Verify-secrets**: `secret_property::` 4 passed; B1 and the new B17 (B16 until the merge of tree #5, which also added a B16) fail it.
+- **Mistake**: I held emulator-5562 past 40 minutes, restarted it, and ran commands on it after sight3 had locked it (about 13:27 to 13:33 UTC): launches, a daemon of mine, a force-stop of the testbed, removal of the agent jar and owner file. Told the orchestrator at once.
+
+## 2026-12-02 v5/layout: review fixes (D589, D592 to D594)
+
+- **Contrast by size (D592)**: WCAG AA's 4.5:1, or 3:1 for large text, with size and weight read from the text's pixels, measured from the baseline. A finding names the ratio and the kind, and its fix grey reaches it. A text under three characters is checked when read whole. Both testbeds gain `faint`.
+- **Off screen from the tree (D593)**: the Android agent sends a clipped view's own width (`ow`). At 200% font `Apply discount code`, which OCR had missed once, is `110pt of it is past the right edge`.
+- **Unchecked said (D594)**: the windows are read after every check; `matrix` looks once more and then says `layout not checked at step N`.
+- **Overlays (D589)**: another app's window over the front one is not checked, also over a permission dialog.
+- **Red then green** (win-pc): the contrast, text-size, baseline, short-text, off-screen and two overlay unit tests and the matrix test, each shown failing first (stubbed or before the fix), and the matrix retry with the second look stubbed out.
+- **Android, API 37 emulators**: `faint` 3 of 3 (17sp and 13sp grey under 4.5:1, 24sp light grey under 3:1; 20sp, 15sp bold and `#767676` left alone). `drawn` 5 findings and `frozen` after `Update total`, the same at 200% font. `matrix --font 1,2 --size default,720x1280@320` 4 of 4 runs, 9 findings, all planted. 55 testbed screens, Settings, Clock, Contacts, Network & internet: 0 findings (`scan` and `map` raise a permission dialog during the read and say so). The two findings of a leftover System UI timer notification led to D589.
+- **iOS 26.5 Simulator**: `faint` 3 of 3, `drawn` all six planted, `matrix --font 1,2` 2 of 2. Stock text under 4.5:1, each seen on the screenshot: tab bar labels 3.2 to 3.3:1; blue button text 3.4:1 on white, 3.0:1 on the pale blue of bordered buttons, 2.8:1 on grey; white on blue 3.5:1; Settings' Apple Account row 3.9:1. Contacts and Settings > General 0.
+- **Mistake caught**: a location alert from `map` stayed over the Simulator and the next screens read clean because the alert was what they checked; dismissed and counted again.
+- **Whole runs** on e5bcafc8: win-pc `--workspace` 2825 passed, 0 failed, 104 ignored, clippy clean; Mac mini `-p phonedriver -p phonedriver-ios --test all` 1423 passed, 0 failed, 121 ignored; the iOS testbed builds.
+- **Limits**: contrast needs the reader to read the text (Vision skips some 10pt tab labels and reads `B0` as something else); field placeholders are not measured; a size within half a point of 18pt, or of 14pt bold, can fall either side; WCAG's 3:1 for non-text parts is not checked.
+- layout merged at 92f434c0: farm-test layout1 green: win-pc 403/1408/186/17/432/7/30/33 passed 0 failed, clippy clean, SDK 4/56/57; mini 409/1431/333/6 passed 0 failed, clippy clean; packaging 20/20; fmt clean; privacy grep empty.
+
+## beam (branch v5/beam from 29617fc1, decisions D711 to D718)
+
+**`beam` (#61).** `phonedriver beam --from <device> --to <device> [url|clipboard|screenshot]`, command line only. New: `crates/cli/src/beam.rs`, `daemon/actor/beam.rs` (the daemon read `beam_read`), `files` takes `unsaved`.
+
+**Failing first, on the Mac mini.** `--test all beam::` 15 of 15 failed with `unrecognized subcommand 'beam'`, then 15 passed. Three faults found live, each reproduced in a failing test before its fix: Safari dropped a Close sent while the field rose (the first live beam left the field open and took 17 s with Chrome cold); a `Translation Available` notice stood where the bar was; a reply said `now in SpringBoard` for a page that opened a moment later.
+
+**Probe, iOS 26.5 Simulator.** Safari's bar holds the host only (`id TabBarItemTitle`); tapped it is a field (`id URL`) with the whole address and `id CancelBarItemButton`. Close tapped 0 to 0.3 s after the tap on the bar returned did nothing in 12 of 12, at 0.45 s in 3 of 4, at 0.7 s closed 4 of 4. `simctl addmedia` still fails with `PHPhotosErrorDomain error 3301`.
+
+**Live, Simulator on the Mac mini to an API 37 emulator on win-pc** (adb server through `ssh -L`). Gate, final binary: 10 of 10 `beam --from sim --to android:emulator-…` with `https://example.com/?beam=final1…10`, each read back from Chrome's address bar (`textbox "example.com/?beam=final7"`) and Safari's field closed after: median 1.28 s, worst 1.45 s, best 1.18 s (guest load 0.25 at the start, 2.45 at the end). An earlier block on the same read path: median 1.09 s, worst 1.28 s. Chrome to Safari, 10 of 10 read from Safari's opened field (`textbox "Address" "https://example.com/?rev=g10" focused`): median 2.06 s, worst 2.44 s; the time is `simctl openurl` (1.0 to 1.3 s) and the wait for Safari (0.5 s). A scrolled Wikipedia article with Safari's bar shrunk: 3 of 3 shown in Chrome, 3.0 to 3.6 s.
+
+```
+ok beamed url https://example.com/?beam=final1 · sim:… (Safari) → android:emulator-5554
+ok beamed the clipboard (24 characters) · android:emulator-5554 → sim:…
+ok beamed a screenshot 402x874 (58 KB) · sim:… → android:emulator-5554:/sdcard/Pictures/beam-1796241887589.png
+error: Safari is not in front on sim:… (com.apple.springboard is), and no other app on an iOS Simulator tells which link it shows. `beam` also takes `clipboard` or `screenshot`
+```
+
+**Clipboard, by the testbeds' logs.** Android to Simulator, then `Paste` in the iOS testbed's plain field: `{'ev': 'text', 'field': 'plain', 'value': 'beam android to ios ü 7Q'}`, with no paste prompt. Simulator to Android, then `input keyevent 279`: `PUTB: {"ev":"text","field":"plain","value":"beam ios to android ß 9Z"}`.
+
+**Screenshot.** Simulator to Android: the file (58,934 bytes) is in `/sdcard/Pictures`, in the media index as 402x874, and Google Photos on the emulator showed the Simulator's testbed screen (looked at). Android to Simulator: refused, naming `addmedia` and `PHPhotosErrorDomain 3301`.
+
+**Secrets, live.** After `type --secret --into Plain` in the iOS testbed: the screenshot beam, the clipboard beam and the address beam of a URL holding the text were each refused; no new picture, the Android clipboard and Chrome's address unchanged. The runner's own log under `PHONEDRIVER_HOME/runner` held the text once: the line `Opening default application for URL …` of the plain `open <url holding it>` the check itself sent, which `beam` did not send.
+
+**Whole runs, after merging v0.2.0 1e5e6b90.** The first found two faults of this branch, fixed in 5d8b400b: `farm::every_command_either_reaches_a_hosts_device_or_says_to_run_it_on_the_host` (`beam` was not listed, and a farm device in `--from` or `--to` did not say which host to run on) and clippy `needless_question_mark`. On 5d8b400b: win-pc `cargo test --locked --no-fail-fast -p phonedriver -p phonedriver-core -p phonedriver-android -p phonedriver-video` 2493 passed, 0 failed, 100 ignored; Mac mini `-p phonedriver -p phonedriver-ios` 2167 passed, 0 failed, 122 ignored; `cargo clippy --locked --workspace --all-targets -- -D warnings` clean on both; `PROPTEST_CASES=3000 --test all secret_property::a_secret_reaches` passed on win-pc (175 s). `cargo fmt --all --check` clean; `node --test packaging/test/plugin.test.js packaging/npm/test/launcher.test.js` 20 of 20.
+
+**Not proven.** The plan's gate names a physical iPhone as the source: no phone was connected, and `beam` refuses an `ios:` device. A physical Android phone was not used.
+
+**Left on the machines.** Simulator `pd-v2-beam` deleted, the SSH tunnel closed, the emulator's `beam-*.png`, agent jar and owner file removed, its clipboard emptied, one Chrome tab closed. The testbed installed on emulator-5554 is this branch's build (sha256 8c30200934ffe527…, sources of v0.2.0). `pdv2 emu lock` took emulator-5566 from a lock over 3 hours old with nothing running, by its own rule, while giving this branch emulator-5554.
+
+## deepsight2: perf and drain counted on the Honor X8 (2026-12-02, D451, D604)
+
+The Honor X8 (Android 13) on the MacBook over USB, a testbed built on win-pc (apk d5603b25dd02fd76) installed over the one there, phonedriver built on the mini, touches in the testbed only. The testbed's log is the witness.
+
+Found and fixed, each with a test red first on win-pc:
+
+- `drain` failed on every call, 22 of 22: `has no user id on this device`. Android 13 prints `userId=`, the parser read `appId=`.
+- On the cable the phone counts nothing: its time on battery stood still for 48 s, the testbed had no `cpu` line and `pwi` 0 after load. `drain` would have printed `cpu 0.0 s, 0.00 mAh`; it now says `cpu and power are not counted while the phone charges`.
+- `perf` gave no verdict on a phone, and the emulator's rule would have flagged 0 of 20 planted janky taps there. Phone rule from the first count: 13 late frames and 20 % (D604).
+
+Counts with the fixed binary (new data, not the calibration):
+
+- `perf`: `tap Smooth` 0 of 100 flagged (slow frames 0 to 3), `tap Jank` 20 of 20 (16 to 22, 24 to 33 %), 40 scrolls and 30 tab switches 0 of 70. The app's log held 100 smooth and 20 jank taps. Calibration run before the rule: smooth 0 to 11 slow frames, jank 15 to 21.
+- `drain --idle 6` on the tab holding `jobs:drain`: named 10 of 10, and 2 of 2 over 60 s; on the perf tab 10 of 10 `no wake lock held`. The charging words on 22 of 22.
+- Memory: the 24 MB growing tap moved the resident set by 3, 0, then 48 MB in two fresh starts, as `/proc/<pid>/status` did.
+
+Not counted: any mAh figure. The phone is on a charger for as long as it is on the cable.
+
+Once a System UI banner came over the testbed mid-run: phonedriver refused the next tap and sent nothing.
+
+Left on the phone: the testbed, force-stopped; the agent jar and owner file removed, the daemon stopped, home screen.
+
+Whole run on the merged tree (7382579d) on win-pc: 2828 passed, 0 failed, 104 ignored, the iOS crate's 332 run apart; clippy `-D warnings` and `cargo fmt --all --check` clean. No whole run on the mini this time.
+
+At the last check the testbed was running again. Android logs a start from recents at 20:16:56 UTC, three minutes after the cleanup, right after a swipe on the navigation bar, with the shell user as caller. This work ran nothing on the phone then, and what did is not known. No touch was logged afterwards; the testbed was force-stopped again, home screen, unlocked, no agent file.
+- beam and deepsight2 merged at 9bfa95d6: farm-test beamds green: win-pc 403/1426/186/17/433/7/30/33 passed 0 failed, clippy clean, SDK 4/56/57; mini 409/1449/333/6 passed 0 failed, clippy clean; packaging 20/20; fmt clean; privacy grep empty.
+
 ## 2026-12-02: `lanes2`, the third and fourth account: not shipped (D623, D624)
 
 - **What was tried.** API 37 emulators on win-pc, the two-account scene's lane and typing path, per-user `run-as` reads, only user 0 left after each counted run.

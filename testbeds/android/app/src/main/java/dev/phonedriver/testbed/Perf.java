@@ -18,7 +18,7 @@ import java.util.List;
 final class Perf {
     private static final List<byte[]> HELD = new ArrayList<>();
 
-    private static final class Box extends View {
+    static final class Box extends View {
         private final Paint paint = new Paint();
         private int step;
 
@@ -40,7 +40,7 @@ final class Perf {
         }
     }
 
-    private static void run(Box box, int frames, long sleepMs, Runnable done) {
+    static void run(Box box, int frames, long sleepMs, Runnable done) {
         int[] left = {frames};
         Choreographer.FrameCallback step = new Choreographer.FrameCallback() {
             @Override

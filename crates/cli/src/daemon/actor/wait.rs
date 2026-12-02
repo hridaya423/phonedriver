@@ -34,6 +34,7 @@ impl Actor {
         let mut cold = false;
         for (i, raw) in p.steps.iter().enumerate() {
             let step = Step::parse(raw).map_err(|_| unreachable_state())?;
+            let said = self.settles.len();
             let result = match (self.stops.check(&self.id), step) {
                 (Err(stopped), _) => Err(stopped),
                 (Ok(()), Step::Act(action)) => {
@@ -120,6 +121,13 @@ impl Actor {
                     break;
                 }
                 Ok(r) => {
+                    for touch in self.settles[said..]
+                        .iter_mut()
+                        .filter_map(|v| v.get_mut("touch"))
+                    {
+                        touch["step"] = json!(i);
+                        touch["changed"] = json!(r.changed);
+                    }
                     let wrong = r
                         .unverified
                         .clone()
@@ -215,6 +223,7 @@ impl Actor {
                     elements: None,
                     capture: None,
                     empty: false,
+                    layout: None,
                 };
                 s.set_last(Some(rendered));
                 ActionResult {
@@ -327,6 +336,7 @@ impl Actor {
             elements: None,
             capture: None,
             empty: false,
+            layout: None,
         };
         s.set_last(Some(now));
         let mut step = step;
@@ -438,6 +448,7 @@ impl Actor {
                 elements: None,
                 capture: None,
                 empty: false,
+                layout: None,
             },
         })
     }
@@ -778,6 +789,7 @@ impl Actor {
                     elements: None,
                     capture: None,
                     empty: false,
+                    layout: None,
                 };
                 s.set_last(Some(rendered));
                 return Ok(ActionResult {
@@ -991,6 +1003,7 @@ impl Actor {
             elements: None,
             capture: None,
             empty: false,
+            layout: None,
         };
         s.set_last(Some(now));
         Ok(ActionResult {
@@ -1067,6 +1080,7 @@ impl Actor {
             elements: None,
             capture: None,
             empty: false,
+            layout: None,
         };
         s.set_last(Some(rendered));
         Ok(ActionResult {

@@ -839,6 +839,7 @@ async fn every_command_either_reaches_a_hosts_device_or_says_to_run_it_on_the_ho
         "start",
         "ios",
         "diff-builds",
+        "beam",
     ];
     const NAMES_NO_DEVICE: &[&str] = &[
         "devices", "daemon", "up", "down", "status", "compare", "heatmap", "live", "skill",
@@ -871,8 +872,13 @@ async fn every_command_either_reaches_a_hosts_device_or_says_to_run_it_on_the_ho
         ("replay", &["r.steps"]),
         ("assert", &["text", "Remote one"]),
         ("bisect", &["r.steps", "old.apk", "new.apk"]),
+        (
+            "recipe",
+            &["run", "open-url", "--var", "url=https://example.com"],
+        ),
         ("dev", &["absent.apk", "--once"]),
         ("teach", &["--stop"]),
+        ("ghost", &["--stop"]),
         ("record", &["stop"]),
         ("demo", &[]),
         ("env", &[]),
@@ -887,6 +893,15 @@ async fn every_command_either_reaches_a_hosts_device_or_says_to_run_it_on_the_ho
         ("logs", &[]),
         ("network", &[]),
         ("camera", &["clear"]),
+        (
+            "beam",
+            &[
+                "--from",
+                "fake:local",
+                "--to",
+                "winbox/android:emulator-5554",
+            ],
+        ),
         ("location", &["37.77,-122.41"]),
         ("listen", &["1"]),
         ("posture", &["open"]),

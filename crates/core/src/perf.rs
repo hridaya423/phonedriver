@@ -50,10 +50,11 @@ pub struct Sample {
 /// smooth taps the most the UI thread was slow in was 66 % of the frames (and 9 frames); of 20 taps that kept it
 /// busy, never under 84 % (and 9 frames).
 pub const SLOW_UI: (u32, u32) = (8, 75);
+/// The same for a phone, which draws at its own rate for the whole window: counted on one Android 13 phone at 90 Hz,
+/// the most an ordinary tap, scroll or tab switch ran late in was 11 frames (20 %), and a tap that kept the UI thread
+/// busy never under 15 (24 %).
+pub const PHONE_SLOW_UI: (u32, u32) = (13, 20);
 pub const MEMORY_MB: u32 = 20;
-
-/// What a phone's sample says where no phone has measured what is a hitch.
-pub const NOT_JUDGED: &str = "not judged on this device yet";
 
 fn mb(kb: u64) -> u32 {
     u32::try_from((kb + 512) / 1024).unwrap_or(u32::MAX)
@@ -79,18 +80,20 @@ impl Sample {
         Some(i64::from(self.mem_after_mb?) - i64::from(self.mem_before_mb?))
     }
 
-    /// Whether the action hurt the app, where this device's numbers have been measured: an emulator's. A phone has
-    /// no verdict until one has measured what is smooth on it.
-    pub fn notable(&self) -> Option<bool> {
-        self.emulator.then(|| {
-            let (least, percent) = SLOW_UI;
-            self.frames > 0
-                && self.slow_ui >= least
-                && u64::from(self.slow_ui) * 100 >= u64::from(self.frames) * u64::from(percent)
-                || self
-                    .memory_growth_mb()
-                    .is_some_and(|g| g >= i64::from(MEMORY_MB))
-        })
+    /// Whether the action hurt the app: its UI thread ran late in enough frames for this kind of device, or its
+    /// memory grew by `MEMORY_MB`.
+    pub fn notable(&self) -> bool {
+        let (least, percent) = if self.emulator {
+            SLOW_UI
+        } else {
+            PHONE_SLOW_UI
+        };
+        self.frames > 0
+            && self.slow_ui >= least
+            && u64::from(self.slow_ui) * 100 >= u64::from(self.frames) * u64::from(percent)
+            || self
+                .memory_growth_mb()
+                .is_some_and(|g| g >= i64::from(MEMORY_MB))
     }
 
     /// `31 frames, 9 janky, 6 slow ui, worst 83 ms, memory 112 to 131 MB (+19)`, with `(com.example)` after it when the app is
@@ -120,7 +123,6 @@ impl Sample {
     pub fn to_value(&self) -> Value {
         let mut v = serde_json::to_value(self).unwrap_or(Value::Null);
         v["notable"] = json!(self.notable());
-        v["judged"] = json!(self.emulator);
         v["line"] = json!(self.line());
         v
     }
@@ -168,7 +170,7 @@ impl Log {
         let notable: Vec<Value> = self
             .entries
             .iter()
-            .filter(|e| e.sample.notable() == Some(true))
+            .filter(|e| e.sample.notable())
             .map(|e| {
                 let mut v = e.sample.to_value();
                 v["step"] = json!(e.step);
@@ -190,7 +192,6 @@ impl Log {
         let mut out = json!({
             "measured": self.entries.len(),
             "unmeasured": self.unmeasured,
-            "judged": self.entries.iter().all(|e| e.sample.emulator),
             "notable": notable,
         });
         if let Some(w) = worst {
@@ -260,43 +261,54 @@ mod tests {
     fn an_emulator_is_judged_by_the_apps_own_thread_and_memory_not_by_its_software_renderers_frame_times()
      {
         let quiet = |frames, slow| on_emulator(frames, slow, 100_000, 100_000).notable();
-        assert_eq!(
-            quiet(13, 8),
-            Some(false),
+        assert!(
+            !quiet(13, 8),
             "the smooth tap with the most slow share of 13 frames"
         );
-        assert_eq!(
-            quiet(9, 6),
-            Some(false),
+        assert!(
+            !quiet(9, 6),
             "the smooth tap with the most slow share, 66 %"
         );
-        assert_eq!(
-            quiet(18, 9),
-            Some(false),
-            "the smooth tap with the most slow frames"
-        );
-        assert_eq!(quiet(5, 5), Some(false), "too few frames to say");
-        assert_eq!(
-            quiet(13, 11),
-            Some(true),
-            "the janky tap with the least share, 84 %"
-        );
-        assert_eq!(
-            quiet(9, 9),
-            Some(true),
-            "the janky tap with the fewest frames"
-        );
-        assert_eq!(quiet(19, 19), Some(true));
-        assert_eq!(on_emulator(10, 1, 100_000, 125_000).notable(), Some(true));
-        assert_eq!(on_emulator(0, 0, 100_000, 100_000).notable(), Some(false));
+        assert!(!quiet(18, 9), "the smooth tap with the most slow frames");
+        assert!(!quiet(5, 5), "too few frames to say");
+        assert!(quiet(13, 11), "the janky tap with the least share, 84 %");
+        assert!(quiet(9, 9), "the janky tap with the fewest frames");
+        assert!(quiet(19, 19));
+        assert!(on_emulator(10, 1, 100_000, 125_000).notable());
+        assert!(!on_emulator(0, 0, 100_000, 100_000).notable());
     }
 
     #[test]
-    fn a_phone_gets_its_numbers_and_no_verdict() {
-        let s = sample(31, 9, 83, 114_688, 134_144);
-        assert_eq!(s.notable(), None);
-        assert_eq!(s.to_value()["judged"], false);
-        assert!(s.to_value()["notable"].is_null());
+    fn a_phone_is_judged_by_how_many_frames_the_apps_thread_ran_late_in() {
+        let on_phone = |frames, slow_ui, before_kb, after_kb| {
+            let after = Reading {
+                slow_ui,
+                ..read(frames, slow_ui, 60, after_kb)
+            };
+            Sample::new("com.example", false, &read(0, 0, 0, before_kb), &after).to_value()
+                ["notable"]
+                .clone()
+        };
+        let quiet = |frames, slow| on_phone(frames, slow, 150_000, 150_000);
+        assert_eq!(
+            quiet(54, 11),
+            false,
+            "the smooth tap with the most slow frames"
+        );
+        assert_eq!(quiet(36, 1), false, "the worst tab switch");
+        assert_eq!(quiet(15, 0), false, "a scroll");
+        assert_eq!(
+            quiet(450, 13),
+            false,
+            "a long action with a few late frames"
+        );
+        assert_eq!(
+            quiet(61, 15),
+            true,
+            "the janky tap with the fewest slow frames"
+        );
+        assert_eq!(quiet(66, 21), true);
+        assert_eq!(on_phone(15, 0, 150_000, 175_000), true, "memory");
     }
 
     #[test]
@@ -308,7 +320,6 @@ mod tests {
         let v = log.summary();
         assert_eq!(v["measured"], 2);
         assert_eq!(v["unmeasured"], 1);
-        assert_eq!(v["judged"], true);
         assert_eq!(v["notable"][0]["step"], 2);
         assert_eq!(v["worst_ms"], 150);
         assert_eq!(v["mem_first_mb"], 98);
