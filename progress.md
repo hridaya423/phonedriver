@@ -7884,3 +7884,7 @@ Live on `pd-v3-demo`.
 
 
 **Whole run for batch 1b** (win-pc, v0.2.0 379d27be merged). `cargo test --locked --no-fail-fast -p phonedriver -p phonedriver-core -p phonedriver-android -p phonedriver-video`: 2422 passed, 0 failed, 100 ignored. `cargo clippy --locked --workspace --all-targets -- -D warnings` clean; `cargo fmt --all --check` clean; SDK generate exit 0 and tools 4 passed; packaging 20 passed. The secrets and approval-guard properties ran at their default cases in it. No Mac mini run: no iOS or macOS-only code of mine. The two live proofs above were taken before this merge.
+
+**Both gates recounted after the two leak fixes** (the code of 7d0c9d57; API 37 emulator on win-pc; testbed `2345c178…`, built before the second v0.2.0 merge, whose testbed changes since are the tree and Compose screens, not the peer screen). Each round started at a 1-minute guest load under 10.
+- (a) `profile new`, the scene, per-user `run-as` reads, `release`: 5 of 5 (load at start 3.5 to 9.7; `profile new` 33 to 54 s, replay 29 to 43 s). Each: user 0 account `Alice aNNN`, inbox empty; user N account `Bob aNNN`, inbox `hi from alice aNNN`; `removed Android user N`; only user 0 after.
+- (b) `replay --profile bob=…`: 5 of 5 (76 to 107 s; load at start 9.0 to 9.8), only user 0 after each.

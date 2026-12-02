@@ -7359,5 +7359,7 @@ Under load (4 busy loops on the guest, `nproc` 4, guest load 9 to 12 at the end 
 
 **Reading.** 8 further rounds of gate (a) and 3 further `profile new` on one emulator, with Windows memory, the emulator process, GPU memory and the guest's `/proc/meminfo` read every few seconds. Guest (6144 MB): 3.6 to 3.7 GB available before a profile, 3.0 GB at the lowest with the profile's app running, 3.4 to 3.6 GB after removal. Emulator process: 9.1 to 10.2 GB private, up at most 0.6 GB in a round, flat or down at `release`. Host free commit 6.8 to 20.8 GB, moving with other builds. GPU memory 3.5 to 4.7 of 12 GB. The same emulator, on one boot, made and removed 20 users and did not exit.
 
+**Ruled out, as far as measured.** Host memory running out: no resource-exhaustion or application event, and free commit never below 6.8 GB in the sampled rounds. Guest memory running out: never below 3.0 GB available. GPU memory: never above 4.7 of 12 GB. Removing a user as the trigger: `release` took 1 to 4 s, raised neither the emulator's nor the guest's memory, and 20 users came and went on one boot. Not ruled out: a fault in the emulator or its GPU path under a loaded host, since the crash dump was never read.
+
 **Choice.** Nothing in the command sequence is changed and `profile new` gets no memory refusal: neither the host's memory nor the guest's was short in anything measured, and the exits did not come back. The cost is written in the reference. A free-memory refusal needs a measured shortage first.
 
