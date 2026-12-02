@@ -109,7 +109,16 @@ impl Actor {
                     app.0,
                     idle.as_secs()
                 ));
-                tokio::time::sleep(idle).await;
+                let until = Instant::now() + idle;
+                while Instant::now() < until && !crate::daemon::progress::client_gone() {
+                    tokio::time::sleep(HANG_UP_LOOK.min(until - Instant::now())).await;
+                }
+                if crate::daemon::progress::client_gone() {
+                    let _ = device.launch(&app, false).await;
+                    return Err(Error::Refused {
+                        detail: "the client went away, so the drain ended".into(),
+                    });
+                }
                 let after = device.drain(&app).await?;
                 let _ = device.launch(&app, false).await;
                 Ok(drain::report(&app.0, Window::Background, &before, &after).to_value())
@@ -151,6 +160,13 @@ impl Actor {
         'links: for link in &found.links {
             let mut waited = false;
             for input in routes::inputs(link) {
+                if crate::daemon::progress::client_gone() {
+                    return Err(Error::Refused {
+                        detail: format!(
+                            "the client went away; the fuzzer stopped after {sent} inputs"
+                        ),
+                    });
+                }
                 if sent + unsent >= MAX_FUZZ_INPUTS {
                     cut = true;
                     break 'links;
@@ -175,7 +191,10 @@ impl Actor {
                         app.0,
                         late.as_secs()
                     ));
-                    while crash.is_none() && at.elapsed() < late {
+                    while crash.is_none()
+                        && at.elapsed() < late
+                        && !crate::daemon::progress::client_gone()
+                    {
                         tokio::time::sleep(LATE_REPORT_LOOK).await;
                         crash = crash_since(&*device, &app, at).await;
                     }
@@ -238,6 +257,7 @@ async fn crash_since(device: &dyn Device, app: &AppId, at: Instant) -> Option<St
 
 /// How long `drain` leaves an app in the background when it is not told.
 const IDLE_S: u64 = 60;
+const HANG_UP_LOOK: Duration = Duration::from_millis(100);
 const MAX_IDLE_S: u64 = 600;
 /// How long the fuzzer gives an app to crash after an input, and to start again after a crash. Observed on an API 37
 /// emulator at a guest load of 18 to 22: a crash was logged 0.2 to 2.4 s after its intent.

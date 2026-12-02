@@ -3,6 +3,8 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+val generation = (project.findProperty("gen") ?: "1").toString()
+
 android {
     namespace = "dev.phonedriver.testbed"
     compileSdk = 37
@@ -13,6 +15,11 @@ android {
         targetSdk = 37
         versionCode = 1
         versionName = "1"
+        resValue("string", "gen", generation)
+    }
+
+    buildFeatures {
+        resValues = true
     }
 
     compileOptions {

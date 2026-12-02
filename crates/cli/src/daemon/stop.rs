@@ -12,8 +12,9 @@ use phonedriver_core::calendar::CalendarNames;
 use phonedriver_core::device::{
     App, AppId, AppOp, Button, ClipboardOp, Device, DeviceEvent, DeviceInfo, FrameRef, Gesture,
     Image, Key, LogReply, LogRequest, Quality, Recorded, Result, ScreenState, ShellReply,
-    ShellRequest, TextInput, Url, VideoFeed, WebPage, lane_of,
+    ShellRequest, Shortcut, TextInput, Url, VideoFeed, WebPage, lane_of,
 };
+use phonedriver_core::element::Element;
 use phonedriver_core::error::{Error, StoppedOn};
 use phonedriver_core::files::{Listing, Shelf};
 use phonedriver_core::geometry::{Rect, Size};
@@ -371,6 +372,10 @@ impl Device for Stoppable {
         self.gate()?;
         self.inner.text(t).await
     }
+    async fn set_field(&self, app: &AppId, field: &Element, t: TextInput) -> Result<bool> {
+        self.gate()?;
+        self.inner.set_field(app, field, t).await
+    }
     async fn clipboard(&self, op: ClipboardOp) -> Result<Option<String>> {
         if matches!(op, ClipboardOp::Set(_)) {
             self.gate()?;
@@ -383,6 +388,13 @@ impl Device for Stoppable {
     async fn launch(&self, app: &AppId, fresh: bool) -> Result<()> {
         self.gate()?;
         self.inner.launch(app, fresh).await
+    }
+    async fn shortcuts(&self, app: &AppId) -> Result<Option<Vec<Shortcut>>> {
+        self.inner.shortcuts(app).await
+    }
+    async fn start_shortcut(&self, app: &AppId, id: &str) -> Result<()> {
+        self.gate()?;
+        self.inner.start_shortcut(app, id).await
     }
     fn watches_launches(&self) -> bool {
         self.inner.watches_launches()

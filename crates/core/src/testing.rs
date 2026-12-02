@@ -9,8 +9,9 @@ use tokio::sync::{broadcast, watch};
 use crate::device::{
     App, AppId, AppOp, Button, Capabilities, ClipboardOp, Device, DeviceEvent, DeviceInfo,
     FrameRef, Gesture, Image, Key, LogReply, LogRequest, Quality, Recorded, Result, ScreenState,
-    ShellReply, ShellRequest, TextInput, Touch, Url, WebPage,
+    ShellReply, ShellRequest, Shortcut, TextInput, Touch, Url, WebPage,
 };
+use crate::element::Element;
 use crate::error::{Error, Op};
 use crate::files::Shelf;
 use crate::geometry::{Rect, Size};
@@ -27,11 +28,14 @@ pub enum Call {
     Button(Button),
     OpenUrl(Url, Option<AppId>),
     Text(TextInput),
+    /// A value put on a named field of this app (`set_field`).
+    FieldSet(AppId, TextInput),
     Launch(AppId),
     /// A launch that asked for the app's first screen.
     Relaunch(AppId),
     /// A launch made so that the app's requests are heard.
     LaunchWatched(AppId),
+    Shortcut(AppId, String),
     Grant(AppId, Vec<String>),
     Revoke(AppId, Vec<String>),
     Push(AppId, String),
@@ -109,6 +113,8 @@ pub struct FakeDevice {
     tree_reads: std::sync::atomic::AtomicUsize,
     app_lists: std::sync::atomic::AtomicUsize,
     apps: Mutex<Vec<App>>,
+    shortcuts: Mutex<Option<Vec<Shortcut>>>,
+    shortcut_opens: Mutex<Option<AppId>>,
     display: Mutex<Option<Size>>,
     zones: Mutex<Vec<Rect>>,
     zone_reads: std::sync::atomic::AtomicUsize,
@@ -142,6 +148,7 @@ pub struct FakeDevice {
     page: Mutex<Option<WebPage>>,
     sight: Mutex<FakeSight>,
     on_text: Mutex<Option<TextHook>>,
+    on_field: Mutex<Option<FieldHook>>,
     late_next: std::sync::atomic::AtomicBool,
     late: std::sync::atomic::AtomicBool,
     text_failures: Mutex<Vec<Error>>,
@@ -189,6 +196,8 @@ pub struct FakeDevice {
 type Snapshots = std::collections::BTreeMap<String, Vec<u8>>;
 type FakeSettings = (std::sync::Arc<SettingsIndex>, Vec<(String, String)>);
 type TextHook = Box<dyn Fn(&TextInput) -> Option<Vec<RawTree>> + Send + Sync>;
+type FieldHook =
+    Box<dyn Fn(&Element, &TextInput) -> (Result<bool>, Option<Vec<RawTree>>) + Send + Sync>;
 type GestureHook = Box<dyn Fn(&Gesture) -> Option<Vec<RawTree>> + Send + Sync>;
 type LaunchHook = Box<dyn Fn(&AppId) -> Option<Vec<RawTree>> + Send + Sync>;
 
@@ -207,7 +216,8 @@ impl FakeDevice {
                 density: 3.0,
                 capabilities: Capabilities::all()
                     - Capabilities::SCREENSHOT
-                    - Capabilities::LIVE_TREE,
+                    - Capabilities::LIVE_TREE
+                    - Capabilities::FIELD_SET,
             },
             trees: Mutex::new(trees.into_iter().rev().collect()),
             calls: Mutex::new(Vec::new()),
@@ -229,6 +239,8 @@ impl FakeDevice {
                 focused: true,
             }),
             apps: Mutex::new(Vec::new()),
+            shortcuts: Mutex::new(None),
+            shortcut_opens: Mutex::new(None),
             display: Mutex::new(None),
             zones: Mutex::new(Vec::new()),
             zone_reads: Default::default(),
@@ -262,6 +274,7 @@ impl FakeDevice {
             page: Mutex::new(None),
             sight: Mutex::new(FakeSight::Refuse),
             on_text: Mutex::new(None),
+            on_field: Mutex::new(None),
             late_next: std::sync::atomic::AtomicBool::new(false),
             late: std::sync::atomic::AtomicBool::new(false),
             text_failures: Mutex::new(Vec::new()),
@@ -321,6 +334,11 @@ impl FakeDevice {
         self
     }
 
+    /// The picture `screenshot()` returns from now on.
+    pub fn set_screenshot(&self, image: Image) {
+        *lock(&self.shot) = Some(image);
+    }
+
     /// The next `screenshot()` calls fail with these errors, in order, before one succeeds.
     pub fn fail_screenshots(&self, errors: Vec<Error>) {
         *lock(&self.shot_failures) = errors.into_iter().rev().collect();
@@ -351,6 +369,21 @@ impl FakeDevice {
     /// that ignores one kind of input, or shows the text a few reads late.
     pub fn on_text(&self, f: impl Fn(&TextInput) -> Option<Vec<RawTree>> + Send + Sync + 'static) {
         *lock(&self.on_text) = Some(Box::new(f));
+    }
+
+    /// A device that can set a field of a named app where it is, as simio does on the iOS Simulator.
+    pub fn setting_fields(mut self) -> FakeDevice {
+        self.info.capabilities |= Capabilities::FIELD_SET;
+        self
+    }
+
+    /// What a `set_field` call does: whether the field took the value, and the trees `tree()` returns after it.
+    /// Without this every field takes it and the screen stays as it was.
+    pub fn on_field(
+        &self,
+        f: impl Fn(&Element, &TextInput) -> (Result<bool>, Option<Vec<RawTree>>) + Send + Sync + 'static,
+    ) {
+        *lock(&self.on_field) = Some(Box::new(f));
     }
 
     /// After a `gesture` call for which `f` returns trees, `tree()` returns those in order, then keeps the last.
@@ -525,6 +558,16 @@ impl FakeDevice {
     /// What `hardware_serial` answers from now on.
     pub fn set_hardware_serial(&self, serial: &str) {
         *lock(&self.hardware_serial) = Some(serial.into());
+    }
+
+    /// What `shortcuts()` answers for every app; unset, the device is one that cannot list them.
+    pub fn set_shortcuts(&self, shortcuts: Vec<Shortcut>) {
+        *lock(&self.shortcuts) = Some(shortcuts);
+    }
+
+    /// A started shortcut brings `app` to the front, as Phone's "New contact" brings Contacts.
+    pub fn set_shortcut_opens(&self, app: AppId) {
+        *lock(&self.shortcut_opens) = Some(app);
     }
 
     /// The launchable apps `apps()` reports, as `(id, name)`.
@@ -1209,6 +1252,16 @@ impl Device for FakeDevice {
         self.record(Call::Text(t))
     }
 
+    async fn set_field(&self, app: &AppId, field: &Element, t: TextInput) -> Result<bool> {
+        let answer = lock(&self.on_field).as_ref().map(|f| f(field, &t));
+        let (took, trees) = answer.unwrap_or((Ok(true), None));
+        if let Some(trees) = trees {
+            *lock(&self.trees) = trees.into_iter().rev().collect();
+        }
+        self.record(Call::FieldSet(app.clone(), t))?;
+        took
+    }
+
     async fn clipboard(&self, op: ClipboardOp) -> Result<Option<String>> {
         let mut clip = lock(&self.clipboard);
         match op {
@@ -1224,6 +1277,21 @@ impl Device for FakeDevice {
         self.app_lists
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         Ok(lock(&self.apps).clone())
+    }
+
+    async fn shortcuts(&self, _app: &AppId) -> Result<Option<Vec<Shortcut>>> {
+        Ok(lock(&self.shortcuts).clone())
+    }
+
+    /// As Android 14 does, a start is dropped without an error while the shortcut's app is not in front.
+    async fn start_shortcut(&self, app: &AppId, id: &str) -> Result<()> {
+        if lock(&self.foreground).as_ref() != Some(app) {
+            return Ok(());
+        }
+        if let Some(opened) = lock(&self.shortcut_opens).clone() {
+            *lock(&self.foreground) = Some(opened);
+        }
+        self.record(Call::Shortcut(app.clone(), id.into()))
     }
 
     async fn launch(&self, app: &AppId, fresh: bool) -> Result<()> {

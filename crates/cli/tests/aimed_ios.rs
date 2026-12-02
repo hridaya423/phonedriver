@@ -8,7 +8,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use phonedriver::daemon::rpc::RpcError;
 use phonedriver::daemon::{Config, Daemon};
-use phonedriver_core::device::{AppId, Capabilities, Device};
+use phonedriver_core::device::{AppId, Capabilities, Device, TextInput};
+use phonedriver_core::error::{Error, Op};
 use phonedriver_core::geometry::Scale;
 use phonedriver_core::raw::RawTree;
 use phonedriver_core::testing::{Call, FakeDevice};
@@ -134,8 +135,10 @@ fn report(crash: Option<&str>) -> phonedriver_core::device::LogReply {
 
 async fn on_the_home_screen_after(
     action: Value,
+    still_running: &[&str],
 ) -> (Arc<Daemon>, Arc<FakeDevice>, tempfile::TempDir) {
     let (d, fake, home) = setup(vec![screen("com.example", &["Send"], false)]);
+    fake.set_running(still_running);
     fake.on_gesture(|_| Some(vec![screen(HOME, &["Fitness", "Watch"], false)]));
     fake.answer_logs(report(None));
     front(&fake, "com.example").await;
@@ -147,7 +150,7 @@ async fn on_the_home_screen_after(
 #[tokio::test(start_paused = true)]
 async fn why_waits_for_the_crash_report_a_simulator_writes_after_the_reply() {
     let (d, fake, _home) =
-        on_the_home_screen_after(json!({"kind": "tap", "target": {"text": "Send"}})).await;
+        on_the_home_screen_after(json!({"kind": "tap", "target": {"text": "Send"}}), &[]).await;
     let late = fake.clone();
     tokio::spawn(async move {
         tokio::time::sleep(std::time::Duration::from_secs(24)).await;
@@ -169,13 +172,19 @@ async fn why_waits_for_the_crash_report_a_simulator_writes_after_the_reply() {
 
 #[tokio::test(start_paused = true)]
 async fn why_gives_up_on_a_crash_report_that_never_comes_and_does_not_wait_after_the_home_button() {
-    let (d, _fake, _home) =
-        on_the_home_screen_after(json!({"kind": "tap", "target": {"text": "Send"}})).await;
-    let began = tokio::time::Instant::now();
-    let kept = d.call("person", "why", json!({})).await.unwrap();
-    let waited = began.elapsed().as_secs();
-    assert!((35..=45).contains(&waited), "{waited}");
-    assert!(!kept.to_string().contains("\"crashed\""), "{kept}");
+    for (still_running, said) in [(&["com.example"][..], false), (&[][..], true)] {
+        let (d, _fake, _home) = on_the_home_screen_after(
+            json!({"kind": "tap", "target": {"text": "Send"}}),
+            still_running,
+        )
+        .await;
+        let began = tokio::time::Instant::now();
+        let kept = d.call("person", "why", json!({})).await.unwrap();
+        let waited = began.elapsed().as_secs();
+        assert!((35..=45).contains(&waited), "{waited}");
+        assert_eq!(kept.to_string().contains("process ended"), said, "{kept}");
+        assert_eq!(kept.to_string().contains("\"crashed\""), said, "{kept}");
+    }
 
     let (d, fake, _home) = setup(vec![
         screen("com.example", &["Send"], false),
@@ -412,7 +421,7 @@ async fn text_found_in_an_app_that_came_up_while_it_was_typed_is_not_called_land
 /// its delete took one character.
 #[tokio::test(start_paused = true)]
 async fn a_long_erase_the_app_took_as_one_delete_is_sent_again() {
-    for (left, erases) in [(59, 2), (0, 1)] {
+    for (left, erases) in [(59, 2), (60, 2), (0, 1)] {
         let (d, fake, _home) = typing(&"x".repeat(60));
         front(&fake, "com.example").await;
         let sent = AtomicUsize::new(0);
@@ -433,7 +442,7 @@ async fn a_long_erase_the_app_took_as_one_delete_is_sent_again() {
         let keyed = keyed(&fake);
         assert_eq!(keyed.len(), erases + 1, "{left}: {keyed:?}");
         if left > 0 {
-            assert_eq!(keyed[1], "Keystrokes(59 chars)", "{keyed:?}");
+            assert_eq!(keyed[1], format!("Keystrokes({left} chars)"), "{keyed:?}");
         }
         assert_eq!(r["verified"], true, "{left}: {r:#}");
     }
@@ -493,4 +502,337 @@ async fn a_key_is_not_pressed_into_another_app_than_the_screen_last_read() {
         assert!(took(&e.message, "nothing was sent"), "{action}: {e:?}");
     }
     assert!(keyed(&fake).is_empty(), "{:?}", keyed(&fake));
+}
+
+/// A Simulator whose native fields can be set where they are, as simio sets them.
+fn setting(held: &str) -> (Arc<Daemon>, Arc<FakeDevice>, tempfile::TempDir) {
+    on_a_simulator(
+        FakeDevice::new(vec![form("com.example", held)])
+            .lacking(Capabilities::TEXT_SET)
+            .setting_fields(),
+    )
+}
+
+fn on_a_simulator(fake: FakeDevice) -> (Arc<Daemon>, Arc<FakeDevice>, tempfile::TempDir) {
+    let fake = Arc::new(fake.with_id("sim:FAKE-UDID"));
+    fake.install(&[("com.example", "Example"), ("com.other.app", "Other")]);
+    let home = tempfile::tempdir().unwrap();
+    let d = Daemon::new(
+        Arc::new(OneDevice(fake.clone())),
+        Config {
+            home: home.path().to_path_buf(),
+        },
+    );
+    (d, fake, home)
+}
+
+fn fields_set(fake: &FakeDevice) -> Vec<(String, TextInput)> {
+    fake.calls()
+        .iter()
+        .filter_map(|c| match c {
+            Call::FieldSet(app, t) => Some((app.0.clone(), t.clone())),
+            _ => None,
+        })
+        .collect()
+}
+
+fn type_secret(text: &str) -> Value {
+    json!({"action": {"kind": "type", "text": text, "secret": true, "into": {"text": "Name"}}})
+}
+
+/// Decision D625: keys go to whatever has the keyboard when they arrive, and a Simulator goes on naming the app it
+/// is leaving, so a secret is put on the field of the aimed app itself and no key carries it.
+#[tokio::test(start_paused = true)]
+async fn a_secret_on_a_simulator_is_set_on_the_aimed_field_and_no_key_carries_it() {
+    let (d, fake, _home) = setting("old");
+    front(&fake, "com.example").await;
+    fake.on_field(|_, _| (Ok(true), Some(vec![form("com.example", "hunter2")])));
+    let r = act(&d, type_secret("hunter2")).await.unwrap();
+    assert_eq!(r["verified"], true, "{r:#}");
+    assert!(!r.to_string().contains("hunter2"), "{r:#}");
+    assert!(keyed(&fake).is_empty(), "{:?}", keyed(&fake));
+    assert_eq!(
+        fields_set(&fake),
+        [(
+            "com.example".to_string(),
+            TextInput::SetSecret("hunter2".into())
+        )]
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_secret_the_aimed_apps_field_does_not_take_is_not_typed_with_keys() {
+    let (d, fake, _home) = setting("");
+    front(&fake, "com.example").await;
+    fake.on_field(|_, _| (Ok(false), None));
+    let mut step = type_secret("hunter2");
+    step["action"]["submit"] = json!(true);
+    let e = act(&d, step).await.unwrap_err();
+    assert!(
+        e.message.contains("nothing was typed") && !e.message.contains("hunter2"),
+        "{e:?}"
+    );
+    assert!(keyed(&fake).is_empty(), "{:?}", keyed(&fake));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_secret_for_an_app_another_came_up_over_is_neither_set_nor_typed() {
+    let (d, fake, _home) = setting("");
+    front(&fake, "com.example").await;
+    let weak = Arc::downgrade(&fake);
+    fake.on_gesture(move |_| another_app_comes_up(&weak));
+    let e = act(&d, type_secret("hunter2")).await.unwrap_err();
+    assert!(took(&e.message, "nothing more was sent"), "{e:?}");
+    assert!(keyed(&fake).is_empty(), "{:?}", keyed(&fake));
+    assert!(fields_set(&fake).is_empty(), "{:?}", fake.calls());
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_enter_after_a_set_secret_is_not_pressed_into_another_app() {
+    let (d, fake, _home) = setting("");
+    front(&fake, "com.example").await;
+    let weak = Arc::downgrade(&fake);
+    fake.on_field(move |_, _| (Ok(true), another_app_comes_up(&weak)));
+    let mut step = type_secret("hunter2");
+    step["action"]["submit"] = json!(true);
+    let e = act(&d, step).await.unwrap_err();
+    assert!(took(&e.message, "nothing more was sent"), "{e:?}");
+    assert!(keyed(&fake).is_empty(), "{:?}", keyed(&fake));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_secret_with_no_field_to_set_it_on_is_not_typed() {
+    let (d, fake, _home) = on_a_simulator(
+        FakeDevice::new(vec![screen("com.example", &["Row 0"], false)])
+            .lacking(Capabilities::TEXT_SET)
+            .setting_fields(),
+    );
+    front(&fake, "com.example").await;
+    d.call("default", "snapshot", json!({})).await.unwrap();
+    let e = act(
+        &d,
+        json!({"action": {"kind": "type", "text": "hunter2", "secret": true}}),
+    )
+    .await
+    .unwrap_err();
+    assert!(!e.message.contains("hunter2"), "{e:?}");
+    assert!(keyed(&fake).is_empty(), "{:?}", keyed(&fake));
+    assert!(fields_set(&fake).is_empty(), "{:?}", fake.calls());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_field_that_holds_text_is_emptied_by_setting_it_not_with_deletes() {
+    let (d, fake, _home) = setting("old text");
+    front(&fake, "com.example").await;
+    fake.on_field(|_, _| (Ok(true), Some(vec![form("com.example", "")])));
+    fake.on_text(|_| Some(vec![form("com.example", "new")]));
+    let r = act(
+        &d,
+        json!({"action": {"kind": "type", "text": "new", "into": {"text": "Name"}}}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(r["verified"], true, "{r:#}");
+    assert_eq!(keyed(&fake), ["Paste(3 chars)"]);
+    assert_eq!(
+        fields_set(&fake),
+        [(
+            "com.example".to_string(),
+            TextInput::SetValue(String::new())
+        )]
+    );
+}
+
+/// Decision D626: keys that follow each other fast can all arrive in an app that comes up, so long text goes in
+/// runs, and the next is sent only once the field shows the last.
+#[tokio::test(start_paused = true)]
+async fn long_text_goes_in_runs_of_sixteen_each_sent_after_the_field_shows_the_last() {
+    let text = "abcdefghijklmnopqrstuvwxyz0123456789ABCD";
+    let (d, fake, _home) = setting("");
+    front(&fake, "com.example").await;
+    let held = std::sync::Mutex::new(String::new());
+    fake.on_text(move |t| {
+        let TextInput::Paste(run) = t else {
+            panic!("{t:?}")
+        };
+        assert!(run.chars().count() <= 16, "{run}");
+        let mut held = held.lock().unwrap();
+        held.push_str(run);
+        Some(vec![form("com.example", &held)])
+    });
+    let r = act(
+        &d,
+        json!({"action": {"kind": "type", "text": text, "into": {"text": "Name"}}}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(r["verified"], true, "{r:#}");
+    assert_eq!(keyed(&fake).len(), 3, "{:?}", keyed(&fake));
+}
+
+#[tokio::test(start_paused = true)]
+async fn no_further_run_and_no_enter_follow_a_run_the_field_did_not_show() {
+    let text = "abcdefghijklmnopqrstuvwxyz0123456789ABCD";
+    let (d, fake, _home) = setting("");
+    front(&fake, "com.example").await;
+    let e = act(
+        &d,
+        json!({"action": {"kind": "type", "text": text, "into": {"text": "Name"}, "submit": true}}),
+    )
+    .await
+    .unwrap_err();
+    assert!(
+        e.message.contains("16 of 40 characters were sent")
+            && e.message.contains("at most those 16"),
+        "{e:?}"
+    );
+    assert_eq!(keyed(&fake), ["Paste(16 chars)"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_run_that_another_app_came_up_over_names_that_app_once() {
+    let (d, fake, _home) = setting("");
+    front(&fake, "com.example").await;
+    let weak = Arc::downgrade(&fake);
+    fake.on_text(move |_| another_app_comes_up(&weak));
+    let e = act(
+        &d,
+        json!({"action": {"kind": "type", "text": "x".repeat(40), "into": {"text": "Name"}}}),
+    )
+    .await
+    .unwrap_err();
+    assert!(
+        e.message.contains("(com.other.app came to the front)")
+            && e.message.contains("16 of 40 characters were sent")
+            && !e.message.contains("nothing more was sent"),
+        "{e:?}"
+    );
+    assert_eq!(keyed(&fake), ["Paste(16 chars)"]);
+}
+
+/// A UITextView on a Simulator takes a value set on it and never tells its app (seen on the testbed's vertical
+/// field, iOS 26.5), so none is set on one.
+#[tokio::test(start_paused = true)]
+async fn a_view_that_keeps_a_set_value_from_its_app_is_emptied_with_keys_and_takes_no_secret() {
+    let never = || {
+        Err(Error::Unsupported {
+            op: Op::Text,
+            reason: "a multi-line text view does not tell its app about a value set on it",
+        })
+    };
+    let (d, fake, _home) = setting("old");
+    front(&fake, "com.example").await;
+    fake.on_field(move |_, _| (never(), None));
+    let e = act(&d, type_secret("hunter2")).await.unwrap_err();
+    assert!(
+        e.message.starts_with("nothing was typed:")
+            && e.message.contains("multi-line")
+            && e.message.contains("single-line or password field")
+            && e.message.contains("PHONEDRIVER_SIM_SECRET_KEYS=1"),
+        "{e:?}"
+    );
+    assert!(keyed(&fake).is_empty(), "{:?}", keyed(&fake));
+    fake.on_text(|t| {
+        let now = match t {
+            TextInput::Keystrokes(_) => "",
+            _ => "new",
+        };
+        Some(vec![form("com.example", now)])
+    });
+    let r = act(
+        &d,
+        json!({"action": {"kind": "type", "text": "new", "into": {"text": "Name"}}}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(r["verified"], true, "{r:#}");
+    assert_eq!(keyed(&fake), ["Keystrokes(3 chars)", "Paste(3 chars)"]);
+}
+
+/// One delete can take a character made of several, as it took `rtl-arabic`'s emoji of four from a field a persona
+/// was replacing (iOS 26.5).
+#[tokio::test(start_paused = true)]
+async fn a_long_erase_that_took_one_emoji_of_several_characters_is_sent_again() {
+    let kept = "x".repeat(40);
+    let (d, fake, _home) = typing(&format!("{kept}\u{1f469}\u{1f3fd}\u{200d}\u{1f4bb}"));
+    front(&fake, "com.example").await;
+    let sent = AtomicUsize::new(0);
+    fake.on_text(move |_| {
+        let held = match sent.fetch_add(1, Ordering::SeqCst) {
+            0 => kept.clone(),
+            1 => String::new(),
+            _ => "zz".to_string(),
+        };
+        Some(vec![form("com.example", &held)])
+    });
+    let r = act(
+        &d,
+        json!({"action": {"kind": "type", "text": "zz", "into": {"text": "Name"}}}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        keyed(&fake)[1],
+        "Keystrokes(40 chars)",
+        "{:?}",
+        keyed(&fake)
+    );
+    assert_eq!(r["verified"], true, "{r:#}");
+}
+
+/// Text an erase left behind must not count as the first run having arrived.
+#[tokio::test(start_paused = true)]
+async fn text_an_erase_left_behind_is_not_taken_for_the_run_that_was_sent() {
+    let old = "y".repeat(60);
+    let (d, fake, _home) = setting(&old);
+    front(&fake, "com.example").await;
+    fake.on_field(|_, _| (Ok(false), None));
+    let e = act(
+        &d,
+        json!({"action": {"kind": "type", "text": "x".repeat(40), "into": {"text": "Name"}}}),
+    )
+    .await
+    .unwrap_err();
+    assert!(e.message.contains("16 of 40 characters were sent"), "{e:?}");
+}
+
+/// A deep link can crash the app in front as a tap can; the reply said `opened ... · new screen` over the home
+/// screen and `bug` did not name it (the testbed's `putb://<too large a number>`, iOS 26.5).
+#[tokio::test(start_paused = true)]
+async fn an_address_that_ends_the_app_in_front_says_so_as_a_tap_does() {
+    for (still_running, written, said) in [
+        (&["com.example"][..], None, None),
+        (&[][..], None, Some("process ended")),
+        (
+            &[][..],
+            Some("EXC_BREAKPOINT (SIGTRAP) in Link.open()"),
+            Some("Link.open()"),
+        ),
+    ] {
+        let (d, fake, _home) = setup(vec![screen("com.example", &["Send"], false)]);
+        front(&fake, "com.example").await;
+        fake.set_running(still_running);
+        fake.answer_logs(report(None));
+        let later = fake.clone();
+        fake.on_open(move |_| {
+            later.set_trees(vec![screen(HOME, &["Fitness", "Watch"], false)]);
+            written.map(str::to_string)
+        });
+        d.call("default", "snapshot", json!({})).await.unwrap();
+        let r = act(
+            &d,
+            json!({"action": {"kind": "open", "url": "com.example://boom"}}),
+        )
+        .await
+        .unwrap();
+        match said {
+            Some(said) => assert!(
+                r["crashed"]["what"]
+                    .as_str()
+                    .is_some_and(|w| w.contains(said)),
+                "{r:#}"
+            ),
+            None => assert_eq!(r["crashed"], Value::Null, "{r:#}"),
+        }
+    }
 }

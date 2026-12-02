@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::{broadcast, mpsc, watch};
 
 use crate::calendar::CalendarNames;
+use crate::element::Element;
 use crate::error::{DeviceId, Error, Op};
 use crate::files::Shelf;
 use crate::geometry::{Point, Rect, Size};
@@ -43,6 +44,9 @@ bitflags! {
         /// shows the still screen (iOS's accessibility service). Android's tree is a cache its events fill, and can
         /// lag the pixels.
         const LIVE_TREE = 1 << 17;
+        /// `set_field` puts a value on a named field of a named app, so nothing is typed that another app could
+        /// receive (decision D625).
+        const FIELD_SET = 1 << 18;
     }
 }
 
@@ -264,6 +268,23 @@ pub struct App {
     pub id: AppId,
     pub name: String,
     pub system: bool,
+}
+
+/// One of an app's launcher shortcuts, as its home screen icon lists them (decision D572).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Shortcut {
+    pub id: String,
+    /// The short label.
+    pub name: String,
+    #[serde(default)]
+    pub long: Option<String>,
+    pub enabled: bool,
+    /// What the app says about a shortcut it disabled.
+    #[serde(default)]
+    pub message: Option<String>,
+    /// Declared in the app's manifest rather than set while it ran.
+    pub manifest: bool,
+    pub rank: i32,
 }
 
 /// What `Device::app_op` does to an installed app.
@@ -537,11 +558,31 @@ pub trait Device: Send + Sync {
     /// Opens `url`, in `app` when given, and returns the app that handles it when the platform says which.
     async fn open_url(&self, url: &Url, app: Option<&AppId>) -> Result<Option<AppId>>;
     async fn text(&self, t: TextInput) -> Result<()>;
+    /// Sets the value of `field` as read on `app`'s screen, on that app's own element. `false` when nothing was set:
+    /// `app` is not in front, no element of it is where the field was read, or the element is not the field (a web
+    /// page's field is drawn by another process and cannot be set).
+    async fn set_field(&self, _app: &AppId, _field: &Element, _t: TextInput) -> Result<bool> {
+        Err(Error::Unsupported {
+            op: Op::Text,
+            reason: "this device cannot set a field where it is",
+        })
+    }
     async fn clipboard(&self, op: ClipboardOp) -> Result<Option<String>>;
     async fn apps(&self) -> Result<Vec<App>>;
     /// Brings `app` to the front. With `fresh` it opens on its first screen, whatever screens its task still holds.
     async fn launch(&self, app: &AppId, fresh: bool) -> Result<()>;
     async fn foreground(&self) -> Result<Option<AppId>>;
+    /// `app`'s launcher shortcuts, read now; `None` where the platform gives no way to list another app's.
+    async fn shortcuts(&self, _app: &AppId) -> Result<Option<Vec<Shortcut>>> {
+        Ok(None)
+    }
+    /// Starts the shortcut `id` of `app`.
+    async fn start_shortcut(&self, _app: &AppId, _id: &str) -> Result<()> {
+        Err(Error::Unsupported {
+            op: Op::Launch,
+            reason: "this device gives no way to start an app's shortcuts",
+        })
+    }
     /// Whether this device hears of an app's requests only from a launch made for them (decision D420).
     fn watches_launches(&self) -> bool {
         false
