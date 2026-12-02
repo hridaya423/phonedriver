@@ -7738,3 +7738,14 @@ Also `ios-runner/tests/test_runner.py` (not `#[ignore]`, needs a Simulator): 13 
 - **emulator-5558**: showed `Application Not Responding: system` when locked; `pdv2 emu restart` failed to boot it once (320 s) and booted it in 64 s on the second try. Unlocked after.
 - **Not fixed**: the adb-side `device offline` of 4587cfea; not reproduced.
 
+## 2026-12-02 v5/ci2: the testbed sent to the background after a replayed restart (D392's one loaded failure)
+
+Not reproduced; what sent it home is not established, and no code changed for it. Own Simulator `pd-v2-ci2` (iPhone 17, iOS 26.5), every round judged on the testbed's own lifecycle lines.
+
+- `launch --restart` 200 times and bare `simctl terminate` then `launch` 200 times, mini load 4 to 46: 0 went to the background.
+- A saved restart-then-`pixels` run and a restart, tap, `pixels` run, 500 replays in turn, load up to 68: 0 failed, 0 background.
+- The ten-step run of the failure itself, rebuilt (restart, text, value, screen, pixels twice, tap B3, text, no-text, tap List, audit): 280 and more replays, then 150 more, 0 failed, 0 background. Four `yes` loops ran during about 150 of them; they paused while another agent held the mini's build lock.
+- The XCUITest runner started with the testbed in front, 3 times: the testbed logged no lifecycle change.
+- In the code, a Home press is sent only by `press home`; a restart ends and starts the app and an assertion sends no input.
+- The original run's system log was not kept and its Simulator is deleted.
+
