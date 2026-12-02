@@ -1175,6 +1175,22 @@ To skip signing in on every round, save the path from the screen the app opens o
 
 `--once` does one round and exits: 0 when the path arrived, 1 when it did not. A coding agent runs it after its own build: `./gradlew assembleDebug && phonedriver dev app-debug.apk --path checkout --once`. `--json` prints each round as one object: `arrived`, `installed_ms`, `path_ms`, and `changes`, `crashed`, `stopped` or `build_failed`. A file the build writes is one line: `{"build_writes": "gen/version.txt", "watched": false}`, and rounds that keep starting another: `{"rounds_keep_starting": ["hs_err_pid4120.log"], "waiting_for_save": true}`.
 
+#### A control that was renamed: `replay --heal`
+
+A tap or a swipe is saved with where its control sat: its kind, its place among the controls beside it, the labels either side and the labels of all of them. When a replay cannot find the label or id a step names, `--heal` looks for the one control of that kind in that place, taps it, and says why in the step's line:
+
+```
+$ phonedriver replay run.steps --heal
+replayed 3 steps in 4.1 s, 1 step healed; `replay run.steps --heal --write` saves them there
+2. tapped @e34 "Seven" · healed: "b7" is gone; the button now called "Seven" (id q7) sits between "b6" and "b8", where it was
+```
+
+It writes nothing to the file unless `--write` is given, and then only once every step of the run has passed. It refuses, and the step fails with the reason, when: the name is on the screen as a control of another kind (`a switch where it was a button`); more than one control answers to the name, or more than one of its kind fits the place; no control of its kind sits there; the control in the place is one the saved screen had elsewhere (another control that moved, not the one renamed); or the step's control, or the one in its place, is one the approval guard asks about (pay, delete, send: a step like that is saved again, never rebound). A step saved before `--heal` has no place to go by and is not healed. On a Simulator or an iPhone `--heal` is refused with the reason: the place is read from the Android tree and is not proven on iOS. Decisions D385, D386 and D388.
+
+#### Finding the build that broke a run: `bisect`
+
+`phonedriver bisect run.steps old.apk mid.apk new.apk` replays the saved run on the builds, oldest first, and names the first one that fails it. The first build must pass and the last must fail, or it says which does not and stops. Each replay installs the build on the device and runs with `--any-build`. From git: `bisect run.steps --build './build.sh {rev}' --revs good..bad`, where the command's last line is the built `.apk` (`good..bad` is `good` and every commit after it to `bad`). It tries about log2 of the builds. `--json` prints `{"ok", "first_failing", "last_passing", "step", "error", "probes"}`. A run on a Simulator `.app` folder is refused: it is not proven there. Decision D387.
+
 #### Variables in a saved run
 
 `{{name}}` in a step's text (what is typed, an `open` URL, a `shell` command, a target's text) is filled in when the file is replayed. `save` never writes one; edit them into the file:

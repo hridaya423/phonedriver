@@ -5735,3 +5735,41 @@ So the answer is a file and line, not a component name, for every element that h
 ## D384. `assert` over MCP is a `batch` step with no tool of its own (2026-12-02)
 
 **Choice.** The tool list is capped by what a model rereads every turn (`crates/cli/tests/mcp.rs`), so `assert` is a step of `batch` as `check` is (D113). `pixels` is not a step of a batch: it reads a file of the person's machine.
+
+## D385. `replay --heal` finds a renamed control by its place, and refuses what a person would not call the same control (2026-12-02)
+
+**Found.** A saved tap names a label and an id. A release that renames the label and the id ends the replay with `no element matches "b7"`, though the control is where it was.
+
+**Choice.** A tap or swipe is saved with `near`: the control's kind, its place among the controls that share its parent, the labels either side, and the labels of all of them (up to 60, D388). With `--heal`, a step whose target is not on the screen is looked for by that: the one control of the same kind in the same place with the same neighbours. The step's line says what it did and why (`"b7" is gone; the button now called "Seven" (id q7) sits between "b6" and "b8", where it was`), and the file is changed only by `--write`, after every step passed. It refuses: a name that is on the screen as another kind of control; two controls answering to the name, or two that fit the place; none that fits; a control in the place whose label the saved screen had elsewhere (D388); and a step, or a control in its place, that the approval guard asks about. The check for the last is the guard's own `classify`.
+
+**Rejected.** Healing by position alone: it taps whatever moved in. A fuzzy match on the label: `Seven` is not near `b7`.
+
+**Limits.** A list longer than 60 keeps no row, so heal there has the two neighbours only. A step saved before this has no `near` and is not healed. Two rows that repeat one label refuse. Proven on an Android emulator; on a Simulator or an iPhone `--heal` is refused with the reason, because the place is read from the Android tree and nothing here ran it on iOS.
+
+## D386. Heal is counted against the testbed's own log, on ten changes of one release (2026-12-02)
+
+**Choice.** The testbed's Taps tab takes `--es mutate MODE` on its launch intent and changes the grid as a release might: `rename`, `newid`, `renameid`, `reorder`, `swap`, `renameid_moved`, `role` (the button is a switch), `remove`, `twin` (another control is called `b7`), `pay` (it is now "Pay now"), and `onechar` for the screens check (D510). `b7` logs its taps as `b7` whatever it is called, so a tap on any other control is a wrong tap in the log. The count is each mode with and without `--heal`: the ones a person would call the same control must tap it, the rest must refuse, and the log must show no tap on another control.
+
+## D387. `bisect` replays a saved run on builds, oldest first, and names the first that fails it (2026-12-02)
+
+**Choice.** `bisect run.steps a.apk b.apk c.apk` checks that the first build passes and the last fails, then halves: each probe installs the build and replays the run with `--any-build`. `--build 'COMMAND {rev}' --revs good..bad` builds each from git: the command's last line is the file it built. A revision is checked against a short list of characters before it reaches a shell. A Simulator `.app` folder is refused: it is not proven. Replies name the first failing build, the passing one before it, the step and its error, and list every probe; `--json` gives the same as an object.
+
+**Limits.** A run that fails for a reason that depends on the day (a clock, a server) finds a wrong build; the first build must pass and the last must fail, and it says so when they do not. It tries about log2 of the builds and no fewer, each one an install.
+
+## D388. Heal keeps the labels of the whole row, to tell a control swapped into the place from the one renamed (2026-12-02)
+
+**Found.** The first count on the emulator (10 changes of the testbed, each with and without `--heal`, the testbed's log counting the taps) tapped `b20` where the run said `b7`, once of ten: the testbed renamed `b7` and moved it, and the control `b20` stood in its old place, between `b6` and `b8`. The place, the kind and both neighbours fit, so D385's rule as first built took it. Without `--heal` the same change was refused.
+
+**Choice.** A step also saves the labels of all the controls that share its parent (up to 60). A control in the place whose label was among them, elsewhere, is another control that moved in, and heal refuses with that reason. A renamed control has a label the saved screen did not.
+
+**Rejected.** Two neighbours each side: `b20` fits those too.
+
+## D510. A screen the video encoder drew a little heavier is not a change in what it says (2026-12-02)
+
+**Found.** On GitHub's Linux runner (run 46766071529) a replay with `--screens` stopped at step 1 with `its screen is not the one in screens/taps/01.png`, 30 regions, and one text change, `"b5" → "bS"`. The screen was not unsettled: the replay had looked at it for 3 s, and the picture taken after the failure matched. The two pictures differ in every label: the letters are drawn a little heavier, the encoder having sharpened a still picture in steps. 153 cells passed the pixel threshold (4), the largest by 22.2, where another character in the same place changes a cell by 43 to 58 (measured by pasting `b0`, `b1` and `b2` over `b5` in the kept picture). Tesseract then read a different word in one of the 30 regions, and a text change in a changed region stopped the run.
+
+**Choice.** Text is read in a changed region only when some cell of it changed by more than 30 on average (`HEAVY`). A region below that is a pixel change with no text, which the replay reports and does not stop on, as before. The pixel threshold, and with it the test that a screen has settled, are unchanged.
+
+**Rejected.** Treating `5` and `S` as one letter: it fixes the one swap seen and not the same reader dropping `b0` from one picture, which it did on the same pair in the Ubuntu on win-pc. A higher pixel threshold: the settle test uses it, and a screen still moving would pass.
+
+**Limits.** A change of a character in text lighter than about 30 grey levels from its background (a faint hint) is a pixel change with no text and does not stop a replay.
