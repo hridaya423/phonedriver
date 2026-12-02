@@ -153,6 +153,10 @@ const UNUSED_GLOBALS: &[(&str, &[&str])] = &[
     ("listen", &["no_settle", "timeout", "expect_change"]),
     ("release", &["no_settle", "timeout", "expect_change"]),
     (
+        "beam",
+        &["device", "no_settle", "timeout", "expect_change", "display"],
+    ),
+    (
         "resume",
         &[
             "session",
@@ -1317,6 +1321,20 @@ pub(crate) enum Verb {
     /// Print what the actions of this session cost the app in front: frames drawn, janky frames, the worst frame and
     /// memory, for the actions run under `--expect perf` (Android). A reply names an action only when it was notable.
     Perf,
+    /// Copy from one device to another: `beam --from sim:… --to emulator-5554` opens there the page Safari or Chrome
+    /// shows here; `clipboard` copies the clipboard's text, and `screenshot` saves this screen in the other Android
+    /// device's pictures. Android emulators and phones and iOS Simulators; not yet an iPhone or iPad.
+    Beam {
+        /// The device to copy from, by id or name.
+        #[arg(long)]
+        from: String,
+        /// The device to copy to.
+        #[arg(long)]
+        to: String,
+        /// What to copy (the default is `url`).
+        #[arg(value_enum, default_value_t = crate::beam::Kind::Url, hide_default_value = true)]
+        kind: crate::beam::Kind,
+    },
 }
 
 #[derive(Subcommand, Clone)]
@@ -1411,6 +1429,7 @@ fn stays_here(verb: &Verb) -> Option<&'static str> {
         | Verb::Logs { .. }
         | Verb::Network { .. }
         | Verb::Camera { .. }
+        | Verb::Beam { .. }
         | Verb::Location { .. }
         | Verb::Listen { .. }
         | Verb::Posture { .. }
@@ -1441,7 +1460,7 @@ fn stays_here(verb: &Verb) -> Option<&'static str> {
 }
 
 /// `host/device` split into the two, for a name of that shape.
-fn of_a_host(device: &str) -> Option<(&str, &str)> {
+pub(crate) fn of_a_host(device: &str) -> Option<(&str, &str)> {
     let (host, rest) = device.split_once('/')?;
     let named = !host.is_empty()
         && host
@@ -2673,6 +2692,14 @@ async fn execute_verb(
                 Some(_) => Ok(format!("ok {}", r["summary"].as_str().unwrap_or_default())),
                 None => Ok(show_network(&r)),
             }
+        }
+        Verb::Beam { from, to, kind } => {
+            let ends = crate::beam::Ends {
+                from: &from,
+                to: &to,
+                share: g.share,
+            };
+            crate::beam::run(client, ends, kind, g.json).await
         }
         Verb::Camera { action, what, from } => {
             let params = match (action.as_str(), what, from) {

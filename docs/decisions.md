@@ -7616,3 +7616,71 @@ No reply should say `the tap before this was not delivered`, and `press backspac
 5. Blocks in the order before, after, before, after: 30 taps of each kind per build.
 6. After each block the new `tap` events of `device-log` are the 30 ids in the order sent. Report p50 and p95 for each build and kind. The log's times are the phone's clock: do not subtract them from the computer's.
 7. Order, on the after build: 50 `tap --no-settle` on `taps.b1` to `taps.b10`, the n-th (from 0) on B(7n mod 10 + 1): the log holds the 50 ids in order. Then 8 rounds on the `text` tab, round r: `tap` the plain field with `--no-settle`, `type "<r><r>7" --no-settle`, `press backspace --no-settle`, `swipe down` settled (a tap while the keyboard is still leaving focuses nothing, with or without the early reply). On the Simulator the log's touches alternate tap and swipe and the field ends holding `0011223344556677` (`e2e_ios::taps_keys_and_swipes_through_the_runner_land_in_order`).
+
+## D711. `beam` is a command that copies one of three things, and never swaps one for another (2026-12-02)
+
+**Question.** Plan item #61: copy the current link, the clipboard or a screenshot from one connected device to another in one command.
+
+**Choice.** `phonedriver beam --from <device> --to <device> [url|clipboard|screenshot]`, command line only. Without a kind it is `url`. A kind that cannot be read fails and names the others; it does not beam something else. The client reads one device and writes the other through calls the daemon serves for any command (`act open`, `clipboard`, `screenshot`, `files`), and one new read, `beam_read`.
+
+**Why.** An agent in a session can already do each step, and the MCP tool list is at its size limit. The command is for a person or a script that wants the page on the other phone now. Falling back from a missing link to the clipboard would send whatever a person last copied to a device they did not mean it for.
+
+**Rejected.** An MCP tool or argument (characters of the list every turn pays for, with no turns measured as saved). A default that tries the kinds in turn.
+
+## D712. A Simulator's address is read from Safari's own field, opened by a tap (2026-12-02)
+
+**Observed** on iOS 26.5 Simulators. Safari's bar gives only the host (`en.wikipedia.org`), in the element list and in the runner's raw tree alike (`id TabBarItemTitle`). A tap opens a focused field (`id URL`) whose value is the whole address, with a Close button (`id CancelBarItemButton`). After a scroll the bar is a group with the same id: the first tap makes it the bar again and a second opens the field. For about a second after a page in another language loads, a `Translation Available` notice stands where the bar is.
+
+**Choice.** `beam_read url` on a `sim:` device refuses at once unless Safari is in front, waits up to 4 s for the bar, taps it, and reads the field. The identifiers are used and no label, which follows the Simulator's language. The taps are not saved as steps.
+
+**Rejected.** The raw tree (it has no full address). Safari's tab database on the host (written late, so a page just opened would beam the one before). WebKit's inspector socket (a second way into the device, with no way to tell which tab is in front from its listing alone). The bar's long-press `Copy` (it replaces the person's clipboard).
+
+**Limits.** Safari shows the search words of a search results page in place of its address: refused, since they are not one. A page with no bar (a full-screen video, a start page) is refused after 4 s.
+
+## D713. Safari's field is closed after the other device took the link, and Close is sent again if the field stayed (2026-12-02)
+
+**Observed** on an iOS 26.5 Simulator: Close sent within 0.45 s of the tap on the bar did nothing in 11 of 12 tries, and at 0.7 s after it closed the field in 4 of 4. The first live beam closed at once, left the field over the keyboard, and spent 2 s waiting for it to go.
+
+**Choice.** The client reads the address, opens it on the other device while the field is still rising, then asks `beam_read close`, which taps Close and taps it again 600 ms later while the field is still there, for 3 s. The field is also closed when the open fails or the address is refused. A reply says when it stayed open. A field that was already open when `beam` came is read and left.
+
+**Rejected.** A fixed wait before Close (0.7 s added to every beam). Judging by the button's bounds, which are final in the tree while the field still moves: built first and seen to fail.
+
+## D714. An Android device's link is the web page in front, as `page` reads it (2026-12-02)
+
+**Choice.** `beam_read url` on Android asks `Device::page` for the app in front (D71) and takes its `url`. Anything but `http` and `https` is refused by the client. Safari's and Chrome's pages are the only links read.
+
+**Why.** Chrome's address bar drops the scheme, and the page socket gives the address whole without a touch. No app publishes the deep link of the screen it shows: an activity's launch intent is what opened it, not what it shows now, and `dumpsys` shortens its address.
+
+**Limits.** What `page` limits: Chrome, and web views of debug builds. Other Chromium browsers were not tried.
+
+## D715. The clipboard is beamed as text and never printed (2026-12-02)
+
+**Choice.** `beam_read clipboard` and then `clipboard set`. No text, or an empty one, is refused. The reply and `--json` carry the number of characters.
+
+**Why.** A clipboard often holds a password or a code that nobody meant a transcript to keep. phonedriver reads Android's clipboard as the shell user; on an API 37 emulator Android's refusal of background reads did not apply to it. A physical iPhone's runner has no clipboard, and `beam` does not run on one (D718).
+
+**Proven** by the testbeds' own logs: Android to a Simulator by the edit menu's `Paste` (`value: beam android to ios ü 7Q`), which raised no paste prompt, and back by `input keyevent 279` (`value: beam ios to android ß 9Z`).
+
+## D716. The daemon decides whether a read holds a secret, and hands back nothing of one that does (2026-12-02)
+
+**Choice.** `beam_read` compares the address, the clipboard text and, for a screenshot, every label, value and hint of the screen with the secrets the daemon holds (D70). One that holds a secret answers `{secret: true}` and nothing else, and the client refuses to carry it. A screenshot's screen is read before the picture and again after it.
+
+**Why.** Replies are masked on the way out (D70), so a client that carried what it was given would put `•••` on the other device and call it done, and a picture is never masked. Looking for `•••` in the reply would also refuse every password field's own bullets.
+
+**Limits.** A secret under four characters is remembered for its own call only (D70). Text drawn as pixels with no element is not seen. A screen that shows a secret only between the two reads, around the capture, is not seen.
+
+## D717. A beamed screenshot goes to an Android emulator's Pictures through `files push` (2026-12-02)
+
+**Choice.** The client writes the PNG to a new owner-only folder under the phonedriver home, names that folder as the push's allowed folder, and removes it after. `files` takes `unsaved: true`, so `save` keeps no step that would push a file that is gone. `PHONEDRIVER_FILES` is not needed: the file is one phonedriver made, not one of the person's.
+
+**Refused.** A Simulator: `xcrun simctl addmedia` failed with `PHPhotosErrorDomain error 3301` on a new iOS 26.5 Simulator, before and after Photos had been opened, as it did on 2026-11-25. A physical Android device: a push there needs the person's approval, and `beam` asks for none.
+
+**Proven**: `/sdcard/Pictures/beam-….png`, 58,934 bytes, in the media index as 402x874, and opened in Google Photos on the emulator, which showed the Simulator's screen.
+
+## D718. What `beam` does not run on, and what its reply claims (2026-12-02)
+
+**Choice.** An `ios:` device at either end, one device named twice, and a farm host's device are refused before anything is read. `beam url` opens without settling and its reply names both ends and the address; it names no app on the other device, since a Simulator opening a link from its home screen was read as still showing the home screen. `open`'s own `but … has not drawn yet` is carried over.
+
+**Why not on an iPhone.** No phone was connected, and the Safari taps were seen only on a Simulator.
+
+**Evidence.** iOS 26.5 Simulator on a Mac mini, API 37 emulator on a Windows PC, the adb server reached through an SSH tunnel. Safari to Chrome, `https://example.com/?beam=…`, 10 of 10 shown in Chrome's address bar: median 1.28 s, worst 1.45 s, best 1.18 s, command start to exit (guest load 0.25 at the start, 2.45 at the end). Chrome to Safari, 10 of 10 shown in Safari's opened field: median 2.06 s, worst 2.44 s. A scrolled Wikipedia article with Safari's bar shrunk: 3 of 3, 3.0 to 3.6 s. The plan's gate names a physical iPhone as the source; that is not proven.

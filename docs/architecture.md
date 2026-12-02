@@ -526,6 +526,7 @@ phonedriver fork [device] [-n N] [--stop]    copy a Simulator into N devices of 
 phonedriver checkpoint <name> [--app A]      save one app's data (the app in front by default); `checkpoint list`, `checkpoint rm <name>` (D160)
 phonedriver rewind <name>                    put the saved data back, start the app on its first screen and print it (D160)
 phonedriver camera show <png|qr:TEXT|--from device> | clear   what an emulator's camera shows (D480 to D483)
+phonedriver beam --from <d> --to <d> [url|clipboard|screenshot]   copy the page's address, the clipboard or the screen across (D711 to D718)
 phonedriver location <lat,lon> | walk <gpx|places> [--speed m/s] | clear   where a device is (D485 to D487)
 phonedriver network offline|2g|3g|lte|clear   an emulator's network (D488)
 phonedriver posture folded|half|open   a foldable emulator's hinge (D489)

@@ -4,6 +4,7 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 ## Unreleased
 
+- **`beam` copies from one device to another** (D711 to D718): `phonedriver beam --from <sim> --to emulator-5554` opens on the emulator the page Safari shows, in 1.28 s at the median of 10; `clipboard` copies the clipboard's text, and `screenshot` puts a picture of the screen into an Android emulator's Pictures. Chrome to Safari works the same way. Text given with `--secret` is not carried. Proven between iOS 26.5 Simulators and an API 37 emulator; an iPhone or iPad is not built, and a Simulator takes no screenshot.
 - **One half-gone Android device no longer holds every command** (D695): an emulator that accepted a shell command and never answered it kept `devices`, a command without `--device` or with an unknown one waiting without end. Each device is now waited for 5 s and the adb server 15 s.
 - **The TypeScript and Python SDKs' `assert` methods work** (D658): all eight threw `NotBuilt`. One that does not hold throws `AssertFailed` with `kind`, `expected`, `actual` and `waited_ms`. Over MCP `assert value` takes its target as `check` does, and `assert pixels` is accepted as the only step of a `batch`.
 - **`assert pixels` says a baseline was taken in another theme or system** (D659): `FILE.json` was written and never read, so only another size was named and the rest read as changed regions.
