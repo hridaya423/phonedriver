@@ -17,6 +17,7 @@ static const NSInteger PUDefaultMaxDepth = 62;
 
 @interface PhonedriverRunnerTests : XCTestCase
 @property (nonatomic, nullable) NSString *issue;
+@property (nonatomic) NSMutableArray<NSArray *> *inputs;
 @end
 
 static NSString *PUModel(void)
@@ -102,9 +103,27 @@ static NSDictionary *PUCalendarNames(void)
     };
 }
 
+// XCTest fails an event given while another plays (docs/spikes/ios-runner-dispatch.md), so what acts on the device
+// runs one at a time in the order it came. Anything else only reads, and runs at once, also while an input waits.
+static BOOL PUActs(id op)
+{
+    static NSSet *acts;
+    if (!acts) acts = [NSSet setWithObjects:@"gesture", @"type", @"key", @"awake", @"button", @"activate", @"open_url", @"landed", nil];
+    return [op isKindOfClass:NSString.class] && [acts containsObject:op];
+}
+
 static NSDictionary *PUPerform(NSDictionary *request, NSError **error)
 {
     NSString *op = request[@"op"];
+    if ([op isEqualToString:@"landed"]) {
+        return PUDrain(error) ? @{} : nil;
+    }
+    NSError *lost = nil;
+    if (PUActs(op) && !PUDrain(&lost)) {
+        NSString *message = [NSString stringWithFormat:@"the tap before this was not delivered (%@), so nothing was sent", lost.localizedDescription];
+        if (error) *error = PUError(PURunnerErrorFailed, message);
+        return nil;
+    }
     if ([op isEqualToString:@"hello"]) {
         return PUHello();
     }
@@ -113,7 +132,7 @@ static NSDictionary *PUPerform(NSDictionary *request, NSError **error)
         return PUSnapshot([depth isKindOfClass:NSNumber.class] ? depth.integerValue : PUDefaultMaxDepth, error);
     }
     if ([op isEqualToString:@"gesture"]) {
-        return PUGesture(request[@"pointers"], error) ? @{} : nil;
+        return PUGesture(request[@"pointers"], [request[@"early"] isEqual:@YES], error) ? @{} : nil;
     }
     if ([op isEqualToString:@"banner"]) {
         return @{@"covered": @(PUBannerAt(CGPointMake([request[@"x"] doubleValue], [request[@"y"] doubleValue])))};
@@ -181,6 +200,7 @@ static NSDictionary *PUPerform(NSDictionary *request, NSError **error)
 
 - (NSDictionary *)reply:(NSDictionary *)request
 {
+    NSString *outer = self.issue;
     self.issue = nil;
     NSError *error = nil;
     NSDictionary *result = nil;
@@ -194,6 +214,7 @@ static NSDictionary *PUPerform(NSDictionary *request, NSError **error)
         error = PUError(PURunnerErrorFailed, self.issue);
         result = nil;
     }
+    self.issue = outer;
     NSMutableDictionary *reply = [NSMutableDictionary dictionaryWithDictionary:result ?: @{}];
     if (request[@"id"]) reply[@"id"] = request[@"id"];
     reply[@"ok"] = result ? @YES : @NO;
@@ -201,6 +222,22 @@ static NSDictionary *PUPerform(NSDictionary *request, NSError **error)
         reply[@"error"] = @{@"code": PUErrorCodeName(error), @"message": error.localizedDescription ?: @"failed"};
     }
     return reply;
+}
+
+- (void)serve:(NSDictionary *)request reply:(void (^)(NSDictionary *))reply
+{
+    if (!PUActs(request[@"op"])) {
+        reply([self reply:request]);
+        return;
+    }
+    [self.inputs addObject:@[request, [reply copy]]];
+    if (self.inputs.count > 1) return;
+    while (self.inputs.count) {
+        NSDictionary *next = self.inputs.firstObject[0];
+        void (^answer)(NSDictionary *) = self.inputs.firstObject[1];
+        answer([self reply:next]);
+        [self.inputs removeObjectAtIndex:0];
+    }
 }
 
 // On a Simulator just booted on a CI machine, SpringBoard's first answer to a query took 40.7 s (GitHub's macOS
@@ -218,8 +255,9 @@ static NSDictionary *PUPerform(NSDictionary *request, NSError **error)
         NSLog(@"PhonedriverRunner was started without PHONEDRIVER_TOKEN and refuses every connection");
     }
     __weak PhonedriverRunnerTests *weakSelf = self;
-    PUServer *server = [[PUServer alloc] initWithPort:port token:token handler:^NSDictionary *(NSDictionary *request) {
-        return [weakSelf reply:request];
+    self.inputs = [NSMutableArray array];
+    PUServer *server = [[PUServer alloc] initWithPort:port token:token handler:^(NSDictionary *request, void (^reply)(NSDictionary *)) {
+        [weakSelf serve:request reply:reply];
     }];
     NSError *error = nil;
     if (![server start:&error]) {

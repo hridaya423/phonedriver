@@ -662,7 +662,7 @@ pub struct RecordParams {
     pub path: Option<std::path::PathBuf>,
 }
 
-/// An installed app's build (`docs/protocol.md`, `build`), which a replay compares with the one its file was saved on.
+/// An installed app, as `build` (`docs/protocol.md`) and `memory` name it.
 #[derive(Debug, Deserialize)]
 pub struct BuildParams {
     pub app: String,
@@ -937,6 +937,10 @@ pub struct ActParams {
     /// Standing orders for this call, as `dismiss:"<label>"` or `alerts:allow|deny|stop` (decision D150).
     #[serde(default)]
     pub expect: Vec<String>,
+    /// The reply says in `drawn_ms` when the screen last drew a change larger than a blinking caret before it
+    /// settled, which `diff-builds` compares (decision D610).
+    #[serde(default)]
+    pub drawn: bool,
 }
 
 /// `expect`: set the session's standing orders, clear them, or (with neither) list them.

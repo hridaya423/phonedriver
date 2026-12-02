@@ -111,6 +111,34 @@ struct FeedbackScreen: View {
     }
 }
 
+/// Two builds of one screen, for `diff-builds`: the new one (`DIFF_NEW`) renames the pay button, holds the main thread
+/// 150 ms before the total shows, and greys the small print until it is hard to read.
+struct ReleaseScreen: View {
+    #if DIFF_NEW
+    private static let isNew = true
+    #else
+    private static let isNew = false
+    #endif
+    @State private var total = "No total yet"
+
+    var body: some View {
+        VStack(spacing: 24) {
+            Text("Cart").font(.title2).foregroundColor(.black)
+            Button("Load total") {
+                if Self.isNew { Thread.sleep(forTimeInterval: 0.15) }
+                total = "Total 42.00"
+                Log.event("release_load", ["new": Self.isNew])
+            }
+            Text(total).foregroundColor(.black)
+            Button(Self.isNew ? "Pay now" : "Pay") { Log.event("release_pay", ["new": Self.isNew]) }
+                .accessibilityIdentifier("release.pay")
+            Text("Prices include tax").foregroundColor(Color(white: Self.isNew ? 0.74 : 0.2))
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color.white)
+    }
+}
+
 final class VisibleRows: ObservableObject {
     private var rows = Set<Int>()
     private var pending: DispatchWorkItem?

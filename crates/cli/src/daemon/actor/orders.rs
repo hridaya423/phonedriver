@@ -188,6 +188,7 @@ impl Actor {
                 break;
             }
             let tap = ActParams {
+                drawn: false,
                 action: Action::Tap {
                     target: Target::Ref { r#ref: pick.r#ref },
                     count: None,

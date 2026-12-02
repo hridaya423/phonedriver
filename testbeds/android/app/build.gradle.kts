@@ -4,6 +4,7 @@ plugins {
 }
 
 val generation = (project.findProperty("gen") ?: "1").toString()
+val diffNew = providers.gradleProperty("diffNew").isPresent
 
 android {
     namespace = "dev.phonedriver.testbed"
@@ -14,11 +15,13 @@ android {
         minSdk = 26
         targetSdk = 37
         versionCode = 1
-        versionName = "1"
+        versionName = if (diffNew) "2" else "1"
         resValue("string", "gen", generation)
+        buildConfigField("boolean", "DIFF_NEW", diffNew.toString())
     }
 
     buildFeatures {
+        buildConfig = true
         resValues = true
     }
 

@@ -7863,6 +7863,110 @@ Live on `pd-v3-demo`. The new unit tests were red on win-pc before each fix.
 - **Not exercised**: a physical iPhone or iPad; Android live (D665 and D666 are in the CLI and are held by tests that need no device); a forked Simulator's log after a kill; `env` and `matrix` on iOS, the runner hand-over (D574, D575) and personas beyond earlier rounds; `recipe` and layout had not merged.
 - **Whole run** (6513da9c, v0.2.0 1cc5e6ff merged), Mac mini in the build lock, cleaned first: `-p phonedriver -p phonedriver-ios` 373, 1382, 324 and 6 passed, 0 failed; clippy `--workspace --all-targets -- -D warnings` clean. win-pc, cleaned first: 367, 1359, 176, 17, 413, 7, 29, 33 passed, 0 failed; clippy and `+stable` clippy clean. fmt, the SKILL.md copy, packaging 20 of 20. `pd-v3-demo` is as it was found; the mini's build folder is deleted.
 - 2026-12-02: hunt-ios round 12 merged (D634, D665, D666). XCTest's log is put back by the next daemon start or `daemon stop` after a kill -9 (live, 3 cases); `replay --heal` never heals a step whose target is a `{{blank}}` (it had tapped the wrong control and overwritten the blank with `--write`); `heatmap` ignores cropped and full-resolution screenshots. The merged tree equals the branch tree; its whole runs: mini 373, 1382, 324, 6, win-pc 367, 1359, 176, 17, 413, 7, 29, 33 passed, 0 failed, clippy clean.
+- 2026-12-02: `runner_live::a_device_build_is_signed_under_the_id_that_holds_the_team` passed on the MacBook (the mini's signing certificate has expired): `cargo test --locked -p phonedriver-ios --test all -- --ignored runner_live::a_device_build_is_signed`, 1 passed. The build is signed with the runner id and the team, and a second build is reused.
+
+## 2026-12-02: the multiplexed iOS runner (#8, D670 to D675), branch v5/runner
+
+`v0.2.0` merged at `1cc5e6ff`. iPhone 17 Simulator, iOS 26.5, Mac mini M4. No physical iPhone was connected.
+
+**What changed.** The runner reads ahead; inputs run one at a time in order and reads are answered also while an input runs (D671). A tap is answered 40 ms after its lift and the iOS device asks `landed` at once; reads, the next touch and a polled device's settle wait for it, and a settled call reports a tap XCTest failed (D672, D673). `PHONEDRIVER_SIM_HID=0` sends a Simulator's touches through the runner, which is how all of this was proven (D670). `press backspace` erased nothing on iOS and now types U+0008 (D675). Screenshot capture stays on the main run loop: off it, a capture took 109 ms against 64 (D674, `docs/spikes/ios-runner-dispatch.md`).
+
+**Gate: 30 taps without settle and 30 settled, before (original runner, `170d8f22`) and after, interleaved on one Simulator, `PHONEDRIVER_SIM_RUNNER=1 PHONEDRIVER_SIM_HID=0`, final tree.** Every run's testbed log held 32 taps per block in the order sent. "Polled" is the same Simulator with simio's frame helper made to exit, so the screen is read by runner screenshots as a physical iPhone without CoreDevice is.
+
+| ms, p50 / p95 | before | after |
+|---|---|---|
+| frames: tap to reply (`--no-settle`) | 334 / 341 | 150 / 161 |
+| frames: tap to settled reply | 467 / 475 | 412 / 419 |
+| polled: tap to reply (`--no-settle`) | 424 / 470 | 249 / 277 |
+| polled: tap to settled reply | 955 / 1046 | 957 / 1050 |
+
+Finger up to reply fell from 217 to 36 ms (frames, p50). A polled settled reply is unchanged, by design: its settle starts when XCTest confirms.
+
+**Found by the gate itself.** Asking `landed` only when a read came saved 84 ms of 175 on the polled Simulator (335 / 399 ms), because the request and the read each waited behind a polled screenshot (`841afcc5`). Waiting for it before every settle lost the settled gain where frames follow (468 against 467 ms) (`3b5cf124`).
+
+**Ordering.** `e2e_ios::fifty_taps_through_the_runner_land_in_order` 50 of 50; `taps_keys_and_swipes_through_the_runner_land_in_order` 8 rounds in order. `test_runner.py::test_a_snapshot_sent_during_a_long_drag_answers_before_it` and `test_taps_sent_together_all_land_in_order`: red before D671, green after. 20 taps sent to XCTest with no wait: 1 landed, 19 failed, which is why the runner queues.
+
+**Whole runs, final tree.** Mac mini: `cargo test --locked --no-fail-fast -p phonedriver -p phonedriver-ios` 2084 passed, 0 failed, 122 ignored; `cargo clippy --locked --workspace --all-targets -- -D warnings` clean. `--ignored e2e_ios::` 17 of 17; `device_live:: runner_live::` with two Simulators 28 of 29 (`a_device_build_is_signed...`: the mini's signing certificate has expired); `test_runner.py` 16 of 16; `test_server.py` 9 of 9. win-pc: `cargo test --locked --no-fail-fast -p phonedriver -p phonedriver-core -p phonedriver-android -p phonedriver-video` 2399 passed, 1 failed, 100 ignored; the failure is `mcp::a_handoff_is_one_call...`, which wants the reply to say `3s` of wall time, and passed 3 of 3 alone. clippy clean with the default and the stable toolchain; `cargo fmt --all --check` clean.
+
+**Secrets and guard.** `secret_property::` in both whole runs; `PROPTEST_CASES=3000 ... a_secret_reaches...` passed on win-pc at `ca09704d`; break B1 failed it as it should on the final tree. `guard_property::` in both whole runs; no file on that skill's list changed.
+
+**Not done.** The 480 to 250 ms gate on a physical iPhone. The optional Core Animation quiescence race. The daemon still sends the runner one request at a time and runs one command at a time on a device, so no command's reply comes sooner because a read can overtake a gesture.
+- 2026-12-02: runner #8 merged (D670 to D675). The iOS runner reads ahead and answers a tap 40 ms after the lift; inputs stay in order (50 of 50 taps, an ordered tap/type/swipe/key mix). On the Simulator through the runner, p50: `--no-settle` taps 334 to 150 ms, settled taps 467 to 412 ms; a polled settled tap is unchanged by design. `press backspace` on iOS erases again (D675). Whole suite on the merged tree: win-pc 367, 1361, 176, 17, 413, 7, 29, 33 passed, mini 373, 1384, 328, 6 passed, 0 failed, clippy clean on both, SDK tools 4, TS 48, Python 49. The iPhone gain (480 to 250 ms) is not measured: no phone was connected.
+
+
+
+## sight3 (branch v5/sight3 from 0d0a3801, decisions D605 to D614)
+
+**Crash named at once on the iOS Simulator (D605).** Spike on `pd-v2-sight3` (iOS 26.5): SpringBoard's exit line was on the first `log show` query 1.0 to 1.7 s after `kill -TRAP/-SEGV/-ABRT/-KILL`; terminate and relaunch log `force-quit`; a backgrounded app logs nothing.
+
+**Failing first.** win-pc: 3 `aimed_ios::` tests and `commands::tests::a_crash_on_a_simulator_is_not_told_to_read_logs_it_cannot` failed before the change. Mac mini: 3 `crash::exit_in` tests, `daemon::a_simulator_launch_names_a_crash_at_start_from_the_log_before_the_report_is_written`, and `crash::tests::a_report_written_late_for_an_earlier_crash_is_not_this_ones` (the old code named `earlier()`) each failed, then passed. Mac mini after: `daemon::a_simulator_launch daemon::a_launch aimed_ios:: why::` 53 passed, `-p phonedriver-ios --lib crash::` 8 passed.
+
+**Live, iOS 26.5 Simulator `pd-v2-sight3`, testbed's feedback form (Send crashes).** First sitting: 10 of 10 replies named a crash, but run 5 named a function from a report written late for an earlier crash (captured 12 to 26 s before). After dating reports by their capture time (dropped in the merge with v0.2.0, whose D602 does the same): `tap "Send"` named SIGTRAP from the log in 10 of 10 replies, 1.3 to 2.9 s a tap; `replay` of the three steps marked step 3 in 5 of 5 (5.8 to 6.3 s); a launch crashing at start said `Testbed crashed at start: exited on SIGTRAP (…)` (15.0 s, the launch's own wait). With macOS at its limit of reports for `Testbed`, `why --text` waited its 39 s and kept the log's words. Under `PRODUCT_NAME=SightLate` (same bundle id): tap 1.8 s with the log's words, then `why --text` after 22.8 s said `EXC_BREAKPOINT (SIGTRAP) in closure #1 in closure #1 in FeedbackScreen.body.getter`. A live app: `press home` then `why --text` 0.1 s, 3 of 3, and a tap after `simctl terminate` named no crash and `why` took 0.1 s (before the merge with v0.2.0: with D393, a tap on an app whose process is gone now says the process ended).
+
+**After the second merge of v0.2.0 (fa394851), same Simulator.** Mac mini: `--lib commands::tests::a_crash diffbuilds::` 7, `--test all aimed_ios:: why:: daemon::a_simulator daemon::a_launch daemon::an_action_asked replay::diff_builds replay::bisect farm::` 84, `-p phonedriver-ios --lib crash:: map::` 50, clippy clean; the new hint assertion failed with the condition removed, then passed. Live: `tap "Send"` named SIGTRAP in 10 of 10 replies (1.3 to 1.9 s), `replay` marked step 3 in 5 of 5 (6.2 to 8.2 s), a crash at start was named (15.1 s), and `press home` on a live app then `why --text` took 0.1 s, 3 of 3. An app stopped with `simctl terminate` before a tap now reads, in that tap's reply, `the app's process ended during this step; macOS had written no crash report yet` (D393's look at the process list), and `why --text` waits for a report (36.9 s), although the log says `force-quit`.
+
+**`diff-builds` (#50, D607 to D613).** Sequential turns on one device. Two testbed builds per platform, the new one with `diffNew`: `Pay` reads `Pay now`, `Load total` waits 150 ms, and `Prices include tax` is drawn faint. The flow is `launch --restart`, `open …//tab/release`, `tap "Load total"`, 3 runs of each build.
+
+**Failing first, found live and fixed.** The Android emulator refused the old build over the new (`INSTALL_FAILED_VERSION_DOWNGRADE`): the `apps` reply is a plain array, so nothing was uninstalled; `replay::diff_builds` asserted the order `uiuiuiui`, saw `iiii`, then passed. The Android gesture bar was a false difference (0.5% of the screen); the bottom-band test failed, then passed. On iOS the 150 ms did not show in settle times (270 to 283 ms on both builds); `daemon::an_action_asked_when_the_screen_last_drew…` came with `drawn_ms`. A pressed button still fading was boxed; the 400 ms pause before reading fixed it.
+
+**Live, iOS 26.5 Simulator, after the second merge** (guest load rose from 5 to 52 during the sitting). Old against old: `no difference in 3 steps` (55.6 s). New against new: `no difference` (56.6 s). Old against new: 5 differences, exit 1 (45.8 s):
+
+```
+step 2 open putb://tab/release: button "Pay" now reads "Pay now"
+step 2 open putb://tab/release: 2 regions of the screen differ (1.1% of it)
+step 2 open putb://tab/release: new finding: text "Prices include tax": contrast under 3:1
+step 3 tap "Load total": 2 regions of the screen differ (1.1% of it)
+step 3 tap "Load total": last drew 58 → 221 ms after the action (median of 3)
+```
+
+Memory at the end 250 to 282 MB in every run, not reported. `report.html` of an earlier run of the same builds was opened in headless Chrome and the red boxes sat on the changed texts.
+
+**A faint wobble hid a strong change (D614).** On the API 37 emulator one sitting reported the label and the contrast line and no pixel difference, though both showed in the report's pictures; a sitting with a throwaway binary that saved all 18 screenshots reported both. The unit test `diffbuilds::tests::a_faint_wobble_within_a_build_does_not_hide_a_strong_change_at_the_same_spot` failed, then passed (`--lib diffbuilds::` 7, `--test all replay::diff_builds` 1, clippy clean, Mac mini). The iOS gate rerun with the rule: no difference old-old (51.7 s) and new-new (50.0 s), the same 5 differences old-new (48.7 s, `last drew 54 → 207 ms`).
+
+**Live, API 37 emulator (win-pc), with D614.** Testbed sha256 checked before and after (3258405af138f139 old, 750ea30b6fb3fbac new). Old against old: `no difference in 3 steps` (91 s, guest load 0.8 at the start, 12 at the end). Old against new, exit 1 (81 s, load 12 to 15):
+
+```
+step 2 open dev.phonedriver.testbed://tab/release: button "Pay" now reads "Pay now"
+step 2 open dev.phonedriver.testbed://tab/release: 2 regions of the screen differ (0.9% of it)
+step 2 open dev.phonedriver.testbed://tab/release: new finding: text "Prices include tax": contrast under 3:1
+step 3 tap "Load total": 2 regions of the screen differ (0.9% of it)
+```
+
+**Not met on the emulator: the 150 ms slowdown.** The step settled in 444, 645 and 432 ms on the old build and 753, 493 and 628 ms on the new, under loads of 12 to 15. An earlier sitting at a guest load of 2.6 to 2.8 gave 1,082 and 2,460 ms (old) against 604 and 1,714 ms (new), and with phonedriver stopped one tap of the old build took up to 86 ms on the UI thread and 309 ms to the finished frame (new: 159 and 367 ms). It is caught on the iOS Simulator.
+
+**Whole runs on the final tree** (2ea61288, v0.2.0 at ba4767c2 merged). win-pc `-p phonedriver -p phonedriver-core -p phonedriver-android -p phonedriver-video`: 2,389 passed, 0 failed, 100 ignored; clippy `--workspace --all-targets -D warnings` clean. Mac mini, same plus `-p phonedriver-ios`, after `cargo clean -p` of the five crates: 2,753 passed, 0 failed, 145 ignored; clippy clean. `cargo fmt --all --check` clean. `breaks.py B1-replies-are-not-masked` on win-pc failed the secrets property (exit 101); its first try ran out of memory while compiling and was not counted.
+
+**Left on the machines.** Simulator `pd-v2-sight3`, the Mac mini tree and the win-pc tree and builds deleted. The testbed installed on a win-pc emulator is whichever build ran last.
+
+**Round 2, force-quit (D660).** Spike on a new `pd-v2-sight3` (iOS 26.5) with a throwaway testbed edit (not committed): `simctl terminate` logged `code:force-quit`, `exit(0)` and `exit(3)` logged `<RBSProcessExitContext| voluntary>`, `kill -KILL` `signal(2) code:SIGKILL(9)`. Failing first on the Mac mini: `crash::tests::a_force_quit_or_an_exit_of_its_own_is_a_stop…`, `…the_last_one_wins` and `aimed_ios::an_app_the_log_says_lives_or_was_stopped…`; then `-p phonedriver-ios --lib crash::` 9, `--test all aimed_ios:: why:: daemon::a_simulator daemon::a_launch` 60 passed. Live: terminate then a tap, 5 of 5 replies with no `crashed:` line and `why` in 0.2 s (before: 36.9 s); after `kill -KILL` the tap still said the process ended (D393); the planted crash was still named SIGTRAP in 3 of 3 (1.4 s).
+
+**Round 2, an odd screenshot (D661).** `diffbuilds::tests::a_run_whose_picture_shows_another_screen_is_named…` failed (no pixel difference at all, unsaid), then `--lib diffbuilds::` 8 and `--test all replay::diff_builds` 1 passed, clippy clean.
+
+**Round 2, the break scripts.** A check that runs each `breaks.py` on an LF and a CRLF copy with a stub `cargo` found the CRLF copy rewritten (and `verify-approval-guard`'s restore, a `git checkout`, would also drop uncommitted edits); both keep the bytes now.
+
+**Round 2, the 150 ms on the Android emulator (D662). Met.** Failing first on the Mac mini: `perf::tests::the_longest_wait_of_a_due_frame…`, `diffbuilds::tests::a_ui_thread_held_up_longer_on_the_devices_clock…` and `replay::diff_builds_on_an_emulator_times_the_ui_thread_with_the_animations_off`, then green; later `…a_time_seen_from_outside_is_noted_not_counted…` and `…one_run_that_saw_no_hold_up_does_not_hide_one_the_old_build_never_had` red, then green.
+
+Spikes with `dumpsys gfxinfo dev.phonedriver.testbed framestats` on the release screen (150 ms `SystemClock.sleep` in the "Load total" click on the new build). Animations on, emulator-5554, 20 taps of each build in alternating blocks, guest load 14 to 19: tap to last completed frame, median 1,391 ms (sd 174) old and 1,443 ms (sd 291) new; longest UI delay 355 and 285; no figure separated the builds at any number of runs. Animations off, emulator-5558, 16 taps of each, guest load 5 to 11: longest `HandleInputStart − IntendedVsync` of an unflagged frame 6 to 26 ms (median 16) old, 147 to 155 ms (median 150) new.
+
+First gate on the tree with D662 and the strict rule (every new run behind every old one), 15 sittings of `diff-builds release3.steps --old … --new …` (3 runs of each, emulator-5570): no difference in 5 of 5 old-old and 5 of 5 new-new, the planted delay in 4 of 5 old-new. The miss read 3, 147 and 149 ms on the new build against 61, 10 and 4 on the old: no frame came due during one hold-up. That is 1 of the 60 readings of the planted build taken that day. The rule that sets one such reading aside (D662) came from this.
+
+**Gate on the final rule** (v0.2.0 at 8bb3a631 merged; testbed sha256 f973cbc71749e1df new, 1f61f063df58d962 old, checked on the guest before and after each sitting), 15 valid sittings:
+
+| Builds | Sittings | Result | Step 3 `stall_ms`, per run |
+|---|---|---|---|
+| old, new | 5 | planted delay told 5 of 5, with the label, pixels and contrast line (5 differences each) | medians 32→150, 6→170, 25→159, 8→159, 25→168 ms |
+| old, old | 5 | no difference 5 of 5 | 4 to 52 ms (the old build in old-new sittings read up to 91) |
+| new, new | 5 | no difference 5 of 5 | 148 to 184 ms |
+
+Guest load 0.1 to 12 at the start and 8 to 17 at the end of each sitting (the runs themselves load it), host CPU at 100 % for part of it; emulators 5570, 5554 and 5558. A sitting took 51 to 113 s. The animation scales read after each sitting equal the ones before.
+
+Not counted, and why: four sittings on emulator-5570 straight after I restarted it had a system dialog in front, so the flow stopped before the tap and said so (`a dialog is in front… nothing was touched`); one on emulator-5554 lost the device 30 s into a `launch` (`device android:emulator-5554 disconnected`, no adb crash in adb.log, cause not found; the animations were put back); one on emulator-5558 had a SystemUI "not responding" dialog, cleared as the runbook says and run again; one I stopped by pid to restart the emulator. No sitting of identical builds, counted or not, told a slowdown.
+
+On emulator-5570 `android.hardware.bluetooth-service.default` held 90 % of a CPU. I restarted that guest at about 16:52 UTC under my lock (first try did not boot in 320 s, the second took 192 s).
+
+**Whole runs on the final tree** (7aed677b: v0.2.0 at 418f25c1 merged). Mac mini `-p phonedriver -p phonedriver-core -p phonedriver-android -p phonedriver-video -p phonedriver-ios` after `cargo clean -p` of the five crates: 2,802 passed, 0 failed, 148 ignored; clippy `--workspace --all-targets -D warnings` clean; `cargo fmt --all --check` clean. win-pc without `-p phonedriver-ios`: 2,430 passed, 0 failed, 100 ignored; clippy clean. `breaks.py B1-replies-are-not-masked` on win-pc made three `secret_property` tests fail, and `daemon/mod.rs` had the same sha256 (d12e3a097d37c3ec) before and after, on a CRLF-capable machine.
+
+**iOS Simulator gate again** (`diff-builds` changed this round), same tree, `testbed.py diff-builds`: old-old no difference (54 s), new-new no difference (44 s), old-new 5 differences (45 s) with `step 3 tap "Load total": last drew 43 → 215 ms after the action (median of 3)`.
 
 ## 2026-12-02: `ci2` item 5, the SDKs' `assert` methods are wired to `assert` (D658, D659)
 

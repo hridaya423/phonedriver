@@ -7,7 +7,7 @@ use async_trait::async_trait;
 use tokio::sync::{broadcast, watch};
 
 use crate::device::{
-    App, AppId, AppOp, Button, Capabilities, ClipboardOp, Device, DeviceEvent, DeviceInfo,
+    App, AppExit, AppId, AppOp, Button, Capabilities, ClipboardOp, Device, DeviceEvent, DeviceInfo,
     FrameRef, Gesture, Image, Key, LogReply, LogRequest, Quality, Recorded, Result, ScreenState,
     ShellReply, ShellRequest, Shortcut, TextInput, Touch, Url, WebPage,
 };
@@ -122,6 +122,9 @@ pub struct FakeDevice {
     display: Mutex<Option<Size>>,
     zones: Mutex<Vec<Rect>>,
     zone_reads: std::sync::atomic::AtomicUsize,
+    landing: Mutex<std::time::Duration>,
+    lost_inputs: Mutex<Vec<Error>>,
+    landings: std::sync::atomic::AtomicUsize,
     events: broadcast::Sender<DeviceEvent>,
     video: Option<broadcast::Sender<std::sync::Arc<crate::device::VideoUnit>>>,
     video_clock: watch::Sender<Option<crate::device::ClockSample>>,
@@ -169,6 +172,7 @@ pub struct FakeDevice {
     files: Mutex<std::collections::BTreeMap<String, Vec<u8>>>,
     file_times: Mutex<std::collections::BTreeMap<String, u64>>,
     logs: Mutex<Option<LogReply>>,
+    exit: Mutex<Option<AppExit>>,
     log_lines: Mutex<Option<Vec<String>>>,
     log_wait_takes: Mutex<Duration>,
     launch_lasts: Mutex<Duration>,
@@ -252,6 +256,9 @@ impl FakeDevice {
             display: Mutex::new(None),
             zones: Mutex::new(Vec::new()),
             zone_reads: Default::default(),
+            landing: Default::default(),
+            lost_inputs: Default::default(),
+            landings: Default::default(),
             events: broadcast::channel(64).0,
             video: None,
             video_clock: watch::channel(None).0,
@@ -299,6 +306,7 @@ impl FakeDevice {
             files: Mutex::default(),
             file_times: Mutex::default(),
             logs: Mutex::new(None),
+            exit: Mutex::new(None),
             log_lines: Mutex::new(None),
             log_wait_takes: Mutex::new(Duration::ZERO),
             launch_lasts: Mutex::new(Duration::ZERO),
@@ -535,6 +543,21 @@ impl FakeDevice {
         self
     }
 
+    /// How long `landed()` takes from now on, as a device that confirms its inputs late does.
+    pub fn take_to_land(&self, wait: std::time::Duration) {
+        *lock(&self.landing) = wait;
+    }
+
+    /// The next `landed()` calls fail with these errors, in order: inputs answered before the device lost them.
+    pub fn lose_inputs(&self, errors: Vec<Error>) {
+        *lock(&self.lost_inputs) = errors.into_iter().rev().collect();
+    }
+
+    /// How many times `landed()` was asked.
+    pub fn landings(&self) -> usize {
+        self.landings.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
     /// The system gesture areas `gesture_zones()` reports from now on, as a phone on gesture navigation does.
     pub fn set_gesture_zones(&self, zones: &[Rect]) {
         *lock(&self.zones) = zones.to_vec();
@@ -689,6 +712,11 @@ impl FakeDevice {
     /// What `logs()` answers from now on; without it the device has no logs.
     pub fn answer_logs(&self, reply: LogReply) {
         *lock(&self.logs) = Some(reply);
+    }
+
+    /// What `app_exit()` answers from now on; without it the device's log does not say.
+    pub fn answer_exit(&self, exit: AppExit) {
+        *lock(&self.exit) = Some(exit);
     }
 
     /// The lines a `log_wait` finds arriving; without them the device cannot follow its log.
@@ -1163,6 +1191,14 @@ impl Device for FakeDevice {
         Ok(rx)
     }
 
+    async fn landed(&self) -> Result<()> {
+        self.landings
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let wait = *lock(&self.landing);
+        tokio::time::sleep(wait).await;
+        lock(&self.lost_inputs).pop().map_or(Ok(()), Err)
+    }
+
     fn frames_follow(&self) -> bool {
         self.follows || self.info.capabilities.contains(Capabilities::FRAMES)
     }
@@ -1562,6 +1598,13 @@ impl Device for FakeDevice {
             reply.crash = None;
         }
         Ok(reply)
+    }
+
+    async fn app_exit(&self, _app: &AppId, _since: Duration) -> Result<AppExit> {
+        lock(&self.exit).clone().ok_or(Error::Unsupported {
+            op: Op::Logs,
+            reason: "this fake's log does not say how an app ended",
+        })
     }
 
     async fn log_wait(&self, req: &LogWait) -> Result<LogWaited> {

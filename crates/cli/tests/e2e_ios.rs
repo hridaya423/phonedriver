@@ -243,6 +243,26 @@ fn type_unicode_into_a_field_is_exact_and_verified() {
     assert_eq!(r["verified"], true, "{r}");
 }
 
+/// XCTest's delete key (`XCUIKeyboardKeyDelete`, sent as a key) hid the keyboard and erased nothing (iOS 26.5
+/// Simulator), while the same character typed erases (decision D675).
+#[test]
+#[ignore = "needs PHONEDRIVER_TEST_DEVICE=sim:<udid>"]
+fn press_backspace_erases_one_character() {
+    let rig = Rig::new();
+    rig.tab("text");
+    let field = rig
+        .elements()
+        .iter()
+        .find(|e| e["id"] == "text.plain")
+        .map(ref_of)
+        .expect("no plain field");
+    rig.ok(&["type", "abc", "--into", &field]);
+    rig.ok(&["press", "backspace"]);
+    testbed::wait_for(&rig.udid, "plain \"ab\"", |e| {
+        e["field"] == "plain" && e["value"] == "ab"
+    });
+}
+
 #[test]
 #[ignore = "needs PHONEDRIVER_TEST_DEVICE=sim:<udid>"]
 fn a_secret_from_stdin_is_typed_and_never_written_down() {
@@ -452,6 +472,148 @@ fn a_runner_started_with_the_device_is_started_again_after_it_stops() {
         .output();
     rows_of_a_list(&rig.elements());
     assert_eq!(rig.runners(), 1);
+    rig.ok(&["daemon", "stop"]);
+    end_runners(&rig.udid);
+}
+
+/// `PHONEDRIVER_SIM_HID=0` drives a Simulator's screen as an iPhone's: through the runner (decision D670).
+#[test]
+#[ignore = "needs PHONEDRIVER_TEST_DEVICE=sim:<udid>"]
+fn with_hid_touches_off_a_tap_goes_through_the_runner() {
+    let rig = Rig::new();
+    rig.tab("taps");
+    rig.cli(&["daemon", "stop"]);
+    end_runners(&rig.udid);
+    let out = rig
+        .command()
+        .env("PHONEDRIVER_SIM_HID", "0")
+        .args(["--json", "snapshot", "--no-settle"])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    assert_eq!(rig.runners(), 0, "reading started a runner");
+    let els = rig.elements();
+    let b17 = find(&els, "button", "B17");
+    assert!(
+        center(b17).1 > 200.0,
+        "a banner check would start the runner"
+    );
+    rig.ok(&["tap", &ref_of(b17)]);
+    let log = testbed::wait_for(&rig.udid, "tap", |e| e["ev"] == "tap");
+    assert!(log.iter().any(|e| e["ev"] == "tap" && e["id"] == "b17"));
+    assert_eq!(rig.runners(), 1, "the tap did not go through the runner");
+    rig.ok(&["daemon", "stop"]);
+    end_runners(&rig.udid);
+}
+
+/// A daemon that drives this Simulator as an iPhone is driven: reads, buttons and touches through the runner.
+fn as_an_iphone(rig: &Rig) {
+    rig.cli(&["daemon", "stop"]);
+    end_runners(&rig.udid);
+    let out = rig
+        .command()
+        .env("PHONEDRIVER_SIM_RUNNER", "1")
+        .env("PHONEDRIVER_SIM_HID", "0")
+        .args(["snapshot", "--no-settle"])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+}
+
+#[test]
+#[ignore = "needs PHONEDRIVER_TEST_DEVICE=sim:<udid>"]
+fn fifty_taps_through_the_runner_land_in_order() {
+    let rig = Rig::new();
+    rig.tab("taps");
+    as_an_iphone(&rig);
+    let els = rig.elements();
+    let want: Vec<usize> = (0..50).map(|i| i * 7 % 10 + 1).collect();
+    let refs: Vec<String> = (1..=10)
+        .map(|n| ref_of(find(&els, "button", &format!("B{n}"))))
+        .collect();
+    for n in &want {
+        rig.ok(&["tap", &refs[n - 1], "--no-settle"]);
+    }
+    let tapped = |log: &[Value]| -> Vec<String> {
+        log.iter()
+            .filter(|e| e["ev"] == "tap")
+            .map(|e| e["id"].as_str().unwrap().to_string())
+            .collect()
+    };
+    std::thread::sleep(Duration::from_secs(1));
+    let log = testbed::read_log(&rig.udid);
+    let want: Vec<String> = want.iter().map(|n| format!("b{n}")).collect();
+    assert_eq!(tapped(&log), want);
+    rig.ok(&["daemon", "stop"]);
+    end_runners(&rig.udid);
+}
+
+/// Each round taps a field, types and erases a character without waiting for the screen, then swipes: the testbed's
+/// log holds each in that order.
+#[test]
+#[ignore = "needs PHONEDRIVER_TEST_DEVICE=sim:<udid>"]
+fn taps_keys_and_swipes_through_the_runner_land_in_order() {
+    let rig = Rig::new();
+    rig.tab("text");
+    as_an_iphone(&rig);
+    let field = rig
+        .elements()
+        .iter()
+        .find(|e| e["id"] == "text.plain")
+        .map(ref_of)
+        .expect("no plain field");
+    let mut typed = String::new();
+    let mut want = Vec::new();
+    for round in 0..8 {
+        rig.ok(&["tap", &field, "--no-settle"]);
+        rig.ok(&["type", &format!("{round}{round}7"), "--no-settle"]);
+        rig.ok(&["press", "backspace", "--no-settle"]);
+        // A swipe up starts on the keyboard, whose touches the testbed's window does not see. This one dismisses the
+        // keyboard, so it settles: a tap during that animation leaves no field focused, with or without D672.
+        rig.ok(&["swipe", "down"]);
+        want.push("tap".to_string());
+        want.push(format!("{typed}{round}{round}7"));
+        typed.push_str(&format!("{round}{round}"));
+        want.push(typed.clone());
+        want.push("swipe".to_string());
+    }
+    std::thread::sleep(Duration::from_secs(1));
+    let log = testbed::read_log(&rig.udid);
+    let mut seen = Vec::new();
+    let mut down: Option<f64> = None;
+    for e in &log {
+        match (e["ev"].as_str(), e["phase"].as_str()) {
+            (Some("touch"), Some("began")) => down = e["y"].as_f64(),
+            (Some("touch"), Some("ended" | "cancelled")) => {
+                let moved = (e["y"].as_f64().unwrap() - down.unwrap()).abs() > 20.0;
+                seen.push(if moved { "swipe" } else { "tap" }.to_string());
+            }
+            _ if e["ev"] == "text" && e["field"] == "plain" => {
+                seen.push(e["value"].as_str().unwrap().to_string());
+            }
+            _ => {}
+        }
+    }
+    let touches = |all: &[String]| -> Vec<String> {
+        all.iter()
+            .filter(|s| *s == "tap" || *s == "swipe")
+            .cloned()
+            .collect()
+    };
+    assert_eq!(touches(&seen), touches(&want), "{log:#?}");
+    let mut left = seen.iter();
+    for next in &want {
+        assert!(
+            left.any(|s| s == next),
+            "{next:?} is not in the log after what came before it: {seen:?}"
+        );
+    }
+    assert_eq!(
+        log.iter()
+            .rfind(|e| e["ev"] == "text" && e["field"] == "plain")
+            .unwrap()["value"],
+        typed
+    );
     rig.ok(&["daemon", "stop"]);
     end_runners(&rig.udid);
 }

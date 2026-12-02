@@ -7,8 +7,8 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use phonedriver_core::device::{
-    App, AppId, AppOp, Button, ClipboardOp, Device, DeviceEvent, DeviceInfo, FrameRef, Gesture,
-    Image, Key, LogReply, LogRequest, Quality, Recorded, Result, ScreenState, ShellReply,
+    App, AppExit, AppId, AppOp, Button, ClipboardOp, Device, DeviceEvent, DeviceInfo, FrameRef,
+    Gesture, Image, Key, LogReply, LogRequest, Quality, Recorded, Result, ScreenState, ShellReply,
     ShellRequest, Shortcut, TextInput, Url, WebPage,
 };
 use phonedriver_core::element::Element;
@@ -184,6 +184,9 @@ impl Device for ScopedDevice {
         self.inner.video()
     }
 
+    async fn landed(&self) -> Result<()> {
+        self.inner.landed().await
+    }
     fn frames_follow(&self) -> bool {
         self.inner.frames_follow()
     }
@@ -420,6 +423,11 @@ impl Device for ScopedDevice {
         self.inner.logs(req).await
     }
 
+    async fn app_exit(&self, app: &AppId, since: std::time::Duration) -> Result<AppExit> {
+        self.in_scope(app, "reading this log")?;
+        self.inner.app_exit(app, since).await
+    }
+
     async fn log_wait(&self, req: &LogWait) -> Result<LogWaited> {
         let app = match &req.app {
             Some(app) => app.clone(),
@@ -585,6 +593,11 @@ impl Device for ScopedDevice {
     async fn storage(&self, app: &AppId) -> Result<phonedriver_core::storage::Snapshot> {
         self.in_scope(app, "this read")?;
         self.inner.storage(app).await
+    }
+
+    async fn memory_kb(&self, app: &AppId) -> Result<Option<u64>> {
+        self.in_scope(app, "this measurement")?;
+        self.inner.memory_kb(app).await
     }
 
     async fn perf(&self, app: &AppId, reset: bool) -> Result<phonedriver_core::perf::Reading> {

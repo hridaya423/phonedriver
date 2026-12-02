@@ -7351,6 +7351,150 @@ Under load (4 busy loops on the guest, `nproc` 4, guest load 9 to 12 at the end 
 
 **Limits.** A session that drives two devices can still draw one's taps over the other's picture: a trace line does not name the device a call went to. Read in the code, not run.
 
+## D670. `PHONEDRIVER_SIM_HID=0` sends a Simulator's touches through the runner (2026-12-02)
+
+**Why.** The multiplexed runner (D671 on) changes what an iPhone's every touch goes through, and no iPhone is connected. On a Simulator a single finger goes through simio's HID port (D93), also with `PHONEDRIVER_SIM_RUNNER=1`, which moves only the reads, buttons and screenshots to the runner. So nothing could prove a runner gesture through the daemon.
+
+**Choice.** `PHONEDRIVER_SIM_HID=0` where the daemon runs sends every touch of a Simulator through the runner. With `PHONEDRIVER_SIM_RUNNER=1` too, a Simulator is driven as an iPhone is. A call without either does not change.
+
+**Evidence.** `e2e_ios::with_hid_touches_off_a_tap_goes_through_the_runner`: red (the tap started no runner), then green, the testbed logging the tap.
+
+**Rejected.** Making `PHONEDRIVER_SIM_RUNNER=1` move touches too: it says it restores the paths of before D156, and touches went through HID before that.
+
+## D671. The runner reads ahead: what acts runs in order, what reads runs at once (2026-12-02)
+
+**Observed** (iPhone 17 Simulator, iOS 26.5, `docs/spikes/ios-runner-dispatch.md`). The runner read the next frame only after it had answered, so a snapshot sent 0.5 s into a 2 s drag answered after the drag. XCTest fails an event given while another plays: of 20 taps sent together, 1 reached the testbed.
+
+**Choice.** The server reads the next frame at once and every reply carries its request's id. `gesture`, `type`, `key`, `awake`, `button`, `activate` and `open_url` run one at a time in the order they came. Everything else only reads and runs at once, also from inside the run loop of an input that waits for XCTest.
+
+**Cost.** A read that runs inside an input's wait delays that input's reply by up to the read's own time (55 ms for a snapshot, 133 ms for a screenshot in the spike). The daemon sends one request at a time, so nothing it does today reads during an input; a client that does gets its read.
+
+**Evidence.** `ios-runner/tests/test_runner.py`: `test_a_snapshot_sent_during_a_long_drag_answers_before_it` failed (the drag answered first). With the server reading ahead and no order it passed and `test_taps_sent_together_all_land_in_order` failed (no reply in 60 s). With both, 15 of 15 pass; `test_server.py` 9 of 9.
+
+**Rejected.** A second connection for reads: the server serves one connection, and its token handshake would run twice. Reads on a background queue: XCTest's calls belong to the main thread.
+
+## D672. A gesture that taps is answered 40 ms after its lift (2026-12-02)
+
+**Why.** XCTest's completion for a tap arrives about 205 ms after the finger is up (`docs/spikes/ios-runner-dispatch.md`), and the runner waited for it before replying.
+
+**Choice.** The host marks a gesture `early` when every finger lifts where it went down, within 100 ms, and the whole gesture ends within 300 ms: a tap, a double tap, a long press of up to 100 ms. The runner replies 40 ms after the last scheduled lift (the finger was up 18 ms after it at the median, 25 ms at p95) and keeps the event. This revises D15 for these gestures: between the reply and XCTest's completion, `delivered` rests on the schedule, and a failure arrives with the next request. Its next input, or the op `landed`, waits for XCTest's completion first, because XCTest fails an event given while another plays. A tap XCTest then fails is the `landed` reply's error, or the next input's, `the tap before this was not delivered (…), so nothing was sent`, and that input is not sent. A gesture that moves or holds longer replies at completion as before: its finger was up 165 to 185 ms after the scheduled end, and what it moves is still moving then.
+
+**Rejected.** Replying as soon as XCTest takes the event (1.4 ms): the finger goes down 8 ms later and up at 78 ms, so a caller could act or read before the app had the tap.
+
+## D673. A read or a touch after an early tap waits for XCTest, and so does a polled device's settle window (2026-12-02)
+
+**Why.** Settle, `type`'s front check (D566) and the aim of a touch (D357) were built on a reply that meant the app had the input. On a device that sends no frames when it draws (a physical iPhone, a Simulator without simio) the first-change window also started when the input call returned, so an early reply moved the window about 200 ms earlier and a slow first change could be missed.
+
+**Choice.** `landed` asks the runner to answer when XCTest has finished the tap. The iOS device sends it as soon as the early reply is in; asked only when a read came, it and the read each waited behind a polled screenshot, and a `--no-settle` tap on a polled Simulator saved 84 ms of the 180. That answer is waited for before a tree read, a front-app read, a screenshot, a touch through simio, a Simulator's side button and setting a field. Before another runner input the runner waits itself. The daemon asks through `Device::landed` around its settle: a polled device's settle starts once `landed` answers, so its window starts where it started before; where frames follow the screen, settle runs from the input on, as for a touch through simio, and the daemon asks after it. Either way a settled call reports a tap XCTest failed. A call that waits for nothing (`--no-settle`) returns at the early reply, and a failure then comes with the next input.
+
+**Limits.** A caller of the runner's protocol that reads after an early reply without `landed` can read before the app drew. Not proven on a physical iPhone: none was connected.
+
+**Evidence.** `device::tests::lost_runner` (two tests), `daemon::a_polled_device_s_settle_window_starts_once_its_tap_is_confirmed`, `daemon::a_settled_tap_the_device_then_loses_fails_that_call`, `ios-runner/tests/test_runner.py::test_an_early_tap_answers_at_its_lift_and_landed_waits_for_xctest`, `e2e_ios::fifty_taps_through_the_runner_land_in_order` and `taps_keys_and_swipes_through_the_runner_land_in_order`.
+
+## D674. A screenshot is still taken on the runner's main run loop (2026-12-02)
+
+**Measured** (the spike above). A half-size luma screenshot takes 64 ms to capture on the main thread and 109 ms on a global queue; turning it to luma takes 14 ms on either, base64 0.2 ms. Back to back during a 2 s drag it left no gap between the finger's moves wider than 45 ms.
+
+**Choice.** Capture and encoding stay where they were. Moving the capture off the main run loop, as planned, costs 46 ms a frame. The encoding could move, but the daemon sends nothing while a screenshot is out and pauses its screenshots during an input, so nothing waits for those 14 ms.
+
+**Rejected.** Moving it anyway for the plan's sake.
+
+## D675. `press backspace` types a delete character on iOS (2026-12-02)
+
+**Observed** (iPhone 17 Simulator, iOS 26.5). `press backspace` sent XCTest's delete key (`XCUIKeyboardKeyDelete`) as a key event: the keyboard hid and the field kept its text. The same character (U+0008) sent as typed text erases one character.
+
+**Choice.** The iOS device sends `backspace` as typed text.
+
+**Evidence.** `e2e_ios::press_backspace_erases_one_character`: red (the testbed logged no `ab`), then green.
+
+**Limits.** Not proven on a physical iPhone.
+
+## D605. An iOS Simulator crash's signal is read from the Simulator's log in the reply (2026-12-02)
+
+**Observed.** macOS wrote a Simulator app's crash report 12 to 26 s after the crash, and none once it held its limit for the app. SpringBoard's log held `Process exited: ... domain:signal(2) code:SIGTRAP(5)` on the first query, 1.0 to 1.7 s after the signal, for SIGTRAP, SIGSEGV, SIGABRT and SIGKILL (iOS 26.5 Simulator). `simctl terminate` and a relaunch over a running app log `domain:frontboard(10) code:force-quit`, and a backgrounded app that lives logs no exit.
+
+**Choice.** `Device::app_exit` reads those lines (Simulator only) and answers alive, ended, or crashed with the signal. It is asked when an action or a launch left the app and no report is there yet. A crash signal (SIGTRAP, SIGABRT, SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGSYS) is named at once, in a tap's reply, a replayed step, a launch and a call another app took the screen from: `exited on SIGTRAP (from the Simulator's log; macOS's report with the function is not written yet)`. An app the log says is alive is not called crashed and nothing is waited for. A force-quit or an exit of the app's own is neither alive nor a crash (D660). Where the log shows another exit or cannot be read, D393's look at the process list stands. `why` and `bug` still wait for the report (D504) and put the exception and the function in place of either. Reports are dated and matched as D602 says.
+
+**Rejected.** `launchctl list` alone (D393), which says that a process is gone and not why. Reading `runningboardd`'s lines, which need the process id the daemon does not have.
+
+**Limits.** The words name the signal, not the function. A physical iPhone's log is not read.
+
+## D607. `diff-builds` plays one saved run on two builds, in turns on one device (2026-12-02)
+
+**Choice.** `phonedriver diff-builds flow.steps --old <file> --new <file>`, a command only. Each of `--runs` (3) rounds runs the old build, then the new: the app is removed, the file installed, and the steps replayed (the build check off). The file must start with `launch <app> --restart`, so that every run starts alike. It exits 0 when nothing differs and 1 when something does, and writes `report.html` (the two screens of each step side by side) and `report.json`. It refuses, before anything is removed, a physical phone or tablet, a file that does not exist, a flow that starts otherwise, and later a build that installs another app than the flow launches.
+
+**Why one device in turns.** Two forked devices would run at once but under different load, and a fork needs a snapshot-capable emulator and 4 GB of disk each. Alternating builds on one device puts the same drift of the machine into both.
+
+**Limits.** The app's data goes with each removal. A build that needs a sign-in or a permission must get it in the flow. A flow step that spends or deletes is refused as in any replay (D31).
+
+## D608. A difference counts only when every pair of runs shows it (2026-12-02)
+
+**Choice.** Run n of the old build is compared with run n of the new. What a screen says is compared element by element, paired by role, text and id, then role and text, then id, then role within 60 points; a line (`button "Pay" now reads "Pay now"`, `new:`, `gone:`) is reported only when every pair gives it, so a clock or a counter that moves by itself is not a difference. A flow that stops, or a crash, is reported with the build it happened on. A device that is gone ends the command instead of counting as a difference.
+
+## D609. Pixels that move between two runs of one build are noise (2026-12-02)
+
+**Observed** on the API 37 emulator, two identical builds: the gesture bar at the bottom had not drawn in some screenshots taken after a launch.
+
+**Choice.** The regions of D510 (`compare.rs`) between the two builds' pictures, without the status bar's, without any region that also differs between two runs of one build, and without regions in the bottom 48 points that no element covers (the navigation bar or home indicator). A region is reported only when every pair shows one.
+
+**Limits.** A change to a spot that also animates is hidden. An unlabelled control in the bottom 48 points is taken for the system's.
+
+## D610. A step is slower by when the screen last drew, and by how long it took to settle (2026-12-02)
+
+**Observed** on an iOS 26.5 Simulator with 150 ms planted before a label redraws: the settle took 270 to 283 ms on both builds, since after the first change it waits only for changes over 4,096 pt² and the label was 928 pt². The frames showed it: the label drew 70 to 95 ms after the tap on the old build and 233 to 247 ms on the new.
+
+**Choice.** The daemon's `act` takes `drawn` and answers `drawn_ms`, when the screen last drew a change larger than a blinking caret before the settle ended. `diff-builds` reports `last drew a → b ms after the action`, or else `settled in a → b ms`, when the new median is 100 ms and more than either build's own scatter behind the old one and every new run is behind every old one. One run of each says nothing about time.
+
+**Limits.** A change that comes after 250 ms of quiet is not waited for; it then shows as a screen that differs. On the API 37 emulator on the Windows build machine (software rendering) a 150 ms delay after a tap is below the noise: with phonedriver stopped, one tap of the unchanged testbed took up to 86 ms on the UI thread and 309 ms to the finished frame, and with it, taps of the old build settled in 532 to 2,460 ms. An Android emulator is therefore judged by the device's own clock (D662).
+
+## D611. The audit's findings are compared, with contrast, and a rename is not a new finding (2026-12-02)
+
+**Choice.** Each step's `--audit` findings, refs taken off, and one line for each enabled text, heading, button, link, tab or menu item whose contrast in the picture is under 3:1 (D587's measure and threshold). A finding gained or lost counts when every pair shows it. A control that was renamed and keeps the same problem at a new size is neither.
+
+**Limits.** D587's: contrast between 3:1 and 4.5:1 is not reported, and the element's box is measured, not the letters'.
+
+## D612. Memory is read once, at the end of each run (2026-12-02)
+
+**Choice.** A daemon method `memory` (command line only, no MCP tool): Android's `dumpsys meminfo` as `perf` reads it (D445), and on a Simulator the resident size of the processes whose executable is inside the app's bundle. Memory grew when the new median is 20 MB and 10% above the old.
+
+**Limits.** One reading a run, after the last step. A Simulator's resident size counts shared pages. A physical iPhone is not read.
+
+## D613. The report's words are masked; its pictures are the screens (2026-12-02)
+
+**Choice.** Every step and difference passes the daemon's mask before it is printed or written. The pictures in `report.html` show what the device showed, as `why`'s do (D218): a secret a field shows in clear is in them.
+
+## D614. A faint wobble within a build does not hide a strong change (2026-12-02)
+
+**Observed** on the API 37 emulator, whose screenshots come out of a video encoder. In one sitting `diff-builds` reported no pixel difference though a button's new label and a faint line were plain in the report's pictures. In the next it reported both. Between the two sittings one build's one screen differed by cell averages of up to 11 at those two places; the builds differed there by 51 and 88.
+
+**Choice.** D609's noise is taken at two strengths, split where `compare.rs` splits them (a cell changed by more than 30 of 255). A region where the builds differ strongly is left out only when two runs of one build also differ strongly there. A faint difference between the builds is left out as before.
+
+**Limits.** The cause of the first sitting's silence was not caught in the act; it is inferred from these numbers. A run whose screenshot shows another screen is D661.
+
+## D660. A force-quit or an app's own exit is not a crash (2026-12-02)
+
+**Observed** on an iOS 26.5 Simulator. SpringBoard logged `domain:frontboard(10) code:force-quit` for `simctl terminate`, `<RBSProcessExitContext| voluntary>` for an app that called `exit(0)` or `exit(3)`, and `domain:signal(2) code:SIGKILL(9)` for `kill -KILL`. After D393, a tap on an app terminated just before it said `the app's process ended during this step`, and `why` waited 36.9 s for a report that would not come.
+
+**Choice.** `app_exit` answers `Stopped` for a force-quit and for a voluntary exit. A stopped app is not called crashed, in the reply or by `why`, and no report is waited for. Any other exit is left to D393 as before.
+
+**Limits.** An app that calls `exit` with an error code logs the same voluntary line, and reads as stopped. Only the last exit line in the time asked is read: a force-quit logged in the 2 s before an action, from a restart, would stand for a crash whose own line had not been written yet; that was not seen.
+
+## D661. A run whose screenshot shows another screen is left out of the pixels and named (2026-12-02)
+
+**Question.** One stale or early screenshot made the places it covered look like noise (D609), so a real change there was not reported and nothing said so.
+
+**Choice.** Within one build, two pictures of a step show different screens when the places they differ strongly (D614) cover 5 % of the screen or more. When one run differs so from every other run of its build and those agree, its picture is left out of the pixel comparison and the report says `run 2 of the new build showed another screen than its other runs`. When no one run stands out (two runs, or a screen that never holds still) the report says `the runs of the new build showed different screens: pixels are not counted where they differ`. Both are `note:` lines under the differences, in `report.html` and in `report.json`; a note is not a difference and does not change the exit code.
+
+**Limits.** A stray picture that differs from the others over less than 5 % of the screen is treated as noise, as D609 says, with no note. What the screen says and the audit's findings are read separately from the picture and are compared for every run.
+
+## D662. On an Android emulator a step is slower by how long its UI thread was held up, with the animations off (2026-12-02)
+
+**Observed** on the API 37 emulators of the Windows build machine, with 150 ms planted in a click handler (`SystemClock.sleep(150)`, release screen of the testbed). Animations on, 20 taps of each build in alternating blocks, guest load 14 to 19, all from `dumpsys gfxinfo <package> framestats`: the tap's time to the last completed frame had a median of 1,391 ms (standard deviation 174) on the old build and 1,443 ms (291) on the new, and resampling found no such figure that separates the builds with 3 or with 20 runs: the software renderer takes the sleep up. Animations off, 16 taps of each, guest load 5 to 11: the longest wait of a frame between being due (`IntendedVsync`) and the UI thread beginning it (`HandleInputStart`) was 6 to 26 ms (median 16) on the old build and 147 to 155 ms (median 150) on the new, and resampling caught it in every draw of 3 runs with no false alarm. The time to the completed frame still did not separate them (236 and 260 ms).
+
+**Choice.** The `perf` order (D445) also reads that longest wait, as `stall_ms`, from the frames the platform does not flag. On an Android emulator `diff-builds` pins the animations off for its runs as a replay's pin (D465), puts them back after, also when a run fails, and orders `perf` for each step. Where both builds have the figure from two runs or more, it alone says whether a step is slower: `the UI thread was held up a → b ms`, by the rule of D610 with one exception. A hold-up is seen only when a frame comes due during it: of 60 readings of the planted build, one read 3 ms among two of 147 and 149 against an old build at 61, 10 and 4, and "every new run behind every old one" lost that sitting. So where the old build held the thread under 100 ms in every run, one such run of the new build, of three or more, is set aside; the medians told are of every run. The exception is not made for a step the old build already holds, as a launch (264 to 958 ms in identical builds): replayed over resampled readings, setting a run aside there raised the false alarms of three runs from 1.9 % to 11.6 %. A time seen from outside (last drew, settled) that would have said slower is then a `note:`, not a difference: one sitting reported the launch, whose code was the same in both builds, as last drawing 1,872 → 2,230 ms. When another pin is held, the animations stay as they are, a note says so, and times are judged as in D610. The iOS Simulator and a step with no figure are judged as in D610.
+
+**Limits.** Only time that delays a frame on the UI thread counts: a slower network call, work on another thread or in the renderer shows in the notes and the report's times, not as a difference, on an Android emulator. A hold-up while no frame is due is not seen. The two builds are compared with animations off, so a change that only an animation shows is not played. A run that sees no hold-up still costs a catch when two of three do: resampled over the 60 readings of each build, three runs caught the planted 150 ms in 98.6 % of draws and five runs in 99.5 %, with false alarms on that step in under 0.05 %. Three runs of each is the default; two were not measured.
+
 ## D658. The SDKs' assertions are `batch` steps, and `pixels` is one the server runs itself (2026-12-02, amends D384, D397 and D403)
 
 **Found.** `assert` shipped (D380 to D384) and both SDKs still threw `NotBuilt` from all eight assert methods. Wiring them met three gaps: a `value` step over MCP wanted its target as an object (`{"text": "Total"}`) where `check` takes the words; the SDKs moved a step's `timeout_ms` to the batch, which an assertion does not read, so a given limit would have been dropped; and `pixels` was refused in a batch.

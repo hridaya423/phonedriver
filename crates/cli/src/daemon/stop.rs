@@ -10,8 +10,8 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 use phonedriver_core::calendar::CalendarNames;
 use phonedriver_core::device::{
-    App, AppId, AppOp, Button, ClipboardOp, Device, DeviceEvent, DeviceInfo, FrameRef, Gesture,
-    Image, Key, LogReply, LogRequest, Quality, Recorded, Result, ScreenState, ShellReply,
+    App, AppExit, AppId, AppOp, Button, ClipboardOp, Device, DeviceEvent, DeviceInfo, FrameRef,
+    Gesture, Image, Key, LogReply, LogRequest, Quality, Recorded, Result, ScreenState, ShellReply,
     ShellRequest, Shortcut, TextInput, Url, VideoFeed, WebPage, lane_of,
 };
 use phonedriver_core::element::Element;
@@ -317,6 +317,9 @@ impl Device for Stoppable {
     ) -> Result<tokio::sync::mpsc::UnboundedReceiver<phonedriver_core::device::Touch>> {
         self.inner.touches().await
     }
+    async fn landed(&self) -> Result<()> {
+        self.inner.landed().await
+    }
     fn frames_follow(&self) -> bool {
         self.inner.frames_follow()
     }
@@ -461,6 +464,9 @@ impl Device for Stoppable {
     async fn logs(&self, req: &LogRequest) -> Result<LogReply> {
         self.inner.logs(req).await
     }
+    async fn app_exit(&self, app: &AppId, since: std::time::Duration) -> Result<AppExit> {
+        self.inner.app_exit(app, since).await
+    }
     async fn log_wait(&self, req: &LogWait) -> Result<LogWaited> {
         self.inner.log_wait(req).await
     }
@@ -512,6 +518,9 @@ impl Device for Stoppable {
     }
     async fn storage(&self, app: &AppId) -> Result<phonedriver_core::storage::Snapshot> {
         self.inner.storage(app).await
+    }
+    async fn memory_kb(&self, app: &AppId) -> Result<Option<u64>> {
+        self.inner.memory_kb(app).await
     }
     async fn perf(&self, app: &AppId, reset: bool) -> Result<phonedriver_core::perf::Reading> {
         self.inner.perf(app, reset).await

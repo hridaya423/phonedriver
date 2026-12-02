@@ -311,6 +311,19 @@ pub struct LogReply {
     pub crash: Option<String>,
 }
 
+/// What a device's own log says became of an app's process in a stretch of time.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AppExit {
+    /// Nothing says it ended.
+    Alive,
+    /// It ended on a signal that a crash raises, named: `SIGTRAP`.
+    Crashed(String),
+    /// Someone force-quit it, or it called `exit` itself: not a crash.
+    Stopped,
+    /// It ended some other way, such as a `SIGKILL`.
+    Ended,
+}
+
 /// The web page in front as its browser has it: the text a person can read on it, whole, in reading order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct WebPage {
@@ -474,6 +487,10 @@ pub trait Device: Send + Sync {
             reason: "this device reads no frame times or memory per app; an Android device does",
         })
     }
+    /// The memory `app`'s process holds now, in kilobytes; `None` when it is not running (decision D612).
+    async fn memory_kb(&self, app: &AppId) -> Result<Option<u64>> {
+        Ok(self.perf(app, false).await?.memory_kb)
+    }
     /// What `app` keeps on disk now: its preference files, its files and its SQLite tables (decision D452).
     async fn storage(&self, _app: &AppId) -> Result<crate::storage::Snapshot> {
         Err(Error::Unsupported {
@@ -522,6 +539,12 @@ pub trait Device: Send + Sync {
     /// cannot tell and the screen may hold a list (decision D312). True when the next read goes by that route.
     async fn read_what_scrolls(&self) -> bool {
         false
+    }
+    /// Returns once every input sent before has been confirmed, with the failure of one that was not delivered. The
+    /// iOS runner answers a tap when the finger is up, before XCTest confirms it (decision D672), and the daemon asks
+    /// here before it settles (D673). Other inputs answer once confirmed.
+    async fn landed(&self) -> Result<()> {
+        Ok(())
     }
     /// Whether `frames()` follows the screen as it is drawn, so a change made during an input shows when it happens.
     fn frames_follow(&self) -> bool {
@@ -678,6 +701,14 @@ pub trait Device: Send + Sync {
         Err(Error::Unsupported {
             op: Op::Logs,
             reason: "this device's app logs cannot be read; Android devices have them",
+        })
+    }
+    /// What became of `app`'s process in the last `since`, from the device's log: faster than a crash report, and
+    /// without the function.
+    async fn app_exit(&self, _app: &AppId, _since: std::time::Duration) -> Result<AppExit> {
+        Err(Error::Unsupported {
+            op: Op::Logs,
+            reason: "this device's log does not say how an app ended",
         })
     }
     /// Waits for a log line, from now on, that holds one of `req.patterns`; the device streams its own log.

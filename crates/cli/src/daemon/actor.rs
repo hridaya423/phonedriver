@@ -8,9 +8,9 @@ use std::time::Duration;
 
 use base64::Engine;
 use phonedriver_core::device::{
-    App, AppId, AppOp, Button, Capabilities, ClipboardOp, Device, DeviceEvent, DisplayMode,
-    FrameRef, Gesture, Key, LogRequest, Quality, ScreenState, ShellRequest, TextInput, TimedPoint,
-    Url,
+    App, AppExit, AppId, AppOp, Button, Capabilities, ClipboardOp, Device, DeviceEvent,
+    DisplayMode, FrameRef, Gesture, Key, LogRequest, Quality, ScreenState, ShellRequest, TextInput,
+    TimedPoint, Url,
 };
 use phonedriver_core::diff::{Change, DiffOrFull, Field, diff, drop_echo, drop_set};
 use phonedriver_core::element::{Actions, Element, ElementState, Ref, Role, Source};
@@ -243,6 +243,7 @@ pub enum Call {
     Camera(crate::wire::CameraParams),
     Location(crate::wire::LocationParams),
     Perf,
+    Memory(BuildParams),
     Storage(crate::wire::StorageParams),
     Drain(crate::wire::DrainParams),
     Routes(crate::wire::RoutesParams),
@@ -393,6 +394,7 @@ pub fn spawn(
         moving_before: false,
         action_began: None,
         drew: false,
+        drawn_ms: None,
         untouched: Vec::new(),
         late_content: false,
         unobserved: None,
@@ -621,6 +623,8 @@ struct Actor {
     action_began: Option<std::time::Instant>,
     /// Whether the last settle saw the screen draw a significant change after its action began.
     drew: bool,
+    /// How long after its action began the screen last drew, in the first settle of the call in hand.
+    drawn_ms: Option<u32>,
     /// The summaries of the taps in a row, on a Simulator, after which nothing was drawn (D246).
     untouched: Vec<String>,
     /// The next reply is of content that arrived after the first window, and is read once the tree has held still.
@@ -1430,6 +1434,8 @@ impl Actor {
             Call::Screenshot(p) => to_value(self.screenshot(s, p).await?),
             Call::Act(p) => {
                 let (began, all) = (Instant::now(), every_request(&p.expect));
+                let asks_drawn = p.drawn;
+                self.drawn_ms = None;
                 let perf = self
                     .perf_begin(asks_perf(&p.expect), Some(&p.action))
                     .await?;
@@ -1438,7 +1444,10 @@ impl Actor {
                     Err(e) => return Err(self.with_screen(s, e).await),
                 };
                 done.observation.empty = nothing_to_act_on(s);
-                let reply = self.with_requests(to_value(done), began, all).await;
+                let mut reply = self.with_requests(to_value(done), began, all).await;
+                if let Some(ms) = self.drawn_ms.filter(|_| asks_drawn) {
+                    reply["drawn_ms"] = json!(ms);
+                }
                 self.perf_end(s, perf, reply).await
             }
             Call::Wait(p) => {
@@ -1600,6 +1609,10 @@ impl Actor {
             Call::Camera(p) => self.camera(s, p).await?,
             Call::Location(p) => self.location(s, p).await?,
             Call::Perf => self.perf_summary(s).await?,
+            Call::Memory(p) => {
+                let (app, _) = self.built(&p.app).await?;
+                json!({"kb": self.device()?.memory_kb(&app.id).await?, "app": app.id})
+            }
             Call::Storage(p) => self.storage(s, p).await?,
             Call::Drain(p) => self.drain(s, p).await?,
             Call::Routes(p) => self.routes(s, p).await?,
