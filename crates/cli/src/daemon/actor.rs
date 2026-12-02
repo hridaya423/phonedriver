@@ -1643,7 +1643,7 @@ fn moved_beyond(s: &Session, now: &Rendered, field: Option<Ref>) -> bool {
     };
     changes.iter().any(|c| {
         let r = match c {
-            Change::Uncovered => return true,
+            Change::Uncovered | Change::Back { .. } => return true,
             Change::Keyboard(_) => return false,
             Change::Added(r) | Change::Removed(r) => *r,
             Change::Changed {

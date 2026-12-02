@@ -561,7 +561,8 @@ impl Device for AndroidDevice {
                 Op::OpenUrl,
                 json!({"op": "open_url", "url": url.0, "package": app.map(|a| a.0.as_str())}),
             )
-            .await?;
+            .await
+            .map_err(map::open_refused)?;
         Ok(reply["package"].as_str().map(|p| AppId(p.to_string())))
     }
 

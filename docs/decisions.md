@@ -6205,7 +6205,7 @@ If the screen after the tap shows the control in the other state, the reply poll
 
 ## D560. An approval names its app, and nothing is sent in another (2026-12-02)
 
-**What was wrong.** D104 made an approval cover the label and the screen lines the person was shown, but not the app, though the question names it. While the form was open on an iOS Simulator, Settings was brought to the front; after `Allow` the repeated `tap "Pay now"` scrolled Settings down and back looking for the button (2 of 2). A button reading the same in the other app, with the same lines near it (or none), would have been tapped under the approval, and an approved point was sent to whatever lay under it there (tests on a fake device).
+**What was wrong.** D104 made an approval cover the label and the screen lines the person was shown, but not the app, though the question names it. While the form was open on an iOS Simulator, Settings was brought to the front; after `Allow` the repeated `tap "Pay now"` scrolled Settings down and back looking for the button (2 of 2). On a fake device a button reading the same in the other app, with the same lines near it, was tapped under the approval. An approved point was not sent there: D362's check already refused it, and the test keeps it so.
 
 **Choice.** `approved` carries `app`, the one the question named. Before such a call touches anything, the daemon reads the screen once, and if the app in front is known and is neither that id nor that name, the call is refused (`failed`), saying both apps and that nothing was sent. An app that changes after that read is caught by the check before each touch (D357, D362).
 
@@ -6213,7 +6213,7 @@ If the screen after the tap shows the control in the other state, the reply poll
 
 **Limit.** A different screen of the same app is still told apart only by the label and the lines near it (D104). The CLI asks nobody and sends no `approved`.
 
-**Rejected.** Asking again instead of refusing (there is no button in the other app to ask about). Checking only where the guard finds a button (the scroll and the point went out before any button was found).
+**Rejected.** Asking again instead of refusing (there is no button in the other app to ask about). Checking only where the guard finds a button (the scroll went out before any button was found).
 
 ## D405. A host is reached through `phonedriver daemon --stdio` over ssh, with no listener and no tunnel (2026-12-02)
 
@@ -6319,6 +6319,8 @@ The secrets property of an exposed run (`an_exposed_runs_secret…`, 32 runs) al
 **Why the agent and not a longer wait.** Any handle to the old device that is still alive keeps its control socket open for as long as it lives, and the daemon has several places that hold one across a reconnect (a call's own `Arc<dyn Device>`, a recording, a task that lists the apps, the stop hook). D128 closed the screenshot's, and the next one showed a week later in `type`'s follow-up. A wait on the old connection cannot succeed when the thing waiting is the holder; the takeover does not care who holds it.
 
 **Evidence (API 37 emulator, emulator-5566, win-pc, 2026-12-02).** The mechanism is a connection of this daemon held while the same daemon connects again. `device_live::a_second_connection_while_the_first_is_still_held_takes_the_phones_screen` holds an `AndroidDevice` and connects another, in a loop. Old agent with the old daemon wait: 10 of 10 refused, each after the 5 s wait (56.3 s for the 10), with the CI's own words. New: 50 of 50 connected (100.8 s, about 2 s a connect), each new device read the screen, and the old one was gone. At the agent, `agent_live::a_newer_hello_with_the_token_takes_the_lane_and_a_hello_with_another_token_does_not`: old agent 0 of 50 hellos accepted; new 50 of 50, the older socket closed within 2 s each time, and a hello with another token was dropped with no reply while the held connection kept answering. A hidden lane takes over the same way (`two_lanes_of_one_phone_take_their_own_taps_at_the_same_time`: a second connection to open lane `a` connects, the older one stops answering, lane `b` keeps working). The lifecycle tests and the rest of `agent_live` pass (23 of 23 with `--test-threads=1`); `accessibility_tree_of_the_taps_tab_has_24_buttons` fails the same way with the old jar (an app's 1080x174 `system` window on this emulator), and `start_connects_both_streams_and_a_stale_agent_is_killed` failed three times in a row while another run's agent owned the device and passed on the next run.
+
+**Amended 2026-12-02 (D561).** The counts above did not look at the picture. Each of those 50 new connections had no video: the older video stream stayed bound to the lane, the agent dropped the new one, and the 2 s each reconnect took was the wait for a first frame expiring.
 
 **Limits.** The loop holds a connection; it does not make the video stream end, which is what began the CI failure, and why the stream ends on the runner is still not known (the Action keeps the daemon's log for that). A reconnect that finds the old connection's thread stuck for more than 3 s is still refused with the same words.
 
@@ -6461,3 +6463,49 @@ See D477.
 **Evidence.** `aimed::a_search_whose_screen_turns_off_says_so_sends_nothing_more_and_the_next_call_works` failed with 2 drags sent (1 expected), then passed. Emulator-5570, `input keyevent 26` 2 to 4 s into `scroll down --until "Row 990"`, 10 runs on the fixed build: `the screen turned off; nothing more was sent` 10 of 10; no touch DOWN in the device's input queue after the power key's in any run; after `keyevent 224` the next `tap` answered `ok` 10 of 10.
 
 **Limits.** The emulator has no lock (`locksettings get-disabled` true): on a phone with a keyguard the next call needs it dismissed by the person. Not run on a phone: turning the screen off locks it and nobody may enter its passcode. The build before this was not counted on the emulator.
+
+## D546. A screen the agent was shown 2 to 8 calls ago is told by what differs (2026-12-02)
+
+**Observed.** Tokens track turns and the size of each reply (29k to 57k tokens per turn in real sessions, measured 2026-11-26). A reply that goes back to a screen the agent saw a few calls ago printed it whole again; only the screen just left was recognised (`diff_below`: `the screen before the last one is back`).
+
+**Choice.** The session keeps up to 8 screens the agent was shown whole and then left (`Session::left`). When a reply would be a full snapshot, `core::diff::back_to` picks the one of those that was last shown 2 to 8 calls ago, belongs to the same app, and differs in at most a quarter of the new screen's lines (the share already used for the screen just left), fewest differences first and the newest of equals. The reply is `screen from 3 calls ago ("Alarms") is back, unchanged`, or `…, except:` and the same `+ - ~` lines every diff uses. The name is the screen's first heading, else its first labelled text; a screen with neither has none. The existing one-back wording stays for the screen just left. A call is one reply that showed a screen.
+
+**Not chosen.** Matching by title or app alone: neither proves a line unchanged, and the diff already compares the lines.
+
+## D547. A line a short reply leaves out is the line the agent saw under that ref (2026-12-02)
+
+**Choice.** Refs are session-stable (`RefTable`), and the remembered screen is compared with the new one by ref: a line is left out only when the element under the ref has the same label, value, hint, state, place and cover as when it was shown. A screen is remembered only when the agent was shown all of it: a `snapshot --interactive`, `--within` or `--max-lines`, and a screen with text read from pixels, never enter. Everything is forgotten when the session forgets its last screen (a restart, a restore, a release). `snapshot` prints the whole screen; `snapshot --diff` compares with the screen before only.
+
+**Evidence.** `daemon::session::tests::over_thousands_of_random_returns_every_line_a_short_reply_leaves_out_is_the_line_a_full_screen_prints` walks 200 sessions of 60 screens, applies each reply to what an agent holds and compares it with the full render, and passes with more than 1,000 `screen from` replies. Live on the iOS Simulator (iPhone 17, iOS 26.5), a loop of 28 calls over the testbed's Taps, List and Text tabs: every `screen from` reply (15) was compared with a `snapshot` taken straight after, 350 lines, 0 differed; 10 of 10 taps on refs taken only from the replies hit the control the testbed's log named. The same loop on an Android emulator (API 37, win-pc): 15 `screen from` replies, 315 lines compared, 0 differed, 10 of 10 ref taps hit.
+
+**Limits.** A list's row count and an element's position in a collection are not compared by any diff, so a short reply does not mention a change in them either.
+
+## D548. What the screen memory saves, measured (2026-12-02)
+
+**Measured** (tokens are characters over 4).
+- Live, iOS Simulator, the 28-call loop of D547 run with the build before and the build with the memory: reply text 11,324 characters before, 4,610 after, a cut of 59%. 15 replies came back as `screen from`; 10 of 10 ref taps hit in both builds.
+- Live, Android emulator (API 37), the same loop: 10,792 characters before and 4,102 after, a cut of 62%; 15 replies came back as `screen from`; 10 of 10 ref taps hit in both builds.
+- Offline (`node bench/screen-memory.mjs <traces>`), on the full-text traces of the build before in those loops: iOS 24 replies, 10 told as back, 46.9% cut of the observation text; Android 18 replies, 10 told as back, 48.8%.
+- Offline, on every full-text trace the farm homes held (64 sessions, 2,259 replies, all from bug hunts on a Simulator, few of them list-detail work): 9.6% over all, 10.6% over the 8 sessions where a screen came back; one 21-reply session cut 41%.
+
+**Gate.** The plan's 15% on list-detail loops is met on the recorded list-detail loops (47% and 49% offline, 59% and 62% live), and is not met over the farm's traces taken together, which are mostly not list-detail loops. The offline replay compares the text of screens, since a trace keeps no tree; it approximates the match rule line by line.
+
+## D549. No trace-mined reflex is promoted: no hint clears 90% of 20 cases (2026-12-02)
+
+**Observed.** `node bench/reflexes.mjs` (local files only, D9) over the 1,876 trace files (30,361 lines) in the farm homes on win-pc and the Mac mini: `under-keyboard` 1 case; `no app named` 33 cases, 52% obeyed (63% of 8 in MCP sessions); an unverified `type` followed by `--mode keys` 0 cases; `no element matches` to `snapshot` 252 cases, 14%; `press hide-keyboard did not close` to `snapshot` 68 cases, 76%; `took the screen` to `snapshot` 351 cases, 3%; a stale ref to `snapshot` 13 cases, 8%.
+
+**Choice.** Nothing new retries inside the daemon. The plan's `under-keyboard` is already a reflex: a tap on an element under the keyboard hides it, finds the element again and replies `hid the keyboard, then tapped …`. The other two candidates fall short of the bar, so their hints stay hints. The script is the gate for any future promotion.
+
+**Limits.** The traces are mostly test and bug-hunt sessions on the farm; 64 files came from MCP clients. A person's own traces were never read. The count of error-recovery turns before and after is the same, since nothing new retries.
+
+## D561. A newer video connection takes its lane too (2026-12-02)
+
+**Question.** With D515 on `main`, a 10-step saved run under load passed 1 of 10 on an API 37 emulator, every failure `timed out after 2000 ms waiting for the first video frame`, where the build before D515 passed 10 of 10. The control connection took the lane from the older one, but `claimVideo` still refused a lane whose video was taken, so the newer video stream was dropped while the older one lived.
+
+**Choice.** `Lane.claimVideo` does what `claimControl` does: a video connection with the daemon's token ends the older one (its socket is shut and `videoEvicted` makes the encoder loop return, which also covers a still screen that writes nothing) and claims the lane when that thread has released it, for up to 10 s, since releasing an encoder under load takes longer than a control thread's end.
+
+**Evidence (API 37 emulator, emulator-5570, win-pc, 2026-12-02).** The two D515 tests now look at the picture. `device_live::a_second_connection_while_the_first_is_still_held_takes_the_phones_screen` takes a screenshot on each new connection: with the D515 agent 5 of 5 connected and 5 of 5 had no picture (`timed out after 2000 ms waiting for the first video frame`); with this one 50 of 50 connected and 0 had no picture (57 s for the 50, where D515's took 100 s). `agent_live::a_newer_hello_with_the_token_takes_the_lane_and_a_hello_with_another_token_does_not` opens a video stream each round and reads its header while the older ones are held: D515 agent, the stream of round 0 ended with nothing; this one, 50 of 50.
+
+Under load (4 busy loops on the guest, `nproc` 4, guest load 9 to 12 at the end of each block, emulator-5570), blocks of 10 replays of a run of three steps (`assert-testbed.steps` of the CI work without its asserts), each with `--screens`, one binary a block in turn: before D515, 7 and 9 of 10, every failure `lane the phone's own screen of this device is already open from this daemon` (the failure of the CI run, reproduced); with D515, 2, 0 and 3 of 10, every failure `timed out after 2000 ms waiting for the first video frame`, and once one had failed every replay after it in that block failed too; with D561, 10 and 10 of 10.
+
+**Limits.** A video thread that stays stuck outside the encoder loop for 10 s still costs the newer connection its picture.
