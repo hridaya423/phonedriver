@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
 use super::rpc::RpcError;
-use super::{Daemon, DeviceSource, named, progress};
+use super::{Asked, Daemon, DeviceSource, named, progress};
 use crate::farm::config::Host;
 use crate::farm::link::{self, Chan, Incoming, Link, State};
 use crate::wire::VERSION;
@@ -433,7 +433,11 @@ impl Daemon {
         let base = requested.map(|r| lane_of(r).0).filter(|d| !d.is_empty());
         let mut refreshed = false;
         loop {
-            let local = self.source.list().await.unwrap_or_default();
+            let local = self
+                .source
+                .list_asking(&|_| false, base.map_or(Asked::All, Asked::Named))
+                .await
+                .unwrap_or_default();
             let remote = self.farm.remotes();
             let (here, there): (usize, Vec<&Remote>) = match base {
                 Some(b) => (
@@ -544,8 +548,12 @@ impl Daemon {
 
     /// The devices of this machine and of every host, hosts' ids as `host/device`. A host that cannot be reached is
     /// said once, so a missing device is not taken for an absent one.
-    pub(super) async fn devices_of_the_farm(&self, tell: bool) -> Result<Value, Error> {
-        let mut all = self.devices().await?;
+    pub(super) async fn devices_of_the_farm(
+        &self,
+        tell: bool,
+        asked: Asked<'_>,
+    ) -> Result<Value, Error> {
+        let mut all = self.devices(asked).await?;
         if !self.farm.is_up() {
             return Ok(all);
         }

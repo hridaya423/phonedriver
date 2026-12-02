@@ -139,6 +139,26 @@ pub struct Listed {
     pub capabilities: Capabilities,
 }
 
+/// Which of the devices a listing names are asked about themselves, which costs a round trip to each; the others are
+/// listed from what is already known.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Asked<'a> {
+    All,
+    /// Only the devices this name means (see [`named`]).
+    Named(&'a str),
+    Nothing,
+}
+
+impl Asked<'_> {
+    pub fn covers(&self, id: &str, model: &str) -> bool {
+        match self {
+            Asked::All => true,
+            Asked::Named(name) => named(name, id, model),
+            Asked::Nothing => false,
+        }
+    }
+}
+
 /// Where devices come from: adb for Android, a fake in tests.
 #[async_trait]
 pub trait DeviceSource: Send + Sync {
@@ -156,12 +176,23 @@ pub trait DeviceSource: Send + Sync {
         }
     }
 
-    /// `list` without the devices that an entry of `denied` (the device list's deny entries) names by id, which are
-    /// not asked anything (no `getprop`), so a phone the list names by id is never read.
-    async fn list_except(&self, denied: &[String]) -> Result<Vec<Listed>, Error> {
+    /// `list` without the devices `refused` says yes to, which are asked nothing, and with only the devices `asked`
+    /// covers asked about themselves.
+    async fn list_asking(
+        &self,
+        refused: &(dyn for<'x> Fn(&'x str) -> bool + Sync),
+        asked: Asked<'_>,
+    ) -> Result<Vec<Listed>, Error> {
+        let _ = asked;
         let mut list = self.list().await?;
-        list.retain(|l| !policy::denies_id(denied, &l.id));
+        list.retain(|l| !refused(&l.id));
         Ok(list)
+    }
+
+    /// Why the device `id` is listed with less than is known of others: it was asked and answered nothing.
+    fn unanswered(&self, id: &str) -> Option<String> {
+        let _ = id;
+        None
     }
 
     /// The devices to look through when a request names `requested` (`None`: no device named). A source that
@@ -175,6 +206,14 @@ pub trait DeviceSource: Send + Sync {
     /// prefer first. A source that cannot say has none.
     async fn off(&self) -> Vec<DeviceSummary> {
         Vec::new()
+    }
+
+    /// The devices of `off` that `name` means (see [`named`]), found without asking more of any device than that
+    /// takes.
+    async fn off_named(&self, name: &str) -> Vec<DeviceSummary> {
+        let mut off = self.off().await;
+        off.retain(|d| named(name, &d.id, &d.model));
+        off
     }
 
     /// Starts the device called `name` (see [`named`]) and returns it once it is listed, under the id it is listed
@@ -561,7 +600,7 @@ impl Daemon {
                     .map(|(device, s)| json!({"kind": "stopped", "device": device, "stopped": true, "on": s.on, "at": s.at}))
                     .collect();
                 Ok(json!({
-                    "devices": watch::shown(&self.devices_of_the_farm(false).await?),
+                    "devices": watch::shown(&self.devices_of_the_farm(false, Asked::All).await?),
                     "stopped": stopped,
                     "approvals": self.watchers.open(),
                     "recent": recent,
@@ -681,7 +720,14 @@ impl Daemon {
                 self.shutdown();
                 Ok(reply)
             }
-            "devices" => Ok(self.devices_of_the_farm(true).await?),
+            "devices" => {
+                let named = params["device"]
+                    .as_str()
+                    .map(|d| lane_of(d).0)
+                    .filter(|d| !d.is_empty());
+                let asked = named.map_or(Asked::All, Asked::Named);
+                Ok(self.devices_of_the_farm(true, asked).await?)
+            }
             "farm_up" => self.farm_up(params).await,
             "farm_down" => Ok(self.farm_down()),
             "farm_status" => Ok(self.farm_status()),
@@ -696,7 +742,9 @@ impl Daemon {
                     })
                     .unwrap_or_default();
                 let hidden = self.source.hidden(&extra).await?;
-                Ok(json!({"count": hidden.count, "ids": hidden.ids}))
+                Ok(
+                    json!({"count": hidden.count, "ids": hidden.ids, "unanswered": hidden.unanswered}),
+                )
             }
             "boot" => Ok(self.boot(params["name"].as_str()).await?),
             "fork" => Ok(self.fork(session, rpc::params(params)?).await?),
@@ -1082,7 +1130,7 @@ impl Daemon {
             Some(r) => match list.iter().find(|l| names(&l.id, r)) {
                 Some(l) => Ok(l.id.clone()),
                 None => {
-                    let list = self.source.list().await?;
+                    let list = self.source.list_asking(&|_| false, Asked::Named(r)).await?;
                     Err(Error::NoDevice {
                         requested: Some(r.to_string()),
                         connected: list
@@ -1094,13 +1142,7 @@ impl Daemon {
                             })
                             .collect(),
                         unasked: vec![],
-                        off: self
-                            .source
-                            .off()
-                            .await
-                            .into_iter()
-                            .filter(|d| named(r, &d.id, &d.model))
-                            .collect(),
+                        off: self.source.off_named(r).await,
                     })
                 }
             },
@@ -1293,11 +1335,13 @@ impl Daemon {
     /// Without a name, the devices that are off. With one (a model, any case, or an id), that device started,
     /// or `already` when a connected device has the name.
     async fn boot(&self, name: Option<&str>) -> Result<Value, Error> {
-        let off = self.source.off().await;
         let Some(name) = name else {
-            return Ok(json!({"off": off}));
+            return Ok(json!({"off": self.source.off().await}));
         };
-        let connected = self.source.list().await?;
+        let connected = self
+            .source
+            .list_asking(&|_| false, Asked::Named(name))
+            .await?;
         let booted = match connected.iter().find(|l| named(name, &l.id, &l.model)) {
             Some(on) => Some(Booted {
                 device: DeviceSummary {
@@ -1310,7 +1354,7 @@ impl Daemon {
             None => self.source.boot(name).await?,
         };
         let Some(Booted { device, already }) = booted else {
-            let startable = match off.as_slice() {
+            let startable = match self.source.off().await.as_slice() {
                 [] => "nothing can be started".into(),
                 off => format!("can be started: {}", can_be_started(off)),
             };
@@ -1326,12 +1370,12 @@ impl Daemon {
     }
 
     async fn watch_devices(&self) -> Option<Value> {
-        self.devices_of_the_farm(false).await.ok()
+        self.devices_of_the_farm(false, Asked::All).await.ok()
     }
 
-    async fn devices(&self) -> Result<Value, Error> {
+    async fn devices(&self, asked: Asked<'_>) -> Result<Value, Error> {
         let mut out = Vec::new();
-        for l in self.source.list().await? {
+        for l in self.source.list_asking(&|_| false, asked).await? {
             let mut ids: Vec<String> = self
                 .actors
                 .lock()
@@ -1379,6 +1423,7 @@ impl Daemon {
                     profile,
                     connected: held.device.is_some(),
                     stopped: self.stops.get(&l.id),
+                    not_answering: self.source.unanswered(&l.id),
                 });
             }
         }

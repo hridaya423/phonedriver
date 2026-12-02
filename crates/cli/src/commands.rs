@@ -2006,15 +2006,19 @@ async fn execute_verb(
     };
     match verb {
         Verb::Devices => {
-            let result = client.call("devices", json!({})).await?;
+            let result = client.call("devices", json!({"device": g.device})).await?;
             if g.json {
                 return Ok(result.to_string());
             }
-            let hidden = client.call("hidden", json!({})).await?["count"]
-                .as_u64()
-                .unwrap_or(0);
+            let hiding = client.call("hidden", json!({})).await?;
+            let hidden = hiding["count"].as_u64().unwrap_or(0);
+            // What could be started is found by asking each running emulator its AVD name, the hidden ones too.
             let mut out = if result.as_array().is_some_and(Vec::is_empty) {
-                no_devices(&client.call("boot", json!({})).await?)
+                if hidden > 0 {
+                    "no devices".into()
+                } else {
+                    no_devices(&client.call("boot", json!({})).await?)
+                }
             } else {
                 let listed: Vec<&str> = result
                     .as_array()
@@ -2030,6 +2034,11 @@ async fn execute_verb(
                     "\n{hidden} {} hidden by the device list",
                     if hidden == 1 { "device" } else { "devices" }
                 ));
+                if let Some(n @ 1..) = hiding["unanswered"].as_u64() {
+                    out.push_str(&format!(
+                        " ({n} because it did not answer, so the list could not read its serial)"
+                    ));
+                }
             }
             Ok(out)
         }
@@ -4456,11 +4465,19 @@ fn device_table(result: &Value) -> String {
         head.push("DISPLAY");
     }
     let mut rows = vec![head.into_iter().map(String::from).collect::<Vec<_>>()];
+    let mut silent = Vec::new();
     for d in devices {
+        if let Some(why) = &d.not_answering {
+            silent.push(format!("{} is not answering: {why}", d.id));
+        }
         let mut row = vec![
             d.id,
             d.model,
-            if d.os.is_empty() { "-".into() } else { d.os },
+            match (d.os.is_empty(), &d.not_answering) {
+                (true, Some(_)) => "not answering".into(),
+                (true, None) => "-".into(),
+                (false, _) => d.os,
+            },
             d.tier,
             match (&d.stopped, d.leased_by, d.lease_idle_s) {
                 (Some(s), _, _) => match s.on {
@@ -4488,7 +4505,11 @@ fn device_table(result: &Value) -> String {
         }
         rows.push(row);
     }
-    let shown = table(&rows);
+    let mut shown = table(&rows);
+    for line in silent {
+        shown.push('\n');
+        shown.push_str(&line);
+    }
     if by_hand {
         format!("{shown}\n{}", crate::daemon::stop::ON_THE_PHONE)
     } else {

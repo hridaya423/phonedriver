@@ -7575,3 +7575,15 @@ Under load (4 busy loops on the guest, `nproc` 4, guest load 9 to 12 at the end 
 
 **Limits.** With a device wedged, a command that lists devices still waits for it: 14.4 to 14.6 s for an unknown name with the emulator paused, against 2.4 to 2.6 s with it answering. The AVD name read behind "which devices are off" is not kept, so each unknown name pays it again. Only the Android listing is bounded: connecting to a wedged device and the iOS sources are unchanged. The device that held the two whole runs was not captured, so that it was a wedged emulator is inferred.
 
+## D696. A listing asks only the devices the call is about (2026-12-02, amends D101 and D695)
+
+**Found.** D695 bounded the reads but still made them of every emulator. The device list handed the source its deny entries only, so an allow list filtered after every device had been asked; `--device` did not reach `devices`; a name nothing has listed, and asked, everything to build its error; and the AVD-name read was not kept, so each unknown name paid a wedged emulator 14.5 s. On v0.2.0, `phonedriver --device X devices` hung more than ten minutes on one unresponsive emulator.
+
+**Choice.** `DeviceSource::list_asking(refused, asked)` replaces `list_except`. The device list refuses by id whatever ids alone settle (a deny entry, or an allow list that holds no possible serial and not that id), and those are asked nothing. `Asked::Named` asks only what `--device` means; resolving an id and reporting an unknown name ask nobody. `off_named` asks the running emulators their AVD name only when the name is an AVD on this computer, all at once, and keeps each answer for the connection and a silence for 30 s. A device that was asked and said nothing is listed with `not_answering` and the reason; one a serial rule hides because it did not answer is counted as such. `devices` with nothing to show because the list hides what is connected no longer asks what could be started.
+
+**Rejected.** Leaving hidden emulators out of the AVD-name read too: their AVD would be offered as off, and `boot` would start a second copy of it.
+
+**Evidence.** Red then green in `adb_source`, `device_list` and `assert`; live on a paused emulator. Both in `progress.md`.
+
+**Limits.** `boot`, `fork`, a name that is an AVD, and `devices` with nothing connected still ask every running emulator its AVD name, hidden ones included. A list that names serials has to ask each connected device its serial to know what it hides. A device that stops answering after its system was read is listed as before until something asks it. A phone connected twice is listed twice under `--device`, and counted twice among hidden ones until its serial has been read. Connecting to and acting on a wedged device are not bounded by this.
+

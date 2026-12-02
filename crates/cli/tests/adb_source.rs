@@ -64,6 +64,12 @@ async fn serve_devices(mut s: TcpStream, requests: Arc<Mutex<Vec<String>>>, devi
                 let _ = s.read_u8().await;
                 return;
             }
+            "shell,v2,raw:getprop ro.boot.qemu.avd_name" => {
+                s.write_all(b"OKAY").await.unwrap();
+                send_packet(&mut s, 1, b"Other\n").await;
+                send_packet(&mut s, 3, &[0]).await;
+                return;
+            }
             "shell,v2,raw:getprop ro.serialno" => {
                 s.write_all(b"OKAY").await.unwrap();
                 if target.starts_with("emulator-") {
@@ -303,4 +309,158 @@ async fn a_command_naming_no_such_device_ends_while_another_device_answers_nothi
         "{said}"
     );
     assert!(stopped.status.success(), "{stopped:?}");
+}
+
+fn asked_of_the_silent(requests: &Arc<Mutex<Vec<String>>>) -> usize {
+    requests
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|r| *r == &format!("host:transport:{SILENT}"))
+        .count()
+}
+
+/// One emulator that had stopped answering held `--device <another> devices` for ten minutes on a shared machine, though
+/// the caller's allow list did not name it.
+#[tokio::test]
+async fn a_device_the_allow_list_does_not_admit_is_asked_nothing() {
+    let (addr, requests) = silent_server().await;
+    let source = Arc::new(AdbSource::new(Adb::from_socket_spec(Some(&addr))));
+    let gated = Gated::new(source, Policy::new("android:emulator-5554", "", None));
+    let began = Instant::now();
+    let listed = gated.list().await.unwrap();
+    let ids: Vec<&str> = listed.iter().map(|l| l.id.as_str()).collect();
+    assert_eq!(ids, ["android:emulator-5554"]);
+    let hidden = gated.hidden(&[]).await.unwrap();
+    assert_eq!(hidden.ids, ["android:emulator-5566"]);
+    assert_eq!(hidden.count, 1);
+    gated.list_for(Some("emulator-5554")).await.unwrap();
+    assert!(
+        began.elapsed() < Duration::from_secs(3),
+        "{:?}",
+        began.elapsed()
+    );
+    assert_eq!(asked_of_the_silent(&requests), 0, "{requests:?}");
+}
+
+#[tokio::test]
+async fn a_device_that_answers_no_shell_says_so_and_why() {
+    let (addr, _) = silent_server().await;
+    let source = AdbSource::new(Adb::from_socket_spec(Some(&addr)));
+    source.list().await.unwrap();
+    let why = source.unanswered("android:emulator-5566").unwrap();
+    assert!(why.contains("5 s"), "{why}");
+    assert_eq!(source.unanswered("android:emulator-5554"), None);
+}
+
+struct Cli {
+    home: tempfile::TempDir,
+    socket: std::path::PathBuf,
+    addr: String,
+}
+
+impl Cli {
+    fn new(addr: &str) -> Cli {
+        let home = tempfile::tempdir().unwrap();
+        let socket = crate::dx::test_socket(home.path(), "s.sock");
+        Cli {
+            home,
+            socket,
+            addr: addr.to_string(),
+        }
+    }
+
+    fn run(&self, args: &[&str]) -> (std::process::Output, Duration) {
+        let mut c = assert_cmd::Command::cargo_bin("phonedriver").unwrap();
+        c.env("PHONEDRIVER_HOME", self.home.path())
+            .env("PHONEDRIVER_SOCKET", &self.socket)
+            .env("ADB_SERVER_SOCKET", format!("tcp:{}", self.addr))
+            .env("USBMUXD_SOCKET_ADDRESS", "127.0.0.1:1")
+            .env_remove("PHONEDRIVER_DEVICE")
+            .env_remove("PHONEDRIVER_ALLOW_DEVICES")
+            .env_remove("PHONEDRIVER_DENY_DEVICES")
+            .args(args)
+            .timeout(Duration::from_secs(40));
+        let began = Instant::now();
+        (c.output().unwrap(), began.elapsed())
+    }
+}
+
+impl Drop for Cli {
+    fn drop(&mut self) {
+        self.run(&["daemon", "stop"]);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn devices_naming_one_device_asks_no_other_and_unnamed_marks_the_silent_one() {
+    let (addr, requests) = silent_server().await;
+    tokio::task::spawn_blocking(move || {
+        let cli = Cli::new(&addr);
+        cli.run(&["daemon", "stop"]);
+        let (out, took) = cli.run(&["devices", "--device", "emulator-5554"]);
+        let said = String::from_utf8_lossy(&out.stdout).into_owned();
+        assert!(out.status.success(), "{out:?}");
+        assert!(said.contains("android:emulator-5566"), "{said}");
+        assert!(took < Duration::from_secs(5), "{took:?}: {said}");
+        assert_eq!(asked_of_the_silent(&requests), 0, "{requests:?}");
+        let (out, took) = cli.run(&["devices"]);
+        let said = String::from_utf8_lossy(&out.stdout).into_owned();
+        assert!(out.status.success(), "{out:?}");
+        assert!(took < Duration::from_secs(12), "{took:?}: {said}");
+        assert!(
+            said.contains("android:emulator-5566 is not answering"),
+            "{said}"
+        );
+        let (out, _) = cli.run(&["devices", "--json"]);
+        let rows: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert!(rows[1]["not_answering"].is_string(), "{rows}");
+        assert!(rows[0].get("not_answering").is_none(), "{rows}");
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_name_no_device_has_asks_none() {
+    let (addr, requests) = silent_server().await;
+    tokio::task::spawn_blocking(move || {
+        let cli = Cli::new(&addr);
+        let (out, took) = cli.run(&["snapshot", "--device", "nope"]);
+        assert_eq!(out.status.code(), Some(4), "{out:?}");
+        assert!(took < Duration::from_secs(5), "{took:?}");
+        assert_eq!(asked_of_the_silent(&requests), 0, "{requests:?}");
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn an_avd_s_name_costs_a_silent_emulator_one_wait_and_no_other_name_asks_it() {
+    let (addr, requests) = silent_server().await;
+    let avds = tempfile::tempdir().unwrap();
+    std::fs::write(avds.path().join("Pixel_Off.ini"), "target=android-37\n").unwrap();
+    let source = AdbSource::new(Adb::local(&addr, "adb-that-is-not-here"))
+        .with_avd_home(avds.path().to_path_buf());
+    assert!(source.off_named("nope").await.is_empty());
+    assert_eq!(asked_of_the_silent(&requests), 0, "{requests:?}");
+    let began = Instant::now();
+    let off = tokio::time::timeout(Duration::from_secs(20), source.off_named("Pixel_Off"))
+        .await
+        .expect("the AVD name was waited for without end");
+    assert_eq!(off[0].id, "avd:Pixel_Off");
+    assert!(
+        began.elapsed() < Duration::from_secs(9),
+        "{:?}",
+        began.elapsed()
+    );
+    let again = Instant::now();
+    assert_eq!(source.off_named("Pixel_Off").await.len(), 1);
+    assert!(
+        again.elapsed() < Duration::from_secs(1),
+        "{:?}",
+        again.elapsed()
+    );
+    assert_eq!(asked_of_the_silent(&requests), 1, "{requests:?}");
+    assert!(source.unanswered("android:emulator-5566").is_some());
 }
