@@ -8149,3 +8149,29 @@ error: Safari is not in front on sim:… (com.apple.springboard is), and no othe
 **Not proven.** The plan's gate names a physical iPhone as the source: no phone was connected, and `beam` refuses an `ios:` device. A physical Android phone was not used.
 
 **Left on the machines.** Simulator `pd-v2-beam` deleted, the SSH tunnel closed, the emulator's `beam-*.png`, agent jar and owner file removed, its clipboard emptied, one Chrome tab closed. The testbed installed on emulator-5554 is this branch's build (sha256 8c30200934ffe527…, sources of v0.2.0). `pdv2 emu lock` took emulator-5566 from a lock over 3 hours old with nothing running, by its own rule, while giving this branch emulator-5554.
+
+## deepsight2: perf and drain counted on the Honor X8 (2026-12-02, D451, D604)
+
+The Honor X8 (Android 13) on the MacBook over USB, a testbed built on win-pc (apk d5603b25dd02fd76) installed over the one there, phonedriver built on the mini, touches in the testbed only. The testbed's log is the witness.
+
+Found and fixed, each with a test red first on win-pc:
+
+- `drain` failed on every call, 22 of 22: `has no user id on this device`. Android 13 prints `userId=`, the parser read `appId=`.
+- On the cable the phone counts nothing: its time on battery stood still for 48 s, the testbed had no `cpu` line and `pwi` 0 after load. `drain` would have printed `cpu 0.0 s, 0.00 mAh`; it now says `cpu and power are not counted while the phone charges`.
+- `perf` gave no verdict on a phone, and the emulator's rule would have flagged 0 of 20 planted janky taps there. Phone rule from the first count: 13 late frames and 20 % (D604).
+
+Counts with the fixed binary (new data, not the calibration):
+
+- `perf`: `tap Smooth` 0 of 100 flagged (slow frames 0 to 3), `tap Jank` 20 of 20 (16 to 22, 24 to 33 %), 40 scrolls and 30 tab switches 0 of 70. The app's log held 100 smooth and 20 jank taps. Calibration run before the rule: smooth 0 to 11 slow frames, jank 15 to 21.
+- `drain --idle 6` on the tab holding `jobs:drain`: named 10 of 10, and 2 of 2 over 60 s; on the perf tab 10 of 10 `no wake lock held`. The charging words on 22 of 22.
+- Memory: the 24 MB growing tap moved the resident set by 3, 0, then 48 MB in two fresh starts, as `/proc/<pid>/status` did.
+
+Not counted: any mAh figure. The phone is on a charger for as long as it is on the cable.
+
+Once a System UI banner came over the testbed mid-run: phonedriver refused the next tap and sent nothing.
+
+Left on the phone: the testbed, force-stopped; the agent jar and owner file removed, the daemon stopped, home screen.
+
+Whole run on the merged tree (7382579d) on win-pc: 2828 passed, 0 failed, 104 ignored, the iOS crate's 332 run apart; clippy `-D warnings` and `cargo fmt --all --check` clean. No whole run on the mini this time.
+
+At the last check the testbed was running again. Android logs a start from recents at 20:16:56 UTC, three minutes after the cleanup, right after a swipe on the navigation bar, with the shell user as caller. This work ran nothing on the phone then, and what did is not known. No touch was logged afterwards; the testbed was force-stopped again, home screen, unlocked, no agent file.
