@@ -3,7 +3,7 @@ use std::sync::Arc;
 use crate::fakes::OneDevice;
 use phonedriver::daemon::rpc::RpcError;
 use phonedriver::daemon::{Config, Daemon};
-use phonedriver_core::device::{Device, Image, ImageFormat};
+use phonedriver_core::device::{Device, Image, ImageFormat, LogReply};
 use phonedriver_core::geometry::Scale;
 use phonedriver_core::raw::RawTree;
 use phonedriver_core::requests::Outcome;
@@ -660,5 +660,49 @@ async fn a_saved_run_holds_the_screen_to_its_assertions_and_a_failed_one_exits_6
     assert_eq!(
         one["assertions"][0]["expected"],
         "\"Receipt\" on the screen"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn bisect_takes_a_build_that_crashes_on_the_way_for_one_that_fails() {
+    let r = rig(cart(), None);
+    let socket = r.serve().await;
+    r.fake.on_gesture(|_| {
+        Some(vec![screen(&[
+            r#"{"p":0,"w":1,"cls":"android.widget.TextView","text":"Launcher","b":[0,20,360,60],"f":"vVe"}"#,
+        ])])
+    });
+    r.fake.install(&[("com.example", "Shop")]);
+    r.fake.on_launch(|_| Some(vec![cart()]));
+    r.fake.answer_logs(LogReply {
+        text: String::new(),
+        crash: Some(
+            "java.lang.IllegalStateException: boom at com.example.Cart.onPay(Cart.kt:12)".into(),
+        ),
+    });
+    let file = r.home.path().join("pay.steps");
+    std::fs::write(
+        &file,
+        concat!(
+            r#"{"method":"act","params":{"action":{"kind":"launch","app":"Shop","restart":true}},"changed":false}"#,
+            "\n",
+            r#"{"method":"act","params":{"action":{"kind":"tap","target":{"role":null,"text":"Total"}}},"changed":false}"#,
+        ),
+    )
+    .unwrap();
+    for apk in ["old.apk", "new.apk"] {
+        std::fs::write(r.home.path().join(apk), b"apk").unwrap();
+    }
+    let (code, out, err) = r
+        .cli(&socket, &["bisect", "pay.steps", "old.apk", "new.apk"])
+        .await;
+    assert_eq!(code, Some(1), "{out}{err}");
+    assert!(
+        err.contains("the first build (old.apk) already fails the run"),
+        "{err}"
+    );
+    assert!(
+        err.contains("crashed: java.lang.IllegalStateException: boom"),
+        "{err}"
     );
 }

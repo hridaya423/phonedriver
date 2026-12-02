@@ -160,6 +160,7 @@ async fn probe(
         .await?;
     let mut run = Replay::read(file, 1, vars.to_vec())?;
     run.any_build = true;
+    run.stop_at_crash = true;
     match run.play(client, act, with, false).await {
         Ok(_) => Ok(Verdict::Passes),
         Err(Failure::Rpc(e)) if e.data["step"].is_number() => Ok(Verdict::Fails {

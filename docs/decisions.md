@@ -5948,6 +5948,8 @@ If the screen after the tap shows the control in the other state, the reply poll
 
 **Choice.** `bisect run.steps a.apk b.apk c.apk` checks that the first build passes and the last fails, then halves: each probe installs the build and replays the run with `--any-build`. `--build 'COMMAND {rev}' --revs good..bad` builds each from git: the command's last line is the file it built. A revision is checked against a short list of characters before it reaches a shell. A Simulator `.app` folder is refused: it is not proven. Replies name the first failing build, the passing one before it, the step and its error, and list every probe; `--json` gives the same as an object.
 
+A build whose app crashes during the replay fails it, as `dev` counts a crash: a crash after the last step would otherwise pass.
+
 **Limits.** A run that fails for a reason that depends on the day (a clock, a server) finds a wrong build; the first build must pass and the last must fail, and it says so when they do not. It tries about log2 of the builds and no fewer, each one an install.
 
 ## D388. Heal keeps the labels of the whole row, to tell a control swapped into the place from the one renamed (2026-12-02)
