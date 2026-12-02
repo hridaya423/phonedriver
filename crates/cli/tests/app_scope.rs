@@ -605,6 +605,7 @@ async fn an_iphone_takes_no_screenshot_under_a_scope_and_an_unnamed_app_is_outsi
     .unwrap();
     let mut nameless = nameless;
     nameless.windows.push(phonedriver_core::raw::RawWindow {
+        title: None,
         id: 0,
         kind: "application".into(),
         package: None,

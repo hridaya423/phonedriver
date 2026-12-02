@@ -3563,6 +3563,7 @@ async fn find_matches_the_text_a_snapshot_prints_from_an_elements_value() {
     ];
     let mut tree = RawTree::from_ios_json(&json!({ "nodes": nodes }).to_string()).unwrap();
     tree.windows.push(phonedriver_core::raw::RawWindow {
+        title: None,
         id: 0,
         kind: "application".into(),
         package: Some("com.example".into()),
@@ -9440,6 +9441,7 @@ fn form_showing(cells: &[(&str, f32)], wheel_row: Option<f32>, wheels: [&str; 3]
     }
     let mut tree = RawTree::from_ios_json(&json!({ "nodes": nodes }).to_string()).unwrap();
     tree.windows.push(phonedriver_core::raw::RawWindow {
+        title: None,
         id: 0,
         kind: "application".into(),
         package: Some("com.example".into()),
@@ -9886,6 +9888,7 @@ async fn a_screen_an_app_gave_no_elements_for_says_why_once_for_each_app() {
     use phonedriver_core::raw::{RawWindow, Unread};
     let unread = |package: &str, why: Unread| RawTree {
         windows: vec![RawWindow {
+            title: None,
             id: 0,
             kind: "application".into(),
             package: Some(package.into()),
@@ -10442,6 +10445,7 @@ fn ios_strip(labels: &[&str], actions: &[&str]) -> RawTree {
     }
     let mut tree = RawTree::from_ios_json(&json!({ "nodes": nodes }).to_string()).unwrap();
     tree.windows.push(phonedriver_core::raw::RawWindow {
+        title: None,
         id: 0,
         kind: "application".into(),
         package: Some("com.example".into()),

@@ -275,7 +275,7 @@ impl Actor {
     }
 
     /// The window list a touch was checked against, for the trace: when it was read and whether this check read it,
-    /// how many window events had been heard since, and each window's package, kind, layer and bounds.
+    /// how many window events had been heard since, and the windows (`RawTree::window_list`).
     fn touch_note(
         &self,
         heard_at: Vec<u64>,
@@ -285,23 +285,6 @@ impl Actor {
         path: &[Point],
         sent: bool,
     ) -> Value {
-        let windows: Vec<String> = seen
-            .tree
-            .windows
-            .iter()
-            .map(|w| {
-                format!(
-                    "{} {} layer {} [{:.0},{:.0},{:.0},{:.0}]",
-                    w.package.as_deref().unwrap_or("-"),
-                    w.kind,
-                    w.layer,
-                    w.bounds.x,
-                    w.bounds.y,
-                    w.bounds.x + w.bounds.w,
-                    w.bounds.y + w.bounds.h
-                )
-            })
-            .collect();
         let at = |p: Option<&Point>| p.map(|p| json!([p.x.round(), p.y.round()]));
         json!({"touch": {
             "at_ms": self.now().as_millis() as u64,
@@ -310,7 +293,7 @@ impl Actor {
             "events_since_read": self.windows_heard.saturating_sub(seen.heard),
             "front": front.package,
             "events_heard_at": heard_at,
-            "windows": windows,
+            "windows": seen.tree.window_list(),
             "from": at(path.first()),
             "to": at(path.last()),
             "sent": sent,
@@ -344,15 +327,25 @@ impl Actor {
 
     /// What lies over the app on the newest tree read, for the reply of a call that went on: an incoming call or
     /// another app drawn over the screen. Reads nothing.
-    pub(super) fn over_the_screen(&self, serial_before: u64) -> Option<String> {
-        let guard = self.front_seen.lock().unwrap_or_else(|e| e.into_inner());
-        let seen = guard.as_ref().filter(|s| s.serial > serial_before)?;
-        let cover = taken::over_front(&seen.tree, self.screen_size())?;
-        let kind = if cover.call { Took::Call } else { Took::App };
-        Some(format!(
-            "{} is over the screen",
-            self.over_words(kind, cover.package.as_deref())
-        ))
+    pub(super) fn over_the_screen(&mut self, serial_before: u64) -> Option<String> {
+        let (words, windows) = {
+            let guard = self.front_seen.lock().unwrap_or_else(|e| e.into_inner());
+            let seen = guard.as_ref().filter(|s| s.serial > serial_before)?;
+            let cover = taken::over_front(&seen.tree, self.screen_size())?;
+            let kind = if cover.call { Took::Call } else { Took::App };
+            let words = self.over_words(kind, cover.package.as_deref());
+            (words, seen.tree.window_list())
+        };
+        let said = format!("{words} is over the screen");
+        self.claimed(&words, windows);
+        Some(said)
+    }
+
+    /// Keeps a claim that something lies over the app with the window list it was made on, for the trace: a window
+    /// with no package can only be named from that afterwards (decision D777).
+    pub(super) fn claimed(&mut self, words: &str, windows: Vec<String>) {
+        self.settles
+            .push(json!({"over": {"claim": words, "windows": windows}}));
     }
 
     /// The error of a call whose touch the device could not put in: when another app or a call has the screen by
@@ -376,11 +369,16 @@ impl Actor {
                 break;
             };
             let front = taken::front(&tree, self.screen_size());
-            if front.call && !want.call {
-                return self.took(Took::Call, front.package.as_deref());
-            }
-            if front.package.is_some() && want.package.is_some() && front.package != want.package {
-                return self.took(Took::App, front.package.as_deref());
+            let kind = if front.call && !want.call {
+                Some(Took::Call)
+            } else {
+                (front.package.is_some() && want.package.is_some() && front.package != want.package)
+                    .then_some(Took::App)
+            };
+            if let Some(kind) = kind {
+                let words = self.over_words(kind, front.package.as_deref());
+                self.claimed(&words, tree.window_list());
+                return self.took(kind, front.package.as_deref());
             }
         }
         failed

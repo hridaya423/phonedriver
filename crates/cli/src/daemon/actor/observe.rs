@@ -529,9 +529,10 @@ impl Actor {
         }
         if let Some(cover) = taken::over_front(&tree, self.screen_size()) {
             let kind = if cover.call { Took::Call } else { Took::App };
+            let words = self.over_words(kind, cover.package.as_deref());
+            self.claimed(&words, tree.window_list());
             text.1.push_str(&format!(
-                "\nhint: {} is over part of this screen: a touch there reaches it, not the app",
-                self.over_words(kind, cover.package.as_deref())
+                "\nhint: {words} is over part of this screen: a touch there reaches it, not the app"
             ));
         }
         let capture = if p.capture {

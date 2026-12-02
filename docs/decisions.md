@@ -8217,3 +8217,11 @@ A restarted app said so on both; a baseline of an app that was not running said 
 **Limits.** The closed and not-back replies are proven on the fake only: the shared emulators are API 37, which starts the app again. An install over an app that is not in front is unchanged.
 
 **Proof.** `--test all daemon::an_install_over_the_app_in_front`, three tests, red then green. Live, API 37: the tap right after `apps install` reached the testbed (its event log) in 3 of 3 runs, 1 of 3 before.
+
+## D777. A claim that something is over the screen is traced with the window list (2026-12-02)
+
+**Observed** (API 37 emulator, guest load 5 to 12). After `Clear all notifications`, `press home` and `launch --restart`, replies said `another app (unknown) is over the screen`. "unknown" is a window with no package: its accessibility root was null. Nothing kept said which window it was, and it did not come back in 23 tries with a probe at low load.
+
+**Choice.** Each such claim (an act's reply, a snapshot's hint, a touch given up on) writes the window list it was made on to the trace as `over`, in every trace, masked as remarks are: package, kind, layer, bounds, node count, and, for a window with no package, the title the Android agent now sends. The claim itself is unchanged until a trace names the window.
+
+**Proof.** `--test all trace::a_claim_that_a_window_is_over_the_screen_is_traced_with_the_window_list`, red then green.
