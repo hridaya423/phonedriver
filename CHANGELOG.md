@@ -4,6 +4,7 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 ## Unreleased
 
+- **`ghost`: drive the phone by hand and phonedriver flags the silent bugs** (D645 to D652, Android): `phonedriver ghost --steps tour.steps` watches a person's touches and names, by step, a request sent twice for one touch, a late-frame spike, a crash, an unanswered app, a dead or rage tap and an error response the screen never showed, in `ghost.md`. It sends nothing to the phone, and the saved steps replay. Requests are seen from Chrome and debug web views; frame times are judged on an emulator.
 - **A batch held for approval no longer says `nothing was tapped` after steps ran** (D567, MCP): a declined or unanswered `batch`, `then`, `set` or saved run now lists what had already run, and after `Allow` the reply counts the steps as the call listed them instead of starting again at 1.
 - **`type` no longer erases or types into another app that came to the front** (D566, iPhone and Simulator): with an app launched over a long field while it was being replaced, the queued backspaces erased the other app's field, the text landed there and the reply said `verified`. The front app is asked for before each run of keys, and a reply read in another app says `NOT verified` and names it. A switch already under way as the keys go can still take them.
 - **A long field is cleared before the reply** (D566, iPhone and Simulator): 400 characters were still being deleted after `clear` had replied. More than 32 are now selected and deleted at once.

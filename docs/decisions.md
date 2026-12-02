@@ -6957,3 +6957,47 @@ Under load (4 busy loops on the guest, `nproc` 4, guest load 9 to 12 at the end 
 **Choice.** `Device::crash_report_delay` is zero except on a Simulator, where it is 40 s, as D504 waits. When the app's process ended and no crash was named, the fuzzer looks again every 2 s up to that long, once for each link; nothing is sent meanwhile, so the report is the last input's. After one wait that ends with nothing the run waits no more.
 
 **Limits.** A later crash of a link already waited for may be reported unnamed. Past macOS's 25 reports no crash of that app is named until old reports are removed; the crash is still reported. `launch` still looks for 1 s (D356), so a report this late is named only by a later `why` or `bug` (D504).
+
+## D645. `ghost` is a teaching that also watches (2026-12-02)
+
+**Question.** A person drives a phone by hand and meets bugs that say nothing: a request sent twice, a stutter, an error the screen never shows. What is the command, and what watches?
+
+**Choice.** `phonedriver ghost [--out ghost.md] [--steps s.steps] [--app id]`, and `ghost --stop`. It is the `teach` call (D229) with `ghost: true`: the same reading of touches, the same steps, the same refusal of other sessions while it lasts, and beside it a watcher (`daemon/actor/ghost.rs`). It sends nothing to the phone: it reads the element list, the request log (D214), the frame counters (D445, whose read resets them), the crash log and the frames the settle already gets. Enter, Ctrl-C and `--stop` all end it and write the files; `teach`'s Ctrl-C throws the flow away, and a watch that found something must not be lost to the key a person stops things with. The live page needs no switch: its takeover's touches already reach a teaching (D231). No MCP tool or argument is added; an agent with a shell reads the findings file.
+
+**Why not `live --ghost`.** A person who drives the phone with their hands has no page open, and one who does gets the same watcher by taking over while `ghost` runs.
+
+## D646. A finding belongs to the window of one step (2026-12-02)
+
+**Choice.** A step's window opens when its touch becomes a step and closes at the next touch off the keyboard, or when the screen has been still 1.2 s, at least 1.5 s have passed since the finger lifted, and a second look 1 s later finds no new change and no further frame late on the app's UI thread; a request not yet answered holds it open, 10 s at most. The late-frame half was added after the testbed's jank run was split: with the person alone its 25 frames took 3.5 to 3.8 s, watched 6.9 to 7.4 s, the video went quiet inside it, and one watched run in three was not flagged. Requests belong to the window they began in. Frames are those drawn between two closes, so an animation still running when the person touches again is counted for the next step. Typing on the keyboard opens no window.
+
+## D647. One request sent twice for one touch, and an error the screen never showed (2026-12-02)
+
+**Choice.** Two or more `POST`, `PUT`, `PATCH` or `DELETE` requests with the same whole URL, begun within 2 s of each other in one window, are a `duplicate request`. Reads are left alone, and so is a page that polls further apart. A request answered 400 or more, or with no answer, is `error not shown` when the screen at the window's close shows no text it did not show at the touch.
+
+**Limits.** Bodies are not seen, so two different writes to one address within 2 s read as one sent twice. Any new text counts as the screen answering, so a screen with a running timer hides an unshown error. An answer that comes after the person has touched again is not judged. Requests are seen only where D214 sees them.
+
+## D648. Jank is the emulator's slow-UI-thread rule, without its memory half (2026-12-02)
+
+**Choice.** A window is `jank` when at least 8 of its frames, and 75% of them, were late on the app's UI thread (D447's measured rule). Memory growth is not flagged: a person's session opens screens, and a first web view grows more than 20 MB with nothing wrong. A phone's frames are not judged, as in D447, and the findings say so. A window whose app was not the one counted at the previous close is not judged.
+
+## D649. A crash and an unanswered app (2026-12-02)
+
+**Choice.** At each close the crash log of the app that was in front at the touch is read back to the touch (D58); the same line twice running is one crash. "isn't responding" on any screen read in the window is `not responding`.
+
+## D650. A dead tap needs a screen at rest with nothing left changed; a rage tap is the heatmap's (2026-12-02)
+
+**Choice.** A tap is silent when the element list did not change, no request began and nothing crashed. Three silent taps within 40 pt, three of them within 2 s, are one `rage tap` over those steps (D540's rule). A silent tap alone is a `dead tap` only when its window closed because the screen went still and the frames show no pixel left changed below the status bar since the screen last rested: a press that is drawn and goes away leaves none, and a box that moved does.
+
+**Limits.** Where something on the screen moves by itself the frames cannot say, and no dead tap is named. A scroll or swipe that changes nothing is not flagged.
+
+## D651. What a person types into a password field cannot be masked, so addresses go (2026-12-02)
+
+**Question.** A password a person types on the phone is never read (the field shows dots), so D70's mask cannot know it, and a page may put it in a path, or an app in an exception's message.
+
+**Choice.** Once any password, code or card-code field has been on screen in a watch, findings write a request as its method and status only, and a crash as its exception class. The findings file says so under `Not watched`. A field seen empty counts too: a one-time code can send the page on before the field is read again.
+
+**Limits.** A secret typed before the watch began, into a field no longer on screen during it, is not covered. The names of controls and the screen's own text are written as `teach` writes them.
+
+## D652. The findings file (2026-12-02)
+
+**Choice.** Markdown: a count, one line per finding (`step 4 tap "Recalculate": jank: 25 of 27 frames late on the UI thread, worst 150 ms`), what was watched, and a `Not watched:` line for each signal the device or the session lacked. Step numbers are the lines of the `--steps` file, `--app`'s launch included. The reply repeats the findings, so nobody has to open the file to know. It is written owner-only, as steps are (D105).

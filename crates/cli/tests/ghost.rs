@@ -1,0 +1,422 @@
+use std::sync::Arc;
+use std::time::Duration;
+
+use async_trait::async_trait;
+use phonedriver::daemon::{Config, Daemon, DeviceSource, Listed};
+use phonedriver_core::device::{AppId, Device, DeviceEvent, LogReply, Touch};
+use phonedriver_core::error::Error;
+use phonedriver_core::geometry::{Point, Scale};
+use phonedriver_core::perf::Reading;
+use phonedriver_core::raw::RawTree;
+use phonedriver_core::requests::Outcome;
+use phonedriver_core::testing::{Call, FakeDevice};
+use serde_json::{Value, json};
+use tokio::task::JoinHandle;
+
+use crate::fakes::{OneDevice, tree};
+use crate::replay::{run, served_from};
+
+const URL: &str = "http://127.0.0.1:4000";
+
+struct Ghost {
+    d: Arc<Daemon>,
+    fake: Arc<FakeDevice>,
+    lines: tokio::sync::mpsc::UnboundedReceiver<String>,
+    watcher: JoinHandle<Result<Value, phonedriver::daemon::rpc::RpcError>>,
+    home: tempfile::TempDir,
+}
+
+fn device(first: RawTree) -> FakeDevice {
+    FakeDevice::new(vec![first]).with_requests().with_perf()
+}
+
+async fn ghost(fake: FakeDevice, params: Value) -> Ghost {
+    let home = tempfile::tempdir().unwrap();
+    let fake = Arc::new(fake);
+    let d = Daemon::new(
+        Arc::new(OneDevice(fake.clone())),
+        Config {
+            home: home.path().to_path_buf(),
+        },
+    );
+    let (tx, lines) = tokio::sync::mpsc::unbounded_channel();
+    let watcher = tokio::spawn({
+        let d = d.clone();
+        async move {
+            phonedriver::daemon::progress::told(Some(tx), d.call("watcher", "teach", params)).await
+        }
+    });
+    let mut g = Ghost {
+        d,
+        fake,
+        lines,
+        watcher,
+        home,
+    };
+    assert_eq!(g.line().await, "watching Fake");
+    g
+}
+
+impl Ghost {
+    async fn line(&mut self) -> String {
+        tokio::time::timeout(Duration::from_secs(5), self.lines.recv())
+            .await
+            .expect("a line within 5 s")
+            .expect("the watching is still on")
+    }
+
+    async fn tap(&mut self, y: f32) -> String {
+        let at = Point { x: 180.0, y };
+        for _ in 0..500 {
+            if self.fake.touch(Touch::Down { at }) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        self.fake.touch(Touch::Up {
+            from: at,
+            to: at,
+            ms: 60,
+            fingers: 1,
+        });
+        loop {
+            let line = self.line().await;
+            if !line.trim_start().starts_with('!') {
+                return line;
+            }
+        }
+    }
+
+    fn request(&self, id: &str, method: &str, path: &str, status: u16) {
+        let log = self.fake.request_log();
+        log.began(id, method, &format!("{URL}{path}"), &format!("{URL}/"));
+        log.ended(id, Outcome::Status(status), Duration::from_millis(8));
+    }
+
+    /// Waits until the daemon has closed `n` windows: each close reads the crash log once.
+    async fn closed(&self, n: usize) {
+        for _ in 0..1000 {
+            let reads = self
+                .fake
+                .calls()
+                .iter()
+                .filter(|c| matches!(c, Call::Logs(..)))
+                .count();
+            if reads >= n {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("window {n} never closed");
+    }
+
+    async fn show(&self, next: RawTree) {
+        self.fake.set_tree(next);
+        self.fake.emit(DeviceEvent::WindowChanged { package: None });
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+
+    async fn stop(self) -> (Value, tempfile::TempDir, Arc<FakeDevice>) {
+        self.d
+            .call("someone else", "teach", json!({"stop": true}))
+            .await
+            .unwrap();
+        (self.watcher.await.unwrap().unwrap(), self.home, self.fake)
+    }
+}
+
+fn lines(done: &Value) -> Vec<String> {
+    done["findings"]
+        .as_array()
+        .unwrap_or_else(|| panic!("no findings in {done}"))
+        .iter()
+        .map(|f| f["line"].as_str().unwrap().to_string())
+        .collect()
+}
+
+fn frames(frames: u32, slow_ui: u32, worst_ms: u32) -> Reading {
+    Reading {
+        frames,
+        janky: slow_ui,
+        worst_ms,
+        slow_ui,
+        memory_kb: None,
+        emulator: true,
+    }
+}
+
+#[tokio::test]
+async fn a_doubled_post_and_a_late_frame_run_are_each_named_with_their_step() {
+    let fake = device(tree(&["Place order", "Recalculate"]));
+    fake.queue_perf(frames(4, 0, 17));
+    fake.queue_perf(frames(12, 1, 33));
+    fake.queue_perf(frames(27, 25, 150));
+    let mut g = ghost(fake, json!({"ghost": true})).await;
+    assert_eq!(g.tap(130.0).await, "  1 tap \"Place order\"");
+    g.request("a", "POST", "/api/order", 200);
+    g.request("b", "POST", "/api/order", 200);
+    g.show(tree(&["Place order", "Recalculate", "Order placed"]))
+        .await;
+    assert_eq!(g.tap(230.0).await, "  2 tap \"Recalculate\"");
+    g.show(tree(&["Place order", "Recalculate", "Total updated"]))
+        .await;
+    let (done, _home, fake) = g.stop().await;
+    let said = lines(&done);
+    assert_eq!(said.len(), 2, "{said:?}");
+    assert!(
+        said[0].starts_with(
+            "step 1 tap \"Place order\": duplicate request: POST /api/order sent 2 times "
+        ) && said[0].ends_with("ms apart, answered 200, 200"),
+        "{said:?}"
+    );
+    assert_eq!(
+        said[1],
+        "step 2 tap \"Recalculate\": jank: 25 of 27 frames late on the UI thread, worst 150 ms"
+    );
+    assert_eq!(done["findings"][1]["step"], 2);
+    assert_eq!(done["steps"].as_array().unwrap().len(), 2);
+    let reads = fake
+        .calls()
+        .iter()
+        .filter(|c| matches!(c, Call::Perf(app, true) if *app == AppId("com.example".into())))
+        .count();
+    assert_eq!(reads, 3);
+}
+
+#[tokio::test]
+async fn a_clean_session_has_no_findings_and_says_what_it_watched() {
+    let fake = device(tree(&["Add to cart"]));
+    fake.queue_perf(frames(4, 0, 17));
+    let mut g = ghost(fake, json!({"ghost": true})).await;
+    g.tap(130.0).await;
+    g.request("a", "POST", "/api/cart", 200);
+    g.show(tree(&["Add to cart", "Added 1"])).await;
+    g.tap(130.0).await;
+    g.request("b", "POST", "/api/cart", 200);
+    g.show(tree(&["Add to cart", "Added 2"])).await;
+    let (done, ..) = g.stop().await;
+    assert_eq!(lines(&done), Vec::<String>::new());
+    assert!(done["watched_ms"].as_u64().is_some(), "{done}");
+    let signals = done["signals"].to_string();
+    for watched in ["touches", "screen", "requests", "frame times"] {
+        assert!(signals.contains(watched), "{signals}");
+    }
+}
+
+#[tokio::test]
+async fn three_taps_on_a_dead_button_are_a_rage_tap_and_a_failure_nobody_showed_is_named() {
+    let mut g = ghost(device(tree(&["Help", "Save"])), json!({"ghost": true})).await;
+    for _ in 0..3 {
+        g.tap(130.0).await;
+    }
+    g.tap(230.0).await;
+    g.request("a", "POST", "/api/address", 422);
+    let (done, ..) = g.stop().await;
+    let said = lines(&done);
+    assert_eq!(said.len(), 2, "{said:?}");
+    assert!(
+        said[0].starts_with("steps 1-3 tap \"Help\": rage tap: 3 taps in "),
+        "{said:?}"
+    );
+    assert_eq!(
+        said[1],
+        "step 4 tap \"Save\": error not shown: POST /api/address 422 in 8 ms, and the screen added no text"
+    );
+}
+
+#[tokio::test]
+async fn a_crash_is_named_with_the_step_that_caused_it() {
+    let fake = device(tree(&["Open", "Boom"]));
+    fake.answer_logs(LogReply::default());
+    let mut g = ghost(fake, json!({"ghost": true})).await;
+    g.tap(130.0).await;
+    g.show(tree(&["Open", "Boom", "Opened"])).await;
+    g.closed(1).await;
+    g.fake.answer_logs(LogReply {
+        text: String::new(),
+        crash: Some("java.lang.IllegalStateException: boom at com.example.A.b(A.java:1)".into()),
+    });
+    g.tap(230.0).await;
+    g.show(tree(&["Home"])).await;
+    let (done, ..) = g.stop().await;
+    let said = lines(&done);
+    assert!(
+        said.contains(&"step 2 tap \"Boom\": crash: java.lang.IllegalStateException: boom at com.example.A.b(A.java:1)".to_string()),
+        "{said:?}"
+    );
+    assert_eq!(
+        said.iter().filter(|l| l.contains(": crash: ")).count(),
+        1,
+        "{said:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_window_stays_open_while_the_app_is_still_late_in_its_frames() {
+    let fake = device(tree(&["Recalculate"]));
+    fake.answer_logs(LogReply::default());
+    fake.queue_perf(frames(4, 0, 17));
+    for late in [9, 19, 25, 25] {
+        fake.queue_perf(frames(late + 1, late, 150));
+    }
+    fake.queue_perf(frames(27, 25, 150));
+    let mut g = ghost(fake, json!({"ghost": true})).await;
+    g.tap(130.0).await;
+    g.closed(1).await;
+    let (done, ..) = g.stop().await;
+    assert_eq!(
+        lines(&done),
+        ["step 1 tap \"Recalculate\": jank: 25 of 27 frames late on the UI thread, worst 150 ms"]
+    );
+}
+
+/// A device that drops off once a watch has read its crash log for the last time, as an emulator did at the end of a
+/// sitting.
+struct Unplugged(Arc<FakeDevice>);
+
+#[async_trait]
+impl DeviceSource for Unplugged {
+    async fn list(&self) -> Result<Vec<Listed>, Error> {
+        if self.0.calls().iter().any(|c| matches!(c, Call::Logs(..))) {
+            return Ok(Vec::new());
+        }
+        Ok(vec![Listed {
+            id: "fake:1".into(),
+            model: "Fake".into(),
+            os: None,
+            tier: "fake".into(),
+            capabilities: self.0.info().capabilities,
+        }])
+    }
+    async fn connect(&self, _id: &str) -> Result<Arc<dyn Device>, Error> {
+        Ok(self.0.clone())
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_device_that_goes_away_as_a_watch_ends_loses_nothing_seen() {
+    let fake = device(tree(&["Help"]));
+    fake.answer_logs(LogReply::default());
+    let fake = Arc::new(fake);
+    let (home, socket) = served_from(Arc::new(Unplugged(fake.clone()))).await;
+    let home = Arc::new(home);
+    let (out, steps) = (home.path().join("g.md"), home.path().join("g.steps"));
+    let args = [
+        "ghost".to_string(),
+        "--out".into(),
+        out.display().to_string(),
+        "--steps".into(),
+        steps.display().to_string(),
+    ];
+    let watching = tokio::spawn({
+        let (home, socket) = (home.clone(), socket.clone());
+        async move {
+            let args: Vec<&str> = args.iter().map(String::as_str).collect();
+            run(&home, &socket, &args).await
+        }
+    });
+    let at = Point { x: 180.0, y: 130.0 };
+    for _ in 0..1000 {
+        if fake.touch(Touch::Down { at }) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    fake.touch(Touch::Up {
+        from: at,
+        to: at,
+        ms: 60,
+        fingers: 1,
+    });
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let (stopped, said) = run(&home, &socket, &["ghost", "--stop"]).await;
+    assert!(stopped, "{said}");
+    let (ok, shown) = watching.await.unwrap();
+    assert!(ok, "{shown}");
+    assert!(
+        shown.contains("without the line that checks where it ends"),
+        "{shown}"
+    );
+    let findings = std::fs::read_to_string(&out).unwrap_or_default();
+    assert!(findings.contains("in 1 touched step"), "{findings}");
+    let saved = std::fs::read_to_string(&steps).unwrap_or_default();
+    assert!(saved.contains(r#""kind":"tap""#), "{saved}");
+}
+
+fn form(password: &str, status: &str) -> RawTree {
+    let json = format!(
+        r#"{{"windows":[{{"id":1,"type":"application","package":"com.example","bounds":[0,0,360,800]}}],"nodes":[
+        {{"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"}},
+        {{"p":0,"w":1,"cls":"android.widget.EditText","text":"{password}","desc":"Password","b":[0,200,360,260],"f":"vVeEFP","a":["tap","set_text"]}},
+        {{"p":0,"w":1,"cls":"android.widget.Button","text":"Sign in","b":[0,300,360,360],"f":"vVe","a":["tap"]}},
+        {{"p":0,"w":1,"cls":"android.widget.TextView","text":"{status}","b":[0,400,360,460],"f":"vVe"}}]}}"#
+    );
+    RawTree::from_android_json(&json, Scale { density: 1.0 }).unwrap()
+}
+
+#[tokio::test]
+async fn a_password_a_person_typed_reaches_no_finding_step_line_or_file() {
+    let secret = "pw0rdZx81qQ";
+    let mut g = ghost(device(form("", "Welcome")), json!({"ghost": true})).await;
+    g.tap(230.0).await;
+    g.show(form("•••••••••••", "Welcome")).await;
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    g.tap(330.0).await;
+    g.request("a", "POST", &format!("/api/code/{secret}"), 401);
+    g.request("b", "POST", &format!("/api/code/{secret}"), 401);
+    g.fake.answer_logs(LogReply {
+        text: String::new(),
+        crash: Some(format!(
+            "java.lang.IllegalStateException: {secret} at com.example.A.b(A.java:1)"
+        )),
+    });
+    let mut seen = Vec::new();
+    let (tx, mut rest) = tokio::sync::mpsc::unbounded_channel::<String>();
+    let mut live = std::mem::replace(&mut g.lines, tokio::sync::mpsc::unbounded_channel().1);
+    let forward = tokio::spawn(async move {
+        while let Some(line) = live.recv().await {
+            let _ = tx.send(line);
+        }
+    });
+    let (done, home, _) = g.stop().await;
+    forward.abort();
+    while let Ok(line) = rest.try_recv() {
+        seen.push(line);
+    }
+    assert!(!done.to_string().contains(secret), "{done}");
+    assert!(!seen.join("\n").contains(secret), "{seen:?}");
+    let said = lines(&done).join("\n");
+    assert!(
+        said.contains("duplicate request: POST (path left out"),
+        "{said}"
+    );
+    assert_eq!(
+        done["steps"][1]["params"]["action"]["kind"], "type",
+        "{done}"
+    );
+    for entry in walk(home.path()) {
+        let text = String::from_utf8_lossy(&std::fs::read(&entry).unwrap()).into_owned();
+        assert!(!text.contains(secret), "{}", entry.display());
+    }
+}
+
+fn walk(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let mut files = Vec::new();
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        if entry.path().is_dir() {
+            files.extend(walk(&entry.path()));
+        } else {
+            files.push(entry.path());
+        }
+    }
+    files
+}
+
+#[tokio::test]
+async fn a_plain_teaching_answers_with_no_findings_and_reads_no_performance() {
+    let mut g = ghost(device(tree(&["Add"])), json!({})).await;
+    g.tap(130.0).await;
+    let (done, _home, fake) = g.stop().await;
+    assert!(done.get("findings").is_none(), "{done}");
+    assert!(!fake.calls().iter().any(|c| matches!(c, Call::Perf(..))));
+}

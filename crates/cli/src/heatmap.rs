@@ -9,11 +9,11 @@ use phonedriver_video::heat::{self, Kind, Panel, Spot};
 use serde_json::Value;
 
 /// A spot is taps within this many points of its centre.
-const SPOT_RADIUS: f32 = 40.0;
+pub(crate) const SPOT_RADIUS: f32 = 40.0;
 /// A rage-tap is this many taps that changed nothing...
-const RAGE_TAPS: usize = 3;
+pub(crate) const RAGE_TAPS: usize = 3;
 /// ... within this many milliseconds.
-const RAGE_WITHIN_MS: u64 = 2000;
+pub(crate) const RAGE_WITHIN_MS: u64 = 2000;
 /// The screens drawn, the busiest first; the others are counted in the report.
 const PANELS_MAX: usize = 4;
 

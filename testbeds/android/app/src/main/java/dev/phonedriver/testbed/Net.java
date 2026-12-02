@@ -39,12 +39,33 @@ final class Net {
             + "if(r.status==200&&p=='/api/sync'){out.textContent='Synced';}}).catch(function(){});}</script>"
             + "</body></html>";
 
-    @SuppressLint("SetJavaScriptEnabled")
+    private static final String GHOST_PAGE = "<!doctype html><html><head>"
+            + "<meta name='viewport' content='width=device-width,initial-scale=1'>"
+            + "<style>body{font:16px sans-serif;margin:8px 16px}button{display:block;width:100%;margin:6px 0;"
+            + "padding:10px;font-size:16px}p{margin:6px 0}</style></head><body>"
+            + "<button onclick=\"order()\">Place order</button>"
+            + "<button onclick=\"cart()\">Add to cart</button>"
+            + "<button onclick=\"fetch('/api/address',{method:'POST'})\">Save address</button>"
+            + "<button onclick=\"coupon()\">Apply coupon</button>"
+            + "<p id='out'>Cart empty</p>"
+            + "<script>var n=0,o=0;"
+            + "function order(){o++;var p=function(){return fetch('/api/order',{method:'POST'})};"
+            + "p();p().then(function(){out.textContent='Order placed '+o;});}"
+            + "function cart(){fetch('/api/cart',{method:'POST'}).then(function(){out.textContent='Added '+(++n);});}"
+            + "var c=0;function coupon(){fetch('/api/coupon',{method:'POST'}).then(function(){"
+            + "out.textContent='Coupon rejected '+(++c);});}"
+            + "</script></body></html>";
+
     static View screen(Activity a) {
+        return web(a, "/");
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    static View web(Activity a, String path) {
         WebView w = new WebView(a);
         w.setId(Screens.id(a, "web"));
         w.getSettings().setJavaScriptEnabled(true);
-        w.loadUrl("http://127.0.0.1:" + start() + "/");
+        w.loadUrl("http://127.0.0.1:" + start() + path);
         return w;
     }
 
@@ -95,6 +116,14 @@ final class Net {
                 status = 200;
                 body = PAGE;
                 type = "text/html";
+            } else if (bare.equals("/ghost")) {
+                status = 200;
+                body = GHOST_PAGE;
+                type = "text/html";
+            } else if (bare.equals("/api/order") || bare.equals("/api/cart")) {
+                status = 200;
+            } else if (bare.equals("/api/coupon")) {
+                status = 422;
             } else if (bare.equals("/api/orders")) {
                 status = 200;
             } else if (bare.equals("/api/address")) {
@@ -121,7 +150,7 @@ final class Net {
                     + "\r\nConnection: close\r\n\r\n").getBytes(StandardCharsets.UTF_8));
             out.write(bytes);
             out.flush();
-            if (!bare.equals("/") && !bare.equals("/favicon.ico")) {
+            if (!bare.equals("/") && !bare.equals("/ghost") && !bare.equals("/favicon.ico")) {
                 Events.emit(Events.put(Events.put(Events.put(Events.event("net"), "method", method), "path", bare),
                         "status", status));
             }

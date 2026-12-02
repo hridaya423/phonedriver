@@ -255,6 +255,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             case "peer": screen = Peer.screen(this); break;
             case "nochange": screen = NoChange.screen(this); break;
             case "perf": screen = Perf.screen(this); break;
+            case "ghost": screen = Ghost.screen(this); break;
             case "storage": screen = Storage.screen(this); break;
             case "l10n": screen = L10n.screen(this); break;
             case "draft": screen = Draft.screen(this); break;
