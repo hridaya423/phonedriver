@@ -889,6 +889,7 @@ async fn every_command_either_reaches_a_hosts_device_or_says_to_run_it_on_the_ho
         ("release", &[]),
         ("resume", &[]),
         ("why", &[]),
+        ("bug", &["--md"]),
         ("mcp", &[]),
         ("expose", &["com.example", "--list"]),
         ("perf", &[]),

@@ -123,6 +123,74 @@ async fn the_home_screen_after_a_crash_with_a_report_says_the_app_crashed_and_ho
     assert_eq!(fake.scrolls(), 2, "{:?}", fake.calls());
 }
 
+fn report(crash: Option<&str>) -> phonedriver_core::device::LogReply {
+    phonedriver_core::device::LogReply {
+        text: String::new(),
+        crash: crash.map(str::to_string),
+    }
+}
+
+async fn on_the_home_screen_after(
+    action: Value,
+) -> (Arc<Daemon>, Arc<FakeDevice>, tempfile::TempDir) {
+    let (d, fake, home) = setup(vec![screen("com.example", &["Send"], false)]);
+    fake.on_gesture(|_| Some(vec![screen(HOME, &["Fitness", "Watch"], false)]));
+    fake.answer_logs(report(None));
+    front(&fake, "com.example").await;
+    d.call("default", "snapshot", json!({})).await.unwrap();
+    act(&d, json!({"action": action})).await.unwrap();
+    (d, fake, home)
+}
+
+#[tokio::test(start_paused = true)]
+async fn why_waits_for_the_crash_report_a_simulator_writes_after_the_reply() {
+    let (d, fake, _home) =
+        on_the_home_screen_after(json!({"kind": "tap", "target": {"text": "Send"}})).await;
+    let late = fake.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_secs(24)).await;
+        late.answer_logs(report(Some("EXC_BREAKPOINT (SIGTRAP) in Form.send()")));
+    });
+    let kept = d.call("person", "why", json!({})).await.unwrap();
+    let tap = kept["calls"].as_array().unwrap().last().unwrap();
+    assert_eq!(
+        tap["crashed"],
+        json!({"app": "com.example", "what": "EXC_BREAKPOINT (SIGTRAP) in Form.send()"}),
+        "{kept}"
+    );
+    assert_eq!(kept["app"]["id"], "com.example", "{kept}");
+    let again = tokio::time::Instant::now();
+    let kept = d.call("person", "why", json!({})).await.unwrap();
+    assert!(again.elapsed() < std::time::Duration::from_secs(1));
+    assert!(kept.to_string().contains("Form.send()"), "{kept}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn why_gives_up_on_a_crash_report_that_never_comes_and_does_not_wait_after_the_home_button() {
+    let (d, _fake, _home) =
+        on_the_home_screen_after(json!({"kind": "tap", "target": {"text": "Send"}})).await;
+    let began = tokio::time::Instant::now();
+    let kept = d.call("person", "why", json!({})).await.unwrap();
+    let waited = began.elapsed().as_secs();
+    assert!((35..=45).contains(&waited), "{waited}");
+    assert!(!kept.to_string().contains("\"crashed\""), "{kept}");
+
+    let (d, fake, _home) = setup(vec![
+        screen("com.example", &["Send"], false),
+        screen(HOME, &["Fitness", "Watch"], false),
+    ]);
+    fake.answer_logs(report(None));
+    front(&fake, "com.example").await;
+    d.call("default", "snapshot", json!({})).await.unwrap();
+    let r = act(&d, json!({"action": {"kind": "press", "key": "home"}}))
+        .await
+        .unwrap();
+    assert!(r.to_string().contains(HOME), "{r}");
+    let began = tokio::time::Instant::now();
+    d.call("person", "why", json!({})).await.unwrap();
+    assert!(began.elapsed() < std::time::Duration::from_secs(1));
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_batch_keeps_its_aim_so_a_step_after_a_switch_is_not_sent_even_for_a_name_both_apps_have()
 {

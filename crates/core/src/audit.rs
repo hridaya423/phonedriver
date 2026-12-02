@@ -8,7 +8,7 @@ use crate::render::Rendered;
 /// Apple's Human Interface Guidelines ask for 44 by 44 points.
 const IOS_TARGET: f32 = 44.0;
 /// Android's accessibility guidelines ask for 48 by 48 dp.
-const ANDROID_TARGET: f32 = 48.0;
+pub const ANDROID_TARGET: f32 = 48.0;
 
 /// Says what the size of a small target is measured from, for the reader to judge the finding.
 pub const MEASURED_FROM: &str = "sizes are the bounds accessibility reports; a touch area the app enlarges (React Native `hitSlop`) is not seen";
@@ -16,14 +16,21 @@ pub const MEASURED_FROM: &str = "sizes are the bounds accessibility reports; a t
 /// One problem on the screen, as its line.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Finding {
-    Unnamed(String),
-    SmallTarget(String),
+    Unnamed(String, usize),
+    SmallTarget(String, usize),
 }
 
 impl Finding {
     pub fn line(&self) -> &str {
         match self {
-            Finding::Unnamed(l) | Finding::SmallTarget(l) => l,
+            Finding::Unnamed(l, _) | Finding::SmallTarget(l, _) => l,
+        }
+    }
+
+    /// The index of the element it is about, in the screen's element list.
+    pub fn element(&self) -> usize {
+        match self {
+            Finding::Unnamed(_, i) | Finding::SmallTarget(_, i) => *i,
         }
     }
 }
@@ -47,20 +54,23 @@ pub fn audit(r: &Rendered) -> Vec<Finding> {
             continue;
         }
         if !named(r, i) {
-            out.push(Finding::Unnamed(format!(
-                "{}: no name a screen reader can say",
-                r.line(e)
-            )));
+            out.push(Finding::Unnamed(
+                format!("{}: no name a screen reader can say", r.line(e)),
+                i,
+            ));
         } else if (e.bounds.w < target || e.bounds.h < target)
             && e.role != Role::Link
             && !cut_off(r, i, screen)
         {
-            out.push(Finding::SmallTarget(format!(
-                "{}: {:.0}x{:.0}pt, under {target:.0}x{target:.0}pt",
-                r.line(e),
-                e.bounds.w,
-                e.bounds.h
-            )));
+            out.push(Finding::SmallTarget(
+                format!(
+                    "{}: {:.0}x{:.0}pt, under {target:.0}x{target:.0}pt",
+                    r.line(e),
+                    e.bounds.w,
+                    e.bounds.h
+                ),
+                i,
+            ));
         }
     }
     out

@@ -2,6 +2,7 @@
 
 mod assertion;
 mod bisect;
+mod bug;
 mod chaos;
 pub mod client;
 pub mod commands;

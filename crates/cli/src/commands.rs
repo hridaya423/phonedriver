@@ -351,10 +351,11 @@ pub(crate) enum Verb {
         #[arg(long)]
         pixels: bool,
         /// Add the screen's accessibility problems: controls with no name a screen reader can say, and tap targets
-        /// under 44x44pt on iOS or 48x48 on Android.
+        /// under 44x44pt on iOS or 48x48 on Android. With `--source`, a finding on an Android layout view gets the
+        /// attribute change that ends it.
         #[arg(long)]
         audit: bool,
-        /// After each element, the file and line in the app's code that made it: a Flutter or React Native debug build gives them.
+        /// After each element, the file and line of the app's code that made it: a Flutter or React Native debug build, or an Android app's layout views.
         #[arg(long)]
         source: bool,
         /// Save the device's own tree and a screenshot as a test fixture.
@@ -530,8 +531,8 @@ pub(crate) enum Verb {
         #[arg(long)]
         autonomous: bool,
     },
-    /// The file and line in the app's code that made an element: `phonedriver where @e12`. A Flutter or React Native
-    /// debug build gives them; other apps answer what is missing.
+    /// The file and line of the app's code that made an element: `phonedriver where @e12`. A Flutter or React Native
+    /// debug build gives them, as does an Android app's layout view; others answer what is missing.
     Where {
         /// The element: `@ref`, `#id` or its text.
         target: String,
@@ -1027,6 +1028,20 @@ pub(crate) enum Verb {
         #[arg(long)]
         text: bool,
     },
+    /// Write a bug report: the device and app with its build, the steps and what each replied, the screen now with the
+    /// code line behind each element, the requests that failed and a steps file that replays the run. It is written to
+    /// a folder here and sent nowhere.
+    Bug {
+        /// The folder to write; `bug-<date>-<time>` (UTC) in the current folder by default.
+        #[arg(short, long)]
+        output: Option<PathBuf>,
+        /// Print the report as Markdown with the steps in it, and write no folder.
+        #[arg(long)]
+        md: bool,
+        /// Keep only the last N steps in the steps file.
+        #[arg(long, value_name = "N")]
+        last: Option<usize>,
+    },
     /// Run the daemon in the foreground or detached; `daemon stop` ends the running one.
     Daemon {
         #[command(subcommand)]
@@ -1317,6 +1332,7 @@ fn stays_here(verb: &Verb) -> Option<&'static str> {
         | Verb::Release
         | Verb::Resume
         | Verb::Why { .. }
+        | Verb::Bug { .. }
         | Verb::Mcp
         | Verb::Expose { .. }
         | Verb::Perf
@@ -2770,6 +2786,103 @@ async fn execute_verb(
                 .to_string());
             }
             Ok(crate::why::wrote(&path, written.as_deref(), &d, bytes))
+        }
+        Verb::Bug { output, md, last } => {
+            let mut d = client.call("why", with(json!({}))).await?;
+            if d["calls"].as_array().is_none_or(Vec::is_empty) {
+                return Err(Failure::Local(format!(
+                    "nothing was kept for {}: the daemon keeps a device's last calls while it holds the device, so run `phonedriver bug` in the session that met the bug",
+                    d["device"].as_str().unwrap_or("the device")
+                )));
+            }
+            let (mut steps, from_launch) = crate::why::replay_steps(&d);
+            let all = steps.len();
+            if let Some(n) = last {
+                steps.drain(..all.saturating_sub(n));
+            }
+            name_secrets(&mut steps);
+            if !steps.is_empty() {
+                d["replay"] = json!({"file": "steps.steps", "steps": steps.len(),
+                    "from_launch": from_launch && steps.len() == all, "notes": replay_notes(&steps)});
+            }
+            let folders = [
+                (crate::daemon::socket::home(), "<phonedriver home>"),
+                (std::env::home_dir().unwrap_or_default(), "~"),
+            ]
+            .map(|(f, words)| (f.display().to_string(), words));
+            let id = d["device"].clone();
+            let d = crate::why::shared(&d, &folders);
+            let shot = match client
+                .call("screenshot", with(json!({"marks": false, "inline": true})))
+                .await
+            {
+                Ok(r) => decode::<ScreenshotResult>(&r)
+                    .ok()
+                    .and_then(|s| s.data_b64)
+                    .and_then(|b| base64::engine::general_purpose::STANDARD.decode(b).ok()),
+                Err(_) => None,
+            };
+            let screen = match client
+                .call(
+                    "snapshot",
+                    with(json!({"source": true, "folder": std::env::current_dir().ok()})),
+                )
+                .await
+            {
+                Ok(r) => decode::<Observation>(&r).ok().map(|o| o.text),
+                Err(_) => None,
+            };
+            let requests = client
+                .call(
+                    "logs",
+                    with(json!({"net": true, "failed": true, "head": 20})),
+                )
+                .await
+                .ok()
+                .map(|r| show_requests(&r, true));
+            let steps_text: String = steps.iter().map(|s| format!("{s}\n")).collect();
+            let seen = crate::why::shared(
+                &json!({"device": id, "screen": screen, "requests": requests}),
+                &folders,
+            );
+            let extra = crate::bug::Extras {
+                screen: seen["screen"].as_str().map(str::to_string),
+                requests: seen["requests"].as_str().map(str::to_string),
+                steps: (md && !steps.is_empty()).then(|| steps_text.clone()),
+            };
+            let report = masked(client, &crate::bug::markdown(&d, &extra)).await?;
+            if md {
+                return Ok(report.trim_end().to_string());
+            }
+            let dir = output.unwrap_or_else(|| {
+                PathBuf::from(crate::bug::default_dir(d["now"].as_u64().unwrap_or(0)))
+            });
+            let write = |name: &str, bytes: &[u8]| {
+                stage(&dir.join(name), bytes).map_err(|e| {
+                    Failure::Local(format!("cannot write {}: {e}", dir.join(name).display()))
+                })
+            };
+            std::fs::create_dir_all(&dir)
+                .map_err(|e| Failure::Local(format!("cannot write {}: {e}", dir.display())))?;
+            write("README.md", report.as_bytes())?;
+            let mut files = vec!["README.md"];
+            if !steps.is_empty() {
+                write("steps.steps", steps_text.as_bytes())?;
+                files.push("steps.steps");
+            }
+            if let Some(png) = &shot {
+                write("screen.png", png)?;
+                files.push("screen.png");
+            }
+            if g.json {
+                return Ok(json!({"folder": dir, "files": files, "steps": steps.len()}).to_string());
+            }
+            Ok(format!(
+                "ok wrote {} ({}) · {} · nothing was sent anywhere",
+                dir.display(),
+                files.join(", "),
+                plural(steps.len() as u64, "step")
+            ))
         }
         Verb::Release => {
             let r = client.call("release", with(json!({}))).await?;
@@ -4660,6 +4773,14 @@ pub(crate) struct Replay {
     pub chaos: Option<crate::chaos::Chaos>,
 }
 
+/// ` · crashed: <what>` for a replayed step after which the app stopped, so a replay of a bug report shows the bug.
+fn crash_note(reply: &Value) -> String {
+    reply["crashed"]["what"]
+        .as_str()
+        .map(|what| format!(" · crashed: {what}"))
+        .unwrap_or_default()
+}
+
 /// The screen after a replayed step against the screenshot kept for it.
 enum Screen {
     Kept,
@@ -5242,6 +5363,7 @@ impl Replay {
                         Some(why) => format!("{line} · healed: {why}"),
                         None => line,
                     };
+                    let line = line + &crash_note(&r);
                     if is_assertion(step) {
                         held.push(json!({
                             "step": i + 1,
@@ -7645,6 +7767,16 @@ mod tests {
             "{shown}"
         );
         assert!(!shown.contains("new screen"), "{shown}");
+    }
+
+    #[test]
+    fn a_replayed_step_after_which_the_app_stopped_says_so() {
+        let crashed = json!({"crashed": {"app": "com.example", "what": "java.lang.IllegalStateException: boom"}});
+        assert_eq!(
+            crash_note(&crashed),
+            " · crashed: java.lang.IllegalStateException: boom"
+        );
+        assert_eq!(crash_note(&json!({"changed": true})), "");
     }
 
     #[test]
