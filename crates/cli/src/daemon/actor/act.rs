@@ -22,7 +22,6 @@ fn a_modal_is_in_front(screen: Option<&Rendered>) -> bool {
 
 /// How long a launch looks for a Simulator app's crash report after the app is gone: 4 looks, 250 ms apart.
 pub(super) const SIMULATOR_CRASH_LOOKS: usize = 4;
-const SPRINGBOARD: &str = "com.apple.springboard";
 pub(super) const SIMULATOR_CRASH_LOOK_EVERY: Duration = Duration::from_millis(250);
 
 /// How long a Simulator takes after its lock screen is gone before its app takes touches.

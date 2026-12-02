@@ -6076,6 +6076,22 @@ If the screen after the tap shows the control in the other state, the reply poll
 
 **Choice.** No MCP tool and no new schema argument: the tool list was at 7,404 of its 7,410 characters, and an agent with a shell runs `phonedriver bug` in the same session. Source lines and fix lines ride in replies MCP already returns (`snapshot` with `source` and `audit`).
 
+## D504. `why` and `bug` wait up to 40 s for the crash report a Simulator writes late (2026-12-02)
+
+**Decision.** When an action on a Simulator starts in an app and ends on the home screen, and macOS has written no crash report by the reply, the daemon notes the app and when the action began. The next `why` (which `bug` is built on) looks for the report every 500 ms until 40 s after that action began, once if it is already later, and marks that call as the one that crashed. `press home` notes nothing. The action's own reply is as it was.
+
+**Why.** On the Mac mini (iOS 26.5 Simulator) the testbed's planted crash behind Send was answered `new screen` with SpringBoard in front, the report's capture time was the tap and the file was written 24 s later, so neither the reply nor a `bug` run 8 s after it named the crash. D356's one look suits a reply; a bug report is asked for once and can wait.
+
+**Limits.** A `swipe` or `gesture` that takes the app home by hand makes the next `why` within 40 s wait out the rest of those 40 s and mark nothing. The `replay` line of the crashing step is not marked on a Simulator when the report is late (D499 marks it from the reply); `why` or `bug` after the replay names it. Only the last such action is waited for. An iPhone's crash is on the phone and is not read.
+
+## D505. A crash report is dated by when its file was made (2026-12-02)
+
+**Decision.** `crates/ios/src/crash.rs` counts a report as a crash since a moment when its file was created since then, not when it was last written. Where a file system gives no creation time, the last write is used.
+
+**Why.** The Mac mini held 25 reports of the testbed, which macOS logged as `25 of max 25`. Five more crashes got no report, and the file of the last one was written to again at each: D356's reader then named the old report's exception for each new crash. Here the crash was the same one, so the words happened to fit; another crash of the same app would have been named wrong.
+
+**Limits.** Past 25 kept reports of an app, macOS writes none and no crash of it is named. The reply then says what it saw (the home screen), and the old reports in `~/Library/Logs/DiagnosticReports` are the person's to delete.
+
 ## D361. A reply of content that came late waits for the tree to hold still (2026-12-01)
 
 **Found.** On the Honor X8 (Android 13), after the testbed was restarted behind the daemon, the first tap on `Quiet 1000` answered with half the sheet 5 to 8 times in 30: its title, not its `Close sheet` button. The sheet is drawn 1,002 to 1,008 ms after the click and the half replies left at 1.3 to 1.4 s, 0.4 s before a whole one. `e530474a` (unmerged, on `v4/phone`) changed the loop that waits for a line that is not lost and made the count worse, because the half replies never pass through that loop: they come out of the late wait in `after_the_press`.
