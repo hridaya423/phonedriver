@@ -5897,7 +5897,7 @@ So the answer is a file and line, not a component name, for every element that h
 
 **Limits.** Only the one system error is reworded; a link some app claims but cannot show is the app's to answer.
 
-## D521. A scroll loop stops between drags when its client goes away; a lost call says it may have run (2026-12-02)
+## D523. A scroll loop stops between drags when its client goes away; a lost call says it may have run (2026-12-02)
 
 **Decision.** The connection sets a flag when the client of a request hangs up, and the actor carries it with the job (`progress::hangup`, a task-local like the progress sink). `scroll --until` and `scroll --collect` read it before each drag and stop, with `the client went away; stopped after N scrolls` (until) or the rows so far (collect). Every other call that has begun still runs to its end, as D354 decided. A client that loses the daemon during a call that may have touched the device appends `This call may have reached the device before the daemon stopped: run snapshot to see what is on screen` to the hint; the reads (`snapshot`, `find`, `wait` and the like) do not. `DeviceGone` on a Simulator adds `A call that was running when it went down may have acted`.
 
@@ -5907,7 +5907,7 @@ So the answer is a file and line, not a component name, for every element that h
 
 **Limits.** `scroll --collect` reads the same flag and has no test or live run of its own. `batch`, `replay` and `set` still run to their end after Ctrl-C. A runner a killed daemon left stays running until the next daemon that needs one (4 minutes observed) and nothing can end it before that.
 
-## D522. A release ends the recording the session runs, and keeps its file (2026-12-02)
+## D524. A release ends the recording the session runs, and keeps its file (2026-12-02)
 
 **Decision.** `release` by the session that holds the device, while a recording runs, finishes it first: the file and its steps file are kept, the reply carries `recording_ended` (path, ms, frames, bytes, steps) and the CLI prints `the recording ended with the release and is saved to <path>`. A `record stop` after that returns those details once instead of failing.
 

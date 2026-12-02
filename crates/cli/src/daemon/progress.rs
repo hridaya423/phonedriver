@@ -38,7 +38,7 @@ pub async fn hung_up_by<T>(flag: Option<Arc<AtomicBool>>, work: impl Future<Outp
 }
 
 /// Whether the client of the request this task works for has gone away. A call made of many separate touches
-/// stops between them when it has (D521).
+/// stops between them when it has (D523).
 pub fn client_gone() -> bool {
     HUNG_UP
         .try_with(|f| f.load(Ordering::SeqCst))

@@ -331,7 +331,7 @@ impl Actor {
     }
 
     /// A release ends the connection a recording runs on, so the recording is finished first: its file is kept, the
-    /// release says so, and a later `record stop` answers with the same file (decision D521).
+    /// release says so, and a later `record stop` answers with the same file (decision D523).
     pub(super) async fn end_recording_for_release(&mut self) -> Option<Value> {
         let taping = self.recording.take()?;
         let device = self.device().ok()?;
