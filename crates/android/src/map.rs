@@ -180,6 +180,19 @@ pub fn reply_error(op: Op, error: &str) -> Error {
     }
 }
 
+/// `open` of a link no app opens, refused in words, not as `open_url is not supported on this device`. The link is not
+/// echoed: a `data:` link can hold a whole page.
+pub fn open_refused(e: Error) -> Error {
+    match e {
+        Error::Unsupported {
+            op: Op::OpenUrl, ..
+        } => Error::Refused {
+            detail: "no app on this device opens that link".into(),
+        },
+        other => other,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -209,6 +222,13 @@ mod tests {
         );
         assert!(!e.to_string().contains("<form>"), "{e}");
         assert!(e.hint().contains("`https:`"), "{}", e.hint());
+        let said = open_refused(e);
+        assert_eq!(said.to_string(), "no app on this device opens that link");
+        assert!(said.hint().contains("`https:`"), "{}", said.hint());
+        assert!(matches!(
+            open_refused(Error::DeviceGone { id: "x".into() }),
+            Error::DeviceGone { .. }
+        ));
     }
 
     #[test]
