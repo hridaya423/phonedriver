@@ -8175,3 +8175,4 @@ Left on the phone: the testbed, force-stopped; the agent jar and owner file remo
 Whole run on the merged tree (7382579d) on win-pc: 2828 passed, 0 failed, 104 ignored, the iOS crate's 332 run apart; clippy `-D warnings` and `cargo fmt --all --check` clean. No whole run on the mini this time.
 
 At the last check the testbed was running again. Android logs a start from recents at 20:16:56 UTC, three minutes after the cleanup, right after a swipe on the navigation bar, with the shell user as caller. This work ran nothing on the phone then, and what did is not known. No touch was logged afterwards; the testbed was force-stopped again, home screen, unlocked, no agent file.
+- beam and deepsight2 merged at 9bfa95d6: farm-test beamds green: win-pc 403/1426/186/17/433/7/30/33 passed 0 failed, clippy clean, SDK 4/56/57; mini 409/1449/333/6 passed 0 failed, clippy clean; packaging 20/20; fmt clean; privacy grep empty.
