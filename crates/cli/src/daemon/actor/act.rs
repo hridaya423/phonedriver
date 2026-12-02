@@ -1,6 +1,9 @@
 //! Touches: resolving a target, the actions themselves, focus, and scrolling to an element.
 
 use super::look::Skip;
+use super::typing::{
+    NO_FIELD_THERE, RUN_CHARS, SECRET_AS_KEYS, no_field_for_secret, not_set, one_run,
+};
 use super::*;
 use phonedriver_core::device::LONG_ERASE;
 
@@ -294,6 +297,7 @@ impl Actor {
             self.guard_view = None;
         }
         let leaves = matches!(&p.action, Action::Launch { .. } | Action::Open { .. });
+        let launches = matches!(&p.action, Action::Launch { .. });
         let mut standing = Standing::of(&p, leaves, s.last.clone())?;
         if matches!(p.action, Action::Set { .. }) {
             standing.orders.clear();
@@ -370,7 +374,7 @@ impl Actor {
                 return Err(e);
             }
         };
-        if let Some(app) = front.filter(|_| !leaves && result.observation.kind == Kind::Full) {
+        if let Some(app) = front.filter(|_| !launches && result.observation.kind == Kind::Full) {
             let t = Instant::now();
             let asked = LogRequest {
                 app: AppId(app.clone()),
@@ -1434,13 +1438,19 @@ impl Actor {
                         && !s.last.as_ref().is_some_and(|l| l.in_web_view(f.r#ref))
                 });
                 let can_set = device.info().capabilities.contains(Capabilities::TEXT_SET);
+                let can_place = device.info().capabilities.contains(Capabilities::FIELD_SET);
+                let placed = secret && can_place;
                 let masked = secret || field.as_ref().is_some_and(is_secure);
                 let whole = into.is_some() && !append;
-                let mode = mode.unwrap_or(if hidden && native && can_set && (whole || !masked) {
+                let mode = if placed {
                     TypeMode::Set
                 } else {
-                    TypeMode::Paste
-                });
+                    mode.unwrap_or(if hidden && native && can_set && (whole || !masked) {
+                        TypeMode::Set
+                    } else {
+                        TypeMode::Paste
+                    })
+                };
                 let (cap, reason) = match mode {
                     TypeMode::Paste => (Capabilities::TEXT_PASTE, "this device cannot paste"),
                     TypeMode::Set => (
@@ -1449,7 +1459,9 @@ impl Actor {
                     ),
                     TypeMode::Keys => (Capabilities::TEXT_KEYS, "this device cannot type keys"),
                 };
-                self.need(cap, Op::Text, reason)?;
+                if !placed {
+                    self.need(cap, Op::Text, reason)?;
+                }
                 if !secret
                     && !text.is_empty()
                     && let Some((f, kind)) = field
@@ -1475,6 +1487,25 @@ impl Actor {
                             "a replayed secret is typed only into a password or one-time code field, and {which}; set PHONEDRIVER_REPLAY_SECRET_ANY_FIELD=1 where the replay runs to type it into any field"
                         ),
                     });
+                }
+                let web = field
+                    .as_ref()
+                    .is_some_and(|f| s.last.as_ref().is_some_and(|l| l.in_web_view(f.r#ref)));
+                if placed {
+                    let Some(f) = &field else {
+                        return Err(no_field_for_secret());
+                    };
+                    if web {
+                        return Err(not_set(f.r#ref, NO_FIELD_THERE));
+                    }
+                    if !(into.is_some() && !append) && is_secure(f) && f.value.is_some() {
+                        return Err(Error::Refused {
+                            detail: format!(
+                                "nothing was typed: @{} is a password field that holds text, which reads only as dots, so a secret cannot be added to it; type into it without append, which replaces what it holds",
+                                f.r#ref
+                            ),
+                        });
+                    }
                 }
                 let focus_tap = match (&into, tap_at) {
                     (Some(t), Some(at)) => {
@@ -1564,7 +1595,21 @@ impl Actor {
                 let meant_for = self.typing_app(s);
                 device.key_maybe_twice();
                 self.still_typing_into(s).await?;
-                if let Some(held) = held.filter(|_| wipe) {
+                let mut emptied_in_place = false;
+                if let (true, false, Some(f), Some(app)) =
+                    (wipe && can_place, web, &field, &meant_for)
+                {
+                    let empty = TextInput::SetValue(String::new());
+                    emptied_in_place = match self.set_where_it_is(s, f, app, &empty).await {
+                        Err(Error::Unsupported { .. }) => false,
+                        set => set?,
+                    };
+                    if !emptied_in_place || !(replace && text.is_empty()) {
+                        self.still_typing_into(s).await?;
+                    }
+                }
+                let mut kept_back = 0;
+                if let Some(held) = held.filter(|_| wipe && !emptied_in_place) {
                     let emptied = if can_set {
                         TextInput::SetValue(String::new())
                     } else {
@@ -1578,11 +1623,12 @@ impl Actor {
                     if !can_set
                         && chars > LONG_ERASE
                         && let Some(f) = &field
-                        && self.only_one_went(s, f.r#ref, chars).await?
+                        && let Some(left) = self.left_by_erase(s, f.r#ref, &held).await?
                     {
                         self.still_typing_into(s).await?;
-                        let rest = TextInput::Keystrokes("\u{8}".repeat(chars - 1));
+                        let rest = TextInput::Keystrokes("\u{8}".repeat(left.max(LONG_ERASE + 1)));
                         device.text(rest).await.map_err(|e| withhold(e, secure))?;
+                        kept_back = self.left_by_erase(s, f.r#ref, &held).await?.unwrap_or(0);
                     }
                     if !(replace && text.is_empty()) {
                         self.still_typing_into(s).await?;
@@ -1597,9 +1643,46 @@ impl Actor {
                     (TypeMode::Set, false) => TextInput::SetValue(format!("{before}{text}")),
                     (TypeMode::Keys, _) => TextInput::Keystrokes(text.clone()),
                 };
-                if !(replace && text.is_empty()) {
+                if placed {
+                    let (Some(f), Some(app)) = (&field, &meant_for) else {
+                        return Err(no_field_for_secret());
+                    };
+                    let whole = TextInput::SetSecret(if replace {
+                        text.clone()
+                    } else {
+                        format!("{before}{text}")
+                    });
                     let t = Instant::now();
-                    let typed = self.watching(device.text(input)).await;
+                    let set = self.set_where_it_is(s, f, app, &whole).await;
+                    self.lap("text", t);
+                    match set {
+                        Ok(true) => {}
+                        Ok(false) => {
+                            self.still_typing_into(s).await?;
+                            return Err(not_set(f.r#ref, NO_FIELD_THERE));
+                        }
+                        Err(Error::Unsupported { reason, .. }) => {
+                            return Err(not_set(f.r#ref, reason));
+                        }
+                        Err(e) => return Err(withhold(e, secure)),
+                    }
+                } else if !(replace && text.is_empty()) {
+                    let t = Instant::now();
+                    let in_runs = mode != TypeMode::Set
+                        && device.info().id.starts_with("sim:")
+                        && text.chars().count() > RUN_CHARS;
+                    let typed = match (&field, &meant_for) {
+                        (Some(f), Some(app)) if in_runs => {
+                            let held = if replace {
+                                kept_back
+                            } else {
+                                before.chars().count()
+                            };
+                            let run = one_run(mode, secure);
+                            self.type_in_runs(s, f.r#ref, app, &text, held, run).await
+                        }
+                        _ => self.watching(device.text(input)).await,
+                    };
                     self.lap("text", t);
                     typed.map_err(|e| withhold(e, secure))?;
                 }
@@ -1641,10 +1724,15 @@ impl Actor {
                 } else {
                     ""
                 };
+                let keyed = if secret && !placed && self.asks_front_each_touch() {
+                    SECRET_AS_KEYS
+                } else {
+                    ""
+                };
                 let said = match (&field, replace && text.is_empty()) {
                     (Some(f), true) => format!("cleared @{}", f.r#ref),
                     (None, true) => "cleared the field".to_string(),
-                    (_, false) => format!("typed {what}{unzoomed}{twice}"),
+                    (_, false) => format!("typed {what}{unzoomed}{twice}{keyed}"),
                 };
                 let summary = approved_summary(format!("{brought}{said}"), approved);
                 let expect = if replace {
@@ -2002,37 +2090,34 @@ impl Actor {
     }
 
     /// A Simulator drops the first modified key after an app starts, a bare Shift before it notwithstanding: the
-    /// select-all of a long erase then does nothing and its delete takes one character (6 of 6 first replaces after a
-    /// restart, iOS 26.5, 2026-12-02). True when `field` shows one character fewer than the `held` it did, in two
-    /// reads in a row.
-    async fn only_one_went(
+    /// select-all of a long erase then does nothing and its delete takes one character, of one or several `char`s (6
+    /// of 6 first replaces after a restart, iOS 26.5, 2026-12-02). What `field` still shows of the `held` it did, once
+    /// it stays shorter for two reads or [`ERASE_WAIT`] is over: `None` when it emptied or shows something else.
+    async fn left_by_erase(
         &mut self,
         s: &mut Session,
         field: Ref,
-        held: usize,
-    ) -> Result<bool, Error> {
+        held: &str,
+    ) -> Result<Option<usize>, Error> {
         let started = Instant::now();
-        let mut short_by_one = 0;
-        while started.elapsed() < ERASE_WAIT && short_by_one < 2 {
+        let mut last = None;
+        loop {
             let tree = self.device()?.tree().await?;
             let now = self.build(s, &tree, None);
             let Some(i) = now.index_of(field) else {
-                return Ok(false);
+                return Ok(None);
             };
-            let left = now.elements[i]
-                .value
-                .as_deref()
-                .map_or(0, |v| v.chars().count());
-            if left + 1 == held {
-                short_by_one += 1;
-            } else if left == held {
-                short_by_one = 0;
-            } else {
-                return Ok(false);
+            let value = now.elements[i].value.clone().unwrap_or_default();
+            if value.is_empty() || !cut_from(held, &value) {
+                return Ok(None);
             }
+            let stays = value != held && last.as_ref() == Some(&value);
+            if stays || started.elapsed() >= ERASE_WAIT {
+                return Ok(Some(value.chars().count()));
+            }
+            last = Some(value);
             tokio::time::sleep(TREE_STEP).await;
         }
-        Ok(short_by_one == 2)
     }
 
     /// Waits for `field` to take focus. Gives back `had_focus` when it still has it after the wait, as the tap did
@@ -2867,4 +2952,16 @@ fn the_press(mut r: ActionResult) -> ActionResult {
     r.observation.changed = false;
     r.nochange = Some(nochange::NoChange::Pressed);
     r
+}
+/// Whether `value` is `held` with one stretch of it taken out, or nothing.
+fn cut_from(held: &str, value: &str) -> bool {
+    let (held, value): (Vec<char>, Vec<char>) = (held.chars().collect(), value.chars().collect());
+    let ahead = held.iter().zip(&value).take_while(|(a, b)| a == b).count();
+    let behind = held
+        .iter()
+        .rev()
+        .zip(value.iter().rev())
+        .take_while(|(a, b)| a == b)
+        .count();
+    value.len() <= held.len() && ahead + behind >= value.len()
 }

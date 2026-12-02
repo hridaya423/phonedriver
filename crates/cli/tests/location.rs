@@ -1,10 +1,11 @@
 use crate::fakes;
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use async_trait::async_trait;
 use fakes::tree;
-use phonedriver::daemon::{Config, Daemon, DeviceSource, Listed};
+use phonedriver::daemon::{Config, Daemon, DeviceSource, Listed, progress};
 use phonedriver_core::device::Device;
 use phonedriver_core::error::Error;
 use phonedriver_core::sensor::{Fix, SensorOp};
@@ -119,4 +120,28 @@ async fn a_place_that_is_wrong_or_a_walk_that_cannot_play_is_refused_before_the_
         assert!(said.contains(words), "{params}: {said}");
     }
     assert_eq!(fake.calls(), []);
+}
+
+/// The flag a connection sets when its client goes away, set after `after`.
+fn leaving(after: Duration) -> Arc<std::sync::atomic::AtomicBool> {
+    let gone = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let leave = gone.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(after).await;
+        leave.store(true, std::sync::atomic::Ordering::SeqCst);
+    });
+    gone
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_walk_stops_when_its_client_goes_away() {
+    let (d, fake, _home) = rig();
+    let e = progress::hung_up_by(
+        Some(leaving(Duration::from_millis(2500))),
+        location(&d, json!({"route": "0,0;0,0.0009", "speed": 1.0})),
+    )
+    .await
+    .unwrap_err();
+    assert!(e.contains("the client went away"), "{e}");
+    assert!(fake.calls().len() <= 4, "{:?}", fake.calls());
 }

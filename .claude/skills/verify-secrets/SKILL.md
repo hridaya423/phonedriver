@@ -103,6 +103,8 @@ Three unit tests in `daemon/secrets.rs` cover what the property's fixed secrets 
 
 2026-12-02, #5 follow-ups (D641): a new field the daemon writes, `remarks` on a trace line and a `why` call: lines a device leaves about itself. The property generates it (`Step::Remark`: the fake device remarks every earlier secret, then a `snapshot`), and break B16 drops the trace's mask on it. The sync commit is not moved.
 
+2026-12-02, D625 to D627 (`actor/act.rs`, the new `actor/typing.rs`, `core/device.rs`, `core/testing.rs`, `daemon/stop.rs`, `daemon/scope.rs`): on a Simulator a secret goes through a new door, `Device::set_field`, which sets the aimed field and sends no key. The property now draws sessions on a fake Simulator too (`sim` in 3 of 10), where the field setter maps the field it is given to the note or the password field; the fixed sessions run both ways and `every_kind_of_step_works_on_the_fake_phone` asserts two typed, one refused and two set there. `Call::FieldSet` holds a `TextInput`, so its `Debug` prints a count. On win-pc: `secret_property::` 4 passed, `--lib secrets` 6 passed, breaks B1 and B10 failed as they should. The sync commit is not moved.
+
 When you finish a change, run:
 
 ```
