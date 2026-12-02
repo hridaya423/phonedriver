@@ -3015,6 +3015,20 @@ async fn diff_builds_installs_each_build_in_turn_and_reports_a_label_only_one_of
     if !report.contains("now reads") || !page.contains("data:image/png;base64,") {
         wrong.push(format!("the report: {report}"));
     }
+    let summary = std::fs::read_to_string(format!("{out}/summary.md")).unwrap_or_default();
+    let pair = std::fs::read(format!("{out}/step-1.png"))
+        .ok()
+        .and_then(|png| phonedriver_video::marks::rgb(&png).ok())
+        .map(|(w, h, _)| (w, h));
+    if !summary.starts_with("**diff-builds: ")
+        || !summary.contains("](step-1.png)")
+        || !summary.contains("\"Pay\" now reads \"Pay now\"")
+        || pair != Some((736, 800))
+    {
+        wrong.push(format!(
+            "the Markdown report and its pictures {pair:?}: {summary}"
+        ));
+    }
 
     let phone = Arc::new(
         FakeDevice::new(vec![tree(&["Pay"])])
@@ -3035,6 +3049,83 @@ async fn diff_builds_installs_each_build_in_turn_and_reports_a_label_only_one_of
         ));
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// What `diff-builds` writes for a pull request masks a secret a step typed, also where only the new build's screen
+/// shows it back.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_markdown_report_of_diff_builds_masks_a_secret_a_build_shows_back() {
+    let screen = |value: &str, label: &str| {
+        let json = format!(
+            r#"{{"windows":[{{"id":1,"type":"application","package":"com.example","bounds":[0,0,360,800]}}],"nodes":[
+        {{"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"}},
+        {{"p":0,"w":1,"cls":"android.widget.EditText","text":"{value}","desc":"Field","b":[0,100,360,160],"f":"vVeEF","a":["tap","set_text"]}},
+        {{"p":0,"w":1,"cls":"android.widget.TextView","text":"{label}","b":[0,200,360,260],"f":"vVe"}}]}}"#
+        );
+        RawTree::from_android_json(&json, Scale { density: 1.0 }).unwrap()
+    };
+    let fake = Arc::new(FakeDevice::new(vec![screen("", "Hello")]).lacking(Capabilities::FRAMES));
+    fake.install(&[("dev.x", "Shop")]);
+    fake.set_installs(&["dev.x"]);
+    fake.on_launch(move |_| Some(vec![screen("", "Hello")]));
+    let at = Arc::downgrade(&fake);
+    fake.on_text(move |t| {
+        let (TextInput::Paste(v)
+        | TextInput::PasteSecret(v)
+        | TextInput::SetValue(v)
+        | TextInput::SetSecret(v)
+        | TextInput::Keystrokes(v)) = t;
+        let calls = at.upgrade()?.calls();
+        let new = calls.iter().rev().find_map(|c| match c {
+            Call::Install(path) => Some(path.file_name()? == "new.apk"),
+            _ => None,
+        })?;
+        Some(vec![screen(v, if new { v } else { "Welcome" })])
+    });
+    let (home, socket) = served(fake.clone()).await;
+    let path = |n: &str| home.path().join(n).to_str().unwrap().to_string();
+    for build in ["old.apk", "new.apk"] {
+        std::fs::write(path(build), build).unwrap();
+    }
+    let launch = r#"{"method":"act","params":{"action":{"kind":"launch","app":"dev.x","restart":true}},"summary":"l"}"#;
+    let typed = r#"{"method":"act","params":{"action":{"kind":"type","text":"","secret":true,"secret_env":"PHONEDRIVER_SECRET_1","into":{"text":"Field","role":"text_field"}}},"summary":"typed"}"#;
+    std::fs::write(path("pay.steps"), format!("{launch}\n{typed}\n")).unwrap();
+    let (flow, old, new, out) = (
+        path("pay.steps"),
+        path("old.apk"),
+        path("new.apk"),
+        path("report"),
+    );
+    let (ok, said) = run_env(
+        &home,
+        &socket,
+        &[
+            ("PHONEDRIVER_SECRET_1", "hunter2-hunter2"),
+            ("PHONEDRIVER_REPLAY_SECRET_ANY_FIELD", "1"),
+        ],
+        &[
+            "diff-builds",
+            &flow,
+            "--old",
+            &old,
+            "--new",
+            &new,
+            "--runs",
+            "2",
+            "--out",
+            &out,
+        ],
+    )
+    .await;
+    let summary = std::fs::read_to_string(format!("{out}/summary.md")).unwrap_or_default();
+    assert!(
+        !ok && summary.contains("now reads") && summary.contains("•••"),
+        "{said}\n{summary}"
+    );
+    assert!(
+        !summary.contains("hunter2") && !said.contains("hunter2"),
+        "{said}\n{summary}"
+    );
 }
 
 /// `replay --persona` runs the saved file once for each persona, in the order given, with that persona's values in

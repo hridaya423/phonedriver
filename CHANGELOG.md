@@ -4,6 +4,8 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 ## Unreleased
 
+- **The GitHub Action can put before and after screens in the pull request** (D700 to D705): `pr-visuals: true` with `app` and `base-app` runs `diff-builds` and keeps one comment, updated on every push, with each differing step's two screens side by side and the difference lines under them. The pictures go to a `phonedriver-pr-visuals/` branch of the same repository, deleted when the pull request closes; a pull request from a fork gets the lines in the job summary only. `diff-builds` now also writes `summary.md` and `step-<n>.png`. Not yet run on a pull request on GitHub.
+- **A screenshot names the status bar on an iOS Simulator again** (D706): replies had no `status_bar` there, so `diff-builds` and `replay --screens` did not leave the bar out of the pictures.
 - **One half-gone Android device no longer holds every command** (D695): an emulator that accepted a shell command and never answered it kept `devices`, a command without `--device` or with an unknown one waiting without end. Each device is now waited for 5 s and the adb server 15 s.
 - **The TypeScript and Python SDKs' `assert` methods work** (D658): all eight threw `NotBuilt`. One that does not hold throws `AssertFailed` with `kind`, `expected`, `actual` and `waited_ms`. Over MCP `assert value` takes its target as `check` does, and `assert pixels` is accepted as the only step of a `batch`.
 - **`assert pixels` says a baseline was taken in another theme or system** (D659): `FILE.json` was written and never read, so only another size was named and the rest read as changed regions.
