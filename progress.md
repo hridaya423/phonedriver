@@ -8256,3 +8256,4 @@ Whole run on de357448 (this branch with v0.2.0 at cd4d9751): win-pc 2542 passed,
 Not exercised: a physical iPhone or iPad (so D677, and D694 and D712 on a phone), a live Android heatmap beside a Simulator's (D667), beam between two Simulators.
 
 Seen on the machines: emulator-5562 exited during this round's cleanup (its log ends `DisplaySurfaceGlContextHelper context was preempted`; no `nvlddmkm` event in the 15 minutes) and was restarted with `pdv2 emu restart`.
+- hunt-ios r14 merged at 28366533: farm-test hios14 green: win-pc 405/1448/187/17/434/7/30/33 passed 0 failed, clippy clean, SDK 4/58/59; mini 411/1471/333/6 passed 0 failed, clippy clean; packaging 20/20; fmt clean.
