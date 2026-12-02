@@ -8373,3 +8373,21 @@ Seen, not fixed:
 
 **Not proven.** A physical Android phone, a physical iPhone, a farm host's device. Packets were not captured.
 - 23:30 merge: watch-phone (#62, D729-D736) into v0.2.0; whole runs win-pc and mini green (cli 1463/1488 passed, 0 failed), clippy, fmt, sdk.
+
+## 2026-12-02: hunt-ios round 15 (D747 to D753)
+
+**Started** on v0.2.0 at ba77a4b0; 58645735 (watch-phone, hunt-android, layout fold) merged before the whole runs (2fe5fd13; conflicts only in `CHANGELOG.md` and `docs/decisions.md`).
+
+**Found and fixed.** An attached iPhone was described by commands about other devices (D747). A flow made with `save` could not be pulled as a recipe (D748). A step holding a `--secret` in a link was saved masked and replayed with the mask (D749). A pulled recipe could grant photos and microphone (D750). A `shot` name in a steps file could put `store-shots`' picture anywhere (D751). A dead `simio` failed every tap and screenshot until the daemon stopped (D752). The first input after the XCTest runner died said the Simulator had been shut down (D753). `ghost` was refused as `teach` (D653 amended).
+
+**Red, then green.** Each against the old source, on win-pc (D747, D749, `ghost`, D751) or the Mac mini (D748, D750, D751, D752, D753). D751's first two tests passed the path check for the wrong reason (no pixels on the fake); with a picture the old code wrote `escaped.png` outside the folder.
+
+**Live, iOS 26.5 Simulators on the Mac mini.** D749: the saved run stops at the manual step and the testbed received no address with dots; no file under the home or the saved files held the secret. D748, D750: a saved flow pulled and replayed, the testbed logged the tap; the granting recipe refused. D751, `ghost`: refused as written. D752: `simio` killed, the next tap reached the testbed. D753: runner killed, the next `open` says the runner stopped, the call after works. `beam` between two Simulators (the second, `pd-v2-hunt-b`, created and deleted here): url both ways and back to back, clipboard, screenshot refused, a secret refused; the first url to the new Simulator took 38 s. `heatmap` over one daemon driving `pd-v3-demo` and emulator-5562 through a tunnel from the mini: each device's taps on its own screens (picture read). Leases after a 33 s failing batch, a release and a killed client held as documented. A `recipe pull` of `ext::`, a proxy command, a bare path and names with `..` refused.
+
+**Seen, not fixed.** `save` lists `open <url> --app X` without the url. `ghost --stop` on a Simulator says nothing is being taught. `--device` takes ids, not the Simulator name `devices` shows. `replay --screens` reports a region when a tap's highlight is still fading (it passes).
+
+**Whole runs** on 2fe5fd13. win-pc (`phonedriver`, `-core`, `-android`, `-video`): 2598 passed, 0 failed, 104 ignored; clippy `-D warnings` clean on the default and on stable; `breaks.py B1-replies-are-not-masked` failed the secrets property as it should. Mac mini (`phonedriver`, `-ios`): 2258 passed, 0 failed, 123 ignored; clippy `--workspace` clean. `cargo fmt --all --check` clean, the plugin's `SKILL.md` equal, packaging tests 20 of 20.
+
+**A slip.** A test script removed the home of a daemon it had just started, which left three daemons of mine running and XCTest's log off on `pd-v3-demo`. The daemons were ended by pid and the log reset; the Simulator reads as its baseline.
+
+**Not exercised.** A physical iPhone or iPad (D747 is held by a unit test with a made-up phone only). The iOS 27 Simulator on the MacBook: another agent held its lock for the rest of the round. A landscape app (the testbed does not turn). `ios` e2e tests.
