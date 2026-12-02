@@ -74,6 +74,7 @@ fn reading(frames: u32, janky: u32, worst_ms: u32, memory_mb: u64) -> Reading {
         slow_ui: janky,
         emulator: true,
         stall_ms: None,
+        frames_unread: None,
     }
 }
 
@@ -205,6 +206,31 @@ async fn the_summary_says_when_nothing_was_measured() {
     on_screen(&d).await;
     let sum = ok(&d, "perf", json!({})).await;
     assert_eq!(sum["measured"], 0, "{sum}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_device_that_reads_memory_and_no_frames_measures_and_the_summary_says_why() {
+    let (d, fake, _home) = setup(true);
+    on_screen(&d).await;
+    let only = |mb: u64| Reading {
+        memory_kb: Some(mb * 1024),
+        emulator: true,
+        frames_unread: Some("this device keeps no frame times per app"),
+        ..Reading::default()
+    };
+    queue(&fake, only(40), only(66));
+    let r = ok(&d, "act", tap(&["perf"])).await;
+    assert_eq!(
+        r["perf"]["line"], "memory 40 to 66 MB (+26), frame times not read",
+        "{r}"
+    );
+    assert!(r["perf"].get("janky").is_none(), "{r}");
+    let sum = ok(&d, "perf", json!({})).await;
+    assert_eq!(
+        sum["frames_unread"], "this device keeps no frame times per app",
+        "{sum}"
+    );
+    assert_eq!(sum["measured"], 1, "{sum}");
 }
 
 #[tokio::test(start_paused = true)]
