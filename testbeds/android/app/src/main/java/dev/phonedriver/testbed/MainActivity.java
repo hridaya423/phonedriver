@@ -18,7 +18,7 @@ import android.widget.LinearLayout;
 
 public final class MainActivity extends androidx.activity.ComponentActivity {
     private static final String[] TABS = {
-        "taps", "text", "list", "gestures", "busy", "secure", "dialogs", "web", "settle", "wait", "compose", "checkout", "form", "signup", "shop", "relay", "relaylog", "drain", "loop", "carousel", "shimmer", "l10n", "draft"
+        "taps", "text", "list", "gestures", "busy", "secure", "dialogs", "web", "settle", "wait", "compose", "checkout", "form", "signup", "shop", "relay", "relaylog", "drain", "loop", "carousel", "shimmer", "l10n", "draft", "register"
     };
 
     private FrameLayout content;
@@ -65,6 +65,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         notifyFrom(getIntent());
         Mutate.mode = getIntent() == null ? null : getIntent().getStringExtra("mutate");
         touches = touchesFrom(getIntent());
+        product(getIntent());
         select(tabFrom(getIntent()), rowFrom(getIntent()));
     }
 
@@ -109,7 +110,18 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         notifyFrom(intent);
         Mutate.mode = intent == null ? null : intent.getStringExtra("mutate");
         touches = touchesFrom(intent);
+        product(intent);
         select(tabFrom(intent), rowFrom(intent));
+    }
+
+    /** `dev.phonedriver.testbed://product/<id>`: the planted crash, an id that is not a number (or none) throws. */
+    private static void product(Intent intent) {
+        Uri u = intent == null ? null : intent.getData();
+        if (u == null || !"product".equals(u.getHost())) {
+            return;
+        }
+        long id = Long.parseLong(u.getPathSegments().get(0));
+        Events.emit(Events.put(Events.event("product"), "id", id));
     }
 
     private void notifyFrom(Intent intent) {
@@ -221,6 +233,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             case "wait": screen = Screens.waiting(this); break;
             case "checkout": screen = Screens.checkout(this); break;
             case "signup": screen = Buggy.signup(this); break;
+            case "register": screen = Register.screen(this); break;
             case "shop": screen = Buggy.shop(this); break;
             case "feedback": screen = Buggy.feedback(this); break;
             case "relay": screen = Buggy.relay(this, true); break;
@@ -234,6 +247,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             case "net": screen = Net.screen(this); break;
             case "peer": screen = Peer.screen(this); break;
             case "nochange": screen = NoChange.screen(this); break;
+            case "perf": screen = Perf.screen(this); break;
+            case "storage": screen = Storage.screen(this); break;
             case "l10n": screen = L10n.screen(this); break;
             case "draft": screen = Draft.screen(this); break;
             case "compose": screen = ComposeScreen.create(this); break;

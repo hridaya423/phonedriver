@@ -5,7 +5,6 @@ import android.hardware.display.VirtualDisplay;
 import android.media.MediaCodec;
 import android.media.MediaCodecInfo;
 import android.media.MediaFormat;
-import android.net.LocalSocket;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.IBinder;
@@ -46,7 +45,6 @@ final class Video {
     // is on another clock; its frames are not timed, and a barrier then passes once the output on hand is written.
     private static final long CLOCK_LIMIT_US = 60_000_000L;
 
-    private final LocalSocket socket;
     private final DataOutputStream out;
     private final Lane lane = Lane.here();
     private long wroteAtUs;
@@ -58,8 +56,7 @@ final class Video {
     private boolean capped;
     private boolean cappedFull;
 
-    Video(LocalSocket socket, DataOutputStream out, int maxSize, int bitRate, int fps) {
-        this.socket = socket;
+    Video(DataOutputStream out, int maxSize, int bitRate, int fps) {
         this.out = out;
         this.maxSize = maxSize;
         this.bitRate = bitRate > 0 ? bitRate : BIT_RATE;
@@ -272,8 +269,8 @@ final class Video {
         long startedNs = System.nanoTime();
         boolean any = false;
         while (true) {
-            if (!lane.holdsVideo(socket)) {
-                throw new IOException("a newer video stream took the lane");
+            if (lane.videoEvicted) {
+                throw new IOException("a newer video connection took this lane");
             }
             if (lane.syncRequested) {
                 lane.syncRequested = false;

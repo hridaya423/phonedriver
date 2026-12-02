@@ -710,6 +710,33 @@ pub struct NotificationsParams {
     pub limit: Option<u32>,
 }
 
+/// An app's routes: the links it answers and the entry points it has; with `fuzz` each link gets a fixed list of
+/// awkward inputs, one at a time, and a crash is tied to the input that caused it.
+#[derive(Debug, Default, Deserialize)]
+pub struct RoutesParams {
+    pub app: Option<String>,
+    #[serde(default)]
+    pub fuzz: bool,
+}
+
+/// An app's battery cost: with `begin` the counters now are kept; without it the cost since them, or, with no
+/// baseline, over `idle_s` seconds with the app sent home.
+#[derive(Debug, Default, Deserialize)]
+pub struct DrainParams {
+    pub app: Option<String>,
+    #[serde(default)]
+    pub begin: bool,
+    pub idle_s: Option<u64>,
+}
+
+/// What an app changed on disk: with `begin` the data now is kept as the baseline, without it the changes since.
+#[derive(Debug, Default, Deserialize)]
+pub struct StorageParams {
+    pub app: Option<String>,
+    #[serde(default)]
+    pub begin: bool,
+}
+
 /// The web page in front, whole (`docs/protocol.md`, `page`).
 #[derive(Debug, Deserialize)]
 pub struct PageParams {

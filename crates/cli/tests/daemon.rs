@@ -727,6 +727,22 @@ async fn a_settled_tap_leaves_its_phases_in_the_trace() {
         assert!(phases.contains_key(name), "{name} missing in {phases:?}");
     }
     assert!(phases["settle"].as_f64().unwrap() >= 300.0, "{phases:?}");
+    assert_eq!(line["changed"], true, "{line}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_trace_keeps_that_a_tap_changed_nothing() {
+    let (source, _) = FakeSource::with(vec![tree(&["One"])]);
+    let (d, home) = daemon(source);
+    ok(&d, "default", "snapshot", json!({})).await;
+    let r = ok(&d, "default", "act", tap_point(10.0, 10.0)).await;
+    assert_eq!(r["changed"], false, "{r}");
+    let line = trace_text(home.path())
+        .lines()
+        .find(|l| l.contains("\"method\":\"act\""))
+        .map(|l| serde_json::from_str::<Value>(l).unwrap())
+        .unwrap();
+    assert_eq!(line["changed"], false, "{line}");
 }
 
 #[tokio::test(start_paused = true)]

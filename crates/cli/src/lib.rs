@@ -14,6 +14,7 @@ pub mod doctor;
 mod envfile;
 pub mod expose;
 pub mod farm;
+mod heatmap;
 pub mod init;
 mod ios_wifi;
 mod lean;

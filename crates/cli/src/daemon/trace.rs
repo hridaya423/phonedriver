@@ -101,6 +101,12 @@ impl Traces {
                 .map(|(k, v)| (k.to_string(), json!((v as f64 / 100.0).round() / 10.0)))
                 .collect();
         }
+        if method == "act"
+            && let Ok(v) = result
+            && let Some(changed) = v["changed"].as_bool()
+        {
+            line["changed"] = json!(changed);
+        }
         let (touches, settles): (Vec<&Value>, Vec<&Value>) =
             settles.iter().partition(|v| v.get("touch").is_some());
         if !touches.is_empty() {

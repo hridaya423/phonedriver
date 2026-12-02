@@ -7,7 +7,8 @@ use std::sync::Arc;
 
 use phonedriver::daemon::rpc::RpcError;
 use phonedriver::daemon::{Config, Daemon};
-use phonedriver_core::device::DeviceEvent;
+use phonedriver_core::device::{DeviceEvent, ScreenState};
+use phonedriver_core::error::Error;
 use phonedriver_core::geometry::Scale;
 use phonedriver_core::raw::RawTree;
 use phonedriver_core::testing::{Call, FakeDevice};
@@ -507,4 +508,124 @@ async fn a_later_drag_of_a_search_the_device_refuses_ends_saying_nothing_more_wa
         "a window appeared over the touch; nothing more was sent"
     );
     assert_eq!(fake.scrolls(), 1, "{:?}", fake.calls());
+}
+
+fn rejected() -> Error {
+    Error::Transport {
+        detail: "the agent could not run gesture: java.lang.IllegalStateException: the system rejected an input event".into(),
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_drag_the_device_rejects_as_another_app_comes_in_front_says_what_took_the_screen() {
+    let (d, fake, _home) = setup(vec![app("com.example", &["Row 0", "Row 1"])]);
+    fake.on_gesture(|_| Some(vec![app("com.other.app", &["Home"])]));
+    fake.fail_gestures(vec![rejected()]);
+    let e = act(&d, scroll_until("Never there")).await.unwrap_err();
+    assert_eq!(
+        e.message,
+        "another app took the screen (com.other.app); nothing more was sent"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_drag_the_device_rejects_with_the_app_still_in_front_keeps_the_devices_words() {
+    let (d, fake, _home) = setup(vec![app("com.example", &["Row 0", "Row 1"])]);
+    fake.fail_gestures(vec![rejected()]);
+    let e = act(&d, scroll_until("Never there")).await.unwrap_err();
+    assert!(
+        e.message.contains("the system rejected an input event"),
+        "{e:?}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_rejected_drag_waits_for_an_app_switch_still_under_way() {
+    let (d, fake, _home) = setup(vec![app("com.example", &["Row 0", "Row 1"])]);
+    fake.on_gesture(|_| {
+        Some(vec![
+            app("com.example", &["Row 0", "Row 1"]),
+            app("com.example", &["Row 0", "Row 1"]),
+            app("com.other.app", &["Home"]),
+        ])
+    });
+    fake.fail_gestures(vec![rejected()]);
+    let e = act(&d, scroll_until("Never there")).await.unwrap_err();
+    assert_eq!(
+        e.message,
+        "another app took the screen (com.other.app); nothing more was sent"
+    );
+}
+
+async fn tap_text(d: &Daemon, text: &str) -> RpcError {
+    act(
+        d,
+        json!({"action": {"kind": "tap", "target": {"text": text}}}),
+    )
+    .await
+    .unwrap_err()
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_target_that_is_not_found_under_a_system_window_names_the_window() {
+    let (d, fake, _home) = setup(vec![card_over("com.android.systemui", &["Row 0"])]);
+    let e = tap_text(&d, "Text").await;
+    assert_eq!(
+        e.message,
+        "no element matches \"Text\"; a System UI banner covers the top of the screen, so the element may be under it: wait or dismiss it"
+    );
+    assert!(
+        e.data["hint"]
+            .as_str()
+            .is_some_and(|h| h.contains("once it is gone")),
+        "{e:?}"
+    );
+    assert_eq!(sent(&fake), 0, "{:?}", fake.calls());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_target_that_is_not_found_under_a_calls_banner_says_a_call() {
+    let (d, _fake, _home) = setup(vec![with_banner(&["Row 0"])]);
+    let e = tap_text(&d, "Text").await;
+    assert_eq!(
+        e.message,
+        "no element matches \"Text\"; an incoming call's banner covers the top of the screen, so the element may be under it: wait or dismiss it"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_target_that_is_not_found_with_nothing_over_the_app_says_only_that() {
+    let (d, _fake, _home) = setup(vec![app("com.example", &["Row 0"])]);
+    let e = tap_text(&d, "Text").await;
+    assert_eq!(e.message, "no element matches \"Text\"");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_search_whose_screen_turns_off_says_so_sends_nothing_more_and_the_next_call_works() {
+    let (d, fake, _home) = setup(vec![app("com.example", &["Row 0", "Row 1"])]);
+    let device = Arc::downgrade(&fake);
+    fake.on_gesture(move |_| {
+        let device = device.upgrade()?;
+        if device.scrolls() == 1 {
+            device.set_screen(power(false));
+            device.emit(DeviceEvent::Locked(true));
+        }
+        None
+    });
+    let e = act(&d, scroll_until("Never there")).await.unwrap_err();
+    assert!(e.message.starts_with("the screen turned off"), "{e:?}");
+    assert_eq!(fake.scrolls(), 1, "{:?}", fake.calls());
+    fake.set_screen(power(true));
+    fake.emit(DeviceEvent::Locked(false));
+    act(&d, tap_at(100.0, 120.0)).await.unwrap();
+    assert_eq!(sent(&fake), 3, "{:?}", fake.calls());
+}
+
+fn power(on: bool) -> ScreenState {
+    ScreenState {
+        on,
+        locked: !on,
+        secure: false,
+        focused: on,
+    }
 }

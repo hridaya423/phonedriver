@@ -389,12 +389,16 @@ async fn net_on_a_device_that_cannot_see_requests_is_refused_and_says_where_it_c
 }
 
 #[tokio::test(start_paused = true)]
-async fn perf_and_storage_are_not_built_and_say_which_item_they_wait_for() {
+async fn perf_and_storage_are_not_asserted_yet_and_name_the_command_that_shows_them() {
     let r = rig(cart(), None);
     let e = r.fails(json!({"that": "perf"})).await;
-    assert!(e.message.contains("not built: needs #35"), "{}", e.message);
+    assert!(e.message.contains("`phonedriver perf`"), "{}", e.message);
     let e = r.fails(json!({"that": "storage"})).await;
-    assert!(e.message.contains("not built: needs #34"), "{}", e.message);
+    assert!(
+        e.message.contains("`phonedriver storage <app>`"),
+        "{}",
+        e.message
+    );
 }
 
 #[tokio::test(start_paused = true)]

@@ -147,12 +147,12 @@ impl Actor {
         match &p.that {
             Assertion::Perf => {
                 return Err(Error::Refused {
-                    detail: "`assert perf` is not built: needs #35 (per-tap performance); nothing was checked".into(),
+                    detail: "`assert` does not read performance yet: `phonedriver perf` sums up what actions cost; nothing was checked".into(),
                 });
             }
             Assertion::Storage => {
                 return Err(Error::Refused {
-                    detail: "`assert storage` is not built: needs #34 (storage diffs); nothing was checked".into(),
+                    detail: "`assert` does not read storage yet: `phonedriver storage <app>` shows what changed; nothing was checked".into(),
                 });
             }
             Assertion::Pixels {

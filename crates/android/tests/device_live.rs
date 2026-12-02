@@ -345,7 +345,7 @@ async fn a_second_connection_while_the_first_is_still_held_takes_the_phones_scre
                 assert!(!nodes(&next).await.is_empty(), "round {round}");
                 if let Err(e) = next.screenshot(Quality(100)).await {
                     blind += 1;
-                    eprintln!("round {round}: no picture: {e}");
+                    eprintln!("round {round}: {e}");
                 }
                 held = next;
             }
@@ -356,9 +356,12 @@ async fn a_second_connection_while_the_first_is_still_held_takes_the_phones_scre
         }
     }
     drop(held);
-    eprintln!("reconnected in {} of {rounds} rounds", rounds - refused);
-    assert_eq!(blind, 0, "{blind} of {rounds} connections had no picture");
+    eprintln!(
+        "reconnected in {} of {rounds} rounds, {blind} of them with no picture",
+        rounds - refused
+    );
     assert_eq!(refused, 0, "{refused} of {rounds} connections were refused");
+    assert_eq!(blind, 0, "{blind} of {rounds} new connections got no video");
 }
 
 #[tokio::test]
@@ -473,6 +476,14 @@ async fn two_lanes_of_one_phone_take_their_own_taps_at_the_same_time() {
         .await
         .expect("the daemon's own newer connection takes lane a (D515)");
     assert_eq!(again.info().id, format!("android:{serial}+a"));
+    again
+        .launch(&AppId(testbed::PACKAGE.into()), false)
+        .await
+        .unwrap();
+    again
+        .screenshot(Quality(100))
+        .await
+        .expect("the newer connection to lane a has a picture while the older one is held");
     assert!(
         a.tree().await.is_err(),
         "the older connection to lane a stayed open"

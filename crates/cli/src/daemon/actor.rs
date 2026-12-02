@@ -238,6 +238,10 @@ pub enum Call {
     Setting(SettingParams),
     Logs(LogsParams),
     Network,
+    Perf,
+    Storage(crate::wire::StorageParams),
+    Drain(crate::wire::DrainParams),
+    Routes(crate::wire::RoutesParams),
     Page(PageParams),
     Record(RecordParams),
     Demo(crate::wire::DemoParams),
@@ -680,6 +684,7 @@ macro_rules! own_app_hint {
 mod act;
 mod aim;
 mod approval;
+mod appsight;
 mod assert;
 mod checkpoint;
 pub mod demo;
@@ -688,6 +693,7 @@ mod look;
 mod observe;
 mod ops;
 mod orders;
+mod perf;
 mod person;
 pub mod pick;
 mod press;
@@ -975,6 +981,7 @@ impl Actor {
             }
             Signal::Power => {
                 self.awake = None;
+                self.power_heard = true;
                 return None;
             }
             Signal::Stopped => {
@@ -1390,12 +1397,16 @@ impl Actor {
             Call::Screenshot(p) => to_value(self.screenshot(s, p).await?),
             Call::Act(p) => {
                 let (began, all) = (Instant::now(), every_request(&p.expect));
+                let perf = self
+                    .perf_begin(asks_perf(&p.expect), Some(&p.action))
+                    .await?;
                 let mut done = match self.act(s, p).await {
                     Ok(done) => done,
                     Err(e) => return Err(self.with_screen(s, e).await),
                 };
                 done.observation.empty = nothing_to_act_on(s);
-                self.with_requests(to_value(done), began, all).await
+                let reply = self.with_requests(to_value(done), began, all).await;
+                self.perf_end(s, perf, reply).await
             }
             Call::Wait(p) => {
                 let mut done = self.wait(s, p).await?;
@@ -1443,9 +1454,11 @@ impl Actor {
             }
             Call::Batch(p) => {
                 let (began, all) = (Instant::now(), every_request(&p.expect));
+                let perf = self.perf_begin(asks_perf(&p.expect), None).await?;
                 let mut done = self.batch(s, p).await?;
                 done.observation.empty = nothing_to_act_on(s);
-                self.with_requests(to_value(done), began, all).await
+                let reply = self.with_requests(to_value(done), began, all).await;
+                self.perf_end(s, perf, reply).await
             }
             Call::Find(p) => {
                 let now = self.fresh(s).await?;
@@ -1537,6 +1550,10 @@ impl Actor {
             }
             Call::Logs(p) => self.logs(s, p).await?,
             Call::Network => to_value(self.device()?.network().await?),
+            Call::Perf => self.perf_summary(s).await?,
+            Call::Storage(p) => self.storage(s, p).await?,
+            Call::Drain(p) => self.drain(s, p).await?,
+            Call::Routes(p) => self.routes(s, p).await?,
             Call::Notifications(p) => self.notifications(p).await?,
             Call::Files(p) => {
                 let done = self.files(s, p).await?;
@@ -1676,7 +1693,7 @@ fn moved_beyond(s: &Session, now: &Rendered, field: Option<Ref>) -> bool {
     };
     changes.iter().any(|c| {
         let r = match c {
-            Change::Uncovered => return true,
+            Change::Uncovered | Change::Back { .. } => return true,
             Change::Keyboard(_) => return false,
             Change::Added(r) | Change::Removed(r) => *r,
             Change::Changed {
@@ -2214,6 +2231,12 @@ fn takes_text(now: Option<&Rendered>, field: Option<Ref>) -> bool {
 fn every_request(expect: &[String]) -> bool {
     phonedriver_core::orders::Order::parse_all(expect)
         .is_ok_and(|orders| orders.contains(&phonedriver_core::orders::Order::Net))
+}
+
+/// The call's orders ask for what the action cost the app (decision D445).
+fn asks_perf(expect: &[String]) -> bool {
+    phonedriver_core::orders::Order::parse_all(expect)
+        .is_ok_and(|orders| orders.contains(&phonedriver_core::orders::Order::Perf))
 }
 
 fn unix_ms() -> u64 {

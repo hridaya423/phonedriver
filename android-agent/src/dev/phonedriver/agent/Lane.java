@@ -17,6 +17,7 @@ import java.util.concurrent.ConcurrentLinkedQueue;
 final class Lane {
     static final Lane MAIN = new Lane("", null);
     private static final long TAKEOVER_NS = 3_000_000_000L;
+    private static final long VIDEO_TAKEOVER_NS = 10_000_000_000L;
 
     private static final InheritableThreadLocal<Lane> HERE = new InheritableThreadLocal<Lane>() {
         @Override
@@ -45,8 +46,9 @@ final class Lane {
     int screenH;
     private boolean controlTaken;
     private LocalSocket controlSocket;
+    private LocalSocket videoSocket;
+    volatile boolean videoEvicted;
     private boolean videoTaken;
-    private volatile LocalSocket videoSocket;
 
     private Lane(String name, Hidden hidden) {
         this.name = name;
@@ -128,42 +130,36 @@ final class Lane {
     }
 
     /**
-     * The lane a video connection belongs to, or null when it has none open. A video the lane already has is the
-     * host's own earlier one, as for control: on a still screen its encoder gives nothing, so it never finds its
-     * socket closed. The newer one takes the lane once the older thread has let go.
+     * The lane a video connection belongs to, or null when no such lane is open. A video connection that already holds
+     * it is the host's own earlier one, as for control, and is ended first: left in place, the newer connection was
+     * dropped here and its host never got a frame (decision D561). Null also when the older one has not let go in time.
      */
     static synchronized Lane claimVideo(boolean hidden, String name, LocalSocket socket) throws InterruptedException {
+        long until = System.nanoTime() + VIDEO_TAKEOVER_NS;
         Lane lane = hidden ? HIDDEN.get(name) : MAIN;
-        if (lane == null) {
-            return null;
-        }
-        if (lane.videoTaken) {
-            LocalSocket older = lane.videoSocket;
-            lane.videoSocket = socket;
-            shut(older);
-            long until = System.nanoTime() + TAKEOVER_NS;
-            while (lane.videoTaken) {
-                long left = until - System.nanoTime();
-                if (left <= 0) {
-                    return null;
-                }
-                Lane.class.wait(Math.min(left / 1_000_000L, 50L) + 1);
+        while (lane != null && lane.videoTaken) {
+            long left = until - System.nanoTime();
+            if (left <= 0) {
+                return null;
             }
+            lane.videoEvicted = true;
+            shut(lane.videoSocket);
+            Lane.class.wait(Math.min(left / 1_000_000L, 50L) + 1);
+            lane = hidden ? HIDDEN.get(name) : MAIN;
         }
-        lane.videoTaken = true;
-        lane.videoSocket = socket;
+        if (lane != null) {
+            lane.videoTaken = true;
+            lane.videoEvicted = false;
+            lane.videoSocket = socket;
+        }
         return lane;
-    }
-
-    /** False once a newer video connection has asked for this lane. */
-    boolean holdsVideo(LocalSocket socket) {
-        return videoSocket == socket;
     }
 
     static synchronized void release(Lane lane, int kind) {
         if (kind == 'C') {
             lane.controlTaken = false;
             lane.controlSocket = null;
+            Lane.class.notifyAll();
             if (lane.hidden != null) {
                 lane.closed = true;
                 HIDDEN.remove(lane.name);
@@ -171,8 +167,9 @@ final class Lane {
             }
         } else {
             lane.videoTaken = false;
+            lane.videoSocket = null;
+            Lane.class.notifyAll();
         }
-        Lane.class.notifyAll();
     }
 
     static synchronized List<Lane> all() {

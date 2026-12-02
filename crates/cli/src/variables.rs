@@ -77,6 +77,17 @@ pub fn fill(
     }
 }
 
+/// Every `{{name}}` in the strings of `value`.
+pub fn names_in(value: &Value) -> BTreeSet<String> {
+    let mut names = BTreeSet::new();
+    let mut copy = value.clone();
+    walk(&mut copy, &mut |name, _| {
+        names.insert(name.to_string());
+        None
+    });
+    names
+}
+
 type Lookup<'a> = dyn FnMut(&str, Option<&str>) -> Option<String> + 'a;
 
 /// A target is an object with an `id` beside its `text` (decision D244). When that text held an input, the id is
