@@ -6,6 +6,10 @@
 
 static const NSUInteger PUMaxFingers = 5;
 
+// XCTest has the finger up 9 ms after the call plus the path's own length plus up to 25 ms, and finishes about
+// 205 ms after that (iPhone 17 Simulator, iOS 26.5, docs/spikes/ios-runner-dispatch.md).
+static const NSTimeInterval PULiftMargin = 0.04;
+
 static BOOL PUSpinUntil(BOOL (^done)(void), NSTimeInterval timeout)
 {
     NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:timeout];
@@ -116,7 +120,47 @@ static XCPointerEventPath *PUPath(id pointer, long long orientation, double *end
     return path;
 }
 
-BOOL PUGesture(NSArray *pointers, NSError **error)
+@interface PUEvent : NSObject
+@property (atomic) BOOL finished;
+@property (atomic, nullable) NSError *failure;
+@property (nonatomic) NSDate *deadline;
+@end
+
+@implementation PUEvent
+@end
+
+static PUEvent *PUStart(XCSynthesizedEventRecord *record, NSTimeInterval timeout)
+{
+    PUEvent *event = [[PUEvent alloc] init];
+    event.deadline = [NSDate dateWithTimeIntervalSinceNow:timeout];
+    [XCUIDevice.sharedDevice.eventSynthesizer synthesizeEvent:record completion:^(BOOL success, NSError *synthError) {
+        event.failure = success ? nil : (synthError ?: PUError(PURunnerErrorFailed, @"event synthesis failed"));
+        event.finished = YES;
+    }];
+    return event;
+}
+
+static BOOL PUFinish(PUEvent *event, NSError **error)
+{
+    if (!PUSpinUntil(^BOOL { return event.finished; }, event.deadline.timeIntervalSinceNow)) {
+        if (error) *error = PUError(PURunnerErrorFailed, @"event synthesis did not complete");
+        return NO;
+    }
+    if (event.failure && error) *error = event.failure;
+    return event.failure == nil;
+}
+
+static PUEvent *PUUnfinished;
+
+BOOL PUDrain(NSError **error)
+{
+    PUEvent *event = PUUnfinished;
+    if (!event) return YES;
+    PUUnfinished = nil;
+    return PUFinish(event, error);
+}
+
+BOOL PUGesture(NSArray *pointers, BOOL early, NSError **error)
 {
     if (![pointers isKindOfClass:NSArray.class] || pointers.count == 0 || pointers.count > PUMaxFingers) {
         if (error) *error = PUError(PURunnerErrorBadRequest, @"pointers must hold 1 to 5 paths");
@@ -133,21 +177,15 @@ BOOL PUGesture(NSArray *pointers, NSError **error)
         if (!path) return NO;
         [record addPointerEventPath:path];
     }
-    return PUSynthesize(record, end + 10, error);
+    PUEvent *event = PUStart(record, end + 10);
+    if (early && !PUSpinUntil(^BOOL { return event.finished; }, end + PULiftMargin)) {
+        PUUnfinished = event;
+        return YES;
+    }
+    return PUFinish(event, error);
 }
 
 BOOL PUSynthesize(XCSynthesizedEventRecord *record, NSTimeInterval timeout, NSError **error)
 {
-    __block BOOL finished = NO;
-    __block NSError *failure = nil;
-    [XCUIDevice.sharedDevice.eventSynthesizer synthesizeEvent:record completion:^(BOOL success, NSError *synthError) {
-        failure = success ? nil : (synthError ?: PUError(PURunnerErrorFailed, @"event synthesis failed"));
-        finished = YES;
-    }];
-    if (!PUSpinUntil(^BOOL { return finished; }, timeout)) {
-        if (error) *error = PUError(PURunnerErrorFailed, @"event synthesis did not complete");
-        return NO;
-    }
-    if (failure && error) *error = failure;
-    return failure == nil;
+    return PUFinish(PUStart(record, timeout), error);
 }

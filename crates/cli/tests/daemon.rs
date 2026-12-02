@@ -1851,6 +1851,52 @@ async fn a_web_radio_seen_to_flip_on_a_polled_device_does_not_wait_again_for_a_f
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_settled_tap_the_device_then_loses_fails_that_call() {
+    for polled in [true, false] {
+        let device = if polled {
+            FakeSource::polled
+        } else {
+            FakeSource::with
+        };
+        let (source, fake) = device(vec![web_radio_tree(false)]);
+        fake.lose_inputs(vec![Error::Transport {
+            detail: "the tap was not delivered".into(),
+        }]);
+        let (d, _home) = daemon(source);
+        ok(&d, "default", "snapshot", json!({})).await;
+        let params = json!({"action": {"kind": "tap", "target": {"text": "Medium"}}});
+        let e = err(&d, "default", "act", params.clone()).await;
+        assert!(e.message.contains("the tap was not delivered"), "{e:?}");
+        ok(&d, "default", "act", params).await;
+    }
+}
+
+/// The change comes 600 ms after the tap, which the device confirms 300 ms after it: inside the 500 ms the first
+/// change is waited for only when they are counted from the confirmation.
+#[tokio::test(start_paused = true)]
+async fn a_polled_device_s_settle_window_starts_once_its_tap_is_confirmed() {
+    let (source, fake) = FakeSource::polled(vec![tree(&["Load"])]);
+    fake.take_to_land(Duration::from_millis(300));
+    let (d, _home) = daemon(source);
+    ok(&d, "default", "snapshot", json!({})).await;
+    let shown = fake.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(600)).await;
+        shown.set_trees(vec![tree(&["Load", "Loaded content"])]);
+        shown.push_frame(big_frame(1));
+    });
+    let r = ok(&d, "default", "act", tap_point(10.0, 10.0)).await;
+    assert_eq!(fake.landings(), 1);
+    assert!(
+        r["observation"]["text"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("Loaded content"),
+        "{r}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_page_that_zooms_in_on_a_field_it_focuses_is_zoomed_back_out_after_typing() {
     let (source, fake) = FakeSource::with(vec![small_web_field_tree("", false)]);
     let (d, _home) = daemon(source);
