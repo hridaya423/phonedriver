@@ -113,6 +113,21 @@ pub struct Shot {
     pub want: (u32, u32),
 }
 
+/// A shot's name becomes a file name, so it holds no path.
+pub fn shot_name(name: &str) -> Result<(), String> {
+    let ok = !name.is_empty()
+        && name.len() <= 40
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
+    if ok {
+        return Ok(());
+    }
+    Err(format!(
+        "`{name}` is not a name for a shot: letters, digits, `-`, `_` and `.`, up to 40"
+    ))
+}
+
 /// Where a `shot` step puts its picture while `store-shots` replays the run.
 pub struct Sink {
     pub dir: PathBuf,
@@ -135,6 +150,7 @@ pub async fn take(
             json!({"summary": format!("shot \"{name}\" passed by: `store-shots` takes it")}),
         );
     };
+    shot_name(&name).map_err(Failure::Local)?;
     let r = client
         .call("screenshot", with(json!({"inline": true, "pixels": true})))
         .await?;
