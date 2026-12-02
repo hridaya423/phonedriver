@@ -242,6 +242,10 @@ fn typed(t: &TextInput) -> Result<Vec<serde_json::Value>> {
 /// field, which cannot be set. Keys can reach an app that comes up while they are sent (decision D625).
 const SIM_SECRET_KEYS: &str = "PHONEDRIVER_SIM_SECRET_KEYS";
 
+/// `0` sends a Simulator's touches through the runner, as a physical iPhone's go, instead of simio's HID (decision
+/// D670).
+const SIM_HID: &str = "PHONEDRIVER_SIM_HID";
+
 /// `1` makes a Simulator read its tree and press its buttons through the runner, which is started with the device,
 /// as before decision D156: one run with it tells whether a change in a Simulator's behaviour comes from simio's reads.
 pub const SIM_RUNNER: &str = "PHONEDRIVER_SIM_RUNNER";
@@ -323,6 +327,8 @@ struct Reads {
     /// Whether simio also presses the home and lock buttons and takes screenshots: true from the start of a Simulator
     /// that did not start its runner with it.
     direct: bool,
+    /// Whether simio sends a Simulator's touches: true unless [`SIM_HID`] is `0`.
+    hid: bool,
     /// How long a read waits for an app that answers with itself alone.
     ready_wait: Duration,
     /// Accessibility being turned on as the Simulator connected, which a read that finds no frame waits for before
@@ -758,6 +764,7 @@ impl IosDevice {
             reads: Reads {
                 simio: AtomicBool::new(simio_reads),
                 direct: simio_reads,
+                hid: std::env::var(SIM_HID).as_deref() != Ok("0"),
                 ready_wait,
                 accessibility: Mutex::new(accessibility),
             },
@@ -848,6 +855,7 @@ impl IosDevice {
     /// the runner, whose held points already go back and forth (`map::for_xctest`).
     async fn play(&self, g: Gesture, rest: bool) -> Result<()> {
         if let (Some(simio), [path]) = (&self.simio, g.fingers.as_slice())
+            && self.reads.hid
             && map::hid_reaches(path, self.screen())
             && !self.banner_covers(path).await
         {

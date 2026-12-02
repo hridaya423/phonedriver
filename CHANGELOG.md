@@ -4,6 +4,7 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 ## Unreleased
 
+- **`PHONEDRIVER_SIM_HID=0` sends a Simulator's touches through the iOS runner** (D670), as a physical iPhone's go.
 - **A deep link that crashes the app says `crashed:`** (D630): `open` was left out of the crash read, so the reply showed the home screen, `bug` named no crash and a replay passed over it.
 - **A long field that kept its old text is erased again** (D627, iPhone and Simulator): replacing a bio that ended in an emoji removed only the emoji and appended the new text.
 - **Ctrl-C stops `location walk`, `routes --fuzz` and `drain`** (D628): they ran on after the client had gone, and the next command waited for them.

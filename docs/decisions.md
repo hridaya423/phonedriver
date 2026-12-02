@@ -7202,3 +7202,13 @@ Under load (4 busy loops on the guest, `nproc` 4, guest load 9 to 12 at the end 
 **Proof.** `--test all aimed_ios::an_address_that_ends_the_app_in_front_says_so_as_a_tap_does`, red then green. Live after: the reply ends `crashed: dev.phonedriver.testbed stopped during this action`, `bug` waits for macOS's report and marks the step, and a replay of its steps prints `· crashed:` on that line.
 
 **Limits.** An address that starts an app which was not in front, and crashes it, is not read: which app took the address is not known on a Simulator.
+
+## D670. `PHONEDRIVER_SIM_HID=0` sends a Simulator's touches through the runner (2026-12-02)
+
+**Why.** The multiplexed runner (D671 on) changes what an iPhone's every touch goes through, and no iPhone is connected. On a Simulator a single finger goes through simio's HID port (D93), also with `PHONEDRIVER_SIM_RUNNER=1`, which moves only the reads, buttons and screenshots to the runner. So nothing could prove a runner gesture through the daemon.
+
+**Choice.** `PHONEDRIVER_SIM_HID=0` where the daemon runs sends every touch of a Simulator through the runner. With `PHONEDRIVER_SIM_RUNNER=1` too, a Simulator is driven as an iPhone is. A call without either does not change.
+
+**Evidence.** `e2e_ios::with_hid_touches_off_a_tap_goes_through_the_runner`: red (the tap started no runner), then green, the testbed logging the tap.
+
+**Rejected.** Making `PHONEDRIVER_SIM_RUNNER=1` move touches too: it says it restores the paths of before D156, and touches went through HID before that.

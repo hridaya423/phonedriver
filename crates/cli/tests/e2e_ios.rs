@@ -456,6 +456,36 @@ fn a_runner_started_with_the_device_is_started_again_after_it_stops() {
     end_runners(&rig.udid);
 }
 
+/// `PHONEDRIVER_SIM_HID=0` drives a Simulator's screen as an iPhone's: through the runner (decision D670).
+#[test]
+#[ignore = "needs PHONEDRIVER_TEST_DEVICE=sim:<udid>"]
+fn with_hid_touches_off_a_tap_goes_through_the_runner() {
+    let rig = Rig::new();
+    rig.tab("taps");
+    rig.cli(&["daemon", "stop"]);
+    end_runners(&rig.udid);
+    let out = rig
+        .command()
+        .env("PHONEDRIVER_SIM_HID", "0")
+        .args(["--json", "snapshot", "--no-settle"])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    assert_eq!(rig.runners(), 0, "reading started a runner");
+    let els = rig.elements();
+    let b17 = find(&els, "button", "B17");
+    assert!(
+        center(b17).1 > 200.0,
+        "a banner check would start the runner"
+    );
+    rig.ok(&["tap", &ref_of(b17)]);
+    let log = testbed::wait_for(&rig.udid, "tap", |e| e["ev"] == "tap");
+    assert!(log.iter().any(|e| e["ev"] == "tap" && e["id"] == "b17"));
+    assert_eq!(rig.runners(), 1, "the tap did not go through the runner");
+    rig.ok(&["daemon", "stop"]);
+    end_runners(&rig.udid);
+}
+
 /// The testbed's rows as `(ref, role, label)`, which are a list's.
 fn rows_of_a_list(elements: &[Value]) -> Vec<(String, String, String)> {
     let rows: Vec<_> = elements
