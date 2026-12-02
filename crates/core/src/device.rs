@@ -659,7 +659,7 @@ pub trait Device: Send + Sync {
         let _ = app;
         Err(Error::Unsupported {
             op: Op::Sight,
-            reason: "this device gives no source lines; on Android, a Flutter or React Native debug build does",
+            reason: "this device gives no source lines; on Android, a Flutter or React Native debug build and an app's layout views do",
         })
     }
     /// System settings as typed reads and writes: the index of what there is, one value, or a write (which answers

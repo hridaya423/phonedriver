@@ -44,7 +44,16 @@ pub fn markdown(d: &Value, extra: &Extras) -> String {
         Some(r) if !r.is_empty() && !r.starts_with("no ") => {
             out.push_str(&fenced("Requests that failed", r));
         }
-        _ => out.push_str("\n## Requests that failed\n\nNone were seen. phonedriver sees the requests of a web view in a debug build and of a page in Chrome on Android.\n"),
+        Some(none) if !none.is_empty() => {
+            let mut rest = none.chars();
+            let first = rest.next().map(char::to_uppercase).into_iter().flatten();
+            out.push_str(&format!(
+                "\n## Requests that failed\n\n{}{}.\n",
+                first.collect::<String>(),
+                rest.as_str()
+            ));
+        }
+        _ => out.push_str("\n## Requests that failed\n\nThey could not be read.\n"),
     }
     if let Some(steps) = &extra.steps {
         out.push_str(&format!(
@@ -95,11 +104,24 @@ mod tests {
             &d,
             &Extras {
                 screen: None,
-                requests: Some("no requests failed".into()),
+                requests: Some("no request failed in this session; requests are seen from a page in Chrome (Android), and from an app launched with `launch <app> --net` (iOS Simulator)".into()),
                 steps: None,
             },
         );
-        assert!(bare.contains("None were seen."), "{bare}");
+        assert!(
+            bare.contains("## Requests that failed\n\nNo request failed in this session; requests are seen from")
+                && bare.contains("`launch <app> --net` (iOS Simulator)"),
+            "{bare}"
+        );
+        let unread = markdown(
+            &d,
+            &Extras {
+                screen: None,
+                requests: None,
+                steps: None,
+            },
+        );
+        assert!(unread.contains("They could not be read."), "{unread}");
         assert!(!bare.contains("Steps file"), "{bare}");
     }
 }

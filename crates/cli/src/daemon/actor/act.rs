@@ -22,6 +22,7 @@ fn a_modal_is_in_front(screen: Option<&Rendered>) -> bool {
 
 /// How long a launch looks for a Simulator app's crash report after the app is gone: 4 looks, 250 ms apart.
 pub(super) const SIMULATOR_CRASH_LOOKS: usize = 4;
+const SPRINGBOARD: &str = "com.apple.springboard";
 pub(super) const SIMULATOR_CRASH_LOOK_EVERY: Duration = Duration::from_millis(250);
 
 /// How long a Simulator takes after its lock screen is gone before its app takes touches.
@@ -299,6 +300,8 @@ impl Actor {
             .and_then(|last| last.header.app.as_ref())
             .map(|app| app.id.clone());
         let began = Instant::now();
+        let sent = std::time::Instant::now();
+        let to_home = matches!(&p.action, Action::Press { key } if key == "home");
         if let Some(on) = &p.on {
             self.on_screen(s, on).await?;
         }
@@ -366,10 +369,20 @@ impl Actor {
                 since: began.elapsed() + CRASH_MARGIN,
                 crashes: true,
             };
-            if let Ok(reply) = self.device()?.logs(&asked).await
-                && let Some(what) = reply.crash
-            {
-                result.crashed = Some(Crashed { app, what });
+            let device = self.device()?;
+            let simulator = device.info().id.starts_with("sim:");
+            let crash = device.logs(&asked).await.ok().and_then(|r| r.crash);
+            let gone = simulator
+                && !to_home
+                && app != SPRINGBOARD
+                && s.last
+                    .as_ref()
+                    .and_then(|last| last.header.app.as_ref())
+                    .is_some_and(|now| now.id == SPRINGBOARD);
+            match crash {
+                Some(what) => result.crashed = Some(Crashed { app, what }),
+                None if gone => self.why.went_home(app, sent),
+                None => {}
             }
             self.lap("crash_log", t);
         }

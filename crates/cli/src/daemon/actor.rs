@@ -77,7 +77,7 @@ const NOTICES_LISTED: u32 = 20;
 const NOTICE_LOOK_BACK: Duration = Duration::from_secs(120);
 const LOG_LINE_CHARS: usize = 400;
 /// Added to an action's own time when its crash log is read, for the action's preparation before the clock started.
-const CRASH_MARGIN: Duration = Duration::from_secs(2);
+pub(super) const CRASH_MARGIN: Duration = Duration::from_secs(2);
 /// The taps in a row after which nothing was drawn, on different elements, that make a Simulator suspect (D246).
 const UNTOUCHED_TAPS: usize = 3;
 const SETTING_LINES_OF_MANY: usize = 4;
