@@ -150,6 +150,14 @@ impl AndroidDevice {
             .or_else(|| self.lane.as_ref().map(|_| 0))
     }
 
+    /// `request`, to be carried out as the lane's profile when it has one.
+    fn for_the_profile(&self, mut request: Value) -> Value {
+        if let Some(p) = self.profile() {
+            request["user"] = json!(p.user);
+        }
+        request
+    }
+
     /// Refuses what reads or changes the main user whatever user is asked for, on a lane that runs as another.
     fn main_user_only(&self, what: &str) -> Result<()> {
         match self.profile() {
@@ -626,11 +634,9 @@ impl Device for AndroidDevice {
     }
 
     async fn open_url(&self, url: &Url, app: Option<&AppId>) -> Result<Option<AppId>> {
+        let request = json!({"op": "open_url", "url": url.0, "package": app.map(|a| a.0.as_str())});
         let reply = self
-            .simple(
-                Op::OpenUrl,
-                json!({"op": "open_url", "url": url.0, "package": app.map(|a| a.0.as_str())}),
-            )
+            .simple(Op::OpenUrl, self.for_the_profile(request))
             .await
             .map_err(map::open_refused)?;
         Ok(reply["package"].as_str().map(|p| AppId(p.to_string())))
@@ -682,12 +688,12 @@ impl Device for AndroidDevice {
     }
 
     async fn launch(&self, app: &AppId, fresh: bool) -> Result<()> {
-        let mut request = json!({"op": "launch", "package": app.0, "fresh": fresh});
+        let request = json!({"op": "launch", "package": app.0, "fresh": fresh});
         let profile = self.profile();
-        if let Some(p) = &profile {
-            request["user"] = json!(p.user);
-        }
-        match (self.simple(Op::Launch, request).await, profile) {
+        match (
+            self.simple(Op::Launch, self.for_the_profile(request)).await,
+            profile,
+        ) {
             (Ok(_), _) => Ok(()),
             (Err(e), Some(p)) => {
                 package_name(app)?;
