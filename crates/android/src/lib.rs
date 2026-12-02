@@ -10,6 +10,7 @@ mod demo;
 pub mod device;
 mod devtools;
 mod drain;
+mod env;
 mod flutter;
 mod logs;
 pub mod map;

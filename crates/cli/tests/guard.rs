@@ -1277,6 +1277,95 @@ async fn an_approval_covers_only_the_button_and_details_the_human_was_shown() {
     assert_eq!(rig.gestures(), 1);
 }
 
+fn shop(package: &str, rows: [&str; 2]) -> phonedriver_core::raw::RawTree {
+    let row = |text: &str, top: i32| {
+        format!(
+            r#"{{"p":1,"w":1,"cls":"android.widget.Button","text":"{text}","b":[0,{top},360,{}],"f":"vVe","a":["tap"]}}"#,
+            top + 50
+        )
+    };
+    let json = format!(
+        r#"{{"windows":[{{"id":1,"type":"application","package":"{package}","bounds":[0,0,360,800]}}],"nodes":[
+        {{"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"}},
+        {{"p":0,"w":1,"cls":"androidx.recyclerview.widget.RecyclerView","b":[0,100,360,700],"f":"vVeS","a":["scroll_down"]}},
+        {},{}]}}"#,
+        row(rows[0], 100),
+        row(rows[1], 150)
+    );
+    phonedriver_core::raw::RawTree::from_android_json(
+        &json,
+        phonedriver_core::geometry::Scale { density: 1.0 },
+    )
+    .unwrap()
+}
+
+/// Decision D560: an approval names the app the human saw the question about, and nothing is sent in another: not
+/// a tap on a button that reads the same there, not a tap on the approved point, not a drag looking for the target.
+#[tokio::test]
+async fn an_approval_given_in_one_app_sends_nothing_in_another() {
+    let rows = ["Total $34.10", PLACE_ORDER];
+    let point = json!({"kind": "tap", "target": {"point": {"x": 180.0, "y": 175.0}}});
+    for (action, then) in [
+        (tap("Place order"), rows),
+        (tap("Place order"), ["Wi-Fi", "Bluetooth"]),
+        (point, ["Wi-Fi", "Bluetooth"]),
+    ] {
+        let rig = rig_showing(shop("com.example.shop", rows)).await;
+        let shown = refused(rig.act(action.clone(), None).await);
+        rig.fake.set_tree(shop("com.example.other", then));
+        let mut c = Client::connect_to(&rig.socket, "guard-test").await.unwrap();
+        let r = c
+            .call(
+                "act",
+                json!({"action": action, "approval": "once", "approved":
+                    {"label": shown["label"], "details": shown["details"], "app": shown["app"]}}),
+            )
+            .await;
+        let said = format!("{r:?}");
+        assert!(r.is_err(), "{action} {then:?}: {said}");
+        assert!(
+            said.contains("com.example.shop") && said.contains("com.example.other is in front"),
+            "{said}"
+        );
+        assert_eq!(rig.gestures(), 0, "{action} {then:?}");
+    }
+}
+
+async fn an_allow_that_comes_after_the_app_changed_sends_nothing(v: ProtocolVersion) {
+    let m = mcp_thinking(
+        accept("allow"),
+        v,
+        vec![],
+        std::time::Duration::from_millis(1200),
+    )
+    .await;
+    let switch = async {
+        while m.asked.lock().unwrap().is_empty() {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        m.rig
+            .fake
+            .set_tree(shop("com.example.other", ["Wi-Fi", "Bluetooth"]));
+    };
+    let (r, ()) = tokio::join!(m.tap(json!({"target": "Place order"})), switch);
+    assert!(
+        text(&r).contains("com.example.other is in front"),
+        "{}",
+        text(&r)
+    );
+    assert_eq!(m.rig.gestures(), 0);
+}
+
+#[tokio::test]
+async fn an_allow_after_the_app_changed_sends_nothing_on_the_open_connection() {
+    an_allow_that_comes_after_the_app_changed_sends_nothing(ProtocolVersion::V_2025_11_25).await;
+}
+
+#[tokio::test]
+async fn an_allow_after_the_app_changed_sends_nothing_on_the_retry_protocol() {
+    an_allow_that_comes_after_the_app_changed_sends_nothing(ProtocolVersion::V_2026_07_28).await;
+}
+
 #[tokio::test]
 async fn an_ordinary_swipe_or_scroll_reads_the_screen_no_more_than_with_the_guard_off() {
     let rig = rig().await;

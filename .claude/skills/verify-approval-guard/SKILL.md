@@ -47,6 +47,8 @@ Support code: `crates/cli/tests/support/guard_rig.rs` (screens `checkout()` and 
 
 2026-11-30, D291: `actor.rs`'s signal branch, while teaching, reads queued touches before marking the screen changed. Teaching sends no input to the device and holds no approval, so what is held and what an answer covers are unchanged. The whole run on the Mac mini includes `guard::` and `guard_property::`. The sync commit is not moved.
 
+2026-12-02, #21 (D546): `actor.rs` changed in one match arm (`moved_beyond`); what is held and what an answer covers are unchanged. `guard_property::` 16 passed and break B1 failed 12 of 16 as it should on the Mac mini. The sync commit is not moved.
+
 When you finish a change, run:
 
 ```
@@ -99,6 +101,8 @@ Before a commit that touches the covered files, run at least one break whose are
 2026-11-29, `live2` (D172): a person on the live page can take a phone over and tap it through the daemon's `person` method, which never goes through `act_now`, so the guard does not ask (a person's tap is the human's word). The promise holds because the agent cannot reach that path: the daemon refuses `takeover`, `person` and `approval_answer` from a connection that greeted as `mcp`, `person` from any session but the one that took the device over, and no MCP tool or CLI verb sends them. The property does not generate takeovers (no tool can); `--test guard an_agent_cannot_take_the_phone_over_and_a_persons_own_tap_on_pay_is_not_asked_about` does: the three methods from an MCP connection and a touch from a connection that took nothing over are refused, the fake device logs no gesture, and the page's own tap on Pay is one gesture. Break run on win-pc: the MCP refusal removed failed it (`takeover from an agent's connection: Ok(...)`). `mcp.rs` and `guard.rs` did not change; the sync commit is not moved.
 
 2026-11-29, D255 (resume through the guard): `devices` with `resume: true` is a `Touch` and goes through `guarded` on both protocols; the daemon answers an `mcp` connection's `resume` with -32019, category `resume`, and lets it go on only with `autonomous` or an answer whose `approved` names this stop. The prompt for it offers `Allow` only (`schema` reads the prompt), and the no-answer, decline and page-decline texts say `the agent stays stopped` instead of `nothing was tapped` (`undone`). The property does not generate resumes; `--test all guard::a_resume_* guard::no_answer_to_a_resume_*` (both protocols) and `stop::an_agent_resumes_only_with_the_persons_word_and_the_reply_says_whose_it_was` do. Breaks on win-pc: an approval with any label resumes failed the stop test; `decision` taking a cancel for Allow failed 12 `guard_property` tests and both no-answer tests. `--test all -- stop:: guard::` 93 passed. The sync commit is not moved.
+
+2026-12-02, D560: `approved` carries the app the question named, and `Actor::act` refuses before any touch or scroll when another app is in front (`actor/approval.rs`: `still_in_the_approved_app`). The property's screens stay in one app, so it does not generate this; `--test all guard::an_approval_given_in_one_app_sends_nothing_in_another` and `guard::an_allow_after_the_app_changed_*` (both protocols) do, and fail without it. On the Mac mini: 296 passed over the guard, expect, set, teach, stop, files, replay, scenes, expose and live tests, 94 for `guard::` through the farm, and break B9 failed two `guard_property` tests as it should. The sync commit is not moved.
 
 ## Findings, fixed
 

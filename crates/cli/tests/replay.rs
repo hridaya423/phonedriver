@@ -20,7 +20,7 @@ struct One(Arc<FakeDevice>);
 impl DeviceSource for One {
     async fn list(&self) -> Result<Vec<Listed>, Error> {
         Ok(vec![Listed {
-            id: "fake:1".into(),
+            id: self.0.info().id.clone(),
             model: "Fake".into(),
             os: None,
             tier: "fake".into(),
@@ -2210,6 +2210,363 @@ async fn a_saved_tap_that_only_drew_its_press_replays_either_way_and_one_that_ch
     let (replayed, said) = run(&home, &socket, &["replay", changed]).await;
     if replayed || !said.contains("it changed nothing this time") {
         wrong.push(format!("an element change that did not come: {said}"));
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// A Simulator's app that was just restarted can drop the first touch: nothing is drawn and the tree is as it was. A
+/// replayed tap whose saved step changed the screen is sent once more then; a second tap that also changes nothing
+/// still stops the replay, and a device that is not a Simulator is not tapped twice (D531).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_replayed_tap_a_simulator_dropped_is_sent_once_more_and_only_once() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let mut wrong = Vec::new();
+    for (id, drops, passes) in [
+        ("sim:0EF08F28", 1, true),
+        ("sim:0EF08F28", 2, false),
+        ("emu:1", 1, false),
+    ] {
+        let fake = Arc::new(FakeDevice::new(vec![tree(&["One", "Two"])]).with_id(id));
+        let dropped = Arc::new(AtomicUsize::new(0));
+        fake.on_gesture({
+            let dropped = dropped.clone();
+            move |_| {
+                if dropped.load(Ordering::SeqCst) > 0 {
+                    dropped.fetch_sub(1, Ordering::SeqCst);
+                    return None;
+                }
+                Some(vec![tree(&["One", "Two", "Three"])])
+            }
+        });
+        let (home, socket) = served(fake.clone()).await;
+        let steps = home.path().join("tap.steps");
+        let steps = steps.to_str().unwrap();
+        run(&home, &socket, &["snapshot"]).await;
+        run(&home, &socket, &["tap", "One"]).await;
+        let (saved, said) = run(&home, &socket, &["save", steps]).await;
+        assert!(saved, "{said}");
+        assert!(
+            std::fs::read_to_string(steps)
+                .unwrap()
+                .contains(r#""changed":true"#)
+        );
+        fake.set_tree(tree(&["One", "Two"]));
+        run(&home, &socket, &["snapshot"]).await;
+        let before = fake
+            .calls()
+            .iter()
+            .filter(|c| matches!(c, phonedriver_core::testing::Call::Gesture(_)))
+            .count();
+        dropped.store(drops, Ordering::SeqCst);
+        let (replayed, said) = run(&home, &socket, &["replay", steps]).await;
+        let taps = fake
+            .calls()
+            .iter()
+            .filter(|c| matches!(c, phonedriver_core::testing::Call::Gesture(_)))
+            .count()
+            - before;
+        if replayed != passes {
+            wrong.push(format!(
+                "{id}, {drops} dropped: replayed {replayed}: {said}"
+            ));
+        }
+        let wanted = if id.starts_with("sim:") {
+            2.min(drops + 1)
+        } else {
+            1
+        };
+        if taps != wanted {
+            wrong.push(format!(
+                "{id}, {drops} dropped: {taps} taps, wanted {wanted}"
+            ));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// A socket in front of the daemon's that shows each request to `before` ahead of the daemon, so a test changes the
+/// device between a reply and the request after it however slow the machine is.
+async fn watched(
+    home: &tempfile::TempDir,
+    daemon: &std::path::Path,
+    before: impl Fn(&Value) + Send + Sync + 'static,
+) -> PathBuf {
+    use interprocess::local_socket::traits::tokio::Listener as _;
+    use phonedriver::daemon::socket;
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    let front = if cfg!(windows) {
+        PathBuf::from(format!(
+            r"\\.\pipe\phonedriver-test-{}-{}-watched",
+            std::process::id(),
+            home.path().file_name().unwrap().to_string_lossy()
+        ))
+    } else {
+        home.path().join("run").join("w.sock")
+    };
+    let listener = socket::listen(&front).await.unwrap();
+    let (daemon, before) = (daemon.to_path_buf(), Arc::new(before));
+    tokio::spawn(async move {
+        while let Ok(client) = listener.accept().await {
+            let (daemon, before) = (daemon.clone(), before.clone());
+            tokio::spawn(async move {
+                let behind = socket::connect(&daemon).await.unwrap();
+                let (asked, mut answer) = tokio::io::split(client);
+                let (mut said, mut ask) = tokio::io::split(behind);
+                let forward = async {
+                    let mut lines = BufReader::new(asked).lines();
+                    while let Ok(Some(line)) = lines.next_line().await {
+                        if let Ok(request) = serde_json::from_str(&line) {
+                            before(&request);
+                        }
+                        if ask.write_all(format!("{line}\n").as_bytes()).await.is_err() {
+                            break;
+                        }
+                    }
+                };
+                tokio::select! {
+                    () = forward => {}
+                    _ = tokio::io::copy(&mut said, &mut answer) => {}
+                }
+            });
+        }
+    });
+    front
+}
+
+/// Replays a saved tap that opened a third row on a `sim:` device whose first touch draws nothing, and says how many
+/// taps arrived and what the replay said. `after` runs before the first read the replay makes to see whether a
+/// Simulator that drew nothing answers again: a read that does not wait for the screen to settle, which only that
+/// check sends.
+async fn replayed_after_a_silent_first_touch(
+    after: impl FnOnce(Arc<FakeDevice>) + Send + 'static,
+) -> (bool, usize, String) {
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    let fake = Arc::new(FakeDevice::new(vec![tree(&["One", "Two"])]).with_id("sim:0EF08F28"));
+    let taps = Arc::new(AtomicUsize::new(0));
+    let silent = Arc::new(AtomicBool::new(false));
+    fake.on_gesture({
+        let (taps, silent) = (taps.clone(), silent.clone());
+        move |_| {
+            if silent.load(Ordering::SeqCst) && taps.fetch_add(1, Ordering::SeqCst) == 0 {
+                return None;
+            }
+            Some(vec![tree(&["One", "Two", "Three"])])
+        }
+    });
+    let (home, socket) = served(fake.clone()).await;
+    let steps = home.path().join("tap.steps");
+    let steps = steps.to_str().unwrap();
+    run(&home, &socket, &["snapshot"]).await;
+    run(&home, &socket, &["tap", "One"]).await;
+    let (saved, said) = run(&home, &socket, &["save", steps]).await;
+    assert!(saved, "{said}");
+    fake.set_tree(tree(&["One", "Two"]));
+    run(&home, &socket, &["snapshot"]).await;
+    silent.store(true, Ordering::SeqCst);
+    let after = std::sync::Mutex::new(Some(after));
+    let front = watched(&home, &socket, {
+        let (fake, taps) = (fake.clone(), taps.clone());
+        move |request| {
+            if taps.load(Ordering::SeqCst) > 0
+                && request["method"] == "snapshot"
+                && request["params"]["no_settle"] == true
+                && let Some(after) = after.lock().unwrap().take()
+            {
+                after(fake.clone());
+            }
+        }
+    })
+    .await;
+    let (replayed, said) = run(&home, &front, &["replay", steps]).await;
+    (replayed, taps.load(Ordering::SeqCst), said)
+}
+
+/// A touch the Simulator queued while it stalled lands when it answers again: the replay waits for prompt answers,
+/// sees the screen change, and does not tap a second time (D531).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_replayed_tap_that_landed_late_is_not_tapped_again() {
+    let (replayed, taps, said) = replayed_after_a_silent_first_touch(|fake| {
+        fake.set_tree(tree(&["One", "Two", "Three"]));
+    })
+    .await;
+    assert!(replayed, "{said}");
+    assert_eq!(taps, 1, "{said}");
+    assert!(said.contains("landed late"), "{said}");
+}
+
+/// A stall that outlasts ten seconds stops the run without a second tap, and the failure says the Simulator stopped
+/// answering (D531).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_replayed_tap_is_not_repeated_while_the_simulator_stays_slow() {
+    let (replayed, taps, said) = replayed_after_a_silent_first_touch(|fake| {
+        fake.stall_trees(std::time::Duration::from_millis(1300));
+    })
+    .await;
+    assert!(!replayed, "{said}");
+    assert_eq!(taps, 1, "{said}");
+    assert!(said.contains("stopped answering"), "{said}");
+}
+
+/// Ctrl-C, a closed terminal or a kill of `replay` ends its connection with the run's environment still pinned and
+/// the same daemon alive, which the next daemon's recovery never sees: the daemon puts the pin back itself when the
+/// connection that made it goes (D533). A pin a person made with `env set` stays.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_replay_that_is_killed_mid_run_leaves_nothing_pinned_and_a_persons_pin_stays() {
+    let fake = Arc::new(FakeDevice::new(vec![tree(&["One"])]).lacking(Capabilities::FRAMES));
+    fake.with_env(&[("locale", Some("en-US")), ("theme", Some("light"))]);
+    let (home, socket) = served(fake.clone()).await;
+    let steps = home.path().join("slow.steps");
+    std::fs::write(
+        &steps,
+        r#"{"method":"wait","params":{"condition":{"appears":{"role":null,"text":"Never"}},"timeout_ms":30000},"summary":"w"}
+"#,
+    )
+    .unwrap();
+    std::fs::write(home.path().join("slow.env"), "locale=de-DE\n").unwrap();
+    let locale = |fake: &FakeDevice| fake.env_values().unwrap()["locale"].clone();
+    let mut replay = std::process::Command::new(assert_cmd::cargo::cargo_bin("phonedriver"))
+        .env("PHONEDRIVER_HOME", home.path())
+        .env("PHONEDRIVER_SOCKET", &socket)
+        .env_remove("PHONEDRIVER_SESSION")
+        .env_remove("PHONEDRIVER_DEVICE")
+        .args(["replay", steps.to_str().unwrap()])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let began = std::time::Instant::now();
+    while locale(&fake).as_deref() != Some("de-DE") {
+        assert!(began.elapsed().as_secs() < 20, "the run never pinned");
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    replay.kill().unwrap();
+    replay.wait().unwrap();
+    let killed = std::time::Instant::now();
+    while locale(&fake).as_deref() != Some("en-US") {
+        assert!(
+            killed.elapsed().as_secs() < 40,
+            "the pin the killed replay made is still there"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    let (ok, said) = run(&home, &socket, &["env", "set", "theme=dark"]).await;
+    assert!(ok, "{said}");
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    assert_eq!(
+        fake.env_values().unwrap()["theme"].as_deref(),
+        Some("dark"),
+        "a person's pin outlives the command that made it"
+    );
+}
+
+/// `matrix` and `store-shots` are what a CI job runs: a run that failed makes them exit 1 with the report as the
+/// answer, and what cannot run at all is refused before any run (D534).
+#[tokio::test(flavor = "multi_thread")]
+async fn matrix_and_store_shots_fail_when_a_run_fails_and_refuse_what_cannot_run() {
+    let mut wrong = Vec::new();
+    let fake = Arc::new(FakeDevice::new(vec![tree(&["One"])]).lacking(Capabilities::FRAMES));
+    fake.with_env(&[("locale", Some("en-US")), ("theme", Some("light"))]);
+    fake.with_demo(&[("global/sysui_demo_allowed", Some("0"))]);
+    let (home, socket) = served(fake.clone()).await;
+    let step = |text: &str| {
+        format!(
+            r#"{{"method":"wait","params":{{"condition":{{"appears":{{"role":null,"text":"{text}"}}}},"timeout_ms":300}},"summary":"w"}}"#
+        )
+    };
+    let shot = r#"{"method":"shot","params":{"name":"home"}}"#;
+    for (name, lines) in [
+        ("good", vec![step("One")]),
+        ("bad", vec![step("Never"), shot.to_string()]),
+    ] {
+        std::fs::write(
+            home.path().join(format!("{name}.steps")),
+            lines.join("\n") + "\n",
+        )
+        .unwrap();
+    }
+    let path = |n: &str| home.path().join(n).to_str().unwrap().to_string();
+    let (good, bad, out) = (path("good.steps"), path("bad.steps"), path("out"));
+    let cases: [(&[&str], bool, &str, &str); 7] = [
+        (
+            &["matrix", &good, "--theme", "light,dark", "--out", &out],
+            true,
+            "2 passed, 0 failed",
+            "error",
+        ),
+        (
+            &["matrix", &bad, "--theme", "light,dark", "--out", &out],
+            false,
+            "0 passed, 2 failed",
+            "error: matrix",
+        ),
+        (
+            &[
+                "matrix",
+                &path("absent.steps"),
+                "--theme",
+                "dark",
+                "--out",
+                &out,
+            ],
+            false,
+            "cannot read",
+            "passed",
+        ),
+        (
+            &["matrix", &good, "--out", &out],
+            false,
+            "at least one list",
+            "passed",
+        ),
+        (
+            &["store-shots", &bad, "--sizes", "iphone-6.3", "--out", &out],
+            false,
+            "0 pictures",
+            "error: store-shots",
+        ),
+        (
+            &["store-shots", &good, "--sizes", "iphone-6.3", "--out", &out],
+            false,
+            "no `shot` step",
+            "pictures",
+        ),
+        (
+            &[
+                "store-shots",
+                &bad,
+                "--sizes",
+                "iphone-6.3",
+                "--locales",
+                "en-US,no!",
+                "--out",
+                &out,
+            ],
+            false,
+            "locale=no!",
+            "pictures",
+        ),
+    ];
+    for (args, passes, says, never) in cases {
+        let (ok, said) = run(&home, &socket, args).await;
+        if ok != passes || !said.contains(says) || said.contains(never) {
+            wrong.push(format!("{args:?}: success {ok}: {said}"));
+        }
+    }
+    let phone = Arc::new(
+        FakeDevice::new(vec![tree(&["One"])])
+            .lacking(Capabilities::FRAMES)
+            .with_id("android:R58M"),
+    );
+    let (home, socket) = served(phone).await;
+    let (ok, said) = run(
+        &home,
+        &socket,
+        &["matrix", &good, "--theme", "dark", "--out", &path("out2")],
+    )
+    .await;
+    if ok || !said.contains("could not be pinned") || said.contains("nothing pinned") {
+        wrong.push(format!("a phone: success {ok}: {said}"));
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }

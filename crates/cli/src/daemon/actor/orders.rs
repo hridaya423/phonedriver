@@ -11,7 +11,7 @@ pub(super) struct Standing {
     pub next: Option<Target>,
     pub baseline: Option<Rendered>,
     pub approval: Option<Approval>,
-    pub approved: Option<Approved>,
+    pub approved: Option<Box<Approved>>,
     pub ask: Vec<Category>,
     pub timeout_ms: Option<u64>,
 }

@@ -38,6 +38,13 @@ const CELL: usize = 8;
 /// cell average was 2.6, and the smallest in a cell that had changed on the screen was 9.3.
 const CHANGED: f32 = 4.0;
 
+/// Text is read in a changed region only when some cell of it changed by more than this on average. Where the same
+/// letters are drawn a little heavier or lighter (the video encoder sharpens a still picture in steps) many cells
+/// pass `CHANGED` and none passes this: in the pair from GitHub's Linux runner (2026-12-01, run 46766071529) 153 cells
+/// changed, the largest by 22.2, and Tesseract read `b5` as `bS` in one of the two. Another character put in the same
+/// place changed a cell by 43 to 58.
+const HEAVY: f32 = 30.0;
+
 /// Changed cells this close together, counted in cells, are one region.
 const NEAR: usize = 3;
 
@@ -140,6 +147,36 @@ pub fn regions(before: &Picture, after: &Picture) -> (Vec<Rect>, f32) {
             .unwrap_or(std::cmp::Ordering::Equal)
     });
     (found, area as f32 / (before.width * before.height) as f32)
+}
+
+/// The regions in which some cell changed by more than `HEAVY` on average: where another character can have been drawn.
+pub fn heavy(before: &Picture, after: &Picture, regions: &[Rect]) -> Vec<Rect> {
+    let mean = |col: usize, row: usize| {
+        let (x1, y1) = (
+            ((col + 1) * CELL).min(before.width),
+            ((row + 1) * CELL).min(before.height),
+        );
+        let mut sum = 0u32;
+        for y in row * CELL..y1 {
+            for x in col * CELL..x1 {
+                let at = y * before.width + x;
+                sum += u32::from(before.luma[at].abs_diff(after.luma[at]));
+            }
+        }
+        sum as f32 / ((x1 - col * CELL) * (y1 - row * CELL)) as f32
+    };
+    regions
+        .iter()
+        .copied()
+        .filter(|r| {
+            let (c0, r0) = (r.x as usize / CELL, r.y as usize / CELL);
+            let (c1, r1) = (
+                ((r.x + r.w) as usize).div_ceil(CELL),
+                ((r.y + r.h) as usize).div_ceil(CELL),
+            );
+            (r0..r1).any(|row| (c0..c1).any(|col| mean(col, row) > HEAVY))
+        })
+        .collect()
 }
 
 fn overlap(a: Rect, b: Rect) -> f32 {
@@ -306,7 +343,7 @@ pub fn compare(before_png: &[u8], after_png: &[u8], top: f32) -> Result<Report, 
     let read = |png: &[u8]| -> Result<Vec<TextBox>, Error> { crate::ocr::recognize(png, screen) };
     match (read(before_png), read(after_png)) {
         (Ok(b), Ok(a)) => {
-            report.text = text_changes(&b, &a, &report.regions);
+            report.text = text_changes(&b, &a, &heavy(&before, &after, &report.regions));
             report = below(without_clock(report, screen.h), top);
         }
         (Err(e), _) | (_, Err(e)) => report.unread = Some(e.to_string()),
@@ -494,6 +531,27 @@ mod tests {
                     at: rect(100.0, 240.0, 60.0, 16.0)
                 },
             ]
+        );
+    }
+
+    #[test]
+    fn a_region_is_read_for_text_only_where_a_cell_changed_heavily() {
+        let before = flat(160, 320, 220);
+        let lighter = painted(before.clone(), 16, 32, 48, 16, 200);
+        let weighed = painted(
+            painted(before.clone(), 16, 32, 48, 16, 205),
+            100,
+            200,
+            16,
+            16,
+            20,
+        );
+        let regions = |after: &Picture| regions(&before, after).0;
+        assert_eq!(regions(&lighter).len(), 1);
+        assert_eq!(heavy(&before, &lighter, &regions(&lighter)), vec![]);
+        assert_eq!(
+            heavy(&before, &weighed, &regions(&weighed)),
+            vec![rect(96.0, 200.0, 24.0, 16.0)]
         );
     }
 

@@ -3,6 +3,37 @@
 use super::*;
 
 impl Actor {
+    /// An approval names the app its question was about (decision D560). With another app in front nothing is sent:
+    /// not a tap on a button that reads the same there, and not a drag looking for the one that was approved.
+    pub(super) async fn still_in_the_approved_app(
+        &mut self,
+        s: &mut Session,
+        p: &ActParams,
+    ) -> Result<(), Error> {
+        let Some(Approved {
+            label,
+            app: Some(asked),
+            ..
+        }) = p
+            .approved
+            .as_deref()
+            .filter(|_| matches!(p.approval, Some(Approval::Once | Approval::Session)))
+        else {
+            return Ok(());
+        };
+        match self.fresh(s).await?.header.app {
+            Some(front) if front.id != *asked && front.name.as_ref() != Some(asked) => {
+                Err(Error::Refused {
+                    detail: format!(
+                        "the person approved \"{label}\" in {asked}, and {} is in front now; nothing was sent",
+                        front.name.unwrap_or(front.id)
+                    ),
+                })
+            }
+            _ => Ok(()),
+        }
+    }
+
     /// A tap on a button that spends money or cannot be undone needs the human's word (decision D27). A point is
     /// matched to the element under it on a fresh read; an element that takes no touch of its own counts as the row
     /// it sits in.
