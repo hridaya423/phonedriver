@@ -7396,4 +7396,4 @@ Hosts below are named `winbox` (a Windows PC with Android emulators) and `minibo
 
 **Tests.** Red then green on record: the two `--test all sight::` Android tests, `core::sight` id-in-two-layouts, `what_bug_writes_names_no_device_id`. No red run is kept for the `layouts` parser tests, the first `bug` test or `core::fix`.
 
-**Whole run.** @@WHOLE@@
+**Whole run.** On the tree merged with v0.2.0 03cbc789. win-pc: `cargo test --locked --no-fail-fast -p phonedriver -p phonedriver-core -p phonedriver-android -p phonedriver-video`: `passed 2069 failed 0 ignored 98` in 13 suites; `cargo clippy --locked --workspace --all-targets -- -D warnings` clean. Mac mini: the same clippy clean; no whole run there (no iOS or macOS-only code changed). `cargo fmt --all --check` clean. An earlier whole run before that merge had one failure, a wrong assertion in a new `native` test, fixed. The first live counts above were taken before the merge.
