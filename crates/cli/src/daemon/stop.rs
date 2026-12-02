@@ -400,6 +400,9 @@ impl Device for Stoppable {
     async fn foreground(&self) -> Result<Option<AppId>> {
         self.inner.foreground().await
     }
+    async fn home_app(&self) -> Result<Option<AppId>> {
+        self.inner.home_app().await
+    }
     async fn running(&self, app: &AppId) -> Result<Option<bool>> {
         self.inner.running(app).await
     }

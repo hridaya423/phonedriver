@@ -506,6 +506,10 @@ pub trait Device: Send + Sync {
     /// Brings `app` to the front. With `fresh` it opens on its first screen, whatever screens its task still holds.
     async fn launch(&self, app: &AppId, fresh: bool) -> Result<()>;
     async fn foreground(&self) -> Result<Option<AppId>>;
+    /// The app the system's Home goes to, so a reply can name it the home screen; `None` where the device does not say.
+    async fn home_app(&self) -> Result<Option<AppId>> {
+        Ok(None)
+    }
     /// Whether this device hears of an app's requests only from a launch made for them (decision D420).
     fn watches_launches(&self) -> bool {
         false

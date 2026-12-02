@@ -1077,7 +1077,8 @@ impl Actor {
         let kept = self.apps.clone();
         let for_names = device.clone();
         tokio::spawn(async move {
-            if let Ok(apps) = for_names.apps().await {
+            let (apps, home) = tokio::join!(for_names.apps(), for_names.home_app());
+            if let Ok(apps) = apps {
                 let mut map = names.lock().unwrap_or_else(|e| e.into_inner());
                 for a in &apps {
                     map.insert(a.id.0.clone(), a.name.clone());
@@ -1085,6 +1086,10 @@ impl Actor {
                 kept.lock()
                     .unwrap_or_else(|e| e.into_inner())
                     .get_or_insert(apps);
+            }
+            if let Ok(Some(home)) = home {
+                let mut map = names.lock().unwrap_or_else(|e| e.into_inner());
+                map.insert(home.0, "the home screen".into());
             }
         });
         self.recent = Some((self.now(), Input::WindowChanged));

@@ -6489,3 +6489,15 @@ See D477.
 Under load (4 busy loops on the guest, `nproc` 4, guest load 9 to 12 at the end of each block, emulator-5570), blocks of 10 replays of a run of three steps (`assert-testbed.steps` of the CI work without its asserts), each with `--screens`, one binary a block in turn: before D515, 7 and 9 of 10, every failure `lane the phone's own screen of this device is already open from this daemon` (the failure of the CI run, reproduced); with D515, 2, 0 and 3 of 10, every failure `timed out after 2000 ms waiting for the first video frame`, and once one had failed every replay after it in that block failed too; with D561, 10 and 10 of 10.
 
 **Limits.** A video thread that stays stuck outside the encoder loop for 10 s still costs the newer connection its picture.
+
+## D562. A connection without a picture says so, and the launcher is the home screen (2026-12-02)
+
+**Question.** `AndroidDevice::connect` waited 2 s for the first video frame and reported success either way, so a reconnect whose video the agent had dropped looked fine until a screenshot (D561). And the app the system's Home goes to was named by its package: `com.google.android.apps.nexuslauncher is in front now`.
+
+**What draws nothing (API 37 emulator, 2026-12-02).** A lit screen of the phone's own gave its first frame within 2.1 s of the call to connect, a hidden display on a lit phone within 3.1 s. With the screen off, neither the phone's own screen nor a hidden display gave one in 20 s.
+
+**Choice.** A stream that closes before its first picture fails the connect: `connection error: the screen stream of <id> did not start: it closed before a picture came`. A lit screen of the phone's own whose stream stays quiet is waited for 10 s in all, then fails with `no picture came in 10 s with the screen on`. A screen that is off and a hidden display are taken after 2 s without one, since the connection is what wakes the screen or launches into the display; the first screenshot there says `waiting for the first picture of the screen stream, which has not started`, and with the screen off why. The agent's own video lines go to the daemon's log. The one caller outside tests is the daemon's `connect_on`.
+
+The home screen's package comes from the resolver of the HOME intent (`cmd package resolve-activity`), read once per connection beside the app list, and every reply that names an app by it says `the home screen`. The platform's chooser, which answers when several launchers are installed and none is the default, is no home. A launcher changed while connected keeps the old name until the next connection.
+
+**Limits.** A stream that stops after its first picture is the barrier's to find (D142), not this check's. A phone whose screen can be mirrored only after more than 10 s can no longer be connected at all, where before its element list and taps worked without screenshots.

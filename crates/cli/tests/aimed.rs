@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use phonedriver::daemon::rpc::RpcError;
 use phonedriver::daemon::{Config, Daemon};
-use phonedriver_core::device::DeviceEvent;
+use phonedriver_core::device::{AppId, DeviceEvent};
 use phonedriver_core::error::Error;
 use phonedriver_core::geometry::Scale;
 use phonedriver_core::raw::RawTree;
@@ -144,6 +144,28 @@ async fn a_search_that_finds_another_app_in_front_sends_no_more_drags_and_says_s
         "{e:?}"
     );
     assert_eq!(fake.scrolls(), 2, "{:?}", fake.calls());
+}
+
+/// D562: the launcher the device reports as its home was named by its package.
+#[tokio::test(start_paused = true)]
+async fn the_app_the_device_reports_as_its_home_is_named_the_home_screen() {
+    let (d, fake, _home) = setup(vec![
+        app("com.example", &["Row 0", "Row 1"]),
+        app("com.example", &["Row 5", "Row 6"]),
+        app("com.vendor.launcher", &["Home"]),
+    ]);
+    fake.set_home(Some(AppId("com.vendor.launcher".into())));
+    let e = act(&d, scroll_until("Never there")).await.unwrap_err();
+    assert_eq!(
+        e.message,
+        "another app took the screen (the home screen); nothing more was sent"
+    );
+    let snapshot = d.call("default", "snapshot", json!({})).await.unwrap();
+    let text = snapshot["text"].as_str().unwrap();
+    assert!(
+        text.contains("app com.vendor.launcher (the home screen)"),
+        "{text}"
+    );
 }
 
 #[tokio::test(start_paused = true)]
