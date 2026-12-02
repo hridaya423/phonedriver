@@ -8355,3 +8355,4 @@ Seen, not fixed:
 - `… · another app (unknown) is over the screen` after tapping `Clear all notifications`, on the `press home` after it, and once on a `launch --restart`, on guests at load 5 to 12; 0 of 23 on a rested guest, so the window behind it was not captured.
 - `secure content hidden` on a screen with no secure window: 1 of 30 replies at load 6.5 to 12 (the video frame black, the tree new).
 - On emulator-5554 SystemUI stopped answering and was restarted by Android mid-session (guest 52 % iowait); the calls in that window said `The device is locked`, and a first `launch` waited 11 s for a screen.
+- hunt-android merged at 0d7a5f06: farm-test handr green: win-pc 407/1453/194/17/438/7/30/33 passed 0 failed, clippy clean, SDK 4/58/59; mini 413/1476/337/6 passed 0 failed, clippy clean; packaging 20/20.
