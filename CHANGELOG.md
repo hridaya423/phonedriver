@@ -4,7 +4,7 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 ## Unreleased
 
-- **`diff-builds` says what changed between two builds of an app** (D607 to D613): `phonedriver diff-builds flow.steps --old old.apk --new new.apk` plays one saved run on both, in turns, and reports changed text, pixels, slower steps, memory growth, new accessibility findings with poor contrast, crashes and a flow that stops on one build, as lines and as a side-by-side HTML report. Android emulators and iOS Simulators; on a software-rendered emulator small delays can stay unnoticed.
+- **`diff-builds` says what changed between two builds of an app** (D607 to D614): `phonedriver diff-builds flow.steps --old old.apk --new new.apk` plays one saved run on both, in turns, and reports changed text, pixels, slower steps, memory growth, new accessibility findings with poor contrast, crashes and a flow that stops on one build, as lines and as a side-by-side HTML report. Android emulators and iOS Simulators; on a software-rendered emulator small delays can stay unnoticed.
 - **A crash on the iOS Simulator is named by its signal in the reply that caused it** (D605): the Simulator's log gives it at once, in a tap's reply, a replayed step and a launch, and `why` and `bug` add the function when macOS writes the report.
 - **`launch --restart --net` of an app already watched starts it watched again, and a saved launch keeps `net`** (D391, iOS): the restart brought the app back unheard, and a replayed run lost `--net`.
 - **A tap that crashes a Simulator app says `crashed:`** (D393): the reply came before macOS wrote the report, showed the home screen and said nothing, so a replay or `bisect` ending on that tap passed.

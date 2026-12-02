@@ -7676,3 +7676,34 @@ All live counts on `pd-v2-ci` (iOS 26.5, iPhone 17, own short-lived Simulator on
 **Failing first.** win-pc: 3 `aimed_ios::` tests and `commands::tests::a_crash_on_a_simulator_is_not_told_to_read_logs_it_cannot` failed before the change. Mac mini: 3 `crash::exit_in` tests, `daemon::a_simulator_launch_names_a_crash_at_start_from_the_log_before_the_report_is_written`, and `crash::tests::a_report_written_late_for_an_earlier_crash_is_not_this_ones` (the old code named `earlier()`) each failed, then passed. Mac mini after: `daemon::a_simulator_launch daemon::a_launch aimed_ios:: why::` 53 passed, `-p phonedriver-ios --lib crash::` 8 passed.
 
 **Live, iOS 26.5 Simulator `pd-v2-sight3`, testbed's feedback form (Send crashes).** First sitting: 10 of 10 replies named a crash, but run 5 named a function from a report written late for an earlier crash (captured 12 to 26 s before). After dating reports by their capture time (dropped in the merge with v0.2.0, whose D602 does the same): `tap "Send"` named SIGTRAP from the log in 10 of 10 replies, 1.3 to 2.9 s a tap; `replay` of the three steps marked step 3 in 5 of 5 (5.8 to 6.3 s); a launch crashing at start said `Testbed crashed at start: exited on SIGTRAP (…)` (15.0 s, the launch's own wait). With macOS at its limit of reports for `Testbed`, `why --text` waited its 39 s and kept the log's words. Under `PRODUCT_NAME=SightLate` (same bundle id): tap 1.8 s with the log's words, then `why --text` after 22.8 s said `EXC_BREAKPOINT (SIGTRAP) in closure #1 in closure #1 in FeedbackScreen.body.getter`. A live app: `press home` then `why --text` 0.1 s, 3 of 3, and a tap after `simctl terminate` named no crash and `why` took 0.1 s (before the merge with v0.2.0: with D393, a tap on an app whose process is gone now says the process ended).
+
+**After the second merge of v0.2.0 (fa394851), same Simulator.** Mac mini: `--lib commands::tests::a_crash diffbuilds::` 7, `--test all aimed_ios:: why:: daemon::a_simulator daemon::a_launch daemon::an_action_asked replay::diff_builds replay::bisect farm::` 84, `-p phonedriver-ios --lib crash:: map::` 50, clippy clean; the new hint assertion failed with the condition removed, then passed. Live: `tap "Send"` named SIGTRAP in 10 of 10 replies (1.3 to 1.9 s), `replay` marked step 3 in 5 of 5 (6.2 to 8.2 s), a crash at start was named (15.1 s), and `press home` on a live app then `why --text` took 0.1 s, 3 of 3. An app stopped with `simctl terminate` before a tap now reads, in that tap's reply, `the app's process ended during this step; macOS had written no crash report yet` (D393's look at the process list), and `why --text` waits for a report (36.9 s), although the log says `force-quit`.
+
+**`diff-builds` (#50, D607 to D613).** Sequential turns on one device. Two testbed builds per platform, the new one with `diffNew`: `Pay` reads `Pay now`, `Load total` waits 150 ms, and `Prices include tax` is drawn faint. The flow is `launch --restart`, `open …//tab/release`, `tap "Load total"`, 3 runs of each build.
+
+**Failing first, found live and fixed.** The Android emulator refused the old build over the new (`INSTALL_FAILED_VERSION_DOWNGRADE`): the `apps` reply is a plain array, so nothing was uninstalled; `replay::diff_builds` asserted the order `uiuiuiui`, saw `iiii`, then passed. The Android gesture bar was a false difference (0.5% of the screen); the bottom-band test failed, then passed. On iOS the 150 ms did not show in settle times (270 to 283 ms on both builds); `daemon::an_action_asked_when_the_screen_last_drew…` came with `drawn_ms`. A pressed button still fading was boxed; the 400 ms pause before reading fixed it.
+
+**Live, iOS 26.5 Simulator, after the second merge** (guest load rose from 5 to 52 during the sitting). Old against old: `no difference in 3 steps` (55.6 s). New against new: `no difference` (56.6 s). Old against new: 5 differences, exit 1 (45.8 s):
+
+```
+step 2 open putb://tab/release: button "Pay" now reads "Pay now"
+step 2 open putb://tab/release: 2 regions of the screen differ (1.1% of it)
+step 2 open putb://tab/release: new finding: text "Prices include tax": contrast under 3:1
+step 3 tap "Load total": 2 regions of the screen differ (1.1% of it)
+step 3 tap "Load total": last drew 58 → 221 ms after the action (median of 3)
+```
+
+Memory at the end 250 to 282 MB in every run, not reported. `report.html` of an earlier run of the same builds was opened in headless Chrome and the red boxes sat on the changed texts.
+
+**A faint wobble hid a strong change (D614).** On the API 37 emulator one sitting reported the label and the contrast line and no pixel difference, though both showed in the report's pictures; a sitting with a throwaway binary that saved all 18 screenshots reported both. The unit test `diffbuilds::tests::a_faint_wobble_within_a_build_does_not_hide_a_strong_change_at_the_same_spot` failed, then passed (`--lib diffbuilds::` 7, `--test all replay::diff_builds` 1, clippy clean, Mac mini). The iOS gate rerun with the rule: no difference old-old (51.7 s) and new-new (50.0 s), the same 5 differences old-new (48.7 s, `last drew 54 → 207 ms`).
+
+**Live, API 37 emulator (win-pc), with D614.** Testbed sha256 checked before and after (3258405af138f139 old, 750ea30b6fb3fbac new). Old against old: `no difference in 3 steps` (91 s, guest load 0.8 at the start, 12 at the end). Old against new, exit 1 (81 s, load 12 to 15):
+
+```
+step 2 open dev.phonedriver.testbed://tab/release: button "Pay" now reads "Pay now"
+step 2 open dev.phonedriver.testbed://tab/release: 2 regions of the screen differ (0.9% of it)
+step 2 open dev.phonedriver.testbed://tab/release: new finding: text "Prices include tax": contrast under 3:1
+step 3 tap "Load total": 2 regions of the screen differ (0.9% of it)
+```
+
+**Not met on the emulator: the 150 ms slowdown.** The step settled in 444, 645 and 432 ms on the old build and 753, 493 and 628 ms on the new, under loads of 12 to 15. An earlier sitting at a guest load of 2.6 to 2.8 gave 1,082 and 2,460 ms (old) against 604 and 1,714 ms (new), and with phonedriver stopped one tap of the old build took up to 86 ms on the UI thread and 309 ms to the finished frame (new: 159 and 367 ms). It is caught on the iOS Simulator.

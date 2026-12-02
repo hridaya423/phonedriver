@@ -161,8 +161,9 @@ fn at(run: &Run, step: usize) -> Option<&Look> {
 /// How high, in points, the system's navigation bar or home indicator is at the most.
 const BOTTOM_BAR: f32 = 48.0;
 
-/// The regions that differ after `step` in every pair of runs and in no two runs of one build, with the share of the
-/// screen they cover.
+/// The regions that differ after `step` in every pair of runs, with the share of the screen they cover. A region
+/// where two runs of one build differ is left out; where the builds differ strongly, only a strong difference within a
+/// build counts.
 fn pixels(old: &[Run], new: &[Run], step: usize) -> Option<(String, Vec<Rect>)> {
     let pictures = |runs: &[Run]| {
         runs.iter()
@@ -195,11 +196,15 @@ fn pixels(old: &[Run], new: &[Run], step: usize) -> Option<(String, Vec<Rect>)> 
             .filter(|r| r.y + r.h > bar && !the_systems(r))
             .collect()
     };
-    let mut within = Vec::new();
+    let (mut within, mut strongly_within) = (Vec::new(), Vec::new());
     for runs in [&before, &after] {
         let mut runs = runs.iter().flatten();
         if let Some(first) = runs.next() {
-            within.extend(runs.flat_map(|other| moved(first, other)));
+            for other in runs {
+                let moved = moved(first, other);
+                strongly_within.extend(crate::compare::heavy(first, other, &moved));
+                within.extend(moved);
+            }
         }
     }
     let mut kept: Option<(Vec<Rect>, f32)> = None;
@@ -216,7 +221,13 @@ fn pixels(old: &[Run], new: &[Run], step: usize) -> Option<(String, Vec<Rect>)> 
                 Vec::new(),
             ));
         }
-        let lasting = builds::lasting(&moved(a, b), &within);
+        let (strong, faint): (Vec<Rect>, Vec<Rect>) = {
+            let across = moved(a, b);
+            let strong = crate::compare::heavy(a, b, &across);
+            across.into_iter().partition(|r| strong.contains(r))
+        };
+        let mut lasting = builds::lasting(&strong, &strongly_within);
+        lasting.extend(builds::lasting(&faint, &within));
         if lasting.is_empty() {
             return None;
         }
@@ -710,13 +721,17 @@ mod tests {
     }
 
     fn png(dark: Option<(u32, u32)>) -> Vec<u8> {
+        shaded(dark.map(|at| (at, 0)))
+    }
+
+    fn shaded(block: Option<((u32, u32), u8)>) -> Vec<u8> {
         let (w, h) = (160u32, 320u32);
         let mut rgb = vec![255u8; (w * h * 3) as usize];
-        if let Some((x, y)) = dark {
+        if let Some(((x, y), shade)) = block {
             for dy in 0..32 {
                 for dx in 0..64 {
                     let at = (((y + dy) * w + x + dx) * 3) as usize;
-                    rgb[at..at + 3].copy_from_slice(&[0, 0, 0]);
+                    rgb[at..at + 3].copy_from_slice(&[shade; 3]);
                 }
             }
         }
@@ -849,6 +864,25 @@ mod tests {
             "{found:?}"
         );
         assert_eq!(found[0].regions.len(), 1);
+    }
+
+    /// Seen on the API 37 emulator: its screenshots come out of a video encoder, which draws one still text a little
+    /// heavier or lighter from run to run.
+    #[test]
+    fn a_faint_wobble_within_a_build_does_not_hide_a_strong_change_at_the_same_spot() {
+        let shot = |shade: u8| Look {
+            step: 1,
+            png: shaded(Some(((8, 100), shade))),
+            ..Look::default()
+        };
+        let runs = |a, b| [run_of(vec![shot(a)], 1), run_of(vec![shot(b)], 1)];
+        let found = differences(&runs(255, 240), &runs(0, 0), &steps());
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].kind, "pixels");
+        let moving = differences(&runs(255, 128), &runs(0, 0), &steps());
+        assert_eq!(lines(&moving), vec![]);
+        let faint = differences(&runs(255, 240), &runs(228, 215), &steps());
+        assert_eq!(lines(&faint), vec![]);
     }
 
     /// Seen on the API 37 emulator: the gesture bar at the bottom had not drawn yet in some screenshots after a

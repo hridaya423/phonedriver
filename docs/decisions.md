@@ -7174,3 +7174,12 @@ Under load (4 busy loops on the guest, `nproc` 4, guest load 9 to 12 at the end 
 ## D613. The report's words are masked; its pictures are the screens (2026-12-02)
 
 **Choice.** Every step and difference passes the daemon's mask before it is printed or written. The pictures in `report.html` show what the device showed, as `why`'s do (D218): a secret a field shows in clear is in them.
+
+## D614. A faint wobble within a build does not hide a strong change (2026-12-02)
+
+**Observed** on the API 37 emulator, whose screenshots come out of a video encoder. In one sitting `diff-builds` reported no pixel difference though a button's new label and a faint line were plain in the report's pictures. In the next it reported both. Between the two sittings one build's one screen differed by cell averages of up to 11 at those two places; the builds differed there by 51 and 88.
+
+**Choice.** D609's noise is taken at two strengths, split where `compare.rs` splits them (a cell changed by more than 30 of 255). A region where the builds differ strongly is left out only when two runs of one build also differ strongly there. A faint difference between the builds is left out as before.
+
+**Limits.** The cause of the first sitting's silence was not caught in the act; it is inferred from these numbers. One run whose screenshot shows another screen still hides the differences at the places it covers, without saying so.
+
