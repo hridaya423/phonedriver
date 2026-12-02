@@ -22,7 +22,7 @@ fn screen_of(package: &str, nodes: &str) -> RawTree {
     RawTree::from_android_json(&json, Scale { density: 1.0 }).unwrap()
 }
 
-fn with_bar(bar: u32) -> RawTree {
+pub(crate) fn with_bar(bar: u32) -> RawTree {
     let json = format!(
         r#"{{"windows":[{{"id":1,"type":"application","package":"com.example","bounds":[0,0,360,800]}}],"bar":{bar},"nodes":[
         {{"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"}}]}}"#
@@ -60,7 +60,7 @@ fn png(width: u32, height: u32, paint: impl Fn(u32, u32) -> u8) -> Vec<u8> {
     out
 }
 
-fn picture(box_at: Option<(u32, u32)>) -> Vec<u8> {
+pub(crate) fn picture(box_at: Option<(u32, u32)>) -> Vec<u8> {
     png(360, 800, |x, y| match box_at {
         Some((bx, by)) if (bx..bx + 80).contains(&x) && (by..by + 80).contains(&y) => 255,
         _ => 20,

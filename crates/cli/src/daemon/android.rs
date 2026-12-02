@@ -1,7 +1,9 @@
 //! Android devices through the adb server.
 
 use std::collections::HashMap;
+use std::future::Future;
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use phonedriver_android::adb::{Adb, AdbDevice, DeviceState};
@@ -31,27 +33,78 @@ struct Tracked {
 
 /// A read that failed is asked again after this: a phone that was still booting was listed with no version, and twice
 /// over USB and Wi-Fi, for as long as it stayed connected.
-const RETRY_FAILED: std::time::Duration = std::time::Duration::from_secs(2);
+const RETRY_FAILED: Duration = Duration::from_secs(2);
 
-/// What each connection's read gave, and when.
+/// How long one device is waited for when a listing reads from it. An emulator that is going away accepts the command
+/// and answers nothing, and one such held every command that had to list the devices (decision D695).
+const DEVICE_WAIT: Duration = Duration::from_secs(5);
+
+/// A device that answered nothing is not asked again for this long: asking costs the whole of `DEVICE_WAIT`.
+const RETRY_SILENT: Duration = Duration::from_secs(30);
+
+/// How long the adb server is waited for when it lists devices, `adb start-server` included.
+const SERVER_WAIT: Duration = Duration::from_secs(15);
+
+async fn answered<T>(
+    who: &str,
+    wait: Duration,
+    ask: impl Future<Output = Result<T, Error>>,
+) -> Result<T, Error> {
+    tokio::time::timeout(wait, ask).await.unwrap_or_else(|_| {
+        Err(Error::Transport {
+            detail: format!("{who} did not answer in {} s", wait.as_secs()),
+        })
+    })
+}
+
+/// What each connection's read gave, and from when it is to be made again.
 #[derive(Default)]
-struct Reads(Mutex<HashMap<OsKey, (Option<String>, std::time::Instant)>>);
+struct Reads(Mutex<HashMap<OsKey, (Option<String>, Instant)>>);
 
 impl Reads {
-    /// The kept answer, or `None` when the read is to be made: never made, or failed `RETRY_FAILED` ago.
+    /// The kept answer, or `None` when the read is to be made: never made, or failed long enough ago.
     fn kept(&self, k: &OsKey) -> Option<Option<String>> {
         match self.0.lock().unwrap_or_else(|e| e.into_inner()).get(k) {
             Some((Some(v), _)) => Some(Some(v.clone())),
-            Some((None, at)) if at.elapsed() < RETRY_FAILED => Some(None),
+            Some((None, again)) if Instant::now() < *again => Some(None),
             _ => None,
         }
     }
 
-    fn keep(&self, k: OsKey, v: Option<String>) {
+    fn keep(&self, k: OsKey, v: Option<String>, again_in: Duration) {
         self.0
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .insert(k, (v, std::time::Instant::now()));
+            .insert(k, (v, Instant::now() + again_in));
+    }
+
+    /// Reads from each device of `keys` whose answer is not kept, all at once, each for `DEVICE_WAIT`. Returns the
+    /// ones that answered nothing.
+    async fn read<F>(
+        &self,
+        keys: impl Iterator<Item = OsKey>,
+        ask: impl Fn(String) -> F,
+    ) -> Vec<OsKey>
+    where
+        F: Future<Output = Result<String, Error>> + Send + 'static,
+    {
+        let mut asked = tokio::task::JoinSet::new();
+        for k in keys.filter(|k| self.kept(k).is_none()) {
+            let reply = tokio::time::timeout(DEVICE_WAIT, ask(k.0.clone()));
+            asked.spawn(async move { (k, reply.await) });
+        }
+        let mut silent = Vec::new();
+        while let Some(Ok((k, answer))) = asked.join_next().await {
+            match answer {
+                Ok(Ok(v)) => self.keep(k, Some(v), Duration::ZERO),
+                Ok(Err(_)) => self.keep(k, None, RETRY_FAILED),
+                Err(_) => {
+                    silent.push(k.clone());
+                    self.keep(k, None, RETRY_SILENT);
+                }
+            }
+        }
+        silent
     }
 
     fn get(&self, k: &OsKey) -> Option<String> {
@@ -110,7 +163,7 @@ impl AdbSource {
                 t.running = false;
             });
         }
-        self.adb.devices().await
+        answered("the adb server", SERVER_WAIT, self.adb.devices()).await
     }
 }
 
@@ -129,42 +182,42 @@ impl AdbSource {
             .collect();
         let key = |d: &AdbDevice| (d.serial.clone(), d.transport_id);
         let devices = if with_os && devices.len() > 1 {
-            let mut identified = Vec::new();
-            for d in devices {
-                let hardware = match serial_in_name(&d.serial) {
-                    Some(s) => Some(s.to_string()),
-                    None => match self.hardware.kept(&key(&d)) {
-                        Some(h) => h,
-                        None => {
-                            let h = self.adb.hardware_serial(&d.serial).await.ok();
-                            self.hardware.keep(key(&d), h.clone());
-                            h
-                        }
-                    },
-                };
-                identified.push((d, hardware));
+            let unnamed = devices
+                .iter()
+                .filter(|d| serial_in_name(&d.serial).is_none())
+                .map(key);
+            let adb = self.adb.clone();
+            let silent = self
+                .hardware
+                .read(unnamed, |serial| {
+                    let adb = adb.clone();
+                    async move { adb.hardware_serial(&serial).await }
+                })
+                .await;
+            for k in silent {
+                self.os.keep(k, None, RETRY_SILENT);
             }
+            let identified = devices
+                .into_iter()
+                .map(|d| {
+                    let hardware = serial_in_name(&d.serial)
+                        .map(str::to_string)
+                        .or_else(|| self.hardware.get(&key(&d)));
+                    (d, hardware)
+                })
+                .collect();
             one_per_phone(identified)
         } else {
             devices
         };
         if with_os {
-            let unknown: Vec<OsKey> = devices
-                .iter()
-                .map(key)
-                .filter(|k| self.os.kept(k).is_none())
-                .collect();
-            let mut lookups = tokio::task::JoinSet::new();
-            for k in unknown {
-                let adb = self.adb.clone();
-                lookups.spawn(async move {
-                    let os = adb.os_label(&k.0).await.ok();
-                    (k, os)
-                });
-            }
-            while let Some(Ok((k, os))) = lookups.join_next().await {
-                self.os.keep(k, os);
-            }
+            let adb = self.adb.clone();
+            self.os
+                .read(devices.iter().map(key), |serial| {
+                    let adb = adb.clone();
+                    async move { adb.os_label(&serial).await }
+                })
+                .await;
         }
         Ok(devices
             .into_iter()
@@ -223,7 +276,8 @@ impl AdbSource {
             if d.state != DeviceState::Device || !d.serial.starts_with("emulator-") {
                 continue;
             }
-            if let Ok(name) = self.adb.shell(&d.serial, AVD_NAME).await {
+            let asked = self.adb.shell(&d.serial, AVD_NAME);
+            if let Ok(name) = answered(&d.serial, DEVICE_WAIT, asked).await {
                 out.push((d.serial, name.stdout_text().trim().to_string()));
             }
         }
@@ -372,7 +426,12 @@ impl DeviceSource for AdbSource {
         if let Some(s) = known {
             return Ok(Some(s));
         }
-        let read = self.adb.hardware_serial(&device.serial).await?;
+        let read = answered(
+            &device.serial,
+            DEVICE_WAIT,
+            self.adb.hardware_serial(&device.serial),
+        )
+        .await?;
         self.serials
             .lock()
             .unwrap_or_else(|e| e.into_inner())

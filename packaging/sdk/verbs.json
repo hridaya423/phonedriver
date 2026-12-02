@@ -511,6 +511,186 @@
    "reply": "reading"
   },
   {
+   "name": "assert_text",
+   "tool": "batch",
+   "step": "assert",
+   "fixed": {
+    "that": "text"
+   },
+   "doc": "Fail with AssertFailed unless this text comes to be on the screen.",
+   "positional": [
+    {
+     "name": "text",
+     "type": "string",
+     "doc": "The text that must be on the screen."
+    }
+   ],
+   "options": [
+    {
+     "name": "timeout_ms",
+     "type": "int",
+     "doc": "How long to wait for it to hold, in milliseconds (default 5000; 0 reads once)."
+    }
+   ],
+   "reply": "text"
+  },
+  {
+   "name": "assert_no_text",
+   "tool": "batch",
+   "step": "assert",
+   "fixed": {
+    "that": "no-text"
+   },
+   "doc": "Fail with AssertFailed when this text is on the screen once it has settled.",
+   "positional": [
+    {
+     "name": "text",
+     "type": "string",
+     "doc": "The text that must not be on the screen."
+    }
+   ],
+   "options": [],
+   "reply": "text"
+  },
+  {
+   "name": "assert_value",
+   "tool": "batch",
+   "step": "assert",
+   "fixed": {
+    "that": "value"
+   },
+   "doc": "Fail with AssertFailed unless the target comes to show this value.",
+   "positional": [
+    {
+     "name": "target",
+     "type": "string",
+     "doc": "The text or @ref to read."
+    },
+    {
+     "name": "expected",
+     "wire": "equals",
+     "type": "string",
+     "doc": "The value it must show."
+    }
+   ],
+   "options": [
+    {
+     "name": "timeout_ms",
+     "type": "int",
+     "doc": "How long to wait for it to hold, in milliseconds (default 5000; 0 reads once)."
+    }
+   ],
+   "reply": "text"
+  },
+  {
+   "name": "assert_screen",
+   "tool": "batch",
+   "step": "assert",
+   "fixed": {
+    "that": "screen"
+   },
+   "doc": "Fail with AssertFailed unless a screen named by this label comes to be shown.",
+   "positional": [
+    {
+     "name": "landmark",
+     "wire": "text",
+     "type": "string",
+     "doc": "The whole label that names the screen."
+    }
+   ],
+   "options": [
+    {
+     "name": "timeout_ms",
+     "type": "int",
+     "doc": "How long to wait for it to hold, in milliseconds (default 5000; 0 reads once)."
+    }
+   ],
+   "reply": "text"
+  },
+  {
+   "name": "assert_pixels",
+   "tool": "batch",
+   "step": "assert",
+   "fixed": {
+    "that": "pixels"
+   },
+   "doc": "Fail with AssertFailed when the screen differs from the baseline picture, a .png the server reads in its working folder.",
+   "positional": [
+    {
+     "name": "baseline",
+     "type": "string",
+     "doc": "The baseline .png."
+    }
+   ],
+   "options": [
+    {
+     "name": "region",
+     "type": "string",
+     "doc": "Only this part of the screen, `x,y,width,height` in points."
+    },
+    {
+     "name": "tolerance",
+     "type": "number",
+     "doc": "The share of the picture, in percent, that may differ (default 0)."
+    },
+    {
+     "name": "update",
+     "type": "bool",
+     "doc": "Keep the screen as it is now as the baseline, inside the working folder."
+    }
+   ],
+   "reply": "text"
+  },
+  {
+   "name": "assert_audit",
+   "tool": "batch",
+   "step": "assert",
+   "fixed": {
+    "that": "audit"
+   },
+   "doc": "Fail with AssertFailed when the screen has a control `snapshot` audit finds fault with.",
+   "positional": [],
+   "options": [],
+   "reply": "text"
+  },
+  {
+   "name": "assert_net_clean",
+   "tool": "batch",
+   "step": "assert",
+   "fixed": {
+    "that": "net-clean"
+   },
+   "doc": "Fail with AssertFailed when a request failed since the last action.",
+   "positional": [],
+   "options": [],
+   "reply": "text"
+  },
+  {
+   "name": "assert_net_seen",
+   "tool": "batch",
+   "step": "assert",
+   "fixed": {
+    "that": "net-seen"
+   },
+   "doc": "Fail with AssertFailed unless a request whose address holds this text is seen since the last action.",
+   "positional": [
+    {
+     "name": "request",
+     "wire": "text",
+     "type": "string",
+     "doc": "Text the request's address must hold."
+    }
+   ],
+   "options": [
+    {
+     "name": "timeout_ms",
+     "type": "int",
+     "doc": "How long to wait for it to hold, in milliseconds (default 5000; 0 reads once)."
+    }
+   ],
+   "reply": "text"
+  },
+  {
    "name": "screenshot",
    "tool": "screenshot",
    "doc": "A picture of the screen.",

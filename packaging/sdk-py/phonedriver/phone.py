@@ -4,7 +4,6 @@ import os
 from contextlib import contextmanager
 from typing import Any, Dict, Iterator, Optional, Sequence, Union
 
-from ._errors import NotBuilt
 from ._generated import SPECS, SetFields, Verbs
 from ._results import Reply, Screenshot, reading_of
 from ._transport import Transport
@@ -40,7 +39,7 @@ class Phone(Verbs):
                 if value is not None:
                     args[key] = _fields(value) if key == "fields" else value
         if "step" in spec:
-            top: Dict[str, Any] = {k: args.pop(k) for k in ("timeout_ms", "autonomous", "expect", "keep") if k in args}
+            top: Dict[str, Any] = {k: args.pop(k) for k in ("autonomous", "expect", "keep") if k in args}
             reply = self.call(spec["tool"], {"steps": [{"tool": spec["step"], **args}], **top})
         else:
             reply = self.call(spec["tool"], args)
@@ -52,37 +51,6 @@ class Phone(Verbs):
         if kind == "screenshot":
             return Screenshot(reply.text, reply.images)
         return reply
-
-    def assert_text(self, text: str, *, timeout_ms: Optional[int] = None) -> None:
-        raise NotBuilt("assert_text")
-
-    def assert_no_text(self, text: str, *, timeout_ms: Optional[int] = None) -> None:
-        raise NotBuilt("assert_no_text")
-
-    def assert_value(self, label: str, expected: str, *, timeout_ms: Optional[int] = None) -> None:
-        raise NotBuilt("assert_value")
-
-    def assert_screen(self, landmark: str, *, timeout_ms: Optional[int] = None) -> None:
-        raise NotBuilt("assert_screen")
-
-    def assert_pixels(
-        self,
-        baseline: str,
-        *,
-        region: Optional[str] = None,
-        tolerance: Optional[str] = None,
-        update: Optional[bool] = None,
-    ) -> None:
-        raise NotBuilt("assert_pixels")
-
-    def assert_audit(self) -> None:
-        raise NotBuilt("assert_audit")
-
-    def assert_net_clean(self) -> None:
-        raise NotBuilt("assert_net_clean")
-
-    def assert_net_seen(self, request: str, *, timeout_ms: Optional[int] = None) -> None:
-        raise NotBuilt("assert_net_seen")
 
     def close(self) -> None:
         """End the session: its lease on the device goes with it."""

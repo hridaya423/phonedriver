@@ -5930,6 +5930,8 @@ If the screen after the tap shows the control in the other state, the reply poll
 
 **Choice.** The tool list is capped by what a model rereads every turn (`crates/cli/tests/mcp.rs`), so `assert` is a step of `batch` as `check` is (D113). `pixels` is not a step of a batch: it reads a file of the person's machine.
 
+**Amended 2026-12-02 (D658).** Over MCP `pixels` is now accepted as the only step of a batch, which the server runs itself.
+
 ## D385. `replay --heal` finds a renamed control by its place, and refuses what a person would not call the same control (2026-12-02)
 
 **Found.** A saved tap names a label and an id. A release that renames the label and the id ends the replay with `no element matches "b7"`, though the control is where it was.
@@ -6383,6 +6385,8 @@ A build whose app crashes during the replay fails it, as `dev` counts a crash: a
 ## D403. `assert` is a stub until the command lands (2026-12-02)
 
 **Choice.** `assertText`, `assertNoText`, `assertValue`, `assertScreen`, `assertPixels`, `assertAudit`, `assertNetClean` and `assertNetSeen` (Python `assert_text` and so on) exist, take the arguments of the `assert` command's design (a kind, an expected value, `timeout`), and throw `NotBuilt`, whose hint says to use `check`. They reach the server as a step in `batch` like `check`, and a failure arrives as `AssertFailed` (an `AssertionError` in Python) with `kind`, `expected`, `actual` and `waited_ms` in `data`, once the command is in this tree.
+
+**Amended 2026-12-02 (D658).** The command landed and the stubs are gone, with `NotBuilt`.
 
 ## D404. The packages are named and not published (2026-12-02)
 
@@ -7536,4 +7540,38 @@ Under load (4 busy loops on the guest, `nproc` 4, guest load 9 to 12 at the end 
 **Ruled out, as far as measured.** Host memory running out: no resource-exhaustion or application event, and free commit never below 6.8 GB in the sampled rounds. Guest memory running out: never below 3.0 GB available. GPU memory: never above 4.7 of 12 GB. Removing a user as the trigger: `release` took 1 to 4 s, raised neither the emulator's nor the guest's memory, and 20 users came and went on one boot. Not ruled out: a fault in the emulator or its GPU path under a loaded host, since the crash dump was never read.
 
 **Choice.** Nothing in the command sequence is changed and `profile new` gets no memory refusal: neither the host's memory nor the guest's was short in anything measured, and the exits did not come back. The cost is written in the reference. A free-memory refusal needs a measured shortage first.
+
+## D658. The SDKs' assertions are `batch` steps, and `pixels` is one the server runs itself (2026-12-02, amends D384, D397 and D403)
+
+**Found.** `assert` shipped (D380 to D384) and both SDKs still threw `NotBuilt` from all eight assert methods. Wiring them met three gaps: a `value` step over MCP wanted its target as an object (`{"text": "Total"}`) where `check` takes the words; the SDKs moved a step's `timeout_ms` to the batch, which an assertion does not read, so a given limit would have been dropped; and `pixels` was refused in a batch.
+
+**Choice.** The eight methods are verbs in `verbs.json` (`step: "assert"`, a fixed `that`), so they are generated and the server test of D397 sends every argument. The server parses a string `target` as `check` does and a string `region` as the command line does. A step keeps its own `timeout_ms`. A batch whose only step is `assert pixels` is run by the MCP server through the daemon's `assert`: it reads the baseline and `update` keeps it, as the command line does, with the same refusal under `CI`. The model names the file, so a baseline ends in `.png`, and `update` writes only inside the server's folder, through no `..` or link, to a new file or over a baseline `assert` kept before (its `.json` says so), as D105 does for saved runs. The tool list and its descriptions are unchanged. `NotBuilt` is removed: nothing else used it. `assertNoText` has no time limit, because `no-text` is read once (D381) and the stub's `timeout_ms` would have done nothing.
+
+**Rejected.** A tool of its own for `assert` or for `pixels`: the list is reread every turn (D384). The daemon reading the baseline: its folder is not the caller's (D655). `pixels` among other steps: each file would have to be read before the batch and written after it, and a failed step in between leaves a half-kept set.
+
+**Evidence.** Red then green: `mcp::an_assert_value_step_takes_its_target_as_check_does_and_its_failure_is_data_in_meta`, `mcp::a_pixels_assert_alone_in_a_batch_is_held_to_the_baseline_in_the_servers_folder`, `mcp::a_pixels_update_over_mcp_writes_only_a_baseline_inside_the_servers_folder`; nine tests in each SDK against its fake server. Live from each SDK against an API 37 emulator, in `progress.md`.
+
+**Limits.** `update` over MCP with `CI` set is refused as on the command line. A baseline is read from any `.png` the server can read, as a replay reads any `.steps` file. `assertScreen`, `assertAudit`, `assertNetClean` and `assertNetSeen` were not run live from an SDK; their steps are the command's, and each SDK test checks what it sends.
+
+## D659. What a baseline was taken on is read back (2026-12-02, amends D382)
+
+**Found.** `assert pixels --update` wrote `FILE.json` with the baseline's size, theme and system, and no caller ever read it: the daemon's test passed the same fields in by hand. A baseline from another size still said so, from the picture itself; one from another theme or major system was reported as `N regions changed`.
+
+**Choice.** `attach_baseline`, which the command line, `replay` and the MCP server share, sends the `.json` beside the picture when it has the three fields.
+
+**Evidence.** Red then green: `assertion::tests::what_a_baseline_was_taken_on_goes_with_it`. Live, both SDKs, a baseline whose `.json` was edited to say `dark`: `home.png was taken on another screen: baseline was 411x923 dark on Android API 37, this device is 411x923 light on Android API 37`.
+
+**Limits.** A baseline kept without its `.json` (copied alone) is compared by size only. A saved run whose `.json` names another major system now fails with that reason where it used to compare the pictures.
+
+## D695. A device that answers nothing is waited for five seconds (2026-12-02)
+
+**Found.** In two win-pc whole runs `dx::within_is_one_name_and_in_still_works` sat for 24 and 38 minutes in `scroll down --in @e1 --device nope`, its daemon holding two connections to the shared adb server, while one emulator's connection was dropping. No read a listing makes had a time limit. Reproduced against a fake adb server: an emulator that accepts a shell command and never answers it holds `devices`, a command without `--device` when two devices are attached, and one naming no known device. Live, with an emulator paused by its console (`emu avd pause`): a plain `adb shell` gave nothing in 8 s and the old build's command was still waiting at 45 s.
+
+**Choice.** In `daemon/android.rs` the reads a listing makes are bounded: 5 s for each device's serial, system and AVD name and for the device list's serial read, the serial and system reads of all devices at once; 15 s for the adb server's list, `adb start-server` included. A device that answers nothing is listed without its system and a listing does not ask it again for 30 s; a read that errors is asked again after 2 s as before. The dx test only checks how a flag is spelled, so it no longer uses the machine's adb: it points at the dead adb and usbmux addresses the other dx tests use, and each of its two commands has 60 s.
+
+**Rejected.** A time limit on every request in the adb client: a log, a recording and an install run for as long as they need. A limit in the CLI: the daemon would still hold the request.
+
+**Evidence.** Red then green: `adb_source::a_device_that_answers_no_shell_is_listed_without_its_system_and_not_waited_for_again_at_once`, `adb_source::an_adb_server_that_never_lists_is_an_error_and_not_a_wait` and `adb_source::a_command_naming_no_such_device_ends_while_another_device_answers_nothing` (the real CLI, still waiting at 40 s before). Live numbers in `progress.md`.
+
+**Limits.** With a device wedged, a command that lists devices still waits for it: 14.4 to 14.6 s for an unknown name with the emulator paused, against 2.4 to 2.6 s with it answering. The AVD name read behind "which devices are off" is not kept, so each unknown name pays it again. Only the Android listing is bounded: connecting to a wedged device and the iOS sources are unchanged. The device that held the two whole runs was not captured, so that it was a wedged emulator is inferred.
 

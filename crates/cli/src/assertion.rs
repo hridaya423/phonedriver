@@ -81,7 +81,7 @@ fn words(
     }
 }
 
-fn parse_region(r: &str) -> Result<[f32; 4], Failure> {
+pub fn parse_region(r: &str) -> Result<[f32; 4], Failure> {
     let parts: Vec<f32> = r
         .split(',')
         .map(|p| p.trim().parse::<f32>())
@@ -99,8 +99,8 @@ fn parse_region(r: &str) -> Result<[f32; 4], Failure> {
     }
 }
 
-/// Reads the baseline a pixels assertion names, beside `folder` when a saved step names it, and puts it in the
-/// call. A file that is not there is left out, and the daemon says there is no baseline.
+/// Reads the baseline a pixels assertion names, beside `folder` when a saved step names it, and puts it and what it
+/// was taken on in the call. A file that is not there is left out, and the daemon says there is no baseline.
 pub fn attach_baseline(params: &mut Value, folder: &Path) -> Result<(), Failure> {
     let Some(name) = params["baseline"].as_str().map(str::to_string) else {
         return Ok(());
@@ -108,8 +108,12 @@ pub fn attach_baseline(params: &mut Value, folder: &Path) -> Result<(), Failure>
     if params["update"] == true {
         return Ok(());
     }
-    if let Ok(bytes) = std::fs::read(folder.join(&name)) {
+    let file = folder.join(&name);
+    if let Ok(bytes) = std::fs::read(&file) {
         params["baseline_png"] = json!(base64::engine::general_purpose::STANDARD.encode(bytes));
+    }
+    if let Some(taken) = taken_on(&sidecar(&file)) {
+        params["baseline_meta"] = taken;
     }
     Ok(())
 }
@@ -129,10 +133,19 @@ pub fn beside(name: &str) -> Result<(), String> {
 }
 
 /// The file beside a baseline that says what it was taken on.
-fn sidecar(file: &Path) -> std::path::PathBuf {
+pub fn sidecar(file: &Path) -> std::path::PathBuf {
     let mut name = file.as_os_str().to_owned();
     name.push(".json");
     name.into()
+}
+
+/// What a sidecar says its baseline was taken on, when it is one `--update` wrote.
+pub fn taken_on(sidecar: &Path) -> Option<Value> {
+    let v: Value = serde_json::from_str(&std::fs::read_to_string(sidecar).ok()?).ok()?;
+    ["size", "theme", "os"]
+        .iter()
+        .all(|k| v[k].is_string())
+        .then_some(v)
 }
 
 /// Refuses `--update` on a CI runner unless the person asked for it with `PHONEDRIVER_BASELINE_UPDATE=1`: a run that
@@ -220,4 +233,20 @@ pub async fn run(
         .to_string());
     }
     Ok(reply["summary"].as_str().unwrap_or("asserted").to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_a_baseline_was_taken_on_goes_with_it() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("a.png"), b"png").unwrap();
+        let taken = json!({"size": "360x800", "theme": "dark", "os": "17"});
+        std::fs::write(dir.path().join("a.png.json"), taken.to_string()).unwrap();
+        let mut params = json!({"that": "pixels", "baseline": "a.png"});
+        attach_baseline(&mut params, dir.path()).unwrap();
+        assert_eq!(params["baseline_meta"], taken);
+    }
 }
