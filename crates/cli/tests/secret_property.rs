@@ -44,6 +44,7 @@ struct Screen {
     password_took: Vec<String>,
     ears: Ears,
     wipes: (usize, usize),
+    placed: usize,
 }
 
 /// What the fields take: everything, nothing, or (as a Flutter app's on Android, D278) everything but a paste.
@@ -81,6 +82,24 @@ impl Screen {
             },
         );
         RawTree::from_android_json(&json, Scale { density: 1.0 }).unwrap()
+    }
+
+    /// A value set on a field where it is, whatever has focus (decision D625).
+    fn put(&mut self, field: Field, text: &TextInput) {
+        let (TextInput::SetValue(t) | TextInput::SetSecret(t)) = text else {
+            panic!("a field is set to a value: {text:?}")
+        };
+        if self.ears == Ears::Deaf {
+            return;
+        }
+        self.placed += 1;
+        match field {
+            Field::Note => self.note = t.clone(),
+            Field::Password => {
+                self.password_took.push(t.clone());
+                self.password = t.clone();
+            }
+        }
     }
 
     fn take(&mut self, text: &TextInput) {
@@ -325,33 +344,49 @@ struct Seen {
     secrets: usize,
     by_hand: usize,
     wipes: (usize, usize),
+    placed: usize,
     leaks: Vec<String>,
 }
 
 /// With `keys`, the phone cannot set a field's value, as an iPhone cannot: a field that holds text is emptied with
-/// backspaces sent as keys before the text.
+/// backspaces sent as keys before the text. With `sim`, it is a Simulator that sets a field where it is, so a
+/// secret is sent as a set and never as text.
 async fn session(
     steps: &[Step],
     full: bool,
     ears: Ears,
     fails: bool,
     keys: bool,
+    sim: bool,
     home: &Path,
 ) -> Seen {
     let screen = Arc::new(Mutex::new(Screen {
         ears,
         ..Screen::default()
     }));
-    let fake = Arc::new(
-        FakeDevice::new(vec![screen.lock().unwrap().tree()])
-            .lacking(if keys {
-                Capabilities::FRAMES | Capabilities::TEXT_SET
-            } else {
-                Capabilities::FRAMES
-            })
-            .with_requests(),
-    );
+    let mut fake = FakeDevice::new(vec![screen.lock().unwrap().tree()])
+        .lacking(if keys || sim {
+            Capabilities::FRAMES | Capabilities::TEXT_SET
+        } else {
+            Capabilities::FRAMES
+        })
+        .with_requests();
+    if sim {
+        fake = fake.with_id("sim:FAKE-UDID").setting_fields();
+    }
+    let fake = Arc::new(fake);
     fake.with_recorder();
+    let s = screen.clone();
+    fake.on_field(move |field, t| {
+        let mut s = s.lock().unwrap();
+        let field = if field.bounds.y < 200.0 {
+            Field::Note
+        } else {
+            Field::Password
+        };
+        s.put(field, t);
+        (Ok(true), Some(vec![s.tree()]))
+    });
     let s = screen.clone();
     let sent: Arc<Mutex<Vec<String>>> = Arc::default();
     let (queued, requests) = (sent.clone(), fake.request_log());
@@ -889,6 +924,7 @@ async fn session(
     }
     seen.secrets = secrets.len();
     seen.wipes = screen.lock().unwrap().wipes;
+    seen.placed = screen.lock().unwrap().placed;
     seen.by_hand = screen
         .lock()
         .unwrap()
@@ -915,10 +951,10 @@ proptest! {
 
     #[test]
     fn a_secret_reaches_no_reply_error_or_file_and_plain_text_no_password_field(
-        steps in steps(), full in any::<bool>(), ears in prop_oneof![7 => Just(Ears::All), 2 => Just(Ears::Deaf), 2 => Just(Ears::NoPaste)], fails in prop::bool::weighted(0.15), keys in prop::bool::weighted(0.3),
+        steps in steps(), full in any::<bool>(), ears in prop_oneof![7 => Just(Ears::All), 2 => Just(Ears::Deaf), 2 => Just(Ears::NoPaste)], fails in prop::bool::weighted(0.15), keys in prop::bool::weighted(0.3), sim in prop::bool::weighted(0.3),
     ) {
         let home = tempfile::tempdir().unwrap();
-        let seen = run(session(&steps, full, ears, fails, keys, home.path()));
+        let seen = run(session(&steps, full, ears, fails, keys, sim, home.path()));
         {
             let mut c = COVERAGE.lock().unwrap();
             c.0 += seen.typed_ok;
@@ -929,7 +965,7 @@ proptest! {
             c.5 += seen.wipes.1;
             eprintln!("coverage: {} types that worked, {} that were refused or failed, {} shell commands, {} secrets, {} fields emptied with backspaces ({} of them the password field)", c.0, c.1, c.2, c.3, c.4, c.5);
         }
-        prop_assert!(seen.leaks.is_empty(), "\n{}\nsteps: {steps:?}, full trace {full}, fields {ears:?}, failing device {fails}, keys only {keys}", seen.leaks.join("\n"));
+        prop_assert!(seen.leaks.is_empty(), "\n{}\nsteps: {steps:?}, full trace {full}, fields {ears:?}, failing device {fails}, keys only {keys}, simulator {sim}", seen.leaks.join("\n"));
     }
 }
 
@@ -1063,9 +1099,23 @@ fn the_sessions_that_leaked_before_the_fixes_stay_closed() {
         ),
     ];
     for (name, steps, fails) in found {
-        let home = tempfile::tempdir().unwrap();
-        let seen = run(session(&steps, true, Ears::All, fails, false, home.path()));
-        assert!(seen.leaks.is_empty(), "{name}:\n{}", seen.leaks.join("\n"));
+        for sim in [false, true] {
+            let home = tempfile::tempdir().unwrap();
+            let seen = run(session(
+                &steps,
+                true,
+                Ears::All,
+                fails,
+                false,
+                sim,
+                home.path(),
+            ));
+            assert!(
+                seen.leaks.is_empty(),
+                "{name}, simulator {sim}:\n{}",
+                seen.leaks.join("\n")
+            );
+        }
     }
 }
 
@@ -1127,7 +1177,31 @@ fn every_kind_of_step_works_on_the_fake_phone() {
         Step::Snapshot,
         Step::Journal,
     ];
-    let seen = run(session(&steps, true, Ears::All, false, false, home.path()));
+    let simulator = tempfile::tempdir().unwrap();
+    let set = run(session(
+        &steps,
+        true,
+        Ears::All,
+        false,
+        false,
+        true,
+        simulator.path(),
+    ));
+    assert!(set.leaks.is_empty(), "{}", set.leaks.join("\n"));
+    assert_eq!(
+        (set.typed_ok, set.typed_refused, set.placed),
+        (2, 1, 2),
+        "on a Simulator two secrets are set, and one cannot be added to a password field's dots"
+    );
+    let seen = run(session(
+        &steps,
+        true,
+        Ears::All,
+        false,
+        false,
+        false,
+        home.path(),
+    ));
     assert_eq!(
         (
             seen.typed_ok,
@@ -1158,6 +1232,7 @@ fn survey() {
             [Ears::All, Ears::Deaf, Ears::NoPaste][(n / 3) % 3],
             n % 5 == 0,
             n % 3 == 0,
+            n % 7 == 0,
             home.path(),
         ));
         for leak in seen.leaks {

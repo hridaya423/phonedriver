@@ -22,6 +22,9 @@
 //   {"op":"status_bar"}                                    {"bottom","items"}: where SpringBoard's status bar ends, from
 //                                                          its elements found across the top of the screen held upright
 //   {"op":"screenshot"}                                    {"w","h","png_b64"}: the screen at one pixel per point.
+//   {"op":"set_value","app":bundle id,"frame":[x,y,w,h],   {"took": whether the value was set}: a text field's value
+//     "value":..,"identifier","label","secure"}            on that app's own element (the last three as it was read).
+//                                                          "untold": the element is one whose app a set does not tell.
 // frames: a line {"w":..,"h":..,"y":"<base64>"} with the screen's luma, scaled down by averaging, each time the
 // Simulator's screen buffer is written, at most every 16 ms, and {"locked":true|false} first and whenever
 // SpringBoard's lock state changes. It exits when phonedriver or the Simulator stops.
@@ -379,6 +382,63 @@ static NSDictionary *PUStatusBar(void)
     return @{@"ok": @YES, @"bottom": @(bottom), @"items": @(seen.count)};
 }
 
+// Sets a text field's value on the app's own accessibility element, so nothing is typed that an app coming up
+// meanwhile could receive (decision D625). Only while `app` is frontmost, on the element a hit test finds at the
+// middle of `frame`, when that element is of the frontmost process (a web page's field is of WebKit's, and takes a
+// value without keeping it) and is where and what the field was read as. The value is never sent back.
+static NSDictionary *PUSetValue(NSDictionary *request)
+{
+    SEL hitTest = sel_registerName("objectAtPoint:displayId:bridgeDelegateToken:");
+    SEL platform = sel_registerName("macPlatformElementFromTranslation:");
+    if (!PUTranslator || ![PUTranslator respondsToSelector:hitTest] || ![PUTranslator respondsToSelector:platform]) {
+        return @{@"ok": @NO, @"error": @"AXPTranslator cannot find an element or change it"};
+    }
+    NSString *app = request[@"app"], *value = request[@"value"];
+    NSArray *frame = request[@"frame"];
+    if (![app isKindOfClass:NSString.class] || ![value isKindOfClass:NSString.class] ||
+        ![frame isKindOfClass:NSArray.class] || frame.count != 4) {
+        return @{@"ok": @NO, @"error": @"set_value takes app, frame and value"};
+    }
+    NSDictionary *no = @{@"ok": @YES, @"took": @NO};
+    NSString *token = [NSUUID UUID].UUIDString;
+    id front = ((id (*)(id, SEL, unsigned, id))objc_msgSend)(
+        PUTranslator, sel_registerName("frontmostApplicationWithDisplayId:bridgeDelegateToken:"), 0, token);
+    NSDictionary *root = front ? PUAXAttributes(front, token) : nil;
+    if (!root || ![PUText(root[@6]) isEqual:app]) return no;
+    CGRect want = CGRectMake([frame[0] doubleValue], [frame[1] doubleValue], [frame[2] doubleValue],
+                             [frame[3] doubleValue]);
+    id hit = ((id (*)(id, SEL, CGPoint, unsigned, id))objc_msgSend)(
+        PUTranslator, hitTest, CGPointMake(CGRectGetMidX(want), CGRectGetMidY(want)), 0, token);
+    SEL pid = sel_registerName("pid");
+    if (!hit || ((int (*)(id, SEL))objc_msgSend)(hit, pid) != ((int (*)(id, SEL))objc_msgSend)(front, pid)) return no;
+    NSDictionary *a = PUAXAttributes(hit, token);
+    if (![a[@21] respondsToSelector:@selector(rectValue)]) return no;
+    CGRect got = [a[@21] rectValue];
+    if (fabs(got.origin.x - want.origin.x) > 3 || fabs(got.origin.y - want.origin.y) > 3 ||
+        fabs(got.size.width - want.size.width) > 3 || fabs(got.size.height - want.size.height) > 3) return no;
+    NSString *identifier = request[@"identifier"], *label = request[@"label"];
+    if (identifier && ![PUText(a[@25]) isEqual:identifier]) return no;
+    if (label && ![PUText(a[@33]) isEqual:label] && ![PUText(a[@42]) isEqual:label]) return no;
+    NSInteger type = [a[@61] integerValue];
+    // 50 is XCUIElementTypeSecureTextField.
+    if ([request[@"secure"] boolValue] && type != 50) return no;
+    // A UITextView (52, a SwiftUI TextField that grows downward included) shows a value set on it and never tells its
+    // app (iOS 26.5). Search (45), plain (49) and secure fields do.
+    if (type != 45 && type != 49 && type != 50) return @{@"ok": @YES, @"took": @NO, @"untold": @YES};
+    // An exception's reason can quote the value, so none is passed on.
+    @try {
+        [hit setValue:token forKey:@"bridgeDelegateToken"];
+        id element = ((id (*)(id, SEL, id))objc_msgSend)(PUTranslator, platform, hit);
+        if (!((BOOL (*)(id, SEL, id))objc_msgSend)(element, sel_registerName("accessibilityIsAttributeSettable:"),
+                                                   @"AXValue")) return no;
+        ((void (*)(id, SEL, id, id))objc_msgSend)(element, sel_registerName("accessibilitySetValue:forAttribute:"),
+                                                  value, @"AXValue");
+    } @catch (NSException *e) {
+        return @{@"ok": @NO, @"error": @"the field's value could not be set"};
+    }
+    return @{@"ok": @YES, @"took": @YES};
+}
+
 static NSDictionary *PUPressButton(NSString *name)
 {
     int source = [name isEqual:@"home"] ? 0x0 : [name isEqual:@"lock"] ? 0x1 : -1;
@@ -584,6 +644,8 @@ int main(int argc, const char *argv[])
                     answer = PUPressButton(request[@"name"]);
                 } else if ([request[@"op"] isEqual:@"tree"]) {
                     answer = PUTree();
+                } else if ([request[@"op"] isEqual:@"set_value"]) {
+                    answer = PUSetValue(request);
                 } else if ([request[@"op"] isEqual:@"status_bar"]) {
                     answer = PUStatusBar();
                 } else if ([request[@"op"] isEqual:@"screenshot"]) {

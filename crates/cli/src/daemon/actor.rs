@@ -708,6 +708,7 @@ mod sensor;
 pub mod set;
 mod sight;
 mod teach;
+mod typing;
 mod wait;
 
 async fn next_signal(live: &mut Option<Live>) -> Signal {

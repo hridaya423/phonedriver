@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use phonedriver::daemon::rpc::RpcError;
-use phonedriver::daemon::{Config, Daemon, DeviceSource, Listed};
+use phonedriver::daemon::{Config, Daemon, DeviceSource, Listed, progress};
 use phonedriver_core::device::{Capabilities, Device};
 use phonedriver_core::error::Error;
 use phonedriver_core::geometry::Scale;
@@ -225,4 +225,33 @@ async fn a_device_that_lists_no_routes_refuses_and_says_so() {
     let (d, _fake, _home) = setup(false);
     let e = err(&d, "routes", json!({"app": "com.example"})).await;
     assert!(e.message.contains("routes"), "{}", e.message);
+}
+
+/// The flag a connection sets when its client goes away, set after `after`.
+fn leaving(after: Duration) -> Arc<std::sync::atomic::AtomicBool> {
+    let gone = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let leave = gone.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(after).await;
+        leave.store(true, std::sync::atomic::Ordering::SeqCst);
+    });
+    gone
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_fuzzer_stops_when_its_client_goes_away() {
+    let (d, fake, _home) = setup(true);
+    fake.set_running(&["com.example"]);
+    let e = progress::hung_up_by(
+        Some(leaving(Duration::from_secs(7))),
+        err(&d, "routes", json!({"app": "com.example", "fuzz": true})),
+    )
+    .await;
+    assert!(e.message.contains("the client went away"), "{e:?}");
+    let opened = fake
+        .calls()
+        .iter()
+        .filter(|c| matches!(c, phonedriver_core::testing::Call::OpenUrl(..)))
+        .count();
+    assert!(opened <= 4, "{opened} inputs were sent");
 }

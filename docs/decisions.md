@@ -7120,3 +7120,57 @@ Under load (4 busy loops on the guest, `nproc` 4, guest load 9 to 12 at the end 
 **Choice.** `Device::crash_report_delay` is zero except on a Simulator, where it is 40 s, as D504 waits. When the app's process ended and no crash was named, the fuzzer looks again every 2 s up to that long, once for each link; nothing is sent meanwhile, so the report is the last input's. After one wait that ends with nothing the run waits no more.
 
 **Limits.** A later crash of a link already waited for may be reported unnamed. Past macOS's 25 reports no crash of that app is named until old reports are removed; the crash is still reported. `launch` still looks for 1 s (D356), so a report this late is named only by a later `why` or `bug` (D504).
+
+## D625. A Simulator's secret is set on the aimed field, and no key carries it (2026-12-02)
+
+**Observed** on an iPhone 17 Simulator (iOS 26.5): with Contacts launched 0.2 to 0.7 s into a `type`, some or all of its keys reached Contacts, whatever app had been asked for just before (D566's limit): the Simulator goes on naming the app it is leaving for a moment. For a secret that is a leak into another app.
+
+**Spiked.** The accessibility translator that already reads the tree can also set `AXValue` on an element. The element belongs to its app's process: one held from the testbed and set after Contacts had come up changed nothing anywhere. A SwiftUI `TextField` and `SecureField`, Contacts' UIKit fields (its `Done` enabled) and Settings' search bar (the search ran) took the value and told their apps. A `UITextView`, the testbed's vertical `TextField` included, showed the value and never told its app: the app logged no change and the text was gone when the view was drawn again. A web page's field reports its value settable and keeps nothing; its element is of WebKit's process, not the app's.
+
+**Choice.** On a Simulator whose translator serves, `type --secret` sends no key. `simio` sets the value only while the aimed app is frontmost, on the element at the middle of the field that is of that app's process and is where and what the field was read as (frame within 3 points, id, label or placeholder, secure when the field was), and only for search, plain and secure text fields. Anything else is refused with nothing typed, and the refusal says what to do: a web page's field, a multi-line view, and appending to a password field that holds text (its value reads as dots, so the whole cannot be written). A field that holds text is emptied the same way, which also keeps D566's run of backspaces out of other apps. `PHONEDRIVER_SIM_SECRET_KEYS=1` where the daemon runs types secrets as keys as before; there is no tool argument for it, and such a reply says an app that came up could have received some of the secret. A physical iPhone has no such call and types as before, with that note.
+
+**Not chosen.** Sending a short run of keys and confirming it before the rest: the first run can already be in the other app. Refusing `--secret` outright during a switch: nothing on iOS says one is under way.
+
+**Proof.** On the testbed's plain field, with Contacts launched into `type --secret` while its new-contact form held a name: 10 trials each at 0, 0.05, 0.1, 0.15, 0.2, 0.4 and 0.7 s. 28 were refused with nothing typed anywhere, 42 set the secret in the testbed (25 `verified`, 17 `NOT verified: com.apple.MobileAddressBook came to the front`). Contacts' field, read by a separate translator tool that masks nothing, was unchanged in 70 of 70. A search of the Simulator's files for all 70 secrets found none in Contacts' container (621 files), the daemon's home (3,917) or the pasteboard. Besides the testbed's own log, the only hits were three of the Simulator's system log files: Apple's `testmanagerd` writes each value it reads while the XCTest runner reads a screen. It does the same when the secret is typed as keys (6 lines either way) and never for a password field, whose value is dots. Nothing of phonedriver's controls it. The property `secret_property` now also drives a Simulator that sets fields.
+
+## D626. Long text on a Simulator goes in runs of 16, each sent once the field shows the last (2026-12-02)
+
+**Why.** Plain text has the same window as D566's limit, and the front app's name is the stale signal. The field's own value is not: keys that went to another app do not show in it.
+
+**Choice.** More than 16 characters go in runs of at most 16, never splitting a character made of several. Before the next run, within 1.5 s, the field must have grown by what was sent while its app is still in front. When it has not, the call is refused: how many characters were sent of how many, that at most the last run reached another app, and that a field which rewrites or cuts what is typed stops here too; nothing more follows, `--submit`'s Enter included. Past a tab or a line end the field cannot be read on (the keyboard may have moved on), so only the app in front is asked for.
+
+**Proof.** 112 characters of plain text with Contacts launched 0.2, 0.4, 0.7 and 1.5 s into the call, 100 trials: Contacts received nothing or one run of at most 16 characters, never more, and every call stopped with how many characters had been sent. Before, some or all of the text could arrive (D566). In 2 of the first 40 trials the tool that reads Contacts afterwards found no name in its field (once SpringBoard was still in front 3 s later); it did not happen again in 60 more with a screenshot armed, and is not explained.
+
+## D627. A long erase that left old text is sent again, and what it left is not counted as typed (2026-12-02)
+
+**Why.** D566's resend waited for the field to show exactly one `char` fewer. A Simulator's dropped select-all lets the delete take one character as the person sees it, and an emoji of a family or a skin tone is four `char`s: a persona run that replaced a bio ending in one with Arabic text removed only the emoji and appended. D626's runs then counted the leftover as arrived.
+
+**Choice.** After a long erase the field is read for up to 1 s. When it still shows its old text with at most one stretch taken out (it settles shorter, or stays as it was), the erase is sent once more, long enough to select all again. What is still left after that is the base the first run's growth is measured from. A field that empties, or shows something else, costs one read.
+
+**Proof.** `--test all aimed_ios::` (the emoji, an unchanged field, and a leftover that must stop at `16 of 40`), red then green. On `pd-v3-demo`, personas `edge-unicode` and `rtl-arabic` alternating after an app restart: before, 2 of 2 first `rtl-arabic` runs of a session failed with the old bio kept; after, 12 of 12 passed, and in one the app's log shows the field go from 37 to 33 (the dropped select-all) and then to empty.
+
+## D628. A walk, the fuzzer and an idle drain stop when their client goes away (2026-12-02)
+
+**Why.** Ctrl-C of `location walk` on a Simulator left it walking, and the next command waited 19 s for it. Ctrl-C of `routes --fuzz` kept opening links (19 s). `drain --idle` waits the same way.
+
+**Choice.** Each looks for the client before its next step (D523's signal): the walk between places, saying how many it told; the fuzzer before each input and while it waits for a late crash report; the drain every 100 ms of its wait, and it brings the app back first.
+
+**Proof.** `--test all` `a_walk_stops_when_its_client_goes_away`, `the_fuzzer_stops_when_its_client_goes_away`, `a_drain_stops_waiting_when_its_client_goes_away_and_brings_the_app_back`: red 3 of 3, then green. On `pd-v3-demo`: `location walk` ended by Ctrl-C or `kill -9` told the app no further place in the next 8 s and the next command answered in 0.1 s; `routes --fuzz` ended by Ctrl-C after 5 links opened none in the next 20 s and the next `snapshot` took 0.2 s (before: 19 s both). `drain` is refused on iOS, so its proof is the test.
+
+## D629. A read that names an invalid element is read again (2026-12-02)
+
+**Why.** The first step after `launch --restart` failed with `runner tree: ... kAXErrorInvalidUIElement getting snapshot for element` (2 of about 50 on `pd-v3-demo`).
+
+**Choice.** It joins `kAXErrorServerNotFound` and `kAXErrorCannotComplete`: the read is tried again within the same wait. Reads only; no input is sent twice.
+
+**Proof.** Unit test `a_read_of_an_app_that_starts_or_crashed_is_told_apart_from_a_lost_runner`, red then green. Not made to happen on purpose: 30 restarts followed at once by `open` or a replay gave none, so there is no live before and after.
+
+## D630. An `open` that crashes the app in front says so (2026-12-02)
+
+**Why.** D58 left `open` out of the crash read together with `launch`. On `pd-v3-demo` a deep link that crashes the testbed answered `ok opened putb://… · new screen` over the home screen, `bug` finished in 0.2 s without naming a crash, and the report's last step looked passed.
+
+**Choice.** Only `launch`, which has its own words (D314, D356), skips the read. An `open` is read like a tap, for the app that was in front before it.
+
+**Proof.** `--test all aimed_ios::an_address_that_ends_the_app_in_front_says_so_as_a_tap_does`, red then green. Live after: the reply ends `crashed: dev.phonedriver.testbed stopped during this action`, `bug` waits for macOS's report and marks the step, and a replay of its steps prints `· crashed:` on that line.
+
+**Limits.** An address that starts an app which was not in front, and crashes it, is not read: which app took the address is not known on a Simulator.
