@@ -7404,3 +7404,45 @@ Under load (4 busy loops on the guest, `nproc` 4, guest load 9 to 12 at the end 
 **Evidence.** `e2e_ios::press_backspace_erases_one_character`: red (the testbed logged no `ab`), then green.
 
 **Limits.** Not proven on a physical iPhone.
+
+## D676. A read does not overtake a gesture on a device (2026-12-02)
+
+**Asked.** The runner answers a read while an input runs (D671), but the daemon does one call at a time on a device. Could a `snapshot` from a second client during `swipe --duration 2000` be answered before the drag ends?
+
+**Today.** The second session's call waits for the gesture. It is then refused `device_busy`, since the first session holds the device (`daemon::a_second_session_gets_device_busy_until_release_or_share`), or with `--share` it runs, and says how long it waited when that was 2 s or more (D354).
+
+**Choice.** Left as it is. From the code, not timed on a device:
+
+- A read is not only the reader's. Each one sets what the call in hand is judged on: the tree the aim check refuses a touch against (D357, D362), the screen the approval guard judges the next touch on (the newest fresh read) and the keyboard state typing waits on. All of it belongs to the device's one actor, which the running call holds. A read served inside that call would put a moving screen where the next touch of a running `scroll` or `set` is judged.
+- A `snapshot` waits for the screen to be quiet, which during a drag is the drag's end. Only `--no-settle` could answer sooner, with refs on a screen that is moving.
+- Under the daemon an iPhone and a Simulator are serial too. The runner client holds its connection from a request to its reply, the device holds its tap lock across a gesture, and a Simulator's touches and tree reads go through one simio helper behind one lock.
+
+The read-ahead of D671 therefore serves a client of the runner's protocol, and no daemon call comes sooner for it.
+
+**Reopen if.** Someone needs to look during a long gesture. A person watching has the live page, whose picture on Android and on a Simulator is a stream of its own. For an agent the smallest form that could be safe is a plain `screenshot` served beside the actor on Android, where the agent runs gestures on a thread of their own and the host matches replies by id: it needs no refs and no settle, and must not go through the actor's reads. It would still need `--share`, the app scope and the stop checks. iOS would first need a second simio helper for reads, or a runner client that matches replies by id.
+
+## D677. What an iPhone should show for the early tap reply, and how it is measured (2026-12-02)
+
+**Status.** Not measured: no phone was connected. The expectations are from a Simulator read as a phone is (D672, D673).
+
+**Where it applies.** Only where touches go through the runner: iOS 17 to 26, or iOS 27 with `PHONEDRIVER_IOS_TIER=runner`. On the CoreDevice tier touches go through the device's own input service and nothing changed.
+
+**Expected**, p50 of 30 taps against the build before the runner's early reply:
+
+| | Simulator, screen polled through the runner (before, after, ms) | on an iPhone |
+|---|---|---|
+| `tap --no-settle`, command to reply | 424, 249 | 150 to 200 ms less (the plan's gate is 480 to 250) |
+| `tap`, settled reply | 955, 957 | no change beyond the spread between two blocks of one build |
+| taps in the testbed's log | all, in the order sent | the same |
+
+No reply should say `the tap before this was not delivered`, and `press backspace` should erase one character in the testbed's plain field (D675, not yet seen on a phone). The runner answers 40 ms after the lift is due, measured on a Simulator; a `--no-settle` gain far from the one above is the first thing to look at.
+
+**How.** Touches only in the testbed.
+
+1. Two builds on the computer the phone is attached to. Before: the `v0.2.0` commit just before the merge of the multiplexed runner (`418f25c1`). After: `v0.2.0` with that merge (`8b3ba9d9`) or later.
+2. Each build has its own `PHONEDRIVER_HOME`, with `PHONEDRIVER_IOS_TIER=runner` and the signing team set. `daemon stop` one before the other starts: two daemons on one device end each other's runner. Every command names the phone with `--device ios:<udid>`.
+3. `python3 testbeds/ios/testbed.py device-install <udid> <team>`, then `device-idle <udid>`.
+4. A block: `device-launch <udid> taps`; `snapshot --json` and the refs of `taps.b3` and `taps.b4`; one tap on each, not counted; note how many lines `device-log <udid>` has; 15 `tap <ref> --no-settle` and then 15 `tap <ref>`, alternating the two, 1 s apart, each command timed on the computer from start to exit; `daemon stop`.
+5. Blocks in the order before, after, before, after: 30 taps of each kind per build.
+6. After each block the new `tap` events of `device-log` are the 30 ids in the order sent. Report p50 and p95 for each build and kind. The log's times are the phone's clock: do not subtract them from the computer's.
+7. Order, on the after build: 50 `tap --no-settle` on `taps.b1` to `taps.b10`, the n-th (from 0) on B(7n mod 10 + 1): the log holds the 50 ids in order. Then 8 rounds on the `text` tab, round r: `tap` the plain field with `--no-settle`, `type "<r><r>7" --no-settle`, `press backspace --no-settle`, `swipe down` settled (a tap while the keyboard is still leaving focuses nothing, with or without the early reply). On the Simulator the log's touches alternate tap and swipe and the field ends holding `0011223344556677` (`e2e_ios::taps_keys_and_swipes_through_the_runner_land_in_order`).
