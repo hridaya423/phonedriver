@@ -2112,6 +2112,12 @@ fn every_request(expect: &[String]) -> bool {
         .is_ok_and(|orders| orders.contains(&phonedriver_core::orders::Order::Net))
 }
 
+fn unix_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2267,10 +2273,4 @@ mod tests {
         assert!(matches!(id("Store"), Ok(i) if i == "com.android.vending"));
         assert!(id("Google Maps").is_err());
     }
-}
-
-fn unix_ms() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_millis() as u64)
 }
