@@ -7997,3 +7997,11 @@ The emulator's rule (D448) would have flagged none of the 20: the phone draws 51
 **Memory on that phone.** The growing tap holds 24 MB more each time. The first two taps after a fresh start moved the resident set by 3 and 0 MB and the third by 48, the same in two runs and in `/proc/<pid>/status` read beside it: the figures are the phone's, and the collector gave back as much as the first block took.
 
 **Limits.** One phone, one refresh rate. The margin is two frames on each side. The settle cut the janky animation short (760 to 1,061 ms of 1,250). A hitch of fewer than 13 frames is not named. An iPhone has no frame statistics here.
+
+## D669. On iOS an address with no scheme is a link nothing opens (2026-12-02)
+
+**Observed** (iPhone 17 Pro Simulator, iOS 26.5). `open example.com` and `open "not a url"` answered `connection error: runner open_url: … (OSStatus error -50.)` with the hint to run `doctor`, before and after D694.
+
+**Choice.** That error, for an address with no `:`, is `no app on this device opens …`, with the hint to use a link such as `https:`. It is the wording an unhandled scheme already gets. A `-50` for an address with a scheme stays as it was: none was seen.
+
+**Proof.** `-p phonedriver-ios a_link_no_app_handles_is_refused_in_words_and_any_other_failure_is_left_alone`, red then green.
