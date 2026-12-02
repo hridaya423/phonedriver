@@ -23,3 +23,11 @@ __pycache__
 /.audit/
 /.claude/
 !/testbeds/react-native/android/gradle/wrapper/gradle-wrapper.jar
+/packaging/sdk-ts/dist
+/packaging/sdk-ts/dist-test
+/packaging/sdk-py/build
+/packaging/sdk-py/*.egg-info
+.mypy_cache
+.pytest_cache
+.venv
+node_modules

@@ -28,3 +28,4 @@ pub mod team;
 pub mod testbed;
 pub mod touch;
 pub mod transport;
+pub mod xray;
