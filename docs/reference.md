@@ -361,7 +361,7 @@ When something does not work:
 - `$PHONEDRIVER_HOME/traces/<id>.jsonl` has one line per request: method, parameters, the reply's summary, `ms` and settle time. Typed text is recorded only as a length, and so is the text of a text target. The reply's summary and an error's message are recorded as returned, so they can name elements from the screen (`tapped @e6 "Busy"`, `no element matches "Pay €49.99"`, an approval refusal's `On screen:` lines): read trace lines before you share them. Start the daemon with `PHONEDRIVER_TRACE_FULL=1` to keep observation text and text targets, and `PHONEDRIVER_TRACE_SCREENS=1` to keep screenshots. A running daemon keeps its options: `phonedriver daemon stop` first.
 - iOS: `$PHONEDRIVER_HOME/runner/<udid>.log` is the runner's output, and `runner/<hash>/build.log` is its first build.
 - `phonedriver daemon stop` stops the daemon and the iOS runners it started. The next command starts a new one. A runner a killed daemon left running (`kill -9`) is ended by the next `daemon stop`, which says so.
-- Ctrl-C of a `wait` ends the wait in the daemon too, so the next call does not stand behind it. Ctrl-C of a `scroll --until` or `scroll --collect` ends it after the drag in progress (D523; it used to go on for up to 30 drags, and the next call waited 13 s behind them); a tap, `type`, `set`, `batch` or replay that has begun runs to its end. A daemon that is killed during a call that may have touched the device says so (`This call may have reached the device before the daemon stopped: run snapshot`), and so does `disconnected` on a Simulator that was shut down. A call that waited 2 s or more behind another ends its summary `· waited 4.0 s for the wait before it on this device` (D354); a read such as `snapshot` or `find`, which has no summary, ends with the line `waited 10.0 s for the wait before it on this device`, and the JSON reply of every such call has `waited_ms` and `waited_for`. A call that did not queue is unchanged.
+- Ctrl-C of a `wait` ends the wait in the daemon too, so the next call does not stand behind it. Ctrl-C of a `scroll --until` or `scroll --collect` ends it after the drag in progress (D523; it used to go on for up to 30 drags, and the next call waited 13 s behind them); a tap, `type`, `set`, `batch` or replay that has begun runs to its end. A daemon that is killed during a call that may have touched the device says so (`The call may have acted before it stopped: run phonedriver snapshot before you repeat it`); a read such as `snapshot` or `find` does not, and so does `disconnected` on a Simulator that was shut down. A call that waited 2 s or more behind another ends its summary `· waited 4.0 s for the wait before it on this device` (D354); a read such as `snapshot` or `find`, which has no summary, ends with the line `waited 10.0 s for the wait before it on this device`, and the JSON reply of every such call has `waited_ms` and `waited_for`. A call that did not queue is unchanged.
 
 Exit codes: `0` done, `1` the command failed, `2` the command line is wrong, `3` a person must act on the device (unlock, trust, allow, or resume an agent they stopped), `4` no matching device or it was disconnected, `5` an action that spends money or cannot be undone needs the human's approval (add `--autonomous` only when the user has granted full autonomy; see [The approval guard](#the-approval-guard)). On a terminal, a first command that takes more than a second says what it is doing (building the runner, starting the agent).
 
@@ -369,15 +369,41 @@ Exit codes: `0` done, `1` the command failed, `2` the command line is wrong, `3`
 
 ### Use a device on another machine
 
-The daemon listens on a Unix socket and nowhere else. To drive a simulator or phone that is plugged into another machine, forward that socket over `ssh` and point the CLI at the local end:
+Put each machine that has devices in a `phonedriver.toml` (the nearest one from the working directory upward, else the one in phonedriver's home) and run `phonedriver up`. It needs the same `phonedriver` version on every machine and `ssh` that works without a prompt; nothing listens on any machine, and there is no tunnel to make:
+
+```toml
+[hosts.winbox]
+ssh = "me@winbox"
+binary = "C:/tools/phonedriver.exe"
+home = "C:/tools/pd-home"
+adb_server = "tcp:127.0.0.1:5037"
+sdk = "D:/Android/Sdk"
+
+[hosts.minibox]
+ssh = "minibox"
+```
+
+Only `ssh` is needed; `binary` is the host's path to phonedriver (default `phonedriver`), `home` its `PHONEDRIVER_HOME`, `adb_server` and `sdk` its `ADB_SERVER_SOCKET` and `ANDROID_HOME`, and `shell` (`sh`, `cmd` or `powershell`) lets a path hold a space.
+
+```sh
+phonedriver up
+phonedriver devices
+phonedriver --device winbox/android:emulator-5554 snapshot
+phonedriver status
+phonedriver down
+```
+
+`up` connects every host at once and prints a row each: `up`, its version and how many devices, or `down` and why. `devices` lists every host's devices as `host/id`. A bare id works when only one host has it. Every command takes a device of a host as it takes a local one: `screenshot -o`, `record`, `files`, `live`, `why`, `replay` and a scene (`--as alice=winbox/android:emulator-5554 --as bob=minibox/sim:UDID`). A path you give is on your machine: `record -o clip.mp4` writes `clip.mp4` here (the host also keeps its own copy under its `tmp` folder for a day, as for a local run), and a file over 256 MiB is refused before it is sent. Saved runs, scenes and pixel baselines are files on your machine.
+
+If a link drops, the next call says `host winbox is down: <why>` (exit code 4) and the link comes back by itself after 1 s, then 2 s, up to 30 s; `phonedriver status` shows each host. A host on another version is refused and both versions are named; a host binary older than this feature says it is too old and what to install. Approvals, the stop switch and the live page work as for a local phone: the question reaches you, and your answer goes to the host that has the phone.
+
+The old way still works for one device: forward the host's daemon socket yourself and point `PHONEDRIVER_SOCKET` at it.
 
 ```sh
 ssh -N -L /tmp/phonedriver-mini.sock:/Users/you/.phonedriver/run/daemon.sock mini &
 export PHONEDRIVER_SOCKET=/tmp/phonedriver-mini.sock
 phonedriver snapshot
 ```
-
-On the other machine, run any `phonedriver` command once, or `phonedriver daemon`, so that the socket exists. Both machines need the same `phonedriver` version. If the forward is down, the error names `PHONEDRIVER_SOCKET`.
 
 Two things differ from a local run. `phonedriver screenshot` prints a path on the machine that has the device; `phonedriver screenshot shot.png` (or `-o shot.png`) writes the file on your machine instead. The MCP `screenshot` tool returns the image itself, so it works unchanged.
 
@@ -860,7 +886,7 @@ GET /api/feed 500 in 7 ms
 GET /api/ping still running after 41.2 s
 ```
 
-Which requests are seen: on Android, those of a web view in an app that is a debug build (or that turned web debugging on), read from the same debugging socket as `page` (D217), and those of a page in Chrome, read the same way (run on the API 37 emulator: a link tapped in Chrome showed `net GET /help/example-domains still running after 458 ms`, and `logs --net` listed the page's four requests with their statuses). They are followed from the first screen read that shows the web view, so a request sent in the first moments after a page first appears may be missed. A native screen, a release build's web view, and an app's own requests outside its web view are not seen, and nothing is printed for them. On the iOS Simulator, an app started with `launch <app> --net` (or under `expect net`) is watched through CFNetwork's own log (D420): `ok launched Testbed, watching its requests`, and an app that was already running is restarted (`restarted Testbed to watch its requests`). Each reply then carries the same lines, with the app's host always shown (`net POST 127.0.0.1:62113/api/address 422 in 5 ms`). An https request is named by method, host, status and time, and its path is shown as `/…` because Apple hides it (`net GET api.shop.example/… 422 in 310 ms`); a cleartext request shows its path. A redirected request shows its last address and the last hop's status and time. Not seen: a page in Safari or a web view, an app with its own socket stack (Flutter's `dart:io`), requests before the launch. Run on an iOS 26.5 Simulator only; a physical iPhone or iPad is not built yet, and `launch --net` there is refused. `wait request:` and `logs --net` on a Simulator with nothing seen say to launch the app with `net`. `phonedriver doctor` says the same on each Android device's `requests` line.
+Which requests are seen: on Android, those of a web view in an app that is a debug build (or that turned web debugging on), read from the same debugging socket as `page` (D217), and those of a page in Chrome, read the same way (run on the API 37 emulator: a link tapped in Chrome showed `net GET /help/example-domains still running after 458 ms`, and `logs --net` listed the page's four requests with their statuses). They are followed from the first screen read that shows the web view, so a request sent in the first moments after a page first appears may be missed. A native screen, a release build's web view, and an app's own requests outside its web view are not seen, and nothing is printed for them. On the iOS Simulator, an app started with `launch <app> --net` (or under `expect net`) is watched through CFNetwork's own log (D420): `ok launched Testbed, watching its requests`, and an app that was already running is restarted (`restarted Testbed to watch its requests`). Each reply then carries the same lines, with the app's host always shown (`net POST 127.0.0.1:62113/api/address 422 in 5 ms`). An https request is named by method, host, status and time, and its path is shown as `/…` because Apple hides it (`net GET api.shop.example/… 422 in 310 ms`); a cleartext request shows its path. A redirected request shows its last address and the last hop's status and time. Not seen: a page in Safari or a web view, an app with its own socket stack (Flutter's `dart:io`), requests before the launch. Run on an iOS 26.5 Simulator. On an iPhone or iPad connected by the cable, `launch <app> --net` reads the app's own packets (D424): the app starts without a restart, and cleartext requests read like the Simulator's (`net GET 192.0.2.10:18931/api/orders 200 in 40 ms`); an https request shows `net TLS api.shop.example/… encrypted: status not visible, 4.8 kB in 320 ms`, since its status is encrypted; a connection that did not become a request says how it ended (`refused in 3 ms`, `timed out after 10.0 s`, `abandoned by the app after 4.0 s, no answer`). Packets of other apps are dropped on arrival and never stored. Several requests on one open connection each show (the app's records of 36 bytes or more after a quiet second). Run on the test iPhone (iOS 27.0.1, cable, a server on the Wi-Fi): cleartext 200, 404 and 422 lines 20 of 20 per case, and 150 of 150 for the 422 (the phone hands its packets over up to a second late, so a reply may wait up to 1.2 s for a connection whose request has not been read), a 3 s request `still running` and then `200 in 3.0 s`, an unanswered request `abandoned by the app after 4.0 s, no answer`, https 20 of 20, 0 lines about other apps. Not seen on a phone: https paths and statuses, HTTP/3 over QUIC (a host that offers it shows nothing), Safari and web view pages, other UDP, connections opened before the launch. Over Wi-Fi or the tunnel Apple closes the packet service, and `launch --net` is refused with that reason. `wait request:` and `logs --net` on a Simulator with nothing seen say to launch the app with `net`. `phonedriver doctor` says the same on each Android device's `requests` line.
 
 ### The code behind an element
 

@@ -117,7 +117,7 @@ impl Failure {
             Failure::Rpc(e) => match e.code {
                 -32005 | -32031 => 3,
                 -32019 => 5,
-                -32003 | -32001 => 4,
+                -32003 | -32001 | -32040 => 4,
                 _ => 1,
             },
             Failure::Local(_) => 1,
@@ -346,7 +346,7 @@ fn lost(message: String) -> RpcError {
         -32603,
         message,
         json!({"hint": format!(
-            "{} says why the daemon stopped; the next command starts a new one. The call may have acted before it stopped: run `phonedriver snapshot` before you repeat it",
+            "{} says why the daemon stopped; the next command starts a new one",
             log_path().display()
         )}),
     )
@@ -376,7 +376,7 @@ fn lost_in(method: &str, mut e: RpcError) -> RpcError {
     if went && !ONLY_READS.contains(&method) {
         let hint = e.data["hint"].as_str().unwrap_or_default().to_string();
         e.data["hint"] = json!(format!(
-            "{hint}. This call may have reached the device before the daemon stopped: run `snapshot` to see what is on screen"
+            "{hint}. The call may have acted before it stopped: run `phonedriver snapshot` before you repeat it"
         ));
     }
     e
@@ -566,7 +566,7 @@ mod tests {
     #[tokio::test]
     async fn a_daemon_that_goes_away_mid_call_says_where_its_log_is() {
         let mut read: &[u8] = b"";
-        let e = read_reply(&mut read, 1, |_| {}).await.unwrap_err();
+        let e = lost_in("tap", read_reply(&mut read, 1, |_| {}).await.unwrap_err());
         assert!(e.message.contains("closed the connection"), "{}", e.message);
         let hint = e.data["hint"].as_str().unwrap();
         assert!(hint.contains("daemon.log"), "{hint}");
@@ -582,7 +582,7 @@ mod tests {
         let act = lost_in("act", gone());
         let hint = act.data["hint"].as_str().unwrap();
         assert!(
-            hint.contains("daemon.log") && hint.contains("may have reached the device"),
+            hint.contains("daemon.log") && hint.contains("may have acted"),
             "{hint}"
         );
         let read = lost_in("snapshot", gone());
