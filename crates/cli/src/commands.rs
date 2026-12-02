@@ -1014,7 +1014,7 @@ pub(crate) enum Verb {
         profile: Option<String>,
     },
     /// List the notifications the device is showing, newest first: app, title, text and age, without opening the
-    /// shade (Android).
+    /// shade (Android and the iOS Simulator).
     Notifications {
         /// Only this app's: a name or an id.
         #[arg(long)]
@@ -1378,6 +1378,27 @@ pub(crate) enum Verb {
         #[arg(value_enum, default_value_t = crate::beam::Kind::Url, hide_default_value = true)]
         kind: crate::beam::Kind,
     },
+    /// Watch one device and run a program of yours each time a condition comes true, so a spare phone on the desk is
+    /// a trigger that stays on this computer: `watch-phone --on notification:code --run ./hook.sh` (Android
+    /// emulators and the iOS Simulator). The program is started directly, with no shell, and reads what fired from
+    /// the variables PHONEDRIVER_WATCH_KIND, _APP, _APP_NAME, _TITLE, _TEXT and _TIME_MS; PHONEDRIVER_DEVICE names
+    /// the device. It fires once for each new notification, and once each time a text or an app comes; what is there
+    /// at the start does not fire. Nothing is touched on the device. Ctrl-C ends it.
+    WatchPhone {
+        /// `notification`, `notification:<text>` (A|B for either), `text:<words>` to come on screen, or `app:<name
+        /// or id>` to come to the front.
+        #[arg(long, value_name = "CONDITION")]
+        on: String,
+        /// With `--on notification`, only this app's: its name or id.
+        #[arg(long)]
+        app: Option<String>,
+        /// The program to run on each firing, one run at a time. Its arguments go after `--`.
+        #[arg(long, value_name = "PROGRAM")]
+        run: String,
+        /// Arguments for the program.
+        #[arg(last = true, value_name = "ARG")]
+        args: Vec<String>,
+    },
 }
 
 #[derive(Subcommand, Clone)]
@@ -1462,6 +1483,7 @@ fn stays_here(verb: &Verb) -> Option<&'static str> {
         | Verb::Version => None,
         Verb::DiffBuilds { .. } => Some("`diff-builds` installs builds from this machine's files"),
         Verb::Beam { .. } => Some("`beam` takes no farm host's device"),
+        Verb::WatchPhone { .. } => Some("`watch-phone` takes no farm host's device"),
         Verb::Checkpoint { .. }
         | Verb::Rewind { .. }
         | Verb::Snapshot { .. }
@@ -2827,6 +2849,11 @@ async fn execute_verb(
                 Some(_) => Ok(format!("ok {}", r["summary"].as_str().unwrap_or_default())),
                 None => Ok(show_network(&r)),
             }
+        }
+        Verb::WatchPhone { on, app, run, args } => {
+            let asked = crate::watchphone::Args { on, app, run, args };
+            let hidden = g.display == DisplayMode::Hidden;
+            crate::watchphone::run(client, with(json!({})), asked, hidden, g.json).await
         }
         Verb::Beam { from, to, kind } => {
             let ends = crate::beam::Ends {
