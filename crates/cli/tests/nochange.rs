@@ -803,7 +803,7 @@ async fn open_from_another_app(arrives_at: Option<u64>) -> Value {
 }
 
 /// A link opened from another app: the app that handles it drew 5 s after the call, and the reply listed the app that
-/// was in front before it (D396).
+/// was in front before it (D511).
 #[tokio::test(start_paused = true)]
 async fn on_android_an_open_waits_for_the_app_that_handles_the_link_to_draw() {
     let r = open_from_another_app(Some(5000)).await;

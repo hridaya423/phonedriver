@@ -951,7 +951,7 @@ impl Actor {
                     .await?;
                 let mut summary = format!("opened {url}");
                 // Another app's window with content is what the link opened, whatever the old app still shows after
-                // `LEAVE_WAIT`: Chrome drew 5 s after a link opened from Settings and the reply listed Settings (D396).
+                // `LEAVE_WAIT`: Chrome drew 5 s after a link opened from Settings and the reply listed Settings (D511).
                 if let (Some(handler), Some(before)) = (&handler, &front)
                     && handler != before
                     && !app_window_drawn(&*device, before, LAUNCH_DRAW_WAIT).await?
