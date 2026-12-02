@@ -550,7 +550,36 @@ impl Actor {
     pub(super) async fn fresh(&mut self, s: &mut Session) -> Result<Rendered, Error> {
         self.hear_events();
         let heard = self.windows_heard;
-        let tree = self.device()?.tree().await?;
+        let device = self.device()?;
+        let mut tree = device.tree().await?;
+        let shown_up = self
+            .shown
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .is_some_and(keyboard_up);
+        self.keyboard_seen |= shown_up;
+        if !keyboard_up(&tree) && field_focused(&tree) && self.keyboard_seen {
+            let until = Instant::now() + KEYBOARD_APPEARS_WAIT;
+            while !keyboard_up(&tree) && Instant::now() < until {
+                tokio::time::sleep(TREE_STEP).await;
+                tree = device.tree().await?;
+            }
+        }
+        if keyboard_up(&tree) {
+            self.keyboard_seen = true;
+        }
+        if keyboard_up(&tree) && device.info().id.starts_with("ios:") {
+            let since = *self.keyboard_since.get_or_insert_with(Instant::now);
+            let rest = KEYBOARD_SETTLE.saturating_sub(since.elapsed());
+            if !rest.is_zero() {
+                tokio::time::sleep(rest).await;
+                tree = device.tree().await?;
+            }
+        }
+        if !keyboard_up(&tree) {
+            self.keyboard_since = None;
+        }
         let mut rendered = self.build(s, &tree, None);
         self.aim_read(&tree, heard);
         if s.ocr {
@@ -590,6 +619,39 @@ impl Actor {
         );
         s.set_last(Some(now));
         e
+    }
+
+    /// A tap on a control with a state of its own is confirmed by that state in the screen after it, not by any change:
+    /// a keyboard leaving the screen changes the tree whether or not the tap reached the control (D379).
+    pub(super) async fn confirm(
+        &mut self,
+        s: &mut Session,
+        press: Press,
+        mut r: ActionResult,
+    ) -> Result<ActionResult, Error> {
+        let started = Instant::now();
+        let mut now = None;
+        let verdict = loop {
+            let seen = press.verdict(now.as_ref().or(s.last.as_ref()));
+            match seen {
+                Some(false) if started.elapsed() < CONFIRM_WAIT => {
+                    tokio::time::sleep(TREE_STEP).await;
+                    now = Some(self.fresh(s).await?);
+                }
+                other => break other,
+            }
+        };
+        if verdict == Some(false) {
+            let shows = press.words();
+            r.summary = format!("{}{shows}", crate::wire::NOT_CONFIRMED);
+            r.verified = Some(false);
+            r.unverified = Some(crate::daemon::verify::Unverified {
+                shows,
+                hint: "the tap may not have reached it (a keyboard that was leaving takes a touch): `snapshot` shows the screen as it is, and the same tap again is safe when it is still off".into(),
+                wrong: false,
+            });
+        }
+        Ok(r)
     }
 
     /// A web checkbox or radio repaints after the screen has looked settled (up to 3 s on a page that has just loaded in the
@@ -809,4 +871,14 @@ impl Fed<'_> {
     fn last_significant(&self) -> Option<Duration> {
         self.det.last_significant()
     }
+}
+
+pub(super) fn keyboard_up(tree: &RawTree) -> bool {
+    tree.windows.iter().any(|w| w.kind == "input_method")
+}
+
+pub(super) fn field_focused(tree: &RawTree) -> bool {
+    tree.nodes
+        .iter()
+        .any(|n| n.flags.contains(NodeFlags::FOCUSED | NodeFlags::EDITABLE))
 }

@@ -308,6 +308,18 @@ impl Rendered {
         })
     }
 
+    /// The elements that share `r`'s parent, `r` among them, in screen order.
+    pub fn siblings_of(&self, r: Ref) -> Vec<&Element> {
+        let Some(i) = self.index_of(r) else {
+            return Vec::new();
+        };
+        let parent = self.parents[i];
+        (0..self.elements.len())
+            .filter(|&j| self.parents[j] == parent)
+            .map(|j| &self.elements[j])
+            .collect()
+    }
+
     pub(crate) fn ancestors(&self, i: usize) -> impl Iterator<Item = usize> + '_ {
         std::iter::successors(self.parents[i], |&p| self.parents[p])
     }

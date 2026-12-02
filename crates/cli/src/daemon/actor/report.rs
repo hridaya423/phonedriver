@@ -97,6 +97,36 @@ impl Actor {
             .map(|(bounds, _)| (bounds, tree.nodes.len()))
     }
 
+    /// Reads the tree until it has not changed for `CONTENT_HELD`, from a read that began at the time given, or
+    /// gives up at `CONTENT_HELD_CAP` with the newest tree and `false`. Frames cannot say this: an app that hitches
+    /// while a sheet rises sends none for longer than the settle's quiet, with the title in the tree and the button
+    /// not yet (D361).
+    async fn holds_still(
+        &mut self,
+        from: Option<(RawTree, Duration)>,
+    ) -> Result<(RawTree, bool), Error> {
+        let began = self.now();
+        let (mut tree, mut since) = match from {
+            Some(held) => held,
+            None => (self.device()?.tree().await?, self.now()),
+        };
+        loop {
+            let now = self.now();
+            if now.saturating_sub(since) >= CONTENT_HELD {
+                return Ok((tree, true));
+            }
+            if now.saturating_sub(began) >= CONTENT_HELD_CAP {
+                return Ok((tree, false));
+            }
+            tokio::time::sleep(TREE_STEP).await;
+            let next = self.device()?.tree().await?;
+            if next != tree {
+                tree = next;
+                since = self.now();
+            }
+        }
+    }
+
     /// The regions that were still moving by themselves when the settle ended, each with the element that holds it.
     /// An indeterminate progress bar is what `loading` already says.
     fn name_animating(&mut self, rendered: &Rendered) -> Vec<Animating> {
@@ -169,7 +199,7 @@ impl Actor {
             self.lap("stabilize", t);
         }
         let render = Instant::now();
-        let st = Some(st);
+        let mut st = Some(st);
         let mut rendered = self.build_noted(s, &tree, tree_heard);
         if !ready && only_lost_lines(s, &rendered) {
             let started = Instant::now();
@@ -211,6 +241,20 @@ impl Actor {
         if let Some(tree) = filled.filter(|_| !bare(&rendered)) {
             let tree = self.stabilize(tree, None, until, None).await?.0;
             rendered = self.build(s, &tree, None);
+        }
+        if std::mem::take(&mut self.late_content)
+            && let Some(State::Done {
+                settled,
+                changed: true,
+                ..
+            }) = st.as_mut()
+        {
+            let held = read_at.filter(|_| agreed).map(|at| (tree.clone(), at));
+            let (now, quiet) = self.holds_still(held).await?;
+            if !quiet {
+                *settled = false;
+            }
+            rendered = self.build(s, &now, None);
         }
         self.read_checkboxes(&mut rendered, s.last.as_ref()).await?;
         let judge = |s: &Session, rendered: &Rendered| {

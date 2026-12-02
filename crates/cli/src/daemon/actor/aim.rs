@@ -3,6 +3,7 @@
 
 use phonedriver_core::taken::{self, Aimed, Front, Took};
 
+use super::act::{SIMULATOR_CRASH_LOOK_EVERY, SIMULATOR_CRASH_LOOKS};
 use super::*;
 
 /// The newest tree read, and how many window events had been heard when the read began: an event heard since means
@@ -46,9 +47,20 @@ impl Actor {
         if let Ok(device) = self.device() {
             device.aim(None);
         }
-        self.aimed = None;
-        self.aimed_sent = 0;
+        if !self.hold_aim {
+            self.aimed = None;
+            self.aimed_sent = 0;
+        }
         self.power_heard = false;
+    }
+
+    /// An iPhone or Simulator raises no window events, so what is in front is asked for before each touch instead
+    /// (decision D357).
+    pub(super) fn asks_front_each_touch(&self) -> bool {
+        self.live.as_ref().is_some_and(|l| {
+            let id = &l.device.info().id;
+            id.starts_with("sim:") || id.starts_with("ios:")
+        })
     }
 
     /// Notes a tree read for a call's target; the first of a call names the app it is aimed at. `heard` is the
@@ -145,39 +157,46 @@ impl Actor {
             self.aim_read(&tree, heard);
         }
         let heard_at = std::mem::take(&mut self.window_heard_at);
-        let ids: Vec<i32> = self
-            .front_seen
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .as_ref()
-            .map(|seen| seen.tree.windows.iter().map(|w| w.id).collect())
-            .unwrap_or_default();
-        let guard = self.front_seen.lock().unwrap_or_else(|e| e.into_inner());
-        let Some(seen) = guard.as_ref() else {
-            return Ok(());
+        let (refused, note, other_app, ids) = {
+            let guard = self.front_seen.lock().unwrap_or_else(|e| e.into_inner());
+            let Some(seen) = guard.as_ref() else {
+                return Ok(());
+            };
+            let screen = self.screen_size();
+            let aimed = start.map(|e| Aimed {
+                bounds: e.bounds,
+                label: e.label.as_deref(),
+                id: e.id.as_deref(),
+            });
+            let front = taken::front(&seen.tree, screen);
+            let names_a_control = tap && start.is_some() && want.call;
+            let other_app =
+                front.package.is_some() && want.package.is_some() && front.package != want.package;
+            let refused = if front.call && !names_a_control {
+                Some((true, front.package.clone()))
+            } else if let Some(cover) = taken::covering(&seen.tree, screen, path, aimed.as_ref()) {
+                Some((cover.call, cover.package))
+            } else {
+                other_app.then(|| (false, front.package.clone()))
+            };
+            let note = self.touch_note(heard_at, seen, stale, &front, path, refused.is_none());
+            let ids: Vec<i32> = seen.tree.windows.iter().map(|w| w.id).collect();
+            (refused, note, other_app, ids)
         };
-        let screen = self.screen_size();
-        let aimed = start.map(|e| Aimed {
-            bounds: e.bounds,
-            label: e.label.as_deref(),
-            id: e.id.as_deref(),
-        });
-        let front = taken::front(&seen.tree, screen);
-        let names_a_control = tap && start.is_some() && want.call;
-        let other_app =
-            front.package.is_some() && want.package.is_some() && front.package != want.package;
-        let refused = if front.call && !names_a_control {
-            Some((true, front.package.clone()))
-        } else if let Some(cover) = taken::covering(&seen.tree, screen, path, aimed.as_ref()) {
-            Some((cover.call, cover.package))
-        } else {
-            other_app.then(|| (false, front.package.clone()))
-        };
-        let note = self.touch_note(heard_at, seen, stale, &front, path, refused.is_none());
-        drop(guard);
         self.settles.push(note);
         match refused {
             Some((call, package)) => {
+                if !call
+                    && other_app
+                    && package.as_deref() == Some("com.apple.springboard")
+                    && let Some(aimed) = &want.package
+                    && let Some(crash) = self.crash_of(&*device, aimed).await
+                {
+                    return Err(self.refusal(format!(
+                        "{} crashed ({crash}); the home screen took the screen",
+                        self.app_called(aimed)
+                    )));
+                }
                 let kind = if call { Took::Call } else { Took::App };
                 Err(self.took(kind, package.as_deref()))
             }
@@ -232,6 +251,24 @@ impl Actor {
         }})
     }
 
+    /// The crash a Simulator app left in the last minute, which says why the home screen is in front (D356).
+    async fn crash_of(&self, device: &dyn Device, app: &str) -> Option<String> {
+        let asked = LogRequest {
+            app: AppId(app.to_string()),
+            since: Duration::from_secs(60),
+            crashes: true,
+        };
+        for look in 0..SIMULATOR_CRASH_LOOKS {
+            if look > 0 {
+                tokio::time::sleep(SIMULATOR_CRASH_LOOK_EVERY).await;
+            }
+            if let Some(crash) = device.logs(&asked).await.ok()?.crash {
+                return Some(crash);
+            }
+        }
+        None
+    }
+
     /// What lies over the app on the newest tree read, for the reply of a call that went on: an incoming call or
     /// another app drawn over the screen. Reads nothing.
     pub(super) fn over_the_screen(&self, serial_before: u64) -> Option<String> {
@@ -269,6 +306,9 @@ impl Actor {
     }
 
     fn app_called(&self, package: &str) -> String {
+        if package == "com.apple.springboard" {
+            return "the home screen".to_string();
+        }
         match self
             .names
             .lock()

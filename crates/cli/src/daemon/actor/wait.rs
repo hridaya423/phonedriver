@@ -16,6 +16,14 @@ impl Actor {
         s: &mut Session,
         p: BatchParams,
     ) -> Result<BatchResult, Error> {
+        self.aim_afresh();
+        self.hold_aim = true;
+        let result = Box::pin(self.batch_steps(s, p)).await;
+        self.hold_aim = false;
+        result
+    }
+
+    async fn batch_steps(&mut self, s: &mut Session, p: BatchParams) -> Result<BatchResult, Error> {
         let baseline = s.last.clone();
         let mut done = Vec::new();
         let mut failed = None;
@@ -71,6 +79,9 @@ impl Actor {
                             Ok(None) => {}
                             Err(e) => acted = Err(e),
                         }
+                    }
+                    if leaves || matches!(&params.action, Action::Press { .. }) {
+                        self.aimed = None;
                     }
                     if leaves {
                         cold = self.started_cold;
@@ -289,9 +300,10 @@ impl Actor {
             detail: format!("{why}; nothing was read"),
         })?;
         if let Some(expected) = p.equals.as_deref().filter(|e| !reading.equals(e)) {
+            let shows = reading.shown_against(expected);
             return Err(Error::NotAsExpected {
                 what: reading.name,
-                shows: reading.value,
+                shows,
                 expected: expected.to_string(),
             });
         }

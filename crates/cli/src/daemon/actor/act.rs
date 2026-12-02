@@ -7,9 +7,23 @@ use super::*;
 const GESTURE_AREA: &str = "system gesture area";
 const SCROLL_MARGIN: f32 = (1.0 - gesture::SCROLL_DISTANCE) / 2.0;
 
+/// A sheet (iOS names its dimming view `dismiss popup`) or alert a tap put up takes a touch only after its
+/// presentation ends: the next tap, sent 100 ms after the reply, was lost 10 of 10 for a sheet's `Not now` and 2 of 4 for an alert's `OK` on an iOS 26.5 Simulator (the app's
+/// log had no touch, the reply said `no change after 1255 ms`), and 0 of 12 with 300 ms or more between them.
+const MODAL_PRESENTS: Duration = Duration::from_millis(400);
+
+fn a_modal_is_in_front(screen: Option<&Rendered>) -> bool {
+    screen.is_some_and(|l| {
+        l.elements.iter().any(|e| {
+            matches!(e.role, Role::Alert | Role::Dialog)
+                || e.label.as_deref() == Some("dismiss popup")
+        })
+    })
+}
+
 /// How long a launch looks for a Simulator app's crash report after the app is gone: 4 looks, 250 ms apart.
-const SIMULATOR_CRASH_LOOKS: usize = 4;
-const SIMULATOR_CRASH_LOOK_EVERY: Duration = Duration::from_millis(250);
+pub(super) const SIMULATOR_CRASH_LOOKS: usize = 4;
+pub(super) const SIMULATOR_CRASH_LOOK_EVERY: Duration = Duration::from_millis(250);
 
 /// How long a Simulator takes after its lock screen is gone before its app takes touches.
 const SIMULATOR_UNLOCK_SETTLE: Duration = Duration::from_millis(1_000);
@@ -55,11 +69,13 @@ impl Actor {
             });
         }
         let now = self.fresh(s).await?;
-        if tap {
+        let resolved = if tap {
             s.resolve_tap(target, &now)
         } else {
             s.resolve(target, &now)
-        }
+        };
+        self.aimed_on = Some(now);
+        resolved
     }
 
     /// Wakes a dark screen, swipes a swipe-only lock screen away, and refuses a PIN lock (architecture 6.3).
@@ -202,11 +218,17 @@ impl Actor {
             Some(last) => saved.differs(last),
             None => saved.differs(&self.fresh(s).await?),
         };
+        if differs.is_none() {
+            differs = self.another_app_in_front(saved).await?;
+        }
         let started = Instant::now();
         while differs.is_some() && started.elapsed() < SCREEN_KIND_WAIT {
             tokio::time::sleep(TREE_STEP).await;
             let tree = self.device()?.tree().await?;
             differs = saved.differs(&self.build(s, &tree, None));
+            if differs.is_none() {
+                differs = self.another_app_in_front(saved).await?;
+            }
         }
         let Some(differs) = differs else {
             return Ok(());
@@ -215,6 +237,21 @@ impl Actor {
         Err(Error::Refused {
             detail: format!("this step was saved on {was}, and {differs}; nothing was touched"),
         })
+    }
+
+    async fn another_app_in_front(&self, saved: &OnScreen) -> Result<Option<String>, Error> {
+        if !self.asks_front_each_touch() {
+            return Ok(None);
+        }
+        let Some(was) = &saved.app else {
+            return Ok(None);
+        };
+        Ok(self
+            .device()?
+            .foreground()
+            .await?
+            .filter(|front| front.0 != *was)
+            .map(|front| format!("{} is in front", front.0)))
     }
 
     pub(super) async fn act(
@@ -377,6 +414,28 @@ impl Actor {
 
     async fn act_once(&mut self, s: &mut Session, p: ActParams) -> Result<ActionResult, Error> {
         self.aim_afresh();
+        if let Action::Clear { target } = p.action.clone()
+            && !self
+                .device()?
+                .info()
+                .capabilities
+                .contains(Capabilities::TEXT_SET)
+        {
+            let replaced = ActParams {
+                action: Action::Type {
+                    text: String::new(),
+                    into: Some(target),
+                    mode: None,
+                    secret: false,
+                    submit: false,
+                    append: false,
+                },
+                ..p
+            };
+            let mut r = Box::pin(self.act_now(s, replaced)).await?;
+            r.summary = r.summary.replacen("typed into", "cleared", 1);
+            return Ok(r);
+        }
         if let Action::Set { fields } = p.action.clone() {
             return Box::pin(self.set(s, p, fields)).await;
         }
@@ -425,7 +484,22 @@ impl Actor {
             ask: p.ask.clone(),
             approved: p.approved.clone(),
         };
-        match p.action {
+        let action = match p.action {
+            Action::Clear { target }
+                if !device.info().capabilities.contains(Capabilities::TEXT_SET) =>
+            {
+                Action::Type {
+                    text: String::new(),
+                    into: Some(target),
+                    mode: None,
+                    secret: false,
+                    submit: false,
+                    append: false,
+                }
+            }
+            other => other,
+        };
+        match action {
             Action::Tap {
                 target,
                 count,
@@ -524,6 +598,14 @@ impl Actor {
                 let approved = self
                     .guard_tap(s, &consent, &target, found.as_ref(), at)
                     .await?;
+                let press = Press::of(
+                    self.aimed_on.as_ref(),
+                    found.as_ref(),
+                    count.unwrap_or(1),
+                    long.is_some(),
+                    p.settle,
+                );
+                let modal_before = a_modal_is_in_front(s.last.as_ref());
                 let started = self.begin_action();
                 self.bars_touched = device
                     .system_bars()
@@ -577,7 +659,13 @@ impl Actor {
                 if !p.settle {
                     return Ok(landed(r));
                 }
-                Box::pin(self.after_the_press(s, r, ripple_only, cfg, summary, at, target)).await
+                let r = Box::pin(self.after_the_press(s, r, ripple_only, cfg, summary, at, target))
+                    .await?;
+                self.let_a_modal_present(s, modal_before).await;
+                match press {
+                    Some(press) => self.confirm(s, press, r).await,
+                    None => Ok(r),
+                }
             }
             Action::Swipe {
                 direction,
@@ -879,8 +967,14 @@ impl Actor {
                     );
                 }
                 if gone_before {
-                    let (but, crash) =
-                        Box::pin(not_in_front(&*device, &found, &front, started_launch)).await;
+                    let (but, crash) = Box::pin(not_in_front(
+                        &*device,
+                        &found,
+                        &front,
+                        started_launch,
+                        screen,
+                    ))
+                    .await;
                     summary.push_str(&but);
                     crashed = crash;
                 }
@@ -954,7 +1048,8 @@ impl Actor {
                     None => None,
                 };
                 self.past_update_screen().await?;
-                let leaving = device.foreground().await?;
+                let front = device.foreground().await?;
+                let leaving = front.clone();
                 let running = match &target {
                     Some(app) if self.warm.is_some() => device.running(app).await?,
                     _ => None,
@@ -971,6 +1066,18 @@ impl Actor {
                 let t = Instant::now();
                 self.until_app_content(leaving.as_ref(), SCREEN_WAIT)
                     .await?;
+                let mut summary = format!("opened {url}");
+                // Another app's window with content is what the link opened, whatever the old app still shows after
+                // `LEAVE_WAIT`: Chrome drew 5 s after a link opened from Settings and the reply listed Settings (D511).
+                if let (Some(handler), Some(before)) = (&handler, &front)
+                    && handler != before
+                    && !app_window_drawn(&*device, before, LAUNCH_DRAW_WAIT).await?
+                {
+                    summary = format!(
+                        "{summary}, but {} has not drawn yet and {} is still shown: `snapshot` reads it once it has",
+                        handler.0, before.0
+                    );
+                }
                 self.lap("app_content", t);
                 let waited = Instant::now();
                 while waited.elapsed() < PAGE_WAIT && device.tree().await?.web_view_pending() {
@@ -979,7 +1086,6 @@ impl Actor {
                 self.lap("page", waited);
                 self.cold_until = Some(self.now() + COLD_APP_WINDOW);
                 cfg.timeout += self.now().saturating_sub(started);
-                let summary = format!("opened {url}");
                 self.finish(s, p.settle, cfg, started, summary, None, None)
                     .await
             }
@@ -1009,13 +1115,16 @@ impl Actor {
                     .await
             }
             Action::Press { key } if key == "hide-keyboard" => {
-                let shown = device
-                    .tree()
-                    .await?
-                    .windows
-                    .iter()
-                    .any(|w| w.kind == "input_method");
-                if !shown {
+                let mut tree = device.tree().await?;
+                let until = Instant::now() + KEYBOARD_APPEARS_WAIT;
+                while !observe::keyboard_up(&tree)
+                    && observe::field_focused(&tree)
+                    && Instant::now() < until
+                {
+                    self.watching(tokio::time::sleep(TREE_STEP)).await;
+                    tree = self.watching(device.tree()).await?;
+                }
+                if !observe::keyboard_up(&tree) {
                     let st = State::Done {
                         settled: true,
                         changed: false,
@@ -1430,8 +1539,12 @@ impl Actor {
                 } else {
                     ""
                 };
-                let summary =
-                    approved_summary(format!("{brought}typed {what}{unzoomed}{twice}"), approved);
+                let said = match (&field, replace && text.is_empty()) {
+                    (Some(f), true) => format!("cleared @{}", f.r#ref),
+                    (None, true) => "cleared the field".to_string(),
+                    (_, false) => format!("typed {what}{unzoomed}{twice}"),
+                };
+                let summary = approved_summary(format!("{brought}{said}"), approved);
                 let expect = if replace {
                     Expect::Exactly(text.clone())
                 } else {
@@ -1548,6 +1661,16 @@ impl Actor {
     /// A tap moves input focus a moment after it is sent. Observed on the testbed's sign-up form (API 37 emulators,
     /// 3 of 6 runs, and twice in benchmark pass 9): the field was emptied, the paste that followed at once went
     /// nowhere, and the reply said "NOT verified: shows no text". With the focus read first, 0 of 8.
+    /// Waits out the presentation of a sheet or alert the tap put up, on a Simulator.
+    async fn let_a_modal_present(&self, s: &Session, modal_before: bool) {
+        let simulator = self
+            .device()
+            .is_ok_and(|d| d.info().id.starts_with("sim:") && d.frames_follow());
+        if simulator && !modal_before && a_modal_is_in_front(s.last.as_ref()) {
+            tokio::time::sleep(MODAL_PRESENTS).await;
+        }
+    }
+
     /// Adds why a settled tap changed nothing the tree shows, when the tree and the frames show it (decision D222). On a
     /// Simulator, whose frames are its screen buffer, a tap after which nothing was drawn claims no change, and taps in
     /// a row on different elements after which nothing was drawn say touches may not be arriving (decision D246).
@@ -1560,7 +1683,8 @@ impl Actor {
     ) -> Result<ActionResult, Error> {
         let device = self.device()?;
         let simulator = device.info().id.starts_with("sim:") && device.frames_follow();
-        let unseen = simulator && r.settled && !self.drew && r.verified.is_none();
+        let new_screen = r.observation.kind == Kind::Full;
+        let unseen = simulator && r.settled && !self.drew && r.verified.is_none() && !new_screen;
         if unseen && r.changed && self.drawn_before {
             r.changed = false;
             r.observation.changed = false;
@@ -1681,6 +1805,7 @@ impl Actor {
                         still_changing,
                         elapsed: self.now() - late_from + first,
                     };
+                    self.late_content = true;
                     let r = self.report(s, st, probe, summary, None, None, None).await?;
                     return self.explain(s, landed(r), at, target).await;
                 }
@@ -2025,6 +2150,12 @@ impl Actor {
             if scrolls + pulls >= max {
                 break format!("stopped after {}", plural(max.into(), "scroll"));
             }
+            if crate::daemon::progress::client_gone() {
+                break format!(
+                    "stopped after {}: the client went away",
+                    plural(scrolls.into(), "scroll")
+                );
+            }
             let area = above_keyboard(now.elements[holder].bounds, now.header.keyboard);
             let area = self
                 .drag_room(area, direction, (1.0 - gesture::FLING_DISTANCE) / 2.0)
@@ -2237,6 +2368,14 @@ impl Actor {
                     last: None,
                 });
             }
+            if crate::daemon::progress::client_gone() {
+                return Err(Error::Refused {
+                    detail: format!(
+                        "the client went away; stopped after {}",
+                        plural((gestures - pulls).into(), "scroll")
+                    ),
+                });
+            }
             let started = self.begin_action();
             let (dir, far) = match numbered_distance(&until, &now, direction) {
                 Some((behind, rows, span)) => {
@@ -2325,7 +2464,7 @@ impl Actor {
             return Ok(None);
         }
         Ok(Some(
-            not_in_front(device, found, &front, started_launch).await,
+            not_in_front(device, found, &front, started_launch, screen).await,
         ))
     }
 }
@@ -2350,6 +2489,7 @@ async fn not_in_front(
     found: &App,
     front: &Option<AppId>,
     started_launch: Instant,
+    screen: Size,
 ) -> (String, Option<String>) {
     let asked = LogRequest {
         app: found.id.clone(),
@@ -2368,6 +2508,15 @@ async fn not_in_front(
             }
         }
     }
+    let alert = match crashed {
+        Some(_) => None,
+        None => device.tree().await.ok().and_then(|tree| {
+            phonedriver_core::alert::find(&tree, screen)
+                .into_iter()
+                .find(|(_, a)| !a.crash)
+                .map(|(_, a)| a.title)
+        }),
+    };
     let but = match &crashed {
         Some(what) if device.info().id.starts_with("sim:") => {
             format!(", but {} crashed at start: {what}", found.name)
@@ -2376,12 +2525,21 @@ async fn not_in_front(
             ", but {} crashed at start (`logs {}` prints its last lines)",
             found.name, found.id.0
         ),
-        None => format!(
-            ", but {} is not in front after {} s ({} is): it is still starting, or it quit at start; `snapshot` shows which",
-            found.name,
-            started_launch.elapsed().as_secs(),
-            front.as_ref().map_or("nothing", |f| f.0.as_str())
-        ),
+        None => match &alert {
+            Some(title) => format!(
+                ", but an alert is in front{} and {} is not: answer it first; `snapshot` shows what is behind it",
+                title
+                    .as_deref()
+                    .map_or(String::new(), |t| format!(" (\"{t}\")")),
+                found.name
+            ),
+            None => format!(
+                ", but {} is not in front after {} s ({} is): it is still starting, or it quit at start; `snapshot` shows which",
+                found.name,
+                started_launch.elapsed().as_secs(),
+                front.as_ref().map_or("nothing", |f| f.0.as_str())
+            ),
+        },
     };
     (but, crashed)
 }
@@ -2508,6 +2666,34 @@ async fn app_content(
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     Ok(false)
+}
+
+/// Whether an application window of another app than `before` has something visible to read or tap within `bound`.
+async fn app_window_drawn(
+    device: &dyn Device,
+    before: &AppId,
+    bound: Duration,
+) -> Result<bool, Error> {
+    let started = Instant::now();
+    loop {
+        let tree = device.tree().await?;
+        let drawn = tree.nodes.iter().any(|n| {
+            n.flags.contains(NodeFlags::VISIBLE_TO_USER)
+                && (n.label.is_some() || n.value.is_some() || n.actions.contains(Actions::TAP))
+                && tree.windows.iter().any(|w| {
+                    w.id == n.window
+                        && w.kind == "application"
+                        && w.package.as_deref() != Some(before.0.as_str())
+                })
+        });
+        if drawn {
+            return Ok(true);
+        }
+        if started.elapsed() >= bound {
+            return Ok(false);
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
 }
 
 /// A reply whose only drawing was the press: no change.
