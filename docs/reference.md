@@ -449,7 +449,7 @@ On an emulator a lane's video is two pixels a point at 15 frames a second, becau
 
 An app runs in one place at a time. If two lanes launch the same app, it moves to the second one and the first is left on its home screen, so give each lane a different app, or give one of them a user of its own (below). The clipboard is one for the phone, so lanes take turns to paste. Tried on one emulator (API 37) with two lanes beside the main screen; not on a physical phone.
 
-#### One app under two accounts (experimental)
+#### One app under several accounts (experimental)
 
 A lane can run as an Android user of its own, so one app runs twice on one emulator, each with its own data and account:
 
@@ -460,7 +460,7 @@ phonedriver --device emulator-5554+b launch dev.phonedriver.testbed
 phonedriver release
 ```
 
-`profile new` makes a clone profile of the main user, named `phonedriver-<lane>`, and installs the packages `--app` names into it; they must be installed on the device already. A device holds one, so one app has two accounts: the main user's, on any other lane or on the screen, and the profile's. `devices` shows the lane's user, and `launch` and `open` on it say `as Android user N`.
+`profile new` makes a clone profile of the main user, named `phonedriver-<lane>`, and installs the packages `--app` names into it; they must be installed on the device already. A device holds one clone profile, and a second lane's `profile new` makes a work (managed) profile; the reply says which. One app then has up to three accounts: the main user's, on any other lane or on the screen, and each profile's. `devices` shows the lane's user, and `launch` and `open` on it say `as Android user N`.
 
 In a scene, `--profile` makes the profile for one run and removes it when the run ends, passes or fails:
 
@@ -468,13 +468,15 @@ In a scene, `--profile` makes the profile for one run and removes it when the ru
 phonedriver replay chat.steps --as alice=emulator-5554+a --as bob=emulator-5554+b --profile bob=dev.phonedriver.testbed
 ```
 
+For a third account, bind another name to another lane and give it a `--profile` too: `--as carol=emulator-5554+c --profile carol=dev.phonedriver.testbed`.
+
 The profile and everything in it are removed when the lane's holder runs `release` (or its MCP server exits), on `daemon stop`, when the daemon leaves after 15 idle minutes, and on `phonedriver --device <id>+<lane> profile rm`. A lane that has been idle for ten minutes keeps its profile until one of those. `daemon stop` during a `profile new` waits for it, up to 420 s. If a daemon is killed, the user stays on the device: the lane runs as it when next used, and `profile rm` removes it. A removal that the device does not carry out is said, and the command fails.
 
 Making a profile is heavy for the emulator: `profile new` took 11 to 267 s (about 40 s on a quiet computer) on API 37 emulators on a Windows host, and Android's services stay busy with the new user for up to two minutes after. With one app running in it, a profile took 0.4 to 0.7 GB of a 6 GB emulator's memory, given back when it is removed. On a busy computer a scene has failed with apps that stopped answering or a lane that answered `disconnected`, and five times an emulator process exited: twice for a reason that was not found, and three times in the Windows host's NVIDIA graphics driver, each time on an emulator with profiles on it (D622, D624).
 
-On a profile lane, `launch`, `open`, `app stop`, `clear` and `uninstall`, `grant`, `revoke` and the app's logs act in the lane's user. `checkpoint --app`, `storage`, `perf`, `drain`, `files`, `setting`, `env`, `install`, `notifications`, `page`, `snapshot --source`, `launch --jump` and `listen` are refused there, because they would read or change the main user. `camera`, `location`, `network` and `posture` change the emulator's hardware, which every user shares. `shell` runs as the main user. A crash of the same package under the other user can be reported on the lane. The clipboard is shared between the two users.
+On a profile lane, `launch`, `open`, `app stop`, `clear` and `uninstall`, `grant`, `revoke` and the app's logs act in the lane's user. `checkpoint --app`, `storage`, `perf`, `drain`, `files`, `setting`, `env`, `install`, `notifications`, `page`, `snapshot --source`, `launch --jump` and `listen` are refused there, because they would read or change the main user. `camera`, `location`, `network` and `posture` change the emulator's hardware, which every user shares. `shell` runs as the main user. A crash of the same package under the other user can be reported on the lane. The agent's paste reaches every profile, so the main user and the profiles see each other's clipboard.
 
-Refused: a `--device` without a lane; a device whose `pm get-max-users` is 1; a second profile on one device; a physical phone without `--on-phone` (not proven on one); iOS. Decisions D615 to D624.
+Refused: a `--device` without a lane; a device whose `pm get-max-users` is 1; a third profile on one device; a physical phone without `--on-phone` (not proven on one); iOS. Decisions D615 to D624.
 
 ### Android over Wi-Fi
 

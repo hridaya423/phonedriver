@@ -1096,7 +1096,7 @@ pub(crate) enum Verb {
         #[arg(long)]
         clear: bool,
     },
-    /// Give a lane of an Android device a user of its own, so one app runs under two accounts at once. `release`
+    /// Give a lane of an Android device a user of its own, so one app runs under another account beside the main one. `release`
     /// removes it.
     Profile {
         #[command(subcommand)]
