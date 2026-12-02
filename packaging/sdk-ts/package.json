@@ -1,0 +1,36 @@
+{
+  "name": "phonedriver-sdk",
+  "version": "0.1.0",
+  "description": "Write a mobile test in TypeScript: a thin client over phonedriver's MCP server, with no model in the loop.",
+  "license": "AGPL-3.0-only",
+  "homepage": "https://phonedriver.dev",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/hridaya423/phonedriver.git",
+    "directory": "packaging/sdk-ts"
+  },
+  "keywords": ["phonedriver", "android", "ios", "mobile-testing", "ui-automation", "simulator", "emulator"],
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": ["dist", "README.md", "LICENSE"],
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "tsc -p tsconfig.json && node --test dist-test/test/*.test.js",
+    "prepack": "node -e \"require('fs').copyFileSync('../../LICENSE','LICENSE')\" && npm run build"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "typescript": "^5.7.0"
+  }
+}

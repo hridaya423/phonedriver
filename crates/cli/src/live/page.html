@@ -706,6 +706,15 @@ body[data-asking="true"][data-view="wall"] #ask { left: 0; width: auto; align-it
 <main>
   <ul id="wall" aria-label="Phones"></ul>
   <section id="ask" aria-label="Question for you"></section>
+  <section id="looking" class="empty" aria-labelledby="looking-h">
+    <div class="frame">
+      <div class="ghost" aria-hidden="true"></div>
+      <div>
+        <h2 id="looking-h">Looking for phones</h2>
+        <p>phonedriver is reading the list of devices. The first read can take a few seconds.</p>
+      </div>
+    </div>
+  </section>
   <section id="empty" class="empty" hidden aria-labelledby="empty-h">
     <div class="frame">
       <div class="ghost" aria-hidden="true"></div>
@@ -1019,6 +1028,7 @@ function focus(id) {
 }
 
 function devices(list) {
+  $("looking").hidden = true;
   const seen = new Set();
   for (const d of list) {
     seen.add(d.id);
@@ -1733,7 +1743,7 @@ function open(token) {
   ws.onclose = () => {
     if (!opened) {
       try { sessionStorage.removeItem("pd-token"); } catch (_) {}
-      $("nokey").hidden = false;
+      $("nokey").hidden = false; $("looking").hidden = true;
       layout();
       setStatus("lost", "Not connected");
       return;
@@ -1753,7 +1763,7 @@ async function start() {
       if (r.ok) { token = (await r.json()).token; try { sessionStorage.setItem("pd-token", token); } catch (_) {} }
     } catch (_) {}
   }
-  if (!token) { $("nokey").hidden = false; layout(); setStatus("lost", "No key"); return; }
+  if (!token) { $("nokey").hidden = false; $("looking").hidden = true; layout(); setStatus("lost", "No key"); return; }
   open(token);
 }
 start();

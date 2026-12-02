@@ -97,8 +97,8 @@ pub fn iface_label(addr: &NetAddr) -> String {
     format!("{iface} ({kind})")
 }
 
-/// The phone's serial number when adb's name for the connection already holds it: a cable (`AS6N6R2223005087`) or
-/// the name adb gives a phone it found by mDNS (`adb-AS6N6R2223005087-TCBc5w._adb-tls-connect._tcp`). An
+/// The phone's serial number when adb's name for the connection already holds it: a cable (`HX8TEST000000001`) or
+/// the name adb gives a phone it found by mDNS (`adb-HX8TEST000000001-TCBc5w._adb-tls-connect._tcp`). An
 /// `<ip>:<port>` connection has to be asked.
 pub fn serial_in_name(serial: &str) -> Option<&str> {
     if let Some(name) = serial.strip_suffix("._adb-tls-connect._tcp") {
@@ -261,19 +261,19 @@ mod tests {
         }
     }
 
-    const MDNS: &str = "adb-AS6N6R2223005087-TCBc5w._adb-tls-connect._tcp";
+    const MDNS: &str = "adb-HX8TEST000000001-TCBc5w._adb-tls-connect._tcp";
 
     #[test]
     fn the_serial_is_read_from_a_cable_name_and_an_mdns_name_and_not_from_an_address() {
-        assert_eq!(serial_in_name("AS6N6R2223005087"), Some("AS6N6R2223005087"));
-        assert_eq!(serial_in_name(MDNS), Some("AS6N6R2223005087"));
+        assert_eq!(serial_in_name("HX8TEST000000001"), Some("HX8TEST000000001"));
+        assert_eq!(serial_in_name(MDNS), Some("HX8TEST000000001"));
         assert_eq!(serial_in_name("192.168.1.20:5555"), None);
         assert_eq!(serial_in_name("emulator-5554"), Some("emulator-5554"));
     }
 
     #[test]
     fn a_phone_listed_three_times_is_one_entry_and_the_cable_wins() {
-        let phone = Some("AS6N6R2223005087".to_string());
+        let phone = Some("HX8TEST000000001".to_string());
         let listed = |names: &[&str]| {
             one_per_phone(names.iter().map(|n| (device(n), phone.clone())).collect())
                 .into_iter()
@@ -285,8 +285,8 @@ mod tests {
             ["192.168.1.20:42949"]
         );
         assert_eq!(
-            listed(&[MDNS, "192.168.1.20:5555", "AS6N6R2223005087"]),
-            ["AS6N6R2223005087"]
+            listed(&[MDNS, "192.168.1.20:5555", "HX8TEST000000001"]),
+            ["HX8TEST000000001"]
         );
     }
 

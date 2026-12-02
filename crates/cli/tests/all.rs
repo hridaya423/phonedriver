@@ -2,6 +2,9 @@
 mod actions;
 #[path = "adb_source.rs"]
 mod adb_source;
+#[path = "aimed.rs"]
+mod aimed;
+mod aimed_ios;
 #[path = "ambient.rs"]
 mod ambient;
 #[path = "app_scope.rs"]
@@ -38,6 +41,8 @@ mod expect;
 mod expose;
 #[path = "support/fakes.rs"]
 mod fakes;
+#[path = "farm.rs"]
+mod farm;
 #[path = "files.rs"]
 mod files;
 #[path = "files_mcp.rs"]
@@ -96,6 +101,8 @@ mod rig;
 mod scenes;
 #[path = "scenes_mcp.rs"]
 mod scenes_mcp;
+#[path = "support/scratch.rs"]
+mod scratch;
 #[path = "secret_property.rs"]
 mod secret_property;
 #[path = "sensors.rs"]

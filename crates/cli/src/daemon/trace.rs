@@ -101,6 +101,11 @@ impl Traces {
                 .map(|(k, v)| (k.to_string(), json!((v as f64 / 100.0).round() / 10.0)))
                 .collect();
         }
+        let (touches, settles): (Vec<&Value>, Vec<&Value>) =
+            settles.iter().partition(|v| v.get("touch").is_some());
+        if !touches.is_empty() {
+            line["touches"] = json!(touches.iter().map(|v| &v["touch"]).collect::<Vec<_>>());
+        }
         if self.options.full && !settles.is_empty() {
             line["settles"] = json!(settles);
         }

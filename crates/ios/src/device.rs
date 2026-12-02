@@ -55,6 +55,18 @@ const RECORDER_FINISH: Duration = Duration::from_secs(30);
 const KEEP_AWAKE: Duration = Duration::from_secs(600);
 /// Auto-Lock's shortest setting is 30 s; a nudge every 10 s held an iPhone 13 Pro Max awake at that setting.
 const NUDGE_EVERY: Duration = Duration::from_secs(10);
+/// The nudge is a Shift key event, and an iPhone that gets one hides its on-screen keyboard for about 1.2 s and shows
+/// it again: with a field focused that happened every 10 s, in the middle of a tap or a read (the Testbed's keyboard
+/// events, 5% of the taps that followed a `type`). With the keyboard up it is sent only after this long without a call.
+const KEYBOARD_QUIET: Duration = Duration::from_secs(20);
+/// And then every 25 s, inside Auto-Lock's shortest setting of 30 s.
+const KEYBOARD_NUDGE_EVERY: Duration = Duration::from_secs(25);
+
+fn lists_a_keyboard(wire: &Value) -> bool {
+    wire["nodes"]
+        .as_array()
+        .is_some_and(|nodes| nodes.iter().any(|n| n["cls"] == "XCUIElementTypeKeyboard"))
+}
 
 /// The lock state a device reports: a locked Simulator is not secure (D355).
 fn lock_state(locked: bool, simulator: bool) -> ScreenState {
@@ -68,8 +80,19 @@ fn lock_state(locked: bool, simulator: bool) -> ScreenState {
 
 /// Never on a Simulator: it ignores the nudge's key event (D56), and the request held the runner for about 220 ms, so
 /// a read that came meanwhile waited for it (decision D287).
-fn nudge_is_due(simulator: bool, since_use: Duration, since_nudge: Duration, locked: bool) -> bool {
-    !simulator && !locked && since_use < KEEP_AWAKE && since_nudge >= NUDGE_EVERY
+fn nudge_is_due(
+    simulator: bool,
+    since_use: Duration,
+    since_nudge: Duration,
+    locked: bool,
+    keyboard: bool,
+) -> bool {
+    let (quiet, every) = if keyboard {
+        (since_use >= KEYBOARD_QUIET, KEYBOARD_NUDGE_EVERY)
+    } else {
+        (true, NUDGE_EVERY)
+    };
+    !simulator && !locked && quiet && since_use < KEEP_AWAKE && since_nudge >= every
 }
 const ACTIVE_CHANGE_PT2: f32 = 128.0;
 const EVENT_BACKLOG: usize = 16;
@@ -78,6 +101,104 @@ const EVENT_BACKLOG: usize = 16;
 /// Settings (iOS 26.5 Simulator, every launch).
 const APP_START_WAIT: Duration = Duration::from_secs(5);
 const APP_START_RETRY: Duration = Duration::from_millis(100);
+/// The first reads after a `launch` wait this long for the app's accessibility server. Observed once in about 40
+/// `dev --once` runs on the iOS 26.5 Simulator (a machine in use by other builds): a launch step failed with
+/// `runner tree: Error getting main window kAXErrorServerNotFound` after the 5 s above, and 100 launches later
+/// (25 of them under a CPU load of 80) it did not come back. A read that finds the app answers at once, so the
+/// longer wait costs only an app that never becomes readable.
+const LAUNCH_READ_WAIT: Duration = Duration::from_secs(15);
+/// A read that fails with `kAXErrorServerNotFound` past the 5 s waits as long as a launch does when an app of the
+/// Simulator started less than this ago.
+const APP_JUST_STARTED: Duration = Duration::from_secs(20);
+
+/// A Simulator's helper that fails because the Simulator was shut down, or is starting again (`the Simulator's display
+/// has no screen buffer`, `Mach port not connected, device may not be ready yet`: seen on a Simulator the runner's
+/// `xcodebuild` was booting again after a shutdown), says so in the words every other call uses, and not `run doctor`.
+fn gone_when_not_ready(e: Error, shut_down: bool, udid: &str) -> Error {
+    let not_ready = |detail: &str| {
+        detail.contains("display has no screen buffer")
+            || detail.contains("Mach port not connected")
+    };
+    match e {
+        Error::Transport { detail } if shut_down || not_ready(&detail) => Error::DeviceGone {
+            id: format!("sim:{udid}"),
+        },
+        other => other,
+    }
+}
+
+/// A Simulator takes up to this long after the lock button for SpringBoard to say it is locked: 0.2 to 1.1 s measured,
+/// and an action sent in between reaches a screen that locks under it (`ok tapped · new screen`, and the app's log
+/// had no tap, 5 of 10 `press lock` then `tap` pairs on an iOS 26.5 Simulator).
+const LOCK_SETTLE: Duration = Duration::from_secs(3);
+
+/// Waits until `locked` is true, for at most `max`; whether it became true.
+async fn until_locked(locked: &AtomicBool, max: Duration) -> bool {
+    let deadline = Instant::now() + max;
+    while !locked.load(Ordering::Relaxed) {
+        if Instant::now() >= deadline {
+            return false;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    true
+}
+
+/// How long a read waits for an app that is not readable yet: longer in the 15 s after a launch.
+fn read_wait(launched_ago: Option<Duration>) -> Duration {
+    match launched_ago {
+        Some(ago) if ago < LAUNCH_READ_WAIT => LAUNCH_READ_WAIT,
+        _ => APP_START_WAIT,
+    }
+}
+
+/// Runs `read` until it answers or fails with something other than an app that is not readable yet; an app still not
+/// readable after `wait` ends with the reader's own text and how long it waited.
+async fn read_when_the_app_registers<F, Fut, R, RFut>(
+    wait: Duration,
+    mut read: F,
+    started_just_now: R,
+) -> Result<Value>
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = Result<Value>>,
+    R: Fn() -> RFut,
+    RFut: std::future::Future<Output = bool>,
+{
+    let began = Instant::now();
+    let mut deadline = began + wait;
+    let mut asked = false;
+    loop {
+        match read().await {
+            Err(e) if map::app_not_readable_yet(&e) => {
+                if Instant::now() >= deadline {
+                    let longer = began + LAUNCH_READ_WAIT;
+                    if !asked && deadline < longer && map::app_server_not_found(&e) {
+                        asked = true;
+                        if started_just_now().await {
+                            deadline = longer;
+                            continue;
+                        }
+                    }
+                    if Instant::now() >= deadline {
+                        return Err(match e {
+                            Error::Transport { detail } => Error::Transport {
+                                detail: format!(
+                                    "{detail} (the app was not readable after {} s)",
+                                    (Instant::now() - began).as_secs().max(wait.as_secs())
+                                ),
+                            },
+                            other => other,
+                        });
+                    }
+                }
+                tokio::time::sleep(APP_START_RETRY).await;
+            }
+            other => return other,
+        }
+    }
+}
+
 /// The translator answers with the application alone, no frame and no children, while `AccessibilityEnabled` is 0
 /// in the Simulator, as it is on one booted a minute before and again after an XCTest session ends. phonedriver
 /// writes both preferences when it connects: an app started after that answers at once (36 nodes, 0 s to 3 s after
@@ -208,6 +329,25 @@ pub struct IosDevice {
     /// The screen width the status bar was last asked for: once per width, since a Simulator that said nothing about
     /// it once (a status bar hidden by the app) has nothing to say on the next read either.
     asked: Mutex<Option<f32>>,
+    /// The requests of the app launched for them (decision D420).
+    net: Arc<phonedriver_core::requests::Requests>,
+    watch: Mutex<Option<Watch>>,
+    /// When the last `launch` began: reads in the 15 s after it wait longer for the app.
+    launched: Mutex<Option<Instant>>,
+}
+
+/// The app whose requests are read: on a Simulator its process and the stream of its log, on an iPhone the capture
+/// of its packets.
+enum Watch {
+    Simulator {
+        app: AppId,
+        pid: u32,
+        _follow: crate::xray::Follow,
+    },
+    Phone {
+        app: AppId,
+        capture: crate::pcap::Capture,
+    },
 }
 
 /// What a Simulator said of its own bars (decision D283).
@@ -277,6 +417,8 @@ struct Activity {
     inputs: AtomicUsize,
     /// The lock state in the runner's last hello or screenshot reply.
     locked: AtomicBool,
+    /// Whether the runner's last snapshot listed the on-screen keyboard.
+    keyboard: AtomicBool,
     /// While simio follows the Simulator's screen buffer and lock state, the poller leaves the runner alone.
     followed: AtomicBool,
 }
@@ -546,6 +688,7 @@ impl IosDevice {
             kick: Notify::new(),
             inputs: AtomicUsize::new(0),
             locked: AtomicBool::new(locked),
+            keyboard: AtomicBool::new(false),
             followed: AtomicBool::new(frames.is_some()),
         });
         if let Some(frames) = frames {
@@ -590,6 +733,9 @@ impl IosDevice {
             simio: simio.map(|io| Arc::new(tokio::sync::Mutex::new(io))),
             system: tokio::sync::OnceCell::new(),
             asked: Mutex::new(None),
+            net: Arc::new(phonedriver_core::requests::Requests::default()),
+            watch: Mutex::new(None),
+            launched: Mutex::new(None),
             known: Arc::new(Mutex::new(Known {
                 status_bar: None,
                 home_indicator,
@@ -670,7 +816,10 @@ impl IosDevice {
             && !self.banner_covers(path).await
         {
             let _busy = Busy::new(&self.activity);
-            return simio.lock().await.touch(path, rest).await;
+            return match simio.lock().await.touch(path, rest).await {
+                Err(e) => Err(self.gone_if_shut_down(e).await),
+                ok => ok,
+            };
         }
         self.input(Op::Gesture, map::gesture_request(&g)).await?;
         Ok(())
@@ -703,18 +852,21 @@ impl IosDevice {
                 Err(e) => self.hand_over(&format!("simio's read failed: {e}")),
             }
         }
-        let deadline = Instant::now() + APP_START_WAIT;
-        loop {
-            let reply = self
-                .request(Op::Tree, json!({"op": "snapshot", "max_depth": max_depth}))
-                .await;
-            match reply {
-                Err(e) if map::app_not_readable_yet(&e) && Instant::now() < deadline => {
-                    tokio::time::sleep(APP_START_RETRY).await
-                }
-                other => return other,
-            }
-        }
+        let launched_ago = self
+            .launched
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .map(|at| at.elapsed());
+        let reply = read_when_the_app_registers(
+            read_wait(launched_ago),
+            || self.request(Op::Tree, json!({"op": "snapshot", "max_depth": max_depth})),
+            || self.an_app_started_just_now(),
+        )
+        .await?;
+        self.activity
+            .keyboard
+            .store(lists_a_keyboard(&reply), Ordering::Relaxed);
+        Ok(reply)
     }
 
     /// Keeps where SpringBoard's status bar ends at this width, once a read says: the runner's `bar`, or simio's hit
@@ -750,6 +902,13 @@ impl IosDevice {
                     Some((screen.w, bottom));
             }
         });
+    }
+
+    async fn gone_if_shut_down(&self, e: Error) -> Error {
+        let shut = matches!(e, Error::Transport { .. })
+            && matches!(self.host, Host::Simulator)
+            && crate::simulator::shut_down(&self.udid).await;
+        gone_when_not_ready(e, shut, &self.udid)
     }
 
     fn hand_over(&self, why: &str) {
@@ -804,6 +963,26 @@ impl IosDevice {
                 }
             };
         }
+    }
+
+    /// Whether an app of this Simulator started less than `APP_JUST_STARTED` ago, whoever started it: `simctl launch`
+    /// by another tool left the first read of a connected daemon failing with `kAXErrorServerNotFound` for up to
+    /// 16 s, 2 of about 150 reads.
+    async fn an_app_started_just_now(&self) -> bool {
+        if !matches!(self.host, Host::Simulator) {
+            return false;
+        }
+        tokio::process::Command::new("ps")
+            .args(["-axo", "pid=,ppid=,etime=,command="])
+            .output()
+            .await
+            .is_ok_and(|o| {
+                map::an_app_started_within(
+                    &String::from_utf8_lossy(&o.stdout),
+                    &self.udid,
+                    APP_JUST_STARTED.as_secs(),
+                )
+            })
     }
 
     /// Whether any app of this Simulator has a WebKit content process: a screen that shows nothing in its middle is
@@ -922,6 +1101,7 @@ async fn poll(
             since_use,
             nudged.elapsed(),
             activity.locked.load(Ordering::Relaxed),
+            activity.keyboard.load(Ordering::Relaxed),
         ) {
             nudged = Instant::now();
             if let Some(runner) = runner.peek() {
@@ -1277,7 +1457,10 @@ impl Device for IosDevice {
             &self.simio,
             self.screen().w < self.screen().h,
         ) {
-            let (width, height, bytes) = simio.lock().await.screenshot().await?;
+            let (width, height, bytes) = match simio.lock().await.screenshot().await {
+                Ok(shot) => shot,
+                Err(e) => return Err(self.gone_if_shut_down(e).await),
+            };
             return Ok(Image {
                 width,
                 height,
@@ -1332,7 +1515,15 @@ impl Device for IosDevice {
         {
             let _busy = Busy::new(&self.activity);
             let name = if b == Button::Home { "home" } else { "lock" };
-            return simio.lock().await.button(name).await;
+            let was_locked = self.activity.locked.load(Ordering::Relaxed);
+            let pressed = simio.lock().await.button(name).await;
+            if let Err(e) = pressed {
+                return Err(self.gone_if_shut_down(e).await);
+            }
+            if b == Button::Lock && !was_locked {
+                until_locked(&self.activity.locked, LOCK_SETTLE).await;
+            }
+            return Ok(());
         }
         let name = match b {
             Button::Home => "home",
@@ -1414,7 +1605,8 @@ impl Device for IosDevice {
             });
         }
         self.input(Op::OpenUrl, json!({"op": "open_url", "url": url.0}))
-            .await?;
+            .await
+            .map_err(|e| map::unhandled_url(e, &url.0))?;
         Ok(map::url_handler(
             &url.0,
             matches!(self.host, Host::Simulator),
@@ -1544,6 +1736,7 @@ impl Device for IosDevice {
     }
 
     async fn launch(&self, app: &AppId, _fresh: bool) -> Result<()> {
+        *self.launched.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
         {
             let _busy = Busy::new(&self.activity);
             match self.host {
@@ -1556,6 +1749,107 @@ impl Device for IosDevice {
                 }
             }
         }
+        let deadline = Instant::now() + APP_START_WAIT;
+        while Instant::now() < deadline && self.foreground().await?.as_ref() != Some(app) {
+            tokio::time::sleep(APP_START_RETRY).await;
+        }
+        Ok(())
+    }
+
+    fn requests(&self) -> Option<Arc<phonedriver_core::requests::Requests>> {
+        matches!(self.host, Host::Simulator | Host::Cable(_)).then(|| self.net.clone())
+    }
+
+    fn watches_launches(&self) -> bool {
+        matches!(self.host, Host::Simulator | Host::Cable(_))
+    }
+
+    fn watch_needs_restart(&self) -> bool {
+        matches!(self.host, Host::Simulator)
+    }
+
+    async fn watching(&self, app: &AppId) -> Result<bool> {
+        let pid = match &*self.watch.lock().unwrap_or_else(|e| e.into_inner()) {
+            Some(Watch::Simulator { app: a, pid, .. }) if a == app => *pid,
+            Some(Watch::Phone { app: a, .. }) => return Ok(a == app),
+            _ => return Ok(false),
+        };
+        let list = simctl(&["spawn", &self.udid, "launchctl", "list"]).await?;
+        Ok(map::pid_of(&list, &app.0) == Some(pid))
+    }
+
+    async fn launch_watched(&self, app: &AppId) -> Result<()> {
+        if let Host::Cable(provider) = &self.host {
+            let old = self.watch.lock().unwrap_or_else(|e| e.into_inner()).take();
+            if let Some(Watch::Phone { capture, .. }) = old {
+                capture.stop().await;
+            }
+            let gone = |e| crate::transport::classify(&self.info.id, &e);
+            let mut services = Services::Lockdown(provider.clone());
+            let found = Box::pin(services.client::<InstallationProxyClient>())
+                .await
+                .map_err(gone)?
+                .get_apps(None, Some(vec![app.0.clone()]))
+                .await
+                .map_err(gone)?;
+            let exe = found
+                .get(&app.0)
+                .and_then(|i| i.as_dictionary())
+                .and_then(|d| d.get("CFBundleExecutable"))
+                .and_then(|v| v.as_string())
+                .ok_or_else(|| Error::Transport {
+                    detail: format!("the iPhone did not name the program of {}", app.0),
+                })?
+                .to_string();
+            let socket = crate::transport::lockdown_service(provider.as_ref(), "com.apple.pcapd")
+                .await
+                .map_err(|e| Error::Transport {
+                    detail: format!(
+                        "the iPhone did not open its packet service (com.apple.pcapd): {e}"
+                    ),
+                })?;
+            self.net.set_delivery_lag(crate::pcap::DELIVERY_LAG);
+            let capture = crate::pcap::Capture::start(
+                idevice::services::pcapd::PcapdClient::new(socket),
+                &exe,
+                self.net.clone(),
+            );
+            *self.watch.lock().unwrap_or_else(|e| e.into_inner()) = Some(Watch::Phone {
+                app: app.clone(),
+                capture,
+            });
+            return self.launch(app, false).await;
+        }
+        self.simulator_only()?;
+        let container = simctl(&["get_app_container", &self.udid, &app.0, "app"]).await?;
+        let system = self
+            .system
+            .get_or_try_init(|| crate::simulator::runtime_root(&self.udid))
+            .await?;
+        *self.watch.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        let follow =
+            crate::xray::Follow::start(&self.udid, system, container.trim(), self.net.clone())
+                .await?;
+        let started = {
+            let _busy = Busy::new(&self.activity);
+            crate::simulator::simctl_launch_with(
+                &["launch", &self.udid, &app.0],
+                &[("SIMCTL_CHILD_CFNETWORK_DIAGNOSTICS", "3")],
+            )
+            .await?
+        };
+        let pid = started
+            .rsplit(':')
+            .next()
+            .and_then(|p| p.trim().parse().ok())
+            .ok_or_else(|| Error::Transport {
+                detail: "simctl launch did not say the app's process".into(),
+            })?;
+        *self.watch.lock().unwrap_or_else(|e| e.into_inner()) = Some(Watch::Simulator {
+            app: app.clone(),
+            pid,
+            _follow: follow,
+        });
         let deadline = Instant::now() + APP_START_WAIT;
         while Instant::now() < deadline && self.foreground().await?.as_ref() != Some(app) {
             tokio::time::sleep(APP_START_RETRY).await;
@@ -1964,6 +2258,150 @@ fn names_a_mac_file(url: &str) -> bool {
 mod tests {
     use super::*;
 
+    fn not_registered() -> Error {
+        Error::Transport {
+            detail: "runner tree: Error getting main window kAXErrorServerNotFound".into(),
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_app_readable_at_nine_seconds_is_read_in_the_wait_after_a_launch() {
+        let began = Instant::now();
+        let read = read_when_the_app_registers(
+            read_wait(Some(Duration::ZERO)),
+            || async {
+                if began.elapsed() < Duration::from_secs(9) {
+                    Err(not_registered())
+                } else {
+                    Ok(json!({"app": {"bundle_id": "x"}}))
+                }
+            },
+            || async { false },
+        )
+        .await
+        .unwrap();
+        assert_eq!(read["app"]["bundle_id"], "x");
+        assert!(began.elapsed() < Duration::from_secs(10));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_app_never_readable_fails_with_the_same_text_and_the_wait() {
+        let began = Instant::now();
+        let e = read_when_the_app_registers(
+            read_wait(Some(Duration::ZERO)),
+            || async { Err(not_registered()) },
+            || async { false },
+        )
+        .await
+        .unwrap_err();
+        let said = e.to_string();
+        assert!(
+            said.contains("runner tree: Error getting main window kAXErrorServerNotFound"),
+            "{said}"
+        );
+        assert!(said.contains("not readable after 15 s"), "{said}");
+        assert!(began.elapsed() >= Duration::from_secs(15));
+    }
+
+    async fn read_at_nine_seconds(error: Error, started: bool) -> (Result<Value>, Duration) {
+        let began = Instant::now();
+        let read = read_when_the_app_registers(
+            read_wait(None),
+            || async {
+                if began.elapsed() < Duration::from_secs(9) {
+                    Err(match &error {
+                        Error::Transport { detail } => Error::Transport {
+                            detail: detail.clone(),
+                        },
+                        _ => unreachable!(),
+                    })
+                } else {
+                    Ok(json!({"app": {"bundle_id": "x"}}))
+                }
+            },
+            || async move { started },
+        )
+        .await;
+        (read, began.elapsed())
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_app_another_tool_just_started_is_waited_for_up_to_15_s() {
+        let (read, took) = read_at_nine_seconds(not_registered(), true).await;
+        assert_eq!(read.unwrap()["app"]["bundle_id"], "x");
+        assert!(took < Duration::from_secs(10), "{took:?}");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_app_that_has_run_for_long_and_does_not_answer_fails_at_5_s() {
+        let (read, took) = read_at_nine_seconds(not_registered(), false).await;
+        let said = read.unwrap_err().to_string();
+        assert!(said.contains("not readable after 5 s"), "{said}");
+        assert!(took < Duration::from_secs(6), "{took:?}");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn only_a_server_not_found_is_waited_for_longer() {
+        let cannot = Error::Transport {
+            detail: "runner tree: kAXErrorCannotComplete".into(),
+        };
+        let (read, took) = read_at_nine_seconds(cannot, true).await;
+        assert!(read.is_err());
+        assert!(took < Duration::from_secs(6), "{took:?}");
+    }
+
+    #[test]
+    fn a_helper_that_failed_on_a_simulator_that_is_not_ready_says_the_device_is_gone() {
+        let transport = |d: &str| Error::Transport { detail: d.into() };
+        for (detail, shut) in [
+            ("simio: the Simulator's display has no screen buffer", false),
+            (
+                "simio: Mach port not connected, device may not be ready yet",
+                false,
+            ),
+            ("simio: something else", true),
+        ] {
+            let gone = gone_when_not_ready(transport(detail), shut, "U");
+            assert!(
+                matches!(&gone, Error::DeviceGone { id } if id == "sim:U"),
+                "{detail}: {gone:?}"
+            );
+        }
+        let kept = gone_when_not_ready(transport("simio: something else"), false, "U");
+        assert!(matches!(kept, Error::Transport { .. }), "{kept:?}");
+        let other = gone_when_not_ready(Error::Refused { detail: "x".into() }, true, "U");
+        assert!(matches!(other, Error::Refused { .. }), "{other:?}");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_lock_button_waits_for_the_simulator_to_say_it_is_locked() {
+        let locked = Arc::new(AtomicBool::new(false));
+        let flag = locked.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(1100)).await;
+            flag.store(true, Ordering::Relaxed);
+        });
+        let began = Instant::now();
+        assert!(until_locked(&locked, LOCK_SETTLE).await);
+        assert!(began.elapsed() >= Duration::from_millis(1100));
+        assert!(began.elapsed() < Duration::from_millis(1300));
+        let never = AtomicBool::new(false);
+        assert!(!until_locked(&never, LOCK_SETTLE).await);
+    }
+
+    #[test]
+    fn only_the_fifteen_seconds_after_a_launch_wait_longer() {
+        assert_eq!(read_wait(None), Duration::from_secs(5));
+        assert_eq!(
+            read_wait(Some(Duration::from_secs(14))),
+            Duration::from_secs(15)
+        );
+        assert_eq!(
+            read_wait(Some(Duration::from_secs(60))),
+            Duration::from_secs(5)
+        );
+    }
+
     #[test]
     fn an_iphones_status_bar_is_refused_with_words() {
         let e = status_bar_command(&Host::Network, "U", &StatusBar::Dress).unwrap_err();
@@ -2157,18 +2595,36 @@ mod tests {
     fn a_nudge_is_due_every_10_seconds_while_the_device_was_used_in_the_last_10_minutes_and_is_unlocked()
      {
         let s = Duration::from_secs;
-        assert!(nudge_is_due(false, s(0), s(10), false));
-        assert!(nudge_is_due(false, s(599), s(11), false));
-        assert!(!nudge_is_due(false, s(5), s(9), false));
-        assert!(!nudge_is_due(false, s(600), s(60), false));
-        assert!(!nudge_is_due(false, s(5), s(10), true));
+        assert!(nudge_is_due(false, s(0), s(10), false, false));
+        assert!(nudge_is_due(false, s(599), s(11), false, false));
+        assert!(!nudge_is_due(false, s(5), s(9), false, false));
+        assert!(!nudge_is_due(false, s(600), s(60), false, false));
+        assert!(!nudge_is_due(false, s(5), s(10), true, false));
+    }
+
+    #[test]
+    fn with_the_keyboard_up_a_nudge_waits_for_20_seconds_without_a_call() {
+        let s = Duration::from_secs;
+        assert!(!nudge_is_due(false, s(0), s(10), false, true));
+        assert!(!nudge_is_due(false, s(19), s(60), false, true));
+        assert!(nudge_is_due(false, s(20), s(25), false, true));
+        assert!(!nudge_is_due(false, s(20), s(24), false, true));
+    }
+
+    #[test]
+    fn a_snapshot_that_holds_the_keyboard_says_so() {
+        let with = json!({"nodes": [{"cls": "XCUIElementTypeApplication"}, {"cls": "XCUIElementTypeKeyboard"}]});
+        let without = json!({"nodes": [{"cls": "XCUIElementTypeApplication"}]});
+        assert!(
+            lists_a_keyboard(&with) && !lists_a_keyboard(&without) && !lists_a_keyboard(&json!({}))
+        );
     }
 
     #[test]
     fn a_simulator_is_never_nudged() {
         let s = Duration::from_secs;
-        assert!(!nudge_is_due(true, s(0), s(10), false));
-        assert!(!nudge_is_due(true, s(599), s(60), false));
+        assert!(!nudge_is_due(true, s(0), s(10), false, false));
+        assert!(!nudge_is_due(true, s(599), s(60), false, false));
     }
 
     #[test]

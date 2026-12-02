@@ -1,0 +1,41 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "phonedriver-sdk"
+version = "0.1.0"
+description = "Write a mobile test in Python: a thin client over phonedriver's MCP server, with no model in the loop."
+readme = "README.md"
+requires-python = ">=3.9"
+license = { text = "AGPL-3.0-only" }
+keywords = ["phonedriver", "android", "ios", "mobile-testing", "ui-automation", "simulator", "emulator", "pytest"]
+classifiers = [
+  "Framework :: Pytest",
+  "Programming Language :: Python :: 3",
+  "Typing :: Typed",
+]
+dependencies = []
+
+[project.optional-dependencies]
+test = ["pytest>=7", "mypy>=1.10"]
+
+[project.urls]
+Homepage = "https://phonedriver.dev"
+Repository = "https://github.com/hridaya423/phonedriver"
+
+[project.entry-points.pytest11]
+phonedriver = "phonedriver.pytest_plugin"
+
+[tool.setuptools]
+packages = ["phonedriver"]
+
+[tool.setuptools.package-data]
+phonedriver = ["py.typed"]
+
+[tool.mypy]
+strict = true
+files = ["phonedriver", "tests/test_sdk.py", "examples"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

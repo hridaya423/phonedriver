@@ -15,6 +15,7 @@ impl Actor {
         at: Point,
     ) -> Result<Option<&'static str>, Error> {
         if c.approval == Some(Approval::Autonomous) {
+            self.still_aimed(s, &[at], found, true).await?;
             return Ok(None);
         }
         let button = match (found, target) {
@@ -31,6 +32,7 @@ impl Actor {
             }
             _ => None,
         };
+        self.still_aimed(s, &[at], found, true).await?;
         self.guard_button(s, c, button).await
     }
 
@@ -48,6 +50,7 @@ impl Actor {
         start: Option<&Element>,
     ) -> Result<Option<&'static str>, Error> {
         if c.approval == Some(Approval::Autonomous) {
+            self.still_aimed(s, &aim::path_of(g), start, false).await?;
             return Ok(None);
         }
         let known = on.or(s.last.as_ref().filter(|_| !s.unsure));
@@ -62,6 +65,7 @@ impl Actor {
             }
             None => None,
         };
+        self.still_aimed(s, &aim::path_of(g), start, false).await?;
         self.guard_button(s, c, button).await
     }
 

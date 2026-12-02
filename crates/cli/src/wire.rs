@@ -386,6 +386,9 @@ pub struct Observation {
     pub empty: bool,
 }
 
+/// What a tap's summary starts with when the control it aimed at did not take the state the tap should have given it.
+pub const NOT_CONFIRMED: &str = "not confirmed: ";
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ActionResult {
     pub ok: bool,
