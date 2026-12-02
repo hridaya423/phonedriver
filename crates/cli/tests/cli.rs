@@ -420,6 +420,38 @@ async fn doctor_probes_only_the_device_it_is_given() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn init_probes_only_the_device_it_is_given() {
+    let env = Env::new(TWO_DEVICES).await;
+    let person = tempfile::tempdir().unwrap();
+    let run = |args: &[&str]| {
+        let out = env
+            .cmd()
+            .env("HOME", person.path())
+            .env("USERPROFILE", person.path())
+            .env("APPDATA", person.path())
+            .env("LOCALAPPDATA", person.path())
+            .env("CODEX_HOME", person.path())
+            .env("PATH", env.home.path().join("bin"))
+            .args(args)
+            .output()
+            .unwrap();
+        (
+            String::from_utf8(out.stdout).unwrap(),
+            String::from_utf8(out.stderr).unwrap(),
+        )
+    };
+    let (out, err) = run(&["--device", "android:emulator-5556", "init"]);
+    assert!(out.contains("agent android:emulator-5556"), "{out}");
+    assert!(!out.contains("emulator-5554"), "{out}");
+    assert!(!err.contains("emulator-5554"), "{err}");
+    let (_, err) = run(&["init"]);
+    assert!(
+        err.contains("android:emulator-5554, android:emulator-5556"),
+        "{err}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn doctor_names_the_devices_it_will_start_the_agent_on_before_it_does() {
     let env = Env::new(TWO_DEVICES).await;
     let out = env.cmd().arg("doctor").output().unwrap();

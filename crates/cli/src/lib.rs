@@ -11,6 +11,7 @@ mod dev;
 pub mod doctor;
 mod envfile;
 pub mod expose;
+pub mod farm;
 pub mod init;
 mod ios_wifi;
 mod lean;

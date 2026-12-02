@@ -37,7 +37,11 @@ pub fn raw_tree(reply: &Value, screen: Size) -> Result<RawTree, Error> {
         bounds: full,
     });
     add_alerts(&mut tree, reply)?;
-    if let Some(k) = tree.nodes.iter().find(|n| n.role == Role::Keyboard) {
+    if let Some(k) = tree
+        .nodes
+        .iter()
+        .find(|n| n.role == Role::Keyboard && n.bounds.y < screen.h)
+    {
         let top = (k.bounds.y - KEYBOARD_GLASS).max(0.0);
         tree.windows.push(RawWindow {
             id: -1,
@@ -521,9 +525,37 @@ pub fn hide_keyboard_plan(reply: &Value, screen: Size) -> Option<HidePlan> {
     }
     // A tab bar rises above the keyboard with it, and a drag that goes down on the bar moves nothing (the test iPhone's
     // testbed: from 40 points above the keyboard 0 of 10 hid it, from 160 or more above 10 of 10).
+    // A drag that goes down in a text field moves the text, not the form: the start is the nearest height to the
+    // middle that is not inside one.
+    let typing: Vec<(f32, f32)> = nodes
+        .iter()
+        .filter(|n| {
+            n["cls"].as_str().is_some_and(|c| {
+                matches!(
+                    c,
+                    "XCUIElementTypeTextField"
+                        | "XCUIElementTypeTextView"
+                        | "XCUIElementTypeSecureTextField"
+                        | "XCUIElementTypeSearchField"
+                )
+            })
+        })
+        .filter_map(|n| bounds(n).map(|[_, t, _, b]| (t, b)))
+        .collect();
+    let middle = top / 2.0;
+    let start = (0..=((top - 100.0 - middle).max(0.0) / 10.0) as i32)
+        .flat_map(|k| [middle + k as f32 * 10.0, middle - k as f32 * 10.0])
+        .find(|y| {
+            *y > screen.h * 0.1
+                && *y < top - 100.0
+                && !typing
+                    .iter()
+                    .any(|(t, b)| (*t - 8.0..=*b + 8.0).contains(y))
+        })
+        .unwrap_or(middle);
     let from = Point {
         x: screen.w / 2.0,
-        y: top / 2.0,
+        y: start,
     };
     let to = Point {
         x: screen.w / 2.0,
@@ -559,12 +591,89 @@ pub fn app_not_readable_yet(e: &Error) -> bool {
         if detail.contains("kAXErrorServerNotFound") || detail.contains("kAXErrorCannotComplete"))
 }
 
+/// Whether a failed tree read is the app's accessibility server not answering yet, which an app that just started does
+/// and one that never answers does for good.
+pub fn app_server_not_found(e: &Error) -> bool {
+    matches!(e, Error::Transport { detail } if detail.contains("kAXErrorServerNotFound"))
+}
+
+/// Whether an app of the Simulator `udid` started less than `within` seconds ago, from the Mac's
+/// `ps -axo pid=,ppid=,etime=,command=`: an executable inside a `.app`, a child of that Simulator's `launchd_sim`.
+pub fn an_app_started_within(ps: &str, udid: &str, within: u64) -> bool {
+    let rows: Vec<(&str, &str, &str, String)> = ps
+        .lines()
+        .filter_map(|l| {
+            let mut words = l.split_whitespace();
+            Some((
+                words.next()?,
+                words.next()?,
+                words.next()?,
+                words.collect::<Vec<_>>().join(" "),
+            ))
+        })
+        .collect();
+    let device = format!("/Devices/{udid}/");
+    let launchd: Vec<&str> = rows
+        .iter()
+        .filter(|(_, _, _, c)| c.starts_with("launchd_sim") && c.contains(&device))
+        .map(|(pid, ..)| *pid)
+        .collect();
+    rows.iter().any(|(_, ppid, etime, c)| {
+        launchd.contains(ppid)
+            && c.contains(".app/")
+            && elapsed_secs(etime).is_some_and(|s| s < within)
+    })
+}
+
+/// `ps`'s `etime`: `[[dd-]hh:]mm:ss`.
+fn elapsed_secs(etime: &str) -> Option<u64> {
+    let (days, rest) = match etime.split_once('-') {
+        Some((d, r)) => (d.parse::<u64>().ok()?, r),
+        None => (0, etime),
+    };
+    let mut secs = 0;
+    for part in rest.split(':') {
+        secs = secs * 60 + part.parse::<u64>().ok()?;
+    }
+    Some(days * 86_400 + secs)
+}
+
+/// An `open` the system answered with `LSApplicationWorkspaceErrorDomain error 115` (`nope://x` on a Simulator): no app
+/// handles the link, which `connection error ... run doctor` did not say.
+pub fn unhandled_url(e: Error, url: &str) -> Error {
+    match e {
+        Error::Transport { detail }
+            if detail.contains("Failed to open the default app for a URL")
+                && detail.contains("error 115") =>
+        {
+            Error::Refused {
+                detail: format!("no app on this device opens {url}"),
+            }
+        }
+        other => other,
+    }
+}
+
 /// The app a link opens in, where it is certain: on the Simulator, http and https links open in Safari, because
 /// no other browser can be installed there from the App Store. A physical iPhone may have another default browser.
 pub fn url_handler(url: &str, simulator: bool) -> Option<AppId> {
     let scheme = url.split_once(':')?.0.to_ascii_lowercase();
     (simulator && matches!(scheme.as_str(), "http" | "https"))
         .then(|| AppId("com.apple.mobilesafari".into()))
+}
+
+/// The pid of `bundle`'s process in a Simulator's `launchctl list`, when it runs.
+pub fn pid_of(launchctl: &str, bundle: &str) -> Option<u32> {
+    launchctl.lines().find_map(|line| {
+        let mut fields = line.split('\t');
+        let pid = fields.next()?.parse::<u32>().ok()?;
+        let label = fields.nth(1)?;
+        label
+            .strip_prefix("UIKitApplication:")?
+            .strip_prefix(bundle)?
+            .starts_with('[')
+            .then_some(pid)
+    })
 }
 
 /// Whether a Simulator's `launchctl list` holds a process of `bundle`: a line `<pid>\t<status>\tUIKitApplication:
@@ -796,6 +905,55 @@ mod tests {
     const SCREEN: Size = Size { w: 402.0, h: 874.0 };
 
     #[test]
+    fn an_app_that_started_a_moment_ago_is_told_from_one_that_runs_for_long() {
+        let udid = "AAAA-1111";
+        let ps = |etime: &str, command: &str| {
+            format!(
+                "100 1 17:53:47 launchd_sim /Users/x/Library/Developer/CoreSimulator/Devices/{udid}/data/var/run/launchd_bootstrap.plist\n 200 100 {etime} {command}\n 300 999 00:01 /Applications/Other.app/Other\n"
+            )
+        };
+        let app = "/Applications/Preferences.app/Preferences";
+        assert!(an_app_started_within(&ps("00:07", app), udid, 20));
+        assert!(!an_app_started_within(&ps("00:45", app), udid, 20));
+        assert!(!an_app_started_within(&ps("02:00:07", app), udid, 20));
+        assert!(!an_app_started_within(&ps("1-02:00:07", app), udid, 20));
+        assert!(!an_app_started_within(
+            &ps("00:07", "/usr/libexec/backboardd"),
+            udid,
+            20
+        ));
+        assert!(!an_app_started_within(&ps("00:07", app), "BBBB-2222", 20));
+    }
+
+    #[test]
+    fn a_link_no_app_handles_is_refused_in_words_and_any_other_failure_is_left_alone() {
+        let said = |d: &str| Error::Transport { detail: d.into() };
+        let e = unhandled_url(
+            said(
+                "runner open_url: Failed to open the default app for a URL: The operation couldn’t be completed. (LSApplicationWorkspaceErrorDomain error 115.)",
+            ),
+            "nope://x",
+        );
+        assert!(
+            matches!(&e, Error::Refused { detail } if detail == "no app on this device opens nope://x"),
+            "{e:?}"
+        );
+        let other = unhandled_url(said("runner open_url: the runner is gone"), "nope://x");
+        assert!(matches!(other, Error::Transport { .. }), "{other:?}");
+    }
+
+    #[test]
+    fn only_an_accessibility_server_that_is_not_found_is_told_from_a_read_that_cannot_complete() {
+        let read = |d: &str| Error::Transport { detail: d.into() };
+        assert!(app_server_not_found(&read(
+            "runner tree: Error getting main window kAXErrorServerNotFound"
+        )));
+        assert!(!app_server_not_found(&read(
+            "runner tree: kAXErrorCannotComplete"
+        )));
+    }
+
+    #[test]
     fn a_read_of_an_app_that_starts_or_crashed_is_told_apart_from_a_lost_runner() {
         let read = |detail: &str| Error::Transport {
             detail: detail.into(),
@@ -943,6 +1101,19 @@ mod tests {
         assert_eq!(kb.bounds.h, 300.0 + KEYBOARD_GLASS);
     }
 
+    /// Seen on the testbed's Text tab (iOS 26.5 Simulator): after a field took focus the runner listed a keyboard
+    /// frame wholly below the screen (y 952 of 874), and `press hide-keyboard` answered `this screen kept the
+    /// keyboard` for a keyboard nobody could see (3 of 12).
+    #[test]
+    fn a_keyboard_frame_below_the_screens_edge_is_not_a_keyboard_in_front() {
+        let reply = json!({"app": {"bundle_id": "x", "pid": 1}, "nodes": [
+            {"p": -1, "cls": "XCUIElementTypeApplication", "b": [0, 0, 402, 874], "f": "vVe"},
+            {"p": 0, "cls": "XCUIElementTypeKeyboard", "b": [0, 952, 402, 1203], "f": "vVe"}
+        ]});
+        let tree = raw_tree(&reply, SCREEN).unwrap();
+        assert!(tree.windows.iter().all(|w| w.kind != "input_method"));
+    }
+
     #[test]
     fn the_keyboard_window_covers_the_glass_panel_around_the_keys_down_to_the_screen_edge() {
         let reply = json!({"app": {"bundle_id": "x", "pid": 1}, "nodes": [
@@ -1054,6 +1225,26 @@ mod tests {
         assert!(
             start < 535.0 - 40.0,
             "starts at {start}, on or beside the bar"
+        );
+    }
+
+    #[test]
+    fn the_drag_that_hides_the_keyboard_does_not_start_in_a_text_field() {
+        let mut reply = keyboard_reply();
+        reply["nodes"].as_array_mut().unwrap().push(json!({
+            "p": 1, "cls": "XCUIElementTypeTextView", "text": "Notes", "a": ["tap"],
+            "b": [32, 160, 370, 440], "f": "vVeF"}));
+        let HidePlan::Drag(g) = hide_keyboard_plan(&reply, SCREEN).unwrap() else {
+            panic!("no drag")
+        };
+        let start = g.fingers[0][0].at.y;
+        assert!(
+            !(160.0..=440.0).contains(&start),
+            "starts at {start}, inside the text view"
+        );
+        assert!(
+            start < 583.0 - 100.0,
+            "starts at {start}, near the keyboard"
         );
     }
 

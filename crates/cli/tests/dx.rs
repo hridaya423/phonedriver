@@ -49,12 +49,59 @@ fn daemon_env(c: &mut Command, home: &tempfile::TempDir) {
         .env_remove("PHONEDRIVER_DEVICE");
 }
 
+fn ready_pid(out: &std::path::Path) -> String {
+    for _ in 0..6000 {
+        if let Some(line) = std::fs::read_to_string(out)
+            .unwrap_or_default()
+            .lines()
+            .find_map(|l| l.strip_prefix("ready "))
+        {
+            return line.to_string();
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    panic!("the daemon never said ready: {out:?}");
+}
+
+#[cfg(unix)]
+fn start_daemon(c: &Command, out: &std::path::Path) -> (String, impl FnOnce(&str)) {
+    let started = std::process::Command::new("sh")
+        .args(["-c", r#""$0" daemon < /dev/null > "$1" 2>&1 & echo $!"#])
+        .arg(c.get_program())
+        .arg(out)
+        .envs(c.get_envs().filter_map(|(k, v)| v.map(|v| (k, v))))
+        .output()
+        .unwrap();
+    assert!(started.status.success());
+    let pid = ready_pid(out);
+    (pid, |pid: &str| {
+        let alive = std::process::Command::new("kill")
+            .args(["-0", pid])
+            .stderr(std::process::Stdio::null())
+            .status()
+            .unwrap()
+            .success();
+        assert!(!alive, "stop returned while the daemon (pid {pid}) ran");
+    })
+}
+
+#[cfg(windows)]
+fn start_daemon(c: &Command, out: &std::path::Path) -> (String, impl FnOnce(&str)) {
+    let mut child = std::process::Command::new(c.get_program())
+        .arg("daemon")
+        .envs(c.get_envs().filter_map(|(k, v)| v.map(|v| (k, v))))
+        .stdin(std::process::Stdio::null())
+        .stdout(std::fs::File::create(out).unwrap())
+        .spawn()
+        .unwrap();
+    let pid = ready_pid(out);
+    (pid, move |_: &str| {
+        child.wait().unwrap();
+    })
+}
+
 #[test]
 fn daemon_stop_ends_a_running_daemon_and_succeeds_when_there_is_none() {
-    use std::io::{BufRead, BufReader};
-    use std::process::Stdio;
-    use std::time::{Duration, Instant};
-
     let home = tempfile::tempdir().unwrap();
     let stop = |home: &tempfile::TempDir| {
         let mut c = Command::cargo_bin("phonedriver").unwrap();
@@ -65,38 +112,12 @@ fn daemon_stop_ends_a_running_daemon_and_succeeds_when_there_is_none() {
     };
     assert_eq!(stop(&home), "no daemon is running\n");
 
-    let mut started = Command::cargo_bin("phonedriver").unwrap();
-    daemon_env(&mut started, &home);
-    let mut daemon = std::process::Command::new(started.get_program())
-        .arg("daemon")
-        .envs(started.get_envs().filter_map(|(k, v)| v.map(|v| (k, v))))
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let mut ready = String::new();
-    BufReader::new(daemon.stdout.take().unwrap())
-        .read_line(&mut ready)
-        .unwrap();
-    let pid = ready
-        .trim()
-        .strip_prefix("ready ")
-        .expect(&ready)
-        .to_string();
-
-    let reaper = std::thread::spawn(move || {
-        let started = Instant::now();
-        daemon.wait().unwrap();
-        started.elapsed()
-    });
-    let before = Instant::now();
+    let mut daemon = Command::cargo_bin("phonedriver").unwrap();
+    daemon_env(&mut daemon, &home);
+    let out = home.path().join("daemon.out");
+    let (pid, has_exited) = start_daemon(&daemon, &out);
     assert_eq!(stop(&home), format!("stopped the daemon (pid {pid})\n"));
-    assert!(
-        before.elapsed() < Duration::from_secs(3),
-        "stop waited for the pid: {:?}",
-        before.elapsed()
-    );
-    assert!(reaper.join().unwrap() < Duration::from_secs(3));
+    has_exited(&pid);
     assert_eq!(stop(&home), "no daemon is running\n");
 }
 

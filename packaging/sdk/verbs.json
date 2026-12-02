@@ -1,0 +1,751 @@
+{
+ "version": 1,
+ "verbs": [
+  {
+   "name": "launch",
+   "tool": "launch",
+   "doc": "Open an app by name or id and return its first screen.",
+   "positional": [
+    {
+     "name": "app",
+     "type": "string",
+     "doc": "An app name or id."
+    }
+   ],
+   "options": [
+    {
+     "name": "restart",
+     "type": "bool",
+     "doc": "Stop the app first and open it on its first screen."
+    },
+    {
+     "name": "grant",
+     "type": "string[]",
+     "doc": "Permissions to grant first: `notifications`, `camera`, `location` or a full name."
+    },
+    {
+     "name": "path",
+     "type": "string",
+     "doc": "A saved launch path to follow."
+    },
+    {
+     "name": "vars",
+     "type": "map",
+     "doc": "Values for `{{name}}` in the path."
+    },
+    {
+     "name": "expect",
+     "type": "string[]",
+     "doc": "Interruptions to handle for this call: `dismiss:\"No thanks\"`, `alerts:allow`, `alerts:deny`."
+    },
+    {
+     "name": "keep",
+     "type": "bool",
+     "doc": "Keep `expect` orders for the rest of the session."
+    }
+   ],
+   "reply": "screen"
+  },
+  {
+   "name": "open",
+   "tool": "launch",
+   "doc": "Open a link or deep link, in `app` when given.",
+   "positional": [
+    {
+     "name": "url",
+     "type": "string",
+     "doc": "The link."
+    }
+   ],
+   "options": [
+    {
+     "name": "app",
+     "type": "string",
+     "doc": "The app to open it in."
+    }
+   ],
+   "reply": "screen"
+  },
+  {
+   "name": "snapshot",
+   "tool": "snapshot",
+   "doc": "Read the screen as text: one line per element, each with a @ref to act on.",
+   "positional": [],
+   "options": [
+    {
+     "name": "diff",
+     "type": "bool",
+     "doc": "Only what changed since the last observation."
+    },
+    {
+     "name": "interactive",
+     "type": "bool",
+     "doc": "Only elements that can be acted on."
+    },
+    {
+     "name": "within",
+     "type": "string",
+     "doc": "Only this element (an @ref) and its children."
+    },
+    {
+     "name": "max_lines",
+     "type": "int",
+     "doc": "Cut the output to this many lines."
+    },
+    {
+     "name": "pixels",
+     "type": "bool",
+     "doc": "Read the pixels with OCR and add text the tree lacks."
+    },
+    {
+     "name": "audit",
+     "type": "bool",
+     "doc": "Add accessibility findings."
+    },
+    {
+     "name": "page",
+     "type": "bool",
+     "doc": "The web page as text."
+    },
+    {
+     "name": "notifications",
+     "type": "bool",
+     "doc": "The notifications on show."
+    },
+    {
+     "name": "source",
+     "type": "bool",
+     "doc": "Add the source line of each element (debug builds)."
+    }
+   ],
+   "reply": "screen"
+  },
+  {
+   "name": "find",
+   "tool": "snapshot",
+   "doc": "The elements whose label or hint contains `text`, in any case.",
+   "positional": [
+    {
+     "name": "text",
+     "type": "string",
+     "doc": "What to look for.",
+     "wire": "find"
+    }
+   ],
+   "options": [],
+   "reply": "elements"
+  },
+  {
+   "name": "tap",
+   "tool": "tap",
+   "doc": "Tap an element by @ref, #id, text or x,y.",
+   "positional": [
+    {
+     "name": "target",
+     "type": "string",
+     "doc": "`@e3`, `#id`, a text on screen, or `x,y`."
+    }
+   ],
+   "options": [
+    {
+     "name": "role",
+     "type": "string",
+     "doc": "With a text target: only an element of this role."
+    },
+    {
+     "name": "count",
+     "type": "int",
+     "doc": "Tap this many times; 2 is a double tap."
+    },
+    {
+     "name": "long",
+     "type": "int",
+     "doc": "Hold this many milliseconds."
+    },
+    {
+     "name": "select",
+     "type": "string",
+     "doc": "The picker this opens: `2026-12-18` or `19:45`."
+    },
+    {
+     "name": "then",
+     "type": "string[]",
+     "doc": "Texts to tap next, in order."
+    },
+    {
+     "name": "autonomous",
+     "type": "bool",
+     "doc": "Say yes to an action that needs a person's approval (payment, delete, send); only when your test is meant to do it."
+    },
+    {
+     "name": "expect",
+     "type": "string[]",
+     "doc": "Interruptions to handle for this call: `dismiss:\"No thanks\"`, `alerts:allow`, `alerts:deny`."
+    },
+    {
+     "name": "keep",
+     "type": "bool",
+     "doc": "Keep `expect` orders for the rest of the session."
+    }
+   ],
+   "reply": "screen"
+  },
+  {
+   "name": "type",
+   "tool": "type",
+   "doc": "Type text into a field (the focused one unless `into`). With `secret` the text is masked in every reply.",
+   "positional": [
+    {
+     "name": "text",
+     "type": "string",
+     "doc": "The text."
+    }
+   ],
+   "options": [
+    {
+     "name": "into",
+     "type": "string",
+     "doc": "The field: an @ref, #id or its text."
+    },
+    {
+     "name": "mode",
+     "type": "string",
+     "doc": "`paste`, `set` or `keys`."
+    },
+    {
+     "name": "submit",
+     "type": "bool",
+     "doc": "Press the keyboard's action key after."
+    },
+    {
+     "name": "append",
+     "type": "bool",
+     "doc": "Add to the field's text instead of replacing it."
+    },
+    {
+     "name": "secret",
+     "type": "bool",
+     "doc": "The text is a secret: it is never shown, logged or traced."
+    },
+    {
+     "name": "then",
+     "type": "string[]",
+     "doc": "Texts to tap next."
+    },
+    {
+     "name": "autonomous",
+     "type": "bool",
+     "doc": "Say yes to an action that needs a person's approval (payment, delete, send); only when your test is meant to do it."
+    },
+    {
+     "name": "expect",
+     "type": "string[]",
+     "doc": "Interruptions to handle for this call: `dismiss:\"No thanks\"`, `alerts:allow`, `alerts:deny`."
+    },
+    {
+     "name": "keep",
+     "type": "bool",
+     "doc": "Keep `expect` orders for the rest of the session."
+    }
+   ],
+   "reply": "screen"
+  },
+  {
+   "name": "set",
+   "tool": "set",
+   "doc": "Put form fields in the state their values name, in order, each read back.",
+   "positional": [
+    {
+     "name": "fields",
+     "type": "fields",
+     "doc": "A map of field to value, or a list of `{field, value, secret?}`."
+    }
+   ],
+   "options": [
+    {
+     "name": "timeout_ms",
+     "type": "int",
+     "doc": "Per-field wait in milliseconds."
+    },
+    {
+     "name": "autonomous",
+     "type": "bool",
+     "doc": "Say yes to an action that needs a person's approval (payment, delete, send); only when your test is meant to do it."
+    }
+   ],
+   "reply": "screen"
+  },
+  {
+   "name": "scroll",
+   "tool": "scroll",
+   "doc": "Scroll a list, or until `until` shows.",
+   "positional": [
+    {
+     "name": "direction",
+     "type": "enum:up|down|left|right",
+     "doc": "Which way the content moves."
+    }
+   ],
+   "options": [
+    {
+     "name": "in",
+     "type": "string",
+     "doc": "The list to scroll: an @ref."
+    },
+    {
+     "name": "until",
+     "type": "string",
+     "doc": "Scroll until this text or @ref shows (`A|B` for either)."
+    },
+    {
+     "name": "max",
+     "type": "int",
+     "doc": "Give up after this many scrolls."
+    },
+    {
+     "name": "collect",
+     "type": "int",
+     "doc": "List every row passed, up to this many."
+    },
+    {
+     "name": "autonomous",
+     "type": "bool",
+     "doc": "Say yes to an action that needs a person's approval (payment, delete, send); only when your test is meant to do it."
+    },
+    {
+     "name": "expect",
+     "type": "string[]",
+     "doc": "Interruptions to handle for this call: `dismiss:\"No thanks\"`, `alerts:allow`, `alerts:deny`."
+    },
+    {
+     "name": "keep",
+     "type": "bool",
+     "doc": "Keep `expect` orders for the rest of the session."
+    }
+   ],
+   "reply": "screen"
+  },
+  {
+   "name": "swipe",
+   "tool": "swipe",
+   "doc": "A finger gesture: flip pages, dismiss, drag from one target to another, pinch.",
+   "positional": [
+    {
+     "name": "direction",
+     "type": "enum:up|down|left|right",
+     "doc": "The swipe's direction.",
+     "optional": true
+    }
+   ],
+   "options": [
+    {
+     "name": "from",
+     "type": "string",
+     "doc": "Where it starts."
+    },
+    {
+     "name": "to",
+     "type": "string",
+     "doc": "Drag from `from` to this."
+    },
+    {
+     "name": "pinch",
+     "type": "string",
+     "doc": "`in` or `out`."
+    },
+    {
+     "name": "distance",
+     "type": "number",
+     "doc": "Share of the screen to cross, 0 to 1."
+    },
+    {
+     "name": "fast",
+     "type": "bool",
+     "doc": "A quick flick."
+    },
+    {
+     "name": "autonomous",
+     "type": "bool",
+     "doc": "Say yes to an action that needs a person's approval (payment, delete, send); only when your test is meant to do it."
+    },
+    {
+     "name": "expect",
+     "type": "string[]",
+     "doc": "Interruptions to handle for this call: `dismiss:\"No thanks\"`, `alerts:allow`, `alerts:deny`."
+    },
+    {
+     "name": "keep",
+     "type": "bool",
+     "doc": "Keep `expect` orders for the rest of the session."
+    }
+   ],
+   "reply": "screen"
+  },
+  {
+   "name": "press",
+   "tool": "press",
+   "doc": "Press a key: home, back, recents, enter, hide-keyboard, lock, volume-up, and so on.",
+   "positional": [
+    {
+     "name": "key",
+     "type": "string",
+     "doc": "The key."
+    }
+   ],
+   "options": [
+    {
+     "name": "autonomous",
+     "type": "bool",
+     "doc": "Say yes to an action that needs a person's approval (payment, delete, send); only when your test is meant to do it."
+    },
+    {
+     "name": "expect",
+     "type": "string[]",
+     "doc": "Interruptions to handle for this call: `dismiss:\"No thanks\"`, `alerts:allow`, `alerts:deny`."
+    },
+    {
+     "name": "keep",
+     "type": "bool",
+     "doc": "Keep `expect` orders for the rest of the session."
+    }
+   ],
+   "reply": "screen"
+  },
+  {
+   "name": "back",
+   "tool": "press",
+   "fixed": {
+    "key": "back"
+   },
+   "doc": "Go back (the back key, or the navigation bar's back button on iOS).",
+   "positional": [],
+   "options": [
+    {
+     "name": "autonomous",
+     "type": "bool",
+     "doc": "Say yes to an action that needs a person's approval (payment, delete, send); only when your test is meant to do it."
+    },
+    {
+     "name": "expect",
+     "type": "string[]",
+     "doc": "Interruptions to handle for this call: `dismiss:\"No thanks\"`, `alerts:allow`, `alerts:deny`."
+    },
+    {
+     "name": "keep",
+     "type": "bool",
+     "doc": "Keep `expect` orders for the rest of the session."
+    }
+   ],
+   "reply": "screen"
+  },
+  {
+   "name": "wait",
+   "tool": "wait",
+   "doc": "Wait until a condition holds: a text shows, `gone:<text>`, or `settled`; or a `log` line, a `notification`, a `vpn` state.",
+   "positional": [
+    {
+     "name": "condition",
+     "type": "string",
+     "doc": "`settled`, a text or @ref that shows (`A|B`), or `gone:<text>`.",
+     "optional": true
+    }
+   ],
+   "options": [
+    {
+     "name": "vpn",
+     "type": "string",
+     "doc": "`up` or `down`."
+    },
+    {
+     "name": "log",
+     "type": "string",
+     "doc": "A log line written from now on (`A|B` words)."
+    },
+    {
+     "name": "notification",
+     "type": "string",
+     "doc": "A notification posted since your last action."
+    },
+    {
+     "name": "human",
+     "type": "string",
+     "doc": "What a person must do; waits until `condition`."
+    },
+    {
+     "name": "app",
+     "type": "string",
+     "doc": "The app a `log` or `notification` belongs to."
+    },
+    {
+     "name": "timeout_ms",
+     "type": "int",
+     "doc": "How long to wait, in milliseconds (default 5000)."
+    }
+   ],
+   "reply": "screen"
+  },
+  {
+   "name": "check",
+   "tool": "batch",
+   "step": "check",
+   "doc": "Read an element and, with `equals`, require its value. Touches nothing.",
+   "positional": [
+    {
+     "name": "target",
+     "type": "string",
+     "doc": "An @ref or a text."
+    }
+   ],
+   "options": [
+    {
+     "name": "equals",
+     "type": "string",
+     "doc": "The value it must read as."
+    },
+    {
+     "name": "as",
+     "type": "string",
+     "doc": "A name for the reading."
+    }
+   ],
+   "reply": "reading"
+  },
+  {
+   "name": "screenshot",
+   "tool": "screenshot",
+   "doc": "A picture of the screen.",
+   "positional": [],
+   "options": [
+    {
+     "name": "marks",
+     "type": "bool",
+     "doc": "Box each element with its @ref."
+    },
+    {
+     "name": "compare",
+     "type": "bool",
+     "doc": "Describe the changes since the last screenshot instead."
+    },
+    {
+     "name": "within",
+     "type": "string",
+     "doc": "Only this element."
+    },
+    {
+     "name": "unlabeled",
+     "type": "bool",
+     "doc": "Only the controls with no text."
+    },
+    {
+     "name": "unexplained",
+     "type": "bool",
+     "doc": "Only the parts with detail the snapshot has no text for."
+    }
+   ],
+   "reply": "screenshot"
+  },
+  {
+   "name": "replay",
+   "tool": "replay",
+   "doc": "Run a saved steps file in one call; stops at the first failure.",
+   "positional": [
+    {
+     "name": "file",
+     "type": "string",
+     "doc": "The steps file."
+    }
+   ],
+   "options": [
+    {
+     "name": "save",
+     "type": "bool",
+     "doc": "Write this session's actions to the file instead."
+    },
+    {
+     "name": "from",
+     "type": "int",
+     "doc": "Start at this step."
+    },
+    {
+     "name": "vars",
+     "type": "map",
+     "doc": "Values for `{{name}}`. Not for secrets."
+    },
+    {
+     "name": "any_build",
+     "type": "bool",
+     "doc": "Run on another build of the app than the file was saved on."
+    },
+    {
+     "name": "screens",
+     "type": "string",
+     "doc": "A folder: compare each step's screen with the screenshot kept there."
+    },
+    {
+     "name": "as",
+     "type": "map",
+     "doc": "A scene: each person its steps name, mapped to a device."
+    },
+    {
+     "name": "expect",
+     "type": "string[]",
+     "doc": "Interruptions to handle for this call: `dismiss:\"No thanks\"`, `alerts:allow`, `alerts:deny`."
+    },
+    {
+     "name": "keep",
+     "type": "bool",
+     "doc": "Keep `expect` orders for the rest of the session."
+    }
+   ],
+   "reply": "screen"
+  },
+  {
+   "name": "logs",
+   "tool": "logs",
+   "doc": "The app's log lines of the last seconds, oldest first.",
+   "positional": [],
+   "options": [
+    {
+     "name": "app",
+     "type": "string",
+     "doc": "A name or id; default the app in front."
+    },
+    {
+     "name": "grep",
+     "type": "string",
+     "doc": "Only lines with one of these words (`a|b`)."
+    },
+    {
+     "name": "head",
+     "type": "int",
+     "doc": "The last lines to keep (default 40, 0 for all)."
+    },
+    {
+     "name": "since",
+     "type": "int",
+     "doc": "Seconds back (default 60)."
+    },
+    {
+     "name": "net",
+     "type": "bool",
+     "doc": "Name every request the page made."
+    },
+    {
+     "name": "failed",
+     "type": "bool",
+     "doc": "Only failed requests."
+    }
+   ],
+   "reply": "text"
+  },
+  {
+   "name": "shell",
+   "tool": "shell",
+   "doc": "Run a shell command on the device.",
+   "positional": [
+    {
+     "name": "command",
+     "type": "string",
+     "doc": "The command."
+    }
+   ],
+   "options": [
+    {
+     "name": "grep",
+     "type": "string",
+     "doc": "Only output lines with one of these words."
+    },
+    {
+     "name": "head",
+     "type": "int",
+     "doc": "Lines of output to keep (default 40, 0 for all)."
+    },
+    {
+     "name": "settle",
+     "type": "bool",
+     "doc": "False skips waiting for the screen to settle."
+    },
+    {
+     "name": "secret",
+     "type": "bool",
+     "doc": "The command holds a secret: it is never logged or traced."
+    }
+   ],
+   "reply": "text"
+  },
+  {
+   "name": "apps",
+   "tool": "apps",
+   "doc": "List the launchable apps, or install, stop, clear, uninstall, grant, revoke an app, or send it a notification.",
+   "positional": [],
+   "options": [
+    {
+     "name": "action",
+     "type": "string",
+     "doc": "`install`, `stop`, `clear`, `uninstall`, `grant`, `revoke` or `notify`."
+    },
+    {
+     "name": "app",
+     "type": "string",
+     "doc": "An app name or id."
+    },
+    {
+     "name": "permissions",
+     "type": "string[]",
+     "doc": "For grant and revoke."
+    },
+    {
+     "name": "payload",
+     "type": "string",
+     "doc": "For notify: the push as JSON text."
+    }
+   ],
+   "reply": "text"
+  },
+  {
+   "name": "devices",
+   "tool": "devices",
+   "doc": "List the connected devices.",
+   "positional": [],
+   "options": [
+    {
+     "name": "boot",
+     "type": "string",
+     "doc": "Start an emulator or simulator."
+    }
+   ],
+   "reply": "text"
+  },
+  {
+   "name": "release",
+   "tool": "devices",
+   "fixed": {
+    "release": true
+   },
+   "doc": "End this session's hold on its devices. `close()` does it too.",
+   "positional": [],
+   "options": [],
+   "reply": "text"
+  }
+ ],
+ "unwrapped_tools": [
+  "checkpoint",
+  "clipboard",
+  "files",
+  "network",
+  "setting"
+ ],
+ "not_in_sdk": {
+  "batch": [
+   "expect"
+  ],
+  "devices": [
+   "autonomous",
+   "resume",
+   "use"
+  ],
+  "screenshot": [
+   "record"
+  ]
+ }
+}

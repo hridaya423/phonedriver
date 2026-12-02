@@ -163,7 +163,7 @@ async fn find_lists_the_visible_rows_whose_text_contains_the_query() {
     assert!(!lines.iter().any(|l| l.contains("\"Row 2\"")), "{out}");
     assert_eq!(
         rig.ok(&["find", "zzzz"]).trim(),
-        "no match on this screen; to look further, scroll with until: \"zzzz\""
+        "no match on this screen\nhint: `phonedriver scroll down --until \"zzzz\"` looks further down the list"
     );
 }
 

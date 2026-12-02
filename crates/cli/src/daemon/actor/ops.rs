@@ -283,38 +283,61 @@ impl Actor {
                 Ok(json!({"path": path}))
             }
             RecordAction::Stop => {
+                if self.recording.is_none()
+                    && let Some(ended) = self.ended_by_release.take()
+                {
+                    return Ok(ended);
+                }
                 let Some(taping) = self.recording.take() else {
                     return Err(Error::Refused {
                         detail: "no recording is running; `record start` begins one".into(),
                     });
                 };
-                let Some(done) = device.record_stop().await? else {
-                    return Err(Error::Refused {
-                        detail: format!(
-                            "the recording ended when the connection to the device did; {} holds the video up to then",
-                            taping.path.display()
-                        ),
-                    });
-                };
-                let bytes = std::fs::metadata(&done.path).map(|m| m.len()).unwrap_or(0);
-                let mut reply = json!({
-                    "path": done.path,
-                    "ms": done.ms,
-                    "frames": done.frames,
-                    "width": done.width,
-                    "height": done.height,
-                    "bytes": bytes,
-                    "steps": taping.steps,
-                });
-                if taping.steps > 0 {
-                    reply["steps_path"] = json!(taping.steps_path());
-                }
-                if let Some(why) = done.early {
-                    reply["early"] = json!(why);
-                }
-                Ok(reply)
+                self.finish_recording(&*device, taping).await
             }
         }
+    }
+
+    async fn finish_recording(
+        &mut self,
+        device: &dyn Device,
+        taping: Taping,
+    ) -> Result<Value, Error> {
+        let Some(done) = device.record_stop().await? else {
+            return Err(Error::Refused {
+                detail: format!(
+                    "the recording ended when the connection to the device did; {} holds the video up to then",
+                    taping.path.display()
+                ),
+            });
+        };
+        let bytes = std::fs::metadata(&done.path).map(|m| m.len()).unwrap_or(0);
+        let mut reply = json!({
+            "path": done.path,
+            "ms": done.ms,
+            "frames": done.frames,
+            "width": done.width,
+            "height": done.height,
+            "bytes": bytes,
+            "steps": taping.steps,
+        });
+        if taping.steps > 0 {
+            reply["steps_path"] = json!(taping.steps_path());
+        }
+        if let Some(why) = done.early {
+            reply["early"] = json!(why);
+        }
+        Ok(reply)
+    }
+
+    /// A release ends the connection a recording runs on, so the recording is finished first: its file is kept, the
+    /// release says so, and a later `record stop` answers with the same file (decision D523).
+    pub(super) async fn end_recording_for_release(&mut self) -> Option<Value> {
+        let taping = self.recording.take()?;
+        let device = self.device().ok()?;
+        let ended = self.finish_recording(&*device, taping).await.ok()?;
+        self.ended_by_release = Some(ended.clone());
+        Some(ended)
     }
 
     /// A new file name under this device's folder in the daemon's `tmp`.
@@ -331,7 +354,7 @@ impl Actor {
         if p.net {
             let log = device.requests().ok_or(Error::Unsupported {
                 op: Op::Page,
-                reason: "this device's requests cannot be seen; on Android, those of a page in Chrome or in a debug build's web view can",
+                reason: "this device's requests cannot be seen; on Android, those of a page in Chrome or in a debug build's web view can, and on the iOS Simulator those of an app launched with `net`",
             })?;
             let now = Instant::now();
             let lines: Vec<String> = log
@@ -1305,7 +1328,36 @@ impl Actor {
         })
     }
 
+    /// Renders a tree read just now: it is also the newest window list, good for the events heard so far. A tree
+    /// read earlier, while events were still being heard, is rendered with `rendered` and noted with the count its
+    /// read began at.
     pub(super) fn build(
+        &self,
+        s: &mut Session,
+        tree: &RawTree,
+        settle: Option<SettleLine>,
+    ) -> Rendered {
+        self.see(tree, self.windows_heard);
+        self.rendered(s, tree, settle)
+    }
+
+    /// `build` for a tree whose read began after `heard` window events, when that is known.
+    pub(super) fn build_noted(
+        &self,
+        s: &mut Session,
+        tree: &RawTree,
+        heard: Option<u64>,
+    ) -> Rendered {
+        match heard {
+            Some(heard) => {
+                self.see(tree, heard);
+                self.rendered(s, tree, None)
+            }
+            None => self.build(s, tree, None),
+        }
+    }
+
+    pub(super) fn rendered(
         &self,
         s: &mut Session,
         tree: &RawTree,

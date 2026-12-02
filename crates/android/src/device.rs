@@ -60,6 +60,15 @@ pub struct AndroidDevice {
     late_key: std::sync::atomic::AtomicBool,
 }
 
+/// A console that wants a token nobody gave is a refusal the person can fix, not a broken connection.
+fn console_failed(detail: String) -> Error {
+    if detail.starts_with(console::NEEDS_TOKEN) {
+        Error::Refused { detail }
+    } else {
+        Error::Transport { detail }
+    }
+}
+
 impl AndroidDevice {
     /// Deploys and starts the agent on `serial`, connects both streams, and starts decoding video. It returns
     /// once the first frame has been decoded (or after 2 s), so settle and screenshots have a picture from the start.
@@ -178,7 +187,7 @@ impl AndroidDevice {
         let name = (!name.is_empty()).then_some(name);
         console::snapshot_on(stream, token.as_deref(), verb, name)
             .await
-            .map_err(|detail| Error::Transport { detail })
+            .map_err(console_failed)
     }
 
     /// Touches the emulator's fingerprint sensor through its console (decision D63).
@@ -191,7 +200,7 @@ impl AndroidDevice {
             .await?;
         console::touch_sensor_on(stream, token.as_deref(), finger)
             .await
-            .map_err(|detail| Error::Transport { detail })
+            .map_err(console_failed)
     }
 
     async fn play(&self, g: Gesture, rest: bool) -> Result<()> {

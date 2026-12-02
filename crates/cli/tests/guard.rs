@@ -618,6 +618,8 @@ async fn a_dismissed_prompt_is_no_answer_and_names_the_way_forward(v: ProtocolVe
         t.contains("no answer") && t.contains("autonomous: true"),
         "{t}"
     );
+    let meta = r.meta.as_ref().expect("no _meta on a refusal for approval");
+    assert_eq!(meta.0["phonedriver"]["code"], serde_json::json!(-32019));
     assert_eq!(m.rig.gestures(), 0);
 }
 
@@ -958,7 +960,7 @@ async fn a_client_that_cannot_ask_is_answered_from_the_page_and_the_tap_runs(v: 
         assert_eq!(q["category"], "payment");
         assert!(q["why"].as_str().unwrap().contains("spends money"), "{q}");
         assert!(q["details"].to_string().contains("Total $34.10"), "{q}");
-        assert_eq!(q["device"], "fake:1");
+        assert_eq!(q["device"], m.rig.named("fake:1"));
         let said = page
             .call("approval_answer", json!({"id": q["id"], "allow": true}))
             .await
@@ -1476,7 +1478,7 @@ async fn a_resume_asks_the_person_and_only_allow_lets_the_agent_go_on(v: Protoco
     let r = allowed.call("devices", json!({"resume": true})).await;
     assert_ne!(r.is_error, Some(true), "{r:?}");
     assert!(
-        text(&r).contains("resumed fake:1: the agent may use it again (stopped on the live page at 20:01:30; allowed by the person's answer to the agent's question)"),
+        text(&r).contains(&format!("resumed {}: the agent may use it again (stopped on the live page at 20:01:30; allowed by the person's answer to the agent's question)", allowed.rig.named("fake:1"))),
         "{}",
         text(&r)
     );
