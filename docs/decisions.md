@@ -6364,7 +6364,7 @@ A build whose app crashes during the replay fails it, as `dev` counts a crash: a
 
 ## D399. One error class per kind, with the server's own text (2026-12-02)
 
-**Choice.** `PhonedriverError` has `code`, `kind`, `reason`, `hint`, `screen` and `data`; each kind in `errors.json` is a subclass (`NotFound`, `Ambiguous`, ...). Its message is the text the server sent (reason, `hint:` line, `screen now` block), so a test runner's failure output reads as the CLI's. A result with no `_meta` that is an error, or a kind this SDK does not know, is the base class with `kind` `failed` or the name sent. `ServerError` is a binary that cannot be started, exits, or does not answer within `callTimeoutMs` (300 s). In Python `AssertionFailed` is also an `AssertionError`.
+**Choice.** `PhonedriverError` has `code`, `kind`, `reason`, `hint`, `screen` and `data`; each kind in `errors.json` is a subclass (`NotFound`, `Ambiguous`, ...). Its message is the text the server sent (reason, `hint:` line, `screen now` block), so a test runner's failure output reads as the CLI's. A result with no `_meta` that is an error, or a kind this SDK does not know, is the base class with `kind` `failed` or the name sent. `ServerError` is a binary that cannot be started, exits, or does not answer within `callTimeoutMs` (300 s). In Python `AssertFailed` (the `assert_failed` kind, D383) is also an `AssertionError`.
 
 ## D400. Secrets stay out of the SDKs (2026-12-02)
 
@@ -6382,7 +6382,7 @@ A build whose app crashes during the replay fails it, as `dev` counts a crash: a
 
 ## D403. `assert` is a stub until the command lands (2026-12-02)
 
-**Choice.** `assertText`, `assertNoText`, `assertValue`, `assertScreen`, `assertPixels`, `assertAudit`, `assertNetClean` and `assertNetSeen` (Python `assert_text` and so on) exist, take the arguments of the `assert` command's design (a kind, an expected value, `timeout`), and throw `NotBuilt`, whose hint says to use `check`. They reach the server as a step in `batch` like `check`, and a failure arrives as `AssertionFailed` (an `AssertionError` in Python) with `kind`, `expected`, `actual` and `waited_ms` in `data`, once the command is in this tree.
+**Choice.** `assertText`, `assertNoText`, `assertValue`, `assertScreen`, `assertPixels`, `assertAudit`, `assertNetClean` and `assertNetSeen` (Python `assert_text` and so on) exist, take the arguments of the `assert` command's design (a kind, an expected value, `timeout`), and throw `NotBuilt`, whose hint says to use `check`. They reach the server as a step in `batch` like `check`, and a failure arrives as `AssertFailed` (an `AssertionError` in Python) with `kind`, `expected`, `actual` and `waited_ms` in `data`, once the command is in this tree.
 
 ## D404. The packages are named and not published (2026-12-02)
 

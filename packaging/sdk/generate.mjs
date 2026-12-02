@@ -85,7 +85,7 @@ function py() {
   out.push("");
   for (const e of errors) {
     const cls = pascal(e.name);
-    const bases = e.name === "assertion_failed" ? "PhonedriverError, AssertionError" : "PhonedriverError";
+    const bases = e.name === "assert_failed" ? "PhonedriverError, AssertionError" : "PhonedriverError";
     out.push(`class ${cls}(${bases}):`, `    """${e.doc}"""`, "", "");
   }
   out.push(`ERROR_CLASSES: Dict[str, type] = {`);

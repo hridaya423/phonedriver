@@ -316,7 +316,7 @@ class InvalidParams(PhonedriverError):
     """The arguments do not fit the tool."""
 
 
-class AssertFailed(PhonedriverError):
+class AssertFailed(PhonedriverError, AssertionError):
     """An `assert` did not hold; `data` has kind, expected, actual, waited_ms (and step in a replay). The CLI exits 6."""
 
 
