@@ -7490,3 +7490,54 @@ Under load (4 busy loops on the guest, `nproc` 4, guest load 9 to 12 at the end 
 **Choice.** The `perf` order (D445) also reads that longest wait, as `stall_ms`, from the frames the platform does not flag. On an Android emulator `diff-builds` pins the animations off for its runs as a replay's pin (D465), puts them back after, also when a run fails, and orders `perf` for each step. Where both builds have the figure from two runs or more, it alone says whether a step is slower: `the UI thread was held up a → b ms`, by the rule of D610 with one exception. A hold-up is seen only when a frame comes due during it: of 60 readings of the planted build, one read 3 ms among two of 147 and 149 against an old build at 61, 10 and 4, and "every new run behind every old one" lost that sitting. So where the old build held the thread under 100 ms in every run, one such run of the new build, of three or more, is set aside; the medians told are of every run. The exception is not made for a step the old build already holds, as a launch (264 to 958 ms in identical builds): replayed over resampled readings, setting a run aside there raised the false alarms of three runs from 1.9 % to 11.6 %. A time seen from outside (last drew, settled) that would have said slower is then a `note:`, not a difference: one sitting reported the launch, whose code was the same in both builds, as last drawing 1,872 → 2,230 ms. When another pin is held, the animations stay as they are, a note says so, and times are judged as in D610. The iOS Simulator and a step with no figure are judged as in D610.
 
 **Limits.** Only time that delays a frame on the UI thread counts: a slower network call, work on another thread or in the renderer shows in the notes and the report's times, not as a difference, on an Android emulator. A hold-up while no frame is due is not seen. The two builds are compared with animations off, so a change that only an animation shows is not played. A run that sees no hold-up still costs a catch when two of three do: resampled over the 60 readings of each build, three runs caught the planted 150 ms in 98.6 % of draws and five runs in 99.5 %, with false alarms on that step in under 0.05 %. Three runs of each is the default; two were not measured.
+
+## D700. `diff-builds` writes the pull request's pictures and Markdown itself (2026-12-02)
+
+**Question.** A comment on a pull request needs pictures and text; a second comparison would drift from `diff-builds`.
+
+**Choice.** Every `diff-builds` run writes `summary.md` beside `report.html`, and `step-<n>.png` for each step with a difference: the old screen left, the new right, from the run the report shows (D661), the status bar painted out, the regions that differ boxed on both, shrunk by a whole factor to at most 640 pixels a side. The lines under a picture are the report's own difference and note lines, so a slower step and a new accessibility finding stand under the screens they belong to. No flag: the files cost a few hundred kilobytes in a folder the run already makes.
+
+**Limits.** A step with only a note has no picture. A step whose slowdown or text difference shows no pixel difference is still shown as a pair, with no box.
+
+## D701. The comment's pictures live on a branch of the same repository, one for each pull request (2026-12-02)
+
+**Question.** A GitHub comment cannot hold a local file. A workflow artifact is a download, not a picture in the comment, and any image host would send screens to a third party (D9).
+
+**Choice.** Each push makes one commit with no parent holding that push's pictures, moves `phonedriver-pr-visuals/pr-<number>-<artifact>` to it, and the comment links each file as `blob/<commit>/<path>?raw=true`. One branch per pull request and job, so two runs never race for one ref and old pictures do not pile up in history. It needs `contents: write`; the comment needs `pull-requests: write`. Everything goes through the repository's own REST API with `github.token`.
+
+**Limits.** The pictures are readable by whoever reads the repository. `contents: write` cannot be narrowed to a branch name. The pictures of an earlier push are no longer on any branch once the next push moved it. How GitHub draws these links has not been seen on a real pull request.
+
+## D702. One comment, found by a marker, and only a bot's (2026-12-02)
+
+**Choice.** The comment starts with `<!-- phonedriver:pr-visuals:<artifact> -->`. A push that finds a comment starting with it, written by a bot, edits that comment; otherwise it posts one. A person's comment that quotes the marker is left alone. The artifact name keys it, so an Android and an iOS job keep a comment each.
+
+**Limits.** Another bot's comment that starts with the same marker would be edited.
+
+## D703. Where nothing can be written, the lines go to the job summary and the job passes (2026-12-02)
+
+**Choice.** A pull request from a fork (its token is read-only), and an event that is no pull request, post and push nothing: the lines go to the job summary and the pictures to the artifact. A refused write (missing permissions) warns and names them. A difference never fails the step, and a steps file `diff-builds` cannot compare is said in the comment and warned of. A missing `app` or `base-app` fails the step: that is a mistake in the workflow, and silence would read as no difference.
+
+**Limits.** The comparison is not a check that can block a merge; use `diff-builds` in a step of your own for that.
+
+## D704. The app's words reach the comment only inside code blocks, and secrets are masked twice (2026-12-02)
+
+**Choice.** Screen text, step descriptions and error output are written inside a fence longer than any run of backticks in them, so an app (or a pull request that changes one) cannot mention people, link or load a picture through the comment. `diff-builds` masks them as D613; the Action's step also replaces the value of every `PHONEDRIVER_SECRET…` in its environment.
+
+**Limits.** The pictures are the screens, as in `bug` and `diff-builds`.
+
+## D705. A closed pull request's picture branches are deleted (2026-12-02)
+
+**Choice.** On `pull_request: closed` with `pr-visuals`, the Action starts no device and installs nothing: it lists the refs that start with `heads/phonedriver-pr-visuals/pr-<number>-` and deletes them. The documented workflow runs that as a job of its own with `contents: write` only. The comment then shows no pictures once GitHub drops the commits.
+
+**Limits.** A workflow that does not run on `closed` keeps the branches until someone deletes them.
+
+
+## D706. A screenshot names the Simulator's status bar from what the Simulator said of its bars (2026-12-02, amends D283)
+
+**What happened.** The first pictures of the Action on an iOS Simulator kept the clock and the battery. A screenshot's `status_bar` came from the last screen read alone, and a Simulator read without XCTest names no bar there (D283 learns it beside the read, for `system_bars`). On an iPhone 17 Pro-class Simulator (iOS 26.5) `screenshot --json` had no `status_bar` after a launch, a snapshot, an `open` and a tap, so `diff-builds` and `replay --screens` took the whole picture there.
+
+**Choice.** Where the last read named no bar, the screenshot takes the top of `system_bars`, as `assert pixels` does. It does not wait for the bar to be learned: a screenshot before any read still names none.
+
+**Limits.** An app that hides the status bar on a Simulator has whatever it draws in those rows left out too, as in `assert pixels`. A Simulator held sideways and an iPhone name none.
+
+**Evidence.** `assert::a_screenshot_names_the_status_bar_a_device_knows_beside_its_tree` failed (`left: Null, right: 96`) and passes. On the same Simulator the same probe then answered `status_bar 43` of 874 rows each time.

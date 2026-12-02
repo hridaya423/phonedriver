@@ -119,6 +119,8 @@ Empty output means the check still describes the code. Otherwise read the diff f
 
 2026-12-02, `sight3` round 2 (D660 to D662): a Simulator's log line for a force-quit or an exit now yields no crash words at all; the `perf` reply and `report.json` gain `stall_ms`, a number read from the frame list; the report gains `note:` lines made of step descriptions (masked with the rest) and numbers; `diff-builds` pins animations through the `env` method. Nothing new carries text a caller gave.
 
+2026-12-02, `prvisuals` (D700 to D706): two new doors, both outside the daemon. `diff-builds --out` writes `summary.md` and `step-<n>.png`, and `action/pr_visuals.py` posts that Markdown as a pull request comment and writes it to the job summary. The Markdown is made from lines `diff-builds` already masks (D613); the pictures are the screens. The property drives the daemon and generates neither. `--test all replay::the_markdown_report_of_diff_builds_masks_a_secret_a_build_shows_back` replays a build that shows a typed secret back and asserts the mask is in `summary.md` and the secret in no output; `action/test_pr_visuals.py` asserts the Action's step replaces every `PHONEDRIVER_SECRET…` value in the comment and the summary, and fails when the replacement is removed (run by hand). D706 adds no text to a reply: a number, `status_bar`, in a screenshot's.
+
 ## Run
 
 ```

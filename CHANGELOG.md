@@ -4,6 +4,8 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 ## Unreleased
 
+- **The GitHub Action can put before and after screens in the pull request** (D700 to D705): `pr-visuals: true` with `app` and `base-app` runs `diff-builds` and keeps one comment, updated on every push, with each differing step's two screens side by side and the difference lines under them. The pictures go to a `phonedriver-pr-visuals/` branch of the same repository, deleted when the pull request closes; a pull request from a fork gets the lines in the job summary only. `diff-builds` now also writes `summary.md` and `step-<n>.png`. Not yet run on a pull request on GitHub.
+- **A screenshot names the status bar on an iOS Simulator again** (D706): replies had no `status_bar` there, so `diff-builds` and `replay --screens` did not leave the bar out of the pictures.
 - **XCTest's log comes back after a daemon that was killed** (D634): the next daemon's start and `daemon stop` put it back, also on a Simulator since shut down, and `doctor` says when it is off and why.
 - **`replay --heal` leaves a target filled from a `{{blank}}`** (D665): with a value that was not on the screen it tapped whatever sat in the saved place, and `--write` replaced the blank.
 - **`heatmap` no longer draws taps over a cut-out** (D666): after `screenshot --within`, `--unlabeled`, `--unexplained` or a `store-shots` picture the spots were in the wrong places.
