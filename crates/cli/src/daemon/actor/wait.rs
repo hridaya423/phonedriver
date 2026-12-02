@@ -616,7 +616,7 @@ impl Actor {
     }
 
     /// The name to show for each package: the app's own where it has one to launch by.
-    async fn app_names(
+    pub(super) async fn app_names(
         &mut self,
         device: &dyn Device,
     ) -> std::collections::HashMap<String, String> {
@@ -633,7 +633,11 @@ impl Actor {
     }
 
     /// The package `query` names: an app by name or id, or a package that has nothing to launch (the system's own).
-    async fn notice_package(&mut self, device: &dyn Device, query: &str) -> Result<String, Error> {
+    pub(super) async fn notice_package(
+        &mut self,
+        device: &dyn Device,
+        query: &str,
+    ) -> Result<String, Error> {
         match self.app_named(device, query).await {
             Ok(app) => Ok(app.id.0),
             Err(Error::NoApp { .. }) if query == "android" || query.contains('.') => {

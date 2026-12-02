@@ -17,6 +17,7 @@ use phonedriver_core::element::{Element, Role};
 use phonedriver_core::error::{Error, Op};
 use phonedriver_core::geometry::Size;
 use phonedriver_core::network::{LogWait, LogWaited};
+use phonedriver_core::notice::Notices;
 use phonedriver_core::raw::RawTree;
 use phonedriver_video::frame_store::{Frame, FrameStore};
 use serde_json::{Value, json};
@@ -362,9 +363,11 @@ pub struct IosDevice {
     activity: Arc<Activity>,
     events: broadcast::Sender<DeviceEvent>,
     poller: JoinHandle<()>,
+    follower: Option<JoinHandle<()>>,
     recording: tokio::sync::Mutex<Option<SimRecording>>,
     simio: Option<Arc<tokio::sync::Mutex<SimIo>>>,
     system: tokio::sync::OnceCell<std::path::PathBuf>,
+    data: tokio::sync::OnceCell<std::path::PathBuf>,
     /// What the Simulator said of its bars so far (decision D283).
     known: Arc<Mutex<Known>>,
     /// The screen width the status bar was last asked for: once per width, since a Simulator that said nothing about
@@ -743,14 +746,14 @@ impl IosDevice {
             keyboard: AtomicBool::new(false),
             followed: AtomicBool::new(frames.is_some()),
         });
-        if let Some(frames) = frames {
+        let follower = frames.map(|frames| {
             tokio::spawn(follow(
                 frames,
                 store.clone(),
                 activity.clone(),
                 events.clone(),
-            ));
-        }
+            ))
+        });
         let poller = tokio::spawn(poll(
             matches!(host, Host::Simulator),
             runner.clone(),
@@ -789,9 +792,11 @@ impl IosDevice {
             activity,
             events,
             poller,
+            follower,
             recording: tokio::sync::Mutex::new(None),
             simio: simio.map(|io| Arc::new(tokio::sync::Mutex::new(io))),
             system: tokio::sync::OnceCell::new(),
+            data: tokio::sync::OnceCell::new(),
             asked: Mutex::new(None),
             net: Arc::new(phonedriver_core::requests::Requests::default()),
             watch: Mutex::new(None),
@@ -1167,6 +1172,9 @@ impl IosDevice {
 impl Drop for IosDevice {
     fn drop(&mut self) {
         self.poller.abort();
+        if let Some(follower) = &self.follower {
+            follower.abort();
+        }
         if matches!(self.host, Host::Simulator) {
             restore_xctest_log(&self.udid, &self.runner.home);
         }
@@ -2436,6 +2444,33 @@ impl Device for IosDevice {
         Ok(serde_json::from_value(reply).ok())
     }
 
+    async fn notifications(&self) -> Result<Notices> {
+        if !matches!(self.host, Host::Simulator) {
+            return Err(Error::Unsupported {
+                op: Op::Notifications,
+                reason: "a physical iPhone's notifications cannot be listed; an Android device's and an iOS Simulator's can",
+            });
+        }
+        let data = self
+            .data
+            .get_or_try_init(|| async {
+                let devices = crate::simulator::devices_holding(&self.udid).await?;
+                crate::simfiles::data(&devices, &self.udid).ok_or_else(|| Error::Transport {
+                    detail: format!(
+                        "simctl does not say where the data of Simulator {} is",
+                        self.udid
+                    ),
+                })
+            })
+            .await?;
+        Ok(Notices {
+            now_ms: std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_millis() as u64),
+            notices: crate::simnotify::read(data).map_err(|detail| Error::Transport { detail })?,
+        })
+    }
+
     async fn foreground(&self) -> Result<Option<AppId>> {
         self.await_tap().await;
         if let (true, Some(simio)) = (self.reads.simio.load(Ordering::Relaxed), &self.simio)
@@ -2988,6 +3023,62 @@ mod tests {
         assert!(began.elapsed() < Duration::from_millis(1300));
         let never = AtomicBool::new(false);
         assert!(!until_locked(&never, LOCK_SETTLE).await);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn a_dropped_connection_ends_the_helper_that_followed_the_simulators_screen() {
+        let home = tempfile::tempdir().unwrap();
+        crate::simio::stand_in(
+            home.path(),
+            "#!/bin/sh\necho $$ > \"$0.pid\"\necho '{\"ok\":true}'\nexec sleep 30\n",
+        );
+        let frames = Frames::start(home.path(), "U-FOLLOWED", POLL_SCALE)
+            .await
+            .unwrap();
+        let pid_file = std::fs::read_dir(home.path().join("simio"))
+            .unwrap()
+            .map(|dir| dir.unwrap().path().join("simio.pid"))
+            .next()
+            .unwrap();
+        let pid = std::fs::read_to_string(pid_file).unwrap();
+        let alive = || {
+            let ps = std::process::Command::new("ps")
+                .args(["-o", "stat=", "-p", pid.trim()])
+                .output()
+                .unwrap();
+            let state = String::from_utf8_lossy(&ps.stdout);
+            !state.trim().is_empty() && !state.trim_start().starts_with('Z')
+        };
+        let device = IosDevice::assemble(Parts {
+            host: Host::Simulator,
+            id: "sim:U-FOLLOWED".into(),
+            udid: "U-FOLLOWED".into(),
+            model: "iPhone".into(),
+            os: "iOS 26.5".into(),
+            screen: Size { w: 402.0, h: 874.0 },
+            density: 3.0,
+            locked: false,
+            runner: Lazy::waiting("U-FOLLOWED", home.path()),
+            simio: None,
+            frames: Some(frames),
+            simio_reads: false,
+            ready_wait: Duration::ZERO,
+            accessibility: None,
+            home_indicator: None,
+        })
+        .unwrap();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(alive());
+        drop(device);
+        for _ in 0..100 {
+            if !alive() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let _ = std::process::Command::new("kill").arg(pid.trim()).status();
+        panic!("the helper outlived the connection");
     }
 
     #[test]

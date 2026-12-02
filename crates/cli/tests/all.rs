@@ -155,5 +155,7 @@ mod trace;
 mod tree_reads;
 #[path = "watch.rs"]
 mod watch;
+#[path = "watchphone.rs"]
+mod watchphone;
 #[path = "why.rs"]
 mod why;

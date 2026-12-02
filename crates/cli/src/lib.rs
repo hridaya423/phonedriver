@@ -35,6 +35,7 @@ mod scene;
 pub mod start;
 mod storeshots;
 mod variables;
+mod watchphone;
 pub mod why;
 pub mod wire;
 #[cfg(feature = "android")]

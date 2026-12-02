@@ -169,6 +169,15 @@ pub fn reply_error(op: Op, error: &str) -> Error {
             reason: "the hidden display has no notification shade",
         };
     }
+    // Android 8 answers so when a swipe closed the dialog under the finger: its moves went in, its lift did not.
+    if error.contains("the system rejected an input event") {
+        return Error::Refused {
+            detail: format!(
+                "Android did not take the whole {}: the window under it closed or changed on the way, so part of it may have arrived. `snapshot` shows the screen now",
+                op.name()
+            ),
+        };
+    }
     if error.contains("IllegalArgumentException: no app handles") {
         return Error::Unsupported {
             op,
@@ -246,6 +255,20 @@ mod tests {
             "java.lang.IllegalStateException: the hidden display has no notification shade",
         );
         assert!(matches!(shade, Error::Unsupported { .. }), "{shade:?}");
+    }
+
+    #[test]
+    fn a_gesture_android_took_only_part_of_is_said_in_words_and_not_as_a_lost_connection() {
+        let e = reply_error(
+            Op::Gesture,
+            "java.lang.IllegalStateException: the system rejected an input event",
+        );
+        assert!(matches!(e, Error::Refused { .. }), "{e:?}");
+        let said = e.to_string();
+        assert!(
+            said.contains("part of it may have arrived") && said.contains("`snapshot`"),
+            "{said}"
+        );
     }
 
     #[test]

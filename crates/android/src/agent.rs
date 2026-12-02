@@ -47,7 +47,7 @@ pub struct Deployed {
     pub pushed: bool,
 }
 
-/// The name carries the jar's hash, so a path that exists is the right jar.
+/// The name carries the jar's hash, so a path that holds as many bytes as the jar is the right jar.
 fn jar_path() -> String {
     let digest = Sha256::digest(JAR);
     let sha8: String = digest.iter().take(4).map(|b| format!("{b:02x}")).collect();
@@ -97,14 +97,24 @@ fn owner_host(host: &str) -> String {
     }
 }
 
+/// A shell test that `jar` is there with all its bytes. A device that stops hard soon after a push can keep the name
+/// and lose the content: a killed API 33 emulator came back with an empty jar (D582).
+fn whole(jar: &str) -> String {
+    format!(
+        "[ \"$(wc -c 2>/dev/null <{jar})\" -eq {} ] 2>/dev/null",
+        JAR.len()
+    )
+}
+
 /// One adb shell does the existence check of the jar, the owner check, the kill and the start. The owner file is read
 /// only while an agent is running: an agent that adbd has already ended leaves a stale file, and an agent with no file
 /// is from a phonedriver that did not write one.
 fn start_command(jar: &str, owner_file: &str, name: &str, me: &str, crash_push: bool) -> String {
     let push = if crash_push { " crash_push" } else { "" };
     // `$M` keeps the class name out of this shell's own command line, which `pkill -f` would otherwise match.
+    let whole = whole(jar);
     format!(
-        "[ -f {jar} ] || exit {JAR_MISSING}; o=$(cat {owner_file} 2>/dev/null); if [ -n \"$o\" ] && [ \"$o\" != '{me}' ] && pgrep -f 'dev.phonedriver.agent.[M]ain' >/dev/null; then echo \"owned $o\"; exit {OWNED}; fi; pkill -f 'dev.phonedriver.agent.[M]ain'; echo '{me}' > {owner_file}; M=Main; CLASSPATH={jar} exec app_process / dev.phonedriver.agent.$M {VERSION} {name}{push}"
+        "{whole} || exit {JAR_MISSING}; o=$(cat {owner_file} 2>/dev/null); if [ -n \"$o\" ] && [ \"$o\" != '{me}' ] && pgrep -f 'dev.phonedriver.agent.[M]ain' >/dev/null; then echo \"owned $o\"; exit {OWNED}; fi; pkill -f 'dev.phonedriver.agent.[M]ain'; echo '{me}' > {owner_file}; M=Main; CLASSPATH={jar} exec app_process / dev.phonedriver.agent.$M {VERSION} {name}{push}"
     )
 }
 
@@ -129,7 +139,7 @@ async fn start(adb: &Adb, serial: &str, jar: &str, name: &str, token: &str) -> R
 /// Puts the agent jar on the device unless it is already there.
 pub async fn deploy(adb: &Adb, serial: &str) -> Result<Deployed> {
     let path = jar_path();
-    if adb.shell(serial, &format!("ls {path}")).await?.exit_code == 0 {
+    if adb.shell(serial, &whole(&path)).await?.exit_code == 0 {
         return Ok(Deployed {
             path,
             pushed: false,
@@ -138,7 +148,7 @@ pub async fn deploy(adb: &Adb, serial: &str) -> Result<Deployed> {
     let part = format!("{path}.part");
     adb.shell(serial, &format!("rm -f {part}")).await?;
     adb.push(serial, JAR, &part, 0o444).await?;
-    let moved = adb.shell(serial, &format!("mv {part} {path}")).await?;
+    let moved = adb.shell(serial, &format!("mv -f {part} {path}")).await?;
     if moved.exit_code != 0 {
         return Err(transport(format!(
             "could not move the agent jar into place: {}",
@@ -696,7 +706,7 @@ mod tests {
             &format!("echo app_process >> {}", log.display()),
         );
         let jar = dir.path().join("agent.jar");
-        std::fs::write(&jar, b"").unwrap();
+        std::fs::write(&jar, JAR).unwrap();
         let owner_file = dir.path().join("owner");
         if let Some(o) = owner_in_file {
             std::fs::write(&owner_file, format!("{o}\n")).unwrap();
@@ -759,6 +769,28 @@ mod tests {
         let (code, _, calls) = run_start_command(None, true, "pid=7 host=mine");
         assert_eq!(code, 0);
         assert_eq!(calls, ["pkill", "app_process"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn only_a_jar_with_all_its_bytes_passes_the_check() {
+        let dir = tempfile::tempdir().unwrap();
+        let jar = dir.path().join("agent.jar");
+        let passes = || {
+            std::process::Command::new("sh")
+                .arg("-c")
+                .arg(whole(jar.to_str().unwrap()))
+                .status()
+                .unwrap()
+                .success()
+        };
+        assert!(!passes(), "no file");
+        for bytes in [&JAR[..0], &JAR[..JAR.len() / 2]] {
+            std::fs::write(&jar, bytes).unwrap();
+            assert!(!passes(), "{} bytes", bytes.len());
+        }
+        std::fs::write(&jar, JAR).unwrap();
+        assert!(passes());
     }
 
     #[test]

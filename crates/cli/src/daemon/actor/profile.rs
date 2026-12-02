@@ -42,7 +42,7 @@ impl Actor {
                 self.keep_the_profile_of(&*device);
                 self.forget_apps();
                 let apps: Vec<&str> = apps.iter().map(|a| a.0.as_str()).collect();
-                json!({"device": self.id, "user": profile.user, "name": profile.name, "made": made, "apps": apps})
+                json!({"device": self.id, "user": profile.user, "name": profile.name, "managed": profile.managed, "made": made, "apps": apps})
             }
             ProfileAction::Rm => {
                 let removed = device.profile_remove().await?;
