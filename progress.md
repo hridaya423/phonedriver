@@ -8032,3 +8032,7 @@ On emulator-5570 `android.hardware.bluetooth-service.default` held 90 % of a CPU
 - **The 2 s some calls take there.** With `ADB_SERVER_SOCKET` pointing at a closed port, five calls took 4.0 s each in the daemon: Windows takes about 2 s to refuse a connect, and an unknown name also asks the iOS source, whose usbmux port is closed there. Not an emulator probe, and not changed.
 - **Seen live, then fixed.** With an allow list that admitted nothing, `devices --device nope` waited 5 s on the paused emulator: with nothing to show it asked what could be started.
 
+## 2026-12-02: `ci2`, the header of a batch that only reads (D698)
+
+- **Red, then green.** win-pc, against the old `commands.rs`: `check Total: ok 1 step · not settled after 0ms` and the unit test on the header failed; after, both pass (`ok 1 step`, `ok 1 step · new screen`, and `not settled after 3000ms` still said).
+

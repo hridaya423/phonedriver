@@ -7587,3 +7587,15 @@ Under load (4 busy loops on the guest, `nproc` 4, guest load 9 to 12 at the end 
 
 **Limits.** `boot`, `fork`, a name that is an AVD, and `devices` with nothing connected still ask every running emulator its AVD name, hidden ones included. A list that names serials has to ask each connected device its serial to know what it hides. A device that stops answering after its system was read is listed as before until something asks it. A phone connected twice is listed twice under `--device`, and counted twice among hidden ones until its serial has been read. Connecting to and acting on a wedged device are not bounded by this.
 
+## D698. A batch that ends on a step that only reads says nothing of settling (2026-12-02)
+
+**Found.** A `batch` whose last step was a `check`, an `assert` or most `wait`s headed its reply `ok 1 step · not settled after 0ms`, which every `assert_*`, `check` and `wait` call over MCP showed. Those replies carry `settled: false, settle_ms: 0` because nothing acted; a single command's reply already left the words out, the batch header did not.
+
+**Choice.** The batch header speaks of settling, of no change and of no element changed only when the last step settled or waited some time. `new screen` is still said. The reply's fields are unchanged.
+
+**Rejected.** Reporting such steps as settled: nothing settled, and `--json` callers read the field.
+
+**Evidence.** Red then green: `commands::tests::a_batch_that_ends_on_a_step_that_does_not_act_says_nothing_of_settling` and `assert::a_batch_that_only_reads_the_screen_says_nothing_of_settling` (`check Total`).
+
+**Limits.** A batch of a tap and then an assert no longer says in its header whether the tap's screen settled, as before it did not: it said `not settled after 0ms`.
+
