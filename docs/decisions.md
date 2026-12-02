@@ -6335,3 +6335,11 @@ See D477.
 - Offline, on every full-text trace the farm homes held (64 sessions, 2,259 replies, all from bug hunts on a Simulator, few of them list-detail work): 9.6% over all, 10.6% over the 8 sessions where a screen came back; one 21-reply session cut 41%.
 
 **Gate.** The plan's 15% on list-detail loops is met on the recorded list-detail loop (47% offline, 59% live), and is not met over the farm's traces taken together, which are mostly not list-detail loops. The offline replay compares the text of screens, since a trace keeps no tree; it approximates the match rule line by line.
+
+## D549. No trace-mined reflex is promoted: no hint clears 90% of 20 cases (2026-12-02)
+
+**Observed.** `node bench/reflexes.mjs` (local files only, D9) over the 1,876 trace files (30,361 lines) in the farm homes on win-pc and the Mac mini: `under-keyboard` 1 case; `no app named` 33 cases, 52% obeyed (63% of 8 in MCP sessions); an unverified `type` followed by `--mode keys` 0 cases; `no element matches` to `snapshot` 252 cases, 14%; `press hide-keyboard did not close` to `snapshot` 68 cases, 76%; `took the screen` to `snapshot` 351 cases, 3%; a stale ref to `snapshot` 13 cases, 8%.
+
+**Choice.** Nothing new retries inside the daemon. The plan's `under-keyboard` is already a reflex: a tap on an element under the keyboard hides it, finds the element again and replies `hid the keyboard, then tapped …`. The other two candidates fall short of the bar, so their hints stay hints. The script is the gate for any future promotion.
+
+**Limits.** The traces are mostly test and bug-hunt sessions on the farm; 64 files came from MCP clients. A person's own traces were never read. The count of error-recovery turns before and after is the same, since nothing new retries.
