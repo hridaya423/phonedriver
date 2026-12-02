@@ -8059,3 +8059,38 @@ On emulator-5570 `android.hardware.bluetooth-service.default` held 90 % of a CPU
 - **A slip.** The first start of the mini whole run ran from the home folder: every cargo command failed for want of a `Cargo.toml`, and the script's last `rm -rf target` ran there. Free space read 8 GB before and after, the mini keeps no local snapshot to look in, and I found nothing that builds into `~/target`; I cannot rule out that a small one existed.
 - **Left as found.** `pd-v3-demo` booted at light, large, en-GB, no status bar override, XCTest log at its default, no runner or daemon of mine. The second Simulator I made is deleted, as are my binaries and build folder.
 - hunt-ios r13 merged at cafe708c: farm-test hios13 green: win-pc 387/1394/186/17/421/7/30/33 passed 0 failed, clippy clean, SDK tools 4, sdk-ts 56, sdk-py 57 passed; mini 393/1417/333/6 passed 0 failed, clippy clean; packaging 20/20; fmt clean; privacy grep empty.
+
+## 2026-12-02 v5/ghost: Ghost Mode on Android (D645 to D654)
+
+- **What changed**: `phonedriver ghost [--out f.md] [--steps f] [--app A] | --stop` is `teach` with a watcher: it flags, by step, a request sent twice for one touch, a stall on the UI thread, a crash, an unanswered app, a dead or rage tap and a refused request the screen never showed. Nothing is sent to the phone. A Simulator is refused (D653). v0.2.0 at 1cc5e6ff merged.
+- **Gate, live** (win-pc `emulator-5562`, Pixel_API_37_c; binary 925abc28d55c63a7, testbed a2ea65306d4e4670, sha256 the same at the start and end of each sitting). A script outside phonedriver drove the emulator console's mouse for 30 s a session. Planted (duplicate POST, 60-frame stall): 10 of 10 sessions flagged exactly step 2 duplicate request and step 4 jank, the app's log showing both. Clean: 10 of 10 with 0 findings. `replay` of the 20 saved files: 20 of 20 exit 0, the app's log showing the same taps.
+- **Other flags, once each live**: `error not shown` (422 on Save address), `crash` (planted crash, named with its class, message and line), `rage tap` (4 taps on a dead button), `dead tap` (1 tap). `not responding` was seen once on a starved emulator, not planted.
+- **Input latency** (pad touch to committed frame, 4 x 30 touches each, in turn, guest load under 5 at both ends): none 26 ms median (p90 36), connected idle 25 (34), `ghost` 26.5 (38).
+- **Found by the live runs and fixed, each red first**: a run of late frames split between two looks (D646); D447's share rule missing a stall among smooth frames, then flagging 12 late of 16 (D648); a late-read touch putting the next step's refused request under the step before (D654); the findings lost when the device went away at the end (D652).
+- **Limits**: a stall of 25 frames of 50 ms was flagged on some boots of an emulator and missed on others (D648, with the counts); requests only from Chrome and debug web views; jank only judged on an emulator; connection slows heavy frame runs on a software-encoding emulator (D646).
+- **Secrets**: the property draws a watched teaching (path and crash message hold a typed password); `secret_property::` passes, break B17 fails it. Outside this task: `logs --net` after a person typed a password prints a path that holds it, since phonedriver never read it (verify-secrets, Not covered).
+- **Whole run** (win-pc): `cargo test --locked --no-fail-fast -p phonedriver -p phonedriver-core -p phonedriver-android -p phonedriver-video`: 2418 passed, 0 failed, 100 ignored (the secret property 4 of 4; B17 run after it fails the property); `cargo clippy --locked --workspace --all-targets -- -D warnings` clean; `cargo fmt --all --check` clean.
+
+- ghost merged at bd4a26a8: farm-test ghost3 green: win-pc 396/1404/186/17/422/7/30/33 passed 0 failed, clippy clean, SDK 4/56/57; mini 402/1427/333/6 passed 0 failed, clippy clean; packaging 20/20; fmt clean; privacy grep empty. Two test initializers needed stall_ms (sight3 r2 field) after the merge.
+
+## 2026-12-02: `prvisuals`, the comment on a real pull request
+
+- **What ran.** With the owner's yes, a private repository `pd-visuals-scratch` and one pull request, `ubuntu-latest`, phonedriver built from `main` at `480d9b06` (the steps file and workflow in `.context/v2/prvisuals-owner-steps.md`).
+- **Push 1** (head built with `-PdiffNew`; run 46953200774, success, 19 min): one comment by `github-actions[bot]`, `diff-builds: 4 differences`: `button "Pay" now reads "Pay now"`, 2 regions of 0.8 % on steps 2 and 3, `new finding: text "Prices include tax": contrast under 3:1`. One branch, `phonedriver-pr-visuals/pr-1-phonedriver-visuals`, holding one parentless commit with `step-2.png` and `step-3.png`, equal byte for byte to the run's artifact. A signed-in browser drew both inside the comment (838x914, looked at); without a login the link answers 404.
+- **Not reported: the planted 150 ms.** `stall_ms` on step 3: old 402, 344, 444; new 531, 298, 20. The hosted runner's own hold-ups are larger than the planted one, so D662 counts nothing, and with the draw times no later the reply says nothing about time.
+- **Push 2** (head built plain; run 46957230180, success): the same comment (id unchanged), `no difference in 3 steps`, and one `note:` under step 3 that it drew 1042 → 1177 ms seen from outside and was not counted. No new picture, so the branch did not move.
+- **Closed** (run 46960865698, success, 7 s of job): `deleted refs/heads/phonedriver-pr-visuals/pr-1-phonedriver-visuals`; no `phonedriver-pr-visuals` ref left.
+- **The repository was not deleted.** `gh repo delete` answered 403: the token has no `delete_repo` scope. It stays private for the owner to delete.
+- **Seen.** GitHub apps installed on the account took up the new private repository by themselves (check suites from six, a review status from Devin).
+
+## 2026-12-02: `prvisuals`, four faults a review reproduced
+
+- **Fixed.** Picture links are percent-encoded; each steps file has a folder of its own; only `diff-builds`' own picture lines outside code blocks are rewritten, and a missing picture is said instead of raising (D704). A run the pull request's build stops opens the comment and does not fail the job (D707).
+- **Red, then green.** `python3 -m unittest discover -s action`: 7 new tests, 18 in all. With the new tests against the old `pr_visuals.py` and `action.yml`, 5 fail and 2 raise `FileNotFoundError`; after the fix 18 of 18 pass. `action.yml` parses. No Rust changed, so no whole run. Not run on a runner or an emulator again.
+
+## 2026-12-02: `prvisuals`, the replay step's run names (D708)
+
+- **Fixed.** One naming function (`action/run_names.py`) for the replay step and `pr-visuals`; a spaced path under `runs` stays whole.
+- **Red, then green.** `python3 -m unittest discover -s action`: the two new tests failed on the old `action.yml` (a run's reply written over, the wrong kept screens folder), and the first still failed with the names fixed until the spaced path was kept whole; 20 of 20 pass, bash 3.2. `action.yml` parses. No Rust changed. Not run on a runner.
+- **`runs` expanded in one place** (D708): `action/run_names.py` lists and names the runs for both steps. Red under the MacBook's `/bin/bash` 3.2 (the replay's list differed under `**`), 22 of 22 pass after. The testbed's runs list as `taps`, `text` and `no-such-button`, as before.
+- prvisuals fixes merged at 1ef679cd (3f714233): no Rust changed; action unittest all pass here, action.yml parses; privacy grep empty. Real PR run on pd-visuals-scratch: comment and pictures right, edited in place, branch deleted on close.

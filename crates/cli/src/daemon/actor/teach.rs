@@ -5,7 +5,7 @@ use phonedriver_core::device::Touch;
 
 use super::*;
 use crate::daemon::progress::Sink;
-use crate::wire::{PersonInput, PointJson};
+use crate::wire::{PersonInput, PointJson, TeachParams};
 
 /// A finger that moved less than this many points touched one place.
 const SLOP: f32 = 12.0;
@@ -25,7 +25,7 @@ const BLANK_CHARS: usize = 24;
 /// A person showing a flow on a device (decision D229). The call that began it gets its reply when it ends.
 pub(super) struct Teaching {
     pub session: String,
-    touches: Option<mpsc::UnboundedReceiver<Touch>>,
+    touches: Option<mpsc::UnboundedReceiver<(Instant, Touch)>>,
     pub reply: Option<oneshot::Sender<super::Answer>>,
     pub tell: Option<Sink>,
     steps: Vec<Value>,
@@ -42,6 +42,14 @@ pub(super) struct Teaching {
     typing: Option<Typing>,
     blanks: BTreeSet<String>,
     last_touch: Instant,
+    from: usize,
+    pub ghost: Option<super::ghost::Watch>,
+}
+
+impl Teaching {
+    pub fn screen(&self) -> Option<&Rendered> {
+        self.seen.as_ref().map(|s| &s.now)
+    }
 }
 
 #[derive(Clone)]
@@ -62,9 +70,10 @@ struct Typing {
 }
 
 pub(super) enum Event {
-    Touch(Option<Touch>),
+    Touch(Option<(Instant, Touch)>),
     Quiet,
     Idle,
+    Close,
 }
 
 /// What the teaching waits for next: a touch, the screen going still after a change, or too long with no touch.
@@ -74,6 +83,7 @@ pub(super) async fn next(teaching: &mut Option<Teaching>) -> Event {
     };
     let quiet = t.stale.map(|at| at + QUIET);
     let idle = t.last_touch + IDLE;
+    let close = t.ghost.as_ref().and_then(super::ghost::Watch::close_at);
     tokio::select! {
         touch = async {
             match t.touches.as_mut() {
@@ -87,6 +97,12 @@ pub(super) async fn next(teaching: &mut Option<Teaching>) -> Event {
                 None => pending().await,
             }
         } => Event::Quiet,
+        () = async {
+            match close {
+                Some(at) => tokio::time::sleep_until(at).await,
+                None => pending().await,
+            }
+        } => Event::Close,
         () = tokio::time::sleep_until(idle) => Event::Idle,
     }
 }
@@ -106,7 +122,7 @@ impl Actor {
         &mut self,
         s: &mut Session,
         session: &str,
-        page: bool,
+        asked: &TeachParams,
     ) -> Result<Value, Error> {
         if let Some(t) = &self.teaching {
             return Err(Error::Refused {
@@ -119,12 +135,26 @@ impl Actor {
         let device = self.device()?;
         let touches = match device.touches().await {
             Ok(rx) => Some(rx),
-            Err(_) if page => None,
+            Err(_) if asked.page => None,
+            Err(Error::Unsupported { op, .. }) if asked.ghost => {
+                return Err(Error::Unsupported {
+                    op,
+                    reason: "ghost watches the phone's own touches and frame times: an Android device gives both, an iOS Simulator or iPhone neither",
+                });
+            }
             Err(e) => return Err(e),
         };
         let tree = device.tree().await?;
         let now = self.build(s, &tree, None);
         let screen = self.screen_of(now);
+        let ghost = if asked.ghost {
+            let app = screen.now.header.app.as_ref();
+            let mut watch = self.watch_start(app.map(|a| AppId(a.id.clone()))).await?;
+            watch.read(&tree, &screen.now);
+            Some(watch)
+        } else {
+            None
+        };
         crate::daemon::progress::say(format!("watching {}", device.info().model));
         self.teaching = Some(Teaching {
             session: session.to_string(),
@@ -141,6 +171,8 @@ impl Actor {
             typing: None,
             blanks: BTreeSet::new(),
             last_touch: Instant::now(),
+            from: asked.from,
+            ghost,
         });
         Ok(json!({}))
     }
@@ -160,6 +192,14 @@ impl Actor {
         if !discard {
             self.teach_read().await;
             self.flush_typing();
+            let due = self
+                .teaching
+                .as_ref()
+                .and_then(|t| t.ghost.as_ref()?.close_at());
+            if let Some(due) = due {
+                self.watch_seal(due <= Instant::now(), Instant::now());
+                self.watch_read_out().await;
+            }
         }
         let Some(mut t) = self.teaching.take() else {
             return Ok(json!({}));
@@ -180,6 +220,9 @@ impl Actor {
             if let Some(before) = t.before.take() {
                 done["before"] = json!(before.elements);
             }
+            if let Some(watch) = t.ghost.take() {
+                super::ghost::finish(watch, &mut done);
+            }
             Ok(done)
         };
         if let Some(reply) = t.reply.take() {
@@ -193,14 +236,7 @@ impl Actor {
 
     pub(super) async fn teach_event(&mut self, event: Event) {
         match event {
-            Event::Touch(Some(Touch::Down { at })) => self.teach_down(at).await,
-            Event::Touch(Some(Touch::Up {
-                from,
-                to,
-                ms,
-                fingers,
-            })) => self.teach_up(from, to, ms, fingers),
-            Event::Touch(Some(Touch::Unplaced { why })) => self.unmapped(why.to_string()),
+            Event::Touch(Some((arrived, touch))) => self.teach_touch(arrived, touch).await,
             Event::Touch(None) => {
                 if let Some(t) = &mut self.teaching {
                     t.touches = None;
@@ -211,22 +247,58 @@ impl Actor {
             Event::Idle => {
                 let _ = self.teach_end(false, Some("no touch for 10 minutes")).await;
             }
+            Event::Close => {
+                if !self.watch_waits() {
+                    self.teach_read().await;
+                    if self.watch_at_rest().await && !self.teach_queued().await {
+                        self.watch_seal(true, Instant::now());
+                        self.watch_read_out().await;
+                    }
+                }
+            }
         }
+    }
+
+    async fn teach_touch(&mut self, arrived: Instant, touch: Touch) {
+        match touch {
+            Touch::Down { at } => {
+                self.teach_down(at, arrived).await;
+                self.watch_read_out().await;
+            }
+            Touch::Up {
+                from,
+                to,
+                ms,
+                fingers,
+            } => self.teach_up(from, to, ms, fingers),
+            Touch::Unplaced { why } => self.unmapped(why.to_string()),
+        }
+    }
+
+    /// Reads the touches that have arrived and wait to be read, and says whether there were any.
+    async fn teach_queued(&mut self) -> bool {
+        let mut any = false;
+        while let Some((arrived, touch)) = self
+            .teaching
+            .as_mut()
+            .and_then(|t| t.touches.as_mut()?.try_recv().ok())
+        {
+            any = true;
+            self.teach_touch(arrived, touch).await;
+        }
+        any
     }
 
     /// A significant change of the screen while teaching: it is read again once it is still. Touches already queued
     /// are read first, against the screen as it was (decision D291): a busy daemon finds a touch and the change it
     /// caused waiting side by side, and the touch's path from the glass is the faster of the two.
     pub(super) async fn teach_saw_change(&mut self) {
-        while let Some(touch) = self
-            .teaching
-            .as_mut()
-            .and_then(|t| t.touches.as_mut()?.try_recv().ok())
-        {
-            self.teach_event(Event::Touch(Some(touch))).await;
-        }
+        self.teach_queued().await;
         if let Some(t) = &mut self.teaching {
             t.stale = Some(Instant::now());
+            if let Some(watch) = &mut t.ghost {
+                watch.saw_change();
+            }
         }
     }
 
@@ -243,7 +315,7 @@ impl Actor {
             x: p[0].clamp(0.0, 1.0) * screen.w,
             y: p[1].clamp(0.0, 1.0) * screen.h,
         };
-        self.teach_down(at(first)).await;
+        self.teach_down(at(first), Instant::now()).await;
         let ms = (last[2] - first[2]).max(0.0) as u32;
         self.teach_up(at(first), at(last), ms, 1);
     }
@@ -264,7 +336,7 @@ impl Actor {
 
     /// Sends a line to the call that began the teaching. A step can quote a label that shows a secret, and these
     /// lines leave by the connection, not by `Daemon::call`'s mask (found by the secrets property).
-    fn tell(&self, line: String) {
+    pub(super) fn tell(&self, line: String) {
         if let Some(sink) = self.teaching.as_ref().and_then(|t| t.tell.as_ref()) {
             let _ = sink.send(self.secrets.masked(&line));
         }
@@ -277,13 +349,24 @@ impl Actor {
         self.tell(format!("  ? {why}; not saved"));
     }
 
-    async fn teach_down(&mut self, at: Point) {
+    async fn teach_down(&mut self, at: Point, touched: Instant) {
         let Some(t) = &mut self.teaching else { return };
-        t.last_touch = Instant::now();
+        t.last_touch = touched;
         if t.stale.is_some() || t.seen.is_none() {
             self.teach_read().await;
         }
+        let typing_on = self
+            .teaching
+            .as_ref()
+            .and_then(Teaching::screen)
+            .is_some_and(|seen| on_keyboard(seen, at));
+        if !typing_on {
+            self.watch_seal(false, touched);
+        }
         let Some(t) = &mut self.teaching else { return };
+        if let Some(watch) = t.ghost.as_mut().filter(|_| !typing_on) {
+            watch.touch_down(touched);
+        }
         t.down = t.seen.clone();
         let leaves_field = match (&t.typing, &t.seen) {
             (Some(typing), Some(seen)) => {
@@ -331,7 +414,15 @@ impl Actor {
                 s.set_last(Some(down.now.clone()));
                 let step = Kept::of(&action, &s).done(&line, None);
                 self.sessions.insert(session, s);
-                self.push(step, line, Some(down.now));
+                let tap = matches!(action, Action::Tap { .. }).then_some(from);
+                self.push(step, line.clone(), Some(down.now.clone()));
+                if let Some(t) = &mut self.teaching {
+                    let n = t.from + t.steps.len();
+                    if let Some(watch) = &mut t.ghost {
+                        watch.step(n, line, tap, &down.now);
+                        t.stale = Some(Instant::now());
+                    }
+                }
                 return;
             }
         }
@@ -346,6 +437,7 @@ impl Actor {
             t.before = Some(screen.clone());
         }
         t.open = on.map(|screen| (n - 1, screen));
+        let n = n + t.from;
         self.tell(format!("{n:>3} {line}"));
     }
 
@@ -370,6 +462,9 @@ impl Actor {
         };
         let mut s = self.sessions.remove(&session).unwrap_or_default();
         let now = self.build(&mut s, &tree, None);
+        if let Some(watch) = self.teaching.as_mut().and_then(|t| t.ghost.as_mut()) {
+            watch.read(&tree, &now);
+        }
         let screen = self.screen_of(now);
         let typed = self
             .teaching

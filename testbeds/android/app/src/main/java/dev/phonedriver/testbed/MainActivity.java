@@ -260,6 +260,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             case "nochange": screen = NoChange.screen(this); break;
             case "release": screen = Release.screen(this); break;
             case "perf": screen = Perf.screen(this); break;
+            case "ghost": screen = Ghost.screen(this); break;
             case "storage": screen = Storage.screen(this); break;
             case "tree": screen = TreeScreen.screen(this); break;
             case "treesecure":
