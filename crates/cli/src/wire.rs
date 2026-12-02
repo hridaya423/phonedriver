@@ -387,6 +387,23 @@ pub struct Observation {
     /// its pixels.
     #[serde(skip_serializing_if = "std::ops::Not::not", default)]
     pub empty: bool,
+    /// What a layout check found, when the request asked for one.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub layout: Option<Vec<LayoutLine>>,
+}
+
+/// The kind of a [`LayoutLine`] that is no finding: part of the check could not be made, and the line says why.
+pub const LAYOUT_UNCHECKED: &str = "unchecked";
+/// The line of an unchecked screen whose windows were not the same after the picture as before it.
+pub const LAYOUT_WINDOW_CHANGED: &str = "a window opened or closed during the check";
+
+/// One problem a layout check found: its kind, its line and, where certain, what fixes it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LayoutLine {
+    pub kind: String,
+    pub line: String,
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub fix: Option<String>,
 }
 
 /// What a tap's summary starts with when the control it aimed at did not take the state the tap should have given it.
@@ -509,6 +526,9 @@ pub struct DeviceEntry {
     /// The person stopped the agent on this device (decision D238).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stopped: Option<crate::daemon::stop::Stop>,
+    /// Why the device was asked about itself and gave nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub not_answering: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -531,6 +551,10 @@ pub struct ScreenshotResult {
     /// the device names one beside its reads, as an iOS Simulator does.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status_bar: Option<u32>,
+    /// The row of the picture at which a strip the system draws along the bottom begins, where the device names one,
+    /// as an iOS Simulator does its home indicator.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub system_strip: Option<u32>,
     /// The screen point of the picture's top left pixel, when the picture is the part `within` asked for. A pixel
     /// `px,py` of it is the screen point `origin.x + px / scale`, `origin.y + py / scale`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -608,6 +632,9 @@ pub struct SnapshotParams {
     pub timeout_ms: Option<u64>,
     #[serde(default)]
     pub audit: bool,
+    /// What is drawn wrong on the screen, from its pixels too (decision D585).
+    #[serde(default)]
+    pub layout: bool,
     /// Each element's file and line in the app's code, from a debug build (decision D332).
     #[serde(default)]
     pub source: bool,
@@ -906,6 +933,28 @@ pub struct FilesParams {
     pub approval: Option<Approval>,
     #[serde(default)]
     pub approved: Option<Approved>,
+    /// A push that is no step of a saved run: its file is gone once it has landed, as `beam`'s picture is.
+    #[serde(default)]
+    pub unsaved: bool,
+}
+
+/// What `beam` reads from the device it takes from (decision D712).
+#[derive(Debug, Deserialize)]
+pub struct BeamReadParams {
+    pub what: BeamRead,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BeamRead {
+    /// The address of the web page in front.
+    Url,
+    /// The clipboard's text.
+    Clipboard,
+    /// Whether the screen shows text given with `secret`.
+    Screen,
+    /// Leaves Safari's address field, which `url` opened to read it.
+    Close,
 }
 
 #[derive(Debug, Deserialize)]

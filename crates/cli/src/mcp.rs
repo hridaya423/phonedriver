@@ -2826,6 +2826,7 @@ impl Mcp {
             max_lines: a.max_lines.map(|n| n as usize),
             pixels: a.pixels.unwrap_or(false),
             audit: a.audit.unwrap_or(false),
+            layout: false,
             source: a.source.unwrap_or(false),
             save_fixture: None,
             fixture_dir: None,

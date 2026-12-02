@@ -676,7 +676,8 @@ pub fn unhandled_url(e: Error, url: &str) -> Error {
         }
         Error::Transport { detail }
             if detail.contains("Failed to open the default app for a URL")
-                && detail.contains("error 115") =>
+                && (detail.contains("error 115")
+                    || detail.contains("OSStatus error -50") && !url.contains(':')) =>
         {
             Error::Refused {
                 detail: format!("no app on this device opens {url}"),
@@ -983,6 +984,16 @@ mod tests {
         assert!(
             matches!(&e, Error::Refused { detail } if detail == "no app on this device opens nope://x"),
             "{e:?}"
+        );
+        let bare = unhandled_url(
+            said(
+                "runner open_url: Failed to open the default app for a URL: The operation couldn’t be completed. (OSStatus error -50.)",
+            ),
+            "example.com",
+        );
+        assert!(
+            matches!(&bare, Error::Refused { detail } if detail == "no app on this device opens example.com"),
+            "{bare:?}"
         );
         let other = unhandled_url(said("runner open_url: the runner is gone"), "nope://x");
         assert!(matches!(other, Error::Transport { .. }), "{other:?}");

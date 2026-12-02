@@ -275,6 +275,7 @@ pub enum Call {
     Teach(crate::wire::TeachParams),
     /// A person lifted the stop (decision D238): the device is told it may take input again.
     Resume,
+    BeamRead(crate::wire::BeamReadParams),
 }
 
 impl Call {
@@ -339,6 +340,8 @@ pub struct Job {
 pub struct Held {
     pub session: Option<String>,
     pub last_call: Option<Instant>,
+    /// A call that holds the device is running.
+    pub busy: bool,
     pub terminal: bool,
     pub hidden_display: Option<u32>,
     pub device: Option<Arc<dyn Device>>,
@@ -347,6 +350,21 @@ pub struct Held {
     /// The screen the last call left its session with, and the screen's size in points, for a page's inspector
     /// (decision D173) and for `why` (D218).
     pub seen: Option<(Arc<Rendered>, Size)>,
+}
+
+impl Held {
+    /// How long the holder has gone without a call: not at all while one runs (D693).
+    pub fn idle(&self) -> Option<Duration> {
+        self.last_call.map(|t| match self.busy {
+            true => Duration::ZERO,
+            false => t.elapsed(),
+        })
+    }
+
+    /// Whether the holder's lease still keeps other sessions out.
+    pub fn live(&self) -> bool {
+        !self.terminal || self.idle().is_some_and(|idle| idle < TERMINAL_HOLD)
+    }
 }
 
 #[derive(Clone)]
@@ -378,6 +396,7 @@ pub fn spawn(
         source,
         home,
         lease: None,
+        busy: false,
         live: None,
         kept: None,
         making_profile: false,
@@ -588,6 +607,7 @@ struct Actor {
     source: Arc<dyn DeviceSource>,
     home: PathBuf,
     lease: Option<Lease>,
+    busy: bool,
     live: Option<Live>,
     /// The Android user of this lane as last seen: it outlives the lease and the connection, so that the user can
     /// still be removed after either is gone (decision D616).
@@ -722,11 +742,13 @@ mod aim;
 mod approval;
 mod appsight;
 mod assert;
+mod beam;
 mod checkpoint;
 pub mod demo;
 pub mod env;
 mod ghost;
 mod jumps;
+mod layout;
 mod linked;
 mod look;
 mod observe;
@@ -909,6 +931,7 @@ impl Actor {
         self.held.send_replace(Held {
             session: self.lease.as_ref().map(|l| l.session.clone()),
             last_call: self.lease.as_ref().map(|l| l.last_call),
+            busy: self.busy,
             terminal: self.lease.as_ref().is_some_and(|l| l.terminal),
             hidden_display: self.live.as_ref().and_then(|l| l.device.hidden_display()),
             device: self.live.as_ref().map(|l| l.device.clone()),
@@ -1280,14 +1303,17 @@ impl Actor {
             _ => {}
         }
         self.acquire(&session, terminal, share)?;
+        self.busy = true;
         self.publish();
         let t = Instant::now();
         let live = self.ensure_live(display).await;
         self.lap("connect", t);
         if let Err(e) = live {
+            self.busy = false;
             if self.lease.as_ref().is_some_and(|l| l.session == session) {
                 self.lease = None;
             }
+            self.publish();
             return Err(e);
         }
         let mut s = self.sessions.remove(&session).unwrap_or_default();
@@ -1310,10 +1336,19 @@ impl Actor {
             if fresh {
                 self.seen = Some((Arc::new(last.clone()), self.screen_size()));
             }
-            self.publish();
         }
+        // A session is idle from when its call ends: a 35 s `wait` had left the device to be taken at once (D693).
+        self.busy = false;
+        if let Some(l) = self
+            .lease
+            .as_mut()
+            .filter(|l| l.session == session || share)
+        {
+            l.last_call = Instant::now();
+        }
+        self.publish();
         self.sessions.insert(session, s);
-        if let Err(Error::DeviceGone { .. }) = result {
+        if result.as_ref().is_err_and(super::dropped) {
             self.live = None;
         }
         result
@@ -1634,6 +1669,7 @@ impl Actor {
             Call::Posture(p) => self.posture(s, p).await?,
             Call::Listen(p) => self.listen(p).await?,
             Call::Camera(p) => self.camera(s, p).await?,
+            Call::BeamRead(p) => Box::pin(self.beam_read(s, p)).await?,
             Call::Location(p) => self.location(s, p).await?,
             Call::Perf => self.perf_summary(s).await?,
             Call::Memory(p) => {
@@ -1645,8 +1681,9 @@ impl Actor {
             Call::Routes(p) => self.routes(s, p).await?,
             Call::Notifications(p) => self.notifications(p).await?,
             Call::Files(p) => {
+                let unsaved = p.unsaved;
                 let done = self.files(s, p).await?;
-                if let Some(name) = done["pushed"].as_str() {
+                if let Some(name) = done["pushed"].as_str().filter(|_| !unsaved) {
                     s.journal.push(journal::call(
                         "files",
                         json!({"push": name, "to": done["to"]}),
@@ -1706,6 +1743,7 @@ fn acts(call: &Call) -> bool {
             | Call::Files(_)
             | Call::Checkpoint(_)
             | Call::Camera(_)
+            | Call::BeamRead(_)
             | Call::Location(_)
             | Call::Posture(_)
             | Call::Listen(_)
@@ -2012,6 +2050,7 @@ fn delivered(s: &Session, summary: String, via: Option<&'static str>) -> ActionR
             elements: None,
             capture: None,
             empty: false,
+            layout: None,
         },
     }
 }

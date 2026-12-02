@@ -32,6 +32,7 @@ impl Actor {
         let mut typed_into = Vec::new();
         let mut set_refs = Vec::new();
         let mut cold = false;
+        let mut left = false;
         for (i, raw) in p.steps.iter().enumerate() {
             let step = Step::parse(raw).map_err(|_| unreachable_state())?;
             let said = self.settles.len();
@@ -127,7 +128,11 @@ impl Actor {
                     {
                         touch["step"] = json!(i);
                         touch["changed"] = json!(r.changed);
+                        if left {
+                            touch["after_new_screen"] = json!(true);
+                        }
                     }
+                    left |= r.changed && r.observation.kind == Kind::Full;
                     let wrong = r
                         .unverified
                         .clone()
@@ -223,6 +228,7 @@ impl Actor {
                     elements: None,
                     capture: None,
                     empty: false,
+                    layout: None,
                 };
                 s.set_last(Some(rendered));
                 ActionResult {
@@ -335,6 +341,7 @@ impl Actor {
             elements: None,
             capture: None,
             empty: false,
+            layout: None,
         };
         s.set_last(Some(now));
         let mut step = step;
@@ -446,6 +453,7 @@ impl Actor {
                 elements: None,
                 capture: None,
                 empty: false,
+                layout: None,
             },
         })
     }
@@ -786,6 +794,7 @@ impl Actor {
                     elements: None,
                     capture: None,
                     empty: false,
+                    layout: None,
                 };
                 s.set_last(Some(rendered));
                 return Ok(ActionResult {
@@ -999,6 +1008,7 @@ impl Actor {
             elements: None,
             capture: None,
             empty: false,
+            layout: None,
         };
         s.set_last(Some(now));
         Ok(ActionResult {
@@ -1075,6 +1085,7 @@ impl Actor {
             elements: None,
             capture: None,
             empty: false,
+            layout: None,
         };
         s.set_last(Some(rendered));
         Ok(ActionResult {
