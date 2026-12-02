@@ -392,7 +392,7 @@ impl Actor {
                 let exit = exit_of(&*device, &app, began.elapsed() + CRASH_MARGIN).await;
                 if let Some(AppExit::Crashed(signal)) = &exit {
                     crash = Some(only_the_signal(signal));
-                } else if exit != Some(AppExit::Alive)
+                } else if !matches!(exit, Some(AppExit::Alive | AppExit::Stopped))
                     // Observed on the iOS 26.5 Simulator: 6 of 6 taps that crashed the app replied before macOS had
                     // written the report, and the app was already out of `launchctl list` (decision D393).
                     && device.running(&AppId(app.clone())).await.ok().flatten() == Some(false)
@@ -2659,7 +2659,7 @@ async fn not_in_front(
     if crashed.is_none() && device.info().id.starts_with("sim:") {
         match exit_of(device, &found.id.0, started_launch.elapsed() + CRASH_MARGIN).await {
             Some(AppExit::Crashed(signal)) => crashed = Some(only_the_signal(&signal)),
-            Some(AppExit::Alive | AppExit::Ended) => {}
+            Some(AppExit::Alive | AppExit::Stopped | AppExit::Ended) => {}
             None => looks = SIMULATOR_CRASH_LOOKS,
         }
     }

@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 
 use crate::client::{Client, Failure};
 use crate::commands::{Replay, decode, masked};
+use crate::compare::Picture;
 use crate::wire::{Observation, ScreenshotResult};
 
 pub struct Args {
@@ -161,43 +162,131 @@ fn at(run: &Run, step: usize) -> Option<&Look> {
 /// How high, in points, the system's navigation bar or home indicator is at the most.
 const BOTTOM_BAR: f32 = 48.0;
 
+/// The regions in which two pictures of one step differ, without the status bar's and without what the system draws
+/// at the bottom where no element is.
+fn moved(a: &Picture, b: &Picture, bar: f32, items: &[&Item]) -> Vec<Rect> {
+    if (a.width, a.height) != (b.width, b.height) {
+        return Vec::new();
+    }
+    // A picture of a screen is one pixel to the point.
+    let bottom = a.height as f32 - BOTTOM_BAR;
+    let the_systems = |r: &Rect| r.y >= bottom && !items.iter().any(|i| i.at.clip(*r).is_some());
+    crate::compare::regions(a, b)
+        .0
+        .into_iter()
+        .filter(|r| r.y + r.h > bar && !the_systems(r))
+        .collect()
+}
+
+/// A run's picture shows another screen when the places where it differs strongly cover this share of the picture.
+const ANOTHER_SCREEN: f32 = 0.05;
+
+/// The runs of one build whose pictures of a step show another screen than each other.
+enum Strays {
+    None,
+    One(usize),
+    NoOneRun,
+}
+
+fn strays(pictures: &[Option<Picture>], bar: f32, items: &[&Item]) -> Strays {
+    let seen: Vec<(usize, &Picture)> = pictures
+        .iter()
+        .enumerate()
+        .filter_map(|(i, p)| Some((i, p.as_ref()?)))
+        .collect();
+    let mut apart = Vec::new();
+    for (n, (i, a)) in seen.iter().enumerate() {
+        for (j, b) in &seen[n + 1..] {
+            let strong = crate::compare::heavy(a, b, &moved(a, b, bar, items));
+            let covered: f32 = strong.iter().map(|r| r.w * r.h).sum();
+            if covered >= ANOTHER_SCREEN * (a.width * a.height) as f32 {
+                apart.push((*i, *j));
+            }
+        }
+    }
+    if apart.is_empty() {
+        return Strays::None;
+    }
+    let others = seen.len() - 1;
+    seen.iter()
+        .map(|(i, _)| *i)
+        .find(|k| {
+            others >= 2 && apart.len() == others && apart.iter().all(|(i, j)| i == k || j == k)
+        })
+        .map_or(Strays::NoOneRun, Strays::One)
+}
+
+/// The two builds' pictures of one step, and what the report says about those it could not use.
+struct Taken<'a> {
+    before: Vec<Option<Picture>>,
+    after: Vec<Option<Picture>>,
+    bar: f32,
+    items: Vec<&'a Item>,
+    said: Vec<String>,
+}
+
+impl<'a> Taken<'a> {
+    /// Leaves out a run whose picture shows another screen than the other runs of its build, which agree.
+    fn of(old: &'a [Run], new: &'a [Run], step: usize) -> Self {
+        let pictures = |runs: &[Run]| {
+            runs.iter()
+                .map(|r| at(r, step).and_then(|l| crate::compare::decode(&l.png).ok()))
+                .collect::<Vec<_>>()
+        };
+        let bar = old
+            .first()
+            .and_then(|r| at(r, step))
+            .map_or(0.0, |l| l.bar_px);
+        let items: Vec<&Item> = old
+            .iter()
+            .chain(new)
+            .filter_map(|r| at(r, step))
+            .flat_map(|l| &l.items)
+            .collect();
+        let (mut before, mut after) = (pictures(old), pictures(new));
+        let mut said = Vec::new();
+        for (name, runs) in [("old", &mut before), ("new", &mut after)] {
+            match strays(runs, bar, &items) {
+                Strays::None => {}
+                Strays::One(k) => {
+                    runs[k] = None;
+                    said.push(format!(
+                        "run {} of the {name} build showed another screen than its other runs: its picture is left out of the pixel comparison",
+                        k + 1
+                    ));
+                }
+                Strays::NoOneRun => said.push(format!(
+                    "the runs of the {name} build showed different screens: pixels are not counted where they differ"
+                )),
+            }
+        }
+        Taken {
+            before,
+            after,
+            bar,
+            items,
+            said,
+        }
+    }
+
+    /// The first run of which both builds' pictures are compared.
+    fn shown(&self) -> usize {
+        self.before
+            .iter()
+            .zip(&self.after)
+            .position(|(a, b)| a.is_some() && b.is_some())
+            .unwrap_or(0)
+    }
+}
+
 /// The regions that differ after `step` in every pair of runs, with the share of the screen they cover. A region
 /// where two runs of one build differ is left out; where the builds differ strongly, only a strong difference within a
 /// build counts.
 fn pixels(old: &[Run], new: &[Run], step: usize) -> Option<(String, Vec<Rect>)> {
-    let pictures = |runs: &[Run]| {
-        runs.iter()
-            .map(|r| at(r, step).and_then(|l| crate::compare::decode(&l.png).ok()))
-            .collect::<Vec<_>>()
-    };
-    let (before, after) = (pictures(old), pictures(new));
-    let bar = old
-        .first()
-        .and_then(|r| at(r, step))
-        .map_or(0.0, |l| l.bar_px);
-    let items: Vec<&Item> = old
-        .iter()
-        .chain(new)
-        .filter_map(|r| at(r, step))
-        .flat_map(|l| &l.items)
-        .collect();
-    let size = |p: &crate::compare::Picture| (p.width, p.height);
-    let moved = |a: &crate::compare::Picture, b: &crate::compare::Picture| {
-        if size(a) != size(b) {
-            return Vec::new();
-        }
-        // A picture of a screen is one pixel to the point.
-        let bottom = a.height as f32 - BOTTOM_BAR;
-        let the_systems =
-            |r: &Rect| r.y >= bottom && !items.iter().any(|i| i.at.clip(*r).is_some());
-        crate::compare::regions(a, b)
-            .0
-            .into_iter()
-            .filter(|r| r.y + r.h > bar && !the_systems(r))
-            .collect()
-    };
+    let taken = Taken::of(old, new, step);
+    let moved = |a: &Picture, b: &Picture| moved(a, b, taken.bar, &taken.items);
     let (mut within, mut strongly_within) = (Vec::new(), Vec::new());
-    for runs in [&before, &after] {
+    for runs in [&taken.before, &taken.after] {
         let mut runs = runs.iter().flatten();
         if let Some(first) = runs.next() {
             for other in runs {
@@ -208,11 +297,11 @@ fn pixels(old: &[Run], new: &[Run], step: usize) -> Option<(String, Vec<Rect>)> 
         }
     }
     let mut kept: Option<(Vec<Rect>, f32)> = None;
-    for (a, b) in before.iter().zip(&after) {
+    for (a, b) in taken.before.iter().zip(&taken.after) {
         let (Some(a), Some(b)) = (a, b) else {
             continue;
         };
-        if size(a) != size(b) {
+        if (a.width, a.height) != (b.width, b.height) {
             return Some((
                 format!(
                     "the screens are {}x{} and {}x{} pixels",
@@ -266,16 +355,32 @@ fn memories(runs: &[Run]) -> Vec<u64> {
     runs.iter().filter_map(|r| r.memory_kb).collect()
 }
 
-/// What differs between the runs of the two builds, in the order of the steps. The runs are paired in the order they
-/// were made, and what a screen says or what the audit finds counts only when every pair says it.
-pub fn differences(old: &[Run], new: &[Run], steps: &[String]) -> Vec<Difference> {
-    let last = old
-        .iter()
+/// The last step any run reached.
+fn reached(old: &[Run], new: &[Run], steps: &[String]) -> usize {
+    old.iter()
         .chain(new)
         .flat_map(|r| r.looks.iter().map(|l| l.step))
         .max()
         .unwrap_or(0)
-        .min(steps.len());
+        .min(steps.len())
+}
+
+/// What the report says beside the differences, a step and a line each: pictures that could not be compared.
+pub fn notes(old: &[Run], new: &[Run], steps: &[String]) -> Vec<(usize, String)> {
+    (1..=reached(old, new, steps))
+        .flat_map(|step| {
+            Taken::of(old, new, step)
+                .said
+                .into_iter()
+                .map(move |s| (step, s))
+        })
+        .collect()
+}
+
+/// What differs between the runs of the two builds, in the order of the steps. The runs are paired in the order they
+/// were made, and what a screen says or what the audit finds counts only when every pair says it.
+pub fn differences(old: &[Run], new: &[Run], steps: &[String]) -> Vec<Difference> {
+    let last = reached(old, new, steps);
     let mut found: Vec<Difference> = Vec::new();
     let add = |found: &mut Vec<Difference>, step, kind, what: String, regions| {
         let told = matches!(kind, "text" | "a11y")
@@ -556,12 +661,19 @@ fn page(
     old: &Build<'_>,
     new: &Build<'_>,
     found: &[Difference],
+    notes: &[(usize, String)],
 ) -> String {
     let mut body = format!("<h1>diff-builds</h1><pre>{}</pre>", escape(summary));
     for (i, step) in steps.iter().enumerate() {
         let n = i + 1;
         let here: Vec<&Difference> = found.iter().filter(|d| d.step == Some(n)).collect();
         let regions: Vec<Rect> = here.iter().flat_map(|d| d.regions.clone()).collect();
+        let noted: String = notes
+            .iter()
+            .filter(|(step, _)| *step == n)
+            .map(|(_, note)| format!("<p>note: {}</p>", escape(note)))
+            .collect();
+        let shown = Taken::of(&old.runs, &new.runs, n).shown();
         let list: String = if here.is_empty() {
             "<p>no difference</p>".into()
         } else {
@@ -572,10 +684,10 @@ fn page(
             format!("<ul>{items}</ul>")
         };
         body.push_str(&format!(
-            "<h2>step {n} {}</h2><section>{}{}</section>{list}",
+            "<h2>step {n} {}</h2><section>{}{}</section>{list}{noted}",
             escape(step),
-            figure("old", old.runs.first().and_then(|r| at(r, n)), &regions),
-            figure("new", new.runs.first().and_then(|r| at(r, n)), &regions),
+            figure("old", old.runs.get(shown).and_then(|r| at(r, n)), &regions),
+            figure("new", new.runs.get(shown).and_then(|r| at(r, n)), &regions),
         ));
     }
     format!(
@@ -634,6 +746,7 @@ pub async fn run(
     }
     let [old, new] = &builds;
     let mut found = differences(&old.runs, &new.runs, &steps);
+    let notes = notes(&old.runs, &new.runs, &steps);
     for text in steps
         .iter_mut()
         .chain(found.iter_mut().map(|d| &mut d.what))
@@ -664,6 +777,9 @@ pub async fn run(
             None => d.what.clone(),
         });
     }
+    for (n, note) in &notes {
+        lines.push(format!("note: step {n} {}: {note}", steps[n - 1]));
+    }
     if args.runs < 2 {
         lines.push("one run of each: times are not judged, and what a screen changes by itself can show as a difference".into());
     }
@@ -677,6 +793,7 @@ pub async fn run(
         "settle_ms": (1..=steps.len()).map(|n| json!({"old": settled(&old.runs, n), "new": settled(&new.runs, n)})).collect::<Vec<_>>(),
         "drawn_ms": (1..=steps.len()).map(|n| json!({"old": drawn(&old.runs, n), "new": drawn(&new.runs, n)})).collect::<Vec<_>>(),
         "memory_kb": {"old": memories(&old.runs), "new": memories(&new.runs)},
+        "notes": notes.iter().map(|(step, note)| json!({"step": step, "note": note})).collect::<Vec<_>>(),
         "differences": found.iter().map(|d| json!({"step": d.step, "kind": d.kind, "what": d.what})).collect::<Vec<_>>(),
     });
     let dir = args.out.clone().unwrap_or_else(|| {
@@ -689,7 +806,7 @@ pub async fn run(
             name.trim_start_matches("why-").trim_end_matches(".html")
         ))
     });
-    let page = page(&summary, &steps, old, new, &found);
+    let page = page(&summary, &steps, old, new, &found, &notes);
     std::fs::create_dir_all(&dir)
         .and_then(|()| std::fs::write(dir.join("report.html"), page))
         .and_then(|()| std::fs::write(dir.join("report.json"), told.to_string()))
@@ -883,6 +1000,70 @@ mod tests {
         assert_eq!(lines(&moving), vec![]);
         let faint = differences(&runs(255, 240), &runs(228, 215), &steps());
         assert_eq!(lines(&faint), vec![]);
+    }
+
+    /// A picture of another screen: the upper half dark.
+    fn another() -> Vec<u8> {
+        let (w, h) = (160u32, 320u32);
+        let mut rgb = vec![255u8; (w * h * 3) as usize];
+        rgb[..(w * h / 2 * 3) as usize].fill(40);
+        let mut out = Vec::new();
+        let mut encoder = png::Encoder::new(&mut out, w, h);
+        encoder.set_color(png::ColorType::Rgb);
+        encoder.set_depth(png::BitDepth::Eight);
+        encoder
+            .write_header()
+            .and_then(|mut writer| writer.write_image_data(&rgb))
+            .unwrap();
+        out
+    }
+
+    #[test]
+    fn a_run_whose_picture_shows_another_screen_is_named_and_the_others_are_still_compared() {
+        let runs = |pictures: Vec<Vec<u8>>| -> Vec<Run> {
+            pictures
+                .into_iter()
+                .map(|png| {
+                    let look = Look {
+                        step: 1,
+                        png,
+                        ..Look::default()
+                    };
+                    run_of(vec![look], 1)
+                })
+                .collect()
+        };
+        let (clean, changed) = (png(None), png(Some((8, 100))));
+        let old = runs(vec![clean.clone(); 3]);
+        for odd in 0..3 {
+            let mut pictures = vec![changed.clone(); 3];
+            pictures[odd] = another();
+            let new = runs(pictures);
+            let found = differences(&old, &new, &steps());
+            assert_eq!(
+                lines(&found),
+                vec![(
+                    Some(1),
+                    "pixels",
+                    "1 region of the screen differs (5.0% of it)"
+                )],
+                "run {odd}"
+            );
+            let said = format!(
+                "run {} of the new build showed another screen than its other runs: its picture is left out of the pixel comparison",
+                odd + 1
+            );
+            assert_eq!(notes(&old, &new, &steps()), vec![(1, said)]);
+        }
+        let two = runs(vec![changed.clone(), another()]);
+        assert_eq!(
+            notes(&runs(vec![clean.clone(); 2]), &two, &steps()),
+            vec![(
+                1,
+                "the runs of the new build showed different screens: pixels are not counted where they differ".to_string()
+            )]
+        );
+        assert_eq!(notes(&old, &runs(vec![changed; 3]), &steps()), vec![]);
     }
 
     /// Seen on the API 37 emulator: the gesture bar at the bottom had not drawn yet in some screenshots after a

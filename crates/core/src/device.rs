@@ -314,7 +314,9 @@ pub enum AppExit {
     Alive,
     /// It ended on a signal that a crash raises, named: `SIGTRAP`.
     Crashed(String),
-    /// It ended some other way: stopped, killed or quit.
+    /// Someone force-quit it, or it called `exit` itself: not a crash.
+    Stopped,
+    /// It ended some other way, such as a `SIGKILL`.
     Ended,
 }
 

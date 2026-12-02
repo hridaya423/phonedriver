@@ -185,17 +185,22 @@ async fn a_tap_that_crashes_a_simulator_app_says_so_in_its_own_reply_from_the_lo
 }
 
 #[tokio::test(start_paused = true)]
-async fn an_app_the_log_says_lives_is_neither_called_crashed_nor_waited_for() {
-    let (reply, d, _fake, _home) = sent_with_the_log_saying(AppExit::Alive).await;
-    assert!(reply["crashed"].is_null(), "{reply}");
-    let began = tokio::time::Instant::now();
-    let kept = d.call("person", "why", json!({})).await.unwrap();
-    assert!(
-        began.elapsed() < std::time::Duration::from_secs(1),
-        "{:?}",
-        began.elapsed()
-    );
-    assert!(!kept.to_string().contains("\"crashed\""), "{kept}");
+async fn an_app_the_log_says_lives_or_was_stopped_is_neither_called_crashed_nor_waited_for() {
+    for exit in [AppExit::Alive, AppExit::Stopped] {
+        let (reply, d, _fake, _home) = sent_with_the_log_saying(exit.clone()).await;
+        assert!(reply["crashed"].is_null(), "{exit:?}: {reply}");
+        let began = tokio::time::Instant::now();
+        let kept = d.call("person", "why", json!({})).await.unwrap();
+        assert!(
+            began.elapsed() < std::time::Duration::from_secs(1),
+            "{exit:?}: {:?}",
+            began.elapsed()
+        );
+        assert!(
+            !kept.to_string().contains("\"crashed\""),
+            "{exit:?}: {kept}"
+        );
+    }
 }
 
 /// An exit that is no crash signal is left to the process list (D393): the fake lists no process for the app.

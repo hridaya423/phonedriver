@@ -334,7 +334,7 @@ impl Actor {
             if look == 0 {
                 match exit_of(device, app, EXIT_BEFORE_A_TOUCH).await {
                     Some(AppExit::Crashed(signal)) => return Some(only_the_signal(&signal)),
-                    Some(AppExit::Alive | AppExit::Ended) => return None,
+                    Some(AppExit::Alive | AppExit::Stopped | AppExit::Ended) => return None,
                     None => {}
                 }
             }

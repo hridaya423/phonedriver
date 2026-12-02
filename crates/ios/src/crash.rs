@@ -46,7 +46,7 @@ pub fn crash_of(dir: &Path, udid: &str, bundle_id: &str, since: SystemTime) -> O
 /// The words SpringBoard logs when an app's process ends.
 pub const EXITED: &str = "Process exited: <RBSProcessExitContext";
 
-/// The signals a crash raises. A `SIGKILL` is someone stopping the app, as a `force-quit` is.
+/// The signals a crash raises.
 const CRASH_SIGNALS: [&str; 7] = [
     "SIGTRAP", "SIGABRT", "SIGSEGV", "SIGBUS", "SIGILL", "SIGFPE", "SIGSYS",
 ];
@@ -62,6 +62,9 @@ pub fn exit_in(log: &str, bundle_id: &str) -> AppExit {
     else {
         return AppExit::Alive;
     };
+    if line.contains("code:force-quit(") || line.contains("| voluntary>") {
+        return AppExit::Stopped;
+    }
     let signal = line
         .split_once("domain:signal(")
         .and_then(|(_, rest)| rest.split_once("code:"))
@@ -239,11 +242,17 @@ mod tests {
     }
 
     #[test]
-    fn a_stop_or_a_kill_ended_the_app_and_is_not_a_crash() {
-        let stopped = exited(APP, 41, "frontboard(10) code:force-quit(0xfbfbfbfb)");
-        assert_eq!(exit_in(&stopped, APP), AppExit::Ended);
-        let killed = exited(APP, 41, "signal(2) code:SIGKILL(9)");
-        assert_eq!(exit_in(&killed, APP), AppExit::Ended);
+    fn a_force_quit_or_an_exit_of_its_own_is_a_stop_and_a_kill_only_ended_the_app() {
+        let forced = exited(APP, 41, "frontboard(10) code:force-quit(0xfbfbfbfb)");
+        assert_eq!(exit_in(&forced, APP), AppExit::Stopped);
+        let quit = format!(
+            "2026-01-02 10:00:00.000 Df SpringBoard[100:1] [com.apple.FrontBoard:Process] [app<{APP}>:41] Process exited: <RBSProcessExitContext| voluntary>."
+        );
+        assert_eq!(exit_in(&quit, APP), AppExit::Stopped);
+        for code in ["SIGKILL(9)", "SIGTERM(15)"] {
+            let killed = exited(APP, 41, &format!("signal(2) code:{code}"));
+            assert_eq!(exit_in(&killed, APP), AppExit::Ended);
+        }
     }
 
     #[test]
@@ -258,6 +267,6 @@ mod tests {
             exited(APP, 41, "signal(2) code:SIGTRAP(5)"),
             exited(APP, 42, "frontboard(10) code:force-quit(0xfbfbfbfb)")
         );
-        assert_eq!(exit_in(&both, APP), AppExit::Ended);
+        assert_eq!(exit_in(&both, APP), AppExit::Stopped);
     }
 }

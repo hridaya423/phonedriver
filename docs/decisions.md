@@ -7125,7 +7125,7 @@ Under load (4 busy loops on the guest, `nproc` 4, guest load 9 to 12 at the end 
 
 **Observed.** macOS wrote a Simulator app's crash report 12 to 26 s after the crash, and none once it held its limit for the app. SpringBoard's log held `Process exited: ... domain:signal(2) code:SIGTRAP(5)` on the first query, 1.0 to 1.7 s after the signal, for SIGTRAP, SIGSEGV, SIGABRT and SIGKILL (iOS 26.5 Simulator). `simctl terminate` and a relaunch over a running app log `domain:frontboard(10) code:force-quit`, and a backgrounded app that lives logs no exit.
 
-**Choice.** `Device::app_exit` reads those lines (Simulator only) and answers alive, ended, or crashed with the signal. It is asked when an action or a launch left the app and no report is there yet. A crash signal (SIGTRAP, SIGABRT, SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGSYS) is named at once, in a tap's reply, a replayed step, a launch and a call another app took the screen from: `exited on SIGTRAP (from the Simulator's log; macOS's report with the function is not written yet)`. An app the log says is alive is not called crashed and nothing is waited for. Where the log shows another exit or cannot be read, D393's look at the process list stands. `why` and `bug` still wait for the report (D504) and put the exception and the function in place of either. Reports are dated and matched as D602 says.
+**Choice.** `Device::app_exit` reads those lines (Simulator only) and answers alive, ended, or crashed with the signal. It is asked when an action or a launch left the app and no report is there yet. A crash signal (SIGTRAP, SIGABRT, SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGSYS) is named at once, in a tap's reply, a replayed step, a launch and a call another app took the screen from: `exited on SIGTRAP (from the Simulator's log; macOS's report with the function is not written yet)`. An app the log says is alive is not called crashed and nothing is waited for. A force-quit or an exit of the app's own is neither alive nor a crash (D660). Where the log shows another exit or cannot be read, D393's look at the process list stands. `why` and `bug` still wait for the report (D504) and put the exception and the function in place of either. Reports are dated and matched as D602 says.
 
 **Rejected.** `launchctl list` alone (D393), which says that a process is gone and not why. Reading `runningboardd`'s lines, which need the process id the daemon does not have.
 
@@ -7181,5 +7181,20 @@ Under load (4 busy loops on the guest, `nproc` 4, guest load 9 to 12 at the end 
 
 **Choice.** D609's noise is taken at two strengths, split where `compare.rs` splits them (a cell changed by more than 30 of 255). A region where the builds differ strongly is left out only when two runs of one build also differ strongly there. A faint difference between the builds is left out as before.
 
-**Limits.** The cause of the first sitting's silence was not caught in the act; it is inferred from these numbers. One run whose screenshot shows another screen still hides the differences at the places it covers, without saying so.
+**Limits.** The cause of the first sitting's silence was not caught in the act; it is inferred from these numbers. A run whose screenshot shows another screen is D661.
 
+## D660. A force-quit or an app's own exit is not a crash (2026-12-02)
+
+**Observed** on an iOS 26.5 Simulator. SpringBoard logged `domain:frontboard(10) code:force-quit` for `simctl terminate`, `<RBSProcessExitContext| voluntary>` for an app that called `exit(0)` or `exit(3)`, and `domain:signal(2) code:SIGKILL(9)` for `kill -KILL`. After D393, a tap on an app terminated just before it said `the app's process ended during this step`, and `why` waited 36.9 s for a report that would not come.
+
+**Choice.** `app_exit` answers `Stopped` for a force-quit and for a voluntary exit. A stopped app is not called crashed, in the reply or by `why`, and no report is waited for. Any other exit is left to D393 as before.
+
+**Limits.** An app that calls `exit` with an error code logs the same voluntary line, and reads as stopped. Only the last exit line in the time asked is read: a force-quit logged in the 2 s before an action, from a restart, would stand for a crash whose own line had not been written yet; that was not seen.
+
+## D661. A run whose screenshot shows another screen is left out of the pixels and named (2026-12-02)
+
+**Question.** One stale or early screenshot made the places it covered look like noise (D609), so a real change there was not reported and nothing said so.
+
+**Choice.** Within one build, two pictures of a step show different screens when the places they differ strongly (D614) cover 5 % of the screen or more. When one run differs so from every other run of its build and those agree, its picture is left out of the pixel comparison and the report says `run 2 of the new build showed another screen than its other runs`. When no one run stands out (two runs, or a screen that never holds still) the report says `the runs of the new build showed different screens: pixels are not counted where they differ`. Both are `note:` lines under the differences, in `report.html` and in `report.json`; a note is not a difference and does not change the exit code.
+
+**Limits.** A stray picture that differs from the others over less than 5 % of the screen is treated as noise, as D609 says, with no note. What the screen says and the audit's findings are read separately from the picture and are compared for every run.
