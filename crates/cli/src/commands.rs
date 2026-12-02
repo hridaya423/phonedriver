@@ -742,6 +742,18 @@ pub(crate) enum Verb {
         #[arg(long, value_name = "FILE")]
         save: Option<PathBuf>,
     },
+    /// Draw every tap of recorded runs on the screens they landed on, and mark the spots tapped to no effect:
+    /// `phonedriver heatmap traces/01J.jsonl -o map.png`. It reads the daemon's traces (their folder, a file or an
+    /// id; every trace when none is named). Start the daemon with `PHONEDRIVER_TRACE_SCREENS=1` to get the screens
+    /// under the spots. A dead zone is a spot every tap of which changed nothing; a rage-tap is three or more such
+    /// taps within two seconds.
+    Heatmap {
+        /// Trace files, folders of them, or trace ids.
+        traces: Vec<PathBuf>,
+        /// The picture to write.
+        #[arg(short, long, value_name = "FILE", default_value = "heatmap.png")]
+        out: PathBuf,
+    },
     /// Run a saved run under every combination of settings and say which runs failed and where:
     /// `phonedriver matrix checkout.steps --locale en-US,de-DE --theme light,dark --font 1,1.3`. Each run pins its
     /// values (`env`), replays, and puts them back, on one device after another, or on several at once with
@@ -1182,6 +1194,18 @@ pub fn run(cli: Cli) -> ExitCode {
         #[cfg(feature = "android")]
         Verb::Untether => crate::wireless::untether(cli.device.as_deref()),
         Verb::Mcp => crate::mcp::run(cli.device),
+        Verb::Heatmap { traces, out } => {
+            match crate::heatmap::run(&traces, &out, &socket::home().join("traces")) {
+                Ok(text) => {
+                    println!("{text}");
+                    ExitCode::SUCCESS
+                }
+                Err(why) => {
+                    eprintln!("error: {why}");
+                    ExitCode::from(1)
+                }
+            }
+        }
         Verb::Expose { app, list } => crate::expose::run(cli.device, &app, list),
         Verb::Live { port } => crate::live::run(port),
         Verb::Compare {
@@ -2585,6 +2609,7 @@ async fn execute_verb(
         | Verb::Live { .. }
         | Verb::Mcp
         | Verb::Expose { .. }
+        | Verb::Heatmap { .. }
         | Verb::Skill
         | Verb::Version => Ok(String::new()),
     }
