@@ -6921,7 +6921,7 @@ See D477.
 
 **Rejected.** Writing it false once and leaving it (the doubled rows). Not starting the runner for the banner check: the translator's tree does not hold SpringBoard's banner (D156), and typing starts the runner anyway. Remembering a list the translator stopped giving: that would print a tree the device did not report.
 
-**Limits.** iOS 26.5 Simulator only; an iPhone or iPad is read through the runner and its preferences are not written. A runner left running by a daemon that died would leave the value as it was until the next daemon first uses the runner; not observed.
+**Limits.** iOS 26.5 Simulator only; an iPhone or iPad is read through the runner and its preferences are not written. A runner left running by a daemon that died left the value true; D573 writes it at connect.
 
 
 ## D571. A diff says when a list's row count changed (2026-12-02)
@@ -6945,6 +6945,18 @@ See D477.
 **Rejected.** Parsing `dumpsys shortcut` and starting the intent with `am start`: the dump omits the extras a shortcut's intent needs. Pressing the launcher icon and reading its popup: several calls, and it depends on the launcher. Sending the start without opening the app (dropped, observed). A `jump` argument on the MCP `app` tool: characters in every turn for a call agents have not asked for.
 
 **Limits.** Emulator only; no physical phone. A shortcut does what its app wrote: on the same emulator Calendar's `New event` showed the month view (the guest has no account), and the reply listed what was there. The guard rule reads labels only, so a shortcut with an innocent name that sends or deletes is not caught. Pinned shortcuts the person added to a home screen are not listed. A jump costs a cold start and then the shortcut's own screen; no time saving is claimed (the emulator's load rose past 5 during the sitting).
+
+## D573. A connecting Simulator writes `AutomationEnabled` false before its first read (2026-12-02)
+
+**Observed** (iPhone 17 Simulator, iOS 26.5, the testbed's List tab). A daemon reading through the runner was killed with `kill -9`: the runner stayed and the preference read 1. The next daemon read with simio and listed all 14 rows on screen as `text`, with no list, because D570 wrote the value only when a runner started or the reads moved.
+
+**Choice.** Connecting a Simulator writes it false, beside the start of simio and of the frame stream, so it is written before anything is read. A Simulator that reads through the runner from the start writes it true after the runner starts, as before. Nothing depends on how the last daemon ended.
+
+**Evidence.** `e2e_ios::rows_keep_their_role_and_ref_after_a_daemon_was_killed_while_its_runner_read` kills a daemon that reads through the runner, checks the preference is 1, and reads with a new daemon: the rows are a list's, `Row 1` tapped by its ref is logged by the testbed, the tap starts the runner beside simio, and every row keeps its ref and role. Before the change it failed with the rows as `text`; after it passed 3 of 3.
+
+**Rejected.** Writing it before every simio read: each write is a `simctl spawn`, 0.22 s on every read. Writing it when a daemon stops: a killed daemon runs no stop, which is the case at hand.
+
+**Limits.** iOS 26.5 Simulator only. Something else that attaches XCTest while a daemon holds the Simulator (a person's own UI tests, or a second daemon with another `PHONEDRIVER_HOME`) still sets the value true until this daemon next starts a runner or connects again.
 
 ## D561. A newer video connection takes its lane too (2026-12-02)
 

@@ -7613,6 +7613,14 @@ Not done: `perf` and `drain` on an iPhone, and their counts on the Honor X8. Nei
 - **verify-secrets**: break B1 applied by hand on win-pc failed the property (`step 0 (shell): the reply holds the secret`); restored, it passed, `--lib secrets` 6 passed.
 - **Left as found**: emulator-5562 on its home screen, daemon stopped, agent jar removed, lock released. Mini: my Simulator `pd-v2-tokens` deleted, my target and `.home` removed.
 
+## 2026-12-02: a killed daemon no longer leaves `AutomationEnabled` on (D573), v5/tokens3
+
+- **Changed** (`crates/ios/src/device.rs`): connecting a Simulator writes `AutomationEnabled` false beside the start of simio and the frame stream.
+- **Red then green**, Mac mini, iPhone 17 Simulator (iOS 26.5) created for this: `e2e_ios::rows_keep_their_role_and_ref_after_a_daemon_was_killed_while_its_runner_read` (`PHONEDRIVER_TEST_DEVICE=sim:<udid> cargo test --locked -p phonedriver --test all -- --ignored --test-threads=1 e2e_ios::rows_keep_their_role_and_ref`). Before the change: `the rows are not listed as a list's: [("@e1", "text", "Row 0"), …` all 14 rows as `text`. After: passed in 3 runs, and once more after the test shared its helper with the older one; the testbed logged row 1 for the tap on its ref.
+- **A stale test fixed**: `e2e_ios::a_daemon_killed_alone_leaves_its_runner_to_the_next_and_its_process_group_ends_it` failed on 4cc68fad too (`left: 0 right: 1` runners after the first snapshot): since D156 a Simulator's snapshot starts no runner. Its daemons now ask for the runner (`PHONEDRIVER_SIM_RUNNER=1`); it passed on this tree. The other `e2e_ios` tests were not run.
+- `cargo test --locked -p phonedriver-ios` on the mini: 316 and 6 passed, 0 failed (33 ignored). Clippy `-D warnings`: mini `-p phonedriver -p phonedriver-ios --all-targets` clean; win-pc `--workspace --all-targets` clean on the default toolchain and `+stable` (before the test helper, which is compiled only on unix). `cargo fmt --all --check` clean. No whole run.
+- **Left as found**: Simulator `pd-v2-tokens` deleted, my build folders on both machines removed, no emulator used.
+
 - 2026-12-02: tokens2 merged (4cc68fad, D570 to D572): iOS list rows keep role and ref across a tap (testbed 24 of 24, was 9 of 23), a diff reports a list's row count, `launch --jump` opens an Android app shortcut in 1 call (Clock, Phone, Settings: 3 calls to 1). Whole suite on the merged tree: win-pc 358, 1302, 166, 17, 413, 7, 29, 33 passed, mini 364, 1325, 316, 6 passed, 0 failed, clippy clean on both, packaging 20 of 20.
 
 ## 2026-12-02 v5/ci: `assert` (#38), `replay --heal` (#46b), `bisect` (#53)

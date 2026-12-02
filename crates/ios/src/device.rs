@@ -546,6 +546,8 @@ impl IosDevice {
     /// Connects to `sim` and starts settle polling. `home` holds the runner build. The runner starts with the device
     /// when simio cannot serve reads and presses (a missing framework, or `PHONEDRIVER_SIM_RUNNER=1`), and otherwise
     /// when something needs it (decision D156); a runner an earlier daemon left running is reused (task 5.4).
+    /// `AutomationEnabled` is written false before the first read, whatever a daemon that died while its runner read
+    /// left (decision D573).
     pub async fn connect(sim: &Simulator, home: &Path) -> Result<IosDevice> {
         let forced = std::env::var(SIM_RUNNER).is_ok_and(|v| v == "1");
         crate::rax::log_exchanges(std::env::var("PHONEDRIVER_TRACE_FULL").is_ok_and(|v| v == "1"));
@@ -553,9 +555,10 @@ impl IosDevice {
             &Host::Simulator,
             &sim.udid,
         )));
-        let (simio, frames) = tokio::join!(
+        let (simio, frames, ()) = tokio::join!(
             SimIo::start(home, &sim.udid),
-            Frames::start(home, &sim.udid, POLL_SCALE)
+            Frames::start(home, &sim.udid, POLL_SCALE),
+            set_automation(&sim.udid, false)
         );
         let simio = match simio {
             Ok(io) => Some(io),
