@@ -224,6 +224,7 @@ pub enum Call {
     Record(RecordParams),
     Demo(crate::wire::DemoParams),
     Env(crate::wire::EnvParams),
+    Mark(crate::wire::MarkParams),
     Journal(JournalParams),
     Build(BuildParams),
     /// What `doctor` needs: the device answers a tree read, and a frame arrives.
@@ -1447,6 +1448,24 @@ impl Actor {
             Call::Record(p) => self.record(p).await?,
             Call::Demo(p) => Box::pin(self.demo(p)).await?,
             Call::Env(p) => Box::pin(self.env(p)).await?,
+            Call::Mark(p) => {
+                let ok = !p.name.is_empty()
+                    && p.name.len() <= 40
+                    && p.name
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
+                if !ok {
+                    return Err(Error::Refused {
+                        detail: format!(
+                            "`{}` is not a name for a shot: letters, digits, `-`, `_` and `.`, up to 40",
+                            p.name
+                        ),
+                    });
+                }
+                s.journal
+                    .push(journal::call("shot", json!({"name": p.name})));
+                json!({"name": p.name})
+            }
             Call::Health => self.health().await?,
             Call::Release
             | Call::Forget

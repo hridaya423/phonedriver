@@ -1,5 +1,6 @@
 //! The `phonedriver` command line, daemon and their wire types.
 
+mod chaos;
 pub mod client;
 pub mod commands;
 pub mod compare;
@@ -14,12 +15,14 @@ pub mod init;
 mod ios_wifi;
 mod lean;
 pub mod live;
+mod matrix;
 pub mod mcp;
 pub mod ocr;
 mod paths;
 mod private;
 mod scene;
 pub mod start;
+mod storeshots;
 mod variables;
 pub mod why;
 pub mod wire;

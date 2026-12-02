@@ -9,11 +9,13 @@ pub const CLOCK: &str = "clock";
 pub const FONT: &str = "font";
 pub const THEME: &str = "theme";
 pub const ANIMATIONS: &str = "animations";
+/// The screen as `1080x1920@420`: its pixels and its density, on an Android emulator.
+pub const SIZE: &str = "size";
 /// The status bar dressing of `demo on`, which keeps its own record and is pinned and put back through `demo`.
 pub const DEMO: &str = "demo";
 
 /// The keys a device reads and writes, in the order a reply lists them.
-pub const KEYS: [&str; 6] = [LOCALE, TZ, CLOCK, FONT, THEME, ANIMATIONS];
+pub const KEYS: [&str; 7] = [LOCALE, TZ, CLOCK, FONT, THEME, ANIMATIONS, SIZE];
 
 pub const WORDS: &str =
     "locale=de-DE tz=Europe/Berlin clock=24 font=1.3 theme=dark animations=off demo=on";
@@ -99,6 +101,20 @@ pub fn check(key: &str, value: &str) -> Result<String, String> {
             "on" | "off" => Ok(value.to_string()),
             _ => Err(wrong("animations are on or off: `animations=off`")),
         },
+        SIZE => {
+            let ok = value.split_once('@').is_some_and(|(px, dpi)| {
+                px.split_once('x').is_some_and(|(w, h)| {
+                    [w, h, dpi].iter().all(|n| {
+                        !n.is_empty() && n.len() <= 5 && n.chars().all(|c| c.is_ascii_digit())
+                    })
+                })
+            });
+            if ok {
+                Ok(value.to_string())
+            } else {
+                Err(wrong("a size is pixels and density: `size=1080x1920@420`"))
+            }
+        }
         _ => Err(format!(
             "`{key}` is not a key env pins; the keys are {}, {DEMO}",
             KEYS.join(", ")
@@ -209,6 +225,7 @@ mod tests {
         assert_eq!(parse("tz=Europe/Berlin").unwrap().1, "Europe/Berlin");
         assert_eq!(parse("tz=UTC").unwrap().1, "UTC");
         assert_eq!(parse("demo=on").unwrap(), ("demo".into(), "on".into()));
+        assert_eq!(parse("size=1080x1920@420").unwrap().1, "1080x1920@420");
     }
 
     #[test]
@@ -225,6 +242,7 @@ mod tests {
             ("theme=blue", "light or dark"),
             ("animations=slow", "on or off"),
             ("demo=maybe", "on or off"),
+            ("size=1080x1920", "pixels and density"),
             ("battery=5", "not a key env pins"),
         ] {
             let why = parse(pair).unwrap_err();

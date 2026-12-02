@@ -649,7 +649,7 @@ impl Daemon {
             "release" | "snapshot" | "screenshot" | "act" | "wait" | "check" | "batch" | "find"
             | "where" | "apps" | "app" | "clipboard" | "health" | "shell" | "setting" | "logs"
             | "network" | "notifications" | "page" | "record" | "journal" | "build" | "files"
-            | "checkpoint" | "teach" | "demo" | "env" => {
+            | "checkpoint" | "teach" | "demo" | "env" | "mark" => {
                 let common: Common = serde_json::from_value(if params.is_null() {
                     json!({})
                 } else {
@@ -714,6 +714,7 @@ impl Daemon {
                     "page" => Call::Page(rpc::params(params)?),
                     "demo" => Call::Demo(rpc::params(params)?),
                     "env" => Call::Env(rpc::params(params)?),
+                    "mark" => Call::Mark(rpc::params(params)?),
                     "record" => {
                         let p: RecordParams = rpc::params(params)?;
                         if p.path.as_ref().is_some_and(|path| !path.is_absolute()) {

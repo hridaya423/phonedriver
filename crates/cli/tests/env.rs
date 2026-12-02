@@ -285,3 +285,24 @@ async fn a_replays_pin_is_refused_while_another_pin_is_held() {
     assert!(e.message.contains("pinned already"), "{e:?}");
     assert!(e.message.contains("--no-env"), "{e:?}");
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_marked_shot_is_a_step_the_journal_keeps_and_a_bad_name_is_refused() {
+    let (d, _fake, _home) = setup();
+    env(&d, json!({})).await;
+    d.call("default", "mark", json!({"name": "home-1.png"}))
+        .await
+        .unwrap();
+    let steps = d.call("default", "journal", json!({})).await.unwrap()["steps"].clone();
+    assert_eq!(
+        steps,
+        json!([{"method": "shot", "params": {"name": "home-1.png"}}])
+    );
+    for bad in ["", "a b", "../x", &"n".repeat(41)] {
+        let e = d
+            .call("default", "mark", json!({"name": bad}))
+            .await
+            .expect_err("expected a refusal");
+        assert!(e.message.contains("not a name for a shot"), "{e:?}");
+    }
+}

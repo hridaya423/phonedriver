@@ -727,6 +727,12 @@ pub struct DemoParams {
     pub action: Option<DemoAction>,
 }
 
+/// A moment of the run marked for `store-shots` (decision D471): the steps keep it as a `shot` step.
+#[derive(Debug, Deserialize)]
+pub struct MarkParams {
+    pub name: String,
+}
+
 /// The environment a run depends on (decision D465): no `action` says what is pinned, `set` pins `values` (a
 /// key and its value each; `demo` is `on` or `off`), `restore` puts back what was pinned. A `scoped` pin is one a
 /// replay made for its own run.

@@ -2400,6 +2400,7 @@ impl Mcp {
                 people,
                 env: None,
                 no_env: false,
+                chaos: None,
             }
         };
         self.run_with_orders(a.device, verb, expect, keep).await

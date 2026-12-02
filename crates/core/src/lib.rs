@@ -13,6 +13,7 @@ pub mod files;
 pub mod geometry;
 pub mod gesture;
 pub mod inject;
+pub mod l10n;
 pub mod motion;
 pub mod network;
 pub mod nochange;

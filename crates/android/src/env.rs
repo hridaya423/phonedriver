@@ -2,7 +2,7 @@
 //! the API 37 emulator: `cmd locale set-device-locale`, `cmd alarm set-timezone`, `settings put system font_scale`
 //! and `time_12_24`, `cmd uimode night yes|no|auto`, and the three animation scales under `global`.
 
-use phonedriver_core::env::{self, ANIMATIONS, CLOCK, FONT, LOCALE, THEME, TZ, Values};
+use phonedriver_core::env::{self, ANIMATIONS, CLOCK, FONT, LOCALE, SIZE, THEME, TZ, Values};
 
 const SCALES: [&str; 3] = [
     "window_animation_scale",
@@ -28,6 +28,7 @@ pub fn read_command(keys: &[String]) -> Result<String, String> {
                     .collect::<Vec<_>>()
                     .join("; echo /; ")
             ),
+            SIZE => "echo size=$(wm size | sed -n 's/Override size: //p')@$(wm density | sed -n 's/Override density: //p')".to_string(),
             other => return Err(format!("env has no key `{other}`")),
         });
     }
@@ -50,6 +51,7 @@ pub fn parse_read(out: &str) -> Values {
                     _ => None,
                 },
                 ANIMATIONS => animations(raw),
+                SIZE => (raw != "@").then(|| raw.to_string()),
                 _ => None,
             };
             (key.to_string(), value)
@@ -114,6 +116,19 @@ pub fn put_command(values: &Values) -> Result<String, String> {
                     });
                 }
             }
+            (SIZE, v) => {
+                let (px, dpi) = v.and_then(|v| v.split_once('@')).unwrap_or(("", ""));
+                steps.push(if px.is_empty() {
+                    "wm size reset".to_string()
+                } else {
+                    format!("wm size {}", quoted(px)?)
+                });
+                steps.push(if dpi.is_empty() {
+                    "wm density reset".to_string()
+                } else {
+                    format!("wm density {}", quoted(dpi)?)
+                });
+            }
             (LOCALE | TZ, None) => {
                 return Err(format!(
                     "{key} has no default to take back to: the device always holds one"
@@ -160,8 +175,8 @@ mod tests {
             Some("off")
         );
         assert_eq!(
-            get(&parse_read("animations=null/null/null\n"), "animations"),
-            &None
+            get(&parse_read("animations=null/null/null\n"), "animations").as_deref(),
+            Some("on")
         );
         assert_eq!(
             get(&parse_read("animations=0.5/1.0/null\n"), "animations").as_deref(),
@@ -221,5 +236,18 @@ mod tests {
                 == 3
         );
         assert!(put("tz", Some("Europe/Berlin; reboot")).is_err());
+        assert_eq!(
+            put("size", Some("1080x1920@420")).unwrap(),
+            "wm size 1080x1920 && wm density 420"
+        );
+        assert_eq!(
+            put("size", None).unwrap(),
+            "wm size reset && wm density reset"
+        );
+        assert_eq!(
+            get(&parse_read("size=1080x1920@420\n"), "size").as_deref(),
+            Some("1080x1920@420")
+        );
+        assert_eq!(get(&parse_read("size=@\n"), "size"), &None);
     }
 }

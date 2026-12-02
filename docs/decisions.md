@@ -5738,3 +5738,55 @@ A pin a replay made is put back by, in this order: (1) the `replay` command, whe
 **Evidence.** `env::a_pin_a_replay_left_behind_is_put_back_by_the_next_call_of_a_new_daemon`, `env::a_pin_a_person_made_stays_until_they_restore_it_and_env_says_so`, and the counts in `progress.md`.
 
 **Limits.** With the daemon and the `replay` process both killed, the device stays pinned until the next phonedriver call that reaches it; nothing else is running to put it back.
+
+## D468. `matrix`: one saved run under every combination of settings (2026-12-02)
+
+**Choice.** `phonedriver matrix run.steps --locale en-US,de-DE,ja-JP --theme light,dark --font 1,1.3` replays the run once for each combination (12 here), each with its values pinned by `env` (D465 to D467) and put back after, and answers one line of totals, a line for each run that failed (the first line of why, and a screenshot of the screen it stopped on in `--out`, default `matrix-<name>/`), and, with `--text`, the findings of D470. The lists are `--locale`, `--theme`, `--font`, `--tz`, `--clock`; the `.env` beside the steps supplies the values the lists do not vary.
+
+**Sequential by default, parallel by device.** One device runs its runs one after another (a device has one screen). `--on a,b,c` spreads the runs over those devices, each with a client of its own and each device running its share in order. Forks of a Simulator (`fork`) and several emulators are devices like any other, so the parallel case needs no new mechanism; `matrix` creates and deletes no device.
+
+**Sizes.** There is no `--size` list: an Android emulator's size is a pin of `env` (`size=1080x1920@420`, D477), and a Simulator is the size of its model, so sizes are devices: `--on` a phone and a tablet.
+
+**Not built.** The iPhone `ConditionInducer` (slow network, thermal) and `coredevice.configuration` (dark mode, text size) of the probe: they act on a person's phone and need the orchestrator's word.
+
+**Limits.** A run that fails stops at its failing step; the other runs go on. Not proven on the iOS Simulator.
+
+## D469. `i18n`: `matrix` over locales with the text checks on (2026-12-02)
+
+**Choice.** `phonedriver i18n run.steps --locales en-US,de-DE,ja-JP` is `matrix --locale` with `--text`: the first locale is the one the others are compared with.
+
+## D470. What `--text` looks for, and how it avoids false hits (2026-12-02)
+
+**Cut text.** After each step the run reads the tree (each element with no children and its text and bounds) and the screen's pixels (the OCR of the screenshot, the platform's own: Vision on macOS, Windows OCR on Windows). A label counts as cut when the pixels inside its bounds end with an ellipsis the label does not have, or are the start of the label with a quarter of it missing. A label of under 8 characters, and one the OCR read nothing of, are left alone (a language the OCR has no pack for is not checked: Windows reads the languages it has installed). The finding gives the label and what the screen shows, and a screenshot of the step is kept in `--out`.
+
+**Untranslated text.** A string that a non-base language shows exactly as the base locale does, at the same step. Not reported: a name (every word starts with a capital letter or a digit: `Acme Pay`, `Wi-Fi`, `OK`), a string of under 4 letters, a link or an address, and what `--keep a,b` lists. A locale of the base's language (`en-GB` beside `en-US`) is not compared. So a one-word string that starts with a capital is read as a name and never reported; `--keep` is for the others.
+
+**Evidence.** `l10n::tests` in `crates/core`, and the counts in `progress.md`.
+
+## D471. `shot "name"` marks a moment and `store-shots` takes it (2026-12-02)
+
+**Choice.** `phonedriver shot home` leaves a `shot "home"` step in the run that `save` writes; a plain `replay` passes it by (`shot "home" passed by: store-shots takes it`). `phonedriver store-shots run.steps --sizes android-phone,android-tablet-10 --locales en-US,de-DE` replays the run once for each locale and size with the environment pinned (the locale, the size on an Android emulator, and `demo=on`, the dressed status bar of D315), and at each `shot` step writes `<out>/<size>/<locale>/<name>.png` (`--out`, default `store-shots-<name>/`), and `manifest.json`: for each picture its name, locale, size, file, pixel size, the size the store takes, and whether they are exactly equal. The pixel size is read from the PNG file's own header, not from the daemon's reply.
+
+## D472. The store sizes (2026-12-02)
+
+**Sizes** (portrait, pixels), read on 2026-12-02: Apple's "Screenshot specifications" (developer.apple.com/help/app-store-connect/reference/app-information/screenshot-specifications): `iphone-6.9` 1320x2868, `iphone-6.7` 1290x2796, `iphone-6.5` 1284x2778, `iphone-6.3` 1206x2622 (the one every iPhone app must have), `ipad-13` 2064x2752 (required for iPad apps; 2048x2732 is also accepted). Google Play's "Add preview assets" (support.google.com/googleplay/android-developer/answer/9866151): a phone takes 320 to 3840 px a side, 2 to 8 pictures; a 7-inch or 10-inch tablet 16:9 between 1080 and 7680 px, at least 4: `android-phone` 1080x1920, `android-tablet-7` 1080x1920, `android-tablet-10` 1440x2560, set with `wm size` and `wm density` on an emulator (420, 280 and 240 dpi). Apple also takes the landscape of each, and a few older sizes, which are not offered.
+
+**iPhone and iPad.** A Simulator or a phone is the size of its model and phonedriver cannot resize it: `--sizes` names the size this device is (`iphone-6.3` on an iPhone 17), the manifest says when the pictures are not that size, and a size that is another platform's is refused with the sizes that fit. Not proven on a Simulator.
+
+## D473. A run's `size` is an `env` key on Android (2026-12-02)
+
+See D477.
+
+## D474. `replay --chaos SEED[:PERCENT]` shakes a run between its steps (2026-12-02)
+
+**Choice.** Between steps (never before the first), each gap gets an interruption with PERCENT probability (30 when not said), chosen by a splitmix64 of the seed and the step number, so the same seed shakes the same gaps with the same interruptions, whatever the timing. The kinds, on an Android emulator through the shell: `rotate` (landscape for 3 s, then back, with the auto-rotate setting put back), `background` (home, 3 s, the app launched again), `memory` (`am send-trim-memory <app> RUNNING_CRITICAL`), `notification` (`cmd notification post`), `network` (Wi-Fi and mobile data off for 3 s, then on as they were). The two that change a setting start a detached job that puts it back after 5 or 6 s before they change it, so a daemon or CLI killed in the middle leaves nothing off.
+
+**The reply.** After a good run `chaos seed 7 (50%): rotate before step 2, notification before step 3`; after a failure the failed step's message, then the same line: the interruptions that came before it. The first reader of that line sees which interruption the break followed.
+
+**Never.** An interruption is not injected before a step the guard classes as a payment, a deletion or an account change (its own words for the target), so a shake cannot choose where money moves. A physical device and the iOS Simulator refuse: `--chaos shakes an Android emulator`.
+
+**Not built.** The low-memory signal of a real iPhone (`sendmemorywarningtoprocess` in `appservice`, the probe's finding), an incoming call and a 5 % battery of the plan: each needs a device or a state this release cannot restore. The iOS Simulator has no command for a memory warning or a rotation that phonedriver can send.
+
+## D477. `env size=1080x1920@420` sets an Android emulator's screen size and density (2026-12-02)
+
+**Choice.** A key of `env`, `wm size` and `wm density` as the shell user, read back from their `Override` lines; taking it away is `wm size reset` and `wm density reset`. The Simulator refuses it (its screen is its model's). It is what `store-shots` pins for an Android size and what a matrix of sizes would pin; the crash-safe record of D467 puts it back.

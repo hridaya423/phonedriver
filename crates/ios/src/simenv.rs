@@ -99,6 +99,7 @@ fn unsupported(key: &str) -> String {
             "tz is not pinned on the Simulator: it takes its time zone from the Mac it runs on"
                 .into()
         }
+        env::SIZE => "size is not pinned on the Simulator: its screen is its model's; run on a Simulator of the model you need".into(),
         env::ANIMATIONS => {
             "animations are not pinned on iOS: it has no animation scale to set".into()
         }
