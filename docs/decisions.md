@@ -7661,7 +7661,7 @@ No reply should say `the tap before this was not delivered`, and `press backspac
 
 **Choice.** Each push makes one commit with no parent holding that push's pictures, moves `phonedriver-pr-visuals/pr-<number>-<artifact>` to it, and the comment links each file as `blob/<commit>/<path>?raw=true`. One branch per pull request and job, so two runs never race for one ref and old pictures do not pile up in history. It needs `contents: write`; the comment needs `pull-requests: write`. Everything goes through the repository's own REST API with `github.token`.
 
-**Limits.** The pictures are readable by whoever reads the repository. `contents: write` cannot be narrowed to a branch name. The pictures of an earlier push are no longer on any branch once the next push moved it. How GitHub draws these links has not been seen on a real pull request.
+**Limits.** The pictures are readable by whoever reads the repository. `contents: write` cannot be narrowed to a branch name. The pictures of an earlier push are no longer on any branch once the next push moved it. On a pull request in a private repository (2026-12-02) GitHub put the links into the comment unchanged, a signed-in browser drew both pictures, and a request with no login got 404. A public repository has not been tried.
 
 ## D702. One comment, found by a marker, and only a bot's (2026-12-02)
 
@@ -7678,6 +7678,10 @@ No reply should say `the tap before this was not delivered`, and `press backspac
 ## D704. The app's words reach the comment only inside code blocks, and secrets are masked twice (2026-12-02)
 
 **Choice.** Screen text, step descriptions and error output are written inside a fence longer than any run of backticks in them, so an app (or a pull request that changes one) cannot mention people, link or load a picture through the comment. `diff-builds` masks them as D613; the Action's step also replaces the value of every `PHONEDRIVER_SECRET…` in its environment.
+
+The script rewrites a picture link only on a line that is wholly one `diff-builds` writes, outside every code block; a picture such a line names that is not there is said in its place. Each segment of a link's path is percent-encoded, and each steps file has a folder no other takes, on a case-insensitive disk either, without the characters `actions/upload-artifact` refuses.
+
+**Evidence.** A review reproduced three faults of the first version, each now a test in `action/test_pr_visuals.py` that failed before: `log in.steps` showed as text and `checkout#2.steps` asked for another path; `a/pay.steps`, `b/pay.steps` and `pay-1.steps` made two folders, one report over another; app text `see [help](step-9.png)` raised `FileNotFoundError` after a picture was uploaded, so no comment was posted.
 
 **Limits.** The pictures are the screens, as in `bug` and `diff-builds`.
 
@@ -7769,4 +7773,26 @@ The same emulator freshly restarted read far fewer: three runs of the 25-frame s
 **Proof.** `--test all ghost::a_request_after_a_touch_the_daemon_read_late_belongs_to_that_touchs_step`: with tree reads of 3 s the request was named at step 1 (red), at step 2 after.
 
 **Limits.** The live page's takeover touches are timed when the daemon reads them. The elements a late-read touch is matched against are the last screen read before it, as in `teach`.
+
+## D707. Under `pr-visuals`, a run the pull request's build stops is said in the comment and does not fail the job (2026-12-02, amends D703)
+
+**Question.** The Action replays `app` before it compares, and a stopped run failed the job. The docs said a difference never fails it. A new build that stops the flow is the difference a reviewer most needs to see, and it came as a red check beside a comment.
+
+**Choice.** With `pr-visuals: true` on a pull request, the replay lists each stopped steps file in `stopped.tsv`, marks it with a warning instead of an error, and the job's last step does not fail for it. The comment opens with those lines, in a code block, so one that `diff-builds` does not repeat (it stopped once and not in the three runs, or the comparison failed) is still said. The `failed` output counts them. On a push, and without `pr-visuals`, a stopped run fails the job as before.
+
+**Rejected.** Failing as before and correcting the sentence: the comment would then be one of two answers to the same change. Skipping the replay under `pr-visuals`: its screen, log and video of a stop are what the artifact keeps.
+
+**Limits.** A stop with another cause (a device that dropped) passes too, with its words in the comment. A fork's pull request passes and says it in the job summary alone. A merge is blocked only by a replay in a step without `pr-visuals`.
+
+**Evidence.** `action/test_pr_visuals.py`: the replay step's own script out of `action.yml`, run with a stand-in `phonedriver`, writes the list and warns or errors by `COMMENTED`; the script puts the list at the top of the comment, masked; the failing step's condition names the exception. No runner has evaluated that condition.
+
+## D708. A run's outputs have a name no other run takes and an artifact accepts (2026-12-02)
+
+**Question.** The replay step named each run's outputs after its steps file. `a/pay.steps` and `b/pay.steps` wrote one reply, screen and video over the other; `why?.steps` wrote files `actions/upload-artifact` documents it refuses; and a path with a space, written out under `runs`, was split in two.
+
+**Choice.** `action/run_names.py` names the runs for the replay step and for `pr-visuals`: the file's name without the refused characters, numbered where two share it on a case-insensitive disk too, and a `.logs` or `.adb` ending rewritten, so no run's reply is another's log. The name depends on which files there are, not on their order. A file whose name no other has keeps the name it had, so kept screens folders are found where they were; where the name changed only by the refused characters, the old folder is still looked for. The same script expands `runs` for both: a line is one path or glob, spaces and all, and the replay step no longer globs in the shell. A macOS runner's `/bin/bash` (3.2) has no `**`, so there the replay ran fewer files than `pr-visuals` compared, and two files with one name could be numbered differently.
+
+**Limits.** A file listed or matched twice ran twice before and now runs once. A line's matches run by their paths character by character, not by the shell's locale. A glob no longer lists a folder. Two files that shared a name shared one kept screens folder before; now each has its own (`pay-1`, `pay-2`) and the old folder is not read. Adding a second `pay.steps` renames the first one's folder. The Action's replay needs `python3` on the runner.
+
+**Evidence.** `action/test_pr_visuals.py` runs the replay step's own script out of `action.yml` with a stand-in `phonedriver`: with `a/pay`, `b/Pay`, `pay-1`, `why? stops`, `x stops` and `x stops.logs` every run keeps its own files, none with a refused character, and `pr-visuals` gives the same runs the same names; kept screens are taken from the folders the rule names. Both tests failed on the old script. `**`, a line given twice, a literal path with a `?` beside one it would match, and a path with no file, under `/bin/bash` 3.2: the replay listed fewer files under `**` before, and both sides list and name the same runs now. No runner has uploaded such an artifact.
 

@@ -8072,3 +8072,24 @@ On emulator-5570 `android.hardware.bluetooth-service.default` held 90 % of a CPU
 - **Whole run** (win-pc): `cargo test --locked --no-fail-fast -p phonedriver -p phonedriver-core -p phonedriver-android -p phonedriver-video`: 2418 passed, 0 failed, 100 ignored (the secret property 4 of 4; B17 run after it fails the property); `cargo clippy --locked --workspace --all-targets -- -D warnings` clean; `cargo fmt --all --check` clean.
 
 - ghost merged at bd4a26a8: farm-test ghost3 green: win-pc 396/1404/186/17/422/7/30/33 passed 0 failed, clippy clean, SDK 4/56/57; mini 402/1427/333/6 passed 0 failed, clippy clean; packaging 20/20; fmt clean; privacy grep empty. Two test initializers needed stall_ms (sight3 r2 field) after the merge.
+
+## 2026-12-02: `prvisuals`, the comment on a real pull request
+
+- **What ran.** With the owner's yes, a private repository `pd-visuals-scratch` and one pull request, `ubuntu-latest`, phonedriver built from `main` at `480d9b06` (the steps file and workflow in `.context/v2/prvisuals-owner-steps.md`).
+- **Push 1** (head built with `-PdiffNew`; run 46953200774, success, 19 min): one comment by `github-actions[bot]`, `diff-builds: 4 differences`: `button "Pay" now reads "Pay now"`, 2 regions of 0.8 % on steps 2 and 3, `new finding: text "Prices include tax": contrast under 3:1`. One branch, `phonedriver-pr-visuals/pr-1-phonedriver-visuals`, holding one parentless commit with `step-2.png` and `step-3.png`, equal byte for byte to the run's artifact. A signed-in browser drew both inside the comment (838x914, looked at); without a login the link answers 404.
+- **Not reported: the planted 150 ms.** `stall_ms` on step 3: old 402, 344, 444; new 531, 298, 20. The hosted runner's own hold-ups are larger than the planted one, so D662 counts nothing, and with the draw times no later the reply says nothing about time.
+- **Push 2** (head built plain; run 46957230180, success): the same comment (id unchanged), `no difference in 3 steps`, and one `note:` under step 3 that it drew 1042 → 1177 ms seen from outside and was not counted. No new picture, so the branch did not move.
+- **Closed** (run 46960865698, success, 7 s of job): `deleted refs/heads/phonedriver-pr-visuals/pr-1-phonedriver-visuals`; no `phonedriver-pr-visuals` ref left.
+- **The repository was not deleted.** `gh repo delete` answered 403: the token has no `delete_repo` scope. It stays private for the owner to delete.
+- **Seen.** GitHub apps installed on the account took up the new private repository by themselves (check suites from six, a review status from Devin).
+
+## 2026-12-02: `prvisuals`, four faults a review reproduced
+
+- **Fixed.** Picture links are percent-encoded; each steps file has a folder of its own; only `diff-builds`' own picture lines outside code blocks are rewritten, and a missing picture is said instead of raising (D704). A run the pull request's build stops opens the comment and does not fail the job (D707).
+- **Red, then green.** `python3 -m unittest discover -s action`: 7 new tests, 18 in all. With the new tests against the old `pr_visuals.py` and `action.yml`, 5 fail and 2 raise `FileNotFoundError`; after the fix 18 of 18 pass. `action.yml` parses. No Rust changed, so no whole run. Not run on a runner or an emulator again.
+
+## 2026-12-02: `prvisuals`, the replay step's run names (D708)
+
+- **Fixed.** One naming function (`action/run_names.py`) for the replay step and `pr-visuals`; a spaced path under `runs` stays whole.
+- **Red, then green.** `python3 -m unittest discover -s action`: the two new tests failed on the old `action.yml` (a run's reply written over, the wrong kept screens folder), and the first still failed with the names fixed until the spaced path was kept whole; 20 of 20 pass, bash 3.2. `action.yml` parses. No Rust changed. Not run on a runner.
+- **`runs` expanded in one place** (D708): `action/run_names.py` lists and names the runs for both steps. Red under the MacBook's `/bin/bash` 3.2 (the replay's list differed under `**`), 22 of 22 pass after. The testbed's runs list as `taps`, `text` and `no-such-button`, as before.
