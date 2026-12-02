@@ -1107,7 +1107,7 @@ impl Actor {
             _ => None,
         };
         let part = part.filter(|_| !p.unlabeled);
-        let shot = if p.native {
+        let shot = if p.pixels {
             device.screenshot_pixels().await
         } else {
             device.screenshot(Quality(100)).await

@@ -6268,7 +6268,7 @@ See D477.
 
 **Observed.** `screenshot` on an Android emulator is one pixel to the point (411x923 on a 1080x1920 screen at 420 dpi, 519x923 on one pinned to 1080x1920), the picture an agent reads. A store takes the screen's pixels.
 
-**Choice.** `Device::screenshot_pixels` (default: `screenshot`) and a `native` parameter of the daemon's `screenshot` call, which only `store-shots` sends (not in the MCP schema, which is at its size budget). On an Android emulator it is `screencap -p` over the shell protocol, the size read from the PNG header; on a hidden display it falls back to `screenshot`. The iOS path is the existing screenshot and is not proven at store sizes.
+**Choice.** `Device::screenshot_pixels` (default: `screenshot`) and a `pixels` parameter of the daemon's `screenshot` call, which only `store-shots` sends (not in the MCP schema, which is at its size budget). On an Android emulator it is `screencap -p` over the shell protocol, the size read from the PNG header; on a hidden display it falls back to `screenshot`. The iOS path is the existing screenshot and is not proven at store sizes.
 
 ## D479. Two shakes close together put back what the device was, not what the first one set (2026-12-02)
 

@@ -144,7 +144,7 @@ pub async fn take(
         );
     };
     let r = client
-        .call("screenshot", with(json!({"inline": true, "native": true})))
+        .call("screenshot", with(json!({"inline": true, "pixels": true})))
         .await?;
     let bytes = r["data_b64"]
         .as_str()

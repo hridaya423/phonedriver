@@ -556,7 +556,7 @@ pub struct ScreenshotParams {
     pub inline: bool,
     /// The whole screen at its own pixels, for `store-shots`.
     #[serde(default)]
-    pub native: bool,
+    pub pixels: bool,
     #[serde(default)]
     pub marks: bool,
     /// The picture is this element with [`CROP_MARGIN`] points around it, not the whole screen.
