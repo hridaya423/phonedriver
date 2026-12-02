@@ -6123,6 +6123,14 @@ If the screen after the tap shows the control in the other state, the reply poll
 
 **Limits.** A true dropped touch could not be made on the mini: a stopped or frozen app, SpringBoard or backboardd queued the touch and delivered it on resume, so the retry is proven on the fake device and on the CI log's reading of the stall, not on a Simulator that dropped one. The retry cannot tell a dropped touch from an app that ignores it; a step saved as changing the screen is the evidence that this app does not. A tap that toggles something and whose first touch landed without any drawing would toggle twice; a Simulator draws a toggle, so the tap would not have been `changed: false`.
 
+## D535. A put-back of a preference that is already gone is done, not failed (2026-12-02)
+
+**Found.** On the Simulator, `env restore` takes a pinned 24-hour clock or language back to its default with `defaults delete`, which exits 1 when the preference is not there (`Domain (kCFPreferencesAnyApplication) not found. Defaults have not been changed.`). A put-back stopped halfway (the daemon killed during it) leaves exactly that, and so does anything else that removed the key. Every later `env restore`, replay recovery and new daemon then failed with `connection error: simctl spawn exited with exit status: 1: <timestamp> defaults[…]`, the record stayed, and the Simulator stayed German and dark until someone deleted the record by hand. Reproduced twice on iOS 26.5.
+
+**Choice.** A `defaults delete` that fails is read: when the key cannot be read and the Simulator's global preferences can, the key is gone and the step is done. A key that can still be read, or a Simulator that answers neither, keeps the failure.
+
+**Evidence.** `simenv::tests::taking_away_a_preference_that_is_already_gone_is_done_and_a_dead_simulator_is_not`. Live: the stuck Simulator was put back by the next call of the fixed daemon; `env set clock=24 locale=de-DE`, the key deleted by hand, `env restore` answered `ok put back clock=default, locale=en-GB` and the Simulator read as before.
+
 ## D405. A host is reached through `phonedriver daemon --stdio` over ssh, with no listener and no tunnel (2026-12-02)
 
 **Found.** Driving a device on another machine meant a hand-made `ssh -N -L` of the daemon's socket (the old "Use a device on another machine" recipe): one more thing to start, to keep alive and to notice dead, and a socket path to name per machine.
