@@ -6107,6 +6107,82 @@ If the screen after the tap shows the control in the other state, the reply poll
 
 **Limits.** Each answers `Unsupported` on an iPhone or a Simulator and says so. What the iOS half would take: `perf` and `drain` through the DVT `GraphicsClient`, `SysmontapClient` and `EnergyMonitorClient` (`docs/spikes/ios-probes-v2.md`), a device for each; `storage` through the Simulator's data container (a folder on the Mac) and, on a phone, a developer-signed app's container through `devicectl`; `routes` from the app's `Info.plist` URL types and associated domains, with `simctl openurl` for the fuzzer. About a day each, with the phone for `perf` and `drain`.
 
+## D495. An Android view is placed at the line its layout declares it, read from the APK's compiled XML, with nothing run on the device (2026-12-02)
+
+**Question.** D335 left Android Views with no line because Android keeps none where a view was made. A layout file does say where the view is declared. How does phonedriver read that, and when is the answer one it can stand behind?
+
+**Seen.** aapt2 keeps each element's source line in the binary XML of `res/layout*/*.xml` (the number in "Binary XML file line #7"), and `resources.arsc` names the `id` resources and holds the `string` values those files point at. A 2.5 KB APK made with aapt2 from build-tools 37.0.0 (`crates/android/tests/fixtures/views`) gave `title` at line 7 and `pay` at 13 and 6 in two layouts, the lines the source has.
+
+**Choice.** `Device::sight` for an app that is not a Flutter or React Native build reads the app's `base.apk` over adb's sync service (`pm path`, then a pull, kept by size and time until it changes), parses its layouts and resource table on the host (`layouts.rs`), and places an element by its `android:id` (the id `where` shows) or, when the element or the view has no id, by its text. An id declared at two lines is told apart by the text; else the answer is `made in 2 places`. A label never places an element whose own id is another view's. Nothing runs on the device but `pm path` and `stat`, and no debug build is needed. Layouts named `abc_`, `design_`, `m3_`, `mtrl_`, `material_`, `notification_`, `select_dialog_`, `support_`, `browser_actions_`, `ime_`, `preference_` or `androidx_` are a support library's and are left out.
+
+**Limits.** An app that builds its views in code has no layout line for them. A layout in a split APK is not read. A system app's layouts are not read.
+
+## D496. A closing line says what a read left out (2026-12-02)
+
+**Choice.** `Sight` has a `note` that the closing line of `snapshot --source` ends with, and `where` repeats it when it finds nothing. A person then knows a part of the screen was never looked at, where an ordinary snapshot would have shown no sign of it.
+
+## D497. Compose's source lines are not built: the route that was tried can leave the app refusing every debugger, and did not place a node at its own line (2026-12-02)
+
+**Question.** A debug build's Compose composition holds each call's file and line. What does phonedriver ship for it?
+
+**Tried.**
+- The runtime keeps the compiler's `sourceInformation` strings in the slot table only when tooling asks: `getSourceInfo()` was `null` on 498 of 498 groups of the testbed (Compose 1.9, BOM 2025.10). Asking recomposes the user's app, which a read must not do.
+- Android Studio's route is a JVMTI agent loaded with `cmd activity attach-agent`: a native library per ABI that the repository would have to build with the NDK and commit. Not built.
+- Built and run on the API 37 emulator: the group keys read from the running composition over JDWP (`adb jdwp:<pid>`, one breakpoint that stops only the main thread, a reader class loaded into the app), joined on the host to the strings the compiler wrote beside each key in the app's dex.
+
+**Measured.**
+- The app's main thread was held for a median of 338, 418, 426, 475 and 549 ms in five series of 20 reads, 1,043 ms at the longest.
+- Reads stopped answering. After the debugger was made to detach with `VirtualMachine.Dispose` and each read was given 8 s, two series of back-to-back reads on a freshly started app each ran 40 good reads and failed in the third series of 20, one while waiting for the returned string. From then on the app answered no debugger's handshake, so no other debugger could have attached, until it was restarted. The cause was not found.
+- Every node of the testbed's Compose screen was placed at the line of the `Column(` around it, not at its own call.
+
+**Choice.** phonedriver does not attach a debugger. Compose nodes get no line. An app whose code names `AndroidComposeView` keeps the lines of the layout views that have an id, leaves out those it could only match by text (a Compose node with the same text would be given a layout's line: the testbed's Compose `One` button was given the line of a `ONE` button in a layout of the same app), and says so on the closing line (D496). The code that was tried is on the local branch `v5/sight2-compose-jdwp`, for whoever takes the JVMTI route or finds the hang.
+
+**Limits.** A Compose-only app gets no source lines at all. An app minified so that `AndroidComposeView` is renamed is taken for one with no Compose.
+
+## D498. A layout's line is moved to where its tag begins, in the project's own file (2026-12-02)
+
+**Seen.** aapt2 records the line a start tag ends on. A tag with one attribute per line was placed at its `/>`.
+
+**Choice.** When the command's folder holds the layout file, its line is moved up to the nearest line that opens a tag, and the path is shown from that folder. A layout found nowhere under a folder that holds the project's other layouts is a library's and its entries go. A folder that holds none of them is not the project and changes nothing; the line is then the compiled one, the tag's last.
+
+## D499. A replayed step after which the app crashed says so on its line (2026-12-02)
+
+**Choice.** `replay` ends a step's line with ` · crashed: <exception>` when the reply carried a crash, so a replay of a bug report (D502) shows that it met the same bug.
+
+## D500. An audit finding gets a fix line only when the change is certain, and phonedriver never makes it (2026-12-02)
+
+**Choice.** `snapshot --audit --source` prints one `fix <file>:<line>: …` line under a finding whose element a layout places: a view with no `android:contentDescription`, `android:hint` or text gets `android:contentDescription` (a field gets `android:hint`); a width or height under 48dp that the layout writes as a number is set to 48dp; one written `wrap_content` gets `android:minWidth` or `android:minHeight`. A size from `match_parent`, a weight, a style or a dimension resource gets nothing, because the change would be a guess. A Flutter or React Native element gets nothing either: the right argument depends on the widget, and the read does not hold its arguments. The words suggested come from the id (`sv_share` is `Share`) and are the person's to change. The user's files are never written.
+
+## D501. One finding is one line to change, so a control that is unnamed and small gets both changes in it (2026-12-02)
+
+**Found.** `snapshot --audit` reports one finding per element, the missing name first. On the testbed, 9 of 10 fixes made their finding go away; the tenth was a field both unnamed and under 48dp high, which came back as a small target.
+
+**Choice.** The fix line of an unnamed control that the layout also makes small names both changes.
+
+## D502. `bug` writes the daemon's kept calls as a folder a person can hand on (2026-12-02)
+
+**Choice.** `phonedriver bug` reads what `why` reads (D218) and writes `bug-<date>-<time>/` with `README.md` (device model and OS, app and build, each step and its reply with a crash marked, the screen now as `snapshot --source` prints it, `logs --net --failed`, the replay line), `steps.steps` (from the app's last launch with `restart`, or every kept step; `--last N` keeps the last N) and `screen.png`. `--md` prints the report with the steps inside and writes no folder. A secret is named, never written: a step that typed one reads `PHONEDRIVER_SECRET_<n>`. There is no `perf` section because this build has no `perf` verb. Nothing is sent anywhere.
+
+## D503. `bug` is a command line verb only (2026-12-02)
+
+**Choice.** No MCP tool and no new schema argument: the tool list was at 7,404 of its 7,410 characters, and an agent with a shell runs `phonedriver bug` in the same session. Source lines and fix lines ride in replies MCP already returns (`snapshot` with `source` and `audit`).
+
+## D504. `why` and `bug` wait up to 40 s for the crash report a Simulator writes late (2026-12-02)
+
+**Decision.** When an action on a Simulator starts in an app and ends on the home screen, and macOS has written no crash report by the reply, the daemon notes the app and when the action began. The next `why` (which `bug` is built on) looks for the report every 500 ms until 40 s after that action began, once if it is already later, and marks that call as the one that crashed. `press home` notes nothing. The action's own reply is as it was.
+
+**Why.** On the Mac mini (iOS 26.5 Simulator) the testbed's planted crash behind Send was answered `new screen` with SpringBoard in front, the report's capture time was the tap and the file was written 24 s later, so neither the reply nor a `bug` run 8 s after it named the crash. D356's one look suits a reply; a bug report is asked for once and can wait.
+
+**Limits.** A `swipe` or `gesture` that takes the app home by hand makes the next `why` within 40 s wait out the rest of those 40 s and mark nothing. The `replay` line of the crashing step is not marked on a Simulator when the report is late (D499 marks it from the reply); `why` or `bug` after the replay names it. Only the last such action is waited for. An iPhone's crash is on the phone and is not read.
+
+## D505. A crash report is dated by when its file was made (2026-12-02)
+
+**Decision.** `crates/ios/src/crash.rs` counts a report as a crash since a moment when its file was created since then, not when it was last written. Where a file system gives no creation time, the last write is used.
+
+**Why.** The Mac mini held 25 reports of the testbed, which macOS logged as `25 of max 25`. Five more crashes got no report, and the file of the last one was written to again at each: D356's reader then named the old report's exception for each new crash. Here the crash was the same one, so the words happened to fit; another crash of the same app would have been named wrong.
+
+**Limits.** Past macOS's limit of reports for an app, it writes none and no crash of it is named: the reply says what it saw, the home screen. Moving two of the 25 files out of `~/Library/Logs/DiagnosticReports` did not lift it (`xpc log creation type 309 result FAILED: Log limit exceeded`, 23 files kept); a build of the same app under another product name got reports again.
+
 ## D361. A reply of content that came late waits for the tree to hold still (2026-12-01)
 
 **Found.** On the Honor X8 (Android 13), after the testbed was restarted behind the daemon, the first tap on `Quiet 1000` answered with half the sheet 5 to 8 times in 30: its title, not its `Close sheet` button. The sheet is drawn 1,002 to 1,008 ms after the click and the half replies left at 1.3 to 1.4 s, 0.4 s before a whole one. `e530474a` (unmerged, on `v4/phone`) changed the loop that waits for a line that is not lost and made the count worse, because the half replies never pass through that loop: they come out of the late wait in `after_the_press`.
@@ -6776,3 +6852,11 @@ Under load (4 busy loops on the guest, `nproc` 4, guest load 9 to 12 at the end 
 **Choice.** The screen under a tap is the newest screenshot its trace kept before it (`PHONEDRIVER_TRACE_SCREENS=1`). Pictures whose 16x32 brightness grids differ by under 6 of 255 on average are one screen (a clock or a pressed button is not a new screen), the four busiest are drawn side by side, faded, with a disc per spot (blue, orange dead, red rage) and its count. Without a picture the panel is a grey sheet the size of the taps.
 
 **Limits.** Screens are told apart by their pictures only: a screen that scrolled is another screen, and two screens that look alike are one.
+
+## D430. The on-device compositor settle is not shipped in 0.2.0 (2026-12-02)
+
+**Tried.** Plan items #1 and #3: the Android agent mirrored the screen into an `ImageReader`, compared each frame with the screen 60 ms earlier, and sent changed samples, so settle read the compositor and not the video.
+
+**Measured** on emulators: settle p50 on API 37 went from 667 to 535 ms (20 %, against a 30 % gate), and on API 26 it went from 483 to 531 ms (10 % slower). Some flows were slower on both. A looping animation still ran to the 5 s limit in 1 of 20 taps on API 26 and in 3 of 3 under load on API 37, which the shipped settle never does. Under a scroll the agent used 15.9 to 25.5 % of a core, against 3.3 to 3.7 %. What held: 0 early settles in 199 replies and the `Load` skeleton 20 of 20, but the shipped settle also had 0 early settles in its 79 counted actions.
+
+**Choice.** The shipped settle stays. The work is kept on the local branch `v5/settle` (82277c8b, decisions D431 to D438 there). Any retry starts from computing the changed area on the device and fixing the looping-animation timeout, before a new speed count.

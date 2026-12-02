@@ -7503,3 +7503,45 @@ Emulator notes: emulator-5558 left adb during a fuzz sitting (the saved log hold
 - **Whole run on the Mac mini** (`-p phonedriver -p phonedriver-ios`, under `mini-build.lock`): 361, 1295, 303, 6 passed, 0 failed; clippy `-D warnings` on the workspace clean. The mini target and the lock were removed after.
 - No sensor was recounted live.
 
+## 2026-12-02: `sight2`: source lines for Android views (#33), audit fix lines (#40), `bug` (#47)
+
+**Changed.** `phonedriver-android::native` and `layouts` (D495): a view's layout file and line, read from the APK on the host. `core::sight` places exact entries by id or text and moves a line to its tag's first line (D498). `core::fix` and `snapshot --audit --source` (D500, D501). `phonedriver bug` (D502, D503), with ` · crashed:` on a replayed step (D499). Testbed tab `tab/layout` (`res/layout/sight_views.xml`).
+
+**Compose is not built (D497).** Built over JDWP, run, and taken out. The main thread was held for a median of 338, 418, 426, 475 and 549 ms in five series of 20 reads (1,043 ms at most). With `VirtualMachine.Dispose` and an 8 s limit added, two of two series on a freshly started app ran 40 reads and failed in the third 20, one waiting on JDWP command 10/1, and the app then answered no debugger handshake until restarted. All nodes resolved to the enclosing `Column(` line. The code is on the local branch `v5/sight2-compose-jdwp`. Before that: `getSourceInfo()` null on 498 of 498 slot-table groups.
+
+**Gates.**
+- #33: Views met, Compose not met. On `tab/layout` (API 37, testbed sha256 `0faf78e0…` before and after, guest load 0.12 to 0.90): `snapshot --source` placed 21 of 28 elements; a script read each file at the line (the tag there declares the element's id or text) and ran `where @eN` for each: `21 right, 0 wrong, 7 with no line`. The 7: the testbed's 6 tab-bar lines, made in code, and `text "Plain label"`, a layout view with no id, left out because the testbed carries Compose.
+- #40: 3 of 5 seeded issues (`sv_share` unnamed, `sv_note` unnamed field, `sv_tiny` 24dp). The two Compose ones get no fix: not met. All 10 findings of the screen got a fix line; applied by a script to a scratch copy of the testbed and rebuilt (sha256 `74252109…`), the audit read `no unnamed controls or small tap targets` (original: `10 findings`), guest load 0.76 to 3.46; the original build was installed again.
+- #47: met on the emulator. `launch --restart`, `open …/tab/feedback`, a `type --secret`, `tap Send` (planted crash); `bug -o bugdir` wrote `README.md`, `steps.steps` (4 steps), `screen.png`; `replay bugdir/steps.steps` 5 times: the crash buffer's planted line went 1 to 6 and each reply said `crashed:`, 5 of 5 (guest load 0.90 to 6.73). The secret: 0 hits in the folder's three files, in `bug --md` and in the daemon home. The field is not a password field, so the replay set `PHONEDRIVER_REPLAY_SECRET_ANY_FIELD=1` (D105). `bug` on `tab/layout` held the source lines.
+
+**Found live and fixed.** The report's screen began `device android:emulator-5558`: the id (a serial on a phone) was written. Test `replay::what_bug_writes_names_no_device_id` red (`assert!(!md.contains("SERIALq7w3x9"))`), then green with the screen and requests passed through `why::shared`. A fix line for a field both unnamed and small named only the name (9 of 10 gone): D501.
+
+**Tests.** Red then green on record: the two `--test all sight::` Android tests, `core::sight` id-in-two-layouts, `what_bug_writes_names_no_device_id`. The `layouts` parser, `core::fix` and first `bug` red runs are in the follow-up below.
+
+**Whole run.** On the tree merged with v0.2.0 03cbc789. win-pc: `cargo test --locked --no-fail-fast -p phonedriver -p phonedriver-core -p phonedriver-android -p phonedriver-video`: `passed 2069 failed 0 ignored 98` in 13 suites; `cargo clippy --locked --workspace --all-targets -- -D warnings` clean. Mac mini: the same clippy clean; no whole run there (no iOS or macOS-only code changed). `cargo fmt --all --check` clean. An earlier whole run before that merge had one failure, a wrong assertion in a new `native` test, fixed. The first live counts above were taken before the merge.
+
+### Follow-up for the merge (the orchestrator's three items)
+
+**Failing first, on win-pc (a line reverted in the copy there, red, restored, green).** `layouts` parser (line set to 0, a string reference read as none, a dimension read as another value, the `not an APK:` words dropped): 4 failed (`layouts.rs:371,356,342,381`), then 4 ok. `core::fix` (the exact-line guard removed, a fallback to the first match, no size added to `wrap_content`, the unnamed fix never combined): 4 failed (`fix.rs:234,244,269,283`), then 4 ok. `bug` (`default_dir` without `bug-`, the `no ` filter removed): 2 failed (`bug.rs:65,102`), then 2 ok. `replay::bug_writes_the_report_the_steps_and_the_screen_and_no_secret` with `name_secrets` removed from the verb: failed at `replay.rs:2048`, then ok.
+
+**`bug` on the iOS Simulator, first sitting: not good enough.** The testbed got a feedback screen (a password field; Send crashes the app). The tap answered `new screen` with SpringBoard, and `bug` 8 s later named no crash: the report's capture time was the tap, its file was written 24 s later.
+
+**Fix (D504).** Test first: `aimed_ios::why_waits_for_the_crash_report_a_simulator_writes_after_the_reply` and `why_gives_up_..._after_the_home_button` red on the old code (`crashed` null; waited 0 s), green with the fix (28 passed in `aimed_ios::` and `why::`). Also `bug`'s requests section said only Android requests are seen: `bug::tests::the_report_holds_...` red, then it prints the daemon's own line. The iOS `source: none` line now names Android layout views.
+
+**Second find (D505, in v0.2.0 before this branch).** The mini held 25 testbed reports (`25 of max 25`); five replay crashes got none, and macOS wrote to the last old file again, so the crash lines named it. `crash::tests::an_older_report_that_macos_writes_to_again_is_not_a_new_crash` red (`Some("... in old()")`), then 4 ok. macOS went on refusing (`Log limit exceeded`) after two of this sitting's own reports were moved aside, so the proof ran on a build of the testbed under `PRODUCT_NAME=Sight2Probe`, same bundle id, on this branch's Simulator.
+
+**Proof, iOS 26.5 Simulator `pd-v2-sight2`.** Crash behind Send after a `--secret` password, `bug -o bugdir` (28 s, waiting for the report), then 5 times: `daemon stop`, `replay steps.steps` with `PHONEDRIVER_SECRET_1` set, `bug`. 5 of 5: exit 0, `replayed 4 steps`, one more `feedback_send` in the testbed's log, a new macOS report (capture times 08:40:59, 08:41:18, 08:41:27, 08:41:36, 08:41:44) with `EXC_BREAKPOINT (SIGTRAP) in closure #1 in closure #1 in FeedbackScreen.body.getter`, and that line once in the new `bug` report, the same as the first. The typed secret is in 0 of 2027 files searched (the bug folders, the `--md` report, the replay output, the daemon's home with its log and traces, the testbed's log); the Simulator's id is in 0 of the three files `bug` wrote. `screen.png` looked at: the home screen after the crash. The Simulator was deleted afterwards.
+
+**Whole runs on 13bc7f57** (merged with v0.2.0 88285443). Mac mini: `cargo test --locked --no-fail-fast -p phonedriver -p phonedriver-core -p phonedriver-android -p phonedriver-video -p phonedriver-ios`: `2598 passed 0 failed 144 ignored` in 16 suites; clippy `--workspace --all-targets -D warnings` exit 0; fmt exit 0. win-pc, same tests: `2556 passed 0 failed 104 ignored` in 16 suites; clippy exit 0. The run before it on the mini found what the merge broke here: `bug` missing from the farm's command table, and a second `SPRINGBOARD` constant.
+
+- bench/experiments/webview-hang.sh no longer runs `taskkill /IM phonedriver.exe` (it would end every agent's processes); it stops processes by its own binaries' paths (193b1939).
+- sight2 merged (466c978a): its whole runs on 13bc7f57 (88285443 merged) were green on both machines (mini 2598 passed, win 2556 passed, clippy clean); on the merged tree win-pc `aimed:: guard:: farm:: bug:: why::` 160 passed, core 394 passed, clippy clean. The mini's 23 Testbed crash reports were deleted: macOS stops writing a crash report for an app past its limit, and crash naming then failed for every agent there.
+- settle (#1, #3) not merged: gates not met (API 37 p50 -20 % against -30 %, API 26 +10 %, looping animation still reaches 5 s, agent CPU 4 to 7 times higher under a scroll); D430 records it, the branch stays local.
+
+## 2026-12-02: sensors, fourth merge, v0.2.0 5ce92941 (sight2), v5/sensors
+
+- v0.2.0 took sight2 while the third merge was verified. Conflicts: `cli/src/lib.rs`, `Root.swift`, CHANGELOG, this file; both sides kept.
+- **Whole run on win-pc**, clippy `-D warnings` clean: 358, 1278, 167, 17, 403, 7, 300, 6, 29, 33 passed, 0 failed.
+- **Whole run on the Mac mini** (`-p phonedriver -p phonedriver-ios`, under `mini-build.lock`): 364, 1301, 304, 6 passed, 0 failed; clippy `-D warnings` on the workspace clean. The mini target and the lock were removed after.
+- No sensor was recounted live. `C:\pd-v2\sensors\target` deleted after.
+

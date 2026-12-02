@@ -44,10 +44,16 @@ impl Actor {
         rendered: &Rendered,
         text: String,
         folder: Option<&Path>,
-    ) -> String {
+    ) -> (String, Option<sight::Sight>) {
         match self.sight_of(rendered).await {
-            Ok(sight) => sight::annotate(&text, rendered, &sight, folder),
-            Err(why) => format!("{text}\nsource: none: {why}"),
+            Ok(sight) => {
+                let sight = sight.placed(folder);
+                (
+                    sight::annotate(&text, rendered, &sight, folder),
+                    Some(sight),
+                )
+            }
+            Err(why) => (format!("{text}\nsource: none: {why}"), None),
         }
     }
 
@@ -75,11 +81,15 @@ impl Actor {
                 None => no(why),
             }
         })?;
+        let sight = sight.placed(p.folder.as_deref());
         match sight.spot(&e, p.folder.as_deref()) {
             Ok(spot) => Ok(json!({"line": spot.line(), "element": line})),
-            Err(Unplaced::NotMade) => Err(no(
-                "no widget of the app's own code has its id or its text".into(),
-            )),
+            Err(Unplaced::NotMade) => Err(no(match &sight.note {
+                Some(note) => {
+                    format!("no widget of the app's own code has its id or its text; {note}")
+                }
+                None => "no widget of the app's own code has its id or its text".into(),
+            })),
             Err(Unplaced::Places(n)) => Err(no(format!(
                 "the app's own widgets with its text were made in {n} places"
             ))),

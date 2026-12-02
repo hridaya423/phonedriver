@@ -12,6 +12,7 @@ pub mod element;
 pub mod env;
 pub mod error;
 pub mod files;
+pub mod fix;
 pub mod geometry;
 pub mod gesture;
 pub mod inject;

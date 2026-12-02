@@ -259,6 +259,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             case "l10n": screen = L10n.screen(this); break;
             case "draft": screen = Draft.screen(this); break;
             case "compose": screen = ComposeScreen.create(this); break;
+            case "layout": screen = getLayoutInflater().inflate(R.layout.sight_views, null); break;
             case "latefocus": screen = Screens.lateFocus(this); break;
             case "pickers": screen = Pickers.screen(this); break;
             case "form": screen = Forms.screen(this); break;

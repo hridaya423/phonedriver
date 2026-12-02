@@ -12,7 +12,7 @@ pub fn reports_dir() -> Option<PathBuf> {
     Some(Path::new(&home).join("Library/Logs/DiagnosticReports"))
 }
 
-/// The newest crash of `bundle_id` reported since `since`, as the exception and the first frame of the app's own code
+/// The newest crash of `bundle_id` whose report was made since `since`, as the exception and the first frame of the app's own code
 /// on the thread that crashed: `EXC_BREAKPOINT (SIGTRAP) in AppDelegate.application(_:didFinishLaunchingWithOptions:)`.
 pub fn crash_of(dir: &Path, bundle_id: &str, since: SystemTime) -> Option<String> {
     let mut newest: Option<(SystemTime, String)> = None;
@@ -21,17 +21,22 @@ pub fn crash_of(dir: &Path, bundle_id: &str, since: SystemTime) -> Option<String
         if path.extension().is_none_or(|e| e != "ips") {
             continue;
         }
-        let Ok(modified) = entry.metadata().and_then(|m| m.modified()) else {
+        // Observed on macOS 27 with 25 reports kept for one app, its limit: a further crash got no report of its own
+        // and the last one's file was written to again (decision D505).
+        let Ok(made) = entry
+            .metadata()
+            .and_then(|m| m.created().or_else(|_| m.modified()))
+        else {
             continue;
         };
-        if modified < since || newest.as_ref().is_some_and(|(t, _)| *t >= modified) {
+        if made < since || newest.as_ref().is_some_and(|(t, _)| *t >= made) {
             continue;
         }
         let Ok(text) = std::fs::read_to_string(&path) else {
             continue;
         };
         if let Some(what) = describe(&text, bundle_id) {
-            newest = Some((modified, what));
+            newest = Some((made, what));
         }
     }
     newest.map(|(_, what)| what)
@@ -116,5 +121,22 @@ mod tests {
             Some("EXC_BREAKPOINT (SIGTRAP) in new()")
         );
         assert_eq!(crash_of(dir.path(), "dev.other", before), None);
+    }
+
+    #[test]
+    fn an_older_report_that_macos_writes_to_again_is_not_a_new_crash() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Example-old.ips");
+        std::fs::write(&path, report(APP, "SIGTRAP", "old()")).unwrap();
+        std::thread::sleep(Duration::from_millis(120));
+        let since = SystemTime::now();
+        std::thread::sleep(Duration::from_millis(120));
+        std::fs::File::options()
+            .append(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(SystemTime::now())
+            .unwrap();
+        assert_eq!(crash_of(dir.path(), APP, since), None);
     }
 }
