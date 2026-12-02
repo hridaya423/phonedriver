@@ -7331,7 +7331,7 @@ Under load (4 busy loops on the guest, `nproc` 4, guest load 9 to 12 at the end 
 
 **Evidence.** Red then green: `mcp::an_assert_value_step_takes_its_target_as_check_does_and_its_failure_is_data_in_meta`, `mcp::a_pixels_assert_alone_in_a_batch_is_held_to_the_baseline_in_the_servers_folder`, `mcp::a_pixels_update_over_mcp_writes_only_a_baseline_inside_the_servers_folder`; nine tests in each SDK against its fake server. Live from each SDK against an API 37 emulator, in `progress.md`.
 
-**Limits.** `update` over MCP with `CI` set is refused as on the command line. A baseline is read from any `.png` the server can read, as a replay reads any `.steps` file. `assertNetClean` and `assertNetSeen` were not run live from an SDK.
+**Limits.** `update` over MCP with `CI` set is refused as on the command line. A baseline is read from any `.png` the server can read, as a replay reads any `.steps` file. `assertScreen`, `assertAudit`, `assertNetClean` and `assertNetSeen` were not run live from an SDK; their steps are the command's, and each SDK test checks what it sends.
 
 ## D659. What a baseline was taken on is read back (2026-12-02, amends D382)
 
