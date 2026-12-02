@@ -23,6 +23,7 @@ mod simenv;
 mod simfiles;
 pub mod simfork;
 pub mod simio;
+mod simnotify;
 mod simsight;
 pub mod simtree;
 pub mod simulator;

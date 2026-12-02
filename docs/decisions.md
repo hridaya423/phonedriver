@@ -7930,8 +7930,60 @@ The same emulator freshly restarted read far fewer: three runs of the 25-frame s
 
 **Evidence.** iOS 26.5 Simulator on a Mac mini, API 37 emulator on a Windows PC, the adb server reached through an SSH tunnel. Safari to Chrome, `https://example.com/?beam=…`, 10 of 10 shown in Chrome's address bar: median 1.28 s, worst 1.45 s, best 1.18 s, command start to exit (guest load 0.25 at the start, 2.45 at the end). Chrome to Safari, 10 of 10 shown in Safari's opened field: median 2.06 s, worst 2.44 s. A scrolled Wikipedia article with Safari's bar shrunk: 3 of 3, 3.0 to 3.6 s. The plan's gate names a physical iPhone as the source; that is not proven.
 
+## D729. `watch-phone` is a command of the CLI, with three conditions (2026-12-02, #62)
+
+**Choice.** `phonedriver watch-phone --on <condition> --run <program> [--device D] [-- args]` watches one device until the person stops it and runs the program each time the condition becomes true. The conditions are `notification` (any, or `notification:<text>` with `A|B` for either; `--app` keeps one app's), `text:<words>` (on screen, matched as `wait` matches a text) and `app:<name or id>` (in front). It prints one line when it starts watching, one for each firing and one when it stops; `--json` prints one object a line. The MCP tool list is unchanged.
+
+**Why.** An agent that waits for a notification, a text or an app already has `wait`. What was missing is for a person to have the phone start something on the computer with no agent running. The three conditions are the ones whose answer phonedriver already reads for `wait` and for a reply's header.
+
+**Left out.** Log lines, network requests, VPN state and compound conditions. A program that needs one of them can run `phonedriver wait` itself.
+
+## D730. A watch looks with a read that takes no lease and keeps nothing (2026-12-02, #62)
+
+**Choice.** Each look is one daemon call, `sense`, that reads the one thing the condition asks about and touches nothing. It takes no lease, keeps no session state, is not announced to watchers of the live page and writes no trace line unless it fails; a failed look's line keeps the length of the words it looked for. The command line looks again 400 ms after each reply and decides itself what is new. When the watch ends, a last `sense` drops the device's connection if no session holds the device. A look that fails ends the watch with that error.
+
+**Why.** A lease would refuse the very program a firing runs, which is usually there to drive the phone. A `wait` holds the device for as long as it runs and gives up after a time. A trace line for each look would be some 150 lines a minute with nothing in them. Keeping the state in the command line leaves the daemon nothing to clean up when the process ends or is killed.
+
+**Limits.** A look runs in the device's queue like any other call, so while a long call holds the device (a `wait`, a slow `launch`) nothing is looked at. The device is connected as for any command, which on Android starts the agent and its video stream.
+
+## D731. A Simulator's notifications are read from its own files (2026-12-02, #62)
+
+**Choice.** On an iOS Simulator `Device::notifications()` reads `Library/UserNotifications/Library.plist` and each app's `DeliveredNotifications.plist` under the Simulator's data folder on the Mac (`crates/ios/src/simnotify.rs`). `watch-phone --on notification`, `notifications` and `wait notification:` work there. The title is the notification's title; the text is its subtitle and body on separate lines. A physical iPhone answers that its notifications cannot be listed.
+
+**Why.** `simctl` can push a notification and cannot list one. Opening Notification Center would change the screen being watched. Measured on an iOS 26.5 Simulator: the file was written by the time `xcrun simctl push` exited, 0.18 to 0.23 s after it started, also for an app that had never asked for permission to notify. A silent push (`content-available` alone) left nothing, so it fires nothing.
+
+**Limits.** The files are Apple's own and were read on iOS 26.5 only; another release that stores them differently lists nothing or answers that a file cannot be read. A notification the person cleared is gone from the file.
+
+## D732. What counts as new (2026-12-02, #62)
+
+**Choice.** A notification fires when it was not up at the look before: its identity is the platform's key, its post time, its title and its text, so the same tag posted again fires again. An ongoing notification (a download, a call) is identified by its key alone and fires once however often it rewrites itself. A text or an app fires when it appears: it must be missing from two looks in a row before it can fire again, and a look the device could not answer counts for nothing. What is already there at the first look never fires, and the first line says so.
+
+**Why.** One firing for each thing that happened, not one for each look. Two looks, because a window caught while it opens can list nothing for one read.
+
+**Limits.** A notification posted and cleared between two looks is not seen. A text or an app that leaves and comes back within about a second does not fire again.
+
+## D733. The program is started directly, with what fired in its environment (2026-12-02, #62)
+
+**Choice.** `--run` names a program, found as a shell finds one, and it is started with no shell between; arguments after `--` are passed as given. What fired is in `PHONEDRIVER_DEVICE`, `PHONEDRIVER_WATCH_KIND` (`notification`, `text` or `app`), `PHONEDRIVER_WATCH_APP`, `PHONEDRIVER_WATCH_APP_NAME`, `PHONEDRIVER_WATCH_TITLE`, `PHONEDRIVER_WATCH_TEXT` and `PHONEDRIVER_WATCH_TIME_MS` (the notification's post time, else the computer's clock). A value has no NUL and at most 30,000 UTF-16 units. `PHONEDRIVER_SECRET` and every `PHONEDRIVER_SECRET_*` are taken out of the environment passed on, and text remembered from `--secret` is already masked in what the daemon returns. Runs happen one at a time in the order of the firings, with standard input closed; looking goes on meanwhile. With `--json` the program's output goes to standard error, so that standard output stays one object a line. On Windows only an `.exe` or `.com` is started: a `.bat`, `.cmd` or `.ps1` is refused with the way to name its interpreter. On Unix the file needs its execute bit.
+
+**Why.** A notification's words are written by whoever sends it. With no shell and no command line made from them, `$(…)`, backticks, `&` and `;` are bytes in a variable. Windows starts a batch file through `cmd.exe`, which replaces `%NAME%` in a line before reading it, so a batch file that mentions `%PHONEDRIVER_WATCH_TEXT%` would run what a sender wrote. One run at a time keeps two runs from driving the phone at once.
+
+**Not covered.** What the program does with the variables is its own: a script that passes one to `eval`, `sh -c` or `Invoke-Expression` runs it.
+
+## D734. The app in front is the one the screen's front window names (2026-12-02, #62)
+
+**Choice.** `--on app:` reads the tree and takes the package of its front application window, which every reply's header names, and not the device's answer for the app in front. A tree with no front window counts as unread.
+
+**Why.** Measured on an API 37 emulator, asking both every 150 ms: the agent's answer for the app in front was none for about 1.3 s after a launch and for most of a 2 s stay on the home screen. With that answer the first live run fired 1 time in 10.
+
 ## D735. A notification's text ends only where the dump's next field begins (2026-12-02, #62, amends D117)
 
 **Choice.** A line after the first of an `android.title`, `android.text` or `android.bigText` is part of it until a line at the dump's own indentation starts the next `android.` key, or its closing brace.
 
 **Why.** Found while checking that a notification's words arrive intact: a text `first (a)\nsecond line ) end` was listed as `first (a`, because the parser took any line ending in `)` as the end. `dumpsys` prints a text's later lines with no indentation of its own, and its own lines are indented.
+
+## D736. How a watch ends, and where it does not run (2026-12-02, #62)
+
+**Choice.** Ctrl-C or SIGTERM on Unix, Ctrl-C or Ctrl-Break on Windows. A run that is still going gets 1 s and is then left to end by itself; firings not yet run are counted in the last line. The watch sends nothing to the device but the reads. `watch-phone` refuses an `ios:` device, a farm host's device, `--display hidden`, an app it cannot find and a program it cannot start, each with the reason, before it watches. A physical Android phone is not refused: it is read over the same adb connection as an emulator.
+
+**Not proven.** A physical Android phone and a physical iPhone: no phone was used. A farm host's device. Traffic: the watch adds no connection of ours beyond the local adb server's, or on a Simulator the files on the Mac and the runner's local port; this was checked by listing the processes' sockets, not by capturing packets.

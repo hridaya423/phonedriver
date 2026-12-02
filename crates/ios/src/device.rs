@@ -17,6 +17,7 @@ use phonedriver_core::element::{Element, Role};
 use phonedriver_core::error::{Error, Op};
 use phonedriver_core::geometry::Size;
 use phonedriver_core::network::{LogWait, LogWaited};
+use phonedriver_core::notice::Notices;
 use phonedriver_core::raw::RawTree;
 use phonedriver_video::frame_store::{Frame, FrameStore};
 use serde_json::{Value, json};
@@ -364,6 +365,7 @@ pub struct IosDevice {
     recording: tokio::sync::Mutex<Option<SimRecording>>,
     simio: Option<Arc<tokio::sync::Mutex<SimIo>>>,
     system: tokio::sync::OnceCell<std::path::PathBuf>,
+    data: tokio::sync::OnceCell<std::path::PathBuf>,
     /// What the Simulator said of its bars so far (decision D283).
     known: Arc<Mutex<Known>>,
     /// The screen width the status bar was last asked for: once per width, since a Simulator that said nothing about
@@ -791,6 +793,7 @@ impl IosDevice {
             recording: tokio::sync::Mutex::new(None),
             simio: simio.map(|io| Arc::new(tokio::sync::Mutex::new(io))),
             system: tokio::sync::OnceCell::new(),
+            data: tokio::sync::OnceCell::new(),
             asked: Mutex::new(None),
             net: Arc::new(phonedriver_core::requests::Requests::default()),
             watch: Mutex::new(None),
@@ -2405,6 +2408,33 @@ impl Device for IosDevice {
             .request(Op::Foreground, json!({"op": "calendar_names"}))
             .await?;
         Ok(serde_json::from_value(reply).ok())
+    }
+
+    async fn notifications(&self) -> Result<Notices> {
+        if !matches!(self.host, Host::Simulator) {
+            return Err(Error::Unsupported {
+                op: Op::Notifications,
+                reason: "a physical iPhone's notifications cannot be listed; an Android device's and an iOS Simulator's can",
+            });
+        }
+        let data = self
+            .data
+            .get_or_try_init(|| async {
+                let devices = crate::simulator::devices_holding(&self.udid).await?;
+                crate::simfiles::data(&devices, &self.udid).ok_or_else(|| Error::Transport {
+                    detail: format!(
+                        "simctl does not say where the data of Simulator {} is",
+                        self.udid
+                    ),
+                })
+            })
+            .await?;
+        Ok(Notices {
+            now_ms: std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_millis() as u64),
+            notices: crate::simnotify::read(data).map_err(|detail| Error::Transport { detail })?,
+        })
     }
 
     async fn foreground(&self) -> Result<Option<AppId>> {

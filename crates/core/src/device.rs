@@ -789,7 +789,7 @@ pub trait Device: Send + Sync {
     async fn notifications(&self) -> Result<Notices> {
         Err(Error::Unsupported {
             op: Op::Notifications,
-            reason: "this device's notifications cannot be listed; an Android device's can",
+            reason: "this device's notifications cannot be listed; an Android device's and an iOS Simulator's can",
         })
     }
     /// The web page `app` shows (the app in front when `None`), read from the browser and not from the screen.

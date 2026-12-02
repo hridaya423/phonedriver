@@ -276,6 +276,8 @@ pub enum Call {
     /// A person lifted the stop (decision D238): the device is told it may take input again.
     Resume,
     BeamRead(crate::wire::BeamReadParams),
+    /// One look of `watch-phone` (decision D730).
+    Sense(crate::watchphone::SenseParams),
 }
 
 impl Call {
@@ -304,6 +306,7 @@ impl Call {
                 | Call::Assert(_)
                 | Call::Find(_)
                 | Call::Where(_)
+                | Call::Sense(_)
         )
     }
 }
@@ -741,6 +744,7 @@ pub mod pick;
 mod press;
 mod profile;
 mod report;
+mod sense;
 mod sensor;
 pub mod set;
 mod sight;
@@ -1209,6 +1213,9 @@ impl Actor {
                 device.resume().await?;
             }
             return Ok(json!({}));
+        }
+        if let Call::Sense(p) = &call {
+            return self.sense(p.clone()).await;
         }
         if matches!(call, Call::Attach) {
             if self.lease.is_none() {
@@ -1690,7 +1697,8 @@ impl Actor {
             | Call::Resume
             | Call::HandBack
             | Call::Person(_)
-            | Call::Teach(_) => json!({}),
+            | Call::Teach(_)
+            | Call::Sense(_) => json!({}),
         };
         Ok(value)
     }
