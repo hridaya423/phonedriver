@@ -8188,6 +8188,6 @@ Found and fixed, each with a test red first:
 - A session was idle from when its last call began: a 35 s `wait` lost the device the moment it ended (D693).
 - With a `--secret` registered, an opened address holding it stood whole in `runner/<udid>.log` and the result bundle (D694, a lead from the beam agent). `--test all e2e_ios::a_secret_in_an_opened_address_is_never_written_down` red then green on pd-v3-demo; on pd-mb-1 no file under the home and no unified-log line held it.
 - `open example.com` answered `connection error` with a hint to run `doctor` (D669).
-- A second `beam url` right after the first failed, 3 rounds of 3 on iOS 27.0: Safari dropped the one tap on its bar (D712, amended).
+- A second `beam url` right after the first failed, 3 rounds of 3 on iOS 27.0: Safari dropped the one tap on its bar (D712, amended). With the fix 9 of 9 back to back, 3 of 3 of a scrolled article and 10 of 10 in a row.
 
 Checked on iOS 27.0 and found as documented: tap, type, `type --secret`, `press backspace`, the five bad addresses, `snapshot --layout` on the testbed's planted bugs (every one named, `frozen` after `Update total`), the changed-window refusal (a system dialog raced against the check, delays 0.35, 0.5 and 0.7 s), six built-in recipes and their refusals, beam `url` both ways, `clipboard` both ways, `screenshot` to the emulator, the screenshot, same-device and secret refusals, no typed secret in the system log and XCTest's log setting back after `daemon stop`.

@@ -7930,7 +7930,7 @@ The same emulator freshly restarted read far fewer: three runs of the 25-frame s
 
 **Limits.** Safari shows the search words of a search results page in place of its address: refused, since they are not one. A page with no bar (a full-screen video, a start page) is refused after 4 s.
 
-**Amended 2026-12-02** (iOS 27.0 Simulator). A second `beam url` run as the first ended answered `took the tap on its address bar and did not open it in 4 s`, 3 rounds of 3, and the third worked: the tap sent within about half a second of the field closing was dropped (paused 0 s: failed; 0.3, 0.6, 1 and 1.5 s plus a read: opened). A bar that stands still a second after a tap is tapped again. `--test all beam::a_tap_on_the_bar_that_safari_drops_is_sent_again`, red then green.
+**Amended 2026-12-02** (iOS 27.0 Simulator). A second `beam url` run as the first ended answered `took the tap on its address bar and did not open it in 4 s`, 3 rounds of 3, and the third worked: the tap sent within about half a second of the field closing was dropped (paused 0 s: failed; 0.3, 0.6, 1 and 1.5 s plus a read: opened). A bar that stands still a second after a tap is tapped again. `--test all beam::a_tap_on_the_bar_that_safari_drops_is_sent_again`, red then green. Live with the fix: 3 rounds of 3 beams back to back, 3 of a scrolled article and 10 in a row (1.7 to 3.2 s each), all opened on the emulator.
 
 ## D713. Safari's field is closed after the other device took the link, and Close is sent again if the field stayed (2026-12-02)
 
