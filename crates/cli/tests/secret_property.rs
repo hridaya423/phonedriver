@@ -663,6 +663,7 @@ async fn session(
                 .await;
                 for (method, params) in [
                     ("logs", json!({"net": true})),
+                    ("logs", json!({"net": true, "paths": true})),
                     (
                         "wait",
                         json!({"condition": {"request": "api"}, "timeout_ms": 100}),

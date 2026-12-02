@@ -358,18 +358,24 @@ impl Actor {
                 reason: "this device's requests cannot be seen; on Android, those of a page in Chrome or in a debug build's web view can, and on the iOS Simulator those of an app launched with `net`",
             })?;
             let now = Instant::now();
+            let hidden = !p.paths && self.paths_hidden(s);
+            let instead = hidden.then_some(PATH_LEFT_OUT);
             let lines: Vec<String> = log
                 .since(s.opened.unwrap_or(now))
                 .iter()
                 .filter(|r| !p.failed || r.failed())
-                .filter_map(|r| r.line(now))
+                .filter_map(|r| r.line_as(instead, now))
                 .collect();
             let keep = match p.head.unwrap_or(shell::DEFAULT_HEAD) {
                 0 => lines.len(),
                 n => n.min(lines.len()),
             };
             let omitted = lines.len() - keep;
-            return Ok(json!({"requests": lines[omitted..], "omitted": omitted}));
+            let mut reply = json!({"requests": lines[omitted..], "omitted": omitted});
+            if hidden && !lines.is_empty() {
+                reply["paths_left_out"] = json!(true);
+            }
+            return Ok(reply);
         }
         let app = match p.app {
             Some(name) => self.find_app(&device.apps().await?, &name)?.id.clone(),
@@ -1440,7 +1446,16 @@ impl Actor {
             cut: tree.cut,
             unread: tree.unread,
         };
-        Rendered::build(nodes, &refs, header)
+        let built = Rendered::build(nodes, &refs, header);
+        if built
+            .elements
+            .iter()
+            .any(|e| secret_field::kind(e).is_some())
+        {
+            *self.secret_seen.lock().unwrap_or_else(|e| e.into_inner()) =
+                Some(tokio::time::Instant::now());
+        }
+        built
     }
 }
 

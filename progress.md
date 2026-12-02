@@ -8345,3 +8345,11 @@ Seen, not fixed:
 - `… · another app (unknown) is over the screen` after tapping `Clear all notifications`, on the `press home` after it, and once on a `launch --restart`, on guests at load 5 to 12; 0 of 23 on a rested guest, so the window behind it was not captured.
 - `secure content hidden` on a screen with no secure window: 1 of 30 replies at load 6.5 to 12 (the video frame black, the tree new).
 - On emulator-5554 SystemUI stopped answering and was restarted by Android mid-session (guest 52 % iowait); the calls in that window said `The device is locked`, and a first `launch` waited 11 s for a screen.
+
+## 2026-12-02: `hunt-android` round 3, fix 5: request paths after a password field (D775)
+
+- **Reproduced** (win-pc, red): `--test all requests::` with the new test and the changed secret-URL test: `left: ["POST /api/cart 401 in 80 ms"]` where `(path left out)` was wanted; 17 passed, 2 failed.
+- **Changed**: `Actor::secret_seen` is set in `rendered` when a screen holds a password, code or card-code field; `paths_hidden(session)` makes `logs --net`, action `net` lines, `wait request:` and `assert net` show the method, status and time only; `logs --net --paths` (MCP `paths`) prints paths. `Request::line_as` in core.
+- **Evidence** (win-pc): `cargo test --locked --no-fail-fast -p phonedriver -p phonedriver-core` 406, 1454 (69 ignored), 437, 7 passed, 0 failed; after the last wording change, the same filtered to `requests secret mcp lean`: 35, 185 (3 ignored), 13 passed; `clippy -p phonedriver -p phonedriver-core --all-targets -- -D warnings` clean. Break: the mask skipping `requests` fails the secrets property (`step 1 (requests): the reply holds the secret`).
+- **Not done**: no device run; the lines are formed in the daemon from the same log on every platform.
+

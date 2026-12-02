@@ -47,6 +47,7 @@ use super::session::{Resolved, Session};
 use super::shell;
 use super::verify::{Expect, Verdict, Verify};
 use super::{collect, guard, secret_field};
+use crate::ghost::{HIDDEN, PATH_LEFT_OUT, PATHS_NOTE};
 use crate::wire::{
     ActParams, Action, ActionResult, Animating, AppParams, Approval, Approved, BatchParams,
     BatchResult, BuildParams, CheckParams, ClipboardParams, Crashed, FindParams, JournalParams,
@@ -436,6 +437,7 @@ pub fn spawn(
         phases: Vec::new(),
         settles: Vec::new(),
         shown: Mutex::new(None),
+        secret_seen: Mutex::new(None),
         guard_view: None,
         front_seen: Mutex::new(None),
         aimed: None,
@@ -711,6 +713,8 @@ struct Actor {
     settles: Settles,
     /// The tree the agent was last shown, to tell whether an action changed anything before a frame says so.
     shown: Mutex<Option<RawTree>>,
+    /// When a password, code or card-code field was last on a screen that was read.
+    secret_seen: Mutex<Option<Instant>>,
     names: Arc<Mutex<HashMap<String, String>>>,
     recording: Option<Taping>,
     ended_by_release: Option<Value>,
@@ -1477,16 +1481,31 @@ impl Actor {
 
     /// `reply` with a `net` line for each request since `began` that explains the outcome, or for each one with
     /// `all` (decision D214).
-    async fn with_requests(&self, mut reply: Value, began: Instant, all: bool) -> Value {
+    async fn with_requests(
+        &self,
+        s: &Session,
+        mut reply: Value,
+        began: Instant,
+        all: bool,
+    ) -> Value {
         let Some(log) = self.device().ok().and_then(|d| d.requests()) else {
             return reply;
         };
         log.settled(began).await;
-        let lines = requests::lines(&log.since(began), all, Instant::now());
+        let instead = self.paths_hidden(s).then_some(PATH_LEFT_OUT);
+        let mut lines = requests::lines(&log.since(began), all, instead, Instant::now());
         if !lines.is_empty() {
+            lines.extend(instead.map(|_| PATHS_NOTE.to_string()));
             reply["net"] = json!(lines);
         }
         reply
+    }
+
+    /// Whether a password, code or card-code field was on screen in this session: what a person types there is never
+    /// read, so it cannot be masked in a request's path (decisions D651, D775).
+    fn paths_hidden(&self, s: &Session) -> bool {
+        let seen = *self.secret_seen.lock().unwrap_or_else(|e| e.into_inner());
+        seen.is_some_and(|at| s.opened.is_none_or(|opened| at >= opened))
     }
 
     async fn dispatch(&mut self, s: &mut Session, call: Call) -> Result<Value, Error> {
@@ -1518,7 +1537,7 @@ impl Actor {
                     Err(e) => return Err(self.with_screen(s, e).await),
                 };
                 done.observation.empty = nothing_to_act_on(s);
-                let mut reply = self.with_requests(to_value(done), began, all).await;
+                let mut reply = self.with_requests(s, to_value(done), began, all).await;
                 if let Some(ms) = self.drawn_ms.filter(|_| asks_drawn) {
                     reply["drawn_ms"] = json!(ms);
                 }
@@ -1573,7 +1592,7 @@ impl Actor {
                 let perf = self.perf_begin(asks_perf(&p.expect), None).await?;
                 let mut done = self.batch(s, p).await?;
                 done.observation.empty = nothing_to_act_on(s);
-                let reply = self.with_requests(to_value(done), began, all).await;
+                let reply = self.with_requests(s, to_value(done), began, all).await;
                 self.perf_end(s, perf, reply).await
             }
             Call::Find(p) => {

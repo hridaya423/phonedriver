@@ -475,6 +475,7 @@ impl Actor {
             });
         };
         let since = s.acted_at.map_or_else(Instant::now, |at| self.base + at);
+        let instead = self.paths_hidden(s).then_some(HIDDEN);
         let timeout = timeout_ms.map_or(Config::action().timeout, Duration::from_millis);
         let started = Instant::now();
         let mut changes = log.watch();
@@ -486,7 +487,7 @@ impl Actor {
                 .iter()
                 .filter(|r| r.finished())
                 .filter(|r| requests::shown(&r.url, &r.page).is_some_and(|p| p.contains(text)))
-                .find_map(|r| r.line(now))
+                .find_map(|r| r.line_as(instead, now))
             {
                 return self.waited(s, line).await;
             }
@@ -497,7 +498,7 @@ impl Actor {
                 let running = seen
                     .iter()
                     .filter(|r| requests::shown(&r.url, &r.page).is_some_and(|p| p.contains(text)))
-                    .find_map(|r| r.line(now));
+                    .find_map(|r| r.line_as(instead, now));
                 let seen = match (running, seen.len()) {
                     (Some(line), _) => line,
                     (None, 0) if self.device()?.watches_launches() => "no request was seen since the last action: on an iOS Simulator and on an iPhone connected by the cable, requests are seen from an app launched with `net` (`launch <app> --net`); an iPhone does not show HTTP/3 (QUIC)".to_string(),

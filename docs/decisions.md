@@ -8197,3 +8197,13 @@ With the testbed's log as the witness: `tap "Grow"` holds 24 MB of random bytes 
 A restarted app said so on both; a baseline of an app that was not running said so on the Simulator. One `perf` tap and one `drain` window were read on the phone's no-install tier; the counts above are the runner tier's. 
 
 **Limits.** One phone, one Simulator runtime. On the Simulator an app at rest used up to 1.2 s of CPU in an 8 s window, so a smaller cost cannot be told apart there. On the phone the tap with the order took a median 4.6 to 5.5 s against 2.4 s without it: each of the two reads opens its connections anew. `ghost` on iOS and `diff-builds`' memory on a physical iPhone were not run.
+
+## D775. A request's path is left out once a password or code field was on screen (2026-12-02)
+
+**Observed.** `logs --net` printed a path that held a password a person had typed on the phone. phonedriver never reads such text (the field shows dots), so D70's mask cannot know it. D651 closed this for `ghost` only.
+
+**Choice.** From the first screen of a session with a password, code or card-code field on it, empty or not, every reply line that would show a request's path shows `(path left out)` instead of host, path and query: `logs --net`, an action's `net` lines, `wait request:`, and `assert net clean` / `net seen`. The method, status and time stay, and matching still reads the whole path. `logs --net --paths` (MCP `paths`, hidden like `net`) prints them. A list that left paths out ends with a line that says so. The orchestrator asked for `logs --net`; the other three print the same line from the same log, so leaving them would have kept the leak.
+
+**Limits.** As D651: a field seen before the session opened, or only while no screen was read (a person typing during a takeover), does not count.
+
+**Proof.** `--test all requests::once_a_password_field_was_on_screen_request_paths_are_left_out_unless_asked`, red then green.
