@@ -7197,3 +7197,10 @@ Builds: `v4/iphone5` with `v0.2.0` eccd9e24 and `v4/hunt-ios` 541e9a13 (D357 str
 - **expose** over MCP (`r9e.py`, `paths/dev.phonedriver.testbed/tap_b.steps` with `{{n}}`): `tap_b n=7` and `11` arrived, the testbed logged b7 and b11; a missing `n` said `nothing ran`; `n=999` stopped at step 3 with the screen; an unknown argument was named. 22 tools.
 - **Seen once, not reproduced**: after Maps, `launch Testbed --restart` through a fresh MCP session failed `kAXErrorServerNotFound (not readable after 15 s)` and then 5 s per call for about a minute; 3 of 3 repeats of the same sequence were fine.
 - **Testbed note**: the app's `Documents` folder was gone from its container (the log file could not be opened); a `rewind` of the earlier pass or `apps clear` removed it. Recreated by hand; not a product fault.
+
+## 2026-12-02 merge: guard D362, sheet, iphone5, hunt-ios rounds 3-6 into v0.2.0
+
+- Stacked merges 9a3c28f4 (guard D362), ca8c5acf (sheet D361/D511-D514), 47238eb0 (iphone5 D370-D379, D521), d9f987b9 (hunt-ios D516-D524). Two faults from the hand-resolved conflicts, both fixed here:
+  - aim.rs held the `front_seen` guard across the springboard crash check's `.await` (not `Send`); hunt-ios's scoped-lock fix cherry-picked as 9e7c0583.
+  - iphone5's D372 and hunt-ios's D523 both added a "may have acted" hint for a lost daemon, so a read said it too and `client::tests::a_daemon_lost_during_an_action_says_it_may_have_run_and_during_a_read_does_not` failed on both machines. Now one wording (D372's), added only for calls that are not reads.
+- `farm-test.sh a12` on win-pc and the Mac mini: every target green except that client test (win: 300 passed 1 failed, then 1175, 146, 17, 343, 7, 26, 33 passed; mini: 306/1, then 1198, 282, 6); clippy `-D warnings` clean on both; no merge markers; fmt clean. After the fix, on the mini: `cargo test -p phonedriver --lib client::` 10 passed, clippy clean. `node --test` packaging 20 of 20; plugin SKILL.md equals the root one.
