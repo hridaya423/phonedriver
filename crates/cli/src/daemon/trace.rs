@@ -52,6 +52,7 @@ impl Traces {
         session: &str,
         method: &str,
         params: &Value,
+        device: Option<&str>,
         result: &Result<Value, RpcError>,
         took: Duration,
         phases: &[(&'static str, u32)],
@@ -91,6 +92,9 @@ impl Traces {
             "params": params,
             "ok": ok, "reply": reply, "ms": took.as_millis() as u64, "settle_ms": settle_ms,
         });
+        if let Some(device) = device {
+            line["device"] = json!(device);
+        }
         if !phases.is_empty() {
             let mut summed = std::collections::BTreeMap::<&str, u64>::new();
             for (k, v) in phases {

@@ -216,7 +216,7 @@ fn same(a: Rect, b: Rect) -> bool {
 }
 
 /// Android's dialog for an app that does not answer input: "Testbed isn't responding".
-fn not_responding(tree: &RawTree) -> Option<String> {
+pub fn not_responding(tree: &RawTree) -> Option<String> {
     tree.nodes
         .iter()
         .filter_map(|n| n.label.as_deref())

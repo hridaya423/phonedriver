@@ -333,7 +333,12 @@ impl Device for Stoppable {
     }
     async fn touches(
         &self,
-    ) -> Result<tokio::sync::mpsc::UnboundedReceiver<phonedriver_core::device::Touch>> {
+    ) -> Result<
+        tokio::sync::mpsc::UnboundedReceiver<(
+            tokio::time::Instant,
+            phonedriver_core::device::Touch,
+        )>,
+    > {
         self.inner.touches().await
     }
     async fn landed(&self) -> Result<()> {
