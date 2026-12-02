@@ -58,6 +58,7 @@ pub struct AndroidDevice {
     net: devtools::Follower,
     zones: crate::zones::Zones,
     late_key: std::sync::atomic::AtomicBool,
+    placed: std::sync::atomic::AtomicBool,
 }
 
 impl AndroidDevice {
@@ -110,6 +111,7 @@ impl AndroidDevice {
             video,
             zones: crate::zones::Zones::default(),
             late_key: std::sync::atomic::AtomicBool::new(false),
+            placed: std::sync::atomic::AtomicBool::new(false),
             events,
             log,
             _launched: launched,
@@ -1158,6 +1160,18 @@ impl Device for AndroidDevice {
     async fn app_data_restore(&self, app: &AppId, from: &std::path::Path) -> Result<()> {
         package_name(app)?;
         crate::appdata::restore(&self.adb, &self.serial, &app.0, from).await
+    }
+
+    async fn sensor(&self, op: phonedriver_core::sensor::SensorOp) -> Result<()> {
+        use phonedriver_core::sensor::SensorOp;
+        match op {
+            SensorOp::Location(fix) => {
+                crate::sensor::set(&self.adb, &self.serial, &self.placed, fix).await
+            }
+            SensorOp::LocationClear => {
+                crate::sensor::clear(&self.adb, &self.serial, &self.placed).await
+            }
+        }
     }
 
     async fn shell(&self, req: &ShellRequest) -> Result<ShellReply> {

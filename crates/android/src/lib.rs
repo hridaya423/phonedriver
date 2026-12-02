@@ -16,6 +16,7 @@ mod network;
 mod notifications;
 pub mod platform_tools;
 mod react_native;
+mod sensor;
 mod settings;
 mod shelves;
 mod touches;
