@@ -1501,7 +1501,7 @@ impl Actor {
             Call::App(p) => {
                 let step = journal::call(
                     "app",
-                    json!({"action": p.action, "app": p.app, "path": p.path, "permissions": p.permissions}),
+                    json!({"action": p.action, "app": p.app, "path": p.given.as_ref().or(p.path.as_ref()), "permissions": p.permissions}),
                 );
                 let done = self.app(s, p).await?;
                 s.journal.push(step);

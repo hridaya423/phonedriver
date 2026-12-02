@@ -7248,3 +7248,39 @@ Under load (4 busy loops on the guest, `nproc` 4, guest load 9 to 12 at the end 
 **Proof.** `--test all aimed_ios::an_address_that_ends_the_app_in_front_says_so_as_a_tap_does`, red then green. Live after: the reply ends `crashed: dev.phonedriver.testbed stopped during this action`, `bug` waits for macOS's report and marks the step, and a replay of its steps prints `· crashed:` on that line.
 
 **Limits.** An address that starts an app which was not in front, and crashes it, is not read: which app took the address is not known on a Simulator.
+
+## D655. A path in a call is the caller's, resolved before it is sent (2026-12-02)
+
+**Found.** `apps install <relative path>` sent the path as written, and the daemon, which keeps the working directory of whichever command first started it, opened it there. Every other file a command names was read or written by the command line itself (`replay`, `save`, `camera show`, `location walk`, `listen -o`, `env --from` and `--save`, `why` and `bug`, `heatmap`, `compare`, `matrix`, `store-shots`, `screenshot -o`, `teach`, `ios setup --ddi`), made absolute before it was sent (`record start -o`, `bisect`, `dev`, `snapshot --source`'s folder), or names a file inside a folder that has to be absolute (`files`). `storage`, `drain`, `routes` and `perf` take no host path. `up --config` sent the path as written only to be shown by `status`.
+
+**Choice.** The command line and the MCP server send an install's `path` absolute, resolved against their own folder, and `given` with the path as written; the journal keeps `given`, so a saved run stays free of this machine's folders and a replay resolves it against the folder it runs in. `up` sends the config file's full path.
+
+**Rejected.** Sending only the absolute path: `save` would write the person's home folder into a file meant to be committed. Resolving a step's path against the steps file's folder: what replayed before did so only when the daemon happened to start there, and CI runs from the checkout's root.
+
+**Limits.** A client that speaks the daemon's protocol itself and sends a relative path is still read from the daemon's folder.
+
+## D656. An answered barrier that is late is a slow encoder, not a lost device (2026-12-02, amends D74)
+
+**Problem.** The replay action's Android job on `main` stopped with `device android:emulator-5554 disconnected` (the run on 0a1f775c: `record start` answered, and the `launch` after it failed 2.5 s later, 0.3 s of it spent in the device). Two runs of other commits lost a recording the same way and then missed a first video frame.
+
+**Found.** `caught_up` gave the agent 1.5 s to answer a `video_barrier`, and the barrier 1.5 s plus the agent's `wait_ms` to come back through the stream, and called anything later `DeviceGone`. The daemon then dropped the connection, which kills its own agent and ends a recording, and reconnected. On a fresh API 35 `swiftshader_indirect` guest, `record start` answered `disconnected` after 8.4 s; the guest's log shows the agent restarting the small stream after the error, so it was alive, and dying 0.7 s later, with no crash and no kill by the system. On a loaded API 37 emulator with the barrier's times logged, the agent answered all 78 barriers within 323 ms; 14 came back later than the old allowance (1 of 41 right after a boot, 13 of 37 later), the worst 13.1 s past `wait_ms`, and all 78 came.
+
+**Choice.** The agent keeps 1.5 s to answer: one that is gone does not. Once it has answered, the barrier is waited for 30 s longer than `wait_ms`, the margin a control request already has. The replay action keeps `adb devices -l` and the end of the adb server's log beside a run that stops on Linux.
+
+**Rejected.** Lengthening the answer's limit too: a killed agent with sockets still open (D74's reason for the barrier) is found by its silence, and no answer later than 323 ms was seen. Running the failed step again after the reconnect: the reconnect is what lost the recording, and a tap sent twice is another bug. Recording at the capped size on a software encoder: it changes what every emulator recording looks like, to avoid a verdict that was wrong.
+
+**Evidence.** Red then green: `device::barrier_tests::a_barrier_later_than_the_agent_guessed_is_waited_for_once_the_agent_has_answered`; `an_agent_that_answers_but_whose_stream_delivers_nothing_is_gone` and `an_agent_that_never_answers_is_gone_not_a_source_of_the_last_frame` still hold. Live, emulator-5558 with 6 busy loops in the guest, the testbed's two saved runs each inside a recording, old and new build in turn: the old build lost the recording 7 times and refused `record start` once in 8 runs; the new one 8 of 8 whole, no failed call.
+
+**Limits.** A video stream that stops while its agent still answers is now found after 30 s plus `wait_ms`, not 1.5 s. The CI run on 4587cfea failed differently, `adb refused host:transport:emulator-5554: device offline` while recording: adb itself had dropped the emulator, which this does not touch; its cause is not established, and nothing from the run said why, which is what the action now keeps. The workflow was not run on GitHub: nothing was pushed. The CI trace does not say which of the two waits ran out in the run on 0a1f775c.
+
+## D657. An iPad Simulator's home indicator is a bar too (2026-12-02, amends D283 and D392)
+
+**Found.** D392 refused nothing on an iPad that it should not have: its Evidence never ran one, and the claim that an iPad Simulator names no top bar was wrong, since D283 had found the iPad's status bar by hit test and `pixels` without `--region` kept and matched a baseline at once (iPad Pro 11-inch (M5), iOS 26.5, 834 x 1210). What did fail was the bottom: the home indicator, 270 x 5 points at y 1197 to 1202, is drawn for about a second after a launch and then faded. A baseline kept right after `simctl launch` and checked 4 s later failed 18 of 20, and 10 of 10 on a second run of the same build, each at `280,1192 (280x16)`.
+
+**Choice.** The bottom 20 points of a Simulator iPad whose device type says it has no Home button are one of its bars, as the bottom 34 are on such an iPhone (D277). `pixels` ends its default region there, and a change drawn wholly inside is not a tap's answer.
+
+**Rejected.** Excluding the strip in `pixels` alone: the same fading line would still count as what a tap changed, which is why the iPhone's strip is a bar. Waiting the indicator out before a baseline: it comes back with every launch.
+
+**Evidence.** Red then green: `device::tests::system_bars::an_ipad_with_no_home_button_has_its_indicator_s_strip`; `-p phonedriver-ios` 317 and 6 passed. Live, the same 20 rounds: 20 of 20 passed. Saved runs with no `--region`: a restart and the assertion 10 of 10, a restart, a tap and the assertion 10 of 10, mini load 17 to 81. Dark appearance, a changed label and another tab each exit 6; two taps in the tab bar and back matches the baseline.
+
+**Limits.** An iPad Simulator held sideways still names no bar and needs `--region`; it was not rotated here. Physical iPhones and iPads report no bars (D277) and need `--region`. Measured on one iPad model and iOS 26.5. What an app draws in the bottom 20 points of an iPad is not compared unless `--region` takes it in.

@@ -2388,6 +2388,7 @@ async fn execute_verb(
                 ));
             }
             let mut run = Replay::read(&steps_file(&file), from, vars)?;
+            run.folder = g.folder.clone();
             run.people = people;
             run.screens = screens;
             run.any_build = any_build;
@@ -2771,6 +2772,7 @@ async fn execute_verb(
             } else {
                 json!({"action": action, "app": target, "permissions": permissions})
             };
+            let p = from_here(p, g.folder.as_deref())?;
             let r = client.call("app", with(p)).await?;
             if g.json {
                 return Ok(r.to_string());
@@ -4657,6 +4659,21 @@ fn own_params(params: &Value) -> Value {
     params
 }
 
+/// An `app` call as the daemon takes it. The daemon runs in a folder of its own, so an install's `path` goes absolute,
+/// against `folder` (the MCP server's) or the working directory, and `given` keeps it as written for the saved step.
+fn from_here(mut params: Value, folder: Option<&std::path::Path>) -> Result<Value, Failure> {
+    if params["action"] == "install"
+        && let Some(given) = params["path"].as_str().map(str::to_string)
+    {
+        let path = folder.map_or_else(|| PathBuf::from(&given), |f| f.join(&given));
+        let path = std::path::absolute(path)
+            .map_err(|e| Failure::Local(format!("cannot resolve {given}: {e}")))?;
+        params["path"] = json!(path);
+        params["given"] = json!(given);
+    }
+    Ok(params)
+}
+
 fn secret_hint(why: &NoSecret, n: usize, total: usize) -> String {
     let first = match why {
         NoSecret::NoVariable => format!(
@@ -4993,6 +5010,8 @@ pub(crate) struct Replay {
     pub shots: Option<crate::storeshots::Sink>,
     /// Interruptions between the steps, for `--chaos`.
     pub chaos: Option<crate::chaos::Chaos>,
+    /// Where a step's install path is looked for: the MCP server's folder, else the working directory.
+    pub folder: Option<PathBuf>,
 }
 
 /// ` · crashed: <what>` for a replayed step after which the app stopped, so a replay of a bug report shows the bug.
@@ -5069,6 +5088,7 @@ impl Replay {
             probe: None,
             shots: None,
             chaos: None,
+            folder: None,
         })
     }
 
@@ -5546,10 +5566,16 @@ impl Replay {
                 (
                     None,
                     Some(
-                        method @ ("wait" | "check" | "shell" | "setting" | "app" | "location"
-                        | "network" | "posture"),
+                        method @ ("wait" | "check" | "shell" | "setting" | "location" | "network"
+                        | "posture"),
                     ),
                 ) => client.call(method, with(own_params(&step["params"]))).await,
+                (None, Some("app")) => {
+                    match from_here(own_params(&step["params"]), self.folder.as_deref()) {
+                        Ok(params) => client.call("app", with(params)).await,
+                        Err(e) => Err(e),
+                    }
+                }
                 (None, Some("camera")) => {
                     let mut params = own_params(&step["params"]);
                     let from = params
