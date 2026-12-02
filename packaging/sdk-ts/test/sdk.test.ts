@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { PhonedriverError, ServerError, NotBuilt, connect, withPhone, ERROR_CLASSES, type Phone } from "../src/index.js";
+import { PhonedriverError, ServerError, AssertFailed, connect, withPhone, ERROR_CLASSES, type Phone } from "../src/index.js";
 
 const fake = fileURLToPath(new URL("../../test/fake-phonedriver.mjs", import.meta.url));
 const errors: Array<{ code: number | null; name: string }> = JSON.parse(readFileSync(fileURLToPath(new URL("../../../sdk/errors.json", import.meta.url)), "utf8")).errors;
@@ -73,8 +73,31 @@ describe("the verbs", () => {
     assert.equal(shot.text, "360x800 at scale 1");
   });
 
-  test("assert methods wait for the server's assert command", async () => {
-    await assert.rejects(phone.assertText("Order placed"), NotBuilt);
+  const asserts: Array<[() => Promise<{ text: string }>, Record<string, unknown>]> = [
+    [() => phone.assertText("Order placed", { timeoutMs: 0 }), { that: "text", text: "Order placed", timeout_ms: 0 }],
+    [() => phone.assertNoText("Error"), { that: "no-text", text: "Error" }],
+    [() => phone.assertValue("Total", "€24.99", { timeoutMs: 100 }), { that: "value", target: "Total", equals: "€24.99", timeout_ms: 100 }],
+    [() => phone.assertScreen("Cart"), { that: "screen", text: "Cart" }],
+    [() => phone.assertPixels("home.png", { region: "0,40,80,80", tolerance: 1.5, update: true }), { that: "pixels", baseline: "home.png", region: "0,40,80,80", tolerance: 1.5, update: true }],
+    [() => phone.assertAudit(), { that: "audit" }],
+    [() => phone.assertNetClean(), { that: "net-clean" }],
+    [() => phone.assertNetSeen("/api/cart", { timeoutMs: 1000 }), { that: "net-seen", text: "/api/cart", timeout_ms: 1000 }],
+  ];
+  for (const [run, step] of asserts) {
+    test(`assert ${step.that} is one batch step with its own time limit`, async () => {
+      assert.match((await run()).text, new RegExp(`asserted ${step.that}`));
+      assert.deepEqual(sent().at(-1), { name: "batch", arguments: { steps: [{ tool: "assert", ...step }], device: "android:emulator-5554" } });
+    });
+  }
+
+  test("an assert that does not hold rejects with AssertFailed and what it saw", async () => {
+    await assert.rejects(phone.assertText("Receipt"), (e: unknown) => {
+      assert.ok(e instanceof AssertFailed);
+      assert.deepEqual([e.kind, e.code], ["assert_failed", -32032]);
+      const { kind, expected, actual, waited_ms } = e.data;
+      assert.deepEqual({ kind, expected, actual, waited_ms }, { kind: "text", expected: '"Receipt" on the screen', actual: '"Cart"', waited_ms: 5000 });
+      return true;
+    });
   });
 
   test("calls made together run one at a time, in order", async () => {

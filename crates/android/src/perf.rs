@@ -12,7 +12,7 @@ pub fn command(package: &str, reset: bool) -> String {
     if reset {
         format!("{memory}; echo '{MARK}'; dumpsys gfxinfo {package} reset")
     } else {
-        format!("dumpsys gfxinfo {package}; echo '{MARK}'; {memory}")
+        format!("dumpsys gfxinfo {package} framestats; echo '{MARK}'; {memory}")
     }
 }
 
@@ -32,7 +32,32 @@ pub fn parse(output: &str, reset: bool, emulator: bool) -> Reading {
         slow_ui,
         memory_kb: memory(mem),
         emulator,
+        stall_ms: stall(gfx),
     }
+}
+
+/// The longest a frame waited after it was due for the UI thread to begin it, from the frame lists `framestats`
+/// prints. A frame the platform flags, such as a window's first layout, is not counted, as its documentation says.
+fn stall(gfx: &str) -> Option<u32> {
+    let mut columns: Option<(usize, usize)> = None;
+    let mut worst: Option<u64> = None;
+    for line in gfx.lines() {
+        let fields: Vec<&str> = line.trim().trim_end_matches(',').split(',').collect();
+        if fields[0] == "Flags" {
+            let at = |name| fields.iter().position(|f| *f == name);
+            columns = at("IntendedVsync").zip(at("HandleInputStart"));
+        } else if fields[0] == "---PROFILEDATA---" {
+            columns = None;
+        } else if let Some((due, began)) = columns
+            && fields[0] == "0"
+        {
+            let ns = |i: usize| fields.get(i)?.parse::<u64>().ok();
+            if let (Some(due), Some(began)) = (ns(due), ns(began)) {
+                worst = worst.max(Some(began.saturating_sub(due)));
+            }
+        }
+    }
+    worst.map(|ns| u32::try_from((ns + 500_000) / 1_000_000).unwrap_or(u32::MAX))
 }
 
 fn number(line: &str, label: &str) -> Option<u32> {
@@ -127,6 +152,31 @@ GPU HISTOGRAM: 5ms=3 6ms=7 150ms=2
         let r = parse(&out, true, false);
         assert_eq!(r.memory_kb, Some(134_144));
         assert!(!r.emulator);
+    }
+
+    const FRAMES: &str = "---PROFILEDATA---
+Flags,FrameTimelineVsyncId,IntendedVsync,Vsync,InputEventId,HandleInputStart,FrameCompleted,
+0,226746,4775000000000,4775000000000,-194766725,4775002000000,4775048000000,
+1,226760,4775016000000,4775016000000,0,4775916000000,4775950000000,
+---PROFILEDATA---
+
+Window: dev.phonedriver.testbed/dialog
+---PROFILEDATA---
+Flags,FrameTimelineVsyncId,IntendedVsync,Vsync,InputEventId,HandleInputStart,FrameCompleted,
+0,226767,4775017000000,4775167000000,0,4775166500000,4775188000000,
+0,226796,4775183000000,4775183000000,0,4775188000000,4775258000000,
+---PROFILEDATA---
+";
+
+    #[test]
+    fn the_longest_wait_of_a_due_frame_for_the_ui_thread_comes_from_the_frame_list() {
+        assert!(command("a.b", false).contains("dumpsys gfxinfo a.b framestats;"));
+        let out = format!("{GFX}{FRAMES}{MARK}\n{MEM}");
+        let r = parse(&out, false, true);
+        assert_eq!(r.stall_ms, Some(150), "a flagged frame does not count");
+        assert_eq!((r.frames, r.worst_ms), (31, 81));
+        let none = format!("{GFX}{MARK}\n{MEM}");
+        assert_eq!(parse(&none, false, true).stall_ms, None);
     }
 
     #[test]

@@ -420,6 +420,7 @@ impl Run {
             heal: false,
             write: false,
             people: Vec::new(),
+            profiles: Vec::new(),
             env: None,
             no_env: true,
             chaos: None,

@@ -38,14 +38,3 @@ class ServerError(PhonedriverError):
 
     def __init__(self, reason: str) -> None:
         super().__init__("server", reason)
-
-
-class NotBuilt(PhonedriverError):
-    """A method that waits for a server feature that is not built yet."""
-
-    def __init__(self, what: str) -> None:
-        super().__init__(
-            "not_built",
-            f"{what} is not built yet",
-            hint="It arrives with the `assert` command; use `check` for now.",
-        )

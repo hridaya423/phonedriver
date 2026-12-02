@@ -1,4 +1,3 @@
-import { NotBuilt } from "./errors.js";
 import { OPTION_WIRE, SPECS, Verbs, type SetFields } from "./generated.js";
 import { Reply, Screenshot, readingOf } from "./results.js";
 import { Transport, type TransportOptions } from "./transport.js";
@@ -6,11 +5,6 @@ import { Transport, type TransportOptions } from "./transport.js";
 export interface ConnectOptions extends TransportOptions {
   /** The device every call runs on, as `phonedriver devices` names it. Default: the only one, or PHONEDRIVER_DEVICE. */
   device?: string;
-}
-
-export interface AssertOptions {
-  /** How long to retry until it holds, in milliseconds. */
-  timeoutMs?: number;
 }
 
 /** A device, driven by one `phonedriver mcp` session. Its lease ends when `close()` runs or the process dies. */
@@ -42,8 +36,8 @@ export class Phone extends Verbs {
     for (const [k, v] of Object.entries(options)) put(args, OPTION_WIRE[k] ?? k, v);
     let reply: Reply;
     if (spec.step) {
-      const { timeout_ms, autonomous, expect, keep, ...step } = args;
-      reply = await this.call(spec.tool, { steps: [{ tool: spec.step, ...step }], ...pick({ timeout_ms, autonomous, expect, keep }) });
+      const { autonomous, expect, keep, ...step } = args;
+      reply = await this.call(spec.tool, { steps: [{ tool: spec.step, ...step }], ...pick({ autonomous, expect, keep }) });
     } else {
       reply = await this.call(spec.tool, args);
     }
@@ -59,38 +53,6 @@ export class Phone extends Verbs {
     }
   }
 
-  assertText(_text: string, _options: AssertOptions = {}): Promise<void> {
-    return notBuilt("assertText");
-  }
-
-  assertNoText(_text: string, _options: AssertOptions = {}): Promise<void> {
-    return notBuilt("assertNoText");
-  }
-
-  assertValue(_label: string, _expected: string, _options: AssertOptions = {}): Promise<void> {
-    return notBuilt("assertValue");
-  }
-
-  assertScreen(_landmark: string, _options: AssertOptions = {}): Promise<void> {
-    return notBuilt("assertScreen");
-  }
-
-  assertPixels(_baseline: string, _options: AssertOptions & { region?: string; tolerance?: string; update?: boolean } = {}): Promise<void> {
-    return notBuilt("assertPixels");
-  }
-
-  assertAudit(): Promise<void> {
-    return notBuilt("assertAudit");
-  }
-
-  assertNetClean(): Promise<void> {
-    return notBuilt("assertNetClean");
-  }
-
-  assertNetSeen(_request: string, _options: AssertOptions = {}): Promise<void> {
-    return notBuilt("assertNetSeen");
-  }
-
   /** End the session: its lease on the device goes with it. */
   async close(): Promise<void> {
     try {
@@ -104,10 +66,6 @@ export class Phone extends Verbs {
 
 function pick(o: Record<string, unknown>): Record<string, unknown> {
   return Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined));
-}
-
-function notBuilt(what: string): Promise<never> {
-  return Promise.reject(new NotBuilt(what));
 }
 
 function normalizeFields(fields: SetFields): Array<{ field: string; value: string; secret?: boolean }> {

@@ -12,6 +12,7 @@ pub mod daemon;
 #[cfg(windows)]
 mod detach;
 mod dev;
+pub mod diffbuilds;
 pub mod doctor;
 mod envfile;
 pub mod expose;
@@ -26,6 +27,7 @@ pub mod mcp;
 pub mod ocr;
 mod paths;
 mod private;
+mod profile;
 mod recipe;
 mod scene;
 pub mod start;

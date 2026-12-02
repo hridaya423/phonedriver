@@ -24,15 +24,16 @@ if len(sys.argv) != 2 or sys.argv[1] not in BREAKS:
     sys.exit("usage: breaks.py <" + "|".join(BREAKS) + ">")
 name = sys.argv[1]
 path, old, new = BREAKS[name]
-src = open(path).read()
+src = open(path, "rb").read()
+old, new = (t.encode().replace(b"\n", b"\r\n" if b"\r\n" in src else b"\n") for t in (old, new))
 assert src.count(old) == 1, (name, src.count(old))
 os.makedirs(OUT, exist_ok=True)
-open(path, "w").write(src.replace(old, new))
+open(path, "wb").write(src.replace(old, new))
 try:
     r = subprocess.run(["cargo", "test", "--locked", "-p", "phonedriver", "--test", "all", "secret_property::"], capture_output=True, text=True)
     out = r.stdout + r.stderr
 finally:
-    open(path, "w").write(src)
+    open(path, "wb").write(src)
 open(f"{OUT}/break-{name}.txt", "w").write(out)
 print(name, "EXIT", r.returncode)
 for line in out.splitlines():

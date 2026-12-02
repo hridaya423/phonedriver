@@ -7,7 +7,7 @@ use async_trait::async_trait;
 use tokio::sync::{broadcast, watch};
 
 use crate::device::{
-    App, AppId, AppOp, Button, Capabilities, ClipboardOp, Device, DeviceEvent, DeviceInfo,
+    App, AppExit, AppId, AppOp, Button, Capabilities, ClipboardOp, Device, DeviceEvent, DeviceInfo,
     FrameRef, Gesture, Image, Key, LogReply, LogRequest, Quality, Recorded, Result, ScreenState,
     ShellReply, ShellRequest, Shortcut, TextInput, Touch, Url, WebPage,
 };
@@ -23,6 +23,8 @@ use crate::settings::{SettingOp, SettingReply, SettingsIndex};
 /// One input the fake received, in order.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Call {
+    ProfileNew(Vec<AppId>),
+    ProfileRemove,
     Gesture(Gesture),
     Key(Key),
     Button(Button),
@@ -143,6 +145,9 @@ pub struct FakeDevice {
     storage: Option<Mutex<crate::storage::Snapshot>>,
     drain: Option<Mutex<std::collections::VecDeque<crate::drain::Reading>>>,
     routes: Option<crate::routes::Routes>,
+    profiles: bool,
+    profile: Mutex<Option<crate::device::Profile>>,
+    profile_takes: Mutex<std::time::Duration>,
     on_open: Mutex<Option<OpenHook>>,
     unopenable: Mutex<Option<String>>,
     log_windows: Mutex<Vec<std::time::Duration>>,
@@ -172,6 +177,7 @@ pub struct FakeDevice {
     files: Mutex<std::collections::BTreeMap<String, Vec<u8>>>,
     file_times: Mutex<std::collections::BTreeMap<String, u64>>,
     logs: Mutex<Option<LogReply>>,
+    exit: Mutex<Option<AppExit>>,
     log_lines: Mutex<Option<Vec<String>>>,
     log_wait_takes: Mutex<Duration>,
     launch_lasts: Mutex<Duration>,
@@ -276,6 +282,9 @@ impl FakeDevice {
             storage: None,
             drain: None,
             routes: None,
+            profiles: false,
+            profile: Mutex::new(None),
+            profile_takes: Mutex::default(),
             on_open: Mutex::new(None),
             unopenable: Mutex::new(None),
             log_windows: Mutex::default(),
@@ -305,6 +314,7 @@ impl FakeDevice {
             files: Mutex::default(),
             file_times: Mutex::default(),
             logs: Mutex::new(None),
+            exit: Mutex::new(None),
             log_lines: Mutex::new(None),
             log_wait_takes: Mutex::new(Duration::ZERO),
             launch_lasts: Mutex::new(Duration::ZERO),
@@ -457,6 +467,17 @@ impl FakeDevice {
     pub fn on_hidden_display(mut self, id: u32) -> FakeDevice {
         self.hidden = Some(id);
         self
+    }
+
+    /// The same device able to make a user profile, as an Android emulator is.
+    pub fn with_profiles(mut self) -> FakeDevice {
+        self.profiles = true;
+        self
+    }
+
+    /// How long making a profile takes, as on an emulator that is busy.
+    pub fn set_profile_new_takes(&self, takes: std::time::Duration) {
+        *lock(&self.profile_takes) = takes;
     }
 
     /// The same device with an H.264 stream a test feeds with `send_video`.
@@ -710,6 +731,11 @@ impl FakeDevice {
     /// What `logs()` answers from now on; without it the device has no logs.
     pub fn answer_logs(&self, reply: LogReply) {
         *lock(&self.logs) = Some(reply);
+    }
+
+    /// What `app_exit()` answers from now on; without it the device's log does not say.
+    pub fn answer_exit(&self, exit: AppExit) {
+        *lock(&self.exit) = Some(exit);
     }
 
     /// The lines a `log_wait` finds arriving; without them the device cannot follow its log.
@@ -1018,6 +1044,39 @@ impl Device for FakeDevice {
 
     fn hidden_display(&self) -> Option<u32> {
         self.hidden
+    }
+
+    fn profile(&self) -> Option<crate::device::Profile> {
+        lock(&self.profile).clone()
+    }
+
+    async fn profile_new(&self, apps: &[AppId]) -> Result<(crate::device::Profile, bool)> {
+        if !self.profiles {
+            return Err(Error::Unsupported {
+                op: Op::App,
+                reason: "only an Android device has user profiles",
+            });
+        }
+        self.record(Call::ProfileNew(apps.to_vec()))?;
+        let takes = *lock(&self.profile_takes);
+        tokio::time::sleep(takes).await;
+        let mut held = lock(&self.profile);
+        let made = held.is_none();
+        let profile = held
+            .get_or_insert_with(|| crate::device::Profile {
+                user: 10,
+                name: "phonedriver-fake".into(),
+            })
+            .clone();
+        Ok((profile, made))
+    }
+
+    async fn profile_remove(&self) -> Result<Option<crate::device::Profile>> {
+        let had = lock(&self.profile).take();
+        if had.is_some() {
+            self.record(Call::ProfileRemove)?;
+        }
+        Ok(had)
     }
 
     fn current_screen(&self) -> Option<Size> {
@@ -1591,6 +1650,13 @@ impl Device for FakeDevice {
             reply.crash = None;
         }
         Ok(reply)
+    }
+
+    async fn app_exit(&self, _app: &AppId, _since: Duration) -> Result<AppExit> {
+        lock(&self.exit).clone().ok_or(Error::Unsupported {
+            op: Op::Logs,
+            reason: "this fake's log does not say how an app ended",
+        })
     }
 
     async fn log_wait(&self, req: &LogWait) -> Result<LogWaited> {

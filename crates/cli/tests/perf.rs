@@ -73,6 +73,7 @@ fn reading(frames: u32, janky: u32, worst_ms: u32, memory_mb: u64) -> Reading {
         memory_kb: Some(memory_mb * 1024),
         slow_ui: janky,
         emulator: true,
+        stall_ms: None,
     }
 }
 

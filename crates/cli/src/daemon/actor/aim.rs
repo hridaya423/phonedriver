@@ -20,6 +20,27 @@ pub(super) struct Seen {
     at: Duration,
 }
 
+/// How long the Simulator's log is waited for. `log show` over the last seconds took 0.9 to 1.7 s on the Mac mini.
+const EXIT_LIMIT: Duration = Duration::from_secs(8);
+/// How far back the log is read for the app a touch was about to land on: it was in front moments ago.
+const EXIT_BEFORE_A_TOUCH: Duration = Duration::from_secs(10);
+
+/// What the device's log says became of `app` in the last `since`; `None` when it does not say.
+pub(super) async fn exit_of(device: &dyn Device, app: &str, since: Duration) -> Option<AppExit> {
+    let app = AppId(app.to_string());
+    tokio::time::timeout(EXIT_LIMIT, device.app_exit(&app, since))
+        .await
+        .ok()?
+        .ok()
+}
+
+/// A crash known only by the signal the log names.
+pub(super) fn only_the_signal(signal: &str) -> String {
+    format!(
+        "exited on {signal} (from the Simulator's log; macOS's report with the function is not written yet)"
+    )
+}
+
 impl Actor {
     /// Takes in what the device has reported since the last look. A window change is counted for `still_aimed`.
     /// True when the device is gone.
@@ -309,6 +330,13 @@ impl Actor {
             }
             if let Some(crash) = device.logs(&asked).await.ok()?.crash {
                 return Some(crash);
+            }
+            if look == 0 {
+                match exit_of(device, app, EXIT_BEFORE_A_TOUCH).await {
+                    Some(AppExit::Crashed(signal)) => return Some(only_the_signal(&signal)),
+                    Some(AppExit::Alive | AppExit::Stopped | AppExit::Ended) => return None,
+                    None => {}
+                }
             }
         }
         None

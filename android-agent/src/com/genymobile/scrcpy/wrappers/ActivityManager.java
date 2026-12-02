@@ -148,6 +148,15 @@ public final class ActivityManager {
         }
     }
 
+    /**
+     * Starts {@code intent} as Android user {@code userId}. Unlike {@link #startActivity(Intent, Bundle)}, which
+     * answers 0 when the call itself fails, this throws.
+     */
+    public int startActivityAsUser(Intent intent, Bundle options, int userId) throws ReflectiveOperationException {
+        return (int) getStartActivityAsUserMethod().invoke(manager, null, FakeContext.PACKAGE_NAME, intent, null,
+                null, null, 0, 0, null, options, userId);
+    }
+
     private Method getForceStopPackageMethod() throws NoSuchMethodException {
         if (forceStopPackageMethod == null) {
             forceStopPackageMethod = manager.getClass().getMethod("forceStopPackage", String.class, int.class);
