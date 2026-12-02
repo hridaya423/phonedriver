@@ -205,6 +205,8 @@ Found on the first run, 2026-11-15, and fixed in the sync commit (decision D70 h
 
 2026-12-01, `sight-rn` (D343, D344): no covered file changed. The React Native reader (`crates/android/src/react_native.rs`) reads element texts and ids from the app's fibers only to match them, prints a file, a line and a component name, and puts the Metro machine's project folder in no reply (`Sight`'s `Debug` leaves it out; `--test all sight::` and `react_native::tests` give it a made-up user name in Unix and Windows form). No new door; `secret_property` was not rerun for this change.
 
+2026-12-02, round 15 (D749): `Daemon::call` hands `journal` and `teach` steps to `secrets::left_to_a_person` before its mask, and `why` does the same to the steps it exports: a step whose parameters held a secret becomes a manual step. No new door; the manual step's words are the step's summary, or its method and masked parameters, and pass the same mask. `--test all secret_property::` passed on win-pc with it, and `--test all replay::a_step_that_carried_a_secret_outside_what_was_typed_is_left_to_a_person` holds `journal` and `why` to it. The property does not look for a manual step. With v0.2.0 merged, `breaks.py B1-replies-are-not-masked` failed three of the four `secret_property::` tests on win-pc, as it should. The sync commit is not moved.
+
 ## Not covered
 
 - Pixels: a screenshot, a recording, and the screenshot copies of `--trace-screens` show what the phone shows.
