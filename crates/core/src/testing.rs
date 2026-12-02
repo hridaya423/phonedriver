@@ -137,6 +137,7 @@ pub struct FakeDevice {
     routes: Option<crate::routes::Routes>,
     profiles: bool,
     profile: Mutex<Option<crate::device::Profile>>,
+    profile_takes: Mutex<std::time::Duration>,
     on_open: Mutex<Option<OpenHook>>,
     unopenable: Mutex<Option<String>>,
     log_windows: Mutex<Vec<std::time::Duration>>,
@@ -261,6 +262,7 @@ impl FakeDevice {
             routes: None,
             profiles: false,
             profile: Mutex::new(None),
+            profile_takes: Mutex::default(),
             on_open: Mutex::new(None),
             unopenable: Mutex::new(None),
             log_windows: Mutex::default(),
@@ -432,6 +434,11 @@ impl FakeDevice {
     pub fn with_profiles(mut self) -> FakeDevice {
         self.profiles = true;
         self
+    }
+
+    /// How long making a profile takes, as on an emulator that is busy.
+    pub fn set_profile_new_takes(&self, takes: std::time::Duration) {
+        *lock(&self.profile_takes) = takes;
     }
 
     /// The same device with an H.264 stream a test feeds with `send_video`.
@@ -975,6 +982,8 @@ impl Device for FakeDevice {
             });
         }
         self.record(Call::ProfileNew(apps.to_vec()))?;
+        let takes = *lock(&self.profile_takes);
+        tokio::time::sleep(takes).await;
         let mut held = lock(&self.profile);
         let made = held.is_none();
         let profile = held

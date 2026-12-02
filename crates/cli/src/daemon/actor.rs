@@ -328,6 +328,8 @@ pub struct Held {
     pub terminal: bool,
     pub hidden_display: Option<u32>,
     pub device: Option<Arc<dyn Device>>,
+    /// The device has a profile of this lane, or one is being made: a daemon that stops has it to remove.
+    pub profile: bool,
     /// The screen the last call left its session with, and the screen's size in points, for a page's inspector
     /// (decision D173) and for `why` (D218).
     pub seen: Option<(Arc<Rendered>, Size)>,
@@ -364,6 +366,7 @@ pub fn spawn(
         lease: None,
         live: None,
         kept: None,
+        making_profile: false,
         sessions: HashMap::new(),
         base: Instant::now(),
         recent: None,
@@ -573,6 +576,7 @@ struct Actor {
     /// The Android user of this lane as last seen: it outlives the lease and the connection, so that the user can
     /// still be removed after either is gone (decision D616).
     kept: Option<profile::Kept>,
+    making_profile: bool,
     sessions: HashMap<String, Session>,
     base: Instant,
     /// The latest input that would have delayed a settle, or the moment the device connected: quiet counts from there, so a snapshot of an already quiet screen does not wait.
@@ -881,6 +885,7 @@ impl Actor {
             terminal: self.lease.as_ref().is_some_and(|l| l.terminal),
             hidden_display: self.live.as_ref().and_then(|l| l.device.hidden_display()),
             device: self.live.as_ref().map(|l| l.device.clone()),
+            profile: self.kept.is_some() || self.making_profile,
             seen: self.seen.clone(),
         });
     }

@@ -89,9 +89,12 @@ pub(crate) fn ended(reply: &Value) -> (Vec<String>, Vec<String>) {
         .iter()
         .map(|p| {
             let device = p["device"].as_str().unwrap_or_default();
+            let who = match p["user"].as_u64() {
+                Some(user) => format!("Android user {user} of {device} is still on the device"),
+                None => format!("a profile may be left on {device}"),
+            };
             format!(
-                "Android user {} of {device} is still on the device: {}; `phonedriver profile rm --device {device}` tries again",
-                p["user"],
+                "{who}: {}; `phonedriver profile rm --device {device}` tries again",
                 p["error"].as_str().unwrap_or_default()
             )
         })

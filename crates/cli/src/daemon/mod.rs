@@ -118,7 +118,9 @@ pub use farm::routed_to_a_host;
 const IDLE_EXIT: Duration = Duration::from_secs(15 * 60);
 const NEEDS_USER: i32 = -32005;
 const SHUTDOWN_GRACE: Duration = Duration::from_millis(500);
-const PROFILE_END_LIMIT: Duration = Duration::from_secs(60);
+// Observed: `profile new` took 267 s on a loaded Windows host, and a `daemon stop` during one gave up after 60 s
+// and left its Android user on the emulator without a word.
+const PROFILE_END_LIMIT: Duration = Duration::from_secs(420);
 const TMP_MAX_AGE: Duration = Duration::from_secs(24 * 3600);
 const TRACE_MAX_AGE: Duration = Duration::from_secs(7 * 24 * 3600);
 
@@ -1743,22 +1745,32 @@ impl Daemon {
         }
     }
 
-    /// Removes every lane's profile before the daemon goes: nothing else would.
+    /// Removes every lane's profile before the daemon goes: nothing else would. One still being made is waited for.
     async fn end_profiles(&self) -> Value {
         let lanes: Vec<String> = self
             .actors
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .keys()
-            .filter(|id| lane_of(id).1.is_some())
-            .cloned()
+            .iter()
+            .filter(|(_, a)| a.held.borrow().profile)
+            .map(|(id, _)| id.clone())
             .collect();
         let mut reply = json!({});
         for id in lanes {
             let call = self.send(&id, "daemon", false, DisplayMode::Main, Call::ProfileEnd);
-            if let Ok(Ok(r)) = tokio::time::timeout(PROFILE_END_LIMIT, call).await {
-                gather_profiles(&mut reply, &r);
-            }
+            let why = match tokio::time::timeout(PROFILE_END_LIMIT, call).await {
+                Ok(Ok(r)) => {
+                    gather_profiles(&mut reply, &r);
+                    continue;
+                }
+                Ok(Err(e)) => e.to_string(),
+                Err(_) => format!(
+                    "the lane was still busy after {} s",
+                    PROFILE_END_LIMIT.as_secs()
+                ),
+            };
+            let left = json!({"profiles_left": [{"device": id, "user": null, "error": why}]});
+            gather_profiles(&mut reply, &left);
         }
         reply
     }

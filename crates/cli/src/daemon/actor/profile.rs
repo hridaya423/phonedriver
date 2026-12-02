@@ -34,7 +34,11 @@ impl Actor {
                     });
                 }
                 let apps: Vec<AppId> = p.apps.into_iter().map(AppId).collect();
-                let (profile, made) = device.profile_new(&apps).await?;
+                self.making_profile = true;
+                self.publish();
+                let made = device.profile_new(&apps).await;
+                self.making_profile = false;
+                let (profile, made) = made?;
                 self.keep_the_profile_of(&*device);
                 self.forget_apps();
                 let apps: Vec<&str> = apps.iter().map(|a| a.0.as_str()).collect();

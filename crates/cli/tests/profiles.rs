@@ -225,6 +225,47 @@ async fn a_lane_that_lost_its_connection_still_has_its_profile_removed_at_releas
     assert!(bob.profile().is_none(), "{released}");
 }
 
+/// Starts `profile new` on a device that takes `takes` to make it, and returns once it is being made.
+async fn being_made(
+    takes: Duration,
+) -> (
+    Arc<FakeDevice>,
+    Arc<Daemon>,
+    tokio::task::JoinHandle<Value>,
+    tempfile::TempDir,
+) {
+    let bob = lane("Chat");
+    bob.set_profile_new_takes(takes);
+    let (d, home) = daemon(vec![("fake:1+b", bob.clone())]);
+    let maker = d.clone();
+    let making = tokio::spawn(async move { new_profile(&maker, "one", "fake:1+b").await });
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    (bob, d, making, home)
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_daemon_stopped_while_a_profile_is_being_made_waits_and_removes_it() {
+    let (bob, d, making, _home) = being_made(Duration::from_secs(300)).await;
+
+    let stopped = d.call("two", "shutdown", json!({})).await.unwrap();
+    assert_eq!(
+        stopped["profiles_removed"],
+        json!([{"device": "fake:1+b", "user": 10}]),
+        "{stopped}"
+    );
+    assert!(bob.profile().is_none());
+    making.await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_daemon_stopped_while_a_profile_takes_too_long_says_one_may_be_left() {
+    let (_bob, d, _making, _home) = being_made(Duration::from_secs(3600)).await;
+
+    let stopped = d.call("two", "shutdown", json!({})).await.unwrap();
+    let left = &stopped["profiles_left"][0];
+    assert_eq!(left["device"], "fake:1+b", "{stopped}");
+}
+
 #[tokio::test]
 async fn profile_rm_takes_the_lanes_profile_and_says_when_there_is_none() {
     let bob = lane("Chat");
