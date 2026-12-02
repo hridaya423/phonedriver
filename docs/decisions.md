@@ -7352,3 +7352,12 @@ Under load (4 busy loops on the guest, `nproc` 4, guest load 9 to 12 at the end 
 ## D621. The testbed's peer screen keeps an account and can listen on another port (2026-12-02)
 
 **Choice.** `tab/peer` gains "Account name" and "Sign in", kept in `files/peer-account`, keeps each received line in `files/peer-inbox`, and logs the Android user with each event. Two users of one device share its loopback, so the second opens `tab/peer?listen=7102`. The gate reads both users' files with `run-as <package> --user N` and the users from `pm list users`, not from phonedriver's replies.
+
+## D622. What a profile costs, and two emulator exits without a known cause (2026-12-02)
+
+**Observed.** During gate (a) two emulator processes exited on the Windows host: one while the host stood at 100 % CPU with three builds, one just after a `release`. The Windows System and Application logs hold no error for either time. The restart notes held 14.3 GB and 6.9 GB of free physical memory, taken after the exits; free commit memory was not recorded. The second left a crash dump, so the emulator process itself crashed; a search of it showed no message naming a cause, and the dump was gone when it was wanted for reading.
+
+**Reading.** 8 further rounds of gate (a) and 3 further `profile new` on one emulator, with Windows memory, the emulator process, GPU memory and the guest's `/proc/meminfo` read every few seconds. Guest (6144 MB): 3.6 to 3.7 GB available before a profile, 3.0 GB at the lowest with the profile's app running, 3.4 to 3.6 GB after removal. Emulator process: 9.1 to 10.2 GB private, up at most 0.6 GB in a round, flat or down at `release`. Host free commit 6.8 to 20.8 GB, moving with other builds. GPU memory 3.5 to 4.7 of 12 GB. The same emulator, on one boot, made and removed 20 users and did not exit.
+
+**Choice.** Nothing in the command sequence is changed and `profile new` gets no memory refusal: neither the host's memory nor the guest's was short in anything measured, and the exits did not come back. The cost is written in the reference. A free-memory refusal needs a measured shortage first.
+
