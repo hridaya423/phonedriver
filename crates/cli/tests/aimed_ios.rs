@@ -413,7 +413,7 @@ async fn text_found_in_an_app_that_came_up_while_it_was_typed_is_not_called_land
 /// its delete took one character.
 #[tokio::test(start_paused = true)]
 async fn a_long_erase_the_app_took_as_one_delete_is_sent_again() {
-    for (left, erases) in [(59, 2), (0, 1)] {
+    for (left, erases) in [(59, 2), (60, 2), (0, 1)] {
         let (d, fake, _home) = typing(&"x".repeat(60));
         front(&fake, "com.example").await;
         let sent = AtomicUsize::new(0);
@@ -434,7 +434,7 @@ async fn a_long_erase_the_app_took_as_one_delete_is_sent_again() {
         let keyed = keyed(&fake);
         assert_eq!(keyed.len(), erases + 1, "{left}: {keyed:?}");
         if left > 0 {
-            assert_eq!(keyed[1], "Keystrokes(59 chars)", "{keyed:?}");
+            assert_eq!(keyed[1], format!("Keystrokes({left} chars)"), "{keyed:?}");
         }
         assert_eq!(r["verified"], true, "{left}: {r:#}");
     }
@@ -739,4 +739,51 @@ async fn a_view_that_keeps_a_set_value_from_its_app_is_emptied_with_keys_and_tak
     .unwrap();
     assert_eq!(r["verified"], true, "{r:#}");
     assert_eq!(keyed(&fake), ["Keystrokes(3 chars)", "Paste(3 chars)"]);
+}
+
+/// One delete can take a character made of several, as it took `rtl-arabic`'s emoji of four from a field a persona
+/// was replacing (iOS 26.5).
+#[tokio::test(start_paused = true)]
+async fn a_long_erase_that_took_one_emoji_of_several_characters_is_sent_again() {
+    let kept = "x".repeat(40);
+    let (d, fake, _home) = typing(&format!("{kept}\u{1f469}\u{1f3fd}\u{200d}\u{1f4bb}"));
+    front(&fake, "com.example").await;
+    let sent = AtomicUsize::new(0);
+    fake.on_text(move |_| {
+        let held = match sent.fetch_add(1, Ordering::SeqCst) {
+            0 => kept.clone(),
+            1 => String::new(),
+            _ => "zz".to_string(),
+        };
+        Some(vec![form("com.example", &held)])
+    });
+    let r = act(
+        &d,
+        json!({"action": {"kind": "type", "text": "zz", "into": {"text": "Name"}}}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        keyed(&fake)[1],
+        "Keystrokes(40 chars)",
+        "{:?}",
+        keyed(&fake)
+    );
+    assert_eq!(r["verified"], true, "{r:#}");
+}
+
+/// Text an erase left behind must not count as the first run having arrived.
+#[tokio::test(start_paused = true)]
+async fn text_an_erase_left_behind_is_not_taken_for_the_run_that_was_sent() {
+    let old = "y".repeat(60);
+    let (d, fake, _home) = setting(&old);
+    front(&fake, "com.example").await;
+    fake.on_field(|_, _| (Ok(false), None));
+    let e = act(
+        &d,
+        json!({"action": {"kind": "type", "text": "x".repeat(40), "into": {"text": "Name"}}}),
+    )
+    .await
+    .unwrap_err();
+    assert!(e.message.contains("16 of 40 characters were sent"), "{e:?}");
 }

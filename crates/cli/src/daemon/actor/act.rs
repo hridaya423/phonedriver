@@ -1543,6 +1543,7 @@ impl Actor {
                         self.still_typing_into(s).await?;
                     }
                 }
+                let mut kept_back = 0;
                 if let Some(held) = held.filter(|_| wipe && !emptied_in_place) {
                     let emptied = if can_set {
                         TextInput::SetValue(String::new())
@@ -1557,11 +1558,12 @@ impl Actor {
                     if !can_set
                         && chars > LONG_ERASE
                         && let Some(f) = &field
-                        && self.only_one_went(s, f.r#ref, chars).await?
+                        && let Some(left) = self.left_by_erase(s, f.r#ref, &held).await?
                     {
                         self.still_typing_into(s).await?;
-                        let rest = TextInput::Keystrokes("\u{8}".repeat(chars - 1));
+                        let rest = TextInput::Keystrokes("\u{8}".repeat(left.max(LONG_ERASE + 1)));
                         device.text(rest).await.map_err(|e| withhold(e, secure))?;
+                        kept_back = self.left_by_erase(s, f.r#ref, &held).await?.unwrap_or(0);
                     }
                     if !(replace && text.is_empty()) {
                         self.still_typing_into(s).await?;
@@ -1606,7 +1608,11 @@ impl Actor {
                         && text.chars().count() > RUN_CHARS;
                     let typed = match (&field, &meant_for) {
                         (Some(f), Some(app)) if in_runs => {
-                            let held = if replace { 0 } else { before.chars().count() };
+                            let held = if replace {
+                                kept_back
+                            } else {
+                                before.chars().count()
+                            };
                             let run = one_run(mode, secure);
                             self.type_in_runs(s, f.r#ref, app, &text, held, run).await
                         }
@@ -2019,37 +2025,34 @@ impl Actor {
     }
 
     /// A Simulator drops the first modified key after an app starts, a bare Shift before it notwithstanding: the
-    /// select-all of a long erase then does nothing and its delete takes one character (6 of 6 first replaces after a
-    /// restart, iOS 26.5, 2026-12-02). True when `field` shows one character fewer than the `held` it did, in two
-    /// reads in a row.
-    async fn only_one_went(
+    /// select-all of a long erase then does nothing and its delete takes one character, of one or several `char`s (6
+    /// of 6 first replaces after a restart, iOS 26.5, 2026-12-02). What `field` still shows of the `held` it did, once
+    /// it stays shorter for two reads or [`ERASE_WAIT`] is over: `None` when it emptied or shows something else.
+    async fn left_by_erase(
         &mut self,
         s: &mut Session,
         field: Ref,
-        held: usize,
-    ) -> Result<bool, Error> {
+        held: &str,
+    ) -> Result<Option<usize>, Error> {
         let started = Instant::now();
-        let mut short_by_one = 0;
-        while started.elapsed() < ERASE_WAIT && short_by_one < 2 {
+        let mut last = None;
+        loop {
             let tree = self.device()?.tree().await?;
             let now = self.build(s, &tree, None);
             let Some(i) = now.index_of(field) else {
-                return Ok(false);
+                return Ok(None);
             };
-            let left = now.elements[i]
-                .value
-                .as_deref()
-                .map_or(0, |v| v.chars().count());
-            if left + 1 == held {
-                short_by_one += 1;
-            } else if left == held {
-                short_by_one = 0;
-            } else {
-                return Ok(false);
+            let value = now.elements[i].value.clone().unwrap_or_default();
+            if value.is_empty() || !cut_from(held, &value) {
+                return Ok(None);
             }
+            let stays = value != held && last.as_ref() == Some(&value);
+            if stays || started.elapsed() >= ERASE_WAIT {
+                return Ok(Some(value.chars().count()));
+            }
+            last = Some(value);
             tokio::time::sleep(TREE_STEP).await;
         }
-        Ok(short_by_one == 2)
     }
 
     /// Waits for `field` to take focus. Gives back `had_focus` when it still has it after the wait, as the tap did
@@ -2871,4 +2874,16 @@ fn the_press(mut r: ActionResult) -> ActionResult {
     r.observation.changed = false;
     r.nochange = Some(nochange::NoChange::Pressed);
     r
+}
+/// Whether `value` is `held` with one stretch of it taken out, or nothing.
+fn cut_from(held: &str, value: &str) -> bool {
+    let (held, value): (Vec<char>, Vec<char>) = (held.chars().collect(), value.chars().collect());
+    let ahead = held.iter().zip(&value).take_while(|(a, b)| a == b).count();
+    let behind = held
+        .iter()
+        .rev()
+        .zip(value.iter().rev())
+        .take_while(|(a, b)| a == b)
+        .count();
+    value.len() <= held.len() && ahead + behind >= value.len()
 }
