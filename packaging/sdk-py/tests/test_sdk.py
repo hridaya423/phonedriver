@@ -1,4 +1,5 @@
 import json
+import subprocess
 import sys
 from pathlib import Path
 from typing import Any, Dict, Iterator, List
@@ -149,6 +150,27 @@ def test_a_typed_secret_is_in_no_reply_no_error_and_no_exception_text() -> None:
 def test_a_missing_binary_is_a_server_error_that_says_what_to_do() -> None:
     with pytest.raises(ServerError, match="pass `bin`"):
         connect(bin="phonedriver-that-is-not-here")
+
+
+def test_a_start_slower_than_the_call_timeout_still_connects() -> None:
+    connect(bin=FAKE, call_timeout=0.2, env={"FAKE_START_MS": "600"}).close()
+
+
+def test_a_connect_that_fails_leaves_no_server_running(monkeypatch: pytest.MonkeyPatch) -> None:
+    started: List["subprocess.Popen[str]"] = []
+
+    class Kept(subprocess.Popen):  # type: ignore[type-arg]
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            super().__init__(*args, **kwargs)
+            started.append(self)
+
+    monkeypatch.setattr(subprocess, "Popen", Kept)
+    with pytest.raises(ServerError, match="not today"):
+        connect(bin=FAKE, env={"FAKE_INIT_ERROR": "1"})
+    alive = started[0].poll() is None
+    if alive:
+        started[0].kill()
+    assert not alive, "the server of the failed connect is still running"
 
 
 def test_a_server_that_exits_mid_call_fails_the_call_and_the_next() -> None:

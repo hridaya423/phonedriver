@@ -526,6 +526,9 @@ pub struct DeviceEntry {
     /// The person stopped the agent on this device (decision D238).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stopped: Option<crate::daemon::stop::Stop>,
+    /// Why the device was asked about itself and gave nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub not_answering: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
