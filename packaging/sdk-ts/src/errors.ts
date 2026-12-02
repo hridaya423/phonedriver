@@ -43,11 +43,3 @@ export class ServerError extends PhonedriverError {
     this.name = "ServerError";
   }
 }
-
-/** A method that waits for a server feature that is not built yet. */
-export class NotBuilt extends PhonedriverError {
-  constructor(what: string) {
-    super({ kind: "not_built", reason: `${what} is not built yet`, hint: "It arrives with the `assert` command; use `check` for now." });
-    this.name = "NotBuilt";
-  }
-}

@@ -669,6 +669,10 @@ pub(crate) enum Verb {
         /// Experimental.
         #[arg(long = "as", value_name = "NAME=DEVICE", value_parser = crate::scene::parse_person)]
         people: Vec<(String, String)>,
+        /// Give a person of the scene an Android user of their own for this run, with these apps, on the lane `--as`
+        /// gives them, such as `--profile bob=com.example.chat`. It is removed when the run ends. Experimental.
+        #[arg(long = "profile", value_name = "NAME=PACKAGE[,PACKAGE]", value_parser = crate::profile::parse)]
+        profiles: Vec<(String, Vec<String>)>,
         /// Pin the environment this file holds for the run (`phonedriver env`) instead of the `.env` file beside the
         /// steps, and put it back afterwards.
         #[arg(long, value_name = "FILE")]
@@ -1092,6 +1096,12 @@ pub(crate) enum Verb {
         #[arg(long)]
         clear: bool,
     },
+    /// Give a lane of an Android device a user of its own, so one app runs under two accounts at once. `release`
+    /// removes it.
+    Profile {
+        #[command(subcommand)]
+        command: crate::profile::ProfileCommand,
+    },
     /// Give up this session's lease on the device.
     Release,
     /// Let the agent use the device again after the person stopped it (Volume Down twice on the phone, or Stop on the
@@ -1416,6 +1426,7 @@ fn stays_here(verb: &Verb) -> Option<&'static str> {
         | Verb::Check { .. }
         | Verb::Batch { .. }
         | Verb::Expect { .. }
+        | Verb::Profile { .. }
         | Verb::Release
         | Verb::Resume
         | Verb::Why { .. }
@@ -1983,6 +1994,7 @@ async fn execute_verb(
                 heal: false,
                 write: false,
                 people: Vec::new(),
+                profiles: Vec::new(),
                 env: None,
                 no_env: true,
                 chaos: None,
@@ -2370,11 +2382,20 @@ async fn execute_verb(
             heal,
             write,
             people,
+            profiles,
             env,
             no_env,
             chaos,
             persona,
         } => {
+            if let Some((name, _)) = profiles
+                .iter()
+                .find(|(name, _)| people.iter().all(|(known, _)| known != name))
+            {
+                return Err(Failure::Local(format!(
+                    "no step ran and no profile was made: `--profile {name}` is for a person of a scene, and no `--as {name}=<device>` binds {name}"
+                )));
+            }
             if !persona.is_empty() {
                 if from != 1
                     || screens.is_some()
@@ -2434,18 +2455,43 @@ async fn execute_verb(
                 }
                 run.chaos = Some(crate::chaos::parse(spec).map_err(Failure::Local)?);
             }
-            let Some((pinned, pairs)) =
-                crate::envfile::chosen(&steps_file(&file), env.as_deref(), no_env)
-                    .map_err(Failure::Local)?
-            else {
-                let played = run.play(client, &act, &with, g.json).await;
-                return with_chaos_line(played, &run, g.json);
+            let chosen = crate::envfile::chosen(&steps_file(&file), env.as_deref(), no_env)
+                .map_err(Failure::Local)?;
+            let profiles = match crate::scene::bind(
+                &run.file,
+                &run.names,
+                &run.people,
+                client,
+                &with,
+            )
+            .await?
+            {
+                Some(cast) if !profiles.is_empty() => {
+                    Some(crate::profile::for_a_run(&cast, &profiles, client, &with).await?)
+                }
+                _ => None,
             };
-            let pin = pin_for_a_run(client, &with, &pinned, &pairs).await?;
-            let played = run.play(client, &act, &with, g.json).await;
-            let played = with_chaos_line(played, &run, g.json);
-            let back = put_back_after_a_run(client, &with).await;
-            with_env_lines(played, &pin, back, g.json)
+            let played = match chosen {
+                None => {
+                    let played = run.play(client, &act, &with, g.json).await;
+                    with_chaos_line(played, &run, g.json)
+                }
+                Some((pinned, pairs)) => {
+                    match pin_for_a_run(client, &with, &pinned, &pairs).await {
+                        Ok(pin) => {
+                            let played = run.play(client, &act, &with, g.json).await;
+                            let played = with_chaos_line(played, &run, g.json);
+                            let back = put_back_after_a_run(client, &with).await;
+                            with_env_lines(played, &pin, back, g.json)
+                        }
+                        Err(e) => Err(e),
+                    }
+                }
+            };
+            match profiles {
+                Some(made) => made.finish(played, client, &with, g.json).await,
+                None => played,
+            }
         }
         Verb::Env {
             action,
@@ -3129,8 +3175,18 @@ async fn execute_verb(
                     "\nthe recording ended with the release and is saved to {path}; `record stop` prints its details"
                 ));
             }
-            Ok(text)
+            let (removed, left) = crate::profile::ended(&r);
+            for line in removed.iter().chain(&left) {
+                text.push('\n');
+                text.push_str(line);
+            }
+            if left.is_empty() {
+                Ok(text)
+            } else {
+                Err(Failure::Local(text))
+            }
         }
+        Verb::Profile { command } => crate::profile::verb(client, &with, command, g.json).await,
         Verb::Resume => {
             // On Windows, asking the MCP server's stdin whether it is a terminal waits for the server's own pending read.
             let mcp = crate::client::DOING.try_with(|_| ()).is_ok();
@@ -4421,9 +4477,13 @@ fn device_table(result: &Value) -> String {
             },
         ];
         if any_hidden {
-            row.push(match d.hidden_display {
+            let on = match d.hidden_display {
                 Some(id) => format!("hidden (display {id})"),
                 None => "main".into(),
+            };
+            row.push(match d.profile {
+                Some(user) => format!("{on}, user {user}"),
+                None => on,
             });
         }
         rows.push(row);
@@ -7134,8 +7194,16 @@ fn stop_daemon() -> ExitCode {
         eprintln!("error: cannot start the async runtime");
         return ExitCode::from(1);
     };
+    let mut still_there = false;
     match rt.block_on(crate::client::stop_daemon(&socket::socket_path())) {
-        Ok(Some(pid)) => println!("stopped the daemon (pid {pid})"),
+        Ok(Some(reply)) => {
+            println!("stopped the daemon (pid {})", reply["pid"]);
+            let (removed, left) = crate::profile::ended(&reply);
+            still_there = !left.is_empty();
+            for line in removed.iter().chain(&left) {
+                println!("{line}");
+            }
+        }
         Ok(None) => println!("no daemon is running"),
         Err(f) => {
             eprintln!("error: {}", f.message());
@@ -7150,7 +7218,11 @@ fn stop_daemon() -> ExitCode {
     rt.block_on(phonedriver_ios::device::put_back_xctest_logs(
         &socket::home(),
     ));
-    ExitCode::SUCCESS
+    if still_there {
+        ExitCode::from(1)
+    } else {
+        ExitCode::SUCCESS
+    }
 }
 
 /// The packages in a comma list such as `com.example.app, com.example.other`; blanks are dropped.

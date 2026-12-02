@@ -20,6 +20,7 @@ mod network;
 mod notifications;
 mod perf;
 pub mod platform_tools;
+mod profile;
 mod react_native;
 mod routes;
 mod sensor;

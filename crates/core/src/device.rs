@@ -270,6 +270,14 @@ pub struct App {
     pub system: bool,
 }
 
+/// An Android user profile that a lane's apps run as, made by phonedriver (decision D615).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Profile {
+    pub user: u32,
+    /// Its name on the device, which marks it as phonedriver's to remove.
+    pub name: String,
+}
+
 /// One of an app's launcher shortcuts, as its home screen icon lists them (decision D572).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Shortcut {
@@ -459,6 +467,21 @@ pub trait Device: Send + Sync {
     /// The id of the virtual display this device works on, when it works on one.
     fn hidden_display(&self) -> Option<u32> {
         None
+    }
+    /// The user profile this lane's apps run as, when phonedriver made one for it (decision D615).
+    fn profile(&self) -> Option<Profile> {
+        None
+    }
+    /// Gives this lane a profile, or keeps the one it has, and installs `apps` into it. `true` when it was made now.
+    async fn profile_new(&self, _apps: &[AppId]) -> Result<(Profile, bool)> {
+        Err(Error::Unsupported {
+            op: Op::App,
+            reason: "only an Android device has user profiles",
+        })
+    }
+    /// Removes this lane's profile and everything in it; `None` when it has none.
+    async fn profile_remove(&self) -> Result<Option<Profile>> {
+        Ok(None)
     }
     async fn tree(&self) -> Result<RawTree>;
     /// Told as each call starts whether it only looks. Only such a call's tree reads may rest on an earlier walk;

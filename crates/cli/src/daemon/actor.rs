@@ -233,6 +233,9 @@ pub enum Call {
     Where(crate::wire::WhereParams),
     Apps,
     App(AppParams),
+    Profile(crate::wire::ProfileParams),
+    /// Removes the lane's profile whoever holds the lane: the daemon stops, or the replay that made it is gone.
+    ProfileEnd,
     Clipboard(ClipboardParams),
     Shell(ShellParams),
     Setting(SettingParams),
@@ -339,6 +342,8 @@ pub struct Held {
     pub terminal: bool,
     pub hidden_display: Option<u32>,
     pub device: Option<Arc<dyn Device>>,
+    /// The device has a profile of this lane, or one is being made: a daemon that stops has it to remove.
+    pub profile: bool,
     /// The screen the last call left its session with, and the screen's size in points, for a page's inspector
     /// (decision D173) and for `why` (D218).
     pub seen: Option<(Arc<Rendered>, Size)>,
@@ -374,6 +379,8 @@ pub fn spawn(
         home,
         lease: None,
         live: None,
+        kept: None,
+        making_profile: false,
         sessions: HashMap::new(),
         base: Instant::now(),
         recent: None,
@@ -582,6 +589,10 @@ struct Actor {
     home: PathBuf,
     lease: Option<Lease>,
     live: Option<Live>,
+    /// The Android user of this lane as last seen: it outlives the lease and the connection, so that the user can
+    /// still be removed after either is gone (decision D616).
+    kept: Option<profile::Kept>,
+    making_profile: bool,
     sessions: HashMap<String, Session>,
     base: Instant,
     /// The latest input that would have delayed a settle, or the moment the device connected: quiet counts from there, so a snapshot of an already quiet screen does not wait.
@@ -724,6 +735,7 @@ mod perf;
 mod person;
 pub mod pick;
 mod press;
+mod profile;
 mod report;
 mod sensor;
 pub mod set;
@@ -873,6 +885,7 @@ impl Actor {
                 event = teach::next(&mut self.teaching) => self.teach_event(event).await,
                 Ok(()) = stops.changed() => {}
             }
+            self.note_who_holds_the_profile();
             if self.stops.get(&self.id).is_some() {
                 self.lease = None;
             }
@@ -898,6 +911,7 @@ impl Actor {
             terminal: self.lease.as_ref().is_some_and(|l| l.terminal),
             hidden_display: self.live.as_ref().and_then(|l| l.device.hidden_display()),
             device: self.live.as_ref().map(|l| l.device.clone()),
+            profile: self.kept.is_some() || self.making_profile,
             seen: self.seen.clone(),
         });
     }
@@ -1130,6 +1144,7 @@ impl Actor {
                     .get_or_insert(apps);
             }
         });
+        self.keep_the_profile_of(&*device);
         self.recent = Some((self.now(), Input::WindowChanged));
         self.why.named(&*device);
         self.live = Some(Live {
@@ -1152,6 +1167,11 @@ impl Actor {
         display: DisplayMode,
         call: Call,
     ) -> Result<Value, Error> {
+        if matches!(call, Call::ProfileEnd) {
+            let mut reply = json!({});
+            self.end_profile(&mut reply).await;
+            return Ok(reply);
+        }
         if let Ok(device) = self.device() {
             device.call_begins(call.only_looks());
         }
@@ -1164,7 +1184,10 @@ impl Actor {
                 {
                     left["recording_ended"] = ended;
                 }
+                self.end_profile(&mut left).await;
                 self.drop_lease();
+            } else if self.lease.is_none() && self.kept_for(&session) {
+                self.end_profile(&mut left).await;
             }
             if matches!(call, Call::Forget) {
                 self.sessions.remove(&session);
@@ -1512,6 +1535,7 @@ impl Actor {
                 self.need(Capabilities::APPS, Op::Apps, "this device cannot list apps")?;
                 to_value(self.device()?.apps().await?)
             }
+            Call::Profile(p) => self.profile(p).await?,
             Call::App(p) => {
                 let step = journal::call(
                     "app",
@@ -1652,6 +1676,7 @@ impl Actor {
             Call::Health => self.health().await?,
             Call::Release
             | Call::Forget
+            | Call::ProfileEnd
             | Call::Attach
             | Call::Take
             | Call::Resume
@@ -1670,6 +1695,7 @@ fn acts(call: &Call) -> bool {
         Call::Act(_)
             | Call::Batch(_)
             | Call::App(_)
+            | Call::Profile(_)
             | Call::Clipboard(_)
             | Call::Shell(_)
             | Call::Setting(_)

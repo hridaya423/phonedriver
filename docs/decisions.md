@@ -5930,6 +5930,8 @@ If the screen after the tap shows the control in the other state, the reply poll
 
 **Choice.** The tool list is capped by what a model rereads every turn (`crates/cli/tests/mcp.rs`), so `assert` is a step of `batch` as `check` is (D113). `pixels` is not a step of a batch: it reads a file of the person's machine.
 
+**Amended 2026-12-02 (D658).** Over MCP `pixels` is now accepted as the only step of a batch, which the server runs itself.
+
 ## D385. `replay --heal` finds a renamed control by its place, and refuses what a person would not call the same control (2026-12-02)
 
 **Found.** A saved tap names a label and an id. A release that renames the label and the id ends the replay with `no element matches "b7"`, though the control is where it was.
@@ -6383,6 +6385,8 @@ A build whose app crashes during the replay fails it, as `dev` counts a crash: a
 ## D403. `assert` is a stub until the command lands (2026-12-02)
 
 **Choice.** `assertText`, `assertNoText`, `assertValue`, `assertScreen`, `assertPixels`, `assertAudit`, `assertNetClean` and `assertNetSeen` (Python `assert_text` and so on) exist, take the arguments of the `assert` command's design (a kind, an expected value, `timeout`), and throw `NotBuilt`, whose hint says to use `check`. They reach the server as a step in `batch` like `check`, and a failure arrives as `AssertFailed` (an `AssertionError` in Python) with `kind`, `expected`, `actual` and `waited_ms` in `data`, once the command is in this tree.
+
+**Amended 2026-12-02 (D658).** The command landed and the stubs are gone, with `NotBuilt`.
 
 ## D404. The packages are named and not published (2026-12-02)
 
@@ -7490,6 +7494,86 @@ Under load (4 busy loops on the guest, `nproc` 4, guest load 9 to 12 at the end 
 **Choice.** The `perf` order (D445) also reads that longest wait, as `stall_ms`, from the frames the platform does not flag. On an Android emulator `diff-builds` pins the animations off for its runs as a replay's pin (D465), puts them back after, also when a run fails, and orders `perf` for each step. Where both builds have the figure from two runs or more, it alone says whether a step is slower: `the UI thread was held up a → b ms`, by the rule of D610 with one exception. A hold-up is seen only when a frame comes due during it: of 60 readings of the planted build, one read 3 ms among two of 147 and 149 against an old build at 61, 10 and 4, and "every new run behind every old one" lost that sitting. So where the old build held the thread under 100 ms in every run, one such run of the new build, of three or more, is set aside; the medians told are of every run. The exception is not made for a step the old build already holds, as a launch (264 to 958 ms in identical builds): replayed over resampled readings, setting a run aside there raised the false alarms of three runs from 1.9 % to 11.6 %. A time seen from outside (last drew, settled) that would have said slower is then a `note:`, not a difference: one sitting reported the launch, whose code was the same in both builds, as last drawing 1,872 → 2,230 ms. When another pin is held, the animations stay as they are, a note says so, and times are judged as in D610. The iOS Simulator and a step with no figure are judged as in D610.
 
 **Limits.** Only time that delays a frame on the UI thread counts: a slower network call, work on another thread or in the renderer shows in the notes and the report's times, not as a difference, on an Android emulator. A hold-up while no frame is due is not seen. The two builds are compared with animations off, so a change that only an animation shows is not played. A run that sees no hold-up still costs a catch when two of three do: resampled over the 60 readings of each build, three runs caught the planted 150 ms in 98.6 % of draws and five runs in 99.5 %, with false alarms on that step in under 0.05 %. Three runs of each is the default; two were not measured.
+
+## D615. A lane gets an Android user of its own only when asked: a clone profile named after the lane (2026-12-02)
+
+**Question.** An ordinary app is one task per user, so two lanes cannot hold the same app (D73). Plan #27 wants Alice and Bob in the same app on one emulator.
+
+**Reading.** Probe P9 (`docs/spikes/multi-profile.md`, API 37, shell uid 2000): a CLONE profile starts without root, takes an installed app with `pm install-existing --user`, runs it on a hidden display beside user 0's, and shares user 0's clipboard, so the agent's paste works. MANAGED and PRIVATE profiles can be made; typing into them was not tried.
+
+**Choice.** `phonedriver profile new --device <serial>+<lane> --app <package>` makes a CLONE profile of user 0 named `phonedriver-<lane>`, starts it, waits for its broadcasts to finish, and installs the named apps into it. Nothing else makes one. The name is the only record: a lane that connects asks `pm list users` for it, so a daemon that did not make the profile (a new one, after a crash) still runs the lane as that user, says so in `devices`, and can remove it. The lane's `launch` and `open` replies end in `as Android user N`. Android allows one clone profile a device, so a device holds one made user and two accounts of an app; a second lane's `profile new` is refused with the command that removes the first.
+
+**The wait.** The probe once typed on two hidden displays right after making a user, and InputManagerService was blocked for 64 s until the system server restarted. `am wait-for-broadcast-idle` follows `am start-user -w`.
+
+**Command line only.** MCP has no tool or argument for it (its list is at its budget); an agent on MCP uses a lane that has a profile like any other.
+
+## D616. A made profile goes with the lease on its lane (2026-12-02)
+
+**Choice.** `release` by the session that holds the lane removes the profile and everything in it, as does that session's MCP server exiting, `daemon stop`, and the daemon leaving after 15 idle minutes. Another session's `release` leaves it. `profile rm` removes it on request. A removal counts only once `pm list users` no longer lists the user (30 s); otherwise the reply says the user is still on the device and the command exits non-zero. A daemon that is killed removes nothing: the user stays on the device under its name, and `profile rm` on that lane takes it. A lease that lapses after ten idle minutes, or a connection that drops, removes nothing by itself: the daemon keeps what it saw of the lane's user and whose lease the lane was, and that session's `release`, `profile rm`, `daemon stop` or the idle exit connects the lane again to remove it. Found live: a lane idle for 16 minutes was left out of `daemon stop`, silently, and Android user 20 stayed on the emulator. A stop that comes while a profile is being made waits for it, up to 420 s, and removes it; past that it says a profile may be left. Found live too: `profile new` took 267 s on a loaded host, a stop gave up after 60 s, and user 29 stayed.
+
+## D617. `replay --profile NAME=PACKAGE` makes a scene's profile for the run (2026-12-02)
+
+**Choice.** In a scene (D340), `--profile bob=<package>[,<package>]` makes the profile on the lane `--as` gives bob before step 1 and removes it when the run ends, whether it passed or failed. The daemon keeps the profiles a connection made as scoped, so one whose client is killed is removed when the connection drops, as an abandoned `env` pin is put back (D533). A profile the lane had before the run is used and kept. A `--profile` for a name no `--as` binds is refused before anything is made.
+
+## D618. On a profile lane, what names an app names it in the lane's user (2026-12-02)
+
+**Choice.** `launch` and `open` start the intent with `startActivityAsUser`. `app stop`, `clear` and `uninstall`, `grant`, `revoke`, whether the app is running, and the app's log lines go to the lane's user. `am force-stop` and `pm uninstall` mean every user when none is named, so a lane without a profile names user 0 for them and for logs: Alice's `restart` does not stop Bob's app. `pm grant` is read back from the granted lines of that user's own block.
+
+## D619. What would read or change the main user is refused on a profile lane (2026-12-02)
+
+**Choice.** `checkpoint --app` (and `rewind`), `storage`, `perf`, `drain`, `files`, `setting`, `env`, `install`, `notifications`, `page`, `snapshot --source`, `launch --jump` (shortcuts are listed and started as the main user) and `listen` (it records every app's sound) answer that they would read or change the main user and not this lane's profile. Each of them is a command run as the shell's user, or a dump that mixes users, and a reply about Alice's data given to Bob's lane is the contamination the profile is there to prevent. `shell` stays what it is, a command run as the main user. The crash buffer is not split by user: a crash of the same package under the other user can be reported on this lane. `camera`, `location`, `network` and `posture` change the emulator's hardware, which no user owns: they work here as on any lane, and the main user's apps see the change too.
+
+## D620. A device of one user is refused, and a phone needs `--on-phone` (2026-12-02)
+
+**Choice.** `pm get-max-users` saying 1 is refused with that reason before anything is made. The probe on the Honor X8 (Android 13, `docs/spikes/physical-android-probes.md`) did make a `--managed` profile at a maximum of 1; that fallback is not built, because typing into a managed profile is untried and that phone keeps `shell`'s hidden displays behind its lock screen. A physical phone is refused unless `profile new` is given `--on-phone`, and `replay --profile` never gives it. Profiles are not proven on a physical phone.
+
+## D621. The testbed's peer screen keeps an account and can listen on another port (2026-12-02)
+
+**Choice.** `tab/peer` gains "Account name" and "Sign in", kept in `files/peer-account`, keeps each received line in `files/peer-inbox`, and logs the Android user with each event. Two users of one device share its loopback, so the second opens `tab/peer?listen=7102`. The gate reads both users' files with `run-as <package> --user N` and the users from `pm list users`, not from phonedriver's replies.
+
+## D622. What a profile costs, and two emulator exits without a known cause (2026-12-02)
+
+**Observed.** During gate (a) two emulator processes exited on the Windows host: one while the host stood at 100 % CPU with three builds, one just after a `release`. The Windows System and Application logs hold no error for either time. The restart notes held 14.3 GB and 6.9 GB of free physical memory, taken after the exits; free commit memory was not recorded. The second left a crash dump, so the emulator process itself crashed; a search of it showed no message naming a cause, and the dump was gone when it was wanted for reading.
+
+**Reading.** 8 further rounds of gate (a) and 3 further `profile new` on one emulator, with Windows memory, the emulator process, GPU memory and the guest's `/proc/meminfo` read every few seconds. Guest (6144 MB): 3.6 to 3.7 GB available before a profile, 3.0 GB at the lowest with the profile's app running, 3.4 to 3.6 GB after removal. Emulator process: 9.1 to 10.2 GB private, up at most 0.6 GB in a round, flat or down at `release`. Host free commit 6.8 to 20.8 GB, moving with other builds. GPU memory 3.5 to 4.7 of 12 GB. The same emulator, on one boot, made and removed 20 users and did not exit.
+
+**Ruled out, as far as measured.** Host memory running out: no resource-exhaustion or application event, and free commit never below 6.8 GB in the sampled rounds. Guest memory running out: never below 3.0 GB available. GPU memory: never above 4.7 of 12 GB. Removing a user as the trigger: `release` took 1 to 4 s, raised neither the emulator's nor the guest's memory, and 20 users came and went on one boot. Not ruled out: a fault in the emulator or its GPU path under a loaded host, since the crash dump was never read.
+
+**Choice.** Nothing in the command sequence is changed and `profile new` gets no memory refusal: neither the host's memory nor the guest's was short in anything measured, and the exits did not come back. The cost is written in the reference. A free-memory refusal needs a measured shortage first.
+
+## D658. The SDKs' assertions are `batch` steps, and `pixels` is one the server runs itself (2026-12-02, amends D384, D397 and D403)
+
+**Found.** `assert` shipped (D380 to D384) and both SDKs still threw `NotBuilt` from all eight assert methods. Wiring them met three gaps: a `value` step over MCP wanted its target as an object (`{"text": "Total"}`) where `check` takes the words; the SDKs moved a step's `timeout_ms` to the batch, which an assertion does not read, so a given limit would have been dropped; and `pixels` was refused in a batch.
+
+**Choice.** The eight methods are verbs in `verbs.json` (`step: "assert"`, a fixed `that`), so they are generated and the server test of D397 sends every argument. The server parses a string `target` as `check` does and a string `region` as the command line does. A step keeps its own `timeout_ms`. A batch whose only step is `assert pixels` is run by the MCP server through the daemon's `assert`: it reads the baseline and `update` keeps it, as the command line does, with the same refusal under `CI`. The model names the file, so a baseline ends in `.png`, and `update` writes only inside the server's folder, through no `..` or link, to a new file or over a baseline `assert` kept before (its `.json` says so), as D105 does for saved runs. The tool list and its descriptions are unchanged. `NotBuilt` is removed: nothing else used it. `assertNoText` has no time limit, because `no-text` is read once (D381) and the stub's `timeout_ms` would have done nothing.
+
+**Rejected.** A tool of its own for `assert` or for `pixels`: the list is reread every turn (D384). The daemon reading the baseline: its folder is not the caller's (D655). `pixels` among other steps: each file would have to be read before the batch and written after it, and a failed step in between leaves a half-kept set.
+
+**Evidence.** Red then green: `mcp::an_assert_value_step_takes_its_target_as_check_does_and_its_failure_is_data_in_meta`, `mcp::a_pixels_assert_alone_in_a_batch_is_held_to_the_baseline_in_the_servers_folder`, `mcp::a_pixels_update_over_mcp_writes_only_a_baseline_inside_the_servers_folder`; nine tests in each SDK against its fake server. Live from each SDK against an API 37 emulator, in `progress.md`.
+
+**Limits.** `update` over MCP with `CI` set is refused as on the command line. A baseline is read from any `.png` the server can read, as a replay reads any `.steps` file. `assertScreen`, `assertAudit`, `assertNetClean` and `assertNetSeen` were not run live from an SDK; their steps are the command's, and each SDK test checks what it sends.
+
+## D659. What a baseline was taken on is read back (2026-12-02, amends D382)
+
+**Found.** `assert pixels --update` wrote `FILE.json` with the baseline's size, theme and system, and no caller ever read it: the daemon's test passed the same fields in by hand. A baseline from another size still said so, from the picture itself; one from another theme or major system was reported as `N regions changed`.
+
+**Choice.** `attach_baseline`, which the command line, `replay` and the MCP server share, sends the `.json` beside the picture when it has the three fields.
+
+**Evidence.** Red then green: `assertion::tests::what_a_baseline_was_taken_on_goes_with_it`. Live, both SDKs, a baseline whose `.json` was edited to say `dark`: `home.png was taken on another screen: baseline was 411x923 dark on Android API 37, this device is 411x923 light on Android API 37`.
+
+**Limits.** A baseline kept without its `.json` (copied alone) is compared by size only. A saved run whose `.json` names another major system now fails with that reason where it used to compare the pictures.
+
+## D695. A device that answers nothing is waited for five seconds (2026-12-02)
+
+**Found.** In two win-pc whole runs `dx::within_is_one_name_and_in_still_works` sat for 24 and 38 minutes in `scroll down --in @e1 --device nope`, its daemon holding two connections to the shared adb server, while one emulator's connection was dropping. No read a listing makes had a time limit. Reproduced against a fake adb server: an emulator that accepts a shell command and never answers it holds `devices`, a command without `--device` when two devices are attached, and one naming no known device. Live, with an emulator paused by its console (`emu avd pause`): a plain `adb shell` gave nothing in 8 s and the old build's command was still waiting at 45 s.
+
+**Choice.** In `daemon/android.rs` the reads a listing makes are bounded: 5 s for each device's serial, system and AVD name and for the device list's serial read, the serial and system reads of all devices at once; 15 s for the adb server's list, `adb start-server` included. A device that answers nothing is listed without its system and a listing does not ask it again for 30 s; a read that errors is asked again after 2 s as before. The dx test only checks how a flag is spelled, so it no longer uses the machine's adb: it points at the dead adb and usbmux addresses the other dx tests use, and each of its two commands has 60 s.
+
+**Rejected.** A time limit on every request in the adb client: a log, a recording and an install run for as long as they need. A limit in the CLI: the daemon would still hold the request.
+
+**Evidence.** Red then green: `adb_source::a_device_that_answers_no_shell_is_listed_without_its_system_and_not_waited_for_again_at_once`, `adb_source::an_adb_server_that_never_lists_is_an_error_and_not_a_wait` and `adb_source::a_command_naming_no_such_device_ends_while_another_device_answers_nothing` (the real CLI, still waiting at 40 s before). Live numbers in `progress.md`.
+
+**Limits.** With a device wedged, a command that lists devices still waits for it: 14.4 to 14.6 s for an unknown name with the emulator paused, against 2.4 to 2.6 s with it answering. The AVD name read behind "which devices are off" is not kept, so each unknown name pays it again. Only the Android listing is bounded: connecting to a wedged device and the iOS sources are unchanged. The device that held the two whole runs was not captured, so that it was a wedged emulator is inferred.
 
 ## D700. `diff-builds` writes the pull request's pictures and Markdown itself (2026-12-02)
 
