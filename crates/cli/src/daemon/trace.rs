@@ -107,8 +107,15 @@ impl Traces {
         {
             line["changed"] = json!(changed);
         }
+        let (remarks, settles): (Vec<&Value>, Vec<&Value>) =
+            settles.iter().partition(|v| v.get("remark").is_some());
+        if !remarks.is_empty() {
+            let mut said = json!(remarks.iter().map(|v| &v["remark"]).collect::<Vec<_>>());
+            super::secrets::hide_value(&mut said, secrets);
+            line["remarks"] = said;
+        }
         let (touches, settles): (Vec<&Value>, Vec<&Value>) =
-            settles.iter().partition(|v| v.get("touch").is_some());
+            settles.into_iter().partition(|v| v.get("touch").is_some());
         if !touches.is_empty() {
             line["touches"] = json!(touches.iter().map(|v| &v["touch"]).collect::<Vec<_>>());
         }

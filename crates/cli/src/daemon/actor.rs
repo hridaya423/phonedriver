@@ -288,6 +288,19 @@ impl Call {
     fn only_watches(&self) -> bool {
         matches!(self, Call::Wait(_))
     }
+
+    /// Nothing is done to the device, so a tree read may rest on an earlier walk (decision D640).
+    fn only_looks(&self) -> bool {
+        matches!(
+            self,
+            Call::Snapshot(_)
+                | Call::Screenshot(_)
+                | Call::Wait(_)
+                | Call::Assert(_)
+                | Call::Find(_)
+                | Call::Where(_)
+        )
+    }
 }
 
 /// A call that waited this long behind another says so (D354).
@@ -813,6 +826,10 @@ impl Actor {
                         other => other,
                     };
                     let phases = std::mem::take(&mut self.phases);
+                    if let Ok(device) = self.device() {
+                        let remarks = device.take_remarks();
+                        self.settles.extend(remarks.into_iter().map(|r| json!({"remark": r})));
+                    }
                     let settles = std::mem::take(&mut self.settles);
                     match self.teaching.as_mut().filter(|t| teaches && result.is_ok() && t.reply.is_none()) {
                         Some(t) => {
@@ -1131,6 +1148,9 @@ impl Actor {
         display: DisplayMode,
         call: Call,
     ) -> Result<Value, Error> {
+        if let Ok(device) = self.device() {
+            device.call_begins(call.only_looks());
+        }
         if matches!(call, Call::Release | Call::Forget) {
             let mut left = self.settings_left().await;
             let holds = self.lease.as_ref().is_some_and(|l| l.session == session);
