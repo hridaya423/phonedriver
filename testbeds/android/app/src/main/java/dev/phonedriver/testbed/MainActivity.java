@@ -65,6 +65,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         notifyFrom(getIntent());
         touches = touchesFrom(getIntent());
         product(getIntent());
+        Peer.listenOn(getIntent());
         select(tabFrom(getIntent()), rowFrom(getIntent()));
     }
 
@@ -109,6 +110,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         notifyFrom(intent);
         touches = touchesFrom(intent);
         product(intent);
+        Peer.listenOn(intent);
         select(tabFrom(intent), rowFrom(intent));
     }
 

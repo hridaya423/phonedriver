@@ -390,9 +390,9 @@ fn lost_in(method: &str, mut e: RpcError) -> RpcError {
     e
 }
 
-/// Stops the daemon listening at `path` without starting one, and returns its pid; `None` when nothing listens. The
+/// Stops the daemon listening at `path` without starting one, and returns its reply, which holds its pid; `None` when nothing listens. The
 /// daemon ends the iOS runners it started when it exits, so this waits for the process itself, not just its socket.
-pub async fn stop_daemon(path: &Path) -> Result<Option<u32>, Failure> {
+pub async fn stop_daemon(path: &Path) -> Result<Option<Value>, Failure> {
     let Ok(mut client) = Client::open(path, "stop").await else {
         return Ok(None);
     };
@@ -405,11 +405,10 @@ pub async fn stop_daemon(path: &Path) -> Result<Option<u32>, Failure> {
             path.display()
         )));
     }
-    let pid = reply["pid"].as_u64().and_then(|p| u32::try_from(p).ok());
-    if let Some(pid) = pid {
+    if let Some(pid) = reply["pid"].as_u64().and_then(|p| u32::try_from(p).ok()) {
         wait_until_exited(pid).await;
     }
-    Ok(Some(pid.unwrap_or_default()))
+    Ok(Some(reply))
 }
 
 #[cfg(unix)]

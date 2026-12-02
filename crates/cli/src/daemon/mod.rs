@@ -102,6 +102,7 @@ pub const ACTOR_METHODS: &[&str] = &[
     "storage",
     "drain",
     "routes",
+    "profile",
 ];
 
 pub use farm::routed_to_a_host;
@@ -109,6 +110,7 @@ pub use farm::routed_to_a_host;
 const IDLE_EXIT: Duration = Duration::from_secs(15 * 60);
 const NEEDS_USER: i32 = -32005;
 const SHUTDOWN_GRACE: Duration = Duration::from_millis(500);
+const PROFILE_END_LIMIT: Duration = Duration::from_secs(60);
 const TMP_MAX_AGE: Duration = Duration::from_secs(24 * 3600);
 const TRACE_MAX_AGE: Duration = Duration::from_secs(7 * 24 * 3600);
 
@@ -657,8 +659,10 @@ impl Daemon {
                 )
             })),
             "shutdown" => {
+                let mut reply = self.end_profiles().await;
+                reply["pid"] = json!(std::process::id());
                 self.shutdown();
-                Ok(json!({"pid": std::process::id()}))
+                Ok(reply)
             }
             "devices" => Ok(self.devices_of_the_farm(true).await?),
             "farm_up" => self.farm_up(params).await,
@@ -718,6 +722,7 @@ impl Daemon {
                     "where" => Call::Where(rpc::params(params)?),
                     "apps" => Call::Apps,
                     "app" => Call::App(rpc::params(params)?),
+                    "profile" => Call::Profile(rpc::params(params)?),
                     "health" => Call::Health,
                     "journal" => Call::Journal(rpc::params(params)?),
                     "teach" => Call::Teach(rpc::params(params)?),
@@ -1178,13 +1183,19 @@ impl Daemon {
                 | Call::Attach
                 | Call::Release
                 | Call::Forget
+                | Call::ProfileEnd
                 | Call::Teach(crate::wire::TeachParams { stop: true, .. })
         ) {
             self.wait_for_the_person(id, session).await;
         }
         if !matches!(
             call,
-            Call::Release | Call::Forget | Call::Attach | Call::HandBack | Call::Resume
+            Call::Release
+                | Call::Forget
+                | Call::ProfileEnd
+                | Call::Attach
+                | Call::HandBack
+                | Call::Resume
         ) {
             self.stops.check(id)?;
         }
@@ -1308,6 +1319,11 @@ impl Daemon {
                     .map(|a| a.held.borrow().clone())
                     .unwrap_or_default();
                 let hidden_display = held.hidden_display;
+                let profile = held
+                    .device
+                    .as_ref()
+                    .and_then(|d| d.profile())
+                    .map(|p| p.user);
                 if id != l.id && held.session.is_none() && hidden_display.is_none() {
                     continue;
                 }
@@ -1325,6 +1341,7 @@ impl Daemon {
                     leased_by: held.session,
                     lease_idle_s: held.last_call.map(|t| t.elapsed().as_secs()),
                     hidden_display,
+                    profile,
                     connected: held.device.is_some(),
                     stopped: self.stops.get(&l.id),
                 });
@@ -1366,6 +1383,7 @@ impl Daemon {
                 }
             }
         }
+        self.end_profiles().await;
         let until = Instant::now() + SHUTDOWN_GRACE;
         while self.connections.load(Ordering::SeqCst) > 0 && Instant::now() < until {
             tokio::time::sleep(Duration::from_millis(10)).await;
@@ -1384,6 +1402,7 @@ impl Daemon {
         let mut video: Option<(mpsc::Receiver<Value>, AbortOnDrop)> = None;
         let mut took: Vec<(String, String)> = Vec::new();
         let mut pinned: Vec<(String, String)> = Vec::new();
+        let mut profiles: Vec<(String, String)> = Vec::new();
         let mut queued: Option<String> = None;
         let mut hung_up = false;
         let mut legs = farm::Legs::default();
@@ -1469,6 +1488,8 @@ impl Daemon {
                             req.params["device"].as_str().map(str::to_string),
                         )
                     });
+                    let profile_call = (req.method == "profile")
+                        .then(|| (req.params["action"] == "rm", req.params["scoped"] == true));
                     let watched = self.watchers.watching();
                     let secrets = if watched {
                         self.secrets
@@ -1592,6 +1613,18 @@ impl Daemon {
                             pinned.push(pin);
                         }
                     }
+                    if let Some((removed, scoped)) = profile_call
+                        && !remote
+                        && let Ok(r) = &result
+                        && let Some(device) = r["device"].as_str()
+                    {
+                        let made = (device.to_string(), session.clone());
+                        if removed {
+                            profiles.retain(|p| *p != made);
+                        } else if scoped && r["made"] == true {
+                            profiles.push(made);
+                        }
+                    }
                     if req.method == "takeover"
                         && !remote
                         && let Ok(r) = &result
@@ -1624,6 +1657,9 @@ impl Daemon {
         }
         for (device, session) in pinned {
             self.put_back_abandoned_pin(&device, &session).await;
+        }
+        for (device, session) in profiles {
+            self.remove_abandoned_profile(&device, &session).await;
         }
         if mcp {
             for session in sessions {
@@ -1670,6 +1706,46 @@ impl Daemon {
         }
     }
 
+    /// A replay made a profile for its run and its connection went without removing it (D617).
+    async fn remove_abandoned_profile(&self, device: &str, session: &str) {
+        let reply = self
+            .send(device, session, false, DisplayMode::Main, Call::ProfileEnd)
+            .await;
+        match reply {
+            Ok(r) => {
+                for left in r["profiles_left"].as_array().into_iter().flatten() {
+                    eprintln!(
+                        "the client that made a profile on {device} went away, and removing it failed: {}",
+                        left["error"].as_str().unwrap_or_default()
+                    );
+                }
+            }
+            Err(e) => eprintln!(
+                "the client that made a profile on {device} went away, and removing it failed: {e}"
+            ),
+        }
+    }
+
+    /// Removes every lane's profile before the daemon goes: nothing else would.
+    async fn end_profiles(&self) -> Value {
+        let lanes: Vec<String> = self
+            .actors
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .keys()
+            .filter(|id| lane_of(id).1.is_some())
+            .cloned()
+            .collect();
+        let mut reply = json!({});
+        for id in lanes {
+            let call = self.send(&id, "daemon", false, DisplayMode::Main, Call::ProfileEnd);
+            if let Ok(Ok(r)) = tokio::time::timeout(PROFILE_END_LIMIT, call).await {
+                gather_profiles(&mut reply, &r);
+            }
+        }
+        reply
+    }
+
     /// Ends the leases a session holds on every device.
     /// Releases every device the session holds. The reply lists the settings still changed on them, as a release
     /// of one device does.
@@ -1690,6 +1766,9 @@ impl Daemon {
         } else {
             json!({"settings_changed": changed})
         };
+        for r in &replies {
+            gather_profiles(&mut reply, r);
+        }
         if let Some(ended) = replies.iter().find_map(|r| r.get("recording_ended")) {
             reply["recording_ended"] = ended.clone();
         }
@@ -1718,6 +1797,18 @@ impl Daemon {
 }
 
 const VIDEO_QUEUE: usize = 32;
+
+fn gather_profiles(into: &mut Value, reply: &Value) {
+    for field in ["profiles_removed", "profiles_left"] {
+        let Some(more) = reply[field].as_array() else {
+            continue;
+        };
+        match into[field].as_array_mut() {
+            Some(held) => held.extend(more.iter().cloned()),
+            None => into[field] = json!(more),
+        }
+    }
+}
 
 struct AbortOnDrop(tokio::task::JoinHandle<()>);
 

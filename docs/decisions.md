@@ -6740,3 +6740,39 @@ Under load (4 busy loops on the guest, `nproc` 4, guest load 9 to 12 at the end 
 **Measured** on emulators: settle p50 on API 37 went from 667 to 535 ms (20 %, against a 30 % gate), and on API 26 it went from 483 to 531 ms (10 % slower). Some flows were slower on both. A looping animation still ran to the 5 s limit in 1 of 20 taps on API 26 and in 3 of 3 under load on API 37, which the shipped settle never does. Under a scroll the agent used 15.9 to 25.5 % of a core, against 3.3 to 3.7 %. What held: 0 early settles in 199 replies and the `Load` skeleton 20 of 20, but the shipped settle also had 0 early settles in its 79 counted actions.
 
 **Choice.** The shipped settle stays. The work is kept on the local branch `v5/settle` (82277c8b, decisions D431 to D438 there). Any retry starts from computing the changed area on the device and fixing the looping-animation timeout, before a new speed count.
+
+## D615. A lane gets an Android user of its own only when asked: a clone profile named after the lane (2026-12-02)
+
+**Question.** An ordinary app is one task per user, so two lanes cannot hold the same app (D73). Plan #27 wants Alice and Bob in the same app on one emulator.
+
+**Reading.** Probe P9 (`docs/spikes/multi-profile.md`, API 37, shell uid 2000): a CLONE profile starts without root, takes an installed app with `pm install-existing --user`, runs it on a hidden display beside user 0's, and shares user 0's clipboard, so the agent's paste works. MANAGED and PRIVATE profiles can be made; typing into them was not tried.
+
+**Choice.** `phonedriver profile new --device <serial>+<lane> --app <package>` makes a CLONE profile of user 0 named `phonedriver-<lane>`, starts it, waits for its broadcasts to finish, and installs the named apps into it. Nothing else makes one. The name is the only record: a lane that connects asks `pm list users` for it, so a daemon that did not make the profile (a new one, after a crash) still runs the lane as that user, says so in `devices`, and can remove it. The lane's `launch` and `open` replies end in `as Android user N`. Android allows one clone profile a device, so a device holds one made user and two accounts of an app; a second lane's `profile new` is refused with the command that removes the first.
+
+**The wait.** The probe once typed on two hidden displays right after making a user, and InputManagerService was blocked for 64 s until the system server restarted. `am wait-for-broadcast-idle` follows `am start-user -w`.
+
+**Command line only.** MCP has no tool or argument for it (its list is at its budget); an agent on MCP uses a lane that has a profile like any other.
+
+## D616. A made profile goes with the lease on its lane (2026-12-02)
+
+**Choice.** `release` by the session that holds the lane removes the profile and everything in it, as does that session's MCP server exiting, `daemon stop`, and the daemon leaving after 15 idle minutes. Another session's `release` leaves it. `profile rm` removes it on request. A removal counts only once `pm list users` no longer lists the user (30 s); otherwise the reply says the user is still on the device and the command exits non-zero. A daemon that is killed removes nothing: the user stays on the device under its name, and `profile rm` on that lane takes it. A lease that lapses after ten idle minutes removes nothing until somebody releases the lane or the daemon leaves.
+
+## D617. `replay --profile NAME=PACKAGE` makes a scene's profile for the run (2026-12-02)
+
+**Choice.** In a scene (D340), `--profile bob=<package>[,<package>]` makes the profile on the lane `--as` gives bob before step 1 and removes it when the run ends, whether it passed or failed. The daemon keeps the profiles a connection made as scoped, so one whose client is killed is removed when the connection drops, as an abandoned `env` pin is put back (D533). A profile the lane had before the run is used and kept. A `--profile` for a name no `--as` binds is refused before anything is made.
+
+## D618. On a profile lane, what names an app names it in the lane's user (2026-12-02)
+
+**Choice.** `launch` and `open` start the intent with `startActivityAsUser`. `app stop`, `clear` and `uninstall`, `grant`, `revoke`, whether the app is running, and the app's log lines go to the lane's user. `am force-stop` and `pm uninstall` mean every user when none is named, so a lane without a profile names user 0 for them and for logs: Alice's `restart` does not stop Bob's app. `pm grant` is read back from the granted lines of that user's own block.
+
+## D619. What would read or change the main user is refused on a profile lane (2026-12-02)
+
+**Choice.** `checkpoint --app` (and `rewind`), `storage`, `perf`, `drain`, `files`, `setting`, `env`, `install`, `notifications`, `page` and `snapshot --source` answer that they would read or change the main user and not this lane's profile. Each of them is a command run as the shell's user, or a dump that mixes users, and a reply about Alice's data given to Bob's lane is the contamination the profile is there to prevent. `shell` stays what it is, a command run as the main user. The crash buffer is not split by user: a crash of the same package under the other user can be reported on this lane.
+
+## D620. A device of one user is refused, and a phone needs `--on-phone` (2026-12-02)
+
+**Choice.** `pm get-max-users` saying 1 is refused with that reason before anything is made. The probe on the Honor X8 (Android 13, `docs/spikes/physical-android-probes.md`) did make a `--managed` profile at a maximum of 1; that fallback is not built, because typing into a managed profile is untried and that phone keeps `shell`'s hidden displays behind its lock screen. A physical phone is refused unless `profile new` is given `--on-phone`, and `replay --profile` never gives it. Profiles are not proven on a physical phone.
+
+## D621. The testbed's peer screen keeps an account and can listen on another port (2026-12-02)
+
+**Choice.** `tab/peer` gains "Account name" and "Sign in", kept in `files/peer-account`, keeps each received line in `files/peer-inbox`, and logs the Android user with each event. Two users of one device share its loopback, so the second opens `tab/peer?listen=7102`. The gate reads both users' files with `run-as <package> --user N` and the users from `pm list users`, not from phonedriver's replies.

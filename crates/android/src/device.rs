@@ -4,8 +4,9 @@ use async_trait::async_trait;
 use phonedriver_core::calendar::CalendarNames;
 use phonedriver_core::device::{
     App, AppId, AppOp, Button, Capabilities, ClipboardOp, Device, DeviceEvent, DeviceInfo,
-    DisplayMode, FrameRef, Gesture, Image, ImageFormat, Key, LogReply, LogRequest, Quality,
-    Recorded, Result, ScreenState, ShellReply, ShellRequest, TextInput, Touch, Url, WebPage,
+    DisplayMode, FrameRef, Gesture, Image, ImageFormat, Key, LogReply, LogRequest, Profile,
+    Quality, Recorded, Result, ScreenState, ShellReply, ShellRequest, TextInput, Touch, Url,
+    WebPage,
 };
 use phonedriver_core::error::{Error, Op};
 use phonedriver_core::files::Shelf;
@@ -29,6 +30,7 @@ use crate::logs;
 use crate::map;
 use crate::network;
 use crate::notifications;
+use crate::profile;
 use crate::settings;
 
 const FIRST_FRAME_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
@@ -59,6 +61,8 @@ pub struct AndroidDevice {
     zones: crate::zones::Zones,
     late_key: std::sync::atomic::AtomicBool,
     aim: std::sync::Mutex<Option<(Vec<i32>, std::time::Instant)>>,
+    lane: Option<String>,
+    profile: std::sync::Mutex<Option<Profile>>,
 }
 
 /// How long what a touch was aimed at holds: an aim older than this belongs to a call that sent nothing.
@@ -103,7 +107,13 @@ impl AndroidDevice {
         let video = VideoStream::spawn(video, FrameStore::fitted(screen_long_pt));
         let mut first = video.store.subscribe();
         let _ = tokio::time::timeout(FIRST_FRAME_WAIT, first.wait_for(|f| f.seq > 0)).await;
+        let has = match lane {
+            Some(lane) => profile::of_lane(&shell_of(adb, serial), lane).await?,
+            None => None,
+        };
         Ok(AndroidDevice {
+            lane: lane.map(str::to_string),
+            profile: std::sync::Mutex::new(has),
             adb: adb.clone(),
             serial: serial.to_string(),
             info: DeviceInfo {
@@ -130,6 +140,27 @@ impl AndroidDevice {
             settings: tokio::sync::OnceCell::new(),
             net: devtools::Follower::default(),
         })
+    }
+
+    /// The Android user a lane's own apps run as: its profile's, or the main user's. `None` off a lane, where an app
+    /// command keeps meaning what it meant before lanes had users.
+    fn lane_user(&self) -> Option<u32> {
+        self.profile()
+            .map(|p| p.user)
+            .or_else(|| self.lane.as_ref().map(|_| 0))
+    }
+
+    /// Refuses what reads or changes the main user whatever user is asked for, on a lane that runs as another.
+    fn main_user_only(&self, what: &str) -> Result<()> {
+        match self.profile() {
+            Some(p) => Err(Error::Refused {
+                detail: format!(
+                    "{what} would read or change the main user, not this lane's profile (Android user {}), so it is refused here: use the device without a lane, or a lane without a profile",
+                    p.user
+                ),
+            }),
+            None => Ok(()),
+        }
     }
 
     async fn pm(&self, cmd: &str) -> Result<String> {
@@ -336,12 +367,16 @@ impl AndroidDevice {
 
     async fn pm_permissions(&self, verb: &str, app: &AppId, permissions: &[String]) -> Result<()> {
         package_name(app)?;
+        let own = user_flag(self.profile().map(|p| p.user));
         let mut full = Vec::new();
         for name in permissions {
             let permission = permission_name(name)?;
             let out = self
                 .adb
-                .shell(&self.serial, &format!("pm {verb} {} {permission}", app.0))
+                .shell(
+                    &self.serial,
+                    &format!("pm {verb}{own} {} {permission}", app.0),
+                )
                 .await?;
             let text = format!(
                 "{}{}",
@@ -360,12 +395,16 @@ impl AndroidDevice {
             .adb
             .shell(
                 &self.serial,
-                &format!("dumpsys package {} | grep granted=", app.0),
+                &format!(
+                    "dumpsys package {} | grep -E 'granted=|^ *User [0-9]+:'",
+                    app.0
+                ),
             )
             .await?
             .stdout_text();
         for permission in &full {
-            if let Some(why) = unapplied(&dump, verb, permission) {
+            let user = self.profile().map_or(0, |p| p.user);
+            if let Some(why) = unapplied(&dump, verb, permission, user) {
                 return Err(Error::Refused {
                     detail: format!("`pm {verb} {} {permission}` changed nothing: {why}", app.0),
                 });
@@ -383,6 +422,37 @@ impl Device for AndroidDevice {
 
     fn hidden_display(&self) -> Option<u32> {
         self.hidden_display
+    }
+
+    fn profile(&self) -> Option<Profile> {
+        self.profile
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    async fn profile_new(&self, apps: &[AppId]) -> Result<(Profile, bool)> {
+        for app in apps {
+            package_name(app)?;
+        }
+        let Some(lane) = self.lane.as_deref() else {
+            return Err(Error::Refused {
+                detail: "a profile goes on a lane".into(),
+            });
+        };
+        let (made, new) =
+            profile::give(&shell_of(&self.adb, &self.serial), &self.serial, lane, apps).await?;
+        *self.profile.lock().unwrap_or_else(|e| e.into_inner()) = Some(made.clone());
+        Ok((made, new))
+    }
+
+    async fn profile_remove(&self) -> Result<Option<Profile>> {
+        let Some(had) = self.profile() else {
+            return Ok(None);
+        };
+        profile::remove(&shell_of(&self.adb, &self.serial), had.user).await?;
+        *self.profile.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        Ok(Some(had))
     }
 
     async fn tree(&self) -> Result<RawTree> {
@@ -612,16 +682,47 @@ impl Device for AndroidDevice {
     }
 
     async fn launch(&self, app: &AppId, fresh: bool) -> Result<()> {
-        self.simple(
-            Op::Launch,
-            json!({"op": "launch", "package": app.0, "fresh": fresh}),
-        )
-        .await?;
-        Ok(())
+        let mut request = json!({"op": "launch", "package": app.0, "fresh": fresh});
+        let profile = self.profile();
+        if let Some(p) = &profile {
+            request["user"] = json!(p.user);
+        }
+        match (self.simple(Op::Launch, request).await, profile) {
+            (Ok(_), _) => Ok(()),
+            (Err(e), Some(p)) => {
+                package_name(app)?;
+                let listed = self
+                    .adb
+                    .shell(&self.serial, &format!("pm list packages --user {}", p.user))
+                    .await?
+                    .stdout_text();
+                if listed
+                    .lines()
+                    .any(|l| l.trim().strip_prefix("package:") == Some(&app.0))
+                {
+                    return Err(e);
+                }
+                Err(Error::Refused {
+                    detail: format!(
+                        "{} is not installed in this lane's profile (Android user {}): `phonedriver profile new --device {}+{} --app {}` adds it",
+                        app.0,
+                        p.user,
+                        self.serial,
+                        self.lane.as_deref().unwrap_or_default(),
+                        app.0
+                    ),
+                })
+            }
+            (Err(e), None) => Err(e),
+        }
     }
 
     async fn running(&self, app: &AppId) -> Result<Option<bool>> {
         package_name(app)?;
+        if let Some(p) = self.profile() {
+            let out = self.adb.shell(&self.serial, "ps -A -o UID,NAME").await?;
+            return Ok(Some(runs_as(&out.stdout_text(), p.user, &app.0)));
+        }
         let out = self
             .adb
             .shell(&self.serial, &format!("pidof {}", app.0))
@@ -651,6 +752,7 @@ impl Device for AndroidDevice {
         &self,
         step: &phonedriver_core::env::EnvStep,
     ) -> Result<phonedriver_core::env::Values> {
+        self.main_user_only("`env`")?;
         use phonedriver_core::env::EnvStep;
         let sh = async |cmd: String| -> Result<String> {
             let out = self.adb.shell(&self.serial, &cmd).await?;
@@ -794,6 +896,7 @@ impl Device for AndroidDevice {
     }
 
     async fn page(&self, app: Option<&AppId>) -> Result<WebPage> {
+        self.main_user_only("`page`")?;
         let front = match app {
             Some(app) => app.clone(),
             None => self.foreground().await?.ok_or(Error::Refused {
@@ -804,6 +907,7 @@ impl Device for AndroidDevice {
     }
 
     async fn sight(&self, app: &AppId) -> Result<phonedriver_core::sight::Sight> {
+        self.main_user_only("reading source lines")?;
         crate::flutter::sight(&self.adb, &self.serial, app).await
     }
 
@@ -821,7 +925,7 @@ impl Device for AndroidDevice {
         let text = if req.crashes {
             String::new()
         } else {
-            run(logs::app_command(&req.app.0, seconds)).await?
+            run(logs::app_command(&req.app.0, seconds, self.lane_user())).await?
         };
         Ok(LogReply { text, crash })
     }
@@ -910,7 +1014,10 @@ impl Device for AndroidDevice {
         };
         let mut stream = self
             .adb
-            .shell_stream(&self.serial, &logs::watch_command(package))
+            .shell_stream(
+                &self.serial,
+                &logs::watch_command(package, self.lane_user()),
+            )
             .await?;
         let deadline = tokio::time::Instant::now() + req.timeout;
         let (mut pending, mut seen) = (Vec::<u8>::new(), 0usize);
@@ -954,6 +1061,9 @@ impl Device for AndroidDevice {
     }
 
     async fn calendar_names(&self, app: Option<&AppId>) -> Result<Option<CalendarNames>> {
+        if self.profile().is_some() {
+            return Ok(None);
+        }
         let app = match app {
             Some(app) => Some(app.clone()),
             None => self.foreground().await?,
@@ -968,6 +1078,7 @@ impl Device for AndroidDevice {
     }
 
     async fn notifications(&self) -> Result<Notices> {
+        self.main_user_only("`notifications`")?;
         let request = ShellRequest {
             command: notifications::COMMAND.to_string(),
             timeout: NOTIFICATIONS_LIMIT,
@@ -1002,6 +1113,7 @@ impl Device for AndroidDevice {
     }
 
     async fn file_push(&self, to: Shelf, name: &str, bytes: &[u8]) -> Result<String> {
+        self.main_user_only("`files push`")?;
         let name =
             phonedriver_core::files::name(name).map_err(|detail| Error::Refused { detail })?;
         let path = format!("/sdcard/{}/{name}", to.folder());
@@ -1040,12 +1152,14 @@ impl Device for AndroidDevice {
     }
 
     async fn file_pull(&self, path: &str, limit: u64) -> Result<Vec<u8>> {
+        self.main_user_only("`files pull`")?;
         let path =
             phonedriver_core::files::shared(path).map_err(|detail| Error::Refused { detail })?;
         self.adb.pull(&self.serial, &path, limit).await
     }
 
     async fn file_list(&self, folder: Option<&str>) -> Result<phonedriver_core::files::Listing> {
+        self.main_user_only("`files ls`")?;
         let out = self
             .adb
             .shell(&self.serial, &crate::shelves::command(folder))
@@ -1056,6 +1170,7 @@ impl Device for AndroidDevice {
     }
 
     async fn setting(&self, op: SettingOp) -> Result<SettingReply> {
+        self.main_user_only("`setting`")?;
         match op {
             SettingOp::Index => {
                 let index = self
@@ -1123,6 +1238,7 @@ impl Device for AndroidDevice {
     }
 
     async fn install(&self, path: &std::path::Path) -> Result<Vec<AppId>> {
+        self.main_user_only("`install`")?;
         let bytes = std::fs::read(path).map_err(|e| Error::Refused {
             detail: format!("cannot read {}: {e}", path.display()),
         })?;
@@ -1172,6 +1288,7 @@ impl Device for AndroidDevice {
     }
 
     async fn perf(&self, app: &AppId, reset: bool) -> Result<phonedriver_core::perf::Reading> {
+        self.main_user_only("`perf`")?;
         package_name(app)?;
         let out = self
             .adb
@@ -1185,6 +1302,7 @@ impl Device for AndroidDevice {
     }
 
     async fn drain(&self, app: &AppId) -> Result<phonedriver_core::drain::Reading> {
+        self.main_user_only("`drain`")?;
         package_name(app)?;
         let package = self
             .adb
@@ -1203,6 +1321,7 @@ impl Device for AndroidDevice {
     }
 
     async fn storage(&self, app: &AppId) -> Result<phonedriver_core::storage::Snapshot> {
+        self.main_user_only("`storage`")?;
         package_name(app)?;
         crate::storage::read(&self.adb, &self.serial, &app.0).await
     }
@@ -1231,17 +1350,19 @@ impl Device for AndroidDevice {
                 detail: format!("{id:?} is not a package name"),
             });
         }
+        // `am force-stop` and `pm uninstall` mean every user unless one is named, so a lane names its own.
+        let own = user_flag(self.lane_user());
         match op {
             AppOp::Stop => {
                 self.adb
-                    .shell(&self.serial, &format!("am force-stop {id}"))
+                    .shell(&self.serial, &format!("am force-stop{own} {id}"))
                     .await?;
             }
             AppOp::ClearData => {
-                self.pm(&format!("pm clear {id}")).await?;
+                self.pm(&format!("pm clear{own} {id}")).await?;
             }
             AppOp::Uninstall => {
-                self.pm(&format!("pm uninstall {id}")).await?;
+                self.pm(&format!("pm uninstall{own} {id}")).await?;
             }
         }
         Ok(())
@@ -1287,11 +1408,13 @@ impl Device for AndroidDevice {
     }
 
     async fn app_data_save(&self, app: &AppId, dest: &std::path::Path) -> Result<u64> {
+        self.main_user_only("reading an app's data (`checkpoint --app`)")?;
         package_name(app)?;
         crate::appdata::save(&self.adb, &self.serial, &app.0, dest).await
     }
 
     async fn app_data_restore(&self, app: &AppId, from: &std::path::Path) -> Result<()> {
+        self.main_user_only("replacing an app's data")?;
         package_name(app)?;
         crate::appdata::restore(&self.adb, &self.serial, &app.0, from).await
     }
@@ -1373,10 +1496,20 @@ impl Device for AndroidDevice {
 }
 
 /// Why `pm grant` or `pm revoke` did not do what it was asked, read from the `granted=` lines of `dumpsys package`.
-/// On API 37 `pm grant` exits 0 and prints nothing for a permission the app's manifest does not request.
-fn unapplied(dump: &str, verb: &str, permission: &str) -> Option<&'static str> {
+/// On API 37 `pm grant` exits 0 and prints nothing for a permission the app's manifest does not request. The lines
+/// of a `User N:` block are that user's, and those before the first block are everyone's.
+fn unapplied(dump: &str, verb: &str, permission: &str, user: u32) -> Option<&'static str> {
+    let mine = format!("User {user}:");
+    let mut others = false;
     let state = dump
         .lines()
+        .filter(|l| {
+            let l = l.trim();
+            if l.starts_with("User ") {
+                others = !l.starts_with(&mine);
+            }
+            !others
+        })
         .filter_map(|l| {
             l.trim()
                 .strip_prefix(permission)?
@@ -1389,6 +1522,44 @@ fn unapplied(dump: &str, verb: &str, permission: &str) -> Option<&'static str> {
         ("grant", Some(false)) => Some("the permission is still not granted"),
         ("revoke", Some(true)) => Some("the permission is still granted"),
         _ => None,
+    }
+}
+
+/// ` --user N`, or nothing for a command that names no user.
+fn user_flag(user: Option<u32>) -> String {
+    user.map(|u| format!(" --user {u}")).unwrap_or_default()
+}
+
+/// Whether `ps -A -o UID,NAME` lists a process `name` of `user`: Android gives each user 100000 uids.
+fn runs_as(listing: &str, user: u32, name: &str) -> bool {
+    listing.lines().any(|l| {
+        let mut words = l.split_whitespace();
+        words
+            .next()
+            .and_then(|uid| uid.parse::<u32>().ok())
+            .is_some_and(|uid| uid / 100_000 == user)
+            && words.next() == Some(name)
+    })
+}
+
+/// One shell command on `serial`, as what it printed on either stream.
+fn shell_of(
+    adb: &Adb,
+    serial: &str,
+) -> impl Fn(String) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<String>> + Send>>
++ Send
++ Sync {
+    let (adb, serial) = (adb.clone(), serial.to_string());
+    move |command| {
+        let (adb, serial) = (adb.clone(), serial.clone());
+        Box::pin(async move {
+            let out = adb.shell(&serial, &command).await?;
+            Ok(format!(
+                "{}{}",
+                out.stdout_text(),
+                String::from_utf8_lossy(&out.stderr)
+            ))
+        })
     }
 }
 
@@ -1792,32 +1963,50 @@ mod barrier_tests {
 
 #[cfg(test)]
 mod permission_tests {
-    use super::{permission_name, unapplied};
+    use super::{permission_name, runs_as, unapplied};
 
     const DUMP: &str = "      android.permission.INTERNET: granted=true
         android.permission.POST_NOTIFICATIONS: granted=true, flags=[ USER_SENSITIVE_WHEN_GRANTED|USER_SENSITIVE_WHEN_DENIED]
         android.permission.READ_CONTACTS: granted=false, flags=[ USER_SENSITIVE_WHEN_GRANTED|USER_SENSITIVE_WHEN_DENIED]";
 
     #[test]
+    fn a_users_grant_is_read_from_its_own_block_and_its_process_from_its_own_uids() {
+        let dump = "  User 0: ceDataInode=1 installed=true\n      android.permission.CAMERA: granted=true\n  User 10: ceDataInode=2 installed=true\n      android.permission.CAMERA: granted=false\n";
+        let camera = "android.permission.CAMERA";
+        assert_eq!(unapplied(dump, "grant", camera, 0), None);
+        assert!(unapplied(dump, "grant", camera, 10).is_some());
+        assert_eq!(unapplied(dump, "revoke", camera, 10), None);
+        assert!(unapplied(dump, "revoke", camera, 0).is_some());
+
+        let ps = "  UID NAME\n10241 com.example.chat\n1010241 com.example.other\n";
+        assert!(runs_as(ps, 0, "com.example.chat"));
+        assert!(!runs_as(ps, 10, "com.example.chat"));
+        assert!(runs_as(ps, 10, "com.example.other"));
+    }
+
+    #[test]
     fn a_grant_the_package_manager_accepted_but_did_not_apply_is_a_failure() {
         assert_eq!(
-            unapplied(DUMP, "grant", "android.permission.POST_NOTIFICATIONS"),
+            unapplied(DUMP, "grant", "android.permission.POST_NOTIFICATIONS", 0),
             None
         );
-        let why = unapplied(DUMP, "grant", "android.permission.CAMERA").unwrap();
+        let why = unapplied(DUMP, "grant", "android.permission.CAMERA", 0).unwrap();
         assert!(why.contains("does not request"), "{why}");
-        let why = unapplied(DUMP, "grant", "android.permission.READ_CONTACTS").unwrap();
+        let why = unapplied(DUMP, "grant", "android.permission.READ_CONTACTS", 0).unwrap();
         assert!(why.contains("still not granted"), "{why}");
     }
 
     #[test]
     fn a_revoke_is_applied_when_the_permission_is_no_longer_granted() {
         assert_eq!(
-            unapplied(DUMP, "revoke", "android.permission.READ_CONTACTS"),
+            unapplied(DUMP, "revoke", "android.permission.READ_CONTACTS", 0),
             None
         );
-        assert_eq!(unapplied(DUMP, "revoke", "android.permission.CAMERA"), None);
-        let why = unapplied(DUMP, "revoke", "android.permission.POST_NOTIFICATIONS").unwrap();
+        assert_eq!(
+            unapplied(DUMP, "revoke", "android.permission.CAMERA", 0),
+            None
+        );
+        let why = unapplied(DUMP, "revoke", "android.permission.POST_NOTIFICATIONS", 0).unwrap();
         assert!(why.contains("still granted"), "{why}");
     }
 

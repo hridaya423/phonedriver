@@ -260,6 +260,14 @@ pub struct App {
     pub system: bool,
 }
 
+/// An Android user profile that a lane's apps run as, made by phonedriver (decision D615).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Profile {
+    pub user: u32,
+    /// Its name on the device, which marks it as phonedriver's to remove.
+    pub name: String,
+}
+
 /// What `Device::app_op` does to an installed app.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AppOp {
@@ -419,6 +427,21 @@ pub trait Device: Send + Sync {
     /// The id of the virtual display this device works on, when it works on one.
     fn hidden_display(&self) -> Option<u32> {
         None
+    }
+    /// The user profile this lane's apps run as, when phonedriver made one for it (decision D615).
+    fn profile(&self) -> Option<Profile> {
+        None
+    }
+    /// Gives this lane a profile, or keeps the one it has, and installs `apps` into it. `true` when it was made now.
+    async fn profile_new(&self, _apps: &[AppId]) -> Result<(Profile, bool)> {
+        Err(Error::Unsupported {
+            op: Op::App,
+            reason: "only an Android device has user profiles",
+        })
+    }
+    /// Removes this lane's profile and everything in it; `None` when it has none.
+    async fn profile_remove(&self) -> Result<Option<Profile>> {
+        Ok(None)
     }
     async fn tree(&self) -> Result<RawTree>;
     /// `None` when the device has no frame stream and settle polls screenshots.

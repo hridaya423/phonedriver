@@ -2444,6 +2444,7 @@ impl Mcp {
                 any_build: a.any_build.unwrap_or(false),
                 until: None,
                 people,
+                profiles: Vec::new(),
                 env: None,
                 no_env: false,
                 chaos: None,

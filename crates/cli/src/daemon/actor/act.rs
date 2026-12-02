@@ -12,6 +12,14 @@ const SCROLL_MARGIN: f32 = (1.0 - gesture::SCROLL_DISTANCE) / 2.0;
 /// log had no touch, the reply said `no change after 1255 ms`), and 0 of 12 with 300 ms or more between them.
 const MODAL_PRESENTS: Duration = Duration::from_millis(400);
 
+/// ` as Android user N` on a lane that has a profile, so the reply says which account's app it was.
+fn as_the_profile(device: &dyn Device) -> String {
+    device
+        .profile()
+        .map(|p| format!(" as Android user {}", p.user))
+        .unwrap_or_default()
+}
+
 fn a_modal_is_in_front(screen: Option<&Rendered>) -> bool {
     screen.is_some_and(|l| {
         l.elements
@@ -931,6 +939,7 @@ impl Actor {
                 } else {
                     format!("{verb} {} (granted {})", found.name, grant.join(", "))
                 };
+                summary.push_str(&as_the_profile(&*device));
                 if watch {
                     summary.push_str(if restart_to_watch {
                         " to watch its requests"
@@ -1082,7 +1091,7 @@ impl Actor {
                 let t = Instant::now();
                 self.until_app_content(leaving.as_ref(), SCREEN_WAIT)
                     .await?;
-                let mut summary = format!("opened {url}");
+                let mut summary = format!("opened {url}{}", as_the_profile(&*device));
                 // Another app's window with content is what the link opened, whatever the old app still shows after
                 // `LEAVE_WAIT`: Chrome drew 5 s after a link opened from Settings and the reply listed Settings (D511).
                 if let (Some(handler), Some(before)) = (&handler, &front)

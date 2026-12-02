@@ -23,6 +23,7 @@ pub mod mcp;
 pub mod ocr;
 mod paths;
 mod private;
+mod profile;
 mod scene;
 pub mod start;
 mod storeshots;

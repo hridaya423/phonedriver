@@ -231,6 +231,9 @@ pub enum Call {
     Where(crate::wire::WhereParams),
     Apps,
     App(AppParams),
+    Profile(crate::wire::ProfileParams),
+    /// Removes the lane's profile whoever holds the lane: the daemon stops, or the replay that made it is gone.
+    ProfileEnd,
     Clipboard(ClipboardParams),
     Shell(ShellParams),
     Setting(SettingParams),
@@ -694,6 +697,7 @@ mod perf;
 mod person;
 pub mod pick;
 mod press;
+mod profile;
 mod report;
 pub mod set;
 mod sight;
@@ -1115,6 +1119,11 @@ impl Actor {
         display: DisplayMode,
         call: Call,
     ) -> Result<Value, Error> {
+        if matches!(call, Call::ProfileEnd) {
+            let mut reply = json!({});
+            self.end_profile(&mut reply).await;
+            return Ok(reply);
+        }
         if matches!(call, Call::Release | Call::Forget) {
             let mut left = self.settings_left().await;
             let holds = self.lease.as_ref().is_some_and(|l| l.session == session);
@@ -1124,6 +1133,7 @@ impl Actor {
                 {
                     left["recording_ended"] = ended;
                 }
+                self.end_profile(&mut left).await;
                 self.drop_lease();
             }
             if matches!(call, Call::Forget) {
@@ -1436,6 +1446,7 @@ impl Actor {
                 self.need(Capabilities::APPS, Op::Apps, "this device cannot list apps")?;
                 to_value(self.device()?.apps().await?)
             }
+            Call::Profile(p) => self.profile(p).await?,
             Call::App(p) => {
                 let step = journal::call(
                     "app",
@@ -1556,6 +1567,7 @@ impl Actor {
             Call::Health => self.health().await?,
             Call::Release
             | Call::Forget
+            | Call::ProfileEnd
             | Call::Attach
             | Call::Take
             | Call::Resume
@@ -1574,6 +1586,7 @@ fn acts(call: &Call) -> bool {
         Call::Act(_)
             | Call::Batch(_)
             | Call::App(_)
+            | Call::Profile(_)
             | Call::Clipboard(_)
             | Call::Shell(_)
             | Call::Setting(_)

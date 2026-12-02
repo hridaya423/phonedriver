@@ -22,6 +22,8 @@ use crate::settings::{SettingOp, SettingReply, SettingsIndex};
 /// One input the fake received, in order.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Call {
+    ProfileNew(Vec<AppId>),
+    ProfileRemove,
     Gesture(Gesture),
     Key(Key),
     Button(Button),
@@ -128,6 +130,8 @@ pub struct FakeDevice {
     storage: Option<Mutex<crate::storage::Snapshot>>,
     drain: Option<Mutex<std::collections::VecDeque<crate::drain::Reading>>>,
     routes: Option<crate::routes::Routes>,
+    profiles: bool,
+    profile: Mutex<Option<crate::device::Profile>>,
     on_open: Mutex<Option<OpenHook>>,
     log_windows: Mutex<Vec<std::time::Duration>>,
     watches: bool,
@@ -244,6 +248,8 @@ impl FakeDevice {
             storage: None,
             drain: None,
             routes: None,
+            profiles: false,
+            profile: Mutex::new(None),
             on_open: Mutex::new(None),
             log_windows: Mutex::default(),
             watches: false,
@@ -399,6 +405,12 @@ impl FakeDevice {
     /// The same device working on virtual display `id`.
     pub fn on_hidden_display(mut self, id: u32) -> FakeDevice {
         self.hidden = Some(id);
+        self
+    }
+
+    /// The same device able to make a user profile, as an Android emulator is.
+    pub fn with_profiles(mut self) -> FakeDevice {
+        self.profiles = true;
         self
     }
 
@@ -903,6 +915,37 @@ impl Device for FakeDevice {
 
     fn hidden_display(&self) -> Option<u32> {
         self.hidden
+    }
+
+    fn profile(&self) -> Option<crate::device::Profile> {
+        lock(&self.profile).clone()
+    }
+
+    async fn profile_new(&self, apps: &[AppId]) -> Result<(crate::device::Profile, bool)> {
+        if !self.profiles {
+            return Err(Error::Unsupported {
+                op: Op::App,
+                reason: "only an Android device has user profiles",
+            });
+        }
+        self.record(Call::ProfileNew(apps.to_vec()))?;
+        let mut held = lock(&self.profile);
+        let made = held.is_none();
+        let profile = held
+            .get_or_insert_with(|| crate::device::Profile {
+                user: 10,
+                name: "phonedriver-fake".into(),
+            })
+            .clone();
+        Ok((profile, made))
+    }
+
+    async fn profile_remove(&self) -> Result<Option<crate::device::Profile>> {
+        let had = lock(&self.profile).take();
+        if had.is_some() {
+            self.record(Call::ProfileRemove)?;
+        }
+        Ok(had)
     }
 
     fn current_screen(&self) -> Option<Size> {

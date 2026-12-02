@@ -4,6 +4,7 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 ## Unreleased
 
+- **One app under two accounts on one emulator** (D615 to D621, experimental, Android 13 and later): `phonedriver profile new --device emulator-5554+b --app <package>` gives lane `+b` an Android user of its own (a clone profile), and `replay scene.steps --profile bob=<package>` does it for one run. `release`, the end of the run and `daemon stop` remove the user and its data. A device that allows one user is refused, and a physical phone needs `--on-phone` (not proven on one).
 - **Source lines for Android views** (D495 to D498, experimental): `snapshot --source` and `where` name the layout XML file and line that declares a view, read from the app's APK, with no debug build needed. Compose nodes get no line (D497).
 - **A fix line under an audit finding** (D500, D501): with `snapshot --audit --source`, a layout view with no name or under 48dp gets the one attribute change that ends the finding. Printed, never applied.
 - **`bug` writes a bug report** (D502, D503): the kept steps as a replayable `.steps`, the screen with source lines, a screenshot, failed requests and the device and app versions, in a folder or as Markdown (`--md`). Secrets are named, not written, and nothing is sent. Run on an Android emulator and an iOS Simulator, not on an iPhone. `replay` marks a step after which the app crashed (D499). On a Simulator, `why` and `bug` wait up to 40 s for a crash report macOS writes late (D504).
