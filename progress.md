@@ -7037,6 +7037,29 @@ Binary: a debug build of 038612bf from the Mac mini on the MacBook; testbeds nat
 - **Proof** (win-pc): `pnpm build` exit 0, `tsc --noEmit` passed, the rendered home page reads `19 tools`. `check.mjs` on that output, run on macOS: `problems 0`. On Windows it reports 10 false problems for the 404 pages, because it compares `/` paths with `\` ones.
 - **Not done**: the docs commands were not run on a device; the effect on answers is unmeasured.
 
+## 2026-12-02: `sensors` batch 1 and 2 (v5/sensors): `camera`, `location` (D480 to D487)
+
+- **Built:** `camera show|clear` (QR text, PNG, `--from <device>`), the camera step of a scene, `boot` starting emulators with `-camera-back imagefile:<home>/camera/<serial>.png` plus a `boot_id` marker, `PHONEDRIVER_EMULATOR_ARGS`; `location <lat,lon>`, `walk`, `clear` on Android (test providers, read back) and a Simulator (`simctl location`, not run). Testbed: `qr`, `scan` (ZXing core, Camera2) and `map` screens.
+- **Tests red then green:** written with the code, not before it: the camera and location unit tests were first run after the code existed (14 green on win-pc, then 9 more daemon tests). The one red I saw was a live one: the first `location` said `ok` and the app read the injected place 0 of 10 (the shell had no mock-location permission and `add-test-provider` prints nothing); after D486's grant and read-back 10 of 10. Likewise a screenshot of a QR screen was read 0 of 5 until the frame was fixed (D481).
+- **Live (API 37 emulator, AVD `Pixel_API_37_c` started by `phonedriver boot` as `emulator-5556`, my own lock on `emulator-5562`; guest load 0.1 to 12 while counting):** `camera show qr:...` then the `scan` screen, `qr_scanned` with the exact text in the app's log, 10 of 10 (reply: `ok camera shows QR "phonedriver://login/r1-28220" · an app sees it the next time it opens the camera`). A screenshot of the `qr` screen fed with `camera show --from android:emulator-5556` and scanned, 10 of 10. `location 10.0N,20.0N` for N=1..10, `{"ev":"location"}` matching, 10 of 10; `location walk` of 5 places (393 m, 50 m/s, 7 s) showed all 5 places in order among 12 fixes; `location clear`: 0 test providers, `appops get com.android.shell MOCK_LOCATION` back to `default`, the testbed's location and camera permissions revoked again.
+- **Scene record:** with a second emulator (5570, which I released when the orchestrator asked) `save --as alice=... --as bob=...` wrote the step `{"as":"bob","method":"camera","params":{"from":"alice"}}`; the five replays read 0 of 5 because of the frame bug above, then the frame was fixed and no second emulator was left to hold, so the two-emulator scene is NOT counted yet.
+- **Not done:** the two-emulator QR login scene (5 of 5); location 10 of 10 on a Simulator (needs an iOS testbed map screen and the mini) and on a phone (the Honor, needs the orchestrator's word); network, posture, audio.
+- **Whole run (win-pc, before the frame change):** phonedriver 298 lib + 1111 of 1112 `all` tests, one failure `secret_property::an_exposed_runs_secret...` (`the server ended`), re-run alone; core 330, android 145, video 33; clippy `-D warnings` clean on win-pc.
+- **Left on machines:** emulator-5562 restored (`pdemu3`, booted, launcher in front) and unlocked; emulator-5570 released, the testbed APK of this branch is installed on it and on 5562; no daemon of mine running; `C:\pd-v2\sensors` holds scratch under `scratch-sensors/`.
+
+## 2026-12-02: `sensors` batch 3 to 5 (v5/sensors): `network`, `posture`, `listen`, and the counts of batch 1 and 2 (D488 to D490)
+
+- **Gates (all counted, API 37 emulators on win-pc and an iOS 26.5 Simulator on the mini):**
+  - QR login scene across two emulators: **5 of 5** (`save --as alice=... --as bob=...`, then five replays with a fresh code each; alice's log `qr_shown` and bob's `qr_scanned` carried the same run id every time; each replay 2.2 to 2.3 s).
+  - Location on a Simulator, the iOS testbed's new `map` screen (`-tab map`, Core Location): **10 of 10** places read in the app's `putb.log`, a 5-place walk of 393 m at 50 m/s seen in order (12 fixes). On Android it was 10 of 10 and the walk in order (earlier entry).
+  - Offline then restore on the testbed's `reach` screen: baseline up, `network offline` failed **10 of 10**, `network clear` recovered **10 of 10**; `2g`, `3g`, `lte` took; `lossy` refused with the reason.
+  - Tone: ten tones, 262 to 988 Hz, each between `listen start` and `listen stop`, reported within 2% **10 of 10** (all exact to the Hz), a WAV written each time. Silence read `silence`. A tone already playing when `listen` began read as silence (1 of 1): documented.
+  - Posture (foldable AVD `Pixel_Fold_API_37`, `pixel_fold` profile, data on D:): folded window narrow **10 of 10**, half `device_state` 1 **10 of 10**, open window wide **10 of 10** (twice); one earlier run read 9 of 10 because my script waited a fixed 2 s, the fix was a wait for the event.
+- **Restored, with proof:** on both emulators after the run, `airplane_mode_on` 0, `MOCK_LOCATION` back to `deny`/`default`, 0 test providers, the testbed's camera, location and local-network grants all revoked (`granted=0`); the fold swapped out of `emulator-5554` and `Pixel_API_37` started again with `pdemu`; `emulator-5556` (the camera AVD started by `phonedriver boot`) stopped by PID and `Pixel_API_37_c` back as `emulator-5562` with `pdemu3`; both locks released. The Simulator `pd-v2-sensors` and my `target` on the mini were deleted (mini free 7.3 GB after).
+- **Found:** (1) an app on Android 17 cannot reach the computer's 10.0.2.2 without `ACCESS_LOCAL_NETWORK` (the shell can): the testbed declares it and the test grants it. (2) scrcpy's `createAudioRecord` reflection fails on API 37 (`mChannelCount`); `AudioRecord.Builder` with the fake context works. (3) A sound is routed to the remote submix only if it starts after the recorder opens. (4) Closing a fold locks the device. (5) Win-pc: `tar` keeps the Mac's file times, so cargo reused a stale core build after a sync; I `touch` the sources before a build.
+- **Not built (stated in the docs):** `lossy`; `say` (no microphone to feed on a headless emulator); a phone's network, posture, audio or place (not counted; the orchestrator said no Honor); an iPhone's anything.
+- **Tests:** core `audio` 4 and `sensor` tests, daemon `sensors.rs` 8 (network, posture, listen), all added with the code. Whole run: see the merge entry below.
+
 ## 2026-12-01: `sheet` (a reply is not composed from a half-drawn sheet; D361)
 
 - **Code**: `report` reads again until the tree has held still 400 ms when the late wait of `after_the_press` ends on content (`Actor::holds_still`, `late_content`, `CONTENT_HELD`, `CONTENT_HELD_CAP`); tests `nochange::on_android_a_sheet_that_hitches_while_it_rises_is_listed_whole` (listed the title at `settle_ms` 1316 before) and `on_android_a_screen_that_keeps_changing_without_frames_says_it_is_still_animating`.
@@ -7322,6 +7345,9 @@ Counted live on win-pc emulators (Pixel_API_37 family), the testbed's own log as
 Emulator notes: emulator-5558 left adb during a fuzz sitting (the saved log holds only "waiting for device"), restarted with `pdv2 emu restart deepsight`; win-pc sshd reset many connections (used the `win-ts` host).
 - CI ubuntu on 1ee970ab: `init::vs_code_gets_the_skill_in_the_folder_copilot_reads` failed (NotFound: Linux reads $XDG_CONFIG_HOME/Code/User, the test made .config/Code/User). The test now uses `scratch::with_vs_code`; WSL Ubuntu `init:: cli::` 53 passed.
 
+- **Merge evidence, 2026-12-02:** `v0.2.0` d9fd88d1 merged into `v5/sensors` (ff6e9099; conflicts only in appended docs and the iOS testbed's screen list, both sides kept), then 4ee8112c (clippy 1.99: `as_chunks`). Whole run on the merged tree: win-pc clippy `-D warnings` clean, 321, 1213, 146, 17, 355, 7, 294, 6, 26 and 33 passed, 0 failed; Mac mini clippy clean, 327, 1236, 150, 21, 355, 7, 298, 6, 26 and 34 passed, 0 failed; `cargo fmt --all --check` clean. `secret_property::an_exposed_runs_secret...`, which failed once in an earlier loaded run, passed here.
+- **Left on machines:** the foldable AVD I made on win-pc (`D:\avd\Pixel_Fold_API_37.avd`, 7.8 GB) deleted after the count; my mini `target` deleted; no daemon of mine running on win-pc; no emulator locked.
+
 
 ## 2026-12-02: `env` (#55, D465 to D467), v5/workflows
 
@@ -7360,6 +7386,14 @@ Emulator notes: emulator-5558 left adb during a fuzz sitting (the saved log hold
 - **Left as found**: the Simulator `pd-v2-workflows` shut down and deleted (the list holds `pd-v3-demo`, `Bench iPhone 17`, `pd-v2-ci` as before), `~/pd-v2/workflows/target`, `.home`, `wf` and the testbed's `build` removed (34 MB of source left), a leftover `xcodebuild test-without-building` for my Simulator stopped by its pid, build lock released; mini `df` 5.5 GB free (4.6 to 5.9 GB while other agents built).
 - workflows merged (D465 to D479, and D532, renumbered from the branch's D531, which hunt-ios's replay retap holds). The merged tree differs from the branch's only by the Linux init test, the plugin SKILL.md sync and the renumbering; the branch ran whole on its final tree (mini 333, 1230, 301, 6; win 327, 1207, 149, 17, 355, 7; clippy clean on both). Node packaging 20 of 20.
 - hunt-ios D531 amended merged as a732e04c: its whole mini run at 8be55102 was green (333+1234, 153, 21, 355, 7, 301, 6, 26, 34); win-pc `replay::` 54 passed, clippy clean.
+
+## 2026-12-02: sensors, merge of v0.2.0 81c537b6 (workflows), v5/sensors
+
+- **Merge**: conflicts in `commands.rs`, `daemon/mod.rs`, `lib.rs`, `core/src/error.rs`, `testbeds/ios/Testbed/Root.swift`, `CHANGELOG.md`, this file; both sides kept. Both new error kinds (`Sensor`, `Env`) keep their names.
+- **Found by the merge (D492)**: `network offline`, then `replay --chaos`'s network command, then `network clear` on emulator-5562 left `wifi_on` 0 (1 before) in 5 of 5 rounds; `offline` then `clear` alone gave 1 in 3 of 3. Red then green `chaos::tests::a_device_in_airplane_mode_is_not_touched_by_the_network_interruption`. Live after the fix, the product's command string sent with `phonedriver shell`: offline still held after it 5 of 5, `network clear` brought `wifi_on` 1 and data 1 back 5 of 5; the command on a device online, then `offline`, then `clear`: 5 of 5. One first read right after Wi-Fi came back said `reach=down`. End: `airplane_mode_on` 0, `wifi_on` 1, `mobile_data` 1, no `pd-chaos` file, the permission granted for the count revoked, daemon stopped, lock released. `replay --chaos` as a whole was not recounted: only the network command changed.
+- **Red then green, back-filled**: (a) `listen` removed from `Stoppable`: `a_device_that_wraps_another_passes_on_every_method_of_the_trait` failed with `impl Device for Stoppable falls back to the trait's default for ["listen"]`; (b) `qr` removed from the trace's camera arm: `a_camera_call_is_traced_by_the_length_of_what_it_shows_even_when_the_trace_is_full` failed with the token in the trace; (c) the camera picture fitted by the band instead of the width stayed **green**, so the test was weak: it now reads three pixels of a wide picture, and the same mutation fails it (`[0,0,255]` against `[255,0,0]`). All green restored.
+- **`secret_property` "the server ended" (D491)**: cause not found. 64 runs (4 at once, 45 minutes) 0 failed; no event in win-pc's logs for the window. The harness now reports exit status and stderr; its test failed with stderr discarded and passes with it kept (`-- expose secret_property`: 27 passed, 1 ignored).
+- **Whole runs after the merge**: Mac mini (with the D492 fix, before the D491 harness test), clippy `-D warnings` clean; 342, 1252, 153, 21, 364, 7, 301, 6, 26, 34 passed, 0 failed. win-pc on the final tree, clippy `-D warnings` clean (exit 0); `-p phonedriver -p phonedriver-core -p phonedriver-android -p phonedriver-video -p phonedriver-ios`: 336, 1230, 149, 17, 364, 7, 297, 6, 26, 33 passed, 0 failed, `secret_property` among them. `cargo fmt --all --check` clean on the MacBook. No sensor was recounted live: the merge changed none of their code paths beyond the chaos interplay counted above.
 
 ## 2026-12-02: `guard3`, whole runs on `v4/guard2` after merging v0.2.0 (81c537b6)
 
@@ -7400,6 +7434,15 @@ Emulator notes: emulator-5558 left adb during a fuzz sitting (the saved log hold
 - Not proven: that the next run of the action on GitHub passes; nothing was pushed.
 
 - ci D510 merged as 93f59b18: the agent's mini whole run on the merged tree (1248 passed) and win-pc `compare` 12 + `replay::` 56 passed, clippy clean. The three CI pairs through Tesseract: 2 text changes each before, 0 after; a real one-character change still stops the replay.
+
+## 2026-12-02: sensors, second merge, v0.2.0 03cbc789 (hunt-ios round 8, D510), v5/sensors
+
+- v0.2.0 moved while the first merge was verified. Conflicts: `android/src/device.rs` (both new fields kept), `daemon/mod.rs` (v0.2.0's `ACTOR_METHODS`, with `camera`, `location`, `posture`, `listen` added), CHANGELOG, decisions, this file. One compile error without a textual conflict: the new host-command match named `Verb::Network` as it was before D488.
+- **Farm (D493)**: `farm::every_command_either_reaches...` red with the four sensor commands `not listed`; listed, `farm::` 22 passed and each command was answered by the host's daemon (`location`, `listen` and `posture` by its fake device, `camera clear` by its refusal of an emulator it did not boot). A real second host was not used.
+- **`posture open` offered `posture open` as its undo**: red then green `sensors::opening_a_posture_offers_nothing_to_undo`.
+- **Whole run on win-pc**, clippy `-D warnings` clean: 338, 1245, 149, 17, 364, 7, 299, 6, 26, 33 passed, 0 failed. **Mac mini not rerun on this merge**: 3.2 GB free, under the 4 GB floor for a build. No `target_os = "macos"` file differs from ff98c510, the tree of the earlier mini run.
+- Cleanup: `C:\pd-v2\sensors\target`, its scratch folders and the local `scratch-sensors/` deleted (this supersedes the earlier line that scratch stays under `scratch-sensors/`); no daemon of mine running; no emulator locked.
+
 - Whole runs on e3650730 (these fixes with v0.2.0 merged): win-pc 329, 1228, 149, 17, 357, 7, 26, 33 passed, 0 failed, clippy clean on the default toolchain and `+stable`; Mac mini (with `phonedriver-ios`) 335, 1251, 303, 6 passed, 0 failed, clippy clean; fmt clean; packaging node tests 20 of 20.
 - guard3 Honor X8 fixes merged: the merged tree equals v4/guard2 84d0e010 (win 329, 1228, 149, 17, 357, 7, 26, 33; mini 335, 1251, 303, 6; clippy clean on both, packaging 20 of 20). On the Honor X8 (Android 13), fixed build, 10 each: a tab under our testbed's heads-up refused naming System UI with nothing logged by the app; an uncovered button tapped and logged; our Flutter testbed opened mid-search refused by name; our testbed crashed mid-search refused naming the launcher. Not done: screen off mid-search (it would lock the phone).
 
@@ -7453,6 +7496,12 @@ Emulator notes: emulator-5558 left adb during a fuzz sitting (the saved log hold
 - deepsight merged (88285443; core/src/lib.rs had one module line on each side). `farm-test.sh a16`: win 346, 1248, 161, 17, 386, 7, 29, 33; mini 352, 1271, 303, 6; clippy clean; packaging 20 of 20; no markers.
 - guard3 D568/D569 merged after (227838a2): its win-pc whole run on the branch was green (336, 1232, 149, 17, 364, 7, 26, 33); on the merged tree win-pc `aimed:: guard:: farm::` 143 passed, core 386 passed, clippy clean.
 
+## 2026-12-02: sensors, third merge, v0.2.0 193b1939 (personas, deepsight, guard3 D568/D569, the webview-hang fix), v5/sensors
+
+- Conflicts in nine files; every verb, error kind and farm route of both sides kept. `network` stays the one with a profile (D488), which also serves the read-only view. `cargo check --workspace --all-targets` clean at the first try.
+- **Whole run on win-pc**, clippy `-D warnings` clean: 355, 1272, 161, 17, 395, 7, 299, 6, 29, 33 passed, 0 failed.
+- **Whole run on the Mac mini** (`-p phonedriver -p phonedriver-ios`, under `mini-build.lock`): 361, 1295, 303, 6 passed, 0 failed; clippy `-D warnings` on the workspace clean. The mini target and the lock were removed after.
+- No sensor was recounted live.
 
 ## 2026-12-02: `sight2`: source lines for Android views (#33), audit fix lines (#40), `bug` (#47)
 
@@ -7487,6 +7536,33 @@ Emulator notes: emulator-5558 left adb during a fuzz sitting (the saved log hold
 
 - bench/experiments/webview-hang.sh no longer runs `taskkill /IM phonedriver.exe` (it would end every agent's processes); it stops processes by its own binaries' paths (193b1939).
 - sight2 merged (466c978a): its whole runs on 13bc7f57 (88285443 merged) were green on both machines (mini 2598 passed, win 2556 passed, clippy clean); on the merged tree win-pc `aimed:: guard:: farm:: bug:: why::` 160 passed, core 394 passed, clippy clean. The mini's 23 Testbed crash reports were deleted: macOS stops writing a crash report for an app past its limit, and crash naming then failed for every agent there.
+- settle (#1, #3) not merged: gates not met (API 37 p50 -20 % against -30 %, API 26 +10 %, looping animation still reaches 5 s, agent CPU 4 to 7 times higher under a scroll); D430 records it, the branch stays local.
+- core::contrast (D587) cherry-picked from v5/layout early so diff-builds can share it: win-pc core 398, video 7, 29, 33 passed, clippy clean; the agent's red run emptied measure/passes_aa/readable_grey and 3 of 4 tests failed.
+
+
+## 2026-12-02: `hunt-ios` round 9 (D563 to D567)
+
+- **Round 8's three listed limits, test first** (546c8075): `env` refuses a locale the runtime lacks (`zz`, `xx-YY`, `de-YY`; five real ones pinned and put back, D563); no refusal offers a value a Simulator refuses (D564); 3 cycles of `launch --net` and `daemon stop` and a `release` leave 0 `log stream` (D565). Live on `pd-v3-demo`, state as before.
+- **The flaky `replay::a_replayed_tap_that_landed_late_is_not_tapped_again`** (macos-latest on bcb47ce9): the fake changed its screen when tree reads paused 120 ms. It now changes it before the first no-settle snapshot after the silent tap, through a socket in front of the daemon's. With each tree read delayed 150 ms the old test failed with CI's reply and the new one passed; the two late-tap tests 50 of 50 on the mini while clippy rebuilt beside them (26 builds); `replay::` 56 of 56 on the mini and win-pc.
+- **Typing while another app comes up** (D566): found on the Simulator, 2 of 2: a 300-character testbed field being replaced, Contacts launched at 2.5 s, Contacts' first name erased, the text in it, reply `verified`. After: at 2.5 s Contacts untouched; at 0.2 to 0.7 s some or all keys still reach it (the Simulator names the old app for a moment) and every reply says `NOT verified` and names Contacts; a `--secret` text appears in neither the reply nor `daemon.log`. The first version of the guard refused `type --into Search` on the Home Screen (Spotlight) and was fixed. The select-all of a long erase was dropped after an app restart (replace kept 59 of 60, 5 of 6); sent once more: 18 of 18.
+- Focused runs on the mini: core 356, 7 and 6; ios 307; `phonedriver --lib` 334; `--test all -- aimed daemon:: secret_property:: set:: guard:: replay:: teach:: wait::` 565 passed; clippy on the workspace clean.
+- **batch and `then` under the approval guard with the app changed, live over MCP** (`pd-v3-demo`, 20 runs): no payment on another app, another tab or a decline, one on `Allow` and on away-and-back, the step before it tapped once in all. Found in the replies, 2 of 2 each: after `Allow` the steps were renumbered from the held one, and a decline said `nothing was tapped` after a tap (D567). After: `ok 3 steps`, `step 2 of 3 failed`, and `Already done before it`, live 2 of 2 each. An older test asserted `nothing was tapped` for a saved run that had tapped once; it now asserts the new words.
+- `--test all -- guard:: expose` 113 passed, `guard_property::` 16, `phonedriver --lib` 334, clippy clean; guard breaks B2b and B6 caught, six stale breaks rewritten.
+- **Whole run on the final tree (614c5d50, v0.2.0 ba33e065 merged), 2026-12-02**: Mac mini, in the build lock, `cargo test --locked --no-fail-fast -p phonedriver -p phonedriver-ios`: 352, 1286, 307 and 6 passed, 0 failed (1, 80 and 33 ignored); clippy `--workspace --all-targets -- -D warnings` clean. win-pc `-p phonedriver -p phonedriver-core -p phonedriver-android -p phonedriver-video`: 346, 1263, 161, 17, 387, 7, 29, 33 passed, 0 failed (1, 69 and 30 ignored); clippy clean on the default and `+stable`. `cargo fmt --all --check` clean, packaging 20 of 20, no merge markers.
+- **Not exercised**: `location` and walks (v5/sensors not merged into v0.2.0); an iPhone; D517's agent re-check is Android only.
+- **Left as found (`pd-v3-demo`)**: language, region, clock, theme, text size and status bar as at the start; apps terminated, daemon stopped, no log stream, runner or load loop left; Contacts holds no test contact; the testbed installed there is this branch's build.
+- sight2 (466c978a) merged after that run. The published `CHANGELOG.md` listed ten Unreleased entries twice since d9f987b9; removed, with `cli::the_changelog_lists_no_entry_twice` (failed before). **Whole run on 39b1c9b8**: Mac mini 355, 1293, 308, 6 passed, 0 failed; win-pc 349, 1270, 167, 17, 395, 7, 29, 33 passed, 0 failed; clippy clean on both and on `+stable`; fmt, packaging 20 of 20, no markers. `target` on the mini cleaned (8.9 GB free).
+- hunt-ios round 9 merged (D563 to D567): its whole runs on 39b1c9b8 were green on both machines (mini 355, 1293, 308, 6; win 349, 1270, 167, 17, 395, 7, 29, 33; clippy clean on default and stable); v0.2.0 had moved only by D430 (docs) and the contrast module. Packaging 20 of 20, no markers, no duplicate CHANGELOG entry.
+
+
+## 2026-12-02: sensors, fourth merge, v0.2.0 5ce92941 (sight2), v5/sensors
+
+- v0.2.0 took sight2 while the third merge was verified. Conflicts: `cli/src/lib.rs`, `Root.swift`, CHANGELOG, this file; both sides kept.
+- **Whole run on win-pc**, clippy `-D warnings` clean: 358, 1278, 167, 17, 403, 7, 300, 6, 29, 33 passed, 0 failed.
+- **Whole run on the Mac mini** (`-p phonedriver -p phonedriver-ios`, under `mini-build.lock`): 364, 1301, 304, 6 passed, 0 failed; clippy `-D warnings` on the workspace clean. The mini target and the lock were removed after.
+- No sensor was recounted live. `C:\pd-v2\sensors\target` deleted after.
+
+
 
 ## 2026-12-02 v5/ci: `assert` (#38), `replay --heal` (#46b), `bisect` (#53)
 

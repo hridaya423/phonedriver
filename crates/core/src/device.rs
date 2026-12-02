@@ -12,6 +12,7 @@ use crate::geometry::{Point, Rect, Size};
 use crate::network::{LogWait, LogWaited, NetworkView};
 use crate::notice::Notices;
 use crate::raw::RawTree;
+use crate::sensor::SensorOp;
 use crate::settings::{SettingOp, SettingReply};
 
 pub type Result<T> = std::result::Result<T, Error>;
@@ -209,6 +210,11 @@ pub enum Button {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Url(pub String);
+
+/// More backspaces than this, alone in a [`TextInput::Keystrokes`], empty a field on an iPhone or Simulator by
+/// selecting all and deleting once. An app with a long field deletes about 20 characters a second, so a longer run was
+/// still deleting after the reply, into whatever came to the front.
+pub const LONG_ERASE: usize = 32;
 
 /// Text to enter. `Debug` never prints the text, because it may be a secret.
 #[derive(Clone, PartialEq, Eq)]
@@ -764,6 +770,20 @@ pub trait Device: Send + Sync {
         Err(Error::Unsupported {
             op: Op::App,
             reason: "this device cannot put an app's data back",
+        })
+    }
+    /// Sets what the device senses (decision D485): its place, until it is cleared.
+    async fn sensor(&self, _op: SensorOp) -> Result<()> {
+        Err(Error::Unsupported {
+            op: Op::Sensor,
+            reason: "this device cannot be given a place to be",
+        })
+    }
+    /// Records what the device plays for `millis` (decision D490): mono 16-bit samples.
+    async fn listen(&self, _op: crate::audio::Listen) -> Result<Option<crate::audio::Heard>> {
+        Err(Error::Unsupported {
+            op: Op::Sensor,
+            reason: "this device cannot be listened to",
         })
     }
     /// Runs a command in the device's shell and waits for it, killing it after `req.timeout`.

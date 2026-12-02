@@ -147,6 +147,10 @@ const UNUSED_GLOBALS: &[(&str, &[&str])] = &[
     ("where", &["no_settle", "timeout", "expect_change"]),
     ("clipboard", &["no_settle", "timeout", "expect_change"]),
     ("files", &["no_settle", "timeout", "expect_change"]),
+    ("camera", &["no_settle", "timeout", "expect_change"]),
+    ("location", &["no_settle", "timeout", "expect_change"]),
+    ("posture", &["no_settle", "timeout", "expect_change"]),
+    ("listen", &["no_settle", "timeout", "expect_change"]),
     ("release", &["no_settle", "timeout", "expect_change"]),
     (
         "resume",
@@ -738,8 +742,8 @@ pub(crate) enum Verb {
         #[arg(value_parser = ["on", "off"])]
         action: Option<String>,
     },
-    /// Pin the environment a run depends on (Android emulators and the iOS Simulator): `env set locale=de-DE tz=Europe/Berlin
-    /// clock=24 font=1.3 theme=dark animations=off demo=on` pins each and writes down what it was, `env restore` puts
+    /// Pin the environment a run depends on (Android emulators and the iOS Simulator): `env set locale=de-DE clock=24
+    /// font=1.3 theme=dark demo=on`, and on Android `tz` and `animations` too, pins each and writes down what it was, `env restore` puts
     /// it all back, and `env` alone says what is pinned. `--from run.env` reads the pairs from a file and `--save
     /// run.env` writes them to one; `replay run.steps` pins the `run.env` beside the steps, and puts it back
     /// afterwards, also when the run fails or the daemon dies.
@@ -878,9 +882,59 @@ pub(crate) enum Verb {
         #[arg(long, requires = "net")]
         failed: bool,
     },
+    /// Put a picture in front of an Android emulator's camera (an emulator `phonedriver boot` started): `camera show
+    /// qr:phonedriver://login/ab12` a QR code, `camera show shot.png` a PNG, `camera show --from <device>` what
+    /// another device's screen shows now, and `camera clear` nothing. An app sees it the next time it opens the
+    /// camera. A phone, the iOS Simulator and an iPhone have no camera phonedriver can feed.
+    Camera {
+        /// `show` or `clear`.
+        #[arg(value_parser = ["show", "clear"])]
+        action: String,
+        /// For `show`: a PNG file, or `qr:` and the text to draw as a QR code.
+        what: Option<String>,
+        /// For `show`: use a screenshot of this device (an id or a name), not a file.
+        #[arg(long)]
+        from: Option<String>,
+    },
+    /// Put a device somewhere (an Android emulator or phone, an iOS Simulator): `location 37.7749,-122.4194`;
+    /// `location walk route.gpx` or `location walk "37.77,-122.41;37.78,-122.40"` walks the places in order, a place
+    /// each second, at `--speed` meters a second (default 5), and ends when the walk does; `location clear` lets the
+    /// device find its own place again. An app sees it with the location permission the app already has. The
+    /// device stays there until `clear`. An iPhone is not built.
+    Location {
+        /// `latitude,longitude`; `walk` and then a GPX file or places joined by `;`; or `clear`.
+        args: Vec<String>,
+        /// For `walk`: meters a second.
+        #[arg(long)]
+        speed: Option<f64>,
+    },
+    /// Record what the device plays and say what it heard: how long, the peak level, the loudest frequency and where
+    /// there was sound (an Android emulator; an iPhone and the Simulator are refused). `listen start`, then make the
+    /// sound, then `listen stop` (the device sends a sound to the recorder when the sound begins, so one already
+    /// playing is not heard); `listen 5` records 5 seconds from now (default 3, at most 30). `--out heard.wav` keeps
+    /// the recording. No speech is read.
+    Listen {
+        /// `start`, `stop`, or how many seconds to record.
+        what: Option<String>,
+        /// Write the recording to this WAV file.
+        #[arg(long)]
+        out: Option<std::path::PathBuf>,
+    },
+    /// Fold or open a foldable Android emulator: `posture folded`, `half` or `open`. The screen changes as it does
+    /// on a real foldable (the window's size, the display in use). Undo with `posture open`. A phone and the iOS
+    /// Simulator are refused; so is an emulator that is not a foldable.
+    Posture {
+        /// `folded`, `half` or `open`.
+        state: String,
+    },
     /// Print the device's networks: which are up and by what (Wi-Fi, cellular, VPN), the default one, the app and
-    /// user ids a VPN carries, DNS, and always-on VPN state (Android).
-    Network,
+    /// user ids a VPN carries, DNS, and always-on VPN state (Android). `network offline`, `2g`, `3g` or `lte` puts
+    /// an Android emulator on that network until `network clear`; `lossy` is refused (the emulator cannot lose
+    /// packets). The iOS Simulator and a phone are refused: they use the computer's or their own network.
+    Network {
+        /// `offline`, `2g`, `3g`, `lte` or `lossy` to put an Android emulator on that network, `clear` to put it back.
+        profile: Option<String>,
+    },
     /// List the notifications the device is showing, newest first: app, title, text and age, without opening the
     /// shade (Android).
     Notifications {
@@ -1316,7 +1370,11 @@ fn stays_here(verb: &Verb) -> Option<&'static str> {
         | Verb::StoreShots { .. }
         | Verb::Shot { .. }
         | Verb::Logs { .. }
-        | Verb::Network
+        | Verb::Network { .. }
+        | Verb::Camera { .. }
+        | Verb::Location { .. }
+        | Verb::Listen { .. }
+        | Verb::Posture { .. }
         | Verb::Notifications { .. }
         | Verb::Page { .. }
         | Verb::Setting { .. }
@@ -2496,12 +2554,112 @@ async fn execute_verb(
             }
             Ok(show_logs(&r, since.unwrap_or(60)))
         }
-        Verb::Network => {
-            let r = client.call("network", with(json!({}))).await?;
+        Verb::Network { profile } => {
+            let params = match profile.as_deref() {
+                Some("clear") => json!({"clear": true}),
+                Some(name) => json!({"profile": name}),
+                None => json!({}),
+            };
+            let r = client.call("network", with(params)).await?;
             if g.json {
                 return Ok(r.to_string());
             }
-            Ok(show_network(&r))
+            match profile {
+                Some(_) => Ok(format!("ok {}", r["summary"].as_str().unwrap_or_default())),
+                None => Ok(show_network(&r)),
+            }
+        }
+        Verb::Camera { action, what, from } => {
+            let params = match (action.as_str(), what, from) {
+                ("clear", None, None) => json!({"clear": true}),
+                ("show", Some(what), None) => match what.strip_prefix("qr:") {
+                    Some(text) => json!({"qr": text}),
+                    None => {
+                        let bytes = std::fs::read(&what)
+                            .map_err(|e| Failure::Local(format!("cannot read {what}: {e}")))?;
+                        json!({"image_b64": base64::engine::general_purpose::STANDARD.encode(bytes)})
+                    }
+                },
+                ("show", None, Some(from)) => {
+                    let image = screen_of(client, json!(from)).await?;
+                    json!({"image_b64": image, "from": from})
+                }
+                _ => {
+                    return Err(Failure::Local(
+                        "camera takes `show` and a PNG file, `qr:TEXT` or `--from <device>`, or `clear`".into(),
+                    ));
+                }
+            };
+            let r = client.call("camera", with(params)).await?;
+            if g.json {
+                return Ok(r.to_string());
+            }
+            Ok(format!("ok {}", r["summary"].as_str().unwrap_or_default()))
+        }
+        Verb::Location { args, speed } => {
+            let params = match args.as_slice() {
+                [clear] if clear == "clear" && speed.is_none() => json!({"clear": true}),
+                [walk, route] if walk == "walk" => {
+                    let text = if std::path::Path::new(route).is_file() {
+                        std::fs::read_to_string(route)
+                            .map_err(|e| Failure::Local(format!("cannot read {route}: {e}")))?
+                    } else if route.to_ascii_lowercase().ends_with(".gpx") {
+                        return Err(Failure::Local(format!("{route} is not a file here")));
+                    } else {
+                        route.clone()
+                    };
+                    json!({"route": text, "speed": speed})
+                }
+                [at] if speed.is_none() => json!({"at": at}),
+                _ => {
+                    return Err(Failure::Local(
+                        "location takes `latitude,longitude`, `walk` and a GPX file or places joined by `;` (with `--speed`), or `clear`".into(),
+                    ));
+                }
+            };
+            let r = client.call("location", with(params)).await?;
+            if g.json {
+                return Ok(r.to_string());
+            }
+            Ok(format!("ok {}", r["summary"].as_str().unwrap_or_default()))
+        }
+        Verb::Listen { what, out } => {
+            let mut params = json!({"wav": out.is_some()});
+            match what.as_deref() {
+                None => {}
+                Some("start") => params["start"] = json!(true),
+                Some("stop") => params["stop"] = json!(true),
+                Some(text) => {
+                    params["seconds"] = json!(text.parse::<f64>().map_err(|_| {
+                        Failure::Local("listen takes `start`, `stop` or a number of seconds".into())
+                    })?);
+                }
+            }
+            let r = client.call("listen", with(params)).await?;
+            let mut said = r["summary"].as_str().unwrap_or_default().to_string();
+            if let Some(path) = out {
+                let wav = base64::engine::general_purpose::STANDARD
+                    .decode(r["wav_b64"].as_str().unwrap_or_default())
+                    .map_err(|e| Failure::Local(format!("the recording is not valid: {e}")))?;
+                std::fs::write(&path, wav)
+                    .map_err(|e| Failure::Local(format!("cannot write {}: {e}", path.display())))?;
+                said = format!("{said} · saved {}", path.display());
+            }
+            if g.json {
+                let mut r = r;
+                r.as_object_mut().map(|o| o.remove("wav_b64"));
+                return Ok(r.to_string());
+            }
+            Ok(format!("ok {said}"))
+        }
+        Verb::Posture { state } => {
+            let r = client
+                .call("posture", with(json!({"state": state})))
+                .await?;
+            if g.json {
+                return Ok(r.to_string());
+            }
+            Ok(format!("ok {}", r["summary"].as_str().unwrap_or_default()))
         }
         Verb::Notifications { app, limit } => {
             let r = client
@@ -2560,7 +2718,7 @@ async fn execute_verb(
         }
         verb @ Verb::Set { .. } => {
             let step = step_json(&verb, secret.as_deref())?;
-            run_batch(client, vec![step], g).await
+            run_batch(client, vec![step], g, &Earlier::default()).await
         }
         Verb::Batch { steps } => {
             let steps = steps
@@ -2571,7 +2729,7 @@ async fn execute_verb(
                         .map_err(|why| Failure::Local(format!("step {}: {why}", i + 1)))
                 })
                 .collect::<Result<Vec<_>, _>>()?;
-            run_batch(client, steps, g).await
+            run_batch(client, steps, g, &Earlier::default()).await
         }
         Verb::Apps {
             action: Some(action),
@@ -3854,6 +4012,7 @@ pub(crate) async fn run_batch(
     client: &mut Client,
     steps: Vec<Value>,
     g: &Globals,
+    earlier: &Earlier,
 ) -> Result<String, Failure> {
     let sent = steps.len();
     let mut p = json!({"steps": steps});
@@ -3885,15 +4044,30 @@ pub(crate) async fn run_batch(
         p["expect"] = json!(g.expect);
     }
     let r = client.call("batch", p).await?;
-    show_batch(&r, g.json, sent)
+    show_batch(&r, g.json, sent, earlier)
 }
 
-fn show_batch(result: &Value, json: bool, sent: usize) -> Result<String, Failure> {
+/// The steps a call ran before the ones now sent: a batch goes on from the step the guard held, and its reply counts
+/// and lists the steps as the call gave them (decision D567).
+#[derive(Debug, Default, Clone)]
+pub(crate) struct Earlier {
+    pub steps: usize,
+    pub lines: Vec<String>,
+}
+
+fn show_batch(
+    result: &Value,
+    json: bool,
+    sent: usize,
+    earlier: &Earlier,
+) -> Result<String, Failure> {
     let r: BatchResult = decode(result)?;
-    let total = result["steps"].as_array().map_or(0, Vec::len);
-    let alone = sent == 1;
+    let total = earlier.steps + result["steps"].as_array().map_or(0, Vec::len);
+    let alone = sent == 1 && earlier.steps == 0;
     let mut lines = net_lines(result);
     lines.extend(perf_lines(result));
+    let said_before = lines.len();
+    lines.extend(earlier.lines.iter().cloned());
     for (i, s) in r.steps.iter().enumerate() {
         if alone && !s.fields.is_empty() {
             lines.extend(s.fields.iter().map(FieldResult::line));
@@ -3905,7 +4079,11 @@ fn show_batch(result: &Value, json: bool, sent: usize) -> Result<String, Failure
             (Some(false), None) => " · NOT verified".to_string(),
             _ => String::new(),
         };
-        lines.push(format!("{}. {}{verified}", i + 1, s.summary));
+        lines.push(format!(
+            "{}. {}{verified}",
+            earlier.steps + i + 1,
+            s.summary
+        ));
         lines.extend(s.rows.iter().map(|row| format!("   {row}")));
         lines.extend(s.fields.iter().map(|f| format!("   {}", f.line())));
         if let Some(u) = &s.unverified {
@@ -3926,10 +4104,18 @@ fn show_batch(result: &Value, json: bool, sent: usize) -> Result<String, Failure
                 if alone {
                     stopped
                 } else {
-                    format!("step {} of {sent} failed: {stopped}", f.step)
+                    format!(
+                        "step {} of {} failed: {stopped}",
+                        earlier.steps + f.step,
+                        earlier.steps + sent
+                    )
                 }
             }
-            None => format!("step {} of {sent} failed: {message}", f.step),
+            None => format!(
+                "step {} of {} failed: {message}",
+                earlier.steps + f.step,
+                earlier.steps + sent
+            ),
         };
         for l in &lines {
             text.push('\n');
@@ -3954,6 +4140,11 @@ fn show_batch(result: &Value, json: bool, sent: usize) -> Result<String, Failure
         let mut data = f.error["data"].clone();
         if let Some(o) = data.as_object_mut() {
             o.insert("step".into(), json!(f.step));
+            o.insert("done".into(), json!(lines[said_before..]));
+            if let Some(set) = &f.set {
+                let fields: Vec<String> = set.done.iter().map(FieldResult::line).collect();
+                o.insert("done_fields".into(), json!(fields));
+            }
         }
         return Err(Failure::Rpc(crate::daemon::rpc::RpcError::new(
             code, text, data,
@@ -4424,6 +4615,17 @@ fn touched_next(step: Option<&Value>) -> Option<Value> {
     Some(next)
 }
 
+/// A screenshot of `device`, as base64 of a PNG.
+async fn screen_of(client: &mut Client, device: Value) -> Result<String, Failure> {
+    let r = client
+        .call("screenshot", json!({"inline": true, "device": device}))
+        .await?;
+    r["data_b64"]
+        .as_str()
+        .map(str::to_string)
+        .ok_or_else(|| Failure::Local("the daemon sent no picture of that screen".into()))
+}
+
 fn own_params(params: &Value) -> Value {
     let mut params = params.clone();
     if let Some(fields) = params.as_object_mut() {
@@ -4530,6 +4732,7 @@ async fn save_scene(
     }
     let counts: Vec<(String, usize)> = kept.iter().map(|(n, s, _)| (n.clone(), s.len())).collect();
     let mut steps = crate::scene::merged(kept);
+    crate::scene::name_screens(&mut steps, &cast);
     name_secrets(&mut steps);
     let held = client.call("expect", json!({})).await?;
     keep_orders(&mut steps, &held["orders"], &g.expect).map_err(Failure::Local)?;
@@ -4958,6 +5161,34 @@ impl Replay {
                 }
             }
             "shell" => format!("shell {}", params["command"].as_str().unwrap_or_default()),
+            "posture" => format!("posture {}", params["state"].as_str().unwrap_or_default()),
+            "network" => match params["profile"].as_str() {
+                Some(name) => format!("network {name}"),
+                None => "network clear".into(),
+            },
+            "location" => match (params["at"].as_str(), params["route"].as_str()) {
+                (Some(at), _) => format!("location {at}"),
+                (None, Some(route)) => format!(
+                    "location walk {}",
+                    route
+                        .lines()
+                        .next()
+                        .unwrap_or_default()
+                        .chars()
+                        .take(40)
+                        .collect::<String>()
+                ),
+                _ => "location clear".into(),
+            },
+            "camera" => match (
+                params["qr"].as_str(),
+                params["from"].as_str().or(params["from_device"].as_str()),
+            ) {
+                (Some(text), _) => format!("camera show qr:{text}"),
+                (None, Some(from)) => format!("camera shows the screen of {from}"),
+                _ if params["clear"] == true => "camera clear".into(),
+                _ => "camera show".into(),
+            },
             "app" => {
                 let target = ["path", "app"]
                     .iter()
@@ -5293,8 +5524,36 @@ impl Replay {
                         },
                     }
                 }
-                (None, Some(method @ ("wait" | "check" | "shell" | "setting" | "app"))) => {
-                    client.call(method, with(own_params(&step["params"]))).await
+                (
+                    None,
+                    Some(
+                        method @ ("wait" | "check" | "shell" | "setting" | "app" | "location"
+                        | "network" | "posture"),
+                    ),
+                ) => client.call(method, with(own_params(&step["params"]))).await,
+                (None, Some("camera")) => {
+                    let mut params = own_params(&step["params"]);
+                    let from = params
+                        .as_object_mut()
+                        .and_then(|p| p.remove("from"))
+                        .and_then(|f| f.as_str().map(str::to_string));
+                    match (from, &cast) {
+                        (Some(name), Some(c)) if !c.has(&name) => Err(refused(&format!(
+                            "this step shows {name}'s screen, and {name} is not in this scene"
+                        ))),
+                        (Some(name), cast) => {
+                            let device = cast.as_ref().map_or_else(|| json!(name), |c| c.of(&name));
+                            match screen_of(client, device).await {
+                                Ok(image) => {
+                                    params["image_b64"] = json!(image);
+                                    params["from"] = json!(name);
+                                    client.call("camera", with(params)).await
+                                }
+                                Err(e) => Err(e),
+                            }
+                        }
+                        (None, _) => client.call("camera", with(params)).await,
+                    }
                 }
                 (None, Some("shot")) => {
                     crate::storeshots::take(self.shots.as_ref(), client, with, &step["params"])
@@ -8060,7 +8319,7 @@ mod tests {
                 {"field": "\"Name\"", "shows": "Ada", "already": true},
                 {"field": "\"Volume\"", "shows": "70%"}]}]});
         assert_eq!(
-            show_batch(&done, false, 1).unwrap(),
+            show_batch(&done, false, 1, &Earlier::default()).unwrap(),
             "ok set 2 fields · 1 already\n= \"Name\" Ada\n✓ \"Volume\" 70%"
         );
         let unchanged = json!({"ok": true, "settled": true, "settle_ms": 400, "changed": true,
@@ -8069,7 +8328,7 @@ mod tests {
             "steps": [{"summary": "set 1 field · 1 already", "fields": [
                 {"field": "\"Name\"", "shows": "Ada", "already": true}]}]});
         assert!(
-            show_batch(&unchanged, false, 1)
+            show_batch(&unchanged, false, 1, &Earlier::default())
                 .unwrap()
                 .starts_with("ok set 1 field · 1 already · no element changed"),
         );
@@ -8083,12 +8342,12 @@ mod tests {
             "steps": [{"summary": "set 2 fields · 1 already", "fields": [
                 {"field": "\"Name\"", "shows": "Ada"},
                 {"field": "\"Dark theme\"", "shows": "on", "already": true}]}]});
-        let text = show_batch(&done, false, 1).unwrap();
+        let text = show_batch(&done, false, 1, &Earlier::default()).unwrap();
         assert_eq!(
             text,
             "ok set 2 fields · 1 already\n✓ \"Name\" Ada\n= \"Dark theme\" on\n~ @e9 button \"Save\" enabled"
         );
-        let in_a_batch = show_batch(&done, false, 2).unwrap();
+        let in_a_batch = show_batch(&done, false, 2, &Earlier::default()).unwrap();
         assert!(
             in_a_batch.contains(
                 "\n1. set 2 fields · 1 already\n   ✓ \"Name\" Ada\n   = \"Dark theme\" on"
@@ -8103,7 +8362,7 @@ mod tests {
                 "error": {"code": -32007, "message": "no element matches \"Date\"", "data": {"hint": "Use one of these instead: @e4"}},
                 "set": {"done": [{"field": "\"Name\"", "shows": "Ada"}], "field": "\"Date\"",
                     "not_tried": ["\"Volume\"", "\"Plan\""]}}});
-        let Err(Failure::Rpc(e)) = show_batch(&stopped, false, 1) else {
+        let Err(Failure::Rpc(e)) = show_batch(&stopped, false, 1, &Earlier::default()) else {
             panic!("a stopped set is a failure")
         };
         assert_eq!(e.code, -32007);

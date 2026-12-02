@@ -64,6 +64,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         setContentView(root);
         notifyFrom(getIntent());
         Mutate.mode = getIntent() == null ? null : getIntent().getStringExtra("mutate");
+        Qr.fromIntent(getIntent());
+        Tone.fromIntent(getIntent());
         touches = touchesFrom(getIntent());
         product(getIntent());
         select(tabFrom(getIntent()), rowFrom(getIntent()));
@@ -109,6 +111,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         super.onNewIntent(intent);
         notifyFrom(intent);
         Mutate.mode = intent == null ? null : intent.getStringExtra("mutate");
+        Qr.fromIntent(intent);
+        Tone.fromIntent(intent);
         touches = touchesFrom(intent);
         product(intent);
         select(tabFrom(intent), rowFrom(intent));
@@ -245,6 +249,11 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             case "skeleton": screen = Ambient.skeleton(this); break;
             case "sheets": screen = Ambient.sheets(this); break;
             case "net": screen = Net.screen(this); break;
+            case "qr": screen = Qr.screen(this); break;
+            case "scan": screen = Scan.screen(this); break;
+            case "map": screen = MapScreen.screen(this); break;
+            case "reach": screen = Reach.screen(this); break;
+            case "tone": screen = Tone.screen(this); break;
             case "peer": screen = Peer.screen(this); break;
             case "nochange": screen = NoChange.screen(this); break;
             case "perf": screen = Perf.screen(this); break;

@@ -58,6 +58,7 @@ pub struct AndroidDevice {
     net: devtools::Follower,
     zones: crate::zones::Zones,
     late_key: std::sync::atomic::AtomicBool,
+    placed: std::sync::atomic::AtomicBool,
     aim: std::sync::Mutex<Option<(Vec<i32>, std::time::Instant)>>,
 }
 
@@ -123,6 +124,7 @@ impl AndroidDevice {
             video,
             zones: crate::zones::Zones::default(),
             late_key: std::sync::atomic::AtomicBool::new(false),
+            placed: std::sync::atomic::AtomicBool::new(false),
             aim: std::sync::Mutex::new(None),
             events,
             log,
@@ -193,6 +195,85 @@ impl AndroidDevice {
         console::snapshot_on(stream, token.as_deref(), verb, name)
             .await
             .map_err(console_failed)
+    }
+
+    /// Puts this emulator on `link`, or back to full speed (`None`), through the console's speed and delay and, for
+    /// `offline`, airplane mode (decision D488): the console has no way to cut the network.
+    async fn set_network(&self, link: Option<phonedriver_core::sensor::Link>) -> Result<()> {
+        use phonedriver_core::sensor::Link;
+        let (speed, delay, offline) = match link {
+            None => ("full", "none", false),
+            Some(Link::Offline) => ("full", "none", true),
+            Some(Link::G2) => ("edge", "edge", false),
+            Some(Link::G3) => ("umts", "umts", false),
+            Some(Link::Lte) => ("lte", "none", false),
+            Some(Link::Lossy) => {
+                return Err(Error::Refused {
+                    detail: "an emulator's console can slow and delay the network (2g, 3g, lte) and cut it (offline), but it cannot lose packets, so `lossy` is not offered".into(),
+                });
+            }
+        };
+        for command in [
+            format!("network speed {speed}"),
+            format!("network delay {delay}"),
+        ] {
+            let (stream, token) = self
+                .console(
+                    Op::Sensor,
+                    "a phone's network is its own: phonedriver can slow or cut only an emulator's. Use an emulator",
+                )
+                .await?;
+            console::command_on(stream, token.as_deref(), &command)
+                .await
+                .map_err(|detail| Error::Transport { detail })?;
+        }
+        crate::sensor::airplane(&self.adb, &self.serial, offline).await
+    }
+
+    /// Folds or opens a foldable emulator through its hinge sensor and waits until the device's own state (`cmd
+    /// device_state`: 0 closed, 1 half open, 2 open) says it took (decision D489).
+    async fn set_posture(&self, posture: phonedriver_core::sensor::Posture) -> Result<()> {
+        use phonedriver_core::sensor::Posture;
+        let (stream, token) = self
+            .console(
+                Op::Sensor,
+                "a phone's hinge is its own: phonedriver can fold only a foldable emulator. Use a foldable AVD",
+            )
+            .await?;
+        let states = self
+            .adb
+            .shell(&self.serial, "cmd device_state print-states")
+            .await?
+            .stdout_text();
+        if !states.contains("HALF_OPENED") {
+            return Err(Error::Unsupported {
+                op: Op::Sensor,
+                reason: "this emulator is not a foldable: it has no hinge. Start a foldable AVD (a `pixel_fold` profile)",
+            });
+        }
+        let command = format!("sensor set hinge-angle0 {}", posture.angle());
+        console::command_on(stream, token.as_deref(), &command)
+            .await
+            .map_err(|detail| Error::Transport { detail })?;
+        let want = match posture {
+            Posture::Folded => "0",
+            Posture::Half => "1",
+            Posture::Open => "2",
+        };
+        for _ in 0..20 {
+            let state = self
+                .adb
+                .shell(&self.serial, "cmd device_state print-state")
+                .await?
+                .stdout_text();
+            if state.trim() == want {
+                return Ok(());
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+        }
+        Err(Error::Transport {
+            detail: format!("the device did not report the posture {}", posture.name()),
+        })
     }
 
     /// Touches the emulator's fingerprint sensor through its console (decision D63).
@@ -656,6 +737,7 @@ impl Device for AndroidDevice {
         };
         let refused = |detail: String| Error::Refused { detail };
         let keys = match step {
+            EnvStep::Check(_) => return Ok(Vec::new()),
             EnvStep::Read(keys) => keys.clone(),
             EnvStep::Put(values) => {
                 sh(crate::env::put_command(values).map_err(refused)?).await?;
@@ -1284,6 +1366,61 @@ impl Device for AndroidDevice {
     async fn app_data_restore(&self, app: &AppId, from: &std::path::Path) -> Result<()> {
         package_name(app)?;
         crate::appdata::restore(&self.adb, &self.serial, &app.0, from).await
+    }
+
+    async fn sensor(&self, op: phonedriver_core::sensor::SensorOp) -> Result<()> {
+        use phonedriver_core::sensor::SensorOp;
+        match op {
+            SensorOp::Location(fix) => {
+                crate::sensor::set(&self.adb, &self.serial, &self.placed, fix).await
+            }
+            SensorOp::LocationClear => {
+                crate::sensor::clear(&self.adb, &self.serial, &self.placed).await
+            }
+            SensorOp::Network(link) => self.set_network(Some(link)).await,
+            SensorOp::NetworkClear => self.set_network(None).await,
+            SensorOp::Posture(posture) => self.set_posture(posture).await,
+        }
+    }
+
+    async fn listen(
+        &self,
+        op: phonedriver_core::audio::Listen,
+    ) -> Result<Option<phonedriver_core::audio::Heard>> {
+        use base64::Engine;
+        use phonedriver_core::audio::Listen;
+        let (request, wait) = match op {
+            Listen::Seconds(millis) => (
+                json!({"op": "audio_capture", "source": "output", "millis": millis, "rate": 16000}),
+                millis + 15_000,
+            ),
+            Listen::Start => (
+                json!({"op": "audio_start", "source": "output", "rate": 16000}),
+                15_000,
+            ),
+            Listen::Stop => (json!({"op": "audio_stop"}), 15_000),
+        };
+        let reply = self
+            .control
+            .request(Op::Sensor, request, std::time::Duration::from_millis(wait))
+            .await?;
+        if op == Listen::Start {
+            return Ok(None);
+        }
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(reply["pcm_b64"].as_str().unwrap_or_default())
+            .map_err(|e| Error::Transport {
+                detail: format!("the device's recording is not valid base64: {e}"),
+            })?;
+        Ok(Some(phonedriver_core::audio::Heard {
+            rate: reply["rate"].as_u64().unwrap_or(16000) as u32,
+            pcm: bytes
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|b| i16::from_le_bytes(*b))
+                .collect(),
+        }))
     }
 
     async fn shell(&self, req: &ShellRequest) -> Result<ShellReply> {
