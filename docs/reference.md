@@ -1900,19 +1900,19 @@ ok beamed a screenshot 402x874 (58 KB) · sim:4F1C… → android:emulator-5554:
 
 | Kind | From | To |
 |---|---|---|
-| `url` | Android: the page in front in Chrome, or in a debug build's web view (as `page` reads). iOS Simulator: the page in front in Safari | Any Android device or iOS Simulator; the app that handles the link opens it, as with `open` |
-| `clipboard` | Android and the iOS Simulator; text only | The same |
-| `screenshot` | Android and the iOS Simulator | An Android emulator: `Pictures`, with the media index told |
+| `url` | Android: the page in front in Chrome, or in a debug build's web view (as `page` reads). iOS Simulator or iPhone: the page in front in Safari | Any Android device, iOS Simulator or iPhone with its runner; the app that handles the link opens it, as with `open` |
+| `clipboard` | Android, the iOS Simulator and an iPhone on iOS 27; text only | The same |
+| `screenshot` | Android, the iOS Simulator and an iPhone | An Android emulator: `Pictures`, with the media index told |
 
 - **Safari's address.** Its bar holds the host alone, so `beam` taps the bar, reads the whole address from the field, opens it on the other device and then closes the field. The taps are a read: `save` keeps no step of them on `--from`, and keeps the `open` on `--to`. A bar Safari shrank while scrolling takes one tap more. If the field cannot be closed, the reply adds a `hint:` that says so.
-- **What has no link.** No app tells which deep link its current screen has, so only the two browsers' pages are read. An app other than Safari on a Simulator, an Android app with no readable web page, an address that is not `http` or `https`, and a Safari field holding search words are refused.
+- **What has no link.** No app tells which deep link its current screen has, so only the two browsers' pages are read. An app other than Safari on iOS, an iPhone driven with nothing installed (`PHONEDRIVER_IOS_TIER=coredevice`), an Android app with no readable web page, an address that is not `http` or `https`, and a Safari field holding search words are refused.
 - **The reply.** `beam url` replies once the other device took the link and does not wait for the page to finish loading; `snapshot --device <to>` reads it.
 - **Time.** From a Simulator's Safari to Chrome on an emulator, `https://example.com`: median 1.28 s, worst 1.45 s over 10 beams, both machines on one network. A Wikipedia article scrolled until Safari shrank its bar took 3.0 to 3.6 s. From Chrome to the Simulator: median 2.06 s, worst 2.44 s, most of it `simctl openurl`.
-- **Clipboard.** The text is never printed; the reply gives its length. An empty clipboard, or one holding no text, is refused. phonedriver reads an Android clipboard as the shell user, which Android's rule against reading it in the background did not stop on an API 37 emulator. A Simulator's clipboard goes through `simctl pbcopy` and `pbpaste`.
-- **Screenshot.** The picture goes through `files push` from a temporary folder under the phonedriver home that is removed afterwards. A Simulator takes no screenshot: `xcrun simctl addmedia` fails there on iOS 26.5 (`PHPhotosErrorDomain 3301`). An Android phone takes none either, since a file put on a person's phone needs their approval: use `screenshot` and `files push`.
+- **Clipboard.** The text is never printed; the reply gives its length. An empty clipboard, or one holding no text, is refused. phonedriver reads an Android clipboard as the shell user, which Android's rule against reading it in the background did not stop on an API 37 emulator. A Simulator's clipboard goes through `simctl pbcopy` and `pbpaste`. An iPhone's goes through its pasteboard service on a CoreDevice tunnel, which is also what `phonedriver clipboard` now uses there: a write stays on the phone (no Universal Clipboard), and what iOS will not hand out (a password, an item from another device, content marked transient) is refused. Over Wi-Fi from a Mac there is no clipboard.
+- **Screenshot.** The picture goes through `files push` from a temporary folder under the phonedriver home that is removed afterwards. A Simulator takes no screenshot: `xcrun simctl addmedia` fails there on iOS 26.5 (`PHPhotosErrorDomain 3301`). An Android phone takes none either, since a file put on a person's phone needs their approval: use `screenshot` and `files push`. An iPhone takes none: phonedriver has no way into its photos or Files.
 - **Secrets.** What holds text given with `--secret` is not beamed: an address or a clipboard that holds it, or a screen whose element list shows it. Text drawn only as pixels (a canvas, a picture) is not seen by that check.
-- **Not built.** An iPhone or iPad at either end, and a farm host's device (`host/id`). `beam` is a command only: there is no MCP tool.
-- Proven between iOS 26.5 Simulators and an API 37 Android emulator. Not run on a physical Android phone. Decisions D711 to D718.
+- **Not built.** A farm host's device (`host/id`). `beam` is a command only: there is no MCP tool.
+- Proven between iOS 26.5 Simulators and an API 37 Android emulator. The iPhone path has not yet run on a phone, and no iPad was tried. Not run on a physical Android phone. Decisions D711 to D718 and D761 to D763.
 
 ### Watch the phones in a browser
 

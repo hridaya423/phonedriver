@@ -1,5 +1,5 @@
 //! `phonedriver beam`: copies the address of the web page in front, the clipboard's text or a screenshot from one
-//! device to another (decisions D711 to D718). It reads from one device and writes to the other through the calls
+//! device to another (decisions D711 to D718, D761 to D763). It reads from one device and writes to the other through the calls
 //! the daemon already serves.
 
 use std::path::Path;
@@ -42,11 +42,6 @@ async fn resolved(client: &mut Client, given: &str) -> Result<String, Failure> {
     if id.contains('/') {
         return refused(format!(
             "`beam` takes no farm host's device, and {given} is {id}"
-        ));
-    }
-    if id.starts_with("ios:") {
-        return refused(format!(
-            "`beam` is proven between Android emulators and iOS Simulators and not yet on an iPhone or iPad, so it does not run on {id}; `open <url>` and `screenshot` work there one device at a time"
         ));
     }
     Ok(id)
@@ -193,6 +188,11 @@ fn takes_no_picture(from: &str, to: &str) -> Option<String> {
         // Seen on a new iOS 26.5 Simulator, Xcode 27, 2026-12-02, as on 2026-11-25.
         return Some(format!(
             "a screenshot cannot be put on {to}: `xcrun simctl addmedia` fails on the iOS 26.5 Simulator (PHPhotosErrorDomain 3301), and phonedriver has no other way into its photos. `screenshot shot.png --device {from}` saves it on this computer"
+        ));
+    }
+    if to.starts_with("ios:") {
+        return Some(format!(
+            "a screenshot cannot be put on {to}: phonedriver has no way into an iPhone's photos or Files (`files push` takes neither). `screenshot shot.png --device {from}` saves it on this computer"
         ));
     }
     if to.starts_with("android:") && !to.starts_with("android:emulator-") {

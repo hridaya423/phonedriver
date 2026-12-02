@@ -6,7 +6,9 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 use fakes::tree;
 use phonedriver::daemon::{Config, Daemon, DeviceSource, Listed};
-use phonedriver_core::device::{AppId, ClipboardOp, Device, Gesture, Image, ImageFormat, WebPage};
+use phonedriver_core::device::{
+    AppId, Capabilities, ClipboardOp, Device, Gesture, Image, ImageFormat, WebPage,
+};
 use phonedriver_core::error::Error;
 use phonedriver_core::raw::RawTree;
 use phonedriver_core::testing::{Call, FakeDevice};
@@ -80,7 +82,16 @@ fn safari_device(start: Bar, field: &'static str) -> Arc<FakeDevice> {
 fn safari_after(notices: usize, start: Bar, field: &'static str) -> Arc<FakeDevice> {
     let mut trees = vec![safari(Bar::Notice, field); notices];
     trees.push(safari(start, field));
-    let fake = Arc::new(FakeDevice::new(trees).with_id(SIM));
+    Arc::new(answering(FakeDevice::new(trees).with_id(SIM), start, field))
+}
+
+/// The same Safari on an iPhone.
+fn safari_iphone(field: &'static str) -> Arc<FakeDevice> {
+    let fake = FakeDevice::new(vec![safari(Bar::Shown, field)]).with_id(IPHONE);
+    Arc::new(answering(fake, Bar::Shown, field))
+}
+
+fn answering(fake: FakeDevice, start: Bar, field: &'static str) -> FakeDevice {
     let bar = Mutex::new(start);
     let rising = std::sync::atomic::AtomicBool::new(false);
     fake.on_gesture(move |g: &Gesture| {
@@ -501,18 +512,75 @@ async fn a_screenshot_to_a_simulator_or_onto_a_persons_phone_is_refused_with_the
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn an_iphone_one_device_twice_and_a_farm_hosts_device_are_refused_before_anything_happens() {
+async fn safaris_address_on_an_iphone_is_read_as_a_simulators_is_and_opened_on_an_emulator() {
+    let (from, to) = (safari_iphone(LONG), android());
+    let r = rig(vec![(IPHONE, from.clone()), (ANDROID, to.clone())]).await;
+    let (code, out, err) = r.beam(IPHONE, ANDROID, &[]).await;
+    assert_eq!(code, Some(0), "{err}");
+    assert!(
+        out.starts_with(&format!(
+            "ok beamed url {LONG} · {IPHONE} (Safari) → {ANDROID}"
+        )),
+        "{out}"
+    );
+    assert_eq!(opened(&to), [LONG]);
+    assert_eq!(taps(&from), 3);
+    assert_eq!(r.steps(IPHONE).await, json!([]));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_page_and_a_clipboard_go_from_an_emulator_to_an_iphone_and_back() {
+    let (a, phone) = (chrome_on(LONG), safari_iphone(LONG));
+    let r = rig(vec![(ANDROID, a.clone()), (IPHONE, phone.clone())]).await;
+    let (code, _, err) = r.beam(ANDROID, IPHONE, &["url"]).await;
+    assert_eq!(code, Some(0), "{err}");
+    assert_eq!(opened(&phone), [LONG]);
+    put(&a, "to the phone").await;
+    let (code, _, err) = r.beam(ANDROID, IPHONE, &["clipboard"]).await;
+    assert_eq!(code, Some(0), "{err}");
+    assert_eq!(held(&phone).await.as_deref(), Some("to the phone"));
+    put(&phone, "from the phone").await;
+    let (code, out, err) = r.beam(IPHONE, ANDROID, &["clipboard"]).await;
+    assert_eq!(code, Some(0), "{err}");
+    assert!(!out.contains("from the phone"), "{out}");
+    assert_eq!(held(&a).await.as_deref(), Some("from the phone"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_screenshot_comes_off_an_iphone_and_none_is_put_on_one() {
+    let (a, phone) = (android(), with_picture(IPHONE, "Home"));
+    let r = rig(vec![(ANDROID, a.clone()), (IPHONE, phone.clone())]).await;
+    let (code, _, err) = r.beam(ANDROID, IPHONE, &["screenshot"]).await;
+    assert_ne!(code, Some(0));
+    assert!(err.contains("an iPhone's photos or Files"), "{err}");
+    assert_eq!(a.calls(), []);
+    assert_eq!(phone.calls(), []);
+    let (code, out, err) = r.beam(IPHONE, ANDROID, &["screenshot"]).await;
+    assert_eq!(code, Some(0), "{err}");
+    assert!(out.contains("/sdcard/Pictures/beam-"), "{out}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_iphone_driven_with_nothing_installed_has_no_address_to_beam_and_is_not_touched() {
+    let from = Arc::new(
+        FakeDevice::new(vec![safari(Bar::Shown, LONG)])
+            .with_id(IPHONE)
+            .lacking(Capabilities::OPEN_URL),
+    );
+    let to = android();
+    let r = rig(vec![(IPHONE, from.clone()), (ANDROID, to.clone())]).await;
+    let (code, _, err) = r.beam(IPHONE, ANDROID, &[]).await;
+    assert_ne!(code, Some(0));
+    assert!(err.contains("nothing installed"), "{err}");
+    assert_eq!(from.calls(), []);
+    assert_eq!(to.calls(), []);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn one_device_twice_and_a_farm_hosts_device_are_refused_before_anything_happens() {
     let (a, b) = (chrome_on(LONG), safari_device(Bar::Shown, LONG));
-    let phone = Arc::new(FakeDevice::new(vec![tree(&["Home"])]).with_id(IPHONE));
-    let r = rig(vec![
-        (ANDROID, a.clone()),
-        (SIM, b.clone()),
-        (IPHONE, phone.clone()),
-    ])
-    .await;
+    let r = rig(vec![(ANDROID, a.clone()), (SIM, b.clone())]).await;
     for (from, to, why) in [
-        (IPHONE, ANDROID, "not yet on an iPhone or iPad"),
-        (ANDROID, IPHONE, "not yet on an iPhone or iPad"),
         (ANDROID, ANDROID, "the same device"),
         ("studio/android:emulator-5554", SIM, "farm host"),
         (ANDROID, "studio/sim:AAAA", "farm host"),
@@ -525,7 +593,6 @@ async fn an_iphone_one_device_twice_and_a_farm_hosts_device_are_refused_before_a
     }
     assert_eq!(a.calls(), []);
     assert_eq!(b.calls(), []);
-    assert_eq!(phone.calls(), []);
 }
 
 #[tokio::test(flavor = "multi_thread")]

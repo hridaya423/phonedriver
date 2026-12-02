@@ -7975,3 +7975,22 @@ The emulator's rule (D448) would have flagged none of the 20: the phone draws 51
 **Choice.** Android lists its capabilities one by one, and a test pins the list by name. A flag added to `Capabilities` is off on Android until someone adds it there and to the test, as both iOS device types already do.
 
 **Evidence.** The pinning test failed on `Capabilities::all()` with `FIELD_SET` in the list. Live on an API 37 emulator on a Windows PC: `ok typed into @e9 · verified`, the testbed logged `"field":"password","len":14`, the reply, the files under the daemon's home and the device log held the secret 0 times, and a plain `type` into that field was refused with the password-field error.
+
+## D761. An iPhone's Safari is read as a Simulator's, through the runner (2026-12-02)
+
+**Choice.** `beam_read url` on an `ios:` device does the taps of D712 and D713 on the runner's tree. This replaces D718's refusal of `ios:` devices. A device without `OPEN_URL`, the tier with nothing installed, is refused: its tree comes from another service and was not seen to name Safari's bar.
+
+**Evidence.** With `PHONEDRIVER_SIM_RUNNER=1`, so that a Simulator is read through XCTest as a phone is, iOS 26.5: 5 of 5 beams shown in Chrome's address bar and Safari's field closed each time; the read took 267 to 294 ms and the close 187 to 204 ms in the daemon's trace. The commands took 2.2 to 3.9 s after the first, on a host with five builds beside the emulator.
+
+## D762. A physical iPhone's clipboard goes through the pasteboard service in both tiers (2026-12-02)
+
+**Observed.** The runner tier refused `clipboard` on a phone. The no-install tier has read and written it since D144, through `com.apple.coredevice.pasteboardservice`, and no `Allow Paste` prompt showed on an iPhone then. The runner is an app, and iOS asks the person before an app reads what another app copied.
+
+**Choice.** The runner tier opens a CoreDevice tunnel on the first `clipboard` call and uses the same client, which names its source on every write. The tunnel is kept, and dropped after a call that fails other than by refusal. Over Wi-Fi from a Mac there is none (the lockdown services close, D47), and a phone that lists no such service is refused with that. A read the device withholds (error 26006) is now a refusal that says what it may hold; it used to read as an empty clipboard.
+
+**Rejected.** `UIPasteboard` in the runner: the prompt would be the person's to answer on every read.
+
+## D763. No screenshot is put on an iPhone (2026-12-02)
+
+**Choice.** `beam screenshot` to an `ios:` device is refused before anything is read. `files push` takes no iOS device, and phonedriver has no other way into an iPhone's photos or Files. A screenshot from an iPhone goes where any other does.
+

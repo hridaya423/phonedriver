@@ -1,4 +1,4 @@
-//! What `beam` reads from the device it takes from (decisions D712, D716). What holds text given with `secret` is
+//! What `beam` reads from the device it takes from (decisions D712, D716, D761). What holds text given with `secret` is
 //! never handed back: the reply says `secret` instead, so none of it can reach the other device.
 
 use phonedriver_core::raw::RawNode;
@@ -64,6 +64,22 @@ impl Actor {
             BeamRead::Url => {
                 let read = if self.id.starts_with("sim:") {
                     self.safari_address().await?
+                } else if self.id.starts_with("ios:") {
+                    // The tier with nothing installed opens no link, and its tree was not seen to name Safari's bar.
+                    if !self
+                        .device()?
+                        .info()
+                        .capabilities
+                        .contains(Capabilities::OPEN_URL)
+                    {
+                        return Err(Error::Refused {
+                            detail: format!(
+                                "{} is driven with nothing installed, and `beam` reads Safari's address only through the runner. {OTHERS}",
+                                self.id
+                            ),
+                        });
+                    }
+                    self.safari_address().await?
                 } else {
                     self.page_address().await?
                 };
@@ -105,7 +121,7 @@ impl Actor {
             .and_then(|w| w.package.clone());
         if front.as_deref() != Some(SAFARI) {
             return Err(refused(format!(
-                "Safari is not in front on {} ({} is), and no other app on an iOS Simulator tells which link it shows. {OTHERS}",
+                "Safari is not in front on {} ({} is), and no other app on iOS tells which link it shows. {OTHERS}",
                 self.id,
                 front.as_deref().unwrap_or("nothing")
             )));
