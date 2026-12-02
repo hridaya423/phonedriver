@@ -868,6 +868,14 @@ impl Runner {
                     if port_was_taken(&log) {
                         break;
                     }
+                    if test_service_is_gone(&log) {
+                        return Err(Error::Transport {
+                            detail: format!(
+                                "the Simulator's test service is gone (its testmanagerd socket is missing); shut the Simulator down and boot it again: `xcrun simctl shutdown {udid}`, then `xcrun simctl boot {udid}`; see {}",
+                                keep_failed(&log).display()
+                            ),
+                        });
+                    }
                     return Err(Error::Transport {
                         detail: format!(
                             "the runner exited ({status}) before answering; see {}",
@@ -888,6 +896,14 @@ impl Runner {
             }
         }
     }
+}
+
+/// Whether xcodebuild's log says the Simulator's testmanagerd socket is not there: seen on a Simulator that had run for 17
+/// hours, every runner start failing with exit status 65 for 20 minutes until it was shut down and booted again.
+fn test_service_is_gone(log: &Path) -> bool {
+    std::fs::read_to_string(log).is_ok_and(|text| {
+        text.contains("testmanagerd") && text.contains("no file was found at that path")
+    })
 }
 
 /// Whether the runner's log says its port was in use: a daemon that was closed a moment before leaves the port with
@@ -1400,6 +1416,16 @@ pub(crate) mod fake {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_log_that_says_the_test_service_socket_is_missing_is_told_from_any_other_failure() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("r.log");
+        std::fs::write(&log, "Testing failed:\n\tPhonedriverRunner-Runner encountered an error (Failed to establish communication with the test runner. (Underlying Error: Simulator indicated unix domain socket for testmanagerd at path /private/var/tmp/com.apple.launchd.6Fkv69WvJV/com.apple.testmanagerd.unix-domain.socket, but no file was found at that path.))").unwrap();
+        assert!(test_service_is_gone(&log));
+        std::fs::write(&log, "Testing failed: the device is locked").unwrap();
+        assert!(!test_service_is_gone(&log));
+    }
+
     #[test]
     fn a_runner_log_that_says_its_port_was_in_use_is_told_from_any_other_exit() {
         let dir = tempfile::tempdir().unwrap();
