@@ -35,6 +35,7 @@ use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tokio::time::Instant;
 
 use self::orders::Standing;
+use self::press::Press;
 use super::DeviceSource;
 use super::checkbox;
 use super::journal::{self, Kept};
@@ -88,6 +89,14 @@ const LAUNCH_DRAW_WAIT: Duration = Duration::from_secs(10);
 /// How long `hide-keyboard` waits for the keyboard's window to leave the tree. On the API 37 emulator at load 6 the
 /// screen went quiet 330 ms after `back` and the app saw the keyboard go about 700 ms after it (Flutter testbed).
 const KEYBOARD_GONE_WAIT: Duration = Duration::from_secs(2);
+
+/// How long a focused text field with no keyboard window in the tree is given to show one: the test iPhone's runner
+/// listed none for up to a second after a `type` into a field with the keyboard up.
+const KEYBOARD_APPEARS_WAIT: Duration = Duration::from_millis(1500);
+
+/// How long after a read first lists the keyboard its screen is still moving: a tap sent 260 ms after such a read
+/// reached the tab bar, which the keyboard was still lifting, and the tab did not change (2 of 60 runs).
+const KEYBOARD_SETTLE: Duration = Duration::from_millis(450);
 /// About 2,000 tokens: a mobile Wikipedia article with its sections closed is 6,086 characters.
 const PAGE_CHARS: usize = 8000;
 /// A page puts a label and its value on separate lines: Wikipedia's "Born" is followed by the birth name, then the date.
@@ -104,6 +113,8 @@ const READ_LAG: Duration = Duration::from_millis(120);
 const FIRST_READ_MIN_WINDOW: Duration = Duration::from_millis(400);
 const FIRST_READ: Duration = Duration::from_millis(100);
 const TOGGLE_WAIT: Duration = Duration::from_secs(3);
+/// How long a tap on a control with a state of its own waits for the state to show, when the screen after it does not.
+const CONFIRM_WAIT: Duration = Duration::from_secs(1);
 const MAX_CHECKBOXES: usize = 16;
 const TREE_STEP: Duration = Duration::from_millis(100);
 /// How long a settle about to say `no change` waits for frames the device says it presented and the video has not
@@ -359,6 +370,9 @@ pub fn spawn(
         late_content: false,
         unobserved: None,
         cold_until: None,
+        keyboard_seen: false,
+        keyboard_since: None,
+        aimed_on: None,
         warm: None,
         started_cold: false,
         awake: None,
@@ -370,6 +384,7 @@ pub fn spawn(
         front_seen: Mutex::new(None),
         aimed: None,
         aimed_sent: 0,
+        hold_aim: false,
         windows_heard: 0,
         window_heard_at: Vec::new(),
         power_heard: false,
@@ -584,6 +599,12 @@ struct Actor {
     unobserved: Option<Duration>,
     /// Until when the app a launch started may still be too busy to react within the usual first-change window.
     cold_until: Option<Duration>,
+    /// A read of this device has listed a software keyboard.
+    keyboard_seen: bool,
+    /// When the reads began to list the keyboard that is listed now.
+    keyboard_since: Option<Instant>,
+    /// The screen the last tap was aimed on, for what a tap on a control with a state is checked against (D379).
+    aimed_on: Option<Rendered>,
     /// `Some` while a call with standing orders runs; a `launch` or `open` then sets it to whether the app it brought
     /// to the front already had a process, so its first screen is the page it was left on (D176).
     warm: Option<bool>,
@@ -602,6 +623,8 @@ struct Actor {
     aimed: Option<phonedriver_core::taken::Front>,
     /// The touches the call in hand has been cleared to send.
     aimed_sent: u32,
+    /// A batch keeps one aim for all its steps, so a step cannot be aimed at an app another took the screen for (D357).
+    hold_aim: bool,
     /// Window events heard since the daemon connected to this device.
     windows_heard: u64,
     /// When each window event was heard, in milliseconds since 1970, for the trace of the next touch.
@@ -655,6 +678,7 @@ mod ops;
 mod orders;
 mod person;
 pub mod pick;
+mod press;
 mod report;
 pub mod set;
 mod sight;

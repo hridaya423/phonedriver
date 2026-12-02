@@ -1062,7 +1062,9 @@ pub fn run(cli: Cli) -> ExitCode {
             register_only,
             skill,
         ),
-        Verb::Start { yes } => crate::start::run(&socket::home(), cli.device.as_deref(), yes),
+        Verb::Start { yes } => {
+            crate::start::run(&socket::home(), cli.device.as_deref(), yes, &cli.session)
+        }
         Verb::Skill => {
             print!("{}", crate::init::SKILL);
             ExitCode::SUCCESS
@@ -1340,11 +1342,22 @@ fn read_secret() -> Result<String, String> {
             buf
         }
     };
-    Ok(text
+    secret_of(&text)
+}
+
+fn secret_of(text: &str) -> Result<String, String> {
+    let secret = text
         .strip_suffix("\r\n")
         .or_else(|| text.strip_suffix('\n'))
-        .unwrap_or(&text)
-        .to_string())
+        .unwrap_or(text);
+    if secret.is_empty() {
+        return Err("the secret is empty: stdin gave nothing and PHONEDRIVER_SECRET is not set; nothing was typed\nexample: echo -n \"$PW\" | phonedriver type --secret --into @e3".into());
+    }
+    Ok(secret.to_string())
+}
+
+fn blank_name(file: &std::path::Path) -> bool {
+    file.to_string_lossy().trim().is_empty()
 }
 
 fn set_target(field: &str) -> Result<Value, Failure> {
@@ -1511,6 +1524,7 @@ async fn execute_verb(
                     .filter_map(|d| d["id"].as_str())
                     .collect();
                 with_default_device(device_table(&result), g.device.as_deref(), &listed)
+                    .map_err(Failure::Local)?
             };
             if hidden > 0 {
                 out.push_str(&format!(
@@ -1784,6 +1798,9 @@ async fn execute_verb(
             let r = client.call("shell", with(p)).await?;
             show_shell(&r, g.json)
         }
+        Verb::Save { file, .. } if blank_name(&file) => Err(Failure::Local(
+            "save needs a file name and this one is blank; nothing was saved".into(),
+        )),
         Verb::Save { file, people } if !people.is_empty() => {
             save_scene(client, &with, &file, &people, g).await
         }
@@ -3015,18 +3032,24 @@ fn decode<T: serde::de::DeserializeOwned>(v: &Value) -> Result<T, Failure> {
         .map_err(|e| Failure::Local(format!("the daemon sent an unexpected reply: {e}")))
 }
 
-fn with_default_device(table: String, default: Option<&str>, listed: &[&str]) -> String {
+fn with_default_device(
+    table: String,
+    default: Option<&str>,
+    listed: &[&str],
+) -> Result<String, String> {
     let here = |id: &str| {
         listed
             .iter()
             .any(|l| *l == id || l.split_once(':').is_some_and(|(_, bare)| bare == id))
     };
     match default {
-        Some(id) if here(id) => {
-            format!("{table}\ndefault device: {id} (used when `device` is omitted)")
-        }
-        Some(id) => format!("{table}\ndefault device: {id}, which is not one of these"),
-        None => table,
+        Some(id) if here(id) => Ok(format!(
+            "{table}\ndefault device: {id} (used when `device` is omitted)"
+        )),
+        Some(id) => Err(format!(
+            "device {id} is not connected\nhint: `phonedriver devices` with no `--device` lists what is connected."
+        )),
+        None => Ok(table),
     }
 }
 
@@ -3933,6 +3956,17 @@ impl Replay {
                 why.push_str(&format!(": {shows}"));
             }
             if let Some(hint) = u["hint"].as_str() {
+                why.push_str(&format!(" ({hint})"));
+            }
+            return Err(refused(&why));
+        }
+        if r["verified"] == false
+            && r["summary"]
+                .as_str()
+                .is_some_and(|w| w.starts_with(crate::wire::NOT_CONFIRMED))
+        {
+            let mut why = r["summary"].as_str().unwrap_or_default().to_string();
+            if let Some(hint) = r["unverified"]["hint"].as_str() {
                 why.push_str(&format!(" ({hint})"));
             }
             return Err(refused(&why));
@@ -5019,8 +5053,15 @@ pub(crate) fn show_action(result: &Value, json: bool) -> Result<String, Failure>
         return Ok(result.to_string());
     }
     let r: ActionResult = decode(result)?;
-    let mut head = format!("ok {}", r.summary);
+    let unconfirmed =
+        r.verified == Some(false) && r.summary.starts_with(crate::wire::NOT_CONFIRMED);
+    let mut head = if unconfirmed {
+        r.summary.clone()
+    } else {
+        format!("ok {}", r.summary)
+    };
     match (&r.verified, &r.unverified) {
+        _ if unconfirmed => {}
         (Some(true), _) => head.push_str(" · verified"),
         (Some(false), Some(u)) => head.push_str(&format!(" · NOT verified: {}", u.shows)),
         (Some(false), None) => head.push_str(" · NOT verified"),
@@ -5129,7 +5170,14 @@ pub(crate) fn show_action(result: &Value, json: bool) -> Result<String, Failure>
         && (r.summary.starts_with("tapped") || r.summary.starts_with("long-pressed"))
     {
         out.push_str("\nhint: nothing changed; the tap may have missed, or changed only what the element list does not show (a web checkbox): `phonedriver screenshot` shows the picture");
-    } else if r.settled && !r.changed && net.is_empty() && r.summary != "screen settled" {
+    } else if r.settled
+        && !r.changed
+        && net.is_empty()
+        && !matches!(
+            r.summary.as_str(),
+            "screen settled" | "keyboard already hidden"
+        )
+    {
         out.push_str(
             "\nhint: nothing changed on screen: `phonedriver screenshot` shows the picture",
         );
@@ -5494,6 +5542,16 @@ mod tests {
             "{}",
             said("screen settled")
         );
+    }
+
+    #[test]
+    fn an_empty_secret_is_refused_and_a_blank_file_name_is_not_a_name() {
+        assert_eq!(secret_of("hunter2\n").as_deref(), Ok("hunter2"));
+        assert_eq!(secret_of(" a b ").as_deref(), Ok(" a b "));
+        assert!(secret_of("").unwrap_err().contains("secret is empty"));
+        assert!(secret_of("\n").is_err() && secret_of("\r\n").is_err());
+        assert!(blank_name(std::path::Path::new("")) && blank_name(std::path::Path::new("  ")));
+        assert!(!blank_name(std::path::Path::new("a b.steps")));
     }
 
     /// Issue #41: a saved contact flow ended with `wait "{{first}} {{last}}"`, which passed with the wrong number.
@@ -6074,6 +6132,14 @@ mod tests {
     }
 
     #[test]
+    fn a_keyboard_that_was_already_hidden_does_not_say_nothing_changed() {
+        let mut v = action(false, "diff", "");
+        v["summary"] = json!("keyboard already hidden");
+        let shown = show_action(&v, false).unwrap();
+        assert!(!shown.contains("hint:"), "{shown}");
+    }
+
+    #[test]
     fn a_lock_that_changed_nothing_says_the_screen_is_off_and_the_next_action_wakes_it() {
         let mut v = action(false, "diff", "");
         v["summary"] = json!("pressed lock");
@@ -6267,17 +6333,32 @@ mod tests {
         let listed = ["android:a"];
         assert!(
             with_default_device(table.clone(), Some("android:a"), &listed)
+                .unwrap()
                 .ends_with("default device: android:a (used when `device` is omitted)")
         );
         assert!(
             with_default_device(table.clone(), Some("a"), &listed)
+                .unwrap()
                 .ends_with("default device: a (used when `device` is omitted)")
         );
-        assert!(
-            with_default_device(table.clone(), Some("android:emulator-9999"), &listed)
-                .ends_with("default device: android:emulator-9999, which is not one of these")
+        assert_eq!(
+            with_default_device(table.clone(), None, &listed).unwrap(),
+            table
         );
-        assert_eq!(with_default_device(table.clone(), None, &listed), table);
+    }
+
+    #[test]
+    fn devices_asked_for_one_that_is_not_connected_says_so_and_lists_no_other() {
+        let table = "ID\nsim:S  iPhone".to_string();
+        let said = with_default_device(table, Some("ios:00008110-ABC"), &["sim:S"]).unwrap_err();
+        assert!(
+            said.starts_with("device ios:00008110-ABC is not connected\nhint: "),
+            "{said}"
+        );
+        assert!(
+            !said.contains("sim:S") && !said.contains("iPhone"),
+            "{said}"
+        );
     }
 
     #[test]

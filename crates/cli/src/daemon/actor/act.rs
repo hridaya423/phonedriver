@@ -8,8 +8,8 @@ const GESTURE_AREA: &str = "system gesture area";
 const SCROLL_MARGIN: f32 = (1.0 - gesture::SCROLL_DISTANCE) / 2.0;
 
 /// How long a launch looks for a Simulator app's crash report after the app is gone: 4 looks, 250 ms apart.
-const SIMULATOR_CRASH_LOOKS: usize = 4;
-const SIMULATOR_CRASH_LOOK_EVERY: Duration = Duration::from_millis(250);
+pub(super) const SIMULATOR_CRASH_LOOKS: usize = 4;
+pub(super) const SIMULATOR_CRASH_LOOK_EVERY: Duration = Duration::from_millis(250);
 
 /// How long a Simulator takes after its lock screen is gone before its app takes touches.
 const SIMULATOR_UNLOCK_SETTLE: Duration = Duration::from_millis(1_000);
@@ -55,11 +55,13 @@ impl Actor {
             });
         }
         let now = self.fresh(s).await?;
-        if tap {
+        let resolved = if tap {
             s.resolve_tap(target, &now)
         } else {
             s.resolve(target, &now)
-        }
+        };
+        self.aimed_on = Some(now);
+        resolved
     }
 
     /// Wakes a dark screen, swipes a swipe-only lock screen away, and refuses a PIN lock (architecture 6.3).
@@ -202,11 +204,17 @@ impl Actor {
             Some(last) => saved.differs(last),
             None => saved.differs(&self.fresh(s).await?),
         };
+        if differs.is_none() {
+            differs = self.another_app_in_front(saved).await?;
+        }
         let started = Instant::now();
         while differs.is_some() && started.elapsed() < SCREEN_KIND_WAIT {
             tokio::time::sleep(TREE_STEP).await;
             let tree = self.device()?.tree().await?;
             differs = saved.differs(&self.build(s, &tree, None));
+            if differs.is_none() {
+                differs = self.another_app_in_front(saved).await?;
+            }
         }
         let Some(differs) = differs else {
             return Ok(());
@@ -215,6 +223,21 @@ impl Actor {
         Err(Error::Refused {
             detail: format!("this step was saved on {was}, and {differs}; nothing was touched"),
         })
+    }
+
+    async fn another_app_in_front(&self, saved: &OnScreen) -> Result<Option<String>, Error> {
+        if !self.asks_front_each_touch() {
+            return Ok(None);
+        }
+        let Some(was) = &saved.app else {
+            return Ok(None);
+        };
+        Ok(self
+            .device()?
+            .foreground()
+            .await?
+            .filter(|front| front.0 != *was)
+            .map(|front| format!("{} is in front", front.0)))
     }
 
     pub(super) async fn act(
@@ -402,7 +425,22 @@ impl Actor {
             ask: p.ask.clone(),
             approved: p.approved.clone(),
         };
-        match p.action {
+        let action = match p.action {
+            Action::Clear { target }
+                if !device.info().capabilities.contains(Capabilities::TEXT_SET) =>
+            {
+                Action::Type {
+                    text: String::new(),
+                    into: Some(target),
+                    mode: None,
+                    secret: false,
+                    submit: false,
+                    append: false,
+                }
+            }
+            other => other,
+        };
+        match action {
             Action::Tap {
                 target,
                 count,
@@ -501,6 +539,13 @@ impl Actor {
                 let approved = self
                     .guard_tap(s, &consent, &target, found.as_ref(), at)
                     .await?;
+                let press = Press::of(
+                    self.aimed_on.as_ref(),
+                    found.as_ref(),
+                    count.unwrap_or(1),
+                    long.is_some(),
+                    p.settle,
+                );
                 let started = self.begin_action();
                 self.bars_touched = device
                     .system_bars()
@@ -554,7 +599,12 @@ impl Actor {
                 if !p.settle {
                     return Ok(landed(r));
                 }
-                Box::pin(self.after_the_press(s, r, ripple_only, cfg, summary, at, target)).await
+                let r = Box::pin(self.after_the_press(s, r, ripple_only, cfg, summary, at, target))
+                    .await?;
+                match press {
+                    Some(press) => self.confirm(s, press, r).await,
+                    None => Ok(r),
+                }
             }
             Action::Swipe {
                 direction,
@@ -856,8 +906,14 @@ impl Actor {
                     );
                 }
                 if gone_before {
-                    let (but, crash) =
-                        Box::pin(not_in_front(&*device, &found, &front, started_launch)).await;
+                    let (but, crash) = Box::pin(not_in_front(
+                        &*device,
+                        &found,
+                        &front,
+                        started_launch,
+                        screen,
+                    ))
+                    .await;
                     summary.push_str(&but);
                     crashed = crash;
                 }
@@ -998,13 +1054,16 @@ impl Actor {
                     .await
             }
             Action::Press { key } if key == "hide-keyboard" => {
-                let shown = device
-                    .tree()
-                    .await?
-                    .windows
-                    .iter()
-                    .any(|w| w.kind == "input_method");
-                if !shown {
+                let mut tree = device.tree().await?;
+                let until = Instant::now() + KEYBOARD_APPEARS_WAIT;
+                while !observe::keyboard_up(&tree)
+                    && observe::field_focused(&tree)
+                    && Instant::now() < until
+                {
+                    self.watching(tokio::time::sleep(TREE_STEP)).await;
+                    tree = self.watching(device.tree()).await?;
+                }
+                if !observe::keyboard_up(&tree) {
                     let st = State::Done {
                         settled: true,
                         changed: false,
@@ -1419,8 +1478,12 @@ impl Actor {
                 } else {
                     ""
                 };
-                let summary =
-                    approved_summary(format!("{brought}typed {what}{unzoomed}{twice}"), approved);
+                let said = match (&field, replace && text.is_empty()) {
+                    (Some(f), true) => format!("cleared @{}", f.r#ref),
+                    (None, true) => "cleared the field".to_string(),
+                    (_, false) => format!("typed {what}{unzoomed}{twice}"),
+                };
+                let summary = approved_summary(format!("{brought}{said}"), approved);
                 let expect = if replace {
                     Expect::Exactly(text.clone())
                 } else {
@@ -2315,7 +2378,7 @@ impl Actor {
             return Ok(None);
         }
         Ok(Some(
-            not_in_front(device, found, &front, started_launch).await,
+            not_in_front(device, found, &front, started_launch, screen).await,
         ))
     }
 }
@@ -2340,6 +2403,7 @@ async fn not_in_front(
     found: &App,
     front: &Option<AppId>,
     started_launch: Instant,
+    screen: Size,
 ) -> (String, Option<String>) {
     let asked = LogRequest {
         app: found.id.clone(),
@@ -2358,6 +2422,15 @@ async fn not_in_front(
             }
         }
     }
+    let alert = match crashed {
+        Some(_) => None,
+        None => device.tree().await.ok().and_then(|tree| {
+            phonedriver_core::alert::find(&tree, screen)
+                .into_iter()
+                .find(|(_, a)| !a.crash)
+                .map(|(_, a)| a.title)
+        }),
+    };
     let but = match &crashed {
         Some(what) if device.info().id.starts_with("sim:") => {
             format!(", but {} crashed at start: {what}", found.name)
@@ -2366,12 +2439,21 @@ async fn not_in_front(
             ", but {} crashed at start (`logs {}` prints its last lines)",
             found.name, found.id.0
         ),
-        None => format!(
-            ", but {} is not in front after {} s ({} is): it is still starting, or it quit at start; `snapshot` shows which",
-            found.name,
-            started_launch.elapsed().as_secs(),
-            front.as_ref().map_or("nothing", |f| f.0.as_str())
-        ),
+        None => match &alert {
+            Some(title) => format!(
+                ", but an alert is in front{} and {} is not: answer it first; `snapshot` shows what is behind it",
+                title
+                    .as_deref()
+                    .map_or(String::new(), |t| format!(" (\"{t}\")")),
+                found.name
+            ),
+            None => format!(
+                ", but {} is not in front after {} s ({} is): it is still starting, or it quit at start; `snapshot` shows which",
+                found.name,
+                started_launch.elapsed().as_secs(),
+                front.as_ref().map_or("nothing", |f| f.0.as_str())
+            ),
+        },
     };
     (but, crashed)
 }

@@ -982,8 +982,17 @@ impl Error {
             Error::Unsupported {
                 op: Op::OpenUrl, ..
             } => "Use a link an installed app opens, such as `https:`, or `phonedriver launch` an app by name.".into(),
+            Error::Unsupported { op: Op::Page, .. } => {
+                "`phonedriver snapshot` lists a web view's text as the app draws it, and `phonedriver find` and `scroll --until` look further down it.".into()
+            }
             Error::Unsupported { op: Op::Ocr, .. } => {
                 "Use `phonedriver screenshot` to look at the screen instead.".into()
+            }
+            Error::Unsupported { op: Op::Record, .. } => {
+                "Use `phonedriver screenshot` for a still of the screen, or record on a device that can (`phonedriver devices` lists them).".into()
+            }
+            Error::Unsupported { op: Op::Demo, .. } => {
+                "Use an iOS Simulator or an Android device to dress a status bar; nothing was changed on this one.".into()
             }
             Error::Unsupported { .. } => {
                 "Run `phonedriver doctor` to see what this device supports.".into()
@@ -1458,6 +1467,18 @@ mod tests {
     }
 
     #[test]
+    fn a_recording_or_a_demo_a_phone_cannot_do_says_what_to_use_instead_of_doctor() {
+        let hint = |op| Error::Unsupported { op, reason: "x" }.hint();
+        assert!(
+            hint(Op::Record).contains("screenshot"),
+            "{}",
+            hint(Op::Record)
+        );
+        assert!(hint(Op::Demo).contains("Simulator"), "{}", hint(Op::Demo));
+        assert!(!hint(Op::Record).contains("doctor") && !hint(Op::Demo).contains("doctor"));
+    }
+
+    #[test]
     fn a_refusal_that_has_no_next_step_of_its_own_carries_no_hint() {
         let plain = Error::Refused {
             detail: "no recording is running; `record start` begins one".into(),
@@ -1526,6 +1547,17 @@ mod tests {
         assert_eq!(v["data"]["action"]["kind"], json!("approve_system_prompt"));
         assert_eq!(v["data"]["action"]["text"], json!("Use Face ID?"));
         assert!(v["message"].as_str().unwrap().contains("Use Face ID?"));
+    }
+
+    #[test]
+    fn a_page_a_device_cannot_read_whole_sends_the_reader_to_snapshot_and_not_doctor() {
+        let e = Error::Unsupported {
+            op: Op::Page,
+            reason: "this device's web pages cannot be read whole",
+        };
+        let hint = e.hint();
+        assert!(hint.contains("`phonedriver snapshot`"), "{hint}");
+        assert!(!hint.contains("doctor"), "{hint}");
     }
 
     #[test]

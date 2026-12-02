@@ -5676,6 +5676,28 @@ So the answer is a file and line, not a component name, for every element that h
 
 **Limits.** The check reads the tree the call last read; a window that appears after that read and before the touch is seen only if its window event has arrived (not measured in milliseconds here: the pill's tests above show no touch landing on it). A pill that is gone when the tree is read is not a cover, and the tap goes to the app. The words for a call are English (`Answer`, `Decline`, a title `Incoming call`); another language still refuses, as `another app`. `wait` sends nothing and is not refused, so an app that left during `wait` ends as a timeout. A crash between calls shows on the next snapshot as it did. A search whose app crashed and whose agent connection dropped ends `device ... disconnected`. Not run on the Honor X8 or any iPhone.
 
+## D357. A touch on a Simulator lands only on the app it was aimed at (2026-12-01)
+
+**Decision.** The guard of D362 holds on a Simulator in the same words: `another app took the screen (Settings); nothing more was sent`, `(the home screen)` for SpringBoard, an `app` that is gone named by its crash when macOS kept a report (`Testbed crashed (EXC_BREAKPOINT (SIGTRAP) in AppDelegate...); the home screen took the screen; nothing more was sent`), and the error is `Refused` (-32025) with a hint to run `snapshot`. The check is each call's own tree, as on Android, with no extra read: a Simulator raises no window events, and a read of the front app per touch cost 18 ms (a tap's median 72.7 ms went to 90.9 ms), so the newest tree read for each `fresh()` is what is compared. A `batch` keeps the aim it began with (`hold_aim`): a step after another app took the screen is not sent even for a name both apps have. A replayed step's `on` (the app it was saved on) is also checked against the front app by a read of it, and that holds while the step waits for its screen. A call that opens another app (`launch`, `open`, `press home`, a tap that itself opens another app), an alert the caller named, the keyboard and a share sheet the app opened are not refused: one test each in `crates/cli/tests/aimed_ios.rs`.
+
+**Why.** A `scroll down --until` on an Android phone was answered by a call that rang, and a swipe landed on it. On iOS the same unaimed touch goes to whatever is in front: Settings after a switch, the home screen after the app was killed. With the testbed's list 4 runs of 4 each way, before the change each touch after the interruption was sent until the call's own timeout; after it the call ended at the interruption.
+
+**Evidence.** Mini, iOS 26.5 Simulator, testbed. `scroll --until` with Settings brought to the front 7 s in: 4 of 4 `another app took the screen (Settings); nothing more was sent`, 6.6 to 7.8 s; with the app terminated: 4 of 4 `(the home screen); nothing more was sent`. Per the testbed's log, 2 to 5 touches came after the interruption's own timestamp in each run, the swipes already in flight when the app left. `set` (form), `replay` by text, `batch` by text, `batch` by `@ref`: each stopped at the first step the screen could not answer (`no element matches`, `@e15 is no longer on screen`, `step 13 of 24 failed: another app took the screen (Settings); nothing more was sent`), 0 touches on the other app. `replay` of 24 saved points: 1 touch after the switch on one run (in flight), then `this step was saved on dev.phonedriver.testbed, and com.apple.Preferences is in front; nothing was touched`. A tap's median over 90 taps: 73.3 ms before, 72.8 ms after.
+
+**Crash, live.** The testbed killed with `kill -TRAP` 2.5 s into `scroll --until`: with one look for the report, the reply said `another app took the screen (the home screen)` (2 of 2); with the same 4 looks 250 ms apart as a launch (D356), `Testbed crashed (EXC_CRASH (SIGTRAP) in static UIApplicationDelegate.main()); the home screen took the screen; nothing more was sent`, 3 of 3. The looks cost 1 s only when the home screen is in front with no report (the app was sent home by hand).
+
+**Limits.** A touch already sent when the app left is not recalled (about the length of one swipe). In that run (`replay` of 24 saved points, Settings brought up while step 11 was being sent) the testbed's log held 21 events before the switch's timestamp and 1 after it; the reply listed steps 1 to 11 as done, and ended `step 12 of 24 (tap 341,428) failed: this step was saved on dev.phonedriver.testbed, and com.apple.Preferences is in front; nothing was touched`. A step the reply lists as done was sent while its app was in front; the refusal of the next one says nothing was touched. It never says a tap landed on the saved app after the switch. A banner is not guarded: a banner is SpringBoard's and a Simulator's tree never lists it (two tries with a push to Messages, 1.5 s later: `snapshot` and `snapshot --json` had none of its text; `snapshot --pixels` read `Incoming` and `stray banner` by OCR, with no frame to refuse a touch against), so a tap that falls on a banner goes to the banner. An incoming call on an iPhone and a Simulator's call-like alerts are not exercised: a Simulator has no call.
+
+**D357, devices with a device that is not there (2026-12-01).** `phonedriver devices --device X` with `X` not connected printed the table of the other devices, then `default device: X, which is not one of these`, so a phone someone else had connected looked offered. It now ends `error: device X is not connected` with the hint ``phonedriver devices` with no `--device` lists what is connected``, exit 1, and no table. Seen on the mini with three made-up ids (`ios:`, `sim:`, `emulator-`), each listing the Simulator; test `devices_asked_for_one_that_is_not_connected_says_so_and_lists_no_other`. When `X` is connected the line is as before.
+
+## D358. A launch that leaves a system alert in front says so, and not that the app quit (2026-12-01)
+
+**Decision.** When the app a `launch` started is not in front after the wait and no crash report names it, the reply looks at the screen: with a system alert up (not an app's crash dialog) it says `, but an alert is in front ("Allow “Maps” to use your location?") and Safari is not: answer it first; `snapshot` shows what is behind it`. With no alert the line is as before (`it is still starting, or it quit at start`).
+
+**Why.** On an iOS 26.5 Simulator Maps' location alert, left unanswered, stays over SpringBoard when another app is launched: `launch Safari --restart` and `launch Settings --restart` waited 14 to 16 s and answered `Safari is not in front after 14 s (com.apple.springboard is): it is still starting, or it quit at start`, 2 of 2 each, with the alert in the screen the reply ended with. That sent an agent to look for a crash that was not there. After the change the same four launches named the alert. Test: `aimed_ios::a_launch_that_leaves_a_system_alert_in_front_names_the_alert_and_not_a_quit`.
+
+**Limits.** The 14 s are still waited. Whether the launched app is running behind the alert is not known to the reply, and it says so by saying only what is in front.
+
 ## D366. `find` matches what a `snapshot` prints from an element's value (2026-12-01)
 
 **Found.** On the test iPhone (13 Pro Max, iOS 27.0.1) `snapshot` listed `group "Page 7 of 7"` on the home screen and `find "Page 7 of 7"`, `find Page` and `find "7 of 7"` all said `no match on this screen`, while `find Dock` found its group. The page control has no label: its text is its value, which `snapshot` prints in the label's place and `find` did not search (a label, a hint and a text field's id).
@@ -5712,9 +5734,135 @@ So the answer is a file and line, not a component name, for every element that h
 
 **Found.** On the test iPhone, `press hide-keyboard` on the testbed's Text tab answered `this screen kept the keyboard when it was told to hide` in 10 of 10 tries, also after the tab was given `scrollDismissesKeyboard(.immediately)`. The plan's drag began 40 points above the keyboard, where the testbed's tab bar had risen with it, and a drag that goes down on a bar moves nothing. By hand, `swipe up` from 187,350 or 187,250 (160 and 260 points above the keyboard's top) hid it 3 of 3, and from 187,470 (40 above) or 0.3 of the screen from there 0 of 2.
 
-**Choice.** The drag starts half way down the area above the keyboard and goes up 160 points (not above a tenth of the screen).
+**Choice.** The drag starts at the height nearest to the middle of the area above the keyboard that is clear of every text field and text view (and at least 100 points above the keyboard), and goes up 160 points (not above a tenth of the screen). A first version that always started half way up failed 2 of 14 tries when the multiline field had grown over that height, where a drag scrolls the text, not the form.
 
-**Evidence.** `map::tests::the_drag_that_hides_the_keyboard_starts_clear_of_a_tab_bar_that_rose_above_it` failed first (the start was inside the bar), then passed with the other keyboard tests. Live on the test iPhone: `press hide-keyboard` after `type` into the Plain and Multiline fields in turn, 10 of 10 hid the keyboard (`hid the keyboard via drag`, 1.9 to 2.3 s), 0 of 10 before.
+**Evidence.** `map::tests::the_drag_that_hides_the_keyboard_starts_clear_of_a_tab_bar_that_rose_above_it` and `…does_not_start_in_a_text_field` each failed first, then passed with the other keyboard tests. Live on the test iPhone: `press hide-keyboard` after `type` into the Plain and Multiline fields in turn, 0 of 10 before; with the first version 10 of 10, then 5 of 7 and 1 of 1 through MCP; with this one 18 of 18 hid it (`hid the keyboard via drag`, 1.9 to 2.3 s) and 2 more found it already hidden.
+
+**Limits.** The testbed's Text tab hides its keyboard only because it asks to (`scrollDismissesKeyboard`); an app whose content does not dismiss on a drag, with no Done bar and no hide key, still answers that the keyboard stayed, and says so. The drag starts on whatever is clear of the text fields near the middle of the screen: a draggable item there would be dragged. `press enter` hides the keyboard of a plain SwiftUI field with no submit handler (1 of 1 on the testbed's `typing` screen), but `hide-keyboard` does not send it: return can submit a form or send a message, so the refusal keeps naming `press enter` for the agent to choose.
+
+## D370. A check given the whole label holds, and its failure line shows the text it was given (2026-12-01)
+
+**Found.** On the test iPhone, `check "Last tap" --equals "Last tap: b4"` on the testbed's Taps tab, with the screen saying `Last tap: b4`, failed with `"Last tap" shows "b4", not "Last tap: b4"`. The value is cut from the label by the rule of D113, so the reply was true but the comparison could never hold for the text a person copies from a snapshot.
+
+**Choice.** A value cut from a label (`b4` from `Last tap: b4`) also equals the whole label. When the failure's expected text holds the part that was cut away, the line shows the whole label, otherwise the value as before: `shows "Last tap: b4", not "Last tap: b5"` and `shows "b4", not "b5"`.
+
+**Evidence.** `daemon::check::tests::a_check_holds_against_the_whole_label_as_well_as_the_rest_and_the_reply_shows_the_text_it_was_given` failed first (the whole label did not match), then passed with the 15 other check tests. Live on the test iPhone after tapping `#taps.b4`: `--equals "Last tap: b4"` and `--equals "b4"` held, `"Last tap: b5"` and `"b5"` failed with the line above.
+
+**Limits.** A bare `--equals "Last tap"` (the asked text alone) still fails, so a check cannot pass by naming only itself. A target that is a ref has no asked text, and its value is the whole label as before.
+
+## D359. A keyboard drawn below the screen's edge is not a keyboard in front (2026-12-01)
+
+**Found.** On the testbed's Text tab on an iOS 26.5 Simulator, `type` into Plain or Multiline and then `press hide-keyboard` answered `this screen kept the keyboard when it was told to hide` in 7 of 20 tries (Plain 3, Multiline 4; D369 as iphone5 amended it, fresh daemon). In each failing try the reply's header named a keyboard at `y 934, h 251` on a screen 874 points tall, with the app's tab bar at the screen's bottom (y 796) and no key listed: the runner read a keyboard element whose frame lay wholly below the screen (y 952), and `raw_tree` made it the input-method window. A second `press hide-keyboard` failed the same way 10 of 10.
+
+**Choice.** `raw_tree` makes the keyboard window only when the keyboard element's top is above the screen's bottom edge. With none, `press hide-keyboard` says `keyboard already hidden`, and the header names no keyboard.
+
+**Evidence.** `map::tests::a_keyboard_frame_below_the_screens_edge_is_not_a_keyboard_in_front` failed first. Live (fresh daemon, form relaunched each try, `type "hi" --into <field>` then `press hide-keyboard`, 10 each): before, Plain hid 6, already hidden 1, error 3; Multiline hid 6, already hidden 0, error 4. After, Plain hid 6, already hidden 4, error 0; Multiline hid 5, already hidden 5, error 0. So every try with a keyboard on screen was hidden (11 of 11), and the 9 with none said so.
+
+**Limits.** Why the keyboard was below the screen after the field took focus is not known (a Simulator that shows no software keyboard for a field, as with a connected hardware keyboard, would do it); the reply is true either way. The simio route's keys-as-keyboard (`simtree`) was not changed: keys below the edge hand the read to the runner, which is where this was seen. The phone's 2 of 14 failures that D369's amendment attributes to a grown multiline field may be this state too; a recount on the phone with this change would say.
+
+## D371. An empty secret is refused, and a blank file name is not a name for `save` (2026-12-01)
+
+**Found.** On the test iPhone, `printf '' | phonedriver type --secret --into Password` answered `ok typed into @e38 · verified` and typed nothing, which a caller who forgot to set `PHONEDRIVER_SECRET` reads as a password entered. `phonedriver save "   "` wrote a file whose name was three spaces and emptied the session's steps.
+
+**Choice.** A secret of no characters (after the one trailing newline is stripped) is refused before any connection: `the secret is empty: stdin gave nothing and PHONEDRIVER_SECRET is not set; nothing was typed`. A `save` whose file name is blank is refused: `save needs a file name and this one is blank; nothing was saved`, and the session keeps its steps. `save ""` was already refused by the argument parser.
+
+**Evidence.** `commands::tests::an_empty_secret_is_refused_and_a_blank_file_name_is_not_a_name`. Live: both replies above on the test iPhone. A `--secret` typed three times and replayed six times left the secret in no reply, no `why` page, no steps file and nothing under the scratch home (a grep of every file, 0 hits); `replay` with the variable unset stops at the step with `PHONEDRIVER_SECRET_1 is not set`.
+
+**Limits.** A secret that is only spaces is a secret and is typed. A person who wants a field emptied uses `clear`.
+
+## D372. A daemon lost in the middle of a call says the call may have acted (2026-12-01)
+
+**Found.** With the daemon killed 0.7 s and 1.2 s into `tap "#taps.b6"` on the test iPhone, the reply was `the daemon closed the connection` with a hint to read `daemon.log`, and the Testbed's log showed the tap had landed both times (killed at 0.2 s it had not). A caller that repeats the tap taps twice.
+
+**Choice.** The hint adds: `The call may have acted before it stopped: run `phonedriver snapshot` before you repeat it`. The next call starts a new daemon and answered in 0.7 to 0.9 s (5.0 s the first time after a kill).
+
+**Evidence.** `client::tests::a_daemon_that_goes_away_mid_call_says_where_its_log_is` (now also asserts the snapshot advice). Live: 2 kills between calls, 3 mid-tap, 1 mid-`wait`; all recovered on the next call, and `daemon stop` ended the one iOS runner a killed daemon left behind.
+
+**Limits.** The reply cannot say whether the call acted; only the screen can.
+
+## D373. `clear` works on a phone, which cannot set a field's value (2026-12-01)
+
+**Found.** `phonedriver clear Plain` on the test iPhone's runner tier answered `text is not supported on this device: this device cannot set field values` with a hint that offered `--mode paste` or `keys`, neither of which empties a field, on every try (more than five).
+
+**Choice.** On a device without `TEXT_SET` a clear is the replacing `type` with no text: tap the end of the field's text, then one backspace for each character it holds. The reply says `cleared @e2`, as the set path does.
+
+**Evidence.** `daemon::clear_on_a_device_that_cannot_set_values_taps_the_field_and_backspaces_what_it_holds` (a fake without `TEXT_SET`). Live on the test iPhone: `clear Plain` on the runner tier answered `ok cleared @e37 · verified` (1 of 1), and on the no-install tier it did in 5 of 5.
+
+**Limits.** A field that rewrites what it holds on each key (a masked or formatted field) may not empty; the reply then says `not verified`, as it does for a `type`.
+
+## D374. A keyboard the runner stops listing is waited for (2026-12-01)
+
+**Found.** On the test iPhone the runner's tree listed no keyboard for up to a second after a `type` into a focused field while the keyboard was up (a screenshot showed it): 11 of 20 reads after `type` into Plain and 11 of 20 into Multiline. Two things followed. `press hide-keyboard` answered `keyboard already hidden` and left it up (4 of 6). A `tap "Alarm"` on a form row under the keyboard saw no keyboard to move, touched the row's middle, which was the keyboard, and the Testbed took it for a tap on its tab bar (`tab busy`), while the reply said `tapped @e105 "Alarm"`.
+
+**Choice.** When the tree lists no keyboard but a focused text field, and (for a tap or any read) the screen the session last saw had a keyboard, the read is repeated every 100 ms for up to 1.5 s until a keyboard shows. `hide-keyboard` does the same on a focused field. With no focused field, or no keyboard seen before, nothing waits.
+
+**Evidence.** `daemon::press_hide_keyboard_gives_a_focused_field_a_moment_to_show_a_keyboard_the_tree_does_not_list_yet` and `daemon::a_tap_waits_for_a_keyboard_the_tree_stopped_listing_while_a_field_is_still_focused`. Live on the test iPhone (build with D359 and D357 from `v4/hunt-ios` 541e9a13): `press hide-keyboard` after `type` into Plain 20 of 20 and into Multiline 20 of 20, each checked by the tab bar's frame going back to the screen's bottom, not by the tree; 0 keyboard frames below the screen's edge in 40 `snapshot --json`; the tap on the covered row 8 of 8 with no tab event in the app's log (before: 1 of 1 a stray touch).
+
+**Limits.** Plain took 2.3 s a press (the drag), Multiline 0.4 s. A phone with a hardware keyboard and a focused field, after a software keyboard was seen, waits 1.5 s once per read. The Testbed's form still cannot hide its keyboard by a drag (D369 limit).
+
+## D375. A phone's refused recording, demo and fork say what to use instead (2026-12-01)
+
+**Found.** On the test iPhone `record start` and `demo on` answered with a reason and the hint `Run phonedriver doctor to see what this device supports`, which names no way forward (and a plain `doctor` is what an agent must not run beside other phones). `fork` named the device and why it cannot be forked but not what to do.
+
+**Choice.** `record` says `Use phonedriver screenshot for a still of the screen, or record on a device that can (phonedriver devices lists them)`, `demo` says `Use an iOS Simulator or an Android device to dress a status bar; nothing was changed on this one`, and `fork` ends with `phonedriver boot starts a Simulator, and phonedriver fork copies that one`. `checkpoint` and `where` were already specific.
+
+**Evidence.** `error::tests::a_recording_or_a_demo_a_phone_cannot_do_says_what_to_use_instead_of_doctor`; the replies on the test iPhone.
+
+**Limits.** `start` was not run on the phone: it runs the checks of `doctor` for every device and writes agent configurations.
+
+## D376. A finger that holds before the lift creeps, on the no-install tier (2026-12-01)
+
+**Found.** On the test iPhone's no-install tier one `scroll down` of the Testbed's list moved 23 to 24 rows (about 1,300 points) for a 488-point drag, 6 of 6 and 10 of 10; the finger held still for 150 ms before it lifted, but the app got no touch sample in that time, so it flung by the drag's speed. `scroll --until "Row 14"` then answered `scrolled down 1 time to @e493 "Row 14"` with the list at its top (the row had passed in the fling), and the `tap "Row 14"` after it failed 8 of 8.
+
+**Choice.** In the touch reports of the CoreDevice tier, a finger that has stopped moving but has not lifted moves 0.5 point either way at each report, and lifts at the exact end point. A tap and a long press, whose path never moves, do not creep.
+
+**Evidence.** `touch::tests::a_finger_that_holds_before_the_lift_keeps_creeping_so_the_list_does_not_fling`. A hand-made path with and without the creep on the test iPhone: 23, 23 and 24 rows plain, 7, 8 and 7 with it. After the change, 10 `scroll down` moved 7 or 8 rows (a median of 2.5 s, from 5.5 s), and 8 of 8 `scroll down --until "Row 14"` then `tap "Row 14"` landed, 8 `row` events in the app's log.
+
+**Limits.** The runner tier does not use these reports and was not changed; it moved 8 to 12 rows. The Simulator's input has its own path.
+
+## D377. The keep-awake nudge waits while the keyboard is up (2026-12-02)
+
+**Found.** A replay of `tap` Text tab, `tap #text.plain`, `type`, `tap` Taps tab answered `tapped` on every run, and in 4 to 5 runs of each 50 to 60 the Testbed logged no tab event for the last tap (5 of 50, 4 of 60, 5 of 60, 4 of 60 over four loops, plain and with `--secret`). In some wrong runs the Testbed logged the touch with no tab event (it landed on the keyboard or beside the tab bar), in others it logged no touch for that tap at all. The cause is the keep-awake nudge (D56): every 10 s while the device was used in the last 10 minutes the poller sends the runner a Shift press, and on an iPhone with a field focused that hides the software keyboard for about 1.2 s. The Testbed now logs `keyboard` events (`will_show`, `did_show`, `will_hide`, `did_hide`, with the frame's top edge): they came every 10.4 s, and each wrong run had a tap inside the window. The reply could not know, as the tree read before the tap listed the keyboard.
+
+**Choice.** When the last snapshot listed a keyboard (`XCUIElementTypeKeyboard`), the nudge waits until 20 s have passed without a call, then repeats every 25 s, inside Auto-Lock's shortest setting of 30 s. With no keyboard up nothing changed (every 10 s). A session that types and taps never nudges.
+
+**Evidence.** `ios::device::tests::with_the_keyboard_up_a_nudge_waits_for_20_seconds_without_a_call` and `a_snapshot_that_holds_the_keyboard_says_so`. Live: after `tap #text.plain` and a `snapshot`, the keyboard first left at 19.9 s, then every 10 s of idleness; before, at 5 s, 15 s and 25 s. The same replay, plain and with `--secret`, 60 of 60 and 60 of 60 runs with 3 touches, both tab events and the Taps screen in front each time (before 5 of 50, 4 of 60 and 5 of 60 and 4 of 60 wrong).
+
+**Limits.** After 20 s idle with a keyboard up, the nudge still hides it for 1.2 s; D378 makes the next call wait for it. Why a tap in a hide window sometimes leaves no touch in the app's log, and not always a touch without a tab event, was not found; the replies no longer depend on it.
+
+## D378. A tap on an iPhone waits for the keyboard to settle (2026-12-02)
+
+**Found.** Even without the nudge, a keyboard that the runner lists again after a hide has only begun to rise: a tap 260 ms after it was first listed reached the bar still moving.
+
+**Choice.** On an iOS device, a read that lists a keyboard waits until 450 ms have passed since the keyboard was first listed, then reads again. The wait for a keyboard the tree stopped listing (D374) now also counts a keyboard shown by the last snapshot of the session. An Android device is not slowed.
+
+**Evidence.** `daemon::a_tap_on_an_iphone_waits_for_a_keyboard_that_has_only_just_been_listed_to_stop_moving` (an iPhone's tap takes at least 400 ms longer than the same tap on an Android device).
+
+**Limits.** A tap right after a keyboard first shows takes up to 450 ms longer.
+
+## D379. A tap on a tab, switch, checkbox or radio is confirmed by that control's state (2026-12-02)
+
+**Found.** The reply to a tap said `tapped` when the tree changed at all. A tap that went to the keyboard's window as it was hiding (D377) changed the tree only by the keyboard leaving, and `replay` could not tell it from a tap that landed: its check fires only when a step that changed the screen when saved changed nothing this time. The runner cannot say where a touch landed either: `PUSynthesize` returns when the system's event synthesizer calls back, which means the events were handed to the system, not that a view in the app got them.
+
+**Choice.** A tap on one of these controls is judged by that control's state in the screen after it:
+- a tab, or a button of a row of two or more of the same kind (equal top and height, same parent) in which another is selected: it must be selected afterwards (the Testbed's tab bar is nine buttons, one carrying the selected trait; a system bar lists tabs);
+- a switch or a checkbox that reports its state (checkable): it must have flipped;
+- a radio that reports its state and was off: it must be on.
+If the screen after the tap shows the control in the other state, the reply polls for up to 1 s, then says `not confirmed: "Taps" is not selected` (or `is still off`, `is still on`, `is still unchecked`, `is still checked`) in place of `tapped`, with `verified: false` and a hint, and `replay` (CLI and MCP) fails that step with the same words. A tap that is confirmed reads as before. No claim either way when the platform reports no state (a bar with nothing selected), when a dialog came up that was not there, when the control is gone from the screen, inside a web view, for a double tap or a long press, or when the control has no label or id to name. A button beside or under a row is not judged. It is in the shared actor, so Android is covered.
+
+**Evidence.** Tests first: with the check off the two `not confirmed` daemon tests fail; with it on, 9 daemon tests and `mcp::replay_fails_a_tap_that_did_not_select_its_tab` pass, and an ordinary button beside the tab row is not judged (my first version judged it, and a test caught it). Live on the test iPhone: 50 tab taps and 50 taps on the Testbed's `Dark theme` switch, 0 `not confirmed`, and the app's log held a tab or toggle event for each. The provocation, the same build with only the D377 and D378 waits turned off (a tree-only edit, reverted): 100 replays, the Taps tab event was missing in 6, and all 6 replies said `not confirmed: "Taps" is not selected`; none missed, none said it when the tab landed. iOS Simulator (`pd-v3-demo`, iOS 26.5): 30 tab and 30 switch taps, 0 false. Android API 37 emulator: 30 tab taps (the Testbed's row had no selected state then, so not judged) and 30 switch taps, 0 false.
+
+**Limits.** A tab bar that reports no selection, or a switch that reports no state, is not judged. A switch that opens a confirmation first is not judged either (a dialog is up). The check needs the control to keep its ref across the tap: a tap that moves to another screen with no such control says nothing. Cost: none when the tap works (the screen the reply read anyway); up to 1 s when the control did not change, and then the reply says so.
+
+## D521. `start --yes` does not change how a phone is reached (2026-12-02)
+
+**Found.** On the test iPhone `start --device ios:… --yes` answered yes to `Keep iPhone on Wi-Fi, so the cable can come off?` (D47, marked safe for `--yes` in D233) and ran `ios wifi on`: the phone then answered over Wi-Fi, a change to how the owner's phone is reached that nobody asked for. The run only wanted the checks and the agent configurations. `ios wifi off` undid it.
+
+**Choice.** No question `start` asks is answered by `--yes` any more: the Wi-Fi offer for an iPhone was the only one marked safe (the adb install and the Android pairing never were). Under `--yes` the iPhone offer is not asked, even at a terminal, and `start` prints the same `·` line as without one: `on the cable; `phonedriver ios wifi on` keeps it on Wi-Fi once the person agrees`. Nothing is recorded as an answer, so a later `start` at a terminal asks. Of the other commands, `init` and `doctor` ask nothing under a flag (`doctor` asks only at a terminal, and the adb install needs `--install-adb`).
+
+**Evidence.** `start::yes_never_turns_an_iphones_wi_fi_on_and_names_the_command_that_does` with and without a terminal: failed before (the run printed `yes (--yes)` and called `ios wifi on`), passes now with no Wi-Fi call and the line. The 10 other `start` tests are unchanged and pass.
+
+**Limits.** `--yes` now answers nothing in `start`, so it is a flag that only stops the questions being asked. It stays for scripts that pass it.
 
 **Limits.** The testbed's Text tab hides its keyboard only because it asks to (`scrollDismissesKeyboard`); an app whose content does not dismiss on a drag, with no Done bar and no hide key, still answers that the keyboard stayed, and says so. The drag starts on whatever is half way up the screen: a draggable item there would be dragged.
 

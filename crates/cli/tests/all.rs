@@ -4,6 +4,7 @@ mod actions;
 mod adb_source;
 #[path = "aimed.rs"]
 mod aimed;
+mod aimed_ios;
 #[path = "ambient.rs"]
 mod ambient;
 #[path = "app_scope.rs"]
