@@ -554,6 +554,8 @@ Keys name no point and go to whatever has the keyboard, so the app in front is a
 
 **A secret on a Simulator is not typed.** `type --secret` sets the value on the aimed app's own text field, so no key carries it and an app that comes up meanwhile gets none of it. It works on single-line, search and password fields. A web page's field cannot be set, nor a multi-line text view (which keeps a set value from its app), and nor can a secret be added to a password field that already holds text, since that reads only as dots: those are refused, with nothing typed. `PHONEDRIVER_SIM_SECRET_KEYS=1` where the daemon runs types such secrets as keys instead, as any text, and the reply says an app that came up could have received them. The same goes for a Simulator whose accessibility translator cannot be used. A physical iPhone and an Android device type a secret as before. Decision D625.
 
+XCTest on a Simulator writes what it reads to the Simulator's log, a plain field's value included. phonedriver turns that subsystem (`com.apple.dt.xctest`) off before its runner reads there, and resets it when it releases the Simulator; `xcrun simctl spawn <udid> log config --subsystem com.apple.dt.xctest --reset` does the same by hand (D633).
+
 Other text longer than 16 characters is sent to a Simulator in runs of 16, and each run after the first is sent only once the field has grown by the last one, so an app that comes up mid-way takes at most 16 characters. The call stops there and says how many were sent; nothing follows, `--submit`'s Enter included. A field that rewrites or cuts what is typed into it stops the call the same way. Past a tab or a line end only the app in front is asked for. Decision D626.
 
 ### Reading a whole list

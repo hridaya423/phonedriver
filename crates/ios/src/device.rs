@@ -833,7 +833,14 @@ impl IosDevice {
     }
 
     /// Asks the runner, once more on a Simulator that is still listed as booted when the runner is gone (D270).
+    async fn quiet_the_runner(&self) {
+        if matches!(self.host, Host::Simulator) {
+            keep_xctest_quiet(&self.udid, &self.runner.home).await;
+        }
+    }
+
     async fn request(&self, op: Op, req: Value) -> Result<Value> {
+        self.quiet_the_runner().await;
         self.runner
             .read(op, req, || async {
                 matches!(self.host, Host::Simulator)
@@ -845,6 +852,7 @@ impl IosDevice {
     }
 
     async fn input(&self, op: Op, req: Value) -> Result<Value> {
+        self.quiet_the_runner().await;
         let _busy = Busy::new(&self.activity);
         self.runner.send(op, req).await
     }
@@ -1087,6 +1095,9 @@ impl IosDevice {
 impl Drop for IosDevice {
     fn drop(&mut self) {
         self.poller.abort();
+        if matches!(self.host, Host::Simulator) {
+            restore_xctest_log(&self.udid, &self.runner.home);
+        }
         if let Some(recording) = self.recording.get_mut().as_ref() {
             recording.interrupt();
         }
@@ -2333,6 +2344,10 @@ async fn keep_automation(udid: &str, on: bool) {
 }
 
 fn preferences_file(udid: &str) -> Option<PathBuf> {
+    in_preferences(udid, "com.apple.Accessibility.plist")
+}
+
+fn in_preferences(udid: &str, name: &str) -> Option<PathBuf> {
     let devices = match crate::simulator::set_of(udid) {
         Some(set) => set,
         None => {
@@ -2342,8 +2357,76 @@ fn preferences_file(udid: &str) -> Option<PathBuf> {
     Some(
         devices
             .join(udid)
-            .join("data/Library/Preferences/com.apple.Accessibility.plist"),
+            .join("data/Library/Preferences")
+            .join(name),
     )
+}
+
+/// XCTest logs the value of every field it reads, a secret in a plain field included: `testmanagerd` wrote
+/// "Checking '<the value>' for privileged AX value slot attributes" to the Simulator's log at each read by the runner
+/// (iOS 26.5, decision D633). So its subsystem is off while this daemon uses a Simulator's runner.
+const XCTEST_LOG: &str = "com.apple.dt.xctest";
+
+fn xctest_log_command(udid: &str, off: bool) -> Vec<&str> {
+    let mut command = vec!["spawn", udid, "log", "config", "--subsystem", XCTEST_LOG];
+    command.extend(if off {
+        &["--mode", "level:off"][..]
+    } else {
+        &["--reset"][..]
+    });
+    command
+}
+
+fn log_is_off(file: &Path) -> bool {
+    plist::Value::from_file(file)
+        .ok()
+        .as_ref()
+        .and_then(plist::Value::as_dictionary)
+        .and_then(|d| d.get("DEFAULT-OPTIONS")?.as_dictionary()?.get("Level"))
+        .and_then(|l| l.as_dictionary()?.get("Enable")?.as_string())
+        == Some("off")
+}
+
+/// Kept in phonedriver's home while XCTest's log is off by its doing, so a daemon that was killed leaves the next one
+/// to put it back.
+fn log_mark(home: &Path, udid: &str) -> PathBuf {
+    home.join(format!("xctest-log-off-{udid}"))
+}
+
+async fn keep_xctest_quiet(udid: &str, home: &Path) {
+    let file = in_preferences(udid, &format!("Logging/Subsystems/{XCTEST_LOG}.plist"));
+    if file.is_some_and(|f| log_is_off(&f)) {
+        return;
+    }
+    if let Err(e) = std::fs::write(log_mark(home, udid), "") {
+        eprintln!("{udid}: XCTest's log will stay off after release: {e}");
+    }
+    if let Err(e) = simctl(&xctest_log_command(udid, true)).await {
+        eprintln!(
+            "{udid}: XCTest's log was not turned off, so the Simulator's log may hold what the runner reads: {e}"
+        );
+    }
+}
+
+/// Runs as the device is dropped, so it does not wait for `simctl`.
+fn restore_xctest_log(udid: &str, home: &Path) {
+    let mark = log_mark(home, udid);
+    if !mark.exists() {
+        return;
+    }
+    let args = crate::simulator::simctl_args(
+        crate::simulator::fork_set().as_deref(),
+        &xctest_log_command(udid, false),
+    );
+    let reset = std::process::Command::new("xcrun")
+        .args(args)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn();
+    if reset.is_ok() {
+        let _ = std::fs::remove_file(mark);
+    }
 }
 
 fn automation_in(preferences: &Path) -> Option<bool> {
@@ -2763,6 +2846,36 @@ mod tests {
                 home_indicator: false,
             };
             assert_eq!(bars(iphone, other_width), Vec::new());
+        }
+    }
+
+    #[test]
+    fn xctests_log_is_turned_off_and_reset_in_the_simulator() {
+        assert_eq!(
+            xctest_log_command("U", true).join(" "),
+            "spawn U log config --subsystem com.apple.dt.xctest --mode level:off"
+        );
+        assert_eq!(
+            xctest_log_command("U", false).join(" "),
+            "spawn U log config --subsystem com.apple.dt.xctest --reset"
+        );
+    }
+
+    /// The file `log config` writes on an iOS 26.5 Simulator.
+    #[test]
+    fn xctests_log_is_off_only_when_its_file_says_so() {
+        let home = tempfile::tempdir().unwrap();
+        let file = home.path().join("com.apple.dt.xctest.plist");
+        assert!(!log_is_off(&file));
+        for (enable, off) in [("off", true), ("default", false)] {
+            let mut level = plist::Dictionary::new();
+            level.insert("Enable".into(), plist::Value::String(enable.into()));
+            let mut options = plist::Dictionary::new();
+            options.insert("Level".into(), plist::Value::Dictionary(level));
+            let mut top = plist::Dictionary::new();
+            top.insert("DEFAULT-OPTIONS".into(), plist::Value::Dictionary(options));
+            plist::Value::Dictionary(top).to_file_binary(&file).unwrap();
+            assert_eq!(log_is_off(&file), off, "{enable}");
         }
     }
 

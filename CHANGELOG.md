@@ -4,6 +4,7 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 ## Unreleased
 
+- **A secret typed on a Simulator no longer reaches its system log** (D633): XCTest logged the value of a plain field at every screen read; its log is off while phonedriver uses the runner there.
 - **A link that starts an app and crashes it names that app** (D632): from the home screen or another app, the reply showed only the home screen.
 - **A bug report no longer carries your device's name** (D631): `why`, `bug` and `doctor` name a Simulator by its device type and an iPhone by its model.
 - **A deep link that crashes the app says `crashed:`** (D630): `open` was left out of the crash read, so the reply showed the home screen, `bug` named no crash and a replay passed over it.

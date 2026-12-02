@@ -7222,3 +7222,15 @@ Under load (4 busy loops on the guest, `nproc` 4, guest load 9 to 12 at the end 
 **Proof.** `--test all aimed_ios::an_address_that_starts_an_app_and_crashes_it_names_that_app` (from the home screen and from another app; running, unclaimed and twice-claimed schemes blame nothing), red then green. LIVEPROOF632
 
 **Limits.** A scheme two installed apps claim, or a system app's, blames nothing on a Simulator. `http` links go to Safari. A crash later than the reply is not caught.
+
+## D633. XCTest's own log is off while phonedriver uses a Simulator's runner, so a secret in a field is not logged (2026-12-02)
+
+**Why.** `testmanagerd` writes the value of every field XCTest reads to the Simulator's unified log: `Checking '<the value>' for privileged AX value slot attributes`, and the element with its value. After `type --secret` into a plain field the reply's screen came from the runner (simio hands a screen with the keyboard up over to it), and so did each later read while the field held the value: 4 lines per call.
+
+**Choice.** Before the runner reads or types on a Simulator, its log subsystem `com.apple.dt.xctest` is set to `level:off` (`log config` inside the Simulator; the plist it writes is read first, so a Simulator already quiet costs no `simctl`). A mark in phonedriver's home remembers that this was ours, and the release of the device resets the subsystem; a daemon that was killed leaves that to the next one's release. Verification stays as it was.
+
+**Rejected.** Never reading the value back through the runner: it was the whole screen's read that logged it, then and at every later `snapshot`, not a read the check of a secret could skip. `set, not read back` would have lost the check and kept the leak.
+
+**Proof.** `phonedriver-ios` `xctests_log_*` (command and file), and live on `pd-v3-demo`: LIVEPROOF633
+
+**Limits.** While it is off, XCTest's own log of anything else on that Simulator is not written either, a developer's own UI tests included. Another XCTest tool that reads the field after phonedriver released the device logs it. An iPhone's `testmanagerd` logs on the phone, where this cannot be set; not looked at, no phone was used.
