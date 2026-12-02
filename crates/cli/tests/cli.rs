@@ -1218,3 +1218,20 @@ async fn a_variable_nobody_gave_is_refused_before_the_first_step_and_every_one_i
     let bad = cli_with(&home, &socket, &["replay", file, "--var", "run=1"], &[]).await;
     assert!(String::from_utf8_lossy(&bad.stderr).contains("`run` is filled in by phonedriver"));
 }
+
+/// A merge's markers once reached CHANGELOG.md and stayed there through later merges.
+#[test]
+fn no_document_holds_a_merge_marker() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    for folder in [root.clone(), root.join("docs")] {
+        for file in std::fs::read_dir(folder).unwrap().flatten() {
+            let path = file.path();
+            if path.extension().is_none_or(|e| e != "md") {
+                continue;
+            }
+            let text = std::fs::read_to_string(&path).unwrap();
+            let marked = |l: &str| l.starts_with("<<<<<<< ") || l.starts_with(">>>>>>> ");
+            assert!(!text.lines().any(marked), "{}", path.display());
+        }
+    }
+}

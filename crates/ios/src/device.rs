@@ -1310,7 +1310,7 @@ impl Device for IosDevice {
                     for command in
                         crate::simenv::write(&self.udid, key, value.as_deref()).map_err(refused)?
                     {
-                        run(command).await?;
+                        crate::simenv::run_write(command, &run).await?;
                     }
                 }
                 values.iter().map(|(k, _)| k.clone()).collect()

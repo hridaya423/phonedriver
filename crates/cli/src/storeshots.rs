@@ -237,6 +237,19 @@ pub async fn run(client: &mut Client, g: &Globals, args: Args) -> Result<String,
     } else {
         args.locales.iter().cloned().map(Some).collect()
     };
+    for l in &args.locales {
+        phonedriver_core::env::check("locale", l).map_err(Failure::Local)?;
+    }
+    if !Replay::read(&args.file, 1, args.vars.clone())?
+        .steps
+        .iter()
+        .any(|s| s["method"] == "shot")
+    {
+        return Err(Failure::Local(format!(
+            "{} has no `shot` step, so there is no picture to take: mark each moment with `phonedriver shot <name>` before `save`",
+            args.file.display()
+        )));
+    }
     let base = crate::envfile::chosen(&args.file, None, false)
         .map_err(Failure::Local)?
         .map(|(_, pairs)| pairs)
@@ -326,7 +339,7 @@ pub async fn run(client: &mut Client, g: &Globals, args: Args) -> Result<String,
     )
     .map_err(|e| Failure::Local(format!("cannot write the manifest: {e}")))?;
     if g.json {
-        return Ok(manifest.to_string());
+        return answer(manifest.to_string(), &notes);
     }
     let mut lines = vec![format!(
         "store-shots {} · {} in {}/ · {right} at the store size{} · manifest.json",
@@ -345,8 +358,16 @@ pub async fn run(client: &mut Client, g: &Globals, args: Args) -> Result<String,
             s.file, s.got.0, s.got.1, s.size, s.want.0, s.want.1
         ));
     }
-    lines.extend(notes);
-    Ok(lines.join("\n"))
+    lines.extend(notes.iter().cloned());
+    answer(lines.join("\n"), &notes)
+}
+
+fn answer(said: String, failures: &[String]) -> Result<String, Failure> {
+    if failures.is_empty() {
+        Ok(said)
+    } else {
+        Err(Failure::Report(said))
+    }
 }
 
 #[cfg(test)]
