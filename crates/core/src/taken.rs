@@ -156,12 +156,40 @@ pub fn covering(
     over(tree, screen, aimed, |w| {
         path.iter().any(|p| w.bounds.contains_point(*p))
     })
+    .map(|w| cover(tree, w))
 }
 
 /// The first window over the front application window that is not the keyboard, an alert, a bar or the app's own.
 pub fn over_front(tree: &RawTree, screen: Size) -> Option<Cover> {
     let front = front_window(tree, screen)?;
-    over(tree, screen, front.id, |_| true)
+    over(tree, screen, front.id, |_| true).map(|w| cover(tree, w))
+}
+
+/// The first system window over the front application window, as `over_front` judges one, and where it lies.
+pub fn system_over_front(tree: &RawTree, screen: Size) -> Option<(Cover, Rect)> {
+    let front = front_window(tree, screen)?;
+    over(tree, screen, front.id, |w| w.kind == "system").map(|w| (cover(tree, w), w.bounds))
+}
+
+fn cover(tree: &RawTree, w: &RawWindow) -> Cover {
+    Cover {
+        package: w.package.clone(),
+        call: rings(tree, w),
+    }
+}
+
+/// The windows of other apps that lie over the front application window, as `over_front` judges them.
+pub fn others_over(tree: &RawTree, screen: Size) -> Vec<i32> {
+    // A permission dialog is an alert, and may be the only application window listed.
+    let dialog = || {
+        tree.windows
+            .iter()
+            .find(|w| w.kind == "application" && w.package.is_some())
+    };
+    let Some(front) = front_window(tree, screen).or_else(dialog) else {
+        return Vec::new();
+    };
+    above(tree, screen, front.id).map(|w| w.id).collect()
 }
 
 fn over(
@@ -169,26 +197,21 @@ fn over(
     screen: Size,
     aimed: i32,
     holds: impl Fn(&RawWindow) -> bool,
-) -> Option<Cover> {
-    let aimed = tree.windows.iter().find(|w| w.id == aimed)?;
-    let package = aimed.package.as_deref();
+) -> Option<&RawWindow> {
+    above(tree, screen, aimed).find(|w| holds(w))
+}
+
+fn above(tree: &RawTree, screen: Size, aimed: i32) -> impl Iterator<Item = &RawWindow> {
+    let aimed = tree.windows.iter().find(|w| w.id == aimed);
     let alerts = alert::find(tree, screen);
-    tree.windows
-        .iter()
-        .filter(|w| {
-            w.layer > aimed.layer
-                && w.kind != "input_method"
-                && w.kind != "accessibility_overlay"
-                && w.package.as_deref() != package
-                && !alerts.iter().any(|(id, _)| *id == w.id)
-                && !scope::is_bar(w, screen)
-                && !empty_side_strip(tree, w, screen)
-        })
-        .find(|w| holds(w))
-        .map(|w| Cover {
-            package: w.package.clone(),
-            call: rings(tree, w),
-        })
+    tree.windows.iter().filter(move |w| {
+        aimed.is_some_and(|a| w.layer > a.layer && w.package != a.package)
+            && w.kind != "input_method"
+            && w.kind != "accessibility_overlay"
+            && !alerts.iter().any(|(id, _)| *id == w.id)
+            && !scope::is_bar(w, screen)
+            && !empty_side_strip(tree, w, screen)
+    })
 }
 
 /// A system window down one side of the screen with nothing in it to read or act on. MagicOS lists its two

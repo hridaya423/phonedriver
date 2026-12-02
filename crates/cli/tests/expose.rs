@@ -1,5 +1,5 @@
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use assert_cmd::cargo::CommandCargoExt;
 use phonedriver::daemon::{Config, Daemon, socket};
@@ -11,7 +11,7 @@ use phonedriver_core::testing::{Call, FakeDevice};
 use rmcp::ServiceExt;
 use rmcp::model::{CallToolRequestParams, CallToolResult};
 use serde_json::{Value, json};
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt};
 
 use crate::fakes::OneDevice;
 
@@ -477,11 +477,30 @@ async fn a_run_saved_on_another_build_stops_before_step_1_unless_any_build() {
     assert!(t.starts_with("arrived at \"Wi-Fi\" · 3 steps"), "{t}");
 }
 
+#[tokio::test]
+async fn a_server_that_ends_under_a_test_is_reported_with_its_exit_and_what_it_said() {
+    let dir = tempfile::tempdir().unwrap();
+    let started = tokio::spawn(async move {
+        let (home, socket) = (dir.path().join("home"), dir.path().join("sock"));
+        Served::start(dir.path(), &home, &socket, &[]).await;
+    });
+    let panic = started
+        .await
+        .expect_err("a folder with no saved run is not served")
+        .into_panic();
+    let said = panic.downcast_ref::<String>().cloned().unwrap_or_default();
+    assert!(
+        said.contains("while initialize waited: exit Ok(Ok(") && said.contains("stderr: error: "),
+        "{said}"
+    );
+}
+
 /// The server as a person starts it, over stdio, in the folder that holds `paths/`.
 pub(crate) struct Served {
     child: tokio::process::Child,
     stdin: tokio::process::ChildStdin,
     lines: tokio::io::Lines<tokio::io::BufReader<tokio::process::ChildStdout>>,
+    said: Arc<Mutex<Vec<u8>>>,
     next: u64,
 }
 
@@ -513,16 +532,26 @@ impl Served {
         let mut child = tokio::process::Command::from(expose_command(folder, home, socket, env))
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::null())
+            .stderr(std::process::Stdio::piped())
             .kill_on_drop(true)
             .spawn()
             .unwrap();
         let stdin = child.stdin.take().unwrap();
         let lines = tokio::io::BufReader::new(child.stdout.take().unwrap()).lines();
+        let said = Arc::new(Mutex::new(Vec::new()));
+        let mut errors = child.stderr.take().unwrap();
+        let kept = said.clone();
+        tokio::spawn(async move {
+            let mut chunk = [0u8; 4096];
+            while let Ok(n @ 1..) = errors.read(&mut chunk).await {
+                kept.lock().unwrap().extend_from_slice(&chunk[..n]);
+            }
+        });
         let mut s = Served {
             child,
             stdin,
             lines,
+            said,
             next: 1,
         };
         s.request(
@@ -536,11 +565,15 @@ impl Served {
     }
 
     async fn send(&mut self, message: Value) {
-        self.stdin
-            .write_all(format!("{message}\n").as_bytes())
-            .await
-            .unwrap();
-        self.stdin.flush().await.unwrap();
+        let line = format!("{message}\n");
+        let written = match self.stdin.write_all(line.as_bytes()).await {
+            Ok(()) => self.stdin.flush().await,
+            failed => failed,
+        };
+        if let Err(e) = written {
+            let method = message["method"].as_str().unwrap_or_default();
+            self.ended(method, &format!("closed its input ({e})")).await;
+        }
     }
 
     pub(crate) async fn request(&mut self, method: &str, params: Value) -> Value {
@@ -551,15 +584,28 @@ impl Served {
         loop {
             let line =
                 tokio::time::timeout(std::time::Duration::from_secs(60), self.lines.next_line())
-                    .await
-                    .unwrap()
-                    .unwrap()
-                    .expect("the server ended");
+                    .await;
+            let line = match line {
+                Ok(Ok(Some(line))) => line,
+                Ok(Ok(None)) => self.ended(method, "closed its output").await,
+                Ok(Err(e)) => self.ended(method, &format!("broke its output: {e}")).await,
+                Err(_) => self.ended(method, "did not answer in 60 s").await,
+            };
             let v: Value = serde_json::from_str(&line).unwrap();
             if v["id"] == id {
                 return v;
             }
         }
+    }
+
+    async fn ended(&mut self, method: &str, how: &str) -> ! {
+        let status =
+            tokio::time::timeout(std::time::Duration::from_secs(5), self.child.wait()).await;
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        panic!(
+            "the server {how} while {method} waited: exit {status:?}, stderr: {}",
+            String::from_utf8_lossy(&self.said.lock().unwrap())
+        );
     }
 
     pub(crate) async fn call(&mut self, tool: &str, args: Value) -> (bool, String) {

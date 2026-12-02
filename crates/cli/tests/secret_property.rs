@@ -8,7 +8,8 @@ use phonedriver::daemon::progress;
 use phonedriver::daemon::trace::TraceOptions;
 use phonedriver::daemon::{Config, Daemon, DeviceSource, Listed};
 use phonedriver_core::device::{
-    Capabilities, Device, DeviceEvent, ShellReply, TextInput, Touch, WebPage,
+    AppId, Capabilities, ClipboardOp, Device, DeviceEvent, LogReply, ShellReply, TextInput, Touch,
+    WebPage,
 };
 use phonedriver_core::error::Error;
 use phonedriver_core::geometry::{Point, Scale};
@@ -44,6 +45,9 @@ struct Screen {
     password_took: Vec<String>,
     ears: Ears,
     wipes: (usize, usize),
+    placed: usize,
+    /// A button that repeats the note lies over the label, for the layout check to quote.
+    crowded: bool,
 }
 
 /// What the fields take: everything, nothing, or (as a Flutter app's on Android, D278) everything but a paste.
@@ -80,7 +84,34 @@ impl Screen {
                 &self.note
             },
         );
+        let json = if self.crowded {
+            format!(
+                r#"{},{{"p":0,"w":1,"cls":"android.widget.Button","text":"{}","desc":"Copy","b":[100,320,360,400],"f":"vVe","a":["tap"]}}]}}"#,
+                json.strip_suffix("]}").unwrap(),
+                self.note
+            )
+        } else {
+            json
+        };
         RawTree::from_android_json(&json, Scale { density: 1.0 }).unwrap()
+    }
+
+    /// A value set on a field where it is, whatever has focus (decision D625).
+    fn put(&mut self, field: Field, text: &TextInput) {
+        let (TextInput::SetValue(t) | TextInput::SetSecret(t)) = text else {
+            panic!("a field is set to a value: {text:?}")
+        };
+        if self.ears == Ears::Deaf {
+            return;
+        }
+        self.placed += 1;
+        match field {
+            Field::Note => self.note = t.clone(),
+            Field::Password => {
+                self.password_took.push(t.clone());
+                self.password = t.clone();
+            }
+        }
     }
 
     fn take(&mut self, text: &TextInput) {
@@ -134,6 +165,8 @@ enum Aim {
 #[derive(Debug, Clone)]
 enum Step {
     Snapshot,
+    /// `snapshot --layout` of a screen with two elements over each other, which its lines quote.
+    Layout,
     Type {
         flagged: bool,
         into: Aim,
@@ -150,6 +183,9 @@ enum Step {
     TapWhatTheNoteSays,
     TapTheTextOfASecret,
     Page,
+    /// `beam` reads the address, the clipboard and the screen of a device that holds every earlier secret in all
+    /// three (decision D716).
+    Beam,
     Notifications {
         waited: bool,
     },
@@ -171,6 +207,9 @@ enum Step {
     Setting {
         restore: bool,
     },
+    /// The device learns something that repeats every earlier secret, which the daemon keeps in the trace and
+    /// `why` (decision D641).
+    Remark,
     /// A person takes the phone over on the live page, types a password into the password field and hands it
     /// back (decision D172). The daemon is not told it is secret.
     Takeover,
@@ -181,7 +220,11 @@ enum Step {
     },
     /// A person teaches a flow (decision D229): taps the password field, types a password on the phone itself,
     /// taps the text that repeats the note, and someone stops the teaching. The daemon is not told it is secret.
-    Teach,
+    /// With `ghost` the teaching also watches (D645): the page sends that password in a path, twice and refused,
+    /// and the app then crashes with it in the message.
+    Teach {
+        ghost: bool,
+    },
     /// A `set` of a plain note and a password, either of which may be marked secret (decision D147).
     Set {
         note_flagged: bool,
@@ -221,6 +264,7 @@ fn steps() -> impl Strategy<Value = Vec<Step>> {
         1 => Just(Step::TapWhatTheNoteSays),
         1 => Just(Step::TapTheTextOfASecret),
         2 => Just(Step::Snapshot),
+        1 => Just(Step::Layout),
         1 => Just(Step::Tap(Field::Note)),
         1 => Just(Step::Tap(Field::Password)),
         1 => Just(Step::Find),
@@ -232,13 +276,15 @@ fn steps() -> impl Strategy<Value = Vec<Step>> {
         1 => Just(Step::RecordStart),
         1 => Just(Step::RecordStop),
         1 => Just(Step::Page),
+        1 => Just(Step::Beam),
         1 => any::<bool>().prop_map(|waited| Step::Notifications { waited }),
         1 => any::<bool>().prop_map(|restore| Step::Setting { restore }),
         1 => Just(Step::Files),
         1 => any::<bool>().prop_map(|echoes| Step::Handoff { echoes }),
         1 => Just(Step::Takeover),
+        1 => Just(Step::Remark),
         1 => any::<bool>().prop_map(|all| Step::Requests { all }),
-        1 => Just(Step::Teach),
+        1 => any::<bool>().prop_map(|ghost| Step::Teach { ghost }),
         3 => any::<(bool, bool, bool, bool)>().prop_map(
             |(note_flagged, password_flagged, in_batch, password_first)| Step::Set {
                 note_flagged,
@@ -321,37 +367,55 @@ struct Seen {
     typed_refused: usize,
     shells: usize,
     checks: usize,
+    laid: usize,
     settings: usize,
     secrets: usize,
     by_hand: usize,
+    flagged: Vec<String>,
     wipes: (usize, usize),
+    placed: usize,
     leaks: Vec<String>,
 }
 
 /// With `keys`, the phone cannot set a field's value, as an iPhone cannot: a field that holds text is emptied with
-/// backspaces sent as keys before the text.
+/// backspaces sent as keys before the text. With `sim`, it is a Simulator that sets a field where it is, so a
+/// secret is sent as a set and never as text.
 async fn session(
     steps: &[Step],
     full: bool,
     ears: Ears,
     fails: bool,
     keys: bool,
+    sim: bool,
     home: &Path,
 ) -> Seen {
     let screen = Arc::new(Mutex::new(Screen {
         ears,
         ..Screen::default()
     }));
-    let fake = Arc::new(
-        FakeDevice::new(vec![screen.lock().unwrap().tree()])
-            .lacking(if keys {
-                Capabilities::FRAMES | Capabilities::TEXT_SET
-            } else {
-                Capabilities::FRAMES
-            })
-            .with_requests(),
-    );
+    let mut fake = FakeDevice::new(vec![screen.lock().unwrap().tree()])
+        .lacking(if keys || sim {
+            Capabilities::FRAMES | Capabilities::TEXT_SET
+        } else {
+            Capabilities::FRAMES
+        })
+        .with_requests();
+    if sim {
+        fake = fake.with_id("sim:FAKE-UDID").setting_fields();
+    }
+    let fake = Arc::new(fake);
     fake.with_recorder();
+    let s = screen.clone();
+    fake.on_field(move |field, t| {
+        let mut s = s.lock().unwrap();
+        let field = if field.bounds.y < 200.0 {
+            Field::Note
+        } else {
+            Field::Password
+        };
+        s.put(field, t);
+        (Ok(true), Some(vec![s.tree()]))
+    });
     let s = screen.clone();
     let sent: Arc<Mutex<Vec<String>>> = Arc::default();
     let (queued, requests) = (sent.clone(), fake.request_log());
@@ -446,6 +510,18 @@ async fn session(
     for (i, step) in steps.iter().enumerate() {
         let (what, (_, said)) = match step {
             Step::Snapshot => ("snapshot", call("s", "snapshot", json!({})).await),
+            Step::Layout => {
+                let crowd = |crowded| {
+                    let mut s = screen.lock().unwrap();
+                    s.crowded = crowded;
+                    fake.set_tree(s.tree());
+                };
+                crowd(true);
+                let said = call("s", "snapshot", json!({"layout": true})).await;
+                crowd(false);
+                seen.laid += usize::from(said.1.contains(": overlaps "));
+                ("snapshot --layout", said)
+            }
             Step::Find => ("find", call("s", "find", json!({"text": "Note"})).await),
             Step::Check { field, wrong } => {
                 let name = if *field == Field::Note {
@@ -566,6 +642,10 @@ async fn session(
                 "record stop",
                 call("s", "record", json!({"action": "stop"})).await,
             ),
+            Step::Remark => {
+                fake.remark(&format!("the screen of {} changed", secrets.join(" ")));
+                ("a remark", call("s", "snapshot", json!({})).await)
+            }
             Step::Requests { all } => {
                 *sent.lock().unwrap() = secrets
                     .iter()
@@ -600,6 +680,23 @@ async fn session(
                     text: secrets.join("\n"),
                 });
                 ("page", call("s", "page", json!({})).await)
+            }
+            Step::Beam => {
+                fake.set_foreground(Some(AppId("com.example".into())));
+                fake.show_page(WebPage {
+                    title: "What you entered".into(),
+                    url: format!("https://form.example/{}", secrets.join("/")),
+                    text: String::new(),
+                });
+                fake.clipboard(ClipboardOp::Set(secrets.join(" ")))
+                    .await
+                    .unwrap();
+                let mut read = (true, String::new());
+                for what in ["url", "clipboard", "screen"] {
+                    let (ok, said) = call("s", "beam_read", json!({"what": what})).await;
+                    read = (read.0 && ok, format!("{}\n{said}", read.1));
+                }
+                ("beam", read)
             }
             Step::Files => {
                 for (n, secret) in secrets.iter().enumerate() {
@@ -732,13 +829,14 @@ async fn session(
                 }
                 ("a person types a password on the page", (true, said))
             }
-            Step::Teach => {
+            Step::Teach { ghost } => {
                 let typed = format!("Tt{i}mW4zR8nB3c");
                 by_hand.push(typed.clone());
                 let mut said = call("s", "release", json!({})).await.1;
                 let teacher = tokio::spawn({
                     let (d, front) = (d.clone(), front.clone());
-                    async move { through(&d, front.as_deref(), "teacher", "teach", json!({})).await }
+                    let asked = json!({"ghost": ghost});
+                    async move { through(&d, front.as_deref(), "teacher", "teach", asked).await }
                 });
                 let touch = async |t: Touch| {
                     for _ in 0..100 {
@@ -770,11 +868,46 @@ async fn session(
                 fake.emit(DeviceEvent::WindowChanged { package: None });
                 tokio::time::sleep(std::time::Duration::from_millis(50)).await;
                 tap(330.0).await;
+                if *ghost {
+                    let requests = fake.request_log();
+                    for id in ["g1", "g2"] {
+                        let url = format!("https://form.example/api/{typed}/x?token={typed}");
+                        requests.began(id, "POST", &url, "https://form.example/");
+                        requests.ended(
+                            id,
+                            Outcome::Status(500),
+                            std::time::Duration::from_millis(5),
+                        );
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                    tap(130.0).await;
+                    fake.answer_logs(LogReply {
+                        text: String::new(),
+                        crash: Some(format!("java.lang.IllegalStateException: refused {typed}")),
+                    });
+                }
                 said.push_str(&call("someone", "teach", json!({"stop": true})).await.1);
                 let (got, lines) = teacher.await.unwrap();
                 match got {
-                    Ok(v) => said.push_str(&v.to_string()),
+                    Ok(v) => {
+                        for finding in v["findings"].as_array().into_iter().flatten() {
+                            seen.flagged
+                                .push(finding["kind"].as_str().unwrap_or_default().into());
+                        }
+                        said.push_str(&v.to_string())
+                    }
                     Err(e) => said.push_str(&e),
+                }
+                if *ghost {
+                    fake.answer_logs(LogReply::default());
+                    for id in ["g1", "g2"] {
+                        fake.request_log().began(
+                            id,
+                            "POST",
+                            "https://form.example/api/seen",
+                            "https://form.example/",
+                        );
+                    }
                 }
                 for line in lines {
                     said.push_str(&format!(" [progress: {line}]"));
@@ -889,6 +1022,7 @@ async fn session(
     }
     seen.secrets = secrets.len();
     seen.wipes = screen.lock().unwrap().wipes;
+    seen.placed = screen.lock().unwrap().placed;
     seen.by_hand = screen
         .lock()
         .unwrap()
@@ -915,10 +1049,10 @@ proptest! {
 
     #[test]
     fn a_secret_reaches_no_reply_error_or_file_and_plain_text_no_password_field(
-        steps in steps(), full in any::<bool>(), ears in prop_oneof![7 => Just(Ears::All), 2 => Just(Ears::Deaf), 2 => Just(Ears::NoPaste)], fails in prop::bool::weighted(0.15), keys in prop::bool::weighted(0.3),
+        steps in steps(), full in any::<bool>(), ears in prop_oneof![7 => Just(Ears::All), 2 => Just(Ears::Deaf), 2 => Just(Ears::NoPaste)], fails in prop::bool::weighted(0.15), keys in prop::bool::weighted(0.3), sim in prop::bool::weighted(0.3),
     ) {
         let home = tempfile::tempdir().unwrap();
-        let seen = run(session(&steps, full, ears, fails, keys, home.path()));
+        let seen = run(session(&steps, full, ears, fails, keys, sim, home.path()));
         {
             let mut c = COVERAGE.lock().unwrap();
             c.0 += seen.typed_ok;
@@ -929,7 +1063,7 @@ proptest! {
             c.5 += seen.wipes.1;
             eprintln!("coverage: {} types that worked, {} that were refused or failed, {} shell commands, {} secrets, {} fields emptied with backspaces ({} of them the password field)", c.0, c.1, c.2, c.3, c.4, c.5);
         }
-        prop_assert!(seen.leaks.is_empty(), "\n{}\nsteps: {steps:?}, full trace {full}, fields {ears:?}, failing device {fails}, keys only {keys}", seen.leaks.join("\n"));
+        prop_assert!(seen.leaks.is_empty(), "\n{}\nsteps: {steps:?}, full trace {full}, fields {ears:?}, failing device {fails}, keys only {keys}, simulator {sim}", seen.leaks.join("\n"));
     }
 }
 
@@ -945,7 +1079,7 @@ fn typed(flagged: bool, into: Aim, in_batch: bool) -> Step {
 
 #[test]
 fn the_sessions_that_leaked_before_the_fixes_stay_closed() {
-    let found: [(&str, Vec<Step>, bool); 12] = [
+    let found: [(&str, Vec<Step>, bool); 13] = [
         (
             "D229, a person teaching left the focus in the password field, and the agent types on",
             vec![
@@ -955,7 +1089,7 @@ fn the_sessions_that_leaked_before_the_fixes_stay_closed() {
                     in_batch: false,
                     password_first: true,
                 },
-                Step::Teach,
+                Step::Teach { ghost: false },
                 typed(false, Aim::Focused, false),
             ],
             false,
@@ -977,7 +1111,7 @@ fn the_sessions_that_leaked_before_the_fixes_stay_closed() {
             "D229, a person teaches a flow that taps a text holding a secret and types a password",
             vec![
                 typed(true, Aim::Note, false),
-                Step::Teach,
+                Step::Teach { ghost: false },
                 Step::Snapshot,
                 Step::Journal,
             ],
@@ -996,6 +1130,11 @@ fn the_sessions_that_leaked_before_the_fixes_stay_closed() {
                     wrong: true,
                 },
             ],
+            false,
+        ),
+        (
+            "D585, the layout check quotes two elements that show the secret",
+            vec![typed(true, Aim::Note, false), Step::Layout],
             false,
         ),
         (
@@ -1063,9 +1202,23 @@ fn the_sessions_that_leaked_before_the_fixes_stay_closed() {
         ),
     ];
     for (name, steps, fails) in found {
-        let home = tempfile::tempdir().unwrap();
-        let seen = run(session(&steps, true, Ears::All, fails, false, home.path()));
-        assert!(seen.leaks.is_empty(), "{name}:\n{}", seen.leaks.join("\n"));
+        for sim in [false, true] {
+            let home = tempfile::tempdir().unwrap();
+            let seen = run(session(
+                &steps,
+                true,
+                Ears::All,
+                fails,
+                false,
+                sim,
+                home.path(),
+            ));
+            assert!(
+                seen.leaks.is_empty(),
+                "{name}, simulator {sim}:\n{}",
+                seen.leaks.join("\n")
+            );
+        }
     }
 }
 
@@ -1101,6 +1254,7 @@ fn every_kind_of_step_works_on_the_fake_phone() {
         },
         Step::RecordStart,
         Step::Snapshot,
+        Step::Layout,
         Step::Find,
         Step::Check {
             field: Field::Note,
@@ -1112,6 +1266,7 @@ fn every_kind_of_step_works_on_the_fake_phone() {
         },
         Step::RecordStop,
         Step::Page,
+        Step::Beam,
         Step::Notifications { waited: false },
         Step::Notifications { waited: true },
         Step::Landmark,
@@ -1123,11 +1278,37 @@ fn every_kind_of_step_works_on_the_fake_phone() {
         Step::Takeover,
         Step::Requests { all: true },
         Step::Requests { all: false },
-        Step::Teach,
+        Step::Teach { ghost: false },
+        Step::Teach { ghost: true },
+        Step::Remark,
         Step::Snapshot,
         Step::Journal,
     ];
-    let seen = run(session(&steps, true, Ears::All, false, false, home.path()));
+    let simulator = tempfile::tempdir().unwrap();
+    let set = run(session(
+        &steps,
+        true,
+        Ears::All,
+        false,
+        false,
+        true,
+        simulator.path(),
+    ));
+    assert!(set.leaks.is_empty(), "{}", set.leaks.join("\n"));
+    assert_eq!(
+        (set.typed_ok, set.typed_refused, set.placed),
+        (2, 1, 2),
+        "on a Simulator two secrets are set, and one cannot be added to a password field's dots"
+    );
+    let seen = run(session(
+        &steps,
+        true,
+        Ears::All,
+        false,
+        false,
+        false,
+        home.path(),
+    ));
     assert_eq!(
         (
             seen.typed_ok,
@@ -1139,6 +1320,15 @@ fn every_kind_of_step_works_on_the_fake_phone() {
             seen.by_hand
         ),
         (3, 0, 1, 1, 2, 4, 1)
+    );
+    assert_eq!(
+        seen.flagged,
+        ["duplicate_request", "error_not_shown", "crash"],
+        "the watched teaching reaches every finding that quotes what the app sent or crashed on"
+    );
+    assert_eq!(
+        seen.laid, 1,
+        "the layout check read two elements over each other"
     );
 }
 
@@ -1158,6 +1348,7 @@ fn survey() {
             [Ears::All, Ears::Deaf, Ears::NoPaste][(n / 3) % 3],
             n % 5 == 0,
             n % 3 == 0,
+            n % 7 == 0,
             home.path(),
         ));
         for leak in seen.leaks {

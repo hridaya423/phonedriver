@@ -7,10 +7,11 @@ use async_trait::async_trait;
 use tokio::sync::{broadcast, watch};
 
 use crate::device::{
-    App, AppId, AppOp, Button, Capabilities, ClipboardOp, Device, DeviceEvent, DeviceInfo,
+    App, AppExit, AppId, AppOp, Button, Capabilities, ClipboardOp, Device, DeviceEvent, DeviceInfo,
     FrameRef, Gesture, Image, Key, LogReply, LogRequest, Quality, Recorded, Result, ScreenState,
-    ShellReply, ShellRequest, TextInput, Touch, Url, WebPage,
+    ShellReply, ShellRequest, Shortcut, TextInput, Touch, Url, WebPage,
 };
+use crate::element::Element;
 use crate::error::{Error, Op};
 use crate::files::Shelf;
 use crate::geometry::{Rect, Size};
@@ -22,20 +23,27 @@ use crate::settings::{SettingOp, SettingReply, SettingsIndex};
 /// One input the fake received, in order.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Call {
+    ProfileNew(Vec<AppId>),
+    ProfileRemove,
     Gesture(Gesture),
     Key(Key),
     Button(Button),
     OpenUrl(Url, Option<AppId>),
     Text(TextInput),
+    /// A value put on a named field of this app (`set_field`).
+    FieldSet(AppId, TextInput),
     Launch(AppId),
     /// A launch that asked for the app's first screen.
     Relaunch(AppId),
     /// A launch made so that the app's requests are heard.
     LaunchWatched(AppId),
+    Shortcut(AppId, String),
     Grant(AppId, Vec<String>),
     Revoke(AppId, Vec<String>),
     Push(AppId, String),
     Setting(SettingOp),
+    Sensor(crate::sensor::SensorOp),
+    Listen(crate::audio::Listen),
     /// A file written to this path, with its size.
     FilePush(String, usize),
     FilePull(String),
@@ -56,6 +64,10 @@ pub enum Call {
     Page(Option<AppId>),
     Sight(AppId),
     Demo(crate::demo::DemoStep),
+    /// A performance read of this app, with whether it reset the frame counters first.
+    Perf(AppId, bool),
+    Storage(AppId),
+    Drain(AppId),
     Env(crate::env::EnvStep),
 }
 
@@ -81,12 +93,18 @@ pub enum FakeSight {
     Hang,
 }
 
+type OpenHook = Box<dyn Fn(&str) -> Option<String> + Send>;
+
 pub struct FakeDevice {
     info: DeviceInfo,
     back_via: Option<&'static str>,
     bars: Vec<Rect>,
     web_page_lags: bool,
+    shared_model: Option<String>,
     trees: Mutex<Vec<RawTree>>,
+    looking: std::sync::atomic::AtomicBool,
+    reads_may_rest: Mutex<Vec<bool>>,
+    remarks: Mutex<Vec<String>>,
     calls: Mutex<Vec<Call>>,
     clipboard: Mutex<Option<String>>,
     foreground: Mutex<Option<AppId>>,
@@ -102,9 +120,14 @@ pub struct FakeDevice {
     tree_reads: std::sync::atomic::AtomicUsize,
     app_lists: std::sync::atomic::AtomicUsize,
     apps: Mutex<Vec<App>>,
+    shortcuts: Mutex<Option<Vec<Shortcut>>>,
+    shortcut_opens: Mutex<Option<AppId>>,
     display: Mutex<Option<Size>>,
     zones: Mutex<Vec<Rect>>,
     zone_reads: std::sync::atomic::AtomicUsize,
+    landing: Mutex<std::time::Duration>,
+    lost_inputs: Mutex<Vec<Error>>,
+    landings: std::sync::atomic::AtomicUsize,
     events: broadcast::Sender<DeviceEvent>,
     video: Option<broadcast::Sender<std::sync::Arc<crate::device::VideoUnit>>>,
     video_clock: watch::Sender<Option<crate::device::ClockSample>>,
@@ -119,6 +142,18 @@ pub struct FakeDevice {
     caught_up_late: Mutex<Option<(std::time::Duration, Vec<FrameRef>)>>,
     motion: Option<std::sync::Arc<crate::motion::Tracker>>,
     requests: Option<std::sync::Arc<crate::requests::Requests>>,
+    perf: Option<Mutex<std::collections::VecDeque<crate::perf::Reading>>>,
+    storage: Option<Mutex<crate::storage::Snapshot>>,
+    drain: Option<Mutex<std::collections::VecDeque<crate::drain::Reading>>>,
+    routes: Option<crate::routes::Routes>,
+    profiles: bool,
+    profile: Mutex<Option<crate::device::Profile>>,
+    profile_takes: Mutex<std::time::Duration>,
+    on_open: Mutex<Option<OpenHook>>,
+    unopenable: Mutex<Option<String>>,
+    log_windows: Mutex<Vec<std::time::Duration>>,
+    late_reports: Mutex<Option<(std::time::Duration, std::time::Duration)>>,
+    opened: Mutex<Option<tokio::time::Instant>>,
     watches: bool,
     watch_restarts: bool,
     watched: Mutex<Option<AppId>>,
@@ -126,6 +161,7 @@ pub struct FakeDevice {
     page: Mutex<Option<WebPage>>,
     sight: Mutex<FakeSight>,
     on_text: Mutex<Option<TextHook>>,
+    on_field: Mutex<Option<FieldHook>>,
     late_next: std::sync::atomic::AtomicBool,
     late: std::sync::atomic::AtomicBool,
     text_failures: Mutex<Vec<Error>>,
@@ -135,6 +171,7 @@ pub struct FakeDevice {
     shot: Mutex<Option<Image>>,
     shot_failures: Mutex<Vec<Error>>,
     gesture_failures: Mutex<Vec<Error>>,
+    launch_failures: Mutex<Vec<Error>>,
     after_shot: Mutex<Option<Vec<RawTree>>>,
     order: Mutex<Vec<&'static str>>,
     scrolls: std::sync::atomic::AtomicUsize,
@@ -142,6 +179,7 @@ pub struct FakeDevice {
     files: Mutex<std::collections::BTreeMap<String, Vec<u8>>>,
     file_times: Mutex<std::collections::BTreeMap<String, u64>>,
     logs: Mutex<Option<LogReply>>,
+    exit: Mutex<Option<AppExit>>,
     log_lines: Mutex<Option<Vec<String>>>,
     log_wait_takes: Mutex<Duration>,
     launch_lasts: Mutex<Duration>,
@@ -155,6 +193,7 @@ pub struct FakeDevice {
     demo: Mutex<Option<FakeDemo>>,
     env: Mutex<Option<std::collections::BTreeMap<String, Option<String>>>>,
     env_ignores: Mutex<Vec<String>>,
+    env_refuses: Mutex<Vec<(String, String, String)>>,
     text_shows: Mutex<Option<(Duration, Duration)>>,
     follows: bool,
     installs: Mutex<Vec<AppId>>,
@@ -165,13 +204,16 @@ pub struct FakeDevice {
     app_data: Mutex<Vec<u8>>,
     snapshots: Mutex<Option<Snapshots>>,
     after_load: Mutex<Option<RawTree>>,
-    touches: Mutex<Option<tokio::sync::mpsc::UnboundedSender<Touch>>>,
+    touches: Mutex<Option<tokio::sync::mpsc::UnboundedSender<(tokio::time::Instant, Touch)>>>,
+    no_touches: bool,
     other_route: Mutex<Option<Vec<RawTree>>>,
 }
 
 type Snapshots = std::collections::BTreeMap<String, Vec<u8>>;
 type FakeSettings = (std::sync::Arc<SettingsIndex>, Vec<(String, String)>);
 type TextHook = Box<dyn Fn(&TextInput) -> Option<Vec<RawTree>> + Send + Sync>;
+type FieldHook =
+    Box<dyn Fn(&Element, &TextInput) -> (Result<bool>, Option<Vec<RawTree>>) + Send + Sync>;
 type GestureHook = Box<dyn Fn(&Gesture) -> Option<Vec<RawTree>> + Send + Sync>;
 type LaunchHook = Box<dyn Fn(&AppId) -> Option<Vec<RawTree>> + Send + Sync>;
 
@@ -182,6 +224,7 @@ impl FakeDevice {
             back_via: None,
             bars: Vec::new(),
             web_page_lags: false,
+            shared_model: None,
             info: DeviceInfo {
                 id: "fake:1".into(),
                 model: "Fake".into(),
@@ -190,8 +233,12 @@ impl FakeDevice {
                 density: 3.0,
                 capabilities: Capabilities::all()
                     - Capabilities::SCREENSHOT
-                    - Capabilities::LIVE_TREE,
+                    - Capabilities::LIVE_TREE
+                    - Capabilities::FIELD_SET,
             },
+            looking: Default::default(),
+            reads_may_rest: Default::default(),
+            remarks: Default::default(),
             trees: Mutex::new(trees.into_iter().rev().collect()),
             calls: Mutex::new(Vec::new()),
             clipboard: Mutex::new(None),
@@ -213,9 +260,14 @@ impl FakeDevice {
                 focused: true,
             }),
             apps: Mutex::new(Vec::new()),
+            shortcuts: Mutex::new(None),
+            shortcut_opens: Mutex::new(None),
             display: Mutex::new(None),
             zones: Mutex::new(Vec::new()),
             zone_reads: Default::default(),
+            landing: Default::default(),
+            lost_inputs: Default::default(),
+            landings: Default::default(),
             events: broadcast::channel(64).0,
             video: None,
             video_clock: watch::channel(None).0,
@@ -230,6 +282,18 @@ impl FakeDevice {
             caught_up_late: Mutex::new(None),
             motion: None,
             requests: None,
+            perf: None,
+            storage: None,
+            drain: None,
+            routes: None,
+            profiles: false,
+            profile: Mutex::new(None),
+            profile_takes: Mutex::default(),
+            on_open: Mutex::new(None),
+            unopenable: Mutex::new(None),
+            log_windows: Mutex::default(),
+            late_reports: Mutex::default(),
+            opened: Mutex::default(),
             watches: false,
             watch_restarts: true,
             watched: Mutex::new(None),
@@ -237,6 +301,7 @@ impl FakeDevice {
             page: Mutex::new(None),
             sight: Mutex::new(FakeSight::Refuse),
             on_text: Mutex::new(None),
+            on_field: Mutex::new(None),
             late_next: std::sync::atomic::AtomicBool::new(false),
             late: std::sync::atomic::AtomicBool::new(false),
             text_failures: Mutex::new(Vec::new()),
@@ -246,6 +311,7 @@ impl FakeDevice {
             shot: Mutex::new(None),
             shot_failures: Mutex::new(Vec::new()),
             gesture_failures: Mutex::new(Vec::new()),
+            launch_failures: Mutex::new(Vec::new()),
             after_shot: Mutex::new(None),
             order: Mutex::new(Vec::new()),
             scrolls: Default::default(),
@@ -253,6 +319,7 @@ impl FakeDevice {
             files: Mutex::default(),
             file_times: Mutex::default(),
             logs: Mutex::new(None),
+            exit: Mutex::new(None),
             log_lines: Mutex::new(None),
             log_wait_takes: Mutex::new(Duration::ZERO),
             launch_lasts: Mutex::new(Duration::ZERO),
@@ -266,6 +333,7 @@ impl FakeDevice {
             demo: Mutex::new(None),
             env: Mutex::new(None),
             env_ignores: Mutex::new(Vec::new()),
+            env_refuses: Mutex::new(Vec::new()),
             text_shows: Mutex::new(None),
             follows: false,
             installs: Mutex::new(vec![AppId("com.example.installed".into())]),
@@ -277,6 +345,7 @@ impl FakeDevice {
             snapshots: Mutex::new(None),
             after_load: Mutex::new(None),
             touches: Mutex::new(None),
+            no_touches: false,
             other_route: Mutex::new(None),
         }
     }
@@ -285,7 +354,7 @@ impl FakeDevice {
     pub fn touch(&self, t: Touch) -> bool {
         lock(&self.touches)
             .as_ref()
-            .is_some_and(|tx| tx.send(t).is_ok())
+            .is_some_and(|tx| tx.send((tokio::time::Instant::now(), t)).is_ok())
     }
 
     /// The same device with a screen it can capture: `screenshot()` returns `image`.
@@ -293,6 +362,11 @@ impl FakeDevice {
         self.info.capabilities |= Capabilities::SCREENSHOT;
         *lock(&self.shot) = Some(image);
         self
+    }
+
+    /// The picture `screenshot()` returns from now on.
+    pub fn set_screenshot(&self, image: Image) {
+        *lock(&self.shot) = Some(image);
     }
 
     /// The next `screenshot()` calls fail with these errors, in order, before one succeeds.
@@ -311,6 +385,11 @@ impl FakeDevice {
         *lock(&self.gesture_failures) = errors.into_iter().rev().collect();
     }
 
+    /// The next `launch()` calls fail with these errors, in order, before one succeeds.
+    pub fn fail_launches(&self, errors: Vec<Error>) {
+        *lock(&self.launch_failures) = errors.into_iter().rev().collect();
+    }
+
     /// The next `text()` calls fail with these errors, in order, before one succeeds.
     pub fn fail_text(&self, errors: Vec<Error>) {
         *lock(&self.text_failures) = errors.into_iter().rev().collect();
@@ -325,6 +404,21 @@ impl FakeDevice {
     /// that ignores one kind of input, or shows the text a few reads late.
     pub fn on_text(&self, f: impl Fn(&TextInput) -> Option<Vec<RawTree>> + Send + Sync + 'static) {
         *lock(&self.on_text) = Some(Box::new(f));
+    }
+
+    /// A device that can set a field of a named app where it is, as simio does on the iOS Simulator.
+    pub fn setting_fields(mut self) -> FakeDevice {
+        self.info.capabilities |= Capabilities::FIELD_SET;
+        self
+    }
+
+    /// What a `set_field` call does: whether the field took the value, and the trees `tree()` returns after it.
+    /// Without this every field takes it and the screen stays as it was.
+    pub fn on_field(
+        &self,
+        f: impl Fn(&Element, &TextInput) -> (Result<bool>, Option<Vec<RawTree>>) + Send + Sync + 'static,
+    ) {
+        *lock(&self.on_field) = Some(Box::new(f));
     }
 
     /// After a `gesture` call for which `f` returns trees, `tree()` returns those in order, then keeps the last.
@@ -384,6 +478,17 @@ impl FakeDevice {
     pub fn on_hidden_display(mut self, id: u32) -> FakeDevice {
         self.hidden = Some(id);
         self
+    }
+
+    /// The same device able to make a user profile, as an Android emulator is.
+    pub fn with_profiles(mut self) -> FakeDevice {
+        self.profiles = true;
+        self
+    }
+
+    /// How long making a profile takes, as on an emulator that is busy.
+    pub fn set_profile_new_takes(&self, takes: std::time::Duration) {
+        *lock(&self.profile_takes) = takes;
     }
 
     /// The same device with an H.264 stream a test feeds with `send_video`.
@@ -460,10 +565,32 @@ impl FakeDevice {
         self
     }
 
+    /// A device its owner named `given`, which a shared report calls `shared`.
+    pub fn given_name(mut self, given: &str, shared: &str) -> FakeDevice {
+        self.info.model = given.into();
+        self.shared_model = Some(shared.into());
+        self
+    }
+
     /// The same device without some capabilities, as the polled iOS tier lacks `FRAMES`.
     pub fn lacking(mut self, caps: Capabilities) -> FakeDevice {
         self.info.capabilities -= caps;
         self
+    }
+
+    /// How long `landed()` takes from now on, as a device that confirms its inputs late does.
+    pub fn take_to_land(&self, wait: std::time::Duration) {
+        *lock(&self.landing) = wait;
+    }
+
+    /// The next `landed()` calls fail with these errors, in order: inputs answered before the device lost them.
+    pub fn lose_inputs(&self, errors: Vec<Error>) {
+        *lock(&self.lost_inputs) = errors.into_iter().rev().collect();
+    }
+
+    /// How many times `landed()` was asked.
+    pub fn landings(&self) -> usize {
+        self.landings.load(std::sync::atomic::Ordering::SeqCst)
     }
 
     /// The system gesture areas `gesture_zones()` reports from now on, as a phone on gesture navigation does.
@@ -504,6 +631,16 @@ impl FakeDevice {
     /// What `hardware_serial` answers from now on.
     pub fn set_hardware_serial(&self, serial: &str) {
         *lock(&self.hardware_serial) = Some(serial.into());
+    }
+
+    /// What `shortcuts()` answers for every app; unset, the device is one that cannot list them.
+    pub fn set_shortcuts(&self, shortcuts: Vec<Shortcut>) {
+        *lock(&self.shortcuts) = Some(shortcuts);
+    }
+
+    /// A started shortcut brings `app` to the front, as Phone's "New contact" brings Contacts.
+    pub fn set_shortcut_opens(&self, app: AppId) {
+        *lock(&self.shortcut_opens) = Some(app);
     }
 
     /// The launchable apps `apps()` reports, as `(id, name)`.
@@ -581,6 +718,11 @@ impl FakeDevice {
         lock(&self.env_ignores).push(key.to_string());
     }
 
+    /// The device does not have `value` for `key`, and says `why` when asked.
+    pub fn env_refuses(&self, key: &str, value: &str, why: &str) {
+        lock(&self.env_refuses).push((key.into(), value.into(), why.into()));
+    }
+
     /// What the device holds for each key of its environment.
     pub fn env_values(&self) -> Option<std::collections::BTreeMap<String, Option<String>>> {
         lock(&self.env).clone()
@@ -605,6 +747,11 @@ impl FakeDevice {
     /// What `logs()` answers from now on; without it the device has no logs.
     pub fn answer_logs(&self, reply: LogReply) {
         *lock(&self.logs) = Some(reply);
+    }
+
+    /// What `app_exit()` answers from now on; without it the device's log does not say.
+    pub fn answer_exit(&self, exit: AppExit) {
+        *lock(&self.exit) = Some(exit);
     }
 
     /// The lines a `log_wait` finds arriving; without them the device cannot follow its log.
@@ -692,6 +839,16 @@ impl FakeDevice {
 
     pub fn tree_reads(&self) -> usize {
         self.tree_reads.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// For each tree read since this was last asked, whether it was allowed to rest on an earlier walk.
+    pub fn reads_that_may_rest(&self) -> Vec<bool> {
+        std::mem::take(&mut *lock(&self.reads_may_rest))
+    }
+
+    /// Something the device learned, for the next call to take with `take_remarks`.
+    pub fn remark(&self, line: &str) {
+        lock(&self.remarks).push(line.into());
     }
 
     pub fn calls(&self) -> Vec<Call> {
@@ -793,10 +950,75 @@ impl FakeDevice {
         self
     }
 
+    /// The same device with no touches of its own to give, as a Simulator.
+    pub fn without_touches(mut self) -> FakeDevice {
+        self.no_touches = true;
+        self
+    }
+
     /// The same device with a page whose requests it sees: tests add them to `request_log()`.
     pub fn with_requests(mut self) -> FakeDevice {
         self.requests = Some(std::sync::Arc::default());
         self
+    }
+
+    /// The same device that reads performance: each read answers with the next reading `queue_perf` gave, then with
+    /// an empty one.
+    pub fn with_perf(mut self) -> FakeDevice {
+        self.perf = Some(Mutex::default());
+        self
+    }
+
+    /// The same device that reads an app's data: each `storage` read answers with what `set_storage` last gave.
+    pub fn with_storage(mut self) -> FakeDevice {
+        self.storage = Some(Mutex::default());
+        self
+    }
+
+    /// The same device that reads battery counters: each read answers with the next reading `queue_drain` gave.
+    pub fn with_drain(mut self) -> FakeDevice {
+        self.drain = Some(Mutex::default());
+        self
+    }
+
+    /// The same device whose `routes` answer with these.
+    pub fn with_routes(mut self, routes: crate::routes::Routes) -> FakeDevice {
+        self.routes = Some(routes);
+        self
+    }
+
+    /// Each address opened is given to `f`; when it answers a crash, the app is gone from the running apps and its
+    /// log says so, until it is launched again.
+    pub fn on_open(&self, f: impl Fn(&str) -> Option<String> + Send + 'static) {
+        *lock(&self.on_open) = Some(Box::new(f));
+    }
+
+    /// A crash `on_open` answers is named by the log only `after` the address was opened, and
+    /// `crash_report_delay` answers `delay`.
+    pub fn write_crash_reports_late(&self, after: std::time::Duration, delay: std::time::Duration) {
+        *lock(&self.late_reports) = Some((after, delay));
+    }
+
+    /// How far back each `logs` read asked, in order.
+    pub fn log_windows(&self) -> Vec<std::time::Duration> {
+        lock(&self.log_windows).clone()
+    }
+
+    /// An address that holds `part` is refused, as a device that cannot parse it refuses it.
+    pub fn refuse_opening(&self, part: &str) {
+        *lock(&self.unopenable) = Some(part.to_string());
+    }
+
+    pub fn queue_drain(&self, reading: crate::drain::Reading) {
+        lock(self.drain.as_ref().expect("a device made `with_drain`")).push_back(reading);
+    }
+
+    pub fn set_storage(&self, snapshot: crate::storage::Snapshot) {
+        *lock(self.storage.as_ref().expect("a device made `with_storage`")) = snapshot;
+    }
+
+    pub fn queue_perf(&self, reading: crate::perf::Reading) {
+        lock(self.perf.as_ref().expect("a device made `with_perf`")).push_back(reading);
     }
 
     /// The same device, whose requests are heard only from an app started for them (`launch_watched`).
@@ -846,6 +1068,39 @@ impl Device for FakeDevice {
         self.hidden
     }
 
+    fn profile(&self) -> Option<crate::device::Profile> {
+        lock(&self.profile).clone()
+    }
+
+    async fn profile_new(&self, apps: &[AppId]) -> Result<(crate::device::Profile, bool)> {
+        if !self.profiles {
+            return Err(Error::Unsupported {
+                op: Op::App,
+                reason: "only an Android device has user profiles",
+            });
+        }
+        self.record(Call::ProfileNew(apps.to_vec()))?;
+        let takes = *lock(&self.profile_takes);
+        tokio::time::sleep(takes).await;
+        let mut held = lock(&self.profile);
+        let made = held.is_none();
+        let profile = held
+            .get_or_insert_with(|| crate::device::Profile {
+                user: 10,
+                name: "phonedriver-fake".into(),
+            })
+            .clone();
+        Ok((profile, made))
+    }
+
+    async fn profile_remove(&self) -> Result<Option<crate::device::Profile>> {
+        let had = lock(&self.profile).take();
+        if had.is_some() {
+            self.record(Call::ProfileRemove)?;
+        }
+        Ok(had)
+    }
+
     fn current_screen(&self) -> Option<Size> {
         *lock(&self.display)
     }
@@ -854,8 +1109,18 @@ impl Device for FakeDevice {
         self.notice
     }
 
+    fn call_begins(&self, only_looks: bool) {
+        self.looking
+            .store(only_looks, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    fn take_remarks(&self) -> Vec<String> {
+        std::mem::take(&mut *lock(&self.remarks))
+    }
+
     async fn tree(&self) -> Result<RawTree> {
         lock(&self.order).push("tree");
+        lock(&self.reads_may_rest).push(self.looking.load(std::sync::atomic::Ordering::SeqCst));
         self.tree_reads
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         for event in lock(&self.during_tree).drain(..) {
@@ -892,6 +1157,46 @@ impl Device for FakeDevice {
 
     fn motion(&self) -> Option<std::sync::Arc<crate::motion::Tracker>> {
         self.motion.clone()
+    }
+
+    async fn routes(&self, _app: &AppId) -> Result<crate::routes::Routes> {
+        self.routes.clone().ok_or(Error::Unsupported {
+            op: Op::Routes,
+            reason: "this device lists no routes",
+        })
+    }
+
+    async fn drain(&self, app: &AppId) -> Result<crate::drain::Reading> {
+        let Some(queue) = &self.drain else {
+            return Err(Error::Unsupported {
+                op: Op::Drain,
+                reason: "this device reads no battery counters",
+            });
+        };
+        self.record(Call::Drain(app.clone()))?;
+        Ok(lock(queue).pop_front().unwrap_or_default())
+    }
+
+    async fn storage(&self, app: &AppId) -> Result<crate::storage::Snapshot> {
+        let Some(data) = &self.storage else {
+            return Err(Error::Unsupported {
+                op: Op::Storage,
+                reason: "this device cannot read an app's data",
+            });
+        };
+        self.record(Call::Storage(app.clone()))?;
+        Ok(lock(data).clone())
+    }
+
+    async fn perf(&self, app: &AppId, reset: bool) -> Result<crate::perf::Reading> {
+        let Some(queue) = &self.perf else {
+            return Err(Error::Unsupported {
+                op: Op::Perf,
+                reason: "this device has no performance counters",
+            });
+        };
+        self.record(Call::Perf(app.clone(), reset))?;
+        Ok(lock(queue).pop_front().unwrap_or_default())
     }
 
     async fn stream_current(&self) -> Option<Result<Option<u64>>> {
@@ -954,10 +1259,26 @@ impl Device for FakeDevice {
         self.events.subscribe()
     }
 
-    async fn touches(&self) -> Result<tokio::sync::mpsc::UnboundedReceiver<Touch>> {
+    async fn touches(
+        &self,
+    ) -> Result<tokio::sync::mpsc::UnboundedReceiver<(tokio::time::Instant, Touch)>> {
+        if self.no_touches {
+            return Err(Error::Unsupported {
+                op: Op::Teach,
+                reason: "this fake gives no touches",
+            });
+        }
         let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
         *lock(&self.touches) = Some(tx);
         Ok(rx)
+    }
+
+    async fn landed(&self) -> Result<()> {
+        self.landings
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let wait = *lock(&self.landing);
+        tokio::time::sleep(wait).await;
+        lock(&self.lost_inputs).pop().map_or(Ok(()), Err)
     }
 
     fn frames_follow(&self) -> bool {
@@ -1016,6 +1337,10 @@ impl Device for FakeDevice {
         self.web_page_lags
     }
 
+    fn shared_model(&self) -> Option<String> {
+        self.shared_model.clone()
+    }
+
     async fn read_what_scrolls(&self) -> bool {
         let Some(trees) = lock(&self.other_route).take() else {
             return false;
@@ -1032,6 +1357,27 @@ impl Device for FakeDevice {
     async fn open_url(&self, url: &Url, app: Option<&AppId>) -> Result<Option<AppId>> {
         lock(&self.order).push("open");
         self.record(Call::OpenUrl(url.clone(), app.cloned()))?;
+        if lock(&self.unopenable)
+            .as_ref()
+            .is_some_and(|part| url.0.contains(part))
+        {
+            return Err(Error::Refused {
+                detail: format!("{} is not a valid URL", url.0),
+            });
+        }
+        *lock(&self.opened) = Some(tokio::time::Instant::now());
+        if let Some(hook) = lock(&self.on_open).as_ref() {
+            let crash = hook(&url.0);
+            if let Some(app) = app
+                && crash.is_some()
+            {
+                lock(&self.running).retain(|a| a != app);
+            }
+            *lock(&self.logs) = Some(LogReply {
+                text: String::new(),
+                crash,
+            });
+        }
         Ok(app.cloned().or_else(|| lock(&self.url_handler).clone()))
     }
 
@@ -1063,6 +1409,16 @@ impl Device for FakeDevice {
         self.record(Call::Text(t))
     }
 
+    async fn set_field(&self, app: &AppId, field: &Element, t: TextInput) -> Result<bool> {
+        let answer = lock(&self.on_field).as_ref().map(|f| f(field, &t));
+        let (took, trees) = answer.unwrap_or((Ok(true), None));
+        if let Some(trees) = trees {
+            *lock(&self.trees) = trees.into_iter().rev().collect();
+        }
+        self.record(Call::FieldSet(app.clone(), t))?;
+        took
+    }
+
     async fn clipboard(&self, op: ClipboardOp) -> Result<Option<String>> {
         let mut clip = lock(&self.clipboard);
         match op {
@@ -1078,6 +1434,21 @@ impl Device for FakeDevice {
         self.app_lists
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         Ok(lock(&self.apps).clone())
+    }
+
+    async fn shortcuts(&self, _app: &AppId) -> Result<Option<Vec<Shortcut>>> {
+        Ok(lock(&self.shortcuts).clone())
+    }
+
+    /// As Android 14 does, a start is dropped without an error while the shortcut's app is not in front.
+    async fn start_shortcut(&self, app: &AppId, id: &str) -> Result<()> {
+        if lock(&self.foreground).as_ref() != Some(app) {
+            return Ok(());
+        }
+        if let Some(opened) = lock(&self.shortcut_opens).clone() {
+            *lock(&self.foreground) = Some(opened);
+        }
+        self.record(Call::Shortcut(app.clone(), id.into()))
     }
 
     async fn launch(&self, app: &AppId, fresh: bool) -> Result<()> {
@@ -1098,11 +1469,21 @@ impl Device for FakeDevice {
         if let Some(trees) = lock(&self.on_launch).as_ref().and_then(|f| f(app)) {
             *lock(&self.trees) = trees.into_iter().rev().collect();
         }
+        if lock(&self.on_open).is_some() {
+            let mut running = lock(&self.running);
+            if !running.contains(app) {
+                running.push(app.clone());
+            }
+        }
         self.record(if fresh {
             Call::Relaunch(app.clone())
         } else {
             Call::Launch(app.clone())
-        })
+        })?;
+        match lock(&self.launch_failures).pop() {
+            Some(e) => Err(e),
+            None => Ok(()),
+        }
     }
 
     fn watches_launches(&self) -> bool {
@@ -1208,6 +1589,19 @@ impl Device for FakeDevice {
                 reason: "this fake has no environment",
             });
         };
+        if let EnvStep::Check(values) = step {
+            let refused = lock(&self.env_refuses);
+            return match values.iter().find_map(|(k, v)| {
+                refused
+                    .iter()
+                    .find(|(key, value, _)| key == k && v.as_deref() == Some(value))
+            }) {
+                Some((_, _, why)) => Err(Error::Refused {
+                    detail: why.clone(),
+                }),
+                None => Ok(Vec::new()),
+            };
+        }
         lock(&self.calls).push(Call::Env(step.clone()));
         if let EnvStep::Put(values) = step {
             let ignored = lock(&self.env_ignores);
@@ -1219,7 +1613,9 @@ impl Device for FakeDevice {
         }
         let keys: Vec<String> = match step {
             EnvStep::Read(keys) => keys.clone(),
-            EnvStep::Put(values) => values.iter().map(|(k, _)| k.clone()).collect(),
+            EnvStep::Put(values) | EnvStep::Check(values) => {
+                values.iter().map(|(k, _)| k.clone()).collect()
+            }
         };
         Ok(keys
             .into_iter()
@@ -1269,15 +1665,32 @@ impl Device for FakeDevice {
         }))
     }
 
+    fn crash_report_delay(&self) -> std::time::Duration {
+        lock(&self.late_reports).map_or(std::time::Duration::ZERO, |(_, delay)| delay)
+    }
+
     async fn logs(&self, req: &LogRequest) -> Result<LogReply> {
-        let Some(reply) = lock(&self.logs).clone() else {
+        let Some(mut reply) = lock(&self.logs).clone() else {
             return Err(Error::Unsupported {
                 op: Op::Logs,
                 reason: "this fake has no logs",
             });
         };
         self.record(Call::Logs(req.app.clone(), req.crashes))?;
+        lock(&self.log_windows).push(req.since);
+        if let (Some((after, _)), Some(opened)) = (*lock(&self.late_reports), *lock(&self.opened))
+            && opened.elapsed() < after
+        {
+            reply.crash = None;
+        }
         Ok(reply)
+    }
+
+    async fn app_exit(&self, _app: &AppId, _since: Duration) -> Result<AppExit> {
+        lock(&self.exit).clone().ok_or(Error::Unsupported {
+            op: Op::Logs,
+            reason: "this fake's log does not say how an app ended",
+        })
     }
 
     async fn log_wait(&self, req: &LogWait) -> Result<LogWaited> {
@@ -1385,6 +1798,24 @@ impl Device for FakeDevice {
         Ok(crate::files::Listing {
             now: Self::FILES_NOW,
             files,
+        })
+    }
+
+    async fn sensor(&self, op: crate::sensor::SensorOp) -> Result<()> {
+        self.record(Call::Sensor(op))
+    }
+
+    async fn listen(&self, op: crate::audio::Listen) -> Result<Option<crate::audio::Heard>> {
+        self.record(Call::Listen(op))?;
+        Ok(match op {
+            crate::audio::Listen::Seconds(millis) => Some(crate::audio::tone(
+                440.0,
+                16000,
+                millis as f64 / 1000.0,
+                0.5,
+            )),
+            crate::audio::Listen::Start => None,
+            crate::audio::Listen::Stop => Some(crate::audio::tone(440.0, 16000, 1.0, 0.5)),
         })
     }
 

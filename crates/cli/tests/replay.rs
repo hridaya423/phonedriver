@@ -7,11 +7,11 @@ use assert_cmd::Command;
 use async_trait::async_trait;
 use fakes::tree;
 use phonedriver::daemon::{Config, Daemon, DeviceSource, Listed};
-use phonedriver_core::device::{Capabilities, Device, TextInput};
+use phonedriver_core::device::{AppOp, Capabilities, Device, Image, ImageFormat, TextInput};
 use phonedriver_core::error::Error;
 use phonedriver_core::geometry::Scale;
 use phonedriver_core::raw::RawTree;
-use phonedriver_core::testing::FakeDevice;
+use phonedriver_core::testing::{Call, FakeDevice};
 use serde_json::{Value, json};
 
 struct One(Arc<FakeDevice>);
@@ -99,6 +99,7 @@ async fn the_journal_holds_each_action_that_worked_with_a_target_that_outlives_i
             "summary": "tapped @e1 \"One\"",
             "changed": false,
             "on": {"app": "com.example", "over": false},
+            "near": {"role": "button", "i": 0, "before": null, "after": "Two", "siblings": ["One", "Two"]},
         })
     );
     assert_eq!(
@@ -367,6 +368,74 @@ pub(crate) async fn run(
         String::from_utf8_lossy(&out.stderr)
     );
     (out.status.success(), shown)
+}
+
+/// `apps install app/build.apk` reached the daemon as written and was opened in the daemon's folder, which is wherever
+/// the first command that started it ran. The file is the caller's; a saved step keeps the path as it was written, so
+/// a run committed beside the app replays from any checkout.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_install_names_the_file_in_the_callers_folder_and_the_saved_step_keeps_the_path_as_written()
+ {
+    let fake = Arc::new(FakeDevice::new(vec![field("")]).lacking(Capabilities::FRAMES));
+    let (home, socket) = served(fake.clone()).await;
+    let [first, second] = [(), ()].map(|()| {
+        let folder = tempfile::tempdir().unwrap();
+        std::fs::create_dir(folder.path().join("app")).unwrap();
+        std::fs::write(folder.path().join("app/build.apk"), b"apk").unwrap();
+        folder
+    });
+    let in_folder = |folder: &std::path::Path, args: &[&str]| {
+        let mut c = Command::cargo_bin("phonedriver").unwrap();
+        c.current_dir(folder)
+            .env("PHONEDRIVER_HOME", home.path())
+            .env("PHONEDRIVER_SOCKET", &socket)
+            .env_remove("PHONEDRIVER_SESSION")
+            .env_remove("PHONEDRIVER_DEVICE")
+            .env_remove("PHONEDRIVER_SECRET")
+            .args(args);
+        async move {
+            let out = tokio::task::spawn_blocking(move || c.output().unwrap())
+                .await
+                .unwrap();
+            assert!(
+                out.status.success(),
+                "{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+        }
+    };
+    let installed = || {
+        fake.calls()
+            .iter()
+            .filter_map(|c| match c {
+                phonedriver_core::testing::Call::Install(path) => Some(path.clone()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let is_the_one_in = |path: &PathBuf, folder: &tempfile::TempDir| {
+        assert!(path.is_absolute(), "{path:?}");
+        assert_eq!(
+            path.canonicalize().unwrap(),
+            folder.path().join("app/build.apk").canonicalize().unwrap()
+        );
+    };
+
+    in_folder(first.path(), &["apps", "install", "app/build.apk"]).await;
+    is_the_one_in(&installed()[0], &first);
+
+    in_folder(first.path(), &["save", "run.steps"]).await;
+    let saved = std::fs::read_to_string(first.path().join("run.steps")).unwrap();
+    let step: Value = serde_json::from_str(saved.lines().next().unwrap()).unwrap();
+    assert_eq!(step["params"]["path"], "app/build.apk", "{saved}");
+
+    std::fs::copy(
+        first.path().join("run.steps"),
+        second.path().join("run.steps"),
+    )
+    .unwrap();
+    in_folder(second.path(), &["replay", "run.steps"]).await;
+    is_the_one_in(&installed()[1], &second);
 }
 
 /// Contacts pre-fills `+1` in a new phone field; a replay typed `0655555552`, the field held `+10655555552`, and the
@@ -2007,6 +2076,78 @@ async fn why_writes_the_steps_save_would_from_the_last_restart_and_the_agents_sa
     }
 }
 
+/// Decision D502: `bug` hands the run on as one folder (or as Markdown), with the steps that replay it, the screen
+/// now and the failed requests, and no typed secret, no device id and no folder of this computer in any of it.
+#[tokio::test(flavor = "multi_thread")]
+async fn bug_writes_the_report_the_steps_and_the_screen_and_no_secret() {
+    let (fake, _form) = login();
+    fake.install(&[("com.example", "Example")]);
+    fake.set_app_build("4.37.1 (437001)");
+    let (home, socket) = served(fake.clone()).await;
+    for args in [
+        &["launch", "com.example", "--restart"][..],
+        &["type", "Ada", "--into", "Name"],
+        &["tap", "Dark theme"],
+    ] {
+        let (ok, shown) = run(&home, &socket, args).await;
+        assert!(ok, "{args:?}: {shown}");
+    }
+    let (ok, shown) = run_env(
+        &home,
+        &socket,
+        &[("PHONEDRIVER_SECRET", "hunter2-hunter2")],
+        &["type", "--secret", "--into", "Password"],
+    )
+    .await;
+    assert!(ok, "{shown}");
+
+    let (ok, md) = run(&home, &socket, &["bug", "--md"]).await;
+    assert!(ok, "{md}");
+    assert!(md.starts_with("# Bug report: Example\n"), "{md}");
+    assert!(
+        md.contains("App: Example (com.example), build 4.37.1 (437001)"),
+        "{md}"
+    );
+    assert!(md.contains("## The screen now"), "{md}");
+    assert!(
+        md.contains("source: none:"),
+        "a fake device gives no source lines: {md}"
+    );
+    assert!(md.contains("## Steps file"), "{md}");
+    assert!(md.contains("PHONEDRIVER_SECRET_1"), "{md}");
+
+    let away = tempfile::tempdir().unwrap();
+    let out = away.path().join("FOLDERz9q4");
+    let (ok, shown) = run(
+        &home,
+        &socket,
+        &["bug", "-o", out.to_str().unwrap(), "--last", "2"],
+    )
+    .await;
+    assert!(ok, "{shown}");
+    assert!(shown.contains("nothing was sent anywhere"), "{shown}");
+    let readme = std::fs::read_to_string(out.join("README.md")).unwrap();
+    let steps = std::fs::read_to_string(out.join("steps.steps")).unwrap();
+    assert_eq!(steps.lines().count(), 2, "the last two steps: {steps}");
+    assert!(
+        readme.contains("phonedriver replay steps.steps"),
+        "{readme}"
+    );
+    assert!(
+        !readme.contains("## Steps file"),
+        "the file is beside it: {readme}"
+    );
+    let home_path = home.path().to_string_lossy().to_string();
+    for (what, kept) in [("report", &readme), ("steps", &steps), ("markdown", &md)] {
+        for private in ["hunter2", "FOLDERz9q4", home_path.as_str()] {
+            assert!(
+                !kept.contains(private),
+                "the {what} holds {private}:\n{kept}"
+            );
+        }
+    }
+}
+
 /// A device listed under its own id, as an Android phone is `android:<serial>`.
 struct Itself(Arc<FakeDevice>);
 
@@ -2100,6 +2241,82 @@ async fn what_why_writes_names_no_device_id_and_no_folder_of_this_computer() {
         shown.contains("run.steps"),
         "the terminal says where the steps went: {shown}"
     );
+}
+
+/// A report is made to be handed on, so a name its owner gave the device is nowhere in it: a Simulator goes by its
+/// device type (a report from a named Simulator said `Device: <that name>, iOS 26.5`).
+#[tokio::test(flavor = "multi_thread")]
+async fn what_why_and_bug_write_holds_no_name_a_person_gave_the_device() {
+    const NAME: &str = "Quillon's test phone";
+    for released in [false, true] {
+        let fake = Arc::new(
+            FakeDevice::new(vec![field("")])
+                .with_id("sim:FAKE-UDID")
+                .given_name(NAME, "iPhone 17 Simulator"),
+        );
+        fake.install(&[("com.example", "Example")]);
+        let (home, socket) = served_from(Arc::new(Itself(fake.clone()))).await;
+        for args in [
+            &["launch", "com.example", "--restart"][..],
+            &["tap", "Field"],
+        ] {
+            let (ok, shown) = run(&home, &socket, args).await;
+            assert!(ok, "{args:?}: {shown}");
+        }
+        if released {
+            let (ok, shown) = run(&home, &socket, &["release"]).await;
+            assert!(ok, "{shown}");
+        }
+        let away = tempfile::tempdir().unwrap();
+        let page = away.path().join("run.html");
+        let (ok, shown) = run(&home, &socket, &["why", "-o", page.to_str().unwrap()]).await;
+        assert!(ok, "{shown}");
+        let mut written = vec![
+            std::fs::read_to_string(&page).unwrap(),
+            std::fs::read_to_string(away.path().join("run.steps")).unwrap(),
+        ];
+        let (ok, md) = run(&home, &socket, &["bug", "--md"]).await;
+        assert!(ok, "{md}");
+        assert!(md.contains("Device: iPhone 17 Simulator, "), "{md}");
+        written.push(md);
+        let report = away.path().join("report");
+        let (ok, shown) = run(&home, &socket, &["bug", "-o", report.to_str().unwrap()]).await;
+        assert!(ok, "{shown}");
+        for name in ["README.md", "steps.steps"] {
+            written.push(std::fs::read_to_string(report.join(name)).unwrap());
+        }
+        for kept in written {
+            assert!(!kept.contains("Quillon"), "released={released}:\n{kept}");
+        }
+    }
+}
+
+/// Decision D502: the screen a bug report holds is a snapshot, whose first line names the device by its id.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_bug_writes_names_no_device_id() {
+    const ID: &str = "android:SERIALq7w3x9";
+    let fake = Arc::new(FakeDevice::new(vec![field("")]).with_id(ID));
+    fake.install(&[("com.example", "Example")]);
+    let (home, socket) = served_from(Arc::new(Itself(fake.clone()))).await;
+    for args in [
+        &["launch", "com.example", "--restart"][..],
+        &["tap", "Field"],
+    ] {
+        let (ok, shown) = run(&home, &socket, args).await;
+        assert!(ok, "{args:?}: {shown}");
+    }
+    let (ok, md) = run(&home, &socket, &["bug", "--md"]).await;
+    assert!(ok, "{md}");
+    assert!(md.contains("## The screen now"), "{md}");
+    assert!(!md.contains("SERIALq7w3x9"), "{md}");
+    let away = tempfile::tempdir().unwrap();
+    let out = away.path().join("report");
+    let (ok, shown) = run(&home, &socket, &["bug", "-o", out.to_str().unwrap()]).await;
+    assert!(ok, "{shown}");
+    for name in ["README.md", "steps.steps"] {
+        let kept = std::fs::read_to_string(out.join(name)).unwrap();
+        assert!(!kept.contains("SERIALq7w3x9"), "{name}:\n{kept}");
+    }
 }
 
 /// Decision D259: a `#word` that is no element's id and no text on screen is answered at once with both readings,
@@ -2569,6 +2786,651 @@ async fn matrix_and_store_shots_fail_when_a_run_fails_and_refuse_what_cannot_run
         wrong.push(format!("a phone: success {ok}: {said}"));
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// On an Android emulator `diff-builds` turns the animations off for its runs and puts them back, and tells a
+/// slowdown by how long the app's own frames waited for its UI thread.
+#[tokio::test(flavor = "multi_thread")]
+async fn diff_builds_on_an_emulator_times_the_ui_thread_with_the_animations_off() {
+    let fake = Arc::new(
+        FakeDevice::new(vec![tree(&["Pay"])])
+            .lacking(Capabilities::FRAMES)
+            .with_id("android:emulator-5554")
+            .with_perf(),
+    );
+    fake.with_env(&[("animations", Some("1.0/1.0/null"))]);
+    fake.install(&[("dev.x", "Shop")]);
+    fake.set_installs(&["dev.x"]);
+    let reading = |stall| phonedriver_core::perf::Reading {
+        frames: 4,
+        memory_kb: Some(1000),
+        emulator: true,
+        stall_ms: Some(stall),
+        ..Default::default()
+    };
+    for stall in [10, 200, 12, 205] {
+        // The read before the step, the read after it, and the run's memory read.
+        fake.queue_perf(Default::default());
+        fake.queue_perf(reading(stall));
+        fake.queue_perf(Default::default());
+    }
+    let launched = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let n = launched.clone();
+    fake.on_launch(move |_| {
+        let n = n.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Some(vec![tree(&["Pay", &format!("started {n}")])])
+    });
+    let (home, socket) = served(fake.clone()).await;
+    let path = |n: &str| home.path().join(n).to_str().unwrap().to_string();
+    for build in ["old.apk", "new.apk"] {
+        std::fs::write(path(build), build).unwrap();
+    }
+    let launch = r#"{"method":"act","params":{"action":{"kind":"launch","app":"dev.x","restart":true}},"summary":"l"}"#;
+    std::fs::write(path("pay.steps"), format!("{launch}\n")).unwrap();
+    let (flow, old, new, out) = (
+        path("pay.steps"),
+        path("old.apk"),
+        path("new.apk"),
+        path("report"),
+    );
+    let (ok, said) = run(
+        &home,
+        &socket,
+        &[
+            "diff-builds",
+            &flow,
+            "--old",
+            &old,
+            "--new",
+            &new,
+            "--runs",
+            "2",
+            "--out",
+            &out,
+        ],
+    )
+    .await;
+    assert!(
+        !ok && said.contains("the UI thread was held up 11 → 202 ms (median of 2)"),
+        "{said}"
+    );
+    let writes: Vec<String> = fake
+        .calls()
+        .iter()
+        .filter_map(|c| match c {
+            Call::Env(phonedriver_core::env::EnvStep::Put(v)) => Some(format!("{v:?}")),
+            Call::Install(_) => Some("install".into()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        writes.first().map(String::as_str),
+        Some(r#"[("animations", Some("off"))]"#),
+        "{writes:?}"
+    );
+    assert_eq!(
+        writes.last().map(String::as_str),
+        Some(r#"[("animations", Some("1.0/1.0/null"))]"#),
+        "{writes:?}"
+    );
+    let report = std::fs::read_to_string(format!("{out}/report.json")).unwrap_or_default();
+    assert!(report.contains("\"stall_ms\""), "{report}");
+}
+
+/// `diff-builds` plays one saved run on each build in turns, answers 0 when nothing differs and 1 with the lines
+/// when something does, writes the report, and refuses what it cannot run before it removes anything.
+#[tokio::test(flavor = "multi_thread")]
+async fn diff_builds_installs_each_build_in_turn_and_reports_a_label_only_one_of_them_has() {
+    let mut wrong = Vec::new();
+    let grey = phonedriver_video::frame_store::Frame::from_i420(
+        360,
+        800,
+        vec![128; 360 * 800],
+        vec![128; 360 * 800 / 4],
+        vec![128; 360 * 800 / 4],
+    );
+    let picture = phonedriver_core::device::Image {
+        width: 360,
+        height: 800,
+        format: phonedriver_core::device::ImageFormat::Png,
+        bytes: phonedriver_video::image::encode_png(&grey, 1.0).unwrap(),
+    };
+    let fake = Arc::new(
+        FakeDevice::new(vec![tree(&["Pay"])])
+            .lacking(Capabilities::FRAMES)
+            .with_screenshot(picture),
+    );
+    fake.install(&[("dev.x", "Shop")]);
+    fake.set_installs(&["dev.x"]);
+    let at = Arc::downgrade(&fake);
+    fake.on_launch(move |_| {
+        let calls = at.upgrade()?.calls();
+        let last = calls.iter().rev().find_map(|c| match c {
+            Call::Install(path) => Some(path.file_name()?.to_str()?.to_string()),
+            _ => None,
+        })?;
+        let label = if last == "relabelled.apk" {
+            "Pay now"
+        } else {
+            "Pay"
+        };
+        // A launch that draws what is already on the screen waits out the first-change wait.
+        let started = format!("started {}", calls.len());
+        Some(vec![tree(&[label, &started])])
+    });
+    let (home, socket) = served(fake.clone()).await;
+    let path = |n: &str| home.path().join(n).to_str().unwrap().to_string();
+    for build in ["old.apk", "same.apk", "relabelled.apk"] {
+        std::fs::write(path(build), build).unwrap();
+    }
+    let launch = r#"{"method":"act","params":{"action":{"kind":"launch","app":"dev.x","restart":true}},"summary":"l"}"#;
+    let shows = r#"{"method":"wait","params":{"condition":{"appears":{"role":null,"text":"Pay"}},"timeout_ms":300},"summary":"w"}"#;
+    std::fs::write(path("pay.steps"), format!("{launch}\n{shows}\n")).unwrap();
+    std::fs::write(path("warm.steps"), format!("{shows}\n")).unwrap();
+    let (old, same, relabelled) = (path("old.apk"), path("same.apk"), path("relabelled.apk"));
+    let (flow, warm, out) = (path("pay.steps"), path("warm.steps"), path("report"));
+
+    let installs = || {
+        fake.calls()
+            .iter()
+            .filter(|c| matches!(c, Call::Install(_)))
+            .count()
+    };
+    for (args, says) in [
+        (
+            ["diff-builds", &warm, "--old", &old, "--new", &same],
+            "does not start with `launch <app> --restart`",
+        ),
+        (
+            ["diff-builds", &flow, "--old", &old, "--new", "/no/such.apk"],
+            "no such file",
+        ),
+    ] {
+        let (ok, said) = run(&home, &socket, &args).await;
+        if ok || !said.contains(says) {
+            wrong.push(format!("{args:?}: success {ok}: {said}"));
+        }
+    }
+    if installs() != 0 {
+        wrong.push("a refused run installed something".into());
+    }
+
+    let (ok, said) = run(
+        &home,
+        &socket,
+        &[
+            "diff-builds",
+            &flow,
+            "--old",
+            &old,
+            "--new",
+            &same,
+            "--runs",
+            "2",
+            "--out",
+            &out,
+        ],
+    )
+    .await;
+    if !ok || !said.contains("no difference in 2 steps") {
+        wrong.push(format!("identical builds: success {ok}: {said}"));
+    }
+    let changes: String = fake
+        .calls()
+        .iter()
+        .filter_map(|c| match c {
+            Call::Install(_) => Some('i'),
+            Call::AppOp(AppOp::Uninstall, _) => Some('u'),
+            _ => None,
+        })
+        .collect();
+    if changes != "uiuiuiui" {
+        wrong.push(format!(
+            "2 runs of each build, each on a fresh install: {changes}"
+        ));
+    }
+
+    let (ok, said) = run(
+        &home,
+        &socket,
+        &[
+            "diff-builds",
+            &flow,
+            "--old",
+            &old,
+            "--new",
+            &relabelled,
+            "--runs",
+            "2",
+            "--out",
+            &out,
+        ],
+    )
+    .await;
+    if ok || !said.contains("\"Pay\" now reads \"Pay now\"") || said.contains("error:") {
+        wrong.push(format!("a changed label: success {ok}: {said}"));
+    }
+    let report = std::fs::read_to_string(format!("{out}/report.json")).unwrap_or_default();
+    let page = std::fs::read_to_string(format!("{out}/report.html")).unwrap_or_default();
+    if !report.contains("now reads") || !page.contains("data:image/png;base64,") {
+        wrong.push(format!("the report: {report}"));
+    }
+    let summary = std::fs::read_to_string(format!("{out}/summary.md")).unwrap_or_default();
+    let pair = std::fs::read(format!("{out}/step-1.png"))
+        .ok()
+        .and_then(|png| phonedriver_video::marks::rgb(&png).ok())
+        .map(|(w, h, _)| (w, h));
+    if !summary.starts_with("**diff-builds: ")
+        || !summary.contains("](step-1.png)")
+        || !summary.contains("\"Pay\" now reads \"Pay now\"")
+        || pair != Some((736, 800))
+    {
+        wrong.push(format!(
+            "the Markdown report and its pictures {pair:?}: {summary}"
+        ));
+    }
+
+    let phone = Arc::new(
+        FakeDevice::new(vec![tree(&["Pay"])])
+            .lacking(Capabilities::FRAMES)
+            .with_id("android:R58M"),
+    );
+    let (home, socket) = served(phone.clone()).await;
+    let (ok, said) = run(
+        &home,
+        &socket,
+        &["diff-builds", &flow, "--old", &old, "--new", &same],
+    )
+    .await;
+    if ok || !said.contains("is a phone or tablet") || !phone.calls().is_empty() {
+        wrong.push(format!(
+            "a phone: success {ok}: {said}: {:?}",
+            phone.calls()
+        ));
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// What `diff-builds` writes for a pull request masks a secret a step typed, also where only the new build's screen
+/// shows it back.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_markdown_report_of_diff_builds_masks_a_secret_a_build_shows_back() {
+    let screen = |value: &str, label: &str| {
+        let json = format!(
+            r#"{{"windows":[{{"id":1,"type":"application","package":"com.example","bounds":[0,0,360,800]}}],"nodes":[
+        {{"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"}},
+        {{"p":0,"w":1,"cls":"android.widget.EditText","text":"{value}","desc":"Field","b":[0,100,360,160],"f":"vVeEF","a":["tap","set_text"]}},
+        {{"p":0,"w":1,"cls":"android.widget.TextView","text":"{label}","b":[0,200,360,260],"f":"vVe"}}]}}"#
+        );
+        RawTree::from_android_json(&json, Scale { density: 1.0 }).unwrap()
+    };
+    let fake = Arc::new(FakeDevice::new(vec![screen("", "Hello")]).lacking(Capabilities::FRAMES));
+    fake.install(&[("dev.x", "Shop")]);
+    fake.set_installs(&["dev.x"]);
+    fake.on_launch(move |_| Some(vec![screen("", "Hello")]));
+    let at = Arc::downgrade(&fake);
+    fake.on_text(move |t| {
+        let (TextInput::Paste(v)
+        | TextInput::PasteSecret(v)
+        | TextInput::SetValue(v)
+        | TextInput::SetSecret(v)
+        | TextInput::Keystrokes(v)) = t;
+        let calls = at.upgrade()?.calls();
+        let new = calls.iter().rev().find_map(|c| match c {
+            Call::Install(path) => Some(path.file_name()? == "new.apk"),
+            _ => None,
+        })?;
+        Some(vec![screen(v, if new { v } else { "Welcome" })])
+    });
+    let (home, socket) = served(fake.clone()).await;
+    let path = |n: &str| home.path().join(n).to_str().unwrap().to_string();
+    for build in ["old.apk", "new.apk"] {
+        std::fs::write(path(build), build).unwrap();
+    }
+    let launch = r#"{"method":"act","params":{"action":{"kind":"launch","app":"dev.x","restart":true}},"summary":"l"}"#;
+    let typed = r#"{"method":"act","params":{"action":{"kind":"type","text":"","secret":true,"secret_env":"PHONEDRIVER_SECRET_1","into":{"text":"Field","role":"text_field"}}},"summary":"typed"}"#;
+    std::fs::write(path("pay.steps"), format!("{launch}\n{typed}\n")).unwrap();
+    let (flow, old, new, out) = (
+        path("pay.steps"),
+        path("old.apk"),
+        path("new.apk"),
+        path("report"),
+    );
+    let (ok, said) = run_env(
+        &home,
+        &socket,
+        &[
+            ("PHONEDRIVER_SECRET_1", "hunter2-hunter2"),
+            ("PHONEDRIVER_REPLAY_SECRET_ANY_FIELD", "1"),
+        ],
+        &[
+            "diff-builds",
+            &flow,
+            "--old",
+            &old,
+            "--new",
+            &new,
+            "--runs",
+            "2",
+            "--out",
+            &out,
+        ],
+    )
+    .await;
+    let summary = std::fs::read_to_string(format!("{out}/summary.md")).unwrap_or_default();
+    assert!(
+        !ok && summary.contains("now reads") && summary.contains("•••"),
+        "{said}\n{summary}"
+    );
+    assert!(
+        !summary.contains("hunter2") && !said.contains("hunter2"),
+        "{said}\n{summary}"
+    );
+}
+
+/// `replay --persona` runs the saved file once for each persona, in the order given, with that persona's values in
+/// the blanks, and the device gets them as written. What it cannot fill is refused before anything is typed (D537).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_persona_replay_types_each_personas_values_into_the_device() {
+    let fake = Arc::new(FakeDevice::new(vec![field("")]).lacking(Capabilities::FRAMES));
+    fake.on_text(|t| match t {
+        TextInput::Paste(v) | TextInput::SetValue(v) | TextInput::Keystrokes(v) => {
+            Some(vec![field(v)])
+        }
+        _ => None,
+    });
+    let (home, socket) = served(fake.clone()).await;
+    let step = |text: &str| {
+        let step = json!({"method": "act", "params": {"action": {"kind": "type", "text": text, "into": {"text": "Field", "role": "text_field"}}}, "summary": "typed into @e1"});
+        format!("{step}\n")
+    };
+    std::fs::write(home.path().join("name.steps"), step("{{name}}")).unwrap();
+    std::fs::write(home.path().join("promo.steps"), step("{{name}} {{promo}}")).unwrap();
+    let typed = || -> Vec<String> {
+        fake.calls()
+            .into_iter()
+            .filter_map(|c| match c {
+                phonedriver_core::testing::Call::Text(
+                    TextInput::Paste(v) | TextInput::SetValue(v) | TextInput::Keystrokes(v),
+                ) if !v.is_empty() => Some(v),
+                _ => None,
+            })
+            .collect()
+    };
+    let replay = async |args: &[&str]| {
+        let mut c = Command::cargo_bin("phonedriver").unwrap();
+        c.current_dir(home.path())
+            .env("PHONEDRIVER_HOME", home.path())
+            .env("PHONEDRIVER_SOCKET", &socket)
+            .env_remove("PHONEDRIVER_SESSION")
+            .env_remove("PHONEDRIVER_DEVICE")
+            .arg("replay")
+            .args(args);
+        let out = tokio::task::spawn_blocking(move || c.output().unwrap())
+            .await
+            .unwrap();
+        let said = format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        (out.status.success(), said)
+    };
+    let name = |persona: &str| {
+        phonedriver_core::personas::get(persona)
+            .unwrap()
+            .vars()
+            .into_iter()
+            .find(|(k, _)| k == "name")
+            .unwrap()
+            .1
+    };
+
+    let (ok, said) = replay(&["promo.steps", "--persona", "leap-day"]).await;
+    assert!(!ok && said.contains("does not give {{promo}}"), "{said}");
+    assert!(typed().is_empty(), "{:?}", typed());
+
+    let (ok, said) = replay(&["name.steps", "--persona", "rtl-arabic,leap-day"]).await;
+    assert!(ok, "{said}");
+    assert!(said.contains("2 personas = 2 runs · 2 passed"), "{said}");
+    assert!(
+        said.find("ok rtl-arabic") < said.find("ok leap-day"),
+        "{said}"
+    );
+    assert_eq!(typed(), [name("rtl-arabic"), name("leap-day")], "{said}");
+    let left: Vec<_> = std::fs::read_dir(home.path())
+        .unwrap()
+        .filter_map(|e| e.ok()?.file_name().into_string().ok())
+        .filter(|n| n.starts_with("personas-") || n.starts_with("matrix-"))
+        .collect();
+    assert!(
+        left.is_empty(),
+        "a run that passed leaves no folder: {left:?}"
+    );
+
+    let (ok, said) = replay(&["promo.steps", "--persona", "leap-day", "--var", "promo=X"]).await;
+    assert!(ok, "{said}");
+    assert_eq!(typed()[2], format!("{} X", name("leap-day")), "{said}");
+}
+
+/// `snapshot --layout` and `matrix --layout` say what is drawn wrong, from the screen alone (D585, D586).
+#[tokio::test(flavor = "multi_thread")]
+async fn snapshot_layout_and_matrix_layout_report_two_buttons_that_cover_each_other() {
+    let json = r#"{"windows":[{"id":1,"type":"application","package":"com.example","bounds":[0,0,360,800]}],"nodes":[
+        {"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"},
+        {"p":0,"w":1,"cls":"android.widget.Button","text":"Pay now","b":[16,100,186,156],"f":"vVe","a":["tap"]},
+        {"p":0,"w":1,"cls":"android.widget.Button","text":"Cancel order","b":[110,130,280,186],"f":"vVe","a":["tap"]}]}"#;
+    let tree = RawTree::from_android_json(json, Scale { density: 1.0 }).unwrap();
+    let fake = Arc::new(FakeDevice::new(vec![tree]).lacking(Capabilities::FRAMES));
+    fake.with_env(&[("theme", Some("light"))]);
+    let (home, socket) = served(fake).await;
+    let line = "@e1 button \"Pay now\": overlaps @e2 button \"Cancel order\" by 76x26pt";
+    let (ok, said) = run(&home, &socket, &["snapshot", "--layout"]).await;
+    assert!(ok, "{said}");
+    assert!(
+        said.contains("layout: 1 finding") && said.contains(line),
+        "{said}"
+    );
+    let steps = home.path().join("seen.steps");
+    std::fs::write(
+        &steps,
+        r#"{"method":"wait","params":{"condition":{"appears":{"role":null,"text":"Pay now"}},"timeout_ms":300},"summary":"w"}
+"#,
+    )
+    .unwrap();
+    let out = home.path().join("out");
+    let (ok, said) = run(
+        &home,
+        &socket,
+        &[
+            "matrix",
+            steps.to_str().unwrap(),
+            "--theme",
+            "light,dark",
+            "--layout",
+            "--out",
+            out.to_str().unwrap(),
+        ],
+    )
+    .await;
+    assert!(ok, "{said}");
+    assert!(said.contains("1 layout finding"), "{said}");
+    assert!(
+        said.contains("overlap at step 1: button \"Pay now\": overlaps")
+            && said.contains("2 of the runs: dark; light"),
+        "{said}"
+    );
+    assert!(
+        said.contains("layout not checked at step 1: cut text, contrast and frozen frames (")
+            && said.contains("FakeDevice has no pixels"),
+        "a check that could read no picture says so: {said}"
+    );
+}
+
+/// A permission dialog can open between the tree and the picture, and its scrim dims what the tree still lists
+/// (the testbed's `map` screen: six tab buttons read as 2.6:1).
+#[tokio::test(flavor = "multi_thread")]
+async fn snapshot_layout_reports_nothing_when_a_window_opens_while_it_is_read() {
+    let screen = r#"{"windows":[{"id":1,"type":"application","package":"com.example","bounds":[0,0,360,800]}],"nodes":[
+        {"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"},
+        {"p":0,"w":1,"cls":"android.widget.Button","text":"Pay now","b":[16,100,186,156],"f":"vVe","a":["tap"]},
+        {"p":0,"w":1,"cls":"android.widget.Button","text":"Cancel order","b":[110,130,280,186],"f":"vVe","a":["tap"]}]}"#;
+    let dialog = r#"{"windows":[{"id":2,"type":"application","package":"com.example","bounds":[20,200,340,600]}],"nodes":[
+        {"p":-1,"w":2,"cls":"android.widget.FrameLayout","b":[20,200,340,600],"f":"vVe"},
+        {"p":0,"w":2,"cls":"android.widget.Button","text":"Allow","b":[40,500,320,560],"f":"vVe","a":["tap"]}]}"#;
+    let read = |json| RawTree::from_android_json(json, Scale { density: 1.0 }).unwrap();
+    let fake =
+        Arc::new(FakeDevice::new(vec![read(screen), read(dialog)]).lacking(Capabilities::FRAMES));
+    let (home, socket) = served(fake).await;
+    let (ok, said) = run(&home, &socket, &["snapshot", "--layout", "--no-settle"]).await;
+    assert!(ok, "{said}");
+    assert!(
+        said.contains("Pay now")
+            && said.contains("layout: a window opened or closed while the screen was checked")
+            && !said.contains(": overlaps "),
+        "{said}"
+    );
+}
+
+/// A step whose window changes while its layout is checked is looked at once more, and the report says when that look
+/// could not check it either (D586).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_matrix_step_whose_window_changed_is_looked_at_again_and_never_passes_in_silence() {
+    // Without `covered` the screen has nothing drawn wrong, and a check across two windows must still say so.
+    let screen = |window: u32, covered: bool| {
+        let second = if covered {
+            format!(
+                r#",{{"p":0,"w":{window},"cls":"android.widget.Button","text":"Cancel order","b":[110,130,280,186],"f":"vVe","a":["tap"]}}"#
+            )
+        } else {
+            String::new()
+        };
+        let json = format!(
+            r#"{{"windows":[{{"id":{window},"type":"application","package":"com.example","bounds":[0,0,360,800]}}],"nodes":[
+            {{"p":-1,"w":{window},"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"}},
+            {{"p":0,"w":{window},"cls":"android.widget.Button","text":"Pay now","b":[16,100,186,156],"f":"vVe","a":["tap"]}}{second}]}}"#
+        );
+        RawTree::from_android_json(&json, Scale { density: 1.0 }).unwrap()
+    };
+    let mut white = Vec::new();
+    let mut encoder = png::Encoder::new(&mut white, 36, 80);
+    encoder.set_color(png::ColorType::Rgb);
+    encoder
+        .write_header()
+        .unwrap()
+        .write_image_data(&[255; 36 * 80 * 3])
+        .unwrap();
+    let image = Image {
+        bytes: white,
+        format: ImageFormat::Png,
+        width: 36,
+        height: 80,
+    };
+    let matrix = async |fake: Arc<FakeDevice>| {
+        fake.with_env(&[("theme", Some("light"))]);
+        let (home, socket) = served(fake).await;
+        let steps = home.path().join("seen.steps");
+        std::fs::write(
+            &steps,
+            r#"{"method":"wait","params":{"condition":{"appears":{"role":null,"text":"Pay now"}},"timeout_ms":300},"summary":"w"}
+"#,
+        )
+        .unwrap();
+        let out = home.path().join("out");
+        let (ok, said) = run(
+            &home,
+            &socket,
+            &[
+                "matrix",
+                steps.to_str().unwrap(),
+                "--theme",
+                "light",
+                "--layout",
+                "--out",
+                out.to_str().unwrap(),
+            ],
+        )
+        .await;
+        assert!(ok, "{said}");
+        said
+    };
+    let restless = (0..400).map(|n| screen(1 + n % 2, false)).collect();
+    let said = matrix(Arc::new(
+        FakeDevice::new(restless)
+            .lacking(Capabilities::FRAMES)
+            .with_screenshot(image.clone()),
+    ))
+    .await;
+    assert!(
+        said.contains("layout not checked at step 1: a window opened or closed during the check")
+            && said.contains("0 layout findings, 1 step not checked"),
+        "{said}"
+    );
+    let once = Arc::new(
+        FakeDevice::new(vec![screen(1, true)])
+            .lacking(Capabilities::FRAMES)
+            .with_screenshot(image),
+    );
+    once.after_screenshot(vec![screen(2, true)]);
+    let said = matrix(once).await;
+    assert!(
+        said.contains("1 layout finding") && !said.contains("a window opened or closed"),
+        "{said}"
+    );
+}
+
+/// A recipe is a saved run the binary carries; it replays in one call, refuses the other platform before anything is
+/// sent, and a steps file may open with `#` lines (D590).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_recipe_runs_in_one_call_and_the_other_platforms_is_refused_before_anything_is_sent() {
+    let fake = Arc::new(FakeDevice::new(vec![tree(&["One"])]).lacking(Capabilities::FRAMES));
+    let (home, socket) = served(fake.clone()).await;
+    let (ok, said) = run(&home, &socket, &["recipe", "list"]).await;
+    assert!(
+        ok && said.contains("open-url") && said.contains("--var url="),
+        "{said}"
+    );
+    let (ok, said) = run(
+        &home,
+        &socket,
+        &[
+            "recipe",
+            "run",
+            "open-url",
+            "--var",
+            "url=https://example.com",
+        ],
+    )
+    .await;
+    assert!(ok, "{said}");
+    let opened = fake
+        .calls()
+        .into_iter()
+        .filter(|c| matches!(c, phonedriver_core::testing::Call::OpenUrl(..)))
+        .count();
+    assert_eq!(opened, 1, "{:?}", fake.calls());
+    let sim = Arc::new(
+        FakeDevice::new(vec![tree(&["One"])])
+            .lacking(Capabilities::FRAMES)
+            .with_id("sim:E02F"),
+    );
+    let (home, socket) = served(sim.clone()).await;
+    let (ok, said) = run(
+        &home,
+        &socket,
+        &["recipe", "run", "android-settings-display"],
+    )
+    .await;
+    assert!(!ok && said.contains("is for Android"), "{said}");
+    assert!(sim.calls().is_empty(), "{:?}", sim.calls());
+    let steps = home.path().join("headed.steps");
+    std::fs::write(
+        &steps,
+        "# A title\n# platform: any\n{\"method\":\"wait\",\"params\":{\"condition\":{\"appears\":{\"role\":null,\"text\":\"One\"}},\"timeout_ms\":300},\"summary\":\"w\"}\n",
+    )
+    .unwrap();
+    let (ok, said) = run(&home, &socket, &["replay", steps.to_str().unwrap()]).await;
+    assert!(ok, "{said}");
 }
 
 /// Rows 40 to 52 of a list, 50 points each from y 100, Android-shaped: `id` gives a row its resource id, and `last`

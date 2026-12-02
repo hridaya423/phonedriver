@@ -6,12 +6,14 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::{broadcast, mpsc, watch};
 
 use crate::calendar::CalendarNames;
+use crate::element::Element;
 use crate::error::{DeviceId, Error, Op};
 use crate::files::Shelf;
 use crate::geometry::{Point, Rect, Size};
 use crate::network::{LogWait, LogWaited, NetworkView};
 use crate::notice::Notices;
 use crate::raw::RawTree;
+use crate::sensor::SensorOp;
 use crate::settings::{SettingOp, SettingReply};
 
 pub type Result<T> = std::result::Result<T, Error>;
@@ -42,6 +44,9 @@ bitflags! {
         /// shows the still screen (iOS's accessibility service). Android's tree is a cache its events fill, and can
         /// lag the pixels.
         const LIVE_TREE = 1 << 17;
+        /// `set_field` puts a value on a named field of a named app, so nothing is typed that another app could
+        /// receive (decision D625).
+        const FIELD_SET = 1 << 18;
     }
 }
 
@@ -210,6 +215,11 @@ pub enum Button {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Url(pub String);
 
+/// More backspaces than this, alone in a [`TextInput::Keystrokes`], empty a field on an iPhone or Simulator by
+/// selecting all and deleting once. An app with a long field deletes about 20 characters a second, so a longer run was
+/// still deleting after the reply, into whatever came to the front.
+pub const LONG_ERASE: usize = 32;
+
 /// Text to enter. `Debug` never prints the text, because it may be a secret.
 #[derive(Clone, PartialEq, Eq)]
 pub enum TextInput {
@@ -260,6 +270,31 @@ pub struct App {
     pub system: bool,
 }
 
+/// An Android user profile that a lane's apps run as, made by phonedriver (decision D615).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Profile {
+    pub user: u32,
+    /// Its name on the device, which marks it as phonedriver's to remove.
+    pub name: String,
+}
+
+/// One of an app's launcher shortcuts, as its home screen icon lists them (decision D572).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Shortcut {
+    pub id: String,
+    /// The short label.
+    pub name: String,
+    #[serde(default)]
+    pub long: Option<String>,
+    pub enabled: bool,
+    /// What the app says about a shortcut it disabled.
+    #[serde(default)]
+    pub message: Option<String>,
+    /// Declared in the app's manifest rather than set while it ran.
+    pub manifest: bool,
+    pub rank: i32,
+}
+
 /// What `Device::app_op` does to an installed app.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AppOp {
@@ -282,6 +317,19 @@ pub struct LogRequest {
 pub struct LogReply {
     pub text: String,
     pub crash: Option<String>,
+}
+
+/// What a device's own log says became of an app's process in a stretch of time.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AppExit {
+    /// Nothing says it ended.
+    Alive,
+    /// It ended on a signal that a crash raises, named: `SIGTRAP`.
+    Crashed(String),
+    /// Someone force-quit it, or it called `exit` itself: not a crash.
+    Stopped,
+    /// It ended some other way, such as a `SIGKILL`.
+    Ended,
 }
 
 /// The web page in front as its browser has it: the text a person can read on it, whole, in reading order.
@@ -420,7 +468,29 @@ pub trait Device: Send + Sync {
     fn hidden_display(&self) -> Option<u32> {
         None
     }
+    /// The user profile this lane's apps run as, when phonedriver made one for it (decision D615).
+    fn profile(&self) -> Option<Profile> {
+        None
+    }
+    /// Gives this lane a profile, or keeps the one it has, and installs `apps` into it. `true` when it was made now.
+    async fn profile_new(&self, _apps: &[AppId]) -> Result<(Profile, bool)> {
+        Err(Error::Unsupported {
+            op: Op::App,
+            reason: "only an Android device has user profiles",
+        })
+    }
+    /// Removes this lane's profile and everything in it; `None` when it has none.
+    async fn profile_remove(&self) -> Result<Option<Profile>> {
+        Ok(None)
+    }
     async fn tree(&self) -> Result<RawTree>;
+    /// Told as each call starts whether it only looks. Only such a call's tree reads may rest on an earlier walk;
+    /// every read of a call that can act is walked (decision D640). A device never told walks every time.
+    fn call_begins(&self, _only_looks: bool) {}
+    /// Drains what was learned about the device that a call's trace line and `why` keep and no reply says (D641).
+    fn take_remarks(&self) -> Vec<String> {
+        Vec::new()
+    }
     /// `None` when the device has no frame stream and settle polls screenshots.
     fn frames(&self) -> Option<watch::Receiver<FrameRef>>;
     /// What the frame stream shows moving by itself, for a device whose `frames()` come from a `FrameStore`.
@@ -431,6 +501,40 @@ pub trait Device: Send + Sync {
     /// cannot see any.
     fn requests(&self) -> Option<std::sync::Arc<crate::requests::Requests>> {
         None
+    }
+    /// What `app` drew since the counters were last reset, and the memory it holds now (decision D445). With `reset`
+    /// the frame counters start again after the read, so the next read counts the frames of what comes between.
+    async fn perf(&self, _app: &AppId, _reset: bool) -> Result<crate::perf::Reading> {
+        Err(Error::Unsupported {
+            op: Op::Perf,
+            reason: "this device reads no frame times or memory per app; an Android device does",
+        })
+    }
+    /// The memory `app`'s process holds now, in kilobytes; `None` when it is not running (decision D612).
+    async fn memory_kb(&self, app: &AppId) -> Result<Option<u64>> {
+        Ok(self.perf(app, false).await?.memory_kb)
+    }
+    /// What `app` keeps on disk now: its preference files, its files and its SQLite tables (decision D452).
+    async fn storage(&self, _app: &AppId) -> Result<crate::storage::Snapshot> {
+        Err(Error::Unsupported {
+            op: Op::Storage,
+            reason: "this device cannot read an app's data; an Android emulator, or a debuggable app on a phone, can",
+        })
+    }
+    /// The counters that say what `app` costs a battery: the wake locks its uid holds now, its CPU time and the
+    /// device's power estimate for it (decision D449).
+    async fn drain(&self, _app: &AppId) -> Result<crate::drain::Reading> {
+        Err(Error::Unsupported {
+            op: Op::Drain,
+            reason: "this device reads no battery counters per app; an Android device does",
+        })
+    }
+    /// The links `app` answers and the components that answer an intent filter (decision D456).
+    async fn routes(&self, _app: &AppId) -> Result<crate::routes::Routes> {
+        Err(Error::Unsupported {
+            op: Op::Routes,
+            reason: "this device lists no routes of an app; an Android device does",
+        })
     }
     /// Waits until `frames()` has delivered what the screen showed when this was called. `None` when the device
     /// cannot tell, and its stream is taken as current. `Some(Ok(Some(t)))`: the device last presented a frame at
@@ -450,10 +554,20 @@ pub trait Device: Send + Sync {
     fn web_page_lags(&self) -> bool {
         false
     }
+    /// What a report handed to someone else calls this device, when `info().model` is a name its owner gave it.
+    fn shared_model(&self) -> Option<String> {
+        None
+    }
     /// Moves the reads, for the rest of the session, to a route that tells what scrolls, when the route they take
     /// cannot tell and the screen may hold a list (decision D312). True when the next read goes by that route.
     async fn read_what_scrolls(&self) -> bool {
         false
+    }
+    /// Returns once every input sent before has been confirmed, with the failure of one that was not delivered. The
+    /// iOS runner answers a tap when the finger is up, before XCTest confirms it (decision D672), and the daemon asks
+    /// here before it settles (D673). Other inputs answer once confirmed.
+    async fn landed(&self) -> Result<()> {
+        Ok(())
     }
     /// Whether `frames()` follows the screen as it is drawn, so a change made during an input shows when it happens.
     fn frames_follow(&self) -> bool {
@@ -501,6 +615,15 @@ pub trait Device: Send + Sync {
     /// Opens `url`, in `app` when given, and returns the app that handles it when the platform says which.
     async fn open_url(&self, url: &Url, app: Option<&AppId>) -> Result<Option<AppId>>;
     async fn text(&self, t: TextInput) -> Result<()>;
+    /// Sets the value of `field` as read on `app`'s screen, on that app's own element. `false` when nothing was set:
+    /// `app` is not in front, no element of it is where the field was read, or the element is not the field (a web
+    /// page's field is drawn by another process and cannot be set).
+    async fn set_field(&self, _app: &AppId, _field: &Element, _t: TextInput) -> Result<bool> {
+        Err(Error::Unsupported {
+            op: Op::Text,
+            reason: "this device cannot set a field where it is",
+        })
+    }
     async fn clipboard(&self, op: ClipboardOp) -> Result<Option<String>>;
     async fn apps(&self) -> Result<Vec<App>>;
     /// Brings `app` to the front. With `fresh` it opens on its first screen, whatever screens its task still holds.
@@ -509,6 +632,17 @@ pub trait Device: Send + Sync {
     /// The app the system's Home goes to, so a reply can name it the home screen; `None` where the device does not say.
     async fn home_app(&self) -> Result<Option<AppId>> {
         Ok(None)
+    }
+    /// `app`'s launcher shortcuts, read now; `None` where the platform gives no way to list another app's.
+    async fn shortcuts(&self, _app: &AppId) -> Result<Option<Vec<Shortcut>>> {
+        Ok(None)
+    }
+    /// Starts the shortcut `id` of `app`.
+    async fn start_shortcut(&self, _app: &AppId, _id: &str) -> Result<()> {
+        Err(Error::Unsupported {
+            op: Op::Launch,
+            reason: "this device gives no way to start an app's shortcuts",
+        })
     }
     /// Whether this device hears of an app's requests only from a launch made for them (decision D420).
     fn watches_launches(&self) -> bool {
@@ -586,10 +720,22 @@ pub trait Device: Send + Sync {
             reason: "this device has no video stream to record; Android devices and the iOS Simulator record",
         })
     }
+    /// How long after a crash [`Device::logs`] may still not name it; zero where the log has it at once.
+    fn crash_report_delay(&self) -> std::time::Duration {
+        std::time::Duration::ZERO
+    }
     async fn logs(&self, _req: &LogRequest) -> Result<LogReply> {
         Err(Error::Unsupported {
             op: Op::Logs,
             reason: "this device's app logs cannot be read; Android devices have them",
+        })
+    }
+    /// What became of `app`'s process in the last `since`, from the device's log: faster than a crash report, and
+    /// without the function.
+    async fn app_exit(&self, _app: &AppId, _since: std::time::Duration) -> Result<AppExit> {
+        Err(Error::Unsupported {
+            op: Op::Logs,
+            reason: "this device's log does not say how an app ended",
         })
     }
     /// Waits for a log line, from now on, that holds one of `req.patterns`; the device streams its own log.
@@ -599,8 +745,9 @@ pub trait Device: Send + Sync {
             reason: "this device's log cannot be followed; Android devices and the iOS Simulator can",
         })
     }
-    /// The touches a person makes on the device itself, from now until the receiver is dropped (decision D230).
-    async fn touches(&self) -> Result<mpsc::UnboundedReceiver<Touch>> {
+    /// The touches a person makes on the device itself, from now until the receiver is dropped (decision D230), each
+    /// with the moment it arrived here: a caller busy with the device reads them later (decision D654).
+    async fn touches(&self) -> Result<mpsc::UnboundedReceiver<(tokio::time::Instant, Touch)>> {
         Err(Error::Unsupported {
             op: Op::Teach,
             reason: "this device's own touches cannot be read; on Android they can, and on any device the live page's takeover can teach",
@@ -663,7 +810,7 @@ pub trait Device: Send + Sync {
         let _ = app;
         Err(Error::Unsupported {
             op: Op::Sight,
-            reason: "this device gives no source lines; on Android, a Flutter or React Native debug build does",
+            reason: "this device gives no source lines; on Android, a Flutter or React Native debug build and an app's layout views do",
         })
     }
     /// System settings as typed reads and writes: the index of what there is, one value, or a write (which answers
@@ -738,6 +885,20 @@ pub trait Device: Send + Sync {
         Err(Error::Unsupported {
             op: Op::App,
             reason: "this device cannot put an app's data back",
+        })
+    }
+    /// Sets what the device senses (decision D485): its place, until it is cleared.
+    async fn sensor(&self, _op: SensorOp) -> Result<()> {
+        Err(Error::Unsupported {
+            op: Op::Sensor,
+            reason: "this device cannot be given a place to be",
+        })
+    }
+    /// Records what the device plays for `millis` (decision D490): mono 16-bit samples.
+    async fn listen(&self, _op: crate::audio::Listen) -> Result<Option<crate::audio::Heard>> {
+        Err(Error::Unsupported {
+            op: Op::Sensor,
+            reason: "this device cannot be listened to",
         })
     }
     /// Runs a command in the device's shell and waits for it, killing it after `req.timeout`.

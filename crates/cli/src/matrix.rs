@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 
 use crate::client::{Client, Failure};
 use crate::commands::{Globals, Replay, pin_for_a_run, put_back_after_a_run};
+use crate::wire::{LAYOUT_UNCHECKED, LAYOUT_WINDOW_CHANGED};
 use phonedriver_core::render::plural;
 
 /// The settings a matrix varies, each with the values to give it.
@@ -24,6 +25,10 @@ pub struct Args {
     pub keep: Vec<String>,
     pub out: Option<PathBuf>,
     pub vars: Vec<(String, String)>,
+    /// The test personas (D536) the run is repeated with: each fills the blanks of the steps with its values.
+    pub personas: Vec<String>,
+    /// Check each screen as `snapshot --layout` does (D586).
+    pub layout: bool,
 }
 
 #[derive(Clone)]
@@ -31,6 +36,7 @@ struct Cell {
     id: String,
     pairs: Vec<(String, String)>,
     locale: Option<String>,
+    persona: Option<String>,
 }
 
 /// What the screen after each step of a run showed.
@@ -38,12 +44,18 @@ pub struct Seen {
     pub step: usize,
     pub texts: Vec<String>,
     pub clipped: Vec<Clipped>,
+    /// The layout findings, each a kind and its line without refs, which differ from run to run.
+    pub drawn: Vec<(&'static str, String)>,
+    /// Why the layout check of this screen could not be made, whole or in part.
+    pub unchecked: Option<String>,
 }
 
 /// Reads the screen after each step of a replay, for the checks of `--text`.
 pub struct Probe {
     pub seen: Mutex<Vec<Seen>>,
     pub shots: Option<(PathBuf, String)>,
+    pub text: bool,
+    pub layout: bool,
 }
 
 impl Probe {
@@ -53,14 +65,30 @@ impl Probe {
         with: &(dyn Fn(Value) -> Value + Sync),
         step: usize,
     ) {
-        let Ok(snap) = client
-            .call(
-                "snapshot",
-                with(json!({"elements": true, "no_settle": true})),
-            )
-            .await
-        else {
-            return;
+        let read = |no_settle: bool| {
+            with(json!({"elements": true, "no_settle": no_settle, "layout": self.layout}))
+        };
+        let mut snap = client.call("snapshot", read(true)).await;
+        // A permission dialog opened between the tree and the picture (the testbed's `map` screen, API 37 emulator):
+        // one more look, after the screen has settled.
+        if snap.as_ref().is_ok_and(|s| moved(&s["layout"])) {
+            snap = client.call("snapshot", read(false)).await;
+        }
+        let snap = match snap {
+            Ok(snap) => snap,
+            Err(f) => {
+                if self.layout {
+                    let why = f.message().lines().next().unwrap_or_default().to_string();
+                    self.saw(Seen {
+                        step,
+                        texts: Vec::new(),
+                        clipped: Vec::new(),
+                        drawn: Vec::new(),
+                        unchecked: Some(why),
+                    });
+                }
+                return;
+            }
         };
         let mut leaves: Vec<(String, Rect)> = Vec::new();
         let mut texts: Vec<String> = Vec::new();
@@ -87,15 +115,52 @@ impl Probe {
                 ));
             }
         }
-        let clipped = self.clipped(client, with, &leaves, step).await;
+        let clipped = if self.text {
+            self.clipped(client, with, &leaves, step).await
+        } else {
+            Vec::new()
+        };
+        let drawn = drawn(&snap["layout"]);
+        if !drawn.is_empty()
+            && let Some((_, bytes)) = self.picture(client, with).await
+        {
+            self.keep(step, bytes);
+        }
+        self.saw(Seen {
+            step,
+            texts,
+            clipped,
+            drawn,
+            unchecked: unchecked(&snap["layout"]),
+        });
+    }
+
+    fn saw(&self, seen: Seen) {
         self.seen
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .push(Seen {
-                step,
-                texts,
-                clipped,
-            });
+            .push(seen);
+    }
+
+    async fn picture(
+        &self,
+        client: &mut Client,
+        with: &(dyn Fn(Value) -> Value + Sync),
+    ) -> Option<(Value, Vec<u8>)> {
+        let shot = client
+            .call("screenshot", with(json!({"inline": true})))
+            .await
+            .ok()?;
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(shot["data_b64"].as_str()?)
+            .ok()?;
+        Some((shot, bytes))
+    }
+
+    fn keep(&self, step: usize, png: Vec<u8>) {
+        if let Some((dir, id)) = &self.shots {
+            let _ = std::fs::write(dir.join(format!("{id}-step{step}.png")), png);
+        }
     }
 
     async fn clipped(
@@ -105,16 +170,7 @@ impl Probe {
         leaves: &[(String, Rect)],
         step: usize,
     ) -> Vec<Clipped> {
-        let Ok(shot) = client
-            .call("screenshot", with(json!({"inline": true})))
-            .await
-        else {
-            return Vec::new();
-        };
-        let Some(bytes) = shot["data_b64"]
-            .as_str()
-            .and_then(|d| base64::engine::general_purpose::STANDARD.decode(d).ok())
-        else {
+        let Some((shot, bytes)) = self.picture(client, with).await else {
             return Vec::new();
         };
         let scale = shot["scale"].as_f64().filter(|s| *s > 0.0).unwrap_or(1.0) as f32;
@@ -129,13 +185,51 @@ impl Probe {
             return Vec::new();
         };
         let found = l10n::clipped(leaves, &boxes);
-        if !found.is_empty()
-            && let Some((dir, id)) = &self.shots
-        {
-            let _ = std::fs::write(dir.join(format!("{id}-step{step}.png")), bytes);
+        if !found.is_empty() {
+            self.keep(step, bytes);
         }
         found
     }
+}
+
+const DRAWN: [&str; 5] = ["overlap", "cut", "offscreen", "contrast", "frozen"];
+
+fn unchecked(layout: &Value) -> Option<String> {
+    let said = layout
+        .as_array()?
+        .iter()
+        .find(|f| f["kind"] == LAYOUT_UNCHECKED)?;
+    said["line"].as_str().map(str::to_string)
+}
+
+fn moved(layout: &Value) -> bool {
+    unchecked(layout).is_some_and(|why| why == LAYOUT_WINDOW_CHANGED)
+}
+
+fn drawn(layout: &Value) -> Vec<(&'static str, String)> {
+    let unref = |line: &str| {
+        line.split(' ')
+            .filter(|w| {
+                !w.strip_prefix("@e").is_some_and(|n| {
+                    !n.is_empty() && n.trim_end_matches(':').parse::<u32>().is_ok()
+                })
+            })
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    layout
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|f| {
+            let kind = DRAWN.iter().find(|k| f["kind"] == **k)?;
+            let mut line = unref(f["line"].as_str()?);
+            if let Some(fix) = f["fix"].as_str() {
+                line.push_str(&format!(" ({fix})"));
+            }
+            Some((*kind, line))
+        })
+        .collect()
 }
 
 struct Outcome {
@@ -173,12 +267,20 @@ fn cells(axes: &Axes, base: &[(String, String)]) -> Vec<Cell> {
                 .filter(|(k, _)| !row.iter().any(|(rk, _)| rk == k))
                 .cloned()
                 .collect();
-            pairs.extend(row.iter().map(|(k, v)| (k.to_string(), v.clone())));
+            pairs.extend(
+                row.iter()
+                    .filter(|(k, v)| *k != "persona" && !(*k == "size" && v == "default"))
+                    .map(|(k, v)| (k.to_string(), v.clone())),
+            );
             Cell {
                 id,
                 locale: row
                     .iter()
                     .find(|(k, _)| *k == "locale")
+                    .map(|(_, v)| v.clone()),
+                persona: row
+                    .iter()
+                    .find(|(k, _)| *k == "persona")
                     .map(|(_, v)| v.clone()),
                 pairs,
             }
@@ -196,6 +298,15 @@ fn slug(id: &str) -> String {
             }
         })
         .collect()
+}
+
+fn vars_of(args: &Args, persona: Option<&str>) -> Vec<(String, String)> {
+    let mut vars = persona
+        .and_then(phonedriver_core::personas::get)
+        .map(|p| p.vars())
+        .unwrap_or_default();
+    vars.extend(args.vars.clone());
+    vars
 }
 
 async fn run_cell(
@@ -218,19 +329,26 @@ async fn run_cell(
         shot: None,
         seen: Vec::new(),
     };
-    if let Err(f) = pin_for_a_run(client, &with, Path::new("this cell"), &cell.pairs).await {
+    let pinned = !cell.pairs.is_empty();
+    if pinned
+        && let Err(f) = pin_for_a_run(client, &with, Path::new("this cell"), &cell.pairs).await
+    {
         return fail(cell, f.message());
     }
-    let mut run = match Replay::read(&args.file, 1, args.vars.clone()) {
+    let mut run = match Replay::read(&args.file, 1, vars_of(args, cell.persona.as_deref())) {
         Ok(run) => run,
         Err(f) => {
-            let _ = put_back_after_a_run(client, &with).await;
+            if pinned {
+                let _ = put_back_after_a_run(client, &with).await;
+            }
             return fail(cell, f.message());
         }
     };
-    run.probe = args.text.then(|| Probe {
+    run.probe = (args.text || args.layout).then(|| Probe {
         seen: Mutex::new(Vec::new()),
         shots: Some((out.to_path_buf(), slug(&cell.id))),
+        text: args.text,
+        layout: args.layout,
     });
     let played = run.play(client, &act, &with, true).await;
     let mut shot = None;
@@ -252,7 +370,11 @@ async fn run_cell(
             Some(f.message().lines().next().unwrap_or_default().to_string())
         }
     };
-    let back = put_back_after_a_run(client, &with).await;
+    let back = if pinned {
+        put_back_after_a_run(client, &with).await
+    } else {
+        Ok(String::new())
+    };
     let failed = match (failed, back) {
         (f, Ok(_)) => f,
         (f, Err(why)) => Some(format!(
@@ -278,21 +400,33 @@ pub async fn run(client: &mut Client, g: &Globals, args: Args) -> Result<String,
         .map_err(Failure::Local)?
         .map(|(_, pairs)| pairs)
         .unwrap_or_default();
-    let all = cells(&args.axes, &base);
-    if args.axes.is_empty() || all.is_empty() {
+    check_personas(&args)?;
+    let mut axes = args.axes.clone();
+    if !args.personas.is_empty() {
+        axes.push(("persona", args.personas.clone()));
+    }
+    let all = cells(&axes, &base);
+    if all.is_empty() || (args.axes.is_empty() && args.personas.is_empty()) {
         return Err(Failure::Local(
             "matrix needs at least one list of values, such as `--locale en-US,de-DE --theme light,dark`".into(),
         ));
     }
-    Replay::read(steps, 1, args.vars.clone())?;
+    for cell in &all {
+        Replay::read(steps, 1, vars_of(&args, cell.persona.as_deref()))?;
+    }
     let devices: Vec<Option<String>> = if args.on.is_empty() {
         vec![g.device.clone()]
     } else {
         args.on.iter().cloned().map(Some).collect()
     };
     let out = args.out.clone().unwrap_or_else(|| {
+        let kind = if args.personas.is_empty() {
+            "matrix"
+        } else {
+            "personas"
+        };
         PathBuf::from(format!(
-            "matrix-{}",
+            "{kind}-{}",
             steps.file_stem().and_then(|s| s.to_str()).unwrap_or("run")
         ))
     });
@@ -323,12 +457,90 @@ pub async fn run(client: &mut Client, g: &Globals, args: Args) -> Result<String,
     while let Some(joined) = set.join_next().await {
         results.extend(joined.map_err(|e| Failure::Local(format!("a run stopped: {e}")))??);
     }
-    results.sort_by(|a, b| a.1.cell.id.cmp(&b.1.cell.id));
+    if args.axes.is_empty() {
+        results.sort_by_key(|(_, o)| all.iter().position(|c| c.id == o.cell.id));
+    } else {
+        results.sort_by(|a, b| a.1.cell.id.cmp(&b.1.cell.id));
+    }
+    if !args.personas.is_empty() {
+        let _ = std::fs::remove_dir(&out);
+    }
     let said = report(&args, &all, &devices, &results, g.json);
     if results.iter().any(|(_, o)| o.failed.is_some()) {
         return Err(Failure::Report(said));
     }
     Ok(said)
+}
+
+/// What a persona run is refused for, before any step runs (decision D537): a name that is no persona, a blank a
+/// persona does not define, and a blank of a step that types a secret, which a persona never fills.
+fn check_personas(args: &Args) -> Result<(), Failure> {
+    use phonedriver_core::personas::{self, BLANKS};
+    if args.personas.is_empty() {
+        return Ok(());
+    }
+    let text = std::fs::read_to_string(&args.file)
+        .map_err(|e| Failure::Local(format!("cannot read {}: {e}", args.file.display())))?;
+    let steps: Vec<Value> = text
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .filter_map(|l| serde_json::from_str(l).ok())
+        .collect();
+    let given: std::collections::BTreeSet<&str> =
+        args.vars.iter().map(|(k, _)| k.as_str()).collect();
+    for (i, step) in steps.iter().enumerate() {
+        if !holds_secret(&step["params"]) {
+            continue;
+        }
+        let blanks = crate::variables::names_in(&step["params"]);
+        if let Some(blank) = blanks
+            .iter()
+            .find(|b| !given.contains(b.as_str()) && BLANKS.contains(&b.as_str()))
+        {
+            return Err(Failure::Local(format!(
+                "step {} types a secret and holds {{{{{blank}}}}}: a persona never fills a blank of a secret step. Give it with `--var {blank}=VALUE`",
+                i + 1
+            )));
+        }
+    }
+    for name in &args.personas {
+        let Some(p) = personas::get(name) else {
+            return Err(Failure::Local(format!(
+                "`{name}` is not a persona; the personas are {}",
+                personas::names()
+            )));
+        };
+        let mut values: std::collections::BTreeMap<String, String> = p.vars().into_iter().collect();
+        values.extend(args.vars.iter().cloned());
+        if let Err(missing) = crate::variables::fill(&steps, 1, &values) {
+            let names: Vec<String> = missing
+                .iter()
+                .map(|b| format!("{{{{{}}}}}", b.name))
+                .collect();
+            return Err(Failure::Local(format!(
+                "persona `{name}` does not give {}: add `--var NAME=VALUE`. A persona gives {}",
+                names.join(", "),
+                BLANKS
+                    .iter()
+                    .map(|b| format!("{{{{{b}}}}}"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )));
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn holds_secret(v: &Value) -> bool {
+    match v {
+        Value::Object(o) => {
+            o.get("secret").and_then(Value::as_bool) == Some(true)
+                || o.contains_key("secret_env")
+                || o.values().any(holds_secret)
+        }
+        Value::Array(a) => a.iter().any(holds_secret),
+        _ => false,
+    }
 }
 
 struct Finding {
@@ -356,6 +568,18 @@ fn findings(args: &Args, results: &[(Option<String>, Outcome)]) -> Vec<Finding> 
     };
     for (_, o) in results {
         for s in &o.seen {
+            for (kind, line) in &s.drawn {
+                add(kind, s.step, line.clone(), line.clone(), &o.cell.id);
+            }
+            if let Some(why) = &s.unchecked {
+                add(
+                    LAYOUT_UNCHECKED,
+                    s.step,
+                    why.clone(),
+                    why.clone(),
+                    &o.cell.id,
+                );
+            }
             for c in &s.clipped {
                 add(
                     "clipped",
@@ -420,12 +644,15 @@ fn report(
     let failed: Vec<&(Option<String>, Outcome)> =
         results.iter().filter(|(_, o)| o.failed.is_some()).collect();
     let found = findings(args, results);
-    let shape = args
+    let mut shape: Vec<String> = args
         .axes
         .iter()
         .map(|(k, v)| format!("{} {k}", v.len()))
-        .collect::<Vec<_>>()
-        .join(" x ");
+        .collect();
+    if !args.personas.is_empty() {
+        shape.push(plural(args.personas.len() as u64, "persona"));
+    }
+    let shape = shape.join(" x ");
     let on = if devices.len() > 1 {
         format!(" on {}", plural(devices.len() as u64, "device"))
     } else {
@@ -434,7 +661,12 @@ fn report(
     let clipped = found.iter().filter(|f| f.kind == "clipped").count();
     let untranslated = found.iter().filter(|f| f.kind == "untranslated").count();
     let mut head = format!(
-        "matrix {} · {shape} = {}{on} · {} passed, {} failed",
+        "{} {} · {shape} = {}{on} · {} passed, {} failed",
+        if args.axes.is_empty() {
+            "replay"
+        } else {
+            "matrix"
+        },
         args.file.display(),
         plural(all.len() as u64, "run"),
         all.len() - failed.len(),
@@ -445,6 +677,23 @@ fn report(
             " · {clipped} clipped, {untranslated} untranslated"
         ));
     }
+    if args.layout {
+        let drawn = found.iter().filter(|f| DRAWN.contains(&f.kind)).count();
+        head.push_str(&format!(" · {}", plural(drawn as u64, "layout finding")));
+        let mut steps: Vec<usize> = found
+            .iter()
+            .filter(|f| f.kind == LAYOUT_UNCHECKED)
+            .map(|f| f.step)
+            .collect();
+        steps.sort_unstable();
+        steps.dedup();
+        if !steps.is_empty() {
+            head.push_str(&format!(
+                ", {} not checked",
+                plural(steps.len() as u64, "step")
+            ));
+        }
+    }
     if json_out {
         return json!({
             "runs": all.len(),
@@ -454,6 +703,11 @@ fn report(
         .to_string();
     }
     let mut lines = vec![head];
+    if args.axes.is_empty() {
+        for (_, o) in results.iter().filter(|(_, o)| o.failed.is_none()) {
+            lines.push(format!("ok {}", o.cell.id));
+        }
+    }
     for (d, o) in &failed {
         let dev = d.as_deref().map(|d| format!(" on {d}")).unwrap_or_default();
         let shot = o
@@ -468,9 +722,14 @@ fn report(
         ));
     }
     for f in &found {
+        let kind = if f.kind == LAYOUT_UNCHECKED {
+            "layout not checked"
+        } else {
+            f.kind
+        };
         lines.push(format!(
             "{} at step {}: {} · {}",
-            f.kind,
+            kind,
             f.step,
             f.what,
             some(&f.cells)
@@ -498,6 +757,19 @@ mod tests {
     }
 
     #[test]
+    fn the_size_called_default_pins_no_size() {
+        let axes: Axes = vec![("size", vec!["default".into(), "720x1280@320".into()])];
+        let base = vec![("size".to_string(), "1080x1920@420".to_string())];
+        let all = cells(&axes, &base);
+        assert_eq!(all[0].id, "default");
+        assert!(all[0].pairs.is_empty(), "{:?}", all[0].pairs);
+        assert_eq!(
+            all[1].pairs,
+            [("size".to_string(), "720x1280@320".to_string())]
+        );
+    }
+
+    #[test]
     fn a_run_keeps_the_pairs_of_the_env_file_the_lists_do_not_vary() {
         let axes: Axes = vec![("theme", vec!["dark".into()])];
         let base = vec![
@@ -511,6 +783,87 @@ mod tests {
                 ("clock".to_string(), "24".to_string()),
                 ("theme".to_string(), "dark".to_string())
             ]
+        );
+    }
+
+    fn steps(name: &str, lines: &[&str]) -> PathBuf {
+        let path = std::env::temp_dir().join(format!(
+            "phonedriver-persona-{}-{name}.steps",
+            std::process::id()
+        ));
+        std::fs::write(&path, lines.join("\n")).unwrap();
+        path
+    }
+
+    fn persona_args(file: PathBuf, personas: &[&str], vars: &[(&str, &str)]) -> Args {
+        Args {
+            file,
+            axes: Vec::new(),
+            on: Vec::new(),
+            text: false,
+            keep: Vec::new(),
+            out: None,
+            vars: vars
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect(),
+            personas: personas.iter().map(|p| p.to_string()).collect(),
+            layout: false,
+        }
+    }
+
+    const TYPE_EMAIL: &str =
+        r#"{"method":"act","params":{"action":{"kind":"type","text":"{{email}}"}}}"#;
+
+    #[test]
+    fn a_persona_is_a_run_that_pins_nothing() {
+        let axes: Axes = vec![("persona", vec!["leap-day".into(), "rtl-arabic".into()])];
+        let all = cells(&axes, &[]);
+        assert_eq!(all.len(), 2);
+        assert_eq!(all[1].persona.as_deref(), Some("rtl-arabic"));
+        assert!(all[1].pairs.is_empty());
+    }
+
+    #[test]
+    fn a_persona_run_is_refused_before_any_step_for_what_it_cannot_fill() {
+        let ok = steps("ok", &[TYPE_EMAIL]);
+        assert!(
+            check_personas(&persona_args(ok.clone(), &["leap-day", "rtl-arabic"], &[])).is_ok()
+        );
+        let why = check_personas(&persona_args(ok.clone(), &["nobody"], &[]))
+            .unwrap_err()
+            .message();
+        assert!(
+            why.contains("`nobody` is not a persona") && why.contains("edge-unicode"),
+            "{why}"
+        );
+        let blank = steps(
+            "blank",
+            &[r#"{"method":"act","params":{"action":{"kind":"type","text":"{{promo}}"}}}"#],
+        );
+        let why = check_personas(&persona_args(blank.clone(), &["leap-day"], &[]))
+            .unwrap_err()
+            .message();
+        assert!(
+            why.contains("persona `leap-day` does not give {{promo}}"),
+            "{why}"
+        );
+        assert!(check_personas(&persona_args(blank, &["leap-day"], &[("promo", "X")])).is_ok());
+        let secret = steps(
+            "secret",
+            &[
+                r#"{"method":"act","params":{"action":{"kind":"type","secret":true,"secret_env":"PHONEDRIVER_SECRET_1","into":{"text":"{{email}}"}}}}"#,
+            ],
+        );
+        let why = check_personas(&persona_args(secret.clone(), &["leap-day"], &[]))
+            .unwrap_err()
+            .message();
+        assert!(
+            why.contains("never fills a blank of a secret step"),
+            "{why}"
+        );
+        assert!(
+            check_personas(&persona_args(secret, &["leap-day"], &[("email", "a@b.c")])).is_ok()
         );
     }
 

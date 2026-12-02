@@ -1,7 +1,12 @@
 //! Touches: resolving a target, the actions themselves, focus, and scrolling to an element.
 
+use super::aim::{exit_of, only_the_signal};
 use super::look::Skip;
+use super::typing::{
+    NO_FIELD_THERE, RUN_CHARS, SECRET_AS_KEYS, no_field_for_secret, not_set, one_run,
+};
 use super::*;
+use phonedriver_core::device::LONG_ERASE;
 
 /// The share of its container a `scroll` keeps from each end.
 const GESTURE_AREA: &str = "system gesture area";
@@ -12,6 +17,14 @@ const SCROLL_MARGIN: f32 = (1.0 - gesture::SCROLL_DISTANCE) / 2.0;
 /// log had no touch, the reply said `no change after 1255 ms`), and 0 of 12 with 300 ms or more between them.
 const MODAL_PRESENTS: Duration = Duration::from_millis(400);
 
+/// ` as Android user N` on a lane that has a profile, so the reply says which account's app it was.
+fn as_the_profile(device: &dyn Device) -> String {
+    device
+        .profile()
+        .map(|p| format!(" as Android user {}", p.user))
+        .unwrap_or_default()
+}
+
 fn a_modal_is_in_front(screen: Option<&Rendered>) -> bool {
     screen.is_some_and(|l| {
         l.elements
@@ -20,12 +33,16 @@ fn a_modal_is_in_front(screen: Option<&Rendered>) -> bool {
     })
 }
 
+pub(super) const PROCESS_ENDED: &str =
+    "the app's process ended during this step; macOS had written no crash report yet";
+
 /// How long a launch looks for a Simulator app's crash report after the app is gone: 4 looks, 250 ms apart.
 pub(super) const SIMULATOR_CRASH_LOOKS: usize = 4;
 pub(super) const SIMULATOR_CRASH_LOOK_EVERY: Duration = Duration::from_millis(250);
 
 /// How long a Simulator takes after its lock screen is gone before its app takes touches.
 const SIMULATOR_UNLOCK_SETTLE: Duration = Duration::from_millis(1_000);
+const ERASE_WAIT: Duration = Duration::from_secs(1);
 
 impl Actor {
     /// Where a target is now. Only a ref or text target needs the screen, so a point costs no tree read.
@@ -289,6 +306,12 @@ impl Actor {
             self.guard_view = None;
         }
         let leaves = matches!(&p.action, Action::Launch { .. } | Action::Open { .. });
+        let launches = matches!(&p.action, Action::Launch { .. });
+        let link = match &p.action {
+            Action::Open { url, .. } => Some(url.clone()),
+            _ => None,
+        };
+        self.opened = None;
         let mut standing = Standing::of(&p, leaves, s.last.clone())?;
         if matches!(p.action, Action::Set { .. }) {
             standing.orders.clear();
@@ -299,10 +322,13 @@ impl Actor {
             .and_then(|last| last.header.app.as_ref())
             .map(|app| app.id.clone());
         let began = Instant::now();
+        let sent = std::time::Instant::now();
+        let to_home = matches!(&p.action, Action::Press { key } if key == "home");
         if let Some(on) = &p.on {
             self.on_screen(s, on).await?;
         }
         let kept = Kept::of(&p.action, s);
+        let watched = matches!(p.action, Action::Launch { .. }) && every_request(&p.expect);
         let before = s
             .last
             .as_ref()
@@ -347,7 +373,10 @@ impl Actor {
         if let Some(taping) = &mut self.recording {
             taping.step(began, &self.secrets.masked(&result.summary), result.at);
         }
-        if let Some(step) = kept.step(&result) {
+        if let Some(mut step) = kept.step(&result) {
+            if watched {
+                step["expect"] = json!(["net"]);
+            }
             s.journal.push_act(step, before);
         }
         result.woke = woke;
@@ -359,19 +388,50 @@ impl Actor {
                 return Err(e);
             }
         };
-        if let Some(app) = front.filter(|_| !leaves && result.observation.kind == Kind::Full) {
+        let was_front = front.clone();
+        if let Some(app) = front.filter(|_| !launches && result.observation.kind == Kind::Full) {
             let t = Instant::now();
             let asked = LogRequest {
                 app: AppId(app.clone()),
                 since: began.elapsed() + CRASH_MARGIN,
                 crashes: true,
             };
-            if let Ok(reply) = self.device()?.logs(&asked).await
-                && let Some(what) = reply.crash
-            {
+            let device = self.device()?;
+            let simulator = device.info().id.starts_with("sim:");
+            let mut crash = device.logs(&asked).await.ok().and_then(|r| r.crash);
+            let gone = simulator
+                && !to_home
+                && app != SPRINGBOARD
+                && s.last
+                    .as_ref()
+                    .and_then(|last| last.header.app.as_ref())
+                    .is_some_and(|now| now.id == SPRINGBOARD);
+            if gone && crash.is_none() {
+                let exit = exit_of(&*device, &app, began.elapsed() + CRASH_MARGIN).await;
+                if let Some(AppExit::Crashed(signal)) = &exit {
+                    crash = Some(only_the_signal(signal));
+                } else if !matches!(exit, Some(AppExit::Alive | AppExit::Stopped))
+                    // Observed on the iOS 26.5 Simulator: 6 of 6 taps that crashed the app replied before macOS had
+                    // written the report, and the app was already out of `launchctl list` (decision D393).
+                    && device.running(&AppId(app.clone())).await.ok().flatten() == Some(false)
+                {
+                    crash = Some(PROCESS_ENDED.into());
+                }
+                if crash.is_some() || exit.is_none() {
+                    self.why.went_home(app.clone(), sent);
+                }
+            }
+            if let Some(what) = crash {
                 result.crashed = Some(Crashed { app, what });
             }
             self.lap("crash_log", t);
+        }
+        if let Some(link) = link.filter(|_| result.crashed.is_none()) {
+            let t = Instant::now();
+            result.crashed = self
+                .linked_app_crashed(s, &link, was_front.as_deref(), began, sent)
+                .await?;
+            self.lap("link_crash", t);
         }
         s.idle = match s.idle.take() {
             _ if !result.settled || result.changed => None,
@@ -423,6 +483,7 @@ impl Actor {
                 .contains(Capabilities::TEXT_SET)
         {
             let replaced = ActParams {
+                drawn: false,
                 action: Action::Type {
                     text: String::new(),
                     into: Some(target),
@@ -450,6 +511,7 @@ impl Actor {
             let (approval, approved, ask) = (p.approval, p.approved.clone(), p.ask.clone());
             let timeout_ms = p.timeout_ms;
             let sub = move |action: Action| ActParams {
+                drawn: false,
                 action,
                 approval,
                 approved: approved.clone(),
@@ -817,6 +879,7 @@ impl Actor {
                 app,
                 grant,
                 restart,
+                jump,
             } => {
                 self.need(
                     Capabilities::LAUNCH,
@@ -832,6 +895,20 @@ impl Actor {
                 let t = Instant::now();
                 let found = self.app_named(&*device, &app).await?;
                 self.lap("apps", t);
+                let jump = match jump {
+                    Some(_) if every_request(&p.expect) && device.watches_launches() => {
+                        return Err(Error::Refused {
+                            detail: "`--expect net` watches a launch of the app itself: launch it without `--jump`".into(),
+                        });
+                    }
+                    Some(wanted) => {
+                        let t = Instant::now();
+                        let shortcut = jumps::find(&*device, &found, &wanted).await?;
+                        self.lap("shortcuts", t);
+                        Some(shortcut)
+                    }
+                    None => None,
+                };
                 if !grant.is_empty() {
                     if self.physical() && !self.installed_by_us(&*device, &found.id).await? {
                         return Err(Error::Unsupported {
@@ -853,8 +930,10 @@ impl Actor {
                 let front = device.foreground().await?;
                 self.lap("foreground", t);
                 let follows = launch_follows(&*device);
+                let in_front = !restart && front.as_ref() == Some(&found.id);
                 if follows
                     && !restart
+                    && jump.is_none()
                     && p.expect_change_ms.is_none()
                     && front.as_ref() == Some(&found.id)
                 {
@@ -866,7 +945,7 @@ impl Actor {
                         let running = device.running(&found.id).await? == Some(true);
                         let watched = running && device.watching(&found.id).await?;
                         (
-                            !watched,
+                            restart || !watched,
                             running && !watched && device.watch_needs_restart(),
                         )
                     } else {
@@ -891,11 +970,37 @@ impl Actor {
                 // Observed on Windows (debug build): with these four waits held inline, `act_now`'s future grew
                 // until a picker's nested call overflowed the test thread's stack
                 // (`pickers::the_reply_after_wheels_…`, STATUS_STACK_OVERFLOW), so each is boxed.
+                let screen = self.screen_size();
+                let mut shortcut_started = false;
                 let launched = async {
-                    if watch {
-                        device.launch_watched(&found.id).await
-                    } else {
-                        device.launch(&found.id, restart).await
+                    match &jump {
+                        Some(shortcut) => {
+                            // Observed on the API 37 emulator: Android drops a shortcut's start, with no error, while
+                            // the app that published it shows no activity ("Background activity launch blocked").
+                            if !in_front {
+                                device.launch(&found.id, false).await?;
+                                // `app_content` counts the app being left once `LEAVE_WAIT` has passed, and a cold
+                                // Calendar was not visible yet by then.
+                                let opening = Instant::now();
+                                while device.foreground().await?.as_ref() != Some(&found.id)
+                                    && opening.elapsed() < LAUNCH_DRAW_WAIT
+                                {
+                                    tokio::time::sleep(LATE_START_STEP).await;
+                                }
+                                Box::pin(app_content(
+                                    &*device,
+                                    screen,
+                                    leaving.as_ref(),
+                                    LAUNCH_DRAW_WAIT,
+                                ))
+                                .await?;
+                            }
+                            shortcut_started =
+                                device.foreground().await?.as_ref() == Some(&found.id);
+                            device.start_shortcut(&found.id, &shortcut.id).await
+                        }
+                        None if watch => device.launch_watched(&found.id).await,
+                        None => device.launch(&found.id, restart).await,
                     }
                 };
                 if let Err(e) = Box::pin(self.watching_if(follows, launched)).await {
@@ -904,7 +1009,6 @@ impl Actor {
                 }
                 self.lap("launch", t);
                 let t = Instant::now();
-                let screen = self.screen_size();
                 let mut drawn = Box::pin(self.watching_if(
                     follows,
                     app_content(&*device, screen, leaving.as_ref(), LAUNCH_DRAW_WAIT),
@@ -914,11 +1018,14 @@ impl Actor {
                 self.cold_until = Some(self.now() + COLD_APP_WINDOW);
                 s.set_last(None);
                 let verb = if restart { "restarted" } else { "launched" };
-                let mut summary = if grant.is_empty() {
-                    format!("{verb} {}", found.name)
-                } else {
-                    format!("{verb} {} (granted {})", found.name, grant.join(", "))
-                };
+                let mut summary = format!("{verb} {}", found.name);
+                if let Some(shortcut) = &jump {
+                    summary.push_str(&format!(" at {}", quote(&shortcut.name)));
+                }
+                if !grant.is_empty() {
+                    summary.push_str(&format!(" (granted {})", grant.join(", ")));
+                }
+                summary.push_str(&as_the_profile(&*device));
                 if watch {
                     summary.push_str(if restart_to_watch {
                         " to watch its requests"
@@ -937,9 +1044,23 @@ impl Actor {
                 };
                 let names_it = |tree: &RawTree| names_app(tree, screen, &found.name);
                 let mut front = device.foreground().await?;
+                if shortcut_started && elsewhere(&front) {
+                    drawn = Box::pin(self.watching_if(
+                        follows,
+                        app_content(&*device, screen, Some(&found.id), LAUNCH_DRAW_WAIT),
+                    ))
+                    .await?;
+                    front = device.foreground().await?;
+                }
+                let launch = Launched {
+                    app: &found,
+                    at: started_launch,
+                    shortcut_started,
+                };
                 let mut prompted = false;
                 let late = Instant::now();
-                while elsewhere(&front) && late.elapsed() < LATE_START_WAIT {
+                // A shortcut was started from its app in front, so another app there now is not a slow start.
+                while !shortcut_started && elsewhere(&front) && late.elapsed() < LATE_START_WAIT {
                     let (crashed_now, named) = {
                         let tree = device.tree().await?;
                         (crash_named(&tree, screen, &found.name), names_it(&tree))
@@ -971,14 +1092,8 @@ impl Actor {
                     );
                 }
                 if gone_before {
-                    let (but, crash) = Box::pin(not_in_front(
-                        &*device,
-                        &found,
-                        &front,
-                        started_launch,
-                        screen,
-                    ))
-                    .await;
+                    let (but, crash) =
+                        Box::pin(not_in_front(&*device, &launch, &front, screen)).await;
                     summary.push_str(&but);
                     crashed = crash;
                 }
@@ -1009,10 +1124,9 @@ impl Actor {
                     && !prompted
                     && let Some((but, crash)) = Box::pin(self.left_front(
                         &*device,
-                        &found,
+                        &launch,
                         screen,
                         empty_counts,
-                        started_launch,
                         crash_shown,
                     ))
                     .await?
@@ -1062,6 +1176,7 @@ impl Actor {
                 let t = Instant::now();
                 let handler = device.open_url(&Url(url.clone()), target.as_ref()).await?;
                 self.lap("open_url", t);
+                self.opened = target.clone().or_else(|| handler.clone());
                 if self.warm.is_some() {
                     self.warm =
                         Some(running == Some(true) || (handler.is_some() && handler == leaving));
@@ -1070,7 +1185,7 @@ impl Actor {
                 let t = Instant::now();
                 self.until_app_content(leaving.as_ref(), SCREEN_WAIT)
                     .await?;
-                let mut summary = format!("opened {url}");
+                let mut summary = format!("opened {url}{}", as_the_profile(&*device));
                 // Another app's window with content is what the link opened, whatever the old app still shows after
                 // `LEAVE_WAIT`: Chrome drew 5 s after a link opened from Settings and the reply listed Settings (D511).
                 if let (Some(handler), Some(before)) = (&handler, &front)
@@ -1195,6 +1310,9 @@ impl Actor {
                     })
                     .map(|app| (app, started));
                 device.key_maybe_twice();
+                if serde_json::from_value::<Key>(Value::String(key.replace('-', "_"))).is_ok() {
+                    self.still_typing_into(s).await?;
+                }
                 let via = self.watching(press(&*device, &key)).await?;
                 let mut summary = match via {
                     Some(how) => format!("pressed {key} via {how}"),
@@ -1240,6 +1358,7 @@ impl Actor {
                     secure,
                     mode: Some("set"),
                     submitted: false,
+                    app: None,
                 };
                 self.finish(
                     s,
@@ -1352,13 +1471,19 @@ impl Actor {
                         && !s.last.as_ref().is_some_and(|l| l.in_web_view(f.r#ref))
                 });
                 let can_set = device.info().capabilities.contains(Capabilities::TEXT_SET);
+                let can_place = device.info().capabilities.contains(Capabilities::FIELD_SET);
+                let placed = secret && can_place;
                 let masked = secret || field.as_ref().is_some_and(is_secure);
                 let whole = into.is_some() && !append;
-                let mode = mode.unwrap_or(if hidden && native && can_set && (whole || !masked) {
+                let mode = if placed {
                     TypeMode::Set
                 } else {
-                    TypeMode::Paste
-                });
+                    mode.unwrap_or(if hidden && native && can_set && (whole || !masked) {
+                        TypeMode::Set
+                    } else {
+                        TypeMode::Paste
+                    })
+                };
                 let (cap, reason) = match mode {
                     TypeMode::Paste => (Capabilities::TEXT_PASTE, "this device cannot paste"),
                     TypeMode::Set => (
@@ -1367,7 +1492,9 @@ impl Actor {
                     ),
                     TypeMode::Keys => (Capabilities::TEXT_KEYS, "this device cannot type keys"),
                 };
-                self.need(cap, Op::Text, reason)?;
+                if !placed {
+                    self.need(cap, Op::Text, reason)?;
+                }
                 if !secret
                     && !text.is_empty()
                     && let Some((f, kind)) = field
@@ -1393,6 +1520,25 @@ impl Actor {
                             "a replayed secret is typed only into a password or one-time code field, and {which}; set PHONEDRIVER_REPLAY_SECRET_ANY_FIELD=1 where the replay runs to type it into any field"
                         ),
                     });
+                }
+                let web = field
+                    .as_ref()
+                    .is_some_and(|f| s.last.as_ref().is_some_and(|l| l.in_web_view(f.r#ref)));
+                if placed {
+                    let Some(f) = &field else {
+                        return Err(no_field_for_secret());
+                    };
+                    if web {
+                        return Err(not_set(f.r#ref, NO_FIELD_THERE));
+                    }
+                    if !(into.is_some() && !append) && is_secure(f) && f.value.is_some() {
+                        return Err(Error::Refused {
+                            detail: format!(
+                                "nothing was typed: @{} is a password field that holds text, which reads only as dots, so a secret cannot be added to it; type into it without append, which replaces what it holds",
+                                f.r#ref
+                            ),
+                        });
+                    }
                 }
                 let focus_tap = match (&into, tap_at) {
                     (Some(t), Some(at)) => {
@@ -1479,8 +1625,24 @@ impl Actor {
                     self.lap("focus", focus);
                 }
                 let before = held.clone().unwrap_or_default();
+                let meant_for = self.typing_app(s);
                 device.key_maybe_twice();
-                if let Some(held) = held.filter(|_| wipe) {
+                self.still_typing_into(s).await?;
+                let mut emptied_in_place = false;
+                if let (true, false, Some(f), Some(app)) =
+                    (wipe && can_place, web, &field, &meant_for)
+                {
+                    let empty = TextInput::SetValue(String::new());
+                    emptied_in_place = match self.set_where_it_is(s, f, app, &empty).await {
+                        Err(Error::Unsupported { .. }) => false,
+                        set => set?,
+                    };
+                    if !emptied_in_place || !(replace && text.is_empty()) {
+                        self.still_typing_into(s).await?;
+                    }
+                }
+                let mut kept_back = 0;
+                if let Some(held) = held.filter(|_| wipe && !emptied_in_place) {
                     let emptied = if can_set {
                         TextInput::SetValue(String::new())
                     } else {
@@ -1490,6 +1652,20 @@ impl Actor {
                     let wiped = device.text(emptied).await;
                     self.lap("wipe", t);
                     wiped.map_err(|e| withhold(e, secure))?;
+                    let chars = held.chars().count();
+                    if !can_set
+                        && chars > LONG_ERASE
+                        && let Some(f) = &field
+                        && let Some(left) = self.left_by_erase(s, f.r#ref, &held).await?
+                    {
+                        self.still_typing_into(s).await?;
+                        let rest = TextInput::Keystrokes("\u{8}".repeat(left.max(LONG_ERASE + 1)));
+                        device.text(rest).await.map_err(|e| withhold(e, secure))?;
+                        kept_back = self.left_by_erase(s, f.r#ref, &held).await?.unwrap_or(0);
+                    }
+                    if !(replace && text.is_empty()) {
+                        self.still_typing_into(s).await?;
+                    }
                 }
                 let input = match (mode, secure) {
                     (TypeMode::Paste, true) => TextInput::PasteSecret(text.clone()),
@@ -1500,9 +1676,46 @@ impl Actor {
                     (TypeMode::Set, false) => TextInput::SetValue(format!("{before}{text}")),
                     (TypeMode::Keys, _) => TextInput::Keystrokes(text.clone()),
                 };
-                if !(replace && text.is_empty()) {
+                if placed {
+                    let (Some(f), Some(app)) = (&field, &meant_for) else {
+                        return Err(no_field_for_secret());
+                    };
+                    let whole = TextInput::SetSecret(if replace {
+                        text.clone()
+                    } else {
+                        format!("{before}{text}")
+                    });
                     let t = Instant::now();
-                    let typed = self.watching(device.text(input)).await;
+                    let set = self.set_where_it_is(s, f, app, &whole).await;
+                    self.lap("text", t);
+                    match set {
+                        Ok(true) => {}
+                        Ok(false) => {
+                            self.still_typing_into(s).await?;
+                            return Err(not_set(f.r#ref, NO_FIELD_THERE));
+                        }
+                        Err(Error::Unsupported { reason, .. }) => {
+                            return Err(not_set(f.r#ref, reason));
+                        }
+                        Err(e) => return Err(withhold(e, secure)),
+                    }
+                } else if !(replace && text.is_empty()) {
+                    let t = Instant::now();
+                    let in_runs = mode != TypeMode::Set
+                        && device.info().id.starts_with("sim:")
+                        && text.chars().count() > RUN_CHARS;
+                    let typed = match (&field, &meant_for) {
+                        (Some(f), Some(app)) if in_runs => {
+                            let held = if replace {
+                                kept_back
+                            } else {
+                                before.chars().count()
+                            };
+                            let run = one_run(mode, secure);
+                            self.type_in_runs(s, f.r#ref, app, &text, held, run).await
+                        }
+                        _ => self.watching(device.text(input)).await,
+                    };
                     self.lap("text", t);
                     typed.map_err(|e| withhold(e, secure))?;
                 }
@@ -1527,6 +1740,7 @@ impl Actor {
                         .await?;
                 }
                 if submit {
+                    self.still_typing_into(s).await?;
                     self.watching(device.key(Key::Enter)).await?;
                 }
                 let what = match &field {
@@ -1543,10 +1757,15 @@ impl Actor {
                 } else {
                     ""
                 };
+                let keyed = if secret && !placed && self.asks_front_each_touch() {
+                    SECRET_AS_KEYS
+                } else {
+                    ""
+                };
                 let said = match (&field, replace && text.is_empty()) {
                     (Some(f), true) => format!("cleared @{}", f.r#ref),
                     (None, true) => "cleared the field".to_string(),
-                    (_, false) => format!("typed {what}{unzoomed}{twice}"),
+                    (_, false) => format!("typed {what}{unzoomed}{twice}{keyed}"),
                 };
                 let summary = approved_summary(format!("{brought}{said}"), approved);
                 let expect = if replace {
@@ -1567,6 +1786,7 @@ impl Actor {
                     secure,
                     mode: Some(mode_name(mode)),
                     submitted: submit,
+                    app: meant_for,
                 };
                 let again = !chosen && !submit && !text.is_empty();
                 let rekey = again
@@ -1632,6 +1852,7 @@ impl Actor {
                     return Ok(first);
                 };
                 let started = self.begin_action();
+                self.still_typing_into(s).await?;
                 device.text(input).await.map_err(|e| withhold(e, secure))?;
                 let summary = if device.key_maybe_twice() && !summary.contains(TEXT_TWICE) {
                     format!("{summary}{TEXT_TWICE}")
@@ -1899,6 +2120,37 @@ impl Actor {
         });
         self.lap("nochange", t);
         Ok(r)
+    }
+
+    /// A Simulator drops the first modified key after an app starts, a bare Shift before it notwithstanding: the
+    /// select-all of a long erase then does nothing and its delete takes one character, of one or several `char`s (6
+    /// of 6 first replaces after a restart, iOS 26.5, 2026-12-02). What `field` still shows of the `held` it did, once
+    /// it stays shorter for two reads or [`ERASE_WAIT`] is over: `None` when it emptied or shows something else.
+    async fn left_by_erase(
+        &mut self,
+        s: &mut Session,
+        field: Ref,
+        held: &str,
+    ) -> Result<Option<usize>, Error> {
+        let started = Instant::now();
+        let mut last = None;
+        loop {
+            let tree = self.device()?.tree().await?;
+            let now = self.build(s, &tree, None);
+            let Some(i) = now.index_of(field) else {
+                return Ok(None);
+            };
+            let value = now.elements[i].value.clone().unwrap_or_default();
+            if value.is_empty() || !cut_from(held, &value) {
+                return Ok(None);
+            }
+            let stays = value != held && last.as_ref() == Some(&value);
+            if stays || started.elapsed() >= ERASE_WAIT {
+                return Ok(Some(value.chars().count()));
+            }
+            last = Some(value);
+            tokio::time::sleep(TREE_STEP).await;
+        }
     }
 
     /// Waits for `field` to take focus. Gives back `had_focus` when it still has it after the wait, as the tap did
@@ -2447,17 +2699,24 @@ impl Actor {
     }
 }
 
+struct Launched<'a> {
+    app: &'a App,
+    at: Instant,
+    /// A shortcut was started while the app was in front.
+    shortcut_started: bool,
+}
+
 impl Actor {
     /// After a launch's settle: whether the app it found in front has left it since, and if so what the reply adds.
     async fn left_front(
         &mut self,
         device: &dyn Device,
-        found: &App,
+        launch: &Launched<'_>,
         screen: Size,
         empty_counts: bool,
-        started_launch: Instant,
         crash_shown: bool,
     ) -> Result<Option<(String, Option<String>)>, Error> {
+        let found = launch.app;
         let t = Instant::now();
         let front = device.foreground().await?;
         self.lap("foreground", t);
@@ -2468,9 +2727,7 @@ impl Actor {
         if !crash_shown && (!gone || names_app(&device.tree().await?, screen, &found.name)) {
             return Ok(None);
         }
-        Ok(Some(
-            not_in_front(device, found, &front, started_launch, screen).await,
-        ))
+        Ok(Some(not_in_front(device, launch, &front, screen).await))
     }
 }
 
@@ -2491,26 +2748,36 @@ fn crash_named(tree: &RawTree, screen: Size, name: &str) -> bool {
 /// app is in front instead.
 async fn not_in_front(
     device: &dyn Device,
-    found: &App,
+    launch: &Launched<'_>,
     front: &Option<AppId>,
-    started_launch: Instant,
     screen: Size,
 ) -> (String, Option<String>) {
+    let Launched {
+        app: found,
+        at: started_launch,
+        shortcut_started,
+    } = *launch;
     let asked = LogRequest {
         app: found.id.clone(),
         since: started_launch.elapsed() + CRASH_MARGIN,
         crashes: true,
     };
     let mut crashed = device.logs(&asked).await.ok().and_then(|r| r.crash);
+    let mut looks = 0;
+    if crashed.is_none() && device.info().id.starts_with("sim:") {
+        match exit_of(device, &found.id.0, started_launch.elapsed() + CRASH_MARGIN).await {
+            Some(AppExit::Crashed(signal)) => crashed = Some(only_the_signal(&signal)),
+            Some(AppExit::Alive | AppExit::Stopped | AppExit::Ended) => {}
+            None => looks = SIMULATOR_CRASH_LOOKS,
+        }
+    }
     // Observed on the iOS 26.5 Simulator: macOS wrote the crash report a moment after the launch had waited out its
     // 11 s, and 1 of 2 replies said `still starting` for an app that had crashed.
-    if crashed.is_none() && device.info().id.starts_with("sim:") {
-        for _ in 0..SIMULATOR_CRASH_LOOKS {
-            tokio::time::sleep(SIMULATOR_CRASH_LOOK_EVERY).await;
-            crashed = device.logs(&asked).await.ok().and_then(|r| r.crash);
-            if crashed.is_some() {
-                break;
-            }
+    for _ in 0..looks {
+        tokio::time::sleep(SIMULATOR_CRASH_LOOK_EVERY).await;
+        crashed = device.logs(&asked).await.ok().and_then(|r| r.crash);
+        if crashed.is_some() {
+            break;
         }
     }
     let alert = match crashed {
@@ -2537,6 +2804,10 @@ async fn not_in_front(
                     .as_deref()
                     .map_or(String::new(), |t| format!(" (\"{t}\")")),
                 found.name
+            ),
+            None if shortcut_started && front.is_some() => format!(
+                ", and {} is in front",
+                front.as_ref().map_or("", |f| f.0.as_str())
             ),
             None => format!(
                 ", but {} is not in front after {} s ({} is): it is still starting, or it quit at start; `snapshot` shows which",
@@ -2720,4 +2991,16 @@ fn the_press(mut r: ActionResult) -> ActionResult {
     r.observation.changed = false;
     r.nochange = Some(nochange::NoChange::Pressed);
     r
+}
+/// Whether `value` is `held` with one stretch of it taken out, or nothing.
+fn cut_from(held: &str, value: &str) -> bool {
+    let (held, value): (Vec<char>, Vec<char>) = (held.chars().collect(), value.chars().collect());
+    let ahead = held.iter().zip(&value).take_while(|(a, b)| a == b).count();
+    let behind = held
+        .iter()
+        .rev()
+        .zip(value.iter().rev())
+        .take_while(|(a, b)| a == b)
+        .count();
+    value.len() <= held.len() && ahead + behind >= value.len()
 }

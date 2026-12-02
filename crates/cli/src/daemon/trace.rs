@@ -52,6 +52,7 @@ impl Traces {
         session: &str,
         method: &str,
         params: &Value,
+        device: Option<&str>,
         result: &Result<Value, RpcError>,
         took: Duration,
         phases: &[(&'static str, u32)],
@@ -91,6 +92,9 @@ impl Traces {
             "params": params,
             "ok": ok, "reply": reply, "ms": took.as_millis() as u64, "settle_ms": settle_ms,
         });
+        if let Some(device) = device {
+            line["device"] = json!(device);
+        }
         if !phases.is_empty() {
             let mut summed = std::collections::BTreeMap::<&str, u64>::new();
             for (k, v) in phases {
@@ -101,8 +105,21 @@ impl Traces {
                 .map(|(k, v)| (k.to_string(), json!((v as f64 / 100.0).round() / 10.0)))
                 .collect();
         }
+        if method == "act"
+            && let Ok(v) = result
+            && let Some(changed) = v["changed"].as_bool()
+        {
+            line["changed"] = json!(changed);
+        }
+        let (remarks, settles): (Vec<&Value>, Vec<&Value>) =
+            settles.iter().partition(|v| v.get("remark").is_some());
+        if !remarks.is_empty() {
+            let mut said = json!(remarks.iter().map(|v| &v["remark"]).collect::<Vec<_>>());
+            super::secrets::hide_value(&mut said, secrets);
+            line["remarks"] = said;
+        }
         let (touches, settles): (Vec<&Value>, Vec<&Value>) =
-            settles.iter().partition(|v| v.get("touch").is_some());
+            settles.into_iter().partition(|v| v.get("touch").is_some());
         if !touches.is_empty() {
             line["touches"] = json!(touches.iter().map(|v| &v["touch"]).collect::<Vec<_>>());
         }
@@ -233,6 +250,14 @@ pub(super) fn sanitize(method: &str, params: &Value, full: bool) -> Value {
         "wait" => hide_condition(&mut p["condition"], full),
         "check" => hide_action(&mut p, full),
         "where" => hide_text(&mut p["target"], full),
+        "assert" => {
+            if let Some(o) = p.as_object_mut() {
+                o.remove("baseline_png");
+            }
+            if !full && let Some(s) = p.get("text").cloned() {
+                p["text"] = length("text_len", &s);
+            }
+        }
         "batch" => {
             for step in p["steps"].as_array_mut().into_iter().flatten() {
                 if step["kind"] == "wait" {
@@ -252,6 +277,13 @@ pub(super) fn sanitize(method: &str, params: &Value, full: bool) -> Value {
                 && p["secret"].as_bool().unwrap_or(false)
             {
                 p["command"] = length("secret_len", &s);
+            }
+        }
+        "camera" => {
+            for key in ["qr", "image_b64"] {
+                if let Some(s) = p.get(key).cloned() {
+                    p[key] = length("text_len", &s);
+                }
             }
         }
         "clipboard" => {
@@ -337,6 +369,16 @@ mod wait_tests {
     use serde_json::json;
 
     use super::sanitize;
+
+    #[test]
+    fn a_camera_call_is_traced_by_the_length_of_what_it_shows_even_when_the_trace_is_full() {
+        for full in [false, true] {
+            let qr = sanitize("camera", &json!({"qr": "app://login/s3cretT0ken"}), full);
+            assert_eq!(qr, json!({"qr": {"text_len": 23}}));
+            let picture = sanitize("camera", &json!({"image_b64": "aGVsbG8="}), full);
+            assert_eq!(picture, json!({"image_b64": {"text_len": 8}}));
+        }
+    }
 
     #[test]
     fn a_malformed_condition_in_a_batch_is_traced_as_it_came() {

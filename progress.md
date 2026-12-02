@@ -7037,6 +7037,29 @@ Binary: a debug build of 038612bf from the Mac mini on the MacBook; testbeds nat
 - **Proof** (win-pc): `pnpm build` exit 0, `tsc --noEmit` passed, the rendered home page reads `19 tools`. `check.mjs` on that output, run on macOS: `problems 0`. On Windows it reports 10 false problems for the 404 pages, because it compares `/` paths with `\` ones.
 - **Not done**: the docs commands were not run on a device; the effect on answers is unmeasured.
 
+## 2026-12-02: `sensors` batch 1 and 2 (v5/sensors): `camera`, `location` (D480 to D487)
+
+- **Built:** `camera show|clear` (QR text, PNG, `--from <device>`), the camera step of a scene, `boot` starting emulators with `-camera-back imagefile:<home>/camera/<serial>.png` plus a `boot_id` marker, `PHONEDRIVER_EMULATOR_ARGS`; `location <lat,lon>`, `walk`, `clear` on Android (test providers, read back) and a Simulator (`simctl location`, not run). Testbed: `qr`, `scan` (ZXing core, Camera2) and `map` screens.
+- **Tests red then green:** written with the code, not before it: the camera and location unit tests were first run after the code existed (14 green on win-pc, then 9 more daemon tests). The one red I saw was a live one: the first `location` said `ok` and the app read the injected place 0 of 10 (the shell had no mock-location permission and `add-test-provider` prints nothing); after D486's grant and read-back 10 of 10. Likewise a screenshot of a QR screen was read 0 of 5 until the frame was fixed (D481).
+- **Live (API 37 emulator, AVD `Pixel_API_37_c` started by `phonedriver boot` as `emulator-5556`, my own lock on `emulator-5562`; guest load 0.1 to 12 while counting):** `camera show qr:...` then the `scan` screen, `qr_scanned` with the exact text in the app's log, 10 of 10 (reply: `ok camera shows QR "phonedriver://login/r1-28220" · an app sees it the next time it opens the camera`). A screenshot of the `qr` screen fed with `camera show --from android:emulator-5556` and scanned, 10 of 10. `location 10.0N,20.0N` for N=1..10, `{"ev":"location"}` matching, 10 of 10; `location walk` of 5 places (393 m, 50 m/s, 7 s) showed all 5 places in order among 12 fixes; `location clear`: 0 test providers, `appops get com.android.shell MOCK_LOCATION` back to `default`, the testbed's location and camera permissions revoked again.
+- **Scene record:** with a second emulator (5570, which I released when the orchestrator asked) `save --as alice=... --as bob=...` wrote the step `{"as":"bob","method":"camera","params":{"from":"alice"}}`; the five replays read 0 of 5 because of the frame bug above, then the frame was fixed and no second emulator was left to hold, so the two-emulator scene is NOT counted yet.
+- **Not done:** the two-emulator QR login scene (5 of 5); location 10 of 10 on a Simulator (needs an iOS testbed map screen and the mini) and on a phone (the Honor, needs the orchestrator's word); network, posture, audio.
+- **Whole run (win-pc, before the frame change):** phonedriver 298 lib + 1111 of 1112 `all` tests, one failure `secret_property::an_exposed_runs_secret...` (`the server ended`), re-run alone; core 330, android 145, video 33; clippy `-D warnings` clean on win-pc.
+- **Left on machines:** emulator-5562 restored (`pdemu3`, booted, launcher in front) and unlocked; emulator-5570 released, the testbed APK of this branch is installed on it and on 5562; no daemon of mine running; `C:\pd-v2\sensors` holds scratch under `scratch-sensors/`.
+
+## 2026-12-02: `sensors` batch 3 to 5 (v5/sensors): `network`, `posture`, `listen`, and the counts of batch 1 and 2 (D488 to D490)
+
+- **Gates (all counted, API 37 emulators on win-pc and an iOS 26.5 Simulator on the mini):**
+  - QR login scene across two emulators: **5 of 5** (`save --as alice=... --as bob=...`, then five replays with a fresh code each; alice's log `qr_shown` and bob's `qr_scanned` carried the same run id every time; each replay 2.2 to 2.3 s).
+  - Location on a Simulator, the iOS testbed's new `map` screen (`-tab map`, Core Location): **10 of 10** places read in the app's `putb.log`, a 5-place walk of 393 m at 50 m/s seen in order (12 fixes). On Android it was 10 of 10 and the walk in order (earlier entry).
+  - Offline then restore on the testbed's `reach` screen: baseline up, `network offline` failed **10 of 10**, `network clear` recovered **10 of 10**; `2g`, `3g`, `lte` took; `lossy` refused with the reason.
+  - Tone: ten tones, 262 to 988 Hz, each between `listen start` and `listen stop`, reported within 2% **10 of 10** (all exact to the Hz), a WAV written each time. Silence read `silence`. A tone already playing when `listen` began read as silence (1 of 1): documented.
+  - Posture (foldable AVD `Pixel_Fold_API_37`, `pixel_fold` profile, data on D:): folded window narrow **10 of 10**, half `device_state` 1 **10 of 10**, open window wide **10 of 10** (twice); one earlier run read 9 of 10 because my script waited a fixed 2 s, the fix was a wait for the event.
+- **Restored, with proof:** on both emulators after the run, `airplane_mode_on` 0, `MOCK_LOCATION` back to `deny`/`default`, 0 test providers, the testbed's camera, location and local-network grants all revoked (`granted=0`); the fold swapped out of `emulator-5554` and `Pixel_API_37` started again with `pdemu`; `emulator-5556` (the camera AVD started by `phonedriver boot`) stopped by PID and `Pixel_API_37_c` back as `emulator-5562` with `pdemu3`; both locks released. The Simulator `pd-v2-sensors` and my `target` on the mini were deleted (mini free 7.3 GB after).
+- **Found:** (1) an app on Android 17 cannot reach the computer's 10.0.2.2 without `ACCESS_LOCAL_NETWORK` (the shell can): the testbed declares it and the test grants it. (2) scrcpy's `createAudioRecord` reflection fails on API 37 (`mChannelCount`); `AudioRecord.Builder` with the fake context works. (3) A sound is routed to the remote submix only if it starts after the recorder opens. (4) Closing a fold locks the device. (5) Win-pc: `tar` keeps the Mac's file times, so cargo reused a stale core build after a sync; I `touch` the sources before a build.
+- **Not built (stated in the docs):** `lossy`; `say` (no microphone to feed on a headless emulator); a phone's network, posture, audio or place (not counted; the orchestrator said no Honor); an iPhone's anything.
+- **Tests:** core `audio` 4 and `sensor` tests, daemon `sensors.rs` 8 (network, posture, listen), all added with the code. Whole run: see the merge entry below.
+
 ## 2026-12-01: `sheet` (a reply is not composed from a half-drawn sheet; D361)
 
 - **Code**: `report` reads again until the tree has held still 400 ms when the late wait of `after_the_press` ends on content (`Actor::holds_still`, `late_content`, `CONTENT_HELD`, `CONTENT_HELD_CAP`); tests `nochange::on_android_a_sheet_that_hitches_while_it_rises_is_listed_whole` (listed the title at `settle_ms` 1316 before) and `on_android_a_screen_that_keeps_changing_without_frames_says_it_is_still_animating`.
@@ -7307,7 +7330,23 @@ Hosts below are named `winbox` (a Windows PC with Android emulators) and `minibo
   - **Merge check (a10, 2026-12-02 03:20 UTC):** v0.2.0 (4f73e0f3) merged into the branch; `.context/v2/farm-test.sh a10`: win-pc 314 + 1193 + 146 + 17 + 346 + 7 + 26 + 33 passed, 0 failed, clippy `-D warnings` clean; Mac mini 320 + 1216 + 298 + 6 passed, 0 failed, clippy clean (5.6 Gi free); no merge markers; `cargo fmt --all --check` clean. The farm script's own marker/fmt lines failed to parse (line 17), so those two were run by hand.
 - hunt-ios D530 merged as a452674c, then `farm-test.sh a14` on that tree: win 312, 1194, 146, 17, 346, 7, 26, 33 passed; mini 318, 1217, 298, 6 passed; clippy clean on both; fmt clean; no markers.
 - hunt-android D515 merged as a45fa24e (the agent's whole run on 4f73e0f3 plus its branch was green on both machines; its code touches no file that farm2 or D530 changed): mini clippy `-D warnings` on the workspace clean, `collect` 7 passed. Node packaging 20 of 20.
+
+## deepsight: perf, drain, storage and routes on Android (v5/deepsight, D445 to D464, 2026-12-02)
+
+Changed: `--expect perf` / `phonedriver perf`; `phonedriver drain`; `phonedriver storage [--begin]`; `phonedriver routes [--fuzz]`; testbed tabs `perf` and `storage`, a `product` deep link with a planted crash. CLI only, no MCP tool change.
+
+Counted live on win-pc emulators (Pixel_API_37 family), the testbed's own log as the witness unless said:
+
+- **perf** (emulator-5570, testbed apk f617366db2f08869): `tap Jank --expect perf --json` 20 times, flagged 20 of 20; `tap Smooth` 100 times, flagged 0 of 100; `tap Grow` 3 of 3 (24 MB each). Log: 20 jank taps done, 100 smooth, 3 grow. Smooth slow_ui 0 to 5, planted 16 to 25. A first threshold (12 frames, 60 %) flagged only 17 of 20 and was replaced by (8, 75 %). Tap median with the order off: not measured to 10 ms; old and new read 2861 to 3181 ms, noise of about 200 ms, every block at guest load 5 or more, so none counts. A test proves a call without the order makes no device call.
+- **drain** (emulator-5558): `drain <testbed> --idle 6` on the tab that holds `jobs:drain`, named 10 of 10 ("held for 6 s"); on the perf tab 0 of 10 ("no wake lock held"). `--begin`, 8 s, `drain`: "held for 8 s" (before the fix it printed 19 s, the time since acquisition).
+- **routes** (emulator-5558): the list shows `list/*`, `tab/*`, `product/*` and 2 entry points; `open` landed by the log 5 of 5 for each of list, tab and product. `routes --fuzz` 10 runs: the planted crash found 10 of 10 (4 on 5562, 6 on 5558), crash lines on `list` and `tab` 0, reported count equal to the app's crash buffer in 10 of 10 (11 and 11; one run 8 and 8), 163 to 196 s a run. Two defects found live first: Android started the looping app no more until force-stopped (2 crashes reported where about a dozen inputs crash), and a log window 2 s further back than the input counted a crash twice (7 reported, 4 real).
+- **storage** (emulator-5562): pref, row and file writes shown as exactly 3 lines in 10 of 10 rounds, the token `•••(58)`, a `--secret` note `•••`, neither the token nor the secret in any output. Defects found live: an added row printed as two lines; a file rewritten at the same size was not reported (emulator-5558, whose app data already held the receipts); row cells were printed unmasked (found by reading). Recount after the fixes (emulator-5566): 10 of 10, see the entry below.
+
+Emulator notes: emulator-5558 left adb during a fuzz sitting (the saved log holds only "waiting for device"), restarted with `pdv2 emu restart deepsight`; win-pc sshd reset many connections (used the `win-ts` host).
 - CI ubuntu on 1ee970ab: `init::vs_code_gets_the_skill_in_the_folder_copilot_reads` failed (NotFound: Linux reads $XDG_CONFIG_HOME/Code/User, the test made .config/Code/User). The test now uses `scratch::with_vs_code`; WSL Ubuntu `init:: cli::` 53 passed.
+
+- **Merge evidence, 2026-12-02:** `v0.2.0` d9fd88d1 merged into `v5/sensors` (ff6e9099; conflicts only in appended docs and the iOS testbed's screen list, both sides kept), then 4ee8112c (clippy 1.99: `as_chunks`). Whole run on the merged tree: win-pc clippy `-D warnings` clean, 321, 1213, 146, 17, 355, 7, 294, 6, 26 and 33 passed, 0 failed; Mac mini clippy clean, 327, 1236, 150, 21, 355, 7, 298, 6, 26 and 34 passed, 0 failed; `cargo fmt --all --check` clean. `secret_property::an_exposed_runs_secret...`, which failed once in an earlier loaded run, passed here.
+- **Left on machines:** the foldable AVD I made on win-pc (`D:\avd\Pixel_Fold_API_37.avd`, 7.8 GB) deleted after the count; my mini `target` deleted; no daemon of mine running on win-pc; no emulator locked.
 
 
 ## 2026-12-02: `env` (#55, D465 to D467), v5/workflows
@@ -7348,6 +7387,14 @@ Hosts below are named `winbox` (a Windows PC with Android emulators) and `minibo
 - workflows merged (D465 to D479, and D532, renumbered from the branch's D531, which hunt-ios's replay retap holds). The merged tree differs from the branch's only by the Linux init test, the plugin SKILL.md sync and the renumbering; the branch ran whole on its final tree (mini 333, 1230, 301, 6; win 327, 1207, 149, 17, 355, 7; clippy clean on both). Node packaging 20 of 20.
 - hunt-ios D531 amended merged as a732e04c: its whole mini run at 8be55102 was green (333+1234, 153, 21, 355, 7, 301, 6, 26, 34); win-pc `replay::` 54 passed, clippy clean.
 
+## 2026-12-02: sensors, merge of v0.2.0 81c537b6 (workflows), v5/sensors
+
+- **Merge**: conflicts in `commands.rs`, `daemon/mod.rs`, `lib.rs`, `core/src/error.rs`, `testbeds/ios/Testbed/Root.swift`, `CHANGELOG.md`, this file; both sides kept. Both new error kinds (`Sensor`, `Env`) keep their names.
+- **Found by the merge (D492)**: `network offline`, then `replay --chaos`'s network command, then `network clear` on emulator-5562 left `wifi_on` 0 (1 before) in 5 of 5 rounds; `offline` then `clear` alone gave 1 in 3 of 3. Red then green `chaos::tests::a_device_in_airplane_mode_is_not_touched_by_the_network_interruption`. Live after the fix, the product's command string sent with `phonedriver shell`: offline still held after it 5 of 5, `network clear` brought `wifi_on` 1 and data 1 back 5 of 5; the command on a device online, then `offline`, then `clear`: 5 of 5. One first read right after Wi-Fi came back said `reach=down`. End: `airplane_mode_on` 0, `wifi_on` 1, `mobile_data` 1, no `pd-chaos` file, the permission granted for the count revoked, daemon stopped, lock released. `replay --chaos` as a whole was not recounted: only the network command changed.
+- **Red then green, back-filled**: (a) `listen` removed from `Stoppable`: `a_device_that_wraps_another_passes_on_every_method_of_the_trait` failed with `impl Device for Stoppable falls back to the trait's default for ["listen"]`; (b) `qr` removed from the trace's camera arm: `a_camera_call_is_traced_by_the_length_of_what_it_shows_even_when_the_trace_is_full` failed with the token in the trace; (c) the camera picture fitted by the band instead of the width stayed **green**, so the test was weak: it now reads three pixels of a wide picture, and the same mutation fails it (`[0,0,255]` against `[255,0,0]`). All green restored.
+- **`secret_property` "the server ended" (D491)**: cause not found. 64 runs (4 at once, 45 minutes) 0 failed; no event in win-pc's logs for the window. The harness now reports exit status and stderr; its test failed with stderr discarded and passes with it kept (`-- expose secret_property`: 27 passed, 1 ignored).
+- **Whole runs after the merge**: Mac mini (with the D492 fix, before the D491 harness test), clippy `-D warnings` clean; 342, 1252, 153, 21, 364, 7, 301, 6, 26, 34 passed, 0 failed. win-pc on the final tree, clippy `-D warnings` clean (exit 0); `-p phonedriver -p phonedriver-core -p phonedriver-android -p phonedriver-video -p phonedriver-ios`: 336, 1230, 149, 17, 364, 7, 297, 6, 26, 33 passed, 0 failed, `secret_property` among them. `cargo fmt --all --check` clean on the MacBook. No sensor was recounted live: the merge changed none of their code paths beyond the chaos interplay counted above.
+
 ## 2026-12-02: `guard3`, whole runs on `v4/guard2` after merging v0.2.0 (81c537b6)
 
 - Tree at 50df8473 (merge 2001bbb7, then the merge markers v0.2.0 left in `CHANGELOG.md` removed). win-pc `cargo test --locked --no-fail-fast -p phonedriver -p phonedriver-core -p phonedriver-android -p phonedriver-video`: 327, 1214, 149, 17, 355, 7, 26, 33 passed, 0 failed; clippy `--workspace --all-targets -- -D warnings` clean on the default and `+stable`. Mac mini `cargo test --locked --no-fail-fast -p phonedriver -p phonedriver-ios`: 333, 1237, 301, 6 passed, 0 failed; clippy clean. `cargo fmt --all --check` clean; packaging node tests 20 of 20.
@@ -7387,8 +7434,24 @@ Hosts below are named `winbox` (a Windows PC with Android emulators) and `minibo
 - Not proven: that the next run of the action on GitHub passes; nothing was pushed.
 
 - ci D510 merged as 93f59b18: the agent's mini whole run on the merged tree (1248 passed) and win-pc `compare` 12 + `replay::` 56 passed, clippy clean. The three CI pairs through Tesseract: 2 text changes each before, 0 after; a real one-character change still stops the replay.
+
+## 2026-12-02: sensors, second merge, v0.2.0 03cbc789 (hunt-ios round 8, D510), v5/sensors
+
+- v0.2.0 moved while the first merge was verified. Conflicts: `android/src/device.rs` (both new fields kept), `daemon/mod.rs` (v0.2.0's `ACTOR_METHODS`, with `camera`, `location`, `posture`, `listen` added), CHANGELOG, decisions, this file. One compile error without a textual conflict: the new host-command match named `Verb::Network` as it was before D488.
+- **Farm (D493)**: `farm::every_command_either_reaches...` red with the four sensor commands `not listed`; listed, `farm::` 22 passed and each command was answered by the host's daemon (`location`, `listen` and `posture` by its fake device, `camera clear` by its refusal of an emulator it did not boot). A real second host was not used.
+- **`posture open` offered `posture open` as its undo**: red then green `sensors::opening_a_posture_offers_nothing_to_undo`.
+- **Whole run on win-pc**, clippy `-D warnings` clean: 338, 1245, 149, 17, 364, 7, 299, 6, 26, 33 passed, 0 failed. **Mac mini not rerun on this merge**: 3.2 GB free, under the 4 GB floor for a build. No `target_os = "macos"` file differs from ff98c510, the tree of the earlier mini run.
+- Cleanup: `C:\pd-v2\sensors\target`, its scratch folders and the local `scratch-sensors/` deleted (this supersedes the earlier line that scratch stays under `scratch-sensors/`); no daemon of mine running; no emulator locked.
+
 - Whole runs on e3650730 (these fixes with v0.2.0 merged): win-pc 329, 1228, 149, 17, 357, 7, 26, 33 passed, 0 failed, clippy clean on the default toolchain and `+stable`; Mac mini (with `phonedriver-ios`) 335, 1251, 303, 6 passed, 0 failed, clippy clean; fmt clean; packaging node tests 20 of 20.
 - guard3 Honor X8 fixes merged: the merged tree equals v4/guard2 84d0e010 (win 329, 1228, 149, 17, 357, 7, 26, 33; mini 335, 1251, 303, 6; clippy clean on both, packaging 20 of 20). On the Honor X8 (Android 13), fixed build, 10 each: a tab under our testbed's heads-up refused naming System UI with nothing logged by the app; an uncovered button tapped and logged; our Flutter testbed opened mid-search refused by name; our testbed crashed mid-search refused naming the launcher. Not done: screen off mid-search (it would lock the phone).
+
+## 2026-12-02: `guard3`, D568 and D569
+
+- D569: red `aimed::a_search_whose_screen_turns_off...` (`left: 2 right: 1` drags), green after `absorb`'s `Signal::Power` sets `power_heard`. D568: red two `aimed::a_target_that_is_not_found...` (bare message), green. Mac mini `cargo test -p phonedriver --test all -- aimed::` 27 passed; `-p phonedriver-core` 357 and 7 passed.
+- Emulator-5570 (testbed APK 78402ab8, equal on the guest): screen off mid-search 10/10 `the screen turned off; nothing more was sent`, 0 DOWN after the power key, next tap ok 10/10 (guest load 4.8 at start, 12.3 at end). `tap "Nothing here" --no-settle` under the testbed's heads-up 10/10 names the banner, 0 taps logged; bare message with no card (load 7.7 to 14.7). Daemon stopped, jar and owner file removed, lock released.
+- Not run on the Honor X8: asleep and locked when reached (read only), and screen-off would lock it.
+
 - replay-late merged (ccdcafa3) and D560's doc corrections cherry-picked (4c148f28, cd29d2fe): win-pc `guard:: replay::` 150 passed, clippy clean; the agent ran the two D531 tests 50 of 50 under a looping build on the mini, and reproduced GitHub's failure with a 150 ms read delay on the old trigger.
 
 ## 2026-12-02: 8-back screen memory (#21, D546 to D548) and mined reflexes (#19, D549), v5/tokens
@@ -7409,6 +7472,770 @@ Hosts below are named `winbox` (a Windows PC with Android emulators) and `minibo
   - `two_lanes_of_one_phone_take_their_own_taps_at_the_same_time`, now with a screenshot on the newer lane a after launching on it: D561 4 of 4 on emulator-5554, D515 jar (without that screenshot) 2 of 2. Its three failures earlier today were on emulator-5570 in one sitting, which stopped answering `adb shell` under load shortly after (restarted with `pdv2 emu restart`; its logcat in `C:/pd-v2/emu-crash/`).
   - D560 live on Android (emulator-5554, MCP client with elicitation, testbed `checkout` tab, the app's `order` events): Allow after Settings or the home screen came to the front, 4 of 4 refused naming the app, 0 orders logged; Allow with the app left alone, 2 of 2, 1 order each.
   - **Whole run (win-pc, this branch with v0.2.0 merged at c8ab4590):** 330 + 1225 + 149 + 17 + 356 + 7 + 26 + 33 passed, 0 failed; `cargo clippy --locked --workspace --all-targets -- -D warnings` clean; `cargo fmt --all --check` clean.
+- tokens merged (eb2ce74d): `farm-test.sh a15` on that tree: win 335, 1228, 149, 17, 363, 7, 26, 33; mini 341, 1251, 303, 6; clippy clean; packaging 20 of 20; no markers. hunt-android D561 merged after (db571344): its win-pc whole run on the branch (330, 1225, 149, 17, 356, 7, 26, 33) and clippy were clean; Java agent and Android tests only. ABAB at 4 busy loops: pre-D515 16 of 20, D515 5 of 30, D561 20 of 20.
+
+## 2026-12-02: `personas`, test personas (#23) and the tap heatmap (#60) on `v5/personas` (D536, D537, D540, D541)
+
+- **Built**: `replay <file> --persona a,b` (five fixed personas, eleven blanks, the matrix loop with one more axis) and `heatmap [traces] -o map.png` (reads the daemon's traces; an `act` line now keeps `changed`). A `register` screen in both testbeds and a `nochange` screen in the iOS one. CLI only; the MCP tool list is unchanged.
+- **Red then green**: `daemon::a_trace_keeps_that_a_tap_changed_nothing` (mini, with the trace block removed it read `Null`); `replay::a_persona_replay_types_each_personas_values_into_the_device` (win-pc, `name.steps needs 1 variable nobody gave: name`). The unit tests of `core::personas`, `video::heat`, `heatmap` and the persona parts of `matrix` were written with the code, with no separate red run.
+- **Broken by a merge and found live**: after merging v0.2.0 93f59b18 every persona run was refused (`wf/register.steps needs 4 variables nobody gave: bio, birthday, email, name`) while the whole test run passed that point: D534's check read the file with `--var` alone, and nothing ran `replay --persona` end to end. Fixed in 76d7cbc2 with the integration test above; a persona run that passes also leaves no empty folder now.
+- **#23, Android emulator on win-pc, final tree (69634197), the testbed's `PUTB` log against the table in `personas.rs`**: `replay wf/register.steps --persona edge-unicode,rtl-arabic,long-names,leap-day,invalid-email` answered `5 personas = 5 runs · 5 passed, 0 failed`; 5 of 5 personas arrived exactly (name, email, birthday, bio), 5 register events, `invalid-email` logged `valid=False`; 51 s, guest load 3.4 to 12.9. The same on the tree of 76d7cbc2: 5 of 5, 137 s, load 1.2 to 11.4.
+- **#23, iOS Simulator (iPhone 17, iOS 26.5), tree of 76d7cbc2**: 5 passed, 5 of 5 exact in the app's log, 5 register events, 43 s, mini load 52 to 232 (the Simulator had just booted), so counts only.
+- **#60, Android, final tree**: five runs (sessions `run1` to `run5`, each a restart, a screenshot, `tap Works`, `tap Dead`): `heatmap wf/heat5.png · 10 taps on 1 screen in 5 runs · 1 dead, 0 rage-taps` and `dead zone "Dead" at 206,142 · 5 taps in 5 runs, none changed anything`; a sixth with `tap Dead --count 3`: `13 taps on 1 screen in 6 runs · 0 dead, 1 rage-tap`, `rage-tap "Dead" at 206,142 · 8 taps in 6 runs`. App log: `dead` 8, `works` 5. I looked at the PNGs: an orange disc with 5 (then red with 8) on `Dead`, blue with 5 on `Works`, over the faded screen. Guest load 9.7 at the end.
+- **#60, iOS Simulator, the tree before the merges**: the same lines at 201,130 (10 taps, 1 dead; 13 taps, 1 rage-tap, 8 taps), app log `dead` 8, `works` 5; both PNGs looked at. Not repeated on the final tree.
+- **First Android attempt**: 0 dead zones from 5 dead taps, because a trace line did not say a tap changed nothing (the words `no change` are the client's). That is D540's field.
+- **Secrets** (win-pc, b8cc15a6): `PROPTEST_CASES=3000 --test all secret_property::a_secret_reaches` passed (456 s), `--lib secrets` 6 passed, B1 and B13 failed as they should.
+- **Whole runs**: win-pc, final tree 69634197, `-p phonedriver -p phonedriver-core -p phonedriver-android -p phonedriver-video`: 342, 1230, 149, 17, 367, 7, 29 and 33 passed, 0 failed (1, 69 and 30 ignored); clippy `--workspace --all-targets -- -D warnings` clean; `cargo fmt --all --check` clean. Mac mini, tree of 76d7cbc2, in the build lock, `-p phonedriver -p phonedriver-ios`: 341, 1250, 303 and 6 passed, 0 failed (1, 80 and 33 ignored); clippy clean. Not repeated on the mini after the last merge (D546 to D549, D561). One earlier win run, on b8cc15a6, had one failure, `replay::a_replayed_tap_that_landed_late_is_not_tapped_again` (9 of 10 alone, 56 of 56 in its module); v0.2.0's `replay-late` merge replaced its timing trigger, and the final run passed it.
+- **Disk**: win-pc's C: reached 0 GB free during a build; I removed only my own merged tree `C:\pd-v2\workflows`. The mini fell to 1 GB free with my Simulator booted and my target present.
+- **Left as found**: the Simulator `pd-v2-personas` deleted (twice created, twice deleted), `~/pd-v2/personas/target`, `.home` and the testbed's build removed (34 MB of source; mini 4 GB free after); win-pc target removed (34 MB left, C: 23 GB free), emulators unlocked, my daemons stopped by path, agent jar and owner file removed from the guests I last held. The testbed installed on emulator-5558, 5562 and 5570 is this branch's build (it has the `register` tab).
+- personas merged: the merged tree equals v5/personas 2c79a4eb; win-pc whole run on 69634197, which already held tokens and D561 (342, 1230, 149, 17, 367, 7, 29, 33; clippy clean); mini on 76d7cbc2 (341, 1250, 303, 6). Live: 5 personas typed exactly on Android and the Simulator (5 register events each); heatmap of 5 runs found the planted dead button, the 6th a rage-tap, matching the testbed logs. A persona break after the D534 merge was caught live and fixed test-first.
+
+- **deepsight, storage recount and whole run** (2026-12-02): after the fixes, `storage` on emulator-5566 showed exactly the preference, row and file lines in 10 of 10 rounds with the app's log showing all three writes each round, the token `•••(58)` and a `--secret` note `•••`, neither in any output. Whole run on win-pc on `v5/deepsight` with `v0.2.0` db571344 merged: `cargo test --locked --no-fail-fast -p phonedriver -p phonedriver-core -p phonedriver-android -p phonedriver-video` 340 (+1 ignored), 1245 with 1 failed (`farm::every_command_...`, the four new verbs were not in its list; fixed, then `--test all farm::` 22 passed), 161, 17 (+30 ignored), 383, 7, 26, 33; `--test all secret_property::` 4 passed (+1 ignored); `cargo clippy --locked --workspace --all-targets -- -D warnings` clean; the testbed's `assembleDebug` builds; `cargo fmt --all --check` clean. No Mac mini run: no `crates/ios`, runner or macOS-only code changed.
+
+- Whole run on win-pc at 5c377764 (D568 and D569 with v0.2.0 merged): 336, 1232, 149, 17, 364, 7, 26, 33 passed, 0 failed. Clippy found an elidable lifetime in `taken::over`; fixed in the next commit, then clippy `--workspace --all-targets -- -D warnings` clean on the default toolchain and `+stable`. fmt clean, packaging node tests 20 of 20. No Mac mini whole run: no iOS code changed.
+- deepsight merged (88285443; core/src/lib.rs had one module line on each side). `farm-test.sh a16`: win 346, 1248, 161, 17, 386, 7, 29, 33; mini 352, 1271, 303, 6; clippy clean; packaging 20 of 20; no markers.
+- guard3 D568/D569 merged after (227838a2): its win-pc whole run on the branch was green (336, 1232, 149, 17, 364, 7, 26, 33); on the merged tree win-pc `aimed:: guard:: farm::` 143 passed, core 386 passed, clippy clean.
+
+## 2026-12-02: sensors, third merge, v0.2.0 193b1939 (personas, deepsight, guard3 D568/D569, the webview-hang fix), v5/sensors
+
+- Conflicts in nine files; every verb, error kind and farm route of both sides kept. `network` stays the one with a profile (D488), which also serves the read-only view. `cargo check --workspace --all-targets` clean at the first try.
+- **Whole run on win-pc**, clippy `-D warnings` clean: 355, 1272, 161, 17, 395, 7, 299, 6, 29, 33 passed, 0 failed.
+- **Whole run on the Mac mini** (`-p phonedriver -p phonedriver-ios`, under `mini-build.lock`): 361, 1295, 303, 6 passed, 0 failed; clippy `-D warnings` on the workspace clean. The mini target and the lock were removed after.
+- No sensor was recounted live.
+
+## 2026-12-02: `sight2`: source lines for Android views (#33), audit fix lines (#40), `bug` (#47)
+
+**Changed.** `phonedriver-android::native` and `layouts` (D495): a view's layout file and line, read from the APK on the host. `core::sight` places exact entries by id or text and moves a line to its tag's first line (D498). `core::fix` and `snapshot --audit --source` (D500, D501). `phonedriver bug` (D502, D503), with ` · crashed:` on a replayed step (D499). Testbed tab `tab/layout` (`res/layout/sight_views.xml`).
+
+**Compose is not built (D497).** Built over JDWP, run, and taken out. The main thread was held for a median of 338, 418, 426, 475 and 549 ms in five series of 20 reads (1,043 ms at most). With `VirtualMachine.Dispose` and an 8 s limit added, two of two series on a freshly started app ran 40 reads and failed in the third 20, one waiting on JDWP command 10/1, and the app then answered no debugger handshake until restarted. All nodes resolved to the enclosing `Column(` line. The code is on the local branch `v5/sight2-compose-jdwp`. Before that: `getSourceInfo()` null on 498 of 498 slot-table groups.
+
+**Gates.**
+- #33: Views met, Compose not met. On `tab/layout` (API 37, testbed sha256 `0faf78e0…` before and after, guest load 0.12 to 0.90): `snapshot --source` placed 21 of 28 elements; a script read each file at the line (the tag there declares the element's id or text) and ran `where @eN` for each: `21 right, 0 wrong, 7 with no line`. The 7: the testbed's 6 tab-bar lines, made in code, and `text "Plain label"`, a layout view with no id, left out because the testbed carries Compose.
+- #40: 3 of 5 seeded issues (`sv_share` unnamed, `sv_note` unnamed field, `sv_tiny` 24dp). The two Compose ones get no fix: not met. All 10 findings of the screen got a fix line; applied by a script to a scratch copy of the testbed and rebuilt (sha256 `74252109…`), the audit read `no unnamed controls or small tap targets` (original: `10 findings`), guest load 0.76 to 3.46; the original build was installed again.
+- #47: met on the emulator. `launch --restart`, `open …/tab/feedback`, a `type --secret`, `tap Send` (planted crash); `bug -o bugdir` wrote `README.md`, `steps.steps` (4 steps), `screen.png`; `replay bugdir/steps.steps` 5 times: the crash buffer's planted line went 1 to 6 and each reply said `crashed:`, 5 of 5 (guest load 0.90 to 6.73). The secret: 0 hits in the folder's three files, in `bug --md` and in the daemon home. The field is not a password field, so the replay set `PHONEDRIVER_REPLAY_SECRET_ANY_FIELD=1` (D105). `bug` on `tab/layout` held the source lines.
+
+**Found live and fixed.** The report's screen began `device android:emulator-5558`: the id (a serial on a phone) was written. Test `replay::what_bug_writes_names_no_device_id` red (`assert!(!md.contains("SERIALq7w3x9"))`), then green with the screen and requests passed through `why::shared`. A fix line for a field both unnamed and small named only the name (9 of 10 gone): D501.
+
+**Tests.** Red then green on record: the two `--test all sight::` Android tests, `core::sight` id-in-two-layouts, `what_bug_writes_names_no_device_id`. The `layouts` parser, `core::fix` and first `bug` red runs are in the follow-up below.
+
+**Whole run.** On the tree merged with v0.2.0 03cbc789. win-pc: `cargo test --locked --no-fail-fast -p phonedriver -p phonedriver-core -p phonedriver-android -p phonedriver-video`: `passed 2069 failed 0 ignored 98` in 13 suites; `cargo clippy --locked --workspace --all-targets -- -D warnings` clean. Mac mini: the same clippy clean; no whole run there (no iOS or macOS-only code changed). `cargo fmt --all --check` clean. An earlier whole run before that merge had one failure, a wrong assertion in a new `native` test, fixed. The first live counts above were taken before the merge.
+
+### Follow-up for the merge (the orchestrator's three items)
+
+**Failing first, on win-pc (a line reverted in the copy there, red, restored, green).** `layouts` parser (line set to 0, a string reference read as none, a dimension read as another value, the `not an APK:` words dropped): 4 failed (`layouts.rs:371,356,342,381`), then 4 ok. `core::fix` (the exact-line guard removed, a fallback to the first match, no size added to `wrap_content`, the unnamed fix never combined): 4 failed (`fix.rs:234,244,269,283`), then 4 ok. `bug` (`default_dir` without `bug-`, the `no ` filter removed): 2 failed (`bug.rs:65,102`), then 2 ok. `replay::bug_writes_the_report_the_steps_and_the_screen_and_no_secret` with `name_secrets` removed from the verb: failed at `replay.rs:2048`, then ok.
+
+**`bug` on the iOS Simulator, first sitting: not good enough.** The testbed got a feedback screen (a password field; Send crashes the app). The tap answered `new screen` with SpringBoard, and `bug` 8 s later named no crash: the report's capture time was the tap, its file was written 24 s later.
+
+**Fix (D504).** Test first: `aimed_ios::why_waits_for_the_crash_report_a_simulator_writes_after_the_reply` and `why_gives_up_..._after_the_home_button` red on the old code (`crashed` null; waited 0 s), green with the fix (28 passed in `aimed_ios::` and `why::`). Also `bug`'s requests section said only Android requests are seen: `bug::tests::the_report_holds_...` red, then it prints the daemon's own line. The iOS `source: none` line now names Android layout views.
+
+**Second find (D505, in v0.2.0 before this branch).** The mini held 25 testbed reports (`25 of max 25`); five replay crashes got none, and macOS wrote to the last old file again, so the crash lines named it. `crash::tests::an_older_report_that_macos_writes_to_again_is_not_a_new_crash` red (`Some("... in old()")`), then 4 ok. macOS went on refusing (`Log limit exceeded`) after two of this sitting's own reports were moved aside, so the proof ran on a build of the testbed under `PRODUCT_NAME=Sight2Probe`, same bundle id, on this branch's Simulator.
+
+**Proof, iOS 26.5 Simulator `pd-v2-sight2`.** Crash behind Send after a `--secret` password, `bug -o bugdir` (28 s, waiting for the report), then 5 times: `daemon stop`, `replay steps.steps` with `PHONEDRIVER_SECRET_1` set, `bug`. 5 of 5: exit 0, `replayed 4 steps`, one more `feedback_send` in the testbed's log, a new macOS report (capture times 08:40:59, 08:41:18, 08:41:27, 08:41:36, 08:41:44) with `EXC_BREAKPOINT (SIGTRAP) in closure #1 in closure #1 in FeedbackScreen.body.getter`, and that line once in the new `bug` report, the same as the first. The typed secret is in 0 of 2027 files searched (the bug folders, the `--md` report, the replay output, the daemon's home with its log and traces, the testbed's log); the Simulator's id is in 0 of the three files `bug` wrote. `screen.png` looked at: the home screen after the crash. The Simulator was deleted afterwards.
+
+**Whole runs on 13bc7f57** (merged with v0.2.0 88285443). Mac mini: `cargo test --locked --no-fail-fast -p phonedriver -p phonedriver-core -p phonedriver-android -p phonedriver-video -p phonedriver-ios`: `2598 passed 0 failed 144 ignored` in 16 suites; clippy `--workspace --all-targets -D warnings` exit 0; fmt exit 0. win-pc, same tests: `2556 passed 0 failed 104 ignored` in 16 suites; clippy exit 0. The run before it on the mini found what the merge broke here: `bug` missing from the farm's command table, and a second `SPRINGBOARD` constant.
+
+- bench/experiments/webview-hang.sh no longer runs `taskkill /IM phonedriver.exe` (it would end every agent's processes); it stops processes by its own binaries' paths (193b1939).
+- sight2 merged (466c978a): its whole runs on 13bc7f57 (88285443 merged) were green on both machines (mini 2598 passed, win 2556 passed, clippy clean); on the merged tree win-pc `aimed:: guard:: farm:: bug:: why::` 160 passed, core 394 passed, clippy clean. The mini's 23 Testbed crash reports were deleted: macOS stops writing a crash report for an app past its limit, and crash naming then failed for every agent there.
+- settle (#1, #3) not merged: gates not met (API 37 p50 -20 % against -30 %, API 26 +10 %, looping animation still reaches 5 s, agent CPU 4 to 7 times higher under a scroll); D430 records it, the branch stays local.
+- core::contrast (D587) cherry-picked from v5/layout early so diff-builds can share it: win-pc core 398, video 7, 29, 33 passed, clippy clean; the agent's red run emptied measure/passes_aa/readable_grey and 3 of 4 tests failed.
+
+
+## 2026-12-02: `hunt-ios` round 9 (D563 to D567)
+
+- **Round 8's three listed limits, test first** (546c8075): `env` refuses a locale the runtime lacks (`zz`, `xx-YY`, `de-YY`; five real ones pinned and put back, D563); no refusal offers a value a Simulator refuses (D564); 3 cycles of `launch --net` and `daemon stop` and a `release` leave 0 `log stream` (D565). Live on `pd-v3-demo`, state as before.
+- **The flaky `replay::a_replayed_tap_that_landed_late_is_not_tapped_again`** (macos-latest on bcb47ce9): the fake changed its screen when tree reads paused 120 ms. It now changes it before the first no-settle snapshot after the silent tap, through a socket in front of the daemon's. With each tree read delayed 150 ms the old test failed with CI's reply and the new one passed; the two late-tap tests 50 of 50 on the mini while clippy rebuilt beside them (26 builds); `replay::` 56 of 56 on the mini and win-pc.
+- **Typing while another app comes up** (D566): found on the Simulator, 2 of 2: a 300-character testbed field being replaced, Contacts launched at 2.5 s, Contacts' first name erased, the text in it, reply `verified`. After: at 2.5 s Contacts untouched; at 0.2 to 0.7 s some or all keys still reach it (the Simulator names the old app for a moment) and every reply says `NOT verified` and names Contacts; a `--secret` text appears in neither the reply nor `daemon.log`. The first version of the guard refused `type --into Search` on the Home Screen (Spotlight) and was fixed. The select-all of a long erase was dropped after an app restart (replace kept 59 of 60, 5 of 6); sent once more: 18 of 18.
+- Focused runs on the mini: core 356, 7 and 6; ios 307; `phonedriver --lib` 334; `--test all -- aimed daemon:: secret_property:: set:: guard:: replay:: teach:: wait::` 565 passed; clippy on the workspace clean.
+- **batch and `then` under the approval guard with the app changed, live over MCP** (`pd-v3-demo`, 20 runs): no payment on another app, another tab or a decline, one on `Allow` and on away-and-back, the step before it tapped once in all. Found in the replies, 2 of 2 each: after `Allow` the steps were renumbered from the held one, and a decline said `nothing was tapped` after a tap (D567). After: `ok 3 steps`, `step 2 of 3 failed`, and `Already done before it`, live 2 of 2 each. An older test asserted `nothing was tapped` for a saved run that had tapped once; it now asserts the new words.
+- `--test all -- guard:: expose` 113 passed, `guard_property::` 16, `phonedriver --lib` 334, clippy clean; guard breaks B2b and B6 caught, six stale breaks rewritten.
+- **Whole run on the final tree (614c5d50, v0.2.0 ba33e065 merged), 2026-12-02**: Mac mini, in the build lock, `cargo test --locked --no-fail-fast -p phonedriver -p phonedriver-ios`: 352, 1286, 307 and 6 passed, 0 failed (1, 80 and 33 ignored); clippy `--workspace --all-targets -- -D warnings` clean. win-pc `-p phonedriver -p phonedriver-core -p phonedriver-android -p phonedriver-video`: 346, 1263, 161, 17, 387, 7, 29, 33 passed, 0 failed (1, 69 and 30 ignored); clippy clean on the default and `+stable`. `cargo fmt --all --check` clean, packaging 20 of 20, no merge markers.
+- **Not exercised**: `location` and walks (v5/sensors not merged into v0.2.0); an iPhone; D517's agent re-check is Android only.
+- **Left as found (`pd-v3-demo`)**: language, region, clock, theme, text size and status bar as at the start; apps terminated, daemon stopped, no log stream, runner or load loop left; Contacts holds no test contact; the testbed installed there is this branch's build.
+- sight2 (466c978a) merged after that run. The published `CHANGELOG.md` listed ten Unreleased entries twice since d9f987b9; removed, with `cli::the_changelog_lists_no_entry_twice` (failed before). **Whole run on 39b1c9b8**: Mac mini 355, 1293, 308, 6 passed, 0 failed; win-pc 349, 1270, 167, 17, 395, 7, 29, 33 passed, 0 failed; clippy clean on both and on `+stable`; fmt, packaging 20 of 20, no markers. `target` on the mini cleaned (8.9 GB free).
+- hunt-ios round 9 merged (D563 to D567): its whole runs on 39b1c9b8 were green on both machines (mini 355, 1293, 308, 6; win 349, 1270, 167, 17, 395, 7, 29, 33; clippy clean on default and stable); v0.2.0 had moved only by D430 (docs) and the contrast module. Packaging 20 of 20, no markers, no duplicate CHANGELOG entry.
+
+
+## 2026-12-02: sensors, fourth merge, v0.2.0 5ce92941 (sight2), v5/sensors
+
+- v0.2.0 took sight2 while the third merge was verified. Conflicts: `cli/src/lib.rs`, `Root.swift`, CHANGELOG, this file; both sides kept.
+- **Whole run on win-pc**, clippy `-D warnings` clean: 358, 1278, 167, 17, 403, 7, 300, 6, 29, 33 passed, 0 failed.
+- **Whole run on the Mac mini** (`-p phonedriver -p phonedriver-ios`, under `mini-build.lock`): 364, 1301, 304, 6 passed, 0 failed; clippy `-D warnings` on the workspace clean. The mini target and the lock were removed after.
+- No sensor was recounted live. `C:\pd-v2\sensors\target` deleted after.
+
+
+- 2026-12-02: sensors merged (a2364441, D480 to D494: camera show, location and walks, network, posture, listen). Conflicts in CHANGELOG and progress only; 11 shared code files auto-merged, so the whole suite ran on the merged tree: win-pc 358, 1290, 167, 17, 408, 7, 29, 33 passed, mini 364, 1313, 308, 6 passed, 0 failed, clippy clean on both, fmt clean, packaging 20 of 20. An older duplicate changelog entry ("A missed target is answered…") removed.
+
+## deepsight2: failing-first runs for four fixes made in the live sittings (v5/deepsight2, 2026-12-02)
+
+The fixes for these four were written with their tests and no failing run was seen. On win-pc each fixed line was reverted, its test run, and the line restored (`cargo test --locked -p phonedriver-core --lib -- <test>`):
+
+- row cells masked (`shown_row` returning the row as it is): `a_row_cell_that_looks_like_a_secret_is_masked_by_its_shape` FAILED, the line holding `eyJhbGci...|sk-live1234`; restored, 1 passed.
+- rewritten file named (the `modified` arm removed): `a_file_rewritten_at_the_same_size_is_named` FAILED, `left: []`; restored, 1 passed.
+- one line a table (the count and each row pushed as lines of their own): `the_diff_names_each_changed_entry_row_and_file_and_masks_secrets` FAILED, `"row orders.db/orders: 1 -> 2 rows", "row orders.db/orders: added 2|tea|2"`; restored, 1 passed.
+- `drain` times a lock within its window (`within` replaced by the lock as read): `a_lock_held_before_the_window_counts_only_the_window_and_one_taken_inside_is_cut_at_it` FAILED, `left: Some(19000)`, `right: Some(9000)`; restored, 1 passed.
+
+## deepsight2: routes and storage on the iOS Simulator (2026-12-02, D595 to D603)
+
+Changed: `crates/ios/src/simsight.rs` (Info.plist routes, data folder storage), `crates/ios/src/crash.rs` (this Simulator only, by `captureTime`), the fuzzer waits for a late report and skips an address the device cannot send, the testbed has a storage screen and a planted crash behind `putb://<number>`.
+
+Mac mini, iOS 26.5, a Simulator made for this and deleted after:
+
+- `routes`: `link putb://*  dev.phonedriver.testbed`. `open putb://tab/<text,list,taps,gestures,storage>` landed 5 of 5 by the testbed's log.
+- `storage`, 10 rounds of `Write pref`, `Write row`, `Write file`: 10 of 10 named exactly those three (value, row count and file name checked against the testbed's log) beside the testbed's own `putb.log`. 5 quiet rounds named nothing else.
+- Token and secret: `authToken: added •••(58)`, `note: added •••`; the app's preferences held both on disk; raw token 0 and secret 0 in the output and the daemon's home files.
+- `routes --fuzz`, 10 runs: the planted crash reported 10 of 10 as `EXC_BREAKPOINT (SIGTRAP) in SceneDelegate.open(_:)`, no other crash line, 17 inputs and 1 unsent, 50 to 52 s a run. The first run after a fresh build waited for its report and took 73 s.
+
+Found while proving it, and fixed: a Simulator's crash went unnamed (the report was written 23.9 s after the crash; with the testbed past macOS's 25 reports, `Log limit exceeded`, none was written at all, so these runs used the testbed built as `PRODUCT_NAME=DsBed`); reports of another Simulator's testbed lay in the same folder and `crash_of` matched the bundle id alone.
+
+Failing first (win-pc): the two `crash_of` tests and the two late-report fuzz tests failed before the change (`one wait of 35 s for the run, not one a crash: 95s`), 5 of 5 `crash::` and 7 of 7 `routes::` pass after; clippy `-D warnings` clean.
+
+## deepsight2: v0.2.0 (bbb78617) merged, whole runs (2026-12-02)
+
+v0.2.0 had gained D504 and D505 for the same late reports. `crash.rs` keeps the capture time and the Simulator's udid; D505's test of a re-touched report holds against it, and D504's wait in `why` is unchanged. The Simulator counts above were taken before this merge.
+
+Whole runs on `d6226a96`: win-pc 2629 passed, 0 failed, 104 ignored; Mac mini (with `phonedriver-ios`) 2672 passed, 0 failed, 144 ignored; clippy `-D warnings` clean on both; `cargo fmt --all --check` clean.
+
+Not done: `perf` and `drain` on an iPhone, and their counts on the Honor X8. Neither phone was reachable: `adb devices` on the MacBook listed nothing, and the test iPhone was paired over the local network only, where `phonedriver --device` says it is not connected.
+- 2026-12-02: deepsight2 merged (D595 to D603): `routes` (5 of 5 tabs opened, `--fuzz` named a planted crash 10 of 10) and `storage` (10 of 10 exact writes, 5 of 5 clean) on the iOS Simulator; Simulator crash reports matched by udid and dated by captureTime (D505 test still green). The merged tree equals the branch tree; its whole runs on d6226a96: win-pc 2629 passed, mini 2672 passed, 0 failed, clippy clean. NOT done: `perf` and `drain` on an iPhone and the Honor X8 counts, because neither phone was connected.
+
+## 2026-12-02: iOS list rows (D570), list row counts (D571), `launch --jump` (#20, D572), v5/tokens2
+
+- **D570 changed** (`crates/ios/src/device.rs`): `AutomationEnabled` in the Simulator's `com.apple.Accessibility` is written false after a runner starts beside simio's reads and true when the reads go to the runner. Cause: XCTest writes it true as it attaches, and the translator's tree then has no `CollectionView`.
+- **Proof, iOS Simulator** (iPhone 17, iOS 26.5, testbed List tab): build before, 9 of 23 labelled lines kept role and ref across the tap that starts the runner; build after, 24 of 24, and 24 of 24 again after typing on another tab; `Row 2` tapped by its first ref was logged by the testbed as row 2; the tap's reply 517 characters before, 209 after. Settings' root (14 of 14) and General (11 of 11) kept role and ref in both builds: Settings did not show the fault. Settings General read by the runner: 13 lines, `About` once (22 lines with the value left false, which is why it follows the reader). `tap "Vafofe"` with the runner up scrolled and tapped 3 of 3, logged as row 30. Units: 305 passed in `phonedriver-ios` on the mini at that point.
+- **D571 changed** (`core/diff.rs`, `core/render.rs`): the list size a line prints is a compared field. Red on win-pc: 2 failed (`""` against `~ @e1 list 12 rows → 13 rows`; `is back, unchanged` against `except:`); green, 30 `diff::` tests on win-pc and the mini. No live row-count line was captured on a device.
+- **D572 changed**: agent ops `shortcuts` and `start_shortcut`, `Device::shortcuts`/`start_shortcut`, daemon method `jumps`, `daemon/actor/jumps.rs`, `launch --jump`.
+- **D572 red then green** on win-pc (`--test all daemon::jumps::`): the first tests 5 of 5 failed before the code; then from the live gate 3 failed (the app not opened before the start, a `Wi\u{2011}Fi` name not matched by `wi-fi`), 1 failed (a cold app not yet in front), and 1 failed on a shortcut into another app: old code `… but Calculator is not in front after 6 s (com.android.settings is): it is still starting, or it quit at start`, new `launched Calculator at "New timer", and com.android.settings is in front`. Green 9 of 9, `daemon::a_launch` 18 passed.
+- **D572 live, Android emulator** (API 37): jump against menu path, calls and reply characters. Clock `New alarm` from the Timers tab 1 and 669 against 3 and 1,483; Phone `New contact` 1 and 678 against 3 and 1,568; Settings `wi-fi` 1 and 686 against 3 and 1,869. Each pair ends on the same screen (`Select time`, `Create contact` with the same refs, `Internet`); screenshots of the three jumps read. `launch Phone --jump "Nothing"`: `error: Phone has no shortcut "Nothing". It lists: New contact`. Editors and dialogs left with back, nothing saved. Guest load 0.29 at the start and 9.83 at the end: counts, no timings. Calendar `New event` showed the month view on a guest without an account and is not counted.
+- **D572 on iOS** (the Simulator above): `launch Settings` prints no `jumps:` line; `--jump wi-fi` answers the refusal that says only Android offers shortcuts.
+- **Whole run on win-pc** (v0.2.0 bbb78617 merged, dba51849, the five crates cleaned first): `cargo test --locked --no-fail-fast -p phonedriver -p phonedriver-core -p phonedriver-android -p phonedriver-video`: 358, 1299, 167, 17, 410, 7, 29, 33 passed, 0 failed; `cargo clippy --locked --workspace --all-targets -- -D warnings` clean on the default toolchain and `+stable` 1.100.1.
+- **Whole run on the Mac mini** (same tree, under `mini-build.lock`): `-p phonedriver -p phonedriver-core -p phonedriver-ios`: 364, 1322, 410, 7, 310, 6 passed, 0 failed; clippy `-D warnings` on the workspace clean.
+- `cargo fmt --all --check` clean; packaging node tests 24 of 24.
+- **verify-secrets**: break B1 applied by hand on win-pc failed the property (`step 0 (shell): the reply holds the secret`); restored, it passed, `--lib secrets` 6 passed.
+- **Left as found**: emulator-5562 on its home screen, daemon stopped, agent jar removed, lock released. Mini: my Simulator `pd-v2-tokens` deleted, my target and `.home` removed.
+
+## 2026-12-02: a killed daemon no longer leaves `AutomationEnabled` on (D573), v5/tokens3
+
+- **Changed** (`crates/ios/src/device.rs`): connecting a Simulator writes `AutomationEnabled` false beside the start of simio and the frame stream.
+- **Red then green**, Mac mini, iPhone 17 Simulator (iOS 26.5) created for this: `e2e_ios::rows_keep_their_role_and_ref_after_a_daemon_was_killed_while_its_runner_read` (`PHONEDRIVER_TEST_DEVICE=sim:<udid> cargo test --locked -p phonedriver --test all -- --ignored --test-threads=1 e2e_ios::rows_keep_their_role_and_ref`). Before the change: `the rows are not listed as a list's: [("@e1", "text", "Row 0"), …` all 14 rows as `text`. After: passed in 3 runs, and once more after the test shared its helper with the older one; the testbed logged row 1 for the tap on its ref.
+- **A stale test fixed**: `e2e_ios::a_daemon_killed_alone_leaves_its_runner_to_the_next_and_its_process_group_ends_it` failed on 4cc68fad too (`left: 0 right: 1` runners after the first snapshot): since D156 a Simulator's snapshot starts no runner. Its daemons now ask for the runner (`PHONEDRIVER_SIM_RUNNER=1`); it passed on this tree. The other `e2e_ios` tests were not run.
+- `cargo test --locked -p phonedriver-ios` on the mini: 316 and 6 passed, 0 failed (33 ignored). Clippy `-D warnings`: mini `-p phonedriver -p phonedriver-ios --all-targets` clean; win-pc `--workspace --all-targets` clean on the default toolchain and `+stable` (before the test helper, which is compiled only on unix). `cargo fmt --all --check` clean. No whole run.
+- **Left as found**: Simulator `pd-v2-tokens` deleted, my build folders on both machines removed, no emulator used.
+
+- 2026-12-02: tokens2 merged (4cc68fad, D570 to D572): iOS list rows keep role and ref across a tap (testbed 24 of 24, was 9 of 23), a diff reports a list's row count, `launch --jump` opens an Android app shortcut in 1 call (Clock, Phone, Settings: 3 calls to 1). Whole suite on the merged tree: win-pc 358, 1302, 166, 17, 413, 7, 29, 33 passed, mini 364, 1325, 316, 6 passed, 0 failed, clippy clean on both, packaging 20 of 20.
+
+## 2026-12-02 v5/ci: `assert` (#38), `replay --heal` (#46b), `bisect` (#53)
+
+- **assert, Android API 37 emulator on win-pc, native testbed.** A saved run of 10 steps (launch; `assert value`, `pixels`, `audit`; tap Wait; `assert text`, `no-text`; tap Reveal; `assert text`, `screen`) holds 7 assertions of 6 kinds. 10 of 10 replays, build after merging `v0.2.0` (guest load 3.7). Under four busy loops on the guest: a binary from before the merge 10 of 10 (load 12 to 13); the merged one 1 of 10, nine `timed out after 2000 ms waiting for the first video frame` on the replay's first screenshot (load 4 to 11); not changed here (device layer). The first design of the run failed 3 of 10: its pixel baseline crossed the scrolling tab strip, and one replay's tap on the strip after scrolling it back did not switch tabs.
+- **Broken variants** (each `replay --from` the broken step, exit 6): text gone (`"Loading" is not on the screen; it shows ...`, waited 5.1 s), no-text shown (`@e42 text "Revealed"`), value (`"Dark theme" shows "on", not "off"`), pixels (`1 region, 0.3% ... 368,103 (40x24)`), audit (5 findings, `no name a screen reader can say`), screen (`no label on the screen is that text; it shows ...`). In the sweep on the merged build the pixels variant passed step 3 once (guest load 10); alone, 3 s after the toggle, it failed at 368,103.
+- **net, live** (testbed Net tab, its server's log agrees): `assert net seen /api/orders` → `a request was seen: GET /api/orders 200`; `net clean` holds, then after `Save address` fails `1 request failed since the last action: POST /api/address 422`, after `Refresh feed` `GET /api/feed 500`, exit 6; `--json` gives `{"ok":false,"assertions":[{kind, expected, actual, waited_ms, step, error}]}`. `--timeout` on `assert` panicked (clap: declared unused for the verb); fixed with a test.
+- **assert, iOS Simulator** (iPhone 17, iOS 26.5, own Simulator on the mini, iOS testbed): a 10-step run (assert text, value, screen, pixels `--region 0,100,402,700`; tap B3; assert text, no-text; tap List; assert audit) 10 of 10, and six broken variants each exit 6 naming what differed. Before: 9 of 10 and 3 of 10, every failure the status bar clock (48,24 56x16); the Simulator's screenshot reply carries no `status_bar`, so `pixels` without `--region` is now refused there with that reason.
+- **heal** on ten changes of the testbed's Taps tab (`--es mutate`), the testbed's log counting taps: with `--heal` rename, newid, swap, reorder tap b7; renameid heals to "Seven" (id q7) and says why; renameid_moved, role, remove, twin, pay refuse with their reasons; 0 wrong taps; 5 of 5 repeats of renameid; `--write` then a replay without `--heal` taps b7. Without `--heal` the same ten: role taps the switch (a wrong tap the unhealed replay makes today), renameid and renameid_moved stop. The first count had one wrong tap (renameid_moved, b20 swapped into the place): D388.
+- **bisect**: three testbed builds (`-Pgen=1,2,3`; from 2 the switch reads "Night mode") and a saved run with `assert text "Dark theme"`: `first failing build: builds/gen-2.apk (build 2 of 3)`, 3 replays, 42 s; eight commits with `--build` and `--revs good..bad`: build 5 of 8, the first gen-2 commit, 5 replays, 87 s; a last build that passes and a first that fails are refused. A run that installs an app itself put gen-1 back over every candidate: now refused, naming the step.
+- **D510** went in on its own branch (merged into v0.2.0 as 93f59b18).
+- After merging v0.2.0: `assert` and `bisect` are classed as commands that reach a farm host's device, and `assert` and `heal` are in `ACTOR_METHODS` (D556, D557). Mac mini whole run on that tree: `--test all` 1275 passed, 0 failed, 80 ignored; the other packages pass; `clippy -p phonedriver --all-targets -D warnings` finished clean. Run it with `ulimit -n 10240`: at the mini's ssh default of 256, hundreds of integration tests fail with `Too many open files`.
+- Not proven: `heal` and `bisect` on iOS (both refuse there); `assert net` on iOS (no request log); a physical phone for anything here.
+
+## 2026-12-02 v5/ci: the counts repeated on the merged tree, and a screenshot that stayed late (D389)
+
+- **Found under load.** On 63386dbd (v0.2.0 93f59b18 merged), the 10-step `assert` run passed 10 of 10 at rest and 1 of 10 under four busy loops on emulator-5566 and 5558: every failure `step 3 of 10 (assert pixels) ... waiting for the first video frame`, and every later screenshot the same until `release`. A diagnostic build printed the agent's lines: `video stream for a lane that is not open or has one, dropping`, with the host's stream ended. hunt-android fixed the agent's half as D561 while this was being traced; what is left here is the host's (D389): an ended stream is `DeviceGone`, so the daemon reconnects.
+- **Red then green**: `barrier_tests::a_stream_that_ended_before_its_first_frame_is_gone_not_late` failed with `Timeout`, then passed (`-p phonedriver-android` 151 passed on win-pc before this merge). `device_live::a_second_connection_while_the_first_is_still_held_takes_the_phones_screen` with a screenshot a round, emulator-5566: agent before D561, 9 of 10 rounds `disconnected`; with an agent that ends the older video, 0 of 10.
+- **Gate, emulator-5558, before this merge, with an agent that ends the older video (the equivalent of D561)**: 10 of 10 at rest (load 4.2 to 10.3) and 10 of 10 under four busy loops (load 9.7 to 15.4). `heal` on the ten changes: with `--heal` rename, newid, swap, reorder tap b7, renameid heals to `Seven`, renameid_moved, role, remove, twin, pay refuse, 0 wrong taps; 5 repeats and `--write` as before; without `--heal`, role taps the switch (what a plain replay did before). `bisect`: first failing gen-2 of 3 (57 s), `--json` the same, build 5 of 8 by `--revs` (94 s), a passing last build and a failing first build refused, the latter now with the failing step. `net`: `seen` and `clean` agree with the testbed's log; `net seen /api/nothing --timeout 2000` exits 6 after 2.1 s (it panicked before 827ea486).
+- **The V4 variant that once passed**: under load the setup tap on the switch did not land (`another app took the screen (System UI)`, `assert value` reads `off`); with the switch on, `pixels` fails naming `368,103 (40x24)` in 2 of 2.
+- `assert perf` and `assert storage` now name `phonedriver perf` and `phonedriver storage <app>`, which merged after `assert` was written; message and test changed together, no separate red run.
+- Restarted while mine: emulator-5566 (compositor, System UI and the allocator at 92 to 96 % each; log C:/pd-v2/emu-crash/emulator-5566-20261202-070904.logcat) and emulator-5570 (adb shell stopped answering; its saved log is empty).
+
+- **bisect and a crash**: a build whose app crashed during the replay passed (`bisect_takes_a_build_that_crashes_on_the_way_for_one_that_fails`: `tried 2 builds: old.apk passes, new.apk passes`, red on the Mac mini, then green); `bisect` now stops at a crash as `dev` does.
+- **Whole run on 900a3d6d** (v0.2.0 0d0a3801 merged), win-pc: 353, 1286, 169, 17, 394, 7, 29, 33 passed, 0 failed; `cargo clippy --locked --workspace --all-targets -- -D warnings` finished clean. The Mac mini's whole run was on 63386dbd (`--test all` 1275 passed, 0 failed, 80 ignored); not repeated after the later merges.
+
+## 2026-12-02 v5/ci: two CI flakes of main 0a1f775c, and the skill line
+
+- **macOS, `why::a_screen_that_moves_during_the_tap_still_says_still_animating`.** The frames stopped at 6 s and the runner's call lasted longer (`settle_ms` 6882, `settled` true). Frames now come until the test ends (2e2f31d4), counted in a loop (ac3097ae: clippy refused the unbounded range). Red and green, win-pc, a scratch tree where every tree read takes 5 s so the call lasts 20 to 22 s: the old helper ended `settled=true` and failed 5 of 5, the new one `settled=false` and passed 5 of 5. Two whole suites at 24 threads beside it did not reproduce the failure: old and new each 0 of 50.
+- **Windows, `deadtaps` `tempdir()` PermissionDenied.** 50 rounds of its 29 tests, each as its own process, all at once: 0 failed, 0 access denied. No test sets `TMP` or `TEMP` outside the farm bridge's own environment, no test removes a temp folder it did not make. The cause is not established; neither the code nor the runner's antivirus is shown, and no retry was added.
+- The first flake run was void: a test binary run by hand lacks `RUST_MIN_STACK` from `.cargo/config.toml`, and every test overflowed.
+- **Whole run on a95c889f** (v0.2.0 a2364441, sensors), win-pc: 362, 1318, 169, 17, 408, 7, 29, 33 passed, 0 failed. Its clippy failed on the unbounded range; on ac3097ae clippy `-D warnings` is clean and `why::` 17 passed.
+- `SKILL.md` had no line for `assert`, `replay --heal` or `bisect`, which the MCP budget decision for them asked for; added.
+
+## 2026-12-02 v5/ci: the iOS Simulator limits of `assert`, `--heal` and `bisect` (D390 to D393)
+
+All live counts on `pd-v2-ci` (iOS 26.5, iPhone 17, own short-lived Simulator on the Mac mini), the testbed's own log counting.
+
+- **heal** (D390): the testbed takes `-mutate` as Android takes `--es mutate`. With `--heal`, `rename newid swap reorder renameid` tapped `b7`, `renameid_moved role remove twin pay` refused, 0 wrong taps; without it `role` tapped the switch. `renameid` 5 more of 5; `--write` then a plain replay tapped `b7`. mini load 2.5 to 4.
+- **bisect** (D390): three `.app` builds, build 2 of 3 named in 17 s; `--revs good..bad` over eight commits, the fifth, 27 s; `--json`; a last build that passes and a first that fails refused with the step.
+- **A crash on the last step passed** (D393). Before: `tried 2 builds: gen-1.app passes, gen-crash.app passes`. Process out of `launchctl list` after the reply 6 of 6, listed after a good tap and `press home`. Red: `on_a_simulator_a_tap_that_ends_the_apps_process_is_a_crash_before_any_report_of_it` (win-pc). After: the crashing build named 5 of 5, the good build 5 of 5 with no crash told.
+- **assert net** (D391): refused on an app started plain; watched, every answer matches the testbed server's log (200, 422, 404, a 3.2 s 200, an absent path failing after 2.0 s). Saved runs: 0 of 10 (the launch step lost `net`), then 5 of 10 in strict alternation with the order added by hand (`--restart --net` restarted a watched app unheard); after both fixes a clean run 10 of 10 and a 422 run failing with exit 6 naming it 10 of 10, the server log agreeing. Red first for the unwatched refusal, the restart, the saved step and `save`'s merge of orders.
+- **assert pixels with no `--region`** (D392): first command of a fresh daemon taken; the saved run 10 of 10 as found and 10 of 10 under four busy loops, and a second time on the final binary 10 of 10 and 9 of 10 under load; six broken variants exit 6. The one loaded failure photographed the home screen: the testbed's log has it inactive 0.9 s after that replay's `launch --restart` and in the background 0.6 s later, so the assertion was right. What sent it home is not established; 110 further loaded replays passed. A whole-screen run with a tap before `pixels` found the home indicator strip differing on 4 of 6 restarts; the default region now ends above it, and a saved run that taps first passed 10 of 10.
+- **Seen, not changed**: `apps install <relative path>` resolves against the daemon's folder, not the caller's (`main` has the same line).
+- **Not exercised**: a physical iPhone or iPad (`--heal` refuses it; its installs refuse `bisect`); an iPad Simulator (no top bar, so `pixels` needs `--region`).
+- **`why` lost its wait for the late report** (fixed, 0ce02217). D393 as first built put `crashed:` on the reply and so skipped `why`'s D504 wait: `aimed_ios::why_waits_for_the_crash_report_a_simulator_writes_after_the_reply` and `aimed_ios::why_gives_up_on_a_crash_report_that_never_comes_and_does_not_wait_after_the_home_button` failed on both machines' whole runs of 56606655, the tree v0.2.0 merged as 7782942c. Now the reply says the process ended at once and `why` still waits and puts the exception in its place; the second test now holds both an app that lives on (no crash told) and one whose process ended (the note stays).
+- **Whole run on the fixed tree** (c64258c1), Mac mini, in the build lock: `-p phonedriver -p phonedriver-ios` 369, 1359, 316 and 6 passed, 0 failed (`aimed_ios` 17 of 17, `why::` 22 of 22); clippy `--workspace --all-targets -- -D warnings` clean.
+- 2026-12-02: ci merged (7782942c, 748608f3; #38 `assert`, #46b `replay --heal`, #53 `bisect` on Android and the iOS Simulator, D390 to D393; two CI flakes) and tokens3 (fa394851, D573). The first merge failed 2 `aimed_ios` why tests on both machines (a process-ended note skipped D504's late crash wait); ci fixed it test first (0ce02217). Whole suite on fa394851: win-pc 363, 1336, 168, 17, 413, 7, 29, 33 passed, mini 369, 1359, 316, 6 passed, 0 failed, clippy clean on both, packaging 20 of 20.
+
+## 2026-12-02: the incremental Android tree (#5, D635 to D638, branch v5/tree)
+
+**Changed.** The agent keeps each lane's last walk (`TreeCache`), a sixteenth-size mirror display that only counts composed frames (`Sentinel`), a patch planner (`TreeDelta`) and subscribes to every accessibility event; settle still hears only the two window events. The host rebuilds `same` and patches in `crates/android/src/treecache.rs`. The testbed has `tree`, `treecompose`, `treeweb` and `treesecure` screens. Probe results: `docs/spikes/incremental-tree.md`.
+
+**Tests.** `android-agent/test.sh`: red first (`file not found: src/dev/phonedriver/agent/TreeDelta.java`), then `ok: 3788 patches rebuilt`. `cargo test -p phonedriver-android --lib treecache` on win-pc: `5 passed`. The Rust tests were written with the module, so no red run of them was seen.
+
+**Audit** (`PHONEDRIVER_TREE_AUDIT=1`, testbed screens, planted changes, the two saved runs, Settings on the suite): API 26 `same 236 patch 40 whole 9 raced 0 MISMATCH 0`; API 33 `225 / 41 / 7, 0, 0`, the replays again `36` and `35` matches, 0, and the hidden lane `153 / 17 / 2, 0, 0`; API 37, the merged build, `238 / 48 / 9, raced 1, MISMATCH 0` (the raced one is a Settings screen of 154 nodes that changed during the audit walk), then a `scroll down --until "Row 60"` on `list`: `19 matches, 0 raced, 0`.
+
+The API 26 and 33 numbers here and below, and the host-side timings, are from `e85010aa`, before `v0.2.0` was merged in; the merge touched `device.rs`, `Ops.java` and `Apps.java`, and only API 37 was run again after it.
+
+**Read time**, host side (`AndroidDevice::tree`, 200 reads 20 ms apart, base `a2364441` and new in turn, guest load under 5):
+
+| Screen | base p50 / p95 ms | new p50 / p95 ms |
+|---|---|---|
+| API 37 testbed, 44 nodes | 13.6 / 17.3, 14.3 / 17.4 | 4.0 / 13.9, 4.4 / 16.3 |
+| API 37 Settings, 155 nodes | 51.7 / 64.0, 51.9 / 76.6 | 4.2 / 53.0, 4.4 / 8.0 |
+| API 26 testbed, 46 nodes | 11.2 / 13.3, 13.3 / 16.0 | 1.6 / 2.2, 1.8 / 2.4 |
+| API 26 Settings, 59 nodes | 13.6 / 16.7, 13.0 / 16.1 | 1.9 / 4.6, 1.8 / 2.7 |
+| API 33 testbed, 46 nodes | 11.5 / 14.5, 11.1 / 14.8 | 2.2 / 3.1, 2.2 / 11.5 |
+| API 33 Settings, 142 nodes | 26.6 / 33.6, 25.7 / 36.8 | 2.3 / 3.1, 2.2 / 34.4 |
+
+Device side (the cache called inside the agent, 300 reads a block, percentiles of the `same` reads only; 10 to 38 of each 300 walked): API 37 `same p50 0.03 p95 0.04`, API 26 `0.05 to 0.06 / 0.07 to 0.08`, API 33 `0.03 / 0.05 to 0.06` ms. A new p95 near a walk is a block in which more than 1 read in 20 walked: the sample, or the 300 ms of walks after a redraw.
+
+**Planted.** On API 26, 33 and 37 the muted container, Compose, WebView, secure-window and slide changes read right on the next `snapshot`, against the testbed's own log line. The change nothing draws or announces: `read 31 after the change: Ghost 1 distrusted ["dev.phonedriver.testbed"]`, then every read walked (API 37 2 of 2 valid rounds, API 26 3 of 3, API 33 2 of 3, the third showing it at read 16 after an unrelated redraw).
+
+**No regression** (API 37, 20 taps and 20 snapshots a block, old and new in turn): tap p50 3874/3888 ms base, 3705/3819 new; snapshot p50 194/173 base, 190/207 new; the testbed logged 20 of 20 in all four.
+
+**Seen on base too, not from this work.** On the shared API 37 emulator a tap on the testbed that changes no text takes 3.5 to 4 s. On API 26, `scroll down` on the `form` screen after typing on `text` fails `the system rejected an input event` (2 of 2 on base and on this branch).
+
+**Whole run on the merged branch** (win-pc): `cargo test --locked --no-fail-fast -p phonedriver -p phonedriver-core -p phonedriver-android -p phonedriver-video` `TOTAL passed 2371 failed 0 ignored 100`; `cargo clippy --locked --workspace --all-targets -- -D warnings` finished clean; on the MacBook `cargo fmt --all --check` and `android-agent/test.sh` (`ok: 3788 patches rebuilt`). API 37 replays on the merged build and on base: `replayed 3 steps` (`taps`) and `replayed 4 steps, 1 typed text verified` (`text`), exit 0 both.
+
+**Gate.** Under 1 ms is met only for a `same` answered inside the agent. Read from the host it is 1.6 to 4.4 ms at p50 (the adb round trip) and a block's p95 can be a walk.
+
+**Not built.** #4 (`act` in one round trip, crash push). Where a tap's time goes on win-pc's local adb, 5 taps on `Grow`: the traced `act` took 569 to 946 ms, of which settle 435 to 779, input 7 to 29, resolve 4 to 73, zones 33 to 115, tree 0. #11 would find a new connection holding no tree (`TreeMemo` starts empty), so its first read is whole.
+
+**Not proven.** Physical phones; Flutter and games; the mirror's cost in SurfaceFlinger and battery; `replay taps` failed once at step 1 on a minutes-old API 33 guest and passed 2 of 2 after.
+
+## 2026-12-02: tree follow-ups (D639 to D641, branch v5/tree)
+
+**Asked by the orchestrator:** record the gate's floor, see the rebuild tests fail, say a distrusted app in the trace, and make sure no call that acts can be answered from an old walk.
+
+**Rebuild tests red on purpose** (win-pc, `cargo test -p phonedriver-android --lib treecache`, `treecache.rs` mutated there and restored, md5 equal after):
+
+```
+== mutation 1: the first item of every patch is dropped
+treecache::tests::a_patched_tree_is_the_tree_a_whole_reply_would_have_given --- FAILED
+treecache::tests::every_patch_the_agent_planner_wrote_rebuilds_its_list --- FAILED
+test result: FAILED. 3 passed; 2 failed
+== mutation 2: a copied run starts one node late
+treecache::tests::a_patched_tree_is_the_tree_a_whole_reply_would_have_given --- FAILED
+treecache::tests::every_patch_the_agent_planner_wrote_rebuilds_its_list --- FAILED
+test result: FAILED. 3 passed; 2 failed
+== restored
+test result: ok. 5 passed; 0 failed
+```
+
+**An action could read stale, fixed (D640).** The agent walked once after an acting op, but any later read of the same call, and every read that aimed it, could be `same`. Now only a call that only looks lets a read rest. Red first: `snapshot: [false]` from the daemon test and 2 `treecache` tests failing; then `tree_reads` 2 passed and `treecache` 7 passed. The trace test was red with `[]` remarks.
+
+**Live on an emulator (API 37, `emulator-5570`, testbed `3df23a59`, a change that draws and announces nothing, a fresh agent each round).** Each line: what the testbed logged, a look before the action (stale), the action's reply, a look after.
+
+```
+tap: app "n":1 | look before: Ghost 0 | tap reply: ok tapped @e17 "Below everything" [Ghost 0 Ghost 1 ] | look after: Ghost 1
+type: app "n":1 | look before: Ghost 0 | type reply: ok typed into @e18 · verified [Ghost 0 Ghost 1 ] | look after: Ghost 1
+scroll: app "n":1 | look before: Ghost 0 | scroll reply: ok scrolled down [Ghost 0 Ghost 1 ] | look after: Ghost 1
+key: app "n":1 | look before: Ghost 0 | key reply: ok pressed enter [Ghost 0 Ghost 1 ] | look after: Ghost 1
+launch: app "n":1 | look before: Ghost 0 | launch reply: ok launched phonedriver testbed · new screen  (the Taps tab, listed whole)
+looks only: look 23 after the change: Ghost 1
+trace: "remarks":["dev.phonedriver.testbed changed the screen with no accessibility event and nothing drawn; every read of it is walked from now on"]
+why --text: Noted about the device: (the same line)
+snapshot replies holding it: 0
+```
+
+`launch` opens another tab, so only the stale look before it and the fresh reply are shown. Rounds whose first look already read `Ghost 1` (the 10 s sample got there first) proved nothing and are not listed. The first sitting there ran the guest to load 39 and an `Application Not Responding: system` dialog; `pdv2 emu restart tree` killed it and it did not boot, because `emu-restart.sh` removes the AVD's lock files under `~/.android/avd` while `Pixel_API_37_e` lives in `D:\avd`. With those two stale locks removed and task `pdemu5` run again it booted in 248 s, 6 GB. The sitting ended with the testbed built from `/c/pd-v2/base` (`cf846f12`) installed.
+
+- 2026-12-02: main CI's sdk job failed on ce87474e: the Python test imported `AssertionFailed`, which the generator had renamed `AssertFailed` (D383) and no longer made an `AssertionError`. Fixed in ba4767c2; on win-pc `generate.mjs --check` exit 0, check-tools 4 of 4, TypeScript SDK 48 of 48, Python SDK 49 of 49. farm-test.sh now runs these SDK checks on win-pc too.
+
+## 2026-12-02 v4/hunt-ios round 10: secrets and a switch, personas, `bug`, interrupted calls (D625 to D630)
+
+Live on `pd-v3-demo` (iOS 26.5). The testbed's own log and Contacts' files are the judges.
+
+- **`type --secret` into another app** (D625): the secret is set on the aimed field and no key carries it. Contacts launched 0 to 0.7 s into the call, 10 each at seven delays: Contacts' First name changed 0 of 70; every file in Contacts' container, the daemon home and the pasteboard: 0 hits. Plain `type` in the same window: runs of 16 (D626), Contacts received at most one run, 100 trials. Apple's `testmanagerd` writes plain field values it reads into the Simulator's own log, before and after; password fields never.
+- **Persona replace kept the old text** (D627): a dropped select-all left a delete that took one emoji of four `char`s. Red `aimed_ios::` 3, then green. Live: 12 of 12 `rtl-arabic` after restarts; one log shows 37, 33, then empty.
+- **Ctrl-C did not stop `location walk`, `routes --fuzz`, `drain`** (D628): red 3, then green; live, no further place or link in 8 and 20 s, next command 0.1 and 0.2 s (before 19 s).
+- **First read after `launch --restart` failed with `kAXErrorInvalidUIElement`** (D629): 2 of about 50. Unit red, then green. Not reproduced on purpose (0 of 30).
+- **A deep link that crashed the app said only `new screen`** (D630): red, then green (220 related tests on win-pc); live, `crashed:` on the reply, `bug` waits and marks the step, replay prints it. A secret typed into a password field shows `•••` in `net` paths and is in no file of the `bug` folder (3 of 3 files).
+- **Seen, not changed**: a Simulator's `bug` and replies name it by its own name, which its owner chose.
+- **Not exercised**: a physical iPhone; Android live (D628 and D630 change Android too, tests only).
+- **Whole run** (b01dcca2, v0.2.0 50ab197e merged), Mac mini in the build lock, cleaned first: `-p phonedriver -p phonedriver-ios` 370, 1375, 316 and 6 passed, 0 failed; clippy `--workspace --all-targets -- -D warnings` clean. win-pc, cleaned first: 364, 1352, 168, 17, 413, 7, 29, 33 passed, 0 failed; clippy and `+stable` clippy clean. `cargo fmt --all --check`, the SKILL.md copy and packaging tests (20 of 20) pass. `pd-v3-demo` is as it was found; the mini's build folder is deleted.
+- 2026-12-02: hunt-ios round 10 merged (D625 to D630). On a Simulator `type --secret` sets the aimed field and sends no keys: Contacts launched 0 to 0.7 s into the call got the secret 0 of 70, and 0 hits in its files, the daemon home and the pasteboard. Plain `type` goes in runs of 16 (100 trials: another app got at most one run). Also fixed: emoji replace, Ctrl-C for `location walk`/`routes --fuzz`/`drain`, an AX read after `launch --restart`, a crashing deep link. The merged tree equals the branch tree; its whole runs: mini 370, 1375, 316, 6, win-pc 364, 1352, 168, 17, 413, 7, 29, 33 passed, 0 failed, clippy clean.
+
+## 2026-12-02: every ignored Simulator test run, two product bugs fixed (D574, D575), v5/tokens3
+
+iPhone 17 Simulator, iOS 26.5, on the Mac mini, one test file at a time under the build lock. "Before" is ea160211 (v0.2.0 7782942c merged).
+
+| Test | Before | Cause | After |
+|---|---|---|---|
+| `e2e_ios`, the 10 tests there on ea160211 | 10 of 10 pass | | pass (13 of 13 with the 3 new ones, 90 s) |
+| `e2e_ios::a_daemon_killed_alone_leaves_its_runner...` | failed on 4cc68fad: 0 runners, 1 wanted | test stale since D156; fixed in a3de87ae | pass |
+| `e2e_ios::another_daemon_s_runner_does_not_change_how_this_one_lists_rows` (new) | fail: rows `text`, new refs | product, D574 | pass |
+| `e2e_ios::another_daemon_s_reads_do_not_double_the_rows...` (new) | fail: `About` listed 2 times | product, D574 | pass |
+| `e2e_ios::a_runner_started_with_the_device_is_started_again_after_it_stops` (new) | fail: `no .xctestrun file is in runner/<hash>/...`, 52 MB left in `crates/cli/runner` | product, D575 | pass |
+| `device_live`, 23 tests | 23 of 23 pass | | 23 of 23 pass |
+| `runner_live::list_returns...`, `the_runner_builds_once...`, `hold_runner` | pass | | pass |
+| `runner_live::a_runner_left_by_a_killed_owner...` | fail: `the owner printed no port` | test stale since 773e968c: `--exact hold_runner` matched 0 tests (`--list`: 0, and 1 for `runner_live::hold_runner`) | pass |
+| the same test in one process with `device_live` | fail: `assertion failed: again.reused()` | test shared `device_live`'s home, so it reused the runner that binary still held | pass |
+| `runner_live::two_simulators_get_two_runners_on_two_ports` | fail: `the runner did not prove the token` | test stale since D106 (375f6a25): a second hello on one connection carries no proof | 1 of 1 pass on the D574 tree; D575 does not touch `runner.rs` |
+| `runner_live::a_device_build_is_signed_under_the_id_that_holds_the_team` | not run | needs a valid signing certificate; run once on the final tree: `NeedsUser FixSigningCertificate CSSMERR_TP_CERT_EXPIRED`, the mini's certificate has expired | not proven |
+| `physical_live`, 4 tests | not run | physical devices | not run |
+
+Also `ios-runner/tests/test_runner.py` (not `#[ignore]`, needs a Simulator): 13 of 13 pass on the D574 tree.
+
+- **Second daemon (the XCTest-attach case).** Reproduced live: daemon A listed the testbed's rows as cells; daemon B's runner attached 4.42 s into the watch and `AutomationEnabled` turned true; A's next two reads listed the rows as `text` under new refs. The reverse (B reading with simio while A reads Settings General through its runner) doubled A's rows. Both are e2e tests now.
+- **D575** was found from a stray `runner/` folder in this tree on the mini after the two-daemon reproduction.
+- **Final tree.** Mac mini: `e2e_ios::` 13 passed; `--ignored device_live:: runner_live::` 27 passed, 2 failed (the signing test above, and `two_simulators` without a second Simulator in that run); `cargo test -p phonedriver-ios` 317 and 6 passed; clippy `-p phonedriver -p phonedriver-ios --all-targets -D warnings` clean. win-pc: `cargo test -p phonedriver-ios` 312 and 6 passed; clippy `--workspace --all-targets -D warnings` clean on the default and `stable` toolchains; `device.rs` sha1 320a05fb on both sides.
+- **Disk.** Every run started with 5 GB or more free. Other agents shared the disk and it dropped under the 4 GB floor twice during my runs (3.0 GB in a second-Simulator step, 3.8 GB at the end of the last run). Each time the Simulator holding the space was deleted.
+- **Left on the machines.** Mac mini: no Simulator of mine, no target, no process; `~/pd-v2/tokens` holds source (35 MB).
+
+**Whole run after merging `v0.2.0` at `2fe43a6a`** (win-pc): `cargo test --locked --no-fail-fast -p phonedriver -p phonedriver-core -p phonedriver-android -p phonedriver-video` `TOTAL passed 2392 failed 0 ignored 100`; `cargo clippy --locked --workspace --all-targets -- -D warnings` clean; `cargo fmt --all --check` on the MacBook. `verify-secrets`: the property passed in that run; break `B16-the-trace-keeps-a-remark-unmasked` (`PROPTEST_CASES=64`) exit 101, `step 24 (a remark): traces\....jsonl holds the secret Ty1mW4zR8nB3c`.
+
+**Seen outside this task.** `dx::within_is_one_name_and_in_still_works` runs the real CLI against the machine's own adb. In that whole run `phonedriver scroll down --in @e1 --device nope` had not returned after 24 minutes, until its detached daemon was stopped by pid; run alone later the test passed in 48 s and cargo had still not exited at 150 s. Not examined further.
+
+- 2026-12-02: tokens3 merged again (2fe43a6a, D574, D575): a second daemon's runner no longer changes how this one lists rows, and a runner started with the Simulator comes back after it stops. Every ignored Simulator test was run: 4 stale tests fixed, 27 of 29 pass. The 2 not passing are the signing test (the mini's certificate expired) and a two-Simulator test with no second Simulator. Whole suite on the merged tree: win-pc 364, 1352, 168, 17, 413, 7, 29, 33 passed, mini 370, 1375, 317, 6 passed, 0 failed, clippy clean on both, SDK checks green (tools 4, TS 48, Python 49).
+- 2026-12-02: tree #5 merged (8bb3a631, D635 to D641): incremental event-invalidated Android tree. An unchanged read went from 11 to 52 ms to 1.6 to 4.4 ms p50 on the host (the adb round trip is the floor; inside the agent 0.03 ms), with 0 mismatches on API 26, 33 and 37. Every action walks the tree; distrusted apps are noted in the trace. Whole suite on the merged tree: win-pc 364, 1354, 175, 17, 413, 7, 29, 33 passed, mini 370, 1377, 317, 6 passed, 0 failed, clippy clean on both. SDK: tools 4 of 4, Python 49; the TypeScript run had 1 failure, the test whose leaked fake server I stopped by hand (SDK code unchanged since its 48-of-48 run; the leak is being fixed).
+
+## 2026-12-02 v5/ci2: `apps install` takes a path from the caller's folder (D655)
+
+- **Changed**: the command line and the MCP server send an install's `path` absolute (against the MCP server's folder, else the working directory) and `given` as written; the journal keeps `given`; a replayed install resolves it against the replay's folder; `up --config` sends the config's full path.
+- **Other verbs checked**: `replay`, `bisect`, `camera show`, `location walk`, `record -o`, `screenshot -o`, `listen -o`, `env --from/--save`, `why`, `bug`, `heatmap`, `compare`, `matrix`, `store-shots`, `teach`, `ios setup --ddi`, `dev`, `files`, `storage`, `drain`, `routes`, `perf`: each reads or writes on the command line's side, or already sends an absolute path, or takes no host path.
+- **Red** (win-pc, tests only): `mcp::an_apps_install_names_the_file_in_the_servers_folder` and `replay::an_install_names_the_file_in_the_callers_folder_and_the_saved_step_keeps_the_path_as_written` FAILED, 0 passed, 2 failed.
+- **Green** (win-pc): `cargo test --locked --no-fail-fast -p phonedriver --test all -- mcp:: replay:: dev:: farm:: scenes` 213 passed, 0 failed.
+
+## 2026-12-02 v5/ci2: `pixels` with no `--region` on an iPad Simulator (D657)
+
+- **Own Simulator**: `pd-v2-ci2-pad`, iPad Pro 11-inch (M5), iOS 26.5. The limit written in D392 (an iPad needs `--region`) was never run and was wrong: the first command kept and matched the whole screen.
+- **Red, live**: baseline kept right after a launch, checked 4 s later: 2 of 20 passed, and 0 of 10 again, each differing at `280,1192 (280x16)`. Screenshots after a launch show the home indicator at y 1197 to 1202 in the first 1.4 s and none after.
+- **Red, unit**: `an_ipad_with_no_home_button_has_its_indicator_s_strip` FAILED. **Green**: `cargo test --locked -p phonedriver-ios` 317 and 6 passed, 0 failed.
+- **Green, live** (fixed build): the same rounds 20 of 20; saved restart-then-`pixels` 10 of 10; saved restart, tap, `pixels` 10 of 10; load 17 to 81. Dark appearance, a changed label, another tab: exit 6 each.
+- **Not exercised**: an iPad held sideways, a physical iPad.
+
+## 2026-12-02 v5/ci2: the replay action's `device disconnected` (D656)
+
+- **CI logs** (`gh run view`, read only): 0a1f775c failed on `launch` right after `record start` with `device ... disconnected`; 4587cfea on `screenshot` with `adb refused host:transport:emulator-5554: device offline`; 0fb3913d and a98917ae on `timed out after 2000 ms waiting for the first video frame` with the recording lost.
+- **Reproduced** on a fresh API 35 swiftshader guest of my own on win-pc (not through `pdv2`): `record start` answered `device android:emulator-5580 disconnected` after 8.4 s; the guest log has the agent alive after the error and gone 0.7 s later.
+- **That guest was a mistake**: it was a sixth emulator against the runbook's limit, and win-pc's shared adb server died twice with `std::bad_alloc` (about 12:33 and at 12:40:23 win-pc time). Commit free memory 3.5 GB with it, 15.8 GB after stopping it. Not run again; told the orchestrator at the time.
+- **Measured** on emulator-5558 with the barrier's times logged (temporary build): 78 barriers, every answer within 323 ms, 14 past the old allowance, the latest 13.1 s past, all came.
+- **Fix**: red then green in `-p phonedriver-android --lib barrier` (11 passed). Live, same emulator, 6 guest busy loops, old and new in turn: old 8 of 8 runs lost the recording or `record start`, new 0 of 8.
+- **Action**: the failure branch run in WSL against a fake `adb` and a fake failing `phonedriver` wrote `a.adb.txt` with both. The workflow itself was not run on GitHub.
+- **emulator-5558**: showed `Application Not Responding: system` when locked; `pdv2 emu restart` failed to boot it once (320 s) and booted it in 64 s on the second try. Unlocked after.
+- **Not fixed**: the adb-side `device offline` of 4587cfea; not reproduced.
+
+## 2026-12-02 v5/ci2: the testbed sent to the background after a replayed restart (D392's one loaded failure)
+
+Not reproduced; what sent it home is not established, and no code changed for it. Own Simulator `pd-v2-ci2` (iPhone 17, iOS 26.5), every round judged on the testbed's own lifecycle lines.
+
+- `launch --restart` 200 times and bare `simctl terminate` then `launch` 200 times, mini load 4 to 46: 0 went to the background.
+- A saved restart-then-`pixels` run and a restart, tap, `pixels` run, 500 replays in turn, load up to 68: 0 failed, 0 background.
+- The ten-step run of the failure itself, rebuilt (restart, text, value, screen, pixels twice, tap B3, text, no-text, tap List, audit): 280 and more replays, then 150 more, 0 failed, 0 background. Four `yes` loops ran during about 150 of them; they paused while another agent held the mini's build lock.
+- The XCUITest runner started with the testbed in front, 3 times: the testbed logged no lifecycle change.
+- In the code, a Home press is sent only by `press home`; a restart ends and starts the app and an assertion sends no input.
+- The original run's system log was not kept and its Simulator is deleted.
+
+## 2026-12-02 v5/ci2: whole runs on the merged tree (c7eb905c plus this file)
+
+- **Mac mini**, in the build lock, `cargo test --locked --no-fail-fast -p phonedriver -p phonedriver-core -p phonedriver-android -p phonedriver-video -p phonedriver-ios`: 2748 passed, 0 failed, 148 ignored; clippy `--workspace --all-targets -- -D warnings` clean.
+- **win-pc**, the same without `-p phonedriver-ios`: 2386 passed, 0 failed, 100 ignored; clippy clean; `cargo fmt --all --check` clean.
+- **One test needed a hand on win-pc**: `dx::within_is_one_name_and_in_still_works` hung from 13:56 to 14:34, its `scroll down --in @e1 --device nope` waiting on a daemon with two connections to the shared adb server open. It passed once that daemon (mine) was stopped, and alone three times later in seconds. `emulator-5566` was dropping its connection around then. The likely reading, not proven: naming an unknown device lists every attached Android device with no limit, so one stuck emulator holds the call. Not changed here.
+- **iPad Simulator again on the merged build** (v0.2.0's D574 and D575 touched the same file): baseline right after a launch 20 of 20, saved restart and `pixels` 10 of 10.
+- **Left**: my two Simulators and trees on the mini and my scratch SDK, AVD and helper files on win-pc deleted.
+
+
+## 2026-12-02 v4/hunt-ios round 11: the log, shared names, a cold link (D631 to D633)
+
+Live on `pd-v3-demo`.
+
+- **A secret in the Simulator's log** (D633): the reply's screen and later reads came from the runner, and `testmanagerd` logged the plain value (4 lines a call). XCTest's log subsystem is off while phonedriver uses the runner, reset at release. After: 0 lines in 12 runs, 0 of 19,113 files in 8 more.
+- **Contacts, the 2 of 40 empty reads** (D626's proof): 180 trials with Contacts launched 0 to 1.5 s into a 110-character `type`, each read by bringing Contacts back and reading its First name, and the front app 3 s later in 60 of them: the name was never missing or cleared, nothing past one 16-character run was added, Contacts was in front each time and wrote no crash report. The earlier reader read whatever was in front, SpringBoard included; no call of ours was seen to clear a field.
+- **A cold-start link that crashes** (D632): red, then green; live 5 of 5 named, good links none.
+- **Device names in shared output** (D631): `why`, `bug`, `doctor` name a Simulator by its type and an iPhone by its model; red 2, then green; live 0 hits of the name.
+- **Whole run** (ddf8bce0, v0.2.0 8bb3a631 merged), Mac mini in the build lock, cleaned first: `-p phonedriver -p phonedriver-ios` 371, 1379, 319 and 6 passed, 0 failed; clippy `--workspace --all-targets -- -D warnings` clean. win-pc, cleaned first: 365, 1356, 175, 17, 413, 7, 29, 33 passed, 0 failed; clippy and `+stable` clippy clean. fmt, the SKILL.md copy, packaging 20 of 20. `pd-v3-demo` is as it was found; the mini's build folder is deleted.
+- **Hunted, no new fault**: `launch --jump` on iOS refused; rows read the same after a killed daemon as after a stopped one (6 of 6, D573); `assert value` shows a typed secret as •••; a killed daemon leaves XCTest's log off and the next release restores it.
+- **Not exercised**: a physical iPhone or iPad (D633 does not reach a phone's log); Android live; `replay --heal`, `bisect` and `assert pixels`/`net` on iOS this round.
+- 2026-12-02: ci2 (D655 to D657) and hunt-ios round 11 (D631 to D633) merged. An install path is resolved in the caller's folder; a slow video after an answered barrier is not a lost device (8 of 8 against the old build's 7 lost recordings); an iPad Simulator's home indicator counts as a bar; reports name a device by model; a cold-started crashing link is named; XCTest's log is off while the runner is used (0 secret lines in 12 runs). Whole suite on the merged tree: win-pc 365, 1358, 176, 17, 413, 7, 29, 33 passed, mini 371, 1381, 320, 6 passed, 0 failed, clippy clean on both; SDK tools 4, TypeScript 48, Python 49.
+
+## 2026-12-02 v4/hunt-ios round 12: the log after a kill, heal and blanks, heatmap cut-outs (D634, D665, D666)
+
+Live on `pd-v3-demo`. The new unit tests were red on win-pc before each fix.
+
+- **XCTest's log after a killed daemon** (D634): the next daemon's start and `daemon stop` put it back; `doctor` says when it is off and why. Live: killed with `kill -9` (the runner lived on), the next start removed the setting and the mark; `daemon stop` after a kill; a Simulator shut down after a kill and one shut down while held; a log turned off by hand is warned about and left.
+- **Found: `replay --heal` filled in for a blank** (D665): `--var plan=Platinum` with no `Platinum` on screen tapped another control, and `--write` wrote it over `{{plan}}`. Live after: failed step, 0 taps, file unchanged; a literal target still heals.
+- **Found: `heatmap` over a cut-out** (D666): after `screenshot --within` (or `--unlabeled`, `--unexplained`, a `store-shots` picture) the spots were drawn on that picture. Live after: both spots on their buttons, looked at.
+- **Not exercised**: a physical iPhone or iPad; Android live (D665 and D666 are in the CLI and are held by tests that need no device); a forked Simulator's log after a kill; `env` and `matrix` on iOS, the runner hand-over (D574, D575) and personas beyond earlier rounds; `recipe` and layout had not merged.
+- **Whole run** (6513da9c, v0.2.0 1cc5e6ff merged), Mac mini in the build lock, cleaned first: `-p phonedriver -p phonedriver-ios` 373, 1382, 324 and 6 passed, 0 failed; clippy `--workspace --all-targets -- -D warnings` clean. win-pc, cleaned first: 367, 1359, 176, 17, 413, 7, 29, 33 passed, 0 failed; clippy and `+stable` clippy clean. fmt, the SKILL.md copy, packaging 20 of 20. `pd-v3-demo` is as it was found; the mini's build folder is deleted.
+- 2026-12-02: hunt-ios round 12 merged (D634, D665, D666). XCTest's log is put back by the next daemon start or `daemon stop` after a kill -9 (live, 3 cases); `replay --heal` never heals a step whose target is a `{{blank}}` (it had tapped the wrong control and overwritten the blank with `--write`); `heatmap` ignores cropped and full-resolution screenshots. The merged tree equals the branch tree; its whole runs: mini 373, 1382, 324, 6, win-pc 367, 1359, 176, 17, 413, 7, 29, 33 passed, 0 failed, clippy clean.
+- 2026-12-02: `runner_live::a_device_build_is_signed_under_the_id_that_holds_the_team` passed on the MacBook (the mini's signing certificate has expired): `cargo test --locked -p phonedriver-ios --test all -- --ignored runner_live::a_device_build_is_signed`, 1 passed. The build is signed with the runner id and the team, and a second build is reused.
+
+## 2026-12-02: the multiplexed iOS runner (#8, D670 to D675), branch v5/runner
+
+`v0.2.0` merged at `1cc5e6ff`. iPhone 17 Simulator, iOS 26.5, Mac mini M4. No physical iPhone was connected.
+
+**What changed.** The runner reads ahead; inputs run one at a time in order and reads are answered also while an input runs (D671). A tap is answered 40 ms after its lift and the iOS device asks `landed` at once; reads, the next touch and a polled device's settle wait for it, and a settled call reports a tap XCTest failed (D672, D673). `PHONEDRIVER_SIM_HID=0` sends a Simulator's touches through the runner, which is how all of this was proven (D670). `press backspace` erased nothing on iOS and now types U+0008 (D675). Screenshot capture stays on the main run loop: off it, a capture took 109 ms against 64 (D674, `docs/spikes/ios-runner-dispatch.md`).
+
+**Gate: 30 taps without settle and 30 settled, before (original runner, `170d8f22`) and after, interleaved on one Simulator, `PHONEDRIVER_SIM_RUNNER=1 PHONEDRIVER_SIM_HID=0`, final tree.** Every run's testbed log held 32 taps per block in the order sent. "Polled" is the same Simulator with simio's frame helper made to exit, so the screen is read by runner screenshots as a physical iPhone without CoreDevice is.
+
+| ms, p50 / p95 | before | after |
+|---|---|---|
+| frames: tap to reply (`--no-settle`) | 334 / 341 | 150 / 161 |
+| frames: tap to settled reply | 467 / 475 | 412 / 419 |
+| polled: tap to reply (`--no-settle`) | 424 / 470 | 249 / 277 |
+| polled: tap to settled reply | 955 / 1046 | 957 / 1050 |
+
+Finger up to reply fell from 217 to 36 ms (frames, p50). A polled settled reply is unchanged, by design: its settle starts when XCTest confirms.
+
+**Found by the gate itself.** Asking `landed` only when a read came saved 84 ms of 175 on the polled Simulator (335 / 399 ms), because the request and the read each waited behind a polled screenshot (`841afcc5`). Waiting for it before every settle lost the settled gain where frames follow (468 against 467 ms) (`3b5cf124`).
+
+**Ordering.** `e2e_ios::fifty_taps_through_the_runner_land_in_order` 50 of 50; `taps_keys_and_swipes_through_the_runner_land_in_order` 8 rounds in order. `test_runner.py::test_a_snapshot_sent_during_a_long_drag_answers_before_it` and `test_taps_sent_together_all_land_in_order`: red before D671, green after. 20 taps sent to XCTest with no wait: 1 landed, 19 failed, which is why the runner queues.
+
+**Whole runs, final tree.** Mac mini: `cargo test --locked --no-fail-fast -p phonedriver -p phonedriver-ios` 2084 passed, 0 failed, 122 ignored; `cargo clippy --locked --workspace --all-targets -- -D warnings` clean. `--ignored e2e_ios::` 17 of 17; `device_live:: runner_live::` with two Simulators 28 of 29 (`a_device_build_is_signed...`: the mini's signing certificate has expired); `test_runner.py` 16 of 16; `test_server.py` 9 of 9. win-pc: `cargo test --locked --no-fail-fast -p phonedriver -p phonedriver-core -p phonedriver-android -p phonedriver-video` 2399 passed, 1 failed, 100 ignored; the failure is `mcp::a_handoff_is_one_call...`, which wants the reply to say `3s` of wall time, and passed 3 of 3 alone. clippy clean with the default and the stable toolchain; `cargo fmt --all --check` clean.
+
+**Secrets and guard.** `secret_property::` in both whole runs; `PROPTEST_CASES=3000 ... a_secret_reaches...` passed on win-pc at `ca09704d`; break B1 failed it as it should on the final tree. `guard_property::` in both whole runs; no file on that skill's list changed.
+
+**Not done.** The 480 to 250 ms gate on a physical iPhone. The optional Core Animation quiescence race. The daemon still sends the runner one request at a time and runs one command at a time on a device, so no command's reply comes sooner because a read can overtake a gesture.
+- 2026-12-02: runner #8 merged (D670 to D675). The iOS runner reads ahead and answers a tap 40 ms after the lift; inputs stay in order (50 of 50 taps, an ordered tap/type/swipe/key mix). On the Simulator through the runner, p50: `--no-settle` taps 334 to 150 ms, settled taps 467 to 412 ms; a polled settled tap is unchanged by design. `press backspace` on iOS erases again (D675). Whole suite on the merged tree: win-pc 367, 1361, 176, 17, 413, 7, 29, 33 passed, mini 373, 1384, 328, 6 passed, 0 failed, clippy clean on both, SDK tools 4, TS 48, Python 49. The iPhone gain (480 to 250 ms) is not measured: no phone was connected.
+
+
+
+## sight3 (branch v5/sight3 from 0d0a3801, decisions D605 to D614)
+
+**Crash named at once on the iOS Simulator (D605).** Spike on `pd-v2-sight3` (iOS 26.5): SpringBoard's exit line was on the first `log show` query 1.0 to 1.7 s after `kill -TRAP/-SEGV/-ABRT/-KILL`; terminate and relaunch log `force-quit`; a backgrounded app logs nothing.
+
+**Failing first.** win-pc: 3 `aimed_ios::` tests and `commands::tests::a_crash_on_a_simulator_is_not_told_to_read_logs_it_cannot` failed before the change. Mac mini: 3 `crash::exit_in` tests, `daemon::a_simulator_launch_names_a_crash_at_start_from_the_log_before_the_report_is_written`, and `crash::tests::a_report_written_late_for_an_earlier_crash_is_not_this_ones` (the old code named `earlier()`) each failed, then passed. Mac mini after: `daemon::a_simulator_launch daemon::a_launch aimed_ios:: why::` 53 passed, `-p phonedriver-ios --lib crash::` 8 passed.
+
+**Live, iOS 26.5 Simulator `pd-v2-sight3`, testbed's feedback form (Send crashes).** First sitting: 10 of 10 replies named a crash, but run 5 named a function from a report written late for an earlier crash (captured 12 to 26 s before). After dating reports by their capture time (dropped in the merge with v0.2.0, whose D602 does the same): `tap "Send"` named SIGTRAP from the log in 10 of 10 replies, 1.3 to 2.9 s a tap; `replay` of the three steps marked step 3 in 5 of 5 (5.8 to 6.3 s); a launch crashing at start said `Testbed crashed at start: exited on SIGTRAP (…)` (15.0 s, the launch's own wait). With macOS at its limit of reports for `Testbed`, `why --text` waited its 39 s and kept the log's words. Under `PRODUCT_NAME=SightLate` (same bundle id): tap 1.8 s with the log's words, then `why --text` after 22.8 s said `EXC_BREAKPOINT (SIGTRAP) in closure #1 in closure #1 in FeedbackScreen.body.getter`. A live app: `press home` then `why --text` 0.1 s, 3 of 3, and a tap after `simctl terminate` named no crash and `why` took 0.1 s (before the merge with v0.2.0: with D393, a tap on an app whose process is gone now says the process ended).
+
+**After the second merge of v0.2.0 (fa394851), same Simulator.** Mac mini: `--lib commands::tests::a_crash diffbuilds::` 7, `--test all aimed_ios:: why:: daemon::a_simulator daemon::a_launch daemon::an_action_asked replay::diff_builds replay::bisect farm::` 84, `-p phonedriver-ios --lib crash:: map::` 50, clippy clean; the new hint assertion failed with the condition removed, then passed. Live: `tap "Send"` named SIGTRAP in 10 of 10 replies (1.3 to 1.9 s), `replay` marked step 3 in 5 of 5 (6.2 to 8.2 s), a crash at start was named (15.1 s), and `press home` on a live app then `why --text` took 0.1 s, 3 of 3. An app stopped with `simctl terminate` before a tap now reads, in that tap's reply, `the app's process ended during this step; macOS had written no crash report yet` (D393's look at the process list), and `why --text` waits for a report (36.9 s), although the log says `force-quit`.
+
+**`diff-builds` (#50, D607 to D613).** Sequential turns on one device. Two testbed builds per platform, the new one with `diffNew`: `Pay` reads `Pay now`, `Load total` waits 150 ms, and `Prices include tax` is drawn faint. The flow is `launch --restart`, `open …//tab/release`, `tap "Load total"`, 3 runs of each build.
+
+**Failing first, found live and fixed.** The Android emulator refused the old build over the new (`INSTALL_FAILED_VERSION_DOWNGRADE`): the `apps` reply is a plain array, so nothing was uninstalled; `replay::diff_builds` asserted the order `uiuiuiui`, saw `iiii`, then passed. The Android gesture bar was a false difference (0.5% of the screen); the bottom-band test failed, then passed. On iOS the 150 ms did not show in settle times (270 to 283 ms on both builds); `daemon::an_action_asked_when_the_screen_last_drew…` came with `drawn_ms`. A pressed button still fading was boxed; the 400 ms pause before reading fixed it.
+
+**Live, iOS 26.5 Simulator, after the second merge** (guest load rose from 5 to 52 during the sitting). Old against old: `no difference in 3 steps` (55.6 s). New against new: `no difference` (56.6 s). Old against new: 5 differences, exit 1 (45.8 s):
+
+```
+step 2 open putb://tab/release: button "Pay" now reads "Pay now"
+step 2 open putb://tab/release: 2 regions of the screen differ (1.1% of it)
+step 2 open putb://tab/release: new finding: text "Prices include tax": contrast under 3:1
+step 3 tap "Load total": 2 regions of the screen differ (1.1% of it)
+step 3 tap "Load total": last drew 58 → 221 ms after the action (median of 3)
+```
+
+Memory at the end 250 to 282 MB in every run, not reported. `report.html` of an earlier run of the same builds was opened in headless Chrome and the red boxes sat on the changed texts.
+
+**A faint wobble hid a strong change (D614).** On the API 37 emulator one sitting reported the label and the contrast line and no pixel difference, though both showed in the report's pictures; a sitting with a throwaway binary that saved all 18 screenshots reported both. The unit test `diffbuilds::tests::a_faint_wobble_within_a_build_does_not_hide_a_strong_change_at_the_same_spot` failed, then passed (`--lib diffbuilds::` 7, `--test all replay::diff_builds` 1, clippy clean, Mac mini). The iOS gate rerun with the rule: no difference old-old (51.7 s) and new-new (50.0 s), the same 5 differences old-new (48.7 s, `last drew 54 → 207 ms`).
+
+**Live, API 37 emulator (win-pc), with D614.** Testbed sha256 checked before and after (3258405af138f139 old, 750ea30b6fb3fbac new). Old against old: `no difference in 3 steps` (91 s, guest load 0.8 at the start, 12 at the end). Old against new, exit 1 (81 s, load 12 to 15):
+
+```
+step 2 open dev.phonedriver.testbed://tab/release: button "Pay" now reads "Pay now"
+step 2 open dev.phonedriver.testbed://tab/release: 2 regions of the screen differ (0.9% of it)
+step 2 open dev.phonedriver.testbed://tab/release: new finding: text "Prices include tax": contrast under 3:1
+step 3 tap "Load total": 2 regions of the screen differ (0.9% of it)
+```
+
+**Not met on the emulator: the 150 ms slowdown.** The step settled in 444, 645 and 432 ms on the old build and 753, 493 and 628 ms on the new, under loads of 12 to 15. An earlier sitting at a guest load of 2.6 to 2.8 gave 1,082 and 2,460 ms (old) against 604 and 1,714 ms (new), and with phonedriver stopped one tap of the old build took up to 86 ms on the UI thread and 309 ms to the finished frame (new: 159 and 367 ms). It is caught on the iOS Simulator.
+
+**Whole runs on the final tree** (2ea61288, v0.2.0 at ba4767c2 merged). win-pc `-p phonedriver -p phonedriver-core -p phonedriver-android -p phonedriver-video`: 2,389 passed, 0 failed, 100 ignored; clippy `--workspace --all-targets -D warnings` clean. Mac mini, same plus `-p phonedriver-ios`, after `cargo clean -p` of the five crates: 2,753 passed, 0 failed, 145 ignored; clippy clean. `cargo fmt --all --check` clean. `breaks.py B1-replies-are-not-masked` on win-pc failed the secrets property (exit 101); its first try ran out of memory while compiling and was not counted.
+
+**Left on the machines.** Simulator `pd-v2-sight3`, the Mac mini tree and the win-pc tree and builds deleted. The testbed installed on a win-pc emulator is whichever build ran last.
+
+**Round 2, force-quit (D660).** Spike on a new `pd-v2-sight3` (iOS 26.5) with a throwaway testbed edit (not committed): `simctl terminate` logged `code:force-quit`, `exit(0)` and `exit(3)` logged `<RBSProcessExitContext| voluntary>`, `kill -KILL` `signal(2) code:SIGKILL(9)`. Failing first on the Mac mini: `crash::tests::a_force_quit_or_an_exit_of_its_own_is_a_stop…`, `…the_last_one_wins` and `aimed_ios::an_app_the_log_says_lives_or_was_stopped…`; then `-p phonedriver-ios --lib crash::` 9, `--test all aimed_ios:: why:: daemon::a_simulator daemon::a_launch` 60 passed. Live: terminate then a tap, 5 of 5 replies with no `crashed:` line and `why` in 0.2 s (before: 36.9 s); after `kill -KILL` the tap still said the process ended (D393); the planted crash was still named SIGTRAP in 3 of 3 (1.4 s).
+
+**Round 2, an odd screenshot (D661).** `diffbuilds::tests::a_run_whose_picture_shows_another_screen_is_named…` failed (no pixel difference at all, unsaid), then `--lib diffbuilds::` 8 and `--test all replay::diff_builds` 1 passed, clippy clean.
+
+**Round 2, the break scripts.** A check that runs each `breaks.py` on an LF and a CRLF copy with a stub `cargo` found the CRLF copy rewritten (and `verify-approval-guard`'s restore, a `git checkout`, would also drop uncommitted edits); both keep the bytes now.
+
+**Round 2, the 150 ms on the Android emulator (D662). Met.** Failing first on the Mac mini: `perf::tests::the_longest_wait_of_a_due_frame…`, `diffbuilds::tests::a_ui_thread_held_up_longer_on_the_devices_clock…` and `replay::diff_builds_on_an_emulator_times_the_ui_thread_with_the_animations_off`, then green; later `…a_time_seen_from_outside_is_noted_not_counted…` and `…one_run_that_saw_no_hold_up_does_not_hide_one_the_old_build_never_had` red, then green.
+
+Spikes with `dumpsys gfxinfo dev.phonedriver.testbed framestats` on the release screen (150 ms `SystemClock.sleep` in the "Load total" click on the new build). Animations on, emulator-5554, 20 taps of each build in alternating blocks, guest load 14 to 19: tap to last completed frame, median 1,391 ms (sd 174) old and 1,443 ms (sd 291) new; longest UI delay 355 and 285; no figure separated the builds at any number of runs. Animations off, emulator-5558, 16 taps of each, guest load 5 to 11: longest `HandleInputStart − IntendedVsync` of an unflagged frame 6 to 26 ms (median 16) old, 147 to 155 ms (median 150) new.
+
+First gate on the tree with D662 and the strict rule (every new run behind every old one), 15 sittings of `diff-builds release3.steps --old … --new …` (3 runs of each, emulator-5570): no difference in 5 of 5 old-old and 5 of 5 new-new, the planted delay in 4 of 5 old-new. The miss read 3, 147 and 149 ms on the new build against 61, 10 and 4 on the old: no frame came due during one hold-up. That is 1 of the 60 readings of the planted build taken that day. The rule that sets one such reading aside (D662) came from this.
+
+**Gate on the final rule** (v0.2.0 at 8bb3a631 merged; testbed sha256 f973cbc71749e1df new, 1f61f063df58d962 old, checked on the guest before and after each sitting), 15 valid sittings:
+
+| Builds | Sittings | Result | Step 3 `stall_ms`, per run |
+|---|---|---|---|
+| old, new | 5 | planted delay told 5 of 5, with the label, pixels and contrast line (5 differences each) | medians 32→150, 6→170, 25→159, 8→159, 25→168 ms |
+| old, old | 5 | no difference 5 of 5 | 4 to 52 ms (the old build in old-new sittings read up to 91) |
+| new, new | 5 | no difference 5 of 5 | 148 to 184 ms |
+
+Guest load 0.1 to 12 at the start and 8 to 17 at the end of each sitting (the runs themselves load it), host CPU at 100 % for part of it; emulators 5570, 5554 and 5558. A sitting took 51 to 113 s. The animation scales read after each sitting equal the ones before.
+
+Not counted, and why: four sittings on emulator-5570 straight after I restarted it had a system dialog in front, so the flow stopped before the tap and said so (`a dialog is in front… nothing was touched`); one on emulator-5554 lost the device 30 s into a `launch` (`device android:emulator-5554 disconnected`, no adb crash in adb.log, cause not found; the animations were put back); one on emulator-5558 had a SystemUI "not responding" dialog, cleared as the runbook says and run again; one I stopped by pid to restart the emulator. No sitting of identical builds, counted or not, told a slowdown.
+
+On emulator-5570 `android.hardware.bluetooth-service.default` held 90 % of a CPU. I restarted that guest at about 16:52 UTC under my lock (first try did not boot in 320 s, the second took 192 s).
+
+**Whole runs on the final tree** (7aed677b: v0.2.0 at 418f25c1 merged). Mac mini `-p phonedriver -p phonedriver-core -p phonedriver-android -p phonedriver-video -p phonedriver-ios` after `cargo clean -p` of the five crates: 2,802 passed, 0 failed, 148 ignored; clippy `--workspace --all-targets -D warnings` clean; `cargo fmt --all --check` clean. win-pc without `-p phonedriver-ios`: 2,430 passed, 0 failed, 100 ignored; clippy clean. `breaks.py B1-replies-are-not-masked` on win-pc made three `secret_property` tests fail, and `daemon/mod.rs` had the same sha256 (d12e3a097d37c3ec) before and after, on a CRLF-capable machine.
+
+**iOS Simulator gate again** (`diff-builds` changed this round), same tree, `testbed.py diff-builds`: old-old no difference (54 s), new-new no difference (44 s), old-new 5 differences (45 s) with `step 3 tap "Load total": last drew 43 → 215 ms after the action (median of 3)`.
+- 2026-12-02: sight3 merged (D605, D607 to D614, D660 to D662). A crash is named in the tap's own reply on a Simulator; `diff-builds` compares two builds on Android and iOS (label, pixels, contrast, and on Android the UI-thread stall from gfxinfo framestats: the planted 150 ms caught 5 of 5, 0 false slowdowns in 10 identical-build sittings); a force-quit is not a crash (`why` 0.2 s, was 36.9 s). Whole suite on the merged tree: win-pc 379, 1369, 177, 17, 421, 7, 29, 33 passed, mini 385, 1392, 332, 6 passed, 0 failed, clippy clean on both, SDK tools 4, TS 48, Python 49.
+
+## 2026-12-02 v5/lanes2: one app under two accounts, a profile lane (#27, D615 to D621)
+
+**What changed.** `profile new --app <package>` / `profile rm` on a lane (CLI only), `replay --profile NAME=PACKAGE`, removal with the lane's lease (`release`, its MCP server exiting, `daemon stop`, idle exit), `devices` and the `launch`/`open` replies name the user, the Android agent starts an intent as a user, per-app operations and logs go to the lane's user, and what would read or change the main user is refused there (D619). The testbed's peer screen keeps an account per user.
+
+**Tests, red then green.** `crates/cli/tests/profiles.rs`: 10 of 10 red before the daemon code, then `--test all` profiles, scenes, lanes and stop: 36 passed. Unit tests in `crates/android/src/profile.rs` (7, a scripted device), grants and processes per user, the per-user log command.
+
+**Found live and fixed.** `open` on a profile lane landed in user 0 while the reply said `as Android user N`: the activity events named user 0 (b1c10898). After merging v0.2.0, `launch --jump` and `listen` would have reached the main user: `listen` on a profile lane answered `ok heard 1.0 s`; with the refusals both are refused and no Clock process starts in either user.
+
+**Gate** (API 37 emulators on win-pc; a 12-step scene: both lanes open the testbed's peer screen, Alice and Bob sign in, Alice sends Bob a line). Read from the guest, not our replies: `run-as <package> --user N cat files/peer-account` and `peer-inbox`, the testbed's `PUTB` events with their user, `pm list users`.
+- (a) `profile new`, `replay --as alice=<serial>+a --as bob=<serial>+b`, `release`: 5 of 5 on one emulator, testbed sha256 `330b0cf1…`. Each round: user 0 account `Alice aNNN`, inbox empty; user N account `Bob aNNN`, inbox `hi from alice aNNN`; testbed processes under both uids; `released` and `removed Android user N of <serial>+b and its data`; `pm list users` shows user 0 only. `profile new` 18 to 38 s, replay 19 to 31 s.
+- (b) `replay … --profile bob=dev.phonedriver.testbed`: 5 of 5 (72 to 79 s each), the events by user, user 0 holds Alice's account only and no inbox, no user left.
+- On the merged tree (testbed `2345c178…`): (a) 1 of 1, (b) 1 of 1 (160 s, guest load 39 at its end).
+
+**Sittings of (a) that failed.** 0 of 5 on one emulator while the host ran three builds at 100 % CPU: input ANRs in rounds 1 and 2, then the emulator process exited. 2 of 5 on another: two full passes, then that emulator process exited after the second release. No Windows application event; the crash dump holds no message that names a cause. Five cycles of two plain lanes with `release` on the restarted emulator left it running. The cause is not known.
+
+**What a profile costs the emulator.** `profile new` took 11 to 119 s (39 s typical). Making a user alone took the guest to load 11 and under 5 again after 75 to 150 s; Google's services for the new user ran about 120 % of a core for 15 to 60 s. Typing on a profile lane once left the software encoder at 100 to 150 % of a core (1 to 2 load and 20 to 40 % on the same screens without a profile). A launch right after `profile new` ended in `disconnected` in two sittings.
+
+**Whole run** (win-pc, v0.2.0 ba4767c2 merged). `cargo test --locked --no-fail-fast -p phonedriver -p phonedriver-core -p phonedriver-android -p phonedriver-video`: 2384 passed, 1 failed, 100 ignored. The failure was `farm::every_command_either_reaches_a_hosts_device_or_says_to_run_it_on_the_host`, which had no line for `profile`; with it, `--test all farm::` 22 passed. `PROPTEST_CASES=3000 … secret_property::a_secret` passed (402 s); the secrets and approval-guard properties passed at their default cases in the whole run. `cargo clippy --locked --workspace --all-targets -- -D warnings` clean, `cargo fmt --all --check` clean, SDK generate and tools checks (4 passed), packaging tests (20 passed). No run on the Mac mini: no iOS or macOS-only code changed. `profile` through `up` (a host's device) is routed like any actor call but was not tried live.
+
+## 2026-12-02 v5/lanes2 batch 1b: a profile no longer outlives its lane in silence; the emulator exits (D616, D622)
+
+**Two leaks of mine, found while measuring, each red then green, then shown live.**
+- A lane whose lease lapsed (10 idle minutes) or whose connection dropped was left out of `release` and `daemon stop`: Android user 20 stayed on an emulator. `profiles::a_lapsed_lease_keeps_the_profile_until_its_holder_releases_the_lane`, `…_a_daemon_that_stops_removes_the_profile_of_a_lapsed_lane`, `…_a_lane_that_lost_its_connection_…`: 3 red, then green (98341454). Live: a profile lane idle for 22 minutes, `daemon stop` printed `removed Android user 10 of android:emulator-5558+b and its data`, `pm list users` user 0 only.
+- `daemon stop` during a `profile new` gave up after 60 s without a word and user 29 stayed. `profiles::a_daemon_stopped_while_a_profile_is_being_made_waits_and_removes_it`, `…_takes_too_long_says_one_may_be_left`: 2 red (`{"pid":…}`), then green (8ebec91d); `--test all profiles:: lanes:: scenes:: stop:: daemon:: replay:: env:: farm::` 478 passed. Live: stop sent as the new user appeared, it waited 68 s, printed `removed Android user 10 of android:emulator-5570+b and its data`, user 0 only.
+
+**The emulator exits** (D622): not reproduced, cause unknown. 8 complete memory-sampled rounds of (a) and 3 more `profile new`, not the 10 rounds asked: sittings are 40 minutes and a round took up to 10 on a loaded host. Under guest load 25 to 55, 6 of 8 passed; the 2 failures (a profile lane `disconnected` while typing; Alice's line not delivered) held no data in the wrong user, and `release` removed the user each time. No exit, no crash dump.
+
+**Seen in v0.2.0, not changed here.** `devices` hung until I ended it, twice (12 and 6 minutes), and a 16-minute stall before those was probably the same: `DevicePolicy::list` hands the source the deny list only, so Android asks every emulator adb lists for its serial and OS with no time limit before `PHONEDRIVER_ALLOW_DEVICES` filters. One unresponsive emulator on the host blocks it. The gate script now bounds its one `devices` line.
+
+
+**Whole run for batch 1b** (win-pc, v0.2.0 379d27be merged). `cargo test --locked --no-fail-fast -p phonedriver -p phonedriver-core -p phonedriver-android -p phonedriver-video`: 2422 passed, 0 failed, 100 ignored. `cargo clippy --locked --workspace --all-targets -- -D warnings` clean; `cargo fmt --all --check` clean; SDK generate exit 0 and tools 4 passed; packaging 20 passed. The secrets and approval-guard properties ran at their default cases in it. No Mac mini run: no iOS or macOS-only code of mine. The two live proofs above were taken before this merge.
+
+**Both gates recounted after the two leak fixes** (the code of 7d0c9d57; API 37 emulator on win-pc; testbed `2345c178…`, built before the second v0.2.0 merge, whose testbed changes since are the tree and Compose screens, not the peer screen). Each round started at a 1-minute guest load under 10.
+- (a) `profile new`, the scene, per-user `run-as` reads, `release`: 5 of 5 (load at start 3.5 to 9.7; `profile new` 33 to 54 s, replay 29 to 43 s). Each: user 0 account `Alice aNNN`, inbox empty; user N account `Bob aNNN`, inbox `hi from alice aNNN`; `removed Android user N`; only user 0 after.
+- (b) `replay --profile bob=…`: 5 of 5 (76 to 107 s; load at start 9.0 to 9.8), only user 0 after each.
+- 2026-12-02: lanes2 merged (D615 to D624): each Android lane can run as its own user profile (`profile new`/`rm`, `replay --profile`); profiles made by phonedriver are removed at release, at `daemon stop` and after a lapsed lease. Gate on the final binary, API 37 at guest load under 10: two accounts in one app, each profile's data its own, 5 of 5; `replay --profile` 5 of 5; only user 0 left after each. A profile costs 0.4 to 0.7 GB of a 6 GB guest. Two emulator exits seen earlier were not reproduced in 11 memory-sampled rounds; what was ruled out is in D622. Whole suite on the merged tree: win-pc 379, 1384, 186, 17, 421, 7, 29, 33 passed, mini 385, 1407, 332, 6 passed, 0 failed, clippy clean on both, SDK tools 4, TS 48, Python 49.
+
+
+## 2026-12-02: `ci2` item 5, the SDKs' `assert` methods are wired to `assert` (D658, D659)
+
+- **What changed.** The eight `assert*` methods of both SDKs are generated from `verbs.json` as `batch` steps and `NotBuilt` is gone (D658). Server (`crates/cli/src/mcp.rs`): an assert step takes a string `target` and `region`; a batch whose only step is `assert pixels` is run by the MCP server, which reads the baseline and, with `update`, keeps it inside its folder. A step keeps its own `timeout_ms` (the SDKs moved it to the batch). Found on the way and fixed (D659): `FILE.json` beside a baseline was written and never read, so another theme or system was never named.
+- **Red, then green.** win-pc: `assertion::tests::what_a_baseline_was_taken_on_goes_with_it`, `mcp::an_assert_value_step_takes_its_target_as_check_does_and_its_failure_is_data_in_meta`, `mcp::a_pixels_assert_alone_in_a_batch_is_held_to_the_baseline_in_the_servers_folder` and `mcp::a_pixels_update_over_mcp_writes_only_a_baseline_inside_the_servers_folder` all failed before (`pixels reads a baseline file, so it is not a step of a batch`, `the assertion is malformed`) and pass after; the last also with `CI=true`, and its link case (a junction on Windows) was added after the first green. Python: 9 new tests failed with `NotBuilt`; TypeScript did not type-check.
+- **CI's sdk job, by hand.** win-pc: `cargo build --locked -p phonedriver`, `node packaging/sdk/generate.mjs --check --bin target/debug/phonedriver.exe` (clean), `node --test packaging/sdk/test/check-tools.test.mjs` 4 of 4, `npm ci && npm test` in `packaging/sdk-ts` 56 of 56, `pytest packaging/sdk-py/tests` against the installed package 57 of 57 (installed with `uv`: `python -m venv` failed in `ensurepip` there). The two SDK suites also on the MacBook. The job itself, on Linux, was not run.
+- **Live, each SDK against an emulator** (emulator-5558, API 37, win-pc, debug build, testbed apk `86b3977785cc88f8…` installed by me): `assert_text("Taps")` passed; `assert_pixels` kept `home.png`, matched it (`0.0% differs`) and after a tap on `List` failed (`92.2% differing`); with `home.png.json` edited to `dark`, `home.png was taken on another screen: baseline was 411x923 dark on Android API 37, this device is 411x923 light on Android API 37`; `assert_value("Plain", "ada@example.com")` passed; `assert_value("Plain", "bob@example.com")` with 1500 ms failed with `{"kind":"value","expected":"\"bob@example.com\"","actual":"\"ada@example.com\"","waited_ms":1572}` (Python `waited_ms` 2487); `assert_no_text` passed and `assert_text("No such words", timeout_ms=0)` failed. Every failure was `AssertFailed`, -32032, in Python an `AssertionError`. Testbed log (`logcat -s PUTB:I`), both runs: tab `taps`, tab `list`, tab `text`, `{"ev":"text","field":"plain","value":"ada@example.com"}`. Looked at: the kept baseline (the Taps tab) and a screenshot after the run (the Text tab, `ada@example.com` in the field). The first TypeScript run stopped at my script's own mistake (it tapped the tab already shown, so the pixels rightly matched).
+- **Whole run and lints.** win-pc `cargo test --locked --no-fail-fast -p phonedriver -p phonedriver-core -p phonedriver-android -p phonedriver-video`: 2399 passed, 0 failed, 100 ignored. `cargo clippy --workspace --all-targets -- -D warnings` clean; `cargo fmt --all --check` clean. No mini run: `crates/ios` is untouched, and the mini had 5 GB free with its build lock held.
+- **Seen, not fixed.** A `batch` whose last step is an `assert` (or a `check` or `wait`, by the code) heads its reply `ok 1 step · not settled after 0ms`, so every SDK assert's `.text` says that. On Windows the daemon keeps the folder it was started in open, so an SDK's `cwd` cannot be deleted while it runs.
+- **Left as found.** emulator-5558: testbed data cleared, home screen, no forward or reverse, my daemon stopped by process id, lock released. The testbed apk stays installed.
+- **After merging v0.2.0** (11 commits, hunt-ios round 11 and the ci2 merges): win-pc whole run 2401 passed, 1 failed, 100 ignored. The failure was mine: resolving the changelog conflict listed four entries twice (`cli::the_changelog_lists_no_entry_twice`). The file was rebuilt as v0.2.0's plus my two entries, and that test and `no_document_holds_a_merge_marker` then passed; no code changed after the whole run. Clippy `-D warnings` and `generate.mjs --check --bin` clean on the merged tree.
+
+## 2026-12-02: `ci2` item 6, a device that answers nothing no longer holds a listing (D695)
+
+- **Cause.** `daemon/android.rs` read each device's serial, system and AVD name through `adb shell` with no time limit, and `--device nope` reads all of them to build its error. One emulator that accepts the command and answers nothing holds the call for good.
+- **Red, then green.** win-pc, `--test all adb_source::`: the three new tests failed before (`the listing waited on the device that answers nothing`, `the listing waited on the adb server`, the CLI still waiting at 40 s) and pass after.
+- **Live, real adb** (win-pc, emulator-5562 held by me, the other four ids in `PHONEDRIVER_DENY_DEVICES`; `scroll down --in @e1 --device nope`, a fresh home and daemon each): answering, new build 20 of 20 exit 4 in 2.4 to 2.6 s; paused (`emu avd pause`, a plain `adb shell` got nothing in 8 s), new 5 of 5 exit 4 in 14.4 to 14.6 s, the old build (v0.2.0's `android.rs`) still waiting when `timeout` ended it at 45 s; resumed, new and old 2.5 s. `daemon stop` succeeded and no daemon of mine was left after any run.
+- **The dx file, 20 runs** with the adb server up (5 devices listed) and a `cargo build` into a fresh target dir beside it the whole time (4 builds finished): 20 of 20, 6 passed each, cargo's wall time 5.4 to 7.1 s, no daemon left after any.
+- **Not explained.** The earlier "passed in 48 s and cargo had not exited at 150 s" did not come back in these runs; the test's commands no longer touch the machine's adb. A first loop that ran the test binary directly failed 20 of 20 with a stack overflow, because only cargo sets the stack size; those runs prove nothing and are not counted.
+- **Whole run and lints**, v0.2.0 as of `b1e0c88e` merged in: win-pc `cargo test --locked --no-fail-fast -p phonedriver -p phonedriver-core -p phonedriver-android -p phonedriver-video` 2439 passed, 0 failed, 100 ignored; `cargo clippy --workspace --all-targets -- -D warnings`, `cargo fmt --all --check` and `generate.mjs --check --bin` clean. No mini run: `crates/ios` is untouched.
+- 2026-12-02: ci2 items 5 and 6 merged (D658, D659, D695): the SDKs' eight assert methods run the real `assert` (live pass and fail from both SDKs on an API 37 emulator), and the Android device listing gives each device 5 s, so one wedged emulator no longer hangs `devices` or `--device` (paused emulator: old build still waiting at 45 s, new 14.5 s, 5 of 5). Whole suite on the merged tree: win-pc 380, 1390, 186, 17, 421, 7, 29, 33 passed, mini 386, 1413, 332, 6 passed, 0 failed, clippy clean, SDK tools 4, TS 56. Python SDK: 1 of 57 failed under load and passed 57 of 57 ten times in a row alone; the cause (the call timeout also bounds `initialize`) is with the ci agent.
+
+## 2026-12-02: `v5/runner2`, the handoff test's clock and two notes on the runner (D676, D677)
+
+- **The test.** `mcp::a_handoff_is_one_call_that_says_what_it_waits_for_and_returns_the_screen` slept 3 s and then wanted `3s` in the reply and exactly one progress line. The person now signs in once the wait line has been told, and the test holds the reply's wording and `waited <= the time since the call was made`.
+- **Red, then green** (Mac mini). With a temporary 1.2 s sleep in `wait_human` before its clock starts, the old test failed (`ok a person finished · 1s · new screen`) and the new one passed. The sleep was not committed.
+- **20 runs under load** (win-pc, 5 rounds of 4 concurrent `--exact` runs while the whole `--test all` ran with `--test-threads=32`): new test 20 of 20, load suite 1361 passed, 0 failed, 69 ignored. The old test also passed 20 of 20 the same way, so this load does not reproduce the one failure seen in the whole run of `v5/runner`; the injected delay above is what shows the difference.
+- **A read during a long gesture** was not built; D676 says why. **The iPhone table** is not measured; D677 says what to expect and the seven steps.
+- **Whole run and lints**, v0.2.0 as of `4c0e631f` merged in: win-pc `cargo test --locked --no-fail-fast -p phonedriver -p phonedriver-core -p phonedriver-android -p phonedriver-video` 2463 passed, 0 failed, 100 ignored; `cargo clippy --locked --workspace --all-targets -- -D warnings` clean with the default and the stable toolchain; `cargo fmt --all --check` clean. Mac mini on the same tree: clippy `-D warnings` clean and `--test all -- mcp::` 107 passed; no whole run there, since only a test and two documents changed. No changelog entry: nothing a user sees changed.
+- runner2 merged at f79e7313: tree equals fb0bbeeb; agent whole run on win-pc 2463 passed 0 failed, clippy clean on win-pc and mini, mini mcp:: 107 passed; fmt clean, no markers, privacy grep empty.
+
+## 2026-12-02: `prvisuals`, the Action keeps one pull request comment with before and after screens (D700 to D706)
+
+- **What changed.** `diff-builds --out` also writes `summary.md` and `step-<n>.png` (base left, head right, status bar painted out, changed regions boxed; D700). `action.yml` has `pr-visuals` and `base-app`; `action/pr_visuals.py` (standard library only) runs `diff-builds` for each steps file, pushes the pictures to `phonedriver-pr-visuals/pr-<n>-<artifact>`, keeps one comment by marker, and deletes the branches on `closed` (D701 to D705). A screenshot names the status bar on a Simulator read without XCTest (D706).
+- **Red, then green.** `python3 -m unittest discover -s action`: import error before the script existed, 11 of 11 after; the legend line failed first and passes; with the secret replacement removed, `test_a_secret_of_the_step_is_masked_in_the_comment_and_the_summary` fails. `--test all assert::a_screenshot_names_the_status_bar_a_device_knows_beside_its_tree` (mini): `left: Null, right: 96`, then passes. New in Rust besides: `marks::tests::two_screens_stand_side_by_side_with_the_bar_painted_out_and_the_change_boxed`, `diffbuilds::tests::the_markdown_report_keeps_the_apps_words_inside_code_blocks`, `replay::the_markdown_report_of_diff_builds_masks_a_secret_a_build_shows_back`.
+- **iOS, the Action's script end to end** (Mac mini, a new iPhone 17 Simulator on iOS 26.5, testbed builds from `testbeds/ios/testbed.py diff-builds`, the tests' stand-in for GitHub's API). First push: 5 differences (`"Pay" now reads "Pay now"`, 2 regions 1.1 %, `new finding: text "Prices include tax": contrast under 3:1`, `last drew 55 → 211 ms`), one comment, one branch. Second push with the old build as head: the same comment, `no difference in 3 steps`. Closed: the branch deleted. The first pictures kept the clock and battery (D706); the rerun's have 43 rows painted out. The comment was drawn with headless Chrome from its own Markdown and looked at. The bottom of the Dynamic Island shows under the painted rows.
+- **Android, the Action's script end to end** (win-pc, emulator-5562, API 37, testbed builds old `8c30200934ffe527` and new `-PdiffNew` `fc16809124634294`, the same stand-in). Guest load 1.0 at the start, 9.9 at the end. Both pushes with the new build as head: 5 differences (`"Pay" now reads "Pay now"`, 2 regions 0.9 %, the contrast finding, `the UI thread was held up 3 → 148 ms (median of 3)`). The second push edited the same comment and moved the branch to a new commit; closed deleted it. Looked at both pairs and the drawn comment: status bar painted out, both planted changes boxed, base left.
+- **Left as found.** emulator-5562: the testbed that was there reinstalled (`f2456f8eff428a42`), animation settings as before, home screen, my daemon stopped, agent jar and owner file removed, lock released. One other file with `phonedriver` in its name stayed in `/data/local/tmp`; this work writes no other that stays, and the lock had passed on before it could be listed. Mac mini: my Simulator and folders deleted.
+- **Whole runs** (v0.2.0 as of `4c0e631f` merged). win-pc `cargo test --locked --no-fail-fast -p phonedriver -p phonedriver-core -p phonedriver-android -p phonedriver-video`: 2467 passed, 0 failed, 100 ignored. Mac mini, with `-p phonedriver-ios`: 2843 passed, 0 failed, 152 ignored. `cargo clippy --locked --workspace --all-targets -- -D warnings` clean on both; `cargo fmt --all --check` clean; the Action's Python tests 11 of 11.
+- **Not proven.** Nothing has run on GitHub: not how it draws the linked pictures (a private repository above all), not `action.yml`'s step conditions on a runner (no `act`), not a real fork's token. The owner's steps are in `.context/v2/prvisuals-owner-steps.md`.
+- prvisuals merged at 360e4b0d: tree equals cf0f21ec; agent whole runs on the 4c0e631f merge: win-pc 2467 passed 0 failed, mini 2843 passed 0 failed, clippy clean both; action unittest 11 passed here; fmt clean, no markers, privacy grep empty. Real-PR gate waits on the owner (scratch repo).
+
+## 2026-12-02 v4/hunt-ios round 13: heatmap with two devices and batches, a restart against a busy runner (D667, D668, D690)
+
+- **D667, the lead from round 12, reproduced.** iPhone 17 Pro and an iPhone SE Simulator in one daemon: `heatmap` drew 3 taps on 1 screen, two of the Pro's over the SE's picture. After the fix: 3 taps on 2 screens (looked at). Trace lines now name their device. An emulator beside a Simulator was not run.
+- **D668, free hunt.** `heatmap` saw no tap of a `batch` (`no tap in those traces` with three touches in the trace), counted the drag of a `tap` that scrolled to its text as a second tap, and drew that tap over the unscrolled screen. Red then green on win-pc (`heatmap::` 11 passed, `--test all trace::` 12 passed). Live on `pd-v3-demo`: a batch of 5 taps is 5 taps (looked at: B1 once, B6 four times); `tap "Developer"` in Settings is 1 tap (looked at: it lay over the unscrolled list, which led to the grey-sheet fix, proven by its unit test only). Limit: any other change of screen after a `screenshot` is not seen.
+- **D690, free hunt.** Since D671 the runner answers `hello` while an input runs, so a daemon started after `kill -9` put XCTest's log back 5.7 s before the old runner finished a 9 s press. It now asks `landed`. `runner::` red then green on the mini (18 passed); live the log came back 0.5 s after the lift.
+- **The gaps round 12 listed.** On the Simulator: `matrix` over en-GB and de-DE, light and dark, two font sizes, 8 of 8 with the state restored, also after Ctrl-C; 5 of 5 personas; a killed runner replaced on the next read; a second daemon left the first's runner alone; two homes sharing the XCTest log setting ended at the default; `press backspace` on a field, a secure field and no focus; tree #5 left 0 remarks in 322 trace lines (no iOS code).
+- **Not run.** `snapshot --layout` and `recipe run` on iOS: layout had not merged. A physical iPhone or iPad, a live Android device.
+- **Whole run** on 81ed2930 (v0.2.0 4c0e631f merged). Mac mini, `phonedriver` and `phonedriver-ios`: 392, 1415, 333, 6 passed, 0 failed, clippy `-D warnings` clean. win-pc, `phonedriver`, `-core`, `-android`, `-video`: 386, 1392, 186, 17, 421, 7, 29, 33 passed, 0 failed, clippy clean on default and stable. `cargo fmt --all --check` clean, the plugin's SKILL.md equals the root one, packaging 20 of 20.
+- **A slip.** The first start of the mini whole run ran from the home folder: every cargo command failed for want of a `Cargo.toml`, and the script's last `rm -rf target` ran there. Free space read 8 GB before and after, the mini keeps no local snapshot to look in, and I found nothing that builds into `~/target`; I cannot rule out that a small one existed.
+- **Left as found.** `pd-v3-demo` booted at light, large, en-GB, no status bar override, XCTest log at its default, no runner or daemon of mine. The second Simulator I made is deleted, as are my binaries and build folder.
+- hunt-ios r13 merged at cafe708c: farm-test hios13 green: win-pc 387/1394/186/17/421/7/30/33 passed 0 failed, clippy clean, SDK tools 4, sdk-ts 56, sdk-py 57 passed; mini 393/1417/333/6 passed 0 failed, clippy clean; packaging 20/20; fmt clean; privacy grep empty.
+
+## 2026-12-02 v5/ghost: Ghost Mode on Android (D645 to D654)
+
+- **What changed**: `phonedriver ghost [--out f.md] [--steps f] [--app A] | --stop` is `teach` with a watcher: it flags, by step, a request sent twice for one touch, a stall on the UI thread, a crash, an unanswered app, a dead or rage tap and a refused request the screen never showed. Nothing is sent to the phone. A Simulator is refused (D653). v0.2.0 at 1cc5e6ff merged.
+- **Gate, live** (win-pc `emulator-5562`, Pixel_API_37_c; binary 925abc28d55c63a7, testbed a2ea65306d4e4670, sha256 the same at the start and end of each sitting). A script outside phonedriver drove the emulator console's mouse for 30 s a session. Planted (duplicate POST, 60-frame stall): 10 of 10 sessions flagged exactly step 2 duplicate request and step 4 jank, the app's log showing both. Clean: 10 of 10 with 0 findings. `replay` of the 20 saved files: 20 of 20 exit 0, the app's log showing the same taps.
+- **Other flags, once each live**: `error not shown` (422 on Save address), `crash` (planted crash, named with its class, message and line), `rage tap` (4 taps on a dead button), `dead tap` (1 tap). `not responding` was seen once on a starved emulator, not planted.
+- **Input latency** (pad touch to committed frame, 4 x 30 touches each, in turn, guest load under 5 at both ends): none 26 ms median (p90 36), connected idle 25 (34), `ghost` 26.5 (38).
+- **Found by the live runs and fixed, each red first**: a run of late frames split between two looks (D646); D447's share rule missing a stall among smooth frames, then flagging 12 late of 16 (D648); a late-read touch putting the next step's refused request under the step before (D654); the findings lost when the device went away at the end (D652).
+- **Limits**: a stall of 25 frames of 50 ms was flagged on some boots of an emulator and missed on others (D648, with the counts); requests only from Chrome and debug web views; jank only judged on an emulator; connection slows heavy frame runs on a software-encoding emulator (D646).
+- **Secrets**: the property draws a watched teaching (path and crash message hold a typed password); `secret_property::` passes, break B17 fails it. Outside this task: `logs --net` after a person typed a password prints a path that holds it, since phonedriver never read it (verify-secrets, Not covered).
+- **Whole run** (win-pc): `cargo test --locked --no-fail-fast -p phonedriver -p phonedriver-core -p phonedriver-android -p phonedriver-video`: 2418 passed, 0 failed, 100 ignored (the secret property 4 of 4; B17 run after it fails the property); `cargo clippy --locked --workspace --all-targets -- -D warnings` clean; `cargo fmt --all --check` clean.
+
+- ghost merged at bd4a26a8: farm-test ghost3 green: win-pc 396/1404/186/17/422/7/30/33 passed 0 failed, clippy clean, SDK 4/56/57; mini 402/1427/333/6 passed 0 failed, clippy clean; packaging 20/20; fmt clean; privacy grep empty. Two test initializers needed stall_ms (sight3 r2 field) after the merge.
+
+## 2026-12-02: `prvisuals`, the comment on a real pull request
+
+- **What ran.** With the owner's yes, a private repository `pd-visuals-scratch` and one pull request, `ubuntu-latest`, phonedriver built from `main` at `480d9b06` (the steps file and workflow in `.context/v2/prvisuals-owner-steps.md`).
+- **Push 1** (head built with `-PdiffNew`; run 46953200774, success, 19 min): one comment by `github-actions[bot]`, `diff-builds: 4 differences`: `button "Pay" now reads "Pay now"`, 2 regions of 0.8 % on steps 2 and 3, `new finding: text "Prices include tax": contrast under 3:1`. One branch, `phonedriver-pr-visuals/pr-1-phonedriver-visuals`, holding one parentless commit with `step-2.png` and `step-3.png`, equal byte for byte to the run's artifact. A signed-in browser drew both inside the comment (838x914, looked at); without a login the link answers 404.
+- **Not reported: the planted 150 ms.** `stall_ms` on step 3: old 402, 344, 444; new 531, 298, 20. The hosted runner's own hold-ups are larger than the planted one, so D662 counts nothing, and with the draw times no later the reply says nothing about time.
+- **Push 2** (head built plain; run 46957230180, success): the same comment (id unchanged), `no difference in 3 steps`, and one `note:` under step 3 that it drew 1042 → 1177 ms seen from outside and was not counted. No new picture, so the branch did not move.
+- **Closed** (run 46960865698, success, 7 s of job): `deleted refs/heads/phonedriver-pr-visuals/pr-1-phonedriver-visuals`; no `phonedriver-pr-visuals` ref left.
+- **The repository was not deleted.** `gh repo delete` answered 403: the token has no `delete_repo` scope. It stays private for the owner to delete.
+- **Seen.** GitHub apps installed on the account took up the new private repository by themselves (check suites from six, a review status from Devin).
+
+## 2026-12-02: `prvisuals`, four faults a review reproduced
+
+- **Fixed.** Picture links are percent-encoded; each steps file has a folder of its own; only `diff-builds`' own picture lines outside code blocks are rewritten, and a missing picture is said instead of raising (D704). A run the pull request's build stops opens the comment and does not fail the job (D707).
+- **Red, then green.** `python3 -m unittest discover -s action`: 7 new tests, 18 in all. With the new tests against the old `pr_visuals.py` and `action.yml`, 5 fail and 2 raise `FileNotFoundError`; after the fix 18 of 18 pass. `action.yml` parses. No Rust changed, so no whole run. Not run on a runner or an emulator again.
+
+## 2026-12-02: `prvisuals`, the replay step's run names (D708)
+
+- **Fixed.** One naming function (`action/run_names.py`) for the replay step and `pr-visuals`; a spaced path under `runs` stays whole.
+- **Red, then green.** `python3 -m unittest discover -s action`: the two new tests failed on the old `action.yml` (a run's reply written over, the wrong kept screens folder), and the first still failed with the names fixed until the spaced path was kept whole; 20 of 20 pass, bash 3.2. `action.yml` parses. No Rust changed. Not run on a runner.
+- **`runs` expanded in one place** (D708): `action/run_names.py` lists and names the runs for both steps. Red under the MacBook's `/bin/bash` 3.2 (the replay's list differed under `**`), 22 of 22 pass after. The testbed's runs list as `taps`, `text` and `no-such-button`, as before.
+- prvisuals fixes merged at 1ef679cd (3f714233): no Rust changed; action unittest all pass here, action.yml parses; privacy grep empty. Real PR run on pd-visuals-scratch: comment and pictures right, edited in place, branch deleted on close.
+
+## 2026-12-02 v5/layout: `snapshot --layout` and `matrix --layout` (#39), recipes (#24), D585 to D591
+
+- **#39**: `core::contrast` (D587, merged early), `core::layout` (overlap, cut, offscreen, contrast under 3:1 with a fix line, frozen), `snapshot --layout`, `matrix --layout`, `matrix --size` (`default` is the device's own). MCP tool list unchanged. One planted bug of each kind in both testbeds: tab `drawn`.
+- **#24**: nine recipes in `recipes/`, built into the binary; `recipe list`, `recipe run`, `recipe pull`.
+- **Red then green** (win-pc unless said): contrast and layout units 9 with stubbed functions, recipe units 5, the two CLI tests (`unexpected argument '--layout'`, `unrecognized subcommand 'recipe'`); offscreen of a one-line button (Mac mini); Compose touch areas, a sliding page, `size=default` cell; `matrix_args` refusing `default`; picker wheels and a frozen text with a new ref (Mac mini); a secret quoted from a cut line; a window opening under the check. Each failed for its reason, then passed.
+- **Android, API 37 emulators, testbed `drawn`**: five findings (overlap of two buttons, of two texts, cut, offscreen, contrast 1.9:1 with its fix) and after `Update total` a sixth, frozen. 0 findings on every other testbed screen, Settings, Clock and Contacts, after three false positives found there were fixed test first: Compose's grown touch areas (overlap threshold 8pt), and on `map` a permission dialog that opened between the tree and the picture (nothing is reported then). Matrix `--font 1,2 --size default,720x1280@320`: planted bugs found, Settings 4 of 4 runs with 0 findings, after a sliding page read 8pt past the edge was fixed.
+- **iOS 26.5 Simulator (iPhone 17)**: the same six; 0 findings on 27 other testbed screens, Settings and Contacts. The `net` screen has 12 findings I count as true: stock bordered buttons, system blue on grey, 2.9:1. Picker wheels fixed there. Matrix `--font 1,2`: planted bugs found, Settings > General 0.
+- **Recipes**: `android-settings-internet`, `android-settings-display`, `android-contacts-new` (Contacts opened once before), `open-url` and `android-chrome-url` on API 37 emulators (a local page through `adb reverse`; the emulator was offline); `ios-settings-about`, `ios-settings-display`, `ios-contacts-new`, `ios-safari-url`, `open-url` on the Simulator; each one call from a fresh home. A Chrome never set up shows its first-run screen, which asks to accept Google's terms; I did not.
+- **Limits**: contrast between 3:1 and 4.5:1 is not reported; Android offscreen needs OCR to read the shown part (missed once at 200% font where Windows OCR read `Apply dk`); a window that opens during a `matrix` step's check leaves that step unread.
+- **Verify-secrets**: `secret_property::` 4 passed; B1 and the new B17 (B16 until the merge of tree #5, which also added a B16) fail it.
+- **Mistake**: I held emulator-5562 past 40 minutes, restarted it, and ran commands on it after sight3 had locked it (about 13:27 to 13:33 UTC): launches, a daemon of mine, a force-stop of the testbed, removal of the agent jar and owner file. Told the orchestrator at once.
+
+## 2026-12-02 v5/layout: review fixes (D589, D592 to D594)
+
+- **Contrast by size (D592)**: WCAG AA's 4.5:1, or 3:1 for large text, with size and weight read from the text's pixels, measured from the baseline. A finding names the ratio and the kind, and its fix grey reaches it. A text under three characters is checked when read whole. Both testbeds gain `faint`.
+- **Off screen from the tree (D593)**: the Android agent sends a clipped view's own width (`ow`). At 200% font `Apply discount code`, which OCR had missed once, is `110pt of it is past the right edge`.
+- **Unchecked said (D594)**: the windows are read after every check; `matrix` looks once more and then says `layout not checked at step N`.
+- **Overlays (D589)**: another app's window over the front one is not checked, also over a permission dialog.
+- **Red then green** (win-pc): the contrast, text-size, baseline, short-text, off-screen and two overlay unit tests and the matrix test, each shown failing first (stubbed or before the fix), and the matrix retry with the second look stubbed out.
+- **Android, API 37 emulators**: `faint` 3 of 3 (17sp and 13sp grey under 4.5:1, 24sp light grey under 3:1; 20sp, 15sp bold and `#767676` left alone). `drawn` 5 findings and `frozen` after `Update total`, the same at 200% font. `matrix --font 1,2 --size default,720x1280@320` 4 of 4 runs, 9 findings, all planted. 55 testbed screens, Settings, Clock, Contacts, Network & internet: 0 findings (`scan` and `map` raise a permission dialog during the read and say so). The two findings of a leftover System UI timer notification led to D589.
+- **iOS 26.5 Simulator**: `faint` 3 of 3, `drawn` all six planted, `matrix --font 1,2` 2 of 2. Stock text under 4.5:1, each seen on the screenshot: tab bar labels 3.2 to 3.3:1; blue button text 3.4:1 on white, 3.0:1 on the pale blue of bordered buttons, 2.8:1 on grey; white on blue 3.5:1; Settings' Apple Account row 3.9:1. Contacts and Settings > General 0.
+- **Mistake caught**: a location alert from `map` stayed over the Simulator and the next screens read clean because the alert was what they checked; dismissed and counted again.
+- **Whole runs** on e5bcafc8: win-pc `--workspace` 2825 passed, 0 failed, 104 ignored, clippy clean; Mac mini `-p phonedriver -p phonedriver-ios --test all` 1423 passed, 0 failed, 121 ignored; the iOS testbed builds.
+- **Limits**: contrast needs the reader to read the text (Vision skips some 10pt tab labels and reads `B0` as something else); field placeholders are not measured; a size within half a point of 18pt, or of 14pt bold, can fall either side; WCAG's 3:1 for non-text parts is not checked.
+- layout merged at 92f434c0: farm-test layout1 green: win-pc 403/1408/186/17/432/7/30/33 passed 0 failed, clippy clean, SDK 4/56/57; mini 409/1431/333/6 passed 0 failed, clippy clean; packaging 20/20; fmt clean; privacy grep empty.
+
+## beam (branch v5/beam from 29617fc1, decisions D711 to D718)
+
+**`beam` (#61).** `phonedriver beam --from <device> --to <device> [url|clipboard|screenshot]`, command line only. New: `crates/cli/src/beam.rs`, `daemon/actor/beam.rs` (the daemon read `beam_read`), `files` takes `unsaved`.
+
+**Failing first, on the Mac mini.** `--test all beam::` 15 of 15 failed with `unrecognized subcommand 'beam'`, then 15 passed. Three faults found live, each reproduced in a failing test before its fix: Safari dropped a Close sent while the field rose (the first live beam left the field open and took 17 s with Chrome cold); a `Translation Available` notice stood where the bar was; a reply said `now in SpringBoard` for a page that opened a moment later.
+
+**Probe, iOS 26.5 Simulator.** Safari's bar holds the host only (`id TabBarItemTitle`); tapped it is a field (`id URL`) with the whole address and `id CancelBarItemButton`. Close tapped 0 to 0.3 s after the tap on the bar returned did nothing in 12 of 12, at 0.45 s in 3 of 4, at 0.7 s closed 4 of 4. `simctl addmedia` still fails with `PHPhotosErrorDomain error 3301`.
+
+**Live, Simulator on the Mac mini to an API 37 emulator on win-pc** (adb server through `ssh -L`). Gate, final binary: 10 of 10 `beam --from sim --to android:emulator-…` with `https://example.com/?beam=final1…10`, each read back from Chrome's address bar (`textbox "example.com/?beam=final7"`) and Safari's field closed after: median 1.28 s, worst 1.45 s, best 1.18 s (guest load 0.25 at the start, 2.45 at the end). An earlier block on the same read path: median 1.09 s, worst 1.28 s. Chrome to Safari, 10 of 10 read from Safari's opened field (`textbox "Address" "https://example.com/?rev=g10" focused`): median 2.06 s, worst 2.44 s; the time is `simctl openurl` (1.0 to 1.3 s) and the wait for Safari (0.5 s). A scrolled Wikipedia article with Safari's bar shrunk: 3 of 3 shown in Chrome, 3.0 to 3.6 s.
+
+```
+ok beamed url https://example.com/?beam=final1 · sim:… (Safari) → android:emulator-5554
+ok beamed the clipboard (24 characters) · android:emulator-5554 → sim:…
+ok beamed a screenshot 402x874 (58 KB) · sim:… → android:emulator-5554:/sdcard/Pictures/beam-1796241887589.png
+error: Safari is not in front on sim:… (com.apple.springboard is), and no other app on an iOS Simulator tells which link it shows. `beam` also takes `clipboard` or `screenshot`
+```
+
+**Clipboard, by the testbeds' logs.** Android to Simulator, then `Paste` in the iOS testbed's plain field: `{'ev': 'text', 'field': 'plain', 'value': 'beam android to ios ü 7Q'}`, with no paste prompt. Simulator to Android, then `input keyevent 279`: `PUTB: {"ev":"text","field":"plain","value":"beam ios to android ß 9Z"}`.
+
+**Screenshot.** Simulator to Android: the file (58,934 bytes) is in `/sdcard/Pictures`, in the media index as 402x874, and Google Photos on the emulator showed the Simulator's testbed screen (looked at). Android to Simulator: refused, naming `addmedia` and `PHPhotosErrorDomain 3301`.
+
+**Secrets, live.** After `type --secret --into Plain` in the iOS testbed: the screenshot beam, the clipboard beam and the address beam of a URL holding the text were each refused; no new picture, the Android clipboard and Chrome's address unchanged. The runner's own log under `PHONEDRIVER_HOME/runner` held the text once: the line `Opening default application for URL …` of the plain `open <url holding it>` the check itself sent, which `beam` did not send.
+
+**Whole runs, after merging v0.2.0 1e5e6b90.** The first found two faults of this branch, fixed in 5d8b400b: `farm::every_command_either_reaches_a_hosts_device_or_says_to_run_it_on_the_host` (`beam` was not listed, and a farm device in `--from` or `--to` did not say which host to run on) and clippy `needless_question_mark`. On 5d8b400b: win-pc `cargo test --locked --no-fail-fast -p phonedriver -p phonedriver-core -p phonedriver-android -p phonedriver-video` 2493 passed, 0 failed, 100 ignored; Mac mini `-p phonedriver -p phonedriver-ios` 2167 passed, 0 failed, 122 ignored; `cargo clippy --locked --workspace --all-targets -- -D warnings` clean on both; `PROPTEST_CASES=3000 --test all secret_property::a_secret_reaches` passed on win-pc (175 s). `cargo fmt --all --check` clean; `node --test packaging/test/plugin.test.js packaging/npm/test/launcher.test.js` 20 of 20.
+
+**Not proven.** The plan's gate names a physical iPhone as the source: no phone was connected, and `beam` refuses an `ios:` device. A physical Android phone was not used.
+
+**Left on the machines.** Simulator `pd-v2-beam` deleted, the SSH tunnel closed, the emulator's `beam-*.png`, agent jar and owner file removed, its clipboard emptied, one Chrome tab closed. The testbed installed on emulator-5554 is this branch's build (sha256 8c30200934ffe527…, sources of v0.2.0). `pdv2 emu lock` took emulator-5566 from a lock over 3 hours old with nothing running, by its own rule, while giving this branch emulator-5554.
+
+## deepsight2: perf and drain counted on the Honor X8 (2026-12-02, D451, D604)
+
+The Honor X8 (Android 13) on the MacBook over USB, a testbed built on win-pc (apk d5603b25dd02fd76) installed over the one there, phonedriver built on the mini, touches in the testbed only. The testbed's log is the witness.
+
+Found and fixed, each with a test red first on win-pc:
+
+- `drain` failed on every call, 22 of 22: `has no user id on this device`. Android 13 prints `userId=`, the parser read `appId=`.
+- On the cable the phone counts nothing: its time on battery stood still for 48 s, the testbed had no `cpu` line and `pwi` 0 after load. `drain` would have printed `cpu 0.0 s, 0.00 mAh`; it now says `cpu and power are not counted while the phone charges`.
+- `perf` gave no verdict on a phone, and the emulator's rule would have flagged 0 of 20 planted janky taps there. Phone rule from the first count: 13 late frames and 20 % (D604).
+
+Counts with the fixed binary (new data, not the calibration):
+
+- `perf`: `tap Smooth` 0 of 100 flagged (slow frames 0 to 3), `tap Jank` 20 of 20 (16 to 22, 24 to 33 %), 40 scrolls and 30 tab switches 0 of 70. The app's log held 100 smooth and 20 jank taps. Calibration run before the rule: smooth 0 to 11 slow frames, jank 15 to 21.
+- `drain --idle 6` on the tab holding `jobs:drain`: named 10 of 10, and 2 of 2 over 60 s; on the perf tab 10 of 10 `no wake lock held`. The charging words on 22 of 22.
+- Memory: the 24 MB growing tap moved the resident set by 3, 0, then 48 MB in two fresh starts, as `/proc/<pid>/status` did.
+
+Not counted: any mAh figure. The phone is on a charger for as long as it is on the cable.
+
+Once a System UI banner came over the testbed mid-run: phonedriver refused the next tap and sent nothing.
+
+Left on the phone: the testbed, force-stopped; the agent jar and owner file removed, the daemon stopped, home screen.
+
+Whole run on the merged tree (7382579d) on win-pc: 2828 passed, 0 failed, 104 ignored, the iOS crate's 332 run apart; clippy `-D warnings` and `cargo fmt --all --check` clean. No whole run on the mini this time.
+
+At the last check the testbed was running again. Android logs a start from recents at 20:16:56 UTC, three minutes after the cleanup, right after a swipe on the navigation bar, with the shell user as caller. This work ran nothing on the phone then, and what did is not known. No touch was logged afterwards; the testbed was force-stopped again, home screen, unlocked, no agent file.
+- beam and deepsight2 merged at 9bfa95d6: farm-test beamds green: win-pc 403/1426/186/17/433/7/30/33 passed 0 failed, clippy clean, SDK 4/56/57; mini 409/1449/333/6 passed 0 failed, clippy clean; packaging 20/20; fmt clean; privacy grep empty.
+
+## 2026-12-02: `lanes2`, the third and fourth account: not shipped (D623, D624)
+
+- **What was tried.** API 37 emulators on win-pc, the two-account scene's lane and typing path, per-user `run-as` reads, only user 0 left after each counted run.
+- **MANAGED beside user 0** (user made by hand as `phonedriver-b`): 5 of 5; user 0 held `Alice kNNN` and an empty inbox, user N `Bob kNNN` and `hi from alice kNNN`.
+- **PRIVATE beside user 0:** 2 of 2 passed; run 3 ended when the emulator process died, NVIDIA kernel exception 18:40:43 UTC.
+- **Three accounts, by hand** (clone by `profile new`, managed by hand; the third types `Carol é漢字` and `olá de carol ñ 😀`): first sitting lost to an NVIDIA TDR at 19:11:09 before round 1; second 2 of 2.
+- **Three accounts, with code** (second lane's `profile new` falls back to a managed profile). Red then green on win-pc: `cargo test -p phonedriver-android --lib profile::` 2 failed then 8 passed; `cargo test -p phonedriver --test all profiles::` 1 failed then 16 passed. Gate `profile new` on `+b` and `+c`, scene, reads, `release`: round 1 passed (`+b runs as Android user 10, a clone profile made now`, `+c runs as Android user 11, a work profile made now`; user 0 `Alice t148`, inbox empty; user 10 `Bob t148`, inbox both lines; user 11 `Carol é漢字 t148`, inbox empty; release removed 11 and 10; only user 0). Round 2: emulator process died during the replay, NVIDIA kernel exception 20:27:53. Gate of 5 not met, so nothing of it ships; the code is on local branch `v5/lanes2-third`.
+- **One sitting on a wrong emulator.** `emu lock any` gave a serial that another agent had started as an API 26 AVD. Every `profile new` was refused, no user was made, nothing was counted; the testbed there was reinstalled and its data and logcat cleared. The gate script now checks `emu avd name` and the API level before it touches anything.
+- **Leftovers.** After each crash the users were still on the emulator's disk; each was removed after a restart under lock (`pm remove-user`, `pm list users`: user 0 only). The daemon that idled out while the emulator was down logged `Android user 12 of ... could not be removed and is still on the device`, as D616 says.
+
+- Dependabot #78/#77 applied as 18a60aa2 (clap 4.6.10, interprocess 2.4.10, rmcp 3.12.0, plist 1.10.5, taiki-e/install-action 2.90.11): farm-test deps green: win-pc 403/1426/186/17/433/7/30/33 passed 0 failed, clippy clean, SDK 4/56/57; mini 409/1449/333/6 passed 0 failed, clippy clean; packaging 20/20.
+
+
+## 2026-12-02: `type --secret` on Android (D737)
+
+- `AndroidDevice` declared `Capabilities::all()`, so D625's `FIELD_SET` sent every secret down the Simulator's path and nothing was typed. It now names each capability.
+- Red: `cargo test -p phonedriver-android --lib android_declares` failed with `FIELD_SET` in the declared list. Green: 187 passed, 0 failed.
+- Live, API 37 emulator (win-pc): `type --secret --into password` -> `ok typed into @e9 · verified`; testbed `"field":"password","len":14`; reply, daemon home and logcat hold the secret 0 times; plain `type` into the field refused.
+
+
+## 2026-12-02 v5/layout: the Pixel home screen's search widget (D709)
+
+- **Cause**, from a dump of the widget's frames: the four overlaps were not the named buttons, which lie exactly inside the pill. They were four unnamed clickable `FrameLayout`s, 56dp tall and drawing nothing, over a 48dp tappable `ImageView`, reaching 4pt above and below it. An exemption for elements wholly inside the image, as first described, would have exempted nothing.
+- **Fix**: an element with no label that lies on a tappable image and reaches 8pt or less past it is no overlap. A named control there, and an unnamed one reaching further, still are.
+- **Red then green** (win-pc): `unnamed_touch_targets_a_little_past_a_tappable_background_image_do_not_cover_it` first listed the live lines (48x48, 208x48, 48x48, 48x48), then passed; 15 layout and contrast tests ok.
+- **Live, API 37 emulator, one sitting**: home screen, a build without the two calls: 4 findings; with them: `nothing drawn wrong found`. `drawn`: the planted overlaps `Pay now`/`Cancel order` 76x24pt and `Delivery estimate`/`Arrives Thursday` 83x14pt still found.
+- **D589 over a permission dialog, live**: `cmd notification post` posts at default importance and shows no heads-up. An expired Clock timer does. With it over the location dialog on `map`: a build without the dialog fallback, 2 findings (`Stop` and `Add 1 min` overlapped); this build, none, before and after. The reply's hint does not name that window over a dialog; reference.md says so. Timer dismissed, shell notification removed.
+- **Reference**: stock iOS controls' contrast findings are written down as expected.
+- ghost2 item 0 (D737) and layout follow-up (D709) merged: farm-test capslayout: win-pc 1426 cli passed, android lib 1 timing flake (still running after 3 ms vs 0) fixed in the test, then android lib 5x 187 passed, clippy clean; other suites 0 failed; mini 409/1449/333/6 passed 0 failed, clippy clean.
+
+## 2026-12-02: `ci2`, a listing asks only the devices the call is about (D696)
+
+- **Red, then green.** win-pc, the new tests against the old sources: `adb_source::a_device_the_allow_list_does_not_admit_is_asked_nothing`, `devices_naming_one_device_asks_no_other_and_unnamed_marks_the_silent_one` and the unknown-name test failed; `device_list::devices_asks_nothing_about_what_could_be_started_when_the_list_hides_what_is_connected` failed before its fix (`left: 1, right: 0`). After: `cargo test -p phonedriver` 1394 passed and 1 failed, a new test of mine that looked for AVDs through a remote adb server, which has none; it became an in-process test (`an_avd_s_name_costs_a_silent_emulator_one_wait_and_no_other_name_asks_it`), then `adb_source`, `assert` and `dx` 42 of 42, `device_list`, `adb_source` and `start` 40 of 40. The unit and CLI numbers are from before the merge of anything newer; the whole run is recorded below.
+- **Live, a paused emulator** (emulator-5558, API 37, win-pc, held by me; the allow list admitted only it; `emu avd pause`, a plain `adb shell` got nothing in 8 s). `devices` on a fresh daemon 7.3 s, 3 of 3 (2.4 s of that with the emulator answering is the daemon's start), the next in the same daemon 0.22 to 0.28 s; it printed `not answering` and `android:emulator-5558 is not answering: emulator-5558 did not answer `adb shell` within 5 s and is not asked again for 30 s`. `snapshot --device nope` 2.3 s on a fresh daemon and 0.24 to 0.31 s after; `devices --device nope` 0.23 s. `snapshot --device Pixel_Tablet_API_37` (an AVD that is off) 7.3 to 7.6 s first, then 2.3 s and 0.24 to 0.34 s. Resumed: `devices` 2.4 s with `Android 17 (API 37)`.
+- **The 2 s some calls take there.** With `ADB_SERVER_SOCKET` pointing at a closed port, five calls took 4.0 s each in the daemon: Windows takes about 2 s to refuse a connect, and an unknown name also asks the iOS source, whose usbmux port is closed there. Not an emulator probe, and not changed.
+- **Seen live, then fixed.** With an allow list that admitted nothing, `devices --device nope` waited 5 s on the paused emulator: with nothing to show it asked what could be started.
+
+## 2026-12-02: `ci2`, the header of a batch that only reads (D698)
+
+- **Red, then green.** win-pc, against the old `commands.rs`: `check Total: ok 1 step · not settled after 0ms` and the unit test on the header failed; after, both pass (`ok 1 step`, `ok 1 step · new screen`, and `not settled after 3000ms` still said).
+
+## 2026-12-02: `ci2`, the SDK tests that never exited on Windows (D699)
+
+- **Red, then green.** New in both SDKs: a start slower than the call limit still connects; a connect that fails leaves no server running. Both failed before in both. On this Mac the old TypeScript run was still alive after 90 s with a `fake-phonedriver.mjs mcp` process left.
+- **win-pc.** With the old `transport.ts` and the new tests: the two tests failed and `npm test` was still running when `timeout` ended it at 90 s. With the fix: `npm test` 10 of 10 exit 0, 58 of 58, 7.8 to 8.3 s each, and no `fake-phonedriver` or `dist-test` process after any run, mine or anyone's.
+
+
+## 2026-12-02: `ci2`, a connection adb drops (D697)
+
+- **Cause on GitHub, as far as it goes.** Run 46923529668's `replay-android` artifact and job log: the type had landed, the next screenshot took 2.3 s, the one after failed 0.7 s in with `adb refused host:transport:emulator-5554: device offline`. The emulator process was alive at the end of the job. No `*.adb.txt` was uploaded: the D656 block asked `command -v adb`, and adb is not on that step's PATH. Why adb marked it offline is not known. The action now looks in `ANDROID_HOME` and copies the emulator's log; the old block wrote nothing with adb only there, the new one wrote both files (run locally with a fake adb).
+- **Red, then green.** win-pc. `daemon::dropped` and `adb_source` against the old daemon: 7 failed (retry of a read and of a restarting launch, waiting for an unlisted device, waiting for one gone once, the connect refused as offline, its 10 s bound); the guards that hold on both (a tap and a non-restarting launch are not repeated, another refusal and a never-used device are not waited for) passed. After: 23 of 23.
+- **Live, before.** emulator-5562 (API 37, held), the build before the fix, a four-step replay of `testbeds/android/runs/text.steps` with kept screens, `adb -s <serial> reconnect` forced during it: 8 of 8 failed, at step 1, 2 or 3, as `disconnected`, `device '<serial>' not found` or `no device ... none is connected`. The transport was absent for about 0.3 s.
+- **Live, after.** emulator-5566 (API 37, held), 0271e001. First 16 resets between 0.6 and 14.9 s: 8 replays passed; 2 failed with `disconnected` while a type was in flight; 6 reported a screen difference. Without any reset the step-3 difference then showed 6 of 6, so those screens had been kept before the keyboard settled (the one at step 1 was an open notification shade; six more resets at the same moment passed and it did not return, its cause not found). After three warm-up replays: 4 of 4 controls passed first (1 of 2 later ones reported a step-3 difference), resets between 1.3 and 10.5 s passed 7 of 7, and the one at 11.8 s caught the type in flight.
+- **Live, the CI case.** A reset 0 to 1.2 s after the trace showed the type, six runs: every replay got its step-3 screenshot after waiting; 1 passed and 5 reported a screen difference. Four of the five list Android's "pasted from your clipboard" bubble missing (one pair of pictures looked at: the bubble is the only difference); the fifth lists keyboard keys over 31% of the screen and its picture was overwritten before I looked. Resets just after the tap: 2 of 2 passed.
+- **The 20 dx runs (D696).** win-pc, `cargo test -p phonedriver --test all dx::` twenty times with the real adb server up (4 devices): 20 of 20, 6 passed each, 4.4 to 4.8 s, other agents' compilers running beside 18 of them, no daemon of mine left after any.
+- **Whole run** on 0271e001 (v0.2.0 c8dd4ef9 merged), win-pc, `phonedriver`, `-core`, `-android`, `-video`: 397, 1422, 186, 17, 422, 7, 30, 33 passed, 0 failed; clippy `--workspace --all-targets -D warnings` clean; `generate.mjs --check` exit 0; `cargo fmt --all --check` clean.
+- **Whole run on the tip**, 117a4f57 (v0.2.0 fbc7ad4b merged), win-pc, the same four packages: 404, 1444, 187, 17, 433, 7, 30, 33 passed, 0 failed, 100 ignored; clippy `--workspace --all-targets -D warnings` clean; `generate.mjs --check` exit 0; `cargo fmt --all --check` clean. The live resets and the dx runs above were on 0271e001; the merge in between touched `actor.rs` and `mod.rs` without conflict.
+- ci2 merged at d60c4a9a: farm-test ci2b green: win-pc 404/1444/187/17/434/7/30/33 passed 0 failed, clippy clean, SDK 4/58/59; mini 410/1467/333/6 passed 0 failed, clippy clean; packaging 20/20.
+
 
 ## 2026-12-02: hunt-android, D562 and D580
 

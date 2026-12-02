@@ -119,12 +119,36 @@ impl Failure {
         Some(format!("{heading}:\n{text}"))
     }
 
-    /// `needs_user` and `user_stopped` are 3, `device_gone` and `no_device` are 4, `needs_approval` is 5, everything else is 1.
+    /// The assertions this failure is, one object each (`kind`, `expected`, `actual`, `waited_ms`, `step`, `error`),
+    /// when it is a failed `assert` or a replay that kept going past several (decision D383).
+    pub fn assertions(&self) -> Option<serde_json::Value> {
+        let Failure::Rpc(e) = self else { return None };
+        if e.code != -32032 {
+            return None;
+        }
+        let list = if e.data["assertions"].is_array() {
+            e.data["assertions"].clone()
+        } else {
+            serde_json::json!([{
+                "kind": e.data["kind"],
+                "expected": e.data["expected"],
+                "actual": e.data["actual"],
+                "waited_ms": e.data["waited_ms"],
+                "step": e.data["step"],
+                "error": e.message,
+            }])
+        };
+        Some(serde_json::json!({"ok": false, "assertions": list}))
+    }
+
+    /// `needs_user` and `user_stopped` are 3, `device_gone` and `no_device` are 4, `needs_approval` is 5, a failed
+    /// `assert` is 6 (a test that failed, not a run that could not run), everything else is 1.
     pub fn exit_code(&self) -> u8 {
         match self {
             Failure::Rpc(e) => match e.code {
                 -32005 | -32031 => 3,
                 -32019 => 5,
+                -32032 => 6,
                 -32003 | -32001 | -32040 => 4,
                 _ => 1,
             },
@@ -390,9 +414,9 @@ fn lost_in(method: &str, mut e: RpcError) -> RpcError {
     e
 }
 
-/// Stops the daemon listening at `path` without starting one, and returns its pid; `None` when nothing listens. The
+/// Stops the daemon listening at `path` without starting one, and returns its reply, which holds its pid; `None` when nothing listens. The
 /// daemon ends the iOS runners it started when it exits, so this waits for the process itself, not just its socket.
-pub async fn stop_daemon(path: &Path) -> Result<Option<u32>, Failure> {
+pub async fn stop_daemon(path: &Path) -> Result<Option<Value>, Failure> {
     let Ok(mut client) = Client::open(path, "stop").await else {
         return Ok(None);
     };
@@ -405,11 +429,10 @@ pub async fn stop_daemon(path: &Path) -> Result<Option<u32>, Failure> {
             path.display()
         )));
     }
-    let pid = reply["pid"].as_u64().and_then(|p| u32::try_from(p).ok());
-    if let Some(pid) = pid {
+    if let Some(pid) = reply["pid"].as_u64().and_then(|p| u32::try_from(p).ok()) {
         wait_until_exited(pid).await;
     }
-    Ok(Some(pid.unwrap_or_default()))
+    Ok(Some(reply))
 }
 
 #[cfg(unix)]

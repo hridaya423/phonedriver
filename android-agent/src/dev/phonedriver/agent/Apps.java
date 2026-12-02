@@ -4,12 +4,16 @@ import android.app.ActivityOptions;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ApplicationInfo;
+import android.content.pm.LauncherApps;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
+import android.content.pm.ShortcutInfo;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.Process;
 import com.genymobile.scrcpy.FakeContext;
 import com.genymobile.scrcpy.wrappers.ServiceManager;
+import java.lang.reflect.Constructor;
 import java.util.List;
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -44,19 +48,22 @@ final class Apps {
         return out;
     }
 
-    private static void start(Intent intent) {
+    private static Bundle onOurDisplay() {
+        return Hidden.active() ? ActivityOptions.makeBasic().setLaunchDisplayId(Hidden.displayId()).toBundle() : null;
+    }
+
+    private static void start(Intent intent, Integer user) throws ReflectiveOperationException {
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        Bundle options = null;
-        if (Hidden.active()) {
-            options = ActivityOptions.makeBasic().setLaunchDisplayId(Hidden.displayId()).toBundle();
-        }
-        int result = ServiceManager.getActivityManager().startActivity(intent, options);
+        Bundle options = onOurDisplay();
+        int result = user == null
+                ? ServiceManager.getActivityManager().startActivity(intent, options)
+                : ServiceManager.getActivityManager().startActivityAsUser(intent, options, user);
         if (result < 0) {
             throw new IllegalStateException("startActivity failed with " + result);
         }
     }
 
-    static void launch(String pkg, boolean fresh) {
+    static void launch(String pkg, boolean fresh, Integer user) throws ReflectiveOperationException {
         Intent intent = packages().getLaunchIntentForPackage(pkg);
         if (intent == null) {
             throw new IllegalArgumentException("no launcher activity for " + pkg);
@@ -67,10 +74,51 @@ final class Apps {
             // (permissioncontroller) stayed in front of every restart of Settings on API 37 (issue #51).
             intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK);
         }
-        start(intent);
+        start(intent, user);
     }
 
-    static String openUrl(String url, String pkg) throws java.net.URISyntaxException {
+    // LauncherApps' constructor over a context is hidden. Built over this one, its calls name com.android.shell, which
+    // holds ACCESS_SHORTCUTS.
+    private static LauncherApps launcherApps() throws ReflectiveOperationException {
+        Constructor<LauncherApps> make = LauncherApps.class.getDeclaredConstructor(Context.class);
+        make.setAccessible(true);
+        return make.newInstance(FakeContext.get());
+    }
+
+    static JSONArray shortcuts(String pkg) throws ReflectiveOperationException {
+        LauncherApps.ShortcutQuery query = new LauncherApps.ShortcutQuery()
+                .setPackage(pkg)
+                .setQueryFlags(LauncherApps.ShortcutQuery.FLAG_MATCH_MANIFEST
+                        | LauncherApps.ShortcutQuery.FLAG_MATCH_DYNAMIC);
+        JSONArray out = new JSONArray();
+        List<ShortcutInfo> found = launcherApps().getShortcuts(query, Process.myUserHandle());
+        if (found == null) {
+            return out;
+        }
+        for (ShortcutInfo s : found) {
+            JSONObject o = new JSONObject();
+            Json.put(o, "id", s.getId());
+            Json.put(o, "name", String.valueOf(s.getShortLabel()));
+            if (s.getLongLabel() != null) {
+                Json.put(o, "long", s.getLongLabel().toString());
+            }
+            Json.put(o, "enabled", s.isEnabled());
+            if (s.getDisabledMessage() != null) {
+                Json.put(o, "message", s.getDisabledMessage().toString());
+            }
+            Json.put(o, "manifest", s.isDeclaredInManifest());
+            Json.put(o, "rank", s.getRank());
+            out.put(o);
+        }
+        return out;
+    }
+
+    static void startShortcut(String pkg, String id) throws ReflectiveOperationException {
+        launcherApps().startShortcut(pkg, id, null, onOurDisplay(), Process.myUserHandle());
+    }
+
+    static String openUrl(String url, String pkg, Integer user)
+            throws java.net.URISyntaxException, ReflectiveOperationException {
         Intent intent = url.startsWith("intent:")
                 ? Intent.parseUri(url, Intent.URI_INTENT_SCHEME)
                 : new Intent(Intent.ACTION_VIEW, Uri.parse(url));
@@ -93,7 +141,7 @@ final class Apps {
         if (named && !pkg.equals(ri.activityInfo.packageName)) {
             throw new IllegalArgumentException(url + " opens in " + ri.activityInfo.packageName + ", not " + pkg);
         }
-        start(intent);
+        start(intent, user);
         return ri.activityInfo.packageName;
     }
 

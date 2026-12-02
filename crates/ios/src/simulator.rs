@@ -17,6 +17,8 @@ pub struct Simulator {
     pub name: String,
     /// For example `iOS 26.5`.
     pub os: String,
+    /// Its device type, for example `iPhone 17 Pro`; `iOS` when `simctl` names none.
+    pub kind: String,
 }
 
 impl Simulator {
@@ -105,6 +107,7 @@ fn parse(json: &str, state: &str) -> Result<Vec<Simulator>> {
                 continue;
             };
             out.push(Simulator {
+                kind: kind(d["deviceTypeIdentifier"].as_str()),
                 udid: udid.to_string(),
                 name: name.to_string(),
                 os: os.clone(),
@@ -112,6 +115,13 @@ fn parse(json: &str, state: &str) -> Result<Vec<Simulator>> {
         }
     }
     Ok(out)
+}
+
+/// `iPhone 17 Pro` of `com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro`.
+fn kind(id: Option<&str>) -> String {
+    id.and_then(|id| id.rsplit('.').next())
+        .filter(|t| !t.is_empty())
+        .map_or_else(|| "iOS".to_string(), |t| t.replace('-', " "))
 }
 
 fn runtime_name(id: &str) -> String {
@@ -538,6 +548,20 @@ pub fn log_stream_command(app_container: Option<&str>) -> std::result::Result<St
     ))
 }
 
+/// A running `simctl spawn`, ended with SIGTERM when dropped: simctl passes it to the program inside the Simulator.
+/// SIGKILL ends simctl alone, and a `log stream` in the Simulator then runs on until it next has a line to write.
+pub(crate) struct Spawned(pub(crate) tokio::process::Child);
+
+impl Drop for Spawned {
+    fn drop(&mut self) {
+        if let Some(pid) = self.0.id() {
+            let _ = std::process::Command::new("kill")
+                .args(["-TERM", &pid.to_string()])
+                .status();
+        }
+    }
+}
+
 /// Follows `xcrun simctl <args>` (a `log stream`) until a line holds one of `req`'s patterns or `req.timeout` ends.
 /// The stream's own header lines come before the first line that starts with a date and are not counted.
 pub async fn simctl_follow(args: &[String], req: &LogWait) -> Result<LogWaited> {
@@ -547,12 +571,12 @@ pub async fn simctl_follow(args: &[String], req: &LogWait) -> Result<LogWaited> 
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::null())
-        .kill_on_drop(true)
         .spawn()
+        .map(Spawned)
         .map_err(|e| Error::Transport {
             detail: format!("cannot run xcrun simctl (is Xcode installed?): {e}"),
         })?;
-    let mut lines = BufReader::new(child.stdout.take().ok_or_else(|| Error::Transport {
+    let mut lines = BufReader::new(child.0.stdout.take().ok_or_else(|| Error::Transport {
         detail: "the log stream has no output to read".into(),
     })?)
     .lines();
@@ -904,7 +928,7 @@ mod tests {
 
     const LIST: &str = r#"{"devices":{
       "com.apple.CoreSimulator.SimRuntime.iOS-26-5":[
-        {"udid":"280D26B7-7201-4907-877C-7101DE5FE4AE","name":"iPhone 17","state":"Booted","isAvailable":true},
+        {"udid":"280D26B7-7201-4907-877C-7101DE5FE4AE","name":"Quillon","deviceTypeIdentifier":"com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro","state":"Booted","isAvailable":true},
         {"udid":"11111111-2222-3333-4444-555555555555","name":"iPhone Air","state":"Shutdown","isAvailable":true}],
       "com.apple.CoreSimulator.SimRuntime.watchOS-12-0":[]}}"#;
 
@@ -914,8 +938,9 @@ mod tests {
             parse_list(LIST).unwrap(),
             vec![Simulator {
                 udid: "280D26B7-7201-4907-877C-7101DE5FE4AE".into(),
-                name: "iPhone 17".into(),
+                name: "Quillon".into(),
                 os: "iOS 26.5".into(),
+                kind: "iPhone 17 Pro".into(),
             }]
         );
     }

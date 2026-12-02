@@ -43,14 +43,16 @@ The same names and arguments as the TypeScript SDK, in snake_case; an argument t
 | `replay(file, save=, from_=, vars=, any_build=, screens=, as_=)` | run a saved steps file |
 | `logs`, `shell`, `apps`, `devices`, `release` | the same tools as the CLI's |
 | `call(tool, args)` | any other tool of the server (`setting`, `clipboard`, `files`, `network`, `checkpoint`) |
-| `assert_text`, `assert_no_text`, `assert_value`, `assert_screen`, `assert_pixels`, `assert_audit`, `assert_net_clean`, `assert_net_seen` | raise `NotBuilt` until phonedriver's `assert` command lands |
+| `assert_text(text, timeout_ms=)`, `assert_no_text(text)`, `assert_value(target, expected, timeout_ms=)`, `assert_screen(landmark, timeout_ms=)` | hold the screen to a condition; one that does not hold raises `AssertFailed` |
+| `assert_pixels(baseline, region=, tolerance=, update=)` | the screen against a baseline `.png` in the `cwd` of `connect`; `update=True` keeps one |
+| `assert_audit()`, `assert_net_clean()`, `assert_net_seen(request, timeout_ms=)` | no unnamed or faulty controls; no failed request; a request seen |
 | `close()` | release the device and end the session |
 
-Every result has `.text`, exactly what the CLI and MCP print.
+Every result has `.text`, exactly what the CLI and MCP print. `AssertFailed` carries `data["kind"]`, `data["expected"]`, `data["actual"]` and `data["waited_ms"]`.
 
 ## Refusals are typed
 
-A call that phonedriver refuses raises `PhonedriverError` (or the subclass for its kind: `NotFound`, `Ambiguous`, `StaleRef`, `OffScreen`, `Timeout`, `NotAsExpected`, `NeedsApproval`, `SecretField`, and the rest of the table in [docs/protocol.md](../../docs/protocol.md)). It carries `.code`, `.kind`, `.reason`, `.hint`, `.screen` and `.data`; `str(error)` is the server's own text. `AssertionFailed` is also an `AssertionError`, so pytest prints it as a failed assert.
+A call that phonedriver refuses raises `PhonedriverError` (or the subclass for its kind: `NotFound`, `Ambiguous`, `StaleRef`, `OffScreen`, `Timeout`, `NotAsExpected`, `NeedsApproval`, `SecretField`, and the rest of the table in [docs/protocol.md](../../docs/protocol.md)). It carries `.code`, `.kind`, `.reason`, `.hint`, `.screen` and `.data`; `str(error)` is the server's own text. `AssertFailed` is also an `AssertionError`, so pytest prints it as a failed assert.
 
 ```python
 try:

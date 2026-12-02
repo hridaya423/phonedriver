@@ -98,7 +98,7 @@ jobs:
       - name: Start the Simulator service while the tests build
         if: runner.os == 'macOS'
         run: nohup xcrun simctl list devices < /dev/null > /dev/null 2>&1 &
-      - uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
+      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
         with:
           tool: nextest@0.9
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -150,6 +150,10 @@ jobs:
       - name: The SDKs' generated code and verbs match phonedriver mcp
         run: node packaging/sdk/generate.mjs --check --bin target/debug/phonedriver
       - run: node --test packaging/sdk/test/check-tools.test.mjs
+      - name: The action's pull request comment
+        run: python3 -m unittest discover -s action
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
       - name: TypeScript SDK
         working-directory: packaging/sdk-ts
         run: |

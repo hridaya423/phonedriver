@@ -88,6 +88,9 @@ pub enum Action {
         grant: Vec<String>,
         #[serde(default)]
         restart: bool,
+        /// Start the app's launcher shortcut of this name instead (decision D572).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        jump: Option<String>,
     },
     Open {
         url: String,
@@ -384,6 +387,23 @@ pub struct Observation {
     /// its pixels.
     #[serde(skip_serializing_if = "std::ops::Not::not", default)]
     pub empty: bool,
+    /// What a layout check found, when the request asked for one.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub layout: Option<Vec<LayoutLine>>,
+}
+
+/// The kind of a [`LayoutLine`] that is no finding: part of the check could not be made, and the line says why.
+pub const LAYOUT_UNCHECKED: &str = "unchecked";
+/// The line of an unchecked screen whose windows were not the same after the picture as before it.
+pub const LAYOUT_WINDOW_CHANGED: &str = "a window opened or closed during the check";
+
+/// One problem a layout check found: its kind, its line and, where certain, what fixes it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LayoutLine {
+    pub kind: String,
+    pub line: String,
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub fix: Option<String>,
 }
 
 /// What a tap's summary starts with when the control it aimed at did not take the state the tap should have given it.
@@ -497,12 +517,18 @@ pub struct DeviceEntry {
     /// The virtual display the live device works on, when it works on one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hidden_display: Option<u32>,
+    /// The Android user a lane's apps run as, when phonedriver made a profile for it (decision D615).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<u32>,
     /// The daemon holds a connection to the device, so a watcher can see its screen without opening one.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub connected: bool,
     /// The person stopped the agent on this device (decision D238).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stopped: Option<crate::daemon::stop::Stop>,
+    /// Why the device was asked about itself and gave nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub not_answering: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -521,7 +547,8 @@ pub struct ScreenshotResult {
     /// How many elements were boxed, when the screenshot asked for marks.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub marks: Option<u32>,
-    /// How many rows at the top of the picture the system's status bar covers, when the last screen read showed one.
+    /// How many rows at the top of the picture the system's status bar covers, when the last screen read showed one or
+    /// the device names one beside its reads, as an iOS Simulator does.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status_bar: Option<u32>,
     /// The screen point of the picture's top left pixel, when the picture is the part `within` asked for. A pixel
@@ -601,6 +628,9 @@ pub struct SnapshotParams {
     pub timeout_ms: Option<u64>,
     #[serde(default)]
     pub audit: bool,
+    /// What is drawn wrong on the screen, from its pixels too (decision D585).
+    #[serde(default)]
+    pub layout: bool,
     /// Each element's file and line in the app's code, from a debug build (decision D332).
     #[serde(default)]
     pub source: bool,
@@ -627,7 +657,10 @@ pub struct ClipboardParams {
 pub struct AppParams {
     pub action: String,
     pub app: Option<String>,
+    /// For `install`: the app file's absolute path on the daemon's machine.
     pub path: Option<String>,
+    /// For `install`: the path as the caller wrote it, which is what a saved step keeps.
+    pub given: Option<String>,
     #[serde(default)]
     pub permissions: Vec<String>,
     pub payload: Option<String>,
@@ -656,7 +689,7 @@ pub struct RecordParams {
     pub path: Option<std::path::PathBuf>,
 }
 
-/// An installed app's build (`docs/protocol.md`, `build`), which a replay compares with the one its file was saved on.
+/// An installed app, as `build` (`docs/protocol.md`) and `memory` name it.
 #[derive(Debug, Deserialize)]
 pub struct BuildParams {
     pub app: String,
@@ -683,6 +716,12 @@ pub struct TeachParams {
     /// The touches come from the live page's takeover, so a device that cannot give its own may be taught.
     #[serde(default)]
     pub page: bool,
+    /// Watch for silent bugs beside the teaching, and answer with them too (decision D645).
+    #[serde(default)]
+    pub ghost: bool,
+    /// The steps already in the file before the ones taught, so that step numbers are the file's lines.
+    #[serde(default)]
+    pub from: usize,
 }
 
 /// An app's recent log lines (`docs/protocol.md`, `logs`). `app` defaults to the one in front.
@@ -708,6 +747,33 @@ pub struct NotificationsParams {
     pub app: Option<String>,
     /// The newest ones to list; default 20.
     pub limit: Option<u32>,
+}
+
+/// An app's routes: the links it answers and the entry points it has; with `fuzz` each link gets a fixed list of
+/// awkward inputs, one at a time, and a crash is tied to the input that caused it.
+#[derive(Debug, Default, Deserialize)]
+pub struct RoutesParams {
+    pub app: Option<String>,
+    #[serde(default)]
+    pub fuzz: bool,
+}
+
+/// An app's battery cost: with `begin` the counters now are kept; without it the cost since them, or, with no
+/// baseline, over `idle_s` seconds with the app sent home.
+#[derive(Debug, Default, Deserialize)]
+pub struct DrainParams {
+    pub app: Option<String>,
+    #[serde(default)]
+    pub begin: bool,
+    pub idle_s: Option<u64>,
+}
+
+/// What an app changed on disk: with `begin` the data now is kept as the baseline, without it the changes since.
+#[derive(Debug, Default, Deserialize)]
+pub struct StorageParams {
+    pub app: Option<String>,
+    #[serde(default)]
+    pub begin: bool,
 }
 
 /// The web page in front, whole (`docs/protocol.md`, `page`).
@@ -751,6 +817,26 @@ pub struct EnvParams {
     pub scoped: bool,
 }
 
+/// `profile` (decision D615): `new` gives a lane an Android user of its own and installs `apps` into it, `rm` removes
+/// it. A `scoped` one is a replay's own, which goes when the replay's connection does.
+#[derive(Debug, Deserialize)]
+pub struct ProfileParams {
+    pub action: ProfileAction,
+    #[serde(default)]
+    pub apps: Vec<String>,
+    #[serde(default)]
+    pub on_phone: bool,
+    #[serde(default)]
+    pub scoped: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProfileAction {
+    New,
+    Rm,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum EnvAction {
@@ -778,6 +864,56 @@ pub struct SettingParams {
     pub expect_change_ms: Option<u64>,
 }
 
+/// What an emulator's camera shows (decision D480): `qr` text drawn as a QR code, `image_b64` a PNG, or `clear` for
+/// nothing. `from` is the device whose screenshot `image_b64` is, kept in the saved step so a scene can name it.
+#[derive(Debug, Default, Deserialize)]
+pub struct CameraParams {
+    pub qr: Option<String>,
+    pub image_b64: Option<String>,
+    #[serde(default)]
+    pub clear: bool,
+    pub from: Option<String>,
+}
+
+/// Where the device is (decision D485): `at` a place (`37.77,-122.41`), `route` places joined by `;` or the text of a
+/// GPX file to walk at `speed` meters a second, or `clear` to let the device find its own place again.
+#[derive(Debug, Default, Deserialize)]
+pub struct LocationParams {
+    pub at: Option<String>,
+    pub route: Option<String>,
+    pub speed: Option<f64>,
+    #[serde(default)]
+    pub clear: bool,
+}
+
+/// `network` with no `profile` prints the device's networks; a `profile` (`offline`, `2g`, `3g`, `lte`, `lossy`)
+/// puts the device on that one and `clear` puts the network back (decision D488).
+#[derive(Debug, Default, Deserialize)]
+pub struct NetworkParams {
+    pub profile: Option<String>,
+    #[serde(default)]
+    pub clear: bool,
+}
+
+/// `listen` records what the device plays for `seconds` (default 3, at most 30) and says what it heard; `wav` also
+/// returns the recording (decision D490).
+#[derive(Debug, Default, Deserialize)]
+pub struct ListenParams {
+    pub seconds: Option<f64>,
+    #[serde(default)]
+    pub start: bool,
+    #[serde(default)]
+    pub stop: bool,
+    #[serde(default)]
+    pub wav: bool,
+}
+
+/// `posture` puts a foldable emulator's hinge in `state`: `folded`, `half` or `open` (decision D489).
+#[derive(Debug, Deserialize)]
+pub struct PostureParams {
+    pub state: String,
+}
+
 /// One file to or from the device, or what is there (`docs/protocol.md`, `files`): `push` names a file in `folder`,
 /// `pull` a path under the device's Download, Pictures or DCIM, `list` one of those folders or a folder under one,
 /// and a call with none of them lists all three. `folder` is the one folder the person allowed, from the client's
@@ -793,6 +929,28 @@ pub struct FilesParams {
     pub approval: Option<Approval>,
     #[serde(default)]
     pub approved: Option<Approved>,
+    /// A push that is no step of a saved run: its file is gone once it has landed, as `beam`'s picture is.
+    #[serde(default)]
+    pub unsaved: bool,
+}
+
+/// What `beam` reads from the device it takes from (decision D712).
+#[derive(Debug, Deserialize)]
+pub struct BeamReadParams {
+    pub what: BeamRead,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BeamRead {
+    /// The address of the web page in front.
+    Url,
+    /// The clipboard's text.
+    Clipboard,
+    /// Whether the screen shows text given with `secret`.
+    Screen,
+    /// Leaves Safari's address field, which `url` opened to read it.
+    Close,
 }
 
 #[derive(Debug, Deserialize)]
@@ -854,6 +1012,10 @@ pub struct ActParams {
     /// Standing orders for this call, as `dismiss:"<label>"` or `alerts:allow|deny|stop` (decision D150).
     #[serde(default)]
     pub expect: Vec<String>,
+    /// The reply says in `drawn_ms` when the screen last drew a change larger than a blinking caret before it
+    /// settled, which `diff-builds` compares (decision D610).
+    #[serde(default)]
+    pub drawn: bool,
 }
 
 /// `expect`: set the session's standing orders, clear them, or (with neither) list them.
@@ -971,12 +1133,71 @@ pub struct CheckParams {
     pub name: Option<String>,
 }
 
+/// `assert` (decision D380): a condition the screen must meet, kept as a step that a replay holds the screen to.
+/// `baseline_png` is the baseline picture a client read from its file, and `baseline_meta` what it was taken on:
+/// both are sent with the call and never kept. `timeout_ms` is how long a condition that can come true waits for it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AssertParams {
+    #[serde(flatten)]
+    pub that: Assertion,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeout_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub baseline_png: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub baseline_meta: Option<serde_json::Value>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "that", rename_all = "kebab-case")]
+pub enum Assertion {
+    Text {
+        text: String,
+    },
+    NoText {
+        text: String,
+    },
+    Screen {
+        text: String,
+    },
+    Value {
+        target: Target,
+        equals: String,
+    },
+    Audit,
+    NetClean,
+    NetSeen {
+        text: String,
+    },
+    Pixels {
+        baseline: String,
+        /// `[x, y, width, height]` in points; the whole screen below the status bar when absent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        region: Option<[f32; 4]>,
+        /// The share of the region, in percent, that may differ.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tolerance: Option<f32>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        update: bool,
+    },
+    Perf,
+    Storage,
+}
+
+/// `heal` (decision D385): whether the control a saved step names is still there, and if not, which one took its place.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct HealParams {
+    pub target: Target,
+    pub near: serde_json::Value,
+}
+
 /// One step of a batch: an action, a check (`{"kind": "check", "target": ..., "equals"?: ..., "as"?: ...}`), or a wait (`{"kind": "wait", "condition": ..., "timeout_ms"?: ...}`), whose own
 /// timeout stands in for the batch's.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Step {
     Act(Action),
     Check(CheckParams),
+    Assert(AssertParams),
     Wait {
         condition: WaitCondition,
         timeout_ms: Option<u64>,
@@ -999,6 +1220,23 @@ impl Step {
                 condition,
                 timeout_ms,
             });
+        }
+        if v["kind"] == "assert" {
+            let mut own = v.clone();
+            if let Some(fields) = own.as_object_mut() {
+                fields.remove("kind");
+                if let Some(other) = fields.keys().find(|k| k.starts_with("baseline_")) {
+                    return Err(format!("an assert step has no `{other}`"));
+                }
+            }
+            let step = serde_json::from_value::<AssertParams>(own)
+                .map_err(|e| format!("the assertion is malformed: {}", malformed_reason(&e)))?;
+            if matches!(step.that, Assertion::Pixels { .. }) {
+                return Err(
+                    "`pixels` reads a baseline file, so it is not a step of a batch".into(),
+                );
+            }
+            return Ok(Step::Assert(step));
         }
         if v["kind"] == "check" {
             let mut own = v.clone();

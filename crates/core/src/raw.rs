@@ -50,6 +50,9 @@ pub struct RawNode {
     pub value: Option<String>,
     pub hint: Option<String>,
     pub bounds: Rect,
+    /// The view's own width, on Android, where `bounds` shows less of it: the platform clips a frame to the screen
+    /// and to the views around it. `None` where all of it shows, and on iOS, whose frames are not clipped.
+    pub own_width: Option<f32>,
     pub flags: NodeFlags,
     pub actions: Actions,
     pub range: Option<Range>,
@@ -193,6 +196,7 @@ struct WireNode {
     sd: Option<String>,
     rd: Option<String>,
     b: [f32; 4],
+    ow: Option<f32>,
     #[serde(default)]
     f: String,
     #[serde(default)]
@@ -532,6 +536,7 @@ fn node(
         value,
         hint: non_empty(n.hint).map(one_line).filter(|s| !s.is_empty()),
         bounds: ltrb(n.b, scale),
+        own_width: n.ow.map(|w| w / scale.density),
         flags,
         actions,
         range: n.range,

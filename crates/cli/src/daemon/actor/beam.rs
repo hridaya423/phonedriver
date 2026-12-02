@@ -1,0 +1,181 @@
+//! What `beam` reads from the device it takes from (decisions D712, D716). What holds text given with `secret` is
+//! never handed back: the reply says `secret` instead, so none of it can reach the other device.
+
+use phonedriver_core::raw::RawNode;
+
+use super::*;
+use crate::wire::{BeamRead, BeamReadParams};
+
+const SAFARI: &str = "com.apple.mobilesafari";
+// Safari's identifiers on the iOS 26.5 Simulator. Its labels follow the Simulator's language; these do not.
+const OPEN_FIELD: &str = "URL";
+const BAR: &str = "TabBarItemTitle";
+const CLOSE: &str = "CancelBarItemButton";
+const OPENS_WITHIN: Duration = Duration::from_secs(4);
+const CLOSES_WITHIN: Duration = Duration::from_secs(3);
+// Seen on the iOS 26.5 Simulator: Close does nothing while the field still rises. Sent 0 to 0.3 s after the tap on
+// the bar returned it was dropped in 12 of 12 tries, at 0.45 s in 3 of 4, and at 0.7 s in 0 of 4.
+const CLOSE_AGAIN: Duration = Duration::from_millis(600);
+const BAR_STEP: Duration = Duration::from_millis(50);
+const OTHERS: &str = "`beam` also takes `clipboard` or `screenshot`";
+
+fn node<'a>(tree: &'a RawTree, id: &str) -> Option<&'a RawNode> {
+    tree.nodes.iter().find(|n| {
+        n.resource_id.as_deref() == Some(id) && n.flags.contains(NodeFlags::VISIBLE_TO_USER)
+    })
+}
+
+fn address_in(tree: &RawTree) -> Option<String> {
+    let value = node(tree, OPEN_FIELD)?.value.as_deref()?;
+    // Safari starts the text of its closed bar with a left-to-right mark.
+    Some(value.trim_start_matches('\u{200e}').to_string())
+}
+
+impl Actor {
+    pub(super) async fn beam_read(
+        &mut self,
+        s: &mut Session,
+        p: BeamReadParams,
+    ) -> Result<Value, Error> {
+        let held = |text: &str| self.secrets.masked(text) != text;
+        match p.what {
+            BeamRead::Screen => {
+                let now = self.fresh(s).await?;
+                let shown = now
+                    .elements
+                    .iter()
+                    .flat_map(|e| [&e.label, &e.value, &e.hint])
+                    .flatten()
+                    .any(|t| self.secrets.masked(t) != *t);
+                Ok(json!({"secret": shown}))
+            }
+            BeamRead::Clipboard => {
+                self.need(
+                    Capabilities::CLIPBOARD,
+                    Op::Clipboard,
+                    "this device has no clipboard access",
+                )?;
+                let text = self.device()?.clipboard(ClipboardOp::Get).await?;
+                Ok(match text {
+                    Some(text) if held(&text) => json!({"secret": true}),
+                    text => json!({"text": text}),
+                })
+            }
+            BeamRead::Url => {
+                let read = if self.id.starts_with("sim:") {
+                    self.safari_address().await?
+                } else {
+                    self.page_address().await?
+                };
+                Ok(match read["url"].as_str() {
+                    Some(url) if self.secrets.masked(url) != url => {
+                        json!({"secret": true, "opened": read["opened"]})
+                    }
+                    _ => read,
+                })
+            }
+            BeamRead::Close => Ok(json!({"left_open": self.close_safaris_field().await?})),
+        }
+    }
+
+    async fn page_address(&mut self) -> Result<Value, Error> {
+        let device = self.device()?;
+        let front = device.foreground().await?.ok_or_else(|| Error::Refused {
+            detail: format!("no app is in front on {}: {OTHERS}", self.id),
+        })?;
+        match device.page(Some(&front)).await {
+            Ok(page) => Ok(json!({"url": page.url, "app": front.0})),
+            Err(Error::Refused { detail }) => Err(Error::Refused {
+                detail: format!("{detail}; no other app tells which link it shows. {OTHERS}"),
+            }),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Safari's bar holds the page's host alone. Tapped, it becomes a focused field with the whole address. These
+    /// taps are a read: no step of them is kept.
+    async fn safari_address(&mut self) -> Result<Value, Error> {
+        let device = self.device()?;
+        let refused = |detail: String| Error::Refused { detail };
+        let mut tree = device.tree().await?;
+        let front = tree
+            .windows
+            .iter()
+            .find(|w| w.kind == "application")
+            .and_then(|w| w.package.clone());
+        if front.as_deref() != Some(SAFARI) {
+            return Err(refused(format!(
+                "Safari is not in front on {} ({} is), and no other app on an iOS Simulator tells which link it shows. {OTHERS}",
+                self.id,
+                front.as_deref().unwrap_or("nothing")
+            )));
+        }
+        if let Some(url) = address_in(&tree) {
+            return Ok(json!({"url": url, "app": "Safari", "opened": false}));
+        }
+        let began = Instant::now();
+        let mut tapped: Option<Role> = None;
+        let mut was = None;
+        let url = loop {
+            if let Some(url) = address_in(&tree) {
+                break url;
+            }
+            // Seen on the iOS 26.5 Simulator: for about a second after a page in another language loads, a notice
+            // (`Translation Available`) stands where the bar was, so a bar that is missing is waited for.
+            if let Some(bar) = node(&tree, BAR) {
+                // A bar Safari shrank while the page scrolled grows on the first tap; the field it grows into opens
+                // on a second, sent once it has stopped moving.
+                let ready = match tapped {
+                    None => true,
+                    Some(first) => bar.role != first && was == Some(bar.bounds),
+                };
+                was = Some(bar.bounds);
+                if ready {
+                    tapped = Some(bar.role);
+                    device
+                        .gesture(gesture::tap(bar.bounds.center(), 1, None))
+                        .await?;
+                }
+            }
+            if began.elapsed() > OPENS_WITHIN {
+                let seen = match tapped {
+                    None => "shows no address bar",
+                    Some(_) => "took the tap on its address bar and did not open it",
+                };
+                return Err(refused(format!(
+                    "Safari on {} {seen} in {} s: a start page, a full-screen view or a dialog may be in front (`snapshot` shows it). {OTHERS}",
+                    self.id,
+                    OPENS_WITHIN.as_secs()
+                )));
+            }
+            tokio::time::sleep(BAR_STEP).await;
+            tree = device.tree().await?;
+        };
+        Ok(json!({"url": url, "app": "Safari", "opened": true}))
+    }
+
+    /// Whether the field is still open when the wait for it ends.
+    async fn close_safaris_field(&mut self) -> Result<bool, Error> {
+        let device = self.device()?;
+        let began = Instant::now();
+        let mut sent: Option<Instant> = None;
+        loop {
+            let tree = device.tree().await?;
+            if node(&tree, OPEN_FIELD).is_none() {
+                return Ok(false);
+            }
+            if sent.is_none_or(|at| at.elapsed() >= CLOSE_AGAIN)
+                && let Some(close) = node(&tree, CLOSE)
+            {
+                device
+                    .gesture(gesture::tap(close.bounds.center(), 1, None))
+                    .await?;
+                sent = Some(Instant::now());
+            }
+            if began.elapsed() > CLOSES_WITHIN {
+                return Ok(true);
+            }
+            tokio::time::sleep(BAR_STEP).await;
+        }
+    }
+}

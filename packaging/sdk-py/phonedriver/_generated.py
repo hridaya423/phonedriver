@@ -65,6 +65,70 @@ SPECS: Dict[str, Dict[str, Any]] = {
     "step": "check",
     "reply": "reading"
   },
+  "assert_text": {
+    "tool": "batch",
+    "fixed": {
+      "that": "text"
+    },
+    "step": "assert",
+    "reply": "text"
+  },
+  "assert_no_text": {
+    "tool": "batch",
+    "fixed": {
+      "that": "no-text"
+    },
+    "step": "assert",
+    "reply": "text"
+  },
+  "assert_value": {
+    "tool": "batch",
+    "fixed": {
+      "that": "value"
+    },
+    "step": "assert",
+    "reply": "text"
+  },
+  "assert_screen": {
+    "tool": "batch",
+    "fixed": {
+      "that": "screen"
+    },
+    "step": "assert",
+    "reply": "text"
+  },
+  "assert_pixels": {
+    "tool": "batch",
+    "fixed": {
+      "that": "pixels"
+    },
+    "step": "assert",
+    "reply": "text"
+  },
+  "assert_audit": {
+    "tool": "batch",
+    "fixed": {
+      "that": "audit"
+    },
+    "step": "assert",
+    "reply": "text"
+  },
+  "assert_net_clean": {
+    "tool": "batch",
+    "fixed": {
+      "that": "net-clean"
+    },
+    "step": "assert",
+    "reply": "text"
+  },
+  "assert_net_seen": {
+    "tool": "batch",
+    "fixed": {
+      "that": "net-seen"
+    },
+    "step": "assert",
+    "reply": "text"
+  },
   "screenshot": {
     "tool": "screenshot",
     "reply": "screenshot"
@@ -154,6 +218,38 @@ class Verbs:
     def check(self, target: str, *, equals: Optional[str] = None, as_: Optional[str] = None) -> Reading:
         """Read an element and, with `equals`, require its value. Touches nothing."""
         return self._run("check", {"target": target}, {"equals": equals, "as": as_})  # type: ignore[no-any-return]
+
+    def assert_text(self, text: str, *, timeout_ms: Optional[int] = None) -> Reply:
+        """Fail with AssertFailed unless this text comes to be on the screen."""
+        return self._run("assert_text", {"text": text}, {"timeout_ms": timeout_ms})  # type: ignore[no-any-return]
+
+    def assert_no_text(self, text: str) -> Reply:
+        """Fail with AssertFailed when this text is on the screen once it has settled."""
+        return self._run("assert_no_text", {"text": text}, {})  # type: ignore[no-any-return]
+
+    def assert_value(self, target: str, expected: str, *, timeout_ms: Optional[int] = None) -> Reply:
+        """Fail with AssertFailed unless the target comes to show this value."""
+        return self._run("assert_value", {"target": target, "equals": expected}, {"timeout_ms": timeout_ms})  # type: ignore[no-any-return]
+
+    def assert_screen(self, landmark: str, *, timeout_ms: Optional[int] = None) -> Reply:
+        """Fail with AssertFailed unless a screen named by this label comes to be shown."""
+        return self._run("assert_screen", {"text": landmark}, {"timeout_ms": timeout_ms})  # type: ignore[no-any-return]
+
+    def assert_pixels(self, baseline: str, *, region: Optional[str] = None, tolerance: Optional[float] = None, update: Optional[bool] = None) -> Reply:
+        """Fail with AssertFailed when the screen differs from the baseline picture, a .png the server reads in its working folder."""
+        return self._run("assert_pixels", {"baseline": baseline}, {"region": region, "tolerance": tolerance, "update": update})  # type: ignore[no-any-return]
+
+    def assert_audit(self) -> Reply:
+        """Fail with AssertFailed when the screen has a control `snapshot` audit finds fault with."""
+        return self._run("assert_audit", {}, {})  # type: ignore[no-any-return]
+
+    def assert_net_clean(self) -> Reply:
+        """Fail with AssertFailed when a request failed since the last action."""
+        return self._run("assert_net_clean", {}, {})  # type: ignore[no-any-return]
+
+    def assert_net_seen(self, request: str, *, timeout_ms: Optional[int] = None) -> Reply:
+        """Fail with AssertFailed unless a request whose address holds this text is seen since the last action."""
+        return self._run("assert_net_seen", {"text": request}, {"timeout_ms": timeout_ms})  # type: ignore[no-any-return]
 
     def screenshot(self, *, marks: Optional[bool] = None, compare: Optional[bool] = None, within: Optional[str] = None, unlabeled: Optional[bool] = None, unexplained: Optional[bool] = None) -> Screenshot:
         """A picture of the screen."""
@@ -316,8 +412,8 @@ class InvalidParams(PhonedriverError):
     """The arguments do not fit the tool."""
 
 
-class AssertionFailed(PhonedriverError, AssertionError):
-    """An `assert` did not hold; `data` has kind, expected, actual, waited_ms. Not built yet: waits for agent ci."""
+class AssertFailed(PhonedriverError, AssertionError):
+    """An `assert` did not hold; `data` has kind, expected, actual, waited_ms (and step in a replay). The CLI exits 6."""
 
 
 ERROR_CLASSES: Dict[str, type] = {
@@ -354,7 +450,7 @@ ERROR_CLASSES: Dict[str, type] = {
     "user_stopped": UserStopped,
     "scope_mismatch": ScopeMismatch,
     "invalid_params": InvalidParams,
-    "assertion_failed": AssertionFailed,
+    "assert_failed": AssertFailed,
 }
 
 ERROR_CODES: Dict[int, str] = {
@@ -391,6 +487,7 @@ ERROR_CODES: Dict[int, str] = {
     -32031: "user_stopped",
     -32039: "scope_mismatch",
     -32602: "invalid_params",
+    -32032: "assert_failed",
 }
 
-__all__ = ["Verbs", "SetFields", "SPECS", "ERROR_CLASSES", "ERROR_CODES", "NoDevice", "AmbiguousDevice", "DeviceGone", "DeviceBusy", "NeedsUser", "StaleRef", "NotFound", "Ambiguous", "OffScreen", "VersionMismatch", "Unsupported", "NotSettled", "Timeout", "AutomationConflict", "Transport", "NotReached", "NoApp", "UnknownKey", "NeedsApproval", "SecretField", "DeviceDriven", "Disabled", "NotFocused", "PointOffScreen", "Refused", "Crashed", "NotAsExpected", "NotPicked", "NotSet", "HandedBack", "UserStopped", "ScopeMismatch", "InvalidParams", "AssertionFailed"]
+__all__ = ["Verbs", "SetFields", "SPECS", "ERROR_CLASSES", "ERROR_CODES", "NoDevice", "AmbiguousDevice", "DeviceGone", "DeviceBusy", "NeedsUser", "StaleRef", "NotFound", "Ambiguous", "OffScreen", "VersionMismatch", "Unsupported", "NotSettled", "Timeout", "AutomationConflict", "Transport", "NotReached", "NoApp", "UnknownKey", "NeedsApproval", "SecretField", "DeviceDriven", "Disabled", "NotFocused", "PointOffScreen", "Refused", "Crashed", "NotAsExpected", "NotPicked", "NotSet", "HandedBack", "UserStopped", "ScopeMismatch", "InvalidParams", "AssertFailed"]

@@ -718,6 +718,50 @@ async fn a_then_tap_that_needs_approval_is_asked_and_the_chain_goes_on(v: Protoc
     assert_eq!(m.rig.gestures(), 2);
 }
 
+/// The steps before a held one have run, so whatever the human answers, the reply says so and counts the steps as
+/// the call listed them (decision D567).
+async fn a_resumed_batch_counts_its_steps_from_the_first_and_lists_what_ran(v: ProtocolVersion) {
+    let m = mcp(accept("allow"), v.clone()).await;
+    let r = m
+        .batch(vec![step("Back"), step("Place order"), step("Back")])
+        .await;
+    let t = text(&r);
+    assert!(t.starts_with("ok 3 steps"), "{t}");
+    assert!(
+        t.contains("\n1. tapped") && t.contains("\n2. tapped") && t.contains("\n3. tapped"),
+        "{t}"
+    );
+
+    let m = mcp(accept("allow"), v).await;
+    let r = m
+        .batch(vec![step("Back"), step("Place order"), step("Nowhere")])
+        .await;
+    let t = text(&r);
+    assert!(t.starts_with("step 3 of 3 failed"), "{t}");
+    assert!(
+        t.contains("\n1. tapped") && t.contains("\n2. tapped"),
+        "{t}"
+    );
+}
+
+async fn a_held_step_that_is_not_allowed_names_the_steps_that_already_ran(v: ProtocolVersion) {
+    for answer in [
+        Some((ElicitationAction::Decline, None)),
+        Some((ElicitationAction::Cancel, None)),
+        None,
+    ] {
+        let m = mcp(answer.clone(), v.clone()).await;
+        let r = m.batch(vec![step("Back"), step("Place order")]).await;
+        let t = text(&r);
+        assert!(!t.contains("nothing was tapped"), "{answer:?}: {t}");
+        assert!(
+            t.contains("the step it held was not run") && t.contains("1. tapped"),
+            "{answer:?}: {t}"
+        );
+        assert_eq!(m.rig.gestures(), 1);
+    }
+}
+
 fn zero_swipe() -> Value {
     json!({"direction": "up", "from": "Place order", "distance": 0, "fast": true})
 }
@@ -877,7 +921,8 @@ async fn a_client_that_cannot_ask_gets_the_question_for_an_exposed_run_and_nothi
     let r = m.call("checkout", json!({})).await;
     let t = text(&r);
     assert!(
-        t.contains("Needs the human's approval; nothing was tapped"),
+        t.contains("Needs the human's approval; the step it held was not run")
+            && t.contains("\nstep 1 of this run\n"),
         "{t}"
     );
     assert_eq!(m.rig.gestures(), 1, "{t}");
@@ -914,6 +959,8 @@ on_both_protocols!(
     declining_a_held_batch_step_stops_the_batch_there,
     an_approval_in_a_batch_covers_only_the_step_it_was_asked_for,
     a_then_tap_that_needs_approval_is_asked_and_the_chain_goes_on,
+    a_resumed_batch_counts_its_steps_from_the_first_and_lists_what_ran,
+    a_held_step_that_is_not_allowed_names_the_steps_that_already_ran,
     a_held_swipe_press_or_clear_is_asked_and_runs_inside_the_same_call,
     a_declined_swipe_sends_no_touch,
     a_client_that_cannot_ask_gets_the_question_for_a_swipe_too,

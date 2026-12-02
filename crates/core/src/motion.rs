@@ -136,6 +136,24 @@ impl std::fmt::Debug for Picture {
     }
 }
 
+impl Picture {
+    /// The area inside `region`, in square points, that differs from `before`; `None` when the screen changed size.
+    pub fn differs_from(&self, before: &Picture, region: Rect) -> Option<f32> {
+        let n = self.cols * self.rows;
+        if (before.cols, before.rows) != (self.cols, self.rows)
+            || before.luma.len() != n
+            || self.luma.len() != n
+        {
+            return None;
+        }
+        let mine = Cells::of_rect(self.cols, self.rows, self.sample_pt, region);
+        let changed = (0..n)
+            .filter(|&i| mine.has(i) && before.luma[i].abs_diff(self.luma[i]) > CHANGED_LEVELS)
+            .count();
+        Some(changed as f32 * self.sample_pt * self.sample_pt)
+    }
+}
+
 /// What the frames drew since the last `Tracker::arm`, measured against one region (decision D222).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Drawn {
@@ -291,6 +309,11 @@ impl Tracker {
             st.armed = None;
         }
         st.picture = Some(picture);
+    }
+
+    /// The picture of the newest frame.
+    pub fn picture(&self) -> Option<Arc<Picture>> {
+        self.lock().picture.clone()
     }
 
     /// What the frames drew in and around `region` since the last `arm`. `None` without a picture from before and
@@ -656,6 +679,36 @@ mod tests {
             c.fill(*r);
         }
         c
+    }
+
+    #[test]
+    fn a_picture_differs_from_another_only_in_the_region_asked() {
+        let flat = |luma: Vec<u8>| Picture {
+            cols: 4,
+            rows: 4,
+            sample_pt: 4.0,
+            luma,
+        };
+        let before = flat(vec![0; 16]);
+        let mut moved = vec![0; 16];
+        moved[0] = 200;
+        moved[15] = 200;
+        moved[14] = CHANGED_LEVELS;
+        let after = flat(moved);
+        assert_eq!(
+            after.differs_from(&before, rect(0.0, 0.0, 16.0, 16.0)),
+            Some(32.0)
+        );
+        assert_eq!(
+            after.differs_from(&before, rect(0.0, 8.0, 16.0, 8.0)),
+            Some(16.0)
+        );
+        let other = Picture {
+            cols: 2,
+            rows: 8,
+            ..before.clone()
+        };
+        assert_eq!(after.differs_from(&other, rect(0.0, 0.0, 16.0, 16.0)), None);
     }
 
     fn video() -> Rect {

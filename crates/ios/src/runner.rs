@@ -1018,16 +1018,61 @@ fn runners_of(listing: &str, home: &Path) -> Vec<u32> {
         .collect()
 }
 
+fn runner_listed(listing: &str, home: &Path, udid: &str) -> bool {
+    let destination = format!("id={udid}");
+    listing.lines().any(|line| {
+        line.split_whitespace().any(|word| word == destination)
+            && !runners_of(line, home).is_empty()
+    })
+}
+
+fn processes() -> Option<String> {
+    let out = std::process::Command::new("ps")
+        .args(["-axo", "pid=,command="])
+        .output()
+        .ok()?;
+    Some(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// Whether no runner of `home` is still at work on `udid`: none is listed, or the one that outlived its daemon has
+/// finished the inputs it was given.
+pub async fn idle(udid: &str, home: &Path) -> bool {
+    if !processes().is_some_and(|listing| runner_listed(&listing, home, udid)) {
+        return true;
+    }
+    let Some(token) = Token::kept(home, udid) else {
+        return false;
+    };
+    finished(udid, &token, LAST_INPUT_WAIT).await
+}
+
+const LAST_INPUT_WAIT: Duration = Duration::from_secs(30);
+
+/// The runner answers `hello` while an input runs (decision D671); `landed` waits behind its inputs, and any reply to
+/// it, an error from an older runner included, says they are over.
+async fn finished(udid: &str, token: &Token, wait: Duration) -> bool {
+    let device = format!("sim:{udid}");
+    for port in PORT_BASE..PORT_BASE + PORT_COUNT {
+        if let Ok(client) = Client::connect(port, &device).await
+            && matches!(
+                timeout(HELLO_WAIT, client.greet(token)).await,
+                Ok(Ok(Greeting::Ours(hello))) if hello.udid.as_deref() == Some(udid)
+            )
+        {
+            let landed = client.request(Op::Gesture, json!({"op": "landed"}));
+            return timeout(wait, landed).await.is_ok();
+        }
+    }
+    false
+}
+
 /// Ends the runners of `home` that no daemon owns, which a daemon killed with `kill -9` leaves running: the next
 /// daemon reuses one by its token and never stops it, since it did not start it. Called after the daemon has stopped.
 pub fn end_orphans(home: &Path) -> usize {
-    let Ok(out) = std::process::Command::new("ps")
-        .args(["-axo", "pid=,command="])
-        .output()
-    else {
+    let Some(listing) = processes() else {
         return 0;
     };
-    let pids = runners_of(&String::from_utf8_lossy(&out.stdout), home);
+    let pids = runners_of(&listing, home);
     for pid in &pids {
         let _ = std::process::Command::new("kill")
             .arg(pid.to_string())
@@ -1402,11 +1447,15 @@ pub(crate) mod fake {
                         return;
                     }
                     served += 1;
-                    let _ = write_frame(
-                        &mut stream,
-                        &json!({"id": req["id"], "ok": true, "from": name}),
-                    )
-                    .await;
+                    if name == "busy" && req["op"] == "landed" {
+                        continue;
+                    }
+                    let reply = if name == "loses-a-tap" && req["op"] == "landed" {
+                        json!({"id": req["id"], "ok": false, "error": {"code": "failed", "message": "event synthesis failed"}})
+                    } else {
+                        json!({"id": req["id"], "ok": true, "from": name})
+                    };
+                    let _ = write_frame(&mut stream, &reply).await;
                 }
             }
         });
@@ -1451,6 +1500,20 @@ mod tests {
         assert!(lock_port(port).is_some());
     }
 
+    /// A runner answers `hello` while an input runs (D671), so a daemon's last input is over only once the runner
+    /// answers `landed`, which waits behind its inputs (D690).
+    #[tokio::test]
+    async fn a_runner_left_behind_is_done_only_once_it_answers_behind_its_inputs() {
+        for (udid, name, done) in [("LEFT-DONE", "answers", true), ("LEFT-BUSY", "busy", false)] {
+            let token = Token::generate().unwrap();
+            let mut received = fake::runner(&token, udid, name, None).await;
+            let said = finished(udid, &token, Duration::from_millis(500)).await;
+            assert_eq!(said, done, "{name}");
+            let asked = received.try_recv().map(|r| r["op"].clone());
+            assert_eq!(asked.ok(), Some("landed".into()), "{name}");
+        }
+    }
+
     #[test]
     fn only_the_runners_of_this_home_are_orphans_to_end() {
         let home = Path::new("/Users/me/.phonedriver");
@@ -1459,6 +1522,8 @@ mod tests {
   103 /Applications/Xcode.app/usr/bin/xcodebuild build -project /Users/me/.phonedriver/runner/ab12/p.xcodeproj\n\
   104 /usr/bin/vim /Users/me/.phonedriver/runner/notes\n";
         assert_eq!(runners_of(listing, home), [101]);
+        assert!(runner_listed(listing, home, "U1"));
+        assert!(!runner_listed(listing, home, "U2"));
     }
 
     use super::*;

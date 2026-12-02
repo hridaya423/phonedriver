@@ -9,6 +9,12 @@ mod aimed_ios;
 mod ambient;
 #[path = "app_scope.rs"]
 mod app_scope;
+#[path = "assert.rs"]
+mod assert;
+#[path = "beam.rs"]
+mod beam;
+#[path = "camera.rs"]
+mod camera;
 #[path = "checkpoint.rs"]
 mod checkpoint;
 #[path = "cli.rs"]
@@ -27,6 +33,8 @@ mod dev;
 mod device_choice;
 #[path = "device_list.rs"]
 mod device_list;
+#[path = "drain.rs"]
+mod drain;
 #[path = "dx.rs"]
 mod dx;
 #[path = "e2e.rs"]
@@ -51,12 +59,16 @@ mod files_mcp;
 mod fingerprint;
 #[path = "fork.rs"]
 mod fork;
+#[path = "ghost.rs"]
+mod ghost;
 #[path = "guard.rs"]
 mod guard;
 #[path = "guard_property.rs"]
 mod guard_property;
 #[path = "support/guard_rig.rs"]
 mod guard_rig;
+#[path = "heal.rs"]
+mod heal;
 #[path = "hidden_display.rs"]
 mod hidden_display;
 #[path = "human.rs"]
@@ -67,6 +79,8 @@ mod init;
 mod lanes;
 #[path = "live.rs"]
 mod live;
+#[path = "location.rs"]
+mod location;
 #[path = "logs.rs"]
 mod logs;
 #[path = "mcp.rs"]
@@ -79,10 +93,14 @@ mod network;
 mod nochange;
 #[path = "ocr.rs"]
 mod ocr;
+#[path = "perf.rs"]
+mod perf;
 #[path = "pickers.rs"]
 mod pickers;
 #[path = "pixels.rs"]
 mod pixels;
+#[path = "profiles.rs"]
+mod profiles;
 #[path = "progress.rs"]
 mod progress;
 #[path = "readiness.rs"]
@@ -95,6 +113,8 @@ mod replay;
 mod requests;
 #[path = "support/rig.rs"]
 mod rig;
+#[path = "routes.rs"]
+mod routes;
 #[path = "scenes.rs"]
 mod scenes;
 #[path = "scenes_mcp.rs"]
@@ -103,6 +123,8 @@ mod scenes_mcp;
 mod scratch;
 #[path = "secret_property.rs"]
 mod secret_property;
+#[path = "sensors.rs"]
+mod sensors;
 #[path = "set.rs"]
 mod set;
 #[path = "setting.rs"]
@@ -121,10 +143,14 @@ mod start;
 mod states;
 #[path = "stop.rs"]
 mod stop;
+#[path = "storage.rs"]
+mod storage;
 #[path = "teach.rs"]
 mod teach;
 #[path = "trace.rs"]
 mod trace;
+#[path = "tree_reads.rs"]
+mod tree_reads;
 #[path = "watch.rs"]
 mod watch;
 #[path = "why.rs"]

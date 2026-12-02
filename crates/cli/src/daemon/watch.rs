@@ -202,6 +202,8 @@ pub struct Seen {
     pub started: Instant,
     pub device: Option<String>,
     pub told: bool,
+    /// What was learned about the device during the call (D641).
+    pub remarks: Vec<String>,
 }
 
 impl Seen {
@@ -211,6 +213,7 @@ impl Seen {
             started: Instant::now(),
             device: None,
             told: false,
+            remarks: Vec::new(),
         }
     }
 }
@@ -225,6 +228,8 @@ pub fn on_a_device(method: &str) -> bool {
             | "act"
             | "wait"
             | "check"
+            | "assert"
+            | "heal"
             | "batch"
             | "find"
             | "where"
@@ -236,6 +241,11 @@ pub fn on_a_device(method: &str) -> bool {
             | "setting"
             | "logs"
             | "network"
+            | "perf"
+            | "memory"
+            | "storage"
+            | "drain"
+            | "routes"
             | "notifications"
             | "page"
             | "record"
@@ -245,6 +255,11 @@ pub fn on_a_device(method: &str) -> bool {
             | "journal"
             | "build"
             | "files"
+            | "camera"
+            | "beam_read"
+            | "location"
+            | "posture"
+            | "listen"
             | "resume"
     )
 }

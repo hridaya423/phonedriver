@@ -830,10 +830,20 @@ async fn every_command_either_reaches_a_hosts_device_or_says_to_run_it_on_the_ho
     )
     .unwrap();
     const REFUSED: &[&str] = &[
-        "boot", "fork", "doctor", "pair", "untether", "init", "start", "ios",
+        "boot",
+        "fork",
+        "doctor",
+        "pair",
+        "untether",
+        "init",
+        "start",
+        "ios",
+        "diff-builds",
+        "beam",
     ];
     const NAMES_NO_DEVICE: &[&str] = &[
-        "devices", "daemon", "up", "down", "status", "compare", "live", "skill", "version",
+        "devices", "daemon", "up", "down", "status", "compare", "heatmap", "live", "skill",
+        "version",
     ];
     let runs: &[(&str, &[&str])] = &[
         ("checkpoint", &["list"]),
@@ -860,17 +870,41 @@ async fn every_command_either_reaches_a_hosts_device_or_says_to_run_it_on_the_ho
         ("shell", &["echo hi"]),
         ("save", &["saved.steps"]),
         ("replay", &["r.steps"]),
+        ("assert", &["text", "Remote one"]),
+        ("bisect", &["r.steps", "old.apk", "new.apk"]),
+        (
+            "recipe",
+            &["run", "open-url", "--var", "url=https://example.com"],
+        ),
         ("dev", &["absent.apk", "--once"]),
         ("teach", &["--stop"]),
+        ("ghost", &["--stop"]),
         ("record", &["stop"]),
         ("demo", &[]),
         ("env", &[]),
+        (
+            "diff-builds",
+            &["r.steps", "--old", "a.apk", "--new", "b.apk"],
+        ),
         ("matrix", &["r.steps", "--theme", "dark"]),
         ("i18n", &["r.steps", "--locales", "en-US"]),
         ("store-shots", &["r.steps", "--sizes", "android-phone"]),
         ("shot", &["home"]),
         ("logs", &[]),
         ("network", &[]),
+        ("camera", &["clear"]),
+        (
+            "beam",
+            &[
+                "--from",
+                "fake:local",
+                "--to",
+                "winbox/android:emulator-5554",
+            ],
+        ),
+        ("location", &["37.77,-122.41"]),
+        ("listen", &["1"]),
+        ("posture", &["open"]),
         ("notifications", &[]),
         ("page", &[]),
         ("setting", &["get", "dark"]),
@@ -886,8 +920,14 @@ async fn every_command_either_reaches_a_hosts_device_or_says_to_run_it_on_the_ho
         ("release", &[]),
         ("resume", &[]),
         ("why", &[]),
+        ("bug", &["--md"]),
         ("mcp", &[]),
         ("expose", &["com.example", "--list"]),
+        ("perf", &[]),
+        ("profile", &["rm"]),
+        ("storage", &["com.example"]),
+        ("drain", &["com.example", "--begin"]),
+        ("routes", &["com.example"]),
     ];
     let mut wrong = Vec::new();
     for command in &commands {

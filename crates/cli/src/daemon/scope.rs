@@ -7,10 +7,11 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use phonedriver_core::device::{
-    App, AppId, AppOp, Button, ClipboardOp, Device, DeviceEvent, DeviceInfo, FrameRef, Gesture,
-    Image, Key, LogReply, LogRequest, Quality, Recorded, Result, ScreenState, ShellReply,
-    ShellRequest, TextInput, Url, WebPage,
+    App, AppExit, AppId, AppOp, Button, ClipboardOp, Device, DeviceEvent, DeviceInfo, FrameRef,
+    Gesture, Image, Key, LogReply, LogRequest, Quality, Recorded, Result, ScreenState, ShellReply,
+    ShellRequest, Shortcut, TextInput, Url, WebPage,
 };
+use phonedriver_core::element::Element;
 use phonedriver_core::error::Error;
 use phonedriver_core::files::Shelf;
 use phonedriver_core::geometry::{Rect, Size};
@@ -149,10 +150,34 @@ impl Device for ScopedDevice {
         self.inner.hidden_display()
     }
 
+    fn profile(&self) -> Option<phonedriver_core::device::Profile> {
+        self.inner.profile()
+    }
+
+    async fn profile_new(
+        &self,
+        apps: &[AppId],
+    ) -> Result<(phonedriver_core::device::Profile, bool)> {
+        for app in apps {
+            self.in_scope(app, "this change")?;
+        }
+        self.inner.profile_new(apps).await
+    }
+
+    async fn profile_remove(&self) -> Result<Option<phonedriver_core::device::Profile>> {
+        self.inner.profile_remove().await
+    }
+
     fn notice(&self) -> Option<&'static str> {
         self.inner.notice()
     }
 
+    fn call_begins(&self, only_looks: bool) {
+        self.inner.call_begins(only_looks)
+    }
+    fn take_remarks(&self) -> Vec<String> {
+        self.inner.take_remarks()
+    }
     async fn tree(&self) -> Result<RawTree> {
         self.seen().await
     }
@@ -177,6 +202,9 @@ impl Device for ScopedDevice {
         self.inner.video()
     }
 
+    async fn landed(&self) -> Result<()> {
+        self.inner.landed().await
+    }
     fn frames_follow(&self) -> bool {
         self.inner.frames_follow()
     }
@@ -189,13 +217,22 @@ impl Device for ScopedDevice {
         self.inner.web_page_lags()
     }
 
+    fn shared_model(&self) -> Option<String> {
+        self.inner.shared_model()
+    }
+
     async fn read_what_scrolls(&self) -> bool {
         self.inner.read_what_scrolls().await
     }
 
     async fn touches(
         &self,
-    ) -> Result<tokio::sync::mpsc::UnboundedReceiver<phonedriver_core::device::Touch>> {
+    ) -> Result<
+        tokio::sync::mpsc::UnboundedReceiver<(
+            tokio::time::Instant,
+            phonedriver_core::device::Touch,
+        )>,
+    > {
         self.inner.touches().await
     }
 
@@ -290,6 +327,11 @@ impl Device for ScopedDevice {
         self.inner.text(t).await
     }
 
+    async fn set_field(&self, app: &AppId, field: &Element, t: TextInput) -> Result<bool> {
+        self.clear("typing").await?;
+        self.inner.set_field(app, field, t).await
+    }
+
     async fn clipboard(&self, op: ClipboardOp) -> Result<Option<String>> {
         if matches!(op, ClipboardOp::Get) {
             return Err(refused(format!(
@@ -310,6 +352,16 @@ impl Device for ScopedDevice {
     async fn launch(&self, app: &AppId, fresh: bool) -> Result<()> {
         self.in_scope(app, "`launch`")?;
         self.inner.launch(app, fresh).await
+    }
+
+    async fn shortcuts(&self, app: &AppId) -> Result<Option<Vec<Shortcut>>> {
+        self.in_scope(app, "`launch`")?;
+        self.inner.shortcuts(app).await
+    }
+
+    async fn start_shortcut(&self, app: &AppId, id: &str) -> Result<()> {
+        self.in_scope(app, "`launch`")?;
+        self.inner.start_shortcut(app, id).await
     }
 
     fn watches_launches(&self) -> bool {
@@ -389,9 +441,18 @@ impl Device for ScopedDevice {
         self.inner.env(step).await
     }
 
+    fn crash_report_delay(&self) -> std::time::Duration {
+        self.inner.crash_report_delay()
+    }
+
     async fn logs(&self, req: &LogRequest) -> Result<LogReply> {
         self.in_scope(&req.app, "reading this log")?;
         self.inner.logs(req).await
+    }
+
+    async fn app_exit(&self, app: &AppId, since: std::time::Duration) -> Result<AppExit> {
+        self.in_scope(app, "reading this log")?;
+        self.inner.app_exit(app, since).await
     }
 
     async fn log_wait(&self, req: &LogWait) -> Result<LogWaited> {
@@ -511,6 +572,23 @@ impl Device for ScopedDevice {
         self.inner.app_op(op, app).await
     }
 
+    async fn sensor(&self, _op: phonedriver_core::sensor::SensorOp) -> Result<()> {
+        Err(refused(format!(
+            "`location`, `network`, `posture` and `camera` are refused under an app scope: a device's place, network and hinge are not one app's. To use it, stop the daemon (`phonedriver daemon stop`) and start it without PHONEDRIVER_APP_SCOPE. {}",
+            self.lift()
+        )))
+    }
+
+    async fn listen(
+        &self,
+        _op: phonedriver_core::audio::Listen,
+    ) -> Result<Option<phonedriver_core::audio::Heard>> {
+        Err(refused(format!(
+            "`listen` is refused under an app scope: what a device plays is not one app's. To use it, stop the daemon (`phonedriver daemon stop`) and start it without PHONEDRIVER_APP_SCOPE. {}",
+            self.lift()
+        )))
+    }
+
     async fn shell(&self, _req: &ShellRequest) -> Result<ShellReply> {
         Err(refused(format!(
             "`shell` is refused under an app scope: a command such as `am start`, `input` or `content query` goes around every other rule of it. To use it, stop the daemon (`phonedriver daemon stop`) and start it without PHONEDRIVER_APP_SCOPE. {}",
@@ -527,6 +605,31 @@ impl Device for ScopedDevice {
 
     async fn app_build(&self, app: &AppId) -> Result<Option<String>> {
         self.inner.app_build(app).await
+    }
+
+    async fn routes(&self, app: &AppId) -> Result<phonedriver_core::routes::Routes> {
+        self.in_scope(app, "this read")?;
+        self.inner.routes(app).await
+    }
+
+    async fn drain(&self, app: &AppId) -> Result<phonedriver_core::drain::Reading> {
+        self.in_scope(app, "this read")?;
+        self.inner.drain(app).await
+    }
+
+    async fn storage(&self, app: &AppId) -> Result<phonedriver_core::storage::Snapshot> {
+        self.in_scope(app, "this read")?;
+        self.inner.storage(app).await
+    }
+
+    async fn memory_kb(&self, app: &AppId) -> Result<Option<u64>> {
+        self.in_scope(app, "this measurement")?;
+        self.inner.memory_kb(app).await
+    }
+
+    async fn perf(&self, app: &AppId, reset: bool) -> Result<phonedriver_core::perf::Reading> {
+        self.in_scope(app, "this measurement")?;
+        self.inner.perf(app, reset).await
     }
 
     async fn snapshot_save(&self, _name: &str) -> Result<Option<u64>> {

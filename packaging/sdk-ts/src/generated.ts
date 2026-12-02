@@ -168,6 +168,35 @@ export interface CheckOptions {
   as?: string;
 }
 
+export interface AssertTextOptions {
+  /** How long to wait for it to hold, in milliseconds (default 5000; 0 reads once). */
+  timeoutMs?: number;
+}
+
+export interface AssertValueOptions {
+  /** How long to wait for it to hold, in milliseconds (default 5000; 0 reads once). */
+  timeoutMs?: number;
+}
+
+export interface AssertScreenOptions {
+  /** How long to wait for it to hold, in milliseconds (default 5000; 0 reads once). */
+  timeoutMs?: number;
+}
+
+export interface AssertPixelsOptions {
+  /** Only this part of the screen, `x,y,width,height` in points. */
+  region?: string;
+  /** The share of the picture, in percent, that may differ (default 0). */
+  tolerance?: number;
+  /** Keep the screen as it is now as the baseline, inside the working folder. */
+  update?: boolean;
+}
+
+export interface AssertNetSeenOptions {
+  /** How long to wait for it to hold, in milliseconds (default 5000; 0 reads once). */
+  timeoutMs?: number;
+}
+
 export interface ScreenshotOptions {
   /** Box each element with its @ref. */
   marks?: boolean;
@@ -307,6 +336,70 @@ export const SPECS: Readonly<Record<string, VerbSpec>> = {
     "step": "check",
     "reply": "reading"
   },
+  "assert_text": {
+    "tool": "batch",
+    "fixed": {
+      "that": "text"
+    },
+    "step": "assert",
+    "reply": "text"
+  },
+  "assert_no_text": {
+    "tool": "batch",
+    "fixed": {
+      "that": "no-text"
+    },
+    "step": "assert",
+    "reply": "text"
+  },
+  "assert_value": {
+    "tool": "batch",
+    "fixed": {
+      "that": "value"
+    },
+    "step": "assert",
+    "reply": "text"
+  },
+  "assert_screen": {
+    "tool": "batch",
+    "fixed": {
+      "that": "screen"
+    },
+    "step": "assert",
+    "reply": "text"
+  },
+  "assert_pixels": {
+    "tool": "batch",
+    "fixed": {
+      "that": "pixels"
+    },
+    "step": "assert",
+    "reply": "text"
+  },
+  "assert_audit": {
+    "tool": "batch",
+    "fixed": {
+      "that": "audit"
+    },
+    "step": "assert",
+    "reply": "text"
+  },
+  "assert_net_clean": {
+    "tool": "batch",
+    "fixed": {
+      "that": "net-clean"
+    },
+    "step": "assert",
+    "reply": "text"
+  },
+  "assert_net_seen": {
+    "tool": "batch",
+    "fixed": {
+      "that": "net-seen"
+    },
+    "step": "assert",
+    "reply": "text"
+  },
   "screenshot": {
     "tool": "screenshot",
     "reply": "screenshot"
@@ -406,6 +499,46 @@ export abstract class Verbs {
   /** Read an element and, with `equals`, require its value. Touches nothing. */
   check(target: string, options: CheckOptions = {}): Promise<Reading> {
     return this.run("check", { "target": target }, options) as Promise<Reading>;
+  }
+
+  /** Fail with AssertFailed unless this text comes to be on the screen. */
+  assertText(text: string, options: AssertTextOptions = {}): Promise<Reply> {
+    return this.run("assert_text", { "text": text }, options) as Promise<Reply>;
+  }
+
+  /** Fail with AssertFailed when this text is on the screen once it has settled. */
+  assertNoText(text: string): Promise<Reply> {
+    return this.run("assert_no_text", { "text": text }, {}) as Promise<Reply>;
+  }
+
+  /** Fail with AssertFailed unless the target comes to show this value. */
+  assertValue(target: string, expected: string, options: AssertValueOptions = {}): Promise<Reply> {
+    return this.run("assert_value", { "target": target, "equals": expected }, options) as Promise<Reply>;
+  }
+
+  /** Fail with AssertFailed unless a screen named by this label comes to be shown. */
+  assertScreen(landmark: string, options: AssertScreenOptions = {}): Promise<Reply> {
+    return this.run("assert_screen", { "text": landmark }, options) as Promise<Reply>;
+  }
+
+  /** Fail with AssertFailed when the screen differs from the baseline picture, a .png the server reads in its working folder. */
+  assertPixels(baseline: string, options: AssertPixelsOptions = {}): Promise<Reply> {
+    return this.run("assert_pixels", { "baseline": baseline }, options) as Promise<Reply>;
+  }
+
+  /** Fail with AssertFailed when the screen has a control `snapshot` audit finds fault with. */
+  assertAudit(): Promise<Reply> {
+    return this.run("assert_audit", {  }, {}) as Promise<Reply>;
+  }
+
+  /** Fail with AssertFailed when a request failed since the last action. */
+  assertNetClean(): Promise<Reply> {
+    return this.run("assert_net_clean", {  }, {}) as Promise<Reply>;
+  }
+
+  /** Fail with AssertFailed unless a request whose address holds this text is seen since the last action. */
+  assertNetSeen(request: string, options: AssertNetSeenOptions = {}): Promise<Reply> {
+    return this.run("assert_net_seen", { "text": request }, options) as Promise<Reply>;
   }
 
   /** A picture of the screen. */
@@ -709,11 +842,11 @@ export class InvalidParams extends PhonedriverError {
   }
 }
 
-/** An `assert` did not hold; `data` has kind, expected, actual, waited_ms. Not built yet: waits for agent ci. */
-export class AssertionFailed extends PhonedriverError {
+/** An `assert` did not hold; `data` has kind, expected, actual, waited_ms (and step in a replay). The CLI exits 6. */
+export class AssertFailed extends PhonedriverError {
   constructor(init: ErrorInit) {
     super(init);
-    this.name = "AssertionFailed";
+    this.name = "AssertFailed";
   }
 }
 
@@ -751,7 +884,7 @@ export const ERROR_CLASSES: Readonly<Record<string, new (init: ErrorInit) => Pho
   "user_stopped": UserStopped,
   "scope_mismatch": ScopeMismatch,
   "invalid_params": InvalidParams,
-  "assertion_failed": AssertionFailed,
+  "assert_failed": AssertFailed,
 };
 
 export const ERROR_CODES: Readonly<Record<number, string>> = {
@@ -787,5 +920,6 @@ export const ERROR_CODES: Readonly<Record<number, string>> = {
   "-32030": "handed_back",
   "-32031": "user_stopped",
   "-32039": "scope_mismatch",
-  "-32602": "invalid_params"
+  "-32602": "invalid_params",
+  "-32032": "assert_failed"
 };

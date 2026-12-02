@@ -121,8 +121,15 @@ impl Actor {
         probe: bool,
         ready: Option<(&mut Session, &crate::wire::Next, bool)>,
     ) -> (State, Option<Probe>) {
-        let mut fed = Vec::new();
-        let out = Box::pin(self.settle_reading(cfg, started, probe, ready, &mut fed)).await;
+        let (mut fed, mut drawn) = (Vec::new(), Vec::new());
+        let out =
+            Box::pin(self.settle_reading(cfg, started, probe, ready, &mut fed, &mut drawn)).await;
+        if cfg.expect_change.is_some() && self.drawn_ms.is_none() {
+            self.drawn_ms = drawn
+                .iter()
+                .map(|(at, _)| at.saturating_sub(started).as_millis() as u32)
+                .max();
+        }
         if let Some(record) = settle_record(&cfg, &out.0, self.now().saturating_sub(started), fed) {
             self.settles.push(record);
         }
@@ -137,24 +144,24 @@ impl Actor {
         probe: bool,
         mut ready: Option<(&mut Session, &crate::wire::Next, bool)>,
         fed: &mut Vec<Value>,
+        drawn: &mut Vec<(Duration, Rect)>,
     ) -> (State, Option<Probe>) {
         let mut det = Fed {
             det: Detector::new(cfg, started),
             started,
             fed,
         };
-        let mut drawn: Vec<(Duration, Rect)> = Vec::new();
         let mut unseen: Vec<Duration> = Vec::new();
         let floor = cfg.first_change_area;
         if let Some((t, input)) = self.recent
             && (cfg.expect_change.is_none() || t >= started)
         {
             det.feed(input, t);
-            note(&mut drawn, &mut unseen, input, t, floor);
+            note(drawn, &mut unseen, input, t, floor);
         }
         for (t, input) in std::mem::take(&mut self.during) {
             det.feed(input, t.max(started));
-            note(&mut drawn, &mut unseen, input, t.max(started), floor);
+            note(drawn, &mut unseen, input, t.max(started), floor);
         }
         if std::mem::take(&mut self.change_seen) {
             let at = started.max(self.now());
@@ -213,7 +220,7 @@ impl Actor {
                         let at = self.now();
                         if let Some(input) = self.absorb(sig, at) {
                             det.feed(input, at);
-                            note(&mut drawn, &mut unseen, input, at, floor);
+                            note(drawn, &mut unseen, input, at, floor);
                         }
                     }
                     if let Ok(Some(t)) = current
@@ -247,7 +254,7 @@ impl Actor {
                         if let Some(input) = self.absorb(sig, at) {
                             det.reopen();
                             det.feed(input, at);
-                            note(&mut drawn, &mut unseen, input, at, floor);
+                            note(drawn, &mut unseen, input, at, floor);
                         }
                         if std::mem::take(&mut self.frames_missed) {
                             unseen.push(at);
@@ -266,7 +273,7 @@ impl Actor {
                 holding = device.is_some()
                     && now < since + super::pick::WHEEL_REST_WAIT
                     && super::pick::wheels_moving(&reads, |around| {
-                        drawn_over(&drawn, &unseen, around)
+                        drawn_over(drawn, &unseen, around)
                     });
             }
             if matches!(st, State::Done { .. }) && !holding {
@@ -315,7 +322,7 @@ impl Actor {
                         let due = last + READ_LAG;
                         let arriving = match (&ready, placed) {
                             (Some((_, _, true)), None) => true,
-                            (Some((_, _, true)), Some(place)) => drawn_over(&drawn, &unseen, place)
+                            (Some((_, _, true)), Some(place)) => drawn_over(drawn, &unseen, place)
                                 .is_some_and(|over| now >= over + READ_LAG),
                             _ => false,
                         };
@@ -345,7 +352,7 @@ impl Actor {
                     let at = self.now();
                     if let Some(input) = self.absorb(sig, at) {
                         det.feed(input, at);
-                        note(&mut drawn, &mut unseen, input, at, floor);
+                        note(drawn, &mut unseen, input, at, floor);
                     }
                     if std::mem::take(&mut self.frames_missed) {
                         unseen.push(at);
@@ -375,7 +382,7 @@ impl Actor {
                                     .filter(|(a, b)| a.bounds == b.bounds && a.nodes == b.nodes);
                                 if *arrives
                                     && let Some((a, b)) = pair
-                                    && let Some(over) = drawn_over(&drawn, &unseen, b.bounds)
+                                    && let Some(over) = drawn_over(drawn, &unseen, b.bounds)
                                     && a.at >= over + READ_LAG
                                     && self.now() >= over + cfg.quiet
                                 {
@@ -503,11 +510,19 @@ impl Actor {
             )
         };
         let mut text = text;
+        let mut sight = None;
         if p.source {
-            text.1 = Box::pin(self.sourced(&rendered, text.1, p.folder.as_deref())).await;
+            (text.1, sight) = Box::pin(self.sourced(&rendered, text.1, p.folder.as_deref())).await;
         }
         if p.audit {
-            text.1.push_str(&audited(&rendered));
+            text.1
+                .push_str(&audited(&rendered, sight.as_ref(), p.folder.as_deref()));
+        }
+        let mut laid = None;
+        if p.layout {
+            let (said, found) = Box::pin(self.laid_out(s, &tree, &rendered)).await?;
+            text.1.push_str(&said);
+            laid = Some(found);
         }
         if unreadable {
             text.1.push_str(WEB_VIEW_UNREADABLE);
@@ -545,6 +560,7 @@ impl Actor {
             elements: p.elements.then(|| rendered.elements.clone()),
             capture,
             empty: false,
+            layout: laid,
         };
         s.set_last(Some(rendered));
         if !counted {
@@ -626,6 +642,9 @@ impl Actor {
             .into(),
         );
         s.set_last(Some(now));
+        if let Error::NotFound { covered, .. } = &mut e {
+            *covered = self.banner().map(Box::new);
+        }
         e
     }
 

@@ -8,9 +8,9 @@ use std::time::Duration;
 
 use base64::Engine;
 use phonedriver_core::device::{
-    App, AppId, AppOp, Button, Capabilities, ClipboardOp, Device, DeviceEvent, DisplayMode,
-    FrameRef, Gesture, Key, LogRequest, Quality, ScreenState, ShellRequest, TextInput, TimedPoint,
-    Url,
+    App, AppExit, AppId, AppOp, Button, Capabilities, ClipboardOp, Device, DeviceEvent,
+    DisplayMode, FrameRef, Gesture, Key, LogRequest, Quality, ScreenState, ShellRequest, TextInput,
+    TimedPoint, Url,
 };
 use phonedriver_core::diff::{Change, DiffOrFull, Field, diff, drop_echo, drop_set};
 use phonedriver_core::element::{Actions, Element, ElementState, Ref, Role, Source};
@@ -77,7 +77,7 @@ const NOTICES_LISTED: u32 = 20;
 const NOTICE_LOOK_BACK: Duration = Duration::from_secs(120);
 const LOG_LINE_CHARS: usize = 400;
 /// Added to an action's own time when its crash log is read, for the action's preparation before the clock started.
-const CRASH_MARGIN: Duration = Duration::from_secs(2);
+pub(super) const CRASH_MARGIN: Duration = Duration::from_secs(2);
 /// The taps in a row after which nothing was drawn, on different elements, that make a Simulator suspect (D246).
 const UNTOUCHED_TAPS: usize = 3;
 const SETTING_LINES_OF_MANY: usize = 4;
@@ -223,6 +223,8 @@ pub enum Call {
     Act(ActParams),
     Wait(WaitParams),
     Check(CheckParams),
+    Assert(crate::wire::AssertParams),
+    Heal(crate::wire::HealParams),
     Notifications(NotificationsParams),
     Files(crate::wire::FilesParams),
     Checkpoint(crate::wire::CheckpointParams),
@@ -231,11 +233,23 @@ pub enum Call {
     Where(crate::wire::WhereParams),
     Apps,
     App(AppParams),
+    Profile(crate::wire::ProfileParams),
+    /// Removes the lane's profile whoever holds the lane: the daemon stops, or the replay that made it is gone.
+    ProfileEnd,
     Clipboard(ClipboardParams),
     Shell(ShellParams),
     Setting(SettingParams),
     Logs(LogsParams),
-    Network,
+    Network(crate::wire::NetworkParams),
+    Posture(crate::wire::PostureParams),
+    Listen(crate::wire::ListenParams),
+    Camera(crate::wire::CameraParams),
+    Location(crate::wire::LocationParams),
+    Perf,
+    Memory(BuildParams),
+    Storage(crate::wire::StorageParams),
+    Drain(crate::wire::DrainParams),
+    Routes(crate::wire::RoutesParams),
     Page(PageParams),
     Record(RecordParams),
     Demo(crate::wire::DemoParams),
@@ -243,6 +257,7 @@ pub enum Call {
     Mark(crate::wire::MarkParams),
     Journal(JournalParams),
     Build(BuildParams),
+    Jumps(BuildParams),
     /// What `doctor` needs: the device answers a tree read, and a frame arrives.
     Health,
     /// A watcher asks to see the device: when nobody holds it, a lease that yields to anyone and the connection.
@@ -260,6 +275,7 @@ pub enum Call {
     Teach(crate::wire::TeachParams),
     /// A person lifted the stop (decision D238): the device is told it may take input again.
     Resume,
+    BeamRead(crate::wire::BeamReadParams),
 }
 
 impl Call {
@@ -276,6 +292,19 @@ impl Call {
     /// A call that only watches: nothing of it has reached the device, so it ends when its client goes away (D354).
     fn only_watches(&self) -> bool {
         matches!(self, Call::Wait(_))
+    }
+
+    /// Nothing is done to the device, so a tree read may rest on an earlier walk (decision D640).
+    fn only_looks(&self) -> bool {
+        matches!(
+            self,
+            Call::Snapshot(_)
+                | Call::Screenshot(_)
+                | Call::Wait(_)
+                | Call::Assert(_)
+                | Call::Find(_)
+                | Call::Where(_)
+        )
     }
 }
 
@@ -314,6 +343,8 @@ pub struct Held {
     pub terminal: bool,
     pub hidden_display: Option<u32>,
     pub device: Option<Arc<dyn Device>>,
+    /// The device has a profile of this lane, or one is being made: a daemon that stops has it to remove.
+    pub profile: bool,
     /// The screen the last call left its session with, and the screen's size in points, for a page's inspector
     /// (decision D173) and for `why` (D218).
     pub seen: Option<(Arc<Rendered>, Size)>,
@@ -349,6 +380,8 @@ pub fn spawn(
         home,
         lease: None,
         live: None,
+        kept: None,
+        making_profile: false,
         sessions: HashMap::new(),
         base: Instant::now(),
         recent: None,
@@ -369,6 +402,7 @@ pub fn spawn(
         moving_before: false,
         action_began: None,
         drew: false,
+        drawn_ms: None,
         untouched: Vec::new(),
         late_content: false,
         unobserved: None,
@@ -377,6 +411,7 @@ pub fn spawn(
         keyboard_since: None,
         aimed_on: None,
         warm: None,
+        opened: None,
         started_cold: false,
         awake: None,
         zones: None,
@@ -555,6 +590,10 @@ struct Actor {
     home: PathBuf,
     lease: Option<Lease>,
     live: Option<Live>,
+    /// The Android user of this lane as last seen: it outlives the lease and the connection, so that the user can
+    /// still be removed after either is gone (decision D616).
+    kept: Option<profile::Kept>,
+    making_profile: bool,
     sessions: HashMap<String, Session>,
     base: Instant,
     /// The latest input that would have delayed a settle, or the moment the device connected: quiet counts from there, so a snapshot of an already quiet screen does not wait.
@@ -596,6 +635,8 @@ struct Actor {
     action_began: Option<std::time::Instant>,
     /// Whether the last settle saw the screen draw a significant change after its action began.
     drew: bool,
+    /// How long after its action began the screen last drew, in the first settle of the call in hand.
+    drawn_ms: Option<u32>,
     /// The summaries of the taps in a row, on a Simulator, after which nothing was drawn (D246).
     untouched: Vec<String>,
     /// The next reply is of content that arrived after the first window, and is read once the tree has held still.
@@ -613,6 +654,8 @@ struct Actor {
     /// `Some` while a call with standing orders runs; a `launch` or `open` then sets it to whether the app it brought
     /// to the front already had a process, so its first screen is the page it was left on (D176).
     warm: Option<bool>,
+    /// The app the last `open` named or the device says took its link.
+    opened: Option<AppId>,
     /// The last `launch` or `open` started its app with standing orders in force: its first-run pages may still be
     /// coming, so a `batch` keeps the page rule for its next target (D177).
     started_cold: bool,
@@ -678,20 +721,31 @@ macro_rules! own_app_hint {
 mod act;
 mod aim;
 mod approval;
+mod appsight;
+mod assert;
+mod beam;
 mod checkpoint;
 pub mod demo;
 pub mod env;
+mod ghost;
+mod jumps;
+mod layout;
+mod linked;
 mod look;
 mod observe;
 mod ops;
 mod orders;
+mod perf;
 mod person;
 pub mod pick;
 mod press;
+mod profile;
 mod report;
+mod sensor;
 pub mod set;
 mod sight;
 mod teach;
+mod typing;
 mod wait;
 
 async fn next_signal(live: &mut Option<Live>) -> Signal {
@@ -795,6 +849,10 @@ impl Actor {
                         other => other,
                     };
                     let phases = std::mem::take(&mut self.phases);
+                    if let Ok(device) = self.device() {
+                        let remarks = device.take_remarks();
+                        self.settles.extend(remarks.into_iter().map(|r| json!({"remark": r})));
+                    }
                     let settles = std::mem::take(&mut self.settles);
                     match self.teaching.as_mut().filter(|t| teaches && result.is_ok() && t.reply.is_none()) {
                         Some(t) => {
@@ -834,6 +892,7 @@ impl Actor {
                 event = teach::next(&mut self.teaching) => self.teach_event(event).await,
                 Ok(()) = stops.changed() => {}
             }
+            self.note_who_holds_the_profile();
             if self.stops.get(&self.id).is_some() {
                 self.lease = None;
             }
@@ -859,6 +918,7 @@ impl Actor {
             terminal: self.lease.as_ref().is_some_and(|l| l.terminal),
             hidden_display: self.live.as_ref().and_then(|l| l.device.hidden_display()),
             device: self.live.as_ref().map(|l| l.device.clone()),
+            profile: self.kept.is_some() || self.making_profile,
             seen: self.seen.clone(),
         });
     }
@@ -975,6 +1035,7 @@ impl Actor {
             }
             Signal::Power => {
                 self.awake = None;
+                self.power_heard = true;
                 return None;
             }
             Signal::Stopped => {
@@ -1095,7 +1156,9 @@ impl Actor {
                 map.insert(home.0, "the home screen".into());
             }
         });
+        self.keep_the_profile_of(&*device);
         self.recent = Some((self.now(), Input::WindowChanged));
+        self.why.named(&*device);
         self.live = Some(Live {
             device,
             display,
@@ -1116,6 +1179,14 @@ impl Actor {
         display: DisplayMode,
         call: Call,
     ) -> Result<Value, Error> {
+        if matches!(call, Call::ProfileEnd) {
+            let mut reply = json!({});
+            self.end_profile(&mut reply).await;
+            return Ok(reply);
+        }
+        if let Ok(device) = self.device() {
+            device.call_begins(call.only_looks());
+        }
         if matches!(call, Call::Release | Call::Forget) {
             let mut left = self.settings_left().await;
             let holds = self.lease.as_ref().is_some_and(|l| l.session == session);
@@ -1125,7 +1196,10 @@ impl Actor {
                 {
                     left["recording_ended"] = ended;
                 }
+                self.end_profile(&mut left).await;
                 self.drop_lease();
+            } else if self.lease.is_none() && self.kept_for(&session) {
+                self.end_profile(&mut left).await;
             }
             if matches!(call, Call::Forget) {
                 self.sessions.remove(&session);
@@ -1210,7 +1284,9 @@ impl Actor {
                 if self.teaching.is_some() {
                     self.teach_person(&input).await;
                 }
-                return self.person(input).await.map(|()| json!({}));
+                let sent = self.person(input).await.map(|()| json!({}));
+                self.watch_read_out().await;
+                return sent;
             }
             _ => {}
         }
@@ -1227,7 +1303,7 @@ impl Actor {
         }
         let mut s = self.sessions.remove(&session).unwrap_or_default();
         let result = if let Call::Teach(p) = &call {
-            self.teach_start(&mut s, &session, p.page).await
+            self.teach_start(&mut s, &session, p).await
         } else if std::mem::take(&mut s.handed_back) && acts(&call) {
             self.after_hand_back(&mut s).await
         } else {
@@ -1248,7 +1324,7 @@ impl Actor {
             self.publish();
         }
         self.sessions.insert(session, s);
-        if let Err(Error::DeviceGone { .. }) = result {
+        if result.as_ref().is_err_and(super::dropped) {
             self.live = None;
         }
         result
@@ -1400,12 +1476,21 @@ impl Actor {
             Call::Screenshot(p) => to_value(self.screenshot(s, p).await?),
             Call::Act(p) => {
                 let (began, all) = (Instant::now(), every_request(&p.expect));
+                let asks_drawn = p.drawn;
+                self.drawn_ms = None;
+                let perf = self
+                    .perf_begin(asks_perf(&p.expect), Some(&p.action))
+                    .await?;
                 let mut done = match self.act(s, p).await {
                     Ok(done) => done,
                     Err(e) => return Err(self.with_screen(s, e).await),
                 };
                 done.observation.empty = nothing_to_act_on(s);
-                self.with_requests(to_value(done), began, all).await
+                let mut reply = self.with_requests(to_value(done), began, all).await;
+                if let Some(ms) = self.drawn_ms.filter(|_| asks_drawn) {
+                    reply["drawn_ms"] = json!(ms);
+                }
+                self.perf_end(s, perf, reply).await
             }
             Call::Wait(p) => {
                 let mut done = self.wait(s, p).await?;
@@ -1420,11 +1505,44 @@ impl Actor {
                 done.observation.empty = nothing_to_act_on(s);
                 to_value(done)
             }
+            Call::Assert(p) => {
+                let (done, extra) = self.assert_result(s, p).await?;
+                let mut reply = to_value(done);
+                if let (Some(reply), Some(extra)) = (reply.as_object_mut(), extra.as_object()) {
+                    reply.extend(extra.clone());
+                }
+                reply
+            }
+            Call::Heal(p) => {
+                let id = self.device()?.info().id.to_string();
+                if id.starts_with("ios:") {
+                    return Err(Error::Refused {
+                        detail: "`replay --heal` is proven on an Android emulator and the iOS Simulator and not yet on an iPhone or iPad, so it does not run there; replay without --heal".into(),
+                    });
+                }
+                let now = self.fresh(s).await?;
+                match super::heal::judge(s, &now, &p.target, &p.near) {
+                    super::heal::Verdict::Same => json!({"status": "same"}),
+                    super::heal::Verdict::Refused(detail) => {
+                        return Err(Error::Refused { detail });
+                    }
+                    super::heal::Verdict::Healed { index, why } => {
+                        let (r, near) = (
+                            now.elements[index].r#ref,
+                            super::heal::evidence(&now, index),
+                        );
+                        s.set_last(Some(now));
+                        json!({"status": "healed", "ref": r, "target": journal::kept_ref(r, s), "near": near, "why": why})
+                    }
+                }
+            }
             Call::Batch(p) => {
                 let (began, all) = (Instant::now(), every_request(&p.expect));
+                let perf = self.perf_begin(asks_perf(&p.expect), None).await?;
                 let mut done = self.batch(s, p).await?;
                 done.observation.empty = nothing_to_act_on(s);
-                self.with_requests(to_value(done), began, all).await
+                let reply = self.with_requests(to_value(done), began, all).await;
+                self.perf_end(s, perf, reply).await
             }
             Call::Find(p) => {
                 let now = self.fresh(s).await?;
@@ -1436,10 +1554,11 @@ impl Actor {
                 self.need(Capabilities::APPS, Op::Apps, "this device cannot list apps")?;
                 to_value(self.device()?.apps().await?)
             }
+            Call::Profile(p) => self.profile(p).await?,
             Call::App(p) => {
                 let step = journal::call(
                     "app",
-                    json!({"action": p.action, "app": p.app, "path": p.path, "permissions": p.permissions}),
+                    json!({"action": p.action, "app": p.app, "path": p.given.as_ref().or(p.path.as_ref()), "permissions": p.permissions}),
                 );
                 let done = self.app(s, p).await?;
                 s.journal.push(step);
@@ -1510,16 +1629,42 @@ impl Actor {
                 None if p.keep => self.with_builds(s.journal.peek()).await,
                 None => self.with_builds(s.journal.take()).await,
             },
+            Call::Jumps(p) => {
+                let device = self.device()?;
+                let app = self.app_named(&*device, &p.app).await?;
+                let line = match device.shortcuts(&app.id).await {
+                    Ok(all) => all.and_then(jumps::line),
+                    Err(e) => {
+                        eprintln!("the shortcuts of {} were not read: {e}", app.id.0);
+                        None
+                    }
+                };
+                json!({"line": line})
+            }
             Call::Build(p) => {
                 let (app, build) = self.built(&p.app).await?;
                 json!({"build": build, "app": app.id, "name": app.name})
             }
             Call::Logs(p) => self.logs(s, p).await?,
-            Call::Network => to_value(self.device()?.network().await?),
+            Call::Network(p) => self.network_call(s, p).await?,
+            Call::Posture(p) => self.posture(s, p).await?,
+            Call::Listen(p) => self.listen(p).await?,
+            Call::Camera(p) => self.camera(s, p).await?,
+            Call::BeamRead(p) => Box::pin(self.beam_read(s, p)).await?,
+            Call::Location(p) => self.location(s, p).await?,
+            Call::Perf => self.perf_summary(s).await?,
+            Call::Memory(p) => {
+                let (app, _) = self.built(&p.app).await?;
+                json!({"kb": self.device()?.memory_kb(&app.id).await?, "app": app.id})
+            }
+            Call::Storage(p) => self.storage(s, p).await?,
+            Call::Drain(p) => self.drain(s, p).await?,
+            Call::Routes(p) => self.routes(s, p).await?,
             Call::Notifications(p) => self.notifications(p).await?,
             Call::Files(p) => {
+                let unsaved = p.unsaved;
                 let done = self.files(s, p).await?;
-                if let Some(name) = done["pushed"].as_str() {
+                if let Some(name) = done["pushed"].as_str().filter(|_| !unsaved) {
                     s.journal.push(journal::call(
                         "files",
                         json!({"push": name, "to": done["to"]}),
@@ -1552,6 +1697,7 @@ impl Actor {
             Call::Health => self.health().await?,
             Call::Release
             | Call::Forget
+            | Call::ProfileEnd
             | Call::Attach
             | Call::Take
             | Call::Resume
@@ -1570,12 +1716,18 @@ fn acts(call: &Call) -> bool {
         Call::Act(_)
             | Call::Batch(_)
             | Call::App(_)
+            | Call::Profile(_)
             | Call::Clipboard(_)
             | Call::Shell(_)
             | Call::Setting(_)
             | Call::Page(_)
             | Call::Files(_)
             | Call::Checkpoint(_)
+            | Call::Camera(_)
+            | Call::BeamRead(_)
+            | Call::Location(_)
+            | Call::Posture(_)
+            | Call::Listen(_)
     )
 }
 
@@ -1879,6 +2031,7 @@ fn delivered(s: &Session, summary: String, via: Option<&'static str>) -> ActionR
             elements: None,
             capture: None,
             empty: false,
+            layout: None,
         },
     }
 }
@@ -1920,7 +2073,11 @@ fn mode_name(m: TypeMode) -> &'static str {
 }
 
 /// `snapshot --audit`'s lines: how many problems the screen has and the first `AUDIT_LINES` of them (decision D90).
-fn audited(r: &Rendered) -> String {
+fn audited(
+    r: &Rendered,
+    sight: Option<&phonedriver_core::sight::Sight>,
+    folder: Option<&std::path::Path>,
+) -> String {
     use phonedriver_core::audit::Finding;
     let found = phonedriver_core::audit::audit(r);
     if found.is_empty() {
@@ -1930,11 +2087,17 @@ fn audited(r: &Rendered) -> String {
     for f in found.iter().take(AUDIT_LINES) {
         out.push('\n');
         out.push_str(f.line());
+        if let Some(fix) = sight
+            .and_then(|s| phonedriver_core::fix::fix(s, f, r.elements.get(f.element())?, folder))
+        {
+            out.push_str("\n  ");
+            out.push_str(&fix);
+        }
     }
     if found.len() > AUDIT_LINES {
         out.push_str(&format!("\nand {} more", found.len() - AUDIT_LINES));
     }
-    if found.iter().any(|f| matches!(f, Finding::SmallTarget(_))) {
+    if found.iter().any(|f| matches!(f, Finding::SmallTarget(..))) {
         out.push('\n');
         out.push_str(phonedriver_core::audit::MEASURED_FROM);
     }
@@ -2193,6 +2356,12 @@ fn takes_text(now: Option<&Rendered>, field: Option<Ref>) -> bool {
 fn every_request(expect: &[String]) -> bool {
     phonedriver_core::orders::Order::parse_all(expect)
         .is_ok_and(|orders| orders.contains(&phonedriver_core::orders::Order::Net))
+}
+
+/// The call's orders ask for what the action cost the app (decision D445).
+fn asks_perf(expect: &[String]) -> bool {
+    phonedriver_core::orders::Order::parse_all(expect)
+        .is_ok_and(|orders| orders.contains(&phonedriver_core::orders::Order::Perf))
 }
 
 fn unix_ms() -> u64 {

@@ -4,7 +4,8 @@ import org.json.JSONObject;
 
 final class Ops {
     private static final java.util.Set<String> ACTS = new java.util.HashSet<>(java.util.Arrays.asList(
-            "gesture", "key", "text", "clipboard_set", "launch", "open_url", "notifications", "shell", "wake"));
+            "gesture", "key", "text", "clipboard_set", "launch", "start_shortcut", "open_url", "notifications", "shell",
+            "wake"));
 
     private static JSONObject keyed(JSONObject r) throws org.json.JSONException {
         long ms = Input.slowestKeyMs();
@@ -13,16 +14,26 @@ final class Ops {
 
     static JSONObject run(JSONObject q) throws Exception {
         String op = q.getString("op");
-        JSONObject r = new JSONObject();
-        if (ACTS.contains(op)) {
-            Stop.refuseIfStopped();
+        if (!ACTS.contains(op)) {
+            return answer(op, q);
         }
+        Stop.refuseIfStopped();
+        Lane.here().stir();
+        try {
+            return answer(op, q);
+        } finally {
+            Lane.here().stir();
+        }
+    }
+
+    private static JSONObject answer(String op, JSONObject q) throws Exception {
+        JSONObject r = new JSONObject();
         switch (op) {
             case "resume":
                 Stop.resume();
                 return r;
             case "tree":
-                return Accessibility.tree();
+                return Lane.here().tree.read(Lane.here(), q);
             case "gesture":
                 if (q.has("aim") && Accessibility.windowOutside(q.getJSONArray("aim"))) {
                     return r.put("aim_changed", true);
@@ -48,11 +59,18 @@ final class Ops {
                 return Json.put(r, "apps", Apps.list(q.optBoolean("all")));
             case "launch":
                 Input.collapsePanels();
-                Apps.launch(q.getString("package"), q.optBoolean("fresh"));
+                Apps.launch(q.getString("package"), q.optBoolean("fresh"), user(q));
+                return r;
+            case "shortcuts":
+                return Json.put(r, "shortcuts", Apps.shortcuts(q.getString("package")));
+            case "start_shortcut":
+                Input.collapsePanels();
+                Apps.startShortcut(q.getString("package"), q.getString("shortcut"));
                 return r;
             case "open_url":
                 Input.collapsePanels();
-                return Json.put(r, "package", Apps.openUrl(q.getString("url"), q.isNull("package") ? null : q.getString("package")));
+                return Json.put(r, "package", Apps.openUrl(q.getString("url"),
+                        q.isNull("package") ? null : q.getString("package"), user(q)));
             case "notifications":
                 Input.expandNotifications();
                 return r;
@@ -66,6 +84,13 @@ final class Ops {
                 return DeviceState.navigation();
             case "shell":
                 return Shell.run(q.getString("command"), q.optLong("timeout_ms", 30000));
+            case "audio_start":
+                Audio.start(q.optString("source", "output"), q.optInt("rate", 16000));
+                return r;
+            case "audio_stop":
+                return Audio.stop();
+            case "audio_capture":
+                return Audio.capture(q.optString("source", "output"), q.getLong("millis"), q.optInt("rate", 16000));
             case "sync_frame":
                 Video.requestSyncFrame();
                 return r;
@@ -96,4 +121,9 @@ final class Ops {
     }
 
     private Ops() {}
+
+    /** The Android user a launch is for: a lane's profile, or null for the current user. */
+    private static Integer user(JSONObject q) throws org.json.JSONException {
+        return q.has("user") ? q.getInt("user") : null;
+    }
 }

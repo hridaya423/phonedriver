@@ -10,10 +10,11 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 use phonedriver_core::calendar::CalendarNames;
 use phonedriver_core::device::{
-    App, AppId, AppOp, Button, ClipboardOp, Device, DeviceEvent, DeviceInfo, FrameRef, Gesture,
-    Image, Key, LogReply, LogRequest, Quality, Recorded, Result, ScreenState, ShellReply,
-    ShellRequest, TextInput, Url, VideoFeed, WebPage, lane_of,
+    App, AppExit, AppId, AppOp, Button, ClipboardOp, Device, DeviceEvent, DeviceInfo, FrameRef,
+    Gesture, Image, Key, LogReply, LogRequest, Quality, Recorded, Result, ScreenState, ShellReply,
+    ShellRequest, Shortcut, TextInput, Url, VideoFeed, WebPage, lane_of,
 };
+use phonedriver_core::element::Element;
 use phonedriver_core::error::{Error, StoppedOn};
 use phonedriver_core::files::{Listing, Shelf};
 use phonedriver_core::geometry::{Rect, Size};
@@ -287,8 +288,27 @@ impl Device for Stoppable {
     fn hidden_display(&self) -> Option<u32> {
         self.inner.hidden_display()
     }
+    fn profile(&self) -> Option<phonedriver_core::device::Profile> {
+        self.inner.profile()
+    }
+    async fn profile_new(
+        &self,
+        apps: &[AppId],
+    ) -> Result<(phonedriver_core::device::Profile, bool)> {
+        self.gate()?;
+        self.inner.profile_new(apps).await
+    }
+    async fn profile_remove(&self) -> Result<Option<phonedriver_core::device::Profile>> {
+        self.inner.profile_remove().await
+    }
     fn notice(&self) -> Option<&'static str> {
         self.inner.notice()
+    }
+    fn call_begins(&self, only_looks: bool) {
+        self.inner.call_begins(only_looks)
+    }
+    fn take_remarks(&self) -> Vec<String> {
+        self.inner.take_remarks()
     }
     async fn tree(&self) -> Result<RawTree> {
         self.inner.tree().await
@@ -307,8 +327,16 @@ impl Device for Stoppable {
     }
     async fn touches(
         &self,
-    ) -> Result<tokio::sync::mpsc::UnboundedReceiver<phonedriver_core::device::Touch>> {
+    ) -> Result<
+        tokio::sync::mpsc::UnboundedReceiver<(
+            tokio::time::Instant,
+            phonedriver_core::device::Touch,
+        )>,
+    > {
         self.inner.touches().await
+    }
+    async fn landed(&self) -> Result<()> {
+        self.inner.landed().await
     }
     fn frames_follow(&self) -> bool {
         self.inner.frames_follow()
@@ -318,6 +346,9 @@ impl Device for Stoppable {
     }
     fn web_page_lags(&self) -> bool {
         self.inner.web_page_lags()
+    }
+    fn shared_model(&self) -> Option<String> {
+        self.inner.shared_model()
     }
     async fn read_what_scrolls(&self) -> bool {
         self.inner.read_what_scrolls().await
@@ -371,6 +402,10 @@ impl Device for Stoppable {
         self.gate()?;
         self.inner.text(t).await
     }
+    async fn set_field(&self, app: &AppId, field: &Element, t: TextInput) -> Result<bool> {
+        self.gate()?;
+        self.inner.set_field(app, field, t).await
+    }
     async fn clipboard(&self, op: ClipboardOp) -> Result<Option<String>> {
         if matches!(op, ClipboardOp::Set(_)) {
             self.gate()?;
@@ -383,6 +418,13 @@ impl Device for Stoppable {
     async fn launch(&self, app: &AppId, fresh: bool) -> Result<()> {
         self.gate()?;
         self.inner.launch(app, fresh).await
+    }
+    async fn shortcuts(&self, app: &AppId) -> Result<Option<Vec<Shortcut>>> {
+        self.inner.shortcuts(app).await
+    }
+    async fn start_shortcut(&self, app: &AppId, id: &str) -> Result<()> {
+        self.gate()?;
+        self.inner.start_shortcut(app, id).await
     }
     fn watches_launches(&self) -> bool {
         self.inner.watches_launches()
@@ -436,8 +478,15 @@ impl Device for Stoppable {
     async fn record_stop(&self) -> Result<Option<Recorded>> {
         self.inner.record_stop().await
     }
+    fn crash_report_delay(&self) -> std::time::Duration {
+        self.inner.crash_report_delay()
+    }
+
     async fn logs(&self, req: &LogRequest) -> Result<LogReply> {
         self.inner.logs(req).await
+    }
+    async fn app_exit(&self, app: &AppId, since: std::time::Duration) -> Result<AppExit> {
+        self.inner.app_exit(app, since).await
     }
     async fn log_wait(&self, req: &LogWait) -> Result<LogWaited> {
         self.inner.log_wait(req).await
@@ -482,6 +531,21 @@ impl Device for Stoppable {
     async fn app_build(&self, app: &AppId) -> Result<Option<String>> {
         self.inner.app_build(app).await
     }
+    async fn routes(&self, app: &AppId) -> Result<phonedriver_core::routes::Routes> {
+        self.inner.routes(app).await
+    }
+    async fn drain(&self, app: &AppId) -> Result<phonedriver_core::drain::Reading> {
+        self.inner.drain(app).await
+    }
+    async fn storage(&self, app: &AppId) -> Result<phonedriver_core::storage::Snapshot> {
+        self.inner.storage(app).await
+    }
+    async fn memory_kb(&self, app: &AppId) -> Result<Option<u64>> {
+        self.inner.memory_kb(app).await
+    }
+    async fn perf(&self, app: &AppId, reset: bool) -> Result<phonedriver_core::perf::Reading> {
+        self.inner.perf(app, reset).await
+    }
     async fn hardware_serial(&self) -> Result<Option<String>> {
         self.inner.hardware_serial().await
     }
@@ -505,6 +569,17 @@ impl Device for Stoppable {
     async fn app_data_restore(&self, app: &AppId, from: &Path) -> Result<()> {
         self.gate()?;
         self.inner.app_data_restore(app, from).await
+    }
+    async fn sensor(&self, op: phonedriver_core::sensor::SensorOp) -> Result<()> {
+        self.gate()?;
+        self.inner.sensor(op).await
+    }
+    async fn listen(
+        &self,
+        op: phonedriver_core::audio::Listen,
+    ) -> Result<Option<phonedriver_core::audio::Heard>> {
+        self.gate()?;
+        self.inner.listen(op).await
     }
     async fn shell(&self, req: &ShellRequest) -> Result<ShellReply> {
         self.gate()?;

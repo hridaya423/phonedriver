@@ -177,7 +177,7 @@ impl Run {
         let steps = text
             .lines()
             .enumerate()
-            .filter(|(_, l)| !l.trim().is_empty())
+            .filter(|(_, l)| !l.trim().is_empty() && !l.trim_start().starts_with('#'))
             .map(|(i, l)| {
                 serde_json::from_str::<Value>(l)
                     .map_err(|e| format!("line {} of {shown} is not a step: {e}", i + 1))
@@ -332,6 +332,7 @@ impl Run {
                 restart: false,
                 path: None,
                 vars: Vec::new(),
+                jump: None,
             };
             Box::pin(execute_with(client, open, None, g)).await?;
         }
@@ -415,10 +416,15 @@ impl Run {
             vars: call.vars.clone(),
             any_build: call.any_build,
             until,
+            keep_going: false,
+            heal: false,
+            write: false,
             people: Vec::new(),
+            profiles: Vec::new(),
             env: None,
             no_env: true,
             chaos: None,
+            persona: Vec::new(),
         };
         let mut g = g.clone();
         g.json = true;

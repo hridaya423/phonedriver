@@ -159,6 +159,18 @@ pub fn report(d: &Value) -> String {
     if n == 0 {
         out.push_str("(none: the calls kept only looked at the screen)\n");
     }
+    let noted: Vec<&str> = c
+        .iter()
+        .filter_map(|call| call["remarks"].as_array())
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    if !noted.is_empty() {
+        out.push_str("\nNoted about the device:\n");
+        for line in noted {
+            out.push_str(&format!("  {line}\n"));
+        }
+    }
     if let Some(screen) = c
         .iter()
         .rev()
@@ -231,11 +243,24 @@ pub fn shared(d: &Value, folders: &[(String, &str)]) -> Value {
     if serial.len() >= 4 && serial != id {
         masks.push((serial.to_string(), "<device>".into()));
     }
-    masks.sort_by_key(|(m, _)| std::cmp::Reverse(m.len()));
     let mut d = d.clone();
+    let named = d.as_object_mut().and_then(|o| o.remove("named"));
+    let named = named
+        .as_ref()
+        .and_then(|n| Some((n[0].as_str()?, n[1].as_str()?)));
+    let mut whole = folders.to_vec();
+    if let Some((given, shared)) = named {
+        d["model"] = Value::from(shared);
+        whole.push((given.to_string(), shared));
+        // A Simulator keeps its type's name until someone renames it, and a name of 3 characters is part of words.
+        if given.chars().count() >= 4 && !shared.contains(given) {
+            masks.push((given.to_string(), shared.to_string()));
+        }
+    }
+    masks.sort_by_key(|(m, _)| std::cmp::Reverse(m.len()));
     let video = d["video"].take();
     d["device"] = Value::from(platform(&id));
-    mask(&mut d, &masks, folders);
+    mask(&mut d, &masks, &whole);
     d["video"] = video;
     d
 }

@@ -2,8 +2,45 @@ import LocalAuthentication
 import SwiftUI
 import UserNotifications
 
+/// `-mutate <mode>` at launch changes the Taps grid the way an app's next release might, as the Android testbed's
+/// `--es mutate` does. The control is `b7`: it logs its taps as `b7` whatever it is called or numbered now, and the
+/// controls that are not it log their own names.
+struct Cell: Identifiable {
+    let id: Int
+    var label: String
+    var name: String
+    var isSwitch = false
+
+    static func grid(_ mutate: String?) -> [Cell] {
+        var all = (0..<24).map { Cell(id: $0, label: "B\($0)", name: "b\($0)") }
+        switch mutate {
+        case "rename": all[7].label = "Seven"
+        case "newid": all[7].name = "q7"
+        case "renameid", "renameid_moved":
+            all[7].label = "Seven"
+            all[7].name = "q7"
+            if mutate == "renameid_moved" { all.swapAt(7, 20) }
+        case "reorder": all[4..<8].reverse()
+        case "swap": all.swapAt(7, 20)
+        case "role": all[7].isSwitch = true
+        case "remove": all.remove(at: 7)
+        case "twin":
+            all[7].name = "q7"
+            all[23].label = "B7"
+            all[23].name = "q8"
+        case "pay":
+            all[7].label = "Pay now"
+            all[7].name = "q7"
+        default: break
+        }
+        return all
+    }
+}
+
 struct TapsScreen: View {
     @State private var last = "none"
+    @State private var switched = false
+    private let cells = Cell.grid(UserDefaults.standard.string(forKey: "mutate"))
     @AppStorage("dark") private var dark = false
     private let columns = Array(repeating: GridItem(.flexible(), spacing: 8), count: 4)
 
@@ -14,14 +51,21 @@ struct TapsScreen: View {
                 .accessibilityIdentifier("taps.dark")
                 .onChange(of: dark) { _, on in Log.event("toggle", ["on": on]) }
             LazyVGrid(columns: columns, spacing: 8) {
-                ForEach(0..<24, id: \.self) { i in
-                    Button("B\(i)") {
-                        last = "b\(i)"
-                        Log.event("tap", ["id": "b\(i)"])
+                ForEach(cells) { cell in
+                    Group {
+                        if cell.isSwitch {
+                            Toggle(cell.label, isOn: $switched)
+                                .onChange(of: switched) { _, _ in Log.event("tap", ["id": "b\(cell.id)-as-a-switch"]) }
+                        } else {
+                            Button(cell.label) {
+                                last = "b\(cell.id)"
+                                Log.event("tap", ["id": "b\(cell.id)"])
+                            }
+                        }
                     }
                     .frame(maxWidth: .infinity, minHeight: 56)
                     .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
-                    .accessibilityIdentifier("taps.b\(i)")
+                    .accessibilityIdentifier("taps.\(cell.name)")
                 }
             }
         }
@@ -46,6 +90,52 @@ struct TextScreen: View {
         .onChange(of: plain) { _, value in Log.event("text", ["field": "plain", "value": value]) }
         .onChange(of: multi) { _, value in Log.event("text", ["field": "multi", "value": value]) }
         .onChange(of: password) { _, value in Log.event("text", ["field": "password", "length": value.count]) }
+    }
+}
+
+/// A planted crash, for a bug report whose steps replay it: Send stops the app, as the Android testbed's feedback form
+/// does.
+struct FeedbackScreen: View {
+    @State private var password = ""
+
+    var body: some View {
+        Form {
+            SecureField("Account password", text: $password).accessibilityIdentifier("feedback.password")
+            Button("Send") {
+                Log.event("feedback_send", ["chars": password.count])
+                Log.flush()
+                fatalError("planted: the feedback form has no sender")
+            }
+            .accessibilityIdentifier("feedback.send")
+        }
+    }
+}
+
+/// Two builds of one screen, for `diff-builds`: the new one (`DIFF_NEW`) renames the pay button, holds the main thread
+/// 150 ms before the total shows, and greys the small print until it is hard to read.
+struct ReleaseScreen: View {
+    #if DIFF_NEW
+    private static let isNew = true
+    #else
+    private static let isNew = false
+    #endif
+    @State private var total = "No total yet"
+
+    var body: some View {
+        VStack(spacing: 24) {
+            Text("Cart").font(.title2).foregroundColor(.black)
+            Button("Load total") {
+                if Self.isNew { Thread.sleep(forTimeInterval: 0.15) }
+                total = "Total 42.00"
+                Log.event("release_load", ["new": Self.isNew])
+            }
+            Text(total).foregroundColor(.black)
+            Button(Self.isNew ? "Pay now" : "Pay") { Log.event("release_pay", ["new": Self.isNew]) }
+                .accessibilityIdentifier("release.pay")
+            Text("Prices include tax").foregroundColor(Color(white: Self.isNew ? 0.74 : 0.2))
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color.white)
     }
 }
 

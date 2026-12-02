@@ -16,6 +16,7 @@ pub mod farm;
 pub mod files;
 mod forks;
 pub mod guard;
+pub mod heal;
 pub mod ios;
 pub mod journal;
 pub mod ledger;
@@ -76,6 +77,8 @@ pub const ACTOR_METHODS: &[&str] = &[
     "act",
     "wait",
     "check",
+    "assert",
+    "heal",
     "batch",
     "find",
     "where",
@@ -92,12 +95,24 @@ pub const ACTOR_METHODS: &[&str] = &[
     "record",
     "journal",
     "build",
+    "jumps",
     "files",
     "checkpoint",
     "teach",
     "demo",
     "env",
     "mark",
+    "perf",
+    "memory",
+    "storage",
+    "drain",
+    "routes",
+    "profile",
+    "camera",
+    "location",
+    "posture",
+    "listen",
+    "beam_read",
 ];
 
 pub use farm::routed_to_a_host;
@@ -105,6 +120,9 @@ pub use farm::routed_to_a_host;
 const IDLE_EXIT: Duration = Duration::from_secs(15 * 60);
 const NEEDS_USER: i32 = -32005;
 const SHUTDOWN_GRACE: Duration = Duration::from_millis(500);
+// Observed: `profile new` took 267 s on a loaded Windows host, and a `daemon stop` during one gave up after 60 s
+// and left its Android user on the emulator without a word.
+const PROFILE_END_LIMIT: Duration = Duration::from_secs(420);
 const TMP_MAX_AGE: Duration = Duration::from_secs(24 * 3600);
 const TRACE_MAX_AGE: Duration = Duration::from_secs(7 * 24 * 3600);
 
@@ -120,6 +138,26 @@ pub struct Listed {
     pub os: Option<String>,
     pub tier: String,
     pub capabilities: Capabilities,
+}
+
+/// Which of the devices a listing names are asked about themselves, which costs a round trip to each; the others are
+/// listed from what is already known.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Asked<'a> {
+    All,
+    /// Only the devices this name means (see [`named`]).
+    Named(&'a str),
+    Nothing,
+}
+
+impl Asked<'_> {
+    pub fn covers(&self, id: &str, model: &str) -> bool {
+        match self {
+            Asked::All => true,
+            Asked::Named(name) => named(name, id, model),
+            Asked::Nothing => false,
+        }
+    }
 }
 
 /// Where devices come from: adb for Android, a fake in tests.
@@ -139,12 +177,23 @@ pub trait DeviceSource: Send + Sync {
         }
     }
 
-    /// `list` without the devices that an entry of `denied` (the device list's deny entries) names by id, which are
-    /// not asked anything (no `getprop`), so a phone the list names by id is never read.
-    async fn list_except(&self, denied: &[String]) -> Result<Vec<Listed>, Error> {
+    /// `list` without the devices `refused` says yes to, which are asked nothing, and with only the devices `asked`
+    /// covers asked about themselves.
+    async fn list_asking(
+        &self,
+        refused: &(dyn for<'x> Fn(&'x str) -> bool + Sync),
+        asked: Asked<'_>,
+    ) -> Result<Vec<Listed>, Error> {
+        let _ = asked;
         let mut list = self.list().await?;
-        list.retain(|l| !policy::denies_id(denied, &l.id));
+        list.retain(|l| !refused(&l.id));
         Ok(list)
+    }
+
+    /// Why the device `id` is listed with less than is known of others: it was asked and answered nothing.
+    fn unanswered(&self, id: &str) -> Option<String> {
+        let _ = id;
+        None
     }
 
     /// The devices to look through when a request names `requested` (`None`: no device named). A source that
@@ -158,6 +207,14 @@ pub trait DeviceSource: Send + Sync {
     /// prefer first. A source that cannot say has none.
     async fn off(&self) -> Vec<DeviceSummary> {
         Vec::new()
+    }
+
+    /// The devices of `off` that `name` means (see [`named`]), found without asking more of any device than that
+    /// takes.
+    async fn off_named(&self, name: &str) -> Vec<DeviceSummary> {
+        let mut off = self.off().await;
+        off.retain(|d| named(name, &d.id, &d.model));
+        off
     }
 
     /// Starts the device called `name` (see [`named`]) and returns it once it is listed, under the id it is listed
@@ -211,6 +268,46 @@ pub struct Booted {
     pub already: bool,
 }
 
+/// How long a call waits for adb to take up again a connection it dropped. A replay on GitHub's runner stopped on
+/// `adb refused `host:transport:emulator-5554`: device offline`; `adb reconnect` took 0.3 s on a quiet machine.
+pub(crate) const BACK_WAIT: Duration = Duration::from_secs(10);
+pub(crate) const BACK_ASK: Duration = Duration::from_millis(300);
+
+/// Whether the connection to the device was dropped: a stream that ended, or a transport adb refuses while it takes
+/// the connection up again (offline, or not listed yet). Its other refusals, such as `unauthorized`, need a person.
+pub(crate) fn dropped(e: &Error) -> bool {
+    match e {
+        Error::DeviceGone { .. } => true,
+        Error::Transport { detail } => {
+            detail.starts_with("adb refused `host:transport:")
+                && (detail.ends_with(": device offline") || detail.ends_with("' not found"))
+        }
+        _ => false,
+    }
+}
+
+/// The call again, for a method that only looks and for a launch that restarts the app: each ends the same when run
+/// twice. A tap or typed text may have landed before the connection dropped, so no other action is repeated.
+fn repeatable(method: &str, params: &Value) -> Option<Call> {
+    Some(match method {
+        "snapshot" => Call::Snapshot(rpc::params(params).ok()?),
+        "screenshot" => Call::Screenshot(rpc::params(params).ok()?),
+        "find" => Call::Find(rpc::params(params).ok()?),
+        "where" => Call::Where(rpc::params(params).ok()?),
+        "wait" => Call::Wait(rpc::params(params).ok()?),
+        "check" => Call::Check(rpc::params(params).ok()?),
+        "assert" => Call::Assert(rpc::params(params).ok()?),
+        "act" => {
+            let act: ActParams = rpc::known(params).ok()?;
+            if !matches!(act.action, Action::Launch { restart: true, .. }) {
+                return None;
+            }
+            Call::Act(act)
+        }
+        _ => return None,
+    })
+}
+
 /// Whether `name` is this device's id (with or without its prefix) or its model in any case.
 pub fn named(name: &str, id: &str, model: &str) -> bool {
     names(id, name) || model.eq_ignore_ascii_case(name)
@@ -240,6 +337,8 @@ pub struct Daemon {
     source: Arc<policy::Gated>,
     home: PathBuf,
     actors: Mutex<HashMap<String, actor::Handle>>,
+    /// The Android devices calls have gone to, each until it has stayed away for `BACK_WAIT`.
+    in_use: Mutex<std::collections::HashSet<String>>,
     traces: Traces,
     told: Mutex<HashMap<String, String>>,
     /// The sessions told that an app, or the whole accessibility service, gave an iPhone no elements (decision D265).
@@ -317,6 +416,7 @@ impl Daemon {
             taken: Mutex::default(),
             handed: Notify::new(),
             actors: Mutex::default(),
+            in_use: Mutex::default(),
             told: Mutex::default(),
             told_unread: Mutex::default(),
             orders: Mutex::default(),
@@ -371,7 +471,7 @@ impl Daemon {
         self.secrets.with(carried.clone());
         let seen =
             watch::on_a_device(method).then(|| watch::Seen::new(self.watchers.next_action()));
-        let (mut result, phases, settles, seen) = SEEN
+        let (mut result, phases, settles, mut seen) = SEEN
             .scope(
                 std::cell::RefCell::new(seen),
                 PHASES.scope(
@@ -393,6 +493,13 @@ impl Daemon {
         }
         let secrets = self.secrets.with(carried);
         secrets::hide(&mut result, &secrets);
+        if let Some(seen) = &mut seen {
+            seen.remarks = settles
+                .iter()
+                .filter_map(|v| v["remark"].as_str().map(str::to_string))
+                .collect();
+        }
+        let device = seen.as_ref().and_then(|s| s.device.clone());
         if let Some(seen) = seen {
             self.finish(session, method, &params, &result, seen, &secrets);
         }
@@ -400,6 +507,7 @@ impl Daemon {
             session,
             method,
             &params,
+            device.as_deref(),
             &result,
             started.elapsed(),
             &phases,
@@ -538,7 +646,7 @@ impl Daemon {
                     .map(|(device, s)| json!({"kind": "stopped", "device": device, "stopped": true, "on": s.on, "at": s.at}))
                     .collect();
                 Ok(json!({
-                    "devices": watch::shown(&self.devices_of_the_farm(false).await?),
+                    "devices": watch::shown(&self.devices_of_the_farm(false, Asked::All).await?),
                     "stopped": stopped,
                     "approvals": self.watchers.open(),
                     "recent": recent,
@@ -653,10 +761,19 @@ impl Daemon {
                 )
             })),
             "shutdown" => {
+                let mut reply = self.end_profiles().await;
+                reply["pid"] = json!(std::process::id());
                 self.shutdown();
-                Ok(json!({"pid": std::process::id()}))
+                Ok(reply)
             }
-            "devices" => Ok(self.devices_of_the_farm(true).await?),
+            "devices" => {
+                let named = params["device"]
+                    .as_str()
+                    .map(|d| lane_of(d).0)
+                    .filter(|d| !d.is_empty());
+                let asked = named.map_or(Asked::All, Asked::Named);
+                Ok(self.devices_of_the_farm(true, asked).await?)
+            }
             "farm_up" => self.farm_up(params).await,
             "farm_down" => Ok(self.farm_down()),
             "farm_status" => Ok(self.farm_status()),
@@ -671,7 +788,9 @@ impl Daemon {
                     })
                     .unwrap_or_default();
                 let hidden = self.source.hidden(&extra).await?;
-                Ok(json!({"count": hidden.count, "ids": hidden.ids}))
+                Ok(
+                    json!({"count": hidden.count, "ids": hidden.ids, "unanswered": hidden.unanswered}),
+                )
             }
             "boot" => Ok(self.boot(params["name"].as_str()).await?),
             "fork" => Ok(self.fork(session, rpc::params(params)?).await?),
@@ -685,6 +804,16 @@ impl Daemon {
                     .unwrap_or_else(|e| e.into_inner())
                     .insert(session.to_string(), line.clone());
                 Ok(json!({"same": last.as_deref() == Some(line.as_str())}))
+            }
+            // An agent's client has no argument to start a jump with, so it is not told of any (decision D572).
+            "jumps"
+                if self
+                    .agents
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .contains(session) =>
+            {
+                Ok(json!({"line": null}))
             }
             m if ACTOR_METHODS.contains(&m) => {
                 let common: Common = serde_json::from_value(if params.is_null() {
@@ -714,10 +843,12 @@ impl Daemon {
                     "where" => Call::Where(rpc::params(params)?),
                     "apps" => Call::Apps,
                     "app" => Call::App(rpc::params(params)?),
+                    "profile" => Call::Profile(rpc::params(params)?),
                     "health" => Call::Health,
                     "journal" => Call::Journal(rpc::params(params)?),
                     "teach" => Call::Teach(rpc::params(params)?),
                     "build" => Call::Build(rpc::params(params)?),
+                    "jumps" => Call::Jumps(rpc::params(params)?),
                     "clipboard" => Call::Clipboard(rpc::params(params)?),
                     "shell" => {
                         let p: ShellParams = rpc::params(params)?;
@@ -729,7 +860,17 @@ impl Daemon {
                         Call::Shell(p)
                     }
                     "logs" => Call::Logs(rpc::params(params)?),
-                    "network" => Call::Network,
+                    "network" => Call::Network(rpc::params(params)?),
+                    "camera" => Call::Camera(rpc::params(params)?),
+                    "beam_read" => Call::BeamRead(rpc::params(params)?),
+                    "location" => Call::Location(rpc::params(params)?),
+                    "posture" => Call::Posture(rpc::params(params)?),
+                    "listen" => Call::Listen(rpc::params(params)?),
+                    "perf" => Call::Perf,
+                    "memory" => Call::Memory(rpc::params(params)?),
+                    "storage" => Call::Storage(rpc::params(params)?),
+                    "drain" => Call::Drain(rpc::params(params)?),
+                    "routes" => Call::Routes(rpc::params(params)?),
                     "notifications" => Call::Notifications(rpc::params(params)?),
                     "files" => {
                         let p: crate::wire::FilesParams = rpc::params(params)?;
@@ -828,6 +969,8 @@ impl Daemon {
                         Call::Batch(batch)
                     }
                     "check" => Call::Check(rpc::params(params)?),
+                    "assert" => Call::Assert(rpc::params(params)?),
+                    "heal" => Call::Heal(rpc::params(params)?),
                     _ => Call::Wait(rpc::params(params)?),
                 };
                 let looked = Instant::now();
@@ -837,10 +980,31 @@ impl Daemon {
                         .push(("device", looked.elapsed().as_micros() as u32))
                 });
                 let id = id?;
+                if id.starts_with("android:") {
+                    self.in_use
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .insert(lane_of(&id).0.to_string());
+                }
                 self.began(session, method, params, &id);
-                let reply = self
+                let sent = self
                     .send(&id, session, common.share, common.display, call)
-                    .await?;
+                    .await;
+                let reply = match sent {
+                    // The replay that stopped on `device offline` had typed; its next screenshot was what failed.
+                    Err(e) if id.starts_with("android:") && dropped(&e) => {
+                        let Some(call) = repeatable(method, params) else {
+                            return Err(e.into());
+                        };
+                        progress::say(format!(
+                            "the connection to {id} dropped ({e}); running `{method}` once more"
+                        ));
+                        let id = self.resolve(Some(&id)).await?;
+                        self.send(&id, session, common.share, common.display, call)
+                            .await?
+                    }
+                    sent => sent?,
+                };
                 match (method, reply.get("stopped")) {
                     ("act", Some(stop)) => Err(set_stopped(stop, &reply)),
                     _ => Ok(reply),
@@ -1019,8 +1183,46 @@ impl Daemon {
         Ok(format!("{device}+{lane}"))
     }
 
+    /// The list for `requested`. While a device calls have gone to is missing from it, adb may be taking its
+    /// connection up again (it lists none until it is back), so it is waited for; one that stays away, only once.
+    async fn list_when_back(&self, requested: Option<&str>) -> Result<Vec<Listed>, Error> {
+        let asked = Instant::now();
+        let mut told = false;
+        loop {
+            let list = self.source.list_for(requested).await?;
+            let away: Vec<String> = {
+                let used = self.in_use.lock().unwrap_or_else(|e| e.into_inner());
+                match requested {
+                    Some(r) if !list.iter().any(|l| names(&l.id, r)) => {
+                        used.iter().filter(|id| names(id, r)).cloned().collect()
+                    }
+                    None if list.is_empty() => used.iter().cloned().collect(),
+                    _ => Vec::new(),
+                }
+            };
+            if away.is_empty() {
+                return Ok(list);
+            }
+            if asked.elapsed() >= BACK_WAIT {
+                self.in_use
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .retain(|id| !away.contains(id));
+                return Ok(list);
+            }
+            if !std::mem::replace(&mut told, true) {
+                progress::say(format!(
+                    "{} is no longer listed; waiting up to {} s for it to come back",
+                    away.join(", "),
+                    BACK_WAIT.as_secs()
+                ));
+            }
+            tokio::time::sleep(BACK_ASK).await;
+        }
+    }
+
     async fn resolve_device(&self, requested: Option<&str>) -> Result<String, Error> {
-        let list = self.source.list_for(requested).await?;
+        let list = self.list_when_back(requested).await?;
         let summaries = || {
             list.iter()
                 .map(|l| DeviceSummary {
@@ -1034,7 +1236,7 @@ impl Daemon {
             Some(r) => match list.iter().find(|l| names(&l.id, r)) {
                 Some(l) => Ok(l.id.clone()),
                 None => {
-                    let list = self.source.list().await?;
+                    let list = self.source.list_asking(&|_| false, Asked::Named(r)).await?;
                     Err(Error::NoDevice {
                         requested: Some(r.to_string()),
                         connected: list
@@ -1046,13 +1248,7 @@ impl Daemon {
                             })
                             .collect(),
                         unasked: vec![],
-                        off: self
-                            .source
-                            .off()
-                            .await
-                            .into_iter()
-                            .filter(|d| named(r, &d.id, &d.model))
-                            .collect(),
+                        off: self.source.off_named(r).await,
                     })
                 }
             },
@@ -1170,13 +1366,19 @@ impl Daemon {
                 | Call::Attach
                 | Call::Release
                 | Call::Forget
+                | Call::ProfileEnd
                 | Call::Teach(crate::wire::TeachParams { stop: true, .. })
         ) {
             self.wait_for_the_person(id, session).await;
         }
         if !matches!(
             call,
-            Call::Release | Call::Forget | Call::Attach | Call::HandBack | Call::Resume
+            Call::Release
+                | Call::Forget
+                | Call::ProfileEnd
+                | Call::Attach
+                | Call::HandBack
+                | Call::Resume
         ) {
             self.stops.check(id)?;
         }
@@ -1239,11 +1441,13 @@ impl Daemon {
     /// Without a name, the devices that are off. With one (a model, any case, or an id), that device started,
     /// or `already` when a connected device has the name.
     async fn boot(&self, name: Option<&str>) -> Result<Value, Error> {
-        let off = self.source.off().await;
         let Some(name) = name else {
-            return Ok(json!({"off": off}));
+            return Ok(json!({"off": self.source.off().await}));
         };
-        let connected = self.source.list().await?;
+        let connected = self
+            .source
+            .list_asking(&|_| false, Asked::Named(name))
+            .await?;
         let booted = match connected.iter().find(|l| named(name, &l.id, &l.model)) {
             Some(on) => Some(Booted {
                 device: DeviceSummary {
@@ -1256,7 +1460,7 @@ impl Daemon {
             None => self.source.boot(name).await?,
         };
         let Some(Booted { device, already }) = booted else {
-            let startable = match off.as_slice() {
+            let startable = match self.source.off().await.as_slice() {
                 [] => "nothing can be started".into(),
                 off => format!("can be started: {}", can_be_started(off)),
             };
@@ -1272,12 +1476,12 @@ impl Daemon {
     }
 
     async fn watch_devices(&self) -> Option<Value> {
-        self.devices_of_the_farm(false).await.ok()
+        self.devices_of_the_farm(false, Asked::All).await.ok()
     }
 
-    async fn devices(&self) -> Result<Value, Error> {
+    async fn devices(&self, asked: Asked<'_>) -> Result<Value, Error> {
         let mut out = Vec::new();
-        for l in self.source.list().await? {
+        for l in self.source.list_asking(&|_| false, asked).await? {
             let mut ids: Vec<String> = self
                 .actors
                 .lock()
@@ -1300,6 +1504,11 @@ impl Daemon {
                     .map(|a| a.held.borrow().clone())
                     .unwrap_or_default();
                 let hidden_display = held.hidden_display;
+                let profile = held
+                    .device
+                    .as_ref()
+                    .and_then(|d| d.profile())
+                    .map(|p| p.user);
                 if id != l.id && held.session.is_none() && hidden_display.is_none() {
                     continue;
                 }
@@ -1317,8 +1526,10 @@ impl Daemon {
                     leased_by: held.session,
                     lease_idle_s: held.last_call.map(|t| t.elapsed().as_secs()),
                     hidden_display,
+                    profile,
                     connected: held.device.is_some(),
                     stopped: self.stops.get(&l.id),
+                    not_answering: self.source.unanswered(&l.id),
                 });
             }
         }
@@ -1358,6 +1569,7 @@ impl Daemon {
                 }
             }
         }
+        self.end_profiles().await;
         let until = Instant::now() + SHUTDOWN_GRACE;
         while self.connections.load(Ordering::SeqCst) > 0 && Instant::now() < until {
             tokio::time::sleep(Duration::from_millis(10)).await;
@@ -1376,6 +1588,7 @@ impl Daemon {
         let mut video: Option<(mpsc::Receiver<Value>, AbortOnDrop)> = None;
         let mut took: Vec<(String, String)> = Vec::new();
         let mut pinned: Vec<(String, String)> = Vec::new();
+        let mut profiles: Vec<(String, String)> = Vec::new();
         let mut queued: Option<String> = None;
         let mut hung_up = false;
         let mut legs = farm::Legs::default();
@@ -1461,6 +1674,8 @@ impl Daemon {
                             req.params["device"].as_str().map(str::to_string),
                         )
                     });
+                    let profile_call = (req.method == "profile")
+                        .then(|| (req.params["action"] == "rm", req.params["scoped"] == true));
                     let watched = self.watchers.watching();
                     let secrets = if watched {
                         self.secrets
@@ -1584,6 +1799,18 @@ impl Daemon {
                             pinned.push(pin);
                         }
                     }
+                    if let Some((removed, scoped)) = profile_call
+                        && !remote
+                        && let Ok(r) = &result
+                        && let Some(device) = r["device"].as_str()
+                    {
+                        let made = (device.to_string(), session.clone());
+                        if removed {
+                            profiles.retain(|p| *p != made);
+                        } else if scoped && r["made"] == true {
+                            profiles.push(made);
+                        }
+                    }
                     if req.method == "takeover"
                         && !remote
                         && let Ok(r) = &result
@@ -1616,6 +1843,9 @@ impl Daemon {
         }
         for (device, session) in pinned {
             self.put_back_abandoned_pin(&device, &session).await;
+        }
+        for (device, session) in profiles {
+            self.remove_abandoned_profile(&device, &session).await;
         }
         if mcp {
             for session in sessions {
@@ -1662,6 +1892,48 @@ impl Daemon {
         }
     }
 
+    /// A replay made a profile for its run and its connection went without removing it (D617).
+    async fn remove_abandoned_profile(&self, device: &str, session: &str) {
+        if let Err(e) = self
+            .send(device, session, false, DisplayMode::Main, Call::ProfileEnd)
+            .await
+        {
+            eprintln!(
+                "the client that made a profile on {device} went away, and removing it failed: {e}"
+            );
+        }
+    }
+
+    /// Removes every lane's profile before the daemon goes: nothing else would. One still being made is waited for.
+    async fn end_profiles(&self) -> Value {
+        let lanes: Vec<String> = self
+            .actors
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .filter(|(_, a)| a.held.borrow().profile)
+            .map(|(id, _)| id.clone())
+            .collect();
+        let mut reply = json!({});
+        for id in lanes {
+            let call = self.send(&id, "daemon", false, DisplayMode::Main, Call::ProfileEnd);
+            let why = match tokio::time::timeout(PROFILE_END_LIMIT, call).await {
+                Ok(Ok(r)) => {
+                    gather_profiles(&mut reply, &r);
+                    continue;
+                }
+                Ok(Err(e)) => e.to_string(),
+                Err(_) => format!(
+                    "the lane was still busy after {} s",
+                    PROFILE_END_LIMIT.as_secs()
+                ),
+            };
+            let left = json!({"profiles_left": [{"device": id, "user": null, "error": why}]});
+            gather_profiles(&mut reply, &left);
+        }
+        reply
+    }
+
     /// Ends the leases a session holds on every device.
     /// Releases every device the session holds. The reply lists the settings still changed on them, as a release
     /// of one device does.
@@ -1682,6 +1954,9 @@ impl Daemon {
         } else {
             json!({"settings_changed": changed})
         };
+        for r in &replies {
+            gather_profiles(&mut reply, r);
+        }
         if let Some(ended) = replies.iter().find_map(|r| r.get("recording_ended")) {
             reply["recording_ended"] = ended.clone();
         }
@@ -1710,6 +1985,18 @@ impl Daemon {
 }
 
 const VIDEO_QUEUE: usize = 32;
+
+fn gather_profiles(into: &mut Value, reply: &Value) {
+    for field in ["profiles_removed", "profiles_left"] {
+        let Some(more) = reply[field].as_array() else {
+            continue;
+        };
+        match into[field].as_array_mut() {
+            Some(held) => held.extend(more.iter().cloned()),
+            None => into[field] = json!(more),
+        }
+    }
+}
 
 struct AbortOnDrop(tokio::task::JoinHandle<()>);
 

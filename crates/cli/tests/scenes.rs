@@ -545,7 +545,7 @@ async fn save_with_two_people_writes_one_scene_in_the_order_the_steps_were_done(
         ["\"alice\"", "\"bob\"", "\"bob\"", "\"alice\""],
         "{text}"
     );
-    assert!(!text.contains("order"), "{text}");
+    assert!(!text.contains("\"order\""), "{text}");
 
     log.lock().unwrap().clear();
     let (ok, shown) = run(

@@ -1,6 +1,7 @@
 //! Set-of-marks screenshots: boxes and `eN` labels drawn on a PNG.
 
 use phonedriver_core::element::{Element, Ref};
+use phonedriver_core::geometry::Rect;
 
 /// A box on the picture, in image pixels, with the text to print at its corner.
 #[derive(Debug, Clone, PartialEq)]
@@ -41,21 +42,21 @@ fn glyph(c: char) -> [u8; 5] {
     }
 }
 
-struct Canvas {
-    w: usize,
-    h: usize,
-    rgb: Vec<u8>,
+pub(crate) struct Canvas {
+    pub(crate) w: usize,
+    pub(crate) h: usize,
+    pub(crate) rgb: Vec<u8>,
 }
 
 impl Canvas {
-    fn put(&mut self, x: i64, y: i64, c: [u8; 3]) {
+    pub(crate) fn put(&mut self, x: i64, y: i64, c: [u8; 3]) {
         if x >= 0 && y >= 0 && (x as usize) < self.w && (y as usize) < self.h {
             let i = (y as usize * self.w + x as usize) * 3;
             self.rgb[i..i + 3].copy_from_slice(&c);
         }
     }
 
-    fn fill(&mut self, x: i64, y: i64, w: usize, h: usize, c: [u8; 3]) {
+    pub(crate) fn fill(&mut self, x: i64, y: i64, w: usize, h: usize, c: [u8; 3]) {
         for dy in 0..h as i64 {
             for dx in 0..w as i64 {
                 self.put(x + dx, y + dy, c);
@@ -63,18 +64,18 @@ impl Canvas {
         }
     }
 
-    fn outline(&mut self, x: i64, y: i64, w: usize, h: usize, c: [u8; 3]) {
+    pub(crate) fn outline(&mut self, x: i64, y: i64, w: usize, h: usize, c: [u8; 3]) {
         self.fill(x, y, w, 2, c);
         self.fill(x, y + h as i64 - 2, w, 2, c);
         self.fill(x, y, 2, h, c);
         self.fill(x + w as i64 - 2, y, 2, h, c);
     }
 
-    fn label(&mut self, x: i64, y: i64, text: &str, c: [u8; 3]) {
+    pub(crate) fn label(&mut self, x: i64, y: i64, text: &str, c: [u8; 3]) {
         self.label_at(x, y, text, c, SCALE);
     }
 
-    fn label_at(&mut self, x: i64, y: i64, text: &str, c: [u8; 3], scale: usize) {
+    pub(crate) fn label_at(&mut self, x: i64, y: i64, text: &str, c: [u8; 3], scale: usize) {
         let n = text.chars().count();
         let (bw, bh) = (n * (GLYPH_W + 1) * scale + scale, (GLYPH_H + 2) * scale);
         self.fill(x, y, bw, bh, c);
@@ -396,7 +397,7 @@ pub fn unexplained(
     Ok(out)
 }
 
-fn decode(png: &[u8]) -> Result<Canvas, String> {
+pub(crate) fn decode(png: &[u8]) -> Result<Canvas, String> {
     let mut decoder = png::Decoder::new(std::io::Cursor::new(png));
     decoder.set_transformations(png::Transformations::EXPAND);
     let mut reader = decoder.read_info().map_err(|e| e.to_string())?;
@@ -423,7 +424,70 @@ fn decode(png: &[u8]) -> Result<Canvas, String> {
     Ok(Canvas { w, h, rgb })
 }
 
-fn encode(w: usize, h: usize, rgb: &[u8]) -> Result<Vec<u8>, String> {
+/// A PNG's width, height and pixels, three bytes each.
+pub fn rgb(png: &[u8]) -> Result<(u32, u32, Vec<u8>), String> {
+    let c = decode(png)?;
+    Ok((c.w as u32, c.h as u32, c.rgb))
+}
+
+/// Pictures of a pair wider than this are shrunk by a whole factor.
+const SIDE_MOST: usize = 640;
+const SIDE_GAP: usize = 16;
+const SIDE_BAR: [u8; 3] = [96, 96, 96];
+const SIDE_BETWEEN: [u8; 3] = [128, 128, 128];
+
+/// Two screens side by side, `old` left of `new`: the top `bar` rows of each painted out, so that a clock or a
+/// battery is not shown as a change, and each of `regions`, in the pictures' pixels, boxed on both. Pictures wider
+/// than 640 pixels are shrunk by a whole factor.
+pub fn side_by_side(old: &[u8], new: &[u8], bar: u32, regions: &[Rect]) -> Result<Vec<u8>, String> {
+    let (mut old, mut new) = (decode(old)?, decode(new)?);
+    let by = old.w.max(new.w).div_ceil(SIDE_MOST).max(1);
+    for screen in [&mut old, &mut new] {
+        screen.fill(0, 0, screen.w, bar as usize, SIDE_BAR);
+        *screen = shrunk(screen, by);
+        for r in regions {
+            let to = |v: f32| (v / by as f32).round() as i64;
+            let (w, h) = (to(r.w) as usize + 4, to(r.h) as usize + 4);
+            screen.outline(to(r.x) - 2, to(r.y) - 2, w, h, COLORS[0]);
+        }
+    }
+    let (w, h) = (old.w + SIDE_GAP + new.w, old.h.max(new.h));
+    let mut both = Canvas {
+        w,
+        h,
+        rgb: SIDE_BETWEEN.repeat(w * h),
+    };
+    for (left, screen) in [(0, &old), (old.w + SIDE_GAP, &new)] {
+        for y in 0..screen.h {
+            let (from, to) = (y * screen.w * 3, (y * w + left) * 3);
+            both.rgb[to..to + screen.w * 3].copy_from_slice(&screen.rgb[from..from + screen.w * 3]);
+        }
+    }
+    encode(w, h, &both.rgb)
+}
+
+/// Each `by` by `by` block of pixels as its mean.
+fn shrunk(screen: &Canvas, by: usize) -> Canvas {
+    let (w, h) = (screen.w / by, screen.h / by);
+    let mut rgb = Vec::with_capacity(w * h * 3);
+    for y in 0..h {
+        for x in 0..w {
+            for c in 0..3 {
+                let sum: usize = (0..by * by)
+                    .map(|i| {
+                        usize::from(
+                            screen.rgb[((y * by + i / by) * screen.w + x * by + i % by) * 3 + c],
+                        )
+                    })
+                    .sum();
+                rgb.push((sum / (by * by)) as u8);
+            }
+        }
+    }
+    Canvas { w, h, rgb }
+}
+
+pub(crate) fn encode(w: usize, h: usize, rgb: &[u8]) -> Result<Vec<u8>, String> {
     let mut out = Vec::new();
     let mut encoder = png::Encoder::new(&mut out, w as u32, h as u32);
     encoder.set_color(png::ColorType::Rgb);
@@ -476,6 +540,33 @@ mod tests {
         e.set_depth(png::BitDepth::Eight);
         e.write_header().unwrap().write_image_data(&rgb).unwrap();
         out
+    }
+
+    #[test]
+    fn two_screens_stand_side_by_side_with_the_bar_painted_out_and_the_change_boxed() {
+        let (old, new) = (painted(1200, 400, &[(0, 0, 40)]), gray(1200, 400));
+        let region = Rect {
+            x: 100.0,
+            y: 200.0,
+            w: 300.0,
+            h: 100.0,
+        };
+        let png = side_by_side(&old, &new, 40, &[region]).unwrap();
+        let (w, h, rgb) = decode(&png);
+        assert_eq!((w, h), (600 + 16 + 600, 200));
+        let at = |x: u32, y: u32| rgb[((y * w + x) * 3) as usize..][..3].to_vec();
+        let (bar, red, screen) = (vec![96, 96, 96], vec![230, 25, 75], vec![200, 200, 200]);
+        for right in [0, 616] {
+            assert_eq!(at(right + 5, 5), bar, "{right}");
+            assert_eq!(at(right + 599, 19), bar, "{right}");
+            assert_eq!(at(right + 5, 25), screen, "{right}");
+            assert_eq!(at(right + 48, 120), red, "{right}");
+            assert_eq!(at(right + 120, 98), red, "{right}");
+            assert_eq!(at(right + 201, 120), red, "{right}");
+            assert_eq!(at(right + 120, 120), screen, "{right}");
+        }
+        let (w, h, _) = decode(&side_by_side(&gray(360, 800), &gray(360, 700), 0, &[]).unwrap());
+        assert_eq!((w, h), (360 + 16 + 360, 800));
     }
 
     #[test]

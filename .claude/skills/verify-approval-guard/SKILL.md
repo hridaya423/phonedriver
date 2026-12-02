@@ -49,6 +49,8 @@ Support code: `crates/cli/tests/support/guard_rig.rs` (screens `checkout()` and 
 
 2026-12-02, #21 (D546): `actor.rs` changed in one match arm (`moved_beyond`); what is held and what an answer covers are unchanged. `guard_property::` 16 passed and break B1 failed 12 of 16 as it should on the Mac mini. The sync commit is not moved.
 
+2026-12-02, D668: the batch loop (`actor/wait.rs`) writes each step's number and `changed` onto the touches the step left for the trace, after the step ran. Which taps are held and what an answer covers are unchanged. `--test all -- guard::` ran on win-pc in the targeted run, `guard_property` in the round's whole run. The sync commit is not moved.
+
 When you finish a change, run:
 
 ```
@@ -75,7 +77,7 @@ A **modelling error** is when the code did what the product intends and the orac
 
 A failure that mentions "finished without asking" or "asked, but the promise says no hold" means the question flow itself is off (or the Discover handshake was lost); fix the harness first.
 
-To see the check fail on purpose: `python3 .claude/skills/verify-approval-guard/breaks.py <name>` applies one break to the product code, runs the check, restores the file with `git checkout`, and writes the output under `target/verify-approval-guard/`. Run it with no argument for the names:
+To see the check fail on purpose: `python3 .claude/skills/verify-approval-guard/breaks.py <name>` applies one break to the product code, runs the check, writes the file back byte for byte as it was (its line endings and uncommitted edits too), and saves the output under `target/verify-approval-guard/`. Run it with no argument for the names:
 
 | Break | Caught by |
 |---|---|
@@ -103,6 +105,8 @@ Before a commit that touches the covered files, run at least one break whose are
 2026-11-29, D255 (resume through the guard): `devices` with `resume: true` is a `Touch` and goes through `guarded` on both protocols; the daemon answers an `mcp` connection's `resume` with -32019, category `resume`, and lets it go on only with `autonomous` or an answer whose `approved` names this stop. The prompt for it offers `Allow` only (`schema` reads the prompt), and the no-answer, decline and page-decline texts say `the agent stays stopped` instead of `nothing was tapped` (`undone`). The property does not generate resumes; `--test all guard::a_resume_* guard::no_answer_to_a_resume_*` (both protocols) and `stop::an_agent_resumes_only_with_the_persons_word_and_the_reply_says_whose_it_was` do. Breaks on win-pc: an approval with any label resumes failed the stop test; `decision` taking a cancel for Allow failed 12 `guard_property` tests and both no-answer tests. `--test all -- stop:: guard::` 93 passed. The sync commit is not moved.
 
 2026-12-02, D560: `approved` carries the app the question named, and `Actor::act` refuses before any touch or scroll when another app is in front (`actor/approval.rs`: `still_in_the_approved_app`). The property's screens stay in one app, so it does not generate this; `--test all guard::an_approval_given_in_one_app_sends_nothing_in_another` and `guard::an_allow_after_the_app_changed_*` (both protocols) do, and fail without it. On the Mac mini: 296 passed over the guard, expect, set, teach, stop, files, replay, scenes, expose and live tests, 94 for `guard::` through the farm, and break B9 failed two `guard_property` tests as it should. The sync commit is not moved.
+
+2026-12-02, D567: `mcp.rs` (`guarded_steps`, the refusal texts, `Held`) and `commands.rs` (`run_batch`, `show_batch`) changed what a reply says after an answer, not what is held or approved. On the Mac mini `--test all -- guard:: expose` 113 passed and `guard_property::` 16; breaks B2b (14 failed) and B6 (4 failed) are caught. B2b, B3, B4, B6b, B7 and B9 no longer matched the code and were rewritten; all twelve match once, and only B2b and B6 were run. After a break on a copy without `.git`, put the file back and rebuild before using the binary: the test build leaves a broken `target/debug/phonedriver`. The sync commit is not moved.
 
 ## Findings, fixed
 

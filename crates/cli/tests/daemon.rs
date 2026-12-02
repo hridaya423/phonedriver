@@ -677,6 +677,42 @@ async fn a_tap_waits_for_frames_the_stream_has_not_delivered_yet() {
     );
 }
 
+/// A settle waits only for large changes after the first one, so a label that redraws late inside the quiet period
+/// leaves the settle's time as it was. `drawn` asks when the screen last drew anything larger than a caret.
+#[tokio::test(start_paused = true)]
+async fn an_action_asked_when_the_screen_last_drew_says_when_a_small_late_change_came() {
+    let (source, fake) = FakeSource::with(vec![tree(&["One"])]);
+    let (d, _home) = daemon(source);
+    ok(&d, "default", "snapshot", json!({})).await;
+    for asked in [true, false] {
+        let shown = fake.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            shown.push_frame(big_frame(u64::from(asked) * 10 + 1));
+            tokio::time::sleep(Duration::from_millis(190)).await;
+            let mut label = big_frame(u64::from(asked) * 10 + 2);
+            label.changed_area_pt2 = 900.0;
+            shown.push_frame(label);
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            let mut caret = big_frame(u64::from(asked) * 10 + 3);
+            caret.changed_area_pt2 = 90.0;
+            shown.push_frame(caret);
+        });
+        let mut params = tap_point(10.0, 10.0);
+        if asked {
+            params["drawn"] = json!(true);
+        }
+        let r = ok(&d, "default", "act", params).await;
+        if asked {
+            let drawn = r["drawn_ms"].as_u64().unwrap_or_default();
+            assert!((230..=250).contains(&drawn), "{r}");
+        } else {
+            assert_eq!(r.get("drawn_ms"), None, "{r}");
+        }
+        tokio::time::sleep(Duration::from_secs(2)).await;
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_tap_whose_frame_never_arrives_is_seen_changing_by_the_tree_before_the_500_ms_window_ends()
  {
@@ -727,6 +763,22 @@ async fn a_settled_tap_leaves_its_phases_in_the_trace() {
         assert!(phases.contains_key(name), "{name} missing in {phases:?}");
     }
     assert!(phases["settle"].as_f64().unwrap() >= 300.0, "{phases:?}");
+    assert_eq!(line["changed"], true, "{line}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_trace_keeps_that_a_tap_changed_nothing() {
+    let (source, _) = FakeSource::with(vec![tree(&["One"])]);
+    let (d, home) = daemon(source);
+    ok(&d, "default", "snapshot", json!({})).await;
+    let r = ok(&d, "default", "act", tap_point(10.0, 10.0)).await;
+    assert_eq!(r["changed"], false, "{r}");
+    let line = trace_text(home.path())
+        .lines()
+        .find(|l| l.contains("\"method\":\"act\""))
+        .map(|l| serde_json::from_str::<Value>(l).unwrap())
+        .unwrap();
+    assert_eq!(line["changed"], false, "{line}");
 }
 
 #[tokio::test(start_paused = true)]
@@ -1831,6 +1883,52 @@ async fn a_web_radio_seen_to_flip_on_a_polled_device_does_not_wait_again_for_a_f
         before.elapsed() < Duration::from_millis(500),
         "{:?}",
         before.elapsed()
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_settled_tap_the_device_then_loses_fails_that_call() {
+    for polled in [true, false] {
+        let device = if polled {
+            FakeSource::polled
+        } else {
+            FakeSource::with
+        };
+        let (source, fake) = device(vec![web_radio_tree(false)]);
+        fake.lose_inputs(vec![Error::Transport {
+            detail: "the tap was not delivered".into(),
+        }]);
+        let (d, _home) = daemon(source);
+        ok(&d, "default", "snapshot", json!({})).await;
+        let params = json!({"action": {"kind": "tap", "target": {"text": "Medium"}}});
+        let e = err(&d, "default", "act", params.clone()).await;
+        assert!(e.message.contains("the tap was not delivered"), "{e:?}");
+        ok(&d, "default", "act", params).await;
+    }
+}
+
+/// The change comes 600 ms after the tap, which the device confirms 300 ms after it: inside the 500 ms the first
+/// change is waited for only when they are counted from the confirmation.
+#[tokio::test(start_paused = true)]
+async fn a_polled_device_s_settle_window_starts_once_its_tap_is_confirmed() {
+    let (source, fake) = FakeSource::polled(vec![tree(&["Load"])]);
+    fake.take_to_land(Duration::from_millis(300));
+    let (d, _home) = daemon(source);
+    ok(&d, "default", "snapshot", json!({})).await;
+    let shown = fake.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(600)).await;
+        shown.set_trees(vec![tree(&["Load", "Loaded content"])]);
+        shown.push_frame(big_frame(1));
+    });
+    let r = ok(&d, "default", "act", tap_point(10.0, 10.0)).await;
+    assert_eq!(fake.landings(), 1);
+    assert!(
+        r["observation"]["text"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("Loaded content"),
+        "{r}"
     );
 }
 
@@ -4968,6 +5066,41 @@ async fn a_simulator_launch_looks_a_moment_for_a_crash_report_that_macos_writes_
         summary.contains("crashed at start: EXC_BAD_ACCESS (SIGSEGV) in Late.start()"),
         "{summary}"
     );
+}
+
+/// macOS writes the report 21 to 24 s after the crash, long past what a launch waits; the Simulator's log has the
+/// signal at once.
+#[tokio::test(start_paused = true)]
+async fn a_simulator_launch_names_a_crash_at_start_from_the_log_before_the_report_is_written() {
+    let (source, fake) = FakeSource::of(
+        FakeDevice::new(vec![
+            list_tree(&["Row 0"]),
+            list_tree(&["Calculator", "7", "8"]),
+        ])
+        .with_id("sim:FAKE-UDID"),
+    );
+    fake.install(&[("com.android.calculator2", "Calculator")]);
+    fake.launch(&AppId("com.launcher".into()), false)
+        .await
+        .unwrap();
+    fake.set_quits_at_launch(true);
+    fake.answer_logs(phonedriver_core::device::LogReply::default());
+    fake.answer_exit(phonedriver_core::device::AppExit::Crashed("SIGTRAP".into()));
+    let (d, _home) = daemon(source);
+    let r = ok(
+        &d,
+        "default",
+        "act",
+        act_with(json!({"kind": "launch", "app": "Calculator"})),
+    )
+    .await;
+    let summary = r["summary"].as_str().unwrap();
+    assert!(
+        summary
+            .contains("Calculator crashed at start: exited on SIGTRAP (from the Simulator's log"),
+        "{summary}"
+    );
+    assert_eq!(r["crashed"]["app"], "com.android.calculator2", "{r}");
 }
 
 /// Calculator is in front when the launch looks, and 300 ms after it started the launcher is back, as Clock was on the
@@ -10555,4 +10688,434 @@ async fn scroll_until_on_a_carousel_that_shares_nothing_pulls_back_at_most_once_
         ways.len() <= 6 && ways.windows(2).all(|w| w[0] || w[1]),
         "never two pulls back in a row: {ways:?}"
     );
+}
+
+mod jumps {
+    use phonedriver_core::device::Shortcut;
+
+    use super::*;
+
+    async fn refused(d: &Daemon, action: Value) -> String {
+        let e = err(d, "default", "act", act_with(action)).await;
+        format!("{} {}", e.message, e.data)
+    }
+
+    fn shortcut(id: &str, name: &str, manifest: bool, rank: i32) -> Shortcut {
+        Shortcut {
+            id: id.into(),
+            name: name.into(),
+            long: None,
+            enabled: true,
+            message: None,
+            manifest,
+            rank,
+        }
+    }
+
+    fn clock() -> Vec<Shortcut> {
+        vec![
+            shortcut("recent", "Recent", false, 0),
+            shortcut("timer", "New timer", true, 1),
+            shortcut("alarm", "New alarm", true, 0),
+            Shortcut {
+                long: Some("Delete all alarms".into()),
+                ..shortcut("wipe", "Delete all", true, 2)
+            },
+            Shortcut {
+                enabled: false,
+                message: Some("Sign in first".into()),
+                long: Some("Share the bedtime".into()),
+                ..shortcut("share", "Share", true, 3)
+            },
+            shortcut("saver", "Screen saver", true, 4),
+            shortcut("watch", "Stopwatch", true, 5),
+            shortcut("world", "World clock", false, 1),
+            shortcut("bed", "Bedtime", false, 2),
+        ]
+    }
+
+    const CLOCK: &str = "com.android.calculator2";
+
+    #[tokio::test(start_paused = true)]
+    async fn the_jumps_line_lists_what_can_be_started_as_the_launcher_orders_it() {
+        let (source, fake) = installed();
+        fake.set_shortcuts(clock());
+        let (d, _home) = daemon(source);
+        let r = ok(&d, "default", "jumps", json!({"app": "Calculator"})).await;
+        assert_eq!(
+            r["line"],
+            "jumps: New alarm · New timer · Screen saver · Stopwatch · Recent · 2 more"
+        );
+        fake.set_shortcuts(Vec::new());
+        let r = ok(&d, "default", "jumps", json!({"app": "Calculator"})).await;
+        assert_eq!(r["line"], Value::Null);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_device_that_cannot_list_shortcuts_has_no_jumps_line_and_refuses_a_jump() {
+        let (source, fake) = installed();
+        let (d, _home) = daemon(source);
+        let r = ok(&d, "default", "jumps", json!({"app": "Calculator"})).await;
+        assert_eq!(r["line"], Value::Null);
+        let e = refused(
+            &d,
+            json!({"kind": "launch", "app": "Calculator", "restart": true, "jump": "New alarm"}),
+        )
+        .await;
+        assert!(
+            e.contains("iOS gives no way to list or start another app's shortcuts"),
+            "{e}"
+        );
+        assert_eq!(
+            fake.calls(),
+            Vec::<Call>::new(),
+            "nothing was stopped or started"
+        );
+    }
+
+    /// Android drops a shortcut's start, and says nothing, while the app that published it shows no activity.
+    #[tokio::test(start_paused = true)]
+    async fn a_jump_opens_the_app_unless_it_is_in_front_then_starts_the_shortcut_of_that_name() {
+        let (source, fake) = installed();
+        fake.set_shortcuts(clock());
+        let (d, _home) = daemon(source);
+        let r = ok(
+            &d,
+            "default",
+            "act",
+            act_with(json!({"kind": "launch", "app": "Calculator", "jump": "new timer"})),
+        )
+        .await;
+        assert_eq!(r["summary"], "launched Calculator at \"New timer\"");
+        let opened = Call::Launch(AppId(CLOCK.into()));
+        let timer = Call::Shortcut(AppId(CLOCK.into()), "timer".into());
+        assert_eq!(fake.calls(), vec![opened.clone(), timer.clone()]);
+        ok(
+            &d,
+            "default",
+            "act",
+            act_with(json!({"kind": "launch", "app": "Calculator", "jump": "New timer"})),
+        )
+        .await;
+        assert_eq!(fake.calls(), vec![opened, timer.clone(), timer]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_jump_that_is_not_there_is_disabled_or_would_delete_is_refused_with_nothing_done() {
+        let (source, fake) = installed();
+        fake.set_shortcuts(clock());
+        let (d, _home) = daemon(source);
+        let jump = |name: &str| json!({"kind": "launch", "app": "Calculator", "restart": true, "jump": name});
+        let e = refused(&d, jump("Snooze")).await;
+        assert!(e.contains("Calculator has no shortcut \"Snooze\""), "{e}");
+        assert!(e.contains("New alarm · New timer"), "{e}");
+        let e = refused(&d, jump("Share the bedtime")).await;
+        assert!(e.contains("is disabled: Sign in first"), "{e}");
+        let e = refused(&d, jump("Delete all alarms")).await;
+        assert!(e.contains("deletes something"), "{e}");
+        assert!(e.contains("launch Calculator and tap"), "{e}");
+        fake.set_shortcuts(Vec::new());
+        let e = refused(&d, jump("New alarm")).await;
+        assert!(e.contains("Calculator lists no shortcuts"), "{e}");
+        assert_eq!(
+            fake.calls(),
+            Vec::<Call>::new(),
+            "nothing was stopped or started"
+        );
+    }
+
+    /// A cold Calendar on the API 37 emulator was still not visible 2.6 s after its launch, and the start was dropped.
+    #[tokio::test(start_paused = true)]
+    async fn a_jump_waits_for_a_slow_app_to_be_in_front_before_its_shortcut() {
+        let (source, fake) = installed();
+        fake.set_shortcuts(clock());
+        fake.set_launch_takes(12);
+        let (d, _home) = daemon(source);
+        ok(
+            &d,
+            "default",
+            "act",
+            act_with(json!({"kind": "launch", "app": "Calculator", "jump": "New timer"})),
+        )
+        .await;
+        assert_eq!(
+            fake.calls(),
+            vec![
+                Call::Launch(AppId(CLOCK.into())),
+                Call::Shortcut(AppId(CLOCK.into()), "timer".into())
+            ]
+        );
+    }
+
+    /// Android Settings names its shortcut `Wi\u{2011}Fi`, with a hyphen no keyboard types.
+    #[tokio::test(start_paused = true)]
+    async fn a_name_is_matched_as_a_person_reads_it() {
+        let (source, fake) = installed();
+        fake.set_shortcuts(vec![shortcut("net", "Wi\u{2011}Fi", true, 0)]);
+        let (d, _home) = daemon(source);
+        ok(
+            &d,
+            "default",
+            "act",
+            act_with(json!({"kind": "launch", "app": "Calculator", "jump": "wi-fi"})),
+        )
+        .await;
+        assert_eq!(
+            fake.calls(),
+            vec![
+                Call::Launch(AppId(CLOCK.into())),
+                Call::Shortcut(AppId(CLOCK.into()), "net".into())
+            ]
+        );
+    }
+
+    /// Phone's "New contact" on the API 37 emulator opens the Contacts app's editor; the launch waited for Phone to come
+    /// back and answered that it was not in front after 15 s and may have quit at start.
+    #[tokio::test(start_paused = true)]
+    async fn a_jump_into_another_app_says_which_is_in_front_and_waits_for_nothing() {
+        let (source, fake) = installed();
+        fake.set_shortcuts(clock());
+        fake.set_shortcut_opens(AppId("com.android.settings".into()));
+        let (d, _home) = daemon(source);
+        let started = tokio::time::Instant::now();
+        let r = ok(
+            &d,
+            "default",
+            "act",
+            act_with(json!({"kind": "launch", "app": "Calculator", "jump": "New timer"})),
+        )
+        .await;
+        assert_eq!(
+            r["summary"],
+            "launched Calculator at \"New timer\", and com.android.settings is in front"
+        );
+        let took = started.elapsed();
+        assert!(took < Duration::from_secs(6), "{took:?}");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_jump_whose_app_crashed_still_says_so() {
+        let (source, fake) = installed();
+        fake.set_shortcuts(clock());
+        fake.set_shortcut_opens(AppId("com.launcher".into()));
+        fake.answer_logs(phonedriver_core::device::LogReply {
+            text: String::new(),
+            crash: Some("java.lang.IllegalStateException: no config".into()),
+        });
+        let (d, _home) = daemon(source);
+        let r = ok(
+            &d,
+            "default",
+            "act",
+            act_with(json!({"kind": "launch", "app": "Calculator", "jump": "New timer"})),
+        )
+        .await;
+        let summary = r["summary"].as_str().unwrap();
+        assert!(summary.contains("Calculator crashed at start"), "{summary}");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn two_shortcuts_of_one_name_are_not_guessed_between() {
+        let (source, fake) = installed();
+        fake.set_shortcuts(vec![
+            Shortcut {
+                long: Some("Chat with the first".into()),
+                ..shortcut("a", "Sam", false, 0)
+            },
+            Shortcut {
+                long: Some("Chat with the second".into()),
+                ..shortcut("b", "Sam", false, 1)
+            },
+        ]);
+        let (d, _home) = daemon(source);
+        let e = refused(
+            &d,
+            json!({"kind": "launch", "app": "Calculator", "jump": "Sam"}),
+        )
+        .await;
+        assert!(
+            e.contains("2 shortcuts of Calculator are called \"Sam\""),
+            "{e}"
+        );
+        ok(
+            &d,
+            "default",
+            "act",
+            act_with(
+                json!({"kind": "launch", "app": "Calculator", "jump": "Chat with the second"}),
+            ),
+        )
+        .await;
+        assert_eq!(
+            fake.calls(),
+            vec![
+                Call::Launch(AppId(CLOCK.into())),
+                Call::Shortcut(AppId(CLOCK.into()), "b".into())
+            ]
+        );
+    }
+}
+
+/// A replay on GitHub's runner stopped on `adb refused `host:transport:emulator-5554`: device offline`: adb had
+/// dropped the connection under a step.
+mod dropped {
+    use super::*;
+
+    fn android(fake: FakeDevice) -> (Arc<FakeSource>, Arc<FakeDevice>) {
+        let (source, fake) = FakeSource::of(fake);
+        source.devices.lock().unwrap()[0].0.id = "android:emulator-5554".into();
+        (source, fake)
+    }
+
+    fn gone() -> Error {
+        Error::DeviceGone {
+            id: "android:emulator-5554".into(),
+        }
+    }
+
+    fn offline() -> Error {
+        Error::Transport {
+            detail: "adb refused `host:transport:emulator-5554`: device offline".into(),
+        }
+    }
+
+    fn restart(restart: bool) -> Value {
+        act_with(json!({"kind": "launch", "app": "Calculator", "restart": restart}))
+    }
+
+    fn calculator() -> (Arc<FakeSource>, Arc<FakeDevice>) {
+        let (source, fake) = android(FakeDevice::new(vec![tree(&["One"])]));
+        fake.install(&[("com.android.calculator2", "Calculator")]);
+        (source, fake)
+    }
+
+    fn launches(fake: &FakeDevice) -> usize {
+        fake.calls()
+            .iter()
+            .filter(|c| matches!(c, Call::Launch(_) | Call::Relaunch(_)))
+            .count()
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_step_that_only_looks_is_run_once_more() {
+        for errors in [vec![gone(), gone()], vec![offline()]] {
+            let (source, fake) =
+                android(FakeDevice::new(vec![tree(&["One"])]).with_screenshot(fake_png()));
+            fake.fail_screenshots(errors);
+            let (d, _home) = daemon(source);
+            let r = ok(&d, "default", "screenshot", json!({})).await;
+            assert_eq!(r["width"], 360, "{r}");
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_step_that_only_looks_is_not_run_a_third_time() {
+        let (source, fake) =
+            android(FakeDevice::new(vec![tree(&["One"])]).with_screenshot(fake_png()));
+        fake.fail_screenshots(vec![offline(), offline()]);
+        let (d, _home) = daemon(source);
+        let e = err(&d, "default", "screenshot", json!({})).await;
+        assert!(format!("{e:?}").contains("device offline"), "{e:?}");
+        assert_eq!(fake.order(), ["screenshot", "screenshot"]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_launch_that_restarts_the_app_is_run_once_more() {
+        for error in [gone(), offline()] {
+            let (source, fake) = calculator();
+            fake.fail_launches(vec![error]);
+            let (d, _home) = daemon(source);
+            ok(&d, "default", "act", restart(true)).await;
+            assert_eq!(launches(&fake), 2);
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_launch_that_does_not_restart_the_app_is_not_repeated() {
+        let (source, fake) = calculator();
+        fake.fail_launches(vec![gone()]);
+        let (d, _home) = daemon(source);
+        let e = err(&d, "default", "act", restart(false)).await;
+        assert_eq!(e.code, -32003, "{e:?}");
+        assert_eq!(launches(&fake), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_tap_is_not_repeated() {
+        let (source, fake) = android(FakeDevice::new(vec![tree(&["One"])]));
+        fake.fail_gestures(vec![gone()]);
+        let (d, _home) = daemon(source);
+        ok(&d, "default", "snapshot", json!({})).await;
+        let e = err(&d, "default", "act", tap_point(10.0, 10.0)).await;
+        assert_eq!(e.code, -32003, "{e:?}");
+        assert_eq!(fake.calls().len(), 1, "{:?}", fake.calls());
+    }
+
+    /// Takes the one device off the list, and puts it back after `after`.
+    fn away(source: &Arc<FakeSource>, after: Option<Duration>) {
+        let device = source.devices.lock().unwrap().remove(0);
+        let source = source.clone();
+        if let Some(after) = after {
+            tokio::spawn(async move {
+                tokio::time::sleep(after).await;
+                source.devices.lock().unwrap().push(device);
+            });
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_device_in_use_that_adb_stops_listing_is_waited_for() {
+        for params in [json!({"device": "emulator-5554"}), json!({})] {
+            let (source, _fake) = android(FakeDevice::new(vec![tree(&["One"])]));
+            let (d, _home) = daemon(source.clone());
+            ok(&d, "default", "snapshot", params.clone()).await;
+            away(&source, Some(Duration::from_secs(2)));
+            let began = tokio::time::Instant::now();
+            ok(&d, "default", "snapshot", params.clone()).await;
+            assert!(began.elapsed() >= Duration::from_secs(2), "{params}");
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_device_that_stays_away_is_waited_for_once() {
+        let (source, _fake) = android(FakeDevice::new(vec![tree(&["One"])]));
+        let (d, _home) = daemon(source.clone());
+        ok(&d, "default", "snapshot", json!({})).await;
+        away(&source, None);
+        let began = tokio::time::Instant::now();
+        err(&d, "default", "snapshot", json!({})).await;
+        assert!(
+            began.elapsed() >= Duration::from_secs(10),
+            "{:?}",
+            began.elapsed()
+        );
+        assert!(
+            began.elapsed() < Duration::from_secs(12),
+            "{:?}",
+            began.elapsed()
+        );
+        let again = tokio::time::Instant::now();
+        err(&d, "default", "snapshot", json!({})).await;
+        assert!(
+            again.elapsed() < Duration::from_secs(1),
+            "{:?}",
+            again.elapsed()
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_device_never_used_is_not_waited_for() {
+        let (source, _fake) = android(FakeDevice::new(vec![]));
+        away(&source, None);
+        let (d, _home) = daemon(source);
+        let began = tokio::time::Instant::now();
+        for params in [json!({"device": "emulator-5554"}), json!({})] {
+            err(&d, "default", "snapshot", params).await;
+        }
+        assert!(
+            began.elapsed() < Duration::from_secs(1),
+            "{:?}",
+            began.elapsed()
+        );
+    }
 }

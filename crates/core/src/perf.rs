@@ -1,0 +1,336 @@
+//! What an action cost the app in front: frames drawn, janky frames, the worst frame and memory (decisions D445 to
+//! D448). A device gives a [`Reading`] before and after; the daemon turns the two into a [`Sample`], and a reply
+//! carries one only when it is notable.
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+/// One read of an app's frames since the last reset and its memory now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Reading {
+    pub frames: u32,
+    pub janky: u32,
+    /// The slowest frame, in whole milliseconds, as the platform's histogram of frame times shows it.
+    pub worst_ms: u32,
+    /// Frames in which the app's UI thread, not the renderer, was what ran late.
+    pub slow_ui: u32,
+    /// The app's resident memory in kilobytes, when the device answered.
+    pub memory_kb: Option<u64>,
+    /// The longest a frame waited, after it was due, for the app's UI thread to begin it, in whole milliseconds on
+    /// the device's own clock; `None` where the device lists no frames.
+    pub stall_ms: Option<u32>,
+    /// The device is an emulator, whose software renderer janks at rest: it has its own thresholds.
+    pub emulator: bool,
+}
+
+/// What one action did to the app, as numbers. This is what `assert perf` compares and what `--json` carries.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Sample {
+    /// The app measured, named in the reply only when it is not the one the action began in.
+    pub app: String,
+    #[serde(default)]
+    pub named: bool,
+    pub frames: u32,
+    pub janky: u32,
+    pub worst_ms: u32,
+    #[serde(default)]
+    pub slow_ui: u32,
+    /// [`Reading::stall_ms`] of the read after the action.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stall_ms: Option<u32>,
+    pub mem_before_mb: Option<u32>,
+    pub mem_after_mb: Option<u32>,
+    #[serde(default)]
+    pub emulator: bool,
+}
+
+/// An emulator's action is notable when the app's UI thread ran late in at least this many frames and this percent of
+/// the frames drawn, or when its memory grew by `MEMORY_MB`. An emulator draws with software on a shared host: its
+/// smooth frames took 40 to 120 ms and nearly all were janky, so frame times say nothing about the app. Of 100
+/// smooth taps the most the UI thread was slow in was 66 % of the frames (and 9 frames); of 20 taps that kept it
+/// busy, never under 84 % (and 9 frames).
+pub const SLOW_UI: (u32, u32) = (8, 75);
+/// The same for a phone, which draws at its own rate for the whole window: counted on one Android 13 phone at 90 Hz,
+/// the most an ordinary tap, scroll or tab switch ran late in was 11 frames (20 %), and a tap that kept the UI thread
+/// busy never under 15 (24 %).
+pub const PHONE_SLOW_UI: (u32, u32) = (13, 20);
+pub const MEMORY_MB: u32 = 20;
+
+fn mb(kb: u64) -> u32 {
+    u32::try_from((kb + 512) / 1024).unwrap_or(u32::MAX)
+}
+
+impl Sample {
+    pub fn new(app: &str, named: bool, before: &Reading, after: &Reading) -> Sample {
+        Sample {
+            app: app.to_string(),
+            named,
+            frames: after.frames,
+            janky: after.janky,
+            worst_ms: after.worst_ms,
+            slow_ui: after.slow_ui,
+            stall_ms: after.stall_ms,
+            mem_before_mb: before.memory_kb.map(mb),
+            mem_after_mb: after.memory_kb.map(mb),
+            emulator: after.emulator,
+        }
+    }
+
+    pub fn memory_growth_mb(&self) -> Option<i64> {
+        Some(i64::from(self.mem_after_mb?) - i64::from(self.mem_before_mb?))
+    }
+
+    /// Whether the action hurt the app: its UI thread ran late in enough frames for this kind of device, or its
+    /// memory grew by `MEMORY_MB`.
+    pub fn notable(&self) -> bool {
+        let (least, percent) = if self.emulator {
+            SLOW_UI
+        } else {
+            PHONE_SLOW_UI
+        };
+        self.frames > 0
+            && self.slow_ui >= least
+            && u64::from(self.slow_ui) * 100 >= u64::from(self.frames) * u64::from(percent)
+            || self
+                .memory_growth_mb()
+                .is_some_and(|g| g >= i64::from(MEMORY_MB))
+    }
+
+    /// `31 frames, 9 janky, 6 slow ui, worst 83 ms, memory 112 to 131 MB (+19)`, with `(com.example)` after it when the app is
+    /// named.
+    pub fn line(&self) -> String {
+        let mut parts = Vec::new();
+        if self.frames > 0 {
+            parts.push(format!("{} frames", self.frames));
+            parts.push(format!("{} janky", self.janky));
+            if self.slow_ui > 0 {
+                parts.push(format!("{} slow ui", self.slow_ui));
+            }
+            parts.push(format!("worst {} ms", self.worst_ms));
+        }
+        if let (Some(a), Some(b)) = (self.mem_before_mb, self.mem_after_mb) {
+            let d = i64::from(b) - i64::from(a);
+            parts.push(format!("memory {a} to {b} MB ({d:+})"));
+        }
+        let mut line = parts.join(", ");
+        if self.named {
+            line.push_str(&format!(" ({})", self.app));
+        }
+        line
+    }
+
+    /// The reply's `perf` field: the numbers, whether they are notable, and the line the CLI prints when they are.
+    pub fn to_value(&self) -> Value {
+        let mut v = serde_json::to_value(self).unwrap_or(Value::Null);
+        v["notable"] = json!(self.notable());
+        v["line"] = json!(self.line());
+        v
+    }
+
+    /// The sample in an action's reply, for `assert perf` and the like: `None` when the reply has no `perf`.
+    pub fn from_reply(reply: &Value) -> Option<Sample> {
+        serde_json::from_value(reply.get("perf")?.clone()).ok()
+    }
+}
+
+/// One measured action of a session.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Entry {
+    pub step: usize,
+    pub did: String,
+    pub sample: Sample,
+}
+
+/// What a session measured, in order, and how many of its actions could not be.
+#[derive(Debug, Clone, Default)]
+pub struct Log {
+    pub entries: Vec<Entry>,
+    pub unmeasured: usize,
+    pub steps: usize,
+    pub last_app: Option<String>,
+}
+
+impl Log {
+    pub fn record(&mut self, did: &str, sample: Option<Sample>) {
+        self.steps += 1;
+        match sample {
+            Some(sample) => {
+                self.last_app = Some(sample.app.clone());
+                self.entries.push(Entry {
+                    step: self.steps,
+                    did: did.to_string(),
+                    sample,
+                });
+            }
+            None => self.unmeasured += 1,
+        }
+    }
+
+    pub fn summary(&self) -> Value {
+        let notable: Vec<Value> = self
+            .entries
+            .iter()
+            .filter(|e| e.sample.notable())
+            .map(|e| {
+                let mut v = e.sample.to_value();
+                v["step"] = json!(e.step);
+                v["did"] = json!(e.did);
+                v
+            })
+            .collect();
+        let worst = self
+            .entries
+            .iter()
+            .filter(|e| e.sample.frames > 0)
+            .max_by_key(|e| e.sample.worst_ms);
+        let first = self.entries.iter().find_map(|e| e.sample.mem_before_mb);
+        let last = self
+            .entries
+            .iter()
+            .rev()
+            .find_map(|e| e.sample.mem_after_mb);
+        let mut out = json!({
+            "measured": self.entries.len(),
+            "unmeasured": self.unmeasured,
+            "notable": notable,
+        });
+        if let Some(w) = worst {
+            out["worst_ms"] = json!(w.sample.worst_ms);
+            out["worst_step"] = json!(w.step);
+        }
+        if let (Some(a), Some(b)) = (first, last) {
+            out["mem_first_mb"] = json!(a);
+            out["mem_last_mb"] = json!(b);
+        }
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn read(frames: u32, janky: u32, worst_ms: u32, kb: u64) -> Reading {
+        Reading {
+            frames,
+            janky,
+            worst_ms,
+            memory_kb: Some(kb),
+            ..Reading::default()
+        }
+    }
+
+    fn sample(frames: u32, janky: u32, worst_ms: u32, before_kb: u64, after_kb: u64) -> Sample {
+        Sample::new(
+            "com.example",
+            false,
+            &read(0, 0, 0, before_kb),
+            &read(frames, janky, worst_ms, after_kb),
+        )
+    }
+
+    fn on_emulator(frames: u32, slow_ui: u32, before_kb: u64, after_kb: u64) -> Sample {
+        let after = Reading {
+            slow_ui,
+            emulator: true,
+            ..read(frames, frames, 150, after_kb)
+        };
+        Sample::new("com.example", false, &read(0, 0, 0, before_kb), &after)
+    }
+
+    #[test]
+    fn the_line_is_the_numbers_and_names_the_app_only_when_asked() {
+        let s = sample(31, 9, 83, 114_688, 134_144);
+        assert_eq!(
+            s.line(),
+            "31 frames, 9 janky, worst 83 ms, memory 112 to 131 MB (+19)"
+        );
+        let busy = Sample {
+            slow_ui: 6,
+            ..s.clone()
+        };
+        assert!(
+            busy.line()
+                .starts_with("31 frames, 9 janky, 6 slow ui, worst 83 ms")
+        );
+        let named = Sample { named: true, ..s };
+        assert!(named.line().ends_with("(+19) (com.example)"));
+    }
+
+    #[test]
+    fn an_emulator_is_judged_by_the_apps_own_thread_and_memory_not_by_its_software_renderers_frame_times()
+     {
+        let quiet = |frames, slow| on_emulator(frames, slow, 100_000, 100_000).notable();
+        assert!(
+            !quiet(13, 8),
+            "the smooth tap with the most slow share of 13 frames"
+        );
+        assert!(
+            !quiet(9, 6),
+            "the smooth tap with the most slow share, 66 %"
+        );
+        assert!(!quiet(18, 9), "the smooth tap with the most slow frames");
+        assert!(!quiet(5, 5), "too few frames to say");
+        assert!(quiet(13, 11), "the janky tap with the least share, 84 %");
+        assert!(quiet(9, 9), "the janky tap with the fewest frames");
+        assert!(quiet(19, 19));
+        assert!(on_emulator(10, 1, 100_000, 125_000).notable());
+        assert!(!on_emulator(0, 0, 100_000, 100_000).notable());
+    }
+
+    #[test]
+    fn a_phone_is_judged_by_how_many_frames_the_apps_thread_ran_late_in() {
+        let on_phone = |frames, slow_ui, before_kb, after_kb| {
+            let after = Reading {
+                slow_ui,
+                ..read(frames, slow_ui, 60, after_kb)
+            };
+            Sample::new("com.example", false, &read(0, 0, 0, before_kb), &after).to_value()
+                ["notable"]
+                .clone()
+        };
+        let quiet = |frames, slow| on_phone(frames, slow, 150_000, 150_000);
+        assert_eq!(
+            quiet(54, 11),
+            false,
+            "the smooth tap with the most slow frames"
+        );
+        assert_eq!(quiet(36, 1), false, "the worst tab switch");
+        assert_eq!(quiet(15, 0), false, "a scroll");
+        assert_eq!(
+            quiet(450, 13),
+            false,
+            "a long action with a few late frames"
+        );
+        assert_eq!(
+            quiet(61, 15),
+            true,
+            "the janky tap with the fewest slow frames"
+        );
+        assert_eq!(quiet(66, 21), true);
+        assert_eq!(on_phone(15, 0, 150_000, 175_000), true, "memory");
+    }
+
+    #[test]
+    fn the_log_summarizes_what_was_measured_and_says_how_many_were_not() {
+        let mut log = Log::default();
+        log.record("tap Smooth", Some(on_emulator(12, 2, 100_000, 100_000)));
+        log.record("tap Jank", Some(on_emulator(25, 24, 100_000, 121_000)));
+        log.record("tap Next", None);
+        let v = log.summary();
+        assert_eq!(v["measured"], 2);
+        assert_eq!(v["unmeasured"], 1);
+        assert_eq!(v["notable"][0]["step"], 2);
+        assert_eq!(v["worst_ms"], 150);
+        assert_eq!(v["mem_first_mb"], 98);
+        assert_eq!(v["mem_last_mb"], 118);
+    }
+
+    #[test]
+    fn a_sample_round_trips_through_a_reply() {
+        let s = sample(31, 9, 83, 114_688, 134_144);
+        let reply = json!({"summary": "tapped", "perf": s.to_value()});
+        assert_eq!(Sample::from_reply(&reply), Some(s));
+        assert_eq!(Sample::from_reply(&json!({"summary": "tapped"})), None);
+    }
+}

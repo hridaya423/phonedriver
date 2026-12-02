@@ -48,7 +48,7 @@ function ts() {
     const params = v.positional.map((p) => `${camel(p.name)}${p.optional ? "?" : ""}: ${tsType(p.type)}`);
     if (v.options.length) params.push(`options: ${pascal(v.name)}Options = {}`);
     const pos = v.positional.map((p) => `${JSON.stringify(p.wire ?? p.name)}: ${camel(p.name)}`).join(", ");
-    out.push(`  /** ${v.doc} */`, `  ${v.name}(${params.join(", ")}): Promise<${ret}> {`,
+    out.push(`  /** ${v.doc} */`, `  ${camel(v.name)}(${params.join(", ")}): Promise<${ret}> {`,
       `    return this.run(${JSON.stringify(v.name)}, { ${pos} }, ${v.options.length ? "options" : "{}"}) as Promise<${ret}>;`, `  }`, "");
   }
   out.push(`}`, "");
@@ -85,7 +85,7 @@ function py() {
   out.push("");
   for (const e of errors) {
     const cls = pascal(e.name);
-    const bases = e.name === "assertion_failed" ? "PhonedriverError, AssertionError" : "PhonedriverError";
+    const bases = e.name === "assert_failed" ? "PhonedriverError, AssertionError" : "PhonedriverError";
     out.push(`class ${cls}(${bases}):`, `    """${e.doc}"""`, "", "");
   }
   out.push(`ERROR_CLASSES: Dict[str, type] = {`);

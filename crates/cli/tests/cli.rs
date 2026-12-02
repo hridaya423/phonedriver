@@ -1219,6 +1219,28 @@ async fn a_variable_nobody_gave_is_refused_before_the_first_step_and_every_one_i
     assert!(String::from_utf8_lossy(&bad.stderr).contains("`run` is filled in by phonedriver"));
 }
 
+/// A merge that kept both sides once listed ten entries twice, and they were published.
+#[test]
+fn the_changelog_lists_no_entry_twice() {
+    let text = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../CHANGELOG.md"),
+    )
+    .unwrap();
+    let mut release = "";
+    let mut listed = std::collections::HashSet::new();
+    let twice: Vec<&str> = text
+        .lines()
+        .filter(|line| {
+            if line.starts_with("## ") {
+                release = line;
+                listed.clear();
+            }
+            line.starts_with("- ") && !listed.insert(*line)
+        })
+        .collect();
+    assert!(twice.is_empty(), "{release}: {twice:#?}");
+}
+
 /// A merge's markers once reached CHANGELOG.md and stayed there through later merges.
 #[test]
 fn no_document_holds_a_merge_marker() {

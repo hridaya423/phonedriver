@@ -3,6 +3,9 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+val generation = (project.findProperty("gen") ?: "1").toString()
+val diffNew = providers.gradleProperty("diffNew").isPresent
+
 android {
     namespace = "dev.phonedriver.testbed"
     compileSdk = 37
@@ -12,7 +15,14 @@ android {
         minSdk = 26
         targetSdk = 37
         versionCode = 1
-        versionName = "1"
+        versionName = if (diffNew) "2" else "1"
+        resValue("string", "gen", generation)
+        buildConfigField("boolean", "DIFF_NEW", diffNew.toString())
+    }
+
+    buildFeatures {
+        buildConfig = true
+        resValues = true
     }
 
     compileOptions {
@@ -22,6 +32,7 @@ android {
 }
 
 dependencies {
+    implementation("com.google.zxing:core:3.5.3")
     implementation("androidx.recyclerview:recyclerview:1.4.0")
     implementation("com.google.android.material:material:1.13.0")
     implementation("androidx.fragment:fragment:1.8.9")
