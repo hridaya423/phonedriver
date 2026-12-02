@@ -6339,3 +6339,13 @@ See D477.
 
 **Limits.** `--chaos` refuses on the Simulator with its reason. A physical iPhone is not touched.
 
+## D510. Letters drawn a little heavier in one of two pictures are not a change in what the screen says (2026-12-02)
+
+**Found.** On GitHub's Linux runner the replay action's Android job stopped at step 1 with `its screen is not the one in screens/taps/01.png` in three runs of `main` (46766071529, 46796898182, 46810856859): 30 regions, 2.6% to 2.7% of the screen. The screen was not unsettled: the replay looks again until the screen has stayed the same for 3 s. In each pair every label differs, the same letters drawn a little heavier in one picture (why the renderer or the video encoder does that on the runner is not known). 152 to 153 cells passed the pixel threshold (4), the largest by 22.2 to 22.3 and none by more than 30. Tesseract then read the two pictures differently in one or two of the 30 regions (`b5` as `bS`; in the Ubuntu on win-pc, 4.1.1, also `b0` dropped), and a text change in a changed region stops a replay. Another character put in the place of `b5` in the kept picture changes a cell by 43 to 58.
+
+**Choice.** Text is read in a changed region only when some cell of it changed by more than 30 on average (`HEAVY`). A region below that is a pixel change with no text, which the replay reports and does not stop on, as before. The pixel threshold, and with it the test that a screen has settled, are unchanged. The action also copies the daemon's `traces` into the artifact when a replay stops.
+
+**Rejected.** Treating `5` and `S` as one letter: it fixes one swap and not the same reader dropping `b0` on the same pair. A higher pixel threshold: the settle test uses it, and a screen still moving would pass.
+
+**Limits.** A change of a character in text lighter than about 30 grey levels from its background (a faint hint) is a pixel change with no text and does not stop a replay. The margin is 8 grey levels above the largest cell seen on the runner and 13 below the smallest of the pasted characters.
+

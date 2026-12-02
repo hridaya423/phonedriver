@@ -7339,3 +7339,12 @@ Hosts below are named `winbox` (a Windows PC with Android emulators) and `minibo
 - **Left as found**: the Simulator `pd-v2-workflows` shut down and deleted (the list holds `pd-v3-demo`, `Bench iPhone 17`, `pd-v2-ci` as before), `~/pd-v2/workflows/target`, `.home`, `wf` and the testbed's `build` removed (34 MB of source left), a leftover `xcodebuild test-without-building` for my Simulator stopped by its pid, build lock released; mini `df` 5.5 GB free (4.6 to 5.9 GB while other agents built).
 - workflows merged (D465 to D479, and D532, renumbered from the branch's D531, which hunt-ios's replay retap holds). The merged tree differs from the branch's only by the Linux init test, the plugin SKILL.md sync and the renumbering; the branch ran whole on its final tree (mini 333, 1230, 301, 6; win 327, 1207, 149, 17, 355, 7; clippy clean on both). Node packaging 20 of 20.
 - hunt-ios D531 amended merged as a732e04c: its whole mini run at 8be55102 was green (333+1234, 153, 21, 355, 7, 301, 6, 26, 34); win-pc `replay::` 54 passed, clippy clean.
+
+## 2026-12-02 D510: the replay action's false `--screens` mismatch on Android
+
+- The three failing runs' artifacts (`replay-android-screens`, runs 46766071529, 46796898182, 46810856859): each `screens/taps/01.png` and `01.now.png` pair differs in every label, max cell mean 22.2 to 22.3, no cell above 30.
+- `phonedriver compare 01.png 01.now.png` in the Ubuntu on win-pc (Tesseract 4.1.1), built without and with the change: without, all three pairs report `- "bO"` and `+ "bS"` (text changes, the replay stops); with it, all three report no text change.
+- On the API 37 emulator on win-pc (Windows OCR), 30 replays with `--screens` against one kept screen under four busy loops on the guest, old binary then new: neither stopped on the screen (the mismatch does not reproduce there); each had one other stop, `lane the phone's own screen of this device is already open`. A real one-character change in that screen (`--es mutate onechar` on the Taps tab: `b7` reads `b8`) stops both: `its screen is not the one in d510/screens\01.png`, `+ "b8" at 360,322`.
+- Red first: `a_region_is_read_for_text_only_where_a_cell_changed_heavily` (compare.rs), and the live red is the three CI runs.
+- Not proven: that the next run of the action on GitHub passes; nothing was pushed.
+
