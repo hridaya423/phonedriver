@@ -716,6 +716,9 @@ async fn next_signal(live: &mut Option<Live>) -> Signal {
 
 /// True when the screen the session now holds gives an agent nothing to act on: a hollow tree, and no text read
 /// from its pixels either (a game, a canvas, or a host with no text recognition).
+/// A snapshot of a screen that is off has no picture to fall back on (decision D580).
+const DARK_SCREEN: &str = "hint: the screen is off, so there is nothing to list; any action wakes it first, such as `press home`";
+
 fn nothing_to_act_on(s: &Session) -> bool {
     s.last.as_ref().is_some_and(|last| {
         let outside = last
@@ -1387,6 +1390,11 @@ impl Actor {
             Call::Snapshot(p) => {
                 let mut seen = self.snapshot(s, p).await?;
                 seen.empty = nothing_to_act_on(s);
+                if seen.empty && self.device()?.screen_state().await.is_ok_and(|s| !s.on) {
+                    seen.empty = false;
+                    seen.text.push_str("\n");
+                    seen.text.push_str(DARK_SCREEN);
+                }
                 to_value(seen)
             }
             Call::Screenshot(p) => to_value(self.screenshot(s, p).await?),

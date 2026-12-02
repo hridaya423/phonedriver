@@ -6263,6 +6263,28 @@ async fn a_dark_screen_is_woken_before_the_action_and_the_reply_says_so() {
     assert!(r.get("woke").is_none(), "an awake screen is not woken: {r}");
 }
 
+/// D580: the reply for a dark screen pointed at `screenshot`, which a dark screen cannot give.
+#[tokio::test(start_paused = true)]
+async fn a_snapshot_of_a_dark_screen_says_the_screen_is_off() {
+    let (source, fake) = FakeSource::with(vec![tree(&[])]);
+    fake.set_screen(screen(false, false, false));
+    let (d, _home) = daemon(source);
+    let r = ok(&d, "default", "snapshot", json!({})).await;
+    let text = r["text"].as_str().unwrap();
+    assert!(
+        text.ends_with(
+            "hint: the screen is off, so there is nothing to list; any action wakes it first, such as `press home`"
+        ),
+        "{r}"
+    );
+    assert_ne!(r["empty"], true, "{r}");
+    assert!(
+        fake.calls().is_empty(),
+        "a snapshot wakes nothing: {:?}",
+        fake.calls()
+    );
+}
+
 #[tokio::test(start_paused = true)]
 async fn the_power_state_is_read_once_for_taps_in_quick_succession() {
     let (source, fake) = FakeSource::with(vec![tree(&["One"])]);

@@ -6501,3 +6501,16 @@ Under load (4 busy loops on the guest, `nproc` 4, guest load 9 to 12 at the end 
 The home screen's package comes from the resolver of the HOME intent (`cmd package resolve-activity`), read once per connection beside the app list, and every reply that names an app by it says `the home screen`. The platform's chooser, which answers when several launchers are installed and none is the default, is no home. A launcher changed while connected keeps the old name until the next connection.
 
 **Limits.** A stream that stops after its first picture is the barrier's to find (D142), not this check's. A phone whose screen can be mirrored only after more than 10 s can no longer be connected at all, where before its element list and taps worked without screenshots.
+
+## D580. A phone found with its screen off answers (2026-12-02)
+
+**Question.** A daemon that connected while an Android phone's screen was off failed every call after about 33 s with `device … disconnected`: `snapshot`, and a `tap` that should have woken the screen. Found while D562 was probed; the same code is in v0.1.8.
+
+**Cause (measured, API 37 emulator).** On a UiAutomation connection made after the screen went off, each `getWindows()` waits 5,003 ms in system_server for a window and returns none. The agent asked 11 times for `state` and `power` (its retries for the empty list of a new connection) and up to 40 more in `tree`, so the reply outlasted the host's 30 s. A connection made while the screen was on keeps its two windows after the screen goes off and answers in 11 ms.
+
+**Choice.** While the screen is off, the agent does not ask for windows on a connection that has never been given one, so `state`, `power` and `tree` answer at once, and `tree` returns its first read without waiting out a hollow one (nor pulling down the notification shade to repair it, which a dark screen cannot need). A connection that has seen windows keeps asking: it answers in milliseconds. A snapshot with nothing to list on a dark screen says the screen is off, not to take a `screenshot`, and a screenshot there is refused in the same words.
+
+**Limits.** Right after the wake, on a loaded API 37 emulator, a screenshot failed with `disconnected` in 2 of 6 and 1 of 14 runs of the live test: the software encoder sent only repeats, each stamped 100 ms after the last and 300 to 700 ms apart, so the lag it was measured at grew from 900 to 3,121 ms and the picture's barrier (D142) was not reached in time. The next screenshot works; the test takes it again.
+
+**Evidence** is in `progress.md`.
+

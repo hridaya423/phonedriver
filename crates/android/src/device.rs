@@ -449,17 +449,14 @@ impl Device for AndroidDevice {
                 .await
                 .is_none()
         {
-            let dark = self.screen_state().await.is_ok_and(|s| !s.on);
+            if self.screen_state().await.is_ok_and(|s| !s.on) {
+                return Err(Error::Refused {
+                    detail: "no picture: the screen is off, which draws nothing; any action wakes it first, such as `press home`".into(),
+                });
+            }
             return Err(Error::Timeout {
                 waited_ms: FIRST_FRAME_WAIT.as_millis() as u32,
-                condition: format!(
-                    "the first picture of the screen stream, which has not started{}",
-                    if dark {
-                        ": the screen is off, which draws nothing"
-                    } else {
-                        ""
-                    }
-                ),
+                condition: "the first picture of the screen stream, which has not started".into(),
             });
         }
         if self.video.ended() {
