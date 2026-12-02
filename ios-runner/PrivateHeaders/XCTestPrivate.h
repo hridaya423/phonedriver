@@ -1,8 +1,8 @@
 // Declarations of private XCTest API, trimmed to what PhonedriverRunner calls.
 // Derived from WebDriverAgent's PrivateHeaders/XCTest (BSD-3, see NOTICE):
 // XCSynthesizedEventRecord.h, XCPointerEventPath.h, XCUIDevice.h, XCAXClient_iOS.h,
-// XCUIApplicationProcessTracker-Protocol.h, XCUIApplication.h, and
-// WebDriverAgentLib/Routing/FBXCElementSnapshot.h.
+// XCUIApplicationProcessTracker-Protocol.h, XCUIApplication.h, XCTRunnerDaemonSession.h,
+// XCTMessagingChannel_RunnerToDaemon-Protocol.h and WebDriverAgentLib/Routing/FBXCElementSnapshot.h.
 // Private API drifts between Xcode releases; this matches Xcode 27.0 (27A266a).
 
 #import <XCTest/XCTest.h>
@@ -28,6 +28,16 @@ NS_ASSUME_NONNULL_BEGIN
 @protocol XCUIEventSynthesizing <NSObject>
 - (void)synthesizeEvent:(XCSynthesizedEventRecord *)event
              completion:(void (^)(BOOL success, NSError *_Nullable error))completion;
+@end
+
+@protocol XCTMessagingChannel_RunnerToDaemon <NSObject>
+- (void)_XCT_openDefaultApplicationForURL:(NSURL *)url
+                               completion:(void (^)(BOOL success, NSError *_Nullable error))completion;
+@end
+
+@interface XCTRunnerDaemonSession : NSObject
++ (instancetype)sharedSession;
+@property (readonly) id<XCTMessagingChannel_RunnerToDaemon> daemonProxy;
 @end
 
 @protocol XCUIApplicationProcessTracker <NSObject>
