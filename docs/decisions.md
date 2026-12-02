@@ -5867,3 +5867,13 @@ So the answer is a file and line, not a component name, for every element that h
 ## D404. The packages are named and not published (2026-12-02)
 
 **Choice.** `phonedriver-sdk` on npm and on PyPI (import `phonedriver` in Python), version 0.1.0, AGPL-3.0-only, with the metadata a publish needs (`files`, `exports`, `engines`, `requires-python`, a pytest entry point, `py.typed`). Nothing is published, uploaded or tagged; that is the owner's word.
+
+## D516. A new screen the tree shows is not called undrawn (2026-12-02)
+
+**Decision.** On a Simulator, a tap whose reply is a whole new screen (`new screen`, the full listing) is never turned into `nothing was drawn after the tap` or `the screen had changed before it`, whatever the frames drew. The D246 check of the screen buffer still applies to a reply that is a difference (a line or two added).
+
+**Why.** main's CI replay action, iOS job on a cold macOS runner (run 46777311335): `step 2 of 5 (tap "General") failed: it changed nothing this time; when it was saved it changed the screen`, with the screen after the failure showing the General page, so the tap had landed and Settings had pushed. The replay stops when a step that changed the screen answers `changed: false`, and `changed: false` is what the buffer check answered. The artifact's runner log shows the cold start: `xcodebuild` took 65 s to start the runner (23:23:10 to 23:24:15), the runner listened at 23:24:19, and the replay ended 20 s later; frames that come late or not at all (the Simulator's buffer also never drew the first alert's box, D358) read as `nothing drawn`. It is the same reply as the alert's, and an earlier `tap General` on a fork after `launch Settings` (1 time).
+**Evidence.** Not reproduced on the mini: 40 fresh-daemon replays of `settings.steps` under 10 busy loops with the old code, 0 failed, and 40 `launch Settings` + `tap General` pairs, 0; the CI runner's slowness (a runner that needs 65 s) is not reached by CPU load. So the proof is the test `a_new_screen_the_tree_shows_is_not_called_undrawn` (fails on the old code, passes on the new), the earlier alert test (the first alert after a fresh daemon, 6 of 6 old, 10 of 10 new), and no regression: 20 fresh-daemon replays and 10 fresh-daemon first alerts all `new screen`.
+
+**Limits.** A tap that changes the whole screen without drawing it is now believed; a page that the app replaced in the tree while the display kept the old picture is reported as changed.
+
