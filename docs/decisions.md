@@ -5797,6 +5797,6 @@ So the answer is a file and line, not a component name, for every element that h
 
 **Found.** On an emulator, with a heads-up card up, `tap "Create contact"` answered `new screen` and listed only the card's lines; the form showed 3 s later (once, before D362).
 
-**Not reproduced.** The testbed posts a high-priority notification (`--es notify <text> --ez headsup true`, a channel of importance high; the same call before posted a default one, which does not drop down). Contacts in front, the card down 0.8 s, then `tap "Create contact"`: 16 of 16 replies listed the form (`First name`) after the card's own lines and said `another app is over the screen (System UI)`, which D362 added; none listed the card alone.
+**Not reproduced.** The testbed posts a high-priority notification (`--es notify <text> --ez headsup true`, a channel of importance high; the same call before posted a default one, which does not drop down). Contacts in front, the card down 0.8 s, then `tap "Create contact"`: 10 of 10 replies listed the form (`First name`) after the card's own lines and said `another app is over the screen (System UI)`, which D362 added; none listed the card alone.
 
 **Choice.** No code. The testbed's `headsup` extra is kept so the case can be run again.
