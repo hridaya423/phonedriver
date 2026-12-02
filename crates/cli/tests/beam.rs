@@ -84,7 +84,7 @@ fn safari_after(notices: usize, start: Bar, field: &'static str) -> Arc<FakeDevi
 /// The same, which drops the first `dropped` taps on its bar, as the iOS 27.0 Simulator did with a tap sent right
 /// after the field closed.
 fn safari_that(notices: usize, dropped: usize, start: Bar, field: &'static str) -> Arc<FakeDevice> {
-    let dropped = std::sync::atomic::AtomicUsize::new(dropped);
+    let to_drop = Mutex::new(dropped);
     let mut trees = vec![safari(Bar::Notice, field); notices];
     trees.push(safari(start, field));
     let fake = Arc::new(FakeDevice::new(trees).with_id(SIM));
@@ -93,11 +93,9 @@ fn safari_that(notices: usize, dropped: usize, start: Bar, field: &'static str) 
     fake.on_gesture(move |g: &Gesture| {
         let at = g.fingers[0][0].at;
         let mut bar = bar.lock().unwrap();
-        let lost = *bar != Bar::Focused
-            && dropped
-                .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
-                .is_ok();
-        if lost {
+        let mut left = to_drop.lock().unwrap();
+        if *bar != Bar::Focused && *left > 0 {
+            *left -= 1;
             return None;
         }
         let next = match *bar {
