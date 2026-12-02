@@ -7629,7 +7629,7 @@ Under load (4 busy loops on the guest, `nproc` 4, guest load 9 to 12 at the end 
 
 **Evidence.** Red then green in `daemon::dropped` and `adb_source`; live resets during replays. Both in `progress.md`.
 
-**Limits.** A drop during a tap, typed text or another action that is not repeated still fails the step, and the replay with it. A device shut down on purpose costs the next command for it, or the next unnamed command when it was the only one, 10 s once. A recording that was running ends with the connection. The cause of the drop on GitHub's runner is still unknown; the next failure keeps what is needed to read it.
+**Limits.** A drop during a tap, typed text or another action that is not repeated still fails the step, and the replay with it. A device shut down on purpose costs the next command for it, or the next unnamed command when it was the only one, 10 s once. A recording that was running ends with the connection. A step recovered this way takes its screenshot some seconds later, so `replay --screens` can report a difference for something that passes on its own, as Android's "pasted from your clipboard" bubble did in 5 live runs. The cause of the drop on GitHub's runner is still unknown; the next failure keeps what is needed to read it.
 
 ## D698. A batch that ends on a step that only reads says nothing of settling (2026-12-02)
 
