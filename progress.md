@@ -7508,3 +7508,6 @@ Emulator notes: emulator-5558 left adb during a fuzz sitting (the saved log hold
 - **The V4 variant that once passed**: under load the setup tap on the switch did not land (`another app took the screen (System UI)`, `assert value` reads `off`); with the switch on, `pixels` fails naming `368,103 (40x24)` in 2 of 2.
 - `assert perf` and `assert storage` now name `phonedriver perf` and `phonedriver storage <app>`, which merged after `assert` was written; message and test changed together, no separate red run.
 - Restarted while mine: emulator-5566 (compositor, System UI and the allocator at 92 to 96 % each; log C:/pd-v2/emu-crash/emulator-5566-20261202-070904.logcat) and emulator-5570 (adb shell stopped answering; its saved log is empty).
+
+- **bisect and a crash**: a build whose app crashed during the replay passed (`bisect_takes_a_build_that_crashes_on_the_way_for_one_that_fails`: `tried 2 builds: old.apk passes, new.apk passes`, red on the Mac mini, then green); `bisect` now stops at a crash as `dev` does.
+- **Whole run on 900a3d6d** (v0.2.0 0d0a3801 merged), win-pc: 353, 1286, 169, 17, 394, 7, 29, 33 passed, 0 failed; `cargo clippy --locked --workspace --all-targets -- -D warnings` finished clean. The Mac mini's whole run was on 63386dbd (`--test all` 1275 passed, 0 failed, 80 ignored); not repeated after the later merges.
