@@ -8036,3 +8036,8 @@ On emulator-5570 `android.hardware.bluetooth-service.default` held 90 % of a CPU
 
 - **Red, then green.** win-pc, against the old `commands.rs`: `check Total: ok 1 step · not settled after 0ms` and the unit test on the header failed; after, both pass (`ok 1 step`, `ok 1 step · new screen`, and `not settled after 3000ms` still said).
 
+## 2026-12-02: `ci2`, the SDK tests that never exited on Windows (D699)
+
+- **Red, then green.** New in both SDKs: a start slower than the call limit still connects; a connect that fails leaves no server running. Both failed before in both. On this Mac the old TypeScript run was still alive after 90 s with a `fake-phonedriver.mjs mcp` process left.
+- **win-pc.** With the old `transport.ts` and the new tests: the two tests failed and `npm test` was still running when `timeout` ended it at 90 s. With the fix: `npm test` 10 of 10 exit 0, 58 of 58, 7.8 to 8.3 s each, and no `fake-phonedriver` or `dist-test` process after any run, mine or anyone's.
+

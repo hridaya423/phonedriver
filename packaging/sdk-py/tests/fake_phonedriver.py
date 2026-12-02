@@ -2,6 +2,7 @@ import base64
 import json
 import os
 import sys
+import time
 from pathlib import Path
 
 ERRORS = json.loads((Path(__file__).parent / ".." / ".." / "sdk" / "errors.json").read_text(encoding="utf-8"))["errors"]
@@ -63,6 +64,11 @@ def main():
             with open(LOG, "a", encoding="utf-8") as f:
                 f.write(line)
         if m.get("method") == "initialize":
+            time.sleep(int(os.environ.get("FAKE_START_MS", "0")) / 1000)
+            if os.environ.get("FAKE_INIT_ERROR"):
+                sys.stdout.write(json.dumps({"jsonrpc": "2.0", "id": m["id"], "error": {"code": -32603, "message": "not today"}}) + "\n")
+                sys.stdout.flush()
+                time.sleep(60)
             result = {"protocolVersion": "2025-06-18", "capabilities": {"tools": {}}, "serverInfo": {"name": "fake", "version": "0"}}
         elif m.get("method") == "tools/call":
             if m["params"]["name"] == "die":

@@ -7599,3 +7599,15 @@ Under load (4 busy loops on the guest, `nproc` 4, guest load 9 to 12 at the end 
 
 **Limits.** A batch of a tap and then an assert no longer says in its header whether the tap's screen settled, as before it did not: it said `not settled after 0ms`.
 
+## D699. An SDK's start is not a call, and a start that fails ends its server (2026-12-02, amends D397)
+
+**Found.** On win-pc `npm test` in `packaging/sdk-ts` never exited and `fake-phonedriver.mjs mcp` processes stayed, one for three hours, holding a whole run. A test connects with a 200 ms call limit, which also timed `initialize`; a slow start failed `connect`, which left the child running, and in Node its pipes keep the process alive. The Python SDK did the same, where only the child was left.
+
+**Choice.** `initialize` is waited for 30 s, or the call limit when that is longer. A `connect` that fails closes its server (standard input closed, killed after 5 s) before it throws. Both SDKs.
+
+**Rejected.** A start limit as an option of its own: no one has needed a shorter one. Raising only the test's call limit: any caller with a short limit would still leak a server.
+
+**Evidence.** Red then green in both SDKs' tests; the win-pc runs are in `progress.md`.
+
+**Limits.** A `connect` against a server that never answers now takes 30 s to fail, not the call limit when that is shorter. The two processes that were found had been left by earlier runs, so that this path left them is inferred from the reproduction.
+
