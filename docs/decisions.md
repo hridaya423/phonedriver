@@ -6921,7 +6921,7 @@ See D477.
 
 **Rejected.** Writing it false once and leaving it (the doubled rows). Not starting the runner for the banner check: the translator's tree does not hold SpringBoard's banner (D156), and typing starts the runner anyway. Remembering a list the translator stopped giving: that would print a tree the device did not report.
 
-**Limits.** iOS 26.5 Simulator only; an iPhone or iPad is read through the runner and its preferences are not written. A runner left running by a daemon that died left the value true; D573 writes it at connect.
+**Limits.** iOS 26.5 Simulator only; an iPhone or iPad is read through the runner and its preferences are not written. A runner left running by a daemon that died left the value true; since D574 every read sets what it needs.
 
 
 ## D571. A diff says when a list's row count changed (2026-12-02)
@@ -6956,7 +6956,35 @@ See D477.
 
 **Rejected.** Writing it before every simio read: each write is a `simctl spawn`, 0.22 s on every read. Writing it when a daemon stops: a killed daemon runs no stop, which is the case at hand.
 
-**Limits.** iOS 26.5 Simulator only. Something else that attaches XCTest while a daemon holds the Simulator (a person's own UI tests, or a second daemon with another `PHONEDRIVER_HOME`) still sets the value true until this daemon next starts a runner or connects again.
+**Limits.** iOS 26.5 Simulator only. Something else that attaches XCTest while a daemon holds the Simulator (a person's own UI tests, or a second daemon with another `PHONEDRIVER_HOME`) still sets the value true until this daemon next starts a runner or connects again. D574 replaces this write and D570's with a check before every read.
+
+## D574. Every read of a Simulator's tree first sets `AutomationEnabled` as it needs it (2026-12-02)
+
+**Observed** (iPhone 17 Simulator, iOS 26.5, two daemons with two `PHONEDRIVER_HOME`s). The first read the testbed's list with simio; the second started its runner, and XCTest wrote the value true: the first daemon's next read listed 14 rows as `text` under new refs, and so did the one 5 s later. The other way round, a daemon reading Settings' General page through its runner listed `About` twice after the other had connected and written false (D573).
+
+**Choice.** Before a read by simio the value is made false, before one by the runner true. The daemon reads the Simulator's `com.apple.Accessibility.plist` on this Mac (in the default device set or its own fork set) and runs `simctl spawn … defaults write` only when the value there is not the one needed, or the file cannot be read. This replaces the writes at connect, after a runner's start and at a hand-over, so who changed the value no longer matters.
+
+**Cost.** One file read before each tree read of a Simulator. The 0.22 s write is paid only after something changed the value. Two daemons that take turns on one Simulator, one on each side, pay it at each turn.
+
+**Evidence.** The file showed each of 6 `defaults write`s by the time `simctl` returned (217 to 239 ms), and showed XCTest's own write as a runner attached. `e2e_ios::another_daemon_s_runner_does_not_change_how_this_one_lists_rows` and `another_daemon_s_reads_do_not_double_the_rows_this_one_s_runner_lists` both failed before (rows as `text`; `About` 2 times) and passed after, with the killed-daemon test (D573) and the rest of `e2e_ios`, 12 of 12. Unit: `device::tests::automation_is_read_from_the_preferences_file_and_is_unknown_without_one`.
+
+**Rejected.** `defaults read` or a write before every read: a `simctl spawn` on each. Watching the file: a read is the only moment the value matters. Refusing a second daemon on a Simulator: someone's own UI tests set the value too.
+
+**Limits.** iOS 26.5 Simulator only. A change that lands between the check and the end of that read is seen by the next read. Only the preference is put right: two XCTest runners on one Simulator can end each other, which this does not address. A person's own UI test run was not tried; the second daemon's runner attaches XCTest the same way.
+
+## D575. A runner given at the start is replaced for the same Simulator and home (2026-12-02)
+
+**Observed** (iPhone 17 Simulator, iOS 26.5). A Simulator started with its runner (`PHONEDRIVER_SIM_RUNNER=1`, or simio unavailable) kept the runner without the Simulator's id or `PHONEDRIVER_HOME`. When that runner stopped, the read that found it gone (the D270 retry) started a new one for an empty id in a folder `runner/` under the daemon's working directory. The reply was `the runner built but no .xctestrun file is in runner/<hash>/dd/Build/Products`, and the 52 MB folder stayed. It was first seen with two daemons on one Simulator, one runner ending the other. The retry came after 0.1.8, so no release has this.
+
+**Choice.** The runner given at the start is kept with the same id and home as one started later.
+
+**Cost.** None on the paths that worked. A read after the runner stopped now waits for a new runner, as a Simulator that started without one already did.
+
+**Evidence.** `e2e_ios::a_runner_started_with_the_device_is_started_again_after_it_stops` failed with the reply above and left `crates/cli/runner/` (52 MB), and passes now. `lost_runner::a_runner_given_at_the_start_is_replaced_for_the_same_device_and_home` covers it without a Simulator.
+
+**Rejected.** Never replacing a runner given at the start: the D270 failure would stay for these Simulators.
+
+**Limits.** iOS 26.5 Simulator only. A physical device's reads are not retried, so its path is unchanged.
 
 ## D561. A newer video connection takes its lane too (2026-12-02)
 
