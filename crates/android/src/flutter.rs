@@ -60,7 +60,7 @@ fn unreachable(app: &str) -> Error {
 }
 
 /// Where the app in front's own code made what it shows now.
-pub async fn sight(adb: &Adb, serial: &str, app: &AppId, density: f32) -> Result<Sight> {
+pub async fn sight(adb: &Adb, serial: &str, app: &AppId) -> Result<Sight> {
     package_name(app)?;
     let name = &app.0;
     let log = adb
@@ -78,7 +78,7 @@ pub async fn sight(adb: &Adb, serial: &str, app: &AppId, density: f32) -> Result
         let known = log.contains("/libreactnative.so");
         return match crate::react_native::sight(adb, serial, app, known).await? {
             Some(sight) => Ok(sight),
-            None => crate::native::sight(adb, serial, app, density).await,
+            None => crate::native::sight(adb, serial, app).await,
         };
     };
     let mut s = adb

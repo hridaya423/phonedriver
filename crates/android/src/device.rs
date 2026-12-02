@@ -722,7 +722,7 @@ impl Device for AndroidDevice {
     }
 
     async fn sight(&self, app: &AppId) -> Result<phonedriver_core::sight::Sight> {
-        crate::flutter::sight(&self.adb, &self.serial, app, self.density).await
+        crate::flutter::sight(&self.adb, &self.serial, app).await
     }
 
     async fn logs(&self, req: &LogRequest) -> Result<LogReply> {

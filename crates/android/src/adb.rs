@@ -458,11 +458,6 @@ impl Adb {
         Ok(parse_reverse(&String::from_utf8_lossy(&list)))
     }
 
-    /// A duplex stream to the debugger of the debuggable app with process `pid`: no port opens on this machine.
-    pub async fn open_jdwp(&self, serial: &str, pid: u32) -> Result<TcpStream> {
-        self.transport_stream(serial, &format!("jdwp:{pid}")).await
-    }
-
     /// A duplex stream to the abstract socket `name` on the device.
     pub async fn open_abstract(&self, serial: &str, name: &str) -> Result<TcpStream> {
         self.transport_stream(serial, &format!("localabstract:{name}"))

@@ -2174,6 +2174,34 @@ async fn what_why_writes_names_no_device_id_and_no_folder_of_this_computer() {
     );
 }
 
+/// Decision D502: the screen a bug report holds is a snapshot, whose first line names the device by its id.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_bug_writes_names_no_device_id() {
+    const ID: &str = "android:SERIALq7w3x9";
+    let fake = Arc::new(FakeDevice::new(vec![field("")]).with_id(ID));
+    fake.install(&[("com.example", "Example")]);
+    let (home, socket) = served_from(Arc::new(Itself(fake.clone()))).await;
+    for args in [
+        &["launch", "com.example", "--restart"][..],
+        &["tap", "Field"],
+    ] {
+        let (ok, shown) = run(&home, &socket, args).await;
+        assert!(ok, "{args:?}: {shown}");
+    }
+    let (ok, md) = run(&home, &socket, &["bug", "--md"]).await;
+    assert!(ok, "{md}");
+    assert!(md.contains("## The screen now"), "{md}");
+    assert!(!md.contains("SERIALq7w3x9"), "{md}");
+    let away = tempfile::tempdir().unwrap();
+    let out = away.path().join("report");
+    let (ok, shown) = run(&home, &socket, &["bug", "-o", out.to_str().unwrap()]).await;
+    assert!(ok, "{shown}");
+    for name in ["README.md", "steps.steps"] {
+        let kept = std::fs::read_to_string(out.join(name)).unwrap();
+        assert!(!kept.contains("SERIALq7w3x9"), "{name}:\n{kept}");
+    }
+}
+
 /// Decision D259: a `#word` that is no element's id and no text on screen is answered at once with both readings,
 /// with nothing scrolled: an id a scroll could bring on screen is a list row's, which its rows share.
 #[tokio::test(flavor = "multi_thread")]

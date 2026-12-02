@@ -411,32 +411,6 @@ fn layout_sight() -> Sight {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_read_that_held_the_apps_main_thread_is_not_repeated_for_a_screen_that_has_not_changed() {
-    let (d, fake, _home) = setup("com.example.shop", None);
-    let mut sight = layout_sight();
-    sight.note = Some("Compose's read held the app's main thread 540 ms".into());
-    fake.show_sight(FakeSight::Answer(sight));
-    for _ in 0..3 {
-        let r = ok(&d, "snapshot", json!({"source": true})).await;
-        assert!(
-            r["text"]
-                .as_str()
-                .unwrap()
-                .contains("held the app's main thread 540 ms"),
-            "{r}"
-        );
-    }
-    assert_eq!(
-        sights(&fake),
-        1,
-        "read once for three snapshots of one screen"
-    );
-    tokio::time::advance(Duration::from_secs(31)).await;
-    ok(&d, "snapshot", json!({"source": true})).await;
-    assert_eq!(sights(&fake), 2, "read again after the kept read is old");
-}
-
-#[tokio::test(start_paused = true)]
 async fn an_android_layout_view_is_placed_at_its_line_and_a_library_layout_is_left_out_of_a_project()
  {
     let (d, fake, _home) = setup("com.example.shop", None);

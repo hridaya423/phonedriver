@@ -53,9 +53,8 @@ pub struct Made {
     pub identifier: Option<String>,
     /// Where the view that shows the text is on screen, when the build can measure it.
     pub bounds: Option<Rect>,
-    /// This entry is the element's own view or node (an Android layout's view, a Compose semantics node), so an id,
-    /// a label or a place on screen names it directly. A Flutter widget entry is part of a tree and is found through
-    /// its parents.
+    /// This entry is the element's own view (one an Android layout declares), so its id or its label names it
+    /// directly. A Flutter widget entry is part of a tree and is found through its parents.
     pub exact: bool,
     /// The few attributes of a layout element that an accessibility fix reads, as the layout wrote them:
     /// `layout_width` `24dp`, `contentDescription` `Share`.
@@ -83,15 +82,7 @@ pub enum Unplaced {
     Places(usize),
 }
 
-/// What a read says on the closing line when it held the app's main thread longer than is comfortable.
-pub const HELD_NOTE: &str = "held the app's main thread";
-
 impl Sight {
-    /// Whether the read held the app's main thread long: it is kept while the screen stays as it is.
-    pub fn slow(&self) -> bool {
-        self.note.as_deref().is_some_and(|n| n.contains(HELD_NOTE))
-    }
-
     fn below(&self, top: usize) -> impl Iterator<Item = usize> + '_ {
         (top + 1..self.made.len()).take_while(move |&i| self.descends(i, top))
     }
@@ -152,36 +143,34 @@ impl Sight {
         }
     }
 
-    /// The entry for `e` among the entries that are views or nodes themselves: by its id; else the one that is where
-    /// it is on screen; else by its text. Several entries at one place are that place; several places are none.
+    /// The entry for `e` among the entries that are views themselves: by its id, else by its text when the element
+    /// or the view has no id; an id declared more than once is told apart by the text. Several entries at one line
+    /// are that line; several lines are none.
     pub(crate) fn locate_exact(&self, e: &Element) -> Result<usize, Unplaced> {
         let label = e.label.as_deref().map(str::trim).filter(|l| !l.is_empty());
-        let here = |m: &Made| m.bounds.as_ref().is_some_and(|b| near(b, &e.bounds));
         let id = e.id.as_deref().map(short_id).filter(|id| !id.is_empty());
         let labelled = |m: &Made| label.is_some() && m.text.as_deref().map(str::trim) == label;
         let said = |m: &Made| labelled(m) && (id.is_none() || m.identifier.is_none());
-        let all: Vec<usize> = (0..self.made.len())
-            .filter(|&i| self.made[i].exact)
-            .collect();
-        let keep = |v: &[usize], f: &dyn Fn(&Made) -> bool| -> Vec<usize> {
-            v.iter().copied().filter(|&i| f(&self.made[i])).collect()
+        let keep = |f: &dyn Fn(&Made) -> bool| -> Vec<usize> {
+            (0..self.made.len())
+                .filter(|&i| self.made[i].exact && f(&self.made[i]))
+                .collect()
         };
         let mut found = match id {
-            Some(id) => keep(&all, &|m| m.identifier.as_deref() == Some(id)),
+            Some(id) => keep(&|m| m.identifier.as_deref() == Some(id)),
             None => Vec::new(),
         };
         if found.is_empty() {
-            found = keep(&all, &here);
-        }
-        if found.is_empty() {
-            found = keep(&all, &said);
+            found = keep(&said);
         }
         if self.places(&found) > 1 {
-            for narrow in [keep(&found, &here), keep(&found, &labelled)] {
-                if !narrow.is_empty() {
-                    found = narrow;
-                    break;
-                }
+            let narrow: Vec<usize> = found
+                .iter()
+                .copied()
+                .filter(|&i| labelled(&self.made[i]))
+                .collect();
+            if !narrow.is_empty() {
+                found = narrow;
             }
         }
         match self.places(&found) {
@@ -220,9 +209,6 @@ impl Sight {
     pub fn spot(&self, e: &Element, folder: Option<&Path>) -> Result<Spot, Unplaced> {
         let (made, text) = self.locate(e)?;
         let m = &self.made[made];
-        if m.file.is_empty() {
-            return Err(Unplaced::NotMade);
-        }
         let label_line = text
             .map(|t| &self.made[t])
             .filter(|t| t.file == m.file && t.line != m.line)
@@ -236,9 +222,10 @@ impl Sight {
         })
     }
 
-    /// For an Android app, whose files are named by their place in the package (`res/layout/shop.xml`) or by their
-    /// name (`Cart.kt`): each file found once under `folder` gets its path from there, a file found nowhere under it
-    /// is the library's and not the app's, so its entries go, and a file found twice keeps its name. A folder that
+    /// For an Android app, whose layout files are named by their place in the package (`res/layout/shop.xml`):
+    /// each file found once under `folder` gets its path from there and its line moves to where the tag begins, a
+    /// file found nowhere under it is a library's and not the app's, so its entries go, and a file found twice keeps
+    /// its name. A folder that
     /// holds none of the files is not the project, and nothing changes.
     pub fn placed(mut self, folder: Option<&Path>) -> Sight {
         let Some(folder) = folder.filter(|_| self.root.is_empty()) else {
@@ -247,7 +234,7 @@ impl Sight {
         let mut wanted: Vec<String> = self
             .made
             .iter()
-            .filter(|m| m.exact && !m.file.is_empty())
+            .filter(|m| m.exact)
             .map(|m| m.file.clone())
             .collect();
         wanted.sort_unstable();
@@ -256,25 +243,12 @@ impl Sight {
         if found.values().all(Vec::is_empty) {
             return self;
         }
-        self.made.retain(|m| {
-            !m.exact || m.file.is_empty() || found.get(&m.file).is_some_and(|f| !f.is_empty())
-        });
-        for m in &mut self.made {
-            if m.exact
-                && m.file.ends_with(".kt")
-                && !m.widget.is_empty()
-                && let Some([one]) = found.get(&m.file).map(Vec::as_slice)
-                && !calls_there(&folder.join(one), m.line, &m.widget)
-            {
-                m.file.clear();
-                m.line = 0;
-            }
-        }
+        self.made
+            .retain(|m| !m.exact || found.get(&m.file).is_some_and(|f| !f.is_empty()));
         for m in &mut self.made {
             if let Some([one]) = found.get(&m.file).map(Vec::as_slice) {
                 m.file = one.clone();
                 if m.exact
-                    && one.ends_with(".xml")
                     && let Ok(src) = std::fs::read_to_string(folder.join(one))
                 {
                     m.line = tag_start(&src, m.line);
@@ -353,16 +327,6 @@ fn under(folder: &Path, wanted: &[String]) -> std::collections::HashMap<String, 
         }
     }
     found
-}
-
-/// Whether the line of a Kotlin file names the call: a line the compiler's numbers put elsewhere (a file edited since
-/// the build) is not shown.
-fn calls_there(file: &Path, line: u32, name: &str) -> bool {
-    std::fs::read_to_string(file).is_ok_and(|src| {
-        src.lines()
-            .nth((line as usize).wrapping_sub(1))
-            .is_some_and(|l| l.contains(name))
-    })
 }
 
 /// The compiled XML keeps the line a start tag ends on; the tag begins on the nearest line above that opens one.
@@ -581,63 +545,6 @@ mod tests {
     }
 
     #[test]
-    fn a_compose_node_with_no_line_still_claims_its_place_so_a_layout_view_with_the_same_text_is_not_taken_for_it()
-     {
-        let r = screen();
-        let e = element(&r, Some("Elevated"), None);
-        let layout = Made {
-            file: "res/layout/shop.xml".into(),
-            line: 12,
-            text: Some("Elevated".into()),
-            exact: true,
-            ..Made::default()
-        };
-        let mut s = Sight {
-            framework: "Android layouts and Compose".into(),
-            root: String::new(),
-            made: vec![layout],
-            note: None,
-        };
-        assert_eq!(s.spot(e, None).unwrap().line, 12);
-        s.made.push(Made {
-            bounds: Some(e.bounds),
-            exact: true,
-            ..Made::default()
-        });
-        assert_eq!(s.spot(e, None), Err(Unplaced::NotMade));
-        let kept = s.placed(Some(&std::env::temp_dir()));
-        assert_eq!(kept.made.len(), 2);
-    }
-
-    #[test]
-    fn a_kotlin_line_that_does_not_name_the_call_is_not_shown() {
-        let dir = std::env::temp_dir().join(format!("pd-sight-kt-{}", std::process::id()));
-        std::fs::create_dir_all(dir.join("app")).unwrap();
-        std::fs::write(
-            dir.join("app/Screen.kt"),
-            "fun a() {\n    Button(onClick = {}) {\n        Text(\"x\")\n    }\n}\n",
-        )
-        .unwrap();
-        let call = |widget: &str, line: u32| Made {
-            widget: widget.into(),
-            file: "Screen.kt".into(),
-            line,
-            exact: true,
-            ..Made::default()
-        };
-        let s = Sight {
-            framework: "Compose".into(),
-            root: String::new(),
-            made: vec![call("Button", 2), call("Text", 2), call("Text", 3)],
-            note: None,
-        }
-        .placed(Some(&dir));
-        let shown: Vec<(&str, u32)> = s.made.iter().map(|m| (m.file.as_str(), m.line)).collect();
-        assert_eq!(shown, [("app/Screen.kt", 2), ("", 0), ("app/Screen.kt", 3)]);
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    #[test]
     fn a_label_made_at_two_places_is_placed_by_the_view_that_is_where_the_element_is() {
         let r = screen();
         let mut s = taps();
@@ -828,25 +735,5 @@ mod tests {
             Some("Elevated"),
         )]);
         assert_eq!(s.spot(e, None).unwrap().line, 4);
-    }
-
-    #[test]
-    fn a_composable_is_placed_by_where_it_is_on_screen_with_no_column() {
-        let r = screen();
-        let e = element(&r, Some("Elevated"), None);
-        let at = |line, dx: f32| Made {
-            bounds: Some(Rect {
-                x: e.bounds.x + dx,
-                ..e.bounds
-            }),
-            ..view("Button", "ComposeScreen.kt", line, None, None)
-        };
-        let s = native(vec![at(40, 90.0), at(52, 0.5)]);
-        assert_eq!(
-            s.spot(e, None).unwrap().line(),
-            "ComposeScreen.kt:52  Button"
-        );
-        let s = native(vec![at(40, 0.0), at(52, 0.5)]);
-        assert_eq!(s.spot(e, None), Err(Unplaced::Places(2)));
     }
 }

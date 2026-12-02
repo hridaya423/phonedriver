@@ -5888,35 +5888,63 @@ If the screen after the tap shows the control in the other state, the reply poll
 
 ## D495. An Android view is placed at the line its layout declares it, read from the APK's compiled XML, with nothing run on the device (2026-12-02)
 
-**Question.** D335 left Android Views with no line because Android keeps none where a view was made. A layout file does say where the view is declared. How does phonedriver read that for an app it has no source for, and when is the answer one it can stand behind?
+**Question.** D335 left Android Views with no line because Android keeps none where a view was made. A layout file does say where the view is declared. How does phonedriver read that, and when is the answer one it can stand behind?
 
-**Seen.** aapt2 keeps each element's source line in the binary XML of `res/layout*/*.xml` (it is the number in "Binary XML file line #7"), and `resources.arsc` names the `id` resources and holds the `string` values those files point at. A 2.5 KB APK made with aapt2 from build-tools 37.0.0 (`crates/android/tests/fixtures/views`) gave `title` at line 7 and `pay` at 13 and 6 in two layouts, exactly the lines the source has.
+**Seen.** aapt2 keeps each element's source line in the binary XML of `res/layout*/*.xml` (the number in "Binary XML file line #7"), and `resources.arsc` names the `id` resources and holds the `string` values those files point at. A 2.5 KB APK made with aapt2 from build-tools 37.0.0 (`crates/android/tests/fixtures/views`) gave `title` at line 7 and `pay` at 13 and 6 in two layouts, the lines the source has.
 
-**Choice.** `Device::sight` for an app that is not a Flutter or React Native build reads the app's `base.apk` over adb's sync service (`pm path`, then a pull; kept by its size and time until it changes), parses its layouts and resource table on the host (`layouts.rs`), and places an element by its `android:id` (the id `where` shows) or, with no id of its own, by its text. Each entry is exact: it names an element directly, so `Sight::locate_exact` takes the id first, then where it is on screen, then its text, and an id declared at two places is told apart by the label, else the answer is `made in 2 places`. A label never places an element whose own id is another view's. Nothing runs on the device but `pm path` and `stat`, and no debug build is needed. A view the code makes (`new Button(context)`) has no layout line and gets none.
+**Choice.** `Device::sight` for an app that is not a Flutter or React Native build reads the app's `base.apk` over adb's sync service (`pm path`, then a pull, kept by size and time until it changes), parses its layouts and resource table on the host (`layouts.rs`), and places an element by its `android:id` (the id `where` shows) or, when the element or the view has no id, by its text. An id declared at two lines is told apart by the text; else the answer is `made in 2 places`. A label never places an element whose own id is another view's. Nothing runs on the device but `pm path` and `stat`, and no debug build is needed. Layouts named `abc_`, `design_`, `m3_`, `mtrl_`, `material_`, `notification_`, `select_dialog_`, `support_`, `browser_actions_`, `ime_`, `preference_` or `androidx_` are a support library's and are left out.
 
-**Library layouts.** An app's APK holds the support libraries' layouts in the same id table, and a view of the app called `title` would be one of several. Layouts named `abc_`, `design_`, `m3_`, `mtrl_`, `material_`, `notification_`, `select_dialog_`, `support_`, `browser_actions_`, `ime_`, `preference_` or `androidx_` are left out. With the project folder (the command's folder), a layout found nowhere under it is left out too, as is a Kotlin file (`Sight::placed`); a folder that holds none of the files is not the project and changes nothing.
+**Limits.** An app that builds its views in code has no layout line for them. A layout in a split APK is not read. A system app's layouts are not read.
 
-**Limits.** An app that builds all its views in code gives no Views line. The line is that of the tag, not the attribute. A layout that is `include`d is placed at the `<include>`'s own id or its root's, by what the layout declares. A layout in a split APK (a density or language split) is not read.
+## D496. A closing line says what a read left out (2026-12-02)
 
-## D496. A closing line says what a read could not do (2026-12-02)
+**Choice.** `Sight` has a `note` that the closing line of `snapshot --source` ends with, and `where` repeats it when it finds nothing. A person then knows a part of the screen was never looked at, where an ordinary snapshot would have shown no sign of it.
 
-**Choice.** `Sight` has a `note` that the closing line ends with (`source: Android layouts, 5 of 20 elements; Compose not read: <why>`), and `where` repeats it when it finds nothing. A Compose app whose Compose cannot be read keeps its layout lines and says why, where it would have given an ordinary snapshot with no sign that a part of the screen was never looked at.
+## D497. Compose's source lines are not built: the route that was tried can leave the app refusing every debugger, and did not place a node at its own line (2026-12-02)
 
-## D497. Compose's source lines are read through the app's own debugger, with a class loaded into the app that only reads (2026-12-02)
+**Question.** A debug build's Compose composition holds each call's file and line. What does phonedriver ship for it?
 
-**Question.** A debug build's Compose composition holds each call's file and line (the compiler writes `sourceInformation` strings like `C37@1577L13,…:ComposeScreen.kt#puuhs2` into the app's code, and the slot table keeps them), but only code inside the app's process can read it. Android Studio's Layout Inspector does it with a JVMTI agent that `cmd activity attach-agent` loads. What is reachable from the shell user, and what does phonedriver ship?
+**Tried.**
+- The runtime keeps the compiler's `sourceInformation` strings in the slot table only when tooling asks: `getSourceInfo()` was `null` on 498 of 498 groups of the testbed (Compose 1.9, BOM 2025.10). Asking recomposes the user's app, which a read must not do.
+- Android Studio's route is a JVMTI agent loaded with `cmd activity attach-agent`: a native library per ABI that the repository would have to build with the NDK and commit. Not built.
+- Built and run on the API 37 emulator: the group keys read from the running composition over JDWP (`adb jdwp:<pid>`, one breakpoint that stops only the main thread, a reader class loaded into the app), joined on the host to the strings the compiler wrote beside each key in the app's dex.
 
-**Choice.** The agent route is not taken: a native `.so` per ABI is a binary the repository would have to build with the NDK and commit, and its build would break the rule that the agent jar needs only `d8`. A debuggable app serves JDWP to the shell through adb's `jdwp:<pid>` service, which phonedriver opens like any other adb service (no port on this machine). Over it (`jdwp.rs`, the dozen commands of the protocol this needs): look up the app's `AndroidComposeView`; set one breakpoint at the start of `ActivityThread.handleDumpActivity` with the policy "suspend the event thread only"; make the main thread reach it with `dumpsys activity top` (read-only); at the stop, make a byte array of the agent jar's dex, load it with `InMemoryDexClassLoader` over the app's own class loader, and call `ComposeSight.read(view, hashes)` once for each Compose view; clear the breakpoint and resume the thread. `ComposeSight` (in the agent jar, plain Java) reaches Compose by reflection, because the app brings its own copy: the view's `wrapped_composition_tag`, the `Recomposer`'s `knownCompositions` (every composition of the app, a lazy list's rows included), each slot table's groups, and the `SemanticsOwner`'s merged tree. It sets nothing and calls nothing with an effect. It answers one JSON string: for each semantics node its bounds on screen, its `testTag` and the app's own call that made it.
+**Measured.**
+- The app's main thread was held for a median of 338, 418, 426, 475 and 549 ms in five series of 20 reads, 1,043 ms at the longest.
+- Reads stopped answering. After the debugger was made to detach with `VirtualMachine.Dispose` and each read was given 8 s, two series of back-to-back reads on a freshly started app each ran 40 good reads and failed in the third series of 20, one while waiting for the returned string. From then on the app answered no debugger's handshake, so no other debugger could have attached, until it was restarted. The cause was not found.
+- Every node of the testbed's Compose screen was placed at the line of the `Column(` around it, not at its own call.
 
-**A node's line.** The group that holds a node is traced up through its parents; each group's location is the call-site entry of its parent's source information that matches its position among the parent's calls (the rule of `ui-tooling-data`'s `asTree`, `<line0>@<offset>L<length>` with the line one more than the number written). The first location, nearest the node, whose file is the app's own is the answer: the call of the library composable in the app's code (`Button(` on line 46), not a line inside Material.
+**Choice.** phonedriver does not attach a debugger. Compose nodes get no line. An app whose code names `AndroidComposeView` keeps the lines of the layout views that have an id, leaves out those it could only match by text (a Compose node with the same text would be given a layout's line: the testbed's Compose `One` button was given the line of a `ONE` button in a layout of the same app), and says so on the closing line (D496). The code that was tried is on the local branch `v5/sight2-compose-jdwp`, for whoever takes the JVMTI route or finds the hang.
 
-**The app's own file.** Compose writes a file's package as `#` and the base-36 of the absolute value of the package name's Java hash (`dev.phonedriver.testbed` is `puuhs2`; checked against three packages in the testbed's dex). The agent finds the app's packages as the packages of its dex classes at or below its application id (or the id without its last part when none), and passes their hashes in. Code outside the app's own package prefix is never shown as the app's.
+**Limits.** A Compose-only app gets no source lines at all. An app minified so that `AndroidComposeView` is renamed is taken for one with no Compose.
 
-**Limits.** A release build has no debugger and no source information. Android Studio's debugger attached to the app makes the app close ours at the handshake, which says so. `ComposeSight` reads private fields of Compose 1.9 (the BOM 2025.10 of the testbed): another version that fails says `Compose not read: …` and keeps the layout lines.
+## D498. A layout's line is moved to where its tag begins, in the project's own file (2026-12-02)
 
-## D498. A read of Compose holds only the main thread, for one call, and lets go however it ends (2026-12-02)
+**Seen.** aapt2 records the line a start tag ends on. A tag with one attribute per line was placed at its `/>`.
 
-**Choice.** The breakpoint's policy is `EVENT_THREAD`: no other thread of the app stops, and the invoked calls are `SINGLE_THREADED`. The app's main thread is held for the call that loads the class and for the reads, then the breakpoint is cleared and the thread resumed, also when a call failed. A thread that does not reach the breakpoint in 4 s ends the read with the breakpoint cleared. The debugger connection ending in any way (the daemon killed, the cable pulled) makes the app drop its breakpoints and resume its threads by itself. A read that holds the thread more than 100 ms says so on the closing line.
+**Choice.** When the command's folder holds the layout file, its line is moved up to the nearest line that opens a tag, and the path is shown from that folder. A layout found nowhere under a folder that holds the project's other layouts is a library's and its entries go. A folder that holds none of them is not the project and changes nothing; the line is then the compiled one, the tag's last.
+
+## D499. A replayed step after which the app crashed says so on its line (2026-12-02)
+
+**Choice.** `replay` ends a step's line with ` · crashed: <exception>` when the reply carried a crash, so a replay of a bug report (D502) shows that it met the same bug.
+
+## D500. An audit finding gets a fix line only when the change is certain, and phonedriver never makes it (2026-12-02)
+
+**Choice.** `snapshot --audit --source` prints one `fix <file>:<line>: …` line under a finding whose element a layout places: a view with no `android:contentDescription`, `android:hint` or text gets `android:contentDescription` (a field gets `android:hint`); a width or height under 48dp that the layout writes as a number is set to 48dp; one written `wrap_content` gets `android:minWidth` or `android:minHeight`. A size from `match_parent`, a weight, a style or a dimension resource gets nothing, because the change would be a guess. A Flutter or React Native element gets nothing either: the right argument depends on the widget, and the read does not hold its arguments. The words suggested come from the id (`sv_share` is `Share`) and are the person's to change. The user's files are never written.
+
+## D501. One finding is one line to change, so a control that is unnamed and small gets both changes in it (2026-12-02)
+
+**Found.** `snapshot --audit` reports one finding per element, the missing name first. On the testbed, 9 of 10 fixes made their finding go away; the tenth was a field both unnamed and under 48dp high, which came back as a small target.
+
+**Choice.** The fix line of an unnamed control that the layout also makes small names both changes.
+
+## D502. `bug` writes the daemon's kept calls as a folder a person can hand on (2026-12-02)
+
+**Choice.** `phonedriver bug` reads what `why` reads (D218) and writes `bug-<date>-<time>/` with `README.md` (device model and OS, app and build, each step and its reply with a crash marked, the screen now as `snapshot --source` prints it, `logs --net --failed`, the replay line), `steps.steps` (from the app's last launch with `restart`, or every kept step; `--last N` keeps the last N) and `screen.png`. `--md` prints the report with the steps inside and writes no folder. A secret is named, never written: a step that typed one reads `PHONEDRIVER_SECRET_<n>`. There is no `perf` section because this build has no `perf` verb. Nothing is sent anywhere.
+
+## D503. `bug` is a command line verb only (2026-12-02)
+
+**Choice.** No MCP tool and no new schema argument: the tool list was at 7,404 of its 7,410 characters, and an agent with a shell runs `phonedriver bug` in the same session. Source lines and fix lines ride in replies MCP already returns (`snapshot` with `source` and `audit`).
 
 ## D361. A reply of content that came late waits for the tree to hold still (2026-12-01)
 

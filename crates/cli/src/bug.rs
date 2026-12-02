@@ -73,7 +73,7 @@ mod tests {
             &d,
             &Extras {
                 screen: Some(
-                    "app dev.x\n@e1 button \"Pay\"  ← Cart.kt:12\nsource: Compose, 1 of 1 elements"
+                    "app dev.x\n@e1 button \"Pay\"  ← res/layout/cart.xml:9\nsource: Android layouts, 1 of 1 elements"
                         .into(),
                 ),
                 requests: Some("POST /api/pay 500 in 31 ms".into()),
@@ -82,7 +82,10 @@ mod tests {
         );
         assert!(text.starts_with("# Bug report: Shop\n"), "{text}");
         assert!(text.contains("Device: Fake, Fake 1"), "{text}");
-        assert!(text.contains("@e1 button \"Pay\"  ← Cart.kt:12"), "{text}");
+        assert!(
+            text.contains("@e1 button \"Pay\"  ← res/layout/cart.xml:9"),
+            "{text}"
+        );
         assert!(text.contains("POST /api/pay 500 in 31 ms"), "{text}");
         assert!(
             text.contains("```json\n{\"method\":\"act\"}\n```"),

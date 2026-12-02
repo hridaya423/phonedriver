@@ -1,6 +1,7 @@
 //! Source Sight for an app's own Android views (decision D495): the layout file and line that declares a view,
 //! read from the layouts compiled into the app's APK. Nothing runs on the device but `pm path` and `stat`; the
-//! APK is read over adb's sync service and its parse is kept until the file changes.
+//! APK is read over adb's sync service and its parse is kept until the file changes. Compose nodes get no line
+//! (decision D497).
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -12,9 +13,6 @@ use phonedriver_core::sight::{Made, Sight};
 use crate::adb::Adb;
 use crate::device::package_name;
 use crate::layouts::{self, LayoutView, Unit, Val};
-
-/// A read of Compose that holds the app's main thread longer than this is said on the closing line.
-const SLOW: std::time::Duration = std::time::Duration::from_millis(100);
 
 /// The largest APK that is read whole.
 const APK_LIMIT: u64 = 400 << 20;
@@ -36,12 +34,10 @@ const LIBRARY: [&str; 12] = [
     "androidx_",
 ];
 
-/// What an APK says about the app's code: its layouts, and the hashes Compose gives the app's own packages.
+/// What an APK says about the app's views: its layouts, and whether it carries Compose.
 struct Parsed {
     views: Vec<LayoutView>,
-    hashes: String,
     compose: bool,
-    infos: HashMap<i32, String>,
 }
 
 type Read = Arc<Parsed>;
@@ -88,8 +84,7 @@ async fn apk(adb: &Adb, serial: &str, app: &str) -> Result<Read> {
         return Ok(read);
     }
     let bytes = adb.pull(serial, &path, APK_LIMIT).await?;
-    let id = app.to_string();
-    let read = tokio::task::spawn_blocking(move || parse(&bytes, &id))
+    let read = tokio::task::spawn_blocking(move || parse(&bytes))
         .await
         .map_err(|e| refused(e.to_string()))?
         .map_err(|e| refused(format!("{app}'s APK could not be read: {e}")))?;
@@ -101,7 +96,9 @@ async fn apk(adb: &Adb, serial: &str, app: &str) -> Result<Read> {
     Ok(read)
 }
 
-fn parse(apk: &[u8], app: &str) -> std::result::Result<Parsed, String> {
+const COMPOSE_VIEW: &[u8] = b"Landroidx/compose/ui/platform/AndroidComposeView;";
+
+fn parse(apk: &[u8]) -> std::result::Result<Parsed, String> {
     let views = layouts::read(apk)?;
     let mut zip = zip::ZipArchive::new(std::io::Cursor::new(apk)).map_err(|e| e.to_string())?;
     let names: Vec<String> = zip
@@ -110,45 +107,17 @@ fn parse(apk: &[u8], app: &str) -> std::result::Result<Parsed, String> {
         .filter(|n| n.starts_with("classes") && n.ends_with(".dex"))
         .map(|n| n.into_owned())
         .collect();
-    let mut dexes = Vec::new();
+    let mut compose = false;
     for name in names {
-        let mut bytes = Vec::new();
+        let mut dex = Vec::new();
         let mut entry = zip.by_name(&name).map_err(|e| e.to_string())?;
-        std::io::Read::read_to_end(&mut entry, &mut bytes).map_err(|e| e.to_string())?;
-        dexes.push(bytes);
+        std::io::Read::read_to_end(&mut entry, &mut dex).map_err(|e| e.to_string())?;
+        if dex.windows(COMPOSE_VIEW.len()).any(|w| w == COMPOSE_VIEW) {
+            compose = true;
+            break;
+        }
     }
-    let own = |prefix: &str| -> std::collections::BTreeSet<String> {
-        dexes
-            .iter()
-            .flat_map(|d| crate::dex::packages(d, prefix))
-            .collect()
-    };
-    let mut packages = own(app);
-    if packages.is_empty()
-        && let Some((parent, _)) = app.rsplit_once('.')
-    {
-        packages = own(parent);
-    }
-    let hashes = packages
-        .iter()
-        .map(|p| crate::dex::hash(p))
-        .collect::<Vec<_>>()
-        .join(",");
-    let compose = dexes
-        .iter()
-        .any(|d| crate::dex::has(d, "Landroidx/compose/ui/platform/AndroidComposeView;"));
-    let infos = if compose {
-        let all: Vec<&[u8]> = dexes.iter().map(Vec::as_slice).collect();
-        crate::dex::compose_infos(&all)
-    } else {
-        HashMap::new()
-    };
-    Ok(Parsed {
-        views,
-        hashes,
-        compose,
-        infos,
-    })
+    Ok(Parsed { views, compose })
 }
 
 /// The attributes of a layout element that an accessibility fix reads, as the layout wrote them.
@@ -203,65 +172,37 @@ pub fn made(views: &[LayoutView]) -> Vec<Made> {
         .collect()
 }
 
-pub async fn sight(adb: &Adb, serial: &str, app: &AppId, density: f32) -> Result<Sight> {
+pub async fn sight(adb: &Adb, serial: &str, app: &AppId) -> Result<Sight> {
     package_name(app)?;
     let parsed = apk(adb, serial, &app.0).await?;
+    sight_of(&parsed, &app.0)
+}
+
+fn sight_of(parsed: &Parsed, app: &str) -> Result<Sight> {
     let mut made = made(&parsed.views);
-    let mut frameworks = Vec::new();
-    if !made.is_empty() {
-        frameworks.push("Android layouts");
-    }
-    let mut note = None;
     if parsed.compose {
-        match crate::compose::read(adb, serial, &app.0, density, &parsed.hashes, &parsed.infos)
-            .await
-        {
-            Ok(Some(read)) => {
-                if !read.made.is_empty() {
-                    frameworks.push("Compose");
-                }
-                made.extend(read.made);
-                if read.held > SLOW {
-                    note = Some(format!(
-                        "Compose's read {} {} ms",
-                        phonedriver_core::sight::HELD_NOTE,
-                        read.held.as_millis()
-                    ));
-                }
-            }
-            Ok(None) => {}
-            Err(e) => {
-                made.retain(|m| m.identifier.is_some());
-                note = Some(format!(
-                    "Compose not read: {}; layout views with no id are left out, since one may be a Compose node",
-                    why(&e)
-                ));
-            }
-        }
+        made.retain(|m| m.identifier.is_some());
     }
-    if made.is_empty() && note.is_none() {
+    if made.is_empty() {
+        let compose = if parsed.compose {
+            ", and Compose lines are not read"
+        } else {
+            ""
+        };
         return Err(refused(format!(
-            "{} gives no source lines: it is not a Flutter debug build (its log names no Dart VM service), its package has no layout files with ids or text, and it shows no Compose. A Flutter debug build gives lines (`flutter run --debug`)",
-            app.0
+            "{app} gives no source lines: it is not a Flutter debug build (its log names no Dart VM service) and its package has no layout file with a view to find{compose}. A Flutter debug build gives lines (`flutter run --debug`)"
         )));
     }
-    if frameworks.is_empty() {
-        frameworks.push("Android layouts");
-    }
     Ok(Sight {
-        framework: frameworks.join(" and "),
+        framework: "Android layouts".into(),
         root: String::new(),
         made,
-        note,
+        note: parsed.compose.then(|| COMPOSE_NOTE.into()),
     })
 }
 
-fn why(e: &Error) -> String {
-    match e {
-        Error::Refused { detail } => detail.clone(),
-        other => other.to_string(),
-    }
-}
+const COMPOSE_NOTE: &str =
+    "Compose lines are not read, so a layout view with no id is left out: it may be a Compose node";
 
 #[cfg(test)]
 mod tests {
@@ -314,53 +255,49 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "a spike: PD_APK_FILE and PD_JSON name the app's APK and one read of its Compose"]
-    fn spike_keys() {
-        let apk = std::fs::read(std::env::var("PD_APK_FILE").unwrap()).unwrap();
-        let p = parse(&apk, "dev.phonedriver.testbed").unwrap();
-        println!("infos {} hashes {}", p.infos.len(), p.hashes);
-        let json = std::fs::read_to_string(std::env::var("PD_JSON").unwrap()).unwrap();
-        let v: serde_json::Value = serde_json::from_str(&json).unwrap();
-        let groups = v["groups"].as_array().unwrap();
-        let known = groups
-            .iter()
-            .filter(|g| {
-                g[1].as_i64()
-                    .is_some_and(|k| p.infos.contains_key(&(k as i32)))
-            })
-            .count();
-        println!("groups {} known {}", groups.len(), known);
-        let nodes: Vec<i64> = v["nodes"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter_map(|n| n["g"].as_i64())
-            .collect();
-        for (i, g) in groups.iter().enumerate() {
-            if g[2] != 1 {
-                continue;
-            }
-            let k = g[1].as_i64().map(|k| k as i32);
-            let info = k.and_then(|k| p.infos.get(&k)).map(|s| &s[..s.len().min(70)]);
-            println!(
-                "{i} d{} {:?}{} {:?}",
-                g[0],
-                g[1],
-                if nodes.contains(&(i as i64)) { " NODE" } else { "" },
-                info
-            );
-        }
-        for k in [51907373, -1446569784, 125, 439770924, -1073795767] {
-            println!("KEY {k} => {:?}", p.infos.get(&k));
-        }
-        let made = crate::compose::made(&json, 2.625, &p.infos, &p.hashes).unwrap();
-        println!(
-            "made {} with a line {}",
-            made.len(),
-            made.iter().filter(|m| m.line > 0).count()
+    fn in_an_app_with_compose_only_views_with_an_id_are_kept_and_the_reply_says_why() {
+        let apk = include_bytes!("../tests/fixtures/views/views.apk");
+        let parsed = |compose| {
+            let mut views = layouts::read(apk).unwrap();
+            views.push(LayoutView {
+                file: "res/layout/shop.xml".into(),
+                line: 40,
+                tag: "Button".into(),
+                id: None,
+                text: Some("One".into()),
+                attrs: Vec::new(),
+            });
+            Parsed { views, compose }
+        };
+        let plain = sight_of(&parsed(false), "dev.x").unwrap();
+        assert!(plain.note.is_none() && plain.made.iter().any(|m| m.identifier.is_none()));
+        let mixed = sight_of(&parsed(true), "dev.x").unwrap();
+        assert!(mixed.made.iter().all(|m| m.identifier.is_some()));
+        assert!(
+            mixed
+                .note
+                .unwrap()
+                .starts_with("Compose lines are not read")
         );
-        for m in made.iter().take(40) {
-            println!("{} {} {} {:?}", m.widget, m.file, m.line, m.identifier);
-        }
+        let bare = Parsed {
+            views: Vec::new(),
+            compose: true,
+        };
+        let e = sight_of(&bare, "dev.x").unwrap_err().to_string();
+        assert!(e.contains("Compose lines are not read"), "{e}");
+    }
+
+    #[test]
+    fn an_apk_whose_code_names_compose_says_so() {
+        use std::io::Write;
+        let apk = include_bytes!("../tests/fixtures/views/views.apk");
+        assert!(!parse(apk).unwrap().compose);
+        let mut zip = zip::ZipWriter::new_append(std::io::Cursor::new(apk.to_vec())).unwrap();
+        zip.start_file("classes9.dex", zip::write::SimpleFileOptions::default())
+            .unwrap();
+        zip.write_all(b"dex Landroidx/compose/ui/platform/AndroidComposeView; end")
+            .unwrap();
+        let with = zip.finish().unwrap().into_inner();
+        assert!(parse(&with).unwrap().compose);
     }
 }

@@ -346,10 +346,11 @@ pub(crate) enum Verb {
         #[arg(long)]
         pixels: bool,
         /// Add the screen's accessibility problems: controls with no name a screen reader can say, and tap targets
-        /// under 44x44pt on iOS or 48x48 on Android.
+        /// under 44x44pt on iOS or 48x48 on Android. With `--source`, a finding on an Android layout view gets the
+        /// attribute change that ends it.
         #[arg(long)]
         audit: bool,
-        /// After each element, the file and line in the app's code that made it: a Flutter or React Native debug build gives them.
+        /// After each element, the file and line of the app's code that made it: a Flutter or React Native debug build, or an Android app's layout views.
         #[arg(long)]
         source: bool,
         /// Save the device's own tree and a screenshot as a test fixture.
@@ -525,8 +526,8 @@ pub(crate) enum Verb {
         #[arg(long)]
         autonomous: bool,
     },
-    /// The file and line in the app's code that made an element: `phonedriver where @e12`. A Flutter or React Native
-    /// debug build gives them; other apps answer what is missing.
+    /// The file and line of the app's code that made an element: `phonedriver where @e12`. A Flutter or React Native
+    /// debug build gives them, as does an Android app's layout view; others answer what is missing.
     Where {
         /// The element: `@ref`, `#id` or its text.
         target: String,
@@ -2252,6 +2253,7 @@ async fn execute_verb(
                 (std::env::home_dir().unwrap_or_default(), "~"),
             ]
             .map(|(f, words)| (f.display().to_string(), words));
+            let id = d["device"].clone();
             let d = crate::why::shared(&d, &folders);
             let shot = match client
                 .call("screenshot", with(json!({"marks": false, "inline": true})))
@@ -2282,9 +2284,13 @@ async fn execute_verb(
                 .ok()
                 .map(|r| show_requests(&r, true));
             let steps_text: String = steps.iter().map(|s| format!("{s}\n")).collect();
+            let seen = crate::why::shared(
+                &json!({"device": id, "screen": screen, "requests": requests}),
+                &folders,
+            );
             let extra = crate::bug::Extras {
-                screen,
-                requests,
+                screen: seen["screen"].as_str().map(str::to_string),
+                requests: seen["requests"].as_str().map(str::to_string),
                 steps: (md && !steps.is_empty()).then(|| steps_text.clone()),
             };
             let report = masked(client, &crate::bug::markdown(&d, &extra)).await?;

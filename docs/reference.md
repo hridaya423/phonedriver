@@ -666,21 +666,23 @@ audit: 2 findings
 
 Two checks, from the element list alone: a control (a button, field, switch, tab or anything that can be tapped or typed into) with no label, hint or text inside it, which a screen reader has nothing to say for (`@e1 button: no name a screen reader can say`); and a tap target smaller than 44 by 44 points on iOS or 48 by 48 on Android, the size Apple's and Google's guidelines ask for. A target cut off by the screen's edge or by the list around it, and a link, are not measured. At most 20 lines, then `and 3 more`. Over MCP, `snapshot` takes `audit: true`. Decision D90.
 
-With `--source` too, a finding on an element whose source line is known gets one line under it: the change that ends it, in that framework's words. It is printed and never applied:
+With `--source` too, a finding on an Android view that a layout declares gets one line under it: the change that ends it, in the layout's words. It is printed and never applied:
 
 ```console
 $ phonedriver snapshot --audit --source
 …
-audit: 3 findings
-@e12 button #sv_share: no name a screen reader can say
-  fix res/layout/sight_views.xml:95: add android:contentDescription="Share" to the <ImageButton>
-@e16 button "T": 24x24pt, under 48x48pt
-  fix res/layout/sight_views.xml:106: set android:layout_width to "48dp" (it is 24dp) and set android:layout_height to "48dp" (it is 24dp) on the <Button>
-@e40 other #cs_share: no name a screen reader can say
-  fix ComposeScreen.kt:170: add .semantics { contentDescription = "Share" } to the modifier of this Box
+audit: 10 findings
+…
+@e18 button "T": 24x24pt, under 48x48pt
+  fix testbeds/android/app/src/main/res/layout/sight_views.xml:105: set android:layout_width to "48dp" (it is 24dp) and set android:layout_height to "48dp" (it is 24dp) on the <Button>
+@e20 button #sv_share: no name a screen reader can say
+  fix testbeds/android/app/src/main/res/layout/sight_views.xml:99: add android:contentDescription="Share" to the <ImageButton>
+@e25 textbox #sv_note: no name a screen reader can say
+  fix testbeds/android/app/src/main/res/layout/sight_views.xml:146: add android:hint="Note" and add android:minHeight="48dp" to the <EditText>
+…
 ```
 
-A fix is printed only when it is certain; otherwise the finding stays as it is. The certain ones: a layout view that has no `android:contentDescription`, `android:hint` or text (a field gets `android:hint`); a layout view whose width or height the layout writes as under 48dp (set it to 48dp) or as `wrap_content` (`android:minWidth`, `android:minHeight`); a Compose node with no name; and a Compose size written `.size(24.dp)` once in the call, read from your own file when it is under the folder you run in. The words in the suggestion come from the id (`sv_share` is `Share`) and are yours to change. A Flutter or React Native element, and a size set any other way, get no fix line. Nothing in your files is touched. Decision D500.
+A fix is printed only when it is certain; otherwise the finding stays as it is. The certain ones: a view with no `android:contentDescription`, `android:hint` or text (a field gets `android:hint`), and a view whose width or height the layout writes as under 48dp (set it to 48dp) or as `wrap_content` (`android:minWidth`, `android:minHeight`). A control that is both gets both changes in one line. The suggested words come from the id (`sv_share` is `Share`) and are yours to change. A size from `match_parent`, a weight, a style or a dimension resource gets no fix line, and neither does a Flutter, React Native or Compose element. Nothing in your files is touched. Decisions D500 and D501.
 
 ### Reading a web page
 
@@ -916,24 +918,27 @@ Other apps answer in one line, and `where` exits non-zero with it, adding the id
 
 - **Flutter profile and release builds** have no widget inspector: `… as in a profile or release build. A debug build gives them (\`flutter run --debug\`)`. A profile build was seen on the emulator; a release build was not run.
 - **React Native bundled and release builds**, or a dev build with no Metro: `… it is a React Native app, and no Metro answers on this machine at port 8081. A dev build gets its script from Metro (\`npx react-native start\`, then \`adb reverse tcp:8081 tcp:8081\`)`, or `… Metro at port 8081 lists no debugger target for it, as for a bundled or release build`.
-- **An Android app with no layout files, no Compose and no Flutter service**: `… it is not a Flutter debug build (its log names no Dart VM service), its package has no layout files with ids or text, and it shows no Compose`; `where` adds `; search the project for its id \`compose_switch\``.
+- **An Android app with no layout view to find and no Flutter service**, a Compose-only app among them: `… it is not a Flutter debug build (its log names no Dart VM service) and its package has no layout file with a view to find, and Compose lines are not read`; `where` adds `; search the project for its id \`compose_switch\``.
 - **iOS** gives no lines yet.
 
-**Android Views and Compose.** An app's own Android views and Compose nodes give lines too, without a Flutter or React Native build:
+**Android views.** An app's own Android views give lines too, without a Flutter or React Native build:
 
 ```
 $ phonedriver snapshot --source
 app dev.phonedriver.testbed (phonedriver testbed)
-@e2 button "Save"  ← res/layout/sight_views.xml:23
-@e9 switch "Notifications"  ← res/layout/sight_views.xml:62
-@e14 button "Save"  ← ComposeScreen.kt:131
 …
-source: Android layouts and Compose, 38 of 41 elements
-$ phonedriver where "#sv_save"
-res/layout/sight_views.xml:23  Button
+@e9 button "SAVE"  ← testbeds/android/app/src/main/res/layout/sight_views.xml:24
+@e18 button "T"  ← testbeds/android/app/src/main/res/layout/sight_views.xml:105
+@e20 button #sv_share  ← testbeds/android/app/src/main/res/layout/sight_views.xml:99
+…
+source: Android layouts, 21 of 28 elements; Compose lines are not read, so a layout view with no id is left out: it may be a Compose node
+$ phonedriver where "#sv_share"
+testbeds/android/app/src/main/res/layout/sight_views.xml:99  ImageButton
 ```
 
-A **layout view** is placed at the line of its tag in the layout file, read from the compiled XML inside the app's APK (every element keeps its source line there), by its `android:id` or, for a view with no id of its own, by its text. The APK is read over adb once and kept until it changes; nothing runs on the device and nothing needs a debug build. An id that two layouts declare (`title` in the app's layout and in a library's) is told apart by the element's text, else `where` says `made in 2 places`; layouts the support libraries name (`abc_`, `design_`, `m3_`, `mtrl_`, `material_`, `notification_` and others) are left out. A view the code makes with `new Button(context)` has no layout line and gets none. A **Compose node** is placed at the line of the app's own call that made it (`Button(` at `ComposeScreen.kt:131`), by where it is on screen. That line lives in the app's process, so a debug build is read through its debugger: the app's main thread is stopped at one breakpoint, an in-memory class from the agent jar reads Compose's slot table and semantics tree and answers with one JSON string, and the thread is let go; nothing listens on your machine (the debugger is reached through adb's `jdwp:` service). The thread is held for @@HELD@@; a read held longer than 100 ms says so on the closing line. If the connection ends first, by a killed `phonedriver` or a pulled cable, the app lets the thread go by itself. An app that Android Studio's debugger is attached to, a release build, and a Compose version other than 1.9 (BOM 2025.10) answer `source: …; Compose not read: <why>` and keep the layout lines. Code outside the app's own package (a library module in another package) is never shown as the app's. A path is relative to the folder you run the command in when the file is there and one file has that name (a `.kt` file must be found once); a layout file or a Kotlin file found nowhere under that folder is the library's and is left out of the reply. In MCP the same `snapshot` with `source: true`. Decisions D495 to D499.
+A view is placed at the line of its tag in the layout file, read from the compiled XML inside the app's APK (every element keeps its source line there), by its `android:id` or, when the element or the view has no id, by its text. The APK is read over adb once and kept until it changes; nothing runs on the device and nothing needs a debug build. An id that two layouts declare is told apart by the element's text, else `where` says `made in 2 places`; layouts the support libraries name (`abc_`, `design_`, `m3_`, `mtrl_`, `material_`, `notification_` and others) are left out. A view the code makes with `new Button(context)` has no layout line and gets none. Run the command in your project's folder to get paths from there and the line where each tag begins; a layout found nowhere under it is a library's and is left out. Elsewhere the path is the one inside the APK and the line is the tag's last.
+
+**Compose** nodes get no line. In an app whose code carries Compose, a layout view with no id is left out too, since a Compose node with the same text would be given its line, and the closing line says so: `source: Android layouts, … of … elements; Compose lines are not read, so a layout view with no id is left out: it may be a Compose node`. In MCP the same `snapshot` with `source: true`. Decisions D495 to D498.
 
 ### Why a tap changed nothing
 
