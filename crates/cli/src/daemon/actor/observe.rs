@@ -538,15 +538,33 @@ impl Actor {
         let heard = self.windows_heard;
         let device = self.device()?;
         let mut tree = device.tree().await?;
-        if !keyboard_up(&tree)
-            && field_focused(&tree)
-            && s.last.as_ref().is_some_and(|l| l.header.keyboard.is_some())
-        {
+        let shown_up = self
+            .shown
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .is_some_and(keyboard_up);
+        self.keyboard_seen |= shown_up;
+        if !keyboard_up(&tree) && field_focused(&tree) && self.keyboard_seen {
             let until = Instant::now() + KEYBOARD_APPEARS_WAIT;
             while !keyboard_up(&tree) && Instant::now() < until {
                 tokio::time::sleep(TREE_STEP).await;
                 tree = device.tree().await?;
             }
+        }
+        if keyboard_up(&tree) {
+            self.keyboard_seen = true;
+        }
+        if keyboard_up(&tree) && device.info().id.starts_with("ios:") {
+            let since = *self.keyboard_since.get_or_insert_with(Instant::now);
+            let rest = KEYBOARD_SETTLE.saturating_sub(since.elapsed());
+            if !rest.is_zero() {
+                tokio::time::sleep(rest).await;
+                tree = device.tree().await?;
+            }
+        }
+        if !keyboard_up(&tree) {
+            self.keyboard_since = None;
         }
         let mut rendered = self.build(s, &tree, None);
         self.aim_read(&tree, heard);

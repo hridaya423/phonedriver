@@ -7242,6 +7242,25 @@ async fn a_tap_waits_for_a_keyboard_the_tree_stopped_listing_while_a_field_is_st
     assert!(back.is_some() && back < tap, "{calls:?}");
 }
 
+/// Test iPhone: a tap sent 260 ms after the first read that listed the keyboard reached the tab bar while the keyboard
+/// was still lifting it, and the tab did not change (2 of 60 runs); one sent after the keyboard stopped did (58 of 60).
+#[tokio::test(start_paused = true)]
+async fn a_tap_on_an_iphone_waits_for_a_keyboard_that_has_only_just_been_listed_to_stop_moving() {
+    let elapsed = |id: &'static str| async move {
+        let (source, _) = FakeSource::of(
+            FakeDevice::new(vec![ime_tree_with_send(false), ime_tree_with_send(true)]).with_id(id),
+        );
+        let (d, _home) = daemon(source);
+        ok(&d, "default", "snapshot", json!({})).await;
+        let start = tokio::time::Instant::now();
+        ok(&d, "default", "act", tap_text("Field")).await;
+        start.elapsed()
+    };
+    let ios = elapsed("ios:fake").await;
+    let other = elapsed("android:fake").await;
+    assert!(ios >= other + Duration::from_millis(400), "{ios:?} {other:?}");
+}
+
 #[tokio::test(start_paused = true)]
 async fn press_hide_keyboard_fails_with_a_way_forward_when_the_keyboard_stays() {
     let (source, _fake) = FakeSource::with(vec![ime_tree(true)]);

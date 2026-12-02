@@ -92,6 +92,10 @@ const KEYBOARD_GONE_WAIT: Duration = Duration::from_secs(2);
 /// How long a focused text field with no keyboard window in the tree is given to show one: the test iPhone's runner
 /// listed none for up to a second after a `type` into a field with the keyboard up.
 const KEYBOARD_APPEARS_WAIT: Duration = Duration::from_millis(1500);
+
+/// How long after a read first lists the keyboard its screen is still moving: a tap sent 260 ms after such a read
+/// reached the tab bar, which the keyboard was still lifting, and the tab did not change (2 of 60 runs).
+const KEYBOARD_SETTLE: Duration = Duration::from_millis(450);
 /// About 2,000 tokens: a mobile Wikipedia article with its sections closed is 6,086 characters.
 const PAGE_CHARS: usize = 8000;
 /// A page puts a label and its value on separate lines: Wikipedia's "Born" is followed by the birth name, then the date.
@@ -357,6 +361,8 @@ pub fn spawn(
         untouched: Vec::new(),
         unobserved: None,
         cold_until: None,
+        keyboard_seen: false,
+        keyboard_since: None,
         warm: None,
         started_cold: false,
         awake: None,
@@ -575,6 +581,10 @@ struct Actor {
     unobserved: Option<Duration>,
     /// Until when the app a launch started may still be too busy to react within the usual first-change window.
     cold_until: Option<Duration>,
+    /// A read of this device has listed a software keyboard.
+    keyboard_seen: bool,
+    /// When the reads began to list the keyboard that is listed now.
+    keyboard_since: Option<Instant>,
     /// `Some` while a call with standing orders runs; a `launch` or `open` then sets it to whether the app it brought
     /// to the front already had a process, so its first screen is the page it was left on (D176).
     warm: Option<bool>,
