@@ -802,7 +802,7 @@ impl Actor {
                 if every_request(&p.expect) && device.requests().is_none() {
                     return Err(Error::Unsupported {
                         op: Op::Launch,
-                        reason: "this device's requests cannot be seen yet: on an iPhone or iPad the request log is not built, so `net` has nothing to show; launch without `net`",
+                        reason: "this device's requests cannot be seen: an iPhone or iPad is read from its packets, which Apple lets through only on the cable; connect it by cable, or launch without `net`",
                     });
                 }
                 let t = Instant::now();
@@ -841,7 +841,10 @@ impl Actor {
                     if every_request(&p.expect) && device.watches_launches() {
                         let running = device.running(&found.id).await? == Some(true);
                         let watched = running && device.watching(&found.id).await?;
-                        (!watched, running && !watched)
+                        (
+                            !watched,
+                            running && !watched && device.watch_needs_restart(),
+                        )
                     } else {
                         (false, false)
                     };

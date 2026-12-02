@@ -302,6 +302,10 @@ impl Device for ScopedDevice {
         self.inner.watches_launches()
     }
 
+    fn watch_needs_restart(&self) -> bool {
+        self.inner.watch_needs_restart()
+    }
+
     async fn watching(&self, app: &AppId) -> Result<bool> {
         self.inner.watching(app).await
     }

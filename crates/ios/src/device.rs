@@ -336,11 +336,18 @@ pub struct IosDevice {
     launched: Mutex<Option<Instant>>,
 }
 
-/// The app a Simulator's requests are read from: its process, and the stream that reads its log.
-struct Watch {
-    app: AppId,
-    pid: u32,
-    _follow: crate::xray::Follow,
+/// The app whose requests are read: on a Simulator its process and the stream of its log, on an iPhone the capture
+/// of its packets.
+enum Watch {
+    Simulator {
+        app: AppId,
+        pid: u32,
+        _follow: crate::xray::Follow,
+    },
+    Phone {
+        app: AppId,
+        capture: crate::pcap::Capture,
+    },
 }
 
 /// What a Simulator said of its own bars (decision D283).
@@ -1750,16 +1757,21 @@ impl Device for IosDevice {
     }
 
     fn requests(&self) -> Option<Arc<phonedriver_core::requests::Requests>> {
-        matches!(self.host, Host::Simulator).then(|| self.net.clone())
+        matches!(self.host, Host::Simulator | Host::Cable(_)).then(|| self.net.clone())
     }
 
     fn watches_launches(&self) -> bool {
+        matches!(self.host, Host::Simulator | Host::Cable(_))
+    }
+
+    fn watch_needs_restart(&self) -> bool {
         matches!(self.host, Host::Simulator)
     }
 
     async fn watching(&self, app: &AppId) -> Result<bool> {
         let pid = match &*self.watch.lock().unwrap_or_else(|e| e.into_inner()) {
-            Some(w) if w.app == *app => w.pid,
+            Some(Watch::Simulator { app: a, pid, .. }) if a == app => *pid,
+            Some(Watch::Phone { app: a, .. }) => return Ok(a == app),
             _ => return Ok(false),
         };
         let list = simctl(&["spawn", &self.udid, "launchctl", "list"]).await?;
@@ -1767,6 +1779,47 @@ impl Device for IosDevice {
     }
 
     async fn launch_watched(&self, app: &AppId) -> Result<()> {
+        if let Host::Cable(provider) = &self.host {
+            let old = self.watch.lock().unwrap_or_else(|e| e.into_inner()).take();
+            if let Some(Watch::Phone { capture, .. }) = old {
+                capture.stop().await;
+            }
+            let gone = |e| crate::transport::classify(&self.info.id, &e);
+            let mut services = Services::Lockdown(provider.clone());
+            let found = Box::pin(services.client::<InstallationProxyClient>())
+                .await
+                .map_err(gone)?
+                .get_apps(None, Some(vec![app.0.clone()]))
+                .await
+                .map_err(gone)?;
+            let exe = found
+                .get(&app.0)
+                .and_then(|i| i.as_dictionary())
+                .and_then(|d| d.get("CFBundleExecutable"))
+                .and_then(|v| v.as_string())
+                .ok_or_else(|| Error::Transport {
+                    detail: format!("the iPhone did not name the program of {}", app.0),
+                })?
+                .to_string();
+            let socket = crate::transport::lockdown_service(provider.as_ref(), "com.apple.pcapd")
+                .await
+                .map_err(|e| Error::Transport {
+                    detail: format!(
+                        "the iPhone did not open its packet service (com.apple.pcapd): {e}"
+                    ),
+                })?;
+            self.net.set_delivery_lag(crate::pcap::DELIVERY_LAG);
+            let capture = crate::pcap::Capture::start(
+                idevice::services::pcapd::PcapdClient::new(socket),
+                &exe,
+                self.net.clone(),
+            );
+            *self.watch.lock().unwrap_or_else(|e| e.into_inner()) = Some(Watch::Phone {
+                app: app.clone(),
+                capture,
+            });
+            return self.launch(app, false).await;
+        }
         self.simulator_only()?;
         let container = simctl(&["get_app_container", &self.udid, &app.0, "app"]).await?;
         let system = self
@@ -1792,7 +1845,7 @@ impl Device for IosDevice {
             .ok_or_else(|| Error::Transport {
                 detail: "simctl launch did not say the app's process".into(),
             })?;
-        *self.watch.lock().unwrap_or_else(|e| e.into_inner()) = Some(Watch {
+        *self.watch.lock().unwrap_or_else(|e| e.into_inner()) = Some(Watch::Simulator {
             app: app.clone(),
             pid,
             _follow: follow,
