@@ -554,6 +554,14 @@ impl Actor {
         }
         let (x, y, w, h) = match region {
             Some([x, y, w, h]) => (*x as usize, *y as usize, *w as usize, *h as usize),
+            None if bar == 0 => {
+                return Err(Error::Refused {
+                    detail: format!(
+                        "this device does not say where its status bar ends, and the clock in it changes by itself, so the whole screen cannot be compared: give the part to hold with --region x,y,w,h below the bar (the picture is {}x{})",
+                        now.width, now.height
+                    ),
+                });
+            }
             None => (0, bar, before.width, before.height.saturating_sub(bar)),
         };
         let area = [x, y, w, h];

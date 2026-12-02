@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 
 fn screen(nodes: &[&str]) -> RawTree {
     let json = format!(
-        r#"{{"windows":[{{"id":1,"type":"application","package":"com.example","bounds":[0,0,360,800]}}],"nodes":[
+        r#"{{"windows":[{{"id":1,"type":"application","package":"com.example","bounds":[0,0,360,800]}}],"bar":24,"nodes":[
         {{"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"}},{}]}}"#,
         nodes.join(",")
     );
@@ -489,6 +489,26 @@ async fn a_clock_in_the_status_bar_is_left_out_though_no_reply_showed_where_the_
         ok["summary"].as_str().unwrap().contains("(0.0% differs"),
         "{ok}"
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_device_that_does_not_say_where_its_status_bar_ends_is_held_by_a_region_only() {
+    let base = picture(None);
+    let r = rig(with_bar(0), Some(picture(None)));
+    let whole = json!({"that": "pixels", "baseline": "home.png", "baseline_png": base64(&base)});
+    let e = r.fails(whole).await;
+    assert!(
+        e.message.contains("does not say where its status bar ends")
+            && e.message.contains("--region x,y,w,h")
+            && e.message.contains("360x800"),
+        "{}",
+        e.message
+    );
+    r.ok(
+        json!({"that": "pixels", "baseline": "home.png", "baseline_png": base64(&base),
+                "region": [0, 100, 360, 600]}),
+    )
+    .await;
 }
 
 #[tokio::test(start_paused = true)]

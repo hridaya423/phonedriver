@@ -5910,7 +5910,7 @@ If the screen after the tap shows the control in the other state, the reply poll
 
 **Choice.** `assert pixels FILE --update` writes the picture and `FILE.json` with its size, whether it looks light or dark (the mean brightness below the status bar) and the system. A run on another size, theme or major system fails with `baseline was 1080x2424 light on Android 17, this device is 1170x2532 dark on iOS 27; keep one for this device with --update`. A part of the screen that differs between three pictures a quarter of a second apart (a cursor, a clock below the bar, a looping animation) is left out of the comparison, and the status bar is. `--update` is refused when `CI` is set unless `PHONEDRIVER_BASELINE_UPDATE=1`. A baseline named by a saved step is looked for beside the steps file; an absolute path or one with `..` is refused.
 
-**Limits.** A theme is judged from the picture, not read from the device. An animation slower than the 0.5 s window, or one that happens to be in the same state in all three pictures, is not left out.
+**Limits.** On the iOS Simulator the status bar's end is not reported (its reply has no `status_bar`), and a clock that turns over a minute between two replays differs: the first count there passed 9 of 10 and the failure was the clock at 48,24, 56x16. So where the bar is unknown, `pixels` without `--region` is refused with that reason. A theme is judged from the picture, not read from the device. An animation slower than the 0.5 s window, or one that happens to be in the same state in all three pictures, is not left out.
 
 ## D383. A failed assertion exits 6 and says what it found as data (2026-12-02)
 
