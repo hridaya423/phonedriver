@@ -4,6 +4,7 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 ## Unreleased
 
+- **A SwiftUI list keeps its rows' roles and refs on the Simulator** (D570): after anything started the XCTest runner (a tap near the top of the screen, typing), the next reply listed the rows as `text` under new refs, because XCTest's `AutomationEnabled` preference removes the list from the tree phonedriver reads. The preference is now off while that tree is read and on while XCTest reads.
 - **`replay --screens` no longer stops on letters drawn a little heavier** (D510): the replay action failed on its first Android step in three runs of `main`; every label differed a little between the two pictures and Tesseract read `b0` and `b5` differently. Text is now read only where a cell changed by more than 30. The action's artifact now keeps the daemon's `traces` when a replay stops.
 - **An approval given in one app sends nothing in another** (D560): after `Allow`, the repeated call tapped a button that read the same in whatever app had come to the front, or scrolled that app looking for the target (seen with Settings on an iOS Simulator). The approval now carries the app the question named, and with another app in front the call is refused: `the person approved "Pay now" in Testbed, and Settings is in front now; nothing was sent`.
 - **`bench/reflexes.mjs` mines trace files for hints the next call obeys** (D549): none reached 90% of 20 cases on the farm's traces, so no new automatic retry ships.

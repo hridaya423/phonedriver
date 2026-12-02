@@ -6475,3 +6475,18 @@ See D477.
 **Choice.** Nothing new retries inside the daemon. The plan's `under-keyboard` is already a reflex: a tap on an element under the keyboard hides it, finds the element again and replies `hid the keyboard, then tapped …`. The other two candidates fall short of the bar, so their hints stay hints. The script is the gate for any future promotion.
 
 **Limits.** The traces are mostly test and bug-hunt sessions on the farm; 64 files came from MCP clients. A person's own traces were never read. The count of error-recovery turns before and after is the same, since nothing new retries.
+
+
+## D570. `AutomationEnabled` is false while simio reads a Simulator and true while the runner does (2026-12-02)
+
+**Observed** (iPhone 17 Simulator, iOS 26.5, the testbed's List tab, a SwiftUI `List`). A tap on `Row 1` at y 175 starts the runner, which is asked whether a banner covers the point (D48, D156). The next reply listed every row again as `text` under a new ref: 9 of 23 labelled lines kept role and ref, and the reply was 517 characters where the same tap now answers in 209. Anything else that starts the runner, such as `type`, did the same. The two captured trees differ in one node: the `CollectionView` is gone and its rows hang under the application, so the roles are ours working on a tree Apple's translator changed. XCTest writes `AutomationEnabled` true in `com.apple.Accessibility` as it attaches; written false again, the list was back on the next read, with no notification posted, and stayed through the runner's banner checks and typing. With it false, XCTest's own tree of Settings' General page listed the rows twice (22 lines with a `group` of copies and `About` two times, against 13 and one).
+
+**Choice.** The value follows the reader. A runner started while simio reads has it written false after its start; when the reads go to the runner, for any reason, it is written true, and so it is when a Simulator reads through the runner from the start. The write is serialized with a starting runner. D312's second trigger, a runner already running, is gone: its reason was this missing list.
+
+**Cost.** One `simctl spawn … defaults write` took 0.22 s on the Mac mini. A session pays it once when the runner starts and once when its reads move to the runner.
+
+**Evidence.** On the testbed: 24 of 24 labelled lines kept role and ref across the tap that starts the runner (before: 9 of 23) and again after typing on another tab and coming back; a tap by `Row 2`'s first ref was logged as row 2. Settings' General page read by the runner: 13 lines, `About` once. D312's case with the runner already up: `tap "Vafofe"` (row 30 of the words list) answered `scrolled down 2 times, then tapped` 3 of 3, each logged by the testbed as row 30. Settings' root (14 of 14) and General (11 of 11) kept role and ref across a visit in the build before too: the Settings pages tried did not show the fault, only the SwiftUI list did. Unit: `device::tests::automation_is_written_in_the_simulator_s_accessibility_preferences`, `only_a_runner_beside_simio_s_reads_has_automation_turned_off`.
+
+**Rejected.** Writing it false once and leaving it (the doubled rows). Not starting the runner for the banner check: the translator's tree does not hold SpringBoard's banner (D156), and typing starts the runner anyway. Remembering a list the translator stopped giving: that would print a tree the device did not report.
+
+**Limits.** iOS 26.5 Simulator only; an iPhone or iPad is read through the runner and its preferences are not written. A runner left running by a daemon that died would leave the value as it was until the next daemon first uses the runner; not observed.
