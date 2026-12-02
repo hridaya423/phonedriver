@@ -1708,21 +1708,13 @@ impl Daemon {
 
     /// A replay made a profile for its run and its connection went without removing it (D617).
     async fn remove_abandoned_profile(&self, device: &str, session: &str) {
-        let reply = self
+        if let Err(e) = self
             .send(device, session, false, DisplayMode::Main, Call::ProfileEnd)
-            .await;
-        match reply {
-            Ok(r) => {
-                for left in r["profiles_left"].as_array().into_iter().flatten() {
-                    eprintln!(
-                        "the client that made a profile on {device} went away, and removing it failed: {}",
-                        left["error"].as_str().unwrap_or_default()
-                    );
-                }
-            }
-            Err(e) => eprintln!(
+            .await
+        {
+            eprintln!(
                 "the client that made a profile on {device} went away, and removing it failed: {e}"
-            ),
+            );
         }
     }
 

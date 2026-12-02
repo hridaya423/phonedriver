@@ -57,10 +57,16 @@ impl Actor {
                 "profiles_removed",
                 json!({"device": self.id, "user": profile.user}),
             ),
-            Err(e) => (
-                "profiles_left",
-                json!({"device": self.id, "user": profile.user, "error": e.to_string()}),
-            ),
+            Err(e) => {
+                eprintln!(
+                    "Android user {} of {} could not be removed and is still on the device: {e}",
+                    profile.user, self.id
+                );
+                (
+                    "profiles_left",
+                    json!({"device": self.id, "user": profile.user, "error": e.to_string()}),
+                )
+            }
         };
         reply[field] = json!([entry]);
         self.publish();
