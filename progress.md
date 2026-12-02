@@ -7426,3 +7426,8 @@ Hosts below are named `winbox` (a Windows PC with Android emulators) and `minibo
 - Cause in logcat: `Registering UiTestAutomationService` then, 4 to 16 ms later, the dead agent's `UiAutomation service owner died`, which drops the new registration.
 - Green (API 37, emulator-5566, win-pc): 200 raw restarts of the fixed jar: 200 ready and registered, 0 refused, 0 crashed, 15 recovered from a dropped registration; `agent_lifecycle_live` 8 of 8, 4 passes.
 - `another_ui_automation_client_is_reported_as_a_conflict` then failed 3 of 3 in its module: its `uiautomator events` started 36 ms after the previous test's agent exited, was refused itself and died. The test now checks the holder is registered before it starts an agent.
+
+## 2026-12-02: hunt-android, D582 (an agent jar with no bytes)
+
+- Found on the API 33 lead (own AVD on win-pc's D:, cold boots after `taskkill` of the emulator): 12 of 12 replays failed at step 1 with `the agent exited with code 134 before it was ready:`; the jar at its path was 0 bytes.
+- Red: `agent_lifecycle_live::a_jar_that_lost_its_bytes_is_pushed_again` on that guest, same error. Green: 3 of 3; the lifecycle file 9 of 9, 2 passes; `replay taps.steps` 3 of 3 on the guest that held the empty jar; later cold boots that came up with a 0-byte jar pushed it again. `agent::tests::only_a_jar_with_all_its_bytes_passes_the_check` passes on Linux (WSL; `phonedriver-android --lib` 160 of 160).

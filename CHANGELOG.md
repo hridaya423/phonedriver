@@ -4,6 +4,7 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 ## Unreleased
 
+- **A device that was switched off hard can be used again** (Android, D582): an emulator killed soon after phonedriver first ran on it came back with an empty agent file, and every command failed from then on with `the agent exited with code 134 before it was ready`; a file that is not all there is now pushed again.
 - **A start right after another no longer fails** (Android, D581): Android takes a moment to forget a killed agent, and the one started in its place was refused with `another UiAutomation client … is connected` when nothing else was, or crashed with a `NullPointerException` before it was ready; it now registers again for up to 3 s.
 - **A phone found with its screen off can be used** (Android, D580): when the daemon connected while the screen was off, `snapshot` and the `tap` that should have woken it failed after 33 s with `device … disconnected` (v0.1.8 too). Every read of the window list waited 5 s in Android and came back empty, and the agent asked 11 times or more. A snapshot of a dark screen now says the screen is off and that any action wakes it.
 - **A connection without a picture says so, and the launcher is `the home screen`** (Android, D562): connecting reported success after 2 s with no video; now a stream that closes, or a lit screen that gives no picture in 10 s, fails with `the screen stream of … did not start`. Replies that named the launcher by its package say `the home screen`.

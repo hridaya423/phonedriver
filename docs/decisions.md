@@ -6525,3 +6525,13 @@ The home screen's package comes from the resolver of the HOME intent (`cmd packa
 **Evidence.** 200 restarts with this agent: 200 came up with the registration in `dumpsys accessibility`, 15 of them after a dropped one. A red test holds the registration with `uiautomator events` for 1.5 s into a start.
 
 **Limits.** A client that really holds the registration is now reported about 3 s later. A drop that arrived after the new agent had read its service info would go unseen; none did in the 200.
+
+## D582. A jar that lost its bytes is pushed again (2026-12-02)
+
+**Question.** A device that stops hard soon after the first push of the agent can come back with the jar's name and none of its content, and every command then failed with `the agent exited with code 134 before it was ready:` (nothing after the colon), for good.
+
+**Cause (measured, API 33 emulator).** The host took the jar as deployed when its path existed. After the emulator was killed and started again, `/data/local/tmp/phonedriver-agent-<sha8>.jar` was 0 bytes; `app_process` aborts on it (`ClassNotFoundException: dev.phonedriver.agent.Main`, signal 6). 12 of 12 replays over four such boots failed at their first step.
+
+**Choice.** The jar is deployed when its path holds as many bytes as the jar, counted on the device (`wc -c`) in the shell that starts the agent and in `deploy`, so a short or empty file is pushed over. No extra round trip.
+
+**Limits.** A file of the right size with wrong bytes passes; none was seen, and hashing on the device would depend on a tool that old releases may lack. A `sync` after the push would narrow the window and not close it.

@@ -92,6 +92,30 @@ async fn deploy_pushes_once_with_mode_0444() {
 
 #[tokio::test]
 #[ignore = "needs PHONEDRIVER_TEST_DEVICE"]
+async fn a_jar_that_lost_its_bytes_is_pushed_again() {
+    let _g = raw::exclusive().await;
+    let (adb, serial) = (support::adb(), support::serial());
+    let jar = agent::deploy(&adb, &serial).await.unwrap().path;
+    for broken in ["touch", "echo half >"] {
+        // What a killed emulator leaves of a file it had not written out yet.
+        adb.shell(&serial, &format!("rm -f {jar} && {broken} {jar}"))
+            .await
+            .unwrap();
+        let conn = Agent::start(
+            &adb,
+            &serial,
+            phonedriver_core::device::DisplayMode::Main,
+            None,
+        )
+        .await
+        .unwrap();
+        drop(conn);
+        wait_until_gone(&adb, &serial, Duration::from_millis(2500)).await;
+    }
+}
+
+#[tokio::test]
+#[ignore = "needs PHONEDRIVER_TEST_DEVICE"]
 async fn start_connects_both_streams_and_a_stale_agent_is_killed() {
     let _g = raw::exclusive().await;
     let (adb, serial) = (support::adb(), support::serial());
