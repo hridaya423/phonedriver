@@ -7336,6 +7336,39 @@ async fn a_tab_that_shows_after_a_moment_is_confirmed() {
     assert!(summary(&r).starts_with("tapped"), "{r}");
 }
 
+/// The Testbed's tab bar is nine buttons, one of which carries the selected trait; the system's bars list tabs.
+#[tokio::test(start_paused = true)]
+async fn a_tap_on_a_button_of_a_group_with_one_selected_that_does_not_select_is_not_confirmed() {
+    let group = |selected: &str| {
+        let button = |l: &str, x: i32| {
+            let flags = if l == selected { "vVes" } else { "vVe" };
+            format!(
+                r#"{{"p":0,"w":1,"cls":"android.widget.Button","text":"{l}","b":[{x},700,{},760],"f":"{flags}","a":["tap"]}}"#,
+                x + 100
+            )
+        };
+        let json = format!(
+            r#"{{"windows":[{{"id":1,"type":"application","package":"com.example","bounds":[0,0,360,800]}}],"nodes":[
+            {{"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"}},{},{},
+            {{"p":0,"w":1,"cls":"android.widget.Button","text":"Save","b":[0,100,360,160],"f":"vVe","a":["tap"]}}]}}"#,
+            button("Taps", 0),
+            button("Text", 100)
+        );
+        RawTree::from_android_json(&json, Scale { density: 1.0 }).unwrap()
+    };
+    let (source, _) = FakeSource::with(vec![group("Taps")]);
+    let (d, _home) = daemon(source);
+    ok(&d, "default", "snapshot", json!({})).await;
+    let r = ok(&d, "default", "act", tap_text("Text")).await;
+    assert_eq!(
+        summary(&r),
+        "not confirmed: \"Text\" is not selected",
+        "{r}"
+    );
+    let r = ok(&d, "default", "act", tap_text("Save")).await;
+    assert!(summary(&r).starts_with("tapped"), "{r}");
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_tab_bar_that_reports_no_selection_is_not_judged() {
     let (source, _) = FakeSource::with(vec![stateful_tree("none", false, false)]);

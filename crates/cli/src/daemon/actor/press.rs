@@ -13,7 +13,7 @@ pub(super) struct Press {
 }
 
 impl Press {
-    /// A tap on an unselected tab or segment (when the bar reports selection at all), on a switch or a checkbox
+    /// A tap on an unselected tab or segment of a group that shows one selected, on a switch or a checkbox
     /// (when it reports its state), or on an unchecked radio. A web view's controls are read from pixels elsewhere.
     pub(super) fn of(
         before: Option<&Rendered>,
@@ -27,11 +27,9 @@ impl Press {
             return None;
         }
         let (flag, want) = match e.role {
-            Role::Tab
+            Role::Tab | Role::Button
                 if !e.state.contains(ElementState::SELECTED)
-                    && before.elements.iter().any(|t| {
-                        t.role == Role::Tab && t.state.contains(ElementState::SELECTED)
-                    }) =>
+                    && one_of_a_chosen_group(before, e) =>
             {
                 (ElementState::SELECTED, true)
             }
@@ -74,7 +72,7 @@ impl Press {
 
     pub(super) fn words(&self) -> String {
         let is = match (self.role, self.want) {
-            (Role::Tab, _) => "is not selected",
+            (Role::Tab | Role::Button, _) => "is not selected",
             (Role::Radio, _) => "is still unchecked",
             (Role::Switch, true) => "is still off",
             (Role::Switch, false) => "is still on",
@@ -83,6 +81,25 @@ impl Press {
         };
         format!("\"{}\" {is}", self.name)
     }
+}
+
+/// One of two or more controls of a kind in one row under one parent, another of which is selected: a tab bar, a
+/// segmented control. A button beside the row, or under it, is not one of them.
+/// The bar need not call its items tabs (the Testbed's are buttons that carry the selected trait).
+fn one_of_a_chosen_group(before: &Rendered, e: &Element) -> bool {
+    let group: Vec<&Element> = before
+        .siblings_of(e.r#ref)
+        .into_iter()
+        .filter(|g| {
+            g.role == e.role
+                && (g.bounds.y - e.bounds.y).abs() <= 2.0
+                && (g.bounds.h - e.bounds.h).abs() <= 2.0
+        })
+        .collect();
+    group.len() >= 2
+        && group
+            .iter()
+            .any(|g| g.state.contains(ElementState::SELECTED))
 }
 
 fn has_dialog(tree: &Rendered) -> bool {
