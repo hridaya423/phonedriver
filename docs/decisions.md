@@ -6123,6 +6123,24 @@ If the screen after the tap shows the control in the other state, the reply poll
 
 **Limits.** A true dropped touch could not be made on the mini: a stopped or frozen app, SpringBoard or backboardd queued the touch and delivered it on resume, so the retry is proven on the fake device and on the CI log's reading of the stall, not on a Simulator that dropped one. The retry cannot tell a dropped touch from an app that ignores it; a step saved as changing the screen is the evidence that this app does not. A tap that toggles something and whose first touch landed without any drawing would toggle twice; a Simulator draws a toggle, so the tap would not have been `changed: false`.
 
+## D533. A replay's pin is put back when its connection goes (2026-12-02)
+
+**Found.** D467 puts a replay's pin back when the replay ends, and, when the replay died with its daemon, at the next daemon's first call. A replay that died alone was in neither: Ctrl-C of `replay` (the usual way to stop one), a closed terminal or a `kill` left the Simulator German, dark and in the pinned text size with the same daemon alive, 3 of 3 at 1, 3 and 7 s into a run; `env` said it was pinned as if a person had pinned it, and the next replay refused to start.
+
+**Choice.** The daemon notes, per connection, a scoped `env set` that succeeded and drops the note at a `restore` on it. A connection that closes with a note left gets its pin put back by the daemon, after the call in flight ends. That restore carries `scoped`, which puts back only a replay's pin: one a person made since stays. It covers `replay`, `matrix`, `i18n` and `store-shots`, which keep one connection per device for their pins.
+
+**Evidence.** `replay::a_replay_that_is_killed_mid_run_leaves_nothing_pinned_and_a_persons_pin_stays` (red: still pinned after 40 s; green). Live on `pd-v3-demo`: SIGINT at 1, 3 and 7 s into a replay with a four-key `.env`, the Simulator read as before 2 s later, 3 of 3, and the daemon's log says what it put back.
+
+**Limits.** A farm host's daemon sees the bridge's connection, not the replay's, so a relayed `env` is not noted; the pin is then put back as D467 says. An MCP server keeps its connection while it lives, so a cancelled MCP replay is not covered.
+
+## D534. `matrix` and `store-shots` exit 1 when a run fails, and refuse what cannot run (2026-12-02)
+
+**Found.** `matrix`, `i18n` and `store-shots` exited 0 with every run failed, so a CI job passed. A steps file that does not exist was counted as a failed run in a report; `matrix` with no list ran one run under a header `matrix ok.steps ·  = 1 run`; `store-shots` of a run with no `shot` step answered `0 pictures` and exit 0; a bad second locale stopped `store-shots` after the first pictures with no manifest; and a pin a device refused ended each failed line with `env env: nothing pinned; nothing to put back`.
+
+**Choice.** A report with a failed run is printed as the answer, on stdout, and the command exits 1. A steps file that cannot be read, no list, no `shot` step and a bad locale are refused before any run. A refused pin names only what was refused; what was put back is said only when something was. A size the device is not is still written, marked, and exit 0 (D472).
+
+**Evidence.** `replay::matrix_and_store_shots_fail_when_a_run_fails_and_refuse_what_cannot_run` (six of its eight cases red first). Live on `pd-v3-demo`: the same commands exit 1 or refuse; `store-shots` with a good run writes its picture and exits 0.
+
 ## D535. A put-back of a preference that is already gone is done, not failed (2026-12-02)
 
 **Found.** On the Simulator, `env restore` takes a pinned 24-hour clock or language back to its default with `defaults delete`, which exits 1 when the preference is not there (`Domain (kCFPreferencesAnyApplication) not found. Defaults have not been changed.`). A put-back stopped halfway (the daemon killed during it) leaves exactly that, and so does anything else that removed the key. Every later `env restore`, replay recovery and new daemon then failed with `connection error: simctl spawn exited with exit status: 1: <timestamp> defaults[…]`, the record stayed, and the Simulator stayed German and dark until someone deleted the record by hand. Reproduced twice on iOS 26.5.

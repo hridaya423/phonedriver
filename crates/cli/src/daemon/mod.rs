@@ -64,8 +64,8 @@ tokio::task_local! {
 }
 use self::trace::{TraceOptions, Traces};
 use crate::wire::{
-    ActParams, Action, BatchParams, Common, DeviceEntry, MAX_TIME_LIMIT_S, RecordParams,
-    SettingParams, ShellParams, Step, VERSION,
+    ActParams, Action, BatchParams, Common, DeviceEntry, EnvAction, EnvParams, MAX_TIME_LIMIT_S,
+    RecordParams, SettingParams, ShellParams, Step, VERSION,
 };
 
 const IDLE_EXIT: Duration = Duration::from_secs(15 * 60);
@@ -1344,6 +1344,7 @@ impl Daemon {
         let mut watching: Option<watch::Watching> = None;
         let mut video: Option<(mpsc::Receiver<Value>, AbortOnDrop)> = None;
         let mut took: Vec<(String, String)> = Vec::new();
+        let mut pinned: Vec<(String, String)> = Vec::new();
         let mut queued: Option<String> = None;
         let mut hung_up = false;
         let mut legs = farm::Legs::default();
@@ -1422,6 +1423,13 @@ impl Daemon {
                     }
                     let (sink, mut said) = tokio::sync::mpsc::unbounded_channel();
                     let attach = req.params["attach"] == true;
+                    let env_call = (req.method == "env").then(|| {
+                        (
+                            req.params["action"] == "restore",
+                            req.params["action"] == "set" && req.params["scoped"] == true,
+                            req.params["device"].as_str().map(str::to_string),
+                        )
+                    });
                     let watched = self.watchers.watching();
                     let secrets = if watched {
                         self.secrets
@@ -1516,6 +1524,18 @@ impl Daemon {
                         ));
                         video = Some((rx, AbortOnDrop(task)));
                     }
+                    if let Some((restored, scoped, named)) = env_call
+                        && !remote
+                        && result.is_ok()
+                        && (restored || scoped)
+                        && let Ok(device) = self.resolve(named.as_deref()).await
+                    {
+                        let pin = (device, session.clone());
+                        pinned.retain(|p| p != &pin);
+                        if scoped {
+                            pinned.push(pin);
+                        }
+                    }
                     if req.method == "takeover"
                         && !remote
                         && let Ok(r) = &result
@@ -1546,6 +1566,9 @@ impl Daemon {
         for (device, session) in took {
             self.hand_back(&device, &session).await;
         }
+        for (device, session) in pinned {
+            self.put_back_abandoned_pin(&device, &session).await;
+        }
         if mcp {
             for session in sessions {
                 self.forget(&session).await;
@@ -1567,6 +1590,28 @@ impl Daemon {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .remove(session);
+    }
+
+    /// A replay pinned the environment for its run and its connection went without putting it back: it was stopped
+    /// with Ctrl-C, killed, or its terminal closed (D533).
+    async fn put_back_abandoned_pin(&self, device: &str, session: &str) {
+        let restore = Call::Env(EnvParams {
+            action: Some(EnvAction::Restore),
+            values: Default::default(),
+            scoped: true,
+        });
+        match self
+            .send(device, session, false, DisplayMode::Main, restore)
+            .await
+        {
+            Ok(r) => eprintln!(
+                "the client that pinned the environment of {device} went away: {}",
+                r["line"].as_str().unwrap_or_default()
+            ),
+            Err(e) => eprintln!(
+                "the client that pinned the environment of {device} went away, and putting it back failed: {e}"
+            ),
+        }
     }
 
     /// Ends the leases a session holds on every device.

@@ -741,7 +741,7 @@ pub struct MarkParams {
 
 /// The environment a run depends on (decision D465): no `action` says what is pinned, `set` pins `values` (a
 /// key and its value each; `demo` is `on` or `off`), `restore` puts back what was pinned. A `scoped` pin is one a
-/// replay made for its own run.
+/// replay made for its own run; `restore` with `scoped` puts back only such a pin.
 #[derive(Debug, Deserialize)]
 pub struct EnvParams {
     pub action: Option<EnvAction>,

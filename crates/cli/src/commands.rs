@@ -1321,6 +1321,10 @@ pub fn run(cli: Cli) -> ExitCode {
                     println!("{out}");
                     ExitCode::SUCCESS
                 }
+                Err(crate::client::Failure::Report(out)) => {
+                    println!("{out}");
+                    ExitCode::from(1)
+                }
                 Err(f) => {
                     eprintln!("error: {}", f.message());
                     if let Some(h) = f.hint() {
@@ -2556,6 +2560,8 @@ fn read_picture(path: &std::path::Path) -> Result<Vec<u8>, String> {
     std::fs::read(path).map_err(|e| format!("cannot read {}: {e}", path.display()))
 }
 
+const NOTHING_PINNED: &str = "nothing pinned; nothing to put back";
+
 /// `internet` is `internet.steps` when no file has the bare name.
 /// Pins the pairs of a run's `.env` file for the length of the run (decision D466). The reply is the line the replay
 /// starts with.
@@ -2576,12 +2582,12 @@ pub(crate) async fn pin_for_a_run(
     let r = match r {
         Ok(r) => r,
         Err(f) => {
-            let back = put_back_after_a_run(client, with).await;
-            let after = match back {
-                Ok(line) | Err(line) => line,
+            let after = match put_back_after_a_run(client, with).await {
+                Ok(line) if line.ends_with(NOTHING_PINNED) => String::new(),
+                Ok(line) | Err(line) => format!("\n{line}"),
             };
             return Err(Failure::Local(format!(
-                "no step ran: {} could not be pinned: {}\n{after}",
+                "no step ran: {} could not be pinned: {}{after}",
                 file.display(),
                 f.message()
             )));
@@ -2678,6 +2684,7 @@ fn with_env_lines(
         }
         Ok(out) => Ok(format!("{pin}\n{out}\n{after}")),
         Err(Failure::Local(m)) => Err(Failure::Local(format!("{m}\n{after}"))),
+        Err(report @ Failure::Report(_)) => Err(report),
         Err(Failure::Rpc(mut e)) => {
             e.message = format!("{}\n{after}", e.message);
             Err(Failure::Rpc(e))
@@ -2765,6 +2772,7 @@ fn with_chaos_line(
         }
         Ok(out) => Ok(format!("{out}\n{line}")),
         Err(Failure::Local(m)) => Err(Failure::Local(format!("{m}\n{line}"))),
+        Err(report @ Failure::Report(_)) => Err(report),
         Err(Failure::Rpc(mut e)) => {
             e.message = format!("{}\n{line}", e.message);
             Err(Failure::Rpc(e))
@@ -5005,8 +5013,9 @@ impl Replay {
             Failure::Rpc(e) => e,
             Failure::Local(m) => match refused(&m) {
                 Failure::Rpc(e) => e,
-                Failure::Local(_) => return Failure::Local(m),
+                _ => return Failure::Local(m),
             },
+            report @ Failure::Report(_) => return report,
         };
         let landmark = paths::arrival(&self.steps[n - 1]);
         let device = self.steps[n - 1][crate::scene::WHO].as_str().map(|who| {

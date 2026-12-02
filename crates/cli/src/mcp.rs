@@ -1975,7 +1975,9 @@ fn failure(f: &Failure) -> CallToolResult {
             json!({"code": e.code, "name": e.data["code_name"], "message": message, "hint": hint,
                 "screen": e.data["screen"], "data": data})
         }
-        Failure::Local(_) => json!({"name": "local", "message": message, "hint": hint}),
+        Failure::Local(_) | Failure::Report(_) => {
+            json!({"name": "local", "message": message, "hint": hint})
+        }
     };
     with_refusal(
         CallToolResult::error(vec![ContentBlock::text(text)]),
