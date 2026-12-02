@@ -7678,6 +7678,8 @@ All live counts on `pd-v2-ci` (iOS 26.5, iPhone 17, own short-lived Simulator on
 
 **Audit** (`PHONEDRIVER_TREE_AUDIT=1`, testbed screens, planted changes, the two saved runs, Settings on the suite): API 26 `same 236 patch 40 whole 9 raced 0 MISMATCH 0`; API 33 `225 / 41 / 7, 0, 0`, the replays again `36` and `35` matches, 0, and the hidden lane `153 / 17 / 2, 0, 0`; API 37, the merged build, `238 / 48 / 9, raced 1, MISMATCH 0` (the raced one is a Settings screen of 154 nodes that changed during the audit walk), then a `scroll down --until "Row 60"` on `list`: `19 matches, 0 raced, 0`.
 
+The API 26 and 33 numbers here and below, and the host-side timings, are from `e85010aa`, before `v0.2.0` was merged in; the merge touched `device.rs`, `Ops.java` and `Apps.java`, and only API 37 was run again after it.
+
 **Read time**, host side (`AndroidDevice::tree`, 200 reads 20 ms apart, base `a2364441` and new in turn, guest load under 5):
 
 | Screen | base p50 / p95 ms | new p50 / p95 ms |
