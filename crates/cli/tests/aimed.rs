@@ -8,6 +8,7 @@ use std::sync::Arc;
 use phonedriver::daemon::rpc::RpcError;
 use phonedriver::daemon::{Config, Daemon};
 use phonedriver_core::device::DeviceEvent;
+use phonedriver_core::error::Error;
 use phonedriver_core::geometry::Scale;
 use phonedriver_core::raw::RawTree;
 use phonedriver_core::testing::{Call, FakeDevice};
@@ -507,4 +508,51 @@ async fn a_later_drag_of_a_search_the_device_refuses_ends_saying_nothing_more_wa
         "a window appeared over the touch; nothing more was sent"
     );
     assert_eq!(fake.scrolls(), 1, "{:?}", fake.calls());
+}
+
+fn rejected() -> Error {
+    Error::Transport {
+        detail: "the agent could not run gesture: java.lang.IllegalStateException: the system rejected an input event".into(),
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_drag_the_device_rejects_as_another_app_comes_in_front_says_what_took_the_screen() {
+    let (d, fake, _home) = setup(vec![app("com.example", &["Row 0", "Row 1"])]);
+    fake.on_gesture(|_| Some(vec![app("com.other.app", &["Home"])]));
+    fake.fail_gestures(vec![rejected()]);
+    let e = act(&d, scroll_until("Never there")).await.unwrap_err();
+    assert_eq!(
+        e.message,
+        "another app took the screen (com.other.app); nothing more was sent"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_drag_the_device_rejects_with_the_app_still_in_front_keeps_the_devices_words() {
+    let (d, fake, _home) = setup(vec![app("com.example", &["Row 0", "Row 1"])]);
+    fake.fail_gestures(vec![rejected()]);
+    let e = act(&d, scroll_until("Never there")).await.unwrap_err();
+    assert!(
+        e.message.contains("the system rejected an input event"),
+        "{e:?}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_rejected_drag_waits_for_an_app_switch_still_under_way() {
+    let (d, fake, _home) = setup(vec![app("com.example", &["Row 0", "Row 1"])]);
+    fake.on_gesture(|_| {
+        Some(vec![
+            app("com.example", &["Row 0", "Row 1"]),
+            app("com.example", &["Row 0", "Row 1"]),
+            app("com.other.app", &["Home"]),
+        ])
+    });
+    fake.fail_gestures(vec![rejected()]);
+    let e = act(&d, scroll_until("Never there")).await.unwrap_err();
+    assert_eq!(
+        e.message,
+        "another app took the screen (com.other.app); nothing more was sent"
+    );
 }

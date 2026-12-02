@@ -133,6 +133,7 @@ pub struct FakeDevice {
     hidden: Option<u32>,
     shot: Mutex<Option<Image>>,
     shot_failures: Mutex<Vec<Error>>,
+    gesture_failures: Mutex<Vec<Error>>,
     after_shot: Mutex<Option<Vec<RawTree>>>,
     order: Mutex<Vec<&'static str>>,
     scrolls: std::sync::atomic::AtomicUsize,
@@ -242,6 +243,7 @@ impl FakeDevice {
             hidden: None,
             shot: Mutex::new(None),
             shot_failures: Mutex::new(Vec::new()),
+            gesture_failures: Mutex::new(Vec::new()),
             after_shot: Mutex::new(None),
             order: Mutex::new(Vec::new()),
             scrolls: Default::default(),
@@ -300,6 +302,11 @@ impl FakeDevice {
     /// while the picture is taken.
     pub fn after_screenshot(&self, trees: Vec<RawTree>) {
         *lock(&self.after_shot) = Some(trees);
+    }
+
+    /// The next `gesture()` and `scroll()` calls fail with these errors, in order, after the screen has changed.
+    pub fn fail_gestures(&self, errors: Vec<Error>) {
+        *lock(&self.gesture_failures) = errors.into_iter().rev().collect();
     }
 
     /// The next `text()` calls fail with these errors, in order, before one succeeds.
@@ -966,7 +973,11 @@ impl Device for FakeDevice {
         if let Some(trees) = lock(&self.on_gesture).as_ref().and_then(|f| f(&g)) {
             *lock(&self.trees) = trees.into_iter().rev().collect();
         }
-        self.record(Call::Gesture(g))
+        self.record(Call::Gesture(g))?;
+        match lock(&self.gesture_failures).pop() {
+            Some(e) => Err(e),
+            None => Ok(()),
+        }
     }
 
     async fn scroll(&self, g: Gesture) -> Result<()> {
