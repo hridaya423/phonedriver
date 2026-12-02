@@ -4,6 +4,7 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 ## Unreleased
 
+- **A stopped iOS runner is no longer reported as a shut-down Simulator** (D753): the first input after it died answered `disconnected` and said to `boot` the Simulator, which was on. It says the runner stopped, and the next call starts another.
 - **A Simulator survives its touch helper dying** (D752): after the `simio` process was gone, every tap and screenshot answered `simio: Broken pipe` until the daemon stopped. It is started again.
 - **A pulled recipe can no longer grant an app permissions** (D750): a `launch` step with `grant` ran, and gave photos, location and microphone on a Simulator. It is refused when the recipe is read.
 - **A flow made with `save` can be pulled as a recipe** (D748): it was refused as one that `names a device`, for the screen each tap was saved on.

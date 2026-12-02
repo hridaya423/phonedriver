@@ -8140,3 +8140,15 @@ The emulator's rule (D448) would have flagged none of the 20: the phone draws 51
 
 **Limits.** Why the helper would die by itself was not seen; it was killed.
 
+## D753. An input to a runner that stopped says so, and the next call starts another (2026-12-02, amends D270)
+
+**Observed** (iPhone 17 Pro Simulator, iOS 26.5): with the XCTest runner killed between calls while the Simulator stayed booted, reads went on through `simio`, and the next `open` answered `device sim:… disconnected` with the hint that the Simulator had been shut down and `boot` would start it. The Simulator was on and nothing had been opened.
+
+**Choice.** When an input finds the runner gone and the Simulator still booted, the runner is dropped, so the next call starts or finds one, and the error says the runner stopped and that the input may or may not have reached the screen. The input is not sent again.
+
+**Rejected.** Sending it again: a runner that died while it held the input may have performed it (D270 retries reads only).
+
+**Proof.** `device::tests::lost_runner::an_input_to_a_runner_that_stopped_says_so_and_the_next_goes_to_a_new_one`, red then green; live with the runner killed.
+
+**Limits.** An input sent to a runner that was already dead also fails once. A physical iPhone is as before.
+
