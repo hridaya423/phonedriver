@@ -65,12 +65,15 @@ impl RawAgent {
             &json!({"id":0,"op":"hello","version":VERSION,"token":self.token}),
         )
         .await;
-        let hello = match read_frame(&mut s).await {
-            Ok(h) => h,
-            Err(e) => panic!(
-                "no hello reply ({e}); agent log: {}",
-                self.launched.log.recent().join("\n")
-            ),
+        let hello = loop {
+            match read_frame(&mut s).await {
+                Ok(h) if h["id"] == 0 => break h,
+                Ok(_) => {}
+                Err(e) => panic!(
+                    "no hello reply ({e}); agent log: {}",
+                    self.launched.log.recent().join("\n")
+                ),
+            }
         };
         RawControl {
             stream: s,

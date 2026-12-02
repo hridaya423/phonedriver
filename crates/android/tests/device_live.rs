@@ -8,7 +8,6 @@ use phonedriver_core::device::{
     TimedPoint, Url,
 };
 use phonedriver_core::element::Role;
-use phonedriver_core::error::Error;
 use phonedriver_core::geometry::Point;
 use phonedriver_core::prune::{Node, prune};
 use support::agent as raw;
@@ -320,6 +319,43 @@ async fn connect_returns_once_the_first_frame_has_arrived() {
     );
 }
 
+/// D515: a daemon that opens the phone's screen again while a handle to the old connection is still alive (the video
+/// stream ended during an action, and a call still held the old device) was refused as `lane the phone's own screen
+/// of this device is already open from this daemon`.
+#[tokio::test]
+#[ignore = "needs PHONEDRIVER_TEST_DEVICE"]
+async fn a_second_connection_while_the_first_is_still_held_takes_the_phones_screen() {
+    let (mut held, serial, _g) = connect().await;
+    let rounds: u32 = std::env::var("PHONEDRIVER_LANE_ROUNDS")
+        .ok()
+        .and_then(|n| n.parse().ok())
+        .unwrap_or(50);
+    let adb = support::adb();
+    let mut refused = 0;
+    for round in 0..rounds {
+        match AndroidDevice::connect(
+            &adb,
+            &serial,
+            phonedriver_core::device::DisplayMode::Main,
+            None,
+        )
+        .await
+        {
+            Ok(next) => {
+                assert!(!nodes(&next).await.is_empty(), "round {round}");
+                held = next;
+            }
+            Err(e) => {
+                refused += 1;
+                eprintln!("round {round}: {e}");
+            }
+        }
+    }
+    drop(held);
+    eprintln!("reconnected in {} of {rounds} rounds", rounds - refused);
+    assert_eq!(refused, 0, "{refused} of {rounds} connections were refused");
+}
+
 #[tokio::test]
 #[ignore = "needs PHONEDRIVER_TEST_DEVICE on Android 13 or later"]
 async fn the_testbed_on_the_hidden_display_gets_the_taps_and_is_a_task_of_that_display() {
@@ -389,12 +425,6 @@ async fn two_lanes_of_one_phone_take_their_own_taps_at_the_same_time() {
     assert_eq!(a.info().id, format!("android:{serial}+a"));
     assert_ne!(a.hidden_display(), b.hidden_display());
 
-    let taken = AndroidDevice::connect(&adb, &serial, hidden, Some("a")).await;
-    assert!(
-        matches!(taken, Err(Error::Refused { .. })),
-        "a lane that is open is refused to a second connection"
-    );
-
     testbed::clear_log(&adb, &serial).await;
     let settings = AppId("com.android.settings".into());
     let app = AppId(testbed::PACKAGE.into());
@@ -434,6 +464,14 @@ async fn two_lanes_of_one_phone_take_their_own_taps_at_the_same_time() {
     assert_eq!(a.foreground().await.unwrap(), Some(app));
     assert_eq!(b.foreground().await.unwrap(), Some(settings));
 
+    let again = AndroidDevice::connect(&adb, &serial, hidden, Some("a"))
+        .await
+        .expect("the daemon's own newer connection takes lane a (D515)");
+    assert_eq!(again.info().id, format!("android:{serial}+a"));
+    assert!(
+        a.tree().await.is_err(),
+        "the older connection to lane a stayed open"
+    );
     drop(a);
     tokio::time::sleep(Duration::from_secs(2)).await;
     assert!(
@@ -442,6 +480,7 @@ async fn two_lanes_of_one_phone_take_their_own_taps_at_the_same_time() {
         })
         .await
         .is_some(),
-        "lane b stopped working when lane a closed"
+        "lane b stopped working when lane a was taken over and closed"
     );
+    drop(again);
 }

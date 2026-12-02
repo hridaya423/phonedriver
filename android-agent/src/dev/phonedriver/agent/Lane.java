@@ -1,5 +1,7 @@
 package dev.phonedriver.agent;
 
+import android.net.LocalSocket;
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -14,6 +16,7 @@ import java.util.concurrent.ConcurrentLinkedQueue;
  */
 final class Lane {
     static final Lane MAIN = new Lane("", null);
+    private static final long TAKEOVER_NS = 3_000_000_000L;
 
     private static final InheritableThreadLocal<Lane> HERE = new InheritableThreadLocal<Lane>() {
         @Override
@@ -41,6 +44,7 @@ final class Lane {
     int screenW;
     int screenH;
     private boolean controlTaken;
+    private LocalSocket controlSocket;
     private boolean videoTaken;
 
     private Lane(String name, Hidden hidden) {
@@ -60,19 +64,34 @@ final class Lane {
         return hidden == null ? 0 : hidden.id;
     }
 
-    /** The lane a control connection asked for, with its display opened. Throws when the lane is taken or the phone gives no display. */
-    static Lane claimControl(boolean hidden, String name) throws Exception {
+    /**
+     * The lane a control connection asked for, with its display opened. Throws when the lane stays taken or the phone
+     * gives no display. A connection that holds the lane is the host's own earlier one, because only the daemon that
+     * launched this agent knows its token, so the newer hello takes the lane: the older connection is shut and the
+     * lane is claimed once its thread has let go. Waiting for the host to close it did not hold: a daemon's dropped
+     * device handle can stay open for as long as the daemon asks again (decision D515).
+     */
+    static Lane claimControl(boolean hidden, String name, LocalSocket socket) throws Exception {
         synchronized (Lane.class) {
-            if (!hidden) {
-                if (MAIN.controlTaken) {
-                    throw new IllegalStateException("lane in use: the phone's own screen");
+            long until = System.nanoTime() + TAKEOVER_NS;
+            while (hidden ? HIDDEN.containsKey(name) || OPENING.contains(name) : MAIN.controlTaken) {
+                long left = until - System.nanoTime();
+                if (left <= 0) {
+                    throw new IllegalStateException(
+                            "lane in use: " + (!hidden ? "the phone's own screen" : name.isEmpty() ? "hidden" : name));
                 }
+                Lane held = hidden ? HIDDEN.get(name) : MAIN;
+                if (held != null) {
+                    held.dropControl();
+                }
+                Lane.class.wait(Math.min(left / 1_000_000L, 50L) + 1);
+            }
+            if (!hidden) {
                 MAIN.controlTaken = true;
+                MAIN.controlSocket = socket;
                 return MAIN;
             }
-            if (HIDDEN.containsKey(name) || !OPENING.add(name)) {
-                throw new IllegalStateException("lane in use: " + (name.isEmpty() ? "hidden" : name));
-            }
+            OPENING.add(name);
         }
         Lane lane = null;
         try {
@@ -80,6 +99,7 @@ final class Lane {
                 lane = new Lane(name, Hidden.open(name));
             }
             lane.controlTaken = true;
+            lane.controlSocket = socket;
             return lane;
         } finally {
             synchronized (Lane.class) {
@@ -87,11 +107,25 @@ final class Lane {
                 if (lane != null) {
                     HIDDEN.put(name, lane);
                 }
+                Lane.class.notifyAll();
             }
         }
     }
 
-
+    private void dropControl() {
+        LocalSocket s = controlSocket;
+        if (s == null) {
+            return;
+        }
+        try {
+            s.shutdownInput();
+        } catch (IOException ignored) {
+        }
+        try {
+            s.shutdownOutput();
+        } catch (IOException ignored) {
+        }
+    }
 
     /** The lane a video connection belongs to, or null when it has none open or already has its video. */
     static synchronized Lane claimVideo(boolean hidden, String name) {
@@ -106,6 +140,8 @@ final class Lane {
     static synchronized void release(Lane lane, int kind) {
         if (kind == 'C') {
             lane.controlTaken = false;
+            lane.controlSocket = null;
+            Lane.class.notifyAll();
             if (lane.hidden != null) {
                 lane.closed = true;
                 HIDDEN.remove(lane.name);

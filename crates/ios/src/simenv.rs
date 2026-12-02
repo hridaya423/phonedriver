@@ -1,0 +1,224 @@
+//! The environment `env` pins on a Simulator (decision D465): `simctl ui` for the theme and the text size, and the
+//! Simulator's global preferences, written with `defaults` inside it, for the language, the region and the 24-hour
+//! clock. A running app keeps the language it started with; the next start uses the new one. Each command was run
+//! on an iOS 26.5 Simulator (Settings showed `Einstellungen` in dark, in the largest text, with a 22:42 clock).
+
+use phonedriver_core::env::{self, CLOCK, FONT, LOCALE, THEME};
+
+const LANGUAGES: &str = "AppleLanguages";
+const REGION: &str = "AppleLocale";
+const FORCE_24: &str = "AppleICUForce24HourTime";
+
+fn spawn(udid: &str, args: &[&str]) -> Vec<String> {
+    ["spawn", udid, "defaults"]
+        .iter()
+        .chain(args)
+        .map(|s| s.to_string())
+        .collect()
+}
+
+fn ui(udid: &str, what: &str, value: Option<&str>) -> Vec<String> {
+    let mut c = vec!["ui".to_string(), udid.to_string(), what.to_string()];
+    c.extend(value.map(str::to_string));
+    c
+}
+
+/// The `simctl` commands that read `key`: the first is the one whose output `parse` takes.
+pub fn read(udid: &str, key: &str) -> Result<Vec<String>, String> {
+    Ok(match key {
+        THEME => ui(udid, "appearance", None),
+        FONT => ui(udid, "content_size", None),
+        LOCALE => spawn(udid, &["read", "-g", LANGUAGES]),
+        CLOCK => spawn(udid, &["read", "-g", FORCE_24]),
+        other => return Err(unsupported(other)),
+    })
+}
+
+/// The value a read printed; `None` where the preference does not exist.
+pub fn parse(key: &str, out: &str, failed: bool) -> Option<String> {
+    let out = out.trim();
+    match key {
+        THEME => matches!(out, "light" | "dark").then(|| out.to_string()),
+        FONT => env::category_scale(out),
+        LOCALE => out
+            .lines()
+            .map(|l| {
+                l.trim()
+                    .trim_matches(|c| c == '"' || c == ',' || c == '(' || c == ')')
+            })
+            .find(|l| !l.is_empty())
+            .and_then(|l| env::check(env::LOCALE, l).ok()),
+        CLOCK if failed => None,
+        CLOCK => Some(if out == "1" { "24" } else { "12" }.to_string()),
+        _ => None,
+    }
+}
+
+/// What a write of `wanted` reports once the Simulator is read back: it holds the nearest of 12 text sizes, so a font
+/// whose nearest size is the one it now holds is reported as the scale that was asked.
+pub fn reported(key: &str, wanted: Option<&str>, read: Option<String>) -> Option<String> {
+    match (key, wanted) {
+        (FONT, Some(want))
+            if read.as_deref() == env::category(want).and_then(env::category_scale).as_deref() =>
+        {
+            Some(want.to_string())
+        }
+        _ => read,
+    }
+}
+
+/// The `simctl` commands that write `value` of `key`; `None` takes the preference away.
+pub fn write(udid: &str, key: &str, value: Option<&str>) -> Result<Vec<Vec<String>>, String> {
+    Ok(match (key, value) {
+        (THEME, Some(v)) => vec![ui(udid, "appearance", Some(v))],
+        (FONT, Some(v)) => {
+            let category = env::category(v).ok_or_else(|| format!("font={v} is not a scale"))?;
+            vec![ui(udid, "content_size", Some(category))]
+        }
+        (LOCALE, Some(v)) => vec![
+            spawn(udid, &["write", "-g", LANGUAGES, "-array", v]),
+            spawn(
+                udid,
+                &["write", "-g", REGION, "-string", &v.replace('-', "_")],
+            ),
+        ],
+        (LOCALE, None) => vec![
+            spawn(udid, &["delete", "-g", LANGUAGES]),
+            spawn(udid, &["delete", "-g", REGION]),
+        ],
+        (CLOCK, Some(v)) => vec![spawn(
+            udid,
+            &[
+                "write",
+                "-g",
+                FORCE_24,
+                "-bool",
+                if v == "24" { "YES" } else { "NO" },
+            ],
+        )],
+        (CLOCK, None) => vec![spawn(udid, &["delete", "-g", FORCE_24])],
+        (THEME | FONT, None) => {
+            return Err(format!(
+                "{key} has no default to take back to: the Simulator always holds one"
+            ));
+        }
+        (other, _) => return Err(unsupported(other)),
+    })
+}
+
+fn unsupported(key: &str) -> String {
+    match key {
+        env::TZ => {
+            "tz is not pinned on the Simulator: it takes its time zone from the Mac it runs on"
+                .into()
+        }
+        env::SIZE => "size is not pinned on the Simulator: its screen is its model's; run on a Simulator of the model you need".into(),
+        env::ANIMATIONS => {
+            "animations are not pinned on iOS: it has no animation scale to set".into()
+        }
+        other => format!("env has no key `{other}`"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_simctl_and_defaults_print_is_read_as_values() {
+        assert_eq!(parse("theme", "dark\n", false).as_deref(), Some("dark"));
+        assert_eq!(
+            parse("font", "extra-extra-extra-large\n", false).as_deref(),
+            Some("1.35")
+        );
+        assert_eq!(
+            parse("locale", "(\n    \"en-GB\"\n)\n", false).as_deref(),
+            Some("en-GB")
+        );
+        assert_eq!(
+            parse("locale", "(\n    \"zh-Hans-CN\",\n    \"en\"\n)\n", false).as_deref(),
+            Some("zh-Hans-CN")
+        );
+        assert_eq!(parse("clock", "1\n", false).as_deref(), Some("24"));
+        assert_eq!(parse("clock", "0\n", false).as_deref(), Some("12"));
+        assert_eq!(parse("clock", "does not exist", true), None);
+    }
+
+    #[test]
+    fn a_font_the_simulator_holds_as_its_nearest_size_is_reported_as_asked() {
+        assert_eq!(
+            reported("font", Some("1.3"), Some("1.35".into())).as_deref(),
+            Some("1.3")
+        );
+        assert_eq!(
+            reported("font", Some("1.3"), Some("1.0".into())).as_deref(),
+            Some("1.0")
+        );
+        assert_eq!(
+            reported("theme", Some("dark"), Some("dark".into())).as_deref(),
+            Some("dark")
+        );
+        assert_eq!(
+            reported("font", None, Some("1.0".into())).as_deref(),
+            Some("1.0")
+        );
+        assert!(read("U", "tz").is_err() && read("U", "size").is_err());
+    }
+
+    #[test]
+    fn each_value_is_written_the_way_the_simulator_took_it() {
+        let u = "UDID";
+        assert_eq!(
+            write(u, "theme", Some("dark")).unwrap(),
+            [["ui", u, "appearance", "dark"]]
+        );
+        assert_eq!(
+            write(u, "font", Some("1.3")).unwrap(),
+            [["ui", u, "content_size", "extra-extra-extra-large"]]
+        );
+        let l = write(u, "locale", Some("de-DE")).unwrap();
+        assert_eq!(
+            l[0],
+            [
+                "spawn",
+                u,
+                "defaults",
+                "write",
+                "-g",
+                "AppleLanguages",
+                "-array",
+                "de-DE"
+            ]
+        );
+        assert_eq!(
+            l[1],
+            [
+                "spawn",
+                u,
+                "defaults",
+                "write",
+                "-g",
+                "AppleLocale",
+                "-string",
+                "de_DE"
+            ]
+        );
+        assert_eq!(
+            write(u, "clock", Some("24")).unwrap()[0]
+                .last()
+                .map(String::as_str),
+            Some("YES")
+        );
+        assert_eq!(write(u, "clock", None).unwrap()[0][3], "delete");
+        assert!(
+            write(u, "tz", Some("Europe/Berlin"))
+                .unwrap_err()
+                .contains("time zone from the Mac")
+        );
+        assert!(
+            write(u, "animations", Some("off"))
+                .unwrap_err()
+                .contains("no animation scale")
+        );
+    }
+}

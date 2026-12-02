@@ -92,6 +92,12 @@ impl Failure {
         }
     }
 
+    /// The daemon went away while a call was on it: it was killed, or it crashed.
+    pub fn daemon_gone(&self) -> bool {
+        let m = self.message();
+        m.starts_with("lost the daemon") || m == "the daemon closed the connection"
+    }
+
     pub fn hint(&self) -> Option<String> {
         match self {
             Failure::Rpc(e) => e.data["hint"].as_str().map(str::to_string),
@@ -117,7 +123,7 @@ impl Failure {
             Failure::Rpc(e) => match e.code {
                 -32005 | -32031 => 3,
                 -32019 => 5,
-                -32003 | -32001 => 4,
+                -32003 | -32001 | -32040 => 4,
                 _ => 1,
             },
             Failure::Local(_) => 1,

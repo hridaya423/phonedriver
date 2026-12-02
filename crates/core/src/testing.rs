@@ -56,6 +56,7 @@ pub enum Call {
     Page(Option<AppId>),
     Sight(AppId),
     Demo(crate::demo::DemoStep),
+    Env(crate::env::EnvStep),
 }
 
 struct FakeDemo {
@@ -118,6 +119,7 @@ pub struct FakeDevice {
     motion: Option<std::sync::Arc<crate::motion::Tracker>>,
     requests: Option<std::sync::Arc<crate::requests::Requests>>,
     watches: bool,
+    watch_restarts: bool,
     watched: Mutex<Option<AppId>>,
     shell: Mutex<ShellReply>,
     page: Mutex<Option<WebPage>>,
@@ -142,12 +144,15 @@ pub struct FakeDevice {
     log_wait_takes: Mutex<Duration>,
     launch_lasts: Mutex<Duration>,
     tree_takes: Duration,
+    stall: Mutex<Duration>,
     notice: Option<&'static str>,
     networks: Mutex<Vec<NetworkView>>,
     notices: Mutex<Vec<Notices>>,
     names: Mutex<Option<crate::calendar::CalendarNames>>,
     recorder: Mutex<Option<Option<std::path::PathBuf>>>,
     demo: Mutex<Option<FakeDemo>>,
+    env: Mutex<Option<std::collections::BTreeMap<String, Option<String>>>>,
+    env_ignores: Mutex<Vec<String>>,
     text_shows: Mutex<Option<(Duration, Duration)>>,
     follows: bool,
     installs: Mutex<Vec<AppId>>,
@@ -223,6 +228,7 @@ impl FakeDevice {
             motion: None,
             requests: None,
             watches: false,
+            watch_restarts: true,
             watched: Mutex::new(None),
             shell: Mutex::new(ShellReply::default()),
             page: Mutex::new(None),
@@ -247,12 +253,15 @@ impl FakeDevice {
             log_wait_takes: Mutex::new(Duration::ZERO),
             launch_lasts: Mutex::new(Duration::ZERO),
             tree_takes: Duration::ZERO,
+            stall: Mutex::new(Duration::ZERO),
             notice: None,
             networks: Mutex::new(Vec::new()),
             notices: Mutex::new(Vec::new()),
             names: Mutex::new(Some(english_names())),
             recorder: Mutex::new(None),
             demo: Mutex::new(None),
+            env: Mutex::new(None),
+            env_ignores: Mutex::new(Vec::new()),
             text_shows: Mutex::new(None),
             follows: false,
             installs: Mutex::new(vec![AppId("com.example.installed".into())]),
@@ -543,6 +552,26 @@ impl FakeDevice {
     }
 
     /// The status bar's values now; `None` without `with_demo`.
+    /// The device pins an environment, holding these values (`None`: it holds none for the key).
+    pub fn with_env(&self, values: &[(&str, Option<&str>)]) {
+        *lock(&self.env) = Some(
+            values
+                .iter()
+                .map(|(k, v)| ((*k).to_string(), v.map(str::to_string)))
+                .collect(),
+        );
+    }
+
+    /// A write of `key` leaves the value as it was.
+    pub fn env_ignores(&self, key: &str) {
+        lock(&self.env_ignores).push(key.to_string());
+    }
+
+    /// What the device holds for each key of its environment.
+    pub fn env_values(&self) -> Option<std::collections::BTreeMap<String, Option<String>>> {
+        lock(&self.env).clone()
+    }
+
     pub fn demo_values(&self) -> Option<std::collections::BTreeMap<String, Option<String>>> {
         lock(&self.demo).as_ref().map(|d| d.values.clone())
     }
@@ -576,6 +605,11 @@ impl FakeDevice {
         self.info.capabilities |= Capabilities::LIVE_TREE;
         self.tree_takes = takes;
         self
+    }
+
+    /// Every tree read from now on takes this long, as on a device that has stopped answering promptly.
+    pub fn stall_trees(&self, takes: Duration) {
+        *lock(&self.stall) = takes;
     }
 
     pub fn with_notice(mut self, notice: &'static str) -> FakeDevice {
@@ -757,6 +791,12 @@ impl FakeDevice {
         self.with_requests()
     }
 
+    /// A device that hears an app's requests from outside it, so an app that runs is watched without a restart.
+    pub fn with_watch_from_outside(mut self) -> FakeDevice {
+        self.watch_restarts = false;
+        self.with_watched_launches()
+    }
+
     pub fn request_log(&self) -> std::sync::Arc<crate::requests::Requests> {
         self.requests
             .clone()
@@ -820,6 +860,10 @@ impl Device for FakeDevice {
         };
         if !self.tree_takes.is_zero() {
             tokio::time::sleep(self.tree_takes).await;
+        }
+        let stall = *lock(&self.stall);
+        if !stall.is_zero() {
+            tokio::time::sleep(stall).await;
         }
         read
     }
@@ -1047,6 +1091,10 @@ impl Device for FakeDevice {
         self.watches
     }
 
+    fn watch_needs_restart(&self) -> bool {
+        self.watch_restarts
+    }
+
     async fn watching(&self, app: &AppId) -> Result<bool> {
         Ok(lock(&self.watched).as_ref() == Some(app) && lock(&self.running).contains(app))
     }
@@ -1131,6 +1179,37 @@ impl Device for FakeDevice {
                 Ok(Vec::new())
             }
         }
+    }
+
+    async fn env(&self, step: &crate::env::EnvStep) -> Result<crate::env::Values> {
+        use crate::env::EnvStep;
+        let mut env = lock(&self.env);
+        let Some(env) = env.as_mut() else {
+            return Err(Error::Unsupported {
+                op: Op::Env,
+                reason: "this fake has no environment",
+            });
+        };
+        lock(&self.calls).push(Call::Env(step.clone()));
+        if let EnvStep::Put(values) = step {
+            let ignored = lock(&self.env_ignores);
+            for (key, value) in values {
+                if !ignored.contains(key) {
+                    env.insert(key.clone(), value.clone());
+                }
+            }
+        }
+        let keys: Vec<String> = match step {
+            EnvStep::Read(keys) => keys.clone(),
+            EnvStep::Put(values) => values.iter().map(|(k, _)| k.clone()).collect(),
+        };
+        Ok(keys
+            .into_iter()
+            .map(|k| {
+                let v = env.get(&k).cloned().flatten();
+                (k, v)
+            })
+            .collect())
     }
 
     async fn record_start(&self, path: &std::path::Path) -> Result<()> {
