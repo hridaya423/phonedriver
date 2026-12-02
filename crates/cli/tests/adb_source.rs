@@ -1,6 +1,7 @@
 #![cfg(feature = "android")]
 
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use phonedriver::daemon::DeviceSource;
 use phonedriver::daemon::android::AdbSource;
@@ -22,6 +23,11 @@ async fn send_packet(s: &mut TcpStream, id: u8, data: &[u8]) {
     m.extend_from_slice(data);
     s.write_all(&m).await.unwrap();
 }
+
+/// The one device here that accepts a shell command and never answers it, as an emulator that is going away does.
+const SILENT: &str = "emulator-5566";
+
+const ONE_SILENT: &str = "emulator-5554          device product:sdk model:sdk_gphone64 device:emu64xa transport_id:5\nemulator-5566          device product:sdk model:sdk_gphone64 device:emu64xa transport_id:6\n";
 
 /// Answers `getprop ro.serialno` with a serial for an emulator, and with nothing and exit code 1 for any other device.
 async fn serve_devices(mut s: TcpStream, requests: Arc<Mutex<Vec<String>>>, devices: &str) {
@@ -52,6 +58,11 @@ async fn serve_devices(mut s: TcpStream, requests: Arc<Mutex<Vec<String>>>, devi
             r if r.starts_with("host:transport:") => {
                 target = r.trim_start_matches("host:transport:").to_string();
                 s.write_all(b"OKAY").await.unwrap();
+            }
+            r if target == SILENT && r.starts_with("shell") => {
+                s.write_all(b"OKAY").await.unwrap();
+                let _ = s.read_u8().await;
+                return;
             }
             "shell,v2,raw:getprop ro.serialno" => {
                 s.write_all(b"OKAY").await.unwrap();
@@ -193,4 +204,103 @@ async fn a_failed_serial_read_while_listing_is_asked_again_on_the_next_list() {
         "the failed read was kept: {first} then {}",
         asked()
     );
+}
+
+async fn silent_server() -> (String, Arc<Mutex<Vec<String>>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap().to_string();
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let log = requests.clone();
+    tokio::spawn(async move {
+        loop {
+            let (s, _) = listener.accept().await.unwrap();
+            tokio::spawn(serve_devices(s, log.clone(), ONE_SILENT));
+        }
+    });
+    (addr, requests)
+}
+
+/// A `scroll --device nope` waited 24 minutes while one of the attached emulators was going away: the listing asks
+/// every device for its serial and its system, and a device that answered nothing was waited for without end.
+#[tokio::test]
+async fn a_device_that_answers_no_shell_is_listed_without_its_system_and_not_waited_for_again_at_once()
+ {
+    let (addr, requests) = silent_server().await;
+    let source = AdbSource::new(Adb::from_socket_spec(Some(&addr)));
+    let began = Instant::now();
+    let listed = tokio::time::timeout(Duration::from_secs(20), source.list())
+        .await
+        .expect("the listing waited on the device that answers nothing")
+        .unwrap();
+    assert!(
+        began.elapsed() < Duration::from_secs(12),
+        "{:?}",
+        began.elapsed()
+    );
+    let ids: Vec<&str> = listed.iter().map(|l| l.id.as_str()).collect();
+    assert_eq!(ids, ["android:emulator-5554", "android:emulator-5566"]);
+    assert_eq!(listed[1].os, None);
+    tokio::time::sleep(Duration::from_millis(2100)).await;
+    let asked = requests.lock().unwrap().len();
+    let again = Instant::now();
+    source.list().await.unwrap();
+    assert!(
+        again.elapsed() < Duration::from_secs(2),
+        "{:?}",
+        again.elapsed()
+    );
+    let seen = requests.lock().unwrap()[asked..].to_vec();
+    assert!(!seen.iter().any(|r| r.ends_with(SILENT)), "{seen:?}");
+}
+
+#[tokio::test]
+async fn an_adb_server_that_never_lists_is_an_error_and_not_a_wait() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap().to_string();
+    tokio::spawn(async move {
+        let mut held = Vec::new();
+        loop {
+            held.push(listener.accept().await.unwrap().0);
+        }
+    });
+    let source = AdbSource::new(Adb::from_socket_spec(Some(&addr)));
+    let got = tokio::time::timeout(Duration::from_secs(20), source.list())
+        .await
+        .expect("the listing waited on the adb server");
+    let e = got.map(|l| l.len()).unwrap_err();
+    assert!(e.to_string().contains("did not answer"), "{e}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_command_naming_no_such_device_ends_while_another_device_answers_nothing() {
+    let (addr, _) = silent_server().await;
+    let (out, took, stopped) = tokio::task::spawn_blocking(move || {
+        let home = tempfile::tempdir().unwrap();
+        let socket = crate::dx::test_socket(home.path(), "s.sock");
+        let command = |args: &[&str]| {
+            let mut c = assert_cmd::Command::cargo_bin("phonedriver").unwrap();
+            c.env("PHONEDRIVER_HOME", home.path())
+                .env("PHONEDRIVER_SOCKET", &socket)
+                .env("ADB_SERVER_SOCKET", format!("tcp:{addr}"))
+                .env("USBMUXD_SOCKET_ADDRESS", "127.0.0.1:1")
+                .env_remove("PHONEDRIVER_DEVICE")
+                .args(args)
+                .timeout(Duration::from_secs(40));
+            c.output().unwrap()
+        };
+        let began = Instant::now();
+        let out = command(&["scroll", "down", "--in", "@e1", "--device", "nope"]);
+        let took = began.elapsed();
+        (out, took, command(&["daemon", "stop"]))
+    })
+    .await
+    .unwrap();
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(took < Duration::from_secs(30), "{took:?}: {said}");
+    assert_eq!(out.status.code(), Some(4), "{said}");
+    assert!(
+        said.contains("nope") && said.contains("android:emulator-5566"),
+        "{said}"
+    );
+    assert!(stopped.status.success(), "{stopped:?}");
 }

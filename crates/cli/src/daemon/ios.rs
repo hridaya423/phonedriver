@@ -601,6 +601,7 @@ mod tests {
             udid: udid.into(),
             name: "iPhone 17 Pro".into(),
             os: "iOS 26.5".into(),
+            kind: "iPhone 17 Pro".into(),
         };
         let at = |secs: u64| Instant::now() - Duration::from_secs(secs);
         let listing = |secs| Some((at(secs), vec![sim("A"), sim("B")]));

@@ -669,6 +669,10 @@ pub(crate) enum Verb {
         /// Experimental.
         #[arg(long = "as", value_name = "NAME=DEVICE", value_parser = crate::scene::parse_person)]
         people: Vec<(String, String)>,
+        /// Give a person of the scene an Android user of their own for this run, with these apps, on the lane `--as`
+        /// gives them, such as `--profile bob=com.example.chat`. It is removed when the run ends. Experimental.
+        #[arg(long = "profile", value_name = "NAME=PACKAGE[,PACKAGE]", value_parser = crate::profile::parse)]
+        profiles: Vec<(String, Vec<String>)>,
         /// Pin the environment this file holds for the run (`phonedriver env`) instead of the `.env` file beside the
         /// steps, and put it back afterwards.
         #[arg(long, value_name = "FILE")]
@@ -810,6 +814,31 @@ pub(crate) enum Verb {
         keep: Vec<String>,
         /// Where failure screenshots go.
         #[arg(long, value_name = "DIR")]
+        out: Option<PathBuf>,
+        /// A value for `{{name}}` in the file's text, as in `replay`.
+        #[arg(long = "var", value_name = "NAME=VALUE", value_parser = parse_var)]
+        vars: Vec<(String, String)>,
+    },
+    /// Play one saved run on an old and a new build of its app, in turns on one Android emulator or iOS Simulator,
+    /// and say what differs: `phonedriver diff-builds checkout.steps --old old.apk --new new.apk`. After each step it
+    /// compares what the screen says, its pixels, the time the step took to settle and the audit's findings, and at
+    /// the end the app's memory. The file starts with `launch <app> --restart`. The app is removed and installed
+    /// before every run, with its data. Exits 0 when nothing differs and 1 when something does, and writes
+    /// `report.html`, `report.json`, and `summary.md` with a `step-<n>.png` of both screens for a pull request.
+    DiffBuilds {
+        /// The steps file.
+        file: PathBuf,
+        /// The old build: an `.apk`, or a Simulator's `.app`.
+        #[arg(long, value_name = "FILE")]
+        old: PathBuf,
+        /// The new build of the same app.
+        #[arg(long, value_name = "FILE")]
+        new: PathBuf,
+        /// Runs of each build, in turns. What differs counts when it differs in every pair; times need 2.
+        #[arg(long, default_value_t = 3, value_parser = clap::value_parser!(u32).range(1..=20))]
+        runs: u32,
+        /// Where the report goes (`diff-builds-<date>-<time>`).
+        #[arg(short, long, value_name = "DIR")]
         out: Option<PathBuf>,
         /// A value for `{{name}}` in the file's text, as in `replay`.
         #[arg(long = "var", value_name = "NAME=VALUE", value_parser = parse_var)]
@@ -1066,6 +1095,12 @@ pub(crate) enum Verb {
         /// Remove the session's orders.
         #[arg(long)]
         clear: bool,
+    },
+    /// Give a lane of an Android device a user of its own, so one app runs under two accounts at once. `release`
+    /// removes it.
+    Profile {
+        #[command(subcommand)]
+        command: crate::profile::ProfileCommand,
     },
     /// Give up this session's lease on the device.
     Release,
@@ -1340,6 +1375,7 @@ fn stays_here(verb: &Verb) -> Option<&'static str> {
         | Verb::Live { .. }
         | Verb::Skill
         | Verb::Version => None,
+        Verb::DiffBuilds { .. } => Some("`diff-builds` installs builds from this machine's files"),
         Verb::Checkpoint { .. }
         | Verb::Rewind { .. }
         | Verb::Snapshot { .. }
@@ -1390,6 +1426,7 @@ fn stays_here(verb: &Verb) -> Option<&'static str> {
         | Verb::Check { .. }
         | Verb::Batch { .. }
         | Verb::Expect { .. }
+        | Verb::Profile { .. }
         | Verb::Release
         | Verb::Resume
         | Verb::Why { .. }
@@ -1957,6 +1994,7 @@ async fn execute_verb(
                 heal: false,
                 write: false,
                 people: Vec::new(),
+                profiles: Vec::new(),
                 env: None,
                 no_env: true,
                 chaos: None,
@@ -2344,11 +2382,20 @@ async fn execute_verb(
             heal,
             write,
             people,
+            profiles,
             env,
             no_env,
             chaos,
             persona,
         } => {
+            if let Some((name, _)) = profiles
+                .iter()
+                .find(|(name, _)| people.iter().all(|(known, _)| known != name))
+            {
+                return Err(Failure::Local(format!(
+                    "no step ran and no profile was made: `--profile {name}` is for a person of a scene, and no `--as {name}=<device>` binds {name}"
+                )));
+            }
             if !persona.is_empty() {
                 if from != 1
                     || screens.is_some()
@@ -2388,6 +2435,7 @@ async fn execute_verb(
                 ));
             }
             let mut run = Replay::read(&steps_file(&file), from, vars)?;
+            run.folder = g.folder.clone();
             run.people = people;
             run.screens = screens;
             run.any_build = any_build;
@@ -2407,18 +2455,43 @@ async fn execute_verb(
                 }
                 run.chaos = Some(crate::chaos::parse(spec).map_err(Failure::Local)?);
             }
-            let Some((pinned, pairs)) =
-                crate::envfile::chosen(&steps_file(&file), env.as_deref(), no_env)
-                    .map_err(Failure::Local)?
-            else {
-                let played = run.play(client, &act, &with, g.json).await;
-                return with_chaos_line(played, &run, g.json);
+            let chosen = crate::envfile::chosen(&steps_file(&file), env.as_deref(), no_env)
+                .map_err(Failure::Local)?;
+            let profiles = match crate::scene::bind(
+                &run.file,
+                &run.names,
+                &run.people,
+                client,
+                &with,
+            )
+            .await?
+            {
+                Some(cast) if !profiles.is_empty() => {
+                    Some(crate::profile::for_a_run(&cast, &profiles, client, &with).await?)
+                }
+                _ => None,
             };
-            let pin = pin_for_a_run(client, &with, &pinned, &pairs).await?;
-            let played = run.play(client, &act, &with, g.json).await;
-            let played = with_chaos_line(played, &run, g.json);
-            let back = put_back_after_a_run(client, &with).await;
-            with_env_lines(played, &pin, back, g.json)
+            let played = match chosen {
+                None => {
+                    let played = run.play(client, &act, &with, g.json).await;
+                    with_chaos_line(played, &run, g.json)
+                }
+                Some((pinned, pairs)) => {
+                    match pin_for_a_run(client, &with, &pinned, &pairs).await {
+                        Ok(pin) => {
+                            let played = run.play(client, &act, &with, g.json).await;
+                            let played = with_chaos_line(played, &run, g.json);
+                            let back = put_back_after_a_run(client, &with).await;
+                            with_env_lines(played, &pin, back, g.json)
+                        }
+                        Err(e) => Err(e),
+                    }
+                }
+            };
+            match profiles {
+                Some(made) => made.finish(played, client, &with, g.json).await,
+                None => played,
+            }
         }
         Verb::Env {
             action,
@@ -2481,6 +2554,24 @@ async fn execute_verb(
                 matrix_args(file, axes, on, text, keep, out, vars)?,
             )
             .await
+        }
+        Verb::DiffBuilds {
+            file,
+            old,
+            new,
+            runs,
+            out,
+            vars,
+        } => {
+            let args = crate::diffbuilds::Args {
+                file,
+                old,
+                new,
+                runs,
+                out,
+                vars,
+            };
+            crate::diffbuilds::run(client, &g.device, args).await
         }
         Verb::I18n {
             file,
@@ -2771,6 +2862,7 @@ async fn execute_verb(
             } else {
                 json!({"action": action, "app": target, "permissions": permissions})
             };
+            let p = from_here(p, g.folder.as_deref())?;
             let r = client.call("app", with(p)).await?;
             if g.json {
                 return Ok(r.to_string());
@@ -2982,7 +3074,7 @@ async fn execute_verb(
                 (std::env::home_dir().unwrap_or_default(), "~"),
             ]
             .map(|(f, words)| (f.display().to_string(), words));
-            let id = d["device"].clone();
+            let (id, named) = (d["device"].clone(), d["named"].clone());
             let d = crate::why::shared(&d, &folders);
             let shot = match client
                 .call("screenshot", with(json!({"marks": false, "inline": true})))
@@ -3014,7 +3106,7 @@ async fn execute_verb(
                 .map(|r| show_requests(&r, true));
             let steps_text: String = steps.iter().map(|s| format!("{s}\n")).collect();
             let seen = crate::why::shared(
-                &json!({"device": id, "screen": screen, "requests": requests}),
+                &json!({"device": id, "named": named, "screen": screen, "requests": requests}),
                 &folders,
             );
             let extra = crate::bug::Extras {
@@ -3083,8 +3175,18 @@ async fn execute_verb(
                     "\nthe recording ended with the release and is saved to {path}; `record stop` prints its details"
                 ));
             }
-            Ok(text)
+            let (removed, left) = crate::profile::ended(&r);
+            for line in removed.iter().chain(&left) {
+                text.push('\n');
+                text.push_str(line);
+            }
+            if left.is_empty() {
+                Ok(text)
+            } else {
+                Err(Failure::Local(text))
+            }
         }
+        Verb::Profile { command } => crate::profile::verb(client, &with, command, g.json).await,
         Verb::Resume => {
             // On Windows, asking the MCP server's stdin whether it is a terminal waits for the server's own pending read.
             let mcp = crate::client::DOING.try_with(|_| ()).is_ok();
@@ -3287,7 +3389,7 @@ pub(crate) async fn put_back_after_a_run(
 
 /// A replay's answer with the lines about its environment: before the steps what was pinned, after them what was
 /// put back, and on a failure a note that adds to its message.
-fn with_env_lines(
+pub(crate) fn with_env_lines(
     played: Result<String, Failure>,
     pin: &str,
     back: Result<String, String>,
@@ -4202,7 +4304,7 @@ fn role_json(word: &str) -> Result<Value, Failure> {
         .ok_or_else(|| Failure::Local(format!("unknown role {word:?}; use a word from a snapshot line such as button, cell, textbox or switch")))
 }
 
-fn decode<T: serde::de::DeserializeOwned>(v: &Value) -> Result<T, Failure> {
+pub(crate) fn decode<T: serde::de::DeserializeOwned>(v: &Value) -> Result<T, Failure> {
     serde_json::from_value(v.clone())
         .map_err(|e| Failure::Local(format!("the daemon sent an unexpected reply: {e}")))
 }
@@ -4375,9 +4477,13 @@ fn device_table(result: &Value) -> String {
             },
         ];
         if any_hidden {
-            row.push(match d.hidden_display {
+            let on = match d.hidden_display {
                 Some(id) => format!("hidden (display {id})"),
                 None => "main".into(),
+            };
+            row.push(match d.profile {
+                Some(user) => format!("{on}, user {user}"),
+                None => on,
             });
         }
         rows.push(row);
@@ -4655,6 +4761,21 @@ fn own_params(params: &Value) -> Value {
         }
     }
     params
+}
+
+/// An `app` call as the daemon takes it. The daemon runs in a folder of its own, so an install's `path` goes absolute,
+/// against `folder` (the MCP server's) or the working directory, and `given` keeps it as written for the saved step.
+fn from_here(mut params: Value, folder: Option<&std::path::Path>) -> Result<Value, Failure> {
+    if params["action"] == "install"
+        && let Some(given) = params["path"].as_str().map(str::to_string)
+    {
+        let path = folder.map_or_else(|| PathBuf::from(&given), |f| f.join(&given));
+        let path = std::path::absolute(path)
+            .map_err(|e| Failure::Local(format!("cannot resolve {given}: {e}")))?;
+        params["path"] = json!(path);
+        params["given"] = json!(given);
+    }
+    Ok(params)
 }
 
 fn secret_hint(why: &NoSecret, n: usize, total: usize) -> String {
@@ -4983,6 +5104,8 @@ pub(crate) struct Replay {
     /// Find the control of a step again when it is gone (decision D385), and write the steps back when asked.
     pub heal: bool,
     pub write: bool,
+    /// The steps whose target holds a blank: what fills it is the caller's word, so none of them is healed (D665).
+    blanked: std::collections::BTreeSet<usize>,
     /// The people the steps name, when the file is a scene (decision D340).
     pub names: Vec<String>,
     /// The device given to each of them.
@@ -4993,6 +5116,10 @@ pub(crate) struct Replay {
     pub shots: Option<crate::storeshots::Sink>,
     /// Interruptions between the steps, for `--chaos`.
     pub chaos: Option<crate::chaos::Chaos>,
+    /// Reads the screen, picture and time after each step, for `diff-builds`.
+    pub watch: Option<crate::diffbuilds::Watch>,
+    /// Where a step's install path is looked for: the MCP server's folder, else the working directory.
+    pub folder: Option<PathBuf>,
 }
 
 /// ` · crashed: <what>` for a replayed step after which the app stopped, so a replay of a bug report shows the bug.
@@ -5007,21 +5134,28 @@ fn crash_note(reply: &Value) -> String {
         .unwrap_or_default()
 }
 
-/// The lines a reply ends with for an app that crashed or that Android declared unanswering.
-fn fault_lines(c: &Crashed) -> String {
+/// The lines a reply ends with for an app that crashed or that Android declared unanswering. A Simulator's logs cannot
+/// be read, so its crash points at `why` while macOS has written no report, and else at nothing.
+fn fault_lines(c: &Crashed, simulator: bool) -> String {
     let when = match c.earlier {
         true => "before this action, and no reply has said so",
         false => "during this action",
     };
     let Crashed { app, what, .. } = c;
-    match c.not_responding {
-        true => format!(
+    if c.not_responding {
+        return format!(
             "not responding: {app} stopped answering {when}: {what}\nhint: `snapshot` shows what is in front now; if Android put its \"isn't responding\" dialog up, its buttons close the app or wait for it"
-        ),
-        false => format!(
-            "crashed: {app} stopped {when}: {what}\nhint: `phonedriver logs {app}` prints its last log lines"
-        ),
+        );
     }
+    let hint = if !simulator {
+        format!("\nhint: `phonedriver logs {app}` prints its last log lines")
+    } else if what.starts_with("exited on ") || what.ends_with("no crash report yet") {
+        "\nhint: `phonedriver why --text` names the function once macOS has written the report"
+            .into()
+    } else {
+        String::new()
+    };
+    format!("crashed: {app} stopped {when}: {what}{hint}")
 }
 
 /// The screen after a replayed step against the screenshot kept for it.
@@ -5071,6 +5205,16 @@ impl Replay {
         let id = variables::run_id();
         values.insert(variables::RUN.into(), id.clone());
         let name = file.display().to_string();
+        let blanked = steps
+            .iter()
+            .enumerate()
+            .filter(|(_, step)| {
+                ["target", "into"]
+                    .iter()
+                    .any(|field| !variables::names_in(&step["params"]["action"][field]).is_empty())
+            })
+            .map(|(i, _)| i)
+            .collect();
         let (steps, used) = variables::fill(&steps, from, &values)
             .map_err(|missing| missing_variables(&name, &missing))?;
         Ok(Replay {
@@ -5085,11 +5229,14 @@ impl Replay {
             keep_going: false,
             heal: false,
             write: false,
+            blanked,
             names,
             people: Vec::new(),
             probe: None,
             shots: None,
             chaos: None,
+            watch: None,
+            folder: None,
         })
     }
 
@@ -5435,7 +5582,7 @@ impl Replay {
             let mut hint = None;
             let mended;
             let mut mended_note = None;
-            let step = if self.heal {
+            let step = if self.heal && !self.blanked.contains(&i) {
                 match heal_step(client, with, step).await {
                     Ok(Some((new, record))) => {
                         mended_note = record["why"].as_str().map(str::to_string);
@@ -5567,10 +5714,16 @@ impl Replay {
                 (
                     None,
                     Some(
-                        method @ ("wait" | "check" | "shell" | "setting" | "app" | "location"
-                        | "network" | "posture"),
+                        method @ ("wait" | "check" | "shell" | "setting" | "location" | "network"
+                        | "posture"),
                     ),
                 ) => client.call(method, with(own_params(&step["params"]))).await,
+                (None, Some("app")) => {
+                    match from_here(own_params(&step["params"]), self.folder.as_deref()) {
+                        Ok(params) => client.call("app", with(params)).await,
+                        Err(e) => Err(e),
+                    }
+                }
                 (None, Some("camera")) => {
                     let mut params = own_params(&step["params"]);
                     let from = params
@@ -5646,6 +5799,19 @@ impl Replay {
                 }
                 return Err(failure);
             }
+            let replied = outcome.as_ref().ok().map(|r| {
+                let ms = |key: &str| r[key].as_u64().and_then(|ms| u32::try_from(ms).ok());
+                (
+                    (
+                        ms("settle_ms"),
+                        ms("drawn_ms"),
+                        r["perf"]["stall_ms"]
+                            .as_u64()
+                            .and_then(|ms| u32::try_from(ms).ok()),
+                    ),
+                    r["crashed"]["what"].as_str().map(str::to_string),
+                )
+            });
             let mut line = match outcome {
                 Ok(r) => {
                     let line = format!(
@@ -5727,6 +5893,9 @@ impl Replay {
             done.push(line);
             if let Some(probe) = &self.probe {
                 probe.look(client, with, i + 1).await;
+            }
+            if let (Some(watch), Some((times, crashed))) = (&self.watch, replied) {
+                watch.look(client, with, i + 1, times, crashed).await;
             }
         }
         let with = &|params| on(&self.steps[last - 1], with(params));
@@ -6945,7 +7114,9 @@ pub(crate) fn show_action(result: &Value, json: bool) -> Result<String, Failure>
     }
     if let Some(crash) = &r.crashed {
         out.push('\n');
-        out.push_str(&fault_lines(crash));
+        let device = r.observation.header.device.as_ref();
+        let simulator = device.is_some_and(|d| d.id.starts_with("sim:"));
+        out.push_str(&fault_lines(crash, simulator));
     }
     if r.observation.empty {
         if let Some(u) = &r.unverified {
@@ -7043,8 +7214,16 @@ fn stop_daemon() -> ExitCode {
         eprintln!("error: cannot start the async runtime");
         return ExitCode::from(1);
     };
+    let mut still_there = false;
     match rt.block_on(crate::client::stop_daemon(&socket::socket_path())) {
-        Ok(Some(pid)) => println!("stopped the daemon (pid {pid})"),
+        Ok(Some(reply)) => {
+            println!("stopped the daemon (pid {})", reply["pid"]);
+            let (removed, left) = crate::profile::ended(&reply);
+            still_there = !left.is_empty();
+            for line in removed.iter().chain(&left) {
+                println!("{line}");
+            }
+        }
         Ok(None) => println!("no daemon is running"),
         Err(f) => {
             eprintln!("error: {}", f.message());
@@ -7055,7 +7234,15 @@ fn stop_daemon() -> ExitCode {
     if left > 0 {
         println!("ended {left} iOS runner a daemon that was killed had left running");
     }
-    ExitCode::SUCCESS
+    phonedriver_ios::simulator::keep_forks_in(socket::home().join("sims"));
+    rt.block_on(phonedriver_ios::device::put_back_xctest_logs(
+        &socket::home(),
+    ));
+    if still_there {
+        ExitCode::from(1)
+    } else {
+        ExitCode::SUCCESS
+    }
 }
 
 /// The packages in a comma list such as `com.example.app, com.example.other`; blanks are dropped.
@@ -7143,6 +7330,7 @@ fn run_daemon(trace: TraceOptions) -> ExitCode {
             }
         };
         println!("ready {}", std::process::id());
+        phonedriver_ios::device::put_back_xctest_logs(&socket::home()).await;
         match daemon.serve_on(listener).await {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
@@ -8134,6 +8322,31 @@ mod tests {
             shown.contains("\ncrashed: com.example stopped during this action: java.lang.IllegalStateException: boom at com.example.Main.onClick(Main.kt:12)\nhint: `phonedriver logs com.example` prints its last log lines"),
             "{shown}"
         );
+    }
+
+    #[test]
+    fn a_crash_on_a_simulator_is_not_told_to_read_logs_it_cannot() {
+        let mut v = action(true, "full", "@e1 button \"Apps\"");
+        v["observation"]["header"]["device"] =
+            unchanged("tapped")["observation"]["header"]["device"].clone();
+        v["observation"]["header"]["device"]["id"] = json!("sim:UDID");
+        v["crashed"] = json!({"app": "com.example", "what": "exited on SIGTRAP (from the Simulator's log; macOS's report with the function is not written yet)"});
+        let shown = show_action(&v, false).unwrap();
+        assert!(!shown.contains("phonedriver logs"), "{shown}");
+        assert!(
+            shown.ends_with("not written yet)\nhint: `phonedriver why --text` names the function once macOS has written the report"),
+            "{shown}"
+        );
+        v["crashed"] = json!({"app": "com.example", "what": "the app's process ended during this step; macOS had written no crash report yet"});
+        let shown = show_action(&v, false).unwrap();
+        assert!(
+            shown.ends_with("names the function once macOS has written the report"),
+            "{shown}"
+        );
+        v["crashed"] =
+            json!({"app": "com.example", "what": "EXC_BREAKPOINT (SIGTRAP) in Form.send()"});
+        let shown = show_action(&v, false).unwrap();
+        assert!(shown.ends_with("in Form.send()"), "{shown}");
     }
 
     #[test]

@@ -677,6 +677,42 @@ async fn a_tap_waits_for_frames_the_stream_has_not_delivered_yet() {
     );
 }
 
+/// A settle waits only for large changes after the first one, so a label that redraws late inside the quiet period
+/// leaves the settle's time as it was. `drawn` asks when the screen last drew anything larger than a caret.
+#[tokio::test(start_paused = true)]
+async fn an_action_asked_when_the_screen_last_drew_says_when_a_small_late_change_came() {
+    let (source, fake) = FakeSource::with(vec![tree(&["One"])]);
+    let (d, _home) = daemon(source);
+    ok(&d, "default", "snapshot", json!({})).await;
+    for asked in [true, false] {
+        let shown = fake.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            shown.push_frame(big_frame(u64::from(asked) * 10 + 1));
+            tokio::time::sleep(Duration::from_millis(190)).await;
+            let mut label = big_frame(u64::from(asked) * 10 + 2);
+            label.changed_area_pt2 = 900.0;
+            shown.push_frame(label);
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            let mut caret = big_frame(u64::from(asked) * 10 + 3);
+            caret.changed_area_pt2 = 90.0;
+            shown.push_frame(caret);
+        });
+        let mut params = tap_point(10.0, 10.0);
+        if asked {
+            params["drawn"] = json!(true);
+        }
+        let r = ok(&d, "default", "act", params).await;
+        if asked {
+            let drawn = r["drawn_ms"].as_u64().unwrap_or_default();
+            assert!((230..=250).contains(&drawn), "{r}");
+        } else {
+            assert_eq!(r.get("drawn_ms"), None, "{r}");
+        }
+        tokio::time::sleep(Duration::from_secs(2)).await;
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_tap_whose_frame_never_arrives_is_seen_changing_by_the_tree_before_the_500_ms_window_ends()
  {
@@ -1847,6 +1883,52 @@ async fn a_web_radio_seen_to_flip_on_a_polled_device_does_not_wait_again_for_a_f
         before.elapsed() < Duration::from_millis(500),
         "{:?}",
         before.elapsed()
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_settled_tap_the_device_then_loses_fails_that_call() {
+    for polled in [true, false] {
+        let device = if polled {
+            FakeSource::polled
+        } else {
+            FakeSource::with
+        };
+        let (source, fake) = device(vec![web_radio_tree(false)]);
+        fake.lose_inputs(vec![Error::Transport {
+            detail: "the tap was not delivered".into(),
+        }]);
+        let (d, _home) = daemon(source);
+        ok(&d, "default", "snapshot", json!({})).await;
+        let params = json!({"action": {"kind": "tap", "target": {"text": "Medium"}}});
+        let e = err(&d, "default", "act", params.clone()).await;
+        assert!(e.message.contains("the tap was not delivered"), "{e:?}");
+        ok(&d, "default", "act", params).await;
+    }
+}
+
+/// The change comes 600 ms after the tap, which the device confirms 300 ms after it: inside the 500 ms the first
+/// change is waited for only when they are counted from the confirmation.
+#[tokio::test(start_paused = true)]
+async fn a_polled_device_s_settle_window_starts_once_its_tap_is_confirmed() {
+    let (source, fake) = FakeSource::polled(vec![tree(&["Load"])]);
+    fake.take_to_land(Duration::from_millis(300));
+    let (d, _home) = daemon(source);
+    ok(&d, "default", "snapshot", json!({})).await;
+    let shown = fake.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(600)).await;
+        shown.set_trees(vec![tree(&["Load", "Loaded content"])]);
+        shown.push_frame(big_frame(1));
+    });
+    let r = ok(&d, "default", "act", tap_point(10.0, 10.0)).await;
+    assert_eq!(fake.landings(), 1);
+    assert!(
+        r["observation"]["text"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("Loaded content"),
+        "{r}"
     );
 }
 
@@ -4984,6 +5066,41 @@ async fn a_simulator_launch_looks_a_moment_for_a_crash_report_that_macos_writes_
         summary.contains("crashed at start: EXC_BAD_ACCESS (SIGSEGV) in Late.start()"),
         "{summary}"
     );
+}
+
+/// macOS writes the report 21 to 24 s after the crash, long past what a launch waits; the Simulator's log has the
+/// signal at once.
+#[tokio::test(start_paused = true)]
+async fn a_simulator_launch_names_a_crash_at_start_from_the_log_before_the_report_is_written() {
+    let (source, fake) = FakeSource::of(
+        FakeDevice::new(vec![
+            list_tree(&["Row 0"]),
+            list_tree(&["Calculator", "7", "8"]),
+        ])
+        .with_id("sim:FAKE-UDID"),
+    );
+    fake.install(&[("com.android.calculator2", "Calculator")]);
+    fake.launch(&AppId("com.launcher".into()), false)
+        .await
+        .unwrap();
+    fake.set_quits_at_launch(true);
+    fake.answer_logs(phonedriver_core::device::LogReply::default());
+    fake.answer_exit(phonedriver_core::device::AppExit::Crashed("SIGTRAP".into()));
+    let (d, _home) = daemon(source);
+    let r = ok(
+        &d,
+        "default",
+        "act",
+        act_with(json!({"kind": "launch", "app": "Calculator"})),
+    )
+    .await;
+    let summary = r["summary"].as_str().unwrap();
+    assert!(
+        summary
+            .contains("Calculator crashed at start: exited on SIGTRAP (from the Simulator's log"),
+        "{summary}"
+    );
+    assert_eq!(r["crashed"]["app"], "com.android.calculator2", "{r}");
 }
 
 /// Calculator is in front when the launch looks, and 300 ms after it started the launcher is back, as Clock was on the

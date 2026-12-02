@@ -247,6 +247,7 @@ Tested on an iPhone 13 Pro Max (iOS 27.0.1) on one network. An iPhone 14 Plus (i
 | `PHONEDRIVER_TEAM` | the team of this Mac's Apple Development certificate | Apple developer team ID that signs the iOS runner on a physical device. Needed only with certificates for several teams. |
 | `PHONEDRIVER_BUNDLE_ID` | `dev.phonedriver.runner.<team ID>` | The bundle ID the iOS runner is signed as for a physical device, on a Mac. Needed only when your team must use an ID of its own. The app on the device is this ID with `.xctrunner` after it. |
 | `PHONEDRIVER_IOS_TIER` | unset | `coredevice` drives an iOS 27 device through its developer services with nothing installed, `runner` through the runner. Unset: the runner, or nothing installed when no runner can be had (no signing team on a Mac, none installed off one; D145). The no-install tier is experimental; when it was chosen this way, a session's first device line ends `nothing installed, the experimental route: \`phonedriver ios setup\` installs the runner` (D261). A screen the phone's accessibility service gave no elements for is read from its picture, and the reply says why in a `hint:` line once per app: the app did not answer, or the service answers for no app, and what brings reads back (D265). |
+| `PHONEDRIVER_SIM_HID` | on | `0` sends a Simulator's touches through the iOS runner, as a physical iPhone's go, instead of through the Simulator's own input port. A tap then starts the runner. For proving the path an iPhone takes without one (decision D670). |
 | `PHONEDRIVER_SIM_RUNNER` | off | `1` starts the iOS runner with every Simulator and reads its tree, presses its buttons and takes its screenshots through it, as before 0.2.0. Without it a Simulator is read through simio and the runner starts when text, several fingers, a web page or a list that scrolls needs it. Read when the daemon starts. Use it to tell whether a difference on a Simulator comes from simio. |
 | `PHONEDRIVER_GUARD` | on | `off` stops phonedriver asking the human before a tap that spends money or cannot be undone (`Place order`, `Pay`, `Delete account`), and lifts every check on a physical device as `force` does: `shell` runs `input`, call intents, wipes and deletes from the storage root, `setting` writes what the device asks its user to confirm, and `open` takes a link that places a call. Set it for `phonedriver mcp` or the CLI only when you grant the agent full autonomy. See [The approval guard](#the-approval-guard). |
 | `PHONEDRIVER_ASK` | none | A comma list of more kinds of tap to ask the human about, besides payments and account deletion: `send` (Send, Reply, Post, Share), `delete` (Delete, Remove, Erase, Clear all) and `install` (Install, Uninstall). For example `PHONEDRIVER_ASK=send,delete`. Read by `phonedriver mcp` and the CLI; a name that is not one of these stops the command with exit code 2. `PHONEDRIVER_GUARD=off` and `autonomous: true` skip these questions too. See [The approval guard](#the-approval-guard). |
@@ -274,7 +275,7 @@ The runner's own `PHONEDRIVER_PORT`, `PHONEDRIVER_BUILD` and `PHONEDRIVER_UDID` 
 
 On a shared adb server (a rack of test phones, a staff phone left charging) the fence is a device list the daemon enforces. A device the list does not allow, or denies, behaves as if it were not connected: `devices` does not list it, `doctor` does not probe it, every call that names it (`--device`, `PHONEDRIVER_DEVICE`, `devices {use}`, a replay or the GitHub Action) gets the same "no device" error as for a typo, `--force` does not change that, and the agent is never pushed to it.
 
-Entries are the ids `phonedriver devices` shows (`android:emulator-5554`, `android:192.168.1.20:5555`, `ios:<udid>`, `sim:<udid>`), with or without the prefix, or an Android phone's hardware serial (`ro.serialno`, the number in `adb devices` over USB), so one rule hits the same phone over USB and over Wi-Fi. (Emulators from one system image share a serial: name an emulator by its id.) The serial is read from the phone only when an entry could name it and the id did not already settle the question: one read-only `getprop`, and nothing is pushed. A device that a deny entry names by id is not asked anything, not even its Android version. A read that fails or comes back empty hides the phone from a deny list and does not admit it to an allow list, and it is asked again on the next call.
+Entries are the ids `phonedriver devices` shows (`android:emulator-5554`, `android:192.168.1.20:5555`, `ios:<udid>`, `sim:<udid>`), with or without the prefix, or an Android phone's hardware serial (`ro.serialno`, the number in `adb devices` over USB), so one rule hits the same phone over USB and over Wi-Fi. (Emulators from one system image share a serial: name an emulator by its id.) The serial is read from the phone only when an entry could name it and the id did not already settle the question: one read-only `getprop`, and nothing is pushed. A device that a deny entry names by id is not asked anything, not even its Android version. A read that fails, comes back empty or gets no answer in 5 s hides the phone from a deny list and does not admit it to an allow list, and it is asked again on the next call.
 
 A Simulator the list hides is not offered by `boot` and is never started. An AVD gets its id only once it runs, so before a boot only `deny avd:<name>` hides it; once it runs, it is judged by its id like any other device. When a source cannot be asked (no Xcode, no adb server), the "no device" error lists only the devices the list shows. When the daemon cannot say what the list hides (the file has an error), `doctor --device` probes nothing.
 
@@ -446,7 +447,34 @@ For MCP, give each agent its own lane in its config: `"env": { "PHONEDRIVER_DEVI
 
 On an emulator a lane's video is two pixels a point at 15 frames a second, because an emulator's encoder is software and falls behind at full size; screenshots and text read from pixels are the same as on the main screen, and a recording of a lane is that size.
 
-An app runs in one place at a time. If two lanes launch the same app, it moves to the second one and the first is left on its home screen, so give each lane a different app. The clipboard is one for the phone, so lanes take turns to paste. Tried on one emulator (API 37) with two lanes beside the main screen; not on a physical phone.
+An app runs in one place at a time. If two lanes launch the same app, it moves to the second one and the first is left on its home screen, so give each lane a different app, or give one of them a user of its own (below). The clipboard is one for the phone, so lanes take turns to paste. Tried on one emulator (API 37) with two lanes beside the main screen; not on a physical phone.
+
+#### One app under two accounts (experimental)
+
+A lane can run as an Android user of its own, so one app runs twice on one emulator, each with its own data and account:
+
+```sh
+phonedriver --device emulator-5554+b profile new --app dev.phonedriver.testbed
+phonedriver --device emulator-5554+a launch dev.phonedriver.testbed
+phonedriver --device emulator-5554+b launch dev.phonedriver.testbed
+phonedriver release
+```
+
+`profile new` makes a clone profile of the main user, named `phonedriver-<lane>`, and installs the packages `--app` names into it; they must be installed on the device already. A device holds one, so one app has two accounts: the main user's, on any other lane or on the screen, and the profile's. `devices` shows the lane's user, and `launch` and `open` on it say `as Android user N`.
+
+In a scene, `--profile` makes the profile for one run and removes it when the run ends, passes or fails:
+
+```sh
+phonedriver replay chat.steps --as alice=emulator-5554+a --as bob=emulator-5554+b --profile bob=dev.phonedriver.testbed
+```
+
+The profile and everything in it are removed when the lane's holder runs `release` (or its MCP server exits), on `daemon stop`, when the daemon leaves after 15 idle minutes, and on `phonedriver --device <id>+<lane> profile rm`. A lane that has been idle for ten minutes keeps its profile until one of those. `daemon stop` during a `profile new` waits for it, up to 420 s. If a daemon is killed, the user stays on the device: the lane runs as it when next used, and `profile rm` removes it. A removal that the device does not carry out is said, and the command fails.
+
+Making a profile is heavy for the emulator: `profile new` took 11 to 267 s (about 40 s on a quiet computer) on API 37 emulators on a Windows host, and Android's services stay busy with the new user for up to two minutes after. With one app running in it, a profile took 0.4 to 0.7 GB of a 6 GB emulator's memory, given back when it is removed. On a busy computer a scene has failed with apps that stopped answering or a lane that answered `disconnected`, and twice an emulator process exited for a reason that was not found.
+
+On a profile lane, `launch`, `open`, `app stop`, `clear` and `uninstall`, `grant`, `revoke` and the app's logs act in the lane's user. `checkpoint --app`, `storage`, `perf`, `drain`, `files`, `setting`, `env`, `install`, `notifications`, `page`, `snapshot --source`, `launch --jump` and `listen` are refused there, because they would read or change the main user. `camera`, `location`, `network` and `posture` change the emulator's hardware, which every user shares. `shell` runs as the main user. A crash of the same package under the other user can be reported on the lane. The clipboard is shared between the two users.
+
+Refused: a `--device` without a lane; a device whose `pm get-max-users` is 1; a second profile on one device; a physical phone without `--on-phone` (not proven on one); iOS. Decisions D615 to D621.
 
 ### Android over Wi-Fi
 
@@ -501,7 +529,7 @@ The API 37 emulator lists 182 settings on 196 screens; 105 can be written. A wri
 
 ### Logs and crashes
 
-On Android, `phonedriver logs` prints the last 40 log lines of the app in front (`logs <app>` for another, `--grep "error|warn"`, `--head 0` for all, `--since 300` to read five minutes back) and, first, its last crash. An action during which the app in front crashed carries the crash in its own reply, an `open` of an address included (D630; `launch` has its own words, below):
+On Android, `phonedriver logs` prints the last 40 log lines of the app in front (`logs <app>` for another, `--grep "error|warn"`, `--head 0` for all, `--since 300` to read five minutes back) and, first, its last crash. An action during which the app in front crashed carries the crash in its own reply, an `open` of an address included, also one that started an app which was not in front (D630, D632; `launch` has its own words, below):
 
 ```
 ok tapped @e6 "Busy" · new screen
@@ -535,7 +563,15 @@ On an iOS Simulator the crash comes from the report macOS writes under `~/Librar
 ok launched Testbed, but Testbed crashed at start: EXC_BREAKPOINT (SIGTRAP) in AppDelegate.application(_:didFinishLaunchingWithOptions:) · new screen
 ```
 
-The app of a `why` report is then the app that crashed. A physical iPhone has no such report on the Mac, and a crash after the reply is not caught. Decision D356.
+macOS writes that report some seconds after the crash, so the reply reads the Simulator's own log first. An action or a launch whose app died on a crash signal says so at once, and `why` and `bug` add the function once the report is there (they wait up to 40 s after the action for it):
+
+```
+ok tapped @e37 "Send" · new screen
+crashed: dev.phonedriver.testbed stopped during this action: exited on SIGTRAP (from the Simulator's log; macOS's report with the function is not written yet)
+hint: `phonedriver why --text` names the function once macOS has written the report
+```
+
+A replayed step carries the same words (`3. tapped @e37 "Send" · crashed: exited on SIGTRAP (…)`). An app the log says is alive, was force-quit (`simctl terminate`, the app switcher) or ended by calling `exit` is not called crashed, and no report is waited for (D660). One that ended some other way (a SIGKILL) and is gone from `launchctl list` is called crashed with `the app's process ended during this step; macOS had written no crash report yet` (D393). The app of a `why` report is then the app that crashed. A physical iPhone has no such report or log on the Mac, and a crash after the reply is not caught. Decisions D356, D605, D660.
 
 When no crash was logged, the line ends `` , but {name} is not in front after {s} s ({package in front} is): it is still starting, or it quit at start; `snapshot` shows which ``. The crash dialog is recognised by its ids, not its words, so a device in another language gets the same reply with the app's name in that language (`…, but Horloge crashed at start` in French). An app that crashes after the reply is not caught: the next `snapshot` shows the launcher or the dialog. Decision D314.
 
@@ -564,6 +600,8 @@ A call that sends touches (`scroll --until`, `set`, `replay`, `batch`, a tap by 
 Keys name no point and go to whatever has the keyboard, so the app in front is asked for again before the erase of a `type`, before its text and its Enter, and before a `press` of a keyboard key; a different app ends the call with the same refusal, and the Home Screen's own search opening Spotlight is not one. **A switch that is under way as the keys go can still take them:** the Simulator names the app it is leaving for a moment (Contacts launched 0.2 to 0.7 s into a `type`, iOS 26.5). The reply then says `NOT verified: <app> came to the front while this was typed`; look at both apps before typing again. Decision D566. A field with more than 32 characters is emptied by selecting all and deleting once. A Simulator drops the first such key after an app starts, and the delete then takes one character; when the field still shows old text, the erase is sent once more (D627).
 
 **A secret on a Simulator is not typed.** `type --secret` sets the value on the aimed app's own text field, so no key carries it and an app that comes up meanwhile gets none of it. It works on single-line, search and password fields. A web page's field cannot be set, nor a multi-line text view (which keeps a set value from its app), and nor can a secret be added to a password field that already holds text, since that reads only as dots: those are refused, with nothing typed. `PHONEDRIVER_SIM_SECRET_KEYS=1` where the daemon runs types such secrets as keys instead, as any text, and the reply says an app that came up could have received them. The same goes for a Simulator whose accessibility translator cannot be used. A physical iPhone and an Android device type a secret as before. Decision D625.
+
+XCTest on a Simulator writes what it reads to the Simulator's log, a plain field's value included. phonedriver turns that subsystem (`com.apple.dt.xctest`) off before its runner reads there, and resets it when it releases the Simulator. A daemon that was killed releases nothing, so the next daemon to start, and `phonedriver daemon stop`, put the subsystem back where this home turned it off; the setting file of a Simulator that is shut down is removed. `doctor` has an `xctest log` line for a Simulator where it is off, and says whether phonedriver turned it off; `xcrun simctl spawn <udid> log config --subsystem com.apple.dt.xctest --reset` puts it back by hand (D633, D634).
 
 Other text longer than 16 characters is sent to a Simulator in runs of 16, and each run after the first is sent only once the field has grown by the last one, so an app that comes up mid-way takes at most 16 characters. The call stops there and says how many were sent; nothing follows, `--submit`'s Enter included. A field that rewrites or cuts what is typed into it stops the call the same way. Past a tab or a line end only the app in front is asked for. Decision D626.
 
@@ -834,11 +872,11 @@ On iOS requests are heard only from an app started to be watched (D420). `net cl
 
 A condition that can come true by itself waits for it: up to 5 s, or `--timeout` milliseconds (`--timeout 0` reads once). A failure says how long it waited. A condition that says nothing is there, or nothing went wrong, is read once after the screen has settled: waiting for it would only hide a late error.
 
-`pixels` compares against a picture you keep with `assert pixels home.png --update`, which also writes `home.png.json`, what it was taken on (size, light or dark, the system). A baseline taken on another screen fails and says so: `baseline was 1080x2424 light on Android 17, this device is 1170x2532 dark on iOS 27`, not `3 regions changed`. A part that moves between pictures (a clock, a cursor, a looping animation) is left out. A device that does not say where its status bar ends (an iPad Simulator, whose SpringBoard names none) cannot have its whole screen held, because the clock in the bar changes by itself: `--region x,y,w,h` below the bar is required there, and the reply says so. `--update` is refused when `CI` is set unless `PHONEDRIVER_BASELINE_UPDATE=1`, because a run that keeps what it sees as the baseline can never fail. A saved run keeps its baseline beside its steps file or below it; a path that leaves that folder is refused.
+`pixels` compares against a picture you keep with `assert pixels home.png --update`, which also writes `home.png.json`, what it was taken on (size, light or dark, the system). A baseline taken on another screen fails and says so: `baseline was 1080x2424 light on Android 17, this device is 1170x2532 dark on iOS 27`, not `3 regions changed`. A part that moves between pictures (a clock, a cursor, a looping animation) is left out. A device that does not say where its status bar ends (a Simulator held sideways, for one) cannot have its whole screen held, because the clock in the bar changes by itself: `--region x,y,w,h` below the bar is required there, and the reply says so. `--update` is refused when `CI` is set unless `PHONEDRIVER_BASELINE_UPDATE=1`, because a run that keeps what it sees as the baseline can never fail. A saved run keeps its baseline beside its steps file or below it; a path that leaves that folder is refused.
 
 `assert perf` and `assert storage` are refused: `assert` reads neither yet (`phonedriver perf` and `phonedriver storage <app>` show them), and nothing is checked.
 
-`replay` stops at the first failed assertion (exit 6), and `replay --keep-going` goes on and lists every one that failed. `--json` gives one object each: `{"kind", "expected", "actual", "waited_ms", "step", "ok"}`. Exit 6 is a test that failed; exit 1 and 4 are a run that could not run. Over MCP every kind except `pixels` is a `batch` step: `{"tool":"assert","that":"text","text":"Order placed"}`, and a failure's error data has `kind`, `expected`, `actual` and `waited_ms`. Decisions D380 to D384.
+`replay` stops at the first failed assertion (exit 6), and `replay --keep-going` goes on and lists every one that failed. `--json` gives one object each: `{"kind", "expected", "actual", "waited_ms", "step", "ok"}`. Exit 6 is a test that failed; exit 1 and 4 are a run that could not run. Over MCP an assertion is a `batch` step: `{"tool":"assert","that":"text","text":"Order placed"}`, `{"tool":"assert","that":"value","target":"Total","equals":"€24.99"}`, and a failure's error data has `kind`, `expected`, `actual` and `waited_ms`. `pixels` reads a file, so it is the only step of its batch: `{"tool":"assert","that":"pixels","baseline":"home.png","region":"0,80,360,300","tolerance":1}`. The server reads the baseline from its working folder, and `"update": true` keeps one only inside that folder, as a new `.png` or over a baseline `assert` kept before. Decisions D380 to D384 and D658.
 
 ### Filling a form
 
@@ -1005,7 +1043,7 @@ perf 123 actions measured, 23 notable
   step 1 tapped @e33 "Jank": 25 frames, 24 janky, 22 slow ui, worst 650 ms, memory 195 to 195 MB (+0)
 ```
 
-The line counts the frames the app drew during the action (`dumpsys gfxinfo`), the janky ones, the ones in which the app's own UI thread ran late (`slow ui`), the slowest frame (a bucket of gfxinfo's histogram, so a few milliseconds coarse), and the app's resident memory before and after, in megabytes. A `launch` measures the app it launches, and the line names the app in brackets when it is not the one the session measured last. `--json` gives `perf` with `frames`, `janky`, `slow_ui`, `worst_ms`, `mem_before_mb`, `mem_after_mb`, `emulator`, `judged`, `notable` and `line`; a program reads them with `phonedriver_core::perf::Sample::from_reply(&reply)`, which is `None` when the reply has no `perf`. Nothing is read when the order is not given.
+The line counts the frames the app drew during the action (`dumpsys gfxinfo`), the janky ones, the ones in which the app's own UI thread ran late (`slow ui`), the slowest frame (a bucket of gfxinfo's histogram, so a few milliseconds coarse), and the app's resident memory before and after, in megabytes. A `launch` measures the app it launches, and the line names the app in brackets when it is not the one the session measured last. `--json` gives `perf` with `frames`, `janky`, `slow_ui`, `worst_ms`, `mem_before_mb`, `mem_after_mb`, `stall_ms` (the longest a frame waited, after it was due, for the app's UI thread to begin it; absent where Android lists no frames; D662), `emulator`, `judged`, `notable` and `line`; a program reads them with `phonedriver_core::perf::Sample::from_reply(&reply)`, which is `None` when the reply has no `perf`. Nothing is read when the order is not given.
 
 Where a verdict is given: on an emulator an action is notable when the app's UI thread ran late in at least 8 frames and at least 75 % of the frames drawn, or when its memory grew by 20 MB. The emulator's software renderer makes frame times meaningless (a smooth tap read 40 to 120 ms frames, nearly all janky), so only the app's own thread and its memory count. On a phone the reply carries the numbers, `notable: null` and `judged: false`, and the line ends `(not judged on this device yet)`: no phone has measured what is smooth on it, so none is guessed. Memory is the resident set, which includes pages shared with other apps; read its change, not its level. The window is from the action to its settle, so an animation longer than the settle is cut. A `replay` step is not measured. An iPhone or Simulator answers `perf is not supported on this device`. Decisions D445 to D448.
 
@@ -1342,7 +1380,7 @@ watching app/build/outputs/apk/debug/app-debug.apk · path checkout (4 steps)
 
 A build is taken once the file (an `.apk`; a Simulator `.app` folder is taken too and was not run) has stopped changing for half a second. The app is started again, the path replayed with the build check off, and the screen compared with the last arrival. A crash on the way names the step and the first line of the app's own code; a step that finds nothing prints the screen it met. `dev` keeps watching after both; Ctrl-C stops it. `--path` takes the name `launch --path` takes; when two apps have a path of that name, write it `com.example.shop/checkout`.
 
-A path saved right after `apps install` starts with that install; `dev` installs each build itself and starts after it. On a screen with no heading, check the landmark `save` chose (the last line of the file): it may be a tab or a button that every screen has.
+`apps install <file>` takes a path from the folder you run it in (for the MCP server, the folder it runs in). A saved run keeps the path as you wrote it, and a replay reads it from the folder the replay runs in, so a run committed beside its build installs from any checkout. A path saved right after `apps install` starts with that install; `dev` installs each build itself and starts after it. On a screen with no heading, check the landmark `save` chose (the last line of the file): it may be a tab or a button that every screen has.
 
 Give the build command after `--` and `dev` watches your sources instead, as git sees them (`.gitignore` applies), and builds on each change:
 
@@ -1377,7 +1415,7 @@ replayed 3 steps in 4.1 s, 1 step healed; `replay run.steps --heal --write` save
 2. tapped @e34 "Seven" · healed: "b7" is gone; the button now called "Seven" (id q7) sits between "b6" and "b8", where it was
 ```
 
-It writes nothing to the file unless `--write` is given, and then only once every step of the run has passed. It refuses, and the step fails with the reason, when: the name is on the screen as a control of another kind (`a switch where it was a button`); more than one control answers to the name, or more than one of its kind fits the place; no control of its kind sits there; the control in the place is one the saved screen had elsewhere (another control that moved, not the one renamed); or the step's control, or the one in its place, is one the approval guard asks about (pay, delete, send: a step like that is saved again, never rebound). A step saved before `--heal` has no place to go by and is not healed. It runs on Android and on the iOS Simulator; on a physical iPhone or iPad, where it has not been tried, it is refused with that reason. Decisions D385, D386, D388 and D390.
+It writes nothing to the file unless `--write` is given, and then only once every step of the run has passed. It refuses, and the step fails with the reason, when: the name is on the screen as a control of another kind (`a switch where it was a button`); more than one control answers to the name, or more than one of its kind fits the place; no control of its kind sits there; the control in the place is one the saved screen had elsewhere (another control that moved, not the one renamed); or the step's control, or the one in its place, is one the approval guard asks about (pay, delete, send: a step like that is saved again, never rebound). A step saved before `--heal` has no place to go by and is not healed, and neither is a step whose target is filled from a `{{blank}}`: what fills it is what the run was told to tap, so a value that is not on the screen fails the step and `--write` leaves the blank as it was (D665). It runs on Android and on the iOS Simulator; on a physical iPhone or iPad, where it has not been tried, it is refused with that reason. Decisions D385, D386, D388 and D390.
 
 #### Finding the build that broke a run: `bisect`
 
@@ -1516,7 +1554,7 @@ On the live page, while you have a phone taken over, `Teach` asks for a name and
 
 #### Replaying runs in GitHub Actions
 
-The repository is also a GitHub Action. It starts an Android emulator on a Linux runner or an iOS Simulator on a macOS runner, installs your app, replays each steps file, and fails the job at the first run that stops. Each run's reply goes in the job summary, and the reply, the screen and the app's logs of a run that stopped go in an artifact, with a video of every run when `record` is `true`:
+The repository is also a GitHub Action. It starts an Android emulator on a Linux runner or an iOS Simulator on a macOS runner, installs your app, replays each steps file, and fails the job at the first run that stops. Each run's reply goes in the job summary, and the reply, the screen and the app's logs of a run that stopped go in an artifact (on Linux also `adb devices -l` and the end of the adb server's log), with a video of every run when `record` is `true`:
 
 ```yaml
 jobs:
@@ -1532,7 +1570,54 @@ jobs:
           record: true
 ```
 
-Inputs: `runs` (paths or globs, one a line), `platform` (`android` or `ios`), `app`, `api-level` (default 35), `device` (a Simulator name; default the first iPhone), `record`, `vars`, `screens` (a folder with a subfolder of kept screens for each run, named as its steps file; a run with no subfolder keeps its screens in the artifact under `screens/`), `version` (default `latest`), `binary` (a phonedriver already on the runner) and `artifact` (the artifact's name). Outputs: `passed` and `failed`. Write the steps files with `phonedriver save` after a session on your own machine. A step that typed a secret names an environment variable (`PHONEDRIVER_SECRET_1`); give it to the Action step with `env:`, for example `PHONEDRIVER_SECRET_1: ${{ secrets.APP_PASSWORD }}`, and the replay types it. `vars` fills `{{name}}` in the files, one `name=value` a line; `{{run}}` needs no input.
+Inputs: `runs` (paths or globs, one a line), `platform` (`android` or `ios`), `app`, `pr-visuals` and `base-app` (below), `api-level` (default 35), `device` (a Simulator name; default the first iPhone), `record`, `vars`, `screens` (a folder with a subfolder of kept screens for each run, named as its steps file; a run with no subfolder keeps its screens in the artifact under `screens/`), `version` (default `latest`), `binary` (a phonedriver already on the runner) and `artifact` (the artifact's name). Outputs: `passed` and `failed`. Write the steps files with `phonedriver save` after a session on your own machine. A step that typed a secret names an environment variable (`PHONEDRIVER_SECRET_1`); give it to the Action step with `env:`, for example `PHONEDRIVER_SECRET_1: ${{ secrets.APP_PASSWORD }}`, and the replay types it. `vars` fills `{{name}}` in the files, one `name=value` a line; `{{run}}` needs no input.
+
+#### Before and after in the pull request: `pr-visuals`
+
+With `pr-visuals: true` the Action also runs [`diff-builds`](#what-changed-between-two-builds-diff-builds) on the pull request's two builds, each steps file, and keeps one comment on the pull request: for every step that differs, the old and the new screen side by side with the status bar painted out and the changed regions boxed, and under them the difference lines (changed text, pixels, a slower step, a new accessibility finding). The next push updates the same comment. You build both: the head as `app`, the base as `base-app`.
+
+```yaml
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, closed]
+jobs:
+  visuals:
+    if: github.event.action != 'closed'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/checkout@v4
+        with: { ref: "${{ github.event.pull_request.base.sha }}", path: base, persist-credentials: false }
+      - run: ./gradlew assembleDebug && (cd base && ./gradlew assembleDebug)
+      - uses: hridaya423/phonedriver@v0.2.0
+        with:
+          app: app/build/outputs/apk/debug/app-debug.apk
+          base-app: base/app/build/outputs/apk/debug/app-debug.apk
+          runs: e2e/*.steps
+          pr-visuals: true
+  visuals-cleanup:
+    if: github.event.action == 'closed'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: hridaya423/phonedriver@v0.2.0
+        with: { pr-visuals: true }
+```
+
+Each steps file must start with `launch <app> --restart`, as `diff-builds` asks. On iOS use `platform: ios` on a macOS runner and two Simulator `.app` folders.
+
+**Where the pictures are.** A comment cannot hold a local file, so each push makes one commit with only its pictures on the branch `phonedriver-pr-visuals/pr-<number>-<artifact>` of the same repository, moves that branch to it, and links the files by commit. Nothing is sent to any other host. Whoever can read the repository can see them, everyone on a public one, and a screenshot shows what the screen showed, a secret typed into a plain field included. `contents: write` is asked only for those branches: the step writes and deletes nothing outside `phonedriver-pr-visuals/`, but GitHub cannot narrow the permission itself to a branch name, so it covers the repository. Check the code out with `persist-credentials: false`, so that your build does not find the token in the checkout. On `pull_request: closed` the step deletes that pull request's picture branches and does nothing else (the `visuals-cleanup` job above).
+
+**Forks and other events.** The token of a pull request from a fork cannot write, so nothing is posted or pushed: the difference lines go to the job summary, the pictures to the artifact under `visuals/`, and the job passes. The same on an event that is not `pull_request`. Do not use `pull_request_target` to get a token that can write: it would run the fork's build with it. Without the two permissions the step warns and passes. A difference never fails the job, and a steps file that could not be compared is said in the comment and warned of; a missing `app` or `base-app` fails the step.
+
+**The words.** Text from the app is only ever inside a code block, so it mentions nobody, links nothing and loads no picture. A typed secret is masked as in `diff-builds`, and the step masks the value of every `PHONEDRIVER_SECRET…` in its environment again. A comment that would pass GitHub's limit is cut at a whole steps file.
+
+Run so far against the Action's own script and a stand-in for GitHub's API, with real builds on an Android emulator and an iOS Simulator; not yet on a pull request on GitHub, so how GitHub draws the linked pictures, on a private repository above all, is not yet seen. Decisions D700 to D706.
 
 ### Fingerprint and Face ID on an emulator or Simulator
 
@@ -1649,6 +1734,21 @@ store-shots checkout.steps · 8 pictures in store-shots-checkout/ · 8 at the st
 
 Each size and language replays the run with the screen size (Android emulators: `size=` of `env`), the language and the dressed status bar (`demo on`) pinned, and puts them back. The pictures are `<out>/<size>/<locale>/<name>.png` and `manifest.json` lists each with its pixel size read from the file, the size the store takes, and whether they are equal. Sizes, read from Apple's and Google's pages on 2026-12-02: `iphone-6.9` 1320x2868, `iphone-6.7` 1290x2796, `iphone-6.5` 1284x2778, `iphone-6.3` 1206x2622, `ipad-13` 2064x2752, `android-phone` 1080x1920, `android-tablet-7` 1080x1920, `android-tablet-10` 1440x2560 (D472). A Simulator or a phone is the size of its model, so for an iPhone or iPad `--sizes` names the size the device is, and the manifest says when it is not; on the iPhone 17 Simulator `--sizes iphone-6.3` gave 1206x2622 files that matched, and `iphone-6.9` gave the same files marked `exact: false` (D532). A plain `replay` passes a `shot` step by. `store-shots` exits 1 when a run failed, and refuses a run with no `shot` step and a bad locale before any picture (D534). Decision D471.
 
+### What changed between two builds: `diff-builds`
+
+```
+$ phonedriver --device sim:<udid> diff-builds release.steps --old old/Testbed.app --new new/Testbed.app
+diff-builds release.steps: 5 differences · old 1.0 (1), new 1.0 (1) · 3 runs of each, in turns
+step 2 open putb://tab/release: button "Pay" now reads "Pay now"
+step 2 open putb://tab/release: 2 regions of the screen differ (1.1% of it)
+step 2 open putb://tab/release: new finding: text "Prices include tax": contrast under 3:1
+step 3 tap "Load total": 2 regions of the screen differ (1.1% of it)
+step 3 tap "Load total": last drew 58 → 221 ms after the action (median of 3)
+report: diff-builds-2026-12-02-0926/report.html
+```
+
+The steps file must start with `launch <app> --restart`. Each of `--runs` (3) rounds plays it on the old build and then the new on one Android emulator or iOS Simulator, removing the app and installing the build before every run, so its data goes too. A difference counts only when every round shows it. A run whose screenshot shows another screen than the rest of its build's is left out of the pixels, and a `note:` line names it (D661). After each step it compares what the screen says, its pixels (not the status bar, nor spots that move between two runs of one build; a faint wobble there does not hide a strong change), the audit's findings with text contrast under 3:1, and how long the step took; at the end the app's memory (20 MB and 10% more counts). It exits 1 when something differs, with the report on stdout, and 0 when nothing does; `report.html` shows the two screens of each step side by side and `report.json` holds every run's times and memory. `summary.md` is the same as Markdown for a pull request, with `step-<n>.png` for each step that differs: both screens, the status bar painted out and the changed regions boxed (D700). `--out` names the folder and `--var` fills blanks as in `replay`. A physical phone or tablet is refused, as are two builds of different apps. A time needs two runs, and is reported when the new build is 100 ms and more than the runs' own scatter behind. On the iOS Simulator the time is when the screen last drew after the action, or when it settled. On an Android emulator the animations are off for the runs (and put back), and the time is how long the app's UI thread was held up before it could begin a due frame, from the device's own frame list: `step 3 tap "Load total": the UI thread was held up 11 → 144 ms (median of 3)`. A hold-up is seen only when a frame comes due during it, so where the old build never held the thread 100 ms, one run of the new build that read none is set aside. A slowdown there that holds up no frame on the UI thread (a slower server, work on another thread) is not counted; where the screen was seen to draw later all the same, a `note:` line says so (D662). The pictures show what the screens showed; the words are masked of secrets. Decisions D607 to D614, D661 and D662.
+
 ### Test personas: `replay --persona`
 
 ```
@@ -1672,7 +1772,7 @@ rage-tap "Dead" at 206,142 · 8 taps in 6 runs, none changed anything
 blue: taps that did something · orange: dead zone · red: rage-tap
 ```
 
-`heatmap` draws every tap of recorded runs on the screens it landed on. It reads the daemon's traces (`$PHONEDRIVER_HOME/traces`: name files, folders or trace ids, or nothing for all of them), which hold where each tap landed and whether anything changed after it. Start the daemon with `PHONEDRIVER_TRACE_SCREENS=1` and take a `screenshot` before the taps (or in the run) to have the screen under them; without one the spots are on a grey sheet. A spot is the taps within 40 points of each other. A **dead zone** is a spot every tap of which changed nothing; a **rage-tap** is a spot with three or more taps that changed nothing within two seconds (`tap --count 3` counts three). Screens whose pictures look alike are one panel, and the four busiest are drawn side by side. It records nothing and sends nothing. Counted on an Android emulator and the iOS Simulator with the testbeds' dead buttons. A trace from before this release says whether something changed only in its reply's words. Decisions D540 and D541.
+`heatmap` draws every tap of recorded runs on the screens it landed on. It reads the daemon's traces (`$PHONEDRIVER_HOME/traces`: name files, folders or trace ids, or nothing for all of them), which hold where each tap landed and whether anything changed after it. Start the daemon with `PHONEDRIVER_TRACE_SCREENS=1` and take a `screenshot` before the taps (or in the run) to have the screen under them; without one the spots are on a grey sheet. A cut-out (`--within`, `--unlabeled`, `--unexplained`) and a `store-shots` picture are not drawn under taps, which are measured on the whole screen in points (D666). A spot is the taps within 40 points of each other. A **dead zone** is a spot every tap of which changed nothing; a **rage-tap** is a spot with three or more taps that changed nothing within two seconds (`tap --count 3` counts three). Screens whose pictures look alike are one panel, and the four busiest are drawn side by side. It records nothing and sends nothing. Counted on an Android emulator and the iOS Simulator with the testbeds' dead buttons. A trace from before this release says whether something changed only in its reply's words. Decisions D540 and D541.
 
 ### Shaking a run: `replay --chaos`
 
@@ -1734,7 +1834,7 @@ ok wrote bugdir (README.md, steps.steps, screen.png) · 4 steps · nothing was s
 $ phonedriver bug --md > report.md
 ```
 
-`README.md` holds the device by model and OS, the app and its build, the steps and what each replied (a crash or a not-responding dialog is marked), the screen now as `snapshot --source` prints it with the source line of each element the app gives one for, the requests that failed (`logs --net --failed`), and the line that replays the run. `steps.steps` is the file `why` writes: the steps from the last launch of the app with `--restart` (or every kept step), as `save` writes them, so `phonedriver replay steps.steps` does the run again with no model. `screen.png` is the screen as it is. `--last 3` keeps the last three steps only, and `--md` prints the report with the steps inside it and writes no folder. A typed secret is in none of it: a step that typed one names the variable to set (`PHONEDRIVER_SECRET_1`), and the screenshot shows what the screen shows, as the video of `why` does. No device id, no serial and no folder of this computer is written, and nothing leaves this machine: sending the folder is up to you. There is no `perf` section: this build has no `perf`. It was run on an Android emulator and an iOS 26.5 Simulator; it has not been run on an iPhone, whose crash reports are on the phone and are not read.
+`README.md` holds the device by model and OS, the app and its build, the steps and what each replied (a crash or a not-responding dialog is marked), the screen now as `snapshot --source` prints it with the source line of each element the app gives one for, the requests that failed (`logs --net --failed`), and the line that replays the run. `steps.steps` is the file `why` writes: the steps from the last launch of the app with `--restart` (or every kept step), as `save` writes them, so `phonedriver replay steps.steps` does the run again with no model. `screen.png` is the screen as it is. `--last 3` keeps the last three steps only, and `--md` prints the report with the steps inside it and writes no folder. A typed secret is in none of it: a step that typed one names the variable to set (`PHONEDRIVER_SECRET_1`), and the screenshot shows what the screen shows, as the video of `why` does. No device id, no serial and no folder of this computer is written, a Simulator goes by its device type (`iPhone 17 Simulator`) and never by the name you gave it (D631; a name of 3 characters or fewer is replaced only where it stands alone), and nothing leaves this machine: sending the folder is up to you. There is no `perf` section: this build has no `perf`. It was run on an Android emulator and an iOS 26.5 Simulator; it has not been run on an iPhone, whose crash reports are on the phone and are not read.
 
 On a Simulator, macOS can write a crash report well after the app is gone (24 s was seen on a busy Mac). When an action ends on the home screen with no report yet, `bug` and `why` wait for it, up to 40 s after that action, and then name the crash; the action's reply and the `replay` line of that step do not. macOS also stops writing reports for an app that has crashed many times (it logs `Log limit exceeded`), and then no crash of it is named. Decisions D502 to D505.
 
@@ -1756,7 +1856,7 @@ On a Simulator, macOS can write a crash report well after the app is gone (24 s 
 
 **In a test runner.** `connect` in a `before` hook and `close` in an `after` hook (node:test or Vitest), or `withPhone`. In pytest the installed package registers a `phone` fixture that connects before each test and closes after it; `--phonedriver-device`, `--phonedriver-bin` and the `phonedriver_options` fixture set its options.
 
-**`assert`.** The methods `assertText`, `assertNoText`, `assertValue`, `assertScreen`, `assertPixels`, `assertAudit`, `assertNetClean` and `assertNetSeen` (`assert_text` and so on in Python) throw `NotBuilt` until the `assert` command is in this tree (D403). Use `check`.
+**`assert`.** `assertText(text)`, `assertNoText(text)`, `assertValue(target, expected)`, `assertScreen(landmark)`, `assertPixels(baseline, {region, tolerance, update})`, `assertAudit()`, `assertNetClean()` and `assertNetSeen(request)` (`assert_text` and so on in Python) hold the screen to a condition as the [`assert` command](#holding-the-screen-to-a-condition) does, and touch nothing. `assertText`, `assertValue`, `assertScreen` and `assertNetSeen` take `timeoutMs` (`timeout_ms`), how long to wait for it to hold: 5 s by default, 0 reads once. One that does not hold throws `AssertFailed` (in Python also an `AssertionError`) with `data.kind`, `data.expected`, `data.actual` and `data.waited_ms`. `assertPixels` reads its baseline in the folder `phonedriver mcp` runs in, the `cwd` of `connect` (D658).
 
 **Kept in step.** `packaging/sdk/verbs.json` and `packaging/sdk/errors.json` describe the verbs, their arguments and the error kinds. `node packaging/sdk/generate.mjs` writes both SDKs' verb and error layers from them, and `--check` fails when a committed file is stale. A server test, `mcp::the_sdks_verbs_are_tools_the_server_has_and_arguments_it_takes`, calls every verb with every argument and fails when the server does not take one, when the server has a tool or an argument the file neither lists nor sets aside, or when a verb is renamed (D397).
 

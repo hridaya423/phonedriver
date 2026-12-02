@@ -7,11 +7,11 @@ use assert_cmd::Command;
 use async_trait::async_trait;
 use fakes::tree;
 use phonedriver::daemon::{Config, Daemon, DeviceSource, Listed};
-use phonedriver_core::device::{Capabilities, Device, TextInput};
+use phonedriver_core::device::{AppOp, Capabilities, Device, TextInput};
 use phonedriver_core::error::Error;
 use phonedriver_core::geometry::Scale;
 use phonedriver_core::raw::RawTree;
-use phonedriver_core::testing::FakeDevice;
+use phonedriver_core::testing::{Call, FakeDevice};
 use serde_json::{Value, json};
 
 struct One(Arc<FakeDevice>);
@@ -368,6 +368,74 @@ pub(crate) async fn run(
         String::from_utf8_lossy(&out.stderr)
     );
     (out.status.success(), shown)
+}
+
+/// `apps install app/build.apk` reached the daemon as written and was opened in the daemon's folder, which is wherever
+/// the first command that started it ran. The file is the caller's; a saved step keeps the path as it was written, so
+/// a run committed beside the app replays from any checkout.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_install_names_the_file_in_the_callers_folder_and_the_saved_step_keeps_the_path_as_written()
+ {
+    let fake = Arc::new(FakeDevice::new(vec![field("")]).lacking(Capabilities::FRAMES));
+    let (home, socket) = served(fake.clone()).await;
+    let [first, second] = [(), ()].map(|()| {
+        let folder = tempfile::tempdir().unwrap();
+        std::fs::create_dir(folder.path().join("app")).unwrap();
+        std::fs::write(folder.path().join("app/build.apk"), b"apk").unwrap();
+        folder
+    });
+    let in_folder = |folder: &std::path::Path, args: &[&str]| {
+        let mut c = Command::cargo_bin("phonedriver").unwrap();
+        c.current_dir(folder)
+            .env("PHONEDRIVER_HOME", home.path())
+            .env("PHONEDRIVER_SOCKET", &socket)
+            .env_remove("PHONEDRIVER_SESSION")
+            .env_remove("PHONEDRIVER_DEVICE")
+            .env_remove("PHONEDRIVER_SECRET")
+            .args(args);
+        async move {
+            let out = tokio::task::spawn_blocking(move || c.output().unwrap())
+                .await
+                .unwrap();
+            assert!(
+                out.status.success(),
+                "{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+        }
+    };
+    let installed = || {
+        fake.calls()
+            .iter()
+            .filter_map(|c| match c {
+                phonedriver_core::testing::Call::Install(path) => Some(path.clone()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let is_the_one_in = |path: &PathBuf, folder: &tempfile::TempDir| {
+        assert!(path.is_absolute(), "{path:?}");
+        assert_eq!(
+            path.canonicalize().unwrap(),
+            folder.path().join("app/build.apk").canonicalize().unwrap()
+        );
+    };
+
+    in_folder(first.path(), &["apps", "install", "app/build.apk"]).await;
+    is_the_one_in(&installed()[0], &first);
+
+    in_folder(first.path(), &["save", "run.steps"]).await;
+    let saved = std::fs::read_to_string(first.path().join("run.steps")).unwrap();
+    let step: Value = serde_json::from_str(saved.lines().next().unwrap()).unwrap();
+    assert_eq!(step["params"]["path"], "app/build.apk", "{saved}");
+
+    std::fs::copy(
+        first.path().join("run.steps"),
+        second.path().join("run.steps"),
+    )
+    .unwrap();
+    in_folder(second.path(), &["replay", "run.steps"]).await;
+    is_the_one_in(&installed()[1], &second);
 }
 
 /// Contacts pre-fills `+1` in a new phone field; a replay typed `0655555552`, the field held `+10655555552`, and the
@@ -2175,6 +2243,54 @@ async fn what_why_writes_names_no_device_id_and_no_folder_of_this_computer() {
     );
 }
 
+/// A report is made to be handed on, so a name its owner gave the device is nowhere in it: a Simulator goes by its
+/// device type (a report from a named Simulator said `Device: <that name>, iOS 26.5`).
+#[tokio::test(flavor = "multi_thread")]
+async fn what_why_and_bug_write_holds_no_name_a_person_gave_the_device() {
+    const NAME: &str = "Quillon's test phone";
+    for released in [false, true] {
+        let fake = Arc::new(
+            FakeDevice::new(vec![field("")])
+                .with_id("sim:FAKE-UDID")
+                .given_name(NAME, "iPhone 17 Simulator"),
+        );
+        fake.install(&[("com.example", "Example")]);
+        let (home, socket) = served_from(Arc::new(Itself(fake.clone()))).await;
+        for args in [
+            &["launch", "com.example", "--restart"][..],
+            &["tap", "Field"],
+        ] {
+            let (ok, shown) = run(&home, &socket, args).await;
+            assert!(ok, "{args:?}: {shown}");
+        }
+        if released {
+            let (ok, shown) = run(&home, &socket, &["release"]).await;
+            assert!(ok, "{shown}");
+        }
+        let away = tempfile::tempdir().unwrap();
+        let page = away.path().join("run.html");
+        let (ok, shown) = run(&home, &socket, &["why", "-o", page.to_str().unwrap()]).await;
+        assert!(ok, "{shown}");
+        let mut written = vec![
+            std::fs::read_to_string(&page).unwrap(),
+            std::fs::read_to_string(away.path().join("run.steps")).unwrap(),
+        ];
+        let (ok, md) = run(&home, &socket, &["bug", "--md"]).await;
+        assert!(ok, "{md}");
+        assert!(md.contains("Device: iPhone 17 Simulator, "), "{md}");
+        written.push(md);
+        let report = away.path().join("report");
+        let (ok, shown) = run(&home, &socket, &["bug", "-o", report.to_str().unwrap()]).await;
+        assert!(ok, "{shown}");
+        for name in ["README.md", "steps.steps"] {
+            written.push(std::fs::read_to_string(report.join(name)).unwrap());
+        }
+        for kept in written {
+            assert!(!kept.contains("Quillon"), "released={released}:\n{kept}");
+        }
+    }
+}
+
 /// Decision D502: the screen a bug report holds is a snapshot, whose first line names the device by its id.
 #[tokio::test(flavor = "multi_thread")]
 async fn what_bug_writes_names_no_device_id() {
@@ -2670,6 +2786,346 @@ async fn matrix_and_store_shots_fail_when_a_run_fails_and_refuse_what_cannot_run
         wrong.push(format!("a phone: success {ok}: {said}"));
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// On an Android emulator `diff-builds` turns the animations off for its runs and puts them back, and tells a
+/// slowdown by how long the app's own frames waited for its UI thread.
+#[tokio::test(flavor = "multi_thread")]
+async fn diff_builds_on_an_emulator_times_the_ui_thread_with_the_animations_off() {
+    let fake = Arc::new(
+        FakeDevice::new(vec![tree(&["Pay"])])
+            .lacking(Capabilities::FRAMES)
+            .with_id("android:emulator-5554")
+            .with_perf(),
+    );
+    fake.with_env(&[("animations", Some("1.0/1.0/null"))]);
+    fake.install(&[("dev.x", "Shop")]);
+    fake.set_installs(&["dev.x"]);
+    let reading = |stall| phonedriver_core::perf::Reading {
+        frames: 4,
+        memory_kb: Some(1000),
+        emulator: true,
+        stall_ms: Some(stall),
+        ..Default::default()
+    };
+    for stall in [10, 200, 12, 205] {
+        // The read before the step, the read after it, and the run's memory read.
+        fake.queue_perf(Default::default());
+        fake.queue_perf(reading(stall));
+        fake.queue_perf(Default::default());
+    }
+    let launched = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let n = launched.clone();
+    fake.on_launch(move |_| {
+        let n = n.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Some(vec![tree(&["Pay", &format!("started {n}")])])
+    });
+    let (home, socket) = served(fake.clone()).await;
+    let path = |n: &str| home.path().join(n).to_str().unwrap().to_string();
+    for build in ["old.apk", "new.apk"] {
+        std::fs::write(path(build), build).unwrap();
+    }
+    let launch = r#"{"method":"act","params":{"action":{"kind":"launch","app":"dev.x","restart":true}},"summary":"l"}"#;
+    std::fs::write(path("pay.steps"), format!("{launch}\n")).unwrap();
+    let (flow, old, new, out) = (
+        path("pay.steps"),
+        path("old.apk"),
+        path("new.apk"),
+        path("report"),
+    );
+    let (ok, said) = run(
+        &home,
+        &socket,
+        &[
+            "diff-builds",
+            &flow,
+            "--old",
+            &old,
+            "--new",
+            &new,
+            "--runs",
+            "2",
+            "--out",
+            &out,
+        ],
+    )
+    .await;
+    assert!(
+        !ok && said.contains("the UI thread was held up 11 → 202 ms (median of 2)"),
+        "{said}"
+    );
+    let writes: Vec<String> = fake
+        .calls()
+        .iter()
+        .filter_map(|c| match c {
+            Call::Env(phonedriver_core::env::EnvStep::Put(v)) => Some(format!("{v:?}")),
+            Call::Install(_) => Some("install".into()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        writes.first().map(String::as_str),
+        Some(r#"[("animations", Some("off"))]"#),
+        "{writes:?}"
+    );
+    assert_eq!(
+        writes.last().map(String::as_str),
+        Some(r#"[("animations", Some("1.0/1.0/null"))]"#),
+        "{writes:?}"
+    );
+    let report = std::fs::read_to_string(format!("{out}/report.json")).unwrap_or_default();
+    assert!(report.contains("\"stall_ms\""), "{report}");
+}
+
+/// `diff-builds` plays one saved run on each build in turns, answers 0 when nothing differs and 1 with the lines
+/// when something does, writes the report, and refuses what it cannot run before it removes anything.
+#[tokio::test(flavor = "multi_thread")]
+async fn diff_builds_installs_each_build_in_turn_and_reports_a_label_only_one_of_them_has() {
+    let mut wrong = Vec::new();
+    let grey = phonedriver_video::frame_store::Frame::from_i420(
+        360,
+        800,
+        vec![128; 360 * 800],
+        vec![128; 360 * 800 / 4],
+        vec![128; 360 * 800 / 4],
+    );
+    let picture = phonedriver_core::device::Image {
+        width: 360,
+        height: 800,
+        format: phonedriver_core::device::ImageFormat::Png,
+        bytes: phonedriver_video::image::encode_png(&grey, 1.0).unwrap(),
+    };
+    let fake = Arc::new(
+        FakeDevice::new(vec![tree(&["Pay"])])
+            .lacking(Capabilities::FRAMES)
+            .with_screenshot(picture),
+    );
+    fake.install(&[("dev.x", "Shop")]);
+    fake.set_installs(&["dev.x"]);
+    let at = Arc::downgrade(&fake);
+    fake.on_launch(move |_| {
+        let calls = at.upgrade()?.calls();
+        let last = calls.iter().rev().find_map(|c| match c {
+            Call::Install(path) => Some(path.file_name()?.to_str()?.to_string()),
+            _ => None,
+        })?;
+        let label = if last == "relabelled.apk" {
+            "Pay now"
+        } else {
+            "Pay"
+        };
+        // A launch that draws what is already on the screen waits out the first-change wait.
+        let started = format!("started {}", calls.len());
+        Some(vec![tree(&[label, &started])])
+    });
+    let (home, socket) = served(fake.clone()).await;
+    let path = |n: &str| home.path().join(n).to_str().unwrap().to_string();
+    for build in ["old.apk", "same.apk", "relabelled.apk"] {
+        std::fs::write(path(build), build).unwrap();
+    }
+    let launch = r#"{"method":"act","params":{"action":{"kind":"launch","app":"dev.x","restart":true}},"summary":"l"}"#;
+    let shows = r#"{"method":"wait","params":{"condition":{"appears":{"role":null,"text":"Pay"}},"timeout_ms":300},"summary":"w"}"#;
+    std::fs::write(path("pay.steps"), format!("{launch}\n{shows}\n")).unwrap();
+    std::fs::write(path("warm.steps"), format!("{shows}\n")).unwrap();
+    let (old, same, relabelled) = (path("old.apk"), path("same.apk"), path("relabelled.apk"));
+    let (flow, warm, out) = (path("pay.steps"), path("warm.steps"), path("report"));
+
+    let installs = || {
+        fake.calls()
+            .iter()
+            .filter(|c| matches!(c, Call::Install(_)))
+            .count()
+    };
+    for (args, says) in [
+        (
+            ["diff-builds", &warm, "--old", &old, "--new", &same],
+            "does not start with `launch <app> --restart`",
+        ),
+        (
+            ["diff-builds", &flow, "--old", &old, "--new", "/no/such.apk"],
+            "no such file",
+        ),
+    ] {
+        let (ok, said) = run(&home, &socket, &args).await;
+        if ok || !said.contains(says) {
+            wrong.push(format!("{args:?}: success {ok}: {said}"));
+        }
+    }
+    if installs() != 0 {
+        wrong.push("a refused run installed something".into());
+    }
+
+    let (ok, said) = run(
+        &home,
+        &socket,
+        &[
+            "diff-builds",
+            &flow,
+            "--old",
+            &old,
+            "--new",
+            &same,
+            "--runs",
+            "2",
+            "--out",
+            &out,
+        ],
+    )
+    .await;
+    if !ok || !said.contains("no difference in 2 steps") {
+        wrong.push(format!("identical builds: success {ok}: {said}"));
+    }
+    let changes: String = fake
+        .calls()
+        .iter()
+        .filter_map(|c| match c {
+            Call::Install(_) => Some('i'),
+            Call::AppOp(AppOp::Uninstall, _) => Some('u'),
+            _ => None,
+        })
+        .collect();
+    if changes != "uiuiuiui" {
+        wrong.push(format!(
+            "2 runs of each build, each on a fresh install: {changes}"
+        ));
+    }
+
+    let (ok, said) = run(
+        &home,
+        &socket,
+        &[
+            "diff-builds",
+            &flow,
+            "--old",
+            &old,
+            "--new",
+            &relabelled,
+            "--runs",
+            "2",
+            "--out",
+            &out,
+        ],
+    )
+    .await;
+    if ok || !said.contains("\"Pay\" now reads \"Pay now\"") || said.contains("error:") {
+        wrong.push(format!("a changed label: success {ok}: {said}"));
+    }
+    let report = std::fs::read_to_string(format!("{out}/report.json")).unwrap_or_default();
+    let page = std::fs::read_to_string(format!("{out}/report.html")).unwrap_or_default();
+    if !report.contains("now reads") || !page.contains("data:image/png;base64,") {
+        wrong.push(format!("the report: {report}"));
+    }
+    let summary = std::fs::read_to_string(format!("{out}/summary.md")).unwrap_or_default();
+    let pair = std::fs::read(format!("{out}/step-1.png"))
+        .ok()
+        .and_then(|png| phonedriver_video::marks::rgb(&png).ok())
+        .map(|(w, h, _)| (w, h));
+    if !summary.starts_with("**diff-builds: ")
+        || !summary.contains("](step-1.png)")
+        || !summary.contains("\"Pay\" now reads \"Pay now\"")
+        || pair != Some((736, 800))
+    {
+        wrong.push(format!(
+            "the Markdown report and its pictures {pair:?}: {summary}"
+        ));
+    }
+
+    let phone = Arc::new(
+        FakeDevice::new(vec![tree(&["Pay"])])
+            .lacking(Capabilities::FRAMES)
+            .with_id("android:R58M"),
+    );
+    let (home, socket) = served(phone.clone()).await;
+    let (ok, said) = run(
+        &home,
+        &socket,
+        &["diff-builds", &flow, "--old", &old, "--new", &same],
+    )
+    .await;
+    if ok || !said.contains("is a phone or tablet") || !phone.calls().is_empty() {
+        wrong.push(format!(
+            "a phone: success {ok}: {said}: {:?}",
+            phone.calls()
+        ));
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// What `diff-builds` writes for a pull request masks a secret a step typed, also where only the new build's screen
+/// shows it back.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_markdown_report_of_diff_builds_masks_a_secret_a_build_shows_back() {
+    let screen = |value: &str, label: &str| {
+        let json = format!(
+            r#"{{"windows":[{{"id":1,"type":"application","package":"com.example","bounds":[0,0,360,800]}}],"nodes":[
+        {{"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"}},
+        {{"p":0,"w":1,"cls":"android.widget.EditText","text":"{value}","desc":"Field","b":[0,100,360,160],"f":"vVeEF","a":["tap","set_text"]}},
+        {{"p":0,"w":1,"cls":"android.widget.TextView","text":"{label}","b":[0,200,360,260],"f":"vVe"}}]}}"#
+        );
+        RawTree::from_android_json(&json, Scale { density: 1.0 }).unwrap()
+    };
+    let fake = Arc::new(FakeDevice::new(vec![screen("", "Hello")]).lacking(Capabilities::FRAMES));
+    fake.install(&[("dev.x", "Shop")]);
+    fake.set_installs(&["dev.x"]);
+    fake.on_launch(move |_| Some(vec![screen("", "Hello")]));
+    let at = Arc::downgrade(&fake);
+    fake.on_text(move |t| {
+        let (TextInput::Paste(v)
+        | TextInput::PasteSecret(v)
+        | TextInput::SetValue(v)
+        | TextInput::SetSecret(v)
+        | TextInput::Keystrokes(v)) = t;
+        let calls = at.upgrade()?.calls();
+        let new = calls.iter().rev().find_map(|c| match c {
+            Call::Install(path) => Some(path.file_name()? == "new.apk"),
+            _ => None,
+        })?;
+        Some(vec![screen(v, if new { v } else { "Welcome" })])
+    });
+    let (home, socket) = served(fake.clone()).await;
+    let path = |n: &str| home.path().join(n).to_str().unwrap().to_string();
+    for build in ["old.apk", "new.apk"] {
+        std::fs::write(path(build), build).unwrap();
+    }
+    let launch = r#"{"method":"act","params":{"action":{"kind":"launch","app":"dev.x","restart":true}},"summary":"l"}"#;
+    let typed = r#"{"method":"act","params":{"action":{"kind":"type","text":"","secret":true,"secret_env":"PHONEDRIVER_SECRET_1","into":{"text":"Field","role":"text_field"}}},"summary":"typed"}"#;
+    std::fs::write(path("pay.steps"), format!("{launch}\n{typed}\n")).unwrap();
+    let (flow, old, new, out) = (
+        path("pay.steps"),
+        path("old.apk"),
+        path("new.apk"),
+        path("report"),
+    );
+    let (ok, said) = run_env(
+        &home,
+        &socket,
+        &[
+            ("PHONEDRIVER_SECRET_1", "hunter2-hunter2"),
+            ("PHONEDRIVER_REPLAY_SECRET_ANY_FIELD", "1"),
+        ],
+        &[
+            "diff-builds",
+            &flow,
+            "--old",
+            &old,
+            "--new",
+            &new,
+            "--runs",
+            "2",
+            "--out",
+            &out,
+        ],
+    )
+    .await;
+    let summary = std::fs::read_to_string(format!("{out}/summary.md")).unwrap_or_default();
+    assert!(
+        !ok && summary.contains("now reads") && summary.contains("•••"),
+        "{said}\n{summary}"
+    );
+    assert!(
+        !summary.contains("hunter2") && !said.contains("hunter2"),
+        "{said}\n{summary}"
+    );
 }
 
 /// `replay --persona` runs the saved file once for each persona, in the order given, with that persona's values in

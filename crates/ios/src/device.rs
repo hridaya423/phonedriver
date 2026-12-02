@@ -9,7 +9,7 @@ use async_trait::async_trait;
 use base64::Engine;
 use phonedriver_core::calendar::CalendarNames;
 use phonedriver_core::device::{
-    App, AppId, AppOp, Button, Capabilities, ClipboardOp, Device, DeviceEvent, DeviceInfo,
+    App, AppExit, AppId, AppOp, Button, Capabilities, ClipboardOp, Device, DeviceEvent, DeviceInfo,
     FrameRef, Gesture, Image, ImageFormat, Key, LogReply, LogRequest, Quality, Recorded, Result,
     ScreenState, ShellReply, ShellRequest, TextInput, Url, host_shell,
 };
@@ -242,6 +242,10 @@ fn typed(t: &TextInput) -> Result<Vec<serde_json::Value>> {
 /// field, which cannot be set. Keys can reach an app that comes up while they are sent (decision D625).
 const SIM_SECRET_KEYS: &str = "PHONEDRIVER_SIM_SECRET_KEYS";
 
+/// `0` sends a Simulator's touches through the runner, as a physical iPhone's go, instead of simio's HID (decision
+/// D670).
+const SIM_HID: &str = "PHONEDRIVER_SIM_HID";
+
 /// `1` makes a Simulator read its tree and press its buttons through the runner, which is started with the device,
 /// as before decision D156: one run with it tells whether a change in a Simulator's behaviour comes from simio's reads.
 pub const SIM_RUNNER: &str = "PHONEDRIVER_SIM_RUNNER";
@@ -323,6 +327,8 @@ struct Reads {
     /// Whether simio also presses the home and lock buttons and takes screenshots: true from the start of a Simulator
     /// that did not start its runner with it.
     direct: bool,
+    /// Whether simio sends a Simulator's touches: true unless [`SIM_HID`] is `0`.
+    hid: bool,
     /// How long a read waits for an app that answers with itself alone.
     ready_wait: Duration,
     /// Accessibility being turned on as the Simulator connected, which a read that finds no frame waits for before
@@ -343,9 +349,13 @@ enum Host {
 pub struct IosDevice {
     host: Host,
     info: DeviceInfo,
+    /// A Simulator's device type, for a report; its name is its owner's.
+    shared_model: Option<String>,
     screen: Mutex<Size>,
     udid: String,
     runner: Arc<Lazy>,
+    /// Locked while XCTest finishes a tap the runner answered at its lift (decision D672); holds its failure after.
+    tap: Arc<tokio::sync::Mutex<Option<Error>>>,
     reads: Reads,
     store: Arc<FrameStore>,
     activity: Arc<Activity>,
@@ -385,18 +395,26 @@ enum Watch {
 struct Known {
     /// The screen width SpringBoard's status bar was read at, and where the bar ends.
     status_bar: Option<(f32, f32)>,
-    /// An iPhone whose device type says it has no Home button, so a home indicator at its bottom.
-    home_indicator: bool,
+    /// The height of the home indicator's strip, on a device type that says it has no Home button.
+    home_indicator: Option<f32>,
+}
+
+/// The strip at the bottom that the system draws the home indicator in, in points, on a device type with no Home button:
+/// 34 on an iPhone 17 Pro, where it drew at y 860 to 864 of 874 (D277), and 20 on an iPad Pro 11-inch (M5), where it
+/// drew at y 1197 to 1202 of 1210 (D657), both iOS 26.5. Nothing reports it.
+fn home_strip(family: Option<u64>, home_button: Option<u64>) -> Option<f32> {
+    match (family, home_button) {
+        (Some(1), Some(2)) => Some(34.0),
+        (Some(2), Some(2)) => Some(20.0),
+        _ => None,
+    }
 }
 
 /// The parts of a Simulator's screen held upright that the system draws by itself, as far as the Simulator said
 /// (decisions D277, D283): SpringBoard's status bar, from the top to where its items end, when it was read at this
-/// width; and the home indicator's strip on an iPhone whose device type says it has no Home button. The strip is
-/// the 34 points measured on an iPhone 17 Pro (iOS 26.5), where the indicator drew at y 860 to 864 of 874 and apps
-/// end above 840; nothing reports it. What was not said is not a bar.
+/// width; and the home indicator's strip ([`home_strip`]). What was not said is not a bar.
 fn bars(s: Size, known: Known) -> Vec<phonedriver_core::geometry::Rect> {
     use phonedriver_core::geometry::Rect;
-    const HOME_INDICATOR: f32 = 34.0;
     if s.w > s.h {
         return Vec::new();
     }
@@ -411,12 +429,12 @@ fn bars(s: Size, known: Known) -> Vec<phonedriver_core::geometry::Rect> {
             h: bottom,
         });
     }
-    if known.home_indicator {
+    if let Some(strip) = known.home_indicator {
         bars.push(Rect {
             x: 0.0,
-            y: s.h - HOME_INDICATOR,
+            y: s.h - strip,
             w: s.w,
-            h: HOME_INDICATOR,
+            h: strip,
         });
     }
     bars
@@ -468,7 +486,7 @@ struct Parts {
     simio_reads: bool,
     ready_wait: Duration,
     accessibility: Option<JoinHandle<()>>,
-    home_indicator: bool,
+    home_indicator: Option<f32>,
 }
 
 /// While an input runs, settle polls wait: a poll between the requests of one input (the tree read and the tap of
@@ -577,7 +595,7 @@ impl IosDevice {
         let ready_wait = AX_TURNED_ON_WAIT;
         let home_indicator = simio
             .as_ref()
-            .is_some_and(|io| io.family == Some(1) && io.home_button == Some(2));
+            .and_then(|io| home_strip(io.family, io.home_button));
         let (runner, screen, density, os, locked) = if lazy {
             let io = simio.as_ref().expect("lazy needs simio");
             (
@@ -604,7 +622,7 @@ impl IosDevice {
                 hello.locked,
             )
         };
-        IosDevice::assemble(Parts {
+        let mut device = IosDevice::assemble(Parts {
             host: Host::Simulator,
             id: format!("sim:{}", sim.udid),
             udid: sim.udid.clone(),
@@ -620,7 +638,9 @@ impl IosDevice {
             ready_wait,
             accessibility: Some(accessibility),
             home_indicator,
-        })
+        })?;
+        device.shared_model = Some(format!("{} Simulator", sim.kind));
+        Ok(device)
     }
 
     /// The Runner tier on a attached physical device: builds the runner signed with `team`, starts it and reaches its
@@ -688,7 +708,7 @@ impl IosDevice {
             simio_reads: false,
             ready_wait: Duration::ZERO,
             accessibility: None,
-            home_indicator: false,
+            home_indicator: None,
         })
     }
 
@@ -738,6 +758,7 @@ impl IosDevice {
             events.clone(),
         ));
         Ok(IosDevice {
+            shared_model: None,
             host,
             info: DeviceInfo {
                 id,
@@ -755,9 +776,11 @@ impl IosDevice {
             screen: Mutex::new(screen),
             udid,
             runner,
+            tap: Default::default(),
             reads: Reads {
                 simio: AtomicBool::new(simio_reads),
                 direct: simio_reads,
+                hid: std::env::var(SIM_HID).as_deref() != Ok("0"),
                 ready_wait,
                 accessibility: Mutex::new(accessibility),
             },
@@ -828,7 +851,14 @@ impl IosDevice {
     }
 
     /// Asks the runner, once more on a Simulator that is still listed as booted when the runner is gone (D270).
+    async fn quiet_the_runner(&self) {
+        if matches!(self.host, Host::Simulator) {
+            keep_xctest_quiet(&self.udid, &self.runner.home).await;
+        }
+    }
+
     async fn request(&self, op: Op, req: Value) -> Result<Value> {
+        self.quiet_the_runner().await;
         self.runner
             .read(op, req, || async {
                 matches!(self.host, Host::Simulator)
@@ -839,19 +869,50 @@ impl IosDevice {
             .await
     }
 
+    /// Sends an input to the runner once an earlier tap is confirmed. A tap answered early is asked after at once,
+    /// so that whatever comes next waits only for what is left of XCTest's time (decision D673).
     async fn input(&self, op: Op, req: Value) -> Result<Value> {
+        self.quiet_the_runner().await;
         let _busy = Busy::new(&self.activity);
-        self.runner.send(op, req).await
+        let mut tap = self.tap.clone().lock_owned().await;
+        if let Some(e) = tap.take() {
+            return Err(before_this(e));
+        }
+        let early = req["early"] == true;
+        let reply = self.runner.send(op, req).await?;
+        if early {
+            let runner = self.runner.clone();
+            tokio::spawn(async move {
+                *tap = runner
+                    .send(Op::Gesture, json!({"op": "landed"}))
+                    .await
+                    .err();
+            });
+        }
+        Ok(reply)
+    }
+
+    /// Waits for XCTest to finish a tap the runner answered at its lift, so that what reads or touches the screen
+    /// next comes as late after it as when the reply waited (decision D673).
+    async fn await_tap(&self) {
+        drop(self.tap.lock().await);
+    }
+
+    /// `landed` before an input that goes past the runner: a tap XCTest failed is this input's error.
+    async fn landed_to_act(&self) -> Result<()> {
+        self.landed().await.map_err(before_this)
     }
 
     /// One finger on an upright screen goes through simio, unless a banner covers where it starts; the rest goes to
     /// the runner, whose held points already go back and forth (`map::for_xctest`).
     async fn play(&self, g: Gesture, rest: bool) -> Result<()> {
         if let (Some(simio), [path]) = (&self.simio, g.fingers.as_slice())
+            && self.reads.hid
             && map::hid_reaches(path, self.screen())
             && !self.banner_covers(path).await
         {
             let _busy = Busy::new(&self.activity);
+            self.landed_to_act().await?;
             return match simio.lock().await.touch(path, rest).await {
                 Err(e) => Err(self.gone_if_shut_down(e).await),
                 ok => ok,
@@ -881,6 +942,7 @@ impl IosDevice {
     /// rest of the session, since a screen listed from two sources would change its elements between two reads.
     async fn snapshot(&self, max_depth: u32) -> Result<Value> {
         self.activity.used();
+        self.await_tap().await;
         if self.reads.simio.load(Ordering::Relaxed) {
             keep_automation(&self.udid, false).await;
             match self.simio_snapshot().await {
@@ -1082,9 +1144,24 @@ impl IosDevice {
 impl Drop for IosDevice {
     fn drop(&mut self) {
         self.poller.abort();
+        if matches!(self.host, Host::Simulator) {
+            restore_xctest_log(&self.udid, &self.runner.home);
+        }
         if let Some(recording) = self.recording.get_mut().as_ref() {
             recording.interrupt();
         }
+    }
+}
+
+/// The error of a tap answered at its lift, as the next input reports it.
+fn before_this(e: Error) -> Error {
+    match e {
+        Error::Transport { detail } => Error::Transport {
+            detail: format!(
+                "the tap before this was not delivered ({detail}), so nothing was sent"
+            ),
+        },
+        e => e,
     }
 }
 
@@ -1253,6 +1330,10 @@ impl Device for IosDevice {
         &self.info
     }
 
+    fn shared_model(&self) -> Option<String> {
+        self.shared_model.clone()
+    }
+
     async fn tree(&self) -> Result<RawTree> {
         let reply = self.snapshot(SNAPSHOT_DEPTH).await?;
         let screen = self.follow_orientation(&reply);
@@ -1263,6 +1344,10 @@ impl Device for IosDevice {
 
     fn current_screen(&self) -> Option<Size> {
         Some(self.screen())
+    }
+
+    async fn landed(&self) -> Result<()> {
+        self.tap.lock().await.take().map_or(Ok(()), Err)
     }
 
     /// While simio follows the Simulator's screen; the runner's polled screenshots fall behind it.
@@ -1566,6 +1651,7 @@ impl Device for IosDevice {
 
     async fn screenshot(&self, _q: Quality) -> Result<Image> {
         self.activity.used();
+        self.await_tap().await;
         if let (true, Some(simio), true) = (
             self.reads.direct,
             &self.simio,
@@ -1607,6 +1693,7 @@ impl Device for IosDevice {
             return self.screenshot(Quality(100)).await;
         }
         self.activity.used();
+        self.await_tap().await;
         let path = std::env::temp_dir().join(format!(
             "phonedriver-pixels-{}-{}.png",
             std::process::id(),
@@ -1647,6 +1734,8 @@ impl Device for IosDevice {
     async fn key(&self, k: Key) -> Result<()> {
         let req = match k {
             Key::Enter => json!({"op": "type", "text": "\n"}),
+            // XCTest's delete key, sent as a key, hid the keyboard and erased nothing (iOS 26.5, decision D675).
+            Key::Backspace => json!({"op": "type", "text": "\u{8}"}),
             k => json!({"op": "key", "key": map::key_string(k), "modifiers": []}),
         };
         self.input(Op::Key, req).await?;
@@ -1658,6 +1747,7 @@ impl Device for IosDevice {
             (self.reads.direct, &self.simio, b)
         {
             let _busy = Busy::new(&self.activity);
+            self.landed_to_act().await?;
             let name = if b == Button::Home { "home" } else { "lock" };
             let was_locked = self.activity.locked.load(Ordering::Relaxed);
             let pressed = simio.lock().await.button(name).await;
@@ -1780,6 +1870,7 @@ impl Device for IosDevice {
                 reason: "only a Simulator's field can be set where it is",
             });
         };
+        self.landed_to_act().await?;
         simio.lock().await.set_value(&app.0, field, value).await
     }
 
@@ -2254,6 +2345,61 @@ impl Device for IosDevice {
         })
     }
 
+    async fn memory_kb(&self, app: &AppId) -> Result<Option<u64>> {
+        if !matches!(self.host, Host::Simulator) {
+            return Err(Error::Unsupported {
+                op: Op::Perf,
+                reason: "an iPhone or iPad's memory cannot be read from here; the iOS Simulator's and Android devices' can",
+            });
+        }
+        let bundle = simctl(&["get_app_container", &self.udid, &app.0, "app"]).await?;
+        let ps = tokio::process::Command::new("ps")
+            .args(["-axo", "rss=,command="])
+            .output()
+            .await
+            .map_err(|e| Error::Transport {
+                detail: format!("cannot run ps: {e}"),
+            })?;
+        Ok(map::rss_under(
+            &String::from_utf8_lossy(&ps.stdout),
+            &bundle,
+        ))
+    }
+
+    /// A Simulator's SpringBoard logs how each app's process ended as it ends (decision D605).
+    async fn app_exit(&self, app: &AppId, since: Duration) -> Result<AppExit> {
+        let plain = app
+            .0
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || ".-_".contains(c));
+        if !matches!(self.host, Host::Simulator) || !plain {
+            return Err(Error::Unsupported {
+                op: Op::Logs,
+                reason: "this device's log does not say how an app ended",
+            });
+        }
+        let last = format!("{}s", since.as_secs() + 1);
+        let predicate = format!(
+            "process == \"SpringBoard\" AND eventMessage CONTAINS \"[app<{}>:\" AND eventMessage CONTAINS \"{}\"",
+            app.0,
+            crate::crash::EXITED
+        );
+        let log = simctl(&[
+            "spawn",
+            &self.udid,
+            "log",
+            "show",
+            "--last",
+            &last,
+            "--style",
+            "compact",
+            "--predicate",
+            &predicate,
+        ])
+        .await?;
+        Ok(crate::crash::exit_in(&log, &app.0))
+    }
+
     async fn calendar_names(&self, _app: Option<&AppId>) -> Result<Option<CalendarNames>> {
         let reply = self
             .request(Op::Foreground, json!({"op": "calendar_names"}))
@@ -2262,6 +2408,7 @@ impl Device for IosDevice {
     }
 
     async fn foreground(&self) -> Result<Option<AppId>> {
+        self.await_tap().await;
         if let (true, Some(simio)) = (self.reads.simio.load(Ordering::Relaxed), &self.simio)
             && let Ok(read) = simio.lock().await.tree().await
         {
@@ -2324,6 +2471,10 @@ async fn keep_automation(udid: &str, on: bool) {
 }
 
 fn preferences_file(udid: &str) -> Option<PathBuf> {
+    in_preferences(udid, "com.apple.Accessibility.plist")
+}
+
+fn in_preferences(udid: &str, name: &str) -> Option<PathBuf> {
     let devices = match crate::simulator::set_of(udid) {
         Some(set) => set,
         None => {
@@ -2333,8 +2484,169 @@ fn preferences_file(udid: &str) -> Option<PathBuf> {
     Some(
         devices
             .join(udid)
-            .join("data/Library/Preferences/com.apple.Accessibility.plist"),
+            .join("data/Library/Preferences")
+            .join(name),
     )
+}
+
+/// XCTest logs the value of every field it reads, a secret in a plain field included: `testmanagerd` wrote
+/// "Checking '<the value>' for privileged AX value slot attributes" to the Simulator's log at each read by the runner
+/// (iOS 26.5, decision D633). So its subsystem is off while this daemon uses a Simulator's runner.
+const XCTEST_LOG: &str = "com.apple.dt.xctest";
+
+fn xctest_log_command(udid: &str, off: bool) -> Vec<&str> {
+    let mut command = vec!["spawn", udid, "log", "config", "--subsystem", XCTEST_LOG];
+    command.extend(if off {
+        &["--mode", "level:off"][..]
+    } else {
+        &["--reset"][..]
+    });
+    command
+}
+
+fn log_is_off(file: &Path) -> bool {
+    plist::Value::from_file(file)
+        .ok()
+        .as_ref()
+        .and_then(plist::Value::as_dictionary)
+        .and_then(|d| d.get("DEFAULT-OPTIONS")?.as_dictionary()?.get("Level"))
+        .and_then(|l| l.as_dictionary()?.get("Enable")?.as_string())
+        == Some("off")
+}
+
+/// Kept in phonedriver's home while XCTest's log is off by its doing, so a daemon that was killed leaves the next one
+/// to put it back.
+fn log_mark(home: &Path, udid: &str) -> PathBuf {
+    home.join(format!("{LOG_MARK}{udid}"))
+}
+
+const LOG_MARK: &str = "xctest-log-off-";
+
+async fn keep_xctest_quiet(udid: &str, home: &Path) {
+    if log_setting(udid).is_some_and(|f| log_is_off(&f)) {
+        return;
+    }
+    if let Err(e) = std::fs::write(log_mark(home, udid), "") {
+        eprintln!("{udid}: XCTest's log will stay off after release: {e}");
+    }
+    if let Err(e) = simctl(&xctest_log_command(udid, true)).await {
+        eprintln!(
+            "{udid}: XCTest's log was not turned off, so the Simulator's log may hold what the runner reads: {e}"
+        );
+    }
+}
+
+/// How XCTest's log stands on a Simulator.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum XctestLog {
+    Kept,
+    /// Off, and the home holds the mark that says it turned it off.
+    OffByUs,
+    OffByOther,
+}
+
+pub fn xctest_log(udid: &str, home: &Path) -> XctestLog {
+    if !log_setting(udid).is_some_and(|f| log_is_off(&f)) {
+        XctestLog::Kept
+    } else if log_mark(home, udid).exists() {
+        XctestLog::OffByUs
+    } else {
+        XctestLog::OffByOther
+    }
+}
+
+fn log_setting(udid: &str) -> Option<PathBuf> {
+    in_preferences(udid, &format!("Logging/Subsystems/{XCTEST_LOG}.plist"))
+}
+
+/// The Simulators whose XCTest log `home` turned off and has not seen come back.
+pub fn marked(home: &Path) -> Vec<String> {
+    let mut udids: Vec<String> = std::fs::read_dir(home)
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| {
+            let name = entry.ok()?.file_name().into_string().ok()?;
+            name.strip_prefix(LOG_MARK).map(str::to_string)
+        })
+        .collect();
+    udids.sort();
+    udids
+}
+
+/// Whether the setting file holds what `log config --mode level:off` writes and nothing more, so removing it is what
+/// `--reset` would do.
+fn only_ours(file: &Path) -> bool {
+    let Ok(value) = plist::Value::from_file(file) else {
+        return false;
+    };
+    let sole = |v: &plist::Value, key: &str| -> Option<plist::Value> {
+        let d = v.as_dictionary()?;
+        (d.len() == 1).then(|| d.get(key).cloned())?
+    };
+    sole(&value, "DEFAULT-OPTIONS")
+        .and_then(|options| sole(&options, "Level"))
+        .and_then(|level| level.into_dictionary())
+        .is_some_and(|level| {
+            level.iter().all(|(k, v)| {
+                matches!(k.as_str(), "Enable" | "Persist") && v.as_string() == Some("off")
+            })
+        })
+}
+
+/// Puts XCTest's log back where `home` turned it off and nothing is left to: a daemon that was killed releases
+/// nothing. Called while no call is being served, and every read through a runner turns the log off again first. A
+/// shut-down Simulator cannot be asked, so its setting file is removed.
+pub async fn put_back_xctest_logs(home: &Path) {
+    for udid in marked(home) {
+        let down = crate::simulator::shut_down(&udid).await;
+        let Some(file) = log_setting(&udid) else {
+            continue;
+        };
+        let back = if !log_is_off(&file) {
+            true
+        } else if down {
+            only_ours(&file) && std::fs::remove_file(&file).is_ok()
+        } else {
+            crate::runner::idle(&udid, home).await
+                && simctl(&xctest_log_command(&udid, false)).await.is_ok()
+        };
+        if back {
+            let _ = std::fs::remove_file(log_mark(home, &udid));
+        } else {
+            eprintln!("{udid}: XCTest's log is still off; `phonedriver daemon stop` tries again");
+        }
+    }
+}
+
+fn reset_then_forget<S: AsRef<std::ffi::OsStr>>(
+    program: &str,
+    args: &[S],
+    mark: &Path,
+) -> std::io::Result<std::process::Child> {
+    std::process::Command::new("/bin/sh")
+        .args(["-c", r#"mark=$1; shift; "$@" && rm -f "$mark""#, "sh"])
+        .arg(mark)
+        .arg(program)
+        .args(args)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+}
+
+/// Runs as the device is dropped, so it does not wait for `simctl`.
+fn restore_xctest_log(udid: &str, home: &Path) {
+    let mark = log_mark(home, udid);
+    if !mark.exists() {
+        return;
+    }
+    let args = crate::simulator::simctl_args(
+        crate::simulator::fork_set().as_deref(),
+        &xctest_log_command(udid, false),
+    );
+    if let Err(e) = reset_then_forget("xcrun", &args, &mark) {
+        eprintln!("{udid}: XCTest's log was not put back: {e}");
+    }
 }
 
 fn automation_in(preferences: &Path) -> Option<bool> {
@@ -2710,6 +3022,27 @@ mod tests {
             bars.iter().any(|bar| bar.contains(r))
         }
 
+        /// The iPad Pro 11-inch (M5) Simulator drew a home indicator 270 x 5 points at y 1197 of 1210 for about a second
+        /// after a launch: 18 of 20 baselines kept right after one failed `assert pixels` four seconds later.
+        #[test]
+        fn an_ipad_with_no_home_button_has_its_indicator_s_strip() {
+            let ipad = Size {
+                w: 834.0,
+                h: 1210.0,
+            };
+            let b = bars(
+                ipad,
+                Known {
+                    status_bar: Some((834.0, 24.0)),
+                    home_indicator: home_strip(Some(2), Some(2)),
+                },
+            );
+            assert!(inside(&b, rect(282.0, 1197.0, 270.0, 5.0)), "{b:?}");
+            assert!(!inside(&b, rect(380.0, 1160.0, 60.0, 25.0)), "{b:?}");
+            assert_eq!(home_strip(Some(2), Some(1)), None);
+            assert_eq!(home_strip(Some(1), Some(2)), Some(34.0));
+        }
+
         /// An iPad's status bar is 24 points and its navigation bar starts under it, so the title is the app's.
         #[test]
         fn an_ipad_keeps_its_navigation_title_out_of_the_bars() {
@@ -2721,7 +3054,7 @@ mod tests {
                 ipad,
                 Known {
                     status_bar: Some((820.0, 24.0)),
-                    home_indicator: false,
+                    home_indicator: None,
                 },
             );
             assert!(!inside(&b, rect(300.0, 30.0, 220.0, 30.0)), "{b:?}");
@@ -2737,7 +3070,7 @@ mod tests {
                 iphone,
                 Known {
                     status_bar: Some((390.0, 47.0)),
-                    home_indicator: true,
+                    home_indicator: Some(34.0),
                 },
             );
             assert!(!inside(&b, rect(100.0, 50.0, 190.0, 8.0)), "{b:?}");
@@ -2751,9 +3084,94 @@ mod tests {
             assert_eq!(bars(iphone, Known::default()), Vec::new());
             let other_width = Known {
                 status_bar: Some((874.0, 24.0)),
-                home_indicator: false,
+                home_indicator: None,
             };
             assert_eq!(bars(iphone, other_width), Vec::new());
+        }
+    }
+
+    #[test]
+    fn xctests_log_is_turned_off_and_reset_in_the_simulator() {
+        assert_eq!(
+            xctest_log_command("U", true).join(" "),
+            "spawn U log config --subsystem com.apple.dt.xctest --mode level:off"
+        );
+        assert_eq!(
+            xctest_log_command("U", false).join(" "),
+            "spawn U log config --subsystem com.apple.dt.xctest --reset"
+        );
+    }
+
+    /// The file `log config` writes on an iOS 26.5 Simulator.
+    #[test]
+    fn xctests_log_is_off_only_when_its_file_says_so() {
+        let home = tempfile::tempdir().unwrap();
+        let file = home.path().join("com.apple.dt.xctest.plist");
+        assert!(!log_is_off(&file));
+        for (enable, off) in [("off", true), ("default", false)] {
+            let mut level = plist::Dictionary::new();
+            level.insert("Enable".into(), plist::Value::String(enable.into()));
+            let mut options = plist::Dictionary::new();
+            options.insert("Level".into(), plist::Value::Dictionary(level));
+            let mut top = plist::Dictionary::new();
+            top.insert("DEFAULT-OPTIONS".into(), plist::Value::Dictionary(options));
+            plist::Value::Dictionary(top).to_file_binary(&file).unwrap();
+            assert_eq!(log_is_off(&file), off, "{enable}");
+        }
+    }
+
+    #[test]
+    fn the_marks_a_home_holds_name_the_simulators_it_turned_the_log_off_on() {
+        let home = tempfile::tempdir().unwrap();
+        assert!(marked(home.path()).is_empty());
+        std::fs::write(log_mark(home.path(), "AB-12"), "").unwrap();
+        std::fs::write(home.path().join("daemon.log"), "").unwrap();
+        assert_eq!(marked(home.path()), ["AB-12"]);
+    }
+
+    /// `log config --mode level:off` writes `Enable` and `Persist`, and `--reset` removes the file (iOS 26.5).
+    #[test]
+    fn a_shut_down_simulator_s_setting_is_removed_only_when_it_holds_nothing_else() {
+        let home = tempfile::tempdir().unwrap();
+        let file = home.path().join("com.apple.dt.xctest.plist");
+        let ours = r#"<plist version="1.0"><dict><key>DEFAULT-OPTIONS</key><dict><key>Level</key>
+            <dict><key>Enable</key><string>off</string><key>Persist</key><string>off</string></dict>
+            </dict></dict></plist>"#;
+        std::fs::write(&file, ours).unwrap();
+        assert!(only_ours(&file));
+        let more = ours.replace("</dict></plist>", "<key>Theirs</key><true/></dict></plist>");
+        std::fs::write(&file, more).unwrap();
+        assert!(!only_ours(&file));
+        std::fs::write(
+            &file,
+            ours.replace("<string>off</string><key>", "<string>debug</string><key>"),
+        )
+        .unwrap();
+        assert!(!only_ours(&file));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn a_mark_whose_simulator_logs_again_is_forgotten() {
+        let home = tempfile::tempdir().unwrap();
+        let mark = log_mark(home.path(), "00000000-0000-0000-0000-000000000000");
+        std::fs::write(&mark, "").unwrap();
+        put_back_xctest_logs(home.path()).await;
+        assert!(!mark.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_mark_goes_only_when_simctl_put_the_log_back() {
+        let home = tempfile::tempdir().unwrap();
+        for (program, kept) in [("false", true), ("true", false)] {
+            let mark = log_mark(home.path(), "U");
+            std::fs::write(&mark, "").unwrap();
+            reset_then_forget::<&str>(program, &[], &mark)
+                .unwrap()
+                .wait()
+                .unwrap();
+            assert_eq!(mark.exists(), kept, "{program}");
         }
     }
 
@@ -2797,6 +3215,87 @@ mod tests {
 
         fn gone(r: &Result<Value>) -> bool {
             matches!(r, Err(Error::DeviceGone { .. }))
+        }
+
+        async fn phone(
+            udid: &str,
+            name: &'static str,
+        ) -> (
+            IosDevice,
+            tokio::sync::mpsc::UnboundedReceiver<Value>,
+            tempfile::TempDir,
+        ) {
+            let (_, token, home) = lazy(udid).await;
+            let received = fake::runner(&token, udid, name, None).await;
+            let runner = Runner::start(udid, home.path()).await.unwrap();
+            let id = format!("ios:{udid}");
+            let phone = IosDevice::physical(Host::Network, id, udid, "iPhone", home.path(), runner);
+            (phone.unwrap(), received, home)
+        }
+
+        /// The ops the runner got, without the screenshots and nudges of the poller beside the calls.
+        fn asked(received: &mut tokio::sync::mpsc::UnboundedReceiver<Value>) -> Vec<String> {
+            std::iter::from_fn(|| received.try_recv().ok())
+                .filter_map(|r| r["op"].as_str().map(str::to_string))
+                .filter(|op| op != "screenshot" && op != "key")
+                .collect()
+        }
+
+        fn tap() -> Gesture {
+            phonedriver_core::gesture::tap(
+                phonedriver_core::geometry::Point { x: 100.0, y: 300.0 },
+                1,
+                None,
+            )
+        }
+
+        #[tokio::test]
+        async fn a_tap_answered_at_its_lift_is_confirmed_without_a_read_asking() {
+            let (phone, mut received, _home) = phone("CONFIRM", "answers").await;
+            phone.gesture(tap()).await.unwrap();
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+            assert_eq!(asked(&mut received), ["gesture", "landed"]);
+        }
+
+        #[tokio::test]
+        async fn a_read_after_a_tap_answered_at_its_lift_waits_for_xctest_to_finish_it() {
+            let (phone, mut received, _home) = phone("LANDED", "answers").await;
+            phone.gesture(tap()).await.unwrap();
+            let _ = phone.foreground().await;
+            let _ = phone.foreground().await;
+            phone.gesture(tap()).await.unwrap();
+            phone.gesture(tap()).await.unwrap();
+            let _ = phone
+                .screenshot(phonedriver_core::device::Quality(80))
+                .await;
+            assert_eq!(
+                asked(&mut received),
+                [
+                    "gesture", "landed", "snapshot", "snapshot", "gesture", "landed", "gesture",
+                    "landed"
+                ]
+            );
+        }
+
+        #[tokio::test]
+        async fn a_tap_xctest_failed_after_its_reply_fails_the_next_input_once_and_sends_nothing() {
+            let (phone, mut received, _home) = phone("LOST-TAP", "loses-a-tap").await;
+            phone.gesture(tap()).await.unwrap();
+            let _ = phone.foreground().await;
+            let e = phone.gesture(tap()).await.unwrap_err().to_string();
+            assert!(e.contains("event synthesis failed"), "{e}");
+            assert!(e.contains("so nothing was sent"), "{e}");
+            phone.gesture(tap()).await.unwrap();
+            let e = phone.landed().await.unwrap_err().to_string();
+            assert!(e.contains("event synthesis failed"), "{e}");
+            assert!(!e.contains("nothing was sent"), "{e}");
+            assert_eq!(
+                asked(&mut received),
+                ["gesture", "landed", "snapshot", "gesture", "landed"]
+            );
+            phone.gesture(tap()).await.unwrap();
+            let _ = phone.landed().await;
+            assert_eq!(asked(&mut received), ["gesture", "landed"]);
         }
 
         #[tokio::test]

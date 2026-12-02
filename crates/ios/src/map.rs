@@ -381,6 +381,30 @@ pub fn hid_reaches(path: &[TimedPoint], screen: Size) -> bool {
 /// then lifts about 8 ms after the press, and a SwiftUI `Toggle` took 3 of 7 such taps (iPhone 13 Pro Max,
 /// iOS 27.0.1).
 pub fn gesture_request(g: &Gesture) -> Value {
+    let mut request = pointers_request(g);
+    if lifts_at_once(g) {
+        request["early"] = true.into();
+    }
+    request
+}
+
+/// The longest a finger stays down, and the latest the last one lifts, in a gesture the runner answers at its lift
+/// rather than when XCTest is done with it (decision D672). A finger held longer on a screen that stays still
+/// would let settle end while it is down.
+const EARLY_HOLD_MS: u32 = 100;
+const EARLY_END_MS: u32 = 300;
+
+fn lifts_at_once(g: &Gesture) -> bool {
+    g.fingers.iter().all(|path| {
+        path.first().zip(path.last()).is_some_and(|(down, up)| {
+            up.t_ms - down.t_ms <= EARLY_HOLD_MS
+                && up.t_ms <= EARLY_END_MS
+                && path.iter().all(|p| p.at == down.at)
+        })
+    })
+}
+
+fn pointers_request(g: &Gesture) -> Value {
     let pointers: Vec<Value> = g
         .fingers
         .iter()
@@ -598,6 +622,21 @@ pub fn app_not_readable_yet(e: &Error) -> bool {
 /// and one that never answers does for good.
 pub fn app_server_not_found(e: &Error) -> bool {
     matches!(e, Error::Transport { detail } if detail.contains("kAXErrorServerNotFound"))
+}
+
+/// The resident memory, in kilobytes, of the processes whose executable is inside the app bundle at `bundle`, from
+/// the Mac's `ps -axo rss=,command=`; `None` when none runs.
+pub fn rss_under(ps: &str, bundle: &str) -> Option<u64> {
+    let inside = format!("{}/", bundle.trim());
+    ps.lines()
+        .filter_map(|line| {
+            let (rss, command) = line.trim_start().split_once(' ')?;
+            command
+                .trim_start()
+                .starts_with(&inside)
+                .then(|| rss.parse::<u64>().ok())?
+        })
+        .reduce(|a, b| a + b)
 }
 
 /// Whether an app of the Simulator `udid` started less than `within` seconds ago, from the Mac's
@@ -825,6 +864,14 @@ pub fn devicectl_apps(json: &Value) -> Vec<App> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_apps_memory_is_its_processes_and_those_of_its_extensions_and_no_others() {
+        let ps = "  1000 /x/Application/A1/Testbed.app/Testbed -putb\n   200 /x/Application/A1/Testbed.app/PlugIns/W.appex/W\n  9999 /x/Application/B2/Testbed.app/Testbed\n    50 /bin/zsh -c /x/Application/A1/Testbed.app/\n";
+        assert_eq!(rss_under(ps, "/x/Application/A1/Testbed.app"), Some(1200));
+        assert_eq!(rss_under(ps, "/x/Application/A1/Testbed.app\n"), Some(1200));
+        assert_eq!(rss_under(ps, "/x/Application/C3/Testbed.app"), None);
+    }
 
     #[test]
     fn an_address_the_runner_cannot_parse_is_refused_by_name() {
@@ -1433,6 +1480,36 @@ mod tests {
             "{:?}",
             menu.bounds
         );
+    }
+
+    #[test]
+    fn only_a_gesture_that_taps_asks_for_a_reply_at_its_lift() {
+        use phonedriver_core::error::Direction;
+        use phonedriver_core::gesture;
+        let at = Point { x: 100.0, y: 300.0 };
+        let area = phonedriver_core::geometry::Rect {
+            x: 0.0,
+            y: 100.0,
+            w: 400.0,
+            h: 600.0,
+        };
+        for tap in [
+            gesture::tap(at, 1, None),
+            gesture::tap(at, 2, None),
+            gesture::tap(at, 1, Some(80)),
+        ] {
+            assert_eq!(gesture_request(&tap)["early"], true, "{tap:?}");
+        }
+        for other in [
+            gesture::tap(at, 1, Some(600)),
+            gesture::tap(at, 5, None),
+            gesture::swipe(area, Direction::Up, 0.5, true),
+            gesture::scroll(area, Direction::Down),
+            gesture::press_drag(at, Point { x: 100.0, y: 500.0 }),
+            gesture::pinch(at, area, false, 0.5),
+        ] {
+            assert_eq!(gesture_request(&other).get("early"), None, "{other:?}");
+        }
     }
 
     #[test]

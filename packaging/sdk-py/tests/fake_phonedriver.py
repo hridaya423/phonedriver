@@ -32,6 +32,11 @@ def call(tool, args):
         return text("\n".join(lines))
     if tool == "batch":
         step = args["steps"][0]
+        if step["tool"] == "assert":
+            if step.get("text") == "Receipt":
+                seen = {"kind": step["that"], "expected": '"Receipt" on the screen', "actual": '"Cart"', "waited_ms": 5000, "step": 1}
+                return refusal("assert_failed", seen)
+            return text(f"ok 1 step\n1. asserted {step['that']}")
         if step["tool"] == "check":
             if "equals" in step and step["equals"] != "€24.99":
                 return refusal("not_as_expected", {"what": step["target"], "shows": "€24.99", "expected": step["equals"]})

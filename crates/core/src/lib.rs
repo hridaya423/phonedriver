@@ -3,6 +3,7 @@
 pub mod alert;
 pub mod audio;
 pub mod audit;
+pub mod builds;
 pub mod calendar;
 pub mod contrast;
 pub mod demo;

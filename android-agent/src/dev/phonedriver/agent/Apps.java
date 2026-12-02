@@ -52,16 +52,18 @@ final class Apps {
         return Hidden.active() ? ActivityOptions.makeBasic().setLaunchDisplayId(Hidden.displayId()).toBundle() : null;
     }
 
-    private static void start(Intent intent) {
+    private static void start(Intent intent, Integer user) throws ReflectiveOperationException {
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         Bundle options = onOurDisplay();
-        int result = ServiceManager.getActivityManager().startActivity(intent, options);
+        int result = user == null
+                ? ServiceManager.getActivityManager().startActivity(intent, options)
+                : ServiceManager.getActivityManager().startActivityAsUser(intent, options, user);
         if (result < 0) {
             throw new IllegalStateException("startActivity failed with " + result);
         }
     }
 
-    static void launch(String pkg, boolean fresh) {
+    static void launch(String pkg, boolean fresh, Integer user) throws ReflectiveOperationException {
         Intent intent = packages().getLaunchIntentForPackage(pkg);
         if (intent == null) {
             throw new IllegalArgumentException("no launcher activity for " + pkg);
@@ -72,7 +74,7 @@ final class Apps {
             // (permissioncontroller) stayed in front of every restart of Settings on API 37 (issue #51).
             intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK);
         }
-        start(intent);
+        start(intent, user);
     }
 
     // LauncherApps' constructor over a context is hidden. Built over this one, its calls name com.android.shell, which
@@ -115,7 +117,8 @@ final class Apps {
         launcherApps().startShortcut(pkg, id, null, onOurDisplay(), Process.myUserHandle());
     }
 
-    static String openUrl(String url, String pkg) throws java.net.URISyntaxException {
+    static String openUrl(String url, String pkg, Integer user)
+            throws java.net.URISyntaxException, ReflectiveOperationException {
         Intent intent = url.startsWith("intent:")
                 ? Intent.parseUri(url, Intent.URI_INTENT_SCHEME)
                 : new Intent(Intent.ACTION_VIEW, Uri.parse(url));
@@ -138,7 +141,7 @@ final class Apps {
         if (named && !pkg.equals(ri.activityInfo.packageName)) {
             throw new IllegalArgumentException(url + " opens in " + ri.activityInfo.packageName + ", not " + pkg);
         }
-        start(intent);
+        start(intent, user);
         return ri.activityInfo.packageName;
     }
 

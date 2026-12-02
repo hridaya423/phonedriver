@@ -38,6 +38,12 @@ inputs:
   artifact:
     description: The name of the artifact that keeps each run's reply, screen and video.
     default: phonedriver-${{ github.job }}
+  pr-visuals:
+    description: "`true` compares `base-app` with `app` on each steps file (`phonedriver diff-builds`) and keeps one comment on the pull request with the screens that differ, side by side. Needs `permissions:` `contents: write` (the pictures go to a branch `phonedriver-pr-visuals/pr-<number>-<artifact>` of this repository) and `pull-requests: write`. On `pull_request: closed` it only deletes that pull request's picture branches."
+    default: "false"
+  base-app:
+    description: With `pr-visuals`, the build of the pull request's base, an `.apk` or a Simulator `.app`. `app` is the head's.
+    default: ""
 
 outputs:
   passed:
@@ -51,6 +57,7 @@ runs:
   using: composite
   steps:
     - name: Install phonedriver
+      if: "!(inputs.pr-visuals == 'true' && github.event.action == 'closed')"
       shell: bash
       env:
         VERSION: ${{ inputs.version }}
@@ -86,7 +93,7 @@ runs:
         "$bin/phonedriver" --version
 
     - name: Start an Android emulator
-      if: inputs.platform == 'android'
+      if: "inputs.platform == 'android' && !(inputs.pr-visuals == 'true' && github.event.action == 'closed')"
       shell: bash
       env:
         API: ${{ inputs.api-level }}
@@ -95,7 +102,7 @@ runs:
         bash "$GITHUB_ACTION_PATH/action/emulator.sh" wait
 
     - name: Boot an iOS Simulator
-      if: inputs.platform == 'ios'
+      if: "inputs.platform == 'ios' && !(inputs.pr-visuals == 'true' && github.event.action == 'closed')"
       shell: bash
       env:
         DEVICE: ${{ inputs.device }}
@@ -115,7 +122,7 @@ runs:
         echo "PHONEDRIVER_DEVICE=$id" >> "$GITHUB_ENV"
 
     - name: Install the app
-      if: inputs.app != ''
+      if: "inputs.app != '' && !(inputs.pr-visuals == 'true' && github.event.action == 'closed')"
       shell: bash
       env:
         APP: ${{ inputs.app }}
@@ -123,6 +130,7 @@ runs:
 
     - name: Replay the runs
       id: replay
+      if: "!(inputs.pr-visuals == 'true' && github.event.action == 'closed')"
       shell: bash
       env:
         RUNS: ${{ inputs.runs }}
@@ -176,6 +184,10 @@ runs:
             phonedriver logs --head 0 > "$out/$name.logs.txt" 2>&1
             cp "${PHONEDRIVER_HOME:-$HOME/.phonedriver}"/runner/*.log "${PHONEDRIVER_HOME:-$HOME/.phonedriver}"/daemon.log "$out/" 2> /dev/null
             cp -R "${PHONEDRIVER_HOME:-$HOME/.phonedriver}"/traces "$out/" 2> /dev/null
+            # A run on main stopped on `adb refused ... device offline`, and nothing kept why adb dropped the device.
+            if [ "$RUNNER_OS" = Linux ] && command -v adb > /dev/null; then
+              { adb devices -l; tail -n 200 "${TMPDIR:-/tmp}/adb.$(id -u).log"; } > "$out/$name.adb.txt" 2>&1
+            fi
             echo "::error file=$f::$result"
           fi
           [ "$RECORD" = true ] && phonedriver record stop > /dev/null
@@ -184,6 +196,20 @@ runs:
         done
         echo "passed=$passed" >> "$GITHUB_OUTPUT"
         echo "failed=$failed" >> "$GITHUB_OUTPUT"
+
+    - name: Compare the pull request's base and head builds
+      if: inputs.pr-visuals == 'true'
+      shell: bash
+      env:
+        RUNS: ${{ inputs.runs }}
+        BASE_APP: ${{ inputs.base-app }}
+        APP: ${{ inputs.app }}
+        VARS: ${{ inputs.vars }}
+        KEY: ${{ inputs.artifact }}
+        OUT: ${{ runner.temp }}/phonedriver-runs/visuals
+        GITHUB_TOKEN: ${{ github.token }}
+        PYTHONDONTWRITEBYTECODE: "1"
+      run: python3 "$GITHUB_ACTION_PATH/action/pr_visuals.py"
 
     - name: Keep what the runs saw
       if: always() && steps.replay.outputs.dir != ''

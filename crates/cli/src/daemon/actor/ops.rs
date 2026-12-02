@@ -47,7 +47,8 @@ impl Actor {
                     )
                 }
             };
-            return Ok(json!({"ok": true, "summary": summary}));
+            let apps: Vec<&str> = added.iter().map(|a| a.0.as_str()).collect();
+            return Ok(json!({"ok": true, "summary": summary, "apps": apps}));
         }
         let op = match p.action.as_str() {
             "stop" => Some(AppOp::Stop),
@@ -518,6 +519,7 @@ impl Actor {
                 ),
             })?;
             let act = ActParams {
+                drawn: false,
                 action: Action::Open {
                     url: link,
                     app: None,
@@ -1258,7 +1260,11 @@ impl Actor {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .as_ref()
-            .and_then(|t| t.status_bar);
+            .and_then(|t| t.status_bar)
+            .or_else(|| {
+                let bars = self.device().ok()?.system_bars();
+                bars.iter().find(|r| r.y == 0.0).map(|r| r.h)
+            });
         let status_bar = bar
             .zip(self.live.as_ref().map(|l| l.screen().h))
             .filter(|&(_, h)| h > 0.0)

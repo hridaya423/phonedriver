@@ -22,7 +22,7 @@ fn screen_of(package: &str, nodes: &str) -> RawTree {
     RawTree::from_android_json(&json, Scale { density: 1.0 }).unwrap()
 }
 
-fn with_bar(bar: u32) -> RawTree {
+pub(crate) fn with_bar(bar: u32) -> RawTree {
     let json = format!(
         r#"{{"windows":[{{"id":1,"type":"application","package":"com.example","bounds":[0,0,360,800]}}],"bar":{bar},"nodes":[
         {{"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"}}]}}"#
@@ -60,7 +60,7 @@ fn png(width: u32, height: u32, paint: impl Fn(u32, u32) -> u8) -> Vec<u8> {
     out
 }
 
-fn picture(box_at: Option<(u32, u32)>) -> Vec<u8> {
+pub(crate) fn picture(box_at: Option<(u32, u32)>) -> Vec<u8> {
     png(360, 800, |x, y| match box_at {
         Some((bx, by)) if (bx..bx + 80).contains(&x) && (by..by + 80).contains(&y) => 255,
         _ => 20,
@@ -607,6 +607,38 @@ async fn the_bars_a_device_names_beside_its_tree_are_left_out_of_pixels() {
         ok["summary"].as_str().unwrap().contains("(0.0% differs"),
         "{ok}"
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_screenshot_names_the_status_bar_a_device_knows_beside_its_tree() {
+    let bar = |y, h| Rect {
+        x: 0.0,
+        y,
+        w: 360.0,
+        h,
+    };
+    let fake = FakeDevice::new(vec![without_a_bar()])
+        .with_system_bars(vec![bar(0.0, 48.0), bar(766.0, 34.0)])
+        .with_screenshot(Image {
+            width: 720,
+            height: 1600,
+            format: ImageFormat::Png,
+            bytes: png(720, 1600, |_, _| 20),
+        });
+    let home = tempfile::tempdir().unwrap();
+    let device: Arc<dyn Device> = Arc::new(fake);
+    let d = Daemon::new(
+        Arc::new(OneDevice(device)),
+        Config {
+            home: home.path().to_path_buf(),
+        },
+    );
+    d.call("s", "snapshot", json!({})).await.unwrap();
+    let shot = d
+        .call("s", "screenshot", json!({"inline": true}))
+        .await
+        .unwrap();
+    assert_eq!(shot["status_bar"], 96, "{shot}");
 }
 
 #[tokio::test(start_paused = true)]

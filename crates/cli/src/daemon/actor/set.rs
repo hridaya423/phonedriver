@@ -288,6 +288,7 @@ impl Actor {
             cfg.timeout = Duration::from_millis(t);
         }
         let sub = |action: Action| ActParams {
+            drawn: false,
             action,
             approval: p.approval,
             approved: p.approved.clone(),

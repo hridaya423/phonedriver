@@ -968,6 +968,194 @@ async fn an_assert_step_holds_the_screen_and_a_failed_one_stops_the_batch_naming
     );
 }
 
+#[tokio::test]
+async fn an_assert_value_step_takes_its_target_as_check_does_and_its_failure_is_data_in_meta() {
+    let rig = rig(vec![receipt("€24.99")]).await;
+    rig.call("snapshot", json!({})).await;
+    let step = |equals: &str| {
+        json!({"steps": [{"tool": "assert", "that": "value", "target": "Total",
+            "equals": equals, "timeout_ms": 0}]})
+    };
+    let r = rig.call("batch", step("€24.99")).await;
+    assert_ne!(r.is_error, Some(true), "{r:?}");
+    assert!(
+        texts(&r)
+            .join("\n")
+            .contains("asserted \"Total\" = \"€24.99\""),
+        "{r:?}"
+    );
+    let r = rig.call("batch", step("€19.99")).await;
+    assert_eq!(r.is_error, Some(true), "{r:?}");
+    let m = refusal(&r);
+    assert_eq!(m["code"], json!(-32032), "{m}");
+    assert_eq!(m["name"], json!("assert_failed"), "{m}");
+    assert_eq!(m["data"]["kind"], json!("value"), "{m}");
+    assert!(
+        m["data"]["expected"].as_str().unwrap().contains("€19.99"),
+        "{m}"
+    );
+    assert!(
+        m["data"]["actual"].as_str().unwrap().contains("€24.99"),
+        "{m}"
+    );
+    assert!(m["data"]["waited_ms"].is_u64(), "{m}");
+}
+
+async fn shop_rig() -> (Rig, Arc<phonedriver_core::testing::FakeDevice>) {
+    let fake = Arc::new(
+        phonedriver_core::testing::FakeDevice::new(vec![crate::assert::with_bar(24)])
+            .with_screenshot(screen_picture(None)),
+    );
+    (rig_with(fake.clone()).await, fake)
+}
+
+fn screen_picture(box_at: Option<(u32, u32)>) -> phonedriver_core::device::Image {
+    phonedriver_core::device::Image {
+        width: 360,
+        height: 800,
+        format: phonedriver_core::device::ImageFormat::Png,
+        bytes: crate::assert::picture(box_at),
+    }
+}
+
+/// A folder link: a symlink, or on Windows a junction, which needs no privilege.
+fn link_to(target: &Path, link: &Path) {
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(target, link).unwrap();
+    #[cfg(windows)]
+    assert!(
+        std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .args([link, target])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+}
+
+fn pixels(extra: Value) -> Value {
+    let mut step = json!({"tool": "assert", "that": "pixels", "baseline": "home.png"});
+    step.as_object_mut()
+        .unwrap()
+        .extend(extra.as_object().unwrap().clone());
+    json!({"steps": [step]})
+}
+
+#[tokio::test]
+async fn a_pixels_assert_alone_in_a_batch_is_held_to_the_baseline_in_the_servers_folder() {
+    let (rig, fake) = shop_rig().await;
+    let file = rig.home.path().join("home.png");
+    std::fs::write(&file, crate::assert::picture(None)).unwrap();
+    let r = rig.call("batch", pixels(json!({}))).await;
+    assert_ne!(r.is_error, Some(true), "{r:?}");
+    assert!(
+        texts(&r)[0].starts_with("asserted the screen matches home.png (0.0% differs"),
+        "{r:?}"
+    );
+    fake.set_screenshot(screen_picture(Some((100, 400))));
+    let r = rig.call("batch", pixels(json!({}))).await;
+    assert_eq!(r.is_error, Some(true), "{r:?}");
+    let m = refusal(&r);
+    assert_eq!(m["name"], json!("assert_failed"), "{m}");
+    assert_eq!(m["data"]["kind"], json!("pixels"), "{m}");
+    for k in ["expected", "actual"] {
+        assert!(m["data"][k].is_string(), "{m}");
+    }
+    assert!(m["data"]["waited_ms"].is_u64(), "{m}");
+    let r = rig
+        .call("batch", pixels(json!({"region": "0,40,80,80"})))
+        .await;
+    assert_ne!(
+        r.is_error,
+        Some(true),
+        "a region away from the change: {r:?}"
+    );
+    std::fs::write(
+        rig.home.path().join("home.png.json"),
+        r#"{"size":"360x800","theme":"light","os":"17"}"#,
+    )
+    .unwrap();
+    let r = rig.call("batch", pixels(json!({}))).await;
+    assert!(
+        texts(&r)[0].contains("was taken on another screen: baseline was 360x800 light on 17"),
+        "{r:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_pixels_update_over_mcp_writes_only_a_baseline_inside_the_servers_folder() {
+    let (rig, _) = shop_rig().await;
+    let outside = tempfile::tempdir().unwrap();
+    let icon = rig.home.path().join("icon.png");
+    std::fs::write(&icon, b"the person's own picture").unwrap();
+    let away = outside.path().join("a.png").display().to_string();
+    for (baseline, why) in [
+        ("../a.png", "`..`"),
+        (away.as_str(), "is not inside"),
+        ("notes.txt", "does not end in .png"),
+        ("icon.png", "is kept as it is"),
+    ] {
+        let r = rig
+            .call(
+                "batch",
+                pixels(json!({"baseline": baseline, "update": true})),
+            )
+            .await;
+        assert_eq!(r.is_error, Some(true), "{baseline}: {r:?}");
+        assert!(texts(&r)[0].contains(why), "{baseline}: {r:?}");
+    }
+    assert_eq!(std::fs::read(&icon).unwrap(), b"the person's own picture");
+    link_to(outside.path(), &rig.home.path().join("out"));
+    let r = rig
+        .call(
+            "batch",
+            pixels(json!({"baseline": "out/new/a.png", "update": true})),
+        )
+        .await;
+    assert!(texts(&r)[0].contains("is not inside"), "{r:?}");
+    assert!(!outside.path().join("new").exists());
+    assert!(!outside.path().join("a.png").exists());
+    let r = rig
+        .call("batch", pixels(json!({"baseline": "notes.txt"})))
+        .await;
+    assert!(texts(&r)[0].contains("does not end in .png"), "{r:?}");
+    let r = rig
+        .call("batch", pixels(json!({"baseline_png": "aGk="})))
+        .await;
+    assert!(texts(&r)[0].contains("no `baseline_png`"), "{r:?}");
+    let mut two = pixels(json!({}));
+    two["steps"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"tool": "assert", "that": "audit"}));
+    let r = rig.call("batch", two).await;
+    assert_eq!(r.is_error, Some(true), "{r:?}");
+    assert!(texts(&r)[0].contains("the only step of its batch"), "{r:?}");
+
+    let on_ci = std::env::var("CI").is_ok_and(|v| !v.is_empty() && v != "false" && v != "0")
+        && std::env::var("PHONEDRIVER_BASELINE_UPDATE").as_deref() != Ok("1");
+    let update = pixels(json!({"baseline": "kept/home.png", "update": true}));
+    let r = rig.call("batch", update.clone()).await;
+    let kept = rig.home.path().join("kept/home.png");
+    if on_ci {
+        assert!(
+            texts(&r)[0].contains("PHONEDRIVER_BASELINE_UPDATE"),
+            "{r:?}"
+        );
+        assert!(!kept.exists());
+        return;
+    }
+    assert_ne!(r.is_error, Some(true), "{r:?}");
+    assert_eq!(std::fs::read(&kept).unwrap(), crate::assert::picture(None));
+    let meta: Value =
+        serde_json::from_slice(&std::fs::read(rig.home.path().join("kept/home.png.json")).unwrap())
+            .unwrap();
+    assert_eq!(meta["size"], json!("360x800"), "{meta}");
+    let again = rig.call("batch", update).await;
+    assert_ne!(again.is_error, Some(true), "an earlier baseline: {again:?}");
+}
+
 /// What a check reads is screen text, which a trace keeps only when asked to (`full`).
 #[tokio::test]
 async fn a_value_a_check_reads_stays_out_of_the_trace() {
@@ -1680,6 +1868,32 @@ async fn apps_grant_and_revoke_take_permissions_and_say_what_they_did() {
     assert!(
         serde_json::to_string(apps).unwrap().contains("revoke"),
         "{apps:?}"
+    );
+}
+
+#[tokio::test]
+async fn an_apps_install_names_the_file_in_the_servers_folder() {
+    let fake = Arc::new(phonedriver_core::testing::FakeDevice::new(vec![tree(&[
+        "One",
+    ])]));
+    let rig = rig_with(fake.clone()).await;
+    std::fs::write(rig.home.path().join("build.apk"), b"apk").unwrap();
+    let r = rig
+        .call("apps", json!({"action": "install", "app": "build.apk"}))
+        .await;
+    assert!(texts(&r)[0].starts_with("ok installed"), "{r:?}");
+    let path = fake
+        .calls()
+        .iter()
+        .find_map(|c| match c {
+            phonedriver_core::testing::Call::Install(path) => Some(path.clone()),
+            _ => None,
+        })
+        .unwrap();
+    assert!(path.is_absolute(), "{path:?}");
+    assert_eq!(
+        path.canonicalize().unwrap(),
+        rig.home.path().join("build.apk").canonicalize().unwrap()
     );
 }
 
@@ -2936,22 +3150,40 @@ async fn a_handoff_is_one_call_that_says_what_it_waits_for_and_returns_the_scree
     let (fake, device) = handed_over();
     let rig = rig_with(device).await;
     rig.call("snapshot", json!({})).await;
+    let waiting = "wait: waiting for a person: sign in to the bank app · ";
+    let began = std::time::Instant::now();
     let ((r, said), ()) = tokio::join!(
         rig.call_told(
             "wait",
             json!({"human": "sign in to the bank app", "condition": "Accounts", "timeout_ms": 60000})
         ),
-        the_person_signs_in(&fake, 3000)
+        async {
+            let told = || {
+                let heard = rig.heard.0.lock().unwrap();
+                heard
+                    .iter()
+                    .any(|p| p.message.as_deref().is_some_and(|m| m.starts_with(waiting)))
+            };
+            while !told() && began.elapsed().as_secs() < 30 {
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+            the_person_signs_in(&fake, 0).await;
+        }
     );
     assert_ne!(r.is_error, Some(true), "{r:?}");
-    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(said.iter().any(|m| m.starts_with(waiting)), "{said:?}");
     assert!(
-        said[0].starts_with("wait: waiting for a person: sign in to the bank app · ")
-            && said[0].ends_with("s of 60s"),
+        said.iter()
+            .all(|m| m.starts_with("wait: ") && m.ends_with("s of 60s")),
         "{said:?}"
     );
     let text = texts(&r).join("\n");
-    assert!(text.starts_with("ok a person finished · 3s"), "{text}");
+    let waited: u64 = text
+        .strip_prefix("ok a person finished · ")
+        .and_then(|rest| rest.split_once('s'))
+        .and_then(|(seconds, _)| seconds.parse().ok())
+        .unwrap_or_else(|| panic!("{text}"));
+    assert!(waited <= began.elapsed().as_secs(), "{text}");
     assert!(text.contains("\"Accounts\""), "{text}");
     assert_eq!(fake.calls(), vec![], "nothing was sent to the phone");
 }
