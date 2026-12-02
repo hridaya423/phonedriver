@@ -149,6 +149,27 @@ describe("the process", () => {
     await assert.rejects(connect({ bin: "phonedriver-that-is-not-here" }), (e: unknown) => e instanceof ServerError && /pass `bin`/.test(e.message));
   });
 
+  test("a start slower than callTimeoutMs still connects", async () => {
+    const phone = await connect({ bin, callTimeoutMs: 200, env: { FAKE_START_MS: "600" } });
+    await phone.close();
+  });
+
+  test("a connect that fails leaves no server running", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "pdsdk-"));
+    const pids = join(dir, "pid");
+    await assert.rejects(connect({ bin, env: { FAKE_PID: pids, FAKE_INIT_ERROR: "1" } }), /not today/);
+    const pid = Number(readFileSync(pids, "utf8"));
+    let alive = true;
+    try {
+      process.kill(pid, 0);
+    } catch {
+      alive = false;
+    }
+    if (alive) process.kill(pid);
+    rmSync(dir, { recursive: true, force: true });
+    assert.ok(!alive, "the server of the failed connect is still running");
+  });
+
   test("a server that exits mid call fails the call, and the next", async () => {
     const phone = await connect({ bin });
     await assert.rejects(phone.call("die"), ServerError);

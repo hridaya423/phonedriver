@@ -1269,6 +1269,9 @@ impl Actor {
             .zip(self.live.as_ref().map(|l| l.screen().h))
             .filter(|&(_, h)| h > 0.0)
             .map(|(bar, h)| (bar * image.height as f32 / h).ceil() as u32);
+        let whole = origin.is_none() && strip_refs.is_none();
+        let system_strip = Some(self.above_the_system_strip(image.height as usize) as u32)
+            .filter(|&end| whole && end < image.height);
         Ok(ScreenshotResult {
             path: path.display().to_string(),
             width: image.width,
@@ -1277,7 +1280,8 @@ impl Actor {
             data_b64: inline
                 .then(|| base64::engine::general_purpose::STANDARD.encode(&image.bytes)),
             marks: marked,
-            status_bar: status_bar.filter(|_| origin.is_none() && strip_refs.is_none()),
+            status_bar: status_bar.filter(|_| whole),
+            system_strip,
             origin,
             unlabeled: strip_refs,
             unexplained: None,
@@ -1338,6 +1342,7 @@ impl Actor {
             data_b64: None,
             marks: None,
             status_bar: None,
+            system_strip: None,
             origin: first.map(|p| p.origin),
             unlabeled: None,
             unexplained: Some(parts),
@@ -1459,6 +1464,7 @@ fn no_picture() -> ScreenshotResult {
         data_b64: None,
         marks: None,
         status_bar: None,
+        system_strip: None,
         origin: None,
         unlabeled: Some(Vec::new()),
         unexplained: None,

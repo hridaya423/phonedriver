@@ -271,11 +271,21 @@ Tested on an iPhone 13 Pro Max (iOS 27.0.1) on one network. An iPhone 14 Plus (i
 
 The runner's own `PHONEDRIVER_PORT`, `PHONEDRIVER_BUILD` and `PHONEDRIVER_UDID` are set by phonedriver for the iOS runner and are not for you.
 
+### A device that does not answer
+
+`devices` asks each Android device for its system once per connection, and waits 5 s. One that accepts the command and answers nothing (an emulator on its way out, a wedged USB link) is listed with `not answering` in the OS column and a line under the table, `android:emulator-5562 is not answering: emulator-5562 did not answer `adb shell` within 5 s and is not asked again for 30 s` (`--json` and the MCP reply carry the same as `not_answering`). Restart that device, or leave it: calls about other devices do not wait for it.
+
+A command asks only the devices it is about. `devices --device X` lists every connected id and asks `X` alone; a command that names a device, or a name no device has, asks no other device anything; and a device the device list below refuses by its id is never asked. An AVD's name is asked of the running emulators only when the name you gave is an AVD on this computer, or by `boot`, and is kept for the connection.
+
+### A connection adb drops
+
+adb sometimes drops a device and takes the connection up again: the device reads `offline`, or is not listed, for a moment. A command for a device the daemon has been using waits up to 10 s for it to come back. If the drop ended a call, one that only reads (`snapshot`, `screenshot`, `find`, `where`, `wait`, `check`, `assert`) or a `launch --restart` is then run once more, and a line says so. A tap, typed text or any other action that was in flight fails with the error, since it may already have landed. A device that stays away is waited for once; later commands fail at once. A step recovered this way takes its picture some seconds later, so `replay --screens` can report a difference for something that passes on its own, such as a bubble over the keyboard.
+
 ### Devices an agent must not touch
 
 On a shared adb server (a rack of test phones, a staff phone left charging) the fence is a device list the daemon enforces. A device the list does not allow, or denies, behaves as if it were not connected: `devices` does not list it, `doctor` does not probe it, every call that names it (`--device`, `PHONEDRIVER_DEVICE`, `devices {use}`, a replay or the GitHub Action) gets the same "no device" error as for a typo, `--force` does not change that, and the agent is never pushed to it.
 
-Entries are the ids `phonedriver devices` shows (`android:emulator-5554`, `android:192.168.1.20:5555`, `ios:<udid>`, `sim:<udid>`), with or without the prefix, or an Android phone's hardware serial (`ro.serialno`, the number in `adb devices` over USB), so one rule hits the same phone over USB and over Wi-Fi. (Emulators from one system image share a serial: name an emulator by its id.) The serial is read from the phone only when an entry could name it and the id did not already settle the question: one read-only `getprop`, and nothing is pushed. A device that a deny entry names by id is not asked anything, not even its Android version. A read that fails, comes back empty or gets no answer in 5 s hides the phone from a deny list and does not admit it to an allow list, and it is asked again on the next call.
+Entries are the ids `phonedriver devices` shows (`android:emulator-5554`, `android:192.168.1.20:5555`, `ios:<udid>`, `sim:<udid>`), with or without the prefix, or an Android phone's hardware serial (`ro.serialno`, the number in `adb devices` over USB), so one rule hits the same phone over USB and over Wi-Fi. (Emulators from one system image share a serial: name an emulator by its id.) The serial is read from the phone only when an entry could name it and the id did not already settle the question: one read-only `getprop`, and nothing is pushed. A device that the ids alone settle, because a deny entry names it or an allow list holds only ids and not its own, is not asked anything, not even its Android version. A read that fails, comes back empty or gets no answer in 5 s hides the phone from a deny list and does not admit it to an allow list; a failed read is asked again on the next call, and a phone that gave no answer after 30 s.
 
 A Simulator the list hides is not offered by `boot` and is never started. An AVD gets its id only once it runs, so before a boot only `deny avd:<name>` hides it; once it runs, it is judged by its id like any other device. When a source cannot be asked (no Xcode, no adb server), the "no device" error lists only the devices the list shows. When the daemon cannot say what the list hides (the file has an error), `doctor --device` probes nothing.
 
@@ -291,7 +301,7 @@ allow android:R5CT123
 deny  android:0123456789ABCDEF   # Maria's phone
 ```
 
-A line that is not `allow <id>` or `deny <id>` makes every device unavailable and the error names the file and the line: a list that cannot be read must not leave a phone open. `phonedriver devices` on a terminal ends with `1 device hidden by the device list`; the MCP `devices` reply says nothing about hidden devices.
+A line that is not `allow <id>` or `deny <id>` makes every device unavailable and the error names the file and the line: a list that cannot be read must not leave a phone open. `phonedriver devices` on a terminal ends with `1 device hidden by the device list`, followed by `(1 because it did not answer, so the list could not read its serial)` when that is why; the MCP `devices` reply says nothing about hidden devices. When the list hides every connected device, `devices` says `no devices` and the count, and does not list what could be started.
 
 The list covers what goes through the daemon. `pair`, `untether` and `ios setup`, `ios wifi` and `ios register` are commands a person runs on a device by name, and they talk to the device without it. The list is the person's setting, as with `PHONEDRIVER_APPS_UNDER_TEST` (D100): an agent with a shell on the computer can start its own daemon without it.
 
@@ -377,7 +387,7 @@ When something does not work:
 
 - `phonedriver doctor` checks the toolchain, devices and the socket, and says how to fix each problem.
 - `$PHONEDRIVER_HOME/daemon.log` (default `~/.phonedriver/daemon.log`) holds the daemon's own messages and startup errors; past 4 MiB it is moved to `daemon.log.1` when the next daemon starts.
-- `$PHONEDRIVER_HOME/traces/<id>.jsonl` has one line per request: method, parameters, the device a device call went to, the reply's summary, `ms` and settle time. Typed text is recorded only as a length, and so is the text of a text target. The reply's summary and an error's message are recorded as returned, so they can name elements from the screen (`tapped @e6 "Busy"`, `no element matches "Pay €49.99"`, an approval refusal's `On screen:` lines): read trace lines before you share them. Start the daemon with `PHONEDRIVER_TRACE_FULL=1` to keep observation text and text targets, and `PHONEDRIVER_TRACE_SCREENS=1` to keep screenshots. A running daemon keeps its options: `phonedriver daemon stop` first.
+- `$PHONEDRIVER_HOME/traces/<id>.jsonl` has one line per request: method, parameters, the device a device call went to, whether it reached another screen, the reply's summary, `ms` and settle time. Typed text is recorded only as a length, and so is the text of a text target. The reply's summary and an error's message are recorded as returned, so they can name elements from the screen (`tapped @e6 "Busy"`, `no element matches "Pay €49.99"`, an approval refusal's `On screen:` lines): read trace lines before you share them. Start the daemon with `PHONEDRIVER_TRACE_FULL=1` to keep observation text and text targets, and `PHONEDRIVER_TRACE_SCREENS=1` to keep screenshots. A running daemon keeps its options: `phonedriver daemon stop` first.
 - iOS: `$PHONEDRIVER_HOME/runner/<udid>.log` is the runner's output, and `runner/<hash>/build.log` is its first build.
 - `phonedriver daemon stop` stops the daemon and the iOS runners it started. The next command starts a new one. A runner a killed daemon left running (`kill -9`) is ended by the next `daemon stop`, which says so.
 - Ctrl-C of a `wait` ends the wait in the daemon too, so the next call does not stand behind it. Ctrl-C of a `scroll --until` or `scroll --collect` ends it after the drag in progress (D523; it used to go on for up to 30 drags, and the next call waited 13 s behind them); a tap, `type`, `set`, `batch` or replay that has begun runs to its end. A daemon that is killed during a call that may have touched the device says so (`The call may have acted before it stopped: run phonedriver snapshot before you repeat it`); a read such as `snapshot` or `find` does not, and so does `disconnected` on a Simulator that was shut down. A call that waited 2 s or more behind another ends its summary `· waited 4.0 s for the wait before it on this device` (D354); a read such as `snapshot` or `find`, which has no summary, ends with the line `waited 10.0 s for the wait before it on this device`, and the JSON reply of every such call has `waited_ms` and `waited_for`. A call that did not queue is unchanged.
@@ -412,7 +422,7 @@ phonedriver status
 phonedriver down
 ```
 
-`up` connects every host at once and prints a row each: `up`, its version and how many devices, or `down` and why. `devices` lists every host's devices as `host/id`. A bare id works when only one host has it. Every command that works through the daemon takes a device of a host as it takes a local one (`doctor`, `init`, `start`, `pair`, `untether`, `ios`, `boot` and `fork` work on the machine they run on, and say so for a `host/device`; D557): `screenshot -o`, `record`, `files`, `live`, `why`, `replay` and a scene (`--as alice=winbox/android:emulator-5554 --as bob=minibox/sim:UDID`). A path you give is on your machine: `record -o clip.mp4` writes `clip.mp4` here (the host also keeps its own copy under its `tmp` folder for a day, as for a local run), and a file over 256 MiB is refused before it is sent. Saved runs, scenes and pixel baselines are files on your machine.
+`up` connects every host at once and prints a row each: `up`, its version and how many devices, or `down` and why. `devices` lists every host's devices as `host/id`. A bare id works when only one host has it. Every command that works through the daemon takes a device of a host as it takes a local one (`doctor`, `init`, `start`, `pair`, `untether`, `ios`, `boot` and `fork` work on the machine they run on, and say so for a `host/device`; `beam` takes no host's device and says the same; D557): `screenshot -o`, `record`, `files`, `live`, `why`, `replay` and a scene (`--as alice=winbox/android:emulator-5554 --as bob=minibox/sim:UDID`). A path you give is on your machine: `record -o clip.mp4` writes `clip.mp4` here (the host also keeps its own copy under its `tmp` folder for a day, as for a local run), and a file over 256 MiB is refused before it is sent. Saved runs, scenes and pixel baselines are files on your machine.
 
 If a link drops, the next call says `host winbox is down: <why>` (exit code 4) and the link comes back by itself after 1 s, then 2 s, up to 30 s; `phonedriver status` shows each host. A host on another version is refused and both versions are named; a host binary older than this feature says it is too old and what to install. Approvals, the stop switch and the live page work as for a local phone: the question reaches you, and your answer goes to the host that has the phone.
 
@@ -470,11 +480,11 @@ phonedriver replay chat.steps --as alice=emulator-5554+a --as bob=emulator-5554+
 
 The profile and everything in it are removed when the lane's holder runs `release` (or its MCP server exits), on `daemon stop`, when the daemon leaves after 15 idle minutes, and on `phonedriver --device <id>+<lane> profile rm`. A lane that has been idle for ten minutes keeps its profile until one of those. `daemon stop` during a `profile new` waits for it, up to 420 s. If a daemon is killed, the user stays on the device: the lane runs as it when next used, and `profile rm` removes it. A removal that the device does not carry out is said, and the command fails.
 
-Making a profile is heavy for the emulator: `profile new` took 11 to 267 s (about 40 s on a quiet computer) on API 37 emulators on a Windows host, and Android's services stay busy with the new user for up to two minutes after. With one app running in it, a profile took 0.4 to 0.7 GB of a 6 GB emulator's memory, given back when it is removed. On a busy computer a scene has failed with apps that stopped answering or a lane that answered `disconnected`, and twice an emulator process exited for a reason that was not found.
+Making a profile is heavy for the emulator: `profile new` took 11 to 267 s (about 40 s on a quiet computer) on API 37 emulators on a Windows host, and Android's services stay busy with the new user for up to two minutes after. With one app running in it, a profile took 0.4 to 0.7 GB of a 6 GB emulator's memory, given back when it is removed. On a busy computer a scene has failed with apps that stopped answering or a lane that answered `disconnected`, and five times an emulator process exited: twice for a reason that was not found, and three times in the Windows host's NVIDIA graphics driver, each time on an emulator with profiles on it (D622, D624).
 
 On a profile lane, `launch`, `open`, `app stop`, `clear` and `uninstall`, `grant`, `revoke` and the app's logs act in the lane's user. `checkpoint --app`, `storage`, `perf`, `drain`, `files`, `setting`, `env`, `install`, `notifications`, `page`, `snapshot --source`, `launch --jump` and `listen` are refused there, because they would read or change the main user. `camera`, `location`, `network` and `posture` change the emulator's hardware, which every user shares. `shell` runs as the main user. A crash of the same package under the other user can be reported on the lane. The clipboard is shared between the two users.
 
-Refused: a `--device` without a lane; a device whose `pm get-max-users` is 1; a second profile on one device; a physical phone without `--on-phone` (not proven on one); iOS. Decisions D615 to D621.
+Refused: a `--device` without a lane; a device whose `pm get-max-users` is 1; a second profile on one device; a physical phone without `--on-phone` (not proven on one); iOS. Decisions D615 to D624.
 
 ### Android over Wi-Fi
 
@@ -800,6 +810,25 @@ audit: 10 findings
 
 A fix is printed only when it is certain; otherwise the finding stays as it is. The certain ones: a view with no `android:contentDescription`, `android:hint` or text (a field gets `android:hint`), and a view whose width or height the layout writes as under 48dp (set it to 48dp) or as `wrap_content` (`android:minWidth`, `android:minHeight`). A control that is both gets both changes in one line. The suggested words come from the id (`sv_share` is `Share`) and are yours to change. A size from `match_parent`, a weight, a style or a dimension resource gets no fix line, and neither does a Flutter, React Native or Compose element. Nothing in your files is touched. Decisions D500 and D501.
 
+### What is drawn wrong: `snapshot --layout`
+
+```console
+$ phonedriver snapshot --layout
+…
+layout: 6 findings
+@e33 button "Pay now": overlaps @e34 button "Cancel order" by 76x24pt
+@e35 text "Delivery estimate": overlaps @e36 text "Arrives Thursday" by 83x14pt
+@e37 button "Continue to payment details": cut off, the screen shows "Continue to paym..."
+@e38 button "Apply discount code": runs off the right edge of the screen, which shows "Apply disc"
+@e39 text "Offer ends tonight": contrast 1.9:1 on #FEFEFE, under WCAG AA's 3:1
+  fix: #767676 or darker on #FEFEFE reaches 4.5:1
+@e40 group "Total 99 EUR": frozen, the screen still shows "Total 10 EUR" and drew nothing there since the tree changed
+```
+
+`snapshot --layout` checks the screen in front on this machine, with no model: **overlap**, two texts or controls that share more than 8pt each way (a picker wheel counted only inside its picker) (one inside another is not a cover, nor is a bar over a scrolling list, nor an unnamed touch target reaching 8pt or less past a tappable image it lies on, as the Pixel launcher's search widget draws its targets); **cut**, a text the screen shows cut short; **offscreen**, a control that runs past a side of the screen with no sideways list around it; **contrast**, a text under WCAG AA's 4.5:1, or under 3:1 for large text (18pt and over, or 14pt and over when bold; the size and weight are read from the text's pixels, to about a point), with the grey that reaches the ratio asked for on its background; **frozen**, a text the tree changed since this session's last `--layout` while the screen still shows the old one, drawn nowhere anew. Overlap comes from the element tree, and so does offscreen: Android clips a frame to the screen, so the agent also sends a clipped view's own width. Cut text and the others need a screenshot at the screen's own pixels and the text this machine reads in it (Apple Vision, Windows OCR, or Tesseract on Linux); without it the reply says they were not checked. Stock iOS controls fail the contrast numbers and are reported, which is expected (measured on an iOS 26.5 Simulator): system blue button text on white (3.4:1), the tab bar's labels (3.2:1 selected, 3.3:1 not) and the grey second line of a Settings row (3.9:1). Disabled controls and password fields are not read, and neither is another app's window over the front one (a heads-up notification), which the reply's hint names (it does not when the front window is a permission dialog). A contrast finding is followed by a `fix:` line, indented as `--audit`'s fix lines are. At most 20 lines. When a window opens or closes while the screen is read, nothing is reported and the reply says to call again; with `--json`, `layout` then holds one entry of kind `unchecked`, as it does when no picture could be read. Decisions D585 to D588 and D592 to D594.
+
+`matrix --layout` runs the same check after every step of a saved run, under every setting, and lists each finding once with the runs that showed it, with a picture in the `--out` folder; findings do not make the command fail, as `--text`'s do not. A step whose windows changed during the check is looked at once more; one that still could not be checked, or had no picture to read, is listed as `layout not checked at step N: ...`. `--size default,720x1280@320` varies the screen's size on an Android emulator (`default` is its own), beside `--font 1,2`.
+
 ### Reading a web page
 
 On Android, `phonedriver page` prints the text of the web page in front, whole, without scrolling:
@@ -1045,7 +1074,7 @@ perf 123 actions measured, 23 notable
 
 The line counts the frames the app drew during the action (`dumpsys gfxinfo`), the janky ones, the ones in which the app's own UI thread ran late (`slow ui`), the slowest frame (a bucket of gfxinfo's histogram, so a few milliseconds coarse), and the app's resident memory before and after, in megabytes. A `launch` measures the app it launches, and the line names the app in brackets when it is not the one the session measured last. `--json` gives `perf` with `frames`, `janky`, `slow_ui`, `worst_ms`, `mem_before_mb`, `mem_after_mb`, `stall_ms` (the longest a frame waited, after it was due, for the app's UI thread to begin it; absent where Android lists no frames; D662), `emulator`, `judged`, `notable` and `line`; a program reads them with `phonedriver_core::perf::Sample::from_reply(&reply)`, which is `None` when the reply has no `perf`. Nothing is read when the order is not given.
 
-Where a verdict is given: on an emulator an action is notable when the app's UI thread ran late in at least 8 frames and at least 75 % of the frames drawn, or when its memory grew by 20 MB. The emulator's software renderer makes frame times meaningless (a smooth tap read 40 to 120 ms frames, nearly all janky), so only the app's own thread and its memory count. On a phone the reply carries the numbers, `notable: null` and `judged: false`, and the line ends `(not judged on this device yet)`: no phone has measured what is smooth on it, so none is guessed. Memory is the resident set, which includes pages shared with other apps; read its change, not its level. The window is from the action to its settle, so an animation longer than the settle is cut. A `replay` step is not measured. An iPhone or Simulator answers `perf is not supported on this device`. Decisions D445 to D448.
+An action is notable when its memory grew by 20 MB, or when the app's UI thread ran late in enough of its frames: on an emulator at least 8 frames and at least 75 % of the frames drawn, on a phone at least 13 frames and 20 %. An emulator's software renderer makes frame times meaningless (a smooth tap read 40 to 120 ms frames, nearly all janky), so on both only the app's own thread and its memory count. The phone's figures were counted on one Android 13 phone at 90 Hz; a hitch of fewer frames passes without a line. Memory is the resident set, which includes pages shared with other apps; read its change, not its level. The window is from the action to its settle, so an animation longer than the settle is cut. A `replay` step is not measured. An iPhone or Simulator answers `perf is not supported on this device`. Decisions D445 to D448.
 
 ### What an app costs the battery (Android)
 
@@ -1058,7 +1087,7 @@ $ phonedriver drain com.example
 drain com.example over 9 s since the baseline: wake lock "jobs:drain" held for 8 s, power estimate needs a phone
 ```
 
-With no baseline, `drain` sends the app home, waits `--idle` seconds (60 by default, at most 600) and brings it back, then reports what the app held and used in that time. With `--begin` it keeps the counters now and the next `drain` reports the difference. A `drain` whose client goes away while it waits ends there and brings the app back (D628). It names the wake locks the app's user id holds (`dumpsys power`), says how long each was held within the window, gives the app's CPU time (`dumpsys batterystats --checkin`, when the device counted any) and, on a phone, the device's own power estimate in mAh and mAh a minute. The battery statistics are not reset. An emulator has no battery: wake locks and CPU time are real, the power estimate is left out and the line says so. The mAh figure is the device's estimate, not a measurement, and no phone has been counted yet. Decisions D449 to D451.
+With no baseline, `drain` sends the app home, waits `--idle` seconds (60 by default, at most 600) and brings it back, then reports what the app held and used in that time. With `--begin` it keeps the counters now and the next `drain` reports the difference. A `drain` whose client goes away while it waits ends there and brings the app back (D628). It names the wake locks the app's user id holds (`dumpsys power`), says how long each was held within the window, gives the app's CPU time (`dumpsys batterystats --checkin`, when the device counted any) and, on a phone, the device's own power estimate in mAh and mAh a minute. The battery statistics are not reset. An emulator has no battery: wake locks and CPU time are real, the power estimate is left out and the line says so. A phone counts CPU time and power only while it runs on its battery: when it charged for the whole window, as one on a USB cable does, the line gives the wake locks and says `cpu and power are not counted while the phone charges`. The mAh figure is the device's estimate, not a measurement, and none has been counted on a phone off its charger. Decisions D449 to D451.
 
 ### What an app changed on disk (Android, iOS Simulator)
 
@@ -1449,7 +1478,7 @@ changed: 2 regions, 35.7% of the screen
 hint: The screen it showed is in screens/settings/05.now.png. If that one is right, put it in place of screens/settings/05.png.
 ```
 
-Pixels that changed with no text in them (a pressed row, a scroll bar) do not stop a replay; the step's line says how many regions changed. Text is read only where some 8-pixel cell of a changed region differs by more than 30 grey levels on average: the same letters drawn a little heavier in one of two pictures are a pixel change with no text (decision D510). The status bar is left out (its clock, notification icons, battery and signal): the Android agent and the iOS runner report how far down it reaches. A screen that differs is looked at again every quarter second until it has stayed the same for 3 s or 5 s have passed, so a switch still sliding, an app that drew nothing for two seconds or a picture the video encoder has not sharpened yet does not stop the replay; the screen that did stop it is kept beside the kept one as `05.now.png`, and a later replay whose step matches removes it; a screen about to be kept must first look the same twice. A screenshot of another size stops the replay, so keep the screens on the device type the replays run on. Text is read with the recognition of section 9, so on Linux it needs Tesseract. Decision D89.
+Pixels that changed with no text in them (a pressed row, a scroll bar) do not stop a replay; the step's line says how many regions changed. Text is read only where some 8-pixel cell of a changed region differs by more than 30 grey levels on average: the same letters drawn a little heavier in one of two pictures are a pixel change with no text (decision D510). The status bar is left out (its clock, notification icons, battery and signal): the Android agent and the iOS runner report how far down it reaches. On an iOS Simulator the strip of the home indicator at the bottom is left out too, as in `assert pixels` (D692). A screen that differs is looked at again every quarter second until it has stayed the same for 3 s or 5 s have passed, so a switch still sliding, an app that drew nothing for two seconds or a picture the video encoder has not sharpened yet does not stop the replay; the screen that did stop it is kept beside the kept one as `05.now.png`, and a later replay whose step matches removes it; a screen about to be kept must first look the same twice. A screenshot of another size stops the replay, so keep the screens on the device type the replays run on. Text is read with the recognition of section 9, so on Linux it needs Tesseract. Decision D89.
 
 #### Two phones in one run (experimental)
 
@@ -1810,7 +1839,32 @@ rage-tap "Dead" at 206,142 · 8 taps in 6 runs, none changed anything
 blue: taps that did something · orange: dead zone · red: rage-tap
 ```
 
-`heatmap` draws every tap of recorded runs on the screens it landed on. It reads the daemon's traces (`$PHONEDRIVER_HOME/traces`: name files, folders or trace ids, or nothing for all of them), which hold where each tap landed and whether anything changed after it. Start the daemon with `PHONEDRIVER_TRACE_SCREENS=1` and take a `screenshot` before the taps (or in the run) to have the screen under them; without one the spots are on a grey sheet. A cut-out (`--within`, `--unlabeled`, `--unexplained`) and a `store-shots` picture are not drawn under taps, which are measured on the whole screen in points (D666). A spot is the taps within 40 points of each other. A **dead zone** is a spot every tap of which changed nothing; a **rage-tap** is a spot with three or more taps of one run on one device that changed nothing within two seconds (`tap --count 3` counts three). Each device's taps lie over its own screenshots (D667). A tap is drawn over the newest screenshot before it, so take one on each screen you tap; a tap that scrolled to find its text, and the ones after it, wait on the grey sheet for the next. The taps of a `batch` are drawn as single ones are; the drags a `tap` makes to find its text are not (D668). Screens whose pictures look alike and have one size are one panel, and the four busiest are drawn side by side. It records nothing and sends nothing. Counted on an Android emulator and the iOS Simulator with the testbeds' dead buttons. A trace from before this release says whether something changed only in its reply's words. Decisions D540 and D541.
+`heatmap` draws every tap of recorded runs on the screens it landed on. It reads the daemon's traces (`$PHONEDRIVER_HOME/traces`: name files, folders or trace ids, or nothing for all of them), which hold where each tap landed and whether anything changed after it. Start the daemon with `PHONEDRIVER_TRACE_SCREENS=1` and take a `screenshot` before the taps (or in the run) to have the screen under them; without one the spots are on a grey sheet. A cut-out (`--within`, `--unlabeled`, `--unexplained`) and a `store-shots` picture are not drawn under taps, which are measured on the whole screen in points (D666). A spot is the taps within 40 points of each other. A **dead zone** is a spot every tap of which changed nothing; a **rage-tap** is a spot with three or more taps of one run on one device that changed nothing within two seconds (`tap --count 3` counts three). Each device's taps lie over its own screenshots (D667). A tap is drawn over the newest screenshot before it only while that still showed the screen it landed on: once a call reaches another screen, scrolls (a tap's search for its text included) or fails after it touched, later taps wait on the grey sheet for the next screenshot, so take one on each screen you tap (D691). A screen that changes with no call of phonedriver's, such as a late page load or a rotation, is not seen. The taps of a `batch` are drawn as single ones are; the drags a `tap` makes to find its text are not (D668). Screens whose pictures look alike and have one size are one panel, and the four busiest are drawn side by side. It records nothing and sends nothing. Counted on an Android emulator and the iOS Simulator with the testbeds' dead buttons. A trace from before this release says whether something changed only in its reply's words. Decisions D540 and D541.
+
+### Recipes: `recipe`
+
+```console
+$ phonedriver recipe list
+android-chrome-url --var url=… · Android · Chrome opens an address ({{url}}) · proven: Android API 37 emulator, 2026-12-02, with Chrome past its first-run screen
+android-contacts-new · Android · Contacts, a new contact's form (nothing saved) · proven: Android API 37 emulator, 2026-12-02, with Google Contacts opened once before (its first run asks about notifications)
+android-settings-display · Android · Settings, Display · proven: Android API 37 emulator, 2026-12-02
+android-settings-internet · Android · Settings, Network & internet, Internet · proven: Android API 37 emulator, 2026-12-02
+ios-contacts-new · iOS · Contacts, a new contact's form (nothing saved) · proven: iOS 26.5 Simulator (iPhone 17), 2026-12-02
+ios-safari-url --var url=… · iOS · Safari opens an address ({{url}}) · proven: iOS 26.5 Simulator (iPhone 17), 2026-12-02
+ios-settings-about · iOS · Settings, General, About · proven: iOS 26.5 Simulator (iPhone 17), 2026-12-02
+ios-settings-display · iOS · Settings, Accessibility, Display & Text Size · proven: iOS 26.5 Simulator (iPhone 17), 2026-12-02
+open-url --var url=… · Android and iOS · Open an address in the app that takes it ({{url}}) · proven: Android API 37 emulator (Chrome past its first-run screen) and iOS 26.5 Simulator, 2026-12-02
+run one with `phonedriver recipe run <name>`
+$ phonedriver recipe run android-settings-display
+replayed 3 steps in 17.7 s
+1. restarted Settings
+2. tapped @e10 "Display & touch"
+3. "Brightness level" appeared after 1 tree read
+screen now:
+…
+```
+
+A recipe is a saved run for a common system flow, built into phonedriver (`recipes/` in the repository): plain steps under `#` lines that give its title, its platform and the systems it was proven on. `recipe run <name>` replays it in one call on the device you give, with `--var` for its blanks, and refuses before anything is sent a recipe for the other platform. `recipe pull <git address>` clones a set from the address you give, and from nowhere else, into `~/.phonedriver/recipes/<name>` (`--as NAME`), where its recipes are `<name>/<file>`. Because a recipe may come from a stranger, one may only `act`, `wait`, `check` and `shot`: no `shell`, `files`, `app` or `setting` step, no secret, no device of its own and no standing orders, and a pulled set holds only `.steps`, `.md`, `.txt` and a licence. Anything else is refused and nothing is kept. Read a pulled recipe before you run it: it drives your device, and a tap can buy or delete. `recipe` needs `git` for `pull`; nothing is fetched otherwise. Decisions D590 and D591.
 
 ### Shaking a run: `replay --chaos`
 
@@ -1847,6 +1901,38 @@ Android. An iOS Simulator lists and pulls its photo library (`files list`, `file
 - **Under an app scope** files are refused: the shared folders hold other apps' files.
 
 Over MCP it is the `files` tool: `push`, `pull`, or no argument to list (`list` with a folder for more of one). Decisions D119, D129.
+
+### From one device to another: `beam`
+
+```
+phonedriver beam --from sim:4F1C… --to emulator-5554                # the page Safari or Chrome shows there opens here
+phonedriver beam --from emulator-5554 --to sim:4F1C… clipboard      # the clipboard's text
+phonedriver beam --from sim:4F1C… --to emulator-5554 screenshot     # a picture of that screen, into Pictures
+```
+
+```
+ok beamed url https://example.com/?beam=1 · sim:4F1C… (Safari) → android:emulator-5554
+ok beamed the clipboard (24 characters) · android:emulator-5554 → sim:4F1C…
+ok beamed a screenshot 402x874 (58 KB) · sim:4F1C… → android:emulator-5554:/sdcard/Pictures/beam-1796241887589.png
+```
+
+`--from` and `--to` take a device's id or name. Without a kind it beams `url` and nothing else: when there is no address to take, the call fails and says that `clipboard` and `screenshot` exist.
+
+| Kind | From | To |
+|---|---|---|
+| `url` | Android: the page in front in Chrome, or in a debug build's web view (as `page` reads). iOS Simulator: the page in front in Safari | Any Android device or iOS Simulator; the app that handles the link opens it, as with `open` |
+| `clipboard` | Android and the iOS Simulator; text only | The same |
+| `screenshot` | Android and the iOS Simulator | An Android emulator: `Pictures`, with the media index told |
+
+- **Safari's address.** Its bar holds the host alone, so `beam` taps the bar, reads the whole address from the field, opens it on the other device and then closes the field. The taps are a read: `save` keeps no step of them on `--from`, and keeps the `open` on `--to`. A bar Safari shrank while scrolling takes one tap more, and a tap Safari drops, as one right after the last beam closed the field, is sent again after a second. If the field cannot be closed, the reply adds a `hint:` that says so.
+- **What has no link.** No app tells which deep link its current screen has, so only the two browsers' pages are read. An app other than Safari on a Simulator, an Android app with no readable web page, an address that is not `http` or `https`, and a Safari field holding search words are refused.
+- **The reply.** `beam url` replies once the other device took the link and does not wait for the page to finish loading; `snapshot --device <to>` reads it.
+- **Time.** From a Simulator's Safari to Chrome on an emulator, `https://example.com`: median 1.28 s, worst 1.45 s over 10 beams, both machines on one network. A Wikipedia article scrolled until Safari shrank its bar took 3.0 to 3.6 s. From Chrome to the Simulator: median 2.06 s, worst 2.44 s, most of it `simctl openurl`.
+- **Clipboard.** The text is never printed; the reply gives its length. An empty clipboard, or one holding no text, is refused. phonedriver reads an Android clipboard as the shell user, which Android's rule against reading it in the background did not stop on an API 37 emulator. A Simulator's clipboard goes through `simctl pbcopy` and `pbpaste`.
+- **Screenshot.** The picture goes through `files push` from a temporary folder under the phonedriver home that is removed afterwards. A Simulator takes no screenshot: `xcrun simctl addmedia` fails there on iOS 26.5 and 27.0 (`PHPhotosErrorDomain 3301`). An Android phone takes none either, since a file put on a person's phone needs their approval: use `screenshot` and `files push`.
+- **Secrets.** What holds text given with `--secret` is not beamed: an address or a clipboard that holds it, or a screen whose element list shows it. Text drawn only as pixels (a canvas, a picture) is not seen by that check.
+- **Not built.** An iPhone or iPad at either end, and a farm host's device (`host/id`). `beam` is a command only: there is no MCP tool.
+- Proven between iOS 26.5 and 27.0 Simulators and an API 37 Android emulator. Not run on a physical Android phone. Decisions D711 to D718.
 
 ### Watch the phones in a browser
 

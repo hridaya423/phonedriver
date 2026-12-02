@@ -1,0 +1,6 @@
+# Settings, Display
+# platform: android
+# proven: Android API 37 emulator, 2026-12-02
+{"method": "act", "params": {"action": {"kind": "launch", "app": "com.android.settings", "restart": true}, "settle": true}, "summary": "launched com.android.settings"}
+{"method": "act", "params": {"action": {"kind": "tap", "target": {"text": "Display & touch"}}, "settle": true}, "summary": "tapped \"Display & touch\""}
+{"method": "wait", "params": {"condition": {"appears": {"role": null, "text": "Brightness level"}}, "timeout_ms": 10000}, "summary": "waited for \"Brightness level\""}

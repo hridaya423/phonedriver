@@ -30,6 +30,8 @@ fn refs_of(r: &Rendered) -> Vec<Ref> {
 #[derive(Default)]
 pub struct Session {
     pub refs: RefTable,
+    /// What the last layout check saw, for the next one to tell a frozen frame by.
+    pub layout: Option<phonedriver_core::layout::Before>,
     pub last: Option<Rendered>,
     below: Option<Below>,
     /// The screens the agent was shown whole and then left, oldest first (decision D546).

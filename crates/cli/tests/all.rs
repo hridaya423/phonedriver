@@ -11,6 +11,8 @@ mod ambient;
 mod app_scope;
 #[path = "assert.rs"]
 mod assert;
+#[path = "beam.rs"]
+mod beam;
 #[path = "camera.rs"]
 mod camera;
 #[path = "checkpoint.rs"]

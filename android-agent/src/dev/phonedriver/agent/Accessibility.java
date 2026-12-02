@@ -457,6 +457,13 @@ final class Accessibility {
         Rect b = new Rect();
         n.getBoundsInScreen(b);
         Json.put(o, "b", rect(b));
+        // getBoundsInScreen is clipped to the screen, so a view past its side reads as ending at it;
+        // the rectangle in parent keeps the view's own width.
+        Rect own = new Rect();
+        n.getBoundsInParent(own);
+        if (b.width() > 0 && own.width() > b.width() + 1) {
+            Json.put(o, "ow", own.width());
+        }
         StringBuilder f = new StringBuilder();
         if (b.right > 0 && b.bottom > 0 && b.left < Lane.here().screenW && b.top < Lane.here().screenH && b.width() > 0 && b.height() > 0) {
             f.append('v');

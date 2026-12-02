@@ -80,6 +80,7 @@ fn reading(up_ms: u64, cpu_ms: u64, locks: &[(&str, u64)], emulator: bool) -> Re
             .collect(),
         cpu_ms: Some(cpu_ms),
         power_mah: Some(up_ms as f64 / 1e6),
+        on_battery_ms: None,
         emulator,
     }
 }

@@ -299,6 +299,47 @@ fn a_secret_from_stdin_is_typed_and_never_written_down() {
     }
 }
 
+/// XCTest's own open call writes the address into the runner's log and result bundle, where no mask reaches
+/// (decision D694).
+#[test]
+#[ignore = "needs PHONEDRIVER_TEST_DEVICE=sim:<udid>"]
+fn a_secret_in_an_opened_address_is_never_written_down() {
+    let rig = Rig::new();
+    rig.tab("text");
+    let field = rig
+        .elements()
+        .iter()
+        .find(|e| e["id"] == "text.plain")
+        .map(ref_of)
+        .expect("no plain field");
+    let secret = "zq9-e2e-address-canary";
+    let out = rig
+        .command()
+        .args(["type", "--secret", "--into", &field])
+        .write_stdin(secret)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let url = format!("putb://tab/taps?token={secret}");
+    assert!(!rig.ok(&["open", &url]).contains(secret));
+    testbed::wait_for(&rig.udid, "the address", |e| {
+        e["ev"] == "url" && e["url"] == url.as_str()
+    });
+    std::thread::sleep(Duration::from_secs(2));
+    for entry in walk(&rig.home) {
+        let bytes = std::fs::read(&entry).unwrap_or_default();
+        assert!(
+            !String::from_utf8_lossy(&bytes).contains(secret),
+            "{} holds the secret",
+            entry.display()
+        );
+    }
+}
+
 fn walk(dir: &std::path::Path) -> Vec<PathBuf> {
     let mut out = Vec::new();
     for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {

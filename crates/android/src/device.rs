@@ -48,6 +48,25 @@ const FULL_SIZE_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
 const ENROLLED_FINGER: u32 = 1;
 const OTHER_FINGER: u32 = 2;
 const EVENT_BACKLOG: usize = 64;
+/// What an Android device can do. Each flag is named, so one added to `Capabilities` is off here until it is.
+const CAPABILITIES: Capabilities = Capabilities::TREE
+    .union(Capabilities::FRAMES)
+    .union(Capabilities::SCREENSHOT)
+    .union(Capabilities::GESTURE)
+    .union(Capabilities::MULTI_TOUCH)
+    .union(Capabilities::KEY)
+    .union(Capabilities::BUTTON)
+    .union(Capabilities::OPEN_URL)
+    .union(Capabilities::TEXT_PASTE)
+    .union(Capabilities::TEXT_SET)
+    .union(Capabilities::TEXT_KEYS)
+    .union(Capabilities::CLIPBOARD)
+    .union(Capabilities::APPS)
+    .union(Capabilities::LAUNCH)
+    .union(Capabilities::FOREGROUND)
+    .union(Capabilities::SHELL)
+    .union(Capabilities::POWER_EVENTS)
+    .union(Capabilities::LIVE_TREE);
 
 pub struct AndroidDevice {
     adb: Adb,
@@ -131,7 +150,7 @@ impl AndroidDevice {
                     h: hello.display.h as f32 / density,
                 },
                 density,
-                capabilities: Capabilities::all(),
+                capabilities: CAPABILITIES,
             },
             hidden_display: hello.hidden_display,
             density,
@@ -2442,6 +2461,39 @@ mod stream_size_tests {
         assert!(
             matches!(e, phonedriver_core::error::Error::Timeout { .. }),
             "{e:?}"
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn android_declares_each_capability_it_has_by_name() {
+        let names: Vec<&str> = CAPABILITIES.iter_names().map(|(name, _)| name).collect();
+        assert_eq!(
+            names,
+            [
+                "TREE",
+                "FRAMES",
+                "SCREENSHOT",
+                "GESTURE",
+                "MULTI_TOUCH",
+                "KEY",
+                "BUTTON",
+                "OPEN_URL",
+                "TEXT_PASTE",
+                "TEXT_SET",
+                "TEXT_KEYS",
+                "CLIPBOARD",
+                "APPS",
+                "LAUNCH",
+                "FOREGROUND",
+                "SHELL",
+                "POWER_EVENTS",
+                "LIVE_TREE",
+            ]
         );
     }
 }

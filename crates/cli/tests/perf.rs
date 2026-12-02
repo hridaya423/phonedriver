@@ -208,7 +208,7 @@ async fn the_summary_says_when_nothing_was_measured() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_phone_gets_its_numbers_and_the_words_that_no_verdict_is_given() {
+async fn a_phone_is_judged_too_and_its_quiet_action_is_not_notable() {
     let (d, fake, _home) = setup(true);
     on_screen(&d).await;
     let phone = |r: Reading| Reading {
@@ -217,14 +217,18 @@ async fn a_phone_gets_its_numbers_and_the_words_that_no_verdict_is_given() {
     };
     queue(
         &fake,
-        phone(reading(0, 0, 0, 112)),
-        phone(reading(31, 22, 83, 131)),
+        phone(reading(0, 0, 0, 160)),
+        phone(reading(53, 1, 36, 160)),
     );
     let r = ok(&d, "act", tap(&["perf"])).await;
-    assert!(r["perf"]["notable"].is_null(), "{r}");
-    assert_eq!(r["perf"]["judged"], false, "{r}");
-    assert_eq!(r["perf"]["frames"], 31, "{r}");
+    assert_eq!(r["perf"]["notable"], false, "{r}");
+    queue(
+        &fake,
+        phone(reading(0, 0, 0, 160)),
+        phone(reading(64, 19, 90, 162)),
+    );
+    let r = ok(&d, "act", tap(&["perf"])).await;
+    assert_eq!(r["perf"]["notable"], true, "{r}");
     let sum = ok(&d, "perf", json!({})).await;
-    assert_eq!(sum["judged"], false, "{sum}");
-    assert_eq!(sum["notable"].as_array().map(Vec::len), Some(0), "{sum}");
+    assert_eq!(sum["notable"].as_array().map(Vec::len), Some(1), "{sum}");
 }

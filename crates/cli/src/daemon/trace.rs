@@ -111,6 +111,13 @@ impl Traces {
         {
             line["changed"] = json!(changed);
         }
+        if matches!(method, "act" | "batch" | "wait")
+            && let Ok(v) = result
+            && v["changed"] == true
+            && v["observation"]["kind"] == "full"
+        {
+            line["new_screen"] = json!(true);
+        }
         let (remarks, settles): (Vec<&Value>, Vec<&Value>) =
             settles.iter().partition(|v| v.get("remark").is_some());
         if !remarks.is_empty() {

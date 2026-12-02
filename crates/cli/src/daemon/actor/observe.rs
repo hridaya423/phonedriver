@@ -544,6 +544,12 @@ impl Actor {
             text.1
                 .push_str(&audited(&rendered, sight.as_ref(), p.folder.as_deref()));
         }
+        let mut laid = None;
+        if p.layout {
+            let (said, found) = Box::pin(self.laid_out(s, &tree, &rendered)).await?;
+            text.1.push_str(&said);
+            laid = Some(found);
+        }
         if unreadable {
             text.1.push_str(WEB_VIEW_UNREADABLE);
         }
@@ -580,6 +586,7 @@ impl Actor {
             elements: p.elements.then(|| rendered.elements.clone()),
             capture,
             empty: false,
+            layout: laid,
         };
         s.set_last(Some(rendered));
         if !counted {

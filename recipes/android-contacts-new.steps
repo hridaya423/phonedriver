@@ -1,0 +1,6 @@
+# Contacts, a new contact's form (nothing saved)
+# platform: android
+# proven: Android API 37 emulator, 2026-12-02, with Google Contacts opened once before (its first run asks about notifications)
+{"method": "act", "params": {"action": {"kind": "launch", "app": "com.google.android.contacts", "restart": true}, "settle": true}, "summary": "launched com.google.android.contacts"}
+{"method": "act", "params": {"action": {"kind": "tap", "target": {"text": "Create contact"}}, "settle": true}, "summary": "tapped \"Create contact\""}
+{"method": "wait", "params": {"condition": {"appears": {"role": null, "text": "First name"}}, "timeout_ms": 10000}, "summary": "waited for \"First name\""}
