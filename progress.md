@@ -7749,3 +7749,11 @@ Not reproduced; what sent it home is not established, and no code changed for it
 - In the code, a Home press is sent only by `press home`; a restart ends and starts the app and an assertion sends no input.
 - The original run's system log was not kept and its Simulator is deleted.
 
+## 2026-12-02 v5/ci2: whole runs on the merged tree (c7eb905c plus this file)
+
+- **Mac mini**, in the build lock, `cargo test --locked --no-fail-fast -p phonedriver -p phonedriver-core -p phonedriver-android -p phonedriver-video -p phonedriver-ios`: 2748 passed, 0 failed, 148 ignored; clippy `--workspace --all-targets -- -D warnings` clean.
+- **win-pc**, the same without `-p phonedriver-ios`: 2386 passed, 0 failed, 100 ignored; clippy clean; `cargo fmt --all --check` clean.
+- **One test needed a hand on win-pc**: `dx::within_is_one_name_and_in_still_works` hung from 13:56 to 14:34, its `scroll down --in @e1 --device nope` waiting on a daemon with two connections to the shared adb server open. It passed once that daemon (mine) was stopped, and alone three times later in seconds. `emulator-5566` was dropping its connection around then. The likely reading, not proven: naming an unknown device lists every attached Android device with no limit, so one stuck emulator holds the call. Not changed here.
+- **iPad Simulator again on the merged build** (v0.2.0's D574 and D575 touched the same file): baseline right after a launch 20 of 20, saved restart and `pixels` 10 of 10.
+- **Left**: my two Simulators and trees on the mini and my scratch SDK, AVD and helper files on win-pc deleted.
+
