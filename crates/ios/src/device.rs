@@ -560,7 +560,7 @@ impl IosDevice {
     /// when something needs it (decision D156); a runner an earlier daemon left running is reused (task 5.4).
     pub async fn connect(sim: &Simulator, home: &Path) -> Result<IosDevice> {
         let forced = std::env::var(SIM_RUNNER).is_ok_and(|v| v == "1");
-        crate::rax::log_exchanges(std::env::var("PHONEDRIVER_TRACE_FULL").is_ok_and(|v| v == "1"));
+        crate::rax::log_exchanges_if_asked();
         let accessibility = tokio::spawn(run_accessibility(accessibility_commands(
             &Host::Simulator,
             &sim.udid,
@@ -655,6 +655,7 @@ impl IosDevice {
         team: &str,
         home: &Path,
     ) -> Result<IosDevice> {
+        crate::rax::log_exchanges_if_asked();
         let id = format!("ios:{}", device.udid);
         let provider = device
             .provider()
@@ -675,6 +676,7 @@ impl IosDevice {
         model: &str,
         home: &Path,
     ) -> Result<IosDevice> {
+        crate::rax::log_exchanges_if_asked();
         let id = format!("ios:{}", device.udid);
         let mut services = Services::open(device, home).await?;
         let runner = Runner::start_installed(device, &mut services, home).await?;

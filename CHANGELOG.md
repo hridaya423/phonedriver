@@ -4,6 +4,7 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 ## Unreleased
 
+- **`PHONEDRIVER_TRACE_FULL=1` times the runner's requests on an iPhone or iPad** (D771): `daemon.log` gets one line per request with how long it took and how long of that it waited for the one before.
 - **Reads on an iOS 27 Simulator no longer write a setting each time** (D772): every tree read ran `simctl spawn … defaults write` first, because that Simulator stores the value as a number. A `snapshot --no-settle` there went from 404 to 56 ms at the median, a settled tap from 1316 to 324 ms.
 - **`perf` and `drain` work on iOS, for memory and CPU time** (D719 to D722): on a Simulator, an iPhone or an iPad an action under `--expect perf` is flagged when the app's memory grew by 20 MB, and `drain` gives the CPU time the app used in the window. Both say what they do not read there: frame times, wake locks and power.
 - **A swipe that closes what is under it no longer reads as a lost connection** (Android 8, D584): scrolling with a crash dialog in front answered `connection error … the system rejected an input event` and `Run phonedriver doctor`; it now says the window closed on the way and to take a `snapshot`. The agent also stops writing a stack trace to logcat for every touch and key there.

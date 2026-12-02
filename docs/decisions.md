@@ -7864,6 +7864,22 @@ No reply should say `the tap before this was not delivered`, and `press backspac
 6. After each block the new `tap` events of `device-log` are the 30 ids in the order sent. Report p50 and p95 for each build and kind. The log's times are the phone's clock: do not subtract them from the computer's.
 7. Order, on the after build: 50 `tap --no-settle` on `taps.b1` to `taps.b10`, the n-th (from 0) on B(7n mod 10 + 1): the log holds the 50 ids in order. Then 8 rounds on the `text` tab, round r: `tap` the plain field with `--no-settle`, `type "<r><r>7" --no-settle`, `press backspace --no-settle`, `swipe down` settled (a tap while the keyboard is still leaving focuses nothing, with or without the early reply). On the Simulator the log's touches alternate tap and swipe and the field ends holding `0011223344556677` (`e2e_ios::taps_keys_and_swipes_through_the_runner_land_in_order`).
 
+**Why `resolve` rose: looked for on the iOS 27.0 Simulator (2026-12-02, one round).** The read itself is not slower after an early tap there. iPhone 17 Pro Simulator with `PHONEDRIVER_SIM_RUNNER=1`, `PHONEDRIVER_SIM_HID=0` and simio's `frames` and `touch` modes made to exit, so touches, reads and polled screenshots all go through the runner. `--no-settle` taps, `418f25c1` against `90bf4c68`, `resolve` at the median with its read split by the order in which the runner's requests ended (medians, so the parts need not add up):
+
+| pause after each tap | before: `resolve` (waiting + reading) | after: `resolve` (waiting + reading) |
+|---|---|---|
+| 1.000 s, 20 taps | 402 (17 + 40) ms | 470 (75 + 40) ms |
+| 1.025 s, 20 taps | 477 (82 + 40) | 450 (54 + 41) |
+| 1.050 s, 20 taps | 459 (64 + 41) | 434 (37 + 41) |
+| 1.075 s, 20 taps | 427 (35 + 41) | 450 (37 + 41) |
+| random 0.8 to 1.4 s, 60 taps | 459 (58 + 41) | 446 (48 + 40) |
+
+About 365 ms of each of those was a `defaults write` before the read, which only a Simulator pays (D772); an earlier run of 30 taps a build at 1.000 s gave 498 and 481. With that write gone (D772), one build, 20 taps at each pause: 1.00 s `resolve` 66 ms (waiting 23), 1.02 s 138 (96), 1.04 s 120 (78), 1.06 s 101 (59), 1.08 s 80 (38), the read 40 to 41 ms every time.
+
+The poller takes screenshots back to back for 3 s after an input, about 105 ms each here, and a read waits for the rest of the one that is out. So `resolve` after a fixed pause says where that pause lands in the loop, and the two builds put it in different places: in the new one the first screenshot follows `landed`.
+
+**On the iPhone this is the likely cause and is not shown.** The phone's screenshot time was not recorded; the 124 ms between the builds needs screenshots at least that long. To settle it, measure as under How with three changes: pause a random 0.8 to 1.4 s after each tap; start each daemon with `PHONEDRIVER_TRACE_FULL=1`; and give `418f25c1` the same lines (D771's change to `runner::Client::request` and its call in `connect_physical` and `connect_installed`), so both builds log. From `daemon.log`, take each tap's first `runner snapshot <n> ms, <w> ms waiting`. The early reply made the read slower only if `n - w` is higher after it.
+
 ## D700. `diff-builds` writes the pull request's pictures and Markdown itself (2026-12-02)
 
 **Question.** A comment on a pull request needs pictures and text; a second comparison would drift from `diff-builds`.
@@ -8266,6 +8282,18 @@ A restarted app said so on both; a baseline of an app that was not running said 
 **Not proven.** A physical Android phone and a physical iPhone: no phone was used. A farm host's device.
 
 **Evidence.** The sockets of phonedriver's processes, listed while notifications fired the program. Windows, `netstat -ano`, 259 samples over 25 s and 22 firings: one remote address, the daemon's connection to the adb server at `127.0.0.1:5037`; no listening or UDP socket; the watching process had none. Mac mini, `lsof -i` over the watch, the daemon and its helpers, 133 samples over 25 s and 13 firings: no internet socket in any sample. This lists sockets; packets were not captured.
+
+## D771. The runner's exchange log says how long a request waited, on a phone too (2026-12-02)
+
+**Why.** `resolve` rose from 176 to 300 ms on an iPhone (D677) and the phases could not say whether the read was slower or began later: one request at a time goes to the runner, and a polled screenshot is usually out.
+
+**Choice.** A line reads `ax <ms> runner <op> <n> ms, <w> ms waiting`: `n` from when the request was asked for, `w` the part before the line to the runner was free. `PHONEDRIVER_TRACE_FULL=1` now turns the log on for an iPhone or iPad driven through the runner too, as it did for a Simulator and the CoreDevice tier. A line holds the operation and the two times.
+
+**Evidence.** `runner::tests::the_exchange_log_says_how_long_a_request_waited_for_the_one_before_it`, failed first on a line without the figure. On the iOS 27.0 Simulator set up as in D677, 60 `--no-settle` taps with random pauses: `resolve` 98 ms at the median, its read 54 ms waiting and 41 ms reading.
+
+**Not built.** Anything that shortens the wait. A read within 3 s of an input finds a screenshot out and waits for the rest of it. Polling back to back only while a settle is listening would spare it, but the settle that observes after an unsettled action judges quiet from those frames; not tried.
+
+**Limits.** Not run on a physical device.
 
 ## D772. A Simulator's `AutomationEnabled` is read as a number too (2026-12-02, amends D574)
 
