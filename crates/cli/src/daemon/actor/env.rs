@@ -99,6 +99,14 @@ impl Actor {
         let mut reply = match p.action {
             None => self.env_status(&device, &store).await?,
             Some(EnvAction::Set) => self.env_set(&device, &store, p).await?,
+            Some(EnvAction::Restore)
+                if p.scoped
+                    && envlock::read(&self.home, &store)
+                        .map_err(|detail| Error::Transport { detail })?
+                        .is_some_and(|r| !r.scoped) =>
+            {
+                json!({"state": "pinned", "line": "env: that pin is a person's; left as it is"})
+            }
             Some(EnvAction::Restore) => self.env_restore(&device, &store).await?,
         };
         if let Some(left) = left {

@@ -1161,11 +1161,110 @@ pub enum IosCommand {
     },
 }
 
+/// Why a command cannot run on a device of a farm host, or `None` when it goes to the host with its calls or names
+/// no device. Every command is here, with no wildcard, so a new one is classed before it builds (D557).
+fn stays_here(verb: &Verb) -> Option<&'static str> {
+    match verb {
+        Verb::Doctor { .. } => Some("`doctor` checks the machine it runs on"),
+        Verb::Init { .. } | Verb::Start { .. } => Some("it sets up the machine it runs on"),
+        #[cfg(feature = "android")]
+        Verb::Pair | Verb::Untether => Some("it reaches the phone through this machine's adb"),
+        Verb::Ios { .. } => Some("`ios` prepares an iPhone through this machine's Xcode and cable"),
+        Verb::Boot { .. } | Verb::Fork { .. } => {
+            Some("virtual devices are started and copied on the machine that holds them")
+        }
+        Verb::Devices
+        | Verb::Daemon { .. }
+        | Verb::Up { .. }
+        | Verb::Down
+        | Verb::Heatmap { .. }
+        | Verb::Status
+        | Verb::Compare { .. }
+        | Verb::Live { .. }
+        | Verb::Skill
+        | Verb::Version => None,
+        Verb::Checkpoint { .. }
+        | Verb::Rewind { .. }
+        | Verb::Snapshot { .. }
+        | Verb::Screenshot { .. }
+        | Verb::Tap { .. }
+        | Verb::Gesture { .. }
+        | Verb::Drag { .. }
+        | Verb::Pinch { .. }
+        | Verb::Launch { .. }
+        | Verb::Open { .. }
+        | Verb::Apps { .. }
+        | Verb::Swipe { .. }
+        | Verb::Scroll { .. }
+        | Verb::Where { .. }
+        | Verb::Find { .. }
+        | Verb::Type { .. }
+        | Verb::Set { .. }
+        | Verb::Clear { .. }
+        | Verb::Shell { .. }
+        | Verb::Save { .. }
+        | Verb::Replay { .. }
+        | Verb::Dev { .. }
+        | Verb::Teach { .. }
+        | Verb::Record { .. }
+        | Verb::Demo { .. }
+        | Verb::Env { .. }
+        | Verb::Matrix { .. }
+        | Verb::I18n { .. }
+        | Verb::StoreShots { .. }
+        | Verb::Shot { .. }
+        | Verb::Logs { .. }
+        | Verb::Network
+        | Verb::Notifications { .. }
+        | Verb::Page { .. }
+        | Verb::Setting { .. }
+        | Verb::Files { .. }
+        | Verb::Clipboard { .. }
+        | Verb::Press { .. }
+        | Verb::Back
+        | Verb::Home
+        | Verb::Wait { .. }
+        | Verb::Check { .. }
+        | Verb::Batch { .. }
+        | Verb::Expect { .. }
+        | Verb::Release
+        | Verb::Resume
+        | Verb::Why { .. }
+        | Verb::Mcp
+        | Verb::Expose { .. } => None,
+    }
+}
+
+/// `host/device` split into the two, for a name of that shape.
+fn of_a_host(device: &str) -> Option<(&str, &str)> {
+    let (host, rest) = device.split_once('/')?;
+    let named = !host.is_empty()
+        && host
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
+    (named && !rest.is_empty()).then_some((host, rest))
+}
+
 pub fn run(cli: Cli) -> ExitCode {
     let Some(verb) = cli.command else {
         eprintln!("{}", usage());
         return ExitCode::from(2);
     };
+    let positional = match &verb {
+        Verb::Boot { name } => name.as_deref(),
+        Verb::Fork { args, .. } => args.first().map(String::as_str),
+        _ => None,
+    };
+    if let Some(why) = stays_here(&verb)
+        && let Some((host, rest)) = positional
+            .and_then(of_a_host)
+            .or_else(|| cli.device.as_deref().and_then(of_a_host))
+    {
+        eprintln!(
+            "error: {why}, so it does not reach a device of the host `{host}`: run it on `{host}` itself, with `{rest}`"
+        );
+        return ExitCode::from(2);
+    }
     match verb {
         Verb::Version => {
             println!("phonedriver {VERSION}");
@@ -1350,6 +1449,10 @@ pub fn run(cli: Cli) -> ExitCode {
                 Ok(out) => {
                     println!("{out}");
                     ExitCode::SUCCESS
+                }
+                Err(crate::client::Failure::Report(out)) => {
+                    println!("{out}");
+                    ExitCode::from(1)
                 }
                 Err(f) => {
                     eprintln!("error: {}", f.message());
@@ -2619,6 +2722,8 @@ fn read_picture(path: &std::path::Path) -> Result<Vec<u8>, String> {
     std::fs::read(path).map_err(|e| format!("cannot read {}: {e}", path.display()))
 }
 
+const NOTHING_PINNED: &str = "nothing pinned; nothing to put back";
+
 /// `internet` is `internet.steps` when no file has the bare name.
 /// Pins the pairs of a run's `.env` file for the length of the run (decision D466). The reply is the line the replay
 /// starts with.
@@ -2639,12 +2744,12 @@ pub(crate) async fn pin_for_a_run(
     let r = match r {
         Ok(r) => r,
         Err(f) => {
-            let back = put_back_after_a_run(client, with).await;
-            let after = match back {
-                Ok(line) | Err(line) => line,
+            let after = match put_back_after_a_run(client, with).await {
+                Ok(line) if line.ends_with(NOTHING_PINNED) => String::new(),
+                Ok(line) | Err(line) => format!("\n{line}"),
             };
             return Err(Failure::Local(format!(
-                "no step ran: {} could not be pinned: {}\n{after}",
+                "no step ran: {} could not be pinned: {}{after}",
                 file.display(),
                 f.message()
             )));
@@ -2741,6 +2846,7 @@ fn with_env_lines(
         }
         Ok(out) => Ok(format!("{pin}\n{out}\n{after}")),
         Err(Failure::Local(m)) => Err(Failure::Local(format!("{m}\n{after}"))),
+        Err(report @ Failure::Report(_)) => Err(report),
         Err(Failure::Rpc(mut e)) => {
             e.message = format!("{}\n{after}", e.message);
             Err(Failure::Rpc(e))
@@ -2828,6 +2934,7 @@ fn with_chaos_line(
         }
         Ok(out) => Ok(format!("{out}\n{line}")),
         Err(Failure::Local(m)) => Err(Failure::Local(format!("{m}\n{line}"))),
+        Err(report @ Failure::Report(_)) => Err(report),
         Err(Failure::Rpc(mut e)) => {
             e.message = format!("{}\n{line}", e.message);
             Err(Failure::Rpc(e))
@@ -3955,6 +4062,62 @@ pub(crate) fn files_folder() -> Option<std::path::PathBuf> {
 
 /// What a step's `act` is told of the step after it (`ActParams::next`, decision D127): the element that step taps
 /// or types into, and the screen it was saved on. A step saved by position, a wait, a key and a launch name none.
+/// A tap on a Simulator whose reply says nothing was drawn and the tree is as it was: the touch was dropped, as one
+/// is when an app has just been restarted and takes none yet (decision D531). A reason the reply gives (disabled,
+/// covered, not responding) is an answer, not a drop.
+fn touch_was_dropped(r: &Value) -> bool {
+    r["changed"] == false
+        && r["observation"]["changed"] != true
+        && r["ok"] != false
+        && matches!(
+            r["nochange"]["reason"].as_str(),
+            None | Some("undrawn" | "before")
+        )
+}
+
+/// What a touch that drew nothing turned out to be once the Simulator answers promptly again.
+enum Touch {
+    /// The screen changed while the Simulator was catching up: the touch was queued, not lost.
+    Landed,
+    /// Two reads in a row came back quickly and the screen is as it was: the touch was dropped.
+    Dropped,
+}
+
+/// Waits for a Simulator that stalled to answer again (two reads in a row each under a second, up to ten seconds)
+/// and says whether the screen changed meanwhile (decision D531). A stall that outlasts the cap stops the run.
+async fn simulator_answers(
+    client: &mut Client,
+    with: &(dyn Fn(Value) -> Value + Sync),
+) -> Result<Touch, Failure> {
+    const PROMPT: std::time::Duration = std::time::Duration::from_secs(1);
+    const CAP: std::time::Duration = std::time::Duration::from_secs(10);
+    let started = std::time::Instant::now();
+    let mut quick = 0;
+    loop {
+        let read = std::time::Instant::now();
+        let r = client
+            .call("snapshot", with(json!({"diff": true, "no_settle": true})))
+            .await?;
+        if r["kind"] != "diff" || r["text"].as_str().is_some_and(|t| !t.is_empty()) {
+            return Ok(Touch::Landed);
+        }
+        quick = if read.elapsed() < PROMPT {
+            quick + 1
+        } else {
+            0
+        };
+        if quick == 2 {
+            return Ok(Touch::Dropped);
+        }
+        if started.elapsed() >= CAP {
+            return Err(refused(
+                "the Simulator stopped answering for 10 s after the tap, so the tap was not repeated",
+            ));
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+    }
+}
+
 fn touched_next(step: Option<&Value>) -> Option<Value> {
     let step = step.filter(|s| s["manual"].is_null() && s["method"] == "act")?;
     let action = &step["params"]["action"];
@@ -4696,7 +4859,13 @@ impl Replay {
                                     }))
                                 })
                                 .flatten();
-                        Replay::act(
+                        let again = (step["changed"] == true
+                            && action["kind"] == "tap"
+                            && on(step, json!({}))["device"]
+                                .as_str()
+                                .is_some_and(|id| id.starts_with("sim:")))
+                        .then(|| (action.clone(), next.clone()));
+                        let first = Replay::act(
                             client,
                             act,
                             action,
@@ -4705,7 +4874,44 @@ impl Replay {
                             next,
                             &step["expect"],
                         )
-                        .await
+                        .await;
+                        match (first, again) {
+                            (Ok(mut r), Some((action, next))) if touch_was_dropped(&r) => {
+                                crate::client::doing(format!(
+                                    "step {} of {total}, checking the first touch",
+                                    i + 1
+                                ));
+                                match simulator_answers(client, with).await {
+                                    Err(why) => Err(why),
+                                    Ok(Touch::Landed) => {
+                                        let said = r["summary"].as_str().unwrap_or_default();
+                                        r["summary"] = json!(format!(
+                                            "{said} (the first touch landed late; not tapped again)"
+                                        ));
+                                        r["changed"] = json!(true);
+                                        Ok(r)
+                                    }
+                                    Ok(Touch::Dropped) => Replay::act(
+                                        client,
+                                        act,
+                                        action,
+                                        &step["on"],
+                                        field_only,
+                                        next,
+                                        &step["expect"],
+                                    )
+                                    .await
+                                    .map(|mut r| {
+                                        let said = r["summary"].as_str().unwrap_or_default();
+                                        r["summary"] = json!(format!(
+                                            "{said} (tapped again: the first touch drew nothing)"
+                                        ));
+                                        r
+                                    }),
+                                }
+                            }
+                            (first, _) => first,
+                        }
                     }
                     Err(why) => {
                         hint = Some(secret_hint(&why, i + 1, total));
@@ -4970,8 +5176,9 @@ impl Replay {
             Failure::Rpc(e) => e,
             Failure::Local(m) => match refused(&m) {
                 Failure::Rpc(e) => e,
-                Failure::Local(_) => return Failure::Local(m),
+                _ => return Failure::Local(m),
             },
+            report @ Failure::Report(_) => return report,
         };
         let landmark = paths::arrival(&self.steps[n - 1]);
         let device = self.steps[n - 1][crate::scene::WHO].as_str().map(|who| {
@@ -5324,7 +5531,7 @@ pub(crate) fn show_requests(result: &Value, failed: bool) -> String {
             "no requests were seen"
         };
         return format!(
-            "{what} in this session; requests are seen from a page in Chrome or in a debug build's web view (Android)"
+            "{what} in this session; requests are seen from a page in Chrome or in a debug build's web view (Android), and from an app launched with `launch <app> --net` (iOS Simulator, an iPhone on the cable)"
         );
     }
     let mut out = Vec::new();
@@ -6119,6 +6326,15 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn logs_net_with_nothing_seen_says_where_requests_are_seen_from_on_every_platform() {
+        for failed in [false, true] {
+            let said = show_requests(&serde_json::json!({"requests": []}), failed);
+            assert!(said.contains("`launch <app> --net`"), "{said}");
+            assert!(said.contains("iOS Simulator"), "{said}");
+        }
+    }
 
     fn unchanged(summary: &str) -> Value {
         json!({"ok": true, "summary": summary, "settled": true, "settle_ms": 300, "changed": false,

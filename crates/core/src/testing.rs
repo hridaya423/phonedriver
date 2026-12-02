@@ -108,6 +108,9 @@ pub struct FakeDevice {
     video: Option<broadcast::Sender<std::sync::Arc<crate::device::VideoUnit>>>,
     video_clock: watch::Sender<Option<crate::device::ClockSample>>,
     during_tree: Mutex<Vec<DeviceEvent>>,
+    aim: Mutex<Option<Vec<i32>>>,
+    aims_refused: Mutex<usize>,
+    aims_seen: Mutex<Vec<Option<Vec<i32>>>>,
     frames: watch::Sender<FrameRef>,
     held: Mutex<Option<Vec<FrameRef>>>,
     stuck: Mutex<Option<Stuck>>,
@@ -141,6 +144,7 @@ pub struct FakeDevice {
     log_wait_takes: Mutex<Duration>,
     launch_lasts: Mutex<Duration>,
     tree_takes: Duration,
+    stall: Mutex<Duration>,
     notice: Option<&'static str>,
     networks: Mutex<Vec<NetworkView>>,
     notices: Mutex<Vec<Notices>>,
@@ -213,6 +217,9 @@ impl FakeDevice {
             video: None,
             video_clock: watch::channel(None).0,
             during_tree: Mutex::new(Vec::new()),
+            aim: Mutex::new(None),
+            aims_refused: Mutex::new(0),
+            aims_seen: Mutex::new(Vec::new()),
             frames: watch::channel(FrameRef::default()).0,
             held: Mutex::new(None),
             stuck: Mutex::new(None),
@@ -246,6 +253,7 @@ impl FakeDevice {
             log_wait_takes: Mutex::new(Duration::ZERO),
             launch_lasts: Mutex::new(Duration::ZERO),
             tree_takes: Duration::ZERO,
+            stall: Mutex::new(Duration::ZERO),
             notice: None,
             networks: Mutex::new(Vec::new()),
             notices: Mutex::new(Vec::new()),
@@ -599,6 +607,11 @@ impl FakeDevice {
         self
     }
 
+    /// Every tree read from now on takes this long, as on a device that has stopped answering promptly.
+    pub fn stall_trees(&self, takes: Duration) {
+        *lock(&self.stall) = takes;
+    }
+
     pub fn with_notice(mut self, notice: &'static str) -> FakeDevice {
         self.notice = Some(notice);
         self
@@ -681,6 +694,29 @@ impl FakeDevice {
     }
 
     /// Sends `event` while the next tree is read, inside the call that reads it.
+    /// The next `n` touches that follow an `aim` are refused with `AIM_CHANGED`, as a device does when a window has
+    /// appeared since the check.
+    pub fn refuse_aimed_touches(&self, n: usize) {
+        *lock(&self.aims_refused) = n;
+    }
+
+    /// Every `aim` the device was told, in order.
+    pub fn aims(&self) -> Vec<Option<Vec<i32>>> {
+        lock(&self.aims_seen).clone()
+    }
+
+    fn aimed_refusal(&self) -> Result<()> {
+        let aimed = lock(&self.aim).take().is_some();
+        let mut left = lock(&self.aims_refused);
+        if aimed && *left > 0 {
+            *left -= 1;
+            return Err(Error::Refused {
+                detail: crate::device::AIM_CHANGED.into(),
+            });
+        }
+        Ok(())
+    }
+
     pub fn emit_during_next_tree(&self, event: DeviceEvent) {
         lock(&self.during_tree).push(event);
     }
@@ -825,6 +861,10 @@ impl Device for FakeDevice {
         if !self.tree_takes.is_zero() {
             tokio::time::sleep(self.tree_takes).await;
         }
+        let stall = *lock(&self.stall);
+        if !stall.is_zero() {
+            tokio::time::sleep(stall).await;
+        }
         read
     }
 
@@ -910,7 +950,13 @@ impl Device for FakeDevice {
         self.follows || self.info.capabilities.contains(Capabilities::FRAMES)
     }
 
+    fn aim(&self, windows: Option<Vec<i32>>) {
+        *lock(&self.aim) = windows.clone();
+        lock(&self.aims_seen).push(windows);
+    }
+
     async fn gesture(&self, g: Gesture) -> Result<()> {
+        self.aimed_refusal()?;
         {
             let mut screen = lock(&self.screen);
             if screen.locked && !screen.secure {
@@ -924,6 +970,7 @@ impl Device for FakeDevice {
     }
 
     async fn scroll(&self, g: Gesture) -> Result<()> {
+        self.aimed_refusal()?;
         self.scrolls
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         self.gesture(g).await

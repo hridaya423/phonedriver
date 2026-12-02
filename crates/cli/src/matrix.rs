@@ -316,6 +316,7 @@ pub async fn run(client: &mut Client, g: &Globals, args: Args) -> Result<String,
             "matrix needs at least one list of values, such as `--locale en-US,de-DE --theme light,dark`".into(),
         ));
     }
+    Replay::read(steps, 1, args.vars.clone())?;
     let devices: Vec<Option<String>> = if args.on.is_empty() {
         vec![g.device.clone()]
     } else {
@@ -359,7 +360,11 @@ pub async fn run(client: &mut Client, g: &Globals, args: Args) -> Result<String,
     } else {
         results.sort_by(|a, b| a.1.cell.id.cmp(&b.1.cell.id));
     }
-    Ok(report(&args, &all, &devices, &results, g.json))
+    let said = report(&args, &all, &devices, &results, g.json);
+    if results.iter().any(|(_, o)| o.failed.is_some()) {
+        return Err(Failure::Report(said));
+    }
+    Ok(said)
 }
 
 /// What a persona run is refused for, before any step runs (decision D537): a name that is no persona, a blank a
