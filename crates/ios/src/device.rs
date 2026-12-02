@@ -1,6 +1,6 @@
 //! `IosDevice`: the `Device` port over the PhonedriverRunner, Simulator tier (architecture 7, 7.3).
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -252,8 +252,6 @@ struct Lazy {
     udid: String,
     home: std::path::PathBuf,
     cell: tokio::sync::Mutex<Option<Arc<Runner>>>,
-    /// Whether simio reads the tree, for a runner started beside it.
-    simio_reads: Option<Arc<AtomicBool>>,
 }
 
 impl Lazy {
@@ -262,16 +260,13 @@ impl Lazy {
             udid: udid.to_string(),
             home: home.to_path_buf(),
             cell: tokio::sync::Mutex::new(None),
-            simio_reads: None,
         }
     }
 
-    fn started(runner: Runner) -> Lazy {
+    fn started(udid: &str, home: &Path, runner: Runner) -> Lazy {
         Lazy {
-            udid: String::new(),
-            home: std::path::PathBuf::new(),
             cell: tokio::sync::Mutex::new(Some(Arc::new(runner))),
-            simio_reads: None,
+            ..Lazy::waiting(udid, home)
         }
     }
 
@@ -281,17 +276,8 @@ impl Lazy {
             return Ok(runner.clone());
         }
         let runner = Arc::new(Runner::start(&self.udid, &self.home).await?);
-        if self.beside_simio() {
-            set_automation(&self.udid, false).await;
-        }
         *cell = Some(runner.clone());
         Ok(runner)
-    }
-
-    fn beside_simio(&self) -> bool {
-        self.simio_reads
-            .as_ref()
-            .is_some_and(|r| r.load(Ordering::Relaxed))
     }
 
     fn peek(&self) -> Option<Arc<Runner>> {
@@ -333,7 +319,7 @@ impl Lazy {
 /// What a Simulator's tree reads go through while simio serves them: until the runner is needed, then the runner for
 /// the rest of the session, so that the elements of one screen are never listed from two sources.
 struct Reads {
-    simio: Arc<AtomicBool>,
+    simio: AtomicBool,
     /// Whether simio also presses the home and lock buttons and takes screenshots: true from the start of a Simulator
     /// that did not start its runner with it.
     direct: bool,
@@ -552,8 +538,6 @@ impl IosDevice {
     /// Connects to `sim` and starts settle polling. `home` holds the runner build. The runner starts with the device
     /// when simio cannot serve reads and presses (a missing framework, or `PHONEDRIVER_SIM_RUNNER=1`), and otherwise
     /// when something needs it (decision D156); a runner an earlier daemon left running is reused (task 5.4).
-    /// `AutomationEnabled` is written false before the first read, whatever a daemon that died while its runner read
-    /// left (decision D573).
     pub async fn connect(sim: &Simulator, home: &Path) -> Result<IosDevice> {
         let forced = std::env::var(SIM_RUNNER).is_ok_and(|v| v == "1");
         crate::rax::log_exchanges(std::env::var("PHONEDRIVER_TRACE_FULL").is_ok_and(|v| v == "1"));
@@ -561,10 +545,9 @@ impl IosDevice {
             &Host::Simulator,
             &sim.udid,
         )));
-        let (simio, frames, ()) = tokio::join!(
+        let (simio, frames) = tokio::join!(
             SimIo::start(home, &sim.udid),
-            Frames::start(home, &sim.udid, POLL_SCALE),
-            set_automation(&sim.udid, false)
+            Frames::start(home, &sim.udid, POLL_SCALE)
         );
         let simio = match simio {
             Ok(io) => Some(io),
@@ -611,10 +594,9 @@ impl IosDevice {
             )
         } else {
             let runner = Runner::start(&sim.udid, home).await?;
-            set_automation(&sim.udid, true).await;
             let hello = runner.hello.clone();
             (
-                Lazy::started(runner),
+                Lazy::started(&sim.udid, home, runner),
                 Size {
                     w: hello.screen.w,
                     h: hello.screen.h,
@@ -663,7 +645,7 @@ impl IosDevice {
             Link::Usb { .. } => Host::Cable(provider),
             Link::Network { .. } => Host::Network,
         };
-        IosDevice::physical(host, id, &device.udid, model, runner)
+        IosDevice::physical(host, id, &device.udid, model, home, runner)
     }
 
     /// A device whose runner the person installed, started without Xcode (architecture 7.3): on the cable, or over
@@ -680,7 +662,7 @@ impl IosDevice {
             Services::Lockdown(provider) => Host::Cable(provider),
             Services::Tunnel(tunnel) => Host::Tunnel(tunnel),
         };
-        IosDevice::physical(host, id, &device.udid, model, runner)
+        IosDevice::physical(host, id, &device.udid, model, home, runner)
     }
 
     fn physical(
@@ -688,6 +670,7 @@ impl IosDevice {
         id: String,
         udid: &str,
         model: &str,
+        home: &Path,
         runner: Runner,
     ) -> Result<IosDevice> {
         let hello = runner.hello.clone();
@@ -703,7 +686,7 @@ impl IosDevice {
             },
             density: hello.screen.scale,
             locked: hello.locked,
-            runner: Lazy::started(runner),
+            runner: Lazy::started(udid, home, runner),
             simio: None,
             frames: None,
             simio_reads: false,
@@ -731,11 +714,7 @@ impl IosDevice {
             accessibility,
             home_indicator,
         } = parts;
-        let reading = Arc::new(AtomicBool::new(simio_reads));
-        let runner = Arc::new(Lazy {
-            simio_reads: Some(reading.clone()),
-            ..runner
-        });
+        let runner = Arc::new(runner);
         let (events, _) = broadcast::channel(EVENT_BACKLOG);
         let store = Arc::new(FrameStore::new(POLL_SCALE));
         let activity = Arc::new(Activity {
@@ -782,7 +761,7 @@ impl IosDevice {
             udid,
             runner,
             reads: Reads {
-                simio: reading,
+                simio: AtomicBool::new(simio_reads),
                 direct: simio_reads,
                 ready_wait,
                 accessibility: Mutex::new(accessibility),
@@ -908,11 +887,15 @@ impl IosDevice {
     async fn snapshot(&self, max_depth: u32) -> Result<Value> {
         self.activity.used();
         if self.reads.simio.load(Ordering::Relaxed) {
+            keep_automation(&self.udid, false).await;
             match self.simio_snapshot().await {
                 Ok(Some(wire)) => return Ok(wire),
                 Ok(None) => {}
-                Err(e) => self.hand_over(&format!("simio's read failed: {e}")).await,
+                Err(e) => self.hand_over(&format!("simio's read failed: {e}")),
             }
+        }
+        if matches!(self.host, Host::Simulator) {
+            keep_automation(&self.udid, true).await;
         }
         let launched_ago = self
             .launched
@@ -973,12 +956,9 @@ impl IosDevice {
         gone_when_not_ready(e, shut, &self.udid)
     }
 
-    async fn hand_over(&self, why: &str) {
-        // Held so that a runner starting now cannot write `AutomationEnabled` false after this.
-        let _starting = self.runner.cell.lock().await;
+    fn hand_over(&self, why: &str) {
         if self.reads.simio.swap(false, Ordering::Relaxed) {
             eprintln!("{} is read through XCTest from now on: {why}", self.udid);
-            set_automation(&self.udid, true).await;
         }
     }
 
@@ -1018,13 +998,12 @@ impl IosDevice {
                     continue;
                 }
                 Ok(t) if t.middle_empty && self.web_content_runs().await => {
-                    self.hand_over("web content is not in the accessibility translator's tree")
-                        .await;
+                    self.hand_over("web content is not in the accessibility translator's tree");
                     Ok(None)
                 }
                 Ok(t) => Ok(Some(t.wire)),
                 Err(simtree::Unfit::Why(why) | simtree::Unfit::NotYet(why)) => {
-                    self.hand_over(why).await;
+                    self.hand_over(why);
                     Ok(None)
                 }
             };
@@ -1329,8 +1308,7 @@ impl Device for IosDevice {
         }
         self.hand_over(
             "a tap looks for its text in a list, and only the runner reads where a list is",
-        )
-        .await;
+        );
         true
     }
 
@@ -2326,7 +2304,7 @@ const AX_CHANGED: &str = "com.apple.accessibility.cache.ax";
 
 /// XCTest writes `AutomationEnabled` true as it attaches. While it is true the translator's tree holds a SwiftUI
 /// list's rows and no list, so each row read as `text` under a new ref; while it is false XCTest's own tree listed
-/// the rows of Settings' General page twice. So it is false while simio reads and true while the runner does. A write
+/// the rows of Settings' General page twice. So it is false for a read by simio and true for one by the runner. A write
 /// takes effect at once and stays through the runner's later requests (iOS 26.5 Simulator, decision D570).
 fn automation_command(udid: &str, on: bool) -> [&str; 8] {
     [
@@ -2341,10 +2319,39 @@ fn automation_command(udid: &str, on: bool) -> [&str; 8] {
     ]
 }
 
-async fn set_automation(udid: &str, on: bool) {
+/// Writes `AutomationEnabled` before a read unless it already is `on`. Anything may have changed it since the last
+/// read: another daemon, someone's own UI tests, a runner left by a daemon that was killed. The preferences file on
+/// this Mac showed each write by the time `simctl` returned from it, and XCTest's own as it attached, and reading it
+/// costs no `simctl spawn`, 0.22 s (iOS 26.5 Simulator, decision D574). A file that cannot be read is written.
+async fn keep_automation(udid: &str, on: bool) {
+    if preferences_file(udid).and_then(|f| automation_in(&f)) == Some(on) {
+        return;
+    }
     if let Err(e) = simctl(&automation_command(udid, on)).await {
         eprintln!("{udid}: AutomationEnabled was not written, so a list may read wrongly: {e}");
     }
+}
+
+fn preferences_file(udid: &str) -> Option<PathBuf> {
+    let devices = match crate::simulator::set_of(udid) {
+        Some(set) => set,
+        None => {
+            PathBuf::from(std::env::var_os("HOME")?).join("Library/Developer/CoreSimulator/Devices")
+        }
+    };
+    Some(
+        devices
+            .join(udid)
+            .join("data/Library/Preferences/com.apple.Accessibility.plist"),
+    )
+}
+
+fn automation_in(preferences: &Path) -> Option<bool> {
+    plist::Value::from_file(preferences)
+        .ok()?
+        .as_dictionary()?
+        .get("AutomationEnabled")?
+        .as_boolean()
 }
 
 const STATUS_BAR_KEY: &str = "status bar overrides";
@@ -2772,14 +2779,18 @@ mod tests {
     }
 
     #[test]
-    fn only_a_runner_beside_simio_s_reads_has_automation_turned_off() {
-        let reads = Arc::new(AtomicBool::new(true));
-        let mut lazy = Lazy::waiting("U", Path::new("/nowhere"));
-        assert!(!lazy.beside_simio());
-        lazy.simio_reads = Some(reads.clone());
-        assert!(lazy.beside_simio());
-        reads.store(false, Ordering::Relaxed);
-        assert!(!lazy.beside_simio());
+    fn automation_is_read_from_the_preferences_file_and_is_unknown_without_one() {
+        let home = tempfile::tempdir().unwrap();
+        let file = home.path().join("com.apple.Accessibility.plist");
+        assert_eq!(automation_in(&file), None);
+        for on in [true, false] {
+            let mut preferences = plist::Dictionary::new();
+            preferences.insert("AutomationEnabled".into(), plist::Value::Boolean(on));
+            plist::Value::Dictionary(preferences)
+                .to_file_binary(&file)
+                .unwrap();
+            assert_eq!(automation_in(&file), Some(on));
+        }
     }
 
     mod lost_runner {
@@ -2795,6 +2806,26 @@ mod tests {
 
         fn gone(r: &Result<Value>) -> bool {
             matches!(r, Err(Error::DeviceGone { .. }))
+        }
+
+        #[tokio::test]
+        async fn a_runner_given_at_the_start_is_replaced_for_the_same_device_and_home() {
+            let (_, token, home) = lazy("LOST-GIVEN").await;
+            let _first = fake::runner(&token, "LOST-GIVEN", "first", Some(1)).await;
+            let given = Runner::start("LOST-GIVEN", home.path()).await.unwrap();
+            let lazy = Lazy::started("LOST-GIVEN", home.path(), given);
+            let read = || json!({"op": "snapshot"});
+            let r = lazy
+                .read(Op::Tree, read(), || async { true })
+                .await
+                .unwrap();
+            assert_eq!(r["from"], "first");
+            let _second = fake::runner(&token, "LOST-GIVEN", "second", None).await;
+            let r = lazy
+                .read(Op::Tree, read(), || async { true })
+                .await
+                .unwrap();
+            assert_eq!(r["from"], "second");
         }
 
         #[tokio::test]
