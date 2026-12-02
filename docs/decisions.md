@@ -5760,7 +5760,7 @@ So the answer is a file and line, not a component name, for every element that h
 
 **Limits.** Why the keyboard was below the screen after the field took focus is not known (a Simulator that shows no software keyboard for a field, as with a connected hardware keyboard, would do it); the reply is true either way. The simio route's keys-as-keyboard (`simtree`) was not changed: keys below the edge hand the read to the runner, which is where this was seen. The phone's 2 of 14 failures that D369's amendment attributes to a grown multiline field may be this state too; a recount on the phone with this change would say.
 
-## D381. A runner whose port is taken starts again on the next one, and two daemons never choose the same (2026-12-01)
+## D518. A runner whose port is taken starts again on the next one, and two daemons never choose the same (2026-12-01)
 
 **Decision.** (1) A runner that a daemon starts on a Simulator holds a lock file for its port (`phonedriver-runner-ports/<port>.lock` in the user's temporary folder) for as long as the daemon holds the runner; the port scan skips a port whose lock another process holds. (2) A runner that exits before answering with `Address already in use` in its log is started again on the next free port.
 
