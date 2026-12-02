@@ -462,7 +462,9 @@ fn faint(look: &Look, e: &Element) -> Option<Finding> {
         .filter(|b| centred_in(b.bounds, e.bounds))
         .filter(|b| {
             let read = l10n::plain(&b.text);
-            read.chars().count() >= 3 && label.contains(&read)
+            // A part of a text under three characters could be read out of anything drawn there.
+            !read.is_empty()
+                && (read == label || read.chars().count() >= 3 && label.contains(&read))
         })
         .filter_map(|b| {
             Some((
@@ -901,6 +903,7 @@ mod tests {
             label("Over a picture", [16, 400, 200, 424]),
             label("Summer sale today", [16, 500, 300, 536]),
             label("Last order tonight", [16, 600, 300, 636]),
+            label("B0", [16, 700, 60, 724]),
         ]);
         let boxes = [
             read("Offer ends tonight", 16.0, 102.0, 160.0, 14.0),
@@ -909,6 +912,7 @@ mod tests {
             read("Over a picture", 16.0, 402.0, 160.0, 14.0),
             read("Summer sale today", 16.0, 502.0, 200.0, 24.0),
             read("Last order tonight", 16.0, 602.0, 200.0, 24.0),
+            read("B0", 16.0, 702.0, 24.0, 11.0),
         ];
         let mut p = white();
         letters(&mut p, [16, 102, 160, 11], [0x8a, 0x8a, 0x8a]);
@@ -925,11 +929,14 @@ mod tests {
         // Large text: 3:1 is enough for the first and not reached by the second.
         letters(&mut p, [16, 502, 200, 24], [0x8a, 0x8a, 0x8a]);
         letters(&mut p, [16, 602, 200, 24], [0xbb, 0xbb, 0xbb]);
+        // A text of two characters, read whole.
+        letters(&mut p, [16, 702, 24, 11], [0x8a, 0x8a, 0x8a]);
         assert_eq!(
             lines(&look(&s, Some(&boxes), Some(&p), None)),
             [
                 "@e1 text \"Offer ends tonight\": contrast 3.4:1 on #FFFFFF, under WCAG AA's 4.5:1 for normal text\nfix: #767676 or darker on #FFFFFF reaches 4.5:1",
                 "@e6 text \"Last order tonight\": contrast 1.9:1 on #FFFFFF, under WCAG AA's 3:1 for large text\nfix: #949494 or darker on #FFFFFF reaches 3:1",
+                "@e7 text \"B0\": contrast 3.4:1 on #FFFFFF, under WCAG AA's 4.5:1 for normal text\nfix: #767676 or darker on #FFFFFF reaches 4.5:1",
             ]
         );
         let mut dark = white();
