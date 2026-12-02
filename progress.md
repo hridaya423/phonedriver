@@ -8257,3 +8257,12 @@ Not exercised: a physical iPhone or iPad (so D677, and D694 and D712 on a phone)
 
 Seen on the machines: emulator-5562 exited during this round's cleanup (its log ends `DisplaySurfaceGlContextHelper context was preempted`; no `nvlddmkm` event in the 15 minutes) and was restarted with `pdv2 emu restart`.
 - hunt-ios r14 merged at 28366533: farm-test hios14 green: win-pc 405/1448/187/17/434/7/30/33 passed 0 failed, clippy clean, SDK 4/58/59; mini 411/1471/333/6 passed 0 failed, clippy clean; packaging 20/20; fmt clean.
+
+## coredevice: VideoToolbox on a Mac (D758, 2026-12-02, branch v5/coredevice)
+
+- Changed: `crates/video/src/vt.rs` decodes the iOS display stream on a Mac; `receive::Pictures` names the decoder.
+- Found: `openh264` differs from ffmpeg 8 from the third picture of the iPad capture on (High profile); VideoToolbox equals ffmpeg on all 95. Seen as pictures: the testbed's spinning arrows broken into specks.
+- Red: `cargo test --locked -p phonedriver-video --lib -- vt::` on the Mac mini with a decoder that returned nothing: 0 passed, 4 failed. With VideoToolbox, the comparison with `openh264` failed at the third picture of the iOS capture; compared with ffmpeg: `sw!=ref 1365 hw!=ref 0` (every 7th luma sample).
+- Green: `cargo test --locked -p phonedriver-video` on the mini: 34 and 34 passed; `cargo clippy --locked -p phonedriver-ios -p phonedriver-video --all-targets -- -D warnings` clean.
+- Not done: the live stream on a phone; Linux and Windows still decode this stream with `openh264`.
+

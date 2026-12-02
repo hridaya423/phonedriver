@@ -8087,3 +8087,16 @@ The emulator's rule (D448) would have flagged none of the 20: the phone draws 51
 **Choice.** Android lists its capabilities one by one, and a test pins the list by name. A flag added to `Capabilities` is off on Android until someone adds it there and to the test, as both iOS device types already do.
 
 **Evidence.** The pinning test failed on `Capabilities::all()` with `FIELD_SET` in the list. Live on an API 37 emulator on a Windows PC: `ok typed into @e9 · verified`, the testbed logged `"field":"password","len":14`, the reply, the files under the daemon's home and the device log held the secret 0 times, and a plain `type` into that field was refused with the password-field error.
+
+## D758. A Mac decodes the iOS display stream with VideoToolbox (2026-12-02, amends D3)
+
+**Observed.** On the capture of an iPad's display stream that the tests keep (`crates/video/tests/fixtures/ipad_testbed_h264.rtp`, High profile, level 5.2), `openh264` gave pictures that differ from ffmpeg 8's from the third picture on, and the differences stayed until the capture ended: the spinning arrows on the testbed's busy screen came out broken into specks. Spike I3 had checked that `openh264` decodes the stream, not that the pictures are right. VideoToolbox gives ffmpeg's pictures on all 95, byte for byte. On the Android agent's stream (Constrained Baseline) `openh264` and VideoToolbox give the same pictures.
+
+**Choice.** On a Mac `decode_stream` decodes with `VTDecompressionSession` (`crates/video/src/vt.rs`): the parameter sets make the format description, each access unit goes in as length-prefixed NAL units and is decoded before the call returns, and the bi-planar 4:2:0 buffer is split into the three planes a `Frame` holds. A decode that fails drops the session, so the next keyframe makes a new one, and is counted and answered with a keyframe request as before. Android's stream stays on `openh264`. Linux and Windows keep `openh264` for the iOS stream too.
+
+**Rejected.** Falling back to `openh264` when VideoToolbox fails: no failure has been seen, and its pictures of this stream are wrong. Asking the device for a lower profile: the offer's fields for it are not known.
+
+**Evidence.** `cargo test --locked -p phonedriver-video` on the Mac mini: `vt::tests` compares every plane of the 95 pictures with a hash of ffmpeg's, compares VideoToolbox with `openh264` on the agent stream, and checks that a picture before its parameter sets and a broken slice are errors the next keyframe recovers from. The first run of the comparison failed on the third picture of the iOS capture with VideoToolbox's right.
+
+**Limits.** Off a Mac the pictures of the no-install tier (remote pairing, D103) are decoded by `openh264` and drift from the third picture after a keyframe wherever the screen changes: screenshots, OCR and settle there read those pictures. This was seen with the iPad's capture on a Mac; it was not run on Linux or Windows, whose `openh264` is the same code.
+

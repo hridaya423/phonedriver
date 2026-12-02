@@ -94,7 +94,7 @@ Listing is not availability. Starting the display stream on the iPhone (iOS 26.1
 
 ## I3: which codec the device sends (2026-11-06, task 6.2)
 
-On the iPad (iOS 27.0), with idevice's default offer, the device sends **HEVC on payload type 100** (NAL header test of the task plan): idevice is right, go-ios's labels are wrong. With an offer that lists only the H.264 bank, the device accepts and sends **H.264 on payload type 123** at 2736 x 2064 (High profile, level 5.2), and `openh264` decodes it. Decision (D3, architecture 7.2 and 8): offer H.264 only, so one decoder (`openh264`) serves every OS and VideoToolbox is not needed.
+On the iPad (iOS 27.0), with idevice's default offer, the device sends **HEVC on payload type 100** (NAL header test of the task plan): idevice is right, go-ios's labels are wrong. With an offer that lists only the H.264 bank, the device accepts and sends **H.264 on payload type 123** at 2736 x 2064 (High profile, level 5.2), and `openh264` decodes it. Decision (D3, architecture 7.2 and 8): offer H.264 only, so one decoder (`openh264`) serves every OS and VideoToolbox is not needed. Corrected on 2026-12-02: `openh264` decodes the stream and gets its pictures wrong from the third one after a keyframe, so a Mac uses VideoToolbox (decision D758).
 
 ## I1: HID on the iPad (2026-11-06, iOS 27.0), as far as it was measured
 
