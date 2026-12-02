@@ -7587,3 +7587,11 @@ Emulator notes: emulator-5558 left adb during a fuzz sitting (the saved log hold
 
 - **bisect and a crash**: a build whose app crashed during the replay passed (`bisect_takes_a_build_that_crashes_on_the_way_for_one_that_fails`: `tried 2 builds: old.apk passes, new.apk passes`, red on the Mac mini, then green); `bisect` now stops at a crash as `dev` does.
 - **Whole run on 900a3d6d** (v0.2.0 0d0a3801 merged), win-pc: 353, 1286, 169, 17, 394, 7, 29, 33 passed, 0 failed; `cargo clippy --locked --workspace --all-targets -- -D warnings` finished clean. The Mac mini's whole run was on 63386dbd (`--test all` 1275 passed, 0 failed, 80 ignored); not repeated after the later merges.
+
+## 2026-12-02 v5/ci: two CI flakes of main 0a1f775c, and the skill line
+
+- **macOS, `why::a_screen_that_moves_during_the_tap_still_says_still_animating`.** The frames stopped at 6 s and the runner's call lasted longer (`settle_ms` 6882, `settled` true). Frames now come until the test ends (2e2f31d4), counted in a loop (ac3097ae: clippy refused the unbounded range). Red and green, win-pc, a scratch tree where every tree read takes 5 s so the call lasts 20 to 22 s: the old helper ended `settled=true` and failed 5 of 5, the new one `settled=false` and passed 5 of 5. Two whole suites at 24 threads beside it did not reproduce the failure: old and new each 0 of 50.
+- **Windows, `deadtaps` `tempdir()` PermissionDenied.** 50 rounds of its 29 tests, each as its own process, all at once: 0 failed, 0 access denied. No test sets `TMP` or `TEMP` outside the farm bridge's own environment, no test removes a temp folder it did not make. The cause is not established; neither the code nor the runner's antivirus is shown, and no retry was added.
+- The first flake run was void: a test binary run by hand lacks `RUST_MIN_STACK` from `.cargo/config.toml`, and every test overflowed.
+- **Whole run on a95c889f** (v0.2.0 a2364441, sensors), win-pc: 362, 1318, 169, 17, 408, 7, 29, 33 passed, 0 failed. Its clippy failed on the unbounded range; on ac3097ae clippy `-D warnings` is clean and `why::` 17 passed.
+- `SKILL.md` had no line for `assert`, `replay --heal` or `bisect`, which the MCP budget decision for them asked for; added.
