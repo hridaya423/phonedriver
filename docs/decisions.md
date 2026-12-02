@@ -6097,6 +6097,16 @@ If the screen after the tap shows the control in the other state, the reply poll
 
 **Limits.** The recording stops at the release; it does not run on across the sessions the person swaps. A `record start` is still needed in the new session.
 
+## D530. A tap whose own control the tree shows changed is not called undrawn (2026-12-02)
+
+**Decision.** On a Simulator, a tap whose reply difference lists the tapped control itself as changed or gone (`~ @e4 button "General" (none) → selected`, `- @e4`) is believed over the frames, as a reply that is a whole new screen is (D516): `changed` stays true and no `nothing was drawn` reason is added. A dropped touch leaves its control as it was, which is what the D246 check is for.
+
+**Why.** main's CI replay action, iOS job, run 46796898182 on 3d5c6877 (which has D516): `step 2 of 5 (tap "General") failed: it changed nothing this time; when it was saved it changed the screen`. The artifact shows step 1 returned `Settings has not drawn its first screen after 218 s` and the runner log has a 169 s gap between two of its own reads (t 14.6 s to 183.8 s): the Simulator was starved and Settings was not answering while the tap landed. The page was pushed after the screen buffer stopped changing, so the frames showed nothing after the tap; the tree, read after the app caught up, showed the new page's first elements and the tapped cell selected, which is a difference, not a whole new screen, and D516 did not cover it.
+
+**Evidence.** Reproduced on the mini with Settings stopped (`kill -STOP` of its pid, from 0.3 s after the tap, then `kill -CONT`): `tap General` answered `nothing was drawn after the tap; the changes below drew nothing` at stops of 6 s and 15 s (2 of 4; 1 s gave `new screen`, a stop before the tap too), and `replay testbeds/ios/runs/settings.steps --from 2` failed with the CI's exact line at stops of 6 s and 12 s (2 of 2). With the change: `ok tapped @e4 "General"` and the replay passed (2 of 2, 4 steps in 7.5 s and 13.6 s). Test `a_tap_whose_own_control_changed_in_the_tree_is_not_called_undrawn` red (`changed: false`, `nochange: undrawn`), green; `deadtaps::` 29 passed.
+
+**Limits.** A stall long enough that the tree has not changed either when the reply is read still answers `no change`, as before; the replay then stops, which is true at that moment. The 218 s first screen and the 169 s runner stall are the CI runner's, not changed here. A tapped control that the app changes without taking the touch (a clock in its label) would be believed.
+
 ## D405. A host is reached through `phonedriver daemon --stdio` over ssh, with no listener and no tunnel (2026-12-02)
 
 **Found.** Driving a device on another machine meant a hand-made `ssh -N -L` of the daemon's socket (the old "Use a device on another machine" recipe): one more thing to start, to keep alive and to notice dead, and a socket path to name per machine.
