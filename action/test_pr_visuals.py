@@ -22,11 +22,14 @@ PNG = b"\x89PNG\r\n\x1a\n not really"
 ACTION = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "action.yml")
 
 REPLAY = """#!%s
-import sys
+import os, sys
 if sys.argv[1] == "screenshot":
     open(sys.argv[2], "w").write("a picture")
 if sys.argv[1] == "replay":
     print(" ".join(sys.argv[2:]))
+    if not os.path.exists(sys.argv[2]):
+        print("error: no such file")
+        sys.exit(1)
     if "stops" in sys.argv[2]:
         print('error: step 2 of 3 failed: no element matches "Pay"')
         sys.exit(1)
@@ -340,7 +343,7 @@ class PrVisuals(unittest.TestCase):
             "PYTHONDONTWRITEBYTECODE": "1",
             **env,
         }
-        ran = subprocess.run(["bash", "-eo", "pipefail", "-c", script], env=env, capture_output=True, text=True)
+        ran = subprocess.run(["/bin/bash", "-eo", "pipefail", "-c", script], env=env, capture_output=True, text=True)
         self.assertEqual(ran.returncode, 0, ran.stdout + ran.stderr)
         return ran, os.path.join(self.path(into), "phonedriver-runs")
 
@@ -371,6 +374,29 @@ class PrVisuals(unittest.TestCase):
         self.assertEqual(code, 0, said)
         pictured = {flow: path.split("/")[0] for flow, path, _ in self.pictured()}
         self.assertEqual(pictured, {flow: name for flow, (name, _) in replies.items()})
+
+    def test_the_replay_and_the_comment_list_the_same_runs_on_a_bash_without_double_star(self):
+        flows = [self.flow(f"e2e/{name}.steps") for name in ("a/b/pay", "a/pay", "pay", "z/other one")]
+        self.flow("e2e/notes.txt")
+        os.makedirs(self.path("e2e/dir.steps"))
+        marked = [self.flow("m/why?.steps")]
+        self.flow("m/whyx.steps")
+        gone = self.path("m/gone.steps")
+        runs = "\n".join([self.path("e2e/**/*.steps"), "", "  " + marked[0], gone, flows[2], self.path("m/no*.steps")])
+        expected = flows + marked + [gone]
+        _, out = self.replay(runs)
+        replies = self.replies(out)
+        self.assertEqual(sorted(replies), sorted(expected))
+        with open(self.path("replayed.output")) as f:
+            self.assertIn("passed=5\nfailed=1\n", f.read())
+        code, said = self.run_it(RUNS=runs)
+        self.assertEqual(code, 0, said)
+        pictured = {flow: path.split("/")[0] for flow, path, _ in self.pictured()}
+        self.assertEqual(pictured, {flow: name for flow, (name, _) in replies.items()})
+
+    def test_runs_that_match_no_file_fail_the_replay_step(self):
+        with self.assertRaisesRegex(AssertionError, "no steps file matches"):
+            self.replay(self.path("none/**/*.steps"))
 
     def test_kept_screens_are_found_under_the_runs_name_or_the_files_where_no_other_has_it(self):
         flows = [self.flow(f"s/{name}.steps") for name in ("a/pay", "b/pay", "why?", "good")]

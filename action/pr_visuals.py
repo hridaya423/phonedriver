@@ -7,7 +7,6 @@ Decisions D700 to D708.
 """
 
 import base64
-import glob
 import json
 import os
 import re
@@ -17,7 +16,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from run_names import names
+from run_names import flows, names
 
 BRANCHES = "phonedriver-pr-visuals"
 # GitHub refuses a longer comment.
@@ -74,14 +73,6 @@ def block(text):
     longest = max((len(run) for run in re.findall(r"`+", text)), default=0)
     fence = "`" * max(3, longest + 1)
     return f"{fence}text\n{text}\n{fence}"
-
-
-def flows(env):
-    found = []
-    for pattern in env["RUNS"].split("\n"):
-        if pattern.strip():
-            found += sorted(glob.glob(pattern.strip(), recursive=True))
-    return list(dict.fromkeys(found))
 
 
 def pictures_in(text, put):
@@ -216,7 +207,7 @@ def main(env):
         if not path or not os.path.exists(path):
             print(f"::error::pr-visuals needs `{name}`, the {'head' if name == 'app' else 'base'} build, and there is no file at '{path}'")
             return 1
-    found = flows(env)
+    found = flows(env.get("RUNS", ""))
     if not found:
         print(f"::error::no steps file matches: {env.get('RUNS', '')}")
         return 1

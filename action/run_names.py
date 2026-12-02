@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
-"""What the action calls each steps file's outputs, in the replay step and in `pr-visuals` alike (decision D708).
+"""Which steps files the action runs and what it calls each one's outputs, in the replay step and in `pr-visuals`
+alike (decision D708).
 
-`python3 run_names.py FILE...` prints one line for each file: its name, a tab, and the file's own name where no other
-of the files has it.
+`python3 run_names.py` reads RUNS and writes three NUL-ended fields for each steps file: its path, its name, and the
+file's own name where no other of the files has it.
 """
 
+import glob
 import os
 import re
 import sys
@@ -12,6 +14,22 @@ import sys
 
 def own(file):
     return os.path.splitext(os.path.basename(file))[0]
+
+
+def flows(runs):
+    """The steps files `runs` lists, one path or glob a line. `**` crosses folders whatever the runner's shell, a file
+    listed twice is run once, a line that is a file is that file even with a `?` in it, and a line with no wildcard
+    stays listed where there is no such file, so that its run says so."""
+    found = []
+    for line in runs.split("\n"):
+        pattern = line.strip()
+        if not pattern:
+            continue
+        if os.path.isfile(pattern) or not re.search(r"[*?[]", pattern):
+            found.append(pattern)
+        else:
+            found += sorted(f for f in glob.glob(pattern, recursive=True) if os.path.isfile(f))
+    return list(dict.fromkeys(found))
 
 
 def names(files):
@@ -35,8 +53,8 @@ def names(files):
 
 
 if __name__ == "__main__":
-    files = sys.argv[1:]
-    owned = [own(file) for file in set(files)]
+    files = flows(os.environ["RUNS"])
+    owned = [own(file) for file in files]
     for file, name in zip(files, names(files)):
-        alone = own(file) if owned.count(own(file)) == 1 and not re.search(r"[\t\r\n]", own(file)) else ""
-        print(f"{name}\t{alone}")
+        alone = own(file) if owned.count(own(file)) == 1 else ""
+        sys.stdout.buffer.write(b"".join(os.fsencode(field) + b"\0" for field in (file, name, alone)))

@@ -142,7 +142,6 @@ runs:
       run: |
         set +e -uo pipefail
         shopt -s nullglob
-        shopt -s globstar 2> /dev/null
         out="$RUNNER_TEMP/phonedriver-runs"
         mkdir -p "$out"
         rm -f "$out/stopped.tsv"
@@ -152,12 +151,15 @@ runs:
           sudo apt-get update -qq && sudo apt-get install -y -qq tesseract-ocr > /dev/null
         fi
         echo "dir=$out" >> "$GITHUB_OUTPUT"
-        passed=0 failed=0 files=()
-        while IFS= read -r pattern; do
-          # With no IFS the line is one path or glob, spaces and all.
-          [ -n "$pattern" ] && IFS= && files+=($pattern)
-          unset IFS
-        done <<< "$RUNS"
+        passed=0 failed=0 files=() names=() alone=()
+        listed="$RUNNER_TEMP/phonedriver-runs.list"
+        if ! python3 "$GITHUB_ACTION_PATH/action/run_names.py" > "$listed"; then
+          echo "::error::python3 could not list the runs"
+          exit 1
+        fi
+        while IFS= read -r -d '' f && IFS= read -r -d '' name && IFS= read -r -d '' own; do
+          files+=("$f") names+=("$name") alone+=("$own")
+        done < "$listed"
         if [ ${#files[@]} -eq 0 ]; then
           echo "::error::no steps file matches: $RUNS"
           exit 1
@@ -172,14 +174,6 @@ runs:
         while IFS= read -r v; do
           [ -n "$v" ] && vars+=(--var "$v")
         done <<< "$VARS"
-        names=() alone=()
-        while IFS=$'\t' read -r name own; do
-          names+=("$name") alone+=("$own")
-        done < <(python3 "$GITHUB_ACTION_PATH/action/run_names.py" "${files[@]}")
-        if [ ${#names[@]} -ne ${#files[@]} ]; then
-          echo "::error::python3 could not name the runs"
-          exit 1
-        fi
         for i in "${!files[@]}"; do
           f=${files[$i]} name=${names[$i]}
           args=()

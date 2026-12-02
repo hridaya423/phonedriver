@@ -8079,3 +8079,4 @@ On emulator-5570 `android.hardware.bluetooth-service.default` held 90 % of a CPU
 
 - **Fixed.** One naming function (`action/run_names.py`) for the replay step and `pr-visuals`; a spaced path under `runs` stays whole.
 - **Red, then green.** `python3 -m unittest discover -s action`: the two new tests failed on the old `action.yml` (a run's reply written over, the wrong kept screens folder), and the first still failed with the names fixed until the spaced path was kept whole; 20 of 20 pass, bash 3.2. `action.yml` parses. No Rust changed. Not run on a runner.
+- **`runs` expanded in one place** (D708): `action/run_names.py` lists and names the runs for both steps. Red under the MacBook's `/bin/bash` 3.2 (the replay's list differed under `**`), 22 of 22 pass after. The testbed's runs list as `taps`, `text` and `no-such-button`, as before.
