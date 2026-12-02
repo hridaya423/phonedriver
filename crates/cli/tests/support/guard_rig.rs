@@ -94,7 +94,7 @@ pub async fn rig_showing(tree: RawTree) -> Rig {
     let socket = test_socket(home.path(), "daemon.sock");
     let listener = socket::listen(&socket).await.unwrap();
     tokio::spawn(daemon.serve_on(listener));
-    if std::env::var_os("PHONEDRIVER_TEST_THROUGH_FARM").is_none() {
+    if !through_the_farm_requested() {
         return Rig {
             fake,
             socket,
@@ -112,16 +112,30 @@ async fn through_the_farm(
     host: PathBuf,
     host_home: tempfile::TempDir,
 ) -> Rig {
+    let local_home = tempfile::tempdir().unwrap();
+    let socket = farm_front(host, host_home.path().join("tmp"), local_home.path()).await;
+    Rig {
+        fake,
+        socket,
+        _home: host_home,
+        _local: Some(local_home),
+    }
+}
+
+pub fn through_the_farm_requested() -> bool {
+    std::env::var_os("PHONEDRIVER_TEST_THROUGH_FARM").is_some()
+}
+
+/// A daemon with no device whose one farm host is the daemon listening on `host`; its socket.
+pub async fn farm_front(host: PathBuf, tmp: PathBuf, local_home: &std::path::Path) -> PathBuf {
     use phonedriver::farm::bridge;
     use phonedriver::farm::link::Transport;
-    let local_home = tempfile::tempdir().unwrap();
     let local = Daemon::new(
         Arc::new(NoDevices),
         Config {
-            home: local_home.path().to_path_buf(),
+            home: local_home.to_path_buf(),
         },
     );
-    let tmp = host_home.path().join("tmp");
     let connect: phonedriver::farm::link::Connect = Arc::new(move || {
         let (host, tmp) = (host.clone(), tmp.clone());
         Box::pin(async move {
@@ -138,15 +152,10 @@ async fn through_the_farm(
         })
     });
     local.farm_add("farmbox", "farmbox", connect).await.unwrap();
-    let socket = test_socket(local_home.path(), "daemon.sock");
+    let socket = test_socket(local_home, "daemon.sock");
     let listener = socket::listen(&socket).await.unwrap();
     tokio::spawn(local.serve_on(listener));
-    Rig {
-        fake,
-        socket,
-        _home: host_home,
-        _local: Some(local_home),
-    }
+    socket
 }
 
 struct NoDevices;
@@ -207,7 +216,7 @@ impl Rig {
     }
 }
 
-fn test_socket(home: &std::path::Path, name: &str) -> std::path::PathBuf {
+pub fn test_socket(home: &std::path::Path, name: &str) -> std::path::PathBuf {
     if cfg!(windows) {
         let scope = home.file_name().unwrap().to_string_lossy();
         std::path::PathBuf::from(format!(
