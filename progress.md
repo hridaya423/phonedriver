@@ -8275,3 +8275,4 @@ D677 on the phone: order, keys and backspace pass; the `--no-settle` gain does n
 Not run: `ghost` and `diff-builds` on a physical iPhone; `perf` over Wi-Fi.
 
 Whole runs: win-pc 2904 passed, 0 failed, 104 ignored; Mac mini 2949 passed, 0 failed, 153 ignored. Both then failed clippy on one needless `drop` in `meters.rs`; removed, clippy `-D warnings` clean on both, the iOS crate's tests again 330 and 337, `cargo fmt --all --check` clean.
+- deepsight2 iPhone batch merged at 85e5ca26: tree equals 492e3dab; agent whole runs win-pc 2904 passed 0 failed, mini 2949 passed 0 failed; clippy clean both after a needless drop removed (iOS crate 330/337 rerun); fmt clean; privacy grep empty.
