@@ -8,6 +8,7 @@ use fakes::{OneDevice, field_tree, pixel_device, tree};
 use phonedriver::daemon::trace::TraceOptions;
 use phonedriver::daemon::{Config, Daemon};
 use phonedriver_core::raw::RawTree;
+use phonedriver_core::testing::FakeDevice;
 use proptest::prelude::*;
 use serde_json::{Value, json};
 
@@ -92,6 +93,37 @@ async fn heatmap_draws_the_taps_a_batch_made() {
     let args = ["heatmap", "-o", out.to_str().unwrap()];
     let (ok, shown) = crate::replay::run(&home, &socket, &args).await;
     assert!(ok && shown.contains("2 taps"), "{shown}");
+}
+
+/// `heatmap` stops drawing a picture under taps once a call reaches another screen, so the line says it did, and a
+/// `batch` marks the touches made after a step of its own reached one (D691).
+#[test]
+fn a_line_says_when_a_call_reached_another_screen() {
+    run(async {
+        let home = tempfile::tempdir().unwrap();
+        let fake = Arc::new(FakeDevice::new(vec![tree(&["One", "Two"])]));
+        fake.on_gesture(|_| Some(vec![tree(&["Alpha", "Beta", "Gamma", "Delta"])]));
+        let d = Daemon::with_trace(
+            Arc::new(OneDevice(fake)),
+            Config {
+                home: home.path().to_path_buf(),
+            },
+            TraceOptions::default(),
+        );
+        d.call("s", "snapshot", json!({})).await.unwrap();
+        let tap = |text| json!({"kind": "tap", "target": {"text": text}});
+        d.call("s", "batch", json!({"steps": [tap("One"), tap("Beta")]}))
+            .await
+            .unwrap();
+        d.call("s", "act", json!({"action": tap("Gamma")}))
+            .await
+            .unwrap();
+        let l = lines(home.path());
+        assert_eq!(l[1]["new_screen"], true, "{l:?}");
+        assert!(l[1]["touches"][0]["after_new_screen"] != true, "{l:?}");
+        assert_eq!(l[1]["touches"][1]["after_new_screen"], true, "{l:?}");
+        assert!(l[2].get("new_screen").is_none(), "{l:?}");
+    })
 }
 
 #[test]

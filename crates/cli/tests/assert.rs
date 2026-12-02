@@ -658,6 +658,52 @@ async fn a_screenshot_names_the_status_bar_a_device_knows_beside_its_tree() {
     assert_eq!(shot["status_bar"], 96, "{shot}");
 }
 
+/// A Simulator draws its home indicator when it likes: a replay on the build that kept the screens reported a changed
+/// region, so `replay --screens` leaves that strip out, as `assert pixels` does (D692).
+#[tokio::test(flavor = "multi_thread")]
+async fn replay_screens_leaves_out_a_strip_the_system_draws_along_the_bottom() {
+    let shot = |indicator: bool| Image {
+        width: 360,
+        height: 800,
+        format: ImageFormat::Png,
+        bytes: png(360, 800, |x, y| {
+            if indicator && (110..250).contains(&x) && (784..790).contains(&y) {
+                90
+            } else {
+                240
+            }
+        }),
+    };
+    let strip = Rect {
+        x: 0.0,
+        y: 766.0,
+        w: 360.0,
+        h: 34.0,
+    };
+    let fake = Arc::new(
+        FakeDevice::new(vec![without_a_bar()])
+            .with_system_bars(vec![strip])
+            .with_screenshot(shot(false)),
+    );
+    let device: Arc<dyn Device> = fake.clone();
+    let (home, socket) = crate::replay::served_from(Arc::new(OneDevice(device))).await;
+    let steps = home.path().join("run.steps");
+    let kept = home.path().join("kept");
+    let (steps, kept) = (steps.to_str().unwrap(), kept.to_str().unwrap());
+    for args in [&["press", "back"][..], &["save", steps]] {
+        let (ok, shown) = crate::replay::run(&home, &socket, args).await;
+        assert!(ok, "{shown}");
+    }
+    let saved = std::fs::read_to_string(steps).unwrap();
+    std::fs::write(steps, saved.replace("\"changed\":true,", "")).unwrap();
+    let replay = ["replay", steps, "--screens", kept];
+    let (ok, shown) = crate::replay::run(&home, &socket, &replay).await;
+    assert!(ok && shown.contains("kept 1 screen"), "{shown}");
+    fake.set_screenshot(shot(true));
+    let (ok, shown) = crate::replay::run(&home, &socket, &replay).await;
+    assert!(ok && !shown.contains("changed, no text"), "{shown}");
+}
+
 #[tokio::test(start_paused = true)]
 async fn with_no_baseline_the_assertion_says_how_to_keep_one_and_update_returns_the_screen() {
     let r = rig(cart(), Some(picture(None)));

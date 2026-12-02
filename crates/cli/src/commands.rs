@@ -648,7 +648,7 @@ pub(crate) enum Verb {
         #[arg(long, default_value_t = 1)]
         from: usize,
         /// Compare the screen after each step with the screenshot this folder keeps for it, and stop at the first
-        /// whose text changed. A step with no screenshot there keeps its own. The status bar is left out.
+        /// whose text changed. A step with no screenshot there keeps its own. The status bar and a Simulator's home indicator are left out.
         #[arg(long, value_name = "DIR")]
         screens: Option<PathBuf>,
         /// A value for `{{name}}` in the file's text, such as `--var user=ada`; repeat it for more. `{{run}}` is a
@@ -6537,9 +6537,9 @@ async fn screen(
 ) -> Result<Screen, (Failure, Option<String>)> {
     let path = dir.join(format!("{n:02}.png"));
     let local = |m: String| (refused(&m), None);
-    let (mut now, bar) = shoot(client, with).await?;
+    let (mut now, bar, end) = shoot(client, with).await?;
     let still = |a: &[u8], b: &[u8]| {
-        crate::compare::still(a, b, bar)
+        crate::compare::still_above(a, b, bar, end)
             .map_err(|e| local(format!("its screen cannot be compared with itself: {e}")))
     };
     let kept = match std::fs::read(&path) {
@@ -6548,7 +6548,7 @@ async fn screen(
             let started = std::time::Instant::now();
             loop {
                 tokio::time::sleep(LOOK_AGAIN).await;
-                let (next, _) = shoot(client, with).await?;
+                let (next, ..) = shoot(client, with).await?;
                 let settled = still(&now, &next)?;
                 now = next;
                 if settled || started.elapsed() >= LOOK_FOR {
@@ -6563,7 +6563,7 @@ async fn screen(
         Err(e) => return Err(local(format!("cannot read {}: {e}", path.display()))),
     };
     let compare = |now: &[u8]| {
-        crate::compare::compare(&kept, now, bar).map_err(|e| {
+        crate::compare::compare_above(&kept, now, bar, end).map_err(|e| {
             local(format!(
                 "its screen cannot be compared with {}: {e}",
                 path.display()
@@ -6625,7 +6625,7 @@ struct Phone<'a> {
 #[async_trait::async_trait]
 impl Shots<(Failure, Option<String>)> for Phone<'_> {
     async fn next(&mut self) -> Result<Vec<u8>, (Failure, Option<String>)> {
-        shoot(self.client, self.with).await.map(|(png, _)| png)
+        shoot(self.client, self.with).await.map(|(png, ..)| png)
     }
 }
 
@@ -6660,11 +6660,12 @@ async fn look<E>(
     }
 }
 
-/// A screenshot's PNG and the rows its status bar covers.
+/// A screenshot's PNG, the rows its status bar covers, and the row at which a strip the system draws along the bottom
+/// begins.
 async fn shoot(
     client: &mut Client,
     with: &(dyn Fn(Value) -> Value + Sync),
-) -> Result<(Vec<u8>, f32), (Failure, Option<String>)> {
+) -> Result<(Vec<u8>, f32, usize), (Failure, Option<String>)> {
     let result = client
         .call("screenshot", with(json!({"marks": false, "inline": true})))
         .await
@@ -6678,7 +6679,8 @@ async fn shoot(
                 None,
             )
         })?;
-    Ok((png, shot.status_bar.unwrap_or(0) as f32))
+    let end = shot.system_strip.map_or(usize::MAX, |end| end as usize);
+    Ok((png, shot.status_bar.unwrap_or(0) as f32, end))
 }
 
 fn unexpected_exit(step: &Value, reply: &Value) -> Option<String> {
@@ -7971,6 +7973,7 @@ mod tests {
             data_b64: None,
             marks: None,
             status_bar: None,
+            system_strip: None,
             origin: None,
             unlabeled: None,
             unexplained: None,
