@@ -246,7 +246,7 @@ Frames: `u32 big-endian length` + UTF-8 JSON. Requests carry `id`; replies echo 
 ```json
 → {"id":1,"op":"hello","version":"0.1.0","token":"<64 hex chars written to the agent's stdin at launch>"}
 ← {"id":1,"ok":true,"api":37,"model":"Pixel 9","density":2.625,"display":{"w":1080,"h":2400,"rotation":0}}
-(a `hello` that carries "display":"hidden", and for a lane "lane":"<name>", opens a virtual display for this connection and adds "hidden_display":<id> to the reply; `display` is then that display's size. The video connection's first frame carries the same two fields. Refusals: `hidden display: <why>`, `lane in use: <name>`)
+(a `hello` that carries "display":"hidden", and for a lane "lane":"<name>", opens a virtual display for this connection and adds "hidden_display":<id> to the reply; `display` is then that display's size. The video connection's first frame carries the same two fields. A control `hello` for a lane that an older control connection holds takes the lane: the agent shuts the older connection and waits up to 3 s for its thread to let go (D515); `lane in use: <name>` is the refusal after that. Other refusals: `hidden display: <why>`)
 ```
 
 `hello` with the right token must be the first frame on the control stream. On the video stream, the frame after the `V` byte is `u32 length + {"token": "..."}`. A wrong or missing token closes the stream with no reply.
