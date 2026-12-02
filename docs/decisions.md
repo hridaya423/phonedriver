@@ -7301,7 +7301,7 @@ The 3:1 rule is replaced by D592.
 
 **Observed** on an API 37 emulator: a heads-up notification of System UI over Contacts and Settings gave two overlaps, its body and its chevron, whose touch areas reach 10pt into the `Stop all timers` button below while nothing is drawn over it.
 
-**Choice.** Elements of a window that `taken::over_front` would name (another package, above the front application window, not the keyboard, an alert or a bar) are not checked. The reply's hint already says that window is there. When the shade or a dialog is itself in front, it is checked.
+**Choice.** Elements of a window that `taken::over_front` would name (another package, above the front application window, not the keyboard, an alert or a bar) are not checked. Where the only application window is a dialog that counts as an alert (a permission request), it is the front one for this (observed with the same notification over the testbed's `map` screen). The reply's hint already says that window is there. When the shade or a dialog is itself in front, it is checked.
 
 ## D590. Recipes are steps files with `#` lines, built into the binary (2026-12-02)
 

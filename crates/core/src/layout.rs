@@ -880,10 +880,15 @@ mod tests {
             two(9, 0).replace("{root}", "0"),
             two(1, 400).replace("{root}", "3")
         );
-        assert_eq!(
-            lines(&look(&made(&json), None, None, None)),
-            ["@e3 button \"Expand 1\": overlaps @e4 button \"Stop all 1\" by 80x10pt"]
+        let own = ["@e3 button \"Expand 1\": overlaps @e4 button \"Stop all 1\" by 80x10pt"];
+        assert_eq!(lines(&look(&made(&json), None, None, None)), own);
+        // A permission dialog is an alert, and may be the only application window listed (the testbed's `map`
+        // screen); it is checked, the notification over it is not.
+        let alone = json.replace(
+            r#""package":"com.example","bounds":[0,0,400,800]"#,
+            r#""package":"com.google.android.permissioncontroller","bounds":[0,380,400,640]"#,
         );
+        assert_eq!(lines(&look(&made(&alone), None, None, None)), own);
     }
 
     #[test]

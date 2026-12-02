@@ -180,7 +180,13 @@ fn cover(tree: &RawTree, w: &RawWindow) -> Cover {
 
 /// The windows of other apps that lie over the front application window, as `over_front` judges them.
 pub fn others_over(tree: &RawTree, screen: Size) -> Vec<i32> {
-    let Some(front) = front_window(tree, screen) else {
+    // A permission dialog is an alert, and may be the only application window listed.
+    let dialog = || {
+        tree.windows
+            .iter()
+            .find(|w| w.kind == "application" && w.package.is_some())
+    };
+    let Some(front) = front_window(tree, screen).or_else(dialog) else {
         return Vec::new();
     };
     above(tree, screen, front.id).map(|w| w.id).collect()
