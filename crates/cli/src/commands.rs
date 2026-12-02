@@ -1226,6 +1226,7 @@ fn stays_here(verb: &Verb) -> Option<&'static str> {
         | Verb::Release
         | Verb::Resume
         | Verb::Why { .. }
+        | Verb::Bug { .. }
         | Verb::Mcp
         | Verb::Expose { .. } => None,
     }
