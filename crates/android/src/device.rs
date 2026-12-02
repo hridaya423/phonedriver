@@ -58,7 +58,11 @@ pub struct AndroidDevice {
     net: devtools::Follower,
     zones: crate::zones::Zones,
     late_key: std::sync::atomic::AtomicBool,
+    aim: std::sync::Mutex<Option<(Vec<i32>, std::time::Instant)>>,
 }
+
+/// How long what a touch was aimed at holds: an aim older than this belongs to a call that sent nothing.
+const AIM_LIFE: std::time::Duration = std::time::Duration::from_secs(3);
 
 /// A console that wants a token nobody gave is a refusal the person can fix, not a broken connection.
 fn console_failed(detail: String) -> Error {
@@ -119,6 +123,7 @@ impl AndroidDevice {
             video,
             zones: crate::zones::Zones::default(),
             late_key: std::sync::atomic::AtomicBool::new(false),
+            aim: std::sync::Mutex::new(None),
             events,
             log,
             _launched: launched,
@@ -211,12 +216,28 @@ impl AndroidDevice {
             .map(|p| p.t_ms)
             .max()
             .unwrap_or(0);
-        self.timed(
-            Op::Gesture,
-            map::gesture_request(&g, self.density, rest),
-            std::time::Duration::from_millis(length.into()),
-        )
-        .await?;
+        let mut request = map::gesture_request(&g, self.density, rest);
+        let aimed = self
+            .aim
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
+            .filter(|(_, at)| at.elapsed() < AIM_LIFE);
+        if let Some((windows, _)) = aimed {
+            request["aim"] = windows.into();
+        }
+        let reply = self
+            .timed(
+                Op::Gesture,
+                request,
+                std::time::Duration::from_millis(length.into()),
+            )
+            .await?;
+        if reply["aim_changed"].as_bool() == Some(true) {
+            return Err(Error::Refused {
+                detail: phonedriver_core::device::AIM_CHANGED.into(),
+            });
+        }
         Ok(())
     }
 
@@ -457,6 +478,11 @@ impl Device for AndroidDevice {
             Some(out.stdout_text())
         };
         self.zones.get(key, read, self.density).await
+    }
+
+    fn aim(&self, windows: Option<Vec<i32>>) {
+        *self.aim.lock().unwrap_or_else(|e| e.into_inner()) =
+            windows.map(|w| (w, std::time::Instant::now()));
     }
 
     async fn gesture(&self, g: Gesture) -> Result<()> {

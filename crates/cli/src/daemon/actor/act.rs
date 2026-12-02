@@ -348,11 +348,34 @@ impl Actor {
         Ok(result)
     }
 
+    /// `act_once`, run again once from the start when the device refused the first touch of it because a window had
+    /// appeared since the check (decision D517); a call that had sent a touch already ends there instead.
     pub(super) async fn act_now(
         &mut self,
         s: &mut Session,
         p: ActParams,
     ) -> Result<ActionResult, Error> {
+        let again = p.clone();
+        let aim_changed = |e: &Error| matches!(e, Error::Refused { detail } if detail == phonedriver_core::device::AIM_CHANGED);
+        match self.act_once(s, p).await {
+            Err(e) if aim_changed(&e) && self.aimed_sent == 1 => {
+                match self.act_once(s, again).await {
+                    Err(e) if aim_changed(&e) => {
+                        self.aimed_sent = self.aimed_sent.saturating_sub(1);
+                        Err(self.refusal(phonedriver_core::device::AIM_CHANGED.into()))
+                    }
+                    other => other,
+                }
+            }
+            Err(e) if aim_changed(&e) => {
+                self.aimed_sent = self.aimed_sent.saturating_sub(1);
+                Err(self.refusal(phonedriver_core::device::AIM_CHANGED.into()))
+            }
+            other => other,
+        }
+    }
+
+    async fn act_once(&mut self, s: &mut Session, p: ActParams) -> Result<ActionResult, Error> {
         self.aim_afresh();
         if let Action::Set { fields } = p.action.clone() {
             return Box::pin(self.set(s, p, fields)).await;

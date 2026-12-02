@@ -300,6 +300,10 @@ pub struct Recorded {
 /// D108).
 pub const HOST_SHELL: &str = "PHONEDRIVER_HOST_SHELL";
 
+/// What a device refuses with when it was told which windows a touch was aimed at (`Device::aim`) and a window outside
+/// them has appeared since: nothing was sent (decision D517).
+pub const AIM_CHANGED: &str = "a window appeared over the touch";
+
 /// Whether the daemon was started with `PHONEDRIVER_HOST_SHELL=1`.
 pub fn host_shell() -> bool {
     std::env::var_os(HOST_SHELL).is_some_and(|v| v == "1")
@@ -453,6 +457,10 @@ pub trait Device: Send + Sync {
         None
     }
     async fn gesture(&self, g: Gesture) -> Result<()>;
+    /// Tells the device which windows, by id, the next touch was checked against. A device that can list its own
+    /// windows just before it touches sends nothing and refuses with `AIM_CHANGED` when a window outside them (not the
+    /// keyboard, a bar or an overlay of the accessibility service) has appeared since. `None` forgets it.
+    fn aim(&self, _windows: Option<Vec<i32>>) {}
     /// A scroll: a drag after which the list rests where the finger held still before the lift. A device whose
     /// `gesture` already stops it there plays it as a gesture.
     async fn scroll(&self, g: Gesture) -> Result<()> {

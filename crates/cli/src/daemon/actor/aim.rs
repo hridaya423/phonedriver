@@ -43,6 +43,9 @@ impl Actor {
 
     /// Starts a call's aim: its first read names the app it is aimed at.
     pub(super) fn aim_afresh(&mut self) {
+        if let Ok(device) = self.device() {
+            device.aim(None);
+        }
         self.aimed = None;
         self.aimed_sent = 0;
         self.power_heard = false;
@@ -142,6 +145,13 @@ impl Actor {
             self.aim_read(&tree, heard);
         }
         let heard_at = std::mem::take(&mut self.window_heard_at);
+        let ids: Vec<i32> = self
+            .front_seen
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .map(|seen| seen.tree.windows.iter().map(|w| w.id).collect())
+            .unwrap_or_default();
         let guard = self.front_seen.lock().unwrap_or_else(|e| e.into_inner());
         let Some(seen) = guard.as_ref() else {
             return Ok(());
@@ -173,6 +183,7 @@ impl Actor {
             }
             None => {
                 self.aimed_sent += 1;
+                device.aim(Some(ids));
                 Ok(())
             }
         }
