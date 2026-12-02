@@ -7004,6 +7004,74 @@ Under load (4 busy loops on the guest, `nproc` 4, guest load 9 to 12 at the end 
 
 **Limits.** A video thread that stays stuck outside the encoder loop for 10 s still costs the newer connection its picture.
 
+## D562. A connection without a picture says so, and the launcher is the home screen (2026-12-02)
+
+**Question.** `AndroidDevice::connect` waited 2 s for the first video frame and reported success either way, so a reconnect whose video the agent had dropped looked fine until a screenshot (D561). And the app the system's Home goes to was named by its package: `com.google.android.apps.nexuslauncher is in front now`.
+
+**What draws nothing (API 37 emulator, 2026-12-02).** A lit screen of the phone's own gave its first frame within 2.1 s of the call to connect, a hidden display on a lit phone within 3.1 s. With the screen off, neither the phone's own screen nor a hidden display gave one in 20 s.
+
+**Choice.** A stream that closes before its first picture fails the connect: `connection error: the screen stream of <id> did not start: it closed before a picture came`. A lit screen of the phone's own whose stream stays quiet is waited for 10 s in all, then fails with `no picture came in 10 s with the screen on`. A screen that is off and a hidden display are taken after 2 s without one, since the connection is what wakes the screen or launches into the display; the first screenshot there says `waiting for the first picture of the screen stream, which has not started`, and with the screen off why. The agent's own video lines go to the daemon's log. The one caller outside tests is the daemon's `connect_on`.
+
+The home screen's package comes from the resolver of the HOME intent (`cmd package resolve-activity`), read once per connection beside the app list, and every reply that names an app by it says `the home screen`. The platform's chooser, which answers when several launchers are installed and none is the default, is no home. A launcher changed while connected keeps the old name until the next connection.
+
+**Limits.** A stream that stops after its first picture is the barrier's to find (D142), not this check's. A phone whose screen can be mirrored only after more than 10 s can no longer be connected at all, where before its element list and taps worked without screenshots.
+
+## D580. A phone found with its screen off answers (2026-12-02)
+
+**Question.** A daemon that connected while an Android phone's screen was off failed every call after about 33 s with `device … disconnected`: `snapshot`, and a `tap` that should have woken the screen. Found while D562 was probed; the same code is in v0.1.8.
+
+**Cause (measured, API 37 emulator).** On a UiAutomation connection made after the screen went off, each `getWindows()` waits 5,003 ms in system_server for a window and returns none. The agent asked 11 times for `state` and `power` (its retries for the empty list of a new connection) and up to 40 more in `tree`, so the reply outlasted the host's 30 s. A connection made while the screen was on keeps its two windows after the screen goes off and answers in 11 ms.
+
+**Choice.** While the screen is off, the agent does not ask for windows on a connection that has never been given one, so `state`, `power` and `tree` answer at once, and `tree` returns its first read without waiting out a hollow one (nor pulling down the notification shade to repair it, which a dark screen cannot need). A connection that has seen windows keeps asking: it answers in milliseconds. A snapshot with nothing to list on a dark screen says the screen is off, not to take a `screenshot`, and a screenshot there is refused in the same words.
+
+**Limits.** Right after the wake, on a loaded API 37 emulator, a screenshot failed with `disconnected` in 2 of 6 and 1 of 14 runs of the live test: the software encoder sent only repeats, each stamped 100 ms after the last and 300 to 700 ms apart, so the lag it was measured at grew from 900 to 3,121 ms and the picture's barrier (D142) was not reached in time. The next screenshot works; the test takes it again.
+
+**Evidence** is in `progress.md`.
+
+## D581. A start waits out the registration of the agent before it (2026-12-02)
+
+**Question.** Starting an agent just after another one failed at times, with nothing else on the device: `another UiAutomation client, such as `uiautomator` … is connected` (1 to 4 of the 13 tests of `agent_live` in a pass), and less often `the agent exited with code 1 before it was ready: java.lang.NullPointerException … AccessibilityServiceInfo.flags`.
+
+**Cause (measured, API 37 emulator).** The start command kills this daemon's previous agent (`pkill`) and runs the new one in the same shell, and Android takes a moment to hear of the death. Until then it refuses a second registration: in one logcat the new agent was refused (`UiAutomationService … already registered!`) at 13:11:37.526 and `UiAutomation service owner died` came at .545, 458 ms after the kill. Android hears of the death twice, once for the agent's connection and once for its service: a registration made between the two is accepted (`Registering UiTestAutomationService` at 14:00:28.813) and then dropped by the second (`UiAutomation service owner died` at .817), which leaves it without service info. In 60 restarts with the agent as it was, 13 were refused and 1 crashed so.
+
+**Choice.** The agent registers again every 100 ms for 3 s while the answer is `already registered` or the registration it was given has no service info, each time over a new connection, and then reports the conflict as before. Waiting in the start command for the old process to be gone would not do: the registration outlives the process.
+
+**Evidence.** 200 restarts with this agent: 200 came up with the registration in `dumpsys accessibility`, 15 of them after a dropped one. A red test holds the registration with `uiautomator events` for 1.5 s into a start.
+
+**Limits.** A client that really holds the registration is now reported about 3 s later. A drop that arrived after the new agent had read its service info would go unseen; none did in the 200.
+
+## D582. A jar that lost its bytes is pushed again (2026-12-02)
+
+**Question.** A device that stops hard soon after the first push of the agent can come back with the jar's name and none of its content, and every command then failed with `the agent exited with code 134 before it was ready:` (nothing after the colon), for good.
+
+**Cause (measured, API 33 emulator).** The host took the jar as deployed when its path existed. After the emulator was killed and started again, `/data/local/tmp/phonedriver-agent-<sha8>.jar` was 0 bytes; `app_process` aborts on it (`ClassNotFoundException: dev.phonedriver.agent.Main`, signal 6). 12 of 12 replays over four such boots failed at their first step.
+
+**Choice.** The jar is deployed when its path holds as many bytes as the jar, counted on the device (`wc -c`) in the shell that starts the agent and in `deploy`, so a short or empty file is pushed over. No extra round trip.
+
+**Limits.** A file of the right size with wrong bytes passes; none was seen, and hashing on the device would depend on a tool that old releases may lack. A `sync` after the push would narrow the window and not close it.
+
+## D583. Listing the apps holds nothing back (2026-12-02)
+
+**Question.** On an Android emulator a few minutes after a cold boot, a replay failed at its first step with `device … disconnected`, the snapshot that followed failed the same way, and the next replay passed.
+
+**Cause (measured, API 33 emulator).** The agent answered `apps` (every app with its label) in 26,276 ms while a `tree` took 3 to 5 ms, and it answered every request but gestures and shell commands on one thread in turn. The daemon lists the apps as it connects, so whatever came next waited behind the listing, and the host takes a request unanswered for 30 s for a dead link. The first replay after a cold boot failed so in 2 of 4.
+
+**Choice.** `apps` is answered beside the shell commands, off the thread of the other requests, and the host gives it 120 s in all.
+
+**Limits.** With this change, one of two cold boots that finished still failed its first step, after 122 s: the listing itself was longer than that, and whether it would have ended is not known; the snapshot taken after it answered. A launch by name still waits for the listing. A guest in that state also puts up `isn't responding` dialogs, which stop a replay at its next step with the dialog named; that is the guest's.
+
+## D584. A gesture Android took part of is not a lost connection (2026-12-02)
+
+**Question.** On Android 8 a `scroll down` with a crash dialog in front failed with `connection error: the agent could not run gesture: java.lang.IllegalStateException: the system rejected an input event` and `Run `phonedriver doctor``, though the connection was fine.
+
+**Cause (measured, API 26 emulator).** The swipe began outside the dialog, which closed it; Android logged `Asynchronous input event injection failed` for the moves that followed and answered false for the lift, the one event the agent waits on. 3 of 3 with the dialog up; found on the testbed's `form` tab, which crashed there (it called `setStateDescription`, API 30).
+
+**Choice.** That answer is now `Android did not take the whole gesture: the window under it closed or changed on the way, so part of it may have arrived. `snapshot` shows the screen now`. Not reported as done: part of the gesture was refused, and which part is not told.
+
+**Beside it.** The agent calls `setDisplayId` on events from API 29 only: before that the method does not exist and every touch and key wrote a stack trace to logcat. The testbed's `form` tab sets state descriptions from API 30 only.
+
+**Limits.** Android 8 only, as far as seen; on API 37 swipes over closing windows were not tried for this.
+
 
 ## D536. Test personas are fixed tables in the binary (2026-12-02)
 

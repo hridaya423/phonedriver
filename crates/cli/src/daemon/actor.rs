@@ -789,6 +789,9 @@ async fn next_signal(live: &mut Option<Live>) -> Signal {
 
 /// True when the screen the session now holds gives an agent nothing to act on: a hollow tree, and no text read
 /// from its pixels either (a game, a canvas, or a host with no text recognition).
+/// A snapshot of a screen that is off has no picture to fall back on (decision D580).
+const DARK_SCREEN: &str = "hint: the screen is off, so there is nothing to list; any action wakes it first, such as `press home`";
+
 fn nothing_to_act_on(s: &Session) -> bool {
     s.last.as_ref().is_some_and(|last| {
         let outside = last
@@ -1158,7 +1161,8 @@ impl Actor {
         let kept = self.apps.clone();
         let for_names = device.clone();
         tokio::spawn(async move {
-            if let Ok(apps) = for_names.apps().await {
+            let (apps, home) = tokio::join!(for_names.apps(), for_names.home_app());
+            if let Ok(apps) = apps {
                 let mut map = names.lock().unwrap_or_else(|e| e.into_inner());
                 for a in &apps {
                     map.insert(a.id.0.clone(), a.name.clone());
@@ -1166,6 +1170,10 @@ impl Actor {
                 kept.lock()
                     .unwrap_or_else(|e| e.into_inner())
                     .get_or_insert(apps);
+            }
+            if let Ok(Some(home)) = home {
+                let mut map = names.lock().unwrap_or_else(|e| e.into_inner());
+                map.insert(home.0, "the home screen".into());
             }
         });
         self.keep_the_profile_of(&*device);
@@ -1490,6 +1498,11 @@ impl Actor {
             Call::Snapshot(p) => {
                 let mut seen = self.snapshot(s, p).await?;
                 seen.empty = nothing_to_act_on(s);
+                if seen.empty && self.device()?.screen_state().await.is_ok_and(|s| !s.on) {
+                    seen.empty = false;
+                    seen.text.push('\n');
+                    seen.text.push_str(DARK_SCREEN);
+                }
                 to_value(seen)
             }
             Call::Screenshot(p) => to_value(self.screenshot(s, p).await?),

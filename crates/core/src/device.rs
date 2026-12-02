@@ -629,6 +629,10 @@ pub trait Device: Send + Sync {
     /// Brings `app` to the front. With `fresh` it opens on its first screen, whatever screens its task still holds.
     async fn launch(&self, app: &AppId, fresh: bool) -> Result<()>;
     async fn foreground(&self) -> Result<Option<AppId>>;
+    /// The app the system's Home goes to, so a reply can name it the home screen; `None` where the device does not say.
+    async fn home_app(&self) -> Result<Option<AppId>> {
+        Ok(None)
+    }
     /// `app`'s launcher shortcuts, read now; `None` where the platform gives no way to list another app's.
     async fn shortcuts(&self, _app: &AppId) -> Result<Option<Vec<Shortcut>>> {
         Ok(None)

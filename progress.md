@@ -8286,3 +8286,72 @@ Whole runs: win-pc 2904 passed, 0 failed, 104 ignored; Mac mini 2949 passed, 0 f
 - **Whole runs** on 1396054d: win-pc `--workspace` 17 binaries, 2881 passed, 0 failed, 104 ignored, clippy `-D warnings` clean; Mac mini `-p phonedriver -p phonedriver-core -p phonedriver-android -p phonedriver-video -p phonedriver-ios` 16 binaries, 2916 passed, 0 failed, 152 ignored; the iOS testbed builds.
 - **Limits**: the element tree gives an app's own button the class of one in Apple's colours, so a badly coloured one is counted too, and only the lowest ratio shows it. The testbed's own tab bar is counted as buttons. The web-view and system-bar rules are proven by the unit test only; no live screen with a system tab bar was run, and the runner's tree was not run.
 - layout fold D746 merged at 35ac65d6: farm-test layout3 green: win-pc 407/1451/187/17/438/7/30/33 passed 0 failed, clippy clean, SDK 4/58/59; mini 413/1474/337/6 passed 0 failed, clippy clean.
+
+
+## 2026-12-02: hunt-android, D562 and D580
+
+- **D562, red then green** (win-pc): on the old code `device::barrier_tests` (a closed stream with and without a header, a lit screen with a quiet stream, a late frame), `device::home_tests` and `aimed::the_app_the_device_reports_as_its_home_is_named_the_home_screen` failed (5); with the change `phonedriver-android --lib` 154 of 154.
+- **D562 live** (API 37 emulators on win-pc): a lit screen gives its first frame within 2.1 s of `connect`, a hidden display within 3.1 s; with the screen off neither gave one in 20 s. The HOME resolver's launcher is named in the header (`app com.google.android.apps.nexuslauncher (the home screen)`) and, with Home pressed during `scroll down --until` on the testbed, `another app took the screen (the home screen); nothing more was sent`, 2 of 2.
+- **D580, found while probing D562**: a fresh daemon on a phone with its screen off failed `snapshot` and `tap` after 33 to 35 s with `device … disconnected`; the live test failed the same way on the old agent. Instrumented agent: on a connection made after the screen went off each `getWindows()` took 5,003 ms and returned nothing, 11 for one `state`; a connection made before answered in 11 ms. v0.1.8 has the same loop.
+- **D580 live, the fixed build**, a fresh daemon on a dark screen, 2 of 2: `snapshot` rc 0 in 7.9 to 8.1 s ending `hint: the screen is off, so there is nothing to list; any action wakes it first, such as \`press home\``; `screenshot` refused in the same words; `tap Gmail` woke the screen and tapped (10.5 and 21 s; the 21 s run answered `no change seen, but the video was at least 4,510 ms behind` and no element list).
+- **D580 limit**: after the wake the live test's one screenshot failed with `DeviceGone` 2 of 6 and 1 of 14 runs; the instrumented agent showed only repeat frames after the wake with the measured lag growing 900 to 3,121 ms, so the barrier was not reached in the host's 3.4 s. Not changed (D142's wait); the test takes the picture again.
+- **Not mine, seen**: `two_lanes_of_one_phone_take_their_own_taps_at_the_same_time` fails on a loaded guest (load 8 to 14, emulator-5566): old build 1 of 9 passed, new build 1 of 9. With the screenshot retried, 4 of 4 passed and the reconnected lane's first picture came 9.6 to 17 s after the launch. A hidden lane connected while the phone's screen is off draws nothing and was not made to.
+
+## 2026-12-02: hunt-android, D581 (a start right after another)
+
+- Found by running the ignored `agent_live` file: 1 to 4 of 13 tests per pass failed with `AutomationConflict` and nothing else on the device (3 of 3 passes), and later with `the agent exited with code 1 … NullPointerException … AccessibilityServiceInfo.flags`.
+- Red: `agent_lifecycle_live::a_start_outlives_a_registration_that_ends_a_moment_later` failed 3 of 3 on the old agent (`AutomationConflict`). 60 raw restarts of the old agent jar: 13 refused, 1 NullPointerException. With the first retry (refusals only), 60 restarts: 0 refused, 2 NullPointerException.
+- Cause in logcat: `Registering UiTestAutomationService` then, 4 to 16 ms later, the dead agent's `UiAutomation service owner died`, which drops the new registration.
+- Green (API 37, emulator-5566, win-pc): 200 raw restarts of the fixed jar: 200 ready and registered, 0 refused, 0 crashed, 15 recovered from a dropped registration; `agent_lifecycle_live` 8 of 8, 4 passes.
+- `another_ui_automation_client_is_reported_as_a_conflict` then failed 3 of 3 in its module: its `uiautomator events` started 36 ms after the previous test's agent exited, was refused itself and died. The test now checks the holder is registered before it starts an agent.
+
+## 2026-12-02: hunt-android, D582 (an agent jar with no bytes)
+
+- Found on the API 33 lead (own AVD on win-pc's D:, cold boots after `taskkill` of the emulator): 12 of 12 replays failed at step 1 with `the agent exited with code 134 before it was ready:`; the jar at its path was 0 bytes.
+- Red: `agent_lifecycle_live::a_jar_that_lost_its_bytes_is_pushed_again` on that guest, same error. Green: 3 of 3; the lifecycle file 9 of 9, 2 passes; `replay taps.steps` 3 of 3 on the guest that held the empty jar; later cold boots that came up with a 0-byte jar pushed it again. `agent::tests::only_a_jar_with_all_its_bytes_passes_the_check` passes on Linux (WSL; `phonedriver-android --lib` 160 of 160).
+
+## 2026-12-02: hunt-android, D583 (listing the apps on a phone just started)
+
+- The tree agent's lead, `replay taps` failing once at step 1 on a minutes-old API 33 guest: with D582 in, the first replay after a cold boot failed at step 1 with `device … disconnected` in 2 of 4 boots with the guest held, and the replays after it passed. Instrumented agent: `op 2 apps took 26276 ms`, `tree` 3 to 5 ms.
+- Red: `device::app_list_tests::a_phone_still_starting_is_given_time_to_list_its_apps` (Linux) and `agent_live::listing_the_apps_does_not_hold_back_the_request_after_it` (API 33: `apps` answered first). Green: `phonedriver-android --lib` 160 of 160 on Linux; the live test 3 of 3.
+- End to end with the fix, 2 cold boots that finished: one passed step 1; one failed step 1 after 122 s (the listing was longer than its 120 s) and its snapshot answered. Two later boots to time the listing did not finish booting (guest load 18 at the second). Not pursued.
+- After step 1, those boots stop at step 2 on `Pixel Launcher isn't responding`, which the reply names: the guest.
+- The own AVD, its scheduled task and `system-images;android-33` are deleted.
+
+## 2026-12-02: hunt-android, D584 (a gesture Android took only part of)
+
+- The tree agent's lead, `scroll down` on the testbed `form` after typing on `text`, on an API 26 emulator: 2 of 2 `connection error: the agent could not run gesture: java.lang.IllegalStateException: the system rejected an input event`. The testbed had crashed on the `form` tab (`NoSuchMethodError setStateDescription`, API 30) and the swipe closed the crash dialog under itself: `Asynchronous input event injection failed`, then the lift was refused. With the dialog up, 3 of 3.
+- Red then green: `map::tests::a_gesture_android_took_only_part_of_is_said_in_words_and_not_as_a_lost_connection`; the map tests 14 of 14.
+- Live (API 26, emulator-5566, guest load 0.45): the two-screen steps 2 of 2 with no crash and `ok scrolled down` (the form fits the screen, screenshot looked at; the `list` tab moved to rows 12 and on); `am crash` then `scroll down` 3 of 3 `Android did not take the whole gesture: the window under it closed or changed on the way …`, exit 1; 0 `Cannot associate a display id` lines in logcat after the two runs.
+
+## 2026-12-02: hunt-android, the ignored Android emulator tests
+
+Every ignored test of `phonedriver-android` and `phonedriver` that needs an Android emulator, one file at a time on API 37 emulators on win-pc. `pixels` (2) needs macOS and was not run.
+
+| Test | Before | Cause | After |
+|---|---|---|---|
+| `agent_live` (several) | 1 to 4 of 13 a pass `AutomationConflict` or the agent dead with a `NullPointerException` | product (D581) | file 14 of 14 |
+| `agent_lifecycle_live::another_ui_automation_client_is_reported_as_a_conflict` | 3 of 3 failed once D581 was in | test: its holder started 36 ms after an agent exited and was refused itself | file 9 of 9 |
+| `testbed_live::every_tab_logs_its_selection` | `web` failed on a first boot | test: 3 s for the tab's event, the first WebView took 4.9 s | passed on a fresh boot |
+| `actions::typing_into_a_field_returns_a_value_line` | 4 of 4 failed | test: D87 leaves a verified replace's new value out | rewritten (append still prints it); file 35 of 35 |
+| `actions::open_a_deep_link_…`, `actions::opening_pages_…` | failed on an AVD whose Chrome was never opened | test: Chrome's first run and its notifications prompt were not answered | both passed from `pm clear com.android.chrome` (cleared again after) |
+| `settle::a_tap_that_does_nothing_…` | 5 of 5 `settle_ms` about 1,320 | test: older than D296's late wait | range 1,200 to 1,800; file 5 of 5, 3 times |
+| `settle::a_400_ms_animation_…`, `e2e::a_busy_screen_…` | `no element matches "Animate"`; the `taps` tab instead of `busy` | test helper: Android 17 starts an updated app that was in front, without its extras, after `pm install -r` | the testbed is stopped before the install: the shell steps left the asked tab 10 of 10 (0 of 10 clean before) |
+
+Passed unchanged: `adb_live` 1, `device_live` 9, `coverage` 9, `e2e` 10, `states` 9. `device_live::text_clipboard_…` (paste keys arrived, no text) and `…_hidden_display_…` (no `b1`) failed once each right after an install, the shape of the line above but not proven, and 9 of 9 on the rerun.
+
+Not counted, host CPU 68 to 91% and guest load 4 to 14 at the end: settle timings (3), `device_live` screenshot with `DeviceGone` and `two_lanes_…` with no first picture, `agent_live` `tap_gesture_…` with an empty log, `video_header_…`, `the_shade_kick_…`, `accessibility_tree_…` keeping a status bar window with no root, `e2e::a_busy_screen_…` over its 100 ms and 600 ms, `e2e::a_secure_screen_…`.
+
+The product's own `apps install` over the testbed in front, then `open` of a deep link at once: the link's tab, 5 of 5, and no second start in the app's log.
+
+## 2026-12-02: hunt-android, coverage pass on the merged tree
+
+Merged `v0.2.0` (dd294351); in `crates/android/src/device.rs` the connect keeps D562 and D580's wait for a first picture with the lane and user of D615, and `screenshot` keeps D656's ended stream as `DeviceGone` with the dark screen's words (D580). `phonedriver-android --lib` 194 of 194.
+
+On API 37 emulators: native and Flutter testbeds, an MCP stdio session, `open notaurl` (`no app on this device opens that link`), a notification with no title and no text (`com.android.shell · now`), a saved `apps install` step (listed and replayed), clipboard with unicode, `type --secret` on CLI and MCP (0 hits under the home), `snapshot --layout`, `network`, `location`, `listen`, `camera show` (refused on an emulator not booted by phonedriver, in those words), `page`. The React Native testbed APK in the tree's scratch needs Metro, so React Native was not covered.
+
+Seen, not fixed:
+- `apps install` over the app in front answers `ok installed` while Android 17 shows `Updating...` and then starts the app again; the `tap` right after failed on that screen 2 of 3.
+- `… · another app (unknown) is over the screen` after tapping `Clear all notifications`, on the `press home` after it, and once on a `launch --restart`, on guests at load 5 to 12; 0 of 23 on a rested guest, so the window behind it was not captured.
+- `secure content hidden` on a screen with no secure window: 1 of 30 replies at load 6.5 to 12 (the video frame black, the tree new).
+- On emulator-5554 SystemUI stopped answering and was restarted by Android mid-session (guest 52 % iowait); the calls in that window said `The device is locked`, and a first `launch` waited 11 s for a screen.
