@@ -6112,6 +6112,8 @@ A build whose app crashes during the replay fails it, as `dev` counts a crash: a
 
 **Limits.** A wake lock is what an agent can act on. CPU time is absent when the device counted none for the app. The checkin form is large (a few hundred KB) and takes about a second.
 
+**Android 13 and a charging phone (2026-12-02, amended).** Counted on the Honor X8 (Android 13) over USB. `drain` failed there on every call, 22 of 22, with `has no user id on this device`: `dumpsys package` prints `userId=10234` there, and `appId=` was all the parser read; both are read now. The phone's time on battery (`9,0,l,bt`, second figure) did not move in 48 s of charging, and the testbed had no `cpu` line and a `pwi` of 0 after six taps that kept its thread busy, so `drain` would have said `cpu 0.0 s, 0.00 mAh` of any app. A phone whose time on battery did not move across the window now gets its wake locks, which `dumpsys power` keeps either way, and the words `cpu and power are not counted while the phone charges`; `--json` gives `on_charge`. Not changed: `batterystats` is not reset and the charger is not faked off. Not counted: a figure in mAh from a phone off its charger, which needs a connection that is not the cable.
+
 ## D452. `storage` reads the app's own folder as the app's user and keeps the baseline in the daemon's memory (2026-12-02)
 
 **Question.** Which way does a shell user see an app's preferences, files and databases, and where does the baseline live so that nothing is copied off the device?
@@ -7616,3 +7618,22 @@ No reply should say `the tap before this was not delivered`, and `press backspac
 5. Blocks in the order before, after, before, after: 30 taps of each kind per build.
 6. After each block the new `tap` events of `device-log` are the 30 ids in the order sent. Report p50 and p95 for each build and kind. The log's times are the phone's clock: do not subtract them from the computer's.
 7. Order, on the after build: 50 `tap --no-settle` on `taps.b1` to `taps.b10`, the n-th (from 0) on B(7n mod 10 + 1): the log holds the 50 ids in order. Then 8 rounds on the `text` tab, round r: `tap` the plain field with `--no-settle`, `type "<r><r>7" --no-settle`, `press backspace --no-settle`, `swipe down` settled (a tap while the keyboard is still leaving focuses nothing, with or without the early reply). On the Simulator the log's touches alternate tap and swipe and the field ends holding `0011223344556677` (`e2e_ios::taps_keys_and_swipes_through_the_runner_land_in_order`).
+
+## D604. A phone is judged by the frames its app's own thread ran late in (2026-12-02)
+
+**Counted** on the Honor X8 (Android 13, 90 Hz) with the testbed's log as the witness, `slow_ui` of `dumpsys gfxinfo`:
+
+| action | n | slow frames | share of the frames |
+|---|---|---|---|
+| `tap Smooth`, 12 frames of motion | 100 | 0 to 11, median 1 | 20 % at most |
+| `tap Jank`, 50 ms of sleep in each of 25 frames | 20 | 15 to 21, median 19 | 24 to 32 % |
+| `scroll`, a list | 40 | 0 | 0 % |
+| a tap that changes tab | 30 | 0 or 1 | 4 % at most |
+
+The emulator's rule (D448) would have flagged none of the 20: the phone draws 51 to 67 frames around a tap, so the late ones are a third at most.
+
+**Choice.** A phone's action is notable at 13 late frames and 20 % of the frames drawn, or 20 MB of memory. With every Android device judged, `judged` and the words `not judged on this device yet` are gone. This replaces the last part of D448.
+
+**Memory on that phone.** The growing tap holds 24 MB more each time. The first two taps after a fresh start moved the resident set by 3 and 0 MB and the third by 48, the same in two runs and in `/proc/<pid>/status` read beside it: the figures are the phone's, and the collector gave back as much as the first block took.
+
+**Limits.** One phone, one refresh rate. The margin is two frames on each side. The settle cut the janky animation short (760 to 1,061 ms of 1,250). A hitch of fewer than 13 frames is not named. An iPhone has no frame statistics here.

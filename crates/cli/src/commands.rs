@@ -1291,8 +1291,8 @@ pub(crate) enum Verb {
         #[arg(long)]
         fuzz: bool,
     },
-    /// Say what an app costs the battery: the wake locks it holds, its CPU time and, on a phone, the device's power
-    /// estimate (Android). `--begin` keeps the counters now and `drain` prints the cost since; with no baseline it
+    /// Say what an app costs the battery: the wake locks it holds, its CPU time and, on a phone that is not charging,
+    /// the device's power estimate (Android). `--begin` keeps the counters now and `drain` prints the cost since; with no baseline it
     /// sends the app home for `--idle` seconds (60 by default) and prints what it cost there.
     Drain {
         /// The app, by name or id; the one in front by default.
@@ -6813,13 +6813,10 @@ fn perf_lines(result: &Value) -> Vec<String> {
     let Some(line) = perf["line"].as_str().filter(|l| !l.is_empty()) else {
         return Vec::new();
     };
-    match perf["notable"].as_bool() {
-        Some(true) => vec![format!("perf {line}")],
-        Some(false) => Vec::new(),
-        None => vec![format!(
-            "perf {line} ({})",
-            phonedriver_core::perf::NOT_JUDGED
-        )],
+    if perf["notable"] == true {
+        vec![format!("perf {line}")]
+    } else {
+        Vec::new()
     }
 }
 
@@ -6952,17 +6949,10 @@ pub(crate) fn show_perf(result: &Value) -> String {
             "perf no action measured yet{unread}: run them with `--expect perf`, or set `phonedriver expect perf` for the session"
         );
     }
-    let mut head = if result["judged"] == false {
-        format!(
-            "perf {measured} actions measured ({})",
-            phonedriver_core::perf::NOT_JUDGED
-        )
-    } else {
-        format!(
-            "perf {measured} actions measured, {} notable",
-            notable.len()
-        )
-    };
+    let mut head = format!(
+        "perf {measured} actions measured, {} notable",
+        notable.len()
+    );
     if unread > 0 {
         head.push_str(&format!(", {unread} could not be read"));
     }
@@ -8329,12 +8319,6 @@ mod tests {
         );
         v["perf"] = json!({"notable": false, "line": "12 frames, 0 janky, worst 17 ms"});
         assert!(!show_action(&v, false).unwrap().contains("perf "));
-        v["perf"] = json!({"notable": null, "line": "12 frames, 0 janky, worst 17 ms"});
-        assert!(
-            show_action(&v, false)
-                .unwrap()
-                .contains("\nperf 12 frames, 0 janky, worst 17 ms (not judged on this device yet)")
-        );
     }
 
     #[test]
