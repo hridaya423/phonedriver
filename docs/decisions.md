@@ -7409,6 +7409,36 @@ Under load (4 busy loops on the guest, `nproc` 4, guest load 9 to 12 at the end 
 
 **Limits.** Not proven on a physical iPhone.
 
+## D667. A trace line names its device, and `heatmap` keeps each device's taps on its own screen (2026-12-02, amends D541)
+
+**Why.** One session can drive two devices. `heatmap` took the newest screenshot in the trace as the screen under every tap after it: on an iPhone 17 Pro and an iPhone SE Simulator driven in one session, the Pro's two taps were drawn over the SE's picture, one between `B9` and `B13` and one on the tab bar. Two screens that look alike at two sizes also became one panel, and one dead tap on each of three devices within two seconds, as a `matrix --on` run makes, read as a rage-tap.
+
+**Choice.** The daemon writes `device` on the trace line of each call it sent to a device, named in the call or not. `heatmap` keeps a screenshot per device, makes one panel only of pictures of one size, keeps taps without a picture per device, and counts a rage-tap only among one run's taps on one device. A trace from before has no `device` and is read as one device.
+
+**Proof.** `--test all trace::a_line_of_a_call_on_a_device_names_the_device_it_went_to` and three tests in `heatmap::tests`, red then green. On `pd-v3-demo` and an iPhone SE Simulator, the same session before and after: before, `3 taps on 1 screen`; after, two panels with `B5` and `B22` on the Pro and `B2` on the SE (both maps looked at).
+
+**Limits.** Two Simulators; an emulator beside a Simulator was not run (they are on different machines here). Two identical devices showing the same screen share a panel, as two runs on one device do.
+
+## D668. `heatmap` counts the taps of a `batch`, and not the drags a tap makes to find its text (2026-12-02, amends D541)
+
+**Observed** (iPhone 17 Pro Simulator, iOS 26.5). `batch "tap B1" "tap B2" "tap B3"` left three touches in the trace and `heatmap` answered `no tap in those traces`: it read only `act` lines, so every tap of a `batch`, a `then` or a saved launch's batch was missing. A `tap "Developer"` that scrolled Settings down to find its row was `2 taps`, the first a spot at the bottom edge where the drag began.
+
+**Choice.** The daemon marks each touch of a `batch` with the step that made it and whether that step changed anything; `heatmap` draws the touches of its `tap` steps that ran, each dead or not by its own step. A touch that lifted elsewhere than it went down is not drawn. A tap its call dragged the screen for landed where no earlier picture shows: it and the device's taps after it lie on the grey sheet until the next `screenshot` (on `pd-v3-demo` the "Developer" tap was drawn over the unscrolled top of Settings).
+
+**Proof.** `heatmap::tests::the_drags_a_tap_made_to_find_its_text_are_not_drawn`, `the_taps_of_a_batch_are_drawn_each_with_what_its_own_step_did`, `a_tap_that_scrolled_to_its_text_and_the_ones_after_it_lie_over_no_earlier_picture` and `--test all trace::heatmap_draws_the_taps_a_batch_made`, red then green, and on `pd-v3-demo` both cases above.
+
+**Limits.** A trace from before has no step on a batch's touches, so its batch taps stay undrawn. A tap made by a `set` step, by `type --into` or by a standing order is drawn only where it was before: as part of a `tap`. Batch taps have no label in the report, only the place. Any other change of screen after a `screenshot` (a tap that opens a page, a `scroll`) is not seen: a tap is drawn over the newest picture before it, so take one on each screen.
+
+## D690. A starting daemon asks an old runner `landed`, not only `hello`, before it puts XCTest's log back (2026-12-02, amends D634)
+
+**Why.** D634 took the old runner's answer to `hello` to say the dead daemon's work was over. Since D671 the runner answers `hello` while an input runs: on `pd-v3-demo` with `PHONEDRIVER_SIM_HID=0`, a daemon killed 3 s into a 9 s press and started again put the log back 5.7 s before the finger lifted.
+
+**Choice.** After the `hello`, the daemon sends `landed`, which the runner queues behind its inputs, and waits up to 30 s for any reply. With none, the log stays off and the mark stays.
+
+**Proof.** `phonedriver-ios` `runner::tests::a_runner_left_behind_is_done_only_once_it_answers_behind_its_inputs`, red then green. Live: the same press, the log put back after the lift.
+
+**Limits.** A read still running in the old runner is not waited for: since D671 reads run at once. It is done within about a second, which the kill and the new daemon's start take up in part. A daemon started while the old runner holds a long input answers its first call only once that input ends.
+
 ## D605. An iOS Simulator crash's signal is read from the Simulator's log in the reply (2026-12-02)
 
 **Observed.** macOS wrote a Simulator app's crash report 12 to 26 s after the crash, and none once it held its limit for the app. SpringBoard's log held `Process exited: ... domain:signal(2) code:SIGTRAP(5)` on the first query, 1.0 to 1.7 s after the signal, for SIGTRAP, SIGSEGV, SIGABRT and SIGKILL (iOS 26.5 Simulator). `simctl terminate` and a relaunch over a running app log `domain:frontboard(10) code:force-quit`, and a backgrounded app that lives logs no exit.

@@ -107,6 +107,10 @@ Three unit tests in `daemon/secrets.rs` cover what the property's fixed secrets 
 
 2026-12-02, D631 to D633: `why`'s reply gains `named`, the device's given name and what a report calls it, before the same mask at the end of `Daemon::why`; the other daemon change reads crash logs after an `open`. D633 turns XCTest's log off on a Simulator, outside the daemon: the live check is a search of the Simulator's log and files, not the property. `secret_property::` passed in the whole run on both machines; no break was run. The sync commit is not moved.
 
+2026-12-02, D667: a trace line gains `device`, the id the call was sent to, which the daemon resolves and no caller's text reaches. `trace::` and `secret_property::` passed on win-pc; no break was run. The sync commit is not moved.
+
+2026-12-02, D668: the batch loop (`actor/wait.rs`) marks each touch a step made with the step's number and whether it changed anything, in the settle list that the trace keeps; a number and a flag, no caller's text. `trace::` and `secret_property::` passed on win-pc; no break was run. The sync commit is not moved.
+
 2026-12-02, D658 and D659: over MCP `assert pixels` is run by the MCP server, which writes a baseline screenshot and its `.json` into its own folder with `assertion::keep`, as the command line does, and reads the `.json` back into the call. Both are outside the daemon and no covered file changed; a screenshot's pixels are listed under Not covered. `secret_property::` passed in the whole run on win-pc. No break was run. The sync commit is not moved.
 
 When you finish a change, run:
