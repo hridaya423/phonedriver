@@ -61,7 +61,8 @@ const FOREGROUND: &str =
 /// Two interruptions close together share one record of what the device was, written by the first and taken by
 /// whichever restore runs first, so a restore never writes back what an earlier interruption had set. Each restore
 /// runs twice, at once after the interruption and again from a detached job, so a killed phonedriver still leaves the
-/// device as it was.
+/// device as it was. A device in airplane mode is left alone: `svc wifi disable` there would keep Wi-Fi off after
+/// airplane mode ends (decision D492).
 const ROTATION: &str = "/data/local/tmp/pd-chaos-rotation";
 const NETWORK: &str = "/data/local/tmp/pd-chaos-network";
 const ROTATION_BACK: &str = "F=/data/local/tmp/pd-chaos-rotation; [ -f $F ] || exit 0; A=$(cat $F); settings put system user_rotation 0; if [ x$A = xnull ]; then settings delete system accelerometer_rotation; else settings put system accelerometer_rotation $A; fi; rm -f $F";
@@ -80,7 +81,7 @@ fn command(kind: &str) -> String {
             "cmd notification post -t Chaos chaos 'A notification arrived'".to_string()
         }
         _ => format!(
-            "B='{NETWORK_BACK}'; [ -f {NETWORK} ] || echo $(settings get global wifi_on) $(settings get global mobile_data) > {NETWORK}; nohup sh -c \"sleep 6; $B\" >/dev/null 2>&1 & svc wifi disable; svc data disable; sleep 3; eval \"$B\"; true"
+            "[ x$(settings get global airplane_mode_on) = x1 ] && exit 0; B='{NETWORK_BACK}'; [ -f {NETWORK} ] || echo $(settings get global wifi_on) $(settings get global mobile_data) > {NETWORK}; nohup sh -c \"sleep 6; $B\" >/dev/null 2>&1 & svc wifi disable; svc data disable; sleep 3; eval \"$B\"; true"
         ),
     }
 }
@@ -165,6 +166,16 @@ mod tests {
         assert!(spends_or_deletes("tap \"Place order\""));
         assert!(spends_or_deletes("tap \"Delete account\""));
         assert!(!spends_or_deletes("tap \"Next\""));
+    }
+
+    #[test]
+    fn a_device_in_airplane_mode_is_not_touched_by_the_network_interruption() {
+        let offline = "[ x$(settings get global airplane_mode_on) = x1 ] && exit 0; ";
+        assert!(
+            command("network").starts_with(offline),
+            "{}",
+            command("network")
+        );
     }
 
     #[test]

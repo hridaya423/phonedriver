@@ -2026,6 +2026,58 @@ impl Device for IosDevice {
         Ok(vec![AppId(id)])
     }
 
+    async fn listen(
+        &self,
+        _op: phonedriver_core::audio::Listen,
+    ) -> Result<Option<phonedriver_core::audio::Heard>> {
+        Err(Error::Unsupported {
+            op: Op::Sensor,
+            reason: if matches!(self.host, Host::Simulator) {
+                "a Simulator plays through this Mac's speakers, so there is no device output to record: use an Android emulator"
+            } else {
+                "an iPhone or iPad does not let a program on the computer record what it plays: use an Android emulator"
+            },
+        })
+    }
+
+    async fn sensor(&self, op: phonedriver_core::sensor::SensorOp) -> Result<()> {
+        use phonedriver_core::sensor::SensorOp;
+        if matches!(op, SensorOp::Posture(_)) {
+            return Err(Error::Unsupported {
+                op: Op::Sensor,
+                reason: "an iPhone has no hinge to fold, and the Simulator has no foldable: posture is for a foldable Android emulator",
+            });
+        }
+        if matches!(op, SensorOp::Network(_) | SensorOp::NetworkClear) {
+            return Err(Error::Unsupported {
+                op: Op::Sensor,
+                reason: if matches!(self.host, Host::Simulator) {
+                    "a Simulator uses this Mac's network and phonedriver cannot slow or cut it for one Simulator: use the Network Link Conditioner on the Mac, or an Android emulator"
+                } else {
+                    "an iPhone or iPad's network is shaped through Xcode's Network Link Conditioner, which phonedriver does not drive: not built for a device. Use an Android emulator"
+                },
+            });
+        }
+        if !matches!(self.host, Host::Simulator) {
+            return Err(Error::Unsupported {
+                op: Op::Sensor,
+                reason: "an iPhone or iPad's place is set through Xcode's own tools, which phonedriver does not drive: not built for a device yet. Use a Simulator or an Android device",
+            });
+        }
+        match op {
+            SensorOp::Location(fix) => {
+                let at = format!("{},{}", fix.lat, fix.lon);
+                simctl(&["location", &self.udid, "set", &at])
+                    .await
+                    .map(drop)
+            }
+            SensorOp::LocationClear => simctl(&["location", &self.udid, "clear"]).await.map(drop),
+            SensorOp::Network(_) | SensorOp::NetworkClear | SensorOp::Posture(_) => {
+                unreachable!("refused above")
+            }
+        }
+    }
+
     async fn shell(&self, req: &ShellRequest) -> Result<ShellReply> {
         if !matches!(self.host, Host::Simulator) {
             return Err(Error::Unsupported {

@@ -235,7 +235,11 @@ pub enum Call {
     Shell(ShellParams),
     Setting(SettingParams),
     Logs(LogsParams),
-    Network,
+    Network(crate::wire::NetworkParams),
+    Posture(crate::wire::PostureParams),
+    Listen(crate::wire::ListenParams),
+    Camera(crate::wire::CameraParams),
+    Location(crate::wire::LocationParams),
     Perf,
     Storage(crate::wire::StorageParams),
     Drain(crate::wire::DrainParams),
@@ -695,6 +699,7 @@ mod person;
 pub mod pick;
 mod press;
 mod report;
+mod sensor;
 pub mod set;
 mod sight;
 mod teach;
@@ -1516,7 +1521,11 @@ impl Actor {
                 json!({"build": build, "app": app.id, "name": app.name})
             }
             Call::Logs(p) => self.logs(s, p).await?,
-            Call::Network => to_value(self.device()?.network().await?),
+            Call::Network(p) => self.network_call(s, p).await?,
+            Call::Posture(p) => self.posture(s, p).await?,
+            Call::Listen(p) => self.listen(p).await?,
+            Call::Camera(p) => self.camera(s, p).await?,
+            Call::Location(p) => self.location(s, p).await?,
             Call::Perf => self.perf_summary(s).await?,
             Call::Storage(p) => self.storage(s, p).await?,
             Call::Drain(p) => self.drain(s, p).await?,
@@ -1581,6 +1590,10 @@ fn acts(call: &Call) -> bool {
             | Call::Page(_)
             | Call::Files(_)
             | Call::Checkpoint(_)
+            | Call::Camera(_)
+            | Call::Location(_)
+            | Call::Posture(_)
+            | Call::Listen(_)
     )
 }
 
