@@ -451,7 +451,23 @@ impl Actor {
             .map_err(|e| Error::Transport {
                 detail: format!("the screenshot was not a picture: {e}"),
             })?;
-        Ok((bytes, shot.status_bar.unwrap_or(0) as usize))
+        let bar = match shot.status_bar {
+            Some(bar) => bar as usize,
+            None => self.bar_now(shot.height).await,
+        };
+        Ok((bytes, bar))
+    }
+
+    /// Where the status bar ends in a picture `height` pixels high, from the screen as it is now: a replay's
+    /// assertions have shown the agent nothing, and a Simulator learns where its bar ends after its first read.
+    async fn bar_now(&self, height: u32) -> usize {
+        let Ok(device) = self.device() else { return 0 };
+        let bar = device.tree().await.ok().and_then(|t| t.status_bar);
+        let screen = self.live.as_ref().map(|l| l.screen().h);
+        match bar.zip(screen) {
+            Some((bar, h)) if h > 0.0 => (bar * height as f32 / h).ceil() as usize,
+            _ => 0,
+        }
     }
 
     async fn settled_shot(&mut self, s: &mut Session) -> Result<(Vec<u8>, usize), Error> {

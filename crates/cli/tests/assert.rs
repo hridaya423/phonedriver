@@ -19,6 +19,14 @@ fn screen(nodes: &[&str]) -> RawTree {
     RawTree::from_android_json(&json, Scale { density: 1.0 }).unwrap()
 }
 
+fn with_bar(bar: u32) -> RawTree {
+    let json = format!(
+        r#"{{"windows":[{{"id":1,"type":"application","package":"com.example","bounds":[0,0,360,800]}}],"bar":{bar},"nodes":[
+        {{"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"}}]}}"#
+    );
+    RawTree::from_android_json(&json, Scale { density: 1.0 }).unwrap()
+}
+
 fn cart() -> RawTree {
     screen(&[
         r#"{"p":0,"w":1,"cls":"android.widget.TextView","text":"Cart","b":[0,20,360,60],"f":"vVe"}"#,
@@ -461,6 +469,26 @@ async fn a_baseline_taken_on_another_screen_says_so_and_a_moving_part_is_left_ou
         spin
     );
     got.expect("a part that moves between the pictures is left out");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_clock_in_the_status_bar_is_left_out_though_no_reply_showed_where_the_bar_ends() {
+    let base = picture(None);
+    let clock = png(360, 800, |x, y| {
+        if (20..80).contains(&x) && (10..40).contains(&y) {
+            255
+        } else {
+            20
+        }
+    });
+    let r = rig(with_bar(48), Some(clock));
+    let ok = r
+        .ok(json!({"that": "pixels", "baseline": "home.png", "baseline_png": base64(&base)}))
+        .await;
+    assert!(
+        ok["summary"].as_str().unwrap().contains("(0.0% differs"),
+        "{ok}"
+    );
 }
 
 #[tokio::test(start_paused = true)]
