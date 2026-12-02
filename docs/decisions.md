@@ -5838,3 +5838,13 @@ If the screen after the tap shows the control in the other state, the reply poll
 
 **Limits.** A tab bar that reports no selection, or a switch that reports no state, is not judged. A switch that opens a confirmation first is not judged either (a dialog is up). The check needs the control to keep its ref across the tap: a tap that moves to another screen with no such control says nothing. Cost: none when the tap works (the screen the reply read anyway); up to 1 s when the control did not change, and then the reply says so.
 
+## D521. `start --yes` does not change how a phone is reached (2026-12-02)
+
+**Found.** On the test iPhone `start --device ios:… --yes` answered yes to `Keep iPhone on Wi-Fi, so the cable can come off?` (D47, marked safe for `--yes` in D233) and ran `ios wifi on`: the phone then answered over Wi-Fi, a change to how the owner's phone is reached that nobody asked for. The run only wanted the checks and the agent configurations. `ios wifi off` undid it.
+
+**Choice.** No question `start` asks is answered by `--yes` any more: the Wi-Fi offer for an iPhone was the only one marked safe (the adb install and the Android pairing never were). Under `--yes` the iPhone offer is not asked, even at a terminal, and `start` prints the same `·` line as without one: `on the cable; `phonedriver ios wifi on` keeps it on Wi-Fi once the person agrees`. Nothing is recorded as an answer, so a later `start` at a terminal asks. Of the other commands, `init` and `doctor` ask nothing under a flag (`doctor` asks only at a terminal, and the adb install needs `--install-adb`).
+
+**Evidence.** `start::yes_never_turns_an_iphones_wi_fi_on_and_names_the_command_that_does` with and without a terminal: failed before (the run printed `yes (--yes)` and called `ios wifi on`), passes now with no Wi-Fi call and the line. The 10 other `start` tests are unchanged and pass.
+
+**Limits.** `--yes` now answers nothing in `start`, so it is a flag that only stops the questions being asked. It stays for scripts that pass it.
+
