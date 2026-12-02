@@ -344,11 +344,41 @@ final class Accessibility {
     // top or bottom edge. Walking them cost about 37 of 192 nodes on Settings (spike A1) and agents never act on them.
     // Another app's overlay window is reported as TYPE_SYSTEM too, so only the system UI's window of that shape is a
     // bar; the host's app scope relies on seeing every other one.
+    private static boolean edgeBarShape(AccessibilityWindowInfo w, Rect b) {
+        return w.getType() == AccessibilityWindowInfo.TYPE_SYSTEM
+                && b.width() == Lane.here().screenW
+                && b.height() * 10 <= Math.max(Lane.here().screenW, Lane.here().screenH)
+                && (b.top == 0 || b.bottom == Lane.here().screenH);
+    }
+
+    /**
+     * True when a window the daemon did not check a touch against has appeared since (decision D517): any window
+     * outside `approved` (window ids) except the keyboard, the accessibility service's overlays and an edge bar. Reads
+     * only the window list, which is in this process, so it costs no round trip.
+     */
+    static boolean windowOutside(JSONArray approved) {
+        java.util.Set<Integer> ok = new java.util.HashSet<>();
+        for (int i = 0; i < approved.length(); i++) {
+            ok.add(approved.optInt(i));
+        }
+        for (AccessibilityWindowInfo w : displayWindows()) {
+            int type = w.getType();
+            if (type == AccessibilityWindowInfo.TYPE_INPUT_METHOD
+                    || type == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY
+                    || ok.contains(w.getId())) {
+                continue;
+            }
+            Rect b = new Rect();
+            w.getBoundsInScreen(b);
+            if (!edgeBarShape(w, b)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private static boolean isEdgeBar(AccessibilityWindowInfo w, Rect b) {
-        if (w.getType() != AccessibilityWindowInfo.TYPE_SYSTEM
-                || b.width() != Lane.here().screenW
-                || b.height() * 10 > Math.max(Lane.here().screenW, Lane.here().screenH)
-                || (b.top != 0 && b.bottom != Lane.here().screenH)) {
+        if (!edgeBarShape(w, b)) {
             return false;
         }
         AccessibilityNodeInfo top = Build.VERSION.SDK_INT >= 33 ? w.getRoot(0) : w.getRoot();

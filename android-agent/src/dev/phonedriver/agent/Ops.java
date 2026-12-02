@@ -24,6 +24,9 @@ final class Ops {
             case "tree":
                 return Accessibility.tree();
             case "gesture":
+                if (q.has("aim") && Accessibility.windowOutside(q.getJSONArray("aim"))) {
+                    return r.put("aim_changed", true);
+                }
                 Input.gesture(q.getJSONArray("pointers"));
                 return r;
             case "key": {

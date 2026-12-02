@@ -44,6 +44,9 @@ impl Actor {
 
     /// Starts a call's aim: its first read names the app it is aimed at.
     pub(super) fn aim_afresh(&mut self) {
+        if let Ok(device) = self.device() {
+            device.aim(None);
+        }
         if !self.hold_aim {
             self.aimed = None;
             self.aimed_sent = 0;
@@ -154,7 +157,7 @@ impl Actor {
             self.aim_read(&tree, heard);
         }
         let heard_at = std::mem::take(&mut self.window_heard_at);
-        let (refused, note, other_app) = {
+        let (refused, note, other_app, ids) = {
             let guard = self.front_seen.lock().unwrap_or_else(|e| e.into_inner());
             let Some(seen) = guard.as_ref() else {
                 return Ok(());
@@ -177,7 +180,8 @@ impl Actor {
                 other_app.then(|| (false, front.package.clone()))
             };
             let note = self.touch_note(heard_at, seen, stale, &front, path, refused.is_none());
-            (refused, note, other_app)
+            let ids: Vec<i32> = seen.tree.windows.iter().map(|w| w.id).collect();
+            (refused, note, other_app, ids)
         };
         self.settles.push(note);
         match refused {
@@ -198,6 +202,7 @@ impl Actor {
             }
             None => {
                 self.aimed_sent += 1;
+                device.aim(Some(ids));
                 Ok(())
             }
         }
