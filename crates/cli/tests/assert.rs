@@ -403,7 +403,7 @@ async fn a_picture_within_the_tolerance_of_its_baseline_passes_and_a_changed_reg
         ok["summary"]
             .as_str()
             .unwrap()
-            .starts_with("asserted the screen matches home.png"),
+            .starts_with("asserted the screen matches home.png (0.0% differs"),
         "{ok}"
     );
 
@@ -477,10 +477,7 @@ async fn with_no_baseline_the_assertion_says_how_to_keep_one_and_update_returns_
     let kept = r
         .ok(json!({"that": "pixels", "baseline": "home.png", "update": true}))
         .await;
-    assert_eq!(
-        kept["data_b64"].as_str().map(str::len).unwrap_or(0) > 0,
-        true
-    );
+    assert!(kept["data_b64"].as_str().map(str::len).unwrap_or(0) > 0);
     assert!(
         kept["summary"]
             .as_str()

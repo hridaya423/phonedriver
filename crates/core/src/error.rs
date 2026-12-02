@@ -786,7 +786,7 @@ impl Error {
             }
             Error::NotAsExpected { .. } => "The check did not hold, so no step after it ran.".into(),
             Error::HandedBack { .. } => "Use the screen below: it is the phone as the person left it.".into(),
-            Error::AssertFailed { .. } => "The assertion did not hold, so no step after it ran. Nothing was touched.".into(),
+            Error::AssertFailed { .. } => "Run `phonedriver snapshot` to see what the screen shows now; the assertion did not hold, nothing was touched and no step after it ran.".into(),
             Error::UserStopped { .. } => "Stop and tell your user; once they say go on, run `phonedriver resume`. Nothing was sent after the stop.".into(),
             Error::NotSet { .. } => "Check the screen below: the fields before this one stay set and the ones after it were not tried. Run `set` again for the rest; a field already as asked is left alone.".into(),
             Error::NotPicked { .. } => "Set it by hand on the screen below, or cancel it: the picker is still open and nothing was confirmed.".into(),

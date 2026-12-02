@@ -552,7 +552,7 @@ impl Actor {
             .filter(|r| !moving.iter().any(|m| m.clip(*r).is_some()))
             .collect();
         let region_area = (w.min(before.width) * h.min(before.height)).max(1) as f32;
-        let percent = found.iter().map(|r| r.w * r.h).sum::<f32>() / region_area * 100.0;
+        let percent = found.iter().fold(0.0, |sum, r| sum + r.w * r.h) / region_area * 100.0;
         let allowed = tolerance.unwrap_or(0.0);
         if found.is_empty() || percent <= allowed {
             return Ok(Held::Yes(format!(
