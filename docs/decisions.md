@@ -7373,3 +7373,15 @@ Under load (4 busy loops on the guest, `nproc` 4, guest load 9 to 12 at the end 
 
 **Limits.** A baseline kept without its `.json` (copied alone) is compared by size only. A saved run whose `.json` names another major system now fails with that reason where it used to compare the pictures.
 
+## D695. A device that answers nothing is waited for five seconds (2026-12-02)
+
+**Found.** In two win-pc whole runs `dx::within_is_one_name_and_in_still_works` sat for 24 and 38 minutes in `scroll down --in @e1 --device nope`, its daemon holding two connections to the shared adb server, while one emulator's connection was dropping. No read a listing makes had a time limit. Reproduced against a fake adb server: an emulator that accepts a shell command and never answers it holds `devices`, a command without `--device` when two devices are attached, and one naming no known device. Live, with an emulator paused by its console (`emu avd pause`): a plain `adb shell` gave nothing in 8 s and the old build's command was still waiting at 45 s.
+
+**Choice.** In `daemon/android.rs` the reads a listing makes are bounded: 5 s for each device's serial, system and AVD name and for the device list's serial read, the serial and system reads of all devices at once; 15 s for the adb server's list, `adb start-server` included. A device that answers nothing is listed without its system and a listing does not ask it again for 30 s; a read that errors is asked again after 2 s as before. The dx test only checks how a flag is spelled, so it no longer uses the machine's adb: it points at the dead adb and usbmux addresses the other dx tests use, and each of its two commands has 60 s.
+
+**Rejected.** A time limit on every request in the adb client: a log, a recording and an install run for as long as they need. A limit in the CLI: the daemon would still hold the request.
+
+**Evidence.** Red then green: `adb_source::a_device_that_answers_no_shell_is_listed_without_its_system_and_not_waited_for_again_at_once`, `adb_source::an_adb_server_that_never_lists_is_an_error_and_not_a_wait` and `adb_source::a_command_naming_no_such_device_ends_while_another_device_answers_nothing` (the real CLI, still waiting at 40 s before). Live numbers in `progress.md`.
+
+**Limits.** With a device wedged, a command that lists devices still waits for it: 14.4 to 14.6 s for an unknown name with the emulator paused, against 2.4 to 2.6 s with it answering. The AVD name read behind "which devices are off" is not kept, so each unknown name pays it again. Only the Android listing is bounded: connecting to a wedged device and the iOS sources are unchanged. The device that held the two whole runs was not captured, so that it was a wedged emulator is inferred.
+

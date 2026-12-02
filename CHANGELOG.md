@@ -4,6 +4,7 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 ## Unreleased
 
+- **One half-gone Android device no longer holds every command** (D695): an emulator that accepted a shell command and never answered it kept `devices`, a command without `--device` or with an unknown one waiting without end. Each device is now waited for 5 s and the adb server 15 s.
 - **The TypeScript and Python SDKs' `assert` methods work** (D658): all eight threw `NotBuilt`. One that does not hold throws `AssertFailed` with `kind`, `expected`, `actual` and `waited_ms`. Over MCP `assert value` takes its target as `check` does, and `assert pixels` is accepted as the only step of a `batch`.
 - **`assert pixels` says a baseline was taken in another theme or system** (D659): `FILE.json` was written and never read, so only another size was named and the rest read as changed regions.
 - **XCTest's log comes back after a daemon that was killed** (D634): the next daemon's start and `daemon stop` put it back, also on a Simulator since shut down, and `doctor` says when it is off and why.
