@@ -237,8 +237,9 @@ pub async fn run(
     let (mut lo, mut hi) = (0usize, names.len() - 1);
     if !try_build(client, act, with, &o, &names, lo, &mut probes).await? {
         return Err(local(format!(
-            "the first build ({}) already fails the run, so there is no build to find: give an older build that passes it\n{}",
+            "the first build ({}) already fails the run, so there is no build to find: give an older build that passes it\n{}\n{}",
             names[lo],
+            probes[0]["error"].as_str().unwrap_or_default(),
             summary(&probes)
         )));
     }
@@ -274,12 +275,11 @@ pub async fn run(
         .to_string());
     }
     Ok(format!(
-        "first failing build: {} (build {} of {}); the one before it, {}, passes\nfailed at step {}: {}\n{}",
+        "first failing build: {} (build {} of {}); the one before it, {}, passes\n{}\n{}",
         names[hi],
         hi + 1,
         names.len(),
         names[lo],
-        failing["step"],
         failing["error"].as_str().unwrap_or_default(),
         summary(&probes)
     ))

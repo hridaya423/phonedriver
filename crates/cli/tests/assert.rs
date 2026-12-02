@@ -607,6 +607,22 @@ async fn a_saved_run_holds_the_screen_to_its_assertions_and_a_failed_one_exits_6
         "it stopped at the first: {err}"
     );
 
+    for apk in ["old.apk", "new.apk"] {
+        std::fs::write(r.home.path().join(apk), b"apk").unwrap();
+    }
+    let (code, out, err) = r
+        .cli(
+            &socket,
+            &["bisect", mixed.to_str().unwrap(), "old.apk", "new.apk"],
+        )
+        .await;
+    assert_eq!(code, Some(1), "{out}{err}");
+    assert!(
+        err.contains("the first build (old.apk) already fails the run"),
+        "{err}"
+    );
+    assert!(err.contains("\nstep 2 of 3 (assert text \"Receipt\") failed: assert failed: \"Receipt\" is not on the screen"), "{err}");
+
     let (code, out, err) = r
         .cli(
             &socket,
