@@ -242,6 +242,7 @@ pub fn on_a_device(method: &str) -> bool {
             | "logs"
             | "network"
             | "perf"
+            | "memory"
             | "storage"
             | "drain"
             | "routes"

@@ -202,21 +202,22 @@ fn within_is_one_name_and_in_still_works() {
         text.contains("--within") && !text.contains("--in "),
         "{text}"
     );
-    let out = phonedriver(&home)
-        .args(["scroll", "down", "--in", "@e1", "--device", "nope"])
-        .output()
-        .unwrap();
-    phonedriver(&home)
-        .args(["daemon", "stop"])
-        .assert()
-        .success();
+    let own = |args: &[&str]| {
+        let mut c = phonedriver(&home);
+        daemon_env(&mut c, &home);
+        c.args(args).timeout(std::time::Duration::from_secs(60));
+        c.output().unwrap()
+    };
+    let out = own(&["scroll", "down", "--in", "@e1", "--device", "nope"]);
+    let stopped = own(&["daemon", "stop"]);
     let stderr = String::from_utf8(out.stderr).unwrap();
+    assert!(stopped.status.success(), "{stopped:?}");
     assert!(!out.status.success(), "{stderr}");
     assert_ne!(out.status.code(), Some(2), "{stderr}");
     assert!(!stderr.contains("unexpected argument"), "{stderr}");
 }
 
-fn test_socket(home: &std::path::Path, name: &str) -> std::path::PathBuf {
+pub(crate) fn test_socket(home: &std::path::Path, name: &str) -> std::path::PathBuf {
     if cfg!(windows) {
         let scope = home.file_name().unwrap().to_string_lossy();
         std::path::PathBuf::from(format!(

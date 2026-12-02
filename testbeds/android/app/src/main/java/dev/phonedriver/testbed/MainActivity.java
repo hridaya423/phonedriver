@@ -68,6 +68,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         Tone.fromIntent(getIntent());
         touches = touchesFrom(getIntent());
         product(getIntent());
+        Peer.listenOn(getIntent());
         select(tabFrom(getIntent()), rowFrom(getIntent()));
     }
 
@@ -115,6 +116,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         Tone.fromIntent(intent);
         touches = touchesFrom(intent);
         product(intent);
+        Peer.listenOn(intent);
         select(tabFrom(intent), rowFrom(intent));
     }
 
@@ -256,6 +258,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             case "tone": screen = Tone.screen(this); break;
             case "peer": screen = Peer.screen(this); break;
             case "nochange": screen = NoChange.screen(this); break;
+            case "release": screen = Release.screen(this); break;
             case "perf": screen = Perf.screen(this); break;
             case "storage": screen = Storage.screen(this); break;
             case "tree": screen = TreeScreen.screen(this); break;

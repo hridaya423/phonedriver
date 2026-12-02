@@ -59,7 +59,7 @@ final class Ops {
                 return Json.put(r, "apps", Apps.list(q.optBoolean("all")));
             case "launch":
                 Input.collapsePanels();
-                Apps.launch(q.getString("package"), q.optBoolean("fresh"));
+                Apps.launch(q.getString("package"), q.optBoolean("fresh"), user(q));
                 return r;
             case "shortcuts":
                 return Json.put(r, "shortcuts", Apps.shortcuts(q.getString("package")));
@@ -69,7 +69,8 @@ final class Ops {
                 return r;
             case "open_url":
                 Input.collapsePanels();
-                return Json.put(r, "package", Apps.openUrl(q.getString("url"), q.isNull("package") ? null : q.getString("package")));
+                return Json.put(r, "package", Apps.openUrl(q.getString("url"),
+                        q.isNull("package") ? null : q.getString("package"), user(q)));
             case "notifications":
                 Input.expandNotifications();
                 return r;
@@ -120,4 +121,9 @@ final class Ops {
     }
 
     private Ops() {}
+
+    /** The Android user a launch is for: a lane's profile, or null for the current user. */
+    private static Integer user(JSONObject q) throws org.json.JSONException {
+        return q.has("user") ? q.getInt("user") : null;
+    }
 }

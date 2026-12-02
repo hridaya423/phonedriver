@@ -56,6 +56,7 @@ impl Actor {
                     .filter(|target| !matches!(target, Target::Point { .. }));
                     let leaves = matches!(action, Action::Launch { .. } | Action::Open { .. });
                     let params = ActParams {
+                        drawn: false,
                         action,
                         approval: p.approval.filter(|a| *a == Approval::Autonomous || i == 0),
                         approved: p.approved.clone().filter(|_| i == 0),

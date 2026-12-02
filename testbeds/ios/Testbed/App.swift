@@ -98,7 +98,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         }
         if url.host == "tab", let tab = Tab(rawValue: url.lastPathComponent) {
             model.select(tab)
-        } else if url.host == "tab", let extra = Extra(rawValue: url.lastPathComponent), [.peer, .net, .l10n, .register, .nochange, .feedback, .storage].contains(extra) {
+        } else if url.host == "tab", let extra = Extra(rawValue: url.lastPathComponent), [.peer, .net, .l10n, .register, .nochange, .feedback, .storage, .release].contains(extra) {
             model.extra = extra
         }
     }
