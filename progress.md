@@ -7402,6 +7402,13 @@ Emulator notes: emulator-5558 left adb during a fuzz sitting (the saved log hold
 - ci D510 merged as 93f59b18: the agent's mini whole run on the merged tree (1248 passed) and win-pc `compare` 12 + `replay::` 56 passed, clippy clean. The three CI pairs through Tesseract: 2 text changes each before, 0 after; a real one-character change still stops the replay.
 - Whole runs on e3650730 (these fixes with v0.2.0 merged): win-pc 329, 1228, 149, 17, 357, 7, 26, 33 passed, 0 failed, clippy clean on the default toolchain and `+stable`; Mac mini (with `phonedriver-ios`) 335, 1251, 303, 6 passed, 0 failed, clippy clean; fmt clean; packaging node tests 20 of 20.
 - guard3 Honor X8 fixes merged: the merged tree equals v4/guard2 84d0e010 (win 329, 1228, 149, 17, 357, 7, 26, 33; mini 335, 1251, 303, 6; clippy clean on both, packaging 20 of 20). On the Honor X8 (Android 13), fixed build, 10 each: a tab under our testbed's heads-up refused naming System UI with nothing logged by the app; an uncovered button tapped and logged; our Flutter testbed opened mid-search refused by name; our testbed crashed mid-search refused naming the launcher. Not done: screen off mid-search (it would lock the phone).
+
+## 2026-12-02: `guard3`, D568 and D569
+
+- D569: red `aimed::a_search_whose_screen_turns_off...` (`left: 2 right: 1` drags), green after `absorb`'s `Signal::Power` sets `power_heard`. D568: red two `aimed::a_target_that_is_not_found...` (bare message), green. Mac mini `cargo test -p phonedriver --test all -- aimed::` 27 passed; `-p phonedriver-core` 357 and 7 passed.
+- Emulator-5570 (testbed APK 78402ab8, equal on the guest): screen off mid-search 10/10 `the screen turned off; nothing more was sent`, 0 DOWN after the power key, next tap ok 10/10 (guest load 4.8 at start, 12.3 at end). `tap "Nothing here" --no-settle` under the testbed's heads-up 10/10 names the banner, 0 taps logged; bare message with no card (load 7.7 to 14.7). Daemon stopped, jar and owner file removed, lock released.
+- Not run on the Honor X8: asleep and locked when reached (read only), and screen-off would lock it.
+
 - replay-late merged (ccdcafa3) and D560's doc corrections cherry-picked (4c148f28, cd29d2fe): win-pc `guard:: replay::` 150 passed, clippy clean; the agent ran the two D531 tests 50 of 50 under a looping build on the mini, and reproduced GitHub's failure with a 150 ms read delay on the old trigger.
 
 ## 2026-12-02: 8-back screen memory (#21, D546 to D548) and mined reflexes (#19, D549), v5/tokens
@@ -7441,6 +7448,10 @@ Emulator notes: emulator-5558 left adb during a fuzz sitting (the saved log hold
 - personas merged: the merged tree equals v5/personas 2c79a4eb; win-pc whole run on 69634197, which already held tokens and D561 (342, 1230, 149, 17, 367, 7, 29, 33; clippy clean); mini on 76d7cbc2 (341, 1250, 303, 6). Live: 5 personas typed exactly on Android and the Simulator (5 register events each); heatmap of 5 runs found the planted dead button, the 6th a rage-tap, matching the testbed logs. A persona break after the D534 merge was caught live and fixed test-first.
 
 - **deepsight, storage recount and whole run** (2026-12-02): after the fixes, `storage` on emulator-5566 showed exactly the preference, row and file lines in 10 of 10 rounds with the app's log showing all three writes each round, the token `•••(58)` and a `--secret` note `•••`, neither in any output. Whole run on win-pc on `v5/deepsight` with `v0.2.0` db571344 merged: `cargo test --locked --no-fail-fast -p phonedriver -p phonedriver-core -p phonedriver-android -p phonedriver-video` 340 (+1 ignored), 1245 with 1 failed (`farm::every_command_...`, the four new verbs were not in its list; fixed, then `--test all farm::` 22 passed), 161, 17 (+30 ignored), 383, 7, 26, 33; `--test all secret_property::` 4 passed (+1 ignored); `cargo clippy --locked --workspace --all-targets -- -D warnings` clean; the testbed's `assembleDebug` builds; `cargo fmt --all --check` clean. No Mac mini run: no `crates/ios`, runner or macOS-only code changed.
+
+- Whole run on win-pc at 5c377764 (D568 and D569 with v0.2.0 merged): 336, 1232, 149, 17, 364, 7, 26, 33 passed, 0 failed. Clippy found an elidable lifetime in `taken::over`; fixed in the next commit, then clippy `--workspace --all-targets -- -D warnings` clean on the default toolchain and `+stable`. fmt clean, packaging node tests 20 of 20. No Mac mini whole run: no iOS code changed.
+- deepsight merged (88285443; core/src/lib.rs had one module line on each side). `farm-test.sh a16`: win 346, 1248, 161, 17, 386, 7, 29, 33; mini 352, 1271, 303, 6; clippy clean; packaging 20 of 20; no markers.
+- guard3 D568/D569 merged after (227838a2): its win-pc whole run on the branch was green (336, 1232, 149, 17, 364, 7, 26, 33); on the merged tree win-pc `aimed:: guard:: farm::` 143 passed, core 386 passed, clippy clean.
 
 ## 2026-12-02: `hunt-ios` round 9 (D563 to D567)
 

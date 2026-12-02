@@ -1,6 +1,7 @@
 //! A touch lands on the screen it was aimed at (decision D362): before each touch the front application window and
 //! the windows over it are read from the newest tree, and a touch that would land on something else is not sent.
 
+use phonedriver_core::error::Banner;
 use phonedriver_core::taken::{self, Aimed, Front, Took};
 
 use super::act::{SIMULATOR_CRASH_LOOK_EVERY, SIMULATOR_CRASH_LOOKS};
@@ -355,6 +356,19 @@ impl Actor {
             }
         }
         failed
+    }
+
+    /// The system window over the app on the newest tree read, for a target that was not found on it.
+    pub(super) fn banner(&self) -> Option<Banner> {
+        let guard = self.front_seen.lock().unwrap_or_else(|e| e.into_inner());
+        let seen = guard.as_ref()?;
+        let screen = self.screen_size();
+        let (cover, bounds) = taken::system_over_front(&seen.tree, screen)?;
+        Some(Banner {
+            who: self.who(cover.package.as_deref()),
+            call: cover.call,
+            top: bounds.y + bounds.h / 2.0 < screen.h / 3.0,
+        })
     }
 
     pub(super) fn took(&self, kind: Took, package: Option<&str>) -> Error {

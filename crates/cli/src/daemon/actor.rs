@@ -978,6 +978,7 @@ impl Actor {
             }
             Signal::Power => {
                 self.awake = None;
+                self.power_heard = true;
                 return None;
             }
             Signal::Stopped => {
