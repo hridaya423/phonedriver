@@ -6,8 +6,8 @@ use std::time::Instant;
 
 use idevice::ReadWrite;
 use idevice::services::dvt::device_info::DeviceInfoClient;
+use idevice::services::dvt::message::AuxValue;
 use idevice::services::dvt::remote_server::RemoteServerClient;
-use idevice::services::dvt::sysmontap::{SysmontapClient, SysmontapConfig};
 use idevice::services::installation_proxy::InstallationProxyClient;
 use phonedriver_core::device::Result;
 use phonedriver_core::drain::{self, Counted};
@@ -139,16 +139,40 @@ pub(crate) fn processes_of(
     (main, all)
 }
 
-/// The process attributes asked of the instruments' process monitor, in the order each row then holds them.
-pub(crate) const ATTRIBUTES: [&str; 4] = ["pid", "physFootprint", "cpuTotalUser", "cpuTotalSystem"];
+/// Where a row of the instruments' process monitor holds the footprint and the CPU times: a row lists the values of
+/// the attributes asked for, in their order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Columns {
+    footprint: usize,
+    user: usize,
+    system: usize,
+}
+
+pub(crate) fn columns(attributes: &[String]) -> Option<Columns> {
+    let at = |name: &str| attributes.iter().position(|a| a == name);
+    Some(Columns {
+        footprint: at("physFootprint")?,
+        user: at("cpuTotalUser")?,
+        system: at("cpuTotalSystem")?,
+    })
+}
 
 /// What the process monitor's rows say of `pids`, `main` among them: the footprint in bytes and the CPU times in
 /// nanoseconds, added up.
-pub(crate) fn in_rows(rows: &plist::Dictionary, main: Option<u32>, pids: &[u32]) -> Option<Used> {
+pub(crate) fn in_rows(
+    rows: &plist::Dictionary,
+    columns: Columns,
+    main: Option<u32>,
+    pids: &[u32],
+) -> Option<Used> {
     let one = |pid: &u32| {
         let row = rows.get(&pid.to_string())?.as_array()?;
         let number = |at: usize| row.get(at)?.as_unsigned_integer();
-        Some((*pid, number(1)?, number(2)? + number(3)?))
+        Some((
+            *pid,
+            number(columns.footprint)?,
+            number(columns.user)? + number(columns.system)?,
+        ))
     };
     let found: Vec<(u32, u64, u64)> = pids.iter().filter_map(one).collect();
     if found.is_empty() {
@@ -161,26 +185,51 @@ pub(crate) fn in_rows(rows: &plist::Dictionary, main: Option<u32>, pids: &[u32])
     })
 }
 
+/// The process rows in one message of the monitor, which pushes a list of rows of several kinds. idevice's
+/// `SysmontapClient` hands back the first row it knows of each message and drops the others, so a process list behind
+/// the machine's own figures never reached it (iPhone, iOS 27.0.1: 12 samples, none with processes).
+pub(crate) fn process_rows(message: &plist::Value) -> Option<&plist::Dictionary> {
+    let rows = match message {
+        plist::Value::Array(rows) => rows.as_slice(),
+        one => std::slice::from_ref(one),
+    };
+    rows.iter()
+        .find_map(|row| row.as_dictionary()?.get("Processes")?.as_dictionary())
+}
+
+const MONITOR: &str = "com.apple.instruments.server.services.sysmontap";
+
+/// The monitor's settings: every sample holds each process's values of `processes`, in their order.
+fn settings(processes: Vec<String>, machine: Vec<String>) -> plist::Value {
+    let words =
+        |all: Vec<String>| plist::Value::Array(all.into_iter().map(plist::Value::String).collect());
+    let number = |n: u64| plist::Value::Integer(n.into());
+    let mut set = plist::Dictionary::new();
+    set.insert("ur".into(), number(SAMPLE_MS));
+    set.insert("bm".into(), number(0));
+    set.insert("procAttrs".into(), words(processes));
+    set.insert("sysAttrs".into(), words(machine));
+    set.insert("cpuUsage".into(), plist::Value::Boolean(true));
+    set.insert("physFootprint".into(), plist::Value::Boolean(true));
+    set.insert("sampleInterval".into(), number(SAMPLE_MS * 1_000_000));
+    plist::Value::Dictionary(set)
+}
+
 /// How many samples of the process monitor are read before it is taken not to list the app.
-const SAMPLES: usize = 4;
-const SAMPLE_MS: u32 = 250;
+const SAMPLES: usize = 12;
+const SAMPLE_MS: u64 = 500;
 
 /// What the app `bundle` of an iPhone or iPad holds and has used, asked of its instruments service through `tunnel`;
 /// `None` when no process of it runs. The work runs on a blocking thread under `Handle::block_on` because rustc cannot
 /// prove the `Send` bound of idevice's `RsdService` futures for the daemon's `async_trait` caller.
-pub(crate) async fn on_device(
-    tunnel: Tunnel,
-    id: &str,
-    udid: &str,
-    bundle: &str,
-) -> Result<Option<Used>> {
-    let (id, udid, bundle) = (id.to_string(), udid.to_string(), bundle.to_string());
+pub(crate) async fn on_device(tunnel: Tunnel, udid: &str, bundle: &str) -> Result<Option<Used>> {
+    let (udid, bundle) = (udid.to_string(), bundle.to_string());
     let handle = tokio::runtime::Handle::current();
     tokio::task::spawn_blocking(move || {
         handle.block_on(transport::answered_within(
             transport::ANSWER_WITHIN,
             &udid,
-            ask(tunnel, &id, &bundle),
+            ask(tunnel, &bundle),
         ))
     })
     .await
@@ -189,18 +238,25 @@ pub(crate) async fn on_device(
     })?
 }
 
-async fn ask(mut tunnel: Tunnel, id: &str, bundle: &str) -> Result<Option<Used>> {
-    let gone = |e: idevice::IdeviceError| transport::classify(&id.to_string(), &e);
+/// A failed instruments read fails the call that asked and nothing else: the session's own connections are other
+/// ones, so it is not reported as the device being gone.
+fn failed(step: &'static str) -> impl Fn(idevice::IdeviceError) -> Error {
+    move |e| Error::Transport {
+        detail: format!("the device's instruments could not be read ({step}): {e}"),
+    }
+}
+
+async fn ask(mut tunnel: Tunnel, bundle: &str) -> Result<Option<Used>> {
     let unnamed = |what: &str| Error::Transport {
         detail: format!("the device did not name {what} of {bundle}"),
     };
     let Tunnel { adapter, rsd } = &mut tunnel;
     let found = transport::rsd_client::<InstallationProxyClient>(adapter, rsd)
         .await
-        .map_err(gone)?
+        .map_err(failed("opening the app list"))?
         .get_apps(None, Some(vec![bundle.to_string()]))
         .await
-        .map_err(gone)?;
+        .map_err(failed("listing the app"))?;
     let app = found.get(bundle).and_then(|a| a.as_dictionary());
     let named = |key: &str| app.and_then(|a| a.get(key)).and_then(|v| v.as_string());
     let path = named("Path").ok_or_else(|| unnamed("the folder"))?;
@@ -209,13 +265,25 @@ async fn ask(mut tunnel: Tunnel, id: &str, bundle: &str) -> Result<Option<Used>>
     let mut instruments =
         transport::rsd_client::<RemoteServerClient<Box<dyn ReadWrite>>>(adapter, rsd)
             .await
-            .map_err(gone)?;
-    let running: Vec<(u32, String)> = DeviceInfoClient::new(&mut instruments)
+            .map_err(failed("opening the instruments service"))?;
+    let mut about = DeviceInfoClient::new(&mut instruments)
         .await
-        .map_err(gone)?
+        .map_err(failed("opening the process list"))?;
+    let processes = about
+        .sysmon_process_attributes()
+        .await
+        .map_err(failed("listing the monitor's process attributes"))?;
+    let machine = about
+        .sysmon_system_attributes()
+        .await
+        .map_err(failed("listing the monitor's system attributes"))?;
+    let held = columns(&processes).ok_or_else(|| Error::Transport {
+        detail: "the device's process monitor offers no footprint or CPU time".to_string(),
+    })?;
+    let running: Vec<(u32, String)> = about
         .running_processes()
         .await
-        .map_err(gone)?
+        .map_err(failed("listing the processes"))?
         .into_iter()
         .map(|p| (p.pid, p.real_app_name))
         .collect();
@@ -223,29 +291,39 @@ async fn ask(mut tunnel: Tunnel, id: &str, bundle: &str) -> Result<Option<Used>>
     if pids.is_empty() {
         return Ok(None);
     }
-    let mut monitor = SysmontapClient::new(&mut instruments).await.map_err(gone)?;
-    monitor
-        .set_config(&SysmontapConfig {
-            interval_ms: SAMPLE_MS,
-            process_attributes: ATTRIBUTES.iter().map(|a| a.to_string()).collect(),
-            system_attributes: Vec::new(),
-        })
+    drop(about);
+    let mut monitor = instruments
+        .make_channel(MONITOR)
         .await
-        .map_err(gone)?;
-    monitor.start().await.map_err(gone)?;
+        .map_err(failed("opening the process monitor"))?;
+    let set = AuxValue::archived_value(settings(processes, machine));
+    monitor
+        .call_method(Some("setConfig:"), Some(vec![set]), false)
+        .await
+        .map_err(failed("setting up the process monitor"))?;
+    monitor
+        .call_method(Some("start"), None, false)
+        .await
+        .map_err(failed("starting the process monitor"))?;
+    let mut lists = 0;
     for _ in 0..SAMPLES {
-        let sample = monitor.next_sample().await.map_err(gone)?;
-        if let Some(used) = sample
-            .processes
-            .as_ref()
-            .and_then(|rows| in_rows(rows, main, &pids))
-        {
-            let _ = monitor.stop().await;
+        let message = monitor
+            .read_message()
+            .await
+            .map_err(failed("reading the process monitor"))?;
+        let Some(rows) = message.data.as_ref().and_then(process_rows) else {
+            continue;
+        };
+        if let Some(used) = in_rows(rows, held, main, &pids) {
+            let _ = monitor.call_method(Some("stop"), None, false).await;
             return Ok(Some(used));
         }
+        lists += 1;
     }
     Err(Error::Transport {
-        detail: format!("the device's process monitor listed no process of {bundle}"),
+        detail: format!(
+            "the device's process monitor gave no footprint and CPU time of {bundle} in {SAMPLES} messages, {lists} of them with a process list"
+        ),
     })
 }
 
@@ -310,20 +388,32 @@ mod tests {
 
     #[test]
     fn the_monitors_rows_give_the_footprint_and_the_cpu_time_of_the_apps_processes() {
+        let attributes = [
+            "pid",
+            "name",
+            "physFootprint",
+            "cpuTotalUser",
+            "cpuTotalSystem",
+        ]
+        .map(str::to_string);
+        let held = columns(&attributes).expect("every column");
+        assert_eq!(columns(&attributes[..4]), None, "no system time offered");
         let row = |pid: u64, bytes: u64, user: u64, system: u64| {
-            plist::Value::Array(
-                [pid, bytes, user, system]
-                    .into_iter()
-                    .map(|n| plist::Value::Integer(n.into()))
-                    .collect(),
-            )
+            let number = |n: u64| plist::Value::Integer(n.into());
+            plist::Value::Array(vec![
+                number(pid),
+                plist::Value::String("x".into()),
+                number(bytes),
+                number(user),
+                number(system),
+            ])
         };
         let mut rows = plist::Dictionary::new();
         rows.insert("11".into(), row(11, 41_943_040, 1_500_000_000, 250_000_000));
         rows.insert("12".into(), row(12, 10_485_760, 1_000_000, 0));
         rows.insert("14".into(), row(14, 999_999_999, 9, 9));
         assert_eq!(
-            in_rows(&rows, Some(11), &[11, 12]),
+            in_rows(&rows, held, Some(11), &[11, 12]),
             Some(Used {
                 main: Some(11),
                 cpu_ms: 1_751,
@@ -331,10 +421,29 @@ mod tests {
             })
         );
         assert_eq!(
-            in_rows(&rows, Some(15), &[15]),
+            in_rows(&rows, held, Some(15), &[15]),
             None,
             "a process the monitor does not list"
         );
+    }
+
+    #[test]
+    fn the_process_rows_are_found_behind_the_rows_of_other_kinds_in_a_message() {
+        let row = |key: &str| {
+            let mut held = plist::Dictionary::new();
+            held.insert("11".into(), plist::Value::Boolean(true));
+            let mut row = plist::Dictionary::new();
+            row.insert(key.into(), plist::Value::Dictionary(held));
+            plist::Value::Dictionary(row)
+        };
+        let message = plist::Value::Array(vec![row("SystemCPUUsage"), row("Processes")]);
+        assert!(process_rows(&message).is_some_and(|r| r.contains_key("11")));
+        assert!(
+            process_rows(&row("Processes")).is_some(),
+            "a message of one row"
+        );
+        assert!(process_rows(&plist::Value::Array(vec![row("System")])).is_none());
+        assert!(process_rows(&plist::Value::String("ack".into())).is_none());
     }
 
     #[test]

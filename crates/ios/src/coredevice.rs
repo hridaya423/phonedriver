@@ -1380,7 +1380,7 @@ impl CoreDevice {
     /// What the app's processes hold and have used, through the tunnel the stream is on (decision D720).
     async fn used(&self, app: &AppId) -> Result<Option<Used>> {
         let udid = self.info.id.strip_prefix("ios:").unwrap_or(&self.info.id);
-        meters::on_device(self.tunnel.clone(), &self.info.id, udid, &app.0).await
+        meters::on_device(self.tunnel.clone(), udid, &app.0).await
     }
 }
 

@@ -860,7 +860,7 @@ impl IosDevice {
                 });
             }
         };
-        meters::on_device(tunnel, &self.info.id, &self.udid, &app.0).await
+        meters::on_device(tunnel, &self.udid, &app.0).await
     }
 
     fn simulator_only(&self) -> Result<()> {
