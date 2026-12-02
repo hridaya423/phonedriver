@@ -7307,6 +7307,12 @@ The 3:1 rule is replaced by D592.
 
 **Choice.** Elements of a window that `taken::over_front` would name (another package, above the front application window, not the keyboard, an alert or a bar) are not checked. Where the only application window is a dialog that counts as an alert (a permission request), it is the front one for this (observed with the same notification over the testbed's `map` screen). The reply's hint already says that window is there. When the shade or a dialog is itself in front, it is checked.
 
+## D709. An unnamed touch target reaching a little past a tappable image does not cover it (2026-12-02)
+
+**Observed** on the home screen of an API 37 emulator: 4 overlaps on the Pixel launcher's search widget. Its background pill is a tappable `ImageView` named `Google search`, 48pt tall. Over it lie four clickable `FrameLayout`s with no name, 56pt tall, that draw nothing and reach 4pt above and below the pill. The named `ImageButton`s lie exactly inside the pill and were never reported.
+
+**Choice.** An element with no label that lies on a tappable image and reaches at most 8pt past it is not an overlap. 8pt is the touch-area slack the overlap rule already allows (Compose). A named control reaching past the image, and an unnamed one reaching further, are still reported.
+
 ## D590. Recipes are steps files with `#` lines, built into the binary (2026-12-02)
 
 **Choice.** `recipes/*.steps` in the repository, embedded at build so an installed package and a checkout read the same ones. The `#` lines at the top give a title, `platform: android|ios|any` and `proven:`. `replay` skips `#` lines in any steps file. `recipe run` checks the device's platform before the first step and plays it as `replay` does.
