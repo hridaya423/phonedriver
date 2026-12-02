@@ -49,6 +49,24 @@ struct TextScreen: View {
     }
 }
 
+/// A planted crash, for a bug report whose steps replay it: Send stops the app, as the Android testbed's feedback form
+/// does.
+struct FeedbackScreen: View {
+    @State private var password = ""
+
+    var body: some View {
+        Form {
+            SecureField("Account password", text: $password).accessibilityIdentifier("feedback.password")
+            Button("Send") {
+                Log.event("feedback_send", ["chars": password.count])
+                Log.flush()
+                fatalError("planted: the feedback form has no sender")
+            }
+            .accessibilityIdentifier("feedback.send")
+        }
+    }
+}
+
 final class VisibleRows: ObservableObject {
     private var rows = Set<Int>()
     private var pending: DispatchWorkItem?

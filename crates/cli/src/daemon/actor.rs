@@ -77,7 +77,7 @@ const NOTICES_LISTED: u32 = 20;
 const NOTICE_LOOK_BACK: Duration = Duration::from_secs(120);
 const LOG_LINE_CHARS: usize = 400;
 /// Added to an action's own time when its crash log is read, for the action's preparation before the clock started.
-const CRASH_MARGIN: Duration = Duration::from_secs(2);
+pub(super) const CRASH_MARGIN: Duration = Duration::from_secs(2);
 /// The taps in a row after which nothing was drawn, on different elements, that make a Simulator suspect (D246).
 const UNTOUCHED_TAPS: usize = 3;
 const SETTING_LINES_OF_MANY: usize = 4;
@@ -1924,7 +1924,11 @@ fn mode_name(m: TypeMode) -> &'static str {
 }
 
 /// `snapshot --audit`'s lines: how many problems the screen has and the first `AUDIT_LINES` of them (decision D90).
-fn audited(r: &Rendered) -> String {
+fn audited(
+    r: &Rendered,
+    sight: Option<&phonedriver_core::sight::Sight>,
+    folder: Option<&std::path::Path>,
+) -> String {
     use phonedriver_core::audit::Finding;
     let found = phonedriver_core::audit::audit(r);
     if found.is_empty() {
@@ -1934,11 +1938,17 @@ fn audited(r: &Rendered) -> String {
     for f in found.iter().take(AUDIT_LINES) {
         out.push('\n');
         out.push_str(f.line());
+        if let Some(fix) = sight
+            .and_then(|s| phonedriver_core::fix::fix(s, f, r.elements.get(f.element())?, folder))
+        {
+            out.push_str("\n  ");
+            out.push_str(&fix);
+        }
     }
     if found.len() > AUDIT_LINES {
         out.push_str(&format!("\nand {} more", found.len() - AUDIT_LINES));
     }
-    if found.iter().any(|f| matches!(f, Finding::SmallTarget(_))) {
+    if found.iter().any(|f| matches!(f, Finding::SmallTarget(..))) {
         out.push('\n');
         out.push_str(phonedriver_core::audit::MEASURED_FROM);
     }
