@@ -6732,3 +6732,11 @@ Under load (4 busy loops on the guest, `nproc` 4, guest load 9 to 12 at the end 
 **Choice.** The screen under a tap is the newest screenshot its trace kept before it (`PHONEDRIVER_TRACE_SCREENS=1`). Pictures whose 16x32 brightness grids differ by under 6 of 255 on average are one screen (a clock or a pressed button is not a new screen), the four busiest are drawn side by side, faded, with a disc per spot (blue, orange dead, red rage) and its count. Without a picture the panel is a grey sheet the size of the taps.
 
 **Limits.** Screens are told apart by their pictures only: a screen that scrolled is another screen, and two screens that look alike are one.
+
+## D430. The on-device compositor settle is not shipped in 0.2.0 (2026-12-02)
+
+**Tried.** Plan items #1 and #3: the Android agent mirrored the screen into an `ImageReader`, compared each frame with the screen 60 ms earlier, and sent changed samples, so settle read the compositor and not the video.
+
+**Measured** on emulators: settle p50 on API 37 went from 667 to 535 ms (20 %, against a 30 % gate), and on API 26 it went from 483 to 531 ms (10 % slower). Some flows were slower on both. A looping animation still ran to the 5 s limit in 1 of 20 taps on API 26 and in 3 of 3 under load on API 37, which the shipped settle never does. Under a scroll the agent used 15.9 to 25.5 % of a core, against 3.3 to 3.7 %. What held: 0 early settles in 199 replies and the `Load` skeleton 20 of 20, but the shipped settle also had 0 early settles in its 79 counted actions.
+
+**Choice.** The shipped settle stays. The work is kept on the local branch `v5/settle` (82277c8b, decisions D431 to D438 there). Any retry starts from computing the changed area on the device and fixing the looping-animation timeout, before a new speed count.
