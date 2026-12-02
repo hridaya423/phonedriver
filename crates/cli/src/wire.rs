@@ -926,6 +926,28 @@ pub struct FilesParams {
     pub approval: Option<Approval>,
     #[serde(default)]
     pub approved: Option<Approved>,
+    /// A push that is no step of a saved run: its file is gone once it has landed, as `beam`'s picture is.
+    #[serde(default)]
+    pub unsaved: bool,
+}
+
+/// What `beam` reads from the device it takes from (decision D712).
+#[derive(Debug, Deserialize)]
+pub struct BeamReadParams {
+    pub what: BeamRead,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BeamRead {
+    /// The address of the web page in front.
+    Url,
+    /// The clipboard's text.
+    Clipboard,
+    /// Whether the screen shows text given with `secret`.
+    Screen,
+    /// Leaves Safari's address field, which `url` opened to read it.
+    Close,
 }
 
 #[derive(Debug, Deserialize)]

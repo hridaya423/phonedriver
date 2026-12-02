@@ -412,7 +412,7 @@ phonedriver status
 phonedriver down
 ```
 
-`up` connects every host at once and prints a row each: `up`, its version and how many devices, or `down` and why. `devices` lists every host's devices as `host/id`. A bare id works when only one host has it. Every command that works through the daemon takes a device of a host as it takes a local one (`doctor`, `init`, `start`, `pair`, `untether`, `ios`, `boot` and `fork` work on the machine they run on, and say so for a `host/device`; D557): `screenshot -o`, `record`, `files`, `live`, `why`, `replay` and a scene (`--as alice=winbox/android:emulator-5554 --as bob=minibox/sim:UDID`). A path you give is on your machine: `record -o clip.mp4` writes `clip.mp4` here (the host also keeps its own copy under its `tmp` folder for a day, as for a local run), and a file over 256 MiB is refused before it is sent. Saved runs, scenes and pixel baselines are files on your machine.
+`up` connects every host at once and prints a row each: `up`, its version and how many devices, or `down` and why. `devices` lists every host's devices as `host/id`. A bare id works when only one host has it. Every command that works through the daemon takes a device of a host as it takes a local one (`doctor`, `init`, `start`, `pair`, `untether`, `ios`, `boot` and `fork` work on the machine they run on, and say so for a `host/device`; `beam` takes no host's device and says the same; D557): `screenshot -o`, `record`, `files`, `live`, `why`, `replay` and a scene (`--as alice=winbox/android:emulator-5554 --as bob=minibox/sim:UDID`). A path you give is on your machine: `record -o clip.mp4` writes `clip.mp4` here (the host also keeps its own copy under its `tmp` folder for a day, as for a local run), and a file over 256 MiB is refused before it is sent. Saved runs, scenes and pixel baselines are files on your machine.
 
 If a link drops, the next call says `host winbox is down: <why>` (exit code 4) and the link comes back by itself after 1 s, then 2 s, up to 30 s; `phonedriver status` shows each host. A host on another version is refused and both versions are named; a host binary older than this feature says it is too old and what to install. Approvals, the stop switch and the live page work as for a local phone: the question reaches you, and your answer goes to the host that has the phone.
 
@@ -1881,6 +1881,38 @@ Android. An iOS Simulator lists and pulls its photo library (`files list`, `file
 - **Under an app scope** files are refused: the shared folders hold other apps' files.
 
 Over MCP it is the `files` tool: `push`, `pull`, or no argument to list (`list` with a folder for more of one). Decisions D119, D129.
+
+### From one device to another: `beam`
+
+```
+phonedriver beam --from sim:4F1C… --to emulator-5554                # the page Safari or Chrome shows there opens here
+phonedriver beam --from emulator-5554 --to sim:4F1C… clipboard      # the clipboard's text
+phonedriver beam --from sim:4F1C… --to emulator-5554 screenshot     # a picture of that screen, into Pictures
+```
+
+```
+ok beamed url https://example.com/?beam=1 · sim:4F1C… (Safari) → android:emulator-5554
+ok beamed the clipboard (24 characters) · android:emulator-5554 → sim:4F1C…
+ok beamed a screenshot 402x874 (58 KB) · sim:4F1C… → android:emulator-5554:/sdcard/Pictures/beam-1796241887589.png
+```
+
+`--from` and `--to` take a device's id or name. Without a kind it beams `url` and nothing else: when there is no address to take, the call fails and says that `clipboard` and `screenshot` exist.
+
+| Kind | From | To |
+|---|---|---|
+| `url` | Android: the page in front in Chrome, or in a debug build's web view (as `page` reads). iOS Simulator: the page in front in Safari | Any Android device or iOS Simulator; the app that handles the link opens it, as with `open` |
+| `clipboard` | Android and the iOS Simulator; text only | The same |
+| `screenshot` | Android and the iOS Simulator | An Android emulator: `Pictures`, with the media index told |
+
+- **Safari's address.** Its bar holds the host alone, so `beam` taps the bar, reads the whole address from the field, opens it on the other device and then closes the field. The taps are a read: `save` keeps no step of them on `--from`, and keeps the `open` on `--to`. A bar Safari shrank while scrolling takes one tap more. If the field cannot be closed, the reply adds a `hint:` that says so.
+- **What has no link.** No app tells which deep link its current screen has, so only the two browsers' pages are read. An app other than Safari on a Simulator, an Android app with no readable web page, an address that is not `http` or `https`, and a Safari field holding search words are refused.
+- **The reply.** `beam url` replies once the other device took the link and does not wait for the page to finish loading; `snapshot --device <to>` reads it.
+- **Time.** From a Simulator's Safari to Chrome on an emulator, `https://example.com`: median 1.28 s, worst 1.45 s over 10 beams, both machines on one network. A Wikipedia article scrolled until Safari shrank its bar took 3.0 to 3.6 s. From Chrome to the Simulator: median 2.06 s, worst 2.44 s, most of it `simctl openurl`.
+- **Clipboard.** The text is never printed; the reply gives its length. An empty clipboard, or one holding no text, is refused. phonedriver reads an Android clipboard as the shell user, which Android's rule against reading it in the background did not stop on an API 37 emulator. A Simulator's clipboard goes through `simctl pbcopy` and `pbpaste`.
+- **Screenshot.** The picture goes through `files push` from a temporary folder under the phonedriver home that is removed afterwards. A Simulator takes no screenshot: `xcrun simctl addmedia` fails there on iOS 26.5 (`PHPhotosErrorDomain 3301`). An Android phone takes none either, since a file put on a person's phone needs their approval: use `screenshot` and `files push`.
+- **Secrets.** What holds text given with `--secret` is not beamed: an address or a clipboard that holds it, or a screen whose element list shows it. Text drawn only as pixels (a canvas, a picture) is not seen by that check.
+- **Not built.** An iPhone or iPad at either end, and a farm host's device (`host/id`). `beam` is a command only: there is no MCP tool.
+- Proven between iOS 26.5 Simulators and an API 37 Android emulator. Not run on a physical Android phone. Decisions D711 to D718.
 
 ### Watch the phones in a browser
 

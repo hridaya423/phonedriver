@@ -8,7 +8,8 @@ use phonedriver::daemon::progress;
 use phonedriver::daemon::trace::TraceOptions;
 use phonedriver::daemon::{Config, Daemon, DeviceSource, Listed};
 use phonedriver_core::device::{
-    Capabilities, Device, DeviceEvent, LogReply, ShellReply, TextInput, Touch, WebPage,
+    AppId, Capabilities, ClipboardOp, Device, DeviceEvent, LogReply, ShellReply, TextInput, Touch,
+    WebPage,
 };
 use phonedriver_core::error::Error;
 use phonedriver_core::geometry::{Point, Scale};
@@ -182,6 +183,9 @@ enum Step {
     TapWhatTheNoteSays,
     TapTheTextOfASecret,
     Page,
+    /// `beam` reads the address, the clipboard and the screen of a device that holds every earlier secret in all
+    /// three (decision D716).
+    Beam,
     Notifications {
         waited: bool,
     },
@@ -272,6 +276,7 @@ fn steps() -> impl Strategy<Value = Vec<Step>> {
         1 => Just(Step::RecordStart),
         1 => Just(Step::RecordStop),
         1 => Just(Step::Page),
+        1 => Just(Step::Beam),
         1 => any::<bool>().prop_map(|waited| Step::Notifications { waited }),
         1 => any::<bool>().prop_map(|restore| Step::Setting { restore }),
         1 => Just(Step::Files),
@@ -675,6 +680,23 @@ async fn session(
                     text: secrets.join("\n"),
                 });
                 ("page", call("s", "page", json!({})).await)
+            }
+            Step::Beam => {
+                fake.set_foreground(Some(AppId("com.example".into())));
+                fake.show_page(WebPage {
+                    title: "What you entered".into(),
+                    url: format!("https://form.example/{}", secrets.join("/")),
+                    text: String::new(),
+                });
+                fake.clipboard(ClipboardOp::Set(secrets.join(" ")))
+                    .await
+                    .unwrap();
+                let mut read = (true, String::new());
+                for what in ["url", "clipboard", "screen"] {
+                    let (ok, said) = call("s", "beam_read", json!({"what": what})).await;
+                    read = (read.0 && ok, format!("{}\n{said}", read.1));
+                }
+                ("beam", read)
             }
             Step::Files => {
                 for (n, secret) in secrets.iter().enumerate() {
@@ -1244,6 +1266,7 @@ fn every_kind_of_step_works_on_the_fake_phone() {
         },
         Step::RecordStop,
         Step::Page,
+        Step::Beam,
         Step::Notifications { waited: false },
         Step::Notifications { waited: true },
         Step::Landmark,

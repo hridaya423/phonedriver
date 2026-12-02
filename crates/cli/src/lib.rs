@@ -1,6 +1,7 @@
 //! The `phonedriver` command line, daemon and their wire types.
 
 mod assertion;
+mod beam;
 mod bisect;
 mod bug;
 mod camera;

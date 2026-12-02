@@ -8120,3 +8120,32 @@ On emulator-5570 `android.hardware.bluetooth-service.default` held 90 % of a CPU
 - **Whole runs** on e5bcafc8: win-pc `--workspace` 2825 passed, 0 failed, 104 ignored, clippy clean; Mac mini `-p phonedriver -p phonedriver-ios --test all` 1423 passed, 0 failed, 121 ignored; the iOS testbed builds.
 - **Limits**: contrast needs the reader to read the text (Vision skips some 10pt tab labels and reads `B0` as something else); field placeholders are not measured; a size within half a point of 18pt, or of 14pt bold, can fall either side; WCAG's 3:1 for non-text parts is not checked.
 - layout merged at 92f434c0: farm-test layout1 green: win-pc 403/1408/186/17/432/7/30/33 passed 0 failed, clippy clean, SDK 4/56/57; mini 409/1431/333/6 passed 0 failed, clippy clean; packaging 20/20; fmt clean; privacy grep empty.
+
+## beam (branch v5/beam from 29617fc1, decisions D711 to D718)
+
+**`beam` (#61).** `phonedriver beam --from <device> --to <device> [url|clipboard|screenshot]`, command line only. New: `crates/cli/src/beam.rs`, `daemon/actor/beam.rs` (the daemon read `beam_read`), `files` takes `unsaved`.
+
+**Failing first, on the Mac mini.** `--test all beam::` 15 of 15 failed with `unrecognized subcommand 'beam'`, then 15 passed. Three faults found live, each reproduced in a failing test before its fix: Safari dropped a Close sent while the field rose (the first live beam left the field open and took 17 s with Chrome cold); a `Translation Available` notice stood where the bar was; a reply said `now in SpringBoard` for a page that opened a moment later.
+
+**Probe, iOS 26.5 Simulator.** Safari's bar holds the host only (`id TabBarItemTitle`); tapped it is a field (`id URL`) with the whole address and `id CancelBarItemButton`. Close tapped 0 to 0.3 s after the tap on the bar returned did nothing in 12 of 12, at 0.45 s in 3 of 4, at 0.7 s closed 4 of 4. `simctl addmedia` still fails with `PHPhotosErrorDomain error 3301`.
+
+**Live, Simulator on the Mac mini to an API 37 emulator on win-pc** (adb server through `ssh -L`). Gate, final binary: 10 of 10 `beam --from sim --to android:emulator-…` with `https://example.com/?beam=final1…10`, each read back from Chrome's address bar (`textbox "example.com/?beam=final7"`) and Safari's field closed after: median 1.28 s, worst 1.45 s, best 1.18 s (guest load 0.25 at the start, 2.45 at the end). An earlier block on the same read path: median 1.09 s, worst 1.28 s. Chrome to Safari, 10 of 10 read from Safari's opened field (`textbox "Address" "https://example.com/?rev=g10" focused`): median 2.06 s, worst 2.44 s; the time is `simctl openurl` (1.0 to 1.3 s) and the wait for Safari (0.5 s). A scrolled Wikipedia article with Safari's bar shrunk: 3 of 3 shown in Chrome, 3.0 to 3.6 s.
+
+```
+ok beamed url https://example.com/?beam=final1 · sim:… (Safari) → android:emulator-5554
+ok beamed the clipboard (24 characters) · android:emulator-5554 → sim:…
+ok beamed a screenshot 402x874 (58 KB) · sim:… → android:emulator-5554:/sdcard/Pictures/beam-1796241887589.png
+error: Safari is not in front on sim:… (com.apple.springboard is), and no other app on an iOS Simulator tells which link it shows. `beam` also takes `clipboard` or `screenshot`
+```
+
+**Clipboard, by the testbeds' logs.** Android to Simulator, then `Paste` in the iOS testbed's plain field: `{'ev': 'text', 'field': 'plain', 'value': 'beam android to ios ü 7Q'}`, with no paste prompt. Simulator to Android, then `input keyevent 279`: `PUTB: {"ev":"text","field":"plain","value":"beam ios to android ß 9Z"}`.
+
+**Screenshot.** Simulator to Android: the file (58,934 bytes) is in `/sdcard/Pictures`, in the media index as 402x874, and Google Photos on the emulator showed the Simulator's testbed screen (looked at). Android to Simulator: refused, naming `addmedia` and `PHPhotosErrorDomain 3301`.
+
+**Secrets, live.** After `type --secret --into Plain` in the iOS testbed: the screenshot beam, the clipboard beam and the address beam of a URL holding the text were each refused; no new picture, the Android clipboard and Chrome's address unchanged. The runner's own log under `PHONEDRIVER_HOME/runner` held the text once: the line `Opening default application for URL …` of the plain `open <url holding it>` the check itself sent, which `beam` did not send.
+
+**Whole runs, after merging v0.2.0 1e5e6b90.** The first found two faults of this branch, fixed in 5d8b400b: `farm::every_command_either_reaches_a_hosts_device_or_says_to_run_it_on_the_host` (`beam` was not listed, and a farm device in `--from` or `--to` did not say which host to run on) and clippy `needless_question_mark`. On 5d8b400b: win-pc `cargo test --locked --no-fail-fast -p phonedriver -p phonedriver-core -p phonedriver-android -p phonedriver-video` 2493 passed, 0 failed, 100 ignored; Mac mini `-p phonedriver -p phonedriver-ios` 2167 passed, 0 failed, 122 ignored; `cargo clippy --locked --workspace --all-targets -- -D warnings` clean on both; `PROPTEST_CASES=3000 --test all secret_property::a_secret_reaches` passed on win-pc (175 s). `cargo fmt --all --check` clean; `node --test packaging/test/plugin.test.js packaging/npm/test/launcher.test.js` 20 of 20.
+
+**Not proven.** The plan's gate names a physical iPhone as the source: no phone was connected, and `beam` refuses an `ios:` device. A physical Android phone was not used.
+
+**Left on the machines.** Simulator `pd-v2-beam` deleted, the SSH tunnel closed, the emulator's `beam-*.png`, agent jar and owner file removed, its clipboard emptied, one Chrome tab closed. The testbed installed on emulator-5554 is this branch's build (sha256 8c30200934ffe527…, sources of v0.2.0). `pdv2 emu lock` took emulator-5566 from a lock over 3 hours old with nothing running, by its own rule, while giving this branch emulator-5554.
