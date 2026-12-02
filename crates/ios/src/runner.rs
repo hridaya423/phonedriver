@@ -1018,16 +1018,52 @@ fn runners_of(listing: &str, home: &Path) -> Vec<u32> {
         .collect()
 }
 
+fn runner_listed(listing: &str, home: &Path, udid: &str) -> bool {
+    let destination = format!("id={udid}");
+    listing.lines().any(|line| {
+        line.split_whitespace().any(|word| word == destination)
+            && !runners_of(line, home).is_empty()
+    })
+}
+
+fn processes() -> Option<String> {
+    let out = std::process::Command::new("ps")
+        .args(["-axo", "pid=,command="])
+        .output()
+        .ok()?;
+    Some(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// Whether no runner of `home` is still at work on `udid`. One that outlived its daemon runs every request on one
+/// loop, so its answer to `hello` says that daemon's last request is done.
+pub async fn idle(udid: &str, home: &Path) -> bool {
+    if !processes().is_some_and(|listing| runner_listed(&listing, home, udid)) {
+        return true;
+    }
+    let Some(token) = Token::kept(home, udid) else {
+        return false;
+    };
+    let device = format!("sim:{udid}");
+    for port in PORT_BASE..PORT_BASE + PORT_COUNT {
+        if let Ok(client) = Client::connect(port, &device).await
+            && matches!(
+                timeout(HELLO_WAIT, client.greet(&token)).await,
+                Ok(Ok(Greeting::Ours(hello))) if hello.udid.as_deref() == Some(udid)
+            )
+        {
+            return true;
+        }
+    }
+    false
+}
+
 /// Ends the runners of `home` that no daemon owns, which a daemon killed with `kill -9` leaves running: the next
 /// daemon reuses one by its token and never stops it, since it did not start it. Called after the daemon has stopped.
 pub fn end_orphans(home: &Path) -> usize {
-    let Ok(out) = std::process::Command::new("ps")
-        .args(["-axo", "pid=,command="])
-        .output()
-    else {
+    let Some(listing) = processes() else {
         return 0;
     };
-    let pids = runners_of(&String::from_utf8_lossy(&out.stdout), home);
+    let pids = runners_of(&listing, home);
     for pid in &pids {
         let _ = std::process::Command::new("kill")
             .arg(pid.to_string())
@@ -1459,6 +1495,8 @@ mod tests {
   103 /Applications/Xcode.app/usr/bin/xcodebuild build -project /Users/me/.phonedriver/runner/ab12/p.xcodeproj\n\
   104 /usr/bin/vim /Users/me/.phonedriver/runner/notes\n";
         assert_eq!(runners_of(listing, home), [101]);
+        assert!(runner_listed(listing, home, "U1"));
+        assert!(!runner_listed(listing, home, "U2"));
     }
 
     use super::*;
