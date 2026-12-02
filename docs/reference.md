@@ -357,9 +357,10 @@ Before a touch, phonedriver checks what it would land on. It sends nothing, and 
 A reply after an action prints only what changed. When the screen is a new one, but is one you were shown 2 to 8 calls ago, it says so instead of printing it again:
 
 ```
-ok tapped @e1 "Navigate up" · new screen
-screen from 3 calls ago ("Alarms") is back, except:
-~ @e14 switch "6:30 AM" off → on
+ok tapped @e27 "Taps"
+screen from 4 calls ago ("Last tap: none") is back, except:
+- @e1
++ @e69 text "Last tap: none"
 ```
 
 The refs of that screen hold again, apart from the lines listed. The closing of a dialog or a step back to the page just left still reads `the screen before the last one is back`. The reply is shortened only when at most a quarter of the new screen's lines differ, in the same app. `snapshot` always prints the whole screen, and `snapshot --diff` compares with the screen before only. A screen you saw through `--interactive`, `--within` or `--max-lines` is not remembered. Decisions D546, D547.
