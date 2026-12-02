@@ -658,6 +658,22 @@ audit: 2 findings
 
 Two checks, from the element list alone: a control (a button, field, switch, tab or anything that can be tapped or typed into) with no label, hint or text inside it, which a screen reader has nothing to say for (`@e1 button: no name a screen reader can say`); and a tap target smaller than 44 by 44 points on iOS or 48 by 48 on Android, the size Apple's and Google's guidelines ask for. A target cut off by the screen's edge or by the list around it, and a link, are not measured. At most 20 lines, then `and 3 more`. Over MCP, `snapshot` takes `audit: true`. Decision D90.
 
+With `--source` too, a finding on an element whose source line is known gets one line under it: the change that ends it, in that framework's words. It is printed and never applied:
+
+```console
+$ phonedriver snapshot --audit --source
+…
+audit: 3 findings
+@e12 button #sv_share: no name a screen reader can say
+  fix res/layout/sight_views.xml:95: add android:contentDescription="Share" to the <ImageButton>
+@e16 button "T": 24x24pt, under 48x48pt
+  fix res/layout/sight_views.xml:106: set android:layout_width to "48dp" (it is 24dp) and set android:layout_height to "48dp" (it is 24dp) on the <Button>
+@e40 other #cs_share: no name a screen reader can say
+  fix ComposeScreen.kt:170: add .semantics { contentDescription = "Share" } to the modifier of this Box
+```
+
+A fix is printed only when it is certain; otherwise the finding stays as it is. The certain ones: a layout view that has no `android:contentDescription`, `android:hint` or text (a field gets `android:hint`); a layout view whose width or height the layout writes as under 48dp (set it to 48dp) or as `wrap_content` (`android:minWidth`, `android:minHeight`); a Compose node with no name; and a Compose size written `.size(24.dp)` once in the call, read from your own file when it is under the folder you run in. The words in the suggestion come from the id (`sv_share` is `Share`) and are yours to change. A Flutter or React Native element, and a size set any other way, get no fix line. Nothing in your files is touched. Decision D500.
+
 ### Reading a web page
 
 On Android, `phonedriver page` prints the text of the web page in front, whole, without scrolling:
@@ -890,8 +906,24 @@ Other apps answer in one line, and `where` exits non-zero with it, adding the id
 
 - **Flutter profile and release builds** have no widget inspector: `… as in a profile or release build. A debug build gives them (\`flutter run --debug\`)`. A profile build was seen on the emulator; a release build was not run.
 - **React Native bundled and release builds**, or a dev build with no Metro: `… it is a React Native app, and no Metro answers on this machine at port 8081. A dev build gets its script from Metro (\`npx react-native start\`, then \`adb reverse tcp:8081 tcp:8081\`)`, or `… Metro at port 8081 lists no debugger target for it, as for a bundled or release build`.
-- **Android Views and Compose**: `… Android keeps no creation line for a view`; `where` adds `; search the project for its id \`compose_switch\``.
+- **An Android app with no layout files, no Compose and no Flutter service**: `… it is not a Flutter debug build (its log names no Dart VM service), its package has no layout files with ids or text, and it shows no Compose`; `where` adds `; search the project for its id \`compose_switch\``.
 - **iOS** gives no lines yet.
+
+**Android Views and Compose.** An app's own Android views and Compose nodes give lines too, without a Flutter or React Native build:
+
+```
+$ phonedriver snapshot --source
+app dev.phonedriver.testbed (phonedriver testbed)
+@e2 button "Save"  ← res/layout/sight_views.xml:23
+@e9 switch "Notifications"  ← res/layout/sight_views.xml:62
+@e14 button "Save"  ← ComposeScreen.kt:131
+…
+source: Android layouts and Compose, 38 of 41 elements
+$ phonedriver where "#sv_save"
+res/layout/sight_views.xml:23  Button
+```
+
+A **layout view** is placed at the line of its tag in the layout file, read from the compiled XML inside the app's APK (every element keeps its source line there), by its `android:id` or, for a view with no id of its own, by its text. The APK is read over adb once and kept until it changes; nothing runs on the device and nothing needs a debug build. An id that two layouts declare (`title` in the app's layout and in a library's) is told apart by the element's text, else `where` says `made in 2 places`; layouts the support libraries name (`abc_`, `design_`, `m3_`, `mtrl_`, `material_`, `notification_` and others) are left out. A view the code makes with `new Button(context)` has no layout line and gets none. A **Compose node** is placed at the line of the app's own call that made it (`Button(` at `ComposeScreen.kt:131`), by where it is on screen. That line lives in the app's process, so a debug build is read through its debugger: the app's main thread is stopped at one breakpoint, an in-memory class from the agent jar reads Compose's slot table and semantics tree and answers with one JSON string, and the thread is let go; nothing listens on your machine (the debugger is reached through adb's `jdwp:` service). The thread is held for @@HELD@@; a read held longer than 100 ms says so on the closing line. If the connection ends first, by a killed `phonedriver` or a pulled cable, the app lets the thread go by itself. An app that Android Studio's debugger is attached to, a release build, and a Compose version other than 1.9 (BOM 2025.10) answer `source: …; Compose not read: <why>` and keep the layout lines. Code outside the app's own package (a library module in another package) is never shown as the app's. A path is relative to the folder you run the command in when the file is there and one file has that name (a `.kt` file must be found once); a layout file or a Kotlin file found nowhere under that folder is the library's and is left out of the reply. In MCP the same `snapshot` with `source: true`. Decisions D495 to D499.
 
 ### Why a tap changed nothing
 
@@ -1394,6 +1426,18 @@ Over MCP it is the `files` tool: `push`, `pull`, or no argument to list (`list` 
 Beside the page `why` writes the run as a steps file, `why-2026-11-29-1412.steps`, through the same code as `save`, and the text block and the page end with the line that runs it: `To see it again: phonedriver replay why-2026-11-29-1412.steps`. The file holds the steps from the last `launch --restart` of the app in front, or every step kept when there is none, which the block says. A typed secret is not in it: the block names the variables to set, as `save` does, and names the steps a replay cannot do alone (a tap by position, a step only a person can do). The agent's own `save` still gets every step (D275). A report is made to be handed on, so the page, the text block and the steps file name the device by its model and OS, never its serial or UDID, and the steps file by its name, to replay from the folder that holds it; your home folder and phonedriver's are written `~` and `<phonedriver home>` where a reply quoted them (D292).
 
 The file is owner-only (0600) on macOS and Linux. Text typed with `--secret` is in none of it. The video shows what the screen showed: a password field the system masks stays masked, but a screen that showed a secret in clear shows it in the video too. The steps reach back 10 minutes (at most 1,000 calls), the video 30 s: a step older than the video shows its words and says there is no picture of it. When calls on the device came before the first step in the file, the text's head says how many and since when (`Not shown: the 12 calls on this device before step 1, from 14:10:00 UTC; step 1 is not where it began.`). Times in the steps are UTC and say so; the page shows them in your time zone and names it. Each step's picture is the screen that step left: a frame is placed by when the phone showed it, read from the phone's own clock, not by when it reached the computer, which on an emulator's software encoder under load was up to 10 s later. Clicking a step plays it and stops at its end. When the phone sent nothing after the last picture, the picture is dimmed and says how much older it is than the moment shown. A device with no video stream (the iOS runner tier) gets a file with the calls and the screens drawn from what phonedriver read, and says so.
+
+### A bug report in one folder
+
+`phonedriver bug` writes what a person who reads an issue needs, from the calls the daemon kept for the device (the same ones `why` reads), into a folder here:
+
+```
+$ phonedriver bug
+ok wrote bug-2026-12-01-2354 (README.md, steps.steps, screen.png) · 6 steps · nothing was sent anywhere
+$ phonedriver bug --md > report.md
+```
+
+`README.md` holds the device by model and OS, the app and its build, the steps and what each replied (a crash or a not-responding dialog is marked), the screen now as `snapshot --source` prints it with the source line of each element the app gives one for, the requests that failed (`logs --net --failed`), and the line that replays the run. `steps.steps` is the file `why` writes: the steps from the last launch of the app with `--restart` (or every kept step), as `save` writes them, so `phonedriver replay steps.steps` does the run again with no model. `screen.png` is the screen as it is. `--last 3` keeps the last three steps only, and `--md` prints the report with the steps inside it and writes no folder. A typed secret is in none of it: a step that typed one names the variable to set (`PHONEDRIVER_SECRET_1`), and the screenshot shows what the screen shows, as the video of `why` does. No device id, no serial and no folder of this computer is written, and nothing leaves this machine: sending the folder is up to you. There is no `perf` section: this build has no `perf`. On iOS the report has the same parts, and the steps file was not replayed on an iPhone. Decisions D502 and D503.
 
 ### Shell
 
