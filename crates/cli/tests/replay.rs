@@ -2266,11 +2266,19 @@ async fn a_replayed_tap_a_simulator_dropped_is_sent_once_more_and_only_once() {
             .count()
             - before;
         if replayed != passes {
-            wrong.push(format!("{id}, {drops} dropped: replayed {replayed}: {said}"));
+            wrong.push(format!(
+                "{id}, {drops} dropped: replayed {replayed}: {said}"
+            ));
         }
-        let wanted = if id.starts_with("sim:") { 2.min(drops + 1) } else { 1 };
+        let wanted = if id.starts_with("sim:") {
+            2.min(drops + 1)
+        } else {
+            1
+        };
         if taps != wanted {
-            wrong.push(format!("{id}, {drops} dropped: {taps} taps, wanted {wanted}"));
+            wrong.push(format!(
+                "{id}, {drops} dropped: {taps} taps, wanted {wanted}"
+            ));
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
