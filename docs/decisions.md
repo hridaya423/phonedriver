@@ -7709,3 +7709,16 @@ No reply should say `the tap before this was not delivered`, and `press backspac
 **Proof.** `heatmap::tests::a_tap_after_the_screen_moved_on_lies_over_no_earlier_picture` and `--test all trace::a_line_says_when_a_call_reached_another_screen`, red then green, and live on `pd-v3-demo`.
 
 **Limits.** A screen that changes with no call (a late load, a notification, a rotation, `setting`, `app stop`) is not seen. A call with no earlier screen to compare with counts as reaching a new one when it changed anything. A trace from before has no such mark. More taps now lie on the grey sheet in a session with one screenshot: there they are true.
+
+## D692. `replay --screens` leaves out a Simulator's home indicator (2026-12-02, amends D89)
+
+**Observed** (iPhone 17 Pro Simulator, iOS 26.5). On one build, screens kept right after an install and replayed again answered `1. restarted Testbed · screen: 1 region changed, no text` in two rounds of two. Pixel by pixel, the only difference below the status bar was rows 860 to 865: the home indicator, absent from the kept picture and drawn in the later one. `assert pixels` has left that strip out since D277.
+
+**Choice.** A screenshot's reply names `system_strip`, the row at which a strip the system draws along the bottom begins, from the device's own bars, and `replay --screens` compares only what is above it. The kept pictures stay whole.
+
+**Rejected.** Cropping the kept pictures: folders kept before would no longer have the screen's size.
+
+**Proof.** `--test all assert::replay_screens_leaves_out_a_strip_the_system_draws_along_the_bottom`, red (`screen: 1 region changed, no text`) then green, and live on `pd-v3-demo`.
+
+**Limits.** `diff-builds` still compares the strip: its runs each install the build afresh, and no difference from the indicator was seen there (1 comparison of 3 rounds). An Android device names no bottom strip, so nothing changes there. A change under the indicator is not seen.
+
