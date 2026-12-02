@@ -709,11 +709,11 @@ export class InvalidParams extends PhonedriverError {
   }
 }
 
-/** An `assert` did not hold; `data` has kind, expected, actual, waited_ms. Not built yet: waits for agent ci. */
-export class AssertionFailed extends PhonedriverError {
+/** An `assert` did not hold; `data` has kind, expected, actual, waited_ms (and step in a replay). The CLI exits 6. */
+export class AssertFailed extends PhonedriverError {
   constructor(init: ErrorInit) {
     super(init);
-    this.name = "AssertionFailed";
+    this.name = "AssertFailed";
   }
 }
 
@@ -751,7 +751,7 @@ export const ERROR_CLASSES: Readonly<Record<string, new (init: ErrorInit) => Pho
   "user_stopped": UserStopped,
   "scope_mismatch": ScopeMismatch,
   "invalid_params": InvalidParams,
-  "assertion_failed": AssertionFailed,
+  "assert_failed": AssertFailed,
 };
 
 export const ERROR_CODES: Readonly<Record<number, string>> = {
@@ -787,5 +787,6 @@ export const ERROR_CODES: Readonly<Record<number, string>> = {
   "-32030": "handed_back",
   "-32031": "user_stopped",
   "-32039": "scope_mismatch",
-  "-32602": "invalid_params"
+  "-32602": "invalid_params",
+  "-32032": "assert_failed"
 };

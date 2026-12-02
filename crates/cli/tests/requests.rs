@@ -409,6 +409,41 @@ async fn a_launch_under_net_of_an_app_already_watched_just_brings_it_forward() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_restart_under_net_of_an_app_already_watched_starts_it_watched_again() {
+    use phonedriver_core::testing::Call;
+    let (d, fake, _home) = watched();
+    ok(&d, "act", launch(&["net"])).await;
+    let again =
+        json!({"action": {"kind": "launch", "app": "Shop", "restart": true}, "expect": ["net"]});
+    ok(&d, "act", again).await;
+    let calls = fake.calls();
+    assert_eq!(
+        calls
+            .iter()
+            .filter(|c| matches!(c, Call::LaunchWatched(_)))
+            .count(),
+        2,
+        "{calls:?}"
+    );
+    assert!(
+        !calls
+            .iter()
+            .any(|c| matches!(c, Call::Launch(_) | Call::Relaunch(_))),
+        "{calls:?}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_saved_launch_under_net_keeps_it_so_a_replay_starts_the_app_watched() {
+    let (d, _fake, _home) = watched();
+    ok(&d, "act", launch(&["net"])).await;
+    ok(&d, "act", launch(&[])).await;
+    let saved = ok(&d, "journal", json!({})).await;
+    assert_eq!(saved["steps"][0]["expect"], json!(["net"]), "{saved}");
+    assert_eq!(saved["steps"][1]["expect"], Value::Null, "{saved}");
+}
+
+#[tokio::test(start_paused = true)]
 async fn without_net_a_launch_is_the_plain_one_and_a_device_that_hears_requests_anyway_is_left_alone()
  {
     use phonedriver_core::testing::Call;

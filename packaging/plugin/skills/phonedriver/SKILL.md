@@ -21,6 +21,7 @@ Every call costs a model turn, so put what you can predict in one call.
 - A list: `scroll` with `until` reaches a known row, and with `collect: 60` returns every row it passed.
 - A setting: `setting` with `find` for the keys, then `values` to write them. Where it is unsupported, `shell`, which also reaches an emulator's console (`emu geo fix <lon> <lat>`, `emu sms send <number> <text>`).
 - A task you will be asked again: `replay` with `save: true` writes your steps, and `replay` runs the file in one call. A file whose steps name people (`"as"`) is a scene: `replay` takes `as: {"alice":"<device>","bob":"<device>"}`, and `save: true` with `as` writes one.
+- A test of the app: `assert` holds the screen to a condition and fails, naming what it shows instead; it is saved with the run. Over MCP it is a `batch` step, `{"tool":"assert","that":"text","text":"Order placed"}`. On the command line, `phonedriver assert text|value|screen|pixels|net` exits 6, `replay --heal` follows a renamed control, and `bisect run.steps old.apk new.apk` finds the first build that fails the run.
 
 Calls go one at a time, because they share one screen. Actions already wait for the screen; `wait` is for what loads later.
 

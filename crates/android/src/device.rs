@@ -506,27 +506,17 @@ impl Device for AndroidDevice {
 
     async fn screenshot(&self, _q: Quality) -> Result<Image> {
         let store = &self.video.store;
-        if store.latest().is_none() {
-            let mut rx = store.subscribe();
-            let first = tokio::time::timeout(FIRST_FRAME_WAIT, rx.wait_for(|f| f.seq > 0)).await;
-            if first.is_err() {
-                return Err(Error::Timeout {
-                    waited_ms: FIRST_FRAME_WAIT.as_millis() as u32,
-                    condition: "the first video frame".into(),
-                });
+        if let Err(e) = watchable(&self.video, &self.info.id, FIRST_FRAME_WAIT).await {
+            if matches!(e, Error::DeviceGone { .. }) {
+                // Observed on GitHub's Linux runner (2026-11-17, 2026-11-24): the stream ended while the keyboard
+                // came up, and nothing kept why. The agent prints the reason; the daemon's log is where it is read.
+                eprintln!(
+                    "the video stream of {} ended; the agent said: {}",
+                    self.info.id,
+                    video_lines(&self.log.recent()).join(" | ")
+                );
             }
-        }
-        if self.video.ended() {
-            // Observed on GitHub's Linux runner (2026-11-17, 2026-11-24): the stream ended while the keyboard
-            // came up, and nothing kept why. The agent prints the reason; the daemon's log is where it is read.
-            eprintln!(
-                "the video stream of {} ended; the agent said: {}",
-                self.info.id,
-                video_lines(&self.log.recent()).join(" | ")
-            );
-            return Err(Error::DeviceGone {
-                id: self.info.id.clone(),
-            });
+            return Err(e);
         }
         let barrier = self.video_caught_up(Op::Screenshot);
         let (width, height, bytes) = newest_png(store, barrier).await?;
@@ -1727,6 +1717,29 @@ async fn newest_png(
     }
 }
 
+/// Whether there is a picture to serve: the stream is open and has given a frame, waiting up to `limit` for the first.
+async fn watchable(video: &VideoStream, device: &str, limit: std::time::Duration) -> Result<()> {
+    if video.store.latest().is_none() {
+        let mut rx = video.store.subscribe();
+        let first = async {
+            tokio::select! {
+                _ = rx.wait_for(|f| f.seq > 0) => {}
+                () = video.finished() => {}
+            }
+        };
+        if tokio::time::timeout(limit, first).await.is_err() {
+            return Err(Error::Timeout {
+                waited_ms: limit.as_millis() as u32,
+                condition: "the first video frame".into(),
+            });
+        }
+    }
+    if video.ended() {
+        return Err(Error::DeviceGone { id: device.into() });
+    }
+    Ok(())
+}
+
 /// Asks the agent to write barrier `id` into the video stream and waits for it to arrive, so the frame a screenshot
 /// serves is the newest the agent has produced. Observed on API 26 through an adb tunnel: after the agent was
 /// killed (which is what a second daemon does), neither socket reported it for 5 to 21 s, the stream looked open,
@@ -1800,7 +1813,7 @@ mod barrier_tests {
     use serde_json::json;
     use tokio::io::{AsyncWriteExt, DuplexStream};
 
-    use super::{caught_up, newest_png};
+    use super::{caught_up, newest_png, watchable};
 
     const LIMIT: Duration = Duration::from_millis(300);
     /// A barrier reaches `passed` through the decoder's own thread, which tokio's paused clock does not wait for, and
@@ -1827,6 +1840,29 @@ mod barrier_tests {
         h.extend_from_slice(&64u32.to_be_bytes());
         h.extend_from_slice(&64u32.to_be_bytes());
         h
+    }
+
+    /// Observed on the API 37 emulator under four busy loops (2026-12-02): the agent dropped a new connection's video
+    /// stream, and every screenshot after it said the first frame was late, so the daemon never reconnected.
+    #[tokio::test]
+    async fn a_stream_that_ended_before_its_first_frame_is_gone_not_late() {
+        let (agent, video) = open_stream();
+        drop(agent);
+        video.finished().await;
+        let e = watchable(&video, "android:x", LIMIT).await.unwrap_err();
+        assert_eq!(
+            e,
+            Error::DeviceGone {
+                id: "android:x".into()
+            }
+        );
+    }
+
+    #[tokio::test]
+    async fn an_open_stream_with_no_frame_yet_is_late() {
+        let (_agent, video) = open_stream();
+        let e = watchable(&video, "android:x", LIMIT).await.unwrap_err();
+        assert!(matches!(e, Error::Timeout { .. }), "{e:?}");
     }
 
     #[tokio::test]
