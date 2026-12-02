@@ -797,6 +797,38 @@ async fn a_tap_that_puts_up_a_modal_replies_only_after_it_takes_touches() {
     }
 }
 
+/// The Simulator's tree stays stale for a while after a sheet's pixels are gone, and two reads agree on the stale
+/// screen: Contacts' `Done` listed the sheet half torn down 7 times in 15 under load.
+#[tokio::test(start_paused = true)]
+async fn a_tap_made_inside_a_sheet_is_answered_with_the_screen_the_tree_ends_on() {
+    let fake = Arc::new(
+        FakeDevice::new(vec![sheet_screen()])
+            .with_motion()
+            .with_live_tree(Duration::from_millis(60))
+            .with_id("sim:DEAD")
+            .with_system_bars(vec![STATUS_BAR]),
+    );
+    let home = tempfile::tempdir().unwrap();
+    let d = Daemon::new(
+        Arc::new(OneDevice(fake.clone())),
+        Config {
+            home: home.path().to_path_buf(),
+        },
+    );
+    started(&d, &fake).await;
+    let f = fake.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        f.set_tree(screen("Half"));
+        frame(&f, 40.0);
+        tokio::time::sleep(Duration::from_millis(900)).await;
+        f.set_tree(screen("Final"));
+    });
+    let r = tap(&d, "B1").await;
+    let text = r["observation"]["text"].as_str().unwrap();
+    assert!(text.contains("Final"), "{text}");
+}
+
 /// A cold runner's frames come late, or the Simulator's screen buffer does not show a page that was pushed: a tree that
 /// shows a new screen is believed over the frames (a replayed `tap General` in CI: `it changed nothing this time`).
 #[tokio::test(start_paused = true)]

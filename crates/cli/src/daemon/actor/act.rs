@@ -14,10 +14,9 @@ const MODAL_PRESENTS: Duration = Duration::from_millis(400);
 
 fn a_modal_is_in_front(screen: Option<&Rendered>) -> bool {
     screen.is_some_and(|l| {
-        l.elements.iter().any(|e| {
-            matches!(e.role, Role::Alert | Role::Dialog)
-                || e.label.as_deref() == Some("dismiss popup")
-        })
+        l.elements
+            .iter()
+            .any(|e| matches!(e.role, Role::Alert | Role::Dialog) || e.dismisses_a_popup())
     })
 }
 
