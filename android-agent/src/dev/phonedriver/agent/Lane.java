@@ -46,6 +46,7 @@ final class Lane {
     private boolean controlTaken;
     private LocalSocket controlSocket;
     private boolean videoTaken;
+    private volatile LocalSocket videoSocket;
 
     private Lane(String name, Hidden hidden) {
         this.name = name;
@@ -82,7 +83,7 @@ final class Lane {
                 }
                 Lane held = hidden ? HIDDEN.get(name) : MAIN;
                 if (held != null) {
-                    held.dropControl();
+                    shut(held.controlSocket);
                 }
                 Lane.class.wait(Math.min(left / 1_000_000L, 50L) + 1);
             }
@@ -112,8 +113,7 @@ final class Lane {
         }
     }
 
-    private void dropControl() {
-        LocalSocket s = controlSocket;
+    private static void shut(LocalSocket s) {
         if (s == null) {
             return;
         }
@@ -127,21 +127,43 @@ final class Lane {
         }
     }
 
-    /** The lane a video connection belongs to, or null when it has none open or already has its video. */
-    static synchronized Lane claimVideo(boolean hidden, String name) {
+    /**
+     * The lane a video connection belongs to, or null when it has none open. A video the lane already has is the
+     * host's own earlier one, as for control: on a still screen its encoder gives nothing, so it never finds its
+     * socket closed. The newer one takes the lane once the older thread has let go.
+     */
+    static synchronized Lane claimVideo(boolean hidden, String name, LocalSocket socket) throws InterruptedException {
         Lane lane = hidden ? HIDDEN.get(name) : MAIN;
-        if (lane == null || lane.videoTaken) {
+        if (lane == null) {
             return null;
         }
+        if (lane.videoTaken) {
+            LocalSocket older = lane.videoSocket;
+            lane.videoSocket = socket;
+            shut(older);
+            long until = System.nanoTime() + TAKEOVER_NS;
+            while (lane.videoTaken) {
+                long left = until - System.nanoTime();
+                if (left <= 0) {
+                    return null;
+                }
+                Lane.class.wait(Math.min(left / 1_000_000L, 50L) + 1);
+            }
+        }
         lane.videoTaken = true;
+        lane.videoSocket = socket;
         return lane;
+    }
+
+    /** False once a newer video connection has asked for this lane. */
+    boolean holdsVideo(LocalSocket socket) {
+        return videoSocket == socket;
     }
 
     static synchronized void release(Lane lane, int kind) {
         if (kind == 'C') {
             lane.controlTaken = false;
             lane.controlSocket = null;
-            Lane.class.notifyAll();
             if (lane.hidden != null) {
                 lane.closed = true;
                 HIDDEN.remove(lane.name);
@@ -150,6 +172,7 @@ final class Lane {
         } else {
             lane.videoTaken = false;
         }
+        Lane.class.notifyAll();
     }
 
     static synchronized List<Lane> all() {

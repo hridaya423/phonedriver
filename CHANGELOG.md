@@ -4,6 +4,7 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 ## Unreleased
 
+- **Screenshots no longer fail for good after a reconnect on a slow Android guest** (D389): the agent dropped the new connection's video because the older one, writing nothing on a still screen, still held it, and the daemon reported a late first frame instead of reconnecting.
 - **`assert`: a saved run is a test** (D380 to D384): `assert text|no-text|value|screen|pixels|audit|net` holds the screen to a condition and fails with a reason you can quote and exit code 6; it is saved with the run and `replay` holds each step to it (`--keep-going` lists every failure, `--json` gives one object each). A condition that can come true waits up to 5 s and says how long; a baseline picture records what it was taken on and a mismatch says so; `--update` is refused under `CI`.
 - **`replay --heal` finds a renamed control by its place** (D385, D386, D388): a step whose label and id are gone taps the one control of its kind between the same neighbours, says why, and writes the file only with `--write`. It refuses a control of another kind, one that moved in from elsewhere, a choice between two, and a step that spends or deletes. Counted on ten changes of the testbed: the ones a person would call the same control are tapped, the rest refused, no tap on another control. Not proven on iOS, where it refuses.
 - **`bisect` finds the first build that fails a saved run** (D387): `bisect run.steps old.apk mid.apk new.apk`, or `--build './build.sh {rev}' --revs good..bad`.

@@ -5956,6 +5956,14 @@ If the screen after the tap shows the control in the other state, the reply poll
 
 **Rejected.** Two neighbours each side: `b20` fits those too.
 
+## D389. The newest video stream takes the lane, and a stream that ended before its first frame is gone (2026-12-02)
+
+**Found.** `assert pixels` replays on the API 37 emulator under four busy loops on the guest failed 9 of 10 with `timed out after 2000 ms waiting for the first video frame`, and every screenshot after the first failure said the same until `release`. The agent's own lines: `stream C ended: java.io.EOFException`, `video stream for a lane that is not open or has one, dropping`, later `stream V ended: java.io.IOException: Broken pipe`. After a reconnect the agent still counted the older video as holding the lane: on a still screen its encoder gives nothing, so that thread had not written and had not found its socket closed. It dropped the new video. On the host the dropped stream had ended, but `screenshot` waited for a first frame before it asked whether the stream had ended, so it answered "late" every time and the daemon never reconnected.
+
+**Choice.** A video connection takes the lane as a control connection does (D515): the agent shuts the older video's socket, its writer sees that the lane is no longer its own within one wait for the encoder and stops, and the newer one starts when the older thread has let go (refused after 3 s). On the host a stream that has ended is `DeviceGone` whether or not it ever gave a frame, so the daemon reconnects; an open stream with no frame yet is still a timeout.
+
+**Limits.** What first ends the connection under load is not established. Nothing here makes a slow guest faster.
+
 ## D361. A reply of content that came late waits for the tree to hold still (2026-12-01)
 
 **Found.** On the Honor X8 (Android 13), after the testbed was restarted behind the daemon, the first tap on `Quiet 1000` answered with half the sheet 5 to 8 times in 30: its title, not its `Close sheet` button. The sheet is drawn 1,002 to 1,008 ms after the click and the half replies left at 1.3 to 1.4 s, 0.4 s before a whole one. `e530474a` (unmerged, on `v4/phone`) changed the loop that waits for a line that is not lost and made the count worse, because the half replies never pass through that loop: they come out of the late wait in `after_the_press`.

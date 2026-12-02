@@ -150,9 +150,9 @@ public final class Main {
                     return;
                 }
             } else {
-                lane = Lane.claimVideo(hidden, name);
+                lane = Lane.claimVideo(hidden, name, socket);
                 if (lane == null) {
-                    System.err.println("video stream for a lane that is not open or has one, dropping");
+                    System.err.println("video stream for a lane that is not open, or whose older video did not stop, dropping");
                     return;
                 }
             }
@@ -160,7 +160,7 @@ public final class Main {
             if (kind == 'C') {
                 new Control(in, out).run(first);
             } else {
-                new Video(out, first.optInt("max_size", 0), first.optInt("bit_rate", 0), first.optInt("fps", 0)).run();
+                new Video(socket, out, first.optInt("max_size", 0), first.optInt("bit_rate", 0), first.optInt("fps", 0)).run();
             }
         } catch (Throwable t) {
             System.err.println("stream " + (char) kind + " ended: " + t);
