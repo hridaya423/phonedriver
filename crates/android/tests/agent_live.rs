@@ -97,6 +97,7 @@ async fn a_newer_hello_with_the_token_takes_the_lane_and_a_hello_with_another_to
         .and_then(|n| n.parse().ok())
         .unwrap_or(50);
     let mut refused = 0;
+    let mut pictures = vec![raw.video().await];
     for round in 0..rounds {
         let mut next = raw.control().await;
         if next.hello["ok"] != true {
@@ -113,7 +114,16 @@ async fn a_newer_hello_with_the_token_takes_the_lane_and_a_hello_with_another_to
             "round {round}: the old connection stayed open"
         );
         next.ok(json!({"op":"tree"})).await;
+        let mut video = raw.video().await;
+        let mut header = [0u8; 12];
+        let first =
+            tokio::time::timeout(Duration::from_secs(10), video.read_exact(&mut header)).await;
+        assert!(
+            matches!(first, Ok(Ok(_))),
+            "round {round}: the newer video stream got nothing while an older one was held: {first:?}"
+        );
         held = next;
+        pictures.push(video);
     }
     eprintln!("lane taken in {} of {rounds} rounds", rounds - refused);
     assert_eq!(refused, 0, "{refused} of {rounds} hellos were refused");

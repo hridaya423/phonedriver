@@ -331,7 +331,7 @@ async fn a_second_connection_while_the_first_is_still_held_takes_the_phones_scre
         .and_then(|n| n.parse().ok())
         .unwrap_or(50);
     let adb = support::adb();
-    let mut refused = 0;
+    let (mut refused, mut blind) = (0, 0);
     for round in 0..rounds {
         match AndroidDevice::connect(
             &adb,
@@ -343,6 +343,10 @@ async fn a_second_connection_while_the_first_is_still_held_takes_the_phones_scre
         {
             Ok(next) => {
                 assert!(!nodes(&next).await.is_empty(), "round {round}");
+                if let Err(e) = next.screenshot(Quality(100)).await {
+                    blind += 1;
+                    eprintln!("round {round}: {e}");
+                }
                 held = next;
             }
             Err(e) => {
@@ -352,8 +356,12 @@ async fn a_second_connection_while_the_first_is_still_held_takes_the_phones_scre
         }
     }
     drop(held);
-    eprintln!("reconnected in {} of {rounds} rounds", rounds - refused);
+    eprintln!(
+        "reconnected in {} of {rounds} rounds, {blind} of them with no picture",
+        rounds - refused
+    );
     assert_eq!(refused, 0, "{refused} of {rounds} connections were refused");
+    assert_eq!(blind, 0, "{blind} of {rounds} new connections got no video");
 }
 
 #[tokio::test]
