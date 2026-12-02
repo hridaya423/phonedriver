@@ -1443,6 +1443,10 @@ chaos seed 7 (50%): rotate before step 2, notification before step 3
 
 Between steps, a seeded choice of: the screen rotated for three seconds, the app sent to the background and back, a low-memory signal, a notification, three seconds without Wi-Fi and mobile data. The same seed injects the same ones in the same gaps (`SEED:PERCENT`, 30 percent without one). When a step fails, its message is followed by that line: the interruptions that came before it. Nothing is injected before a step that spends money, deletes or changes an account, and the settings an interruption changes are put back by the device itself, also if phonedriver is killed. Android emulators only: a phone and the iOS Simulator refuse. Decision D474.
 
+### The clipboard
+
+`phonedriver clipboard` prints the device's clipboard and `phonedriver clipboard set <text>` replaces it; the MCP tool `clipboard` takes `set`, and with no argument reads. The text of `set` is an argument, so it is not a secret: type a password with `type --secret` instead. Android and the iOS Simulator have it, and a physical iPhone with nothing installed; a physical iPhone driven through the runner refuses. Under an app scope `clipboard get` is refused, since the clipboard may hold what was copied in another app, and lanes of one phone share one clipboard.
+
 ### Files to and from the device
 
 ```
