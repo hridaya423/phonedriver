@@ -33,8 +33,9 @@ const HIDDEN_HELLO_TIMEOUT: Duration = Duration::from_secs(20);
 /// with an action does only when the action ends. Observed on GitHub's Linux runner (2026-11-17): the video stream
 /// ended during a `type`, the daemon dropped the connection and asked for the phone's screen again at once, and the
 /// agent answered "lane in use". The agent belongs to one daemon (its owner file), so a held lane is this daemon's
-/// own dropped connection, and a reconnect waits for it to be freed.
-const LANE_FREE_WAIT: Duration = Duration::from_secs(5);
+/// own dropped connection, and a reconnect waits for it to be freed. Observed on the API 37 emulator on 2026-12-02 with
+/// four busy loops on the guest (load 7 to 10): 2 of 20 replays failed on the first screenshot after waiting 5 s.
+const LANE_FREE_WAIT: Duration = Duration::from_secs(15);
 const LANE_FREE_STEP: Duration = Duration::from_millis(100);
 const NO_HIDDEN_DISPLAY: &str =
     "a hidden display needs Android 13 (API 33) or newer, and the phone must allow it";
