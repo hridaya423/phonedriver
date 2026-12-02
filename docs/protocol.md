@@ -43,6 +43,7 @@ Progress: a client that sends `"progress": true` in `hello` may receive notifica
 | `check` | `device?, target: Target` (a text or a ref, not a point), `equals?: string`, `as?: string` | `ActionResult` whose summary is the reading: `"Total" = "€24.99"`, `"Dark theme" = "off"`, or `"Order placed" is shown` when the element is there and nothing reads as its value; `as` adds ` · <as>` so one reply can carry several named readings. It touches nothing (decision D113). With `equals`, a value that differs (after folding case, width and runs of spaces) is `not_as_expected` (-32027). A password field is `refused`. Saved by `journal` and replayed like a `wait`. The trace keeps `checked` or the error's name, never the value, unless traces are full |
 | `batch` | `device?, steps: Step[], approval?: "autonomous", ask?: ("send"\|"delete"\|"install")[], timeout_ms?, expect_change_ms?, expect?: string[]` | `BatchResult`; each step of `steps` in the reply has `dismissed` when its orders tapped something |
 | `apps` | `device?` | `[App]` (launchable apps: `{id, name, system}`) |
+| `jumps` | `device?, app` (name or id) | `{line: string\|null}`: `jumps: New alarm · New timer`, the app's launcher shortcuts that `launch` can start by name, read now; null when there are none, the platform cannot list them, or the client is an MCP server (D572) |
 | `app` | `device?, action: "install"|"stop"|"clear"|"uninstall"|"grant"|"revoke"|"notify", app?, path?, permissions?: string[], payload?: string` | `{ok, summary}` (`path` is for install, on the daemon's machine; `app` is a name or id; `permissions` is for grant and revoke, with the names `launch`'s `grant` takes; `payload` is for notify: the push notification as JSON text with an `aps` object, delivered to the app on an iOS Simulator and `unsupported` everywhere else (decision D100), `refused` when it is not valid; all but install and stop are refused with `unsupported` on a physical device for an app phonedriver did not install) |
 | `shell` | `device?, command, settle? (default true), timeout_ms?, expect_change_ms?, time_limit_s? (default 30, at most 600), grep?, head? (default 40, 0 = all), force?, secret?` | `{exit, output, omitted, timed_out, ms, action?}`; `action` is an `act` result (`observation` is the diff) and is absent when the command only reads or `settle` is false; `unsupported` for a physical iPhone or iPad, and for a destructive command on a physical device without `force` (decision D21) |
 | `logs` | `device?, app?` (name or id; default: the app in front), `grep?`, `head?` (the last lines to keep; default 40, 0 = all), `since_s?` (default 60) | `{app, output, omitted, crash}`: the app's log lines of the last `since_s` seconds, oldest first; `omitted` counts earlier lines left out; `crash` is its last crash in that time (the exception and the frame that threw it) or null. `unsupported` on a device whose app logs cannot be read (everything but Android; decision D58) |
@@ -86,10 +87,11 @@ type Action =
   | {kind: "gesture", fingers: Array<Array<{x: number, y: number, t_ms: number}>>}
   | {kind: "press", key: Key}
   | {kind: "open", url: string, app?: string}         // a link or deep link, in `app` when given
-  | {kind: "launch", app: string, grant?: string[], restart?: boolean}  // restart: stop the app first and open it on its first screen (Android: its task is cleared too, D112); grant: runtime permissions to grant first (Android `pm grant`:
+  | {kind: "launch", app: string, grant?: string[], restart?: boolean, jump?: string}  // restart: stop the app first and open it on its first screen (Android: its task is cleared too, D112); grant: runtime permissions to grant first (Android `pm grant`:
     // `notifications`, `camera`, `location` or a full name; Simulator `simctl privacy` services). On a physical device only
     // for an app phonedriver installed (`Unsupported`, -32011, otherwise); a physical iPhone and `notifications` on the
     // Simulator are `Unsupported`.
+    // jump: start the app's launcher shortcut of that short or long label instead (Android; D572).
 type WaitCondition = {appears: Target} | {gone: Target} | {settled: true}
   | {vpn: "up"|"down"}                                   // Android: a VPN network is connected, or none is (decision D99)
   | {log: {pattern: string, app?: string}}               // a log line written after the wait began; `pattern` is `A|B` words, any case
@@ -262,6 +264,8 @@ Frames: `u32 big-endian length` + UTF-8 JSON. Requests carry `id`; replies echo 
 | `clipboard_get` / `clipboard_set` | `text` (set), `sensitive?` | `{text}` (get; null when empty) |
 | `apps` | `all?` | `{apps:[{package, label, system}]}` |
 | `launch` | `package`, `fresh?` | `{}`; `fresh` starts the app's launcher activity with its task cleared (`FLAG_ACTIVITY_CLEAR_TASK`), which `launch` with `restart` sends (decision D112) |
+| `shortcuts` | `package` | `{shortcuts:[{id, name, long?, enabled, message?, manifest, rank}]}`: the app's manifest and dynamic launcher shortcuts (`LauncherApps` as `com.android.shell`, D572) |
+| `start_shortcut` | `package`, `shortcut` (its id; `id` is the channel's) | `{}`; starts it |
 | `open_url` | `url` | `{package}` that handled it |
 | `notifications` | none | `{}` (expands the shade) |
 | `state` | none | `{screen_on, locked, secure_keyguard, ime_visible, foreground}` |

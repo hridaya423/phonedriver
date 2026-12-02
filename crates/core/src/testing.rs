@@ -9,7 +9,7 @@ use tokio::sync::{broadcast, watch};
 use crate::device::{
     App, AppId, AppOp, Button, Capabilities, ClipboardOp, Device, DeviceEvent, DeviceInfo,
     FrameRef, Gesture, Image, Key, LogReply, LogRequest, Quality, Recorded, Result, ScreenState,
-    ShellReply, ShellRequest, TextInput, Touch, Url, WebPage,
+    ShellReply, ShellRequest, Shortcut, TextInput, Touch, Url, WebPage,
 };
 use crate::error::{Error, Op};
 use crate::files::Shelf;
@@ -32,6 +32,7 @@ pub enum Call {
     Relaunch(AppId),
     /// A launch made so that the app's requests are heard.
     LaunchWatched(AppId),
+    Shortcut(AppId, String),
     Grant(AppId, Vec<String>),
     Revoke(AppId, Vec<String>),
     Push(AppId, String),
@@ -101,6 +102,8 @@ pub struct FakeDevice {
     tree_reads: std::sync::atomic::AtomicUsize,
     app_lists: std::sync::atomic::AtomicUsize,
     apps: Mutex<Vec<App>>,
+    shortcuts: Mutex<Option<Vec<Shortcut>>>,
+    shortcut_opens: Mutex<Option<AppId>>,
     display: Mutex<Option<Size>>,
     zones: Mutex<Vec<Rect>>,
     zone_reads: std::sync::atomic::AtomicUsize,
@@ -211,6 +214,8 @@ impl FakeDevice {
                 focused: true,
             }),
             apps: Mutex::new(Vec::new()),
+            shortcuts: Mutex::new(None),
+            shortcut_opens: Mutex::new(None),
             display: Mutex::new(None),
             zones: Mutex::new(Vec::new()),
             zone_reads: Default::default(),
@@ -497,6 +502,16 @@ impl FakeDevice {
     /// What `hardware_serial` answers from now on.
     pub fn set_hardware_serial(&self, serial: &str) {
         *lock(&self.hardware_serial) = Some(serial.into());
+    }
+
+    /// What `shortcuts()` answers for every app; unset, the device is one that cannot list them.
+    pub fn set_shortcuts(&self, shortcuts: Vec<Shortcut>) {
+        *lock(&self.shortcuts) = Some(shortcuts);
+    }
+
+    /// A started shortcut brings `app` to the front, as Phone's "New contact" brings Contacts.
+    pub fn set_shortcut_opens(&self, app: AppId) {
+        *lock(&self.shortcut_opens) = Some(app);
     }
 
     /// The launchable apps `apps()` reports, as `(id, name)`.
@@ -1071,6 +1086,21 @@ impl Device for FakeDevice {
         self.app_lists
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         Ok(lock(&self.apps).clone())
+    }
+
+    async fn shortcuts(&self, _app: &AppId) -> Result<Option<Vec<Shortcut>>> {
+        Ok(lock(&self.shortcuts).clone())
+    }
+
+    /// As Android 14 does, a start is dropped without an error while the shortcut's app is not in front.
+    async fn start_shortcut(&self, app: &AppId, id: &str) -> Result<()> {
+        if lock(&self.foreground).as_ref() != Some(app) {
+            return Ok(());
+        }
+        if let Some(opened) = lock(&self.shortcut_opens).clone() {
+            *lock(&self.foreground) = Some(opened);
+        }
+        self.record(Call::Shortcut(app.clone(), id.into()))
     }
 
     async fn launch(&self, app: &AppId, fresh: bool) -> Result<()> {

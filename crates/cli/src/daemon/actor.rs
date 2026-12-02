@@ -243,6 +243,7 @@ pub enum Call {
     Mark(crate::wire::MarkParams),
     Journal(JournalParams),
     Build(BuildParams),
+    Jumps(BuildParams),
     /// What `doctor` needs: the device answers a tree read, and a frame arrives.
     Health,
     /// A watcher asks to see the device: when nobody holds it, a lease that yields to anyone and the connection.
@@ -681,6 +682,7 @@ mod approval;
 mod checkpoint;
 pub mod demo;
 pub mod env;
+mod jumps;
 mod look;
 mod observe;
 mod ops;
@@ -1497,6 +1499,18 @@ impl Actor {
                 None if p.keep => self.with_builds(s.journal.peek()).await,
                 None => self.with_builds(s.journal.take()).await,
             },
+            Call::Jumps(p) => {
+                let device = self.device()?;
+                let app = self.app_named(&*device, &p.app).await?;
+                let line = match device.shortcuts(&app.id).await {
+                    Ok(all) => all.and_then(jumps::line),
+                    Err(e) => {
+                        eprintln!("the shortcuts of {} were not read: {e}", app.id.0);
+                        None
+                    }
+                };
+                json!({"line": line})
+            }
             Call::Build(p) => {
                 let (app, build) = self.built(&p.app).await?;
                 json!({"build": build, "app": app.id, "name": app.name})

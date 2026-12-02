@@ -88,6 +88,9 @@ pub enum Action {
         grant: Vec<String>,
         #[serde(default)]
         restart: bool,
+        /// Start the app's launcher shortcut of this name instead (decision D572).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        jump: Option<String>,
     },
     Open {
         url: String,

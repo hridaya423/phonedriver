@@ -4,7 +4,8 @@ import org.json.JSONObject;
 
 final class Ops {
     private static final java.util.Set<String> ACTS = new java.util.HashSet<>(java.util.Arrays.asList(
-            "gesture", "key", "text", "clipboard_set", "launch", "open_url", "notifications", "shell", "wake"));
+            "gesture", "key", "text", "clipboard_set", "launch", "start_shortcut", "open_url", "notifications", "shell",
+            "wake"));
 
     private static JSONObject keyed(JSONObject r) throws org.json.JSONException {
         long ms = Input.slowestKeyMs();
@@ -49,6 +50,12 @@ final class Ops {
             case "launch":
                 Input.collapsePanels();
                 Apps.launch(q.getString("package"), q.optBoolean("fresh"));
+                return r;
+            case "shortcuts":
+                return Json.put(r, "shortcuts", Apps.shortcuts(q.getString("package")));
+            case "start_shortcut":
+                Input.collapsePanels();
+                Apps.startShortcut(q.getString("package"), q.getString("shortcut"));
                 return r;
             case "open_url":
                 Input.collapsePanels();

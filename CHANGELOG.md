@@ -4,6 +4,7 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 ## Unreleased
 
+- **`launch` lists an Android app's shortcuts, and `launch <app> --jump "New alarm"` starts one** (D572): `launch` on the command line ends `jumps: New alarm · New timer · Start · Screen saver`, and one call opens the time picker, the new-contact editor or the Wi-Fi page that took three. The names are read from the device each time. A shortcut whose label reads as paying or deleting is refused, as is `--jump` on iOS.
 - **A reply says when a list's row count changed** (D571): `~ @e1 list 12 rows → 13 rows`, in action replies, `snapshot --diff` and `screen from … except:`.
 - **A SwiftUI list keeps its rows' roles and refs on the Simulator** (D570): after anything started the XCTest runner (a tap near the top of the screen, typing), the next reply listed the rows as `text` under new refs, because XCTest's `AutomationEnabled` preference removes the list from the tree phonedriver reads. The preference is now off while that tree is read and on while XCTest reads.
 - **`replay --screens` no longer stops on letters drawn a little heavier** (D510): the replay action failed on its first Android step in three runs of `main`; every label differed a little between the two pictures and Tesseract read `b0` and `b5` differently. Text is now read only where a cell changed by more than 30. The action's artifact now keeps the daemon's `traces` when a replay stops.

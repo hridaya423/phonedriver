@@ -850,7 +850,7 @@ pub fn quote(s: &str) -> String {
 
 /// Names a device or an app gave itself, printed unquoted in the header: a line break or a line separator in one
 /// becomes a space, so it cannot print a line that reads as the screen's.
-fn one_line(s: &str) -> std::borrow::Cow<'_, str> {
+pub fn one_line(s: &str) -> std::borrow::Cow<'_, str> {
     let breaks = |c: char| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}' | '\u{85}');
     if s.contains(breaks) {
         s.replace(breaks, " ").into()

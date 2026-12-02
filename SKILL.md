@@ -24,7 +24,7 @@ Every call costs a model turn, so put what you can predict in one call.
 
 Calls go one at a time, because they share one screen. Actions already wait for the screen; `wait` is for what loads later.
 
-On the command line a parameter is a flag (`--select 19:45`, `--collect 60`, `--until "Row 640"`), `page`, `notifications` and `save <file>` are verbs, and a path of taps is a `batch`. `phonedriver <verb> --help` has the rest.
+On the command line a parameter is a flag (`--select 19:45`, `--collect 60`, `--until "Row 640"`), `page`, `notifications` and `save <file>` are verbs, and a path of taps is a `batch`. `phonedriver <verb> --help` has the rest. An Android app's shortcuts are command line only: `launch` ends with `jumps: New alarm · New timer`, and `phonedriver launch Clock --jump "New alarm"` lands there in one call.
 
 ## Reading the screen
 
