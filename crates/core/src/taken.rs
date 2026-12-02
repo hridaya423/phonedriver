@@ -43,10 +43,9 @@ impl Took {
 /// The first window of kind `application` with a package that is not an alert: the one `Rendered`'s header names.
 fn front_window(tree: &RawTree, screen: Size) -> Option<&RawWindow> {
     let alerts = alert::find(tree, screen);
-    tree.windows
-        .iter()
-        .filter(|w| !alerts.iter().any(|(id, _)| *id == w.id))
-        .find(|w| w.kind == "application" && w.package.is_some())
+    tree.windows.iter().find(|w| {
+        w.kind == "application" && w.package.is_some() && !alerts.iter().any(|(id, _)| *id == w.id)
+    })
 }
 
 pub fn front(tree: &RawTree, screen: Size) -> Front {

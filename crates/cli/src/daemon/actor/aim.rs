@@ -128,6 +128,7 @@ impl Actor {
             let tree = device.tree().await?;
             self.aim_read(&tree, heard);
         }
+        let heard_at = std::mem::take(&mut self.window_heard_at);
         let guard = self.front_seen.lock().unwrap_or_else(|e| e.into_inner());
         let Some(seen) = guard.as_ref() else {
             return Ok(());
@@ -139,18 +140,17 @@ impl Actor {
             id: e.id.as_deref(),
         });
         let front = taken::front(&seen.tree, screen);
-        let refused = match taken::covering(&seen.tree, screen, path, aimed.as_ref()) {
-            Some(cover) => Some((cover.call, cover.package)),
-            None => {
-                let other_app = front.package.is_some()
-                    && want.package.is_some()
-                    && front.package != want.package;
-                let names_a_control = tap && start.is_some() && want.call;
-                (other_app || (front.call && !names_a_control))
-                    .then(|| (front.call, front.package.clone()))
-            }
+        let names_a_control = tap && start.is_some() && want.call;
+        let other_app =
+            front.package.is_some() && want.package.is_some() && front.package != want.package;
+        let refused = if front.call && !names_a_control {
+            Some((true, front.package.clone()))
+        } else if let Some(cover) = taken::covering(&seen.tree, screen, path, aimed.as_ref()) {
+            Some((cover.call, cover.package))
+        } else {
+            other_app.then(|| (false, front.package.clone()))
         };
-        let note = self.touch_note(seen, stale, &front, path, refused.is_none());
+        let note = self.touch_note(heard_at, seen, stale, &front, path, refused.is_none());
         drop(guard);
         self.settles.push(note);
         match refused {
@@ -169,6 +169,7 @@ impl Actor {
     /// how many window events had been heard since, and each window's package, kind, layer and bounds.
     fn touch_note(
         &self,
+        heard_at: Vec<u64>,
         seen: &Seen,
         read_now: bool,
         front: &Front,
@@ -199,6 +200,7 @@ impl Actor {
             "read_in_this_check": read_now,
             "events_since_read": self.windows_heard.saturating_sub(seen.heard),
             "front": front.package,
+            "events_heard_at": heard_at,
             "windows": windows,
             "from": at(path.first()),
             "to": at(path.last()),
@@ -213,11 +215,10 @@ impl Actor {
         let seen = guard.as_ref().filter(|s| s.serial > serial_before)?;
         let cover = taken::over_front(&seen.tree, self.screen_size())?;
         let kind = if cover.call { Took::Call } else { Took::App };
-        let app = cover
-            .package
-            .as_deref()
-            .map_or_else(|| "unknown".to_string(), |p| self.app_called(p));
-        Some(format!("{} is over the screen ({app})", kind.what()))
+        Some(format!(
+            "{} is over the screen",
+            self.over_words(kind, cover.package.as_deref())
+        ))
     }
 
     pub(super) fn took(&self, kind: Took, package: Option<&str>) -> Error {
@@ -225,8 +226,15 @@ impl Actor {
     }
 
     pub(super) fn took_words(&self, kind: Took, package: Option<&str>) -> String {
-        let app = package.map_or_else(|| "unknown".to_string(), |p| self.app_called(p));
-        format!("{} took the screen ({app})", kind.what())
+        format!("{} took the screen ({})", kind.what(), self.who(package))
+    }
+
+    pub(super) fn over_words(&self, kind: Took, package: Option<&str>) -> String {
+        format!("{} ({})", kind.what(), self.who(package))
+    }
+
+    fn who(&self, package: Option<&str>) -> String {
+        package.map_or_else(|| "unknown".to_string(), |p| self.app_called(p))
     }
 
     pub(super) fn refusal(&self, what: String) -> Error {

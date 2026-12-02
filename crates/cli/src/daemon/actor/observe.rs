@@ -1,6 +1,7 @@
 //! Reading the screen: the start of an action, settling, snapshots and the reads that fill a snapshot in.
 
 use super::*;
+use phonedriver_core::taken::{self, Took};
 
 impl Actor {
     /// Starts an action's clock. What the device reported before it is not the action's doing, but a rotation or a
@@ -83,7 +84,7 @@ impl Actor {
         next: &crate::wire::Next,
         tree: &RawTree,
     ) -> Option<(Rect, bool)> {
-        let now = self.build(s, tree, None);
+        let now = self.rendered(s, tree, None);
         let found = s.resolve(&next.target, &now).ok()?;
         let bounds = found.element.map(|e| e.bounds)?;
         let holds = !now.header.partial
@@ -292,16 +293,17 @@ impl Actor {
                         Some(Probe {
                             tree: newest.tree,
                             at: newest.at,
+                            heard: newest.heard,
                             stable: true,
                             ready: true,
                         }),
                     );
                 }
-                if let (Some((at, read)), Some(last)) = (inflight.take(), last)
+                if let (Some((at, heard, read)), Some(last)) = (inflight.take(), last)
                     && at >= last + READ_LAG
                     && let Ok(tree) = read.await
                 {
-                    reads.push(Read { at, tree });
+                    reads.push(Read { at, heard, tree });
                 }
                 let probed = last.filter(|_| settled).and_then(|l| probe_of(reads, l));
                 return (st, probed);
@@ -331,7 +333,11 @@ impl Actor {
                 if wanted {
                     let device = device.clone();
                     looked_at = now;
-                    inflight = Some((now, Box::pin(async move { device.tree().await })));
+                    inflight = Some((
+                        now,
+                        self.windows_heard,
+                        Box::pin(async move { device.tree().await }),
+                    ));
                 }
             }
             tokio::select! {
@@ -345,7 +351,7 @@ impl Actor {
                         unseen.push(at);
                     }
                 }
-                (at, read) = finished(&mut inflight) => {
+                (at, heard, read) = finished(&mut inflight) => {
                     if let Ok(tree) = read {
                         if det.last_significant().is_none() {
                             probed_at = self.now();
@@ -384,13 +390,14 @@ impl Actor {
                                         Some(Probe {
                                             tree,
                                             at,
+                                            heard,
                                             stable: true,
                                             ready: true,
                                         }),
                                     );
                                 }
                             }
-                            reads.push(Read { at, tree });
+                            reads.push(Read { at, heard, tree });
                         }
                     }
                 }
@@ -500,6 +507,13 @@ impl Actor {
         }
         if unreadable {
             text.1.push_str(WEB_VIEW_UNREADABLE);
+        }
+        if let Some(cover) = taken::over_front(&tree, self.screen_size()) {
+            let kind = if cover.call { Took::Call } else { Took::App };
+            text.1.push_str(&format!(
+                "\nhint: {} is over part of this screen: a touch there reaches it, not the app",
+                self.over_words(kind, cover.package.as_deref())
+            ));
         }
         let capture = if p.capture {
             device.capture_tree().await?

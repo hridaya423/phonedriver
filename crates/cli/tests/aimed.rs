@@ -365,3 +365,81 @@ async fn a_wait_that_ends_in_the_app_it_began_in_is_a_plain_timeout() {
         .unwrap_err();
     assert!(!e.message.contains("took the screen"), "{e:?}");
 }
+
+fn card_over(package: &str, labels: &[&str]) -> RawTree {
+    let windows = format!(
+        r#"{{"id":9,"type":"system","package":"{package}","layer":2,"bounds":[10,30,350,120]}},
+        {{"id":1,"type":"application","package":"com.example","bounds":[0,0,360,800]}}"#
+    );
+    let json = format!(
+        r#"{{"windows":[{windows}],"nodes":[
+        {{"p":-1,"w":9,"cls":"android.widget.FrameLayout","b":[10,30,350,120],"f":"vVe"}},
+        {{"p":0,"w":9,"cls":"android.widget.TextView","text":"Time's up","b":[20,40,340,80],"f":"vVe"}},
+        {{"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"}}{}]}}"#,
+        labels
+            .iter()
+            .enumerate()
+            .map(|(i, l)| {
+                let top = 300 + 50 * i as i32;
+                format!(
+                    r#",{{"p":2,"w":1,{ROW},"text":"{l}","b":[0,{top},360,{}],"f":"vVe","a":["tap"]}}"#,
+                    top + 50
+                )
+            })
+            .collect::<String>()
+    );
+    RawTree::from_android_json(&json, Scale { density: 1.0 }).unwrap()
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_scroll_on_a_call_screen_with_the_lock_screen_over_it_says_an_incoming_call() {
+    let windows = r#"{"id":9,"type":"system","package":"com.android.systemui","layer":3,"bounds":[0,0,360,800]},
+        {"id":1,"type":"application","package":"com.android.dialer","bounds":[0,0,360,800]}"#;
+    let (d, fake, _home) = setup(vec![screen_of(
+        windows,
+        1,
+        &["Incoming call"],
+        &call_buttons(1, 0, [20, 600, 340, 700]),
+    )]);
+    let e = act(
+        &d,
+        json!({"action": {"kind": "scroll", "direction": "down"}}),
+    )
+    .await
+    .unwrap_err();
+    assert!(
+        e.message
+            .starts_with("an incoming call took the screen (com.android.dialer)"),
+        "{e:?}"
+    );
+    assert_eq!(sent(&fake), 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_snapshot_says_when_a_window_of_another_app_is_over_part_of_the_screen() {
+    let (d, _fake, _home) = setup(vec![card_over("com.android.deskclock", &["Row A"])]);
+    let r = d.call("default", "snapshot", json!({})).await.unwrap();
+    let text = r["text"].as_str().unwrap();
+    assert!(
+        text.contains("hint: another app (com.android.deskclock) is over part of this screen"),
+        "{text}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_snapshot_names_a_call_banner_over_the_screen_as_an_incoming_call() {
+    let (d, _fake, _home) = setup(vec![with_banner(&["Row A"])]);
+    let r = d.call("default", "snapshot", json!({})).await.unwrap();
+    let text = r["text"].as_str().unwrap();
+    assert!(
+        text.contains("hint: an incoming call (System UI) is over part of this screen"),
+        "{text}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_snapshot_of_a_screen_with_nothing_over_it_has_no_such_hint() {
+    let (d, _fake, _home) = setup(vec![app("com.example", &["Row A"])]);
+    let r = d.call("default", "snapshot", json!({})).await.unwrap();
+    assert!(!r["text"].as_str().unwrap().contains("is over part of"));
+}
