@@ -35,6 +35,7 @@ use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tokio::time::Instant;
 
 use self::orders::Standing;
+use self::press::Press;
 use super::DeviceSource;
 use super::checkbox;
 use super::journal::{self, Kept};
@@ -88,6 +89,14 @@ const LAUNCH_DRAW_WAIT: Duration = Duration::from_secs(10);
 /// How long `hide-keyboard` waits for the keyboard's window to leave the tree. On the API 37 emulator at load 6 the
 /// screen went quiet 330 ms after `back` and the app saw the keyboard go about 700 ms after it (Flutter testbed).
 const KEYBOARD_GONE_WAIT: Duration = Duration::from_secs(2);
+
+/// How long a focused text field with no keyboard window in the tree is given to show one: the test iPhone's runner
+/// listed none for up to a second after a `type` into a field with the keyboard up.
+const KEYBOARD_APPEARS_WAIT: Duration = Duration::from_millis(1500);
+
+/// How long after a read first lists the keyboard its screen is still moving: a tap sent 260 ms after such a read
+/// reached the tab bar, which the keyboard was still lifting, and the tab did not change (2 of 60 runs).
+const KEYBOARD_SETTLE: Duration = Duration::from_millis(450);
 /// About 2,000 tokens: a mobile Wikipedia article with its sections closed is 6,086 characters.
 const PAGE_CHARS: usize = 8000;
 /// A page puts a label and its value on separate lines: Wikipedia's "Born" is followed by the birth name, then the date.
@@ -104,6 +113,8 @@ const READ_LAG: Duration = Duration::from_millis(120);
 const FIRST_READ_MIN_WINDOW: Duration = Duration::from_millis(400);
 const FIRST_READ: Duration = Duration::from_millis(100);
 const TOGGLE_WAIT: Duration = Duration::from_secs(3);
+/// How long a tap on a control with a state of its own waits for the state to show, when the screen after it does not.
+const CONFIRM_WAIT: Duration = Duration::from_secs(1);
 const MAX_CHECKBOXES: usize = 16;
 const TREE_STEP: Duration = Duration::from_millis(100);
 /// How long a settle about to say `no change` waits for frames the device says it presented and the video has not
@@ -144,6 +155,11 @@ const LATE_PROMPT_WAIT: Duration = Duration::from_secs(1);
 /// How long a reply waits for a tree that lists elements. A read right after an app starts can list none (observed
 /// on the first launch after a daemon restart: a header and no lines), and the reply must carry the screen.
 const CONTENT_WAIT: Duration = Duration::from_secs(2);
+/// How long the tree must hold still before a reply lists content that arrived late, and how long the reply waits for
+/// that: the app's first frames of a sheet can come, then none for longer than the settle's quiet while it builds the
+/// rest, and the title is in the tree before the button (D361).
+const CONTENT_HELD: Duration = Duration::from_millis(400);
+const CONTENT_HELD_CAP: Duration = Duration::from_millis(1500);
 /// How long a reply waits for a web view's page to reach the tree, on a device whose pages lag their web views
 /// (`Device::web_page_lags`). The runner's first read after the testbed's web tab opened held the web view with
 /// nothing readable in it, and the page 675 ms later (iOS 26.5 Simulator, D277).
@@ -282,6 +298,7 @@ pub struct Job {
     pub call: Call,
     /// Where the progress lines of this call go: the connection that sent it.
     pub tell: Option<crate::daemon::progress::Sink>,
+    pub hangup: Option<Arc<std::sync::atomic::AtomicBool>>,
     pub reply: oneshot::Sender<Answer>,
     pub queued: Instant,
 }
@@ -351,8 +368,12 @@ pub fn spawn(
         action_began: None,
         drew: false,
         untouched: Vec::new(),
+        late_content: false,
         unobserved: None,
         cold_until: None,
+        keyboard_seen: false,
+        keyboard_since: None,
+        aimed_on: None,
         warm: None,
         started_cold: false,
         awake: None,
@@ -361,11 +382,19 @@ pub fn spawn(
         settles: Vec::new(),
         shown: Mutex::new(None),
         guard_view: None,
+        front_seen: Mutex::new(None),
+        aimed: None,
+        aimed_sent: 0,
+        hold_aim: false,
+        windows_heard: 0,
+        window_heard_at: Vec::new(),
+        power_heard: false,
         apps: Arc::default(),
         reshaped: None,
         leaving: None,
         names: Arc::default(),
         recording: None,
+        ended_by_release: None,
         secrets,
         ledger,
         settings_store: None,
@@ -446,11 +475,13 @@ impl Live {
 
 struct Read {
     at: Duration,
+    heard: u64,
     tree: RawTree,
 }
 
 type Inflight = (
     Duration,
+    u64,
     std::pin::Pin<Box<dyn std::future::Future<Output = Result<RawTree, Error>> + Send>>,
 );
 
@@ -459,6 +490,8 @@ type Inflight = (
 struct Probe {
     tree: RawTree,
     at: Duration,
+    /// How many window events had been heard when the read began (see `aim.rs`).
+    heard: u64,
     stable: bool,
     /// The settle ended on the next step's target (`Actor::ready`), so this tree is one of two that agree on it.
     ready: bool,
@@ -479,19 +512,20 @@ fn probe_of(mut reads: Vec<Read>, last: Duration) -> Option<Probe> {
     Some(Probe {
         tree: newest.tree,
         at: newest.at,
+        heard: newest.heard,
         stable,
         ready: false,
     })
 }
 
-async fn finished(inflight: &mut Option<Inflight>) -> (Duration, Result<RawTree, Error>) {
-    let Some((at, read)) = inflight.as_mut() else {
+async fn finished(inflight: &mut Option<Inflight>) -> (Duration, u64, Result<RawTree, Error>) {
+    let Some((at, heard, read)) = inflight.as_mut() else {
         return pending().await;
     };
-    let at = *at;
+    let (at, heard) = (*at, *heard);
     let result = read.as_mut().await;
     *inflight = None;
-    (at, result)
+    (at, heard, result)
 }
 
 enum Signal {
@@ -561,10 +595,18 @@ struct Actor {
     drew: bool,
     /// The summaries of the taps in a row, on a Simulator, after which nothing was drawn (D246).
     untouched: Vec<String>,
+    /// The next reply is of content that arrived after the first window, and is read once the tree has held still.
+    late_content: bool,
     /// When an action was last delivered without waiting for its effects.
     unobserved: Option<Duration>,
     /// Until when the app a launch started may still be too busy to react within the usual first-change window.
     cold_until: Option<Duration>,
+    /// A read of this device has listed a software keyboard.
+    keyboard_seen: bool,
+    /// When the reads began to list the keyboard that is listed now.
+    keyboard_since: Option<Instant>,
+    /// The screen the last tap was aimed on, for what a tap on a control with a state is checked against (D379).
+    aimed_on: Option<Rendered>,
     /// `Some` while a call with standing orders runs; a `launch` or `open` then sets it to whether the app it brought
     /// to the front already had a process, so its first screen is the page it was left on (D176).
     warm: Option<bool>,
@@ -577,6 +619,20 @@ struct Actor {
     zones: Option<Vec<Rect>>,
     /// The screen the guard judges a touch on: the newest fresh read, and when it was made.
     guard_view: Option<(Duration, Rendered)>,
+    /// The front window and call banner of the newest tree read, and how many window events had arrived when it began.
+    front_seen: Mutex<Option<aim::Seen>>,
+    /// The front application window the call in hand was aimed at, from its first read (decision D362).
+    aimed: Option<phonedriver_core::taken::Front>,
+    /// The touches the call in hand has been cleared to send.
+    aimed_sent: u32,
+    /// A batch keeps one aim for all its steps, so a step cannot be aimed at an app another took the screen for (D357).
+    hold_aim: bool,
+    /// Window events heard since the daemon connected to this device.
+    windows_heard: u64,
+    /// When each window event was heard, in milliseconds since 1970, for the trace of the next touch.
+    window_heard_at: Vec<u64>,
+    /// The screen's power or lock state changed since the call in hand began.
+    power_heard: bool,
     /// The apps this connection's device listed, kept for names it holds exactly (`app_named`). The list read at
     /// connect for the header's app names fills it.
     apps: Arc<std::sync::Mutex<Option<Vec<App>>>>,
@@ -592,6 +648,7 @@ struct Actor {
     shown: Mutex<Option<RawTree>>,
     names: Arc<Mutex<HashMap<String, String>>>,
     recording: Option<Taping>,
+    ended_by_release: Option<Value>,
     secrets: Arc<Secrets>,
     ledger: Arc<Ledger>,
     /// The name of this device's record of changed settings, once a call has needed it; a release reads the
@@ -614,6 +671,7 @@ macro_rules! own_app_hint {
 }
 
 mod act;
+mod aim;
 mod approval;
 mod checkpoint;
 pub mod demo;
@@ -623,6 +681,7 @@ mod ops;
 mod orders;
 mod person;
 pub mod pick;
+mod press;
 mod report;
 pub mod set;
 mod sight;
@@ -690,7 +749,7 @@ impl Actor {
                     let waited = job.queued.elapsed();
                     let behind = self.previous;
                     let mut reply = job.reply;
-                    let work = crate::daemon::progress::told(job.tell, async {
+                    let work = crate::daemon::progress::hung_up_by(job.hangup, crate::daemon::progress::told(job.tell, async {
                         if waited >= QUEUE_NOTICE {
                             crate::daemon::progress::say(format!(
                                 "this {name} waited {:.1} s for the {behind} before it on this device to end",
@@ -698,7 +757,7 @@ impl Actor {
                             ));
                         }
                         self.handle(job.session, job.terminal, job.share, job.display, job.call).await
-                    });
+                    }));
                     let result = if watches {
                         tokio::select! {
                             result = work => result,
@@ -882,6 +941,10 @@ impl Actor {
                 }
             }
             Signal::Window => {
+                self.windows_heard += 1;
+                if self.window_heard_at.len() < 16 {
+                    self.window_heard_at.push(unix_ms());
+                }
                 self.release_motion();
                 if !self.power_is_pushed() {
                     self.awake = None;
@@ -1040,8 +1103,14 @@ impl Actor {
         call: Call,
     ) -> Result<Value, Error> {
         if matches!(call, Call::Release | Call::Forget) {
-            let left = self.settings_left().await;
-            if self.lease.as_ref().is_some_and(|l| l.session == session) {
+            let mut left = self.settings_left().await;
+            let holds = self.lease.as_ref().is_some_and(|l| l.session == session);
+            if holds {
+                if let Some(ended) = self.end_recording_for_release().await
+                    && matches!(call, Call::Release)
+                {
+                    left["recording_ended"] = ended;
+                }
                 self.drop_lease();
             }
             if matches!(call, Call::Forget) {
@@ -1707,6 +1776,25 @@ fn scroll_container(now: &Rendered, direction: Direction) -> Option<&Element> {
         .max_by(|a, b| a.bounds.area().total_cmp(&b.bounds.area()))
 }
 
+/// The largest element with one of `actions` that has no element with one inside it: a group around a list scrolls
+/// as well and is the larger, but the rows are the list's.
+fn innermost_scroller(now: &Rendered, actions: Actions) -> Option<&Element> {
+    let mut around = vec![false; now.elements.len()];
+    for i in (0..now.elements.len()).filter(|&i| now.elements[i].actions.intersects(actions)) {
+        let mut up = now.parents[i];
+        while let Some(p) = up {
+            around[p] = true;
+            up = now.parents[p];
+        }
+    }
+    now.elements
+        .iter()
+        .enumerate()
+        .filter(|(i, e)| e.actions.intersects(actions) && !around[*i])
+        .map(|(_, e)| e)
+        .max_by(|a, b| a.bounds.area().total_cmp(&b.bounds.area()))
+}
+
 /// The reply to an input sent with `settle: false`: delivered, nothing observed.
 fn delivered(s: &Session, summary: String, via: Option<&'static str>) -> ActionResult {
     ActionResult {
@@ -2064,6 +2152,12 @@ fn takes_text(now: Option<&Rendered>, field: Option<Ref>) -> bool {
 fn every_request(expect: &[String]) -> bool {
     phonedriver_core::orders::Order::parse_all(expect)
         .is_ok_and(|orders| orders.contains(&phonedriver_core::orders::Order::Net))
+}
+
+fn unix_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
 }
 
 #[cfg(test)]

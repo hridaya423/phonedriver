@@ -10,9 +10,21 @@ use phonedriver_core::text::fold;
 pub struct Reading {
     pub name: String,
     pub value: Option<String>,
+    /// The label a value was cut from (`Last tap: b4` for `b4`), which an `--equals` may be given whole.
+    pub whole: Option<String>,
 }
 
 impl Reading {
+    /// What the failure line shows for `expected`: the whole label when that is what was asked for, else the value.
+    pub fn shown_against(&self, expected: &str) -> Option<String> {
+        match (&self.whole, &self.value) {
+            (Some(whole), Some(value)) if wants_whole(whole, value, expected) => {
+                Some(whole.clone())
+            }
+            _ => self.value.clone(),
+        }
+    }
+
     /// `"Total" = "€24.99"`, or `"Order placed" is shown`. A value that reads as an instruction is marked as a
     /// snapshot line marks it.
     pub fn line(&self) -> String {
@@ -34,11 +46,21 @@ impl Reading {
     /// The value equals `expected` once both are folded (case, width, typographic quotes) and their runs of spaces
     /// are one space.
     pub fn equals(&self, expected: &str) -> bool {
-        let plain = |t: &str| fold(t).split_whitespace().collect::<Vec<_>>().join(" ");
-        self.value
-            .as_deref()
-            .is_some_and(|v| plain(v) == plain(expected))
+        [self.value.as_deref(), self.whole.as_deref()]
+            .into_iter()
+            .flatten()
+            .any(|v| plain(v) == plain(expected))
     }
+}
+
+fn plain(t: &str) -> String {
+    fold(t).split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn wants_whole(whole: &str, value: &str, expected: &str) -> bool {
+    let cut = plain(whole).replace(&plain(value), "");
+    let cut = cut.trim_matches(|c: char| c.is_whitespace() || SEPARATORS.contains(&c));
+    !cut.is_empty() && plain(expected).contains(cut)
 }
 
 /// Reads element `i` of `now`: on or off, its value, or the second text its snapshot line shows (a settings row's
@@ -66,16 +88,20 @@ pub fn read(now: &Rendered, i: usize, asked: Option<&str>) -> Result<Reading, &'
             .or_else(|| shown_hint(e).filter(|_| !e.role.is_text_entry()))
     };
     let label = e.label.as_deref().unwrap_or_default();
+    let mut whole = None;
     let value = match (own, asked) {
         (Some(v), _) => Some(v),
         (None, None) => Some(label.to_string()).filter(|l| !l.is_empty()),
         (None, Some(text)) => match beside(label, text) {
-            Beside::Rest(rest) => Some(rest),
+            Beside::Rest(rest) => {
+                whole = Some(label.to_string());
+                Some(rest)
+            }
             Beside::Whole => Some(label.to_string()),
             Beside::Nothing => neighbour(now, i).map(|n| n.to_string()),
         },
     };
-    Ok(Reading { name, value })
+    Ok(Reading { name, value, whole })
 }
 
 /// Of elements that answer to one text and sit inside one another (a settings row and the switch in it), the one a
@@ -233,6 +259,21 @@ mod tests {
             assert_eq!(r.value.as_deref(), Some(value), "{label}");
             assert_eq!(r.line(), format!("\"Total\" = \"{value}\""));
         }
+    }
+
+    #[test]
+    fn a_check_holds_against_the_whole_label_as_well_as_the_rest_and_the_reply_shows_the_text_it_was_given()
+     {
+        let now = screen(&[&text("Last tap: b4", [0, 100, 360, 160])]);
+        let r = reading(&now, "Last tap", Some("Last tap"));
+        assert_eq!(r.value.as_deref(), Some("b4"));
+        assert!(r.equals("b4") && r.equals("Last tap: b4"));
+        assert!(!r.equals("Last tap: b5") && !r.equals("Last tap"));
+        assert_eq!(r.shown_against("b5").as_deref(), Some("b4"));
+        assert_eq!(
+            r.shown_against("Last tap: b5").as_deref(),
+            Some("Last tap: b4")
+        );
     }
 
     #[test]

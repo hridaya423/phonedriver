@@ -105,6 +105,34 @@ async fn the_page_is_served_at_its_own_address_with_nothing_in_it_that_is_fetche
 }
 
 #[tokio::test]
+async fn a_page_that_has_not_been_told_the_phones_yet_says_it_is_looking() {
+    let addr = page(std::path::PathBuf::from("none")).await;
+    let r = send(addr, get("/", Some(&good_host(addr)), "")).await;
+    let looking = r
+        .body
+        .split("<section id=\"looking\"")
+        .nth(1)
+        .and_then(|rest| rest.split('>').next())
+        .unwrap_or_else(|| panic!("the page has no looking-for-phones section"));
+    assert!(!looking.contains("hidden"), "{looking}");
+    assert!(r.body.contains("Looking for phones"));
+    let devices = r
+        .body
+        .split("function devices(list) {")
+        .nth(1)
+        .and_then(|rest| rest.split("\n}\n").next())
+        .expect("the page has a devices function");
+    assert!(
+        devices.contains("$(\"looking\").hidden = true"),
+        "{devices}"
+    );
+    assert!(
+        r.body
+            .contains("$(\"nokey\").hidden = false; $(\"looking\").hidden = true;")
+    );
+}
+
+#[tokio::test]
 async fn the_page_shows_a_persons_turn_by_the_line_the_daemon_says_it_with() {
     let addr = page(std::path::PathBuf::from("none")).await;
     let r = send(addr, get("/", Some(&good_host(addr)), "")).await;

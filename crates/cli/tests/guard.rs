@@ -618,6 +618,8 @@ async fn a_dismissed_prompt_is_no_answer_and_names_the_way_forward(v: ProtocolVe
         t.contains("no answer") && t.contains("autonomous: true"),
         "{t}"
     );
+    let meta = r.meta.as_ref().expect("no _meta on a refusal for approval");
+    assert_eq!(meta.0["phonedriver"]["code"], serde_json::json!(-32019));
     assert_eq!(m.rig.gestures(), 0);
 }
 
