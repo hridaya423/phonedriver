@@ -75,11 +75,10 @@ impl Actor {
     pub(super) async fn perf_summary(&mut self, s: &Session) -> Result<Value, Error> {
         if s.perf.steps == 0 {
             let device = self.device()?;
-            if let Some(app) = device.foreground().await.ok().flatten() {
-                match device.perf(&app, false).await {
-                    Err(e @ Error::Unsupported { .. }) => return Err(e),
-                    _ => {}
-                }
+            if let Some(app) = device.foreground().await.ok().flatten()
+                && let Err(e @ Error::Unsupported { .. }) = device.perf(&app, false).await
+            {
+                return Err(e);
             }
         }
         Ok(s.perf.summary())
