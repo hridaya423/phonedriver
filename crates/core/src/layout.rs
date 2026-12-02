@@ -45,6 +45,8 @@ pub struct Finding {
     pub r#ref: Ref,
     pub line: String,
     pub fix: Option<String>,
+    /// The ratio of a contrast finding on a stock iOS control (D746).
+    pub stock_ratio: Option<f32>,
 }
 
 /// One screen to check: its elements, the raw tree they were made from, and, where this machine can give them, the
@@ -102,15 +104,57 @@ pub fn check(look: &Look) -> Vec<Finding> {
         if let Some(f) = past_edge(look, raws[i], e, screen).or_else(|| cut(look, e, screen)) {
             found.push((i, f));
         }
-        if let Some(f) = faint(look, e) {
+        if let Some(f) = faint(look, e, raws[i]) {
             found.push((i, f));
         }
         if let Some(f) = frozen(look, e) {
             found.push((i, f));
         }
     }
-    found.sort_by_key(|(i, _)| *i);
+    found.sort_by_key(|(i, f)| (f.stock_ratio.is_some(), *i));
     found.into_iter().map(|(_, f)| f).collect()
+}
+
+/// The one line that stands for the contrast findings on stock iOS controls, given their ratios.
+pub fn stock_line(ratios: &[f32]) -> Option<String> {
+    let lowest = ratios.iter().copied().min_by(f32::total_cmp)?;
+    let s = if ratios.len() == 1 { "" } else { "s" };
+    Some(format!(
+        "+ {} contrast finding{s} on iOS buttons and bars, lowest {lowest:.1}:1 (iOS's own tints are under AA): --all lists them",
+        ratios.len()
+    ))
+}
+
+/// The reply's text for what `check` found, at most `lines` findings of it. The contrast findings on stock iOS controls
+/// are counted in one line after the others, or with `all` listed after them.
+pub fn report(found: &[Finding], all: bool, lines: usize) -> String {
+    let (listed, folded): (Vec<&Finding>, Vec<&Finding>) =
+        found.iter().partition(|f| all || f.stock_ratio.is_none());
+    let folded: Vec<f32> = folded.iter().filter_map(|f| f.stock_ratio).collect();
+    let mut said = if !listed.is_empty() {
+        let s = if listed.len() == 1 { "" } else { "s" };
+        format!("\nlayout: {} finding{s}", listed.len())
+    } else if folded.is_empty() {
+        "\nlayout: nothing drawn wrong found".to_string()
+    } else {
+        "\nlayout: nothing else drawn wrong found".to_string()
+    };
+    for f in listed.iter().take(lines) {
+        said.push('\n');
+        said.push_str(&f.line);
+        if let Some(fix) = &f.fix {
+            said.push_str("\n  ");
+            said.push_str(fix);
+        }
+    }
+    if listed.len() > lines {
+        said.push_str(&format!("\nand {} more", listed.len() - lines));
+    }
+    if let Some(line) = stock_line(&folded) {
+        said.push('\n');
+        said.push_str(&line);
+    }
+    said
 }
 
 /// The texts of a screen that a later check compares with.
@@ -310,6 +354,7 @@ fn overlaps(
                         shared.h
                     ),
                     fix: None,
+                    stock_ratio: None,
                 },
             ));
         }
@@ -332,6 +377,7 @@ fn finding(look: &Look, kind: Kind, e: &Element, what: String, fix: Option<Strin
         r#ref: e.r#ref,
         line: format!("{}: {what}", look.rendered.line(e)),
         fix,
+        stock_ratio: None,
     }
 }
 
@@ -461,7 +507,22 @@ fn hidden_text(e: &Element) -> bool {
     e.role == Role::SecureField || e.state.contains(ElementState::PASSWORD)
 }
 
-fn faint(look: &Look, e: &Element) -> Option<Finding> {
+/// A button, or anything in a system bar, alert or action sheet, outside a web page (D746). The tree gives an app's
+/// own button the class it gives one in Apple's colours.
+fn stock_control(raw: &RawTree, i: usize) -> bool {
+    let kind = |i: usize| raw.nodes[i].class.strip_prefix("XCUIElementType");
+    let up = || std::iter::successors(Some(i), |&i| raw.nodes[i].parent).filter_map(kind);
+    !up().any(|k| k == "WebView")
+        && (kind(i) == Some("Button")
+            || up().any(|k| {
+                matches!(
+                    k,
+                    "TabBar" | "NavigationBar" | "Toolbar" | "Alert" | "Sheet"
+                )
+            }))
+}
+
+fn faint(look: &Look, e: &Element, raw: Option<usize>) -> Option<Finding> {
     let (boxes, pixels) = (look.boxes?, look.pixels?);
     if !(is_words(e) || e.role == Role::Button)
         || !e.children.is_empty()
@@ -507,7 +568,7 @@ fn faint(look: &Look, e: &Element) -> Option<Finding> {
     let (grey, way) = contrast::readable_grey(ground, need);
     // Rounded down, so a text just under the line never reads as on it.
     let shown = (ratio * 10.0).floor() / 10.0;
-    Some(finding(
+    let mut found = finding(
         look,
         Kind::Contrast,
         e,
@@ -520,7 +581,9 @@ fn faint(look: &Look, e: &Element) -> Option<Finding> {
             hex([grey; 3]),
             hex(ground)
         )),
-    ))
+    );
+    found.stock_ratio = raw.filter(|&i| stock_control(look.raw, i)).map(|_| shown);
+    Some(found)
 }
 
 fn frozen(look: &Look, e: &Element) -> Option<Finding> {
@@ -795,6 +858,107 @@ mod tests {
             ["Banner", "Poster"],
             "{found:#?}\n{}",
             s.0.text(&Default::default()).unwrap()
+        );
+    }
+
+    #[test]
+    fn contrast_on_stock_ios_controls_is_counted_after_the_apps_own_findings() {
+        let at = |parent: i32, class: &str, text: &str, b: [i32; 4], actions: &str| {
+            let [l, t, r, bottom] = b;
+            format!(
+                r#"{{"p":{parent},"cls":"XCUIElementType{class}","text":"{text}","b":[{l},{t},{r},{bottom}],"f":"vVe","a":[{actions}]}}"#
+            )
+        };
+        let tap = r#""tap""#;
+        let nodes = [
+            at(-1, "Application", "", [0, 0, 400, 800], ""),
+            at(0, "NavigationBar", "", [0, 0, 400, 90], ""),
+            at(1, "StaticText", "Account", [16, 48, 120, 72], ""),
+            at(0, "Button", "Show alert", [16, 100, 200, 124], tap),
+            at(
+                0,
+                "StaticText",
+                "Offer ends tonight",
+                [16, 200, 200, 224],
+                "",
+            ),
+            at(0, "WebView", "", [0, 260, 400, 340], ""),
+            at(5, "Button", "Submit order", [16, 280, 200, 304], tap),
+            at(0, "TabBar", "", [0, 700, 400, 800], ""),
+            at(7, "Button", "Library", [16, 720, 120, 744], tap),
+            at(0, "Button", "Pay now", [16, 400, 186, 456], tap),
+            at(0, "Button", "Cancel order", [110, 430, 280, 486], tap),
+        ];
+        let tree = RawTree::from_ios_json(&format!(
+            r#"{{"app":{{"bundle_id":"com.example","pid":1}},"nodes":[{}]}}"#,
+            nodes.join(",")
+        ))
+        .unwrap();
+        let pruned = prune(&tree);
+        let refs = RefTable::default().assign(&tree, &pruned);
+        let s = (
+            Rendered::build(pruned, &refs, made(r#"{"windows":[],"nodes":[]}"#).0.header),
+            tree,
+        );
+        let mut p = white();
+        let mut boxes = Vec::new();
+        for (text, y, grey) in [
+            ("Account", 50, 0x8a),
+            ("Show alert", 102, 0x8a),
+            ("Offer ends tonight", 202, 0x8a),
+            ("Submit order", 282, 0x8a),
+            ("Library", 722, 0x94),
+        ] {
+            letters(&mut p, [16, y, 100, 11], [grey; 3]);
+            boxes.push(read(text, 16.0, y as f32, 100.0, 14.0));
+        }
+        let found = check(&look(&s, Some(&boxes), Some(&p), None));
+        let told: Vec<(&str, bool)> = found
+            .iter()
+            .map(|f| {
+                let name = f.line.split('"').nth(1).unwrap();
+                (name, f.stock_ratio.is_some())
+            })
+            .collect();
+        assert_eq!(
+            told,
+            [
+                ("Offer ends tonight", false),
+                ("Submit order", false),
+                ("Pay now", false),
+                ("Account", true),
+                ("Show alert", true),
+                ("Library", true),
+            ],
+            "{}",
+            s.0.text(&Default::default()).unwrap()
+        );
+        let folded = report(&found, false, 20);
+        assert!(
+            folded.starts_with("\nlayout: 3 findings\n")
+                && folded.ends_with(
+                    "\n+ 3 contrast findings on iOS buttons and bars, lowest 3.0:1 (iOS's own tints are under AA): --all lists them"
+                )
+                && !folded.contains("Show alert"),
+            "{folded}"
+        );
+        let all = report(&found, true, 20);
+        assert!(
+            all.starts_with("\nlayout: 6 findings\n")
+                && all.find("Pay now").unwrap() < all.find("Show alert").unwrap()
+                && !all.contains("--all"),
+            "{all}"
+        );
+        let cut = report(&found, false, 2);
+        assert!(cut.contains("\nand 1 more\n+ 3 contrast findings"), "{cut}");
+        let stock: Vec<Finding> = found
+            .into_iter()
+            .filter(|f| f.stock_ratio.is_some())
+            .collect();
+        let only = report(&stock, false, 20);
+        assert!(
+            only.starts_with("\nlayout: nothing else drawn wrong found\n+ 3 contrast"),
+            "{only}"
         );
     }
 

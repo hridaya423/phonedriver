@@ -8129,3 +8129,11 @@ With the testbed's log as the witness: `tap "Grow"` holds 24 MB of random bytes 
 A restarted app said so on both; a baseline of an app that was not running said so on the Simulator. One `perf` tap and one `drain` window were read on the phone's no-install tier; the counts above are the runner tier's. 
 
 **Limits.** One phone, one Simulator runtime. On the Simulator an app at rest used up to 1.2 s of CPU in an 8 s window, so a smaller cost cannot be told apart there. On the phone the tap with the order took a median 4.6 to 5.5 s against 2.4 s without it: each of the two reads opens its connections anew. `ghost` on iOS and `diff-builds`' memory on a physical iPhone were not run.
+
+## D746. On iOS, contrast findings on stock controls are counted in one line after the app's own (2026-12-02)
+
+**Observed** on an iOS 26.5 Simulator: `snapshot --layout` listed Apple's own tints on most screens (system blue button text 3.4:1 on white, tab labels 3.2 to 3.3:1, blue on a bordered button's grey 2.8:1). The numbers are right, and the lines cost tokens on every screen and bury what the app drew wrong. Android's Settings, Clock and Contacts on API 37 had no contrast finding.
+
+**Choice.** A stock control, from the element tree alone: an `XCUIElementTypeButton`, or anything inside a `TabBar`, `NavigationBar`, `Toolbar`, `Alert` or `Sheet`, unless it is inside a `WebView`. Its contrast finding sorts after every other finding and the reply counts them in one line with the lowest ratio; `snapshot --layout --all` and `matrix --layout --all` list them, and `--json` always holds them, marked `stock_ratio`. Overlap, cut, offscreen and frozen findings are never counted apart. No Android class is a stock control.
+
+**Not by colour.** Matching Apple's colours would change with the OS version, dark mode and increased contrast. The cost is that the tree gives an app's own button the same class, so a badly coloured one is counted with Apple's; the lowest ratio in the line shows when one is far worse than Apple's tints.
