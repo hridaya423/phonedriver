@@ -56,6 +56,7 @@ pub enum Call {
     Page(Option<AppId>),
     Sight(AppId),
     Demo(crate::demo::DemoStep),
+    Env(crate::env::EnvStep),
 }
 
 struct FakeDemo {
@@ -107,6 +108,9 @@ pub struct FakeDevice {
     video: Option<broadcast::Sender<std::sync::Arc<crate::device::VideoUnit>>>,
     video_clock: watch::Sender<Option<crate::device::ClockSample>>,
     during_tree: Mutex<Vec<DeviceEvent>>,
+    aim: Mutex<Option<Vec<i32>>>,
+    aims_refused: Mutex<usize>,
+    aims_seen: Mutex<Vec<Option<Vec<i32>>>>,
     frames: watch::Sender<FrameRef>,
     held: Mutex<Option<Vec<FrameRef>>>,
     stuck: Mutex<Option<Stuck>>,
@@ -140,12 +144,15 @@ pub struct FakeDevice {
     log_wait_takes: Mutex<Duration>,
     launch_lasts: Mutex<Duration>,
     tree_takes: Duration,
+    stall: Mutex<Duration>,
     notice: Option<&'static str>,
     networks: Mutex<Vec<NetworkView>>,
     notices: Mutex<Vec<Notices>>,
     names: Mutex<Option<crate::calendar::CalendarNames>>,
     recorder: Mutex<Option<Option<std::path::PathBuf>>>,
     demo: Mutex<Option<FakeDemo>>,
+    env: Mutex<Option<std::collections::BTreeMap<String, Option<String>>>>,
+    env_ignores: Mutex<Vec<String>>,
     text_shows: Mutex<Option<(Duration, Duration)>>,
     follows: bool,
     installs: Mutex<Vec<AppId>>,
@@ -210,6 +217,9 @@ impl FakeDevice {
             video: None,
             video_clock: watch::channel(None).0,
             during_tree: Mutex::new(Vec::new()),
+            aim: Mutex::new(None),
+            aims_refused: Mutex::new(0),
+            aims_seen: Mutex::new(Vec::new()),
             frames: watch::channel(FrameRef::default()).0,
             held: Mutex::new(None),
             stuck: Mutex::new(None),
@@ -243,12 +253,15 @@ impl FakeDevice {
             log_wait_takes: Mutex::new(Duration::ZERO),
             launch_lasts: Mutex::new(Duration::ZERO),
             tree_takes: Duration::ZERO,
+            stall: Mutex::new(Duration::ZERO),
             notice: None,
             networks: Mutex::new(Vec::new()),
             notices: Mutex::new(Vec::new()),
             names: Mutex::new(Some(english_names())),
             recorder: Mutex::new(None),
             demo: Mutex::new(None),
+            env: Mutex::new(None),
+            env_ignores: Mutex::new(Vec::new()),
             text_shows: Mutex::new(None),
             follows: false,
             installs: Mutex::new(vec![AppId("com.example.installed".into())]),
@@ -539,6 +552,26 @@ impl FakeDevice {
     }
 
     /// The status bar's values now; `None` without `with_demo`.
+    /// The device pins an environment, holding these values (`None`: it holds none for the key).
+    pub fn with_env(&self, values: &[(&str, Option<&str>)]) {
+        *lock(&self.env) = Some(
+            values
+                .iter()
+                .map(|(k, v)| ((*k).to_string(), v.map(str::to_string)))
+                .collect(),
+        );
+    }
+
+    /// A write of `key` leaves the value as it was.
+    pub fn env_ignores(&self, key: &str) {
+        lock(&self.env_ignores).push(key.to_string());
+    }
+
+    /// What the device holds for each key of its environment.
+    pub fn env_values(&self) -> Option<std::collections::BTreeMap<String, Option<String>>> {
+        lock(&self.env).clone()
+    }
+
     pub fn demo_values(&self) -> Option<std::collections::BTreeMap<String, Option<String>>> {
         lock(&self.demo).as_ref().map(|d| d.values.clone())
     }
@@ -572,6 +605,11 @@ impl FakeDevice {
         self.info.capabilities |= Capabilities::LIVE_TREE;
         self.tree_takes = takes;
         self
+    }
+
+    /// Every tree read from now on takes this long, as on a device that has stopped answering promptly.
+    pub fn stall_trees(&self, takes: Duration) {
+        *lock(&self.stall) = takes;
     }
 
     pub fn with_notice(mut self, notice: &'static str) -> FakeDevice {
@@ -656,6 +694,29 @@ impl FakeDevice {
     }
 
     /// Sends `event` while the next tree is read, inside the call that reads it.
+    /// The next `n` touches that follow an `aim` are refused with `AIM_CHANGED`, as a device does when a window has
+    /// appeared since the check.
+    pub fn refuse_aimed_touches(&self, n: usize) {
+        *lock(&self.aims_refused) = n;
+    }
+
+    /// Every `aim` the device was told, in order.
+    pub fn aims(&self) -> Vec<Option<Vec<i32>>> {
+        lock(&self.aims_seen).clone()
+    }
+
+    fn aimed_refusal(&self) -> Result<()> {
+        let aimed = lock(&self.aim).take().is_some();
+        let mut left = lock(&self.aims_refused);
+        if aimed && *left > 0 {
+            *left -= 1;
+            return Err(Error::Refused {
+                detail: crate::device::AIM_CHANGED.into(),
+            });
+        }
+        Ok(())
+    }
+
     pub fn emit_during_next_tree(&self, event: DeviceEvent) {
         lock(&self.during_tree).push(event);
     }
@@ -800,6 +861,10 @@ impl Device for FakeDevice {
         if !self.tree_takes.is_zero() {
             tokio::time::sleep(self.tree_takes).await;
         }
+        let stall = *lock(&self.stall);
+        if !stall.is_zero() {
+            tokio::time::sleep(stall).await;
+        }
         read
     }
 
@@ -885,7 +950,13 @@ impl Device for FakeDevice {
         self.follows || self.info.capabilities.contains(Capabilities::FRAMES)
     }
 
+    fn aim(&self, windows: Option<Vec<i32>>) {
+        *lock(&self.aim) = windows.clone();
+        lock(&self.aims_seen).push(windows);
+    }
+
     async fn gesture(&self, g: Gesture) -> Result<()> {
+        self.aimed_refusal()?;
         {
             let mut screen = lock(&self.screen);
             if screen.locked && !screen.secure {
@@ -899,6 +970,7 @@ impl Device for FakeDevice {
     }
 
     async fn scroll(&self, g: Gesture) -> Result<()> {
+        self.aimed_refusal()?;
         self.scrolls
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         self.gesture(g).await
@@ -1107,6 +1179,37 @@ impl Device for FakeDevice {
                 Ok(Vec::new())
             }
         }
+    }
+
+    async fn env(&self, step: &crate::env::EnvStep) -> Result<crate::env::Values> {
+        use crate::env::EnvStep;
+        let mut env = lock(&self.env);
+        let Some(env) = env.as_mut() else {
+            return Err(Error::Unsupported {
+                op: Op::Env,
+                reason: "this fake has no environment",
+            });
+        };
+        lock(&self.calls).push(Call::Env(step.clone()));
+        if let EnvStep::Put(values) = step {
+            let ignored = lock(&self.env_ignores);
+            for (key, value) in values {
+                if !ignored.contains(key) {
+                    env.insert(key.clone(), value.clone());
+                }
+            }
+        }
+        let keys: Vec<String> = match step {
+            EnvStep::Read(keys) => keys.clone(),
+            EnvStep::Put(values) => values.iter().map(|(k, _)| k.clone()).collect(),
+        };
+        Ok(keys
+            .into_iter()
+            .map(|k| {
+                let v = env.get(&k).cloned().flatten();
+                (k, v)
+            })
+            .collect())
     }
 
     async fn record_start(&self, path: &std::path::Path) -> Result<()> {

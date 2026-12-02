@@ -273,9 +273,7 @@ fn init_with_skill_writes_the_skill_where_each_agent_found_reads_a_persons_own()
 #[test]
 fn vs_code_gets_the_skill_in_the_folder_copilot_reads() {
     let m = Machine::new();
-    for user in ["Library/Application Support/Code/User", ".config/Code/User"] {
-        fs::create_dir_all(m.path(user)).unwrap();
-    }
+    crate::scratch::with_vs_code(m.0.path());
     let out = m.out(&["--register-only", "--skill"]);
     assert_eq!(
         fs::read_to_string(m.path(COPILOT_SKILL)).unwrap(),

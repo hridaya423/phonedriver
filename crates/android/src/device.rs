@@ -58,7 +58,11 @@ pub struct AndroidDevice {
     net: devtools::Follower,
     zones: crate::zones::Zones,
     late_key: std::sync::atomic::AtomicBool,
+    aim: std::sync::Mutex<Option<(Vec<i32>, std::time::Instant)>>,
 }
+
+/// How long what a touch was aimed at holds: an aim older than this belongs to a call that sent nothing.
+const AIM_LIFE: std::time::Duration = std::time::Duration::from_secs(3);
 
 /// A console that wants a token nobody gave is a refusal the person can fix, not a broken connection.
 fn console_failed(detail: String) -> Error {
@@ -119,6 +123,7 @@ impl AndroidDevice {
             video,
             zones: crate::zones::Zones::default(),
             late_key: std::sync::atomic::AtomicBool::new(false),
+            aim: std::sync::Mutex::new(None),
             events,
             log,
             _launched: launched,
@@ -211,12 +216,28 @@ impl AndroidDevice {
             .map(|p| p.t_ms)
             .max()
             .unwrap_or(0);
-        self.timed(
-            Op::Gesture,
-            map::gesture_request(&g, self.density, rest),
-            std::time::Duration::from_millis(length.into()),
-        )
-        .await?;
+        let mut request = map::gesture_request(&g, self.density, rest);
+        let aimed = self
+            .aim
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
+            .filter(|(_, at)| at.elapsed() < AIM_LIFE);
+        if let Some((windows, _)) = aimed {
+            request["aim"] = windows.into();
+        }
+        let reply = self
+            .timed(
+                Op::Gesture,
+                request,
+                std::time::Duration::from_millis(length.into()),
+            )
+            .await?;
+        if reply["aim_changed"].as_bool() == Some(true) {
+            return Err(Error::Refused {
+                detail: phonedriver_core::device::AIM_CHANGED.into(),
+            });
+        }
         Ok(())
     }
 
@@ -435,6 +456,31 @@ impl Device for AndroidDevice {
         })
     }
 
+    async fn screenshot_pixels(&self) -> Result<Image> {
+        if self.hidden_display.is_some() {
+            return self.screenshot(Quality(100)).await;
+        }
+        let out = self.adb.shell(&self.serial, "screencap -p").await?;
+        let size = out
+            .stdout
+            .get(..24)
+            .and_then(phonedriver_core::device::png_size);
+        match (out.exit_code, size) {
+            (0, Some((width, height))) => Ok(Image {
+                width,
+                height,
+                format: ImageFormat::Png,
+                bytes: out.stdout,
+            }),
+            _ => Err(Error::Transport {
+                detail: format!(
+                    "screencap gave no picture ({})",
+                    String::from_utf8_lossy(&out.stderr).trim()
+                ),
+            }),
+        }
+    }
+
     fn events(&self) -> broadcast::Receiver<DeviceEvent> {
         self.events.subscribe()
     }
@@ -457,6 +503,11 @@ impl Device for AndroidDevice {
             Some(out.stdout_text())
         };
         self.zones.get(key, read, self.density).await
+    }
+
+    fn aim(&self, windows: Option<Vec<i32>>) {
+        *self.aim.lock().unwrap_or_else(|e| e.into_inner()) =
+            windows.map(|w| (w, std::time::Instant::now()));
     }
 
     async fn gesture(&self, g: Gesture) -> Result<()> {
@@ -593,6 +644,36 @@ impl Device for AndroidDevice {
 
     async fn revoke(&self, app: &AppId, permissions: &[String]) -> Result<()> {
         self.pm_permissions("revoke", app, permissions).await
+    }
+
+    /// The environment through the shell user's `cmd` and `settings` (decision D465).
+    async fn env(
+        &self,
+        step: &phonedriver_core::env::EnvStep,
+    ) -> Result<phonedriver_core::env::Values> {
+        use phonedriver_core::env::EnvStep;
+        let sh = async |cmd: String| -> Result<String> {
+            let out = self.adb.shell(&self.serial, &cmd).await?;
+            if out.exit_code != 0 {
+                return Err(Error::Refused {
+                    detail: format!(
+                        "env: the device said {}",
+                        String::from_utf8_lossy(&out.stderr).trim()
+                    ),
+                });
+            }
+            Ok(out.stdout_text())
+        };
+        let refused = |detail: String| Error::Refused { detail };
+        let keys = match step {
+            EnvStep::Read(keys) => keys.clone(),
+            EnvStep::Put(values) => {
+                sh(crate::env::put_command(values).map_err(refused)?).await?;
+                values.iter().map(|(k, _)| k.clone()).collect()
+            }
+        };
+        let cmd = crate::env::read_command(&keys).map_err(refused)?;
+        Ok(crate::env::parse_read(&sh(cmd).await?))
     }
 
     /// SystemUI's demo mode (decision D315), through `settings` and `am broadcast` as the shell user. Not yet proven

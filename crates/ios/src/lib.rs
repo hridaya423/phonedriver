@@ -19,6 +19,7 @@ pub mod remote;
 pub mod runner;
 pub mod setup;
 pub mod simdata;
+mod simenv;
 mod simfiles;
 pub mod simfork;
 pub mod simio;
