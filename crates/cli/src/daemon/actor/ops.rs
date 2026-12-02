@@ -47,7 +47,8 @@ impl Actor {
                     )
                 }
             };
-            return Ok(json!({"ok": true, "summary": summary}));
+            let apps: Vec<&str> = added.iter().map(|a| a.0.as_str()).collect();
+            return Ok(json!({"ok": true, "summary": summary, "apps": apps}));
         }
         let op = match p.action.as_str() {
             "stop" => Some(AppOp::Stop),
@@ -518,6 +519,7 @@ impl Actor {
                 ),
             })?;
             let act = ActParams {
+                drawn: false,
                 action: Action::Open {
                     url: link,
                     app: None,

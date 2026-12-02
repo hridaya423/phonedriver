@@ -270,6 +270,14 @@ pub struct App {
     pub system: bool,
 }
 
+/// An Android user profile that a lane's apps run as, made by phonedriver (decision D615).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Profile {
+    pub user: u32,
+    /// Its name on the device, which marks it as phonedriver's to remove.
+    pub name: String,
+}
+
 /// One of an app's launcher shortcuts, as its home screen icon lists them (decision D572).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Shortcut {
@@ -309,6 +317,19 @@ pub struct LogRequest {
 pub struct LogReply {
     pub text: String,
     pub crash: Option<String>,
+}
+
+/// What a device's own log says became of an app's process in a stretch of time.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AppExit {
+    /// Nothing says it ended.
+    Alive,
+    /// It ended on a signal that a crash raises, named: `SIGTRAP`.
+    Crashed(String),
+    /// Someone force-quit it, or it called `exit` itself: not a crash.
+    Stopped,
+    /// It ended some other way, such as a `SIGKILL`.
+    Ended,
 }
 
 /// The web page in front as its browser has it: the text a person can read on it, whole, in reading order.
@@ -447,6 +468,21 @@ pub trait Device: Send + Sync {
     fn hidden_display(&self) -> Option<u32> {
         None
     }
+    /// The user profile this lane's apps run as, when phonedriver made one for it (decision D615).
+    fn profile(&self) -> Option<Profile> {
+        None
+    }
+    /// Gives this lane a profile, or keeps the one it has, and installs `apps` into it. `true` when it was made now.
+    async fn profile_new(&self, _apps: &[AppId]) -> Result<(Profile, bool)> {
+        Err(Error::Unsupported {
+            op: Op::App,
+            reason: "only an Android device has user profiles",
+        })
+    }
+    /// Removes this lane's profile and everything in it; `None` when it has none.
+    async fn profile_remove(&self) -> Result<Option<Profile>> {
+        Ok(None)
+    }
     async fn tree(&self) -> Result<RawTree>;
     /// Told as each call starts whether it only looks. Only such a call's tree reads may rest on an earlier walk;
     /// every read of a call that can act is walked (decision D640). A device never told walks every time.
@@ -473,6 +509,10 @@ pub trait Device: Send + Sync {
             op: Op::Perf,
             reason: "this device reads no frame times or memory per app; an Android device does",
         })
+    }
+    /// The memory `app`'s process holds now, in kilobytes; `None` when it is not running (decision D612).
+    async fn memory_kb(&self, app: &AppId) -> Result<Option<u64>> {
+        Ok(self.perf(app, false).await?.memory_kb)
     }
     /// What `app` keeps on disk now: its preference files, its files and its SQLite tables (decision D452).
     async fn storage(&self, _app: &AppId) -> Result<crate::storage::Snapshot> {
@@ -684,6 +724,14 @@ pub trait Device: Send + Sync {
         Err(Error::Unsupported {
             op: Op::Logs,
             reason: "this device's app logs cannot be read; Android devices have them",
+        })
+    }
+    /// What became of `app`'s process in the last `since`, from the device's log: faster than a crash report, and
+    /// without the function.
+    async fn app_exit(&self, _app: &AppId, _since: std::time::Duration) -> Result<AppExit> {
+        Err(Error::Unsupported {
+            op: Op::Logs,
+            reason: "this device's log does not say how an app ended",
         })
     }
     /// Waits for a log line, from now on, that holds one of `req.patterns`; the device streams its own log.

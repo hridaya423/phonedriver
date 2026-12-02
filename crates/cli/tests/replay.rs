@@ -7,11 +7,11 @@ use assert_cmd::Command;
 use async_trait::async_trait;
 use fakes::tree;
 use phonedriver::daemon::{Config, Daemon, DeviceSource, Listed};
-use phonedriver_core::device::{Capabilities, Device, TextInput};
+use phonedriver_core::device::{AppOp, Capabilities, Device, TextInput};
 use phonedriver_core::error::Error;
 use phonedriver_core::geometry::Scale;
 use phonedriver_core::raw::RawTree;
-use phonedriver_core::testing::FakeDevice;
+use phonedriver_core::testing::{Call, FakeDevice};
 use serde_json::{Value, json};
 
 struct One(Arc<FakeDevice>);
@@ -2784,6 +2784,255 @@ async fn matrix_and_store_shots_fail_when_a_run_fails_and_refuse_what_cannot_run
     .await;
     if ok || !said.contains("could not be pinned") || said.contains("nothing pinned") {
         wrong.push(format!("a phone: success {ok}: {said}"));
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// On an Android emulator `diff-builds` turns the animations off for its runs and puts them back, and tells a
+/// slowdown by how long the app's own frames waited for its UI thread.
+#[tokio::test(flavor = "multi_thread")]
+async fn diff_builds_on_an_emulator_times_the_ui_thread_with_the_animations_off() {
+    let fake = Arc::new(
+        FakeDevice::new(vec![tree(&["Pay"])])
+            .lacking(Capabilities::FRAMES)
+            .with_id("android:emulator-5554")
+            .with_perf(),
+    );
+    fake.with_env(&[("animations", Some("1.0/1.0/null"))]);
+    fake.install(&[("dev.x", "Shop")]);
+    fake.set_installs(&["dev.x"]);
+    let reading = |stall| phonedriver_core::perf::Reading {
+        frames: 4,
+        memory_kb: Some(1000),
+        emulator: true,
+        stall_ms: Some(stall),
+        ..Default::default()
+    };
+    for stall in [10, 200, 12, 205] {
+        // The read before the step, the read after it, and the run's memory read.
+        fake.queue_perf(Default::default());
+        fake.queue_perf(reading(stall));
+        fake.queue_perf(Default::default());
+    }
+    let launched = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let n = launched.clone();
+    fake.on_launch(move |_| {
+        let n = n.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Some(vec![tree(&["Pay", &format!("started {n}")])])
+    });
+    let (home, socket) = served(fake.clone()).await;
+    let path = |n: &str| home.path().join(n).to_str().unwrap().to_string();
+    for build in ["old.apk", "new.apk"] {
+        std::fs::write(path(build), build).unwrap();
+    }
+    let launch = r#"{"method":"act","params":{"action":{"kind":"launch","app":"dev.x","restart":true}},"summary":"l"}"#;
+    std::fs::write(path("pay.steps"), format!("{launch}\n")).unwrap();
+    let (flow, old, new, out) = (
+        path("pay.steps"),
+        path("old.apk"),
+        path("new.apk"),
+        path("report"),
+    );
+    let (ok, said) = run(
+        &home,
+        &socket,
+        &[
+            "diff-builds",
+            &flow,
+            "--old",
+            &old,
+            "--new",
+            &new,
+            "--runs",
+            "2",
+            "--out",
+            &out,
+        ],
+    )
+    .await;
+    assert!(
+        !ok && said.contains("the UI thread was held up 11 → 202 ms (median of 2)"),
+        "{said}"
+    );
+    let writes: Vec<String> = fake
+        .calls()
+        .iter()
+        .filter_map(|c| match c {
+            Call::Env(phonedriver_core::env::EnvStep::Put(v)) => Some(format!("{v:?}")),
+            Call::Install(_) => Some("install".into()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        writes.first().map(String::as_str),
+        Some(r#"[("animations", Some("off"))]"#),
+        "{writes:?}"
+    );
+    assert_eq!(
+        writes.last().map(String::as_str),
+        Some(r#"[("animations", Some("1.0/1.0/null"))]"#),
+        "{writes:?}"
+    );
+    let report = std::fs::read_to_string(format!("{out}/report.json")).unwrap_or_default();
+    assert!(report.contains("\"stall_ms\""), "{report}");
+}
+
+/// `diff-builds` plays one saved run on each build in turns, answers 0 when nothing differs and 1 with the lines
+/// when something does, writes the report, and refuses what it cannot run before it removes anything.
+#[tokio::test(flavor = "multi_thread")]
+async fn diff_builds_installs_each_build_in_turn_and_reports_a_label_only_one_of_them_has() {
+    let mut wrong = Vec::new();
+    let grey = phonedriver_video::frame_store::Frame::from_i420(
+        360,
+        800,
+        vec![128; 360 * 800],
+        vec![128; 360 * 800 / 4],
+        vec![128; 360 * 800 / 4],
+    );
+    let picture = phonedriver_core::device::Image {
+        width: 360,
+        height: 800,
+        format: phonedriver_core::device::ImageFormat::Png,
+        bytes: phonedriver_video::image::encode_png(&grey, 1.0).unwrap(),
+    };
+    let fake = Arc::new(
+        FakeDevice::new(vec![tree(&["Pay"])])
+            .lacking(Capabilities::FRAMES)
+            .with_screenshot(picture),
+    );
+    fake.install(&[("dev.x", "Shop")]);
+    fake.set_installs(&["dev.x"]);
+    let at = Arc::downgrade(&fake);
+    fake.on_launch(move |_| {
+        let calls = at.upgrade()?.calls();
+        let last = calls.iter().rev().find_map(|c| match c {
+            Call::Install(path) => Some(path.file_name()?.to_str()?.to_string()),
+            _ => None,
+        })?;
+        let label = if last == "relabelled.apk" {
+            "Pay now"
+        } else {
+            "Pay"
+        };
+        // A launch that draws what is already on the screen waits out the first-change wait.
+        let started = format!("started {}", calls.len());
+        Some(vec![tree(&[label, &started])])
+    });
+    let (home, socket) = served(fake.clone()).await;
+    let path = |n: &str| home.path().join(n).to_str().unwrap().to_string();
+    for build in ["old.apk", "same.apk", "relabelled.apk"] {
+        std::fs::write(path(build), build).unwrap();
+    }
+    let launch = r#"{"method":"act","params":{"action":{"kind":"launch","app":"dev.x","restart":true}},"summary":"l"}"#;
+    let shows = r#"{"method":"wait","params":{"condition":{"appears":{"role":null,"text":"Pay"}},"timeout_ms":300},"summary":"w"}"#;
+    std::fs::write(path("pay.steps"), format!("{launch}\n{shows}\n")).unwrap();
+    std::fs::write(path("warm.steps"), format!("{shows}\n")).unwrap();
+    let (old, same, relabelled) = (path("old.apk"), path("same.apk"), path("relabelled.apk"));
+    let (flow, warm, out) = (path("pay.steps"), path("warm.steps"), path("report"));
+
+    let installs = || {
+        fake.calls()
+            .iter()
+            .filter(|c| matches!(c, Call::Install(_)))
+            .count()
+    };
+    for (args, says) in [
+        (
+            ["diff-builds", &warm, "--old", &old, "--new", &same],
+            "does not start with `launch <app> --restart`",
+        ),
+        (
+            ["diff-builds", &flow, "--old", &old, "--new", "/no/such.apk"],
+            "no such file",
+        ),
+    ] {
+        let (ok, said) = run(&home, &socket, &args).await;
+        if ok || !said.contains(says) {
+            wrong.push(format!("{args:?}: success {ok}: {said}"));
+        }
+    }
+    if installs() != 0 {
+        wrong.push("a refused run installed something".into());
+    }
+
+    let (ok, said) = run(
+        &home,
+        &socket,
+        &[
+            "diff-builds",
+            &flow,
+            "--old",
+            &old,
+            "--new",
+            &same,
+            "--runs",
+            "2",
+            "--out",
+            &out,
+        ],
+    )
+    .await;
+    if !ok || !said.contains("no difference in 2 steps") {
+        wrong.push(format!("identical builds: success {ok}: {said}"));
+    }
+    let changes: String = fake
+        .calls()
+        .iter()
+        .filter_map(|c| match c {
+            Call::Install(_) => Some('i'),
+            Call::AppOp(AppOp::Uninstall, _) => Some('u'),
+            _ => None,
+        })
+        .collect();
+    if changes != "uiuiuiui" {
+        wrong.push(format!(
+            "2 runs of each build, each on a fresh install: {changes}"
+        ));
+    }
+
+    let (ok, said) = run(
+        &home,
+        &socket,
+        &[
+            "diff-builds",
+            &flow,
+            "--old",
+            &old,
+            "--new",
+            &relabelled,
+            "--runs",
+            "2",
+            "--out",
+            &out,
+        ],
+    )
+    .await;
+    if ok || !said.contains("\"Pay\" now reads \"Pay now\"") || said.contains("error:") {
+        wrong.push(format!("a changed label: success {ok}: {said}"));
+    }
+    let report = std::fs::read_to_string(format!("{out}/report.json")).unwrap_or_default();
+    let page = std::fs::read_to_string(format!("{out}/report.html")).unwrap_or_default();
+    if !report.contains("now reads") || !page.contains("data:image/png;base64,") {
+        wrong.push(format!("the report: {report}"));
+    }
+
+    let phone = Arc::new(
+        FakeDevice::new(vec![tree(&["Pay"])])
+            .lacking(Capabilities::FRAMES)
+            .with_id("android:R58M"),
+    );
+    let (home, socket) = served(phone.clone()).await;
+    let (ok, said) = run(
+        &home,
+        &socket,
+        &["diff-builds", &flow, "--old", &old, "--new", &same],
+    )
+    .await;
+    if ok || !said.contains("is a phone or tablet") || !phone.calls().is_empty() {
+        wrong.push(format!(
+            "a phone: success {ok}: {said}: {:?}",
+            phone.calls()
+        ));
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }

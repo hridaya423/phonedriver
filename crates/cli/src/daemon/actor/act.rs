@@ -1,5 +1,6 @@
 //! Touches: resolving a target, the actions themselves, focus, and scrolling to an element.
 
+use super::aim::{exit_of, only_the_signal};
 use super::look::Skip;
 use super::typing::{
     NO_FIELD_THERE, RUN_CHARS, SECRET_AS_KEYS, no_field_for_secret, not_set, one_run,
@@ -15,6 +16,14 @@ const SCROLL_MARGIN: f32 = (1.0 - gesture::SCROLL_DISTANCE) / 2.0;
 /// presentation ends: the next tap, sent 100 ms after the reply, was lost 10 of 10 for a sheet's `Not now` and 2 of 4 for an alert's `OK` on an iOS 26.5 Simulator (the app's
 /// log had no touch, the reply said `no change after 1255 ms`), and 0 of 12 with 300 ms or more between them.
 const MODAL_PRESENTS: Duration = Duration::from_millis(400);
+
+/// ` as Android user N` on a lane that has a profile, so the reply says which account's app it was.
+fn as_the_profile(device: &dyn Device) -> String {
+    device
+        .profile()
+        .map(|p| format!(" as Android user {}", p.user))
+        .unwrap_or_default()
+}
 
 fn a_modal_is_in_front(screen: Option<&Rendered>) -> bool {
     screen.is_some_and(|l| {
@@ -398,11 +407,18 @@ impl Actor {
                     .and_then(|last| last.header.app.as_ref())
                     .is_some_and(|now| now.id == SPRINGBOARD);
             if gone && crash.is_none() {
-                self.why.went_home(app.clone(), sent);
-                // Observed on the iOS 26.5 Simulator: 6 of 6 taps that crashed the app replied before macOS had
-                // written the report, and the app was already out of `launchctl list` (decision D393).
-                if device.running(&AppId(app.clone())).await.ok().flatten() == Some(false) {
+                let exit = exit_of(&*device, &app, began.elapsed() + CRASH_MARGIN).await;
+                if let Some(AppExit::Crashed(signal)) = &exit {
+                    crash = Some(only_the_signal(signal));
+                } else if !matches!(exit, Some(AppExit::Alive | AppExit::Stopped))
+                    // Observed on the iOS 26.5 Simulator: 6 of 6 taps that crashed the app replied before macOS had
+                    // written the report, and the app was already out of `launchctl list` (decision D393).
+                    && device.running(&AppId(app.clone())).await.ok().flatten() == Some(false)
+                {
                     crash = Some(PROCESS_ENDED.into());
+                }
+                if crash.is_some() || exit.is_none() {
+                    self.why.went_home(app.clone(), sent);
                 }
             }
             if let Some(what) = crash {
@@ -467,6 +483,7 @@ impl Actor {
                 .contains(Capabilities::TEXT_SET)
         {
             let replaced = ActParams {
+                drawn: false,
                 action: Action::Type {
                     text: String::new(),
                     into: Some(target),
@@ -494,6 +511,7 @@ impl Actor {
             let (approval, approved, ask) = (p.approval, p.approved.clone(), p.ask.clone());
             let timeout_ms = p.timeout_ms;
             let sub = move |action: Action| ActParams {
+                drawn: false,
                 action,
                 approval,
                 approved: approved.clone(),
@@ -1007,6 +1025,7 @@ impl Actor {
                 if !grant.is_empty() {
                     summary.push_str(&format!(" (granted {})", grant.join(", ")));
                 }
+                summary.push_str(&as_the_profile(&*device));
                 if watch {
                     summary.push_str(if restart_to_watch {
                         " to watch its requests"
@@ -1166,7 +1185,7 @@ impl Actor {
                 let t = Instant::now();
                 self.until_app_content(leaving.as_ref(), SCREEN_WAIT)
                     .await?;
-                let mut summary = format!("opened {url}");
+                let mut summary = format!("opened {url}{}", as_the_profile(&*device));
                 // Another app's window with content is what the link opened, whatever the old app still shows after
                 // `LEAVE_WAIT`: Chrome drew 5 s after a link opened from Settings and the reply listed Settings (D511).
                 if let (Some(handler), Some(before)) = (&handler, &front)
@@ -2744,15 +2763,21 @@ async fn not_in_front(
         crashes: true,
     };
     let mut crashed = device.logs(&asked).await.ok().and_then(|r| r.crash);
+    let mut looks = 0;
+    if crashed.is_none() && device.info().id.starts_with("sim:") {
+        match exit_of(device, &found.id.0, started_launch.elapsed() + CRASH_MARGIN).await {
+            Some(AppExit::Crashed(signal)) => crashed = Some(only_the_signal(&signal)),
+            Some(AppExit::Alive | AppExit::Stopped | AppExit::Ended) => {}
+            None => looks = SIMULATOR_CRASH_LOOKS,
+        }
+    }
     // Observed on the iOS 26.5 Simulator: macOS wrote the crash report a moment after the launch had waited out its
     // 11 s, and 1 of 2 replies said `still starting` for an app that had crashed.
-    if crashed.is_none() && device.info().id.starts_with("sim:") {
-        for _ in 0..SIMULATOR_CRASH_LOOKS {
-            tokio::time::sleep(SIMULATOR_CRASH_LOOK_EVERY).await;
-            crashed = device.logs(&asked).await.ok().and_then(|r| r.crash);
-            if crashed.is_some() {
-                break;
-            }
+    for _ in 0..looks {
+        tokio::time::sleep(SIMULATOR_CRASH_LOOK_EVERY).await;
+        crashed = device.logs(&asked).await.ok().and_then(|r| r.crash);
+        if crashed.is_some() {
+            break;
         }
     }
     let alert = match crashed {

@@ -2,6 +2,7 @@
 """Build, install and read the iOS testbed on a simulator (run on the Mac that hosts it).
 
     python3 testbed.py install <udid>
+    python3 testbed.py diff-builds <udid> <out>   (an old and a new build for `diff-builds`)
     python3 testbed.py launch <udid> [tab]
     python3 testbed.py clear <udid>
     python3 testbed.py log <udid>
@@ -37,6 +38,20 @@ def install(udid):
     )
     app = os.path.join(BUILD, "Build", "Products", "Debug-iphonesimulator", "Testbed.app")
     run("xcrun", "simctl", "install", udid, app)
+
+
+def diff_builds(udid, out):
+    """The two builds `diff-builds` is proven on, as <out>/old/Testbed.app and <out>/new/Testbed.app."""
+    run("xcodegen", "generate", "--quiet", cwd=HERE)
+    for name, extra in (("old", []), ("new", ["SWIFT_ACTIVE_COMPILATION_CONDITIONS=DEBUG DIFF_NEW", "CURRENT_PROJECT_VERSION=2"])):
+        derived = os.path.join(BUILD, "diff-" + name)
+        run(
+            "xcodebuild", "-project", "Testbed.xcodeproj", "-scheme", "Testbed",
+            "-destination", f"id={udid}", "-derivedDataPath", derived, "-quiet", "build", *extra,
+            cwd=HERE,
+        )
+        os.makedirs(os.path.join(out, name), exist_ok=True)
+        run("cp", "-R", os.path.join(derived, "Build", "Products", "Debug-iphonesimulator", "Testbed.app"), os.path.join(out, name))
 
 
 def launch(udid, tab=None):
@@ -130,6 +145,8 @@ def main(argv):
     cmd, udid, *rest = argv
     if cmd == "install":
         install(udid)
+    elif cmd == "diff-builds":
+        diff_builds(udid, *rest)
     elif cmd == "launch":
         launch(udid, *rest)
     elif cmd == "clear":
