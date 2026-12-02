@@ -248,7 +248,7 @@ mod tests {
             .iter()
             .map(|f| {
                 fix(&s, f, &r.elements[f.element()], folder)
-                    .map_or_else(|| format!("none for {}", f.line()), |l| l)
+                    .unwrap_or_else(|| format!("none for {}", f.line()))
             })
             .collect()
     }
