@@ -6430,3 +6430,23 @@ See D477.
 
 **Limits.** `--chaos` refuses on the Simulator with its reason. A physical iPhone is not touched.
 
+
+## D491. A server that ends under a test says why (2026-12-02)
+
+**Found.** `secret_property::an_exposed_runs_secret_reaches_no_reply_error_or_file_and_plain_text_no_password_field` failed once in a whole run on win-pc under load: `the server ended` at `expose.rs:557`. That line was the end of the server's output, not the 60 s wait, which panicked with another message. The harness discarded the server's stderr and never read its exit status, so the run says nothing more. One case panicked and no shrunk one did. win-pc's Application and System event logs hold no crash, no resource exhaustion and no Defender detection between 01:10 and 01:30 UTC.
+
+**Tried.** 45 minutes of the test alone, 4 copies at once, other builds running in 9 of 16 rounds: 64 runs of 32 cases, 0 failed.
+
+**Not found.** Two explanations are left and neither is shown: the process was ended from outside (a kill by image name is forbidden on win-pc and has happened before; `bench/experiments/webview-hang.sh` still runs `taskkill /F /IM phonedriver.exe`, and no run of it was found in that window), or it ended by itself and said why on the discarded stderr.
+
+**Choice.** The harness keeps the server's stderr. A closed output, a closed input or 60 s of silence panics with which, the method that waited, the exit status and the stderr. The server is unchanged: no failure of it was observed.
+
+**Evidence.** `expose::a_server_that_ends_under_a_test_is_reported_with_its_exit_and_what_it_said`: with stderr discarded it failed on `exit Ok(Ok(ExitStatus(ExitStatus(2)))), stderr: ` (empty); with it kept it passes.
+
+## D492. The network interruption of `replay --chaos` leaves a device in airplane mode alone (2026-12-02)
+
+**Found.** The merge of `network offline` (airplane mode, D488) with `replay --chaos` (D474): chaos's network command, run on an API 37 emulator while `network offline` held, left the device offline as it should, and after `network clear` Wi-Fi stayed off (`wifi_on` 1 before, 0 after, 5 of 5 rounds; `offline` then `clear` alone returns `wifi_on` to 1, 3 of 3). In airplane mode `wifi_on` reads 3; `svc wifi disable` there turns it into a plain "off", and chaos's restore, which turns Wi-Fi on again only for 1 or 2, did nothing.
+
+**Choice.** The command ends at once when `airplane_mode_on` is 1: there is no network to cut. Restoring from 3 with `svc wifi enable` was not taken: in airplane mode it would turn Wi-Fi on under a test that asked for no network.
+
+**Evidence.** `chaos::tests::a_device_in_airplane_mode_is_not_touched_by_the_network_interruption`, red without the line; the live count is in `progress.md`.

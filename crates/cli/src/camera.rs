@@ -251,13 +251,24 @@ mod tests {
             "nothing outside the band"
         );
         assert_eq!(px(&rgb, 5, 5), [255, 255, 255]);
-        let wide = source(400, 100, png::ColorType::Rgb, |_, _| vec![0, 0, 255]);
+        let wide = source(400, 100, png::ColorType::Rgb, |x, _| {
+            if x >= 360 {
+                vec![255, 0, 0]
+            } else {
+                vec![0, 0, 255]
+            }
+        });
         let (_, _, rgb) = decode(&image_frame(&wide).unwrap());
         assert_eq!(px(&rgb, 270, 480), [0, 0, 255]);
         assert_eq!(
-            px(&rgb, 270, 100),
+            px(&rgb, 520, 480),
+            [255, 0, 0],
+            "the right edge of a wide picture is inside the band"
+        );
+        assert_eq!(
+            px(&rgb, 270, 380),
             [255, 255, 255],
-            "a wide picture leaves white above and below"
+            "a wide picture is scaled to the band's width and leaves white above and below"
         );
     }
 
