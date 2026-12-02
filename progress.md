@@ -8036,3 +8036,25 @@ On emulator-5570 `android.hardware.bluetooth-service.default` held 90 % of a CPU
 - **A read during a long gesture** was not built; D676 says why. **The iPhone table** is not measured; D677 says what to expect and the seven steps.
 - **Whole run and lints**, v0.2.0 as of `4c0e631f` merged in: win-pc `cargo test --locked --no-fail-fast -p phonedriver -p phonedriver-core -p phonedriver-android -p phonedriver-video` 2463 passed, 0 failed, 100 ignored; `cargo clippy --locked --workspace --all-targets -- -D warnings` clean with the default and the stable toolchain; `cargo fmt --all --check` clean. Mac mini on the same tree: clippy `-D warnings` clean and `--test all -- mcp::` 107 passed; no whole run there, since only a test and two documents changed. No changelog entry: nothing a user sees changed.
 - runner2 merged at f79e7313: tree equals fb0bbeeb; agent whole run on win-pc 2463 passed 0 failed, clippy clean on win-pc and mini, mini mcp:: 107 passed; fmt clean, no markers, privacy grep empty.
+
+## deepsight2: perf and drain counted on the Honor X8 (2026-12-02, D451, D604)
+
+The Honor X8 (Android 13) on the MacBook over USB, a testbed built on win-pc (apk d5603b25dd02fd76) installed over the one there, phonedriver built on the mini, touches in the testbed only. The testbed's log is the witness.
+
+Found and fixed, each with a test red first on win-pc:
+
+- `drain` failed on every call, 22 of 22: `has no user id on this device`. Android 13 prints `userId=`, the parser read `appId=`.
+- On the cable the phone counts nothing: its time on battery stood still for 48 s, the testbed had no `cpu` line and `pwi` 0 after load. `drain` would have printed `cpu 0.0 s, 0.00 mAh`; it now says `cpu and power are not counted while the phone charges`.
+- `perf` gave no verdict on a phone, and the emulator's rule would have flagged 0 of 20 planted janky taps there. Phone rule from the first count: 13 late frames and 20 % (D604).
+
+Counts with the fixed binary (new data, not the calibration):
+
+- `perf`: `tap Smooth` 0 of 100 flagged (slow frames 0 to 3), `tap Jank` 20 of 20 (16 to 22, 24 to 33 %), 40 scrolls and 30 tab switches 0 of 70. The app's log held 100 smooth and 20 jank taps. Calibration run before the rule: smooth 0 to 11 slow frames, jank 15 to 21.
+- `drain --idle 6` on the tab holding `jobs:drain`: named 10 of 10, and 2 of 2 over 60 s; on the perf tab 10 of 10 `no wake lock held`. The charging words on 22 of 22.
+- Memory: the 24 MB growing tap moved the resident set by 3, 0, then 48 MB in two fresh starts, as `/proc/<pid>/status` did.
+
+Not counted: any mAh figure. The phone is on a charger for as long as it is on the cable.
+
+Once a System UI banner came over the testbed mid-run: phonedriver refused the next tap and sent nothing.
+
+Left on the phone: the testbed, force-stopped; the agent jar and owner file removed, the daemon stopped, home screen.
