@@ -2714,11 +2714,16 @@ fn restore_xctest_log(udid: &str, home: &Path) {
 }
 
 fn automation_in(preferences: &Path) -> Option<bool> {
-    plist::Value::from_file(preferences)
-        .ok()?
-        .as_dictionary()?
-        .get("AutomationEnabled")?
+    let file = plist::Value::from_file(preferences).ok()?;
+    let value = file.as_dictionary()?.get("AutomationEnabled")?;
+    // On the iOS 27.0 Simulator `defaults write -bool` stores the integer 0 or 1.
+    value
         .as_boolean()
+        .or_else(|| match value.as_signed_integer()? {
+            0 => Some(false),
+            1 => Some(true),
+            _ => None,
+        })
 }
 
 const STATUS_BAR_KEY: &str = "status bar overrides";
@@ -3319,6 +3324,23 @@ mod tests {
                 .to_file_binary(&file)
                 .unwrap();
             assert_eq!(automation_in(&file), Some(on));
+        }
+    }
+
+    #[test]
+    fn automation_stored_as_a_number_is_read_as_the_switch_it_is() {
+        let home = tempfile::tempdir().unwrap();
+        let file = home.path().join("com.apple.Accessibility.plist");
+        for (stored, read) in [(0, Some(false)), (1, Some(true)), (2, None)] {
+            let mut preferences = plist::Dictionary::new();
+            preferences.insert(
+                "AutomationEnabled".into(),
+                plist::Value::Integer(stored.into()),
+            );
+            plist::Value::Dictionary(preferences)
+                .to_file_binary(&file)
+                .unwrap();
+            assert_eq!(automation_in(&file), read, "stored {stored}");
         }
     }
 

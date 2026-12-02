@@ -8266,3 +8266,23 @@ A restarted app said so on both; a baseline of an app that was not running said 
 **Not proven.** A physical Android phone and a physical iPhone: no phone was used. A farm host's device.
 
 **Evidence.** The sockets of phonedriver's processes, listed while notifications fired the program. Windows, `netstat -ano`, 259 samples over 25 s and 22 firings: one remote address, the daemon's connection to the adb server at `127.0.0.1:5037`; no listening or UDP socket; the watching process had none. Mac mini, `lsof -i` over the watch, the daemon and its helpers, 133 samples over 25 s and 13 firings: no internet socket in any sample. This lists sockets; packets were not captured.
+
+## D772. A Simulator's `AutomationEnabled` is read as a number too (2026-12-02, amends D574)
+
+**Observed** (iPhone 17 Pro Simulator, iOS 27.0). `defaults write com.apple.Accessibility AutomationEnabled -bool false` left `<integer>0</integer>` in the preferences file. The check of D574 read only a boolean there, so it never found the value it needed and ran `simctl spawn … defaults write` before every tree read: 8 of 8 `snapshot --no-settle` calls on the default path, and 30 writes in 10 settled taps. Of the three iOS 26.5 Simulators on the Mac mini that held the file, one held an integer and two a boolean.
+
+**Choice.** The integers 0 and 1 are read as off and on. Any other value is unknown, so it is written, as before.
+
+**Measured** on that iOS 27.0 Simulator, default path (simio reads and touches), `v0.2.0` at `90bf4c68` against this change, two blocks of 10 calls each, interleaved, command start to exit:
+
+| call | before p50 / p95 | after p50 / p95 | writes in 10 calls, before and after |
+|---|---|---|---|
+| `snapshot --no-settle` | 404 / 452 ms | 56 / 68 ms | 10, 0 |
+| `tap --no-settle` | 445 / 457 ms | 94 / 100 ms | 10, 0 |
+| `tap`, settled | 1316 / 1453 ms | 324 / 337 ms | 30, 0 |
+
+The testbed logged the 20 taps of each block in the order sent.
+
+**Evidence.** `device::tests::automation_stored_as_a_number_is_read_as_the_switch_it_is`, failed first (`stored 0`: `None`). Another writer is still undone: an XCTest runner started by `xcodebuild` outside phonedriver wrote the integer 1 while a daemon was reading the testbed's List tab; its next `snapshot` wrote false once, listed the rows as cells under the refs they had, and the 5 reads after it wrote nothing.
+
+**Limits.** The two daemon tests of D574 were not run on iOS 27. The extra writes came with D574, so no release has them. An iPhone or iPad's preferences are never written.
