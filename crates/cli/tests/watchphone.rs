@@ -529,6 +529,40 @@ async fn json_prints_one_object_a_line() {
 
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
+async fn a_look_that_queued_behind_another_call_adds_no_line_after_the_last() {
+    let rig = rig(FakeDevice::new(vec![tree(&["Home"])])).await;
+    let mut watching = rig.watch(&["--on", "text:Never"], &[]).await;
+    a_few_looks().await;
+    rig.d
+        .call(
+            "agent",
+            "wait",
+            json!({"device": PHONE, "condition": {"appears": {"text": "Zzz"}}, "timeout_ms": 2600}),
+        )
+        .await
+        .unwrap_err();
+    rig.d
+        .call("agent", "release", json!({"device": PHONE}))
+        .await
+        .unwrap();
+    a_few_looks().await;
+    let status = Command::new("kill")
+        .args(["-INT", &watching.child.id().to_string()])
+        .status()
+        .unwrap();
+    assert!(status.success());
+    assert_eq!(watching.child.wait().unwrap().code(), Some(0));
+    a_few_looks().await;
+    let last = watching.lines().pop().unwrap();
+    assert!(
+        last.starts_with("ok stopped watching"),
+        "{:?}",
+        watching.lines()
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
 async fn ctrl_c_ends_it_with_how_often_it_fired_and_drops_the_connection() {
     let rig = rig(FakeDevice::new(vec![showing("com.launcher")])).await;
     for signal in ["-INT", "-TERM"] {

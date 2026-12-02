@@ -524,6 +524,7 @@ pub async fn run(
         look(&mut client, &id, &Look::Done).await
     };
     let _ = tokio::time::timeout(GOODBYE_GETS, goodbye).await;
+    client.late = None;
     let running = progress.running.load(Ordering::SeqCst);
     let unrun = fired - progress.started.load(Ordering::SeqCst);
     if json_out {
