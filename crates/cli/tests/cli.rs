@@ -696,6 +696,100 @@ async fn replay_with_screens_keeps_each_steps_screen_then_compares_with_it() {
     );
 }
 
+/// A 360 by 800 screenshot, white but for the dark blocks `(x, y, w, h)`.
+fn blocks(dark: &[(usize, usize, usize, usize)]) -> phonedriver_core::device::Image {
+    let mut luma = vec![255u8; 360 * 800];
+    for &(x, y, w, h) in dark {
+        for row in y..y + h {
+            luma[row * 360 + x..row * 360 + x + w].fill(0);
+        }
+    }
+    let mut bytes = Vec::new();
+    let mut encoder = png::Encoder::new(&mut bytes, 360, 800);
+    encoder.set_color(png::ColorType::Grayscale);
+    encoder
+        .write_header()
+        .unwrap()
+        .write_image_data(&luma)
+        .unwrap();
+    phonedriver_core::device::Image {
+        width: 360,
+        height: 800,
+        format: phonedriver_core::device::ImageFormat::Png,
+        bytes,
+    }
+}
+
+/// An app with one button over an open keyboard.
+fn keyboard_up() -> phonedriver_core::raw::RawTree {
+    phonedriver_core::raw::RawTree::from_android_json(
+        r#"{"windows":[{"id":1,"type":"application","package":"com.example","bounds":[0,0,360,800]},
+        {"id":2,"type":"input_method","package":"com.google.android.inputmethod.latin","bounds":[0,500,360,800]}],"nodes":[
+        {"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"},
+        {"p":0,"w":1,"cls":"android.widget.Button","text":"One","b":[0,100,360,160],"f":"vVe","a":["tap"]},
+        {"p":-1,"w":2,"cls":"android.widget.FrameLayout","b":[0,500,360,800],"f":"vVe"}]}"#,
+        phonedriver_core::geometry::Scale { density: 1.0 },
+    )
+    .unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn replay_with_screens_leaves_out_the_keyboard_and_toasts_and_says_so() {
+    let toast = (40, 440, 280, 40);
+    let key = (24, 520, 96, 56);
+    let other_key = (200, 600, 96, 56);
+    let planted = (40, 296, 96, 56);
+    let bubble = phonedriver_core::geometry::Rect {
+        x: 40.0,
+        y: 440.0,
+        w: 280.0,
+        h: 40.0,
+    };
+    let fake = Arc::new(
+        phonedriver_core::testing::FakeDevice::new(vec![keyboard_up()])
+            .lacking(phonedriver_core::device::Capabilities::FRAMES)
+            .with_screenshot(blocks(&[toast, key])),
+    );
+    fake.set_toasts(vec![bubble]);
+    let (home, socket) = fake_daemon_on(fake.clone()).await;
+    let steps = home.path().join("run.steps");
+    let tap =
+        json!({"method": "act", "params": {"action": {"kind": "tap", "target": {"text": "One"}}}});
+    std::fs::write(&steps, format!("{tap}\n")).unwrap();
+    let shots = home.path().join("shots");
+    let (file, dir) = (steps.to_str().unwrap(), shots.to_str().unwrap());
+    let replay = ["replay", file, "--screens", dir];
+    let first = cli(&home, &socket, &replay).await;
+    assert!(first.contains("kept 1 screen"), "{first}");
+
+    // The bubble the kept screen shows is gone, and another key is lit.
+    fake.set_toasts(Vec::new());
+    fake.set_screenshot(blocks(&[other_key]));
+    let again = cli(&home, &socket, &replay).await;
+    assert!(
+        again.contains("1 screen matched")
+            && again.contains("screen compared without: keyboard, toast")
+            && !again.contains("changed"),
+        "{again}"
+    );
+
+    fake.set_screenshot(blocks(&[other_key, planted]));
+    let differs = cli(&home, &socket, &replay).await;
+    assert!(differs.contains("1 region changed, no text"), "{differs}");
+
+    // A bubble the kept screen does not show.
+    std::fs::remove_file(shots.join("01.png")).unwrap();
+    fake.set_screenshot(blocks(&[key]));
+    cli(&home, &socket, &replay).await;
+    fake.set_toasts(vec![bubble]);
+    fake.set_screenshot(blocks(&[key, toast]));
+    let now = cli(&home, &socket, &replay).await;
+    assert!(
+        now.contains("screen compared without: keyboard, toast") && !now.contains("changed"),
+        "{now}"
+    );
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn snapshot_audit_adds_the_screens_accessibility_problems() {
     let (home, socket) = fake_daemon(vec![fakes::tree(&["One", ""])]).await;

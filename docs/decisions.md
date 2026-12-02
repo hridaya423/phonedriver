@@ -8094,3 +8094,13 @@ A replay during the D697 resets showed the notification shade open at step 1. Th
 
 The kick writes a mark in `/data/local/tmp` before it opens the shade and deletes it when the shade has closed. An agent that starts and finds the mark waits for the shade, closes it, and deletes the mark. A shade a person opened is not closed: there is no mark.
 
+## D739. `replay --screens` leaves out the keyboard and toasts (2026-12-02)
+
+Replays with nothing wrong failed on what the system draws over a screen for a moment: after a `type`, Android's "pasted from your clipboard" bubble was on the kept screen and gone from the next, and a keyboard lit another key or appeared after the screen was kept.
+
+Both are left out of the comparison as the status bar is, from what the device names, not from guessed pixels. The keyboard is the `input_method` window of the tree. A toast is in no accessibility window list, so it is read from `dumpsys window windows`: a visible window of type `TOAST` on display 0, its frame widened by its surface insets, which is where its shadow is drawn. The two screens' areas are joined, and a kept screen carries its own areas inside the PNG, so a `NN.now.png` put in a kept screen's place brings them with it; a file beside the picture would have been left behind.
+
+What this stops catching: a change under a keyboard, a keyboard that one run shows and another does not (said on the step's line), and a toast whose words changed or that never came. `wait` and `assert` still check a toast. Heads-up notifications are not left out: they are drawn in the notification shade's window, and no failure of theirs has been seen.
+
+The areas are asked for only when they can matter, since each asking costs a tree read and a `dumpsys`.
+

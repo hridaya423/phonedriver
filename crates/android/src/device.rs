@@ -690,6 +690,16 @@ impl Device for AndroidDevice {
         self.zones.get(key, read, self.density).await
     }
 
+    async fn toasts(&self) -> Vec<Rect> {
+        if self.hidden_display.is_some() {
+            return Vec::new();
+        }
+        match self.adb.shell(&self.serial, "dumpsys window windows").await {
+            Ok(out) => crate::toasts::parse(&out.stdout_text(), self.density),
+            Err(_) => Vec::new(),
+        }
+    }
+
     fn aim(&self, windows: Option<Vec<i32>>) {
         *self.aim.lock().unwrap_or_else(|e| e.into_inner()) =
             windows.map(|w| (w, std::time::Instant::now()));

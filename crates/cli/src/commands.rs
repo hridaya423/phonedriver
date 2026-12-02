@@ -26,7 +26,7 @@ use crate::paths;
 use crate::variables;
 use crate::wire::{
     ActionResult, Approval, BatchResult, DeviceEntry, FieldResult, Kind, Observation,
-    ScreenshotResult, ShellResult, VERSION,
+    ScreenshotResult, ShellResult, Transient, VERSION,
 };
 
 fn usage() -> String {
@@ -5430,9 +5430,10 @@ fn crash_note(reply: &Value) -> String {
 /// The screen after a replayed step against the screenshot kept for it.
 enum Screen {
     Kept,
-    Same,
+    /// With what was left out of the comparison.
+    Same(Vec<String>),
     /// Pixels changed in this many regions and no text did.
-    Silent(usize),
+    Silent(usize, Vec<String>),
 }
 
 impl Replay {
@@ -6147,13 +6148,17 @@ impl Replay {
             if let Some(dir) = &self.screens {
                 match screen(client, with, dir, i + 1).await {
                     Ok(Screen::Kept) => kept += 1,
-                    Ok(Screen::Same) => same += 1,
-                    Ok(Screen::Silent(n)) => {
+                    Ok(Screen::Same(without)) => {
+                        same += 1;
+                        line.push_str(&compared_without(&without));
+                    }
+                    Ok(Screen::Silent(n, without)) => {
                         same += 1;
                         line.push_str(&format!(
                             " · screen: {} changed, no text",
                             plural(n as u64, "region")
                         ));
+                        line.push_str(&compared_without(&without));
                     }
                     Err((failure, hint)) => {
                         return Err(self
@@ -6528,7 +6533,8 @@ const STILL_FOR: std::time::Duration = std::time::Duration::from_secs(3);
 const LOOK_FOR: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// Compares the screen after step `n` with the screenshot `dir` keeps for it, or keeps it there when there is none.
-/// A failure comes with the hint for it.
+/// The keyboard and the toasts either of the two shows are left out of both (decision D739). A failure comes with the
+/// hint for it.
 async fn screen(
     client: &mut Client,
     with: &(dyn Fn(Value) -> Value + Sync),
@@ -6537,53 +6543,78 @@ async fn screen(
 ) -> Result<Screen, (Failure, Option<String>)> {
     let path = dir.join(format!("{n:02}.png"));
     let local = |m: String| (refused(&m), None);
-    let (mut now, bar, end) = shoot(client, with).await?;
-    let still = |a: &[u8], b: &[u8]| {
-        crate::compare::still_above(a, b, bar, end)
-            .map_err(|e| local(format!("its screen cannot be compared with itself: {e}")))
-    };
     let kept = match std::fs::read(&path) {
-        Ok(kept) => kept,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            let started = std::time::Instant::now();
-            loop {
-                tokio::time::sleep(LOOK_AGAIN).await;
-                let (next, ..) = shoot(client, with).await?;
-                let settled = still(&now, &next)?;
-                now = next;
-                if settled || started.elapsed() >= LOOK_FOR {
-                    break;
-                }
-            }
-            std::fs::create_dir_all(dir)
-                .and_then(|()| std::fs::write(&path, &now))
-                .map_err(|e| local(format!("cannot keep {}: {e}", path.display())))?;
-            return Ok(Screen::Kept);
-        }
+        Ok(kept) => Some(kept),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
         Err(e) => return Err(local(format!("cannot read {}: {e}", path.display()))),
     };
-    let compare = |now: &[u8]| {
-        crate::compare::compare_above(&kept, now, bar, end).map_err(|e| {
+    let recorded = kept
+        .as_deref()
+        .map(crate::compare::transient_of)
+        .unwrap_or_default();
+    let mut first = shoot(client, with, kept.is_none() || !recorded.is_empty()).await?;
+    let (bar, strip) = (first.bar, first.strip);
+    let still = |a: &Shot, b: &Shot| {
+        let skip = left_out(&a.transient, &b.transient, strip);
+        crate::compare::still_without(&a.png, &b.png, bar, &skip)
+            .map_err(|e| local(format!("its screen cannot be compared with itself: {e}")))
+    };
+    let Some(kept) = kept else {
+        let started = std::time::Instant::now();
+        let mut areas;
+        loop {
+            tokio::time::sleep(LOOK_AGAIN).await;
+            let next = shoot(client, with, true).await?;
+            let settled = still(&first, &next)?;
+            // A toast on both of two equal pictures was up when the first one's areas were asked for.
+            areas = both(&first.transient, &next.transient);
+            first = next;
+            if settled || started.elapsed() >= LOOK_FOR {
+                break;
+            }
+        }
+        std::fs::create_dir_all(dir)
+            .and_then(|()| {
+                std::fs::write(&path, crate::compare::with_transient(&first.png, &areas))
+            })
+            .map_err(|e| local(format!("cannot keep {}: {e}", path.display())))?;
+        return Ok(Screen::Kept);
+    };
+    let compare = |now: &Shot| {
+        let skip = left_out(&recorded, &now.transient, strip);
+        crate::compare::compare_without(&kept, &now.png, bar, &skip).map_err(|e| {
             local(format!(
                 "its screen cannot be compared with {}: {e}",
                 path.display()
             ))
         })
     };
+    // Asking what is passing costs a tree read and a `dumpsys`, so a screen that matches without it is not asked.
+    if !first.asked {
+        let skip = left_out(&recorded, &[], strip);
+        let same = crate::compare::still_without(&kept, &first.png, bar, &skip).unwrap_or(false);
+        if !same {
+            first = shoot(client, with, true).await?;
+        }
+    }
     let shown = path.with_extension("now.png");
-    let looked = look(now, &mut Phone { client, with }, compare, still).await?;
+    let looked = look(first, &mut Phone { client, with }, compare, still).await?;
     let (report, now) = match looked {
         Looked::Different(report, now) => (report, now),
-        Looked::Same => {
+        Looked::Same(now) => {
             let _ = std::fs::remove_file(&shown);
-            return Ok(Screen::Same);
+            return Ok(Screen::Same(named(&recorded, &now.transient)));
         }
-        Looked::Silent(regions) => {
+        Looked::Silent(now, regions) => {
             let _ = std::fs::remove_file(&shown);
-            return Ok(Screen::Silent(regions));
+            return Ok(Screen::Silent(regions, named(&recorded, &now.transient)));
         }
     };
-    let hint = match std::fs::write(&shown, &now) {
+    let without = named(&recorded, &now.transient);
+    let hint = match std::fs::write(
+        &shown,
+        crate::compare::with_transient(&now.png, &now.transient),
+    ) {
         Ok(()) => format!(
             "The screen it showed is in {}. If that one is right, put it in place of {}.",
             shown.display(),
@@ -6596,25 +6627,70 @@ async fn screen(
     };
     Err((
         refused(&format!(
-            "its screen is not the one in {}\n{}",
+            "its screen is not the one in {}{}\n{}",
             path.display(),
+            compared_without(&without),
             crate::compare::render(&report)
         )),
         Some(hint),
     ))
 }
 
+/// The areas of both pictures, and the strip the system draws along the bottom of the one on the phone.
+fn left_out(
+    a: &[Transient],
+    b: &[Transient],
+    strip: Option<usize>,
+) -> Vec<phonedriver_core::geometry::Rect> {
+    let rect = |x, y, w, h| phonedriver_core::geometry::Rect { x, y, w, h };
+    a.iter()
+        .chain(b)
+        .map(|t| rect(t.x, t.y, t.w, t.h))
+        .chain(strip.map(|end| rect(0.0, end as f32, f32::MAX, f32::MAX)))
+        .collect()
+}
+
+fn both(a: &[Transient], b: &[Transient]) -> Vec<Transient> {
+    let mut out = a.to_vec();
+    out.extend(b.iter().filter(|t| !a.contains(t)).cloned());
+    out
+}
+
+/// What was left out of a comparison, by kind. A keyboard only one of the two screens had is said, because what it
+/// covers on that one was compared with nothing.
+fn named(kept: &[Transient], now: &[Transient]) -> Vec<String> {
+    let has = |areas: &[Transient], kind: &str| areas.iter().any(|t| t.kind == kind);
+    let mut out = Vec::new();
+    match (has(kept, "keyboard"), has(now, "keyboard")) {
+        (true, true) => out.push("keyboard".to_string()),
+        (true, false) => out.push("keyboard (only on the kept screen)".to_string()),
+        (false, true) => out.push("keyboard (only on this screen)".to_string()),
+        (false, false) => {}
+    }
+    if has(kept, "toast") || has(now, "toast") {
+        out.push("toast".to_string());
+    }
+    out
+}
+
+fn compared_without(names: &[String]) -> String {
+    match names {
+        [] => String::new(),
+        names => format!(" · screen compared without: {}", names.join(", ")),
+    }
+}
+
 /// What a screen came to after it was looked at until it matched the kept one or stayed different.
-enum Looked {
-    Same,
-    Silent(usize),
-    Different(crate::compare::Report, Vec<u8>),
+enum Looked<S> {
+    Same(S),
+    Silent(S, usize),
+    Different(crate::compare::Report, S),
 }
 
 /// Where the next picture of the screen comes from: the phone, or a test's list.
 #[async_trait::async_trait]
-trait Shots<E> {
-    async fn next(&mut self) -> Result<Vec<u8>, E>;
+trait Shots<S, E> {
+    async fn next(&mut self) -> Result<S, E>;
 }
 
 struct Phone<'a> {
@@ -6623,27 +6699,27 @@ struct Phone<'a> {
 }
 
 #[async_trait::async_trait]
-impl Shots<(Failure, Option<String>)> for Phone<'_> {
-    async fn next(&mut self) -> Result<Vec<u8>, (Failure, Option<String>)> {
-        shoot(self.client, self.with).await.map(|(png, ..)| png)
+impl Shots<Shot, (Failure, Option<String>)> for Phone<'_> {
+    async fn next(&mut self) -> Result<Shot, (Failure, Option<String>)> {
+        shoot(self.client, self.with, true).await
     }
 }
 
 /// Looks at the screen again, every `LOOK_AGAIN`, while it differs from the kept one and is still changing.
-async fn look<E>(
-    mut now: Vec<u8>,
-    shots: &mut (dyn Shots<E> + Send),
-    compare: impl Fn(&[u8]) -> Result<crate::compare::Report, E>,
-    still: impl Fn(&[u8], &[u8]) -> Result<bool, E>,
-) -> Result<Looked, E> {
+async fn look<S: Send, E>(
+    mut now: S,
+    shots: &mut (dyn Shots<S, E> + Send),
+    compare: impl Fn(&S) -> Result<crate::compare::Report, E>,
+    still: impl Fn(&S, &S) -> Result<bool, E>,
+) -> Result<Looked<S>, E> {
     let started = tokio::time::Instant::now();
     loop {
         let report = compare(&now)?;
         if report.regions.is_empty() {
-            return Ok(Looked::Same);
+            return Ok(Looked::Same(now));
         }
         if report.text.is_empty() && report.unread.is_none() {
-            return Ok(Looked::Silent(report.regions.len()));
+            return Ok(Looked::Silent(now, report.regions.len()));
         }
         let still_since = tokio::time::Instant::now();
         loop {
@@ -6660,14 +6736,27 @@ async fn look<E>(
     }
 }
 
-/// A screenshot's PNG, the rows its status bar covers, and the row at which a strip the system draws along the bottom
-/// begins.
+struct Shot {
+    png: Vec<u8>,
+    /// The rows the status bar covers.
+    bar: f32,
+    /// The row at which a strip the system draws along the bottom begins.
+    strip: Option<usize>,
+    /// Whether the keyboard and toasts were asked for.
+    asked: bool,
+    transient: Vec<Transient>,
+}
+
 async fn shoot(
     client: &mut Client,
     with: &(dyn Fn(Value) -> Value + Sync),
-) -> Result<(Vec<u8>, f32, usize), (Failure, Option<String>)> {
+    transient: bool,
+) -> Result<Shot, (Failure, Option<String>)> {
     let result = client
-        .call("screenshot", with(json!({"marks": false, "inline": true})))
+        .call(
+            "screenshot",
+            with(json!({"marks": false, "inline": true, "transient": transient})),
+        )
         .await
         .map_err(|f| (f, None))?;
     let shot: ScreenshotResult = decode(&result).map_err(|f| (f, None))?;
@@ -6679,8 +6768,13 @@ async fn shoot(
                 None,
             )
         })?;
-    let end = shot.system_strip.map_or(usize::MAX, |end| end as usize);
-    Ok((png, shot.status_bar.unwrap_or(0) as f32, end))
+    Ok(Shot {
+        png,
+        bar: shot.status_bar.unwrap_or(0) as f32,
+        strip: shot.system_strip.map(|end| end as usize),
+        asked: transient,
+        transient: shot.transient,
+    })
 }
 
 fn unexpected_exit(step: &Value, reply: &Value) -> Option<String> {
@@ -7705,7 +7799,7 @@ mod tests {
     }
 
     #[async_trait::async_trait]
-    impl super::Shots<()> for Frozen {
+    impl super::Shots<Vec<u8>, ()> for Frozen {
         async fn next(&mut self) -> Result<Vec<u8>, ()> {
             Ok(
                 if self.began.elapsed() < std::time::Duration::from_millis(self.for_ms) {
@@ -7717,14 +7811,14 @@ mod tests {
         }
     }
 
-    async fn looked_at(frozen_ms: u64) -> super::Looked {
+    async fn looked_at(frozen_ms: u64) -> super::Looked<Vec<u8>> {
         let thumb = phonedriver_core::geometry::Rect {
             x: 386.0,
             y: 97.0,
             w: 27.0,
             h: 27.0,
         };
-        let compare = |now: &[u8]| -> Result<crate::compare::Report, ()> {
+        let compare = |now: &Vec<u8>| -> Result<crate::compare::Report, ()> {
             Ok(if now == b"kept" {
                 crate::compare::Report::default()
             } else {
@@ -7743,15 +7837,20 @@ mod tests {
             began: tokio::time::Instant::now(),
             for_ms: frozen_ms,
         };
-        super::look(b"halfway".to_vec(), &mut shots, compare, |a, b| Ok(a == b))
-            .await
-            .unwrap()
+        super::look(
+            b"halfway".to_vec(),
+            &mut shots,
+            compare,
+            |a: &Vec<u8>, b: &Vec<u8>| Ok(a == b),
+        )
+        .await
+        .unwrap()
     }
 
     #[tokio::test(start_paused = true)]
     async fn a_screen_whose_app_drew_nothing_for_two_and_a_half_seconds_still_matches_when_it_does()
     {
-        assert!(matches!(looked_at(2584).await, super::Looked::Same));
+        assert!(matches!(looked_at(2584).await, super::Looked::Same(_)));
     }
 
     #[tokio::test(start_paused = true)]
@@ -7974,6 +8073,7 @@ mod tests {
             marks: None,
             status_bar: None,
             system_strip: None,
+            transient: Vec::new(),
             origin: None,
             unlabeled: None,
             unexplained: None,

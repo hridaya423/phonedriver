@@ -4,6 +4,7 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 ## Unreleased
 
+- **`replay --screens` leaves out the keyboard and Android's toasts** (D739): a replay with nothing wrong failed on the "pasted from your clipboard" bubble or on a key lit differently. The step's line says what was left out. A toast of the app's own that changes no longer fails a replay, and screens kept before record no areas, so delete them to keep them again.
 - **The notification shade is no longer left open when a connection drops** (D738): the Android agent opens and closes the shade once to repair a broken accessibility connection, and an agent that ended in between left it over the next launch. The next agent now closes it.
 - **A connection adb drops for a moment no longer ends a replay by itself** (D697): the replay action once stopped on `adb refused ... device offline`. A call now waits up to 10 s for the device to come back, and a step that only reads, or a `launch --restart`, is run once more; a tap or typed text is never repeated. The action now keeps `adb devices -l`, adb's server log and the emulator's log when a run fails; it kept none of them that time.
 - **`--device` asks no other device anything** (D696): `phonedriver --device X devices`, a command with a name nothing has, and a device list's allow list still read from every connected emulator, so one wedged emulator held them all. A device that answers nothing is now listed as `not answering`, with why, and the AVD name read is kept and bounded.

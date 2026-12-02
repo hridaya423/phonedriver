@@ -27,6 +27,7 @@ mod sensor;
 mod settings;
 mod shelves;
 mod storage;
+mod toasts;
 mod touches;
 mod treecache;
 pub mod wireless;

@@ -8270,3 +8270,14 @@ Seen on the machines: emulator-5562 exited during this round's cleanup (its log 
 - **Red, then green.** win-pc, emulator-5562 (API 37, held), `a_shade_kick_cut_off_with_its_agent_is_closed_by_the_next_one`: an on-device watcher kills the agent when `notification_panel_revealed` is logged during a tree read. Old agent: 3 of 3 failed, `the next agent left the shade open`. New agent: 3 of 3 passed, as did `the_shade_kick_leaves_the_shade_closed_when_system_ui_stalls`. No mark file was left on the device.
 - **Tried first.** Stopping SystemUI with `kill -STOP` and dropping the connection did not reproduce it: the tree read waits before the kick while SystemUI is stopped.
 
+## 2026-12-02: `ci2`, `replay --screens` leaves out the keyboard and toasts (D739)
+
+- **Masked.** The `input_method` window of a tree read after the capture, and each visible `TOAST` window of display 0 in `dumpsys window windows` with its surface insets. On the API 37 emulator the paste bubble is such a window (frame [120,2140][960,2298]) and is in no accessibility window list.
+- **Red, then green.** win-pc. `replay_with_screens_leaves_out_the_keyboard_and_toasts_and_says_so` against the old replay: failed, `screen: 3 regions changed, no text`. The toast parser against an empty stub: 1 of 2 failed. After: passed, with `--lib compare` 15, `--lib looked` and `screen_that`; clippy `--workspace --all-targets -D warnings` clean; `generate.mjs --check` exit 0.
+- **Live, the CI case.** emulator-5554 (API 37, held), `testbeds/android/runs/text.steps`, screens kept once, no warm-up: 20 of 20 replays exit 0 with `4 screens matched`, 5.1 to 9.2 s each (keep 11.2 s). Each said `screen compared without: keyboard (only on this screen), toast` at step 3 and `keyboard, toast` at step 4. `taps.steps`, kept then 5 replays: 5 of 5, nothing masked.
+- **Textless regions.** Every replay also reported `1 region changed, no text` at step 2 (and `taps.steps` at steps 2 and 3): the pressed shading of the button just tapped, seen in a traced screenshot beside the kept one. Such a region never fails a replay (D510) and is not masked.
+- **What the kept screens held.** Step 3 was kept with the bubble and before the keyboard came up, step 4 with the bubble and a keyboard still sliding in (its area ran past the screen's bottom). Both are what failed replays before (D697).
+- **Planted difference.** `hello from CI` typed as `hello from CJ`: failed at step 3, `~ "hello from Cll" → "hello from CJ"`, `screen compared without: keyboard (only on this screen), toast`.
+- **One slow launch.** In one `taps.steps` replay the restarted testbed drew nothing for 10 s (`app_content` 10176 ms, load rising to 5.7); the replay went on and passed. No shade mark was on the device. Cause not found.
+- **Secrets.** `--test all secret_property::` 4 passed, 1 ignored; `--lib secrets` 6 passed.
+

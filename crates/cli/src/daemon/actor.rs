@@ -52,8 +52,8 @@ use crate::wire::{
     BatchResult, BuildParams, CheckParams, ClipboardParams, Crashed, FindParams, JournalParams,
     Kind, LogsParams, NotificationsParams, Observation, OnScreen, PageParams, PinchDirection,
     RecordAction, RecordParams, ScreenshotParams, ScreenshotResult, SettingParams, ShellParams,
-    ShellResult, SnapshotParams, Step, StepFailure, StepResult, Target, TypeMode, VpnState,
-    WaitCondition, WaitParams,
+    ShellResult, SnapshotParams, Step, StepFailure, StepResult, Target, Transient, TypeMode,
+    VpnState, WaitCondition, WaitParams,
 };
 
 pub const LEASE_TTL: Duration = Duration::from_secs(600);

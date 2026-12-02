@@ -123,6 +123,7 @@ pub struct FakeDevice {
     shortcut_opens: Mutex<Option<AppId>>,
     display: Mutex<Option<Size>>,
     zones: Mutex<Vec<Rect>>,
+    toasts: Mutex<Vec<Rect>>,
     zone_reads: std::sync::atomic::AtomicUsize,
     landing: Mutex<std::time::Duration>,
     lost_inputs: Mutex<Vec<Error>>,
@@ -262,6 +263,7 @@ impl FakeDevice {
             shortcut_opens: Mutex::new(None),
             display: Mutex::new(None),
             zones: Mutex::new(Vec::new()),
+            toasts: Mutex::new(Vec::new()),
             zone_reads: Default::default(),
             landing: Default::default(),
             lost_inputs: Default::default(),
@@ -360,6 +362,11 @@ impl FakeDevice {
         self.info.capabilities |= Capabilities::SCREENSHOT;
         *lock(&self.shot) = Some(image);
         self
+    }
+
+    /// The toasts the system draws from now on.
+    pub fn set_toasts(&self, toasts: Vec<Rect>) {
+        *lock(&self.toasts) = toasts;
     }
 
     /// The picture `screenshot()` returns from now on.
@@ -1050,6 +1057,9 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 impl Device for FakeDevice {
     fn info(&self) -> &DeviceInfo {
         &self.info
+    }
+    async fn toasts(&self) -> Vec<Rect> {
+        lock(&self.toasts).clone()
     }
     async fn gesture_zones(&self) -> Vec<Rect> {
         self.zone_reads

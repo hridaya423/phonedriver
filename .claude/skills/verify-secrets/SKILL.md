@@ -133,6 +133,8 @@ Empty output means the check still describes the code. Otherwise read the diff f
 
 2026-12-02, `prvisuals` (D700 to D706): two new doors, both outside the daemon. `diff-builds --out` writes `summary.md` and `step-<n>.png`, and `action/pr_visuals.py` posts that Markdown as a pull request comment and writes it to the job summary. The Markdown is made from lines `diff-builds` already masks (D613); the pictures are the screens. The property drives the daemon and generates neither. `--test all replay::the_markdown_report_of_diff_builds_masks_a_secret_a_build_shows_back` replays a build that shows a typed secret back and asserts the mask is in `summary.md` and the secret in no output; `action/test_pr_visuals.py` asserts the Action's step replaces every `PHONEDRIVER_SECRET…` value in the comment and the summary, and fails when the replacement is removed (run by hand). D706 adds no text to a reply: a number, `status_bar`, in a screenshot's.
 
+2026-12-02, `ci2` (D739): a new reply field, `screenshot`'s `transient` (a `keyboard` or `toast` kind and four numbers each), which takes no text. `replay --screens` writes the same into a PNG text chunk of the pictures it keeps; the pictures are the command line's, as before. `--test all secret_property::` 4 passed, 1 ignored, `--lib secrets` 6 passed on win-pc. No break was run. The sync commit is not moved.
+
 ## Run
 
 ```
