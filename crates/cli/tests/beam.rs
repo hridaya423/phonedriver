@@ -1,6 +1,6 @@
 use crate::fakes;
 
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
@@ -258,6 +258,33 @@ async fn safaris_whole_address_is_read_from_the_opened_field_and_opened_on_the_o
     );
     assert_eq!(r.steps(SIM).await, json!([]), "reading is not a step");
     assert_eq!(r.steps(ANDROID).await[0]["params"]["action"]["url"], LONG);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn safaris_field_is_being_closed_while_the_other_device_opens_the_address() {
+    let (from, to) = (safari_device(Bar::Shown, LONG), android());
+    let source = from.clone();
+    let beside = Arc::new(AtomicBool::new(false));
+    let seen = beside.clone();
+    to.on_open(move |_| {
+        for _ in 0..300 {
+            if taps(&source) >= 2 {
+                seen.store(true, Ordering::SeqCst);
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        None
+    });
+    let r = rig(vec![(SIM, from.clone()), (ANDROID, to.clone())]).await;
+    let (code, out, err) = r.beam(SIM, ANDROID, &[]).await;
+    assert_eq!(code, Some(0), "{err}");
+    assert!(
+        beside.load(Ordering::SeqCst),
+        "no Close reached Safari while the other device was opening the address"
+    );
+    assert_eq!(out.lines().count(), 1, "{out}");
+    assert_eq!(taps(&from), 3);
 }
 
 #[tokio::test(flavor = "multi_thread")]

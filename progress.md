@@ -8299,3 +8299,19 @@ Whole runs: win-pc 2904 passed, 0 failed, 104 ignored; Mac mini 2949 passed, 0 f
 - deepsight2 iPhone batch merged at 85e5ca26: tree equals 492e3dab; agent whole runs win-pc 2904 passed 0 failed, mini 2949 passed 0 failed; clippy clean both after a needless drop removed (iOS crate 330/337 rerun); fmt clean; privacy grep empty.
 
 **After the iPhone run: v0.2.0 90bf4c68 merged** (21a563d3), with two code conflicts: `Tunnel::over` had been made public there for `meters` (its form kept), and `phone_clipboard` stands beside `used` in `crates/ios/src/device.rs`. The first whole run failed to compile `--test all`: `v0.2.0`'s Safari fake that drops taps (D712 amended) and this branch's shared builder collided; fixed in the next commit. Then win-pc 2572 passed, 0 failed, 100 ignored; Mac mini 2233 passed, 0 failed, 123 ignored; clippy `-D warnings` clean on both; `cargo fmt --all --check` clean; node tests 20 of 20. The iPhone numbers above are from before this merge: the re-sent bar tap it brought has not run on the phone.
+
+## beam: Safari's field closes while the other device opens (branch v5/beam, D789)
+
+`beam url` now sends `beam_read close` on a second connection of its session while `open` runs, and replies after both. The plan's 2 s from the iPhone was missed (2.48 s median); the change was not run on the phone, and 1.96 s there is an estimate from D771's trace figures.
+
+Red on win-pc: `safaris_field_is_being_closed_while_the_other_device_opens_the_address` ("no Close reached Safari while the other device was opening the address"). Green: `--test all -- beam:: farm::` 46 of 46, clippy `-p phonedriver --all-targets -D warnings` clean.
+
+Mac mini, a Simulator this run created and deleted (iOS 26.5) and a shared API 37 emulator on win-pc, `beam --from sim:… --to android:…` after `open https://example.com/?<tag>=N`, old and new client in blocks of 10 taken in turn (old, new, new, old) on one daemon, each beam checked against Chrome's address bar and Safari's field:
+
+- old: 20 of 20 shown, field closed 20 of 20, median 1.39 s, worst 2.57 s.
+- new: 20 of 20 shown, field closed 20 of 20, no `hint:`, median 1.23 s, worst 1.74 s.
+- Guest load 0.8 to 2.4 across the blocks; the mini's own load 4 to 12 at the starts, with one reading of 59 at the end of the first new block and another agent's build lock held during the second pair.
+- Android to the Simulator, new client: 10 of 10 addresses read out of Safari's opened field, median 1.53 s, worst 1.73 s (guest load 1.7 to 1.3).
+
+Not run: any physical device. To a physical iPhone: opens in its default browser through the same `open` route; not run on a phone.
+

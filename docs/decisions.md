@@ -8019,6 +8019,8 @@ The same emulator freshly restarted read far fewer: three runs of the 25-frame s
 
 **Choice.** The client reads the address, opens it on the other device while the field is still rising, then asks `beam_read close`, which taps Close and taps it again 600 ms later while the field is still there, for 3 s. The field is also closed when the open fails or the address is refused. A reply says when it stayed open. A field that was already open when `beam` came is read and left.
 
+**Order changed by D789:** the close now runs beside the open.
+
 **Rejected.** A fixed wait before Close (0.7 s added to every beam). Judging by the button's bounds, which are final in the tree while the field still moves: built first and seen to fail.
 
 ## D714. An Android device's link is the web page in front, as `page` reads it (2026-12-02)
@@ -8105,7 +8107,9 @@ The emulator's rule (D448) would have flagged none of the 20: the phone draws 51
 
 **On the test iPhone** (13 Pro Max, iOS 27.0.1, cable; emulator API 37 on a Windows PC through an SSH tunnel): Safari to Chrome, 10 of 10 shown in Chrome's address bar and Safari's field closed 10 of 10; command start to exit median 2.48 s, worst 2.61 s, best 2.28 s (guest load 1.70 at the start, 2.53 at the end; the Mac's load 7.7 to 10.3). The plan's 2 s is not met. In the daemon's trace the read took 961 ms and the close 971 ms at the median of 11, and the one open on the emulator that was read there 516 ms. Close sent at once after the read and 500 ms after it took the same (958 to 1,080 ms, and one of 2,011 ms), so on this phone the first Close lands and the time is XCTest's.
 
-**Rejected for now.** Closing while the other device opens: it would save about the open's 0.5 s and leave the median near 2 s. Replying before the field is closed: it would meet 2 s, and the reply could no longer say that the field stayed open.
+**Rejected here, built as D789:** closing while the other device opens.
+
+**Rejected.** Replying before the field is closed: it would meet 2 s, and the reply could no longer say that the field stayed open.
 
 ## D772. A physical iPhone's clipboard goes through the pasteboard service in both tiers (2026-12-02)
 
@@ -8122,6 +8126,18 @@ The emulator's rule (D448) would have flagged none of the 20: the phone draws 51
 **Choice.** `beam screenshot` to an `ios:` device is refused before anything is read. `files push` takes no iOS device, and phonedriver has no other way into an iPhone's photos or Files. A screenshot from an iPhone goes where any other does.
 
 **Evidence** on the test iPhone: 375x812, 37,670 bytes, in an emulator's `Pictures` and media index in 0.96 s; the pulled file showed the testbed's screen. The beam onto the phone was refused. After a secret was typed into the testbed there, the beam off it was refused and no picture was added.
+
+## D789. `beam url` closes Safari's field while the other device opens the address (2026-12-02)
+
+**Observed** on the 13 Pro Max (D771): reading the address took 961 ms at the median, closing the field 971 ms and the open on an emulator 516 ms, one after another: 2.48 s a beam against the plan's 2 s.
+
+**Choice.** The client opens a second connection of the same session and sends `beam_read close` on it while `open` runs on the first. It replies after both, so a field that stayed open is still said in a `hint:` and the exit code is the open's. This replaces the order in D713. D713's second Close stays.
+
+**Measured**, Safari on an iOS 26.5 Simulator to Chrome on an API 37 emulator, 20 beams with each client, blocks of 10 taken in turn on one daemon: 1.23 s at the median (worst 1.74) against 1.39 s (worst 2.57). All 40 showed in Chrome's address bar and left Safari's field closed, with no `hint:`. In the daemon's trace the close takes 899 ms at the median when sent as the read returns and 212 ms when sent after the open: the first Close is dropped that early (D713) and the one 600 ms later lands. Read to last of open and close went from 1,352 ms to 1,194 ms. The saving on a Simulator is therefore far smaller than the open. Android to the Simulator with the new client: 10 of 10 addresses in Safari's field, 1.53 s at the median, worst 1.73; that direction has no field to close.
+
+**Not run again on the phone.** There the close took about 1 s whether sent at once or 500 ms later (D771), so the first Close lands. Read, close and the client's own time put a beam near 1.96 s. That is an estimate with no margin to speak of: the run that was made had a median of 2.48 s and missed the plan's 2 s.
+
+**Rejected.** Replying before the field is closed. Holding the first Close back on a Simulator until it would land: about 0.1 s is left to save there, for a wait that depends on the host's speed.
 
 ## D719. On iOS `perf` reads the app's memory and no frame times, and its replies say which (2026-12-02)
 
