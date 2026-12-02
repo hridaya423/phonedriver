@@ -8025,3 +8025,10 @@ The emulator's rule (D448) would have flagged none of the 20: the phone draws 51
 **Choice.** Android lists its capabilities one by one, and a test pins the list by name. A flag added to `Capabilities` is off on Android until someone adds it there and to the test, as both iOS device types already do.
 
 **Evidence.** The pinning test failed on `Capabilities::all()` with `FIELD_SET` in the list. Live on an API 37 emulator on a Windows PC: `ok typed into @e9 · verified`, the testbed logged `"field":"password","len":14`, the reply, the files under the daemon's home and the device log held the secret 0 times, and a plain `type` into that field was refused with the password-field error.
+
+## D738. A shade kick that was cut off is finished by the next agent (2026-12-02)
+
+A replay during the D697 resets showed the notification shade open at step 1. The kick (task 3.1) opens the shade and closes it, and an agent that ends between the two leaves it open; `docs/bench/history/m2.md` had noted the same from a run killed mid-kick. On an API 37 emulator, killing the agent when the system logs `notification_panel_revealed` left the shade open 3 of 3, and the next launch drew nothing under it for 19 s.
+
+The kick writes a mark in `/data/local/tmp` before it opens the shade and deletes it when the shade has closed. An agent that starts and finds the mark waits for the shade, closes it, and deletes the mark. A shade a person opened is not closed: there is no mark.
+

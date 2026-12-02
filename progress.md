@@ -8229,3 +8229,10 @@ At the last check the testbed was running again. Android logs a start from recen
 - **Left after D699.** Four tests in each SDK closed their server only when every assertion before the close passed (a server that exits mid call, an answer before the exit, a call never answered, and the slow start). The slow start closes in the same line; the other three now close in `t.after` and `with_phone`.
 - **Red, then green.** win-pc, the never-answers test made to fail. Old tests: `npm test` was still running when `timeout` ended it at 90 s; pytest ended, and a per-test check listed that test as leaving its server running. New tests: `npm test` exits 1, and the check lists none.
 - **Clean runs.** `npm test` 10 of 10 exit 0 (58 of 58, 8.8 to 10.4 s), pytest 10 of 10 exit 0 (59 passed, 57 servers started, none running after its test), and `Get-CimInstance Win32_Process` by command line found no fake server or test process of anyone's after any run. A TypeScript check at process exit: 8 started, 0 still running. The per-test checks are throwaway plugins, not committed.
+
+## 2026-12-02: `ci2`, a shade left open by a cut-off kick (D738)
+
+- **Cause.** The open shade at step 1 of one D697 reset replay. The kick's two calls are separate, and a dropped connection ends the agent between them. `docs/bench/history/m2.md` already had it from a run killed mid-kick.
+- **Red, then green.** win-pc, emulator-5562 (API 37, held), `a_shade_kick_cut_off_with_its_agent_is_closed_by_the_next_one`: an on-device watcher kills the agent when `notification_panel_revealed` is logged during a tree read. Old agent: 3 of 3 failed, `the next agent left the shade open`. New agent: 3 of 3 passed, as did `the_shade_kick_leaves_the_shade_closed_when_system_ui_stalls`. No mark file was left on the device.
+- **Tried first.** Stopping SystemUI with `kill -STOP` and dropping the connection did not reproduce it: the tree read waits before the kick while SystemUI is stopped.
+

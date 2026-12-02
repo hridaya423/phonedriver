@@ -57,6 +57,7 @@ public final class Main {
             System.err.println("accessibility: " + e);
             System.exit(4);
         }
+        Accessibility.closeShadeLeftByAnEndedAgent();
         Monitor.start();
         Stop.start();
         LocalServerSocket server = new LocalServerSocket(socketName);

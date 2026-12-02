@@ -474,6 +474,56 @@ async fn the_shade_kick_leaves_the_shade_closed_when_system_ui_stalls() {
     );
 }
 
+/// A reset of the adb connection ends the agent. One that ended between the kick's two calls left the shade over the
+/// next launch, whose app then drew nothing for 19 s (emulator, API 37, a replay with `adb reconnect` forced in it).
+#[tokio::test]
+#[ignore = "needs PHONEDRIVER_TEST_DEVICE with su"]
+async fn a_shade_kick_cut_off_with_its_agent_is_closed_by_the_next_one() {
+    let (raw, mut c, _g) = start().await;
+    let (adb, serial) = (raw.adb.clone(), raw.serial.clone());
+    let sh = |cmd: &str| {
+        let (adb, serial, cmd) = (adb.clone(), serial.clone(), cmd.to_string());
+        async move { adb.shell(&serial, &cmd).await.unwrap().stdout_text() }
+    };
+    testbed::open_tab(&adb, &serial, "hollow").await;
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    sh("cmd statusbar collapse").await;
+    c.ok(json!({"op":"wake"})).await;
+    sh("logcat -b events -c").await;
+    let cutter = tokio::spawn(sh(
+        "su 0 sh -c 'logcat -b events -s notification_panel_revealed -m 1 > /dev/null; pkill -9 -f dev[.]phonedriver[.]agent'",
+    ));
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    agent::write_frame(&mut c.stream, &json!({"id":99,"op":"tree"})).await;
+    tokio::time::timeout(Duration::from_secs(10), cutter)
+        .await
+        .expect("the hollow tab did not trigger the kick")
+        .unwrap();
+    drop((c, raw));
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    let left = sh("dumpsys window | grep mCurrentFocus").await;
+
+    let next = agent::launch(&adb, &serial).await;
+    let _control = next.control().await;
+    let mut after = sh("dumpsys window | grep mCurrentFocus").await;
+    for _ in 0..16 {
+        if !is_shade(&after) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        after = sh("dumpsys window | grep mCurrentFocus").await;
+    }
+    sh("cmd statusbar collapse").await;
+    assert!(
+        is_shade(&left),
+        "the cut kick left no shade to close: {left}"
+    );
+    assert!(
+        !is_shade(&after),
+        "the next agent left the shade open: {after}"
+    );
+}
+
 #[tokio::test]
 #[ignore = "needs PHONEDRIVER_TEST_DEVICE"]
 async fn paste_waits_for_a_field_that_takes_focus_late() {
