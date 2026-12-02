@@ -320,15 +320,6 @@ impl Lazy {
     }
 }
 
-/// A tap the runner answered at its lift (decision D672), until XCTest says what became of it.
-#[derive(Default)]
-enum Tap {
-    #[default]
-    Done,
-    Playing,
-    Lost(Error),
-}
-
 /// What a Simulator's tree reads go through while simio serves them: until the runner is needed, then the runner for
 /// the rest of the session, so that the elements of one screen are never listed from two sources.
 struct Reads {
@@ -361,7 +352,8 @@ pub struct IosDevice {
     screen: Mutex<Size>,
     udid: String,
     runner: Arc<Lazy>,
-    tap: tokio::sync::Mutex<Tap>,
+    /// Locked while XCTest finishes a tap the runner answered at its lift (decision D672); holds its failure after.
+    tap: Arc<tokio::sync::Mutex<Option<Error>>>,
     reads: Reads,
     store: Arc<FrameStore>,
     activity: Arc<Activity>,
@@ -857,17 +849,24 @@ impl IosDevice {
             .await
     }
 
-    /// Sends an input to the runner, which waits for a tap it answered early before it takes the next.
+    /// Sends an input to the runner once an earlier tap is confirmed. A tap answered early is asked after at once,
+    /// so that whatever comes next waits only for what is left of XCTest's time (decision D673).
     async fn input(&self, op: Op, req: Value) -> Result<Value> {
         let _busy = Busy::new(&self.activity);
-        let mut tap = self.tap.lock().await;
-        let early = req["early"] == true;
-        if let Tap::Lost(e) = std::mem::take(&mut *tap) {
+        let mut tap = self.tap.clone().lock_owned().await;
+        if let Some(e) = tap.take() {
             return Err(before_this(e));
         }
+        let early = req["early"] == true;
         let reply = self.runner.send(op, req).await?;
         if early {
-            *tap = Tap::Playing;
+            let runner = self.runner.clone();
+            tokio::spawn(async move {
+                *tap = runner
+                    .send(Op::Gesture, json!({"op": "landed"}))
+                    .await
+                    .err();
+            });
         }
         Ok(reply)
     }
@@ -875,13 +874,7 @@ impl IosDevice {
     /// Waits for XCTest to finish a tap the runner answered at its lift, so that what reads or touches the screen
     /// next comes as late after it as when the reply waited (decision D673).
     async fn await_tap(&self) {
-        let mut tap = self.tap.lock().await;
-        if matches!(*tap, Tap::Playing) {
-            *tap = match self.runner.send(Op::Gesture, json!({"op": "landed"})).await {
-                Ok(_) => Tap::Done,
-                Err(e) => Tap::Lost(e),
-            };
-        }
+        drop(self.tap.lock().await);
     }
 
     /// `landed` before an input that goes past the runner: a tap XCTest failed is this input's error.
@@ -1326,11 +1319,7 @@ impl Device for IosDevice {
     }
 
     async fn landed(&self) -> Result<()> {
-        self.await_tap().await;
-        match std::mem::take(&mut *self.tap.lock().await) {
-            Tap::Lost(e) => Err(e),
-            _ => Ok(()),
-        }
+        self.tap.lock().await.take().map_or(Ok(()), Err)
     }
 
     /// While simio follows the Simulator's screen; the runner's polled screenshots fall behind it.
@@ -2907,6 +2896,14 @@ mod tests {
         }
 
         #[tokio::test]
+        async fn a_tap_answered_at_its_lift_is_confirmed_without_a_read_asking() {
+            let (phone, mut received, _home) = phone("CONFIRM", "answers").await;
+            phone.gesture(tap()).await.unwrap();
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+            assert_eq!(asked(&mut received), ["gesture", "landed"]);
+        }
+
+        #[tokio::test]
         async fn a_read_after_a_tap_answered_at_its_lift_waits_for_xctest_to_finish_it() {
             let (phone, mut received, _home) = phone("LANDED", "answers").await;
             phone.gesture(tap()).await.unwrap();
@@ -2920,7 +2917,8 @@ mod tests {
             assert_eq!(
                 asked(&mut received),
                 [
-                    "gesture", "landed", "snapshot", "snapshot", "gesture", "gesture", "landed"
+                    "gesture", "landed", "snapshot", "snapshot", "gesture", "landed", "gesture",
+                    "landed"
                 ]
             );
         }
@@ -2942,7 +2940,8 @@ mod tests {
                 ["gesture", "landed", "snapshot", "gesture", "landed"]
             );
             phone.gesture(tap()).await.unwrap();
-            assert_eq!(asked(&mut received), ["gesture"]);
+            let _ = phone.landed().await;
+            assert_eq!(asked(&mut received), ["gesture", "landed"]);
         }
 
         #[tokio::test]
