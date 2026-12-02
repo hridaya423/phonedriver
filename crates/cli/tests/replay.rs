@@ -2284,6 +2284,84 @@ async fn a_replayed_tap_a_simulator_dropped_is_sent_once_more_and_only_once() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
+/// Replays a saved tap that opened a third row on a `sim:` device whose first touch draws nothing, and says how many
+/// taps arrived and what the replay said. `after` runs once the reply to the first tap has been given (the tap's own
+/// reads have stopped for a moment).
+async fn replayed_after_a_silent_first_touch(
+    after: impl FnOnce(Arc<FakeDevice>) + Send + 'static,
+) -> (bool, usize, String) {
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    let fake = Arc::new(FakeDevice::new(vec![tree(&["One", "Two"])]).with_id("sim:0EF08F28"));
+    let taps = Arc::new(AtomicUsize::new(0));
+    let silent = Arc::new(AtomicBool::new(false));
+    let after = Arc::new(std::sync::Mutex::new(Some(after)));
+    fake.on_gesture({
+        let fake = Arc::downgrade(&fake);
+        let (taps, silent, after) = (taps.clone(), silent.clone(), after.clone());
+        move |_| {
+            if !silent.load(Ordering::SeqCst) {
+                return Some(vec![tree(&["One", "Two", "Three"])]);
+            }
+            if taps.fetch_add(1, Ordering::SeqCst) > 0 {
+                return Some(vec![tree(&["One", "Two", "Three"])]);
+            }
+            let (fake, after) = (fake.upgrade()?, after.lock().unwrap().take()?);
+            std::thread::spawn(move || {
+                let mut last = (fake.tree_reads(), std::time::Instant::now());
+                loop {
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                    let now = fake.tree_reads();
+                    if now != last.0 {
+                        last = (now, std::time::Instant::now());
+                    } else if last.1.elapsed() > std::time::Duration::from_millis(120) {
+                        break;
+                    }
+                }
+                after(fake);
+            });
+            None
+        }
+    });
+    let (home, socket) = served(fake.clone()).await;
+    let steps = home.path().join("tap.steps");
+    let steps = steps.to_str().unwrap();
+    run(&home, &socket, &["snapshot"]).await;
+    run(&home, &socket, &["tap", "One"]).await;
+    let (saved, said) = run(&home, &socket, &["save", steps]).await;
+    assert!(saved, "{said}");
+    fake.set_tree(tree(&["One", "Two"]));
+    run(&home, &socket, &["snapshot"]).await;
+    silent.store(true, Ordering::SeqCst);
+    let (replayed, said) = run(&home, &socket, &["replay", steps]).await;
+    (replayed, taps.load(Ordering::SeqCst), said)
+}
+
+/// A touch the Simulator queued while it stalled lands when it answers again: the replay waits for prompt answers,
+/// sees the screen change, and does not tap a second time (D531).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_replayed_tap_that_landed_late_is_not_tapped_again() {
+    let (replayed, taps, said) = replayed_after_a_silent_first_touch(|fake| {
+        fake.set_tree(tree(&["One", "Two", "Three"]));
+    })
+    .await;
+    assert!(replayed, "{said}");
+    assert_eq!(taps, 1, "{said}");
+    assert!(said.contains("landed late"), "{said}");
+}
+
+/// A stall that outlasts ten seconds stops the run without a second tap, and the failure says the Simulator stopped
+/// answering (D531).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_replayed_tap_is_not_repeated_while_the_simulator_stays_slow() {
+    let (replayed, taps, said) = replayed_after_a_silent_first_touch(|fake| {
+        fake.stall_trees(std::time::Duration::from_millis(1300));
+    })
+    .await;
+    assert!(!replayed, "{said}");
+    assert_eq!(taps, 1, "{said}");
+    assert!(said.contains("stopped answering"), "{said}");
+}
+
 /// Rows 40 to 52 of a list, 50 points each from y 100, Android-shaped: `id` gives a row its resource id, and `last`
 /// labels one more row at the bottom (y 750).
 fn list_rows(id: impl Fn(u32) -> Option<String>, last: Option<&str>) -> RawTree {

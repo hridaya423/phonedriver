@@ -3432,6 +3432,49 @@ fn touch_was_dropped(r: &Value) -> bool {
         )
 }
 
+/// What a touch that drew nothing turned out to be once the Simulator answers promptly again.
+enum Touch {
+    /// The screen changed while the Simulator was catching up: the touch was queued, not lost.
+    Landed,
+    /// Two reads in a row came back quickly and the screen is as it was: the touch was dropped.
+    Dropped,
+}
+
+/// Waits for a Simulator that stalled to answer again (two reads in a row each under a second, up to ten seconds)
+/// and says whether the screen changed meanwhile (decision D531). A stall that outlasts the cap stops the run.
+async fn simulator_answers(
+    client: &mut Client,
+    with: &(dyn Fn(Value) -> Value + Sync),
+) -> Result<Touch, Failure> {
+    const PROMPT: std::time::Duration = std::time::Duration::from_secs(1);
+    const CAP: std::time::Duration = std::time::Duration::from_secs(10);
+    let started = std::time::Instant::now();
+    let mut quick = 0;
+    loop {
+        let read = std::time::Instant::now();
+        let r = client
+            .call("snapshot", with(json!({"diff": true, "no_settle": true})))
+            .await?;
+        if r["kind"] != "diff" || r["text"].as_str().is_some_and(|t| !t.is_empty()) {
+            return Ok(Touch::Landed);
+        }
+        quick = if read.elapsed() < PROMPT {
+            quick + 1
+        } else {
+            0
+        };
+        if quick == 2 {
+            return Ok(Touch::Dropped);
+        }
+        if started.elapsed() >= CAP {
+            return Err(refused(
+                "the Simulator stopped answering for 10 s after the tap, so the tap was not repeated",
+            ));
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+    }
+}
+
 fn touched_next(step: Option<&Value>) -> Option<Value> {
     let step = step.filter(|s| s["manual"].is_null() && s["method"] == "act")?;
     let action = &step["params"]["action"];
@@ -4173,28 +4216,39 @@ impl Replay {
                         )
                         .await;
                         match (first, again) {
-                            (Ok(r), Some((action, next))) if touch_was_dropped(&r) => {
+                            (Ok(mut r), Some((action, next))) if touch_was_dropped(&r) => {
                                 crate::client::doing(format!(
-                                    "step {} of {total}, tapping again",
+                                    "step {} of {total}, checking the first touch",
                                     i + 1
                                 ));
-                                Replay::act(
-                                    client,
-                                    act,
-                                    action,
-                                    &step["on"],
-                                    field_only,
-                                    next,
-                                    &step["expect"],
-                                )
-                                .await
-                                .map(|mut r| {
-                                    let said = r["summary"].as_str().unwrap_or_default();
-                                    r["summary"] = json!(format!(
-                                        "{said} (tapped again: the first touch drew nothing)"
-                                    ));
-                                    r
-                                })
+                                match simulator_answers(client, with).await {
+                                    Err(why) => Err(why),
+                                    Ok(Touch::Landed) => {
+                                        let said = r["summary"].as_str().unwrap_or_default();
+                                        r["summary"] = json!(format!(
+                                            "{said} (the first touch landed late; not tapped again)"
+                                        ));
+                                        r["changed"] = json!(true);
+                                        Ok(r)
+                                    }
+                                    Ok(Touch::Dropped) => Replay::act(
+                                        client,
+                                        act,
+                                        action,
+                                        &step["on"],
+                                        field_only,
+                                        next,
+                                        &step["expect"],
+                                    )
+                                    .await
+                                    .map(|mut r| {
+                                        let said = r["summary"].as_str().unwrap_or_default();
+                                        r["summary"] = json!(format!(
+                                            "{said} (tapped again: the first touch drew nothing)"
+                                        ));
+                                        r
+                                    }),
+                                }
                             }
                             (first, _) => first,
                         }

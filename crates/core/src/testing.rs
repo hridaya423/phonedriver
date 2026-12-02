@@ -140,6 +140,7 @@ pub struct FakeDevice {
     log_wait_takes: Mutex<Duration>,
     launch_lasts: Mutex<Duration>,
     tree_takes: Duration,
+    stall: Mutex<Duration>,
     notice: Option<&'static str>,
     networks: Mutex<Vec<NetworkView>>,
     notices: Mutex<Vec<Notices>>,
@@ -243,6 +244,7 @@ impl FakeDevice {
             log_wait_takes: Mutex::new(Duration::ZERO),
             launch_lasts: Mutex::new(Duration::ZERO),
             tree_takes: Duration::ZERO,
+            stall: Mutex::new(Duration::ZERO),
             notice: None,
             networks: Mutex::new(Vec::new()),
             notices: Mutex::new(Vec::new()),
@@ -574,6 +576,11 @@ impl FakeDevice {
         self
     }
 
+    /// Every tree read from now on takes this long, as on a device that has stopped answering promptly.
+    pub fn stall_trees(&self, takes: Duration) {
+        *lock(&self.stall) = takes;
+    }
+
     pub fn with_notice(mut self, notice: &'static str) -> FakeDevice {
         self.notice = Some(notice);
         self
@@ -799,6 +806,10 @@ impl Device for FakeDevice {
         };
         if !self.tree_takes.is_zero() {
             tokio::time::sleep(self.tree_takes).await;
+        }
+        let stall = *lock(&self.stall);
+        if !stall.is_zero() {
+            tokio::time::sleep(stall).await;
         }
         read
     }
