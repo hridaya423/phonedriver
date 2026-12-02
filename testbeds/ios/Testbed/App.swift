@@ -93,7 +93,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         Log.event("url", ["url": url.absoluteString])
         if url.host == "tab", let tab = Tab(rawValue: url.lastPathComponent) {
             model.select(tab)
-        } else if url.host == "tab", let extra = Extra(rawValue: url.lastPathComponent), extra == .peer || extra == .net || extra == .l10n {
+        } else if url.host == "tab", let extra = Extra(rawValue: url.lastPathComponent), [.peer, .net, .l10n, .feedback].contains(extra) {
             model.extra = extra
         }
     }
