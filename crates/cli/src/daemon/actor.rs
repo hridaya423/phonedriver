@@ -1358,10 +1358,11 @@ impl Actor {
 
     /// `reply` with a `net` line for each request since `began` that explains the outcome, or for each one with
     /// `all` (decision D214).
-    fn with_requests(&self, mut reply: Value, began: Instant, all: bool) -> Value {
+    async fn with_requests(&self, mut reply: Value, began: Instant, all: bool) -> Value {
         let Some(log) = self.device().ok().and_then(|d| d.requests()) else {
             return reply;
         };
+        log.settled(began).await;
         let lines = requests::lines(&log.since(began), all, Instant::now());
         if !lines.is_empty() {
             reply["net"] = json!(lines);
@@ -1385,7 +1386,7 @@ impl Actor {
                     Err(e) => return Err(self.with_screen(s, e).await),
                 };
                 done.observation.empty = nothing_to_act_on(s);
-                self.with_requests(to_value(done), began, all)
+                self.with_requests(to_value(done), began, all).await
             }
             Call::Wait(p) => {
                 let mut done = self.wait(s, p).await?;
@@ -1435,7 +1436,7 @@ impl Actor {
                 let (began, all) = (Instant::now(), every_request(&p.expect));
                 let mut done = self.batch(s, p).await?;
                 done.observation.empty = nothing_to_act_on(s);
-                self.with_requests(to_value(done), began, all)
+                self.with_requests(to_value(done), began, all).await
             }
             Call::Find(p) => {
                 let now = self.fresh(s).await?;

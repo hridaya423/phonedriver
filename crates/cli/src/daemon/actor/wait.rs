@@ -483,7 +483,7 @@ impl Actor {
                     .find_map(|r| r.line(now));
                 let seen = match (running, seen.len()) {
                     (Some(line), _) => line,
-                    (None, 0) if self.device()?.watches_launches() => "no request was seen since the last action: on the iOS Simulator requests are seen from an app launched with `net` (`launch <app> --net`)".to_string(),
+                    (None, 0) if self.device()?.watches_launches() => "no request was seen since the last action: on an iOS Simulator and on an iPhone connected by the cable, requests are seen from an app launched with `net` (`launch <app> --net`); an iPhone does not show HTTP/3 (QUIC)".to_string(),
                     (None, 0) => "no request was seen since the last action: requests are seen from a page in Chrome or in a debug build's web view".to_string(),
                     (None, 1) => "1 other request was seen since the last action".to_string(),
                     (None, n) => format!("{n} other requests were seen since the last action"),

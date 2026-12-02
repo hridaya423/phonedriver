@@ -90,6 +90,54 @@ async fn main_and_control_hello_token_and_unknown_op() {
 
 #[tokio::test]
 #[ignore = "needs PHONEDRIVER_TEST_DEVICE"]
+async fn a_newer_hello_with_the_token_takes_the_lane_and_a_hello_with_another_token_does_not() {
+    let (raw, mut held, _g) = start().await;
+    let rounds: u32 = std::env::var("PHONEDRIVER_LANE_ROUNDS")
+        .ok()
+        .and_then(|n| n.parse().ok())
+        .unwrap_or(50);
+    let mut refused = 0;
+    for round in 0..rounds {
+        let mut next = raw.control().await;
+        if next.hello["ok"] != true {
+            refused += 1;
+            eprintln!("round {round}: {}", next.hello);
+            continue;
+        }
+        let ended = tokio::time::timeout(Duration::from_secs(2), async {
+            while agent::read_frame(&mut held.stream).await.is_ok() {}
+        })
+        .await;
+        assert!(
+            ended.is_ok(),
+            "round {round}: the old connection stayed open"
+        );
+        next.ok(json!({"op":"tree"})).await;
+        held = next;
+    }
+    eprintln!("lane taken in {} of {rounds} rounds", rounds - refused);
+    assert_eq!(refused, 0, "{refused} of {rounds} hellos were refused");
+
+    let mut other = raw.adb.open_abstract(&raw.serial, &raw.name).await.unwrap();
+    tokio::io::AsyncWriteExt::write_all(&mut other, b"C")
+        .await
+        .unwrap();
+    agent::write_frame(
+        &mut other,
+        &json!({"id":0,"op":"hello","version":agent::VERSION,"token":"not this daemon's"}),
+    )
+    .await;
+    let mut buf = [0u8; 1];
+    let n = tokio::time::timeout(Duration::from_secs(2), other.read(&mut buf))
+        .await
+        .expect("agent must close the stream")
+        .unwrap_or(0);
+    assert_eq!(n, 0, "no reply to another token");
+    held.ok(json!({"op":"tree"})).await;
+}
+
+#[tokio::test]
+#[ignore = "needs PHONEDRIVER_TEST_DEVICE"]
 async fn accessibility_tree_of_the_taps_tab_has_24_buttons() {
     let (raw, mut c, _g) = start().await;
     testbed::open_tab(&raw.adb, &raw.serial, "taps").await;

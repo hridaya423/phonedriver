@@ -293,6 +293,16 @@ pub struct Element {
 }
 
 impl Element {
+    /// The view an iOS sheet or popover puts over the app to catch a tap outside it. Its name follows the
+    /// Simulator's language (`dismiss popup`, `dismiss pop-up` in British English); its id does not.
+    pub fn dismisses_a_popup(&self) -> bool {
+        self.id.as_deref() == Some("PopoverDismissRegion")
+            || matches!(
+                self.label.as_deref(),
+                Some("dismiss popup" | "dismiss pop-up")
+            )
+    }
+
     /// Whether `id` names this element: its whole id, or, for an Android resource name such as
     /// `com.example:id/share`, the part after `:id/`.
     pub fn has_id(&self, id: &str) -> bool {
