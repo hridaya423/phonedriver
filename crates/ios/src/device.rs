@@ -1567,7 +1567,8 @@ impl Device for IosDevice {
             });
         }
         self.input(Op::OpenUrl, json!({"op": "open_url", "url": url.0}))
-            .await?;
+            .await
+            .map_err(|e| map::unhandled_url(e, &url.0))?;
         Ok(map::url_handler(
             &url.0,
             matches!(self.host, Host::Simulator),

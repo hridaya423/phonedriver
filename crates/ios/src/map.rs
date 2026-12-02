@@ -638,6 +638,22 @@ fn elapsed_secs(etime: &str) -> Option<u64> {
     Some(days * 86_400 + secs)
 }
 
+/// An `open` the system answered with `LSApplicationWorkspaceErrorDomain error 115` (`nope://x` on a Simulator): no app
+/// handles the link, which `connection error ... run doctor` did not say.
+pub fn unhandled_url(e: Error, url: &str) -> Error {
+    match e {
+        Error::Transport { detail }
+            if detail.contains("Failed to open the default app for a URL")
+                && detail.contains("error 115") =>
+        {
+            Error::Refused {
+                detail: format!("no app on this device opens {url}"),
+            }
+        }
+        other => other,
+    }
+}
+
 /// The app a link opens in, where it is certain: on the Simulator, http and https links open in Safari, because
 /// no other browser can be installed there from the App Store. A physical iPhone may have another default browser.
 pub fn url_handler(url: &str, simulator: bool) -> Option<AppId> {
@@ -907,6 +923,23 @@ mod tests {
             20
         ));
         assert!(!an_app_started_within(&ps("00:07", app), "BBBB-2222", 20));
+    }
+
+    #[test]
+    fn a_link_no_app_handles_is_refused_in_words_and_any_other_failure_is_left_alone() {
+        let said = |d: &str| Error::Transport { detail: d.into() };
+        let e = unhandled_url(
+            said(
+                "runner open_url: Failed to open the default app for a URL: The operation couldn’t be completed. (LSApplicationWorkspaceErrorDomain error 115.)",
+            ),
+            "nope://x",
+        );
+        assert!(
+            matches!(&e, Error::Refused { detail } if detail == "no app on this device opens nope://x"),
+            "{e:?}"
+        );
+        let other = unhandled_url(said("runner open_url: the runner is gone"), "nope://x");
+        assert!(matches!(other, Error::Transport { .. }), "{other:?}");
     }
 
     #[test]

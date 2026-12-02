@@ -371,6 +371,28 @@ impl Actor {
         p: ActParams,
     ) -> Result<ActionResult, Error> {
         self.aim_afresh();
+        if let Action::Clear { target } = p.action.clone()
+            && !self
+                .device()?
+                .info()
+                .capabilities
+                .contains(Capabilities::TEXT_SET)
+        {
+            let replaced = ActParams {
+                action: Action::Type {
+                    text: String::new(),
+                    into: Some(target),
+                    mode: None,
+                    secret: false,
+                    submit: false,
+                    append: false,
+                },
+                ..p
+            };
+            let mut r = Box::pin(self.act_now(s, replaced)).await?;
+            r.summary = r.summary.replacen("typed into", "cleared", 1);
+            return Ok(r);
+        }
         if let Action::Set { fields } = p.action.clone() {
             return Box::pin(self.set(s, p, fields)).await;
         }

@@ -2529,6 +2529,37 @@ async fn the_tap_that_puts_the_caret_at_the_end_misses_a_button_inside_the_field
     assert!(at.x < 324.0 - 22.0 && at.x > 200.0, "{at:?}");
 }
 
+/// An iOS Simulator cannot set a field's value, so `clear` was refused with a hint about `--mode`; `type "" --into`
+/// emptied the same field.
+#[tokio::test(start_paused = true)]
+async fn clear_on_a_device_that_cannot_set_values_empties_the_field_by_replacing_it() {
+    let (source, fake) = FakeSource::of(
+        FakeDevice::new(vec![
+            field_tree("ab", false),
+            field_tree("ab", false),
+            field_tree("", false),
+        ])
+        .lacking(Capabilities::TEXT_SET),
+    );
+    let (d, _home) = daemon(source);
+    ok(&d, "default", "snapshot", json!({})).await;
+    let r = ok(
+        &d,
+        "default",
+        "act",
+        json!({"action": {"kind": "clear", "target": {"ref": "e1"}}}),
+    )
+    .await;
+    assert!(r["summary"].as_str().unwrap().starts_with("cleared"), "{r}");
+    assert!(
+        fake.calls()
+            .iter()
+            .any(|c| matches!(c, Call::Text(TextInput::Keystrokes(_)))),
+        "{:?}",
+        fake.calls()
+    );
+}
+
 #[tokio::test(start_paused = true)]
 async fn typed_text_settles_in_under_a_tap_s_first_change_wait() {
     let (source, _) = FakeSource::with(vec![
