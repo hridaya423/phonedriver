@@ -145,6 +145,14 @@ pub fn shown(key: &str, value: &str) -> String {
     }
 }
 
+/// A table row as shown: each cell by its shape alone, since the row carries no column names.
+fn shown_row(row: &str) -> String {
+    row.split('|')
+        .map(|cell| shown("", cell))
+        .collect::<Vec<_>>()
+        .join("|")
+}
+
 fn unescape(text: &str) -> String {
     text.replace("&lt;", "<")
         .replace("&gt;", ">")
@@ -267,26 +275,42 @@ pub fn diff(before: &Snapshot, after: &Snapshot) -> Vec<String> {
         } else {
             " (new table)"
         };
-        if a.rows != b.rows {
-            out.push(format!(
-                "row {table}: {} -> {} rows{missing}",
-                a.rows, b.rows
-            ));
-        }
-        if let (Some(x), Some(y)) = (&a.small, &b.small) {
+        let mut notes = Vec::new();
+        let new_table = BTreeMap::new();
+        let x = a
+            .small
+            .as_ref()
+            .or_else(|| (!before.tables.contains_key(table)).then_some(&new_table));
+        if let (Some(x), Some(y)) = (x, &b.small) {
             for (id, row) in y {
                 match x.get(id) {
-                    None => out.push(format!("row {table}: added {row}")),
-                    Some(old) if old != row => out.push(format!("row {table}: {old} -> {row}")),
+                    None => notes.push(format!("added {}", shown_row(row))),
+                    Some(old) if old != row => {
+                        notes.push(format!("{} -> {}", shown_row(old), shown_row(row)));
+                    }
                     _ => {}
                 }
             }
             for (id, row) in x {
                 if !y.contains_key(id) {
-                    out.push(format!("row {table}: removed {row}"));
+                    notes.push(format!("removed {}", shown_row(row)));
                 }
             }
         }
+        if a.rows == b.rows && notes.is_empty() {
+            continue;
+        }
+        let count = if a.rows == b.rows {
+            format!("{} rows", b.rows)
+        } else {
+            format!("{} -> {} rows{missing}", a.rows, b.rows)
+        };
+        let mut line = format!("row {table}: {count}");
+        for note in notes {
+            line.push_str(", ");
+            line.push_str(&note);
+        }
+        out.push(line);
     }
     let files: BTreeSet<&String> = before.files.keys().chain(after.files.keys()).collect();
     for path in files {
@@ -295,6 +319,9 @@ pub fn diff(before: &Snapshot, after: &Snapshot) -> Vec<String> {
             (Some(_), None) => out.push(format!("file {path}: removed")),
             (Some(x), Some(y)) if x.size != y.size => {
                 out.push(format!("file {path}: {} B -> {} B", x.size, y.size));
+            }
+            (Some(x), Some(y)) if x.modified != y.modified => {
+                out.push(format!("file {path}: rewritten ({} B)", y.size));
             }
             _ => {}
         }
@@ -362,6 +389,49 @@ mod tests {
     }
 
     #[test]
+    fn a_file_rewritten_at_the_same_size_is_named() {
+        let mut before = Snapshot::default();
+        before.files.insert(
+            "files/receipt.txt".into(),
+            File {
+                size: 7,
+                modified: 100,
+            },
+        );
+        let mut after = before.clone();
+        after.files.get_mut("files/receipt.txt").unwrap().modified = 103;
+        assert_eq!(
+            diff(&before, &after),
+            ["file files/receipt.txt: rewritten (7 B)"]
+        );
+    }
+
+    #[test]
+    fn a_row_cell_that_looks_like_a_secret_is_masked_by_its_shape() {
+        let mut before = Snapshot::default();
+        before.tables.insert(
+            "a.db/t".into(),
+            Table {
+                rows: 0,
+                small: Some(BTreeMap::new()),
+            },
+        );
+        let mut after = before.clone();
+        let t = after.tables.get_mut("a.db/t").unwrap();
+        t.rows = 1;
+        t.small.as_mut().unwrap().insert(
+            "1".into(),
+            "1|tea|eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiI0MiJ9.c2lnbmF0dXJl|sk-live1234".into(),
+        );
+        let out = diff(&before, &after).join("\n");
+        assert!(
+            out.contains("row a.db/t: 0 -> 1 rows, added 1|tea|•••(50)|•••(11)"),
+            "{out}"
+        );
+        assert!(!out.contains("eyJ"), "{out}");
+    }
+
+    #[test]
     fn the_diff_names_each_changed_entry_row_and_file_and_masks_secrets() {
         let mut before = Snapshot::default();
         before.preferences.insert(
@@ -408,8 +478,7 @@ mod tests {
             [
                 "pref settings auth_token: added •••(42)",
                 "pref settings dark_mode: false -> true",
-                "row orders.db/orders: 1 -> 2 rows",
-                "row orders.db/orders: added 2|tea|2",
+                "row orders.db/orders: 1 -> 2 rows, added 2|tea|2",
                 "file files/a.txt: removed",
                 "file files/b.txt: added (7 B)",
             ]

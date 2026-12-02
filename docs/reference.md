@@ -908,12 +908,12 @@ Where a verdict is given: on an emulator an action is notable when the app's UI 
 ### What an app costs the battery (Android)
 
 ```
-$ phonedriver drain com.example --idle 60
-drain com.example over 60 s in the background: wake lock "jobs:drain" held for 60 s, power estimate needs a phone
+$ phonedriver drain com.example --idle 6
+drain com.example over 7 s in the background: wake lock "jobs:drain" held for 6 s, power estimate needs a phone
 $ phonedriver drain com.example --begin
 drain com.example baseline kept (uid 10234, 1 wake locks held now)
 $ phonedriver drain com.example
-drain com.example over 9 s since the baseline: wake lock "jobs:drain" held for 9 s, power estimate needs a phone
+drain com.example over 9 s since the baseline: wake lock "jobs:drain" held for 8 s, power estimate needs a phone
 ```
 
 With no baseline, `drain` sends the app home, waits `--idle` seconds (60 by default, at most 600) and brings it back, then reports what the app held and used in that time. With `--begin` it keeps the counters now and the next `drain` reports the difference. It names the wake locks the app's user id holds (`dumpsys power`), says how long each was held within the window, gives the app's CPU time (`dumpsys batterystats --checkin`, when the device counted any) and, on a phone, the device's own power estimate in mAh and mAh a minute. The battery statistics are not reset. An emulator has no battery: wake locks and CPU time are real, the power estimate is left out and the line says so. The mAh figure is the device's estimate, not a measurement, and no phone has been counted yet. Decisions D449 to D451.
@@ -924,14 +924,13 @@ With no baseline, `drain` sends the app home, waits `--idle` seconds (60 by defa
 $ phonedriver storage com.example --begin
 storage com.example baseline kept: 0 preference entries, 1 files, 0 tables
 $ phonedriver storage com.example
-storage com.example 4 changes since the baseline
-pref settings auth_token: added •••(58)
-pref settings dark_mode: added true
-row databases/orders.db/orders: 0 -> 1 rows (new table)
-file files/receipt-2.txt: added (7 B)
+storage com.example 3 changes since the baseline
+pref settings dark_mode: true -> false
+row databases/orders.db/orders: 9 -> 10 rows, added 10|tea|19
+file files/receipt-20.txt: added (7 B)
 ```
 
-`--begin` keeps the app's data as it is now, in the daemon's memory only; nothing is copied to this computer. The next `storage` prints the preference entries, SQLite tables (row counts, and the changed rows of a table of 50 rows or fewer) and files that changed since. It reads the app's own folder as the app's user (`run-as` for a debuggable app, root where the device gives it). A device with no `sqlite3` shows a database's file size only and says so. A non-debuggable app on a phone is refused, with what would be needed. A value is shown as `•••(n)` with its length when its key names a secret (token, password, key, secret, auth) or when its shape is one (a JWT, `sk-`, `ghp_`, `AKIA` and similar prefixes, long hex or base64); text typed with `--secret` is masked by the daemon's own secret list besides. A cache folder is left out. Decisions D452 to D455.
+`--begin` keeps the app's data as it is now, in the daemon's memory only; nothing is copied to this computer. The next `storage` prints the preference entries, SQLite tables (row counts, with the added, removed or changed rows of a table of 50 rows or fewer, one line a table) and files that changed since. It reads the app's own folder as the app's user (`run-as` for a debuggable app, root where the device gives it). A device with no `sqlite3` shows a database's file size only and says so. A non-debuggable app on a phone is refused, with what would be needed. A value is shown as `•••(n)` with its length when its key names a secret (token, password, secret, auth, pin, otp, cookie, session and the like) or when its shape is one (a JWT, `sk-`, `ghp_`, `AKIA` and similar prefixes, long hex or base64); a table cell is judged by its shape alone, since the column name is not read. Text typed with `--secret` is masked by the daemon's own secret list besides. A cache folder is left out. Decisions D452 to D455.
 
 ### The app's links and what a crash looks like (Android)
 
@@ -943,11 +942,12 @@ link com.example://tab/*  .MainActivity
 link com.example://product/*  .MainActivity
 entry activity com.example/.MainActivity answers android.intent.action.MAIN
 $ phonedriver routes com.example --fuzz
-routes com.example fuzzed 3 links with 54 inputs in 73 s: 1 crash
-crash com.example://product/: java.lang.IndexOutOfBoundsException at com.example.MainActivity.product(MainActivity.java:121) (+N more inputs, same exception)
+routes com.example fuzzed 3 links with 54 inputs in 168 s: 2 crashes
+crash com.example://product/: java.lang.IndexOutOfBoundsException at com.example.MainActivity.product(MainActivity.java:121)
+crash com.example://product/9223372036854775808: java.lang.NumberFormatException: For input string: "9223372036854775808" at com.example.MainActivity.product(MainActivity.java:121) (+9 more inputs, same exception)
 ```
 
-`routes` lists what `dumpsys package` says the app answers: each link as an address `open` takes (`*` where any path fits) with the activity that answers it, and the exported components that answer an intent filter. A component with no intent filter is not listed. `--fuzz` sends each link, one at a time, a fixed list of awkward inputs: an empty segment, `0`, `-1`, the integer limits, text, 2000 characters, unicode, a NUL, a bad percent escape, `../`, quotes, a space, `null`, and the link with an empty query, one key, empty values and a repeated key. After each input it waits 1.2 s, reads the crash buffer and whether the process is alive, and when the app crashed, stops it and starts it again before the next input. One line per crash: the link and first input, the exception's first line and the code that threw it, and how many more inputs of the same link threw the same exception. It sends at most 300 inputs, at about 1.4 s each, so a run is bounded by 7 minutes. It sends links only, no taps, so a screen that needs a state first is not reached. Decisions D456 to D464.
+`routes` lists what `dumpsys package` says the app answers: each link as an address `open` takes (`*` where any path fits) with the activity that answers it, and the exported components that answer an intent filter. A component with no intent filter is not listed. `--fuzz` sends each link, one at a time, a fixed list of awkward inputs: an empty segment, `0`, `-1`, the integer limits, text, 2000 characters, unicode, a NUL, a bad percent escape, `../`, quotes, a space, `null`, and the link with an empty query, one key, empty values and a repeated key. After each input it waits 2.5 s, reads the crash buffer from that input on and whether the process is alive, and when the app crashed, stops it and starts it again before the next input. One line per crash: the link and first input, the exception's first line and the code that threw it, and how many more inputs of the same link threw the same exception. It sends at most 300 inputs, at about 3.3 s each, so a run is bounded by about 17 minutes (the testbed's 54 inputs take about 3 minutes). A crash that comes later than 2.5 s after its input would be named on the next one. It sends links only, no taps, so a screen that needs a state first is not reached. Decisions D456 to D464.
 
 ### The code behind an element
 

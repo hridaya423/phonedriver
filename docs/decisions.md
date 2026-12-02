@@ -5921,6 +5921,95 @@ If the screen after the tap shows the control in the other state, the reply poll
 **Proof.** Counted on `emulator-5570` (Pixel_API_37_e) with the testbed's own log as the witness: the planted jank flagged 20 of 20 (the log shows 20 taps), the smooth tap flagged 0 of 100 (the log shows 100), the memory-growing tap flagged 3 of 3 (24 MB each, `Arrays.fill` touches the pages; a first version that allocated without touching grew nothing).
 
 **Limits.** The emulator rule misses a hitch of fewer than 8 slow frames, and an animation longer than the action's settle is cut by it (9 to 19 of 25 frames were seen). The phone's numbers wait for a count on a phone. The tap's own time when the order is not given was not measured to 10 ms: three attempts at a median with old and new binaries read within 200 ms of each other and every block was run at a guest load of 5 or more, so none counts. What stands instead is a test that a call without the order makes no device call and adds no field.
+
+## D449. `drain` measures a window: the app sent home for a time, or since a baseline (2026-12-02)
+
+**Question.** A battery cost needs a time span, and the platform's counters run from boot. What does the verb measure, and does it reset anything?
+
+**Choice.** `phonedriver drain <app>` sends the app home, waits `--idle` seconds (60 by default, at most 600) and brings it back, and reports the app's counters over that time. `drain <app> --begin` keeps the counters now, and the next `drain <app>` reports the difference since, with the time between the two on the device's own uptime. Nothing is reset: no `batterystats --reset`, which belongs to the person who owns the phone and would erase the history a bug report needs. CLI only (the tool list is at its budget, D195).
+
+**Refuses.** A device that reads no battery counters (iOS) answers `Unsupported`. An app that is not installed is named.
+
+## D450. An emulator reports wake locks and CPU time, and says its power estimate needs a phone (2026-12-02)
+
+**Choice.** An emulator has no battery: the power estimate in `batterystats` is the host's guess at a model and is left out of the reply, once, as `power estimate needs a phone`. Wake locks and CPU time are real there and are given. On a phone the line carries mAh and mAh a minute, the device's estimate, which is an estimate, not a measurement. No phone has been counted; that waits for a window on one.
+
+## D451. The numbers come from `dumpsys power` and `dumpsys batterystats --checkin`, by the app's user id (2026-12-02)
+
+**Found.** `dumpsys package <pkg>` prints `appId=10234` (not `userId=`); `dumpsys power` lists each wake lock as `PARTIAL_WAKE_LOCK 'jobs:drain' ACQ=-6s108ms (uid=10234 ...)`, where the held time is how long it has been held so far; the checkin form has `9,<uid>,l,cpu,<user ms>,<system ms>,<power>` for an app that used CPU and `9,<uid>,l,pwi,uid,<mAh>,...` for its power. The app's own lines are the ones with its uid.
+
+**Choice.** One shell call prints the uptime, the power service's dump and the checkin form after marks, and the parser takes the lines of the app's uid. A lock's time in the window is its held time minus the earlier reading's for the same tag, or, for a lock taken inside the window, its held time cut at the window (a first version printed the held time since acquisition, 19 s in a 9 s window).
+
+**Limits.** A wake lock is what an agent can act on. CPU time is absent when the device counted none for the app. The checkin form is large (a few hundred KB) and takes about a second.
+
+## D452. `storage` reads the app's own folder as the app's user and keeps the baseline in the daemon's memory (2026-12-02)
+
+**Question.** Which way does a shell user see an app's preferences, files and databases, and where does the baseline live so that nothing is copied off the device?
+
+**Choice.** The ways `appdata` already has: `run-as <package>` for a debuggable app, root where the device gives it. A command is wrapped in `run-as <pkg> sh -c '...'`, so none holds a single quote. The baseline is a `Snapshot` in the session in memory: the preference entries, the files (size and modification time, `cache` and `code_cache` left out) and the tables (row count, and the rows of a table of 50 or fewer). Nothing is written to this computer.
+
+**Refuses.** An app that is not debuggable on a device without root answers with why and what would be needed (a debug build, or a rooted emulator image). iOS answers `Unsupported`.
+
+## D453. `storage --begin` keeps, `storage` names what changed since (2026-12-02)
+
+**Choice.** One line per change, in this order: `pref <file> <key>: added|changed|removed <value>`, `row <db>/<table>: <n> -> <m> rows` (with the new or removed rows when the table is small), `file <path>: added|removed|changed (<size>)`. With no baseline it says to run `--begin` first. The baseline is kept after a read, so a second `storage` is the change since the same point.
+
+## D454. Databases are read with the device's `sqlite3`, and without one a database is a file size (2026-12-02)
+
+**Choice.** Where the device has `sqlite3` the tables, counts and small tables are read with it, one call a database, table names that are not plain letters, digits or underscores refused rather than quoted. Without it the database's size and time show in the `file` lines and the reply says `no sqlite3 on this device, so its tables are not read`. Android's `room_master_table` and `android_metadata` are left out.
+
+## D455. A value that names or looks like a secret is shown as `•••(n)` (2026-12-02)
+
+**Choice.** A preference value is masked when a word of its key (split at punctuation and at lower-to-upper) is one of `token`, `password`, `passwd`, `pwd`, `secret`, `auth`, `authorization`, `bearer`, `cookie`, `credential(s)`, `session`, `sessionid`, `apikey`, `otp`, `passcode`, `pin`, `jwt`, `signature`, or is `key` beside `api`, `private`, `secret`, `access`, `auth`, `encryption`, `signing`, `license` or `master`; or when the value has a secret's shape: three base64url parts of 8 or more joined by dots, a prefix such as `sk-`, `ghp_`, `AKIA`, `xoxb-`, `ya29.`, `Bearer `, 32 or more hex digits, or 24 or more characters of mixed-case letters and digits. A table cell is judged by its shape alone, since its column's name is not read. A plain value is shown, cut at 60 characters. Text typed with `--secret` is masked a second time by the daemon's secret list, so it cannot reach a `storage` line even where its key and shape look ordinary.
+
+**Found.** A first version masked preference values only: a token in a small table's row was printed. Rows now pass the shape rule.
+
+**Limits.** A secret with an ordinary key and an ordinary shape (a short code under `code`, a token in a table cell that is short and of one case) is shown. The rule is words and shapes; it is not a classifier.
+
+## D456. `routes` lists what `dumpsys package` says the app answers (2026-12-02)
+
+**Choice.** From the activity, service and receiver resolver tables: each `scheme://host` and path filter of an activity becomes a link (`*` where any path fits) with the activity that answers it, and each exported component with an action filter is an entry point. Both are addresses and names `open` and an `am` call take. The parser reads the current format (`<hash> pkg/.Cls filter <hash>`).
+
+**Limits.** An exported component with no intent filter is not listed: `dumpsys package` does not show it as an answer. A link behind a hostless or `pathPattern` filter is shown with `*`.
+
+## D457. The fuzzer sends a fixed list, one input at a time (2026-12-02)
+
+**Choice.** For each link with a wildcard path: an empty segment, `0`, `-1`, `2147483647`, `9223372036854775808`, `abc`, 2000 characters, a unicode run, `%00`, `%zz`, `..%2F..%2Fetc`, quotes and angle brackets, `a%20b`, `null`; for every link: an empty query, one key, empty values and a repeated key. The list is fixed, so a run on the same app is the same run. No random input: a crash an agent cannot reproduce is not a finding.
+
+## D458. A crash is the crash buffer or a dead process after a settle (2026-12-02)
+
+**Found.** On an API 37 emulator at a guest load of 18 to 22, a crash was logged 0.2 to 2.4 s after the intent that caused it. A first version settled 1.2 s and read the log from 3.2 s back; its runs reported more crashes than the app's crash buffer held (7 against 4, 5 against 4), because the extra margin reached the crash of the input before, and one line carried an input and an exception that did not belong together.
+
+**Choice.** After each `open_url` the fuzzer waits 2.5 s, reads the crash buffer from the input on (no margin back) and asks whether the app's process is alive. A crash text names the exception; a dead process with no text says so. Only then the next input.
+
+**Limits.** A crash that comes more than 2.5 s after its input would be named on the next one.
+
+## D459. After a crash the app is stopped, then started fresh (2026-12-02)
+
+**Found.** On an API 37 emulator, after one crash of the testbed's planted input the same input sent again within the next minute crashed nothing while the app was only left as the system restarted it (1 crash in 4 sends), and 4 of 4 when the app was force-stopped between them. The fuzzer's first live run reported 2 crashes of the testbed, where its crashing inputs are about a dozen.
+
+**Choice.** After a crash the fuzzer stops the app (`AppOp::Stop`) and then starts it fresh.
+
+## D460. Crashes are grouped by link and exception (2026-12-02)
+
+**Choice.** One line per crash: the link, the first input of that link that threw it, the exception's first line and the first frame of the app's code, and `(+N more inputs, same exception)` for the others of that link with the same exception class. A different exception on the same link is its own line. A long input is shown with its length.
+
+## D461. A run sends at most 300 inputs (2026-12-02)
+
+**Choice.** About 18 inputs a link at about 3.3 s each, crashes included: the testbed's 3 links (54 inputs) took 168 to 196 s. 300 inputs is about 17 minutes, so a run cannot go on without end, and a run that was cut says `(stopped at the most inputs one run sends)`.
+
+## D462. The fuzzer sends links, not taps (2026-12-02)
+
+**Limits.** It reaches what a link reaches. A screen that needs an earlier state, a login or a tap sequence first is not reached, and an exported component with no filter is not fuzzed. A crash it finds is a crash of the input handling, which is what a malformed link tests.
+
+## D463. `routes`, `storage` and `drain` are CLI verbs only (2026-12-02)
+
+**Choice.** The tool list is at 7,404 of 7,410 characters (D195, D255). Agents with a shell reach the verbs directly; saved runs can carry them as `shell` steps. The `perf` object in an action's reply needs no tool change.
+
+## D464. iOS is not built for any of the four (2026-12-02)
+
+**Limits.** Each answers `Unsupported` on an iPhone or a Simulator and says so. What the iOS half would take: `perf` and `drain` through the DVT `GraphicsClient`, `SysmontapClient` and `EnergyMonitorClient` (`docs/spikes/ios-probes-v2.md`), a device for each; `storage` through the Simulator's data container (a folder on the Mac) and, on a phone, a developer-signed app's container through `devicectl`; `routes` from the app's `Info.plist` URL types and associated domains, with `simctl openurl` for the fuzzer. About a day each, with the phone for `perf` and `drain`.
+
 ## D361. A reply of content that came late waits for the tree to hold still (2026-12-01)
 
 **Found.** On the Honor X8 (Android 13), after the testbed was restarted behind the daemon, the first tap on `Quiet 1000` answered with half the sheet 5 to 8 times in 30: its title, not its `Close sheet` button. The sheet is drawn 1,002 to 1,008 ms after the click and the half replies left at 1.3 to 1.4 s, 0.4 s before a whole one. `e530474a` (unmerged, on `v4/phone`) changed the loop that waits for a line that is not lost and made the count worse, because the half replies never pass through that loop: they come out of the late wait in `after_the_press`.

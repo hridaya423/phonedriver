@@ -132,8 +132,7 @@ async fn the_writes_between_the_baseline_and_now_are_named_and_a_token_is_masked
             "pref settings auth_token: added •••(58)",
             "pref settings dark_mode: false -> true",
             "pref settings note: added hunter22",
-            "row orders.db/orders: 0 -> 1 rows",
-            "row orders.db/orders: added 1|tea|1",
+            "row orders.db/orders: 0 -> 1 rows, added 1|tea|1",
             "file files/receipt-2.txt: added (7 B)",
         ],
         "{r}"

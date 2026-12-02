@@ -1,4 +1,5 @@
 use std::sync::Arc;
+use std::time::Duration;
 
 use async_trait::async_trait;
 use phonedriver::daemon::rpc::RpcError;
@@ -120,6 +121,14 @@ async fn a_crash_is_tied_to_the_one_input_that_caused_it_and_the_app_is_started_
     );
     assert_eq!(r["links"], 2, "{r}");
     assert_eq!(r["inputs"], 36, "{r}");
+    let windows = fake.log_windows();
+    assert_eq!(windows.len(), 36, "one read an input");
+    assert!(
+        windows
+            .iter()
+            .all(|w| *w >= Duration::from_millis(2500) && *w < Duration::from_millis(3000)),
+        "the log is read from the input that was sent, not further back, so one crash is not counted twice: {windows:?}"
+    );
     let launches = fake
         .calls()
         .iter()

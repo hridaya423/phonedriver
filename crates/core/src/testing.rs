@@ -84,6 +84,8 @@ pub enum FakeSight {
     Hang,
 }
 
+type OpenHook = Box<dyn Fn(&str) -> Option<String> + Send>;
+
 pub struct FakeDevice {
     info: DeviceInfo,
     back_via: Option<&'static str>,
@@ -122,7 +124,8 @@ pub struct FakeDevice {
     storage: Option<Mutex<crate::storage::Snapshot>>,
     drain: Option<Mutex<std::collections::VecDeque<crate::drain::Reading>>>,
     routes: Option<crate::routes::Routes>,
-    on_open: Mutex<Option<Box<dyn Fn(&str) -> Option<String> + Send>>>,
+    on_open: Mutex<Option<OpenHook>>,
+    log_windows: Mutex<Vec<std::time::Duration>>,
     watches: bool,
     watch_restarts: bool,
     watched: Mutex<Option<AppId>>,
@@ -231,6 +234,7 @@ impl FakeDevice {
             drain: None,
             routes: None,
             on_open: Mutex::new(None),
+            log_windows: Mutex::default(),
             watches: false,
             watch_restarts: true,
             watched: Mutex::new(None),
@@ -769,6 +773,11 @@ impl FakeDevice {
         *lock(&self.on_open) = Some(Box::new(f));
     }
 
+    /// How far back each `logs` read asked, in order.
+    pub fn log_windows(&self) -> Vec<std::time::Duration> {
+        lock(&self.log_windows).clone()
+    }
+
     pub fn queue_drain(&self, reading: crate::drain::Reading) {
         lock(self.drain.as_ref().expect("a device made `with_drain`")).push_back(reading);
     }
@@ -1271,6 +1280,7 @@ impl Device for FakeDevice {
             });
         };
         self.record(Call::Logs(req.app.clone(), req.crashes))?;
+        lock(&self.log_windows).push(req.since);
         Ok(reply)
     }
 

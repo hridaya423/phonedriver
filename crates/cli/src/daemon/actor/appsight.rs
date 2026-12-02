@@ -157,7 +157,8 @@ impl Actor {
                 tokio::time::sleep(FUZZ_SETTLE).await;
                 let asked = LogRequest {
                     app: app.clone(),
-                    since: at.elapsed() + CRASH_MARGIN,
+                    // From the input itself: a margin further back reached the crash of the input before.
+                    since: at.elapsed(),
                     crashes: true,
                 };
                 let crash = device.logs(&asked).await.ok().and_then(|r| r.crash);
@@ -208,7 +209,8 @@ impl Actor {
 /// How long `drain` leaves an app in the background when it is not told.
 const IDLE_S: u64 = 60;
 const MAX_IDLE_S: u64 = 600;
-/// How long the fuzzer gives an app to crash after an input, and to start again after a crash.
-const FUZZ_SETTLE: Duration = Duration::from_millis(1200);
+/// How long the fuzzer gives an app to crash after an input, and to start again after a crash. Observed on an API 37
+/// emulator at a guest load of 18 to 22: a crash was logged 0.2 to 2.4 s after its intent.
+const FUZZ_SETTLE: Duration = Duration::from_millis(2500);
 /// The inputs one `routes --fuzz` sends at most.
 const MAX_FUZZ_INPUTS: usize = 300;
