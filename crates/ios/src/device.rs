@@ -1318,13 +1318,26 @@ impl Device for IosDevice {
         };
         let mut now = Vec::new();
         for key in keys {
-            let command = crate::simenv::read(&self.udid, &key).map_err(refused)?;
+            let command = match crate::simenv::read(&self.udid, &key) {
+                Ok(command) => command,
+                Err(_) if matches!(step, EnvStep::Read(_)) => continue,
+                Err(e) => return Err(refused(e)),
+            };
             let (out, failed) = match run(command).await {
                 Ok(out) => (out, false),
                 Err(_) if matches!(key.as_str(), "clock" | "locale") => (String::new(), true),
                 Err(e) => return Err(e),
             };
-            now.push((key.clone(), crate::simenv::parse(&key, &out, failed)));
+            let wanted = match step {
+                EnvStep::Put(put) => put
+                    .iter()
+                    .find(|(k, _)| *k == key)
+                    .and_then(|(_, v)| v.as_deref()),
+                EnvStep::Read(_) => None,
+            };
+            let value =
+                crate::simenv::reported(&key, wanted, crate::simenv::parse(&key, &out, failed));
+            now.push((key.clone(), value));
         }
         Ok(now)
     }
@@ -1526,6 +1539,36 @@ impl Device for IosDevice {
         Ok(Image {
             width: reply["w"].as_u64().unwrap_or_default() as u32,
             height: reply["h"].as_u64().unwrap_or_default() as u32,
+            format: ImageFormat::Png,
+            bytes,
+        })
+    }
+
+    async fn screenshot_pixels(&self) -> Result<Image> {
+        if !matches!(self.host, Host::Simulator) {
+            return self.screenshot(Quality(100)).await;
+        }
+        self.activity.used();
+        let path = std::env::temp_dir().join(format!(
+            "phonedriver-pixels-{}-{}.png",
+            std::process::id(),
+            self.udid
+        ));
+        let file = path.to_string_lossy().into_owned();
+        let taken = simctl(&["io", &self.udid, "screenshot", "--type=png", &file]).await;
+        let bytes = tokio::fs::read(&path).await;
+        let _ = tokio::fs::remove_file(&path).await;
+        taken?;
+        let bytes = bytes.map_err(|e| Error::Transport {
+            detail: format!("simctl io screenshot left no picture: {e}"),
+        })?;
+        let (width, height) =
+            phonedriver_core::device::png_size(&bytes).ok_or_else(|| Error::Transport {
+                detail: "simctl io screenshot gave no PNG".into(),
+            })?;
+        Ok(Image {
+            width,
+            height,
             format: ImageFormat::Png,
             bytes,
         })

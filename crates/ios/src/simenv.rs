@@ -54,6 +54,19 @@ pub fn parse(key: &str, out: &str, failed: bool) -> Option<String> {
     }
 }
 
+/// What a write of `wanted` reports once the Simulator is read back: it holds the nearest of 12 text sizes, so a font
+/// whose nearest size is the one it now holds is reported as the scale that was asked.
+pub fn reported(key: &str, wanted: Option<&str>, read: Option<String>) -> Option<String> {
+    match (key, wanted) {
+        (FONT, Some(want))
+            if read.as_deref() == env::category(want).and_then(env::category_scale).as_deref() =>
+        {
+            Some(want.to_string())
+        }
+        _ => read,
+    }
+}
+
 /// The `simctl` commands that write `value` of `key`; `None` takes the preference away.
 pub fn write(udid: &str, key: &str, value: Option<&str>) -> Result<Vec<Vec<String>>, String> {
     Ok(match (key, value) {
@@ -129,6 +142,27 @@ mod tests {
         assert_eq!(parse("clock", "1\n", false).as_deref(), Some("24"));
         assert_eq!(parse("clock", "0\n", false).as_deref(), Some("12"));
         assert_eq!(parse("clock", "does not exist", true), None);
+    }
+
+    #[test]
+    fn a_font_the_simulator_holds_as_its_nearest_size_is_reported_as_asked() {
+        assert_eq!(
+            reported("font", Some("1.3"), Some("1.35".into())).as_deref(),
+            Some("1.3")
+        );
+        assert_eq!(
+            reported("font", Some("1.3"), Some("1.0".into())).as_deref(),
+            Some("1.0")
+        );
+        assert_eq!(
+            reported("theme", Some("dark"), Some("dark".into())).as_deref(),
+            Some("dark")
+        );
+        assert_eq!(
+            reported("font", None, Some("1.0".into())).as_deref(),
+            Some("1.0")
+        );
+        assert!(read("U", "tz").is_err() && read("U", "size").is_err());
     }
 
     #[test]

@@ -140,15 +140,6 @@ pub fn put_command(values: &Values) -> Result<String, String> {
     Ok(steps.join(" && "))
 }
 
-/// The width and height a PNG's header gives, or `None` when the bytes do not start as one.
-pub fn png_size(head: &[u8]) -> Option<(u32, u32)> {
-    if head.len() < 24 || head[..8] != [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A] {
-        return None;
-    }
-    let n = |i: usize| u32::from_be_bytes([head[i], head[i + 1], head[i + 2], head[i + 3]]);
-    Some((n(16), n(20)))
-}
-
 fn quoted(v: &str) -> Result<&str, String> {
     if !v.is_empty()
         && v.chars()
@@ -263,8 +254,11 @@ mod tests {
         ];
         png.extend(1080u32.to_be_bytes());
         png.extend(1920u32.to_be_bytes());
-        assert_eq!(png_size(&png), Some((1080, 1920)));
-        assert_eq!(png_size(b"not a picture at all, not at all"), None);
+        assert_eq!(phonedriver_core::device::png_size(&png), Some((1080, 1920)));
+        assert_eq!(
+            phonedriver_core::device::png_size(b"not a picture at all, not at all"),
+            None
+        );
         assert!(
             read_command(&["size".to_string()])
                 .unwrap()

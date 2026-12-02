@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use base64::Engine;
+use phonedriver_core::device::png_size;
 use serde_json::{Value, json};
 
 use crate::client::{Client, Failure};
@@ -100,15 +101,6 @@ pub fn names() -> String {
         .map(|p| format!("{} ({})", p.name, p.store))
         .collect::<Vec<_>>()
         .join("; ")
-}
-
-/// The width and height a PNG file says in its header.
-pub fn png_size(bytes: &[u8]) -> Option<(u32, u32)> {
-    if bytes.len() < 24 || &bytes[..8] != b"\x89PNG\r\n\x1a\n" {
-        return None;
-    }
-    let be = |i: usize| u32::from_be_bytes([bytes[i], bytes[i + 1], bytes[i + 2], bytes[i + 3]]);
-    Some((be(16), be(20)))
 }
 
 #[derive(Clone)]

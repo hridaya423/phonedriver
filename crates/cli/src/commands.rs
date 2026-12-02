@@ -2029,7 +2029,7 @@ async fn execute_verb(
                     .to_string();
                 if !id.starts_with("android:emulator-") {
                     return Err(Failure::Local(
-                        "--chaos shakes an Android emulator: a phone is its owner's, and the iOS Simulator is not proven".into(),
+                        "--chaos shakes an Android emulator only: an iPhone is its owner's, and the iOS Simulator has no rotation, memory warning or network switch that phonedriver can send and put back. `matrix` and `env` run on both".into(),
                     ));
                 }
                 run.chaos = Some(crate::chaos::parse(spec).map_err(Failure::Local)?);

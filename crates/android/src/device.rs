@@ -440,7 +440,10 @@ impl Device for AndroidDevice {
             return self.screenshot(Quality(100)).await;
         }
         let out = self.adb.shell(&self.serial, "screencap -p").await?;
-        let size = out.stdout.get(..24).and_then(crate::env::png_size);
+        let size = out
+            .stdout
+            .get(..24)
+            .and_then(phonedriver_core::device::png_size);
         match (out.exit_code, size) {
             (0, Some((width, height))) => Ok(Image {
                 width,

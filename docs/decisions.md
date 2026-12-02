@@ -6248,7 +6248,7 @@ A pin a replay made is put back by, in this order: (1) the `replay` command, whe
 
 **Not built.** The iPhone `ConditionInducer` (slow network, thermal) and `coredevice.configuration` (dark mode, text size) of the probe: they act on a person's phone and need the orchestrator's word.
 
-**Limits.** A run that fails stops at its failing step; the other runs go on. Not proven on the iOS Simulator.
+**Limits.** A run that fails stops at its failing step; the other runs go on. Counted on an Android emulator and an iPhone 17 Simulator (D531); not run on a physical phone.
 
 ## D469. `i18n`: `matrix` over locales with the text checks on (2026-12-02)
 
@@ -6270,7 +6270,7 @@ A pin a replay made is put back by, in this order: (1) the `replay` command, whe
 
 **Sizes** (portrait, pixels), read on 2026-12-02: Apple's "Screenshot specifications" (developer.apple.com/help/app-store-connect/reference/app-information/screenshot-specifications): `iphone-6.9` 1320x2868, `iphone-6.7` 1290x2796, `iphone-6.5` 1284x2778, `iphone-6.3` 1206x2622 (the one every iPhone app must have), `ipad-13` 2064x2752 (required for iPad apps; 2048x2732 is also accepted). Google Play's "Add preview assets" (support.google.com/googleplay/android-developer/answer/9866151): a phone takes 320 to 3840 px a side, 2 to 8 pictures; a 7-inch or 10-inch tablet 16:9 between 1080 and 7680 px, at least 4: `android-phone` 1080x1920, `android-tablet-7` 1080x1920, `android-tablet-10` 1440x2560, set with `wm size` and `wm density` on an emulator (420, 280 and 240 dpi). Apple also takes the landscape of each, and a few older sizes, which are not offered.
 
-**iPhone and iPad.** A Simulator or a phone is the size of its model and phonedriver cannot resize it: `--sizes` names the size this device is (`iphone-6.3` on an iPhone 17), the manifest says when the pictures are not that size, and a size that is another platform's is refused with the sizes that fit. Not proven on a Simulator.
+**iPhone and iPad.** A Simulator or a phone is the size of its model and phonedriver cannot resize it: `--sizes` names the size this device is (`iphone-6.3` on an iPhone 17), the manifest says when the pictures are not that size, and a size that is another platform's is refused with the sizes that fit. On the iPhone 17 Simulator `iphone-6.3` is exact and `iphone-6.9` is written and marked not exact (D531).
 
 ## D473. A run's `size` is an `env` key on Android (2026-12-02)
 
@@ -6282,7 +6282,7 @@ See D477.
 
 **The reply.** After a good run `chaos seed 7 (50%): rotate before step 2, notification before step 3`; after a failure the failed step's message, then the same line: the interruptions that came before it. The first reader of that line sees which interruption the break followed.
 
-**Never.** An interruption is not injected before a step the guard classes as a payment, a deletion or an account change (its own words for the target), so a shake cannot choose where money moves. A physical device and the iOS Simulator refuse: `--chaos shakes an Android emulator`.
+**Never.** An interruption is not injected before a step the guard classes as a payment, a deletion or an account change (its own words for the target), so a shake cannot choose where money moves. A physical device and the iOS Simulator refuse: `--chaos shakes an Android emulator only`, with the reason (the Simulator has no rotation, memory warning or network switch that phonedriver can send and put back).
 
 **Not built.** The low-memory signal of a real iPhone (`sendmemorywarningtoprocess` in `appservice`, the probe's finding), an incoming call and a 5 % battery of the plan: each needs a device or a state this release cannot restore. The iOS Simulator has no command for a memory warning or a rotation that phonedriver can send.
 
@@ -6301,3 +6301,12 @@ See D477.
 **Observed.** `replay --chaos 4:40` with a rotation before step 6 and another before step 7 left `accelerometer_rotation` at 0 where it began at 1: the second shake read the setting while the first one's detached restore was still waiting. Also the network restore enabled Wi-Fi only when `wifi_on` was 1, and an emulator in this state holds 2.
 
 **Choice.** `rotate` and `network` record the original in a file on the device (`/data/local/tmp/pd-chaos-rotation`, `pd-chaos-network`) only when none is there; the restore reads it, puts it back and removes it, and does nothing when it is gone. The immediate restore and the detached one both run it, whichever is first wins, and a second shake starting inside the first one's window finds the original, not the first one's value. Wi-Fi comes back when it was 1 or 2.
+
+## D531. `env`, `matrix` and `store-shots` on the iOS Simulator (2026-12-02)
+
+**Observed** on an iPhone 17 Simulator (iOS 26.5, the one runtime on the mini). (1) `env` with no arguments asked every key and the Simulator refused `tz`; (2) `font=1.3` was refused after the write, because the Simulator holds the nearest of 12 text sizes and reads back `1.35`; (3) `screenshot` is one pixel to the point (402x874), a store wants 1206x2622.
+
+**Choice.** (1) A read of the Simulator skips the keys it cannot pin; a write of them still refuses with the reason. (2) After a write, a font whose nearest size is the one the Simulator now holds reads back as the scale that was asked, so the pin holds and the record keeps `1.3`. (3) On a Simulator `Device::screenshot_pixels` is `simctl io <udid> screenshot --type=png`, the size read from the PNG header (`phonedriver_core::device::png_size`, one function for the Android, iOS and CLI sides); a physical iPhone keeps the point-sized picture and its manifest says so. The iOS testbed has an `l10n` screen (`-tab l10n` or `putb://tab/l10n`) with `de` and `ja` strings: a 150 pt label German cuts, a brand name, a string left in English.
+
+**Limits.** `--chaos` refuses on the Simulator with its reason. A physical iPhone is not touched.
+
