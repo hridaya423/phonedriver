@@ -14,16 +14,26 @@ final class Ops {
 
     static JSONObject run(JSONObject q) throws Exception {
         String op = q.getString("op");
-        JSONObject r = new JSONObject();
-        if (ACTS.contains(op)) {
-            Stop.refuseIfStopped();
+        if (!ACTS.contains(op)) {
+            return answer(op, q);
         }
+        Stop.refuseIfStopped();
+        Lane.here().stir();
+        try {
+            return answer(op, q);
+        } finally {
+            Lane.here().stir();
+        }
+    }
+
+    private static JSONObject answer(String op, JSONObject q) throws Exception {
+        JSONObject r = new JSONObject();
         switch (op) {
             case "resume":
                 Stop.resume();
                 return r;
             case "tree":
-                return Accessibility.tree();
+                return Lane.here().tree.read(Lane.here(), q);
             case "gesture":
                 if (q.has("aim") && Accessibility.windowOutside(q.getJSONArray("aim"))) {
                     return r.put("aim_changed", true);

@@ -7669,6 +7669,81 @@ All live counts on `pd-v2-ci` (iOS 26.5, iPhone 17, own short-lived Simulator on
 - **`why` lost its wait for the late report** (fixed, 0ce02217). D393 as first built put `crashed:` on the reply and so skipped `why`'s D504 wait: `aimed_ios::why_waits_for_the_crash_report_a_simulator_writes_after_the_reply` and `aimed_ios::why_gives_up_on_a_crash_report_that_never_comes_and_does_not_wait_after_the_home_button` failed on both machines' whole runs of 56606655, the tree v0.2.0 merged as 7782942c. Now the reply says the process ended at once and `why` still waits and puts the exception in its place; the second test now holds both an app that lives on (no crash told) and one whose process ended (the note stays).
 - **Whole run on the fixed tree** (c64258c1), Mac mini, in the build lock: `-p phonedriver -p phonedriver-ios` 369, 1359, 316 and 6 passed, 0 failed (`aimed_ios` 17 of 17, `why::` 22 of 22); clippy `--workspace --all-targets -- -D warnings` clean.
 - 2026-12-02: ci merged (7782942c, 748608f3; #38 `assert`, #46b `replay --heal`, #53 `bisect` on Android and the iOS Simulator, D390 to D393; two CI flakes) and tokens3 (fa394851, D573). The first merge failed 2 `aimed_ios` why tests on both machines (a process-ended note skipped D504's late crash wait); ci fixed it test first (0ce02217). Whole suite on fa394851: win-pc 363, 1336, 168, 17, 413, 7, 29, 33 passed, mini 369, 1359, 316, 6 passed, 0 failed, clippy clean on both, packaging 20 of 20.
+
+## 2026-12-02: the incremental Android tree (#5, D635 to D638, branch v5/tree)
+
+**Changed.** The agent keeps each lane's last walk (`TreeCache`), a sixteenth-size mirror display that only counts composed frames (`Sentinel`), a patch planner (`TreeDelta`) and subscribes to every accessibility event; settle still hears only the two window events. The host rebuilds `same` and patches in `crates/android/src/treecache.rs`. The testbed has `tree`, `treecompose`, `treeweb` and `treesecure` screens. Probe results: `docs/spikes/incremental-tree.md`.
+
+**Tests.** `android-agent/test.sh`: red first (`file not found: src/dev/phonedriver/agent/TreeDelta.java`), then `ok: 3788 patches rebuilt`. `cargo test -p phonedriver-android --lib treecache` on win-pc: `5 passed`. The Rust tests were written with the module, so no red run of them was seen.
+
+**Audit** (`PHONEDRIVER_TREE_AUDIT=1`, testbed screens, planted changes, the two saved runs, Settings on the suite): API 26 `same 236 patch 40 whole 9 raced 0 MISMATCH 0`; API 33 `225 / 41 / 7, 0, 0`, the replays again `36` and `35` matches, 0, and the hidden lane `153 / 17 / 2, 0, 0`; API 37, the merged build, `238 / 48 / 9, raced 1, MISMATCH 0` (the raced one is a Settings screen of 154 nodes that changed during the audit walk), then a `scroll down --until "Row 60"` on `list`: `19 matches, 0 raced, 0`.
+
+The API 26 and 33 numbers here and below, and the host-side timings, are from `e85010aa`, before `v0.2.0` was merged in; the merge touched `device.rs`, `Ops.java` and `Apps.java`, and only API 37 was run again after it.
+
+**Read time**, host side (`AndroidDevice::tree`, 200 reads 20 ms apart, base `a2364441` and new in turn, guest load under 5):
+
+| Screen | base p50 / p95 ms | new p50 / p95 ms |
+|---|---|---|
+| API 37 testbed, 44 nodes | 13.6 / 17.3, 14.3 / 17.4 | 4.0 / 13.9, 4.4 / 16.3 |
+| API 37 Settings, 155 nodes | 51.7 / 64.0, 51.9 / 76.6 | 4.2 / 53.0, 4.4 / 8.0 |
+| API 26 testbed, 46 nodes | 11.2 / 13.3, 13.3 / 16.0 | 1.6 / 2.2, 1.8 / 2.4 |
+| API 26 Settings, 59 nodes | 13.6 / 16.7, 13.0 / 16.1 | 1.9 / 4.6, 1.8 / 2.7 |
+| API 33 testbed, 46 nodes | 11.5 / 14.5, 11.1 / 14.8 | 2.2 / 3.1, 2.2 / 11.5 |
+| API 33 Settings, 142 nodes | 26.6 / 33.6, 25.7 / 36.8 | 2.3 / 3.1, 2.2 / 34.4 |
+
+Device side (the cache called inside the agent, 300 reads a block, percentiles of the `same` reads only; 10 to 38 of each 300 walked): API 37 `same p50 0.03 p95 0.04`, API 26 `0.05 to 0.06 / 0.07 to 0.08`, API 33 `0.03 / 0.05 to 0.06` ms. A new p95 near a walk is a block in which more than 1 read in 20 walked: the sample, or the 300 ms of walks after a redraw.
+
+**Planted.** On API 26, 33 and 37 the muted container, Compose, WebView, secure-window and slide changes read right on the next `snapshot`, against the testbed's own log line. The change nothing draws or announces: `read 31 after the change: Ghost 1 distrusted ["dev.phonedriver.testbed"]`, then every read walked (API 37 2 of 2 valid rounds, API 26 3 of 3, API 33 2 of 3, the third showing it at read 16 after an unrelated redraw).
+
+**No regression** (API 37, 20 taps and 20 snapshots a block, old and new in turn): tap p50 3874/3888 ms base, 3705/3819 new; snapshot p50 194/173 base, 190/207 new; the testbed logged 20 of 20 in all four.
+
+**Seen on base too, not from this work.** On the shared API 37 emulator a tap on the testbed that changes no text takes 3.5 to 4 s. On API 26, `scroll down` on the `form` screen after typing on `text` fails `the system rejected an input event` (2 of 2 on base and on this branch).
+
+**Whole run on the merged branch** (win-pc): `cargo test --locked --no-fail-fast -p phonedriver -p phonedriver-core -p phonedriver-android -p phonedriver-video` `TOTAL passed 2371 failed 0 ignored 100`; `cargo clippy --locked --workspace --all-targets -- -D warnings` finished clean; on the MacBook `cargo fmt --all --check` and `android-agent/test.sh` (`ok: 3788 patches rebuilt`). API 37 replays on the merged build and on base: `replayed 3 steps` (`taps`) and `replayed 4 steps, 1 typed text verified` (`text`), exit 0 both.
+
+**Gate.** Under 1 ms is met only for a `same` answered inside the agent. Read from the host it is 1.6 to 4.4 ms at p50 (the adb round trip) and a block's p95 can be a walk.
+
+**Not built.** #4 (`act` in one round trip, crash push). Where a tap's time goes on win-pc's local adb, 5 taps on `Grow`: the traced `act` took 569 to 946 ms, of which settle 435 to 779, input 7 to 29, resolve 4 to 73, zones 33 to 115, tree 0. #11 would find a new connection holding no tree (`TreeMemo` starts empty), so its first read is whole.
+
+**Not proven.** Physical phones; Flutter and games; the mirror's cost in SurfaceFlinger and battery; `replay taps` failed once at step 1 on a minutes-old API 33 guest and passed 2 of 2 after.
+
+## 2026-12-02: tree follow-ups (D639 to D641, branch v5/tree)
+
+**Asked by the orchestrator:** record the gate's floor, see the rebuild tests fail, say a distrusted app in the trace, and make sure no call that acts can be answered from an old walk.
+
+**Rebuild tests red on purpose** (win-pc, `cargo test -p phonedriver-android --lib treecache`, `treecache.rs` mutated there and restored, md5 equal after):
+
+```
+== mutation 1: the first item of every patch is dropped
+treecache::tests::a_patched_tree_is_the_tree_a_whole_reply_would_have_given --- FAILED
+treecache::tests::every_patch_the_agent_planner_wrote_rebuilds_its_list --- FAILED
+test result: FAILED. 3 passed; 2 failed
+== mutation 2: a copied run starts one node late
+treecache::tests::a_patched_tree_is_the_tree_a_whole_reply_would_have_given --- FAILED
+treecache::tests::every_patch_the_agent_planner_wrote_rebuilds_its_list --- FAILED
+test result: FAILED. 3 passed; 2 failed
+== restored
+test result: ok. 5 passed; 0 failed
+```
+
+**An action could read stale, fixed (D640).** The agent walked once after an acting op, but any later read of the same call, and every read that aimed it, could be `same`. Now only a call that only looks lets a read rest. Red first: `snapshot: [false]` from the daemon test and 2 `treecache` tests failing; then `tree_reads` 2 passed and `treecache` 7 passed. The trace test was red with `[]` remarks.
+
+**Live on an emulator (API 37, `emulator-5570`, testbed `3df23a59`, a change that draws and announces nothing, a fresh agent each round).** Each line: what the testbed logged, a look before the action (stale), the action's reply, a look after.
+
+```
+tap: app "n":1 | look before: Ghost 0 | tap reply: ok tapped @e17 "Below everything" [Ghost 0 Ghost 1 ] | look after: Ghost 1
+type: app "n":1 | look before: Ghost 0 | type reply: ok typed into @e18 · verified [Ghost 0 Ghost 1 ] | look after: Ghost 1
+scroll: app "n":1 | look before: Ghost 0 | scroll reply: ok scrolled down [Ghost 0 Ghost 1 ] | look after: Ghost 1
+key: app "n":1 | look before: Ghost 0 | key reply: ok pressed enter [Ghost 0 Ghost 1 ] | look after: Ghost 1
+launch: app "n":1 | look before: Ghost 0 | launch reply: ok launched phonedriver testbed · new screen  (the Taps tab, listed whole)
+looks only: look 23 after the change: Ghost 1
+trace: "remarks":["dev.phonedriver.testbed changed the screen with no accessibility event and nothing drawn; every read of it is walked from now on"]
+why --text: Noted about the device: (the same line)
+snapshot replies holding it: 0
+```
+
+`launch` opens another tab, so only the stale look before it and the fresh reply are shown. Rounds whose first look already read `Ghost 1` (the 10 s sample got there first) proved nothing and are not listed. The first sitting there ran the guest to load 39 and an `Application Not Responding: system` dialog; `pdv2 emu restart tree` killed it and it did not boot, because `emu-restart.sh` removes the AVD's lock files under `~/.android/avd` while `Pixel_API_37_e` lives in `D:\avd`. With those two stale locks removed and task `pdemu5` run again it booted in 248 s, 6 GB. The sitting ended with the testbed built from `/c/pd-v2/base` (`cf846f12`) installed.
+
 - 2026-12-02: main CI's sdk job failed on ce87474e: the Python test imported `AssertionFailed`, which the generator had renamed `AssertFailed` (D383) and no longer made an `AssertionError`. Fixed in ba4767c2; on win-pc `generate.mjs --check` exit 0, check-tools 4 of 4, TypeScript SDK 48 of 48, Python SDK 49 of 49. farm-test.sh now runs these SDK checks on win-pc too.
 
 ## 2026-12-02 v4/hunt-ios round 10: secrets and a switch, personas, `bug`, interrupted calls (D625 to D630)
@@ -7711,3 +7786,9 @@ Also `ios-runner/tests/test_runner.py` (not `#[ignore]`, needs a Simulator): 13 
 - **Final tree.** Mac mini: `e2e_ios::` 13 passed; `--ignored device_live:: runner_live::` 27 passed, 2 failed (the signing test above, and `two_simulators` without a second Simulator in that run); `cargo test -p phonedriver-ios` 317 and 6 passed; clippy `-p phonedriver -p phonedriver-ios --all-targets -D warnings` clean. win-pc: `cargo test -p phonedriver-ios` 312 and 6 passed; clippy `--workspace --all-targets -D warnings` clean on the default and `stable` toolchains; `device.rs` sha1 320a05fb on both sides.
 - **Disk.** Every run started with 5 GB or more free. Other agents shared the disk and it dropped under the 4 GB floor twice during my runs (3.0 GB in a second-Simulator step, 3.8 GB at the end of the last run). Each time the Simulator holding the space was deleted.
 - **Left on the machines.** Mac mini: no Simulator of mine, no target, no process; `~/pd-v2/tokens` holds source (35 MB).
+
+**Whole run after merging `v0.2.0` at `2fe43a6a`** (win-pc): `cargo test --locked --no-fail-fast -p phonedriver -p phonedriver-core -p phonedriver-android -p phonedriver-video` `TOTAL passed 2392 failed 0 ignored 100`; `cargo clippy --locked --workspace --all-targets -- -D warnings` clean; `cargo fmt --all --check` on the MacBook. `verify-secrets`: the property passed in that run; break `B16-the-trace-keeps-a-remark-unmasked` (`PROPTEST_CASES=64`) exit 101, `step 24 (a remark): traces\....jsonl holds the secret Ty1mW4zR8nB3c`.
+
+**Seen outside this task.** `dx::within_is_one_name_and_in_still_works` runs the real CLI against the machine's own adb. In that whole run `phonedriver scroll down --in @e1 --device nope` had not returned after 24 minutes, until its detached daemon was stopped by pid; run alone later the test passed in 48 s and cargo had still not exited at 150 s. Not examined further.
+
+- 2026-12-02: tokens3 merged again (2fe43a6a, D574, D575): a second daemon's runner no longer changes how this one lists rows, and a runner started with the Simulator comes back after it stops. Every ignored Simulator test was run: 4 stale tests fixed, 27 of 29 pass. The 2 not passing are the signing test (the mini's certificate expired) and a two-Simulator test with no second Simulator. Whole suite on the merged tree: win-pc 364, 1352, 168, 17, 413, 7, 29, 33 passed, mini 370, 1375, 317, 6 passed, 0 failed, clippy clean on both, SDK checks green (tools 4, TS 48, Python 49).
