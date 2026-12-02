@@ -6310,3 +6310,28 @@ See D477.
 
 **Limits.** `--chaos` refuses on the Simulator with its reason. A physical iPhone is not touched.
 
+
+## D546. A screen the agent was shown 2 to 8 calls ago is told by what differs (2026-12-02)
+
+**Observed.** Tokens track turns and the size of each reply (29k to 57k tokens per turn in real sessions, measured 2026-11-26). A reply that goes back to a screen the agent saw a few calls ago printed it whole again; only the screen just left was recognised (`diff_below`: `the screen before the last one is back`).
+
+**Choice.** The session keeps up to 8 screens the agent was shown whole and then left (`Session::left`). When a reply would be a full snapshot, `core::diff::back_to` picks the one of those that was last shown 2 to 8 calls ago, belongs to the same app, and differs in at most a quarter of the new screen's lines (the share already used for the screen just left), fewest differences first and the newest of equals. The reply is `screen from 3 calls ago ("Alarms") is back, unchanged`, or `…, except:` and the same `+ - ~` lines every diff uses. The name is the screen's first heading, else its first labelled text; a screen with neither has none. The existing one-back wording stays for the screen just left. A call is one reply that showed a screen.
+
+**Not chosen.** Matching by title or app alone: neither proves a line unchanged, and the diff already compares the lines.
+
+## D547. A line a short reply leaves out is the line the agent saw under that ref (2026-12-02)
+
+**Choice.** Refs are session-stable (`RefTable`), and the remembered screen is compared with the new one by ref: a line is left out only when the element under the ref has the same label, value, hint, state, place and cover as when it was shown. A screen is remembered only when the agent was shown all of it: a `snapshot --interactive`, `--within` or `--max-lines`, and a screen with text read from pixels, never enter. Everything is forgotten when the session forgets its last screen (a restart, a restore, a release). `snapshot` prints the whole screen; `snapshot --diff` compares with the screen before only.
+
+**Evidence.** `daemon::session::tests::over_thousands_of_random_returns_every_line_a_short_reply_leaves_out_is_the_line_a_full_screen_prints` walks 200 sessions of 60 screens, applies each reply to what an agent holds and compares it with the full render, and passes with more than 1,000 `screen from` replies. Live on the iOS Simulator (iPhone 17, iOS 26.5), a loop of 28 calls over the testbed's Taps, List and Text tabs: every `screen from` reply (15) was compared with a `snapshot` taken straight after, 350 lines, 0 differed; 10 of 10 taps on refs taken only from the replies hit the control the testbed's log named.
+
+**Limits.** A list's row count and an element's position in a collection are not compared by any diff, so a short reply does not mention a change in them either.
+
+## D548. What the screen memory saves, measured (2026-12-02)
+
+**Measured** (tokens are characters over 4).
+- Live, iOS Simulator, the 28-call loop of D547 run with the build before and the build with the memory: reply text 11,324 characters before, 4,610 after, a cut of 59%. 15 replies came back as `screen from`; 10 of 10 ref taps hit in both builds.
+- Offline (`node bench/screen-memory.mjs <traces>`), on the full-text traces of the build before in that loop: 24 replies, 10 told as back, 46.9% cut of the observation text.
+- Offline, on every full-text trace the farm homes held (64 sessions, 2,259 replies, all from bug hunts on a Simulator, few of them list-detail work): 9.6% over all, 10.6% over the 8 sessions where a screen came back; one 21-reply session cut 41%.
+
+**Gate.** The plan's 15% on list-detail loops is met on the recorded list-detail loop (47% offline, 59% live), and is not met over the farm's traces taken together, which are mostly not list-detail loops. The offline replay compares the text of screens, since a trace keeps no tree; it approximates the match rule line by line.
