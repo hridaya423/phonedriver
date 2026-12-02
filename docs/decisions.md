@@ -6968,7 +6968,7 @@ Under load (4 busy loops on the guest, `nproc` 4, guest load 9 to 12 at the end 
 
 **Not chosen.** Sending a short run of keys and confirming it before the rest: the first run can already be in the other app. Refusing `--secret` outright during a switch: nothing on iOS says one is under way.
 
-**Proof.** @@PROOF625@@
+**Proof.** On the testbed's plain field, with Contacts launched into `type --secret` while its new-contact form held a name: 10 trials each at 0, 0.05, 0.1, 0.15, 0.2, 0.4 and 0.7 s. 28 were refused with nothing typed anywhere, 42 set the secret in the testbed (25 `verified`, 17 `NOT verified: com.apple.MobileAddressBook came to the front`). Contacts' field, read by a separate translator tool that masks nothing, was unchanged in 70 of 70. A search of the Simulator's files for all 70 secrets found none in Contacts' container (621 files), the daemon's home (3,917) or the pasteboard. Besides the testbed's own log, the only hits were three of the Simulator's system log files: Apple's `testmanagerd` writes each value it reads while the XCTest runner reads a screen. It does the same when the secret is typed as keys (6 lines either way) and never for a password field, whose value is dots. Nothing of phonedriver's controls it. The property `secret_property` now also drives a Simulator that sets fields.
 
 ## D626. Long text on a Simulator goes in runs of 16, each sent once the field shows the last (2026-12-02)
 
@@ -6976,4 +6976,4 @@ Under load (4 busy loops on the guest, `nproc` 4, guest load 9 to 12 at the end 
 
 **Choice.** More than 16 characters go in runs of at most 16, never splitting a character made of several. Before the next run, within 1.5 s, the field must have grown by what was sent while its app is still in front. When it has not, the call is refused: how many characters were sent of how many, that at most the last run reached another app, and that a field which rewrites or cuts what is typed stops here too; nothing more follows, `--submit`'s Enter included. Past a tab or a line end the field cannot be read on (the keyboard may have moved on), so only the app in front is asked for.
 
-**Proof.** @@PROOF626@@
+**Proof.** 112 characters of plain text with Contacts launched 0.2, 0.4, 0.7 and 1.5 s into the call, 100 trials: Contacts received nothing or one run of at most 16 characters, never more, and every call stopped with how many characters had been sent. Before, some or all of the text could arrive (D566). In 2 of the first 40 trials the tool that reads Contacts afterwards found no name in its field (once SpringBoard was still in front 3 s later); it did not happen again in 60 more with a screenshot armed, and is not explained.
