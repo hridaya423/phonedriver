@@ -59,6 +59,13 @@ impl Actor {
             pixels: pixels.as_ref().ok(),
             before: s.layout.as_ref(),
         });
+        // The tree was read before the picture. A permission dialog opened between them and its scrim dimmed the tab
+        // bar the tree still listed (the testbed's `map` screen, API 37 emulator).
+        if !found.is_empty() && self.device()?.tree().await?.windows != tree.windows {
+            s.layout = None;
+            let said = "\nlayout: a window opened or closed while the screen was checked, so nothing is reported: call again";
+            return Ok((said.to_string(), Vec::new()));
+        }
         let mut said = if found.is_empty() {
             "\nlayout: nothing drawn wrong found".to_string()
         } else {

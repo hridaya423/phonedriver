@@ -7183,6 +7183,8 @@ Under load (4 busy loops on the guest, `nproc` 4, guest load 9 to 12 at the end 
 
 **Secrets.** A cut or off-screen line quotes what the screen shows, and a part of a secret typed with `secret` passes a mask that looks for whole secrets, so nothing is read over an element whose text holds one: its overlap and off-edge frame are still checked.
 
+**A screen that changes under the check.** The tree is read before the picture, so findings are reported only when a tree read after it has the same windows; otherwise the reply says a window opened or closed and to call again. Seen on the testbed's `map` screen, whose permission dialog opened between the two reads: its scrim read as six faint tab buttons.
+
 **Rejected.** A second geometry pass over OCR boxes for overlap: the tree's frames are exact and the reader merges words that touch. Vertical offscreen: a screen is scrolled up and down by nature.
 
 ## D586. `matrix --layout` asks each step's snapshot for the check; `--size` is a matrix axis (2026-12-02)

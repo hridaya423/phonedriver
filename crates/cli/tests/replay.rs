@@ -2806,6 +2806,31 @@ async fn snapshot_layout_and_matrix_layout_report_two_buttons_that_cover_each_ot
     );
 }
 
+/// A permission dialog can open between the tree and the picture, and its scrim dims what the tree still lists
+/// (the testbed's `map` screen: six tab buttons read as 2.6:1).
+#[tokio::test(flavor = "multi_thread")]
+async fn snapshot_layout_reports_nothing_when_a_window_opens_while_it_is_read() {
+    let screen = r#"{"windows":[{"id":1,"type":"application","package":"com.example","bounds":[0,0,360,800]}],"nodes":[
+        {"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"},
+        {"p":0,"w":1,"cls":"android.widget.Button","text":"Pay now","b":[16,100,186,156],"f":"vVe","a":["tap"]},
+        {"p":0,"w":1,"cls":"android.widget.Button","text":"Cancel order","b":[110,130,280,186],"f":"vVe","a":["tap"]}]}"#;
+    let dialog = r#"{"windows":[{"id":2,"type":"application","package":"com.example","bounds":[20,200,340,600]}],"nodes":[
+        {"p":-1,"w":2,"cls":"android.widget.FrameLayout","b":[20,200,340,600],"f":"vVe"},
+        {"p":0,"w":2,"cls":"android.widget.Button","text":"Allow","b":[40,500,320,560],"f":"vVe","a":["tap"]}]}"#;
+    let read = |json| RawTree::from_android_json(json, Scale { density: 1.0 }).unwrap();
+    let fake =
+        Arc::new(FakeDevice::new(vec![read(screen), read(dialog)]).lacking(Capabilities::FRAMES));
+    let (home, socket) = served(fake).await;
+    let (ok, said) = run(&home, &socket, &["snapshot", "--layout", "--no-settle"]).await;
+    assert!(ok, "{said}");
+    assert!(
+        said.contains("Pay now")
+            && said.contains("layout: a window opened or closed while the screen was checked")
+            && !said.contains(": overlaps "),
+        "{said}"
+    );
+}
+
 /// A recipe is a saved run the binary carries; it replays in one call, refuses the other platform before anything is
 /// sent, and a steps file may open with `#` lines (D590).
 #[tokio::test(flavor = "multi_thread")]
