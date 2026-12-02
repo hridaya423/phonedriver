@@ -1356,8 +1356,9 @@ pub(crate) enum Verb {
     /// memory, for the actions run under `--expect perf` (Android). A reply names an action only when it was notable.
     Perf,
     /// Copy from one device to another: `beam --from sim:… --to emulator-5554` opens there the page Safari or Chrome
-    /// shows here; `clipboard` copies the clipboard's text, and `screenshot` saves this screen in the other Android
-    /// device's pictures. Android emulators and phones and iOS Simulators; not yet an iPhone or iPad.
+    /// shows here; `clipboard` copies the clipboard's text, and `screenshot` saves this screen in an Android emulator's
+    /// pictures. Android, iOS Simulators and iPhones; no screenshot goes onto an Android phone, a Simulator or an
+    /// iPhone.
     Beam {
         /// The device to copy from, by id or name.
         #[arg(long)]
