@@ -4,6 +4,7 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 ## Unreleased
 
+- **`apps install app/build.apk` installs the file in your folder** (D655): a relative path was opened in the folder the daemon happened to start in, so it failed, or installed another build of the same name. A saved run keeps the path as written. `up --config` now reports the config file by its full path.
 - **`launch --restart --net` of an app already watched starts it watched again, and a saved launch keeps `net`** (D391, iOS): the restart brought the app back unheard, and a replayed run lost `--net`.
 - **A tap that crashes a Simulator app says `crashed:`** (D393): the reply came before macOS wrote the report, showed the home screen and said nothing, so a replay or `bisect` ending on that tap passed.
 - **A screenshot whose video stream was dropped reconnects** (D389): it answered `timed out ... waiting for the first video frame` on every call until `release`.

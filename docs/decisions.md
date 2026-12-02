@@ -7120,3 +7120,13 @@ Under load (4 busy loops on the guest, `nproc` 4, guest load 9 to 12 at the end 
 **Choice.** `Device::crash_report_delay` is zero except on a Simulator, where it is 40 s, as D504 waits. When the app's process ended and no crash was named, the fuzzer looks again every 2 s up to that long, once for each link; nothing is sent meanwhile, so the report is the last input's. After one wait that ends with nothing the run waits no more.
 
 **Limits.** A later crash of a link already waited for may be reported unnamed. Past macOS's 25 reports no crash of that app is named until old reports are removed; the crash is still reported. `launch` still looks for 1 s (D356), so a report this late is named only by a later `why` or `bug` (D504).
+
+## D655. A path in a call is the caller's, resolved before it is sent (2026-12-02)
+
+**Found.** `apps install <relative path>` sent the path as written, and the daemon, which keeps the working directory of whichever command first started it, opened it there. Every other file a command names was read or written by the command line itself (`replay`, `save`, `camera show`, `location walk`, `listen -o`, `env --from` and `--save`, `why` and `bug`, `heatmap`, `compare`, `matrix`, `store-shots`, `screenshot -o`, `teach`, `ios setup --ddi`), made absolute before it was sent (`record start -o`, `bisect`, `dev`, `snapshot --source`'s folder), or names a file inside a folder that has to be absolute (`files`). `storage`, `drain`, `routes` and `perf` take no host path. `up --config` sent the path as written only to be shown by `status`.
+
+**Choice.** The command line and the MCP server send an install's `path` absolute, resolved against their own folder, and `given` with the path as written; the journal keeps `given`, so a saved run stays free of this machine's folders and a replay resolves it against the folder it runs in. `up` sends the config file's full path.
+
+**Rejected.** Sending only the absolute path: `save` would write the person's home folder into a file meant to be committed. Resolving a step's path against the steps file's folder: what replayed before did so only when the daemon happened to start there, and CI runs from the checkout's root.
+
+**Limits.** A client that speaks the daemon's protocol itself and sends a relative path is still read from the daemon's folder.
