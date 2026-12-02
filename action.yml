@@ -27,7 +27,7 @@ inputs:
     description: Values for `{{name}}` in the steps files, one `name=value` a line. `{{run}}` needs none. They are not secrets and show in the job log; a secret goes in the `env` of this step as `PHONEDRIVER_SECRET_1` and the like.
     default: ""
   screens:
-    description: A folder of screenshots kept by `phonedriver replay --screens`, with a subfolder for each run named as its steps file. Each step's screen is compared with its screenshot, and a run stops at the first whose text changed. A run with no subfolder keeps its screens in the artifact, under `screens/`, to commit.
+    description: A folder of screenshots kept by `phonedriver replay --screens`, with a subfolder for each run named as its steps file (`pay-1`, `pay-2` where two files share a name). Each step's screen is compared with its screenshot, and a run stops at the first whose text changed. A run with no subfolder keeps its screens in the artifact, under `screens/`, to commit.
     default: ""
   version:
     description: The phonedriver release to install, such as `0.1.8`, or `latest`.
@@ -39,7 +39,7 @@ inputs:
     description: The name of the artifact that keeps each run's reply, screen and video.
     default: phonedriver-${{ github.job }}
   pr-visuals:
-    description: "`true` compares `base-app` with `app` on each steps file (`phonedriver diff-builds`) and keeps one comment on the pull request with the screens that differ, side by side. Needs `permissions:` `contents: write` (the pictures go to a branch `phonedriver-pr-visuals/pr-<number>-<artifact>` of this repository) and `pull-requests: write`. On `pull_request: closed` it only deletes that pull request's picture branches."
+    description: "`true` compares `base-app` with `app` on each steps file (`phonedriver diff-builds`) and keeps one comment on the pull request with the screens that differ, side by side. Needs `permissions:` `contents: write` (the pictures go to a branch `phonedriver-pr-visuals/pr-<number>-<artifact>` of this repository) and `pull-requests: write`. A run that stops on `app` before the comparison is then said in the comment and does not fail the job. On `pull_request: closed` it only deletes that pull request's picture branches."
     default: "false"
   base-app:
     description: With `pr-visuals`, the build of the pull request's base, an `.apk` or a Simulator `.app`. `app` is the head's.
@@ -137,20 +137,29 @@ runs:
         RECORD: ${{ inputs.record }}
         SCREENS: ${{ inputs.screens }}
         VARS: ${{ inputs.vars }}
+        COMMENTED: ${{ inputs.pr-visuals == 'true' && github.event_name == 'pull_request' }}
+        PYTHONDONTWRITEBYTECODE: "1"
       run: |
         set +e -uo pipefail
         shopt -s nullglob
-        shopt -s globstar 2> /dev/null
         out="$RUNNER_TEMP/phonedriver-runs"
         mkdir -p "$out"
+        rm -f "$out/stopped.tsv"
+        level=error
+        [ "$COMMENTED" = true ] && level=warning
         if [ -n "$SCREENS" ] && [ "$RUNNER_OS" = Linux ] && ! command -v tesseract > /dev/null; then
           sudo apt-get update -qq && sudo apt-get install -y -qq tesseract-ocr > /dev/null
         fi
         echo "dir=$out" >> "$GITHUB_OUTPUT"
-        passed=0 failed=0 files=()
-        while IFS= read -r pattern; do
-          [ -n "$pattern" ] && files+=($pattern)
-        done <<< "$RUNS"
+        passed=0 failed=0 files=() names=() alone=()
+        listed="$RUNNER_TEMP/phonedriver-runs.list"
+        if ! python3 "$GITHUB_ACTION_PATH/action/run_names.py" > "$listed"; then
+          echo "::error::python3 could not list the runs"
+          exit 1
+        fi
+        while IFS= read -r -d '' f && IFS= read -r -d '' name && IFS= read -r -d '' own; do
+          files+=("$f") names+=("$name") alone+=("$own")
+        done < "$listed"
         if [ ${#files[@]} -eq 0 ]; then
           echo "::error::no steps file matches: $RUNS"
           exit 1
@@ -165,11 +174,12 @@ runs:
         while IFS= read -r v; do
           [ -n "$v" ] && vars+=(--var "$v")
         done <<< "$VARS"
-        for f in "${files[@]}"; do
-          name=$(basename "$f" .steps)
+        for i in "${!files[@]}"; do
+          f=${files[$i]} name=${names[$i]}
           args=()
           if [ -n "$SCREENS" ]; then
             kept="$SCREENS/$name"
+            [ -d "$kept" ] || [ -z "${alone[$i]}" ] || kept="$SCREENS/${alone[$i]}"
             [ -d "$kept" ] || kept="$out/screens/$name"
             args=(--screens "$kept")
           fi
@@ -191,7 +201,8 @@ runs:
               { "$adb" devices -l; tail -n 200 "${TMPDIR:-/tmp}/adb.$(id -u).log"; } > "$out/$name.adb.txt" 2>&1
               cp "$RUNNER_TEMP/emulator.log" "$out/" 2> /dev/null
             fi
-            echo "::error file=$f::$result"
+            printf '%s\t%s\n' "$f" "$result" >> "$out/stopped.tsv"
+            echo "::$level file=$f::$result"
           fi
           [ "$RECORD" = true ] && phonedriver record stop > /dev/null
           echo "| \`$f\` | ${result//|/\\|} |" >> "$GITHUB_STEP_SUMMARY"
@@ -208,6 +219,7 @@ runs:
         BASE_APP: ${{ inputs.base-app }}
         APP: ${{ inputs.app }}
         VARS: ${{ inputs.vars }}
+        STOPPED: ${{ steps.replay.outputs.dir }}/stopped.tsv
         KEY: ${{ inputs.artifact }}
         OUT: ${{ runner.temp }}/phonedriver-runs/visuals
         GITHUB_TOKEN: ${{ github.token }}
@@ -222,7 +234,7 @@ runs:
         path: ${{ steps.replay.outputs.dir }}
 
     - name: Fail when a run stopped
-      if: steps.replay.outputs.failed != '' && steps.replay.outputs.failed != '0'
+      if: steps.replay.outputs.failed != '' && steps.replay.outputs.failed != '0' && !(inputs.pr-visuals == 'true' && github.event_name == 'pull_request')
       shell: bash
       run: |
         echo "${{ steps.replay.outputs.failed }} of the runs stopped at a step; their reply, screen and logs are in the artifact"

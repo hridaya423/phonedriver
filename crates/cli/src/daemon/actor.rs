@@ -725,6 +725,7 @@ mod assert;
 mod checkpoint;
 pub mod demo;
 pub mod env;
+mod ghost;
 mod jumps;
 mod linked;
 mod look;
@@ -1272,7 +1273,9 @@ impl Actor {
                 if self.teaching.is_some() {
                     self.teach_person(&input).await;
                 }
-                return self.person(input).await.map(|()| json!({}));
+                let sent = self.person(input).await.map(|()| json!({}));
+                self.watch_read_out().await;
+                return sent;
             }
             _ => {}
         }
@@ -1289,7 +1292,7 @@ impl Actor {
         }
         let mut s = self.sessions.remove(&session).unwrap_or_default();
         let result = if let Call::Teach(p) = &call {
-            self.teach_start(&mut s, &session, p.page).await
+            self.teach_start(&mut s, &session, p).await
         } else if std::mem::take(&mut s.handed_back) && acts(&call) {
             self.after_hand_back(&mut s).await
         } else {
