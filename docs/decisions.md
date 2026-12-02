@@ -5701,3 +5701,58 @@ So the answer is a file and line, not a component name, for every element that h
 **Evidence.** `map::tests::the_drag_that_hides_the_keyboard_starts_clear_of_a_tab_bar_that_rose_above_it` failed first (the start was inside the bar), then passed with the other keyboard tests. Live on the test iPhone: `press hide-keyboard` after `type` into the Plain and Multiline fields in turn, 10 of 10 hid the keyboard (`hid the keyboard via drag`, 1.9 to 2.3 s), 0 of 10 before.
 
 **Limits.** The testbed's Text tab hides its keyboard only because it asks to (`scrollDismissesKeyboard`); an app whose content does not dismiss on a drag, with no Done bar and no hide key, still answers that the keyboard stayed, and says so. The drag starts on whatever is half way up the screen: a draggable item there would be dragged.
+
+
+## D480. `phonedriver boot` starts an emulator with a camera that reads a picture file (2026-12-02)
+
+**Found.** Probe P11b (`docs/spikes/camera-sensors.md`): of three ways to put a picture in front of an emulator's camera headlessly, only `-camera-back imagefile:<png>` works. Overwriting the file is seen the next time an app opens the camera. The default camera cannot be changed after the emulator started, and the console's `virtualscene-image` answers `OK` for a file that does not exist.
+
+**Choice.** `boot` starts every emulator with `-camera-back imagefile:<home>/camera/<serial>.png`, seeded with a white frame, and when the guest has booted writes the guest's `boot_id` beside it as `<serial>.boot`. `camera show` and `camera clear` write the file only when that marker is there and the guest's `/proc/sys/kernel/random/boot_id` is the same. An emulator started any other way (Android Studio, `emulator` by hand) or restarted since is refused with the reason and `phonedriver boot <avd name>`. The check is the guest's id, so a file left from an earlier emulator on the same port is never believed.
+
+**Evidence.** `camera::an_emulator_boot_did_not_start_or_that_restarted_since_is_refused_with_what_to_do` and four more in `tests/camera.rs`. Live on an API 37 emulator started by `phonedriver boot`: `camera show qr:...` then the testbed's `scan` screen read the text 10 of 10 from the app's own log.
+
+**Limits.** An emulator on another machine than the daemon has no marker here and is refused. A running emulator cannot be given the camera after the fact. The camera is the back one; the AVD's front camera is none.
+
+## D481. The frame is a white 1280 by 960 canvas; a picture is fitted and turned (2026-12-02)
+
+**Choice.** A QR code is drawn at the P11b geometry (a box of 360 px at x=180, y=300, a quiet zone of four modules, at least 3 px a module, so a text that needs a finer code is refused with its size). Any other PNG (a file, or a screenshot) is turned a quarter to the left, fitted whole and centered on the white canvas, so that a portrait screenshot stands upright in a portrait viewfinder (the sensor orientation of the AVD is 90). A JPEG or anything not a PNG is refused with the `sips` line that converts it.
+
+**Evidence.** `camera::tests` (the code stays inside its box, grey and see-through PNGs are read, a corner of a portrait picture lands at the canvas's bottom left).
+
+**Limits.** The turn is from the AVD's sensor orientation; I did not look at a viewfinder to confirm which way up an ordinary picture stands (the stock camera app wanted its first-run location question answered, which changes its settings). A QR code reads either way up.
+
+## D482. A scene shows one person's screen to another person's camera (2026-12-02)
+
+**Choice.** `camera show --from <device>` screenshots that device and feeds it. In a steps file the step is `{"as":"bob","method":"camera","params":{"from":"alice"}}`: `from` is a person of the scene, and a replay screenshots that person's device. `save --as` writes `from` as the person whose device the command named, and a step naming a device that is none of the scene's becomes a manual step. A name that is not in the scene is refused before anything runs.
+
+**Evidence.** `scene::tests::a_camera_step_that_shows_a_screen_names_the_person_on_it_and_one_that_cannot_is_manual`; the live run is in `progress.md`.
+
+## D483. `camera` and `location` are CLI and steps only (2026-12-02)
+
+**Choice.** The MCP tool list is at 7,404 of 7,410 characters (`crates/cli/tests/mcp.rs`), so no tool is added. An agent in a session runs the CLI or a saved scene; an agent that only has MCP has `shell "emu geo fix ..."` for a place on an emulator and nothing for the camera. A call carrying a picture or a QR text is traced as a length (`trace::sanitize`), never as the text.
+
+## D484. `PHONEDRIVER_EMULATOR_ARGS` adds flags to the emulator `boot` starts (2026-12-02)
+
+**Found.** `boot` started `emulator -avd <name> -port <port>` only, so a CI machine with no display could not use it (`-no-window`), and the win-pc emulators need `-memory` and `-sysdir`.
+
+**Choice.** The whitespace-separated words of `PHONEDRIVER_EMULATOR_ARGS` in the daemon's environment are put after the ones `boot` sets. Nothing else is configurable.
+
+## D485. `location` puts a device somewhere and walks it along a route (2026-12-02)
+
+**Choice.** `location 37.7749,-122.4194` sets a place; `location walk route.gpx|"lat,lon;lat,lon" [--speed m/s]` tells the device a place each second along the route at the speed (default 5 m/s), and every place of the route at the second the walker reaches it, so the route's places arrive in order; `location clear` lets the device find its own place. One reply shape on every platform: `ok location 10.01000,20.01000 · undo with `location clear``, and for a walk `walked 5 places, 393 m in 7 s at 50 m/s · now at ...`. A walk is at most 600 s (the refusal gives the speed that fits). The command ends when the walk does. Latitude is first; a pair that is off the map is refused and says so. A GPX file's track points, else route points, else waypoints, are read by the CLI, so the daemon never opens a file.
+
+**Evidence.** `sensor::tests` (core), `tests/location.rs` (the fake device is told each place in order, refusals tell nothing to the device).
+
+## D486. An Android device takes a place through test location providers, and says so only after reading it back (2026-12-02)
+
+**Found.** On the API 37 emulator, `cmd location providers add-test-provider gps` answers 0 and prints nothing whether or not it took, and the device kept its own place until `appops set com.android.shell android:mock_location allow` was run; a first version of this verb said `ok` and the app saw nothing (0 of 10). A real failure prints a Java exception, also with exit code 0. The P11/physical-android probe found the same grant needed on a phone, with `--uid 2000` too.
+
+**Choice.** The first place after a `clear` grants the mock-location permission to the shell package and its uid, adds and enables test providers `gps`, `network` and `fused`, sends the place, and reads it back from `dumpsys location` (`Location[gps lat,lon ... mock]`); a device that does not show it is refused with the reason. Later places of a walk send only the place, one shell call. `clear` removes the three providers and puts the permission back to `default` when it was `allow`.
+
+**Evidence.** Live on the API 37 emulator, the testbed's `map` screen: 10 places 10 of 10 in the app's own log; a 5 place walk of 393 m at 50 m/s showed all 5 places in order (12 fixes); `clear` left 0 test providers and the permission `default`; the location permission the test granted to the testbed was revoked.
+
+**Limits.** After `clear` the device keeps the last place as its last known one until it gets a new fix (the testbed's screen kept it). A physical phone: this route was probed by hand on the Honor X8 and is not run through phonedriver yet.
+
+## D487. The Simulator takes a place through `simctl location`; an iPhone does not (2026-12-02)
+
+**Choice.** On a Simulator `location` runs `simctl location <udid> set lat,lon` (a walk sets each place in turn, as on Android) and `clear` runs `simctl location <udid> clear`. An iPhone or iPad refuses: its place is set through Xcode's own tools, which phonedriver does not drive.

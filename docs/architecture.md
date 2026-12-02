@@ -505,6 +505,8 @@ phonedriver boot [name]                      start an iOS simulator or an Androi
 phonedriver fork [device] [-n N] [--stop]    copy a Simulator into N devices of their own; `fork list`, `fork rm <id>...|--all` (D159)
 phonedriver checkpoint <name> [--app A]      save one app's data (the app in front by default); `checkpoint list`, `checkpoint rm <name>` (D160)
 phonedriver rewind <name>                    put the saved data back, start the app on its first screen and print it (D160)
+phonedriver camera show <png|qr:TEXT|--from device> | clear   what an emulator's camera shows (D480 to D483)
+phonedriver location <lat,lon> | walk <gpx|places> [--speed m/s] | clear   where a device is (D485 to D487)
 phonedriver snapshot [--diff] [--interactive] [--within @eN] [--pixels] [--max-lines N]
 phonedriver screenshot [-o file] [--marks] [--within <target>] [--unlabeled] [--unexplained]
 phonedriver find <text> [--role R]           refs matching text
