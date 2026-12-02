@@ -7562,3 +7562,32 @@ Emulator notes: emulator-5558 left adb during a fuzz sitting (the saved log hold
 - **Whole run on the Mac mini** (`-p phonedriver -p phonedriver-ios`, under `mini-build.lock`): 364, 1301, 304, 6 passed, 0 failed; clippy `-D warnings` on the workspace clean. The mini target and the lock were removed after.
 - No sensor was recounted live. `C:\pd-v2\sensors\target` deleted after.
 
+
+## 2026-12-02: the incremental Android tree (#5, D635 to D638, branch v5/tree)
+
+**Changed.** The agent keeps each lane's last walk (`TreeCache`), a sixteenth-size mirror display that only counts composed frames (`Sentinel`), a patch planner (`TreeDelta`) and subscribes to every accessibility event; settle still hears only the two window events. The host rebuilds `same` and patches in `crates/android/src/treecache.rs`. The testbed has `tree`, `treecompose`, `treeweb` and `treesecure` screens. Probe results: `docs/spikes/incremental-tree.md`.
+
+**Tests.** `android-agent/test.sh`: red first (`file not found: src/dev/phonedriver/agent/TreeDelta.java`), then `ok: 3788 patches rebuilt`. `cargo test -p phonedriver-android --lib treecache` on win-pc: `5 passed`. The Rust tests were written with the module, so no red run of them was seen.
+
+**Audit** (`PHONEDRIVER_TREE_AUDIT=1`, testbed screens, planted changes, the two saved runs, Settings on the suite): API 26 `same 236 patch 40 whole 9 raced 0 MISMATCH 0`; API 33 `225 / 41 / 7, 0, 0`, the replays again `36` and `35` matches, 0, and the hidden lane `153 / 17 / 2, 0, 0`; API 37 `82 / 10 / 2, 0, 0` on a first script and the rows below.
+
+**Read time**, host side (`AndroidDevice::tree`, 200 reads 20 ms apart, base `a2364441` and new in turn, guest load under 5):
+
+| Screen | base p50 / p95 ms | new p50 / p95 ms |
+|---|---|---|
+| API 37 testbed, 44 nodes | 13.6 / 17.3, 14.3 / 17.4 | 4.0 / 13.9, 4.4 / 16.3 |
+| API 37 Settings, 155 nodes | 51.7 / 64.0, 51.9 / 76.6 | 4.2 / 53.0, 4.4 / 8.0 |
+| API 26 testbed, 46 nodes | 11.2 / 13.3, 13.3 / 16.0 | 1.6 / 2.2, 1.8 / 2.4 |
+| API 26 Settings, 59 nodes | 13.6 / 16.7, 13.0 / 16.1 | 1.9 / 4.6, 1.8 / 2.7 |
+| API 33 testbed, 46 nodes | 11.5 / 14.5, 11.1 / 14.8 | 2.2 / 3.1, 2.2 / 11.5 |
+| API 33 Settings, 142 nodes | 26.6 / 33.6, 25.7 / 36.8 | 2.3 / 3.1, 2.2 / 34.4 |
+
+Device side (the cache called inside the agent, 300 reads): API 37 `same p50 0.03 p95 0.04`, API 26 `0.05 to 0.06 / 0.07 to 0.08`, API 33 `0.03 / 0.05 to 0.06` ms. A new p95 near a walk is a block in which more than 1 read in 20 walked: the sample, or the 300 ms of walks after a redraw.
+
+**Planted.** On API 26, 33 and 37 the muted container, Compose, WebView, secure-window and slide changes read right on the next `snapshot`, against the testbed's own log line. The change nothing draws or announces: `read 31 after the change: Ghost 1 distrusted ["dev.phonedriver.testbed"]`, then every read walked (API 37 2 of 2 valid rounds, API 26 3 of 3, API 33 2 of 3, the third showing it at read 16 after an unrelated redraw).
+
+**No regression** (API 37, 20 taps and 20 snapshots a block, old and new in turn): tap p50 3874/3888 ms base, 3705/3819 new; snapshot p50 194/173 base, 190/207 new; the testbed logged 20 of 20 in all four.
+
+**Seen on base too, not from this work.** On the shared API 37 emulator a tap on the testbed that changes no text takes 3.5 to 4 s. On API 26, `scroll down` on the `form` screen after typing on `text` fails `the system rejected an input event` (2 of 2 on base and on this branch).
+
+**Not proven.** Physical phones; Flutter and games; the mirror's cost in SurfaceFlinger and battery; `replay taps` failed once at step 1 on a minutes-old API 33 guest and passed 2 of 2 after.

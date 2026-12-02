@@ -27,5 +27,6 @@ mod settings;
 mod shelves;
 mod storage;
 mod touches;
+mod treecache;
 pub mod wireless;
 mod zones;

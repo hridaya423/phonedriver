@@ -6911,3 +6911,29 @@ Under load (4 busy loops on the guest, `nproc` 4, guest load 9 to 12 at the end 
 **Observed** on an iPhone 17 Simulator over MCP with elicitation, `batch` and `tap` with `then`, `[Save card, Pay now, Save card]`, each 2 of 2. The payment was held and sent exactly as answered. But after `Allow` the reply numbered the steps from the held one (`ok 2 steps`, and with another app in front `step 1 of 2 failed`) and did not list the first tap, so an agent would take nothing as done and run the whole batch again. After a decline, a dismissal or a client that cannot ask, the reply said `nothing was tapped` though the step before the held one had been.
 
 **Choice.** The reply after an answer lists the steps that ran before the question and numbers all of them as the call gave them. An answer that does not allow the held step says `the step it held was not run`, then `Already done before it, so leave it out of another call:` and those steps (a held `set` lists the fields it had set, a saved run names its steps). `nothing was tapped` is said only when nothing was.
+
+## D635. A tree read answers `same` only when nothing was heard, drawn or done since its walk (Android, 2026-12-02)
+
+**Measured first** on an API 37 emulator with a throwaway probe (`docs/spikes/incremental-tree.md`). A Compose text change, a WebView DOM change and a text set inside a view group that swallows its accessibility events all changed the tree and sent `UiAutomation` no event. Events alone would have answered `same` for each. `getWindowContentFrameStats` costs 1.1 to 1.5 ms a window there and leaves the newest frame's present time undefined, so it cannot carry an under-1 ms read.
+
+**Choice.** The agent keeps each lane's last walk, and three things dirty it: any accessibility event on the lane's display (every type is now subscribed; content events of the bars left out of the tree are ignored; settle still hears only window-state and windows-changed), a frame composed on a mirror of the display at a sixteenth of its size that nobody reads the pixels of (`Sentinel`), and any op that acts. A walk is trusted for `same` only if it began 300 ms after the last of those, the screen is on, the mirror is open, no WebView is on it (its tree is built behind its drawing), no Compose view on it is childless, and no app on it has been caught changing unannounced.
+
+**Not chosen.** Re-walking only the subtree an event names, which the plan's wording allows: apps that send nothing have no subtree to name, and a view that grows moves its neighbours without naming them. Frame stats, for their cost and their gap.
+
+**Limits.** A change is seen as soon as its event or frame arrives: a read inside the 80 to 100 ms an emulator takes from an app changing a view to composing it, for a change with no event, can still answer `same`. A change that draws nothing and says nothing is only found by D637. Each lane keeps one more virtual display open while a host reads it.
+
+## D636. A changed screen is walked whole and sent as a patch of the last walk (Android, 2026-12-02)
+
+**Choice.** The `tree` request names the generation the host holds (`have`). After a walk the agent answers `same` if it equals that walk, else a patch (runs of the old nodes and the new ones, plus every parent index) when that is shorter than the nodes, else the whole tree. The host (`crates/android/src/treecache.rs`) rebuilds the wire tree and parses it with the same code as a whole reply, so refs come from the same input. A reply that does not fit what is held is an error and the next read asks for the whole tree.
+
+**Proof.** The patch planner (`TreeDelta`, plain Java, `android-agent/test.sh`) rebuilds 3,788 random edits on a desktop JVM, and the host applies 24 of its patches in `treecache::tests`. Live, `PHONEDRIVER_TREE_AUDIT=1` sends a whole walk beside every reply (D638).
+
+## D637. A change nobody hears or sees is sampled, and its app is walked from then on (Android, 2026-12-02)
+
+**Choice.** The 32nd read in a row that would answer `same`, or the first more than 10 s after its walk, walks and compares. A difference with no event, frame or act since the cached walk, still none 250 ms later, marks the packages of the changed windows. While one of them is on screen every read walks, for as long as the agent runs. The reply that found it carries the walked tree and `distrusted`, and the daemon's log names the packages once. It is not put in a command's reply: the reply is already right and an agent has nothing to do with it.
+
+**Limits.** Until the sample, such a change reads as unchanged: at most 31 reads, or 10 s. A WebView is never trusted, so it does not wait for the sample.
+
+## D638. `PHONEDRIVER_TREE_AUDIT` counts replies that differ from a whole walk (Android, 2026-12-02)
+
+**Choice.** With the variable set where the daemon starts, every `tree` request asks for `audit`; the daemon's log gets one line a read, `tree audit same|patch|whole match|raced|MISMATCH (n nodes)`. `raced` is a difference while something was heard or drawn during the audit walk itself. It writes no tree text. It exists to count the gate and to check a device that behaves oddly; it doubles the work of a read.
