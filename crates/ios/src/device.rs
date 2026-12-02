@@ -28,6 +28,7 @@ use idevice::provider::IdeviceProvider;
 use idevice::services::installation_proxy::InstallationProxyClient;
 
 use crate::map;
+use crate::meters::{self, Used};
 use crate::runner::Runner;
 use crate::simio::{Frames, Seen, SimIo};
 use crate::simtree;
@@ -838,6 +839,28 @@ impl IosDevice {
                 self.udid
             ),
         })
+    }
+
+    /// What the app's processes hold and have used (decisions D719 to D722): out of this Mac's process list for a
+    /// Simulator, out of the instruments service of an iPhone or iPad otherwise.
+    async fn used(&self, op: Op, app: &AppId) -> Result<Option<Used>> {
+        let tunnel = match &self.host {
+            Host::Simulator => {
+                let bundle = simctl(&["get_app_container", &self.udid, &app.0, "app"]).await?;
+                return meters::on_this_mac(&bundle).await;
+            }
+            Host::Cable(provider) => Tunnel::over(provider.as_ref())
+                .await
+                .map_err(|e| crate::transport::classify(&self.info.id, &e))?,
+            Host::Tunnel(tunnel) => tunnel.clone(),
+            Host::Network => {
+                return Err(Error::Unsupported {
+                    op,
+                    reason: "an iPhone or iPad's instruments are not read over Wi-Fi from a Mac; plug it in",
+                });
+            }
+        };
+        meters::on_device(tunnel, &self.udid, &app.0).await
     }
 
     fn simulator_only(&self) -> Result<()> {
@@ -2346,23 +2369,29 @@ impl Device for IosDevice {
     }
 
     async fn memory_kb(&self, app: &AppId) -> Result<Option<u64>> {
-        if !matches!(self.host, Host::Simulator) {
-            return Err(Error::Unsupported {
-                op: Op::Perf,
-                reason: "an iPhone or iPad's memory cannot be read from here; the iOS Simulator's and Android devices' can",
-            });
-        }
-        let bundle = simctl(&["get_app_container", &self.udid, &app.0, "app"]).await?;
-        let ps = tokio::process::Command::new("ps")
-            .args(["-axo", "rss=,command="])
-            .output()
-            .await
-            .map_err(|e| Error::Transport {
-                detail: format!("cannot run ps: {e}"),
-            })?;
-        Ok(map::rss_under(
-            &String::from_utf8_lossy(&ps.stdout),
-            &bundle,
+        Ok(self.used(Op::Perf, app).await?.map(|u| u.memory_kb))
+    }
+
+    async fn perf(&self, app: &AppId, _reset: bool) -> Result<phonedriver_core::perf::Reading> {
+        let simulator = matches!(self.host, Host::Simulator);
+        let why = if simulator {
+            meters::NO_FRAMES_SIMULATOR
+        } else {
+            meters::NO_FRAMES_DEVICE
+        };
+        Ok(meters::perf_reading(
+            self.used(Op::Perf, app).await?,
+            why,
+            simulator,
+        ))
+    }
+
+    async fn drain(&self, app: &AppId) -> Result<phonedriver_core::drain::Reading> {
+        let used = self.used(Op::Drain, app).await?;
+        Ok(meters::drain_reading(
+            used,
+            meters::up_ms(),
+            matches!(self.host, Host::Simulator),
         ))
     }
 

@@ -16,6 +16,8 @@ BOOL PUBannerAt(CGPoint point);
 
 @class XCSynthesizedEventRecord;
 
+BOOL PUSpinUntil(BOOL (^done)(void), NSTimeInterval timeout);
+
 BOOL PUSynthesize(XCSynthesizedEventRecord *record, NSTimeInterval timeout, NSError **error);
 
 NS_ASSUME_NONNULL_END
