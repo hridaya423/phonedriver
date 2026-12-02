@@ -2362,6 +2362,170 @@ async fn a_replayed_tap_is_not_repeated_while_the_simulator_stays_slow() {
     assert!(said.contains("stopped answering"), "{said}");
 }
 
+/// Ctrl-C, a closed terminal or a kill of `replay` ends its connection with the run's environment still pinned and
+/// the same daemon alive, which the next daemon's recovery never sees: the daemon puts the pin back itself when the
+/// connection that made it goes (D533). A pin a person made with `env set` stays.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_replay_that_is_killed_mid_run_leaves_nothing_pinned_and_a_persons_pin_stays() {
+    let fake = Arc::new(FakeDevice::new(vec![tree(&["One"])]).lacking(Capabilities::FRAMES));
+    fake.with_env(&[("locale", Some("en-US")), ("theme", Some("light"))]);
+    let (home, socket) = served(fake.clone()).await;
+    let steps = home.path().join("slow.steps");
+    std::fs::write(
+        &steps,
+        r#"{"method":"wait","params":{"condition":{"appears":{"role":null,"text":"Never"}},"timeout_ms":30000},"summary":"w"}
+"#,
+    )
+    .unwrap();
+    std::fs::write(home.path().join("slow.env"), "locale=de-DE\n").unwrap();
+    let locale = |fake: &FakeDevice| fake.env_values().unwrap()["locale"].clone();
+    let mut replay = std::process::Command::new(assert_cmd::cargo::cargo_bin("phonedriver"))
+        .env("PHONEDRIVER_HOME", home.path())
+        .env("PHONEDRIVER_SOCKET", &socket)
+        .env_remove("PHONEDRIVER_SESSION")
+        .env_remove("PHONEDRIVER_DEVICE")
+        .args(["replay", steps.to_str().unwrap()])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let began = std::time::Instant::now();
+    while locale(&fake).as_deref() != Some("de-DE") {
+        assert!(began.elapsed().as_secs() < 20, "the run never pinned");
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    replay.kill().unwrap();
+    replay.wait().unwrap();
+    let killed = std::time::Instant::now();
+    while locale(&fake).as_deref() != Some("en-US") {
+        assert!(
+            killed.elapsed().as_secs() < 40,
+            "the pin the killed replay made is still there"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    let (ok, said) = run(&home, &socket, &["env", "set", "theme=dark"]).await;
+    assert!(ok, "{said}");
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    assert_eq!(
+        fake.env_values().unwrap()["theme"].as_deref(),
+        Some("dark"),
+        "a person's pin outlives the command that made it"
+    );
+}
+
+/// `matrix` and `store-shots` are what a CI job runs: a run that failed makes them exit 1 with the report as the
+/// answer, and what cannot run at all is refused before any run (D534).
+#[tokio::test(flavor = "multi_thread")]
+async fn matrix_and_store_shots_fail_when_a_run_fails_and_refuse_what_cannot_run() {
+    let mut wrong = Vec::new();
+    let fake = Arc::new(FakeDevice::new(vec![tree(&["One"])]).lacking(Capabilities::FRAMES));
+    fake.with_env(&[("locale", Some("en-US")), ("theme", Some("light"))]);
+    fake.with_demo(&[("global/sysui_demo_allowed", Some("0"))]);
+    let (home, socket) = served(fake.clone()).await;
+    let step = |text: &str| {
+        format!(
+            r#"{{"method":"wait","params":{{"condition":{{"appears":{{"role":null,"text":"{text}"}}}},"timeout_ms":300}},"summary":"w"}}"#
+        )
+    };
+    let shot = r#"{"method":"shot","params":{"name":"home"}}"#;
+    for (name, lines) in [
+        ("good", vec![step("One")]),
+        ("bad", vec![step("Never"), shot.to_string()]),
+    ] {
+        std::fs::write(
+            home.path().join(format!("{name}.steps")),
+            lines.join("\n") + "\n",
+        )
+        .unwrap();
+    }
+    let path = |n: &str| home.path().join(n).to_str().unwrap().to_string();
+    let (good, bad, out) = (path("good.steps"), path("bad.steps"), path("out"));
+    let cases: [(&[&str], bool, &str, &str); 7] = [
+        (
+            &["matrix", &good, "--theme", "light,dark", "--out", &out],
+            true,
+            "2 passed, 0 failed",
+            "error",
+        ),
+        (
+            &["matrix", &bad, "--theme", "light,dark", "--out", &out],
+            false,
+            "0 passed, 2 failed",
+            "error: matrix",
+        ),
+        (
+            &[
+                "matrix",
+                &path("absent.steps"),
+                "--theme",
+                "dark",
+                "--out",
+                &out,
+            ],
+            false,
+            "cannot read",
+            "passed",
+        ),
+        (
+            &["matrix", &good, "--out", &out],
+            false,
+            "at least one list",
+            "passed",
+        ),
+        (
+            &["store-shots", &bad, "--sizes", "iphone-6.3", "--out", &out],
+            false,
+            "0 pictures",
+            "error: store-shots",
+        ),
+        (
+            &["store-shots", &good, "--sizes", "iphone-6.3", "--out", &out],
+            false,
+            "no `shot` step",
+            "pictures",
+        ),
+        (
+            &[
+                "store-shots",
+                &bad,
+                "--sizes",
+                "iphone-6.3",
+                "--locales",
+                "en-US,no!",
+                "--out",
+                &out,
+            ],
+            false,
+            "locale=no!",
+            "pictures",
+        ),
+    ];
+    for (args, passes, says, never) in cases {
+        let (ok, said) = run(&home, &socket, args).await;
+        if ok != passes || !said.contains(says) || said.contains(never) {
+            wrong.push(format!("{args:?}: success {ok}: {said}"));
+        }
+    }
+    let phone = Arc::new(
+        FakeDevice::new(vec![tree(&["One"])])
+            .lacking(Capabilities::FRAMES)
+            .with_id("android:R58M"),
+    );
+    let (home, socket) = served(phone).await;
+    let (ok, said) = run(
+        &home,
+        &socket,
+        &["matrix", &good, "--theme", "dark", "--out", &path("out2")],
+    )
+    .await;
+    if ok || !said.contains("could not be pinned") || said.contains("nothing pinned") {
+        wrong.push(format!("a phone: success {ok}: {said}"));
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 /// Rows 40 to 52 of a list, 50 points each from y 100, Android-shaped: `id` gives a row its resource id, and `last`
 /// labels one more row at the bottom (y 750).
 fn list_rows(id: impl Fn(u32) -> Option<String>, last: Option<&str>) -> RawTree {

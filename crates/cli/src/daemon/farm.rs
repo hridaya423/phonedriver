@@ -165,12 +165,15 @@ impl Farm {
     }
 }
 
-fn dropped(host: &str, why: &str) -> RpcError {
+fn dropped(host: &str, why: &str, method: &str) -> RpcError {
+    let acted = if crate::client::ONLY_READS.contains(&method) {
+        ""
+    } else {
+        "; the action may or may not have happened on the device"
+    };
     RpcError::new(
         HOST_DOWN,
-        format!(
-            "host {host} dropped during this call: {why}; the action may or may not have happened on the device"
-        ),
+        format!("host {host} dropped during this call: {why}{acted}"),
         json!({"code_name": "host_dropped",
                "hint": format!("phonedriver reconnects to {host} by itself: run the call again once `phonedriver status` shows it up; if it stays down, the line above says what ssh reported")}),
     )
@@ -202,14 +205,15 @@ async fn await_reply(
     host: &str,
     events: &mut Events,
     id: &Value,
+    method: &str,
     mut note: impl FnMut(Value),
 ) -> Result<Value, RpcError> {
     loop {
         let Some((_, incoming)) = events.recv().await else {
-            return Err(dropped(host, "the link closed"));
+            return Err(dropped(host, "the link closed", method));
         };
         match incoming {
-            Incoming::Closed(why) => return Err(dropped(host, &why)),
+            Incoming::Closed(why) => return Err(dropped(host, &why, method)),
             Incoming::Data(..) | Incoming::Stored(_) => {}
             Incoming::Line(line) => {
                 let Ok(v) = serde_json::from_str::<Value>(&line) else {
@@ -271,7 +275,7 @@ async fn service(
         *slot = None;
         return Err(unreachable(host, m));
     }
-    let answer = await_reply(host, &mut svc.events, &id, |_| {}).await;
+    let answer = await_reply(host, &mut svc.events, &id, method, |_| {}).await;
     if answer.as_ref().is_err_and(|e| e.code == HOST_DOWN) {
         *slot = None;
     }
@@ -372,33 +376,8 @@ pub enum Target {
     Host { host: String, params: Value },
 }
 
-const DEVICE_METHODS: &[&str] = &[
-    "release",
-    "snapshot",
-    "screenshot",
-    "act",
-    "wait",
-    "check",
-    "batch",
-    "find",
-    "where",
-    "apps",
-    "app",
-    "clipboard",
-    "health",
-    "shell",
-    "setting",
-    "logs",
-    "network",
-    "notifications",
-    "page",
-    "record",
-    "journal",
-    "build",
-    "files",
-    "checkpoint",
-    "teach",
-    "demo",
+/// The methods beside the actor's (`ACTOR_METHODS`) that name a device and go to the host that has it.
+const ALSO_ROUTED: &[&str] = &[
     "video",
     "why",
     "device",
@@ -410,8 +389,9 @@ const DEVICE_METHODS: &[&str] = &[
     "approval_ask",
 ];
 
-fn takes_a_device(method: &str) -> bool {
-    DEVICE_METHODS.contains(&method)
+/// Whether a call of `method` for a host's device is sent to that host.
+pub fn routed_to_a_host(method: &str) -> bool {
+    super::ACTOR_METHODS.contains(&method) || ALSO_ROUTED.contains(&method)
 }
 
 fn with_device(params: &Value, device: &str) -> Value {
@@ -435,7 +415,7 @@ impl Daemon {
 
     /// Where a call goes: this daemon, or the host that has its device (decision D407).
     pub(super) async fn target(&self, method: &str, params: &Value) -> Result<Target, RpcError> {
-        if !self.farm.is_up() || !takes_a_device(method) {
+        if !self.farm.is_up() || !routed_to_a_host(method) {
             return Ok(Target::Local);
         }
         let requested = params["device"].as_str();
@@ -623,7 +603,7 @@ impl Daemon {
         let Legs { rx, notes, .. } = legs;
         let mut left = false;
         let answer = tokio::select! {
-            answer = await_reply(host, rx, id, |v| {
+            answer = await_reply(host, rx, id, method, |v| {
                 if v["method"] == "progress" {
                     if let (Some(sink), Some(message)) = (&sink, v["params"]["message"].as_str()) {
                         let _ = sink.send(message.to_string());

@@ -1035,6 +1035,7 @@ impl Error {
             }
             Error::Transport { .. } => "Run `phonedriver doctor` to check the connection.".into(),
             Error::Refused { detail } if detail.starts_with("an incoming call") && detail.contains(TOOK_THE_SCREEN) => "The person answers or declines the call on the phone; then run the same command again.".into(),
+            Error::Refused { detail } if detail.starts_with(crate::device::AIM_CHANGED) => "`snapshot` shows what is over the app; once it is gone, run the same command again.".into(),
             Error::Refused { detail } if detail.contains(TOOK_THE_SCREEN) => "`snapshot` shows what is in front; once the app you meant is there again, run the same command again.".into(),
             Error::Refused { detail } if detail.starts_with("the screen turned off") || detail.starts_with("the screen locked") => "Wake the screen (a PIN lock needs the person), then run the same command again.".into(),
             Error::Refused { detail } if detail.contains(ALREADY_SET) => "Check what the message names before you run the command again: the writes it lists as already set were made, the rest were not.".into(),

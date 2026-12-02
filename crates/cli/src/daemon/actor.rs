@@ -2145,7 +2145,7 @@ async fn press(device: &dyn Device, key: &str) -> Result<Option<&'static str>, E
 struct Consent {
     approval: Option<Approval>,
     ask: Vec<Category>,
-    approved: Option<Approved>,
+    approved: Option<Box<Approved>>,
 }
 
 fn stale(r: Ref, s: &Session) -> Error {

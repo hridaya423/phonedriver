@@ -1197,11 +1197,113 @@ pub enum IosCommand {
     },
 }
 
+/// Why a command cannot run on a device of a farm host, or `None` when it goes to the host with its calls or names
+/// no device. Every command is here, with no wildcard, so a new one is classed before it builds (D557).
+fn stays_here(verb: &Verb) -> Option<&'static str> {
+    match verb {
+        Verb::Doctor { .. } => Some("`doctor` checks the machine it runs on"),
+        Verb::Init { .. } | Verb::Start { .. } => Some("it sets up the machine it runs on"),
+        #[cfg(feature = "android")]
+        Verb::Pair | Verb::Untether => Some("it reaches the phone through this machine's adb"),
+        Verb::Ios { .. } => Some("`ios` prepares an iPhone through this machine's Xcode and cable"),
+        Verb::Boot { .. } | Verb::Fork { .. } => {
+            Some("virtual devices are started and copied on the machine that holds them")
+        }
+        Verb::Devices
+        | Verb::Daemon { .. }
+        | Verb::Up { .. }
+        | Verb::Down
+        | Verb::Status
+        | Verb::Compare { .. }
+        | Verb::Live { .. }
+        | Verb::Skill
+        | Verb::Version => None,
+        Verb::Checkpoint { .. }
+        | Verb::Rewind { .. }
+        | Verb::Snapshot { .. }
+        | Verb::Screenshot { .. }
+        | Verb::Tap { .. }
+        | Verb::Gesture { .. }
+        | Verb::Drag { .. }
+        | Verb::Pinch { .. }
+        | Verb::Launch { .. }
+        | Verb::Open { .. }
+        | Verb::Apps { .. }
+        | Verb::Swipe { .. }
+        | Verb::Scroll { .. }
+        | Verb::Where { .. }
+        | Verb::Find { .. }
+        | Verb::Type { .. }
+        | Verb::Set { .. }
+        | Verb::Clear { .. }
+        | Verb::Shell { .. }
+        | Verb::Save { .. }
+        | Verb::Replay { .. }
+        | Verb::Dev { .. }
+        | Verb::Teach { .. }
+        | Verb::Record { .. }
+        | Verb::Demo { .. }
+        | Verb::Env { .. }
+        | Verb::Matrix { .. }
+        | Verb::I18n { .. }
+        | Verb::StoreShots { .. }
+        | Verb::Shot { .. }
+        | Verb::Logs { .. }
+        | Verb::Network { .. }
+        | Verb::Camera { .. }
+        | Verb::Location { .. }
+        | Verb::Listen { .. }
+        | Verb::Posture { .. }
+        | Verb::Notifications { .. }
+        | Verb::Page { .. }
+        | Verb::Setting { .. }
+        | Verb::Files { .. }
+        | Verb::Clipboard { .. }
+        | Verb::Press { .. }
+        | Verb::Back
+        | Verb::Home
+        | Verb::Wait { .. }
+        | Verb::Check { .. }
+        | Verb::Batch { .. }
+        | Verb::Expect { .. }
+        | Verb::Release
+        | Verb::Resume
+        | Verb::Why { .. }
+        | Verb::Mcp
+        | Verb::Expose { .. } => None,
+    }
+}
+
+/// `host/device` split into the two, for a name of that shape.
+fn of_a_host(device: &str) -> Option<(&str, &str)> {
+    let (host, rest) = device.split_once('/')?;
+    let named = !host.is_empty()
+        && host
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
+    (named && !rest.is_empty()).then_some((host, rest))
+}
+
 pub fn run(cli: Cli) -> ExitCode {
     let Some(verb) = cli.command else {
         eprintln!("{}", usage());
         return ExitCode::from(2);
     };
+    let positional = match &verb {
+        Verb::Boot { name } => name.as_deref(),
+        Verb::Fork { args, .. } => args.first().map(String::as_str),
+        _ => None,
+    };
+    if let Some(why) = stays_here(&verb)
+        && let Some((host, rest)) = positional
+            .and_then(of_a_host)
+            .or_else(|| cli.device.as_deref().and_then(of_a_host))
+    {
+        eprintln!(
+            "error: {why}, so it does not reach a device of the host `{host}`: run it on `{host}` itself, with `{rest}`"
+        );
+        return ExitCode::from(2);
+    }
     match verb {
         Verb::Version => {
             println!("phonedriver {VERSION}");
@@ -1374,6 +1476,10 @@ pub fn run(cli: Cli) -> ExitCode {
                 Ok(out) => {
                     println!("{out}");
                     ExitCode::SUCCESS
+                }
+                Err(crate::client::Failure::Report(out)) => {
+                    println!("{out}");
+                    ExitCode::from(1)
                 }
                 Err(f) => {
                     eprintln!("error: {}", f.message());
@@ -2710,6 +2816,8 @@ fn read_picture(path: &std::path::Path) -> Result<Vec<u8>, String> {
     std::fs::read(path).map_err(|e| format!("cannot read {}: {e}", path.display()))
 }
 
+const NOTHING_PINNED: &str = "nothing pinned; nothing to put back";
+
 /// `internet` is `internet.steps` when no file has the bare name.
 /// Pins the pairs of a run's `.env` file for the length of the run (decision D466). The reply is the line the replay
 /// starts with.
@@ -2730,12 +2838,12 @@ pub(crate) async fn pin_for_a_run(
     let r = match r {
         Ok(r) => r,
         Err(f) => {
-            let back = put_back_after_a_run(client, with).await;
-            let after = match back {
-                Ok(line) | Err(line) => line,
+            let after = match put_back_after_a_run(client, with).await {
+                Ok(line) if line.ends_with(NOTHING_PINNED) => String::new(),
+                Ok(line) | Err(line) => format!("\n{line}"),
             };
             return Err(Failure::Local(format!(
-                "no step ran: {} could not be pinned: {}\n{after}",
+                "no step ran: {} could not be pinned: {}{after}",
                 file.display(),
                 f.message()
             )));
@@ -2832,6 +2940,7 @@ fn with_env_lines(
         }
         Ok(out) => Ok(format!("{pin}\n{out}\n{after}")),
         Err(Failure::Local(m)) => Err(Failure::Local(format!("{m}\n{after}"))),
+        Err(report @ Failure::Report(_)) => Err(report),
         Err(Failure::Rpc(mut e)) => {
             e.message = format!("{}\n{after}", e.message);
             Err(Failure::Rpc(e))
@@ -2919,6 +3028,7 @@ fn with_chaos_line(
         }
         Ok(out) => Ok(format!("{out}\n{line}")),
         Err(Failure::Local(m)) => Err(Failure::Local(format!("{m}\n{line}"))),
+        Err(report @ Failure::Report(_)) => Err(report),
         Err(Failure::Rpc(mut e)) => {
             e.message = format!("{}\n{line}", e.message);
             Err(Failure::Rpc(e))
@@ -5227,8 +5337,9 @@ impl Replay {
             Failure::Rpc(e) => e,
             Failure::Local(m) => match refused(&m) {
                 Failure::Rpc(e) => e,
-                Failure::Local(_) => return Failure::Local(m),
+                _ => return Failure::Local(m),
             },
+            report @ Failure::Report(_) => return report,
         };
         let landmark = paths::arrival(&self.steps[n - 1]);
         let device = self.steps[n - 1][crate::scene::WHO].as_str().map(|who| {
@@ -5581,7 +5692,7 @@ pub(crate) fn show_requests(result: &Value, failed: bool) -> String {
             "no requests were seen"
         };
         return format!(
-            "{what} in this session; requests are seen from a page in Chrome or in a debug build's web view (Android)"
+            "{what} in this session; requests are seen from a page in Chrome or in a debug build's web view (Android), and from an app launched with `launch <app> --net` (iOS Simulator, an iPhone on the cable)"
         );
     }
     let mut out = Vec::new();
@@ -6376,6 +6487,15 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn logs_net_with_nothing_seen_says_where_requests_are_seen_from_on_every_platform() {
+        for failed in [false, true] {
+            let said = show_requests(&serde_json::json!({"requests": []}), failed);
+            assert!(said.contains("`launch <app> --net`"), "{said}");
+            assert!(said.contains("iOS Simulator"), "{said}");
+        }
+    }
 
     fn unchanged(summary: &str) -> Value {
         json!({"ok": true, "summary": summary, "settled": true, "settle_ms": 300, "changed": false,

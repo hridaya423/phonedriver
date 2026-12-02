@@ -76,6 +76,8 @@ fn app_scope() -> String {
 pub enum Failure {
     Rpc(RpcError),
     Local(String),
+    /// An answer that also says something failed: printed as an answer, with exit code 1 (`matrix`, `store-shots`).
+    Report(String),
 }
 
 impl From<RpcError> for Failure {
@@ -88,7 +90,7 @@ impl Failure {
     pub fn message(&self) -> String {
         match self {
             Failure::Rpc(e) => e.message.clone(),
-            Failure::Local(m) => m.clone(),
+            Failure::Local(m) | Failure::Report(m) => m.clone(),
         }
     }
 
@@ -101,7 +103,7 @@ impl Failure {
     pub fn hint(&self) -> Option<String> {
         match self {
             Failure::Rpc(e) => e.data["hint"].as_str().map(str::to_string),
-            Failure::Local(_) => None,
+            Failure::Local(_) | Failure::Report(_) => None,
         }
     }
 
@@ -126,7 +128,7 @@ impl Failure {
                 -32003 | -32001 | -32040 => 4,
                 _ => 1,
             },
-            Failure::Local(_) => 1,
+            Failure::Local(_) | Failure::Report(_) => 1,
         }
     }
 }
@@ -359,7 +361,7 @@ fn lost(message: String) -> RpcError {
 }
 
 /// Calls that only read. A daemon that goes away during any other call may have sent it to the device first.
-const ONLY_READS: &[&str] = &[
+pub(crate) const ONLY_READS: &[&str] = &[
     "snapshot",
     "screenshot",
     "find",
