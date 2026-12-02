@@ -196,7 +196,10 @@ def main(env):
         sections.append((name, f"`{shown}`\n\n{text.strip()}"))
         for image in images:
             pictures[f"{name}/{image}"] = os.path.join(folder, image)
-    head = f"{marker}\n### phonedriver: what this pull request changes on screen"
+    head = (
+        f"{marker}\n### phonedriver: what this pull request changes on screen\n\n"
+        "In each picture the base build is on the left, this pull request's on the right."
+    )
     run = f"{env['GITHUB_SERVER_URL']}/{repo}/actions/runs/{env['GITHUB_RUN_ID']}"
     sha = (pull or {}).get("head", {}).get("sha", "")[:7]
     foot = f"\n\n<sub>{'commit ' + sha + ' · ' if sha else ''}[pictures and reports]({run}) · updated on each push</sub>"

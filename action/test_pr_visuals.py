@@ -203,6 +203,7 @@ class PrVisuals(unittest.TestCase):
         self.assertEqual(self.hub.blobs[tree["pay/step-2.png"]], PNG)
         self.assertIn(f"](https://github.example/o/r/blob/{commit}/pay/step-2.png?raw=true)", comment["body"])
         self.assertIn('button "Pay" now reads "Pay now"', comment["body"])
+        self.assertIn("the base build is on the left, this pull request's on the right", comment["body"])
         self.assertIn("flows/pay.steps", comment["body"])
         self.assertIn("https://github.example/o/r/actions/runs/77", comment["body"])
         with open(self.path("calls")) as f:
