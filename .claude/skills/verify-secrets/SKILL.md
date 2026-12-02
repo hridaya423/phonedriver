@@ -178,6 +178,7 @@ The script writes the file back with a new modification time, which is what make
 | B15 a taught step's line keeps a label that shows a secret (`actor/teach.rs`) | property, fixed sessions |
 | B16 the trace keeps a device's remark unmasked (`trace.rs`) | property, every-step session |
 | B17 a watch keeps paths and crash words after a password was on screen (`actor/ghost.rs`) | property, every-step session |
+| B18 the mask skips the `layout` field (`secrets.rs`) | property |
 
 Before a commit that touches the covered files, run at least one break in the area you changed and confirm it still fails. A check that cannot fail is dead.
 
@@ -221,3 +222,5 @@ Found on the first run, 2026-11-15, and fixed in the sync commit (decision D70 h
 
 2026-12-01, `scenes2` (D345): a scene replayed through MCP reads its secrets from the MCP server's environment, where a replay reads them, and `mcp.rs` only rewrites a failure's words (`failure`, `for_mcp`), which the daemon has already masked. The property does not generate scenes; `--test all scenes_mcp::a_secret_is_read_from_the_servers_environment_and_reaches_no_reply_or_file` (the real `phonedriver mcp` with `PHONEDRIVER_SECRET_1` and `_2`) checks that a missing one stops the scene before step 1 with nothing typed, and that with both set neither value is in a reply or in any file under the home. `--test all -- guard_property:: guard:: secret_property::`: 111 passed on win-pc. The sync commit is not moved.
 
+
+2026-12-02, `snapshot --layout` (D585): a new reply field, `layout` (finding lines that quote element lines and text read off the screen), leaving through `Daemon::call`; the session keeps the last check's texts and pixels in memory only. The property generates it (`Step::Layout`, two elements over each other that show the note), with a fixed session. Break B18, run as B16 and B17 before the merges of tree #5 and ghost took those numbers (the mask skipping `layout`) run on win-pc: `step 1 (snapshot --layout): the reply holds the secret Ty0mW4zR8nB3c`; B1 fails as before. A cut line quotes part of a text, which a whole-secret mask would pass, so nothing is read over an element whose text holds a secret (`layout::tests::nothing_read_over_a_text_that_holds_a_secret_is_quoted`; the fake phone has no pixels, so the property does not reach it). `--test all secret_property::` 4 passed, `--lib secrets` 6 passed. The sync commit is not moved.

@@ -29,6 +29,7 @@ pub mod ocr;
 mod paths;
 mod private;
 mod profile;
+mod recipe;
 mod scene;
 pub mod start;
 mod storeshots;

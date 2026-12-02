@@ -11,7 +11,7 @@ pub struct Clipped {
     pub shows: String,
 }
 
-fn plain(s: &str) -> String {
+pub(crate) fn plain(s: &str) -> String {
     s.replace('…', "...")
         .chars()
         .filter(|c| !c.is_whitespace())

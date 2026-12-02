@@ -1,0 +1,4 @@
+# Chrome opens an address ({{url}})
+# platform: android
+# proven: Android API 37 emulator, 2026-12-02, with Chrome past its first-run screen
+{"method": "act", "params": {"action": {"kind": "open", "url": "{{url}}", "app": "com.android.chrome"}, "settle": true}, "summary": "opened {{url}}"}

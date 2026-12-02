@@ -392,6 +392,7 @@ impl Actor {
             elements: None,
             capture: None,
             empty: false,
+            layout: None,
         };
         let animating = self.name_animating(&rendered);
         s.set_last(Some(rendered));

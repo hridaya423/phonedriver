@@ -727,6 +727,7 @@ pub mod demo;
 pub mod env;
 mod ghost;
 mod jumps;
+mod layout;
 mod linked;
 mod look;
 mod observe;
@@ -2012,6 +2013,7 @@ fn delivered(s: &Session, summary: String, via: Option<&'static str>) -> ActionR
             elements: None,
             capture: None,
             empty: false,
+            layout: None,
         },
     }
 }

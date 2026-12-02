@@ -359,6 +359,10 @@ pub(crate) enum Verb {
         /// attribute change that ends it.
         #[arg(long)]
         audit: bool,
+        /// Add what is drawn wrong: texts and controls that cover each other, text cut short or off the screen's side,
+        /// text under WCAG AA's 3:1 contrast, and a screen that did not redraw since this session's last `--layout`.
+        #[arg(long)]
+        layout: bool,
         /// After each element, the file and line of the app's code that made it: a Flutter or React Native debug build, or an Android app's layout views.
         #[arg(long)]
         source: bool,
@@ -796,6 +800,12 @@ pub(crate) enum Verb {
         #[arg(short, long, value_name = "FILE", default_value = "heatmap.png")]
         out: PathBuf,
     },
+    /// Saved runs for common system flows: `recipe list`, `recipe run android-settings-display`,
+    /// `recipe pull <git address>`.
+    Recipe {
+        #[command(subcommand)]
+        what: RecipeCommand,
+    },
     /// Run a saved run under every combination of settings and say which runs failed and where:
     /// `phonedriver matrix checkout.steps --locale en-US,de-DE --theme light,dark --font 1,1.3`. Each run pins its
     /// values (`env`), replays, and puts them back, on one device after another, or on several at once with
@@ -814,6 +824,10 @@ pub(crate) enum Verb {
         /// Font scales, such as `1,1.3,2`.
         #[arg(long, value_delimiter = ',')]
         font: Vec<String>,
+        /// Screen sizes as pixels and density, such as `default,720x1280@320`, on an Android emulator. `default` is
+        /// the device's own size, which Android does not pin.
+        #[arg(long, value_delimiter = ',')]
+        size: Vec<String>,
         /// Time zones, such as `Europe/Berlin,Asia/Tokyo`.
         #[arg(long, value_delimiter = ',')]
         tz: Vec<String>,
@@ -829,6 +843,9 @@ pub(crate) enum Verb {
         /// With `--text`: strings that are the same in every language on purpose.
         #[arg(long, value_delimiter = ',')]
         keep: Vec<String>,
+        /// Check each screen for what is drawn wrong, as `snapshot --layout` does.
+        #[arg(long)]
+        layout: bool,
         /// Where failure screenshots go.
         #[arg(long, value_name = "DIR")]
         out: Option<PathBuf>,
@@ -1337,6 +1354,29 @@ pub(crate) enum Verb {
 }
 
 #[derive(Subcommand, Clone)]
+pub(crate) enum RecipeCommand {
+    /// The recipes built in and the ones pulled, each with the blanks it needs and the systems it was proven on.
+    List,
+    /// Replay a recipe in one call: `recipe run ios-safari-url --var url=https://example.com`.
+    Run {
+        /// A recipe as `recipe list` names it.
+        name: String,
+        /// A value for `{{name}}` in the recipe, as in `replay`.
+        #[arg(long = "var", value_name = "NAME=VALUE", value_parser = parse_var)]
+        vars: Vec<(String, String)>,
+    },
+    /// Clone a set of recipes from the git address you give, and nothing else, into `~/.phonedriver/recipes/<name>`.
+    /// Only `.steps` and text files are taken, and a recipe may only drive the screen.
+    Pull {
+        /// The git address to clone: https, ssh, `git@` or `file`.
+        url: String,
+        /// The set's name; the address's last part without it.
+        #[arg(long = "as", value_name = "NAME")]
+        name: Option<String>,
+    },
+}
+
+#[derive(Subcommand, Clone)]
 pub(crate) enum DaemonCommand {
     /// Stop the running daemon and the iOS runners it started. Succeeds when none is running.
     Stop,
@@ -1386,6 +1426,7 @@ fn stays_here(verb: &Verb) -> Option<&'static str> {
         | Verb::Daemon { .. }
         | Verb::Up { .. }
         | Verb::Down
+        | Verb::Recipe { .. }
         | Verb::Heatmap { .. }
         | Verb::Status
         | Verb::Compare { .. }
@@ -1528,6 +1569,24 @@ pub fn run(cli: Cli) -> ExitCode {
                 }
             }
         }
+        Verb::Recipe {
+            what: RecipeCommand::List,
+        } => {
+            println!("{}", crate::recipe::list(&socket::home()));
+            ExitCode::SUCCESS
+        }
+        Verb::Recipe {
+            what: RecipeCommand::Pull { url, name },
+        } => match crate::recipe::pull(&socket::home(), &url, name.as_deref()) {
+            Ok(text) => {
+                println!("{text}");
+                ExitCode::SUCCESS
+            }
+            Err(why) => {
+                eprintln!("error: {why}");
+                ExitCode::from(1)
+            }
+        },
         Verb::Expose { app, list } => crate::expose::run(cli.device, &app, list),
         Verb::Live { port } => crate::live::run(port),
         Verb::Compare {
@@ -2125,12 +2184,13 @@ async fn execute_verb(
             max_lines,
             pixels,
             audit,
+            layout,
             source,
             save_fixture,
             fixture_dir,
         } => {
             let mut p = json!({
-                "diff": diff, "interactive": interactive, "max_lines": max_lines, "pixels": pixels, "audit": audit,
+                "diff": diff, "interactive": interactive, "max_lines": max_lines, "pixels": pixels, "audit": audit, "layout": layout,
                 "no_settle": g.no_settle, "elements": g.json, "capture": save_fixture.is_some(),
             });
             if source {
@@ -2460,6 +2520,7 @@ async fn execute_verb(
                         out: None,
                         vars,
                         personas: persona,
+                        layout: false,
                     },
                 )
                 .await;
@@ -2537,6 +2598,16 @@ async fn execute_verb(
             from,
             save,
         } => env_verb(client, &with, action, pairs, from, save, g.json).await,
+        Verb::Recipe {
+            what: RecipeCommand::Run { name, vars },
+        } => {
+            let recipe = crate::recipe::find(&socket::home(), &name).map_err(Failure::Local)?;
+            let id = client.call("device", with(json!({}))).await?;
+            crate::recipe::fits(&recipe, id["device"].as_str().unwrap_or_default())
+                .map_err(Failure::Local)?;
+            let run = Replay::parse(&format!("recipe {}", recipe.name), &recipe.text, 1, vars)?;
+            run.play(client, &act, &with, g.json).await
+        }
         Verb::StoreShots {
             file,
             sizes,
@@ -2568,11 +2639,13 @@ async fn execute_verb(
             locale,
             theme,
             font,
+            size,
             tz,
             clock,
             on,
             text,
             keep,
+            layout,
             out,
             vars,
         } => {
@@ -2580,18 +2653,16 @@ async fn execute_verb(
                 ("locale", locale),
                 ("theme", theme),
                 ("font", font),
+                ("size", size),
                 ("tz", tz),
                 ("clock", clock),
             ]
             .into_iter()
             .filter(|(_, v)| !v.is_empty())
             .collect();
-            crate::matrix::run(
-                client,
-                g,
-                matrix_args(file, axes, on, text, keep, out, vars)?,
-            )
-            .await
+            let mut args = matrix_args(file, axes, on, text, keep, out, vars)?;
+            args.layout = layout;
+            crate::matrix::run(client, g, args).await
         }
         Verb::DiffBuilds {
             file,
@@ -3312,6 +3383,7 @@ async fn execute_verb(
         | Verb::Mcp
         | Verb::Expose { .. }
         | Verb::Heatmap { .. }
+        | Verb::Recipe { .. }
         | Verb::Skill
         | Verb::Version => Ok(String::new()),
     }
@@ -3554,7 +3626,12 @@ fn matrix_args(
     for (key, values) in axes {
         let mut each = Vec::new();
         for v in values {
-            each.push(phonedriver_core::env::check(key, v.trim()).map_err(Failure::Local)?);
+            let v = v.trim();
+            each.push(if key == "size" && v == "default" {
+                v.to_string()
+            } else {
+                phonedriver_core::env::check(key, v).map_err(Failure::Local)?
+            });
         }
         checked.push((key, each));
     }
@@ -3567,6 +3644,7 @@ fn matrix_args(
         out,
         vars,
         personas: Vec::new(),
+        layout: false,
     })
 }
 
@@ -5311,26 +5389,32 @@ impl Replay {
     ) -> Result<Replay, Failure> {
         let text = std::fs::read_to_string(file)
             .map_err(|e| Failure::Local(format!("cannot read {}: {e}", file.display())))?;
+        Replay::parse(&file.display().to_string(), &text, from, vars)
+    }
+
+    /// `read` for steps already in hand, named `name` in what is said of them. A line that starts with `#` is a
+    /// note, not a step.
+    pub fn parse(
+        name: &str,
+        text: &str,
+        from: usize,
+        vars: Vec<(String, String)>,
+    ) -> Result<Replay, Failure> {
         let (lines, steps): (Vec<usize>, Vec<Value>) = text
             .lines()
             .enumerate()
-            .filter(|(_, l)| !l.trim().is_empty())
+            .filter(|(_, l)| !l.trim().is_empty() && !l.trim_start().starts_with('#'))
             .map(|(i, l)| {
                 serde_json::from_str::<Value>(l)
                     .map(|step| (i + 1, step))
                     .map_err(|e| {
-                        Failure::Local(format!(
-                            "line {} of {} is not a step: {e}",
-                            i + 1,
-                            file.display()
-                        ))
+                        Failure::Local(format!("line {} of {name} is not a step: {e}", i + 1))
                     })
             })
             .collect::<Result<Vec<_>, _>>()?
             .into_iter()
             .unzip();
-        let names = crate::scene::names(&file.display().to_string(), &steps, &lines)
-            .map_err(Failure::Local)?;
+        let names = crate::scene::names(name, &steps, &lines).map_err(Failure::Local)?;
         let mut values: std::collections::BTreeMap<String, String> = vars.into_iter().collect();
         if values.contains_key(variables::RUN) {
             return Err(Failure::Local(format!(
@@ -5340,7 +5424,7 @@ impl Replay {
         }
         let id = variables::run_id();
         values.insert(variables::RUN.into(), id.clone());
-        let name = file.display().to_string();
+        let name = name.to_string();
         let blanked = steps
             .iter()
             .enumerate()
@@ -7498,6 +7582,21 @@ mod tests {
             kept.contains("net") && kept.contains("alerts:allow"),
             "{kept}"
         );
+    }
+
+    #[test]
+    fn a_matrix_takes_default_in_its_list_of_sizes() {
+        let sizes = vec!["default".to_string(), "720x1280@320".to_string()];
+        let args = super::matrix_args(
+            std::path::PathBuf::from("a.steps"),
+            vec![("size", sizes.clone())],
+            Vec::new(),
+            false,
+            Vec::new(),
+            None,
+            Vec::new(),
+        );
+        assert_eq!(args.ok().map(|a| a.axes), Some(vec![("size", sizes)]));
     }
 
     #[test]

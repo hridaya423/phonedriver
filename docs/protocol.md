@@ -299,7 +299,8 @@ Frames: `u32 big-endian length` + UTF-8 JSON. Requests carry `id`; replies echo 
 | `desc` | `getContentDescription` | content description |
 | `hint` | `getHintText` (API 26) | placeholder |
 | `sd` | `getStateDescription` (API 30) | state text, for example "On", "64 percent" |
-| `b` | `getBoundsInScreen` | `[l,t,r,b]` in px |
+| `b` | `getBoundsInScreen` | `[l,t,r,b]` in px, clipped to the screen and to the views around it |
+| `ow` | width of `getBoundsInParent` | the view's own width in px; only when wider than `b` (D586) |
 | `f` | flags: `v` visible, `V` visible-to-user, `c` checkable, `C` checked, `e` enabled, `E` editable, `F` focused, `s` selected, `P` password, `S` scrollable, `H` heading (`isHeading`, API 28), `X` expanded, `x` collapsed (from `ACTION_EXPAND`/`ACTION_COLLAPSE` availability), `h` showing hint text (`isShowingHintText`) | |
 | `a` | `getActionList` | `tap`, `long_tap`, `set_text`, `scroll_fwd`, `scroll_back`, `scroll_up`, `scroll_down`, `scroll_left`, `scroll_right` (the directional ones from API 23 `AccessibilityAction.ACTION_SCROLL_*`) |
 | `range` | `getRangeInfo` | sliders and progress |
