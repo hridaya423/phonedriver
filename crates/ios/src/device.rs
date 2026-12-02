@@ -320,6 +320,15 @@ impl Lazy {
     }
 }
 
+/// A tap the runner answered at its lift (decision D672), until XCTest says what became of it.
+#[derive(Default)]
+enum Tap {
+    #[default]
+    Done,
+    Playing,
+    Lost(Error),
+}
+
 /// What a Simulator's tree reads go through while simio serves them: until the runner is needed, then the runner for
 /// the rest of the session, so that the elements of one screen are never listed from two sources.
 struct Reads {
@@ -352,6 +361,7 @@ pub struct IosDevice {
     screen: Mutex<Size>,
     udid: String,
     runner: Arc<Lazy>,
+    tap: tokio::sync::Mutex<Tap>,
     reads: Reads,
     store: Arc<FrameStore>,
     activity: Arc<Activity>,
@@ -761,6 +771,7 @@ impl IosDevice {
             screen: Mutex::new(screen),
             udid,
             runner,
+            tap: Default::default(),
             reads: Reads {
                 simio: AtomicBool::new(simio_reads),
                 direct: simio_reads,
@@ -846,9 +857,40 @@ impl IosDevice {
             .await
     }
 
+    /// Sends an input to the runner, which waits for a tap it answered early before it takes the next.
     async fn input(&self, op: Op, req: Value) -> Result<Value> {
         let _busy = Busy::new(&self.activity);
-        self.runner.send(op, req).await
+        let mut tap = self.tap.lock().await;
+        let early = req["early"] == true;
+        if let Tap::Lost(e) = std::mem::take(&mut *tap) {
+            return Err(e);
+        }
+        let reply = self.runner.send(op, req).await?;
+        if early {
+            *tap = Tap::Playing;
+        }
+        Ok(reply)
+    }
+
+    /// Waits for XCTest to finish a tap the runner answered at its lift, so that what reads or touches the screen
+    /// next comes as late after it as when the reply waited (decision D673).
+    async fn await_tap(&self) {
+        let mut tap = self.tap.lock().await;
+        if matches!(*tap, Tap::Playing) {
+            *tap = match self.runner.send(Op::Gesture, json!({"op": "landed"})).await {
+                Ok(_) => Tap::Done,
+                Err(e) => Tap::Lost(e),
+            };
+        }
+    }
+
+    /// `await_tap` before an input that goes past the runner: a tap XCTest failed is this input's error.
+    async fn landed_to_act(&self) -> Result<()> {
+        self.await_tap().await;
+        match std::mem::take(&mut *self.tap.lock().await) {
+            Tap::Lost(e) => Err(e),
+            _ => Ok(()),
+        }
     }
 
     /// One finger on an upright screen goes through simio, unless a banner covers where it starts; the rest goes to
@@ -860,6 +902,7 @@ impl IosDevice {
             && !self.banner_covers(path).await
         {
             let _busy = Busy::new(&self.activity);
+            self.landed_to_act().await?;
             return match simio.lock().await.touch(path, rest).await {
                 Err(e) => Err(self.gone_if_shut_down(e).await),
                 ok => ok,
@@ -889,6 +932,7 @@ impl IosDevice {
     /// rest of the session, since a screen listed from two sources would change its elements between two reads.
     async fn snapshot(&self, max_depth: u32) -> Result<Value> {
         self.activity.used();
+        self.await_tap().await;
         if self.reads.simio.load(Ordering::Relaxed) {
             keep_automation(&self.udid, false).await;
             match self.simio_snapshot().await {
@@ -1273,6 +1317,10 @@ impl Device for IosDevice {
         Some(self.screen())
     }
 
+    async fn landed(&self) {
+        self.await_tap().await
+    }
+
     /// While simio follows the Simulator's screen; the runner's polled screenshots fall behind it.
     fn frames_follow(&self) -> bool {
         self.activity.followed.load(Ordering::Relaxed)
@@ -1574,6 +1622,7 @@ impl Device for IosDevice {
 
     async fn screenshot(&self, _q: Quality) -> Result<Image> {
         self.activity.used();
+        self.await_tap().await;
         if let (true, Some(simio), true) = (
             self.reads.direct,
             &self.simio,
@@ -1615,6 +1664,7 @@ impl Device for IosDevice {
             return self.screenshot(Quality(100)).await;
         }
         self.activity.used();
+        self.await_tap().await;
         let path = std::env::temp_dir().join(format!(
             "phonedriver-pixels-{}-{}.png",
             std::process::id(),
@@ -1668,6 +1718,7 @@ impl Device for IosDevice {
             (self.reads.direct, &self.simio, b)
         {
             let _busy = Busy::new(&self.activity);
+            self.landed_to_act().await?;
             let name = if b == Button::Home { "home" } else { "lock" };
             let was_locked = self.activity.locked.load(Ordering::Relaxed);
             let pressed = simio.lock().await.button(name).await;
@@ -1790,6 +1841,7 @@ impl Device for IosDevice {
                 reason: "only a Simulator's field can be set where it is",
             });
         };
+        self.landed_to_act().await?;
         simio.lock().await.set_value(&app.0, field, value).await
     }
 
@@ -2272,6 +2324,7 @@ impl Device for IosDevice {
     }
 
     async fn foreground(&self) -> Result<Option<AppId>> {
+        self.await_tap().await;
         if let (true, Some(simio)) = (self.reads.simio.load(Ordering::Relaxed), &self.simio)
             && let Ok(read) = simio.lock().await.tree().await
         {
@@ -2807,6 +2860,69 @@ mod tests {
 
         fn gone(r: &Result<Value>) -> bool {
             matches!(r, Err(Error::DeviceGone { .. }))
+        }
+
+        async fn phone(
+            udid: &str,
+            name: &'static str,
+        ) -> (
+            IosDevice,
+            tokio::sync::mpsc::UnboundedReceiver<Value>,
+            tempfile::TempDir,
+        ) {
+            let (_, token, home) = lazy(udid).await;
+            let received = fake::runner(&token, udid, name, None).await;
+            let runner = Runner::start(udid, home.path()).await.unwrap();
+            let id = format!("ios:{udid}");
+            let phone = IosDevice::physical(Host::Network, id, udid, "iPhone", home.path(), runner);
+            (phone.unwrap(), received, home)
+        }
+
+        /// The ops the runner got, without the screenshots and nudges of the poller beside the calls.
+        fn asked(received: &mut tokio::sync::mpsc::UnboundedReceiver<Value>) -> Vec<String> {
+            std::iter::from_fn(|| received.try_recv().ok())
+                .filter_map(|r| r["op"].as_str().map(str::to_string))
+                .filter(|op| op != "screenshot" && op != "key")
+                .collect()
+        }
+
+        fn tap() -> Gesture {
+            phonedriver_core::gesture::tap(
+                phonedriver_core::geometry::Point { x: 100.0, y: 300.0 },
+                1,
+                None,
+            )
+        }
+
+        #[tokio::test]
+        async fn a_read_after_a_tap_answered_at_its_lift_waits_for_xctest_to_finish_it() {
+            let (phone, mut received, _home) = phone("LANDED", "answers").await;
+            phone.gesture(tap()).await.unwrap();
+            let _ = phone.foreground().await;
+            let _ = phone.foreground().await;
+            phone.gesture(tap()).await.unwrap();
+            phone.gesture(tap()).await.unwrap();
+            let _ = phone
+                .screenshot(phonedriver_core::device::Quality(80))
+                .await;
+            assert_eq!(
+                asked(&mut received),
+                [
+                    "gesture", "landed", "snapshot", "snapshot", "gesture", "gesture", "landed"
+                ]
+            );
+        }
+
+        #[tokio::test]
+        async fn a_tap_xctest_failed_after_its_reply_fails_the_next_input_once_and_sends_nothing() {
+            let (phone, mut received, _home) = phone("LOST-TAP", "loses-a-tap").await;
+            phone.gesture(tap()).await.unwrap();
+            let _ = phone.foreground().await;
+            let e = phone.gesture(tap()).await.unwrap_err();
+            assert!(e.to_string().contains("event synthesis failed"), "{e}");
+            assert_eq!(asked(&mut received), ["gesture", "landed", "snapshot"]);
+            phone.gesture(tap()).await.unwrap();
+            assert_eq!(asked(&mut received), ["gesture"]);
         }
 
         #[tokio::test]

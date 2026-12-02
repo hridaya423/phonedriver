@@ -7225,6 +7225,24 @@ Under load (4 busy loops on the guest, `nproc` 4, guest load 9 to 12 at the end 
 
 **Rejected.** A second connection for reads: the server serves one connection, and its token handshake would run twice. Reads on a background queue: XCTest's calls belong to the main thread.
 
+## D672. A gesture that taps is answered 40 ms after its lift (2026-12-02)
+
+**Why.** XCTest's completion for a tap arrives about 205 ms after the finger is up (`docs/spikes/ios-runner-dispatch.md`), and the runner waited for it before replying.
+
+**Choice.** The host marks a gesture `early` when every finger lifts where it went down, within 100 ms, and the whole gesture ends within 300 ms: a tap, a double tap, a long press of up to 100 ms. The runner replies 40 ms after the last scheduled lift (the finger was up 18 ms after it at the median, 25 ms at p95) and keeps the event. This revises D15 for these gestures: between the reply and XCTest's completion, `delivered` rests on the schedule, and a failure arrives with the next request. Its next input, or the op `landed`, waits for XCTest's completion first, because XCTest fails an event given while another plays. A tap XCTest then fails is that next request's error, `the tap before this was not delivered (…), so nothing was sent`, and nothing is sent. A gesture that moves or holds longer replies at completion as before: its finger was up 165 to 185 ms after the scheduled end, and what it moves is still moving then.
+
+**Rejected.** Replying as soon as XCTest takes the event (1.4 ms): the finger goes down 8 ms later and up at 78 ms, so a caller could act or read before the app had the tap.
+
+## D673. A read or a touch after an early tap waits for XCTest, and so does a polled device's settle window (2026-12-02)
+
+**Why.** Settle, `type`'s front check (D566) and the aim of a touch (D357) were built on a reply that meant the app had the input. On a device that sends no frames when it draws (a physical iPhone, a Simulator without simio) the first-change window also started when the input call returned, so an early reply moved the window about 200 ms earlier and a slow first change could be missed.
+
+**Choice.** `landed` asks the runner to answer when XCTest has finished the tap. The iOS device asks it before a tree read, a front-app read, a screenshot, a touch through simio, a Simulator's side button and setting a field. Before another runner input the runner waits itself. `Device::landed` lets the daemon ask it where a polled device's settle window starts, which is then where it started before. Where frames follow the screen the window is anchored before the input is sent, and nothing there changes. What an early reply saves is the time the daemon needs between the reply and its next request, and the whole wait of a call that asks for nothing after it (`--no-settle`).
+
+**Limits.** A caller of the runner's protocol that reads after an early reply without `landed` can read before the app drew. Not proven on a physical iPhone: none was connected.
+
+**Evidence.** `device::tests::lost_runner` (two tests), `daemon::only_a_polled_device_s_tap_is_confirmed_before_its_settle_window_starts`, `ios-runner/tests/test_runner.py::test_an_early_tap_answers_at_its_lift_and_landed_waits_for_xctest`, `e2e_ios::fifty_taps_through_the_runner_land_in_order` and `taps_keys_and_swipes_through_the_runner_land_in_order`.
+
 ## D674. A screenshot is still taken on the runner's main run loop (2026-12-02)
 
 **Measured** (the spike above). A half-size luma screenshot takes 64 ms to capture on the main thread and 109 ms on a global queue; turning it to luma takes 14 ms on either, base64 0.2 ms. Back to back during a 2 s drag it left no gap between the finger's moves wider than 45 ms.

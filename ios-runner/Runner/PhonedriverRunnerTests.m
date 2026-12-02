@@ -103,9 +103,24 @@ static NSDictionary *PUCalendarNames(void)
     };
 }
 
+// XCTest fails an event given while another plays (docs/spikes/ios-runner-dispatch.md), so what acts on the device
+// runs one at a time in the order it came. Anything else only reads, and runs at once, also while an input waits.
+static BOOL PUActs(id op)
+{
+    static NSSet *acts;
+    if (!acts) acts = [NSSet setWithObjects:@"gesture", @"type", @"key", @"awake", @"button", @"activate", @"open_url", @"landed", nil];
+    return [op isKindOfClass:NSString.class] && [acts containsObject:op];
+}
+
 static NSDictionary *PUPerform(NSDictionary *request, NSError **error)
 {
     NSString *op = request[@"op"];
+    if (PUActs(op) && !PUDrain(error)) {
+        return nil;
+    }
+    if ([op isEqualToString:@"landed"]) {
+        return @{};
+    }
     if ([op isEqualToString:@"hello"]) {
         return PUHello();
     }
@@ -114,7 +129,7 @@ static NSDictionary *PUPerform(NSDictionary *request, NSError **error)
         return PUSnapshot([depth isKindOfClass:NSNumber.class] ? depth.integerValue : PUDefaultMaxDepth, error);
     }
     if ([op isEqualToString:@"gesture"]) {
-        return PUGesture(request[@"pointers"], error) ? @{} : nil;
+        return PUGesture(request[@"pointers"], [request[@"early"] isEqual:@YES], error) ? @{} : nil;
     }
     if ([op isEqualToString:@"banner"]) {
         return @{@"covered": @(PUBannerAt(CGPointMake([request[@"x"] doubleValue], [request[@"y"] doubleValue])))};
@@ -204,15 +219,6 @@ static NSDictionary *PUPerform(NSDictionary *request, NSError **error)
         reply[@"error"] = @{@"code": PUErrorCodeName(error), @"message": error.localizedDescription ?: @"failed"};
     }
     return reply;
-}
-
-// XCTest fails an event given while another plays (docs/spikes/ios-runner-dispatch.md), so what acts on the device
-// runs one at a time in the order it came. Anything else only reads, and runs at once, also while an input waits.
-static BOOL PUActs(id op)
-{
-    static NSSet *acts;
-    if (!acts) acts = [NSSet setWithObjects:@"gesture", @"type", @"key", @"awake", @"button", @"activate", @"open_url", nil];
-    return [op isKindOfClass:NSString.class] && [acts containsObject:op];
 }
 
 - (void)serve:(NSDictionary *)request reply:(void (^)(NSDictionary *))reply

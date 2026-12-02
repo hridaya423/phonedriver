@@ -1851,6 +1851,31 @@ async fn a_web_radio_seen_to_flip_on_a_polled_device_does_not_wait_again_for_a_f
 }
 
 #[tokio::test(start_paused = true)]
+async fn only_a_polled_device_s_tap_is_confirmed_before_its_settle_window_starts() {
+    for polled in [true, false] {
+        let device = if polled {
+            FakeSource::polled
+        } else {
+            FakeSource::with
+        };
+        let mut took = Vec::new();
+        for confirmed in [Duration::ZERO, Duration::from_millis(300)] {
+            let (source, fake) = device(vec![web_radio_tree(false)]);
+            fake.take_to_land(confirmed);
+            let (d, _home) = daemon(source);
+            ok(&d, "default", "snapshot", json!({})).await;
+            let before = tokio::time::Instant::now();
+            let params = json!({"action": {"kind": "tap", "target": {"text": "Medium"}}});
+            ok(&d, "default", "act", params).await;
+            took.push(before.elapsed());
+            assert_eq!(fake.landings(), usize::from(polled), "{took:?}");
+        }
+        let later = took[1].saturating_sub(took[0]);
+        assert_eq!(later >= Duration::from_millis(300), polled, "{took:?}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_page_that_zooms_in_on_a_field_it_focuses_is_zoomed_back_out_after_typing() {
     let (source, fake) = FakeSource::with(vec![small_web_field_tree("", false)]);
     let (d, _home) = daemon(source);

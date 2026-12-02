@@ -300,6 +300,20 @@ class MultiplexTests(Base):
         replies = [self.r.receive(), self.r.receive()]
         self.assertEqual([(m["id"], m["ok"]) for m in replies], [(101, True), (100, True)], [m.get("error") for m in replies])
 
+    def test_an_early_tap_answers_at_its_lift_and_landed_waits_for_xctest(self):
+        x, y = center(find(self.snapshot()["nodes"], "taps.b17"))
+        sent = time.time()
+        self.r.ok("gesture", pointers=tap_path(x, y), early=True)
+        replied = time.time()
+        self.r.ok("landed")
+        finished = time.time()
+        events = testbed.wait_for(UDID, lambda e: e["ev"] == "tap")
+        self.assertEqual([e["id"] for e in events if e["ev"] == "tap"], ["b17"])
+        up = next(e["t"] for e in touches(events) if e["phase"] == "ended") / 1000
+        self.assertGreater(replied, up - 0.01, "answered before the finger lifted")
+        self.assertLess(replied - sent, 0.2)
+        self.assertGreater(finished - up, 0.1, "XCTest was done with the lift")
+
     # XCTest fails an event given while another plays (docs/spikes/ios-runner-dispatch.md), so inputs wait their turn.
     def test_taps_sent_together_all_land_in_order(self):
         nodes = self.snapshot()["nodes"]

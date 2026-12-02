@@ -19,9 +19,11 @@ impl Actor {
             return Ok(delivered(s, summary, via));
         }
         self.unobserved = None;
-        let started = if self.device()?.frames_follow() {
+        let device = self.device()?;
+        let started = if device.frames_follow() {
             started
         } else {
+            self.watching(device.landed()).await;
             self.now()
         };
         let t = Instant::now();

@@ -506,6 +506,118 @@ fn with_hid_touches_off_a_tap_goes_through_the_runner() {
     end_runners(&rig.udid);
 }
 
+/// A daemon that drives this Simulator as an iPhone is driven: reads, buttons and touches through the runner.
+fn as_an_iphone(rig: &Rig) {
+    rig.cli(&["daemon", "stop"]);
+    end_runners(&rig.udid);
+    let out = rig
+        .command()
+        .env("PHONEDRIVER_SIM_RUNNER", "1")
+        .env("PHONEDRIVER_SIM_HID", "0")
+        .args(["snapshot", "--no-settle"])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+}
+
+#[test]
+#[ignore = "needs PHONEDRIVER_TEST_DEVICE=sim:<udid>"]
+fn fifty_taps_through_the_runner_land_in_order() {
+    let rig = Rig::new();
+    rig.tab("taps");
+    as_an_iphone(&rig);
+    let els = rig.elements();
+    let want: Vec<usize> = (0..50).map(|i| i * 7 % 10 + 1).collect();
+    let refs: Vec<String> = (1..=10)
+        .map(|n| ref_of(find(&els, "button", &format!("B{n}"))))
+        .collect();
+    for n in &want {
+        rig.ok(&["tap", &refs[n - 1], "--no-settle"]);
+    }
+    let tapped = |log: &[Value]| -> Vec<String> {
+        log.iter()
+            .filter(|e| e["ev"] == "tap")
+            .map(|e| e["id"].as_str().unwrap().to_string())
+            .collect()
+    };
+    std::thread::sleep(Duration::from_secs(1));
+    let log = testbed::read_log(&rig.udid);
+    let want: Vec<String> = want.iter().map(|n| format!("b{n}")).collect();
+    assert_eq!(tapped(&log), want);
+    rig.ok(&["daemon", "stop"]);
+    end_runners(&rig.udid);
+}
+
+/// Each round taps a field, types and erases a character without waiting for the screen, then swipes: the testbed's
+/// log holds each in that order.
+#[test]
+#[ignore = "needs PHONEDRIVER_TEST_DEVICE=sim:<udid>"]
+fn taps_keys_and_swipes_through_the_runner_land_in_order() {
+    let rig = Rig::new();
+    rig.tab("text");
+    as_an_iphone(&rig);
+    let field = rig
+        .elements()
+        .iter()
+        .find(|e| e["id"] == "text.plain")
+        .map(ref_of)
+        .expect("no plain field");
+    let mut typed = String::new();
+    let mut want = Vec::new();
+    for round in 0..8 {
+        rig.ok(&["tap", &field, "--no-settle"]);
+        rig.ok(&["type", &format!("{round}{round}7"), "--no-settle"]);
+        rig.ok(&["press", "backspace", "--no-settle"]);
+        // A swipe up starts on the keyboard, whose touches the testbed's window does not see. This one dismisses the
+        // keyboard, so it settles: a tap during that animation leaves no field focused, with or without D672.
+        rig.ok(&["swipe", "down"]);
+        want.push("tap".to_string());
+        want.push(format!("{typed}{round}{round}7"));
+        typed.push_str(&format!("{round}{round}"));
+        want.push(typed.clone());
+        want.push("swipe".to_string());
+    }
+    std::thread::sleep(Duration::from_secs(1));
+    let log = testbed::read_log(&rig.udid);
+    let mut seen = Vec::new();
+    let mut down: Option<f64> = None;
+    for e in &log {
+        match (e["ev"].as_str(), e["phase"].as_str()) {
+            (Some("touch"), Some("began")) => down = e["y"].as_f64(),
+            (Some("touch"), Some("ended" | "cancelled")) => {
+                let moved = (e["y"].as_f64().unwrap() - down.unwrap()).abs() > 20.0;
+                seen.push(if moved { "swipe" } else { "tap" }.to_string());
+            }
+            _ if e["ev"] == "text" && e["field"] == "plain" => {
+                seen.push(e["value"].as_str().unwrap().to_string());
+            }
+            _ => {}
+        }
+    }
+    let touches = |all: &[String]| -> Vec<String> {
+        all.iter()
+            .filter(|s| *s == "tap" || *s == "swipe")
+            .cloned()
+            .collect()
+    };
+    assert_eq!(touches(&seen), touches(&want), "{log:#?}");
+    let mut left = seen.iter();
+    for next in &want {
+        assert!(
+            left.any(|s| s == next),
+            "{next:?} is not in the log after what came before it: {seen:?}"
+        );
+    }
+    assert_eq!(
+        log.iter()
+            .rfind(|e| e["ev"] == "text" && e["field"] == "plain")
+            .unwrap()["value"],
+        typed
+    );
+    rig.ok(&["daemon", "stop"]);
+    end_runners(&rig.udid);
+}
+
 /// The testbed's rows as `(ref, role, label)`, which are a list's.
 fn rows_of_a_list(elements: &[Value]) -> Vec<(String, String, String)> {
     let rows: Vec<_> = elements

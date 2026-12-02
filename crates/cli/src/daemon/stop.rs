@@ -311,6 +311,9 @@ impl Device for Stoppable {
     ) -> Result<tokio::sync::mpsc::UnboundedReceiver<phonedriver_core::device::Touch>> {
         self.inner.touches().await
     }
+    async fn landed(&self) {
+        self.inner.landed().await
+    }
     fn frames_follow(&self) -> bool {
         self.inner.frames_follow()
     }

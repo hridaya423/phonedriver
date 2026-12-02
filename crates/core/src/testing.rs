@@ -118,6 +118,8 @@ pub struct FakeDevice {
     display: Mutex<Option<Size>>,
     zones: Mutex<Vec<Rect>>,
     zone_reads: std::sync::atomic::AtomicUsize,
+    landing: Mutex<std::time::Duration>,
+    landings: std::sync::atomic::AtomicUsize,
     events: broadcast::Sender<DeviceEvent>,
     video: Option<broadcast::Sender<std::sync::Arc<crate::device::VideoUnit>>>,
     video_clock: watch::Sender<Option<crate::device::ClockSample>>,
@@ -244,6 +246,8 @@ impl FakeDevice {
             display: Mutex::new(None),
             zones: Mutex::new(Vec::new()),
             zone_reads: Default::default(),
+            landing: Default::default(),
+            landings: Default::default(),
             events: broadcast::channel(64).0,
             video: None,
             video_clock: watch::channel(None).0,
@@ -518,6 +522,16 @@ impl FakeDevice {
     pub fn lacking(mut self, caps: Capabilities) -> FakeDevice {
         self.info.capabilities -= caps;
         self
+    }
+
+    /// How long `landed()` takes from now on, as a device that confirms its inputs late does.
+    pub fn take_to_land(&self, wait: std::time::Duration) {
+        *lock(&self.landing) = wait;
+    }
+
+    /// How many times `landed()` was asked.
+    pub fn landings(&self) -> usize {
+        self.landings.load(std::sync::atomic::Ordering::SeqCst)
     }
 
     /// The system gesture areas `gesture_zones()` reports from now on, as a phone on gesture navigation does.
@@ -1126,6 +1140,13 @@ impl Device for FakeDevice {
         let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
         *lock(&self.touches) = Some(tx);
         Ok(rx)
+    }
+
+    async fn landed(&self) {
+        self.landings
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let wait = *lock(&self.landing);
+        tokio::time::sleep(wait).await;
     }
 
     fn frames_follow(&self) -> bool {

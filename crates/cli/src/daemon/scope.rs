@@ -178,6 +178,9 @@ impl Device for ScopedDevice {
         self.inner.video()
     }
 
+    async fn landed(&self) {
+        self.inner.landed().await
+    }
     fn frames_follow(&self) -> bool {
         self.inner.frames_follow()
     }

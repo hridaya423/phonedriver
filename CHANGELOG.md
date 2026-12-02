@@ -4,8 +4,9 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 ## Unreleased
 
+- **The iOS runner answers a tap 40 ms after the finger lifts** (D672, D673), not about 200 ms later when XCTest confirms it. This is a physical iPhone's tap, and a Simulator's with `PHONEDRIVER_SIM_HID=0`; a Simulator's usual taps do not go through the runner. Reads, the next touch and, where the runner sends no frames, the settle window still wait for XCTest, so a settled reply takes about as long as before and a `--no-settle` tap returns sooner. A tap XCTest then fails is reported by the next call, which sends nothing. Not proven on a physical iPhone.
+- **The iOS runner answers a read while an input runs** (D671): inputs run one at a time, in order, and reads no longer wait behind them. The daemon still runs one command at a time on a device.
 - **`press backspace` erases a character on iOS** (D675): it hid the keyboard and erased nothing. Proven on a Simulator.
-- **The iOS runner answers a read while an input runs** (D671): a tree read or screenshot sent during a long gesture no longer waits for it; inputs still run one at a time, in order.
 - **`PHONEDRIVER_SIM_HID=0` sends a Simulator's touches through the iOS runner** (D670), as a physical iPhone's go.
 - **A deep link that crashes the app says `crashed:`** (D630): `open` was left out of the crash read, so the reply showed the home screen, `bug` named no crash and a replay passed over it.
 - **A long field that kept its old text is erased again** (D627, iPhone and Simulator): replacing a bio that ended in an emoji removed only the emoji and appended the new text.
