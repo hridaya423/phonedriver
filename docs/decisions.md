@@ -5555,7 +5555,14 @@ Each of these was out of the first round of scenes (D340), with what it would ta
 
 **Evidence.** Mini, iOS 26.5 Simulator, `press lock` then `tap B3`, the testbed's log counting `b3` taps. A swipe from 90% of the height (the Android path as it was): the lock screen stayed, `timed out after 3076 ms waiting for the lock screen to go away`, 4 runs of 4. A swipe from 4 points above the bottom edge, the home indicator: `swiped the lock screen away first`, but the tap reached nothing in 4 of 4 (the reply said `ok tapped`), since the app is active again about 0.8 to 1.7 s after the lock is gone. Waiting 300 ms: 0 of 6 taps arrived; 800 ms: 6 of 6. The wait is 1 s (`SIMULATOR_UNLOCK_SETTLE`). `press home`, `launch` and `tap` after `press lock` each opened it. Tests: `a_locked_simulator_is_swiped_open_from_its_bottom_edge_and_given_time_before_the_action`, `a_locked_simulator_has_no_passcode_and_a_locked_iphone_may_have_one`.
 
+**Amended (2026-12-01): `press lock` waits for the lock.** `press lock` then `tap` on an iOS 26.5 Simulator, 10 pairs: the odd pairs (5 of 10) answered `ok pressed lock · no element changed` and then `ok tapped @e4 "B1" · new screen` with the app's log holding no tap: SpringBoard says it is locked 0.2 to 1.1 s after the button, and the tap went to a screen that locked under it. The even pairs swiped the lock screen away first and the tap landed. `press lock` on a Simulator now waits up to 3 s for SpringBoard to say it is locked (it was unlocked before the press); `device::tests::the_lock_button_waits_for_the_simulator_to_say_it_is_locked`. Live after: 12 of 12 taps landed in the app's log, each answering `swiped the lock screen away first`.
+
 **Limits.** A Simulator with a passcode set by hand would stop at the passcode screen, which is the person's. The 1 s is measured on one Simulator under light load.
+
+**A touch right after a sheet or alert is put up (2026-12-01, amended).** On an iOS 26.5 Simulator `tap "Show sheet"` answered `new screen` while the sheet did not take touches yet: a `tap "Not now"` sent the next moment reached the app 0 times in 8 (the testbed's log had no touch, the reply said `ok tapped @e19 "Not now" · no change after 1255ms`, which was true), and an alert's `OK` 2 of 4; with 300 ms or more between the two calls, 12 of 12 arrived. The reply to a tap after which a sheet (iOS names its dimming view `dismiss popup`) or an alert is in front, and was not before, now waits `MODAL_PRESENTS` (400 ms) more, on a Simulator. Test `a_tap_that_puts_up_a_modal_replies_only_after_it_takes_touches` fails on the old code; live, same harness, fresh sheet and alert each: old code 8 of 8 lost, new code sheet 19 of 20 and alert 20 of 20 reached the app. The 400 ms is a measured floor, not the end of the presentation, and a reply says nothing about it. Not changed: a physical iPhone and an emulator (not seen there). The kind of reply is not a key: `the screen before the last one is back, unchanged` (the sheet the same as two screens ago) is a Diff, so the check reads the screen itself.
+
+**An app another tool started (2026-12-01, amended).** A `kAXErrorServerNotFound` read failed for an app that `simctl launch` started while a daemon was already connected: 2 of about 150 first reads, one waited 16 s. A read that fails with that error, and only that one, now keeps trying for up to 15 s, as after a `launch`, when an app of the Simulator started less than 20 s ago (`ps` lists the children of the Simulator's `launchd_sim` with their running time); any other app keeps the 5 s ceiling, so one that never answers is still reported at 5 s. Tests: `an_app_another_tool_just_started_is_waited_for_up_to_15_s`, `an_app_that_has_run_for_long_and_does_not_answer_fails_at_5_s`, `only_a_server_not_found_is_waited_for_longer`, and the `ps` reading in `map.rs`. The count could not be made to show the old failure: fresh daemon, app started 2 s before, under 8 busy loops, 0 of 150, and 0 of 350 in the loops before; so the proof is the unit tests and no failure in 150 new reads (`r5b.py`), not old 2 and new 0.
+
 
 ## D356. An iOS Simulator launch names the app's crash from the report macOS keeps (2026-12-01)
 
@@ -5697,6 +5704,11 @@ So the answer is a file and line, not a component name, for every element that h
 **Why.** On an iOS 26.5 Simulator Maps' location alert, left unanswered, stays over SpringBoard when another app is launched: `launch Safari --restart` and `launch Settings --restart` waited 14 to 16 s and answered `Safari is not in front after 14 s (com.apple.springboard is): it is still starting, or it quit at start`, 2 of 2 each, with the alert in the screen the reply ended with. That sent an agent to look for a crash that was not there. After the change the same four launches named the alert. Test: `aimed_ios::a_launch_that_leaves_a_system_alert_in_front_names_the_alert_and_not_a_quit`.
 
 **Limits.** The 14 s are still waited. Whether the launched app is running behind the alert is not known to the reply, and it says so by saying only what is in front.
+
+**An alert that the screen buffer does not show (2026-12-01, amended).** On an iOS 26.5 Simulator the first `tap "Show alert"` of a daemon's life answered `nothing was drawn after the tap; the changes below drew nothing` (9 of 9; the second alert in the same daemon was `new screen`). The Simulator's screen buffer showed the dimmed screen and never the alert's box (`simctl io screenshot` agreed, 3 seconds and 12 seconds later), the settle's frames had changed area 0.0, the tree had the alert, and the tap on its `OK` worked. D246 trusts the buffer over the tree for a change nobody drew; for a new screen whose tree has an alert in front it now trusts the tree. Test `an_alert_the_tree_put_in_front_is_not_called_undrawn`. Not found: why the buffer misses the first alert; a sheet and a second alert are drawn.
+
+**The one miss in the live count (9 of 10 `new screen`, then 15 of 15).** Fresh daemon number 6 answered `error: connection error: runner tree: Error getting main window kAXErrorServerNotFound`: the app had been started by `simctl launch` 2 s before the daemon, and its accessibility server had not answered when the first read came, 5 s of retries later. The reply is true and is an error, not a claim: `tap "Show alert"` names its target by text, so the tree is read before any touch is sent and no touch went out. It was not reproduced in the next 15. A read of an app that started less than 20 s ago now waits up to 15 s (see the amendment under D355); the miss was about 1 in 25 then and did not come back in 500 tries after.
+
 
 ## D366. `find` matches what a `snapshot` prints from an element's value (2026-12-01)
 
@@ -5864,6 +5876,14 @@ If the screen after the tap shows the control in the other state, the reply poll
 
 **Limits.** `--yes` now answers nothing in `start`, so it is a flag that only stops the questions being asked. It stays for scripts that pass it.
 
+## D518. A runner whose port is taken starts again on the next one, and two daemons never choose the same (2026-12-01)
+
+**Decision.** (1) A runner that a daemon starts on a Simulator holds a lock file for its port (`phonedriver-runner-ports/<port>.lock` in the user's temporary folder) for as long as the daemon holds the runner; the port scan skips a port whose lock another process holds. (2) A runner that exits before answering with `Address already in use` in its log is started again on the next free port.
+
+**Why.** The scan took the first port nobody answered on and that `bind` found free, and its claim was kept in the process, so two daemons with different homes that started at the same moment both took 27753; the runner that lost died with `bind(127.0.0.1:27753) ... Address already in use` and exit status 0, and the call failed with `connection error: the runner exited (exit status: 0) before answering` (the sdk agent: 1 session in 20 on a loaded Mac). Two causes. Two daemons started together on two Simulators with `PHONEDRIVER_SIM_RUNNER=1` (`r6a.py`): 100 of 200 starts failed that way, one of the two every time; with the locks 0 of 200. One daemon stopped and started again at once, 100 cycles: 13 failed, the same port 27753: the old runner's connections stay in TIME_WAIT, which the scan's `bind` (it sets `SO_REUSEADDR`) does not see and the runner's own listener refuses. With the retry, 0 of 100 for one daemon and 0 of 200 for two, on the same build.
+
+**Limits.** The locks cover phonedriver on one user's Mac; another program on a runner port is still found by the `bind` check. A reused runner that an earlier daemon left running takes no lock. A lock is released when the process ends, so a daemon that is killed leaves nothing behind.
+
 **Limits.** The testbed's Text tab hides its keyboard only because it asks to (`scrollDismissesKeyboard`); an app whose content does not dismiss on a drag, with no Done bar and no hide key, still answers that the keyboard stayed, and says so. The drag starts on whatever is half way up the screen: a draggable item there would be dragged.
 
 ## D361. A reply of content that came late waits for the tree to hold still (2026-12-01)
@@ -6007,3 +6027,52 @@ If the screen after the tap shows the control in the other state, the reply poll
 **Not reproduced.** The testbed posts a high-priority notification (`--es notify <text> --ez headsup true`, a channel of importance high; the same call before posted a default one, which does not drop down). Contacts in front, the card down 0.8 s, then `tap "Create contact"`: 10 of 10 replies listed the form (`First name`) after the card's own lines and said `another app is over the screen (System UI)`, which D362 added; none listed the card alone.
 
 **Choice.** No code. The testbed's `headsup` extra is kept so the case can be run again.
+
+## D516. A new screen the tree shows is not called undrawn (2026-12-02)
+
+**Decision.** On a Simulator, a tap whose reply is a whole new screen (`new screen`, the full listing) is never turned into `nothing was drawn after the tap` or `the screen had changed before it`, whatever the frames drew. The D246 check of the screen buffer still applies to a reply that is a difference (a line or two added).
+
+**Why.** main's CI replay action, iOS job on a cold macOS runner (run 46777311335): `step 2 of 5 (tap "General") failed: it changed nothing this time; when it was saved it changed the screen`, with the screen after the failure showing the General page, so the tap had landed and Settings had pushed. The replay stops when a step that changed the screen answers `changed: false`, and `changed: false` is what the buffer check answered. The artifact's runner log shows the cold start: `xcodebuild` took 65 s to start the runner (23:23:10 to 23:24:15), the runner listened at 23:24:19, and the replay ended 20 s later; frames that come late or not at all (the Simulator's buffer also never drew the first alert's box, D358) read as `nothing drawn`. It is the same reply as the alert's, and an earlier `tap General` on a fork after `launch Settings` (1 time).
+**Evidence.** Not reproduced on the mini: 40 fresh-daemon replays of `settings.steps` under 10 busy loops with the old code, 0 failed, and 40 `launch Settings` + `tap General` pairs, 0; the CI runner's slowness (a runner that needs 65 s) is not reached by CPU load. So the proof is the test `a_new_screen_the_tree_shows_is_not_called_undrawn` (fails on the old code, passes on the new), the earlier alert test (the first alert after a fresh daemon, 6 of 6 old, 10 of 10 new), and no regression: 20 fresh-daemon replays and 10 fresh-daemon first alerts all `new screen`.
+
+**Limits.** A tap that changes the whole screen without drawing it is now believed; a page that the app replaced in the tree while the display kept the old picture is reported as changed.
+
+## D519. `clear` on a device that cannot set values types an empty text (2026-12-02)
+
+**Decision.** When the device has no set-value capability (the iOS Simulator), `clear <target>` is sent as `type ""` into that target, with the field's own text selected and deleted as `type` does, and the reply reads `cleared`, not `typed into`.
+
+**Why.** `clear @e2` on the testbed's field answered `Unsupported: this device cannot set values` while `type` into the same field worked: the person asked for a thing the device can do.
+
+**Evidence.** Test `clear_on_a_device_that_cannot_set_values_empties_the_field_by_replacing_it` red before, green after; live on `pd-v3-demo`: `ok cleared @e2 · verified` and the testbed's log shows the value empty.
+
+**Limits.** A field whose text the keyboard cannot select and delete is cleared only as far as `type` clears it.
+
+## D520. `open` of a link no app handles says so (2026-12-02)
+
+**Decision.** On iOS, when the system reports that no app handles the URL, `open` is refused with `no app on this device opens <url>`. Every other failure is passed on unchanged.
+
+**Why.** `open nope://x` returned the system's raw error code, which tells an agent nothing to act on.
+
+**Evidence.** Test `a_link_no_app_handles_is_refused_in_words_and_any_other_failure_is_left_alone`; live: `error: no app on this device opens nope://x`.
+
+**Limits.** Only the one system error is reworded; a link some app claims but cannot show is the app's to answer.
+
+## D523. A scroll loop stops between drags when its client goes away; a lost call says it may have run (2026-12-02)
+
+**Decision.** The connection sets a flag when the client of a request hangs up, and the actor carries it with the job (`progress::hangup`, a task-local like the progress sink). `scroll --until` and `scroll --collect` read it before each drag and stop, with `the client went away; stopped after N scrolls` (until) or the rows so far (collect). Every other call that has begun still runs to its end, as D354 decided. A client that loses the daemon during a call that may have touched the device appends `This call may have reached the device before the daemon stopped: run snapshot to see what is on screen` to the hint; the reads (`snapshot`, `find`, `wait` and the like) do not. `DeviceGone` on a Simulator adds `A call that was running when it went down may have acted`.
+
+**Why.** Second pass of the iOS hunt, Ctrl-C of `scroll down --until "Never appears" --max 30` on the testbed's list at 0.4 s and 1.5 s: 12 and 13 drags reached the screen in the next 8 s, and the next call took 14.0 s and 12.9 s. D354 had listed it as a limit; a list that goes on moving after the person pressed Ctrl-C is not what they asked for. A killed daemon (`kill -9` during a tap, a type, a scroll, a wait, 3 delays each) answered `the daemon closed the connection`, true but silent on the tap that had already gone out (the testbed logged it at 0.15 s).
+
+**Evidence.** `daemon::a_scroll_to_text_stops_between_drags_when_its_client_goes_away` red (50 drags, the next call 24.9 s), green (stops; 0.8 s for the file). Live on `pd-v3-demo` after: 1 drag and 2 drags in the next 8 s, next call 61 ms and 62 ms. Ctrl-C of a tap and a type at 0.15, 0.8 and 1.6 s: the action completed (touches 1, text events logged), the next call answered at once, no process left over. Ctrl-C of a `wait`: 3 of 3, next call 48 to 69 ms. `kill -9` of the daemon: 12 of 12 next calls answered in 0.5 to 0.8 s; the orphaned runner is taken over by the next daemon that needs one (`ended 1 iOS runner a daemon that was killed had left running` at its stop). Simulator shut down and booted during the same four calls at 0.3 s and 1.2 s: every reply `disconnected` with the hint to boot (one tap finished before the shutdown and said `ok`), every next call recovered once the Simulator was up (one took 10.3 s, a runner start).
+
+**Limits.** `scroll --collect` reads the same flag and has no test or live run of its own. `batch`, `replay` and `set` still run to their end after Ctrl-C. A runner a killed daemon left stays running until the next daemon that needs one (4 minutes observed) and nothing can end it before that.
+
+## D524. A release ends the recording the session runs, and keeps its file (2026-12-02)
+
+**Decision.** `release` by the session that holds the device, while a recording runs, finishes it first: the file and its steps file are kept, the reply carries `recording_ended` (path, ms, frames, bytes, steps) and the CLI prints `the recording ended with the release and is saved to <path>`. A `record stop` after that returns those details once instead of failing.
+
+**Why.** Mixed session, `record start`, `release` (to hand the Simulator to an MCP session), actions by the MCP session, `record stop`: the stop failed with `the recording ended when the connection to the device did`, and the file held 2 frames, 0.0067 s. The release had dropped the device connection the recording ran on, and said only `released`. 2 of 2.
+
+**Evidence.** `daemon::releasing_the_device_during_a_recording_ends_it_with_a_saved_file_and_says_so` red (no `recording_ended`), green. Live: `record start`, `tap B3`, `release` printed the saved path, `record stop` printed `1.4 s, 1206x2622, 30 frames` and the steps file, a second stop said `no recording is running`.
+
+**Limits.** The recording stops at the release; it does not run on across the sessions the person swaps. A `record start` is still needed in the new session.

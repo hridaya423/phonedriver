@@ -640,7 +640,9 @@ fn parts(e: &Element) -> impl Iterator<Item = &str> {
 /// With an alert in front nothing under it takes a tap, so what the alert offers is what a missed target can be
 /// replaced by.
 fn alert_buttons(now: &Rendered) -> Option<Vec<String>> {
-    let alert = now.elements.iter().rposition(|e| e.role == Role::Alert)?;
+    let Some(alert) = now.elements.iter().rposition(|e| e.role == Role::Alert) else {
+        return sheet_buttons(now);
+    };
     let inside = |mut i: usize| loop {
         if i == alert {
             return true;
@@ -654,6 +656,23 @@ fn alert_buttons(now: &Rendered) -> Option<Vec<String>> {
         .filter(|&i| i != alert && inside(i) && now.elements[i].actions.contains(Actions::TAP))
         .take(5)
         .map(|i| now.line(&now.elements[i]))
+        .collect();
+    (!buttons.is_empty()).then_some(buttons)
+}
+
+/// An iOS sheet puts a view named `dismiss popup` over the app, and the page under it is not listed: what can be
+/// tapped is the sheet's.
+fn sheet_buttons(now: &Rendered) -> Option<Vec<String>> {
+    now.elements
+        .iter()
+        .any(|e| e.label.as_deref() == Some("dismiss popup"))
+        .then_some(())?;
+    let buttons: Vec<String> = now
+        .elements
+        .iter()
+        .filter(|e| e.actions.contains(Actions::TAP) && e.label.as_deref() != Some("dismiss popup"))
+        .take(5)
+        .map(|e| now.line(e))
         .collect();
     (!buttons.is_empty()).then_some(buttons)
 }
@@ -1190,6 +1209,29 @@ mod tests {
         assert_eq!(similar.len(), 2, "{similar:?}");
         assert!(similar[0].contains("Allow Once"), "{similar:?}");
         assert!(similar[1].contains("Allow"), "{similar:?}");
+    }
+
+    #[test]
+    fn a_target_missed_with_a_sheet_in_front_is_answered_with_the_sheets_buttons() {
+        let json = r#"{"windows":[{"id":1,"type":"application","package":"com.example","bounds":[0,0,400,800]}],"nodes":[
+            {"p":-1,"w":1,"cls":"XCUIElementTypeOther","b":[0,0,400,800],"f":"vVe"},
+            {"p":0,"w":1,"cls":"XCUIElementTypeOther","text":"dismiss popup","b":[0,0,400,800],"f":"vVe"},
+            {"p":0,"w":1,"cls":"XCUIElementTypeStaticText","text":"Try the new layout?","b":[60,310,340,350],"f":"vVe"},
+            {"p":0,"w":1,"cls":"XCUIElementTypeButton","text":"Not now","b":[60,360,340,400],"f":"vVe","a":["tap"]},
+            {"p":0,"w":1,"cls":"XCUIElementTypeButton","text":"Try it","b":[60,410,340,450],"f":"vVe","a":["tap"]}]}"#;
+        let tree = RawTree::from_ios_json(json).unwrap();
+        let nodes = prune(&tree);
+        let refs = RefTable::default().assign(&tree, &nodes);
+        let now = Rendered::build(nodes, &refs, Header::default());
+        let Err(Error::NotFound { similar, .. }) =
+            Session::default().resolve(&text("Search"), &now)
+        else {
+            panic!("found")
+        };
+        assert!(
+            similar.len() == 2 && similar[0].contains("Not now"),
+            "{similar:?}"
+        );
     }
 
     #[test]

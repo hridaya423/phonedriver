@@ -591,6 +591,69 @@ pub fn app_not_readable_yet(e: &Error) -> bool {
         if detail.contains("kAXErrorServerNotFound") || detail.contains("kAXErrorCannotComplete"))
 }
 
+/// Whether a failed tree read is the app's accessibility server not answering yet, which an app that just started does
+/// and one that never answers does for good.
+pub fn app_server_not_found(e: &Error) -> bool {
+    matches!(e, Error::Transport { detail } if detail.contains("kAXErrorServerNotFound"))
+}
+
+/// Whether an app of the Simulator `udid` started less than `within` seconds ago, from the Mac's
+/// `ps -axo pid=,ppid=,etime=,command=`: an executable inside a `.app`, a child of that Simulator's `launchd_sim`.
+pub fn an_app_started_within(ps: &str, udid: &str, within: u64) -> bool {
+    let rows: Vec<(&str, &str, &str, String)> = ps
+        .lines()
+        .filter_map(|l| {
+            let mut words = l.split_whitespace();
+            Some((
+                words.next()?,
+                words.next()?,
+                words.next()?,
+                words.collect::<Vec<_>>().join(" "),
+            ))
+        })
+        .collect();
+    let device = format!("/Devices/{udid}/");
+    let launchd: Vec<&str> = rows
+        .iter()
+        .filter(|(_, _, _, c)| c.starts_with("launchd_sim") && c.contains(&device))
+        .map(|(pid, ..)| *pid)
+        .collect();
+    rows.iter().any(|(_, ppid, etime, c)| {
+        launchd.contains(ppid)
+            && c.contains(".app/")
+            && elapsed_secs(etime).is_some_and(|s| s < within)
+    })
+}
+
+/// `ps`'s `etime`: `[[dd-]hh:]mm:ss`.
+fn elapsed_secs(etime: &str) -> Option<u64> {
+    let (days, rest) = match etime.split_once('-') {
+        Some((d, r)) => (d.parse::<u64>().ok()?, r),
+        None => (0, etime),
+    };
+    let mut secs = 0;
+    for part in rest.split(':') {
+        secs = secs * 60 + part.parse::<u64>().ok()?;
+    }
+    Some(days * 86_400 + secs)
+}
+
+/// An `open` the system answered with `LSApplicationWorkspaceErrorDomain error 115` (`nope://x` on a Simulator): no app
+/// handles the link, which `connection error ... run doctor` did not say.
+pub fn unhandled_url(e: Error, url: &str) -> Error {
+    match e {
+        Error::Transport { detail }
+            if detail.contains("Failed to open the default app for a URL")
+                && detail.contains("error 115") =>
+        {
+            Error::Refused {
+                detail: format!("no app on this device opens {url}"),
+            }
+        }
+        other => other,
+    }
+}
+
 /// The app a link opens in, where it is certain: on the Simulator, http and https links open in Safari, because
 /// no other browser can be installed there from the App Store. A physical iPhone may have another default browser.
 pub fn url_handler(url: &str, simulator: bool) -> Option<AppId> {
@@ -840,6 +903,55 @@ mod tests {
 
     const TESTBED_MAIN: &str = include_str!("../../core/tests/fixtures/ios/testbed_main.json");
     const SCREEN: Size = Size { w: 402.0, h: 874.0 };
+
+    #[test]
+    fn an_app_that_started_a_moment_ago_is_told_from_one_that_runs_for_long() {
+        let udid = "AAAA-1111";
+        let ps = |etime: &str, command: &str| {
+            format!(
+                "100 1 17:53:47 launchd_sim /Users/x/Library/Developer/CoreSimulator/Devices/{udid}/data/var/run/launchd_bootstrap.plist\n 200 100 {etime} {command}\n 300 999 00:01 /Applications/Other.app/Other\n"
+            )
+        };
+        let app = "/Applications/Preferences.app/Preferences";
+        assert!(an_app_started_within(&ps("00:07", app), udid, 20));
+        assert!(!an_app_started_within(&ps("00:45", app), udid, 20));
+        assert!(!an_app_started_within(&ps("02:00:07", app), udid, 20));
+        assert!(!an_app_started_within(&ps("1-02:00:07", app), udid, 20));
+        assert!(!an_app_started_within(
+            &ps("00:07", "/usr/libexec/backboardd"),
+            udid,
+            20
+        ));
+        assert!(!an_app_started_within(&ps("00:07", app), "BBBB-2222", 20));
+    }
+
+    #[test]
+    fn a_link_no_app_handles_is_refused_in_words_and_any_other_failure_is_left_alone() {
+        let said = |d: &str| Error::Transport { detail: d.into() };
+        let e = unhandled_url(
+            said(
+                "runner open_url: Failed to open the default app for a URL: The operation couldn’t be completed. (LSApplicationWorkspaceErrorDomain error 115.)",
+            ),
+            "nope://x",
+        );
+        assert!(
+            matches!(&e, Error::Refused { detail } if detail == "no app on this device opens nope://x"),
+            "{e:?}"
+        );
+        let other = unhandled_url(said("runner open_url: the runner is gone"), "nope://x");
+        assert!(matches!(other, Error::Transport { .. }), "{other:?}");
+    }
+
+    #[test]
+    fn only_an_accessibility_server_that_is_not_found_is_told_from_a_read_that_cannot_complete() {
+        let read = |d: &str| Error::Transport { detail: d.into() };
+        assert!(app_server_not_found(&read(
+            "runner tree: Error getting main window kAXErrorServerNotFound"
+        )));
+        assert!(!app_server_not_found(&read(
+            "runner tree: kAXErrorCannotComplete"
+        )));
+    }
 
     #[test]
     fn a_read_of_an_app_that_starts_or_crashed_is_told_apart_from_a_lost_runner() {

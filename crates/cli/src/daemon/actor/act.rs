@@ -7,6 +7,20 @@ use super::*;
 const GESTURE_AREA: &str = "system gesture area";
 const SCROLL_MARGIN: f32 = (1.0 - gesture::SCROLL_DISTANCE) / 2.0;
 
+/// A sheet (iOS names its dimming view `dismiss popup`) or alert a tap put up takes a touch only after its
+/// presentation ends: the next tap, sent 100 ms after the reply, was lost 10 of 10 for a sheet's `Not now` and 2 of 4 for an alert's `OK` on an iOS 26.5 Simulator (the app's
+/// log had no touch, the reply said `no change after 1255 ms`), and 0 of 12 with 300 ms or more between them.
+const MODAL_PRESENTS: Duration = Duration::from_millis(400);
+
+fn a_modal_is_in_front(screen: Option<&Rendered>) -> bool {
+    screen.is_some_and(|l| {
+        l.elements.iter().any(|e| {
+            matches!(e.role, Role::Alert | Role::Dialog)
+                || e.label.as_deref() == Some("dismiss popup")
+        })
+    })
+}
+
 /// How long a launch looks for a Simulator app's crash report after the app is gone: 4 looks, 250 ms apart.
 pub(super) const SIMULATOR_CRASH_LOOKS: usize = 4;
 pub(super) const SIMULATOR_CRASH_LOOK_EVERY: Duration = Duration::from_millis(250);
@@ -377,6 +391,28 @@ impl Actor {
         p: ActParams,
     ) -> Result<ActionResult, Error> {
         self.aim_afresh();
+        if let Action::Clear { target } = p.action.clone()
+            && !self
+                .device()?
+                .info()
+                .capabilities
+                .contains(Capabilities::TEXT_SET)
+        {
+            let replaced = ActParams {
+                action: Action::Type {
+                    text: String::new(),
+                    into: Some(target),
+                    mode: None,
+                    secret: false,
+                    submit: false,
+                    append: false,
+                },
+                ..p
+            };
+            let mut r = Box::pin(self.act_now(s, replaced)).await?;
+            r.summary = r.summary.replacen("typed into", "cleared", 1);
+            return Ok(r);
+        }
         if let Action::Set { fields } = p.action.clone() {
             return Box::pin(self.set(s, p, fields)).await;
         }
@@ -546,6 +582,7 @@ impl Actor {
                     long.is_some(),
                     p.settle,
                 );
+                let modal_before = a_modal_is_in_front(s.last.as_ref());
                 let started = self.begin_action();
                 self.bars_touched = device
                     .system_bars()
@@ -601,6 +638,7 @@ impl Actor {
                 }
                 let r = Box::pin(self.after_the_press(s, r, ripple_only, cfg, summary, at, target))
                     .await?;
+                self.let_a_modal_present(s, modal_before).await;
                 match press {
                     Some(press) => self.confirm(s, press, r).await,
                     None => Ok(r),
@@ -1600,6 +1638,16 @@ impl Actor {
     /// A tap moves input focus a moment after it is sent. Observed on the testbed's sign-up form (API 37 emulators,
     /// 3 of 6 runs, and twice in benchmark pass 9): the field was emptied, the paste that followed at once went
     /// nowhere, and the reply said "NOT verified: shows no text". With the focus read first, 0 of 8.
+    /// Waits out the presentation of a sheet or alert the tap put up, on a Simulator.
+    async fn let_a_modal_present(&self, s: &Session, modal_before: bool) {
+        let simulator = self
+            .device()
+            .is_ok_and(|d| d.info().id.starts_with("sim:") && d.frames_follow());
+        if simulator && !modal_before && a_modal_is_in_front(s.last.as_ref()) {
+            tokio::time::sleep(MODAL_PRESENTS).await;
+        }
+    }
+
     /// Adds why a settled tap changed nothing the tree shows, when the tree and the frames show it (decision D222). On a
     /// Simulator, whose frames are its screen buffer, a tap after which nothing was drawn claims no change, and taps in
     /// a row on different elements after which nothing was drawn say touches may not be arriving (decision D246).
@@ -1612,7 +1660,8 @@ impl Actor {
     ) -> Result<ActionResult, Error> {
         let device = self.device()?;
         let simulator = device.info().id.starts_with("sim:") && device.frames_follow();
-        let unseen = simulator && r.settled && !self.drew && r.verified.is_none();
+        let new_screen = r.observation.kind == Kind::Full;
+        let unseen = simulator && r.settled && !self.drew && r.verified.is_none() && !new_screen;
         if unseen && r.changed && self.drawn_before {
             r.changed = false;
             r.observation.changed = false;
@@ -2078,6 +2127,12 @@ impl Actor {
             if scrolls + pulls >= max {
                 break format!("stopped after {}", plural(max.into(), "scroll"));
             }
+            if crate::daemon::progress::client_gone() {
+                break format!(
+                    "stopped after {}: the client went away",
+                    plural(scrolls.into(), "scroll")
+                );
+            }
             let area = above_keyboard(now.elements[holder].bounds, now.header.keyboard);
             let area = self
                 .drag_room(area, direction, (1.0 - gesture::FLING_DISTANCE) / 2.0)
@@ -2288,6 +2343,14 @@ impl Actor {
                     scrolls: gestures - pulls,
                     end: ScrollEnd::Limit,
                     last: None,
+                });
+            }
+            if crate::daemon::progress::client_gone() {
+                return Err(Error::Refused {
+                    detail: format!(
+                        "the client went away; stopped after {}",
+                        plural((gestures - pulls).into(), "scroll")
+                    ),
                 });
             }
             let started = self.begin_action();
