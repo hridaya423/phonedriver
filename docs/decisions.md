@@ -7697,3 +7697,15 @@ No reply should say `the tap before this was not delivered`, and `press backspac
 **Limits.** An app that hides the status bar on a Simulator has whatever it draws in those rows left out too, as in `assert pixels`. A Simulator held sideways and an iPhone name none.
 
 **Evidence.** `assert::a_screenshot_names_the_status_bar_a_device_knows_beside_its_tree` failed (`left: Null, right: 96`) and passes. On the same Simulator the same probe then answered `status_bar 43` of 874 rows each time.
+
+## D691. `heatmap` draws a tap over a picture only while the screen it shows was the one tapped (2026-12-02, amends D541, D668)
+
+**Observed** (iPhone 17 Pro Simulator, iOS 26.5). `screenshot`, `tap General`, `tap About`: `heatmap` answered `2 taps on 1 screen` and drew the About tap on the Action Button row of Settings' first page, a control nobody touched. D668 had written this down as a limit.
+
+**Choice.** The trace line of an `act`, `batch` or `wait` that reached another screen (the reply's `new screen`) keeps `new_screen`, and a `batch` marks `after_new_screen` on the touches made after one of its own steps reached one. `heatmap` forgets a device's picture after such a call, after a drag that changed the screen, and after a call that failed once it had touched. Later taps lie on the grey sheet until the next `screenshot`.
+
+**Rejected.** A screenshot taken by the daemon before every tap: `heatmap` records nothing (D540), and a picture a tap costs time on every action. Comparing screens inside `heatmap`: it has only the pictures someone took.
+
+**Proof.** `heatmap::tests::a_tap_after_the_screen_moved_on_lies_over_no_earlier_picture` and `--test all trace::a_line_says_when_a_call_reached_another_screen`, red then green, and live on `pd-v3-demo`.
+
+**Limits.** A screen that changes with no call (a late load, a notification, a rotation, `setting`, `app stop`) is not seen. A call with no earlier screen to compare with counts as reaching a new one when it changed anything. A trace from before has no such mark. More taps now lie on the grey sheet in a session with one screenshot: there they are true.

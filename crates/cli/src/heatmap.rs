@@ -63,6 +63,26 @@ fn dragged(touch: &Value) -> bool {
     touch["sent"] != false && touch["to"][0].is_number() && touch["to"] != touch["from"]
 }
 
+/// Whether a call left a picture taken before it behind: it reached another screen, a drag of it moved this one, or
+/// it failed after it touched the screen, which it may have changed (D691).
+fn moved_on(line: &Value, method: &str) -> bool {
+    let acted = line["touches"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|t| t["sent"] != false && t["from"][0].is_number())
+        .any(|t| line["ok"] != true || pulled(line, method, t));
+    line["new_screen"] == true || acted
+}
+
+/// Whether a touch was a drag that moved the screen: one a `tap` made to find its text, or one that changed what the
+/// screen shows.
+fn pulled(line: &Value, method: &str, touch: &Value) -> bool {
+    dragged(touch)
+        && (tap_of(line, method, touch).is_some()
+            || touch["changed"].as_bool().or(line["changed"].as_bool()) != Some(false))
+}
+
 /// The tap that made a touch: the call's own action, or the step of a `batch` that the daemon marked it with, which
 /// it does only for a step that ran (D668).
 fn tap_of<'a>(line: &'a Value, method: &str, touch: &Value) -> Option<&'a Value> {
@@ -85,7 +105,7 @@ pub fn read_trace(text: &str, dir: &Path, run: &str) -> Vec<Tap> {
         match v["method"].as_str() {
             Some("screenshot") if whole_in_points(&v["params"]) => {
                 if let Some(name) = v["screen"].as_str() {
-                    screens.insert(device, dir.join(name));
+                    screens.insert(device.clone(), dir.join(name));
                 }
             }
             Some(method @ ("act" | "batch")) if v["ok"] == true => {
@@ -95,11 +115,11 @@ pub fn read_trace(text: &str, dir: &Path, run: &str) -> Vec<Tap> {
                     .flatten()
                     .filter(|t| tapped(t) && tap_of(&v, method, t).is_some())
                     .collect();
-                let looked = v["touches"]
+                let pulled_at = v["touches"]
                     .as_array()
                     .into_iter()
                     .flatten()
-                    .find(|t| dragged(t) && tap_of(&v, method, t).is_some())
+                    .find(|t| pulled(&v, method, t))
                     .map(|t| t["at_ms"].as_u64().unwrap_or(0));
                 let last = touches.iter().filter_map(|t| t["at_ms"].as_u64()).max();
                 let reply = v["reply"].as_str().unwrap_or_default();
@@ -134,7 +154,9 @@ pub fn read_trace(text: &str, dir: &Path, run: &str) -> Vec<Tap> {
                         screen: screens
                             .get(&device)
                             .filter(|_| {
-                                looked.is_none_or(|at| touch["at_ms"].as_u64().unwrap_or(0) < at)
+                                touch["after_new_screen"] != true
+                                    && pulled_at
+                                        .is_none_or(|at| touch["at_ms"].as_u64().unwrap_or(0) < at)
                             })
                             .cloned(),
                         run: run.to_string(),
@@ -142,11 +164,11 @@ pub fn read_trace(text: &str, dir: &Path, run: &str) -> Vec<Tap> {
                     };
                     taps.extend(std::iter::repeat_n(tap, each as usize));
                 }
-                if looked.is_some() {
-                    screens.remove(&device);
-                }
             }
             _ => {}
+        }
+        if moved_on(&v, v["method"].as_str().unwrap_or_default()) {
+            screens.remove(&device);
         }
     }
     taps
@@ -600,6 +622,68 @@ mod tests {
             .collect();
         let at = |name: &str| Some(Path::new("/x").join(name));
         assert_eq!(under, [at("a.png"), None, None, at("b.png")]);
+    }
+
+    /// A picture is of one screen: once a call reaches another, drags this one along, or fails after it touched, a
+    /// later tap is not known to lie on it (D691).
+    #[test]
+    fn a_tap_after_the_screen_moved_on_lies_over_no_earlier_picture() {
+        let touch = |to: f64| serde_json::json!({"at_ms": 1, "from": [10.0, 300.0], "to": [10.0, to], "sent": true});
+        let call = |kind: &str, ok: bool, to: f64, more: Value| {
+            let mut v = serde_json::json!({"t": 5, "method": "act", "ok": ok, "reply": "done", "changed": true,
+                "params": {"action": {"kind": kind}}, "touches": [touch(to)]});
+            v.as_object_mut()
+                .unwrap()
+                .extend(more.as_object().unwrap().clone());
+            v.to_string()
+        };
+        let tap = call("tap", true, 300.0, serde_json::json!({}));
+        let after = |between: String| {
+            let text = [line(1, "", "", &[], Some("a.png")), between, tap.clone()].join("\n");
+            read_trace(&text, Path::new("/x"), "r")
+                .pop()
+                .unwrap()
+                .screen
+                .is_some()
+        };
+        let none = serde_json::json!({});
+        let moved = serde_json::json!({"new_screen": true});
+        let still = serde_json::json!({"changed": false});
+        assert!(after(tap.clone()), "a tap that stayed on its screen");
+        assert!(
+            !after(call("tap", true, 300.0, moved.clone())),
+            "a tap that opened a screen"
+        );
+        assert!(
+            !after(call("scroll", true, 100.0, none.clone())),
+            "a scroll"
+        );
+        assert!(
+            after(call("scroll", true, 100.0, still)),
+            "a scroll at the end of a list"
+        );
+        assert!(
+            !after(call("tap", false, 300.0, none)),
+            "a tap whose call failed"
+        );
+        let wait = serde_json::json!({"t": 5, "method": "wait", "ok": true, "reply": "found", "new_screen": true});
+        assert!(
+            !after(wait.to_string()),
+            "a wait that ended on another screen"
+        );
+        let mut first = touch(300.0);
+        first["step"] = 0.into();
+        let mut second = first.clone();
+        second["step"] = 1.into();
+        second["after_new_screen"] = true.into();
+        let batch = serde_json::json!({"t": 9, "method": "batch", "ok": true, "reply": "batch", "changed": true,
+            "params": {"steps": [{"kind": "tap"}, {"kind": "tap"}]}, "touches": [first, second]});
+        let text = [line(1, "", "", &[], Some("a.png")), batch.to_string()].join("\n");
+        let under: Vec<bool> = read_trace(&text, Path::new("/x"), "r")
+            .iter()
+            .map(|t| t.screen.is_some())
+            .collect();
+        assert_eq!(under, [true, false]);
     }
 
     /// The daemon marks each touch of a `batch` with the step that made it and whether that step changed anything.

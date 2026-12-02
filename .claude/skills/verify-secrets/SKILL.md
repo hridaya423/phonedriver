@@ -113,6 +113,8 @@ Three unit tests in `daemon/secrets.rs` cover what the property's fixed secrets 
 
 2026-12-02, D658 and D659: over MCP `assert pixels` is run by the MCP server, which writes a baseline screenshot and its `.json` into its own folder with `assertion::keep`, as the command line does, and reads the `.json` back into the call. Both are outside the daemon and no covered file changed; a screenshot's pixels are listed under Not covered. `secret_property::` passed in the whole run on win-pc. No break was run. The sync commit is not moved.
 
+2026-12-02, D691: a trace line gains `new_screen`, and the batch loop marks `after_new_screen` on later touches; two flags taken from the result's own `changed` and observation kind, no caller's text. `trace::` and `secret_property::` passed on win-pc (161 with `guard::`, `guard_property::`, `set::`); no break was run. The sync commit is not moved.
+
 When you finish a change, run:
 
 ```

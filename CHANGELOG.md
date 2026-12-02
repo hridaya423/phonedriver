@@ -4,6 +4,7 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 ## Unreleased
 
+- **`heatmap` no longer draws a tap over a screen it did not land on** (D691): after a tap that opened a page, the next page's taps lay over the first screenshot, so a tap on About in Settings was drawn on Action Button. They are on the grey sheet until the next `screenshot`.
 - **The GitHub Action can put before and after screens in the pull request** (D700 to D705): `pr-visuals: true` with `app` and `base-app` runs `diff-builds` and keeps one comment, updated on every push, with each differing step's two screens side by side and the difference lines under them. The pictures go to a `phonedriver-pr-visuals/` branch of the same repository, deleted when the pull request closes; a pull request from a fork gets the lines in the job summary only. `diff-builds` now also writes `summary.md` and `step-<n>.png`. Not yet run on a pull request on GitHub.
 - **A screenshot names the status bar on an iOS Simulator again** (D706): replies had no `status_bar` there, so `diff-builds` and `replay --screens` did not leave the bar out of the pictures.
 - **`heatmap` counts a `batch`'s taps** (D668): they were all missing, a tap that scrolled to find its text drew its drag as a second tap, and that tap was drawn over the unscrolled screen.
