@@ -156,7 +156,7 @@ pub fn made(
         .as_array()
         .into_iter()
         .flatten()
-        .filter_map(|n| {
+        .map(|n| {
             let place = n["g"].as_u64().and_then(|g| {
                 let mut at = usize::try_from(g).ok()?;
                 (0..CHAIN).find_map(|_| {
@@ -175,7 +175,7 @@ pub fn made(
                 })
             });
             let b = &n["b"];
-            Some(Made {
+            Made {
                 widget: place
                     .as_ref()
                     .and_then(|p| p.name.clone())
@@ -197,7 +197,7 @@ pub fn made(
                 }),
                 exact: true,
                 ..Made::default()
-            })
+            }
         })
         .collect())
 }
@@ -212,8 +212,8 @@ fn resolve(
     let mut parsed: HashMap<i32, Info> = HashMap::new();
     let info_of = |i: usize, parsed: &mut HashMap<i32, Info>| -> Option<Info> {
         let key = groups[i].1?;
-        if !parsed.contains_key(&key) {
-            parsed.insert(key, parse_info(infos.get(&key)?));
+        if let std::collections::hash_map::Entry::Vacant(slot) = parsed.entry(key) {
+            slot.insert(parse_info(infos.get(&key)?));
         }
         parsed.get(&key).cloned()
     };

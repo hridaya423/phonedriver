@@ -244,8 +244,10 @@ impl<'a> Scan<'a> {
             return;
         };
         let units: Vec<u16> = raw
-            .chunks_exact(2)
-            .map(|c| u16::from_le_bytes([c[0], c[1]]))
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|c| u16::from_le_bytes(*c))
             .collect();
         let mut regs: Vec<Option<Val>> = vec![None; registers + 1];
         let mut group: Option<(i32, usize)> = None;

@@ -262,10 +262,11 @@ impl Sight {
         for m in &mut self.made {
             if let Some([one]) = found.get(&m.file).map(Vec::as_slice) {
                 m.file = one.clone();
-                if m.exact && one.ends_with(".xml") {
-                    if let Ok(src) = std::fs::read_to_string(folder.join(one)) {
-                        m.line = tag_start(&src, m.line);
-                    }
+                if m.exact
+                    && one.ends_with(".xml")
+                    && let Ok(src) = std::fs::read_to_string(folder.join(one))
+                {
+                    m.line = tag_start(&src, m.line);
                 }
             }
         }
