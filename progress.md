@@ -8193,3 +8193,5 @@ At the last check the testbed was running again. Android logs a start from recen
 - `AndroidDevice` declared `Capabilities::all()`, so D625's `FIELD_SET` sent every secret down the Simulator's path and nothing was typed. It now names each capability.
 - Red: `cargo test -p phonedriver-android --lib android_declares` failed with `FIELD_SET` in the declared list. Green: 187 passed, 0 failed.
 - Live, API 37 emulator (win-pc): `type --secret --into password` -> `ok typed into @e9 · verified`; testbed `"field":"password","len":14`; reply, daemon home and logcat hold the secret 0 times; plain `type` into the field refused.
+
+- Same audit: Android had also claimed `LIVE_TREE` (D257 gives it to the CoreDevice tier only). Left out (D738). Red: the pinned list failed with `LIVE_TREE`; green: 187 passed. API 37, `tap "Smooth total"`, 30 each in turn: 787 ms median without, 752 ms with; 30/30 replies correct both ways.

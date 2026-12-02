@@ -7975,3 +7975,13 @@ The emulator's rule (D448) would have flagged none of the 20: the phone draws 51
 **Choice.** Android lists its capabilities one by one, and a test pins the list by name. A flag added to `Capabilities` is off on Android until someone adds it there and to the test, as both iOS device types already do.
 
 **Evidence.** The pinning test failed on `Capabilities::all()` with `FIELD_SET` in the list. Live on an API 37 emulator on a Windows PC: `ok typed into @e9 · verified`, the testbed logged `"field":"password","len":14`, the reply, the files under the daemon's home and the device log held the secret 0 times, and a plain `type` into that field was refused with the password-field error.
+
+## D738. Android does not claim a live tree (2026-12-02)
+
+**Found** auditing every flag for D737: `Capabilities::all()` had also given Android `LIVE_TREE` since D257 added it, against D257's own words (`Android and the runner do not`: Android's tree is a cache its events fill, and can lag the pixels). With the flag, a settled tap whose first read shows a change skips the second read that has to agree with it.
+
+**Choice.** Android leaves `LIVE_TREE` out. The other sixteen flags it claimed are ones it carries out.
+
+**Counted** on an API 37 emulator on a Windows PC, testbed `ghost` screen, `tap "Smooth total"` (12 frames, then a new label), blocks of 10 with and without the flag in turn, guest load under 5 at both ends of every block: without it 787 ms at the median and 902 ms at p90 of 30, with it 752 ms and 800 ms. All 60 replies named the new label, so no wrong reply was seen with the flag on this screen.
+
+**Limit.** The cost is for one screen on one emulator.
