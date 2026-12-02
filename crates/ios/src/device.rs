@@ -55,6 +55,18 @@ const RECORDER_FINISH: Duration = Duration::from_secs(30);
 const KEEP_AWAKE: Duration = Duration::from_secs(600);
 /// Auto-Lock's shortest setting is 30 s; a nudge every 10 s held an iPhone 13 Pro Max awake at that setting.
 const NUDGE_EVERY: Duration = Duration::from_secs(10);
+/// The nudge is a Shift key event, and an iPhone that gets one hides its on-screen keyboard for about 1.2 s and shows
+/// it again: with a field focused that happened every 10 s, in the middle of a tap or a read (the Testbed's keyboard
+/// events, 5% of the taps that followed a `type`). With the keyboard up it is sent only after this long without a call.
+const KEYBOARD_QUIET: Duration = Duration::from_secs(20);
+/// And then every 25 s, inside Auto-Lock's shortest setting of 30 s.
+const KEYBOARD_NUDGE_EVERY: Duration = Duration::from_secs(25);
+
+fn lists_a_keyboard(wire: &Value) -> bool {
+    wire["nodes"]
+        .as_array()
+        .is_some_and(|nodes| nodes.iter().any(|n| n["cls"] == "XCUIElementTypeKeyboard"))
+}
 
 /// The lock state a device reports: a locked Simulator is not secure (D355).
 fn lock_state(locked: bool, simulator: bool) -> ScreenState {
@@ -68,8 +80,19 @@ fn lock_state(locked: bool, simulator: bool) -> ScreenState {
 
 /// Never on a Simulator: it ignores the nudge's key event (D56), and the request held the runner for about 220 ms, so
 /// a read that came meanwhile waited for it (decision D287).
-fn nudge_is_due(simulator: bool, since_use: Duration, since_nudge: Duration, locked: bool) -> bool {
-    !simulator && !locked && since_use < KEEP_AWAKE && since_nudge >= NUDGE_EVERY
+fn nudge_is_due(
+    simulator: bool,
+    since_use: Duration,
+    since_nudge: Duration,
+    locked: bool,
+    keyboard: bool,
+) -> bool {
+    let (quiet, every) = if keyboard {
+        (since_use >= KEYBOARD_QUIET, KEYBOARD_NUDGE_EVERY)
+    } else {
+        (true, NUDGE_EVERY)
+    };
+    !simulator && !locked && quiet && since_use < KEEP_AWAKE && since_nudge >= every
 }
 const ACTIVE_CHANGE_PT2: f32 = 128.0;
 const EVENT_BACKLOG: usize = 16;
@@ -338,6 +361,8 @@ struct Activity {
     inputs: AtomicUsize,
     /// The lock state in the runner's last hello or screenshot reply.
     locked: AtomicBool,
+    /// Whether the runner's last snapshot listed the on-screen keyboard.
+    keyboard: AtomicBool,
     /// While simio follows the Simulator's screen buffer and lock state, the poller leaves the runner alone.
     followed: AtomicBool,
 }
@@ -607,6 +632,7 @@ impl IosDevice {
             kick: Notify::new(),
             inputs: AtomicUsize::new(0),
             locked: AtomicBool::new(locked),
+            keyboard: AtomicBool::new(false),
             followed: AtomicBool::new(frames.is_some()),
         });
         if let Some(frames) = frames {
@@ -773,10 +799,14 @@ impl IosDevice {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .map(|at| at.elapsed());
-        read_when_the_app_registers(read_wait(launched_ago), || {
+        let reply = read_when_the_app_registers(read_wait(launched_ago), || {
             self.request(Op::Tree, json!({"op": "snapshot", "max_depth": max_depth}))
         })
-        .await
+        .await?;
+        self.activity
+            .keyboard
+            .store(lists_a_keyboard(&reply), Ordering::Relaxed);
+        Ok(reply)
     }
 
     /// Keeps where SpringBoard's status bar ends at this width, once a read says: the runner's `bar`, or simio's hit
@@ -991,6 +1021,7 @@ async fn poll(
             since_use,
             nudged.elapsed(),
             activity.locked.load(Ordering::Relaxed),
+            activity.keyboard.load(Ordering::Relaxed),
         ) {
             nudged = Instant::now();
             if let Some(runner) = runner.peek() {
@@ -2256,18 +2287,36 @@ mod tests {
     fn a_nudge_is_due_every_10_seconds_while_the_device_was_used_in_the_last_10_minutes_and_is_unlocked()
      {
         let s = Duration::from_secs;
-        assert!(nudge_is_due(false, s(0), s(10), false));
-        assert!(nudge_is_due(false, s(599), s(11), false));
-        assert!(!nudge_is_due(false, s(5), s(9), false));
-        assert!(!nudge_is_due(false, s(600), s(60), false));
-        assert!(!nudge_is_due(false, s(5), s(10), true));
+        assert!(nudge_is_due(false, s(0), s(10), false, false));
+        assert!(nudge_is_due(false, s(599), s(11), false, false));
+        assert!(!nudge_is_due(false, s(5), s(9), false, false));
+        assert!(!nudge_is_due(false, s(600), s(60), false, false));
+        assert!(!nudge_is_due(false, s(5), s(10), true, false));
+    }
+
+    #[test]
+    fn with_the_keyboard_up_a_nudge_waits_for_20_seconds_without_a_call() {
+        let s = Duration::from_secs;
+        assert!(!nudge_is_due(false, s(0), s(10), false, true));
+        assert!(!nudge_is_due(false, s(19), s(60), false, true));
+        assert!(nudge_is_due(false, s(20), s(25), false, true));
+        assert!(!nudge_is_due(false, s(20), s(24), false, true));
+    }
+
+    #[test]
+    fn a_snapshot_that_holds_the_keyboard_says_so() {
+        let with = json!({"nodes": [{"cls": "XCUIElementTypeApplication"}, {"cls": "XCUIElementTypeKeyboard"}]});
+        let without = json!({"nodes": [{"cls": "XCUIElementTypeApplication"}]});
+        assert!(
+            lists_a_keyboard(&with) && !lists_a_keyboard(&without) && !lists_a_keyboard(&json!({}))
+        );
     }
 
     #[test]
     fn a_simulator_is_never_nudged() {
         let s = Duration::from_secs;
-        assert!(!nudge_is_due(true, s(0), s(10), false));
-        assert!(!nudge_is_due(true, s(599), s(60), false));
+        assert!(!nudge_is_due(true, s(0), s(10), false, false));
+        assert!(!nudge_is_due(true, s(599), s(60), false, false));
     }
 
     #[test]
