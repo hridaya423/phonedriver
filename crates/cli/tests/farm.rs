@@ -631,3 +631,37 @@ async fn the_calls_that_name_no_device_still_answer_when_two_machines_have_one()
     f.client.call("release", json!({})).await.unwrap();
     f.client.call("watch", json!({})).await.unwrap();
 }
+
+#[tokio::test]
+async fn a_live_pages_screen_of_a_host_device_arrives_as_the_host_makes_it() {
+    let f = farm(
+        ("fake:local", "Local phone"),
+        &[("winbox", "android:emu-1", "Pixel")],
+    )
+    .await;
+    let mut agent = Client::connect_to(&f.local.socket, "agent").await.unwrap();
+    agent
+        .call("snapshot", json!({"device": "winbox/android:emu-1"}))
+        .await
+        .unwrap();
+    let mut page = Client::connect_to_as(&f.local.socket, "live-screen", "live")
+        .await
+        .unwrap();
+    let started = page
+        .call("video", json!({"device": "winbox/android:emu-1"}))
+        .await
+        .unwrap();
+    assert_eq!(started["device"], "winbox/android:emu-1", "{started}");
+    let mut frames = 0;
+    for _ in 0..3 {
+        let (method, p) = tokio::time::timeout(Duration::from_secs(5), page.notification())
+            .await
+            .expect("a frame within 5 s")
+            .unwrap();
+        if method == "video" {
+            assert_eq!(p["w"], 360, "{p}");
+            frames += 1;
+        }
+    }
+    assert!(frames >= 1);
+}

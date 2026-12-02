@@ -212,7 +212,7 @@ impl Link {
                         Ok(Frame::Hello { version }) => return Ok(version),
                         _ => noise.push(line),
                     },
-                    _ => return Err(ended(&self.0.dest, &stderr, &noise, name)),
+                    _ => return Err(ended(&self.0.dest, &stderr, &noise, name).await),
                 }
             }
         })
@@ -250,7 +250,7 @@ impl Link {
             let why = loop {
                 match lines.next_line().await {
                     Ok(Some(line)) => me.dispatch(&line),
-                    Ok(None) => break ended(&me.0.dest, &stderr, &[], &me.0.name),
+                    Ok(None) => break ended(&me.0.dest, &stderr, &[], &me.0.name).await,
                     Err(e) => break format!("the ssh stream to {} failed: {e}", me.0.dest),
                 }
             };
@@ -505,7 +505,8 @@ impl Link {
     }
 }
 
-fn ended(dest: &str, stderr: &Mutex<Vec<String>>, noise: &[String], name: &str) -> String {
+async fn ended(dest: &str, stderr: &Mutex<Vec<String>>, noise: &[String], name: &str) -> String {
+    tokio::time::sleep(Duration::from_millis(200)).await;
     let all = stderr.lock().unwrap_or_else(|e| e.into_inner()).join("\n");
     if all.contains("unexpected argument '--stdio'")
         || all.contains("unrecognized option '--stdio'")
