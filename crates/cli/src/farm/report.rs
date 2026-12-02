@@ -188,7 +188,7 @@ pub fn up(config: Option<PathBuf>) -> ExitCode {
             Ok(c) => c,
             Err(f) => return fail(&f),
         };
-        let params = json!({"hosts": file.hosts, "people": file.people, "config": path.display().to_string()});
+        let params = json!({"hosts": file.hosts, "config": path.display().to_string()});
         match client.call("farm_up", params).await {
             Ok(reply) => {
                 let (text, all_up) = up_text(&reply, &path);

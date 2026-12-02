@@ -5701,3 +5701,61 @@ So the answer is a file and line, not a component name, for every element that h
 **Evidence.** `map::tests::the_drag_that_hides_the_keyboard_starts_clear_of_a_tab_bar_that_rose_above_it` failed first (the start was inside the bar), then passed with the other keyboard tests. Live on the test iPhone: `press hide-keyboard` after `type` into the Plain and Multiline fields in turn, 10 of 10 hid the keyboard (`hid the keyboard via drag`, 1.9 to 2.3 s), 0 of 10 before.
 
 **Limits.** The testbed's Text tab hides its keyboard only because it asks to (`scrollDismissesKeyboard`); an app whose content does not dismiss on a drag, with no Done bar and no hide key, still answers that the keyboard stayed, and says so. The drag starts on whatever is half way up the screen: a draggable item there would be dragged.
+
+## D405. A host is reached through `phonedriver daemon --stdio` over ssh, with no listener and no tunnel (2026-12-02)
+
+**Found.** Driving a device on another machine meant a hand-made `ssh -N -L` of the daemon's socket (the old "Use a device on another machine" recipe): one more thing to start, to keep alive and to notice dead, and a socket path to name per machine.
+
+**Choice.** `phonedriver daemon --stdio` runs on the host as the far end of one ssh process per host. It joins the host's one resident daemon (starting it if none runs) and carries many channels over its stdin and stdout, each channel one connection to that daemon's private socket. No machine opens a port. Two daemons never share a device: the bridge talks to the resident daemon, so a farm host and a local agent on that host do not kill each other.
+
+**Evidence.** `farm::` tests run the bridge behind a pipe against a fake device; live, `ss -ltn` / `netstat -an` / `lsof -iTCP -sTCP:LISTEN` on the agent machine and both hosts listed the same sockets before `up` and after 50 calls.
+
+**Limits.** The host runs the same phonedriver version (D411) and ssh must work without a prompt (keys or an agent).
+
+## D406. `phonedriver.toml` names the hosts, and nothing in it is trusted as a shell line (2026-12-02)
+
+**Choice.** `[hosts.<name>]` has `ssh` (what `ssh` takes after its options), and optional `binary`, `home` (the host daemon's `PHONEDRIVER_HOME`), `adb_server`, `sdk` and `shell` (`sh`, `cmd` or `powershell`, only to quote a path with spaces). `phonedriver up` finds the nearest file from the working directory upward, else the one in phonedriver's home. A host name is letters, digits, `_` and `-` (not `local`). An `ssh` value that starts with `-` or holds whitespace, and a value that holds a shell metacharacter, is refused when the file is read. The remote command is not quoted, so it parses the same in Git Bash, PowerShell and cmd; the environment travels as `--env KEY=VALUE` arguments of `daemon --stdio`, not as shell syntax.
+
+**Evidence.** `farm::config::tests` (the example parses; each refusal; the one command line in three shells).
+
+**Limits.** A path with a space needs `shell`, and a value outside the allowed characters cannot be used at all.
+
+## D407. A device is `host/device`, and a bare id is found across the fleet (2026-12-02)
+
+**Choice.** With the farm up, `devices` lists the local devices and each host's, the host's as `host/id`. A call that names `host/id` goes to that host's daemon with the plain id; a bare id goes to the host that has it, and is refused when two hosts have it (the error lists both names). A call that names no device follows the one-device rule over the whole fleet. Methods that take no device (`hidden`, `boot`, `fork`, `release` with none) stay on this machine, and `release` with none also ends the session's leases on every host. Replies name the device with its host.
+
+**Evidence.** `farm::a_bare_id_…`, `…two_hosts_with_one_id_…`, `…release_…` and the default-device test through a real `Client`.
+
+## D408. `up`, `down` and `status`, held by the resident daemon (2026-12-02)
+
+**Choice.** `phonedriver up [--config FILE]` sends the file's hosts to the agent machine's resident daemon, which connects them all at once and prints a row per host (`up`, its version, how many devices, or why it is down and what to run). The daemon holds the links, does not exit for idleness while any is up, and `down` closes them. `status` prints state, version, devices, time up and open channels. A host whose device list could not be read is `up` with `devices not listed: <why>`, never silently empty.
+
+**Evidence.** Live: 2 hosts up in 2.4 to 3.8 s over ssh to two machines on the LAN (D412's gate); `farm::up_text…` and `status_text…`.
+
+## D409. A dropped link says so, then comes back by itself (2026-12-02)
+
+**Choice.** When ssh ends or a channel breaks, the call in flight and the next calls fail with `host <name> is down: <why>` (code `-32040`, exit code 4) and the hint to run `ssh <dest>`; the link reconnects with a wait of 1 s that doubles up to 30 s, but only after a drop it saw, and the first call after a drop tries once more before it fails. `down` stops it. A session's state on the host (its lease, its saved screens) is the host daemon's, so it survives a drop that ssh survives; a host daemon that was killed starts with no leases.
+
+**Evidence.** Live: ssh killed under a running session, 10 of 10 next calls said the host was down or had reconnected, with the right reason (`farm-kill.sh` in the evidence in `progress.md`).
+
+## D410. Files land on the machine of the person who asked (2026-12-02)
+
+**Choice.** A path the client gives (`record -o`, `screenshot -o`, `files push/pull`, `why`'s outputs, `install`'s file) is on the agent machine. A file a call needs is sent to a staging folder under the host's `tmp` first; a file a call produces on the host is fetched into the path asked for, and the host's copy is deleted. A file over 256 MiB is refused before anything is sent, and the refusal says so. A transfer that fails says the host did what was asked and where its copy is. Saved runs (`save`, `replay`, `expose`) and scene files are read and written on the agent machine, and pixel baselines are read there.
+
+**Evidence.** `farm::files…` tests; live record, screenshot and files pull, with their sizes and times in `progress.md`.
+
+**Limits.** The transfer is base64 in 48 KiB chunks over ssh, and its cost is stated with the recording's size in `progress.md`.
+
+## D411. Versions must match, and each side says both (2026-12-02)
+
+**Choice.** The bridge's first frame carries its version. A host whose version differs is refused, and the message names both: `phonedriver on <host> is <v> and this machine runs <v>: both machines must run the same version…`. A host binary that does not know `daemon --stdio` (older than this feature) is recognized from what its ssh printed and the message says it is too old for the farm and what version to install. The host also refuses an agent machine of another version.
+
+**Evidence.** `farm::a_host_of_another_version_is_refused_naming_both`, `…an_older_host_binary_…`; live with a mismatched host.
+
+## D412. The guard, the stop switch and the page stay with the host's daemon, and the page sees every host (2026-12-02)
+
+**Choice.** A tap that needs the person's approval is judged by the host's daemon, as it is for a local device; the question reaches the agent's MCP client, or the live page on the agent machine, and the answer goes back to that host (`approval_ask`, `approval_answer`, `stop`, `resume`, `takeover` and `person` are routed to the device's host). `watch` shows every host's devices, questions, recent calls and stops, with each device named with its host, and a page connection also receives the hosts' events as they happen. An approval cannot be answered by a host: channels open from the agent machine only.
+
+**Evidence.** The 107 `guard::` and `guard_property::` tests and the secrets property (`secret_property::`, 256 sessions) run both directly and through the farm (`PHONEDRIVER_TEST_THROUGH_FARM=1`), all passing. Running them showed `approval_ask` was not routed, so a page never saw a question; fixed.
+
+**Limits.** The secrets property for an exposed run (`an_exposed_runs_secret…`) is not run through the farm.

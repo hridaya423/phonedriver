@@ -31,8 +31,6 @@ pub struct Host {
 pub struct File {
     #[serde(default)]
     pub hosts: BTreeMap<String, Host>,
-    #[serde(default)]
-    pub people: BTreeMap<String, String>,
 }
 
 pub fn is_host_name(name: &str) -> bool {
@@ -93,20 +91,6 @@ pub fn parse(text: &str) -> Result<File, String> {
                     }
                 })?;
             }
-        }
-    }
-    for (person, device) in &file.people {
-        if !crate::scene::is_name(person) {
-            return Err(format!(
-                "person {person:?}: use letters, digits, `_` or `-`"
-            ));
-        }
-        if let Some((host, _)) = device.split_once('/')
-            && !file.hosts.contains_key(host)
-        {
-            return Err(format!(
-                "person {person}: {device:?} names the host {host}, which is not in [hosts]"
-            ));
         }
     }
     Ok(file)
@@ -172,18 +156,13 @@ sdk = "D:/Android/Sdk"
 
 [hosts.minibox]
 ssh = "minibox"
-
-[people]
-alice = "winbox/android:emulator-5554"
-bob = "minibox/sim:ABC"
 "#;
 
     #[test]
-    fn the_example_file_parses_into_its_hosts_and_people() {
+    fn the_example_file_parses_into_its_hosts() {
         let file = parse(EXAMPLE).unwrap();
         assert_eq!(file.hosts.len(), 2);
         assert_eq!(file.hosts["minibox"].binary(), "phonedriver");
-        assert_eq!(file.people["alice"], "winbox/android:emulator-5554");
     }
 
     #[test]
@@ -246,7 +225,15 @@ bob = "minibox/sim:ABC"
         assert!(parse("[hosts.local]\nssh = \"x\"").is_err());
         assert!(parse("[hosts.\"a/b\"]\nssh = \"x\"").is_err());
         assert!(parse("[hosts.a]\nssh = \"x\"\nport = 22").is_err());
-        assert!(parse("[hosts.a]\nssh = \"x\"\n[people]\nal = \"b/android:1\"").is_err());
+        assert!(
+            parse(
+                "[hosts.a]
+ssh = \"x\"
+[people]
+al = \"b\""
+            )
+            .is_err()
+        );
         assert!(parse("").unwrap().hosts.is_empty());
     }
 
