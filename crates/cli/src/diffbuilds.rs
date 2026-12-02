@@ -689,6 +689,100 @@ fn figure(name: &str, look: Option<&Look>, regions: &[Rect]) -> String {
     )
 }
 
+/// The report as Markdown, for a pull request: under a heading for each step with a difference or a note, the
+/// step's two screens when `pictured` has its number, then its lines. Words from the app are only ever inside a
+/// code block, where they are no mention, link, picture or HTML.
+fn markdown(
+    head: &[String],
+    steps: &[String],
+    found: &[Difference],
+    notes: &[(usize, String)],
+    tail: &[String],
+    pictured: &[usize],
+) -> String {
+    let mut parts = vec![format!("**diff-builds: {}**", head[0]), block(&head[1..])];
+    for (i, step) in steps.iter().enumerate() {
+        let n = i + 1;
+        let mut lines: Vec<String> = found
+            .iter()
+            .filter(|d| d.step == Some(n))
+            .map(|d| d.what.clone())
+            .chain(
+                notes
+                    .iter()
+                    .filter(|(at, _)| *at == n)
+                    .map(|(_, note)| format!("note: {note}")),
+            )
+            .collect();
+        if lines.is_empty() {
+            continue;
+        }
+        lines.insert(0, step.clone());
+        parts.push(format!("#### Step {n}"));
+        if pictured.contains(&n) {
+            parts.push(format!(
+                "![step {n}: old build left, new build right](step-{n}.png)"
+            ));
+        }
+        parts.push(block(&lines));
+    }
+    let rest: Vec<String> = found
+        .iter()
+        .filter(|d| d.step.is_none())
+        .map(|d| d.what.clone())
+        .chain(tail.iter().cloned())
+        .collect();
+    if !rest.is_empty() {
+        parts.push("#### Not of one step".into());
+        parts.push(block(&rest));
+    }
+    parts.join("\n\n") + "\n"
+}
+
+/// `lines` in a code block whose fence none of them can close.
+fn block(lines: &[String]) -> String {
+    let text = lines.join("\n");
+    let longest = text.split(|c| c != '`').map(str::len).max().unwrap_or(0);
+    let fence = "`".repeat((longest + 1).max(3));
+    format!("{fence}text\n{text}\n{fence}")
+}
+
+/// Writes `step-<n>.png` into `dir` for each step with a difference and a picture of both builds, and answers
+/// those steps.
+fn pictures(
+    dir: &Path,
+    old: &Build<'_>,
+    new: &Build<'_>,
+    found: &[Difference],
+) -> std::io::Result<Vec<usize>> {
+    let mut written = Vec::new();
+    let mut steps: Vec<usize> = found.iter().filter_map(|d| d.step).collect();
+    steps.sort_unstable();
+    steps.dedup();
+    for n in steps {
+        let shown = Taken::of(&old.runs, &new.runs, n).shown();
+        let look = |runs: &[Run]| runs.get(shown).and_then(|r| at(r, n)).cloned();
+        let (Some(a), Some(b)) = (look(&old.runs), look(&new.runs)) else {
+            continue;
+        };
+        let regions: Vec<Rect> = found
+            .iter()
+            .filter(|d| d.step == Some(n))
+            .flat_map(|d| d.regions.clone())
+            .collect();
+        if let Ok(png) = phonedriver_video::marks::side_by_side(
+            &a.png,
+            &b.png,
+            a.bar_px.round() as u32,
+            &regions,
+        ) {
+            std::fs::write(dir.join(format!("step-{n}.png")), png)?;
+            written.push(n);
+        }
+    }
+    Ok(written)
+}
+
 /// The report as one page: the two builds' screens side by side after each step, with what differs under them.
 fn page(
     summary: &str,
@@ -845,6 +939,7 @@ pub async fn run(
     for (n, note) in &notes {
         lines.push(format!("note: step {n} {}: {note}", steps[n - 1]));
     }
+    let about_the_runs = lines.len();
     match (&still, &back) {
         (Some(Err(why)), _) => lines.push(format!(
             "note: animations could not be turned off, so how long the UI thread was held up is not judged: {}",
@@ -856,6 +951,7 @@ pub async fn run(
     if args.runs < 2 {
         lines.push("one run of each: times are not judged, and what a screen changes by itself can show as a difference".into());
     }
+    let tail = &lines[about_the_runs..];
     let summary = lines.join("\n");
     let told = json!({
         "file": args.file,
@@ -881,7 +977,17 @@ pub async fn run(
         ))
     });
     let page = page(&summary, &steps, old, new, &found, &notes);
+    let count = match found.len() {
+        0 => format!("no difference in {}", plural(steps.len() as u64, "step")),
+        n => plural(n as u64, "difference"),
+    };
     std::fs::create_dir_all(&dir)
+        .and_then(|()| pictures(&dir, old, new, &found))
+        .and_then(|pictured| {
+            let head = [count, of_each];
+            let said = markdown(&head, &steps, &found, &notes, tail, &pictured);
+            std::fs::write(dir.join("summary.md"), said)
+        })
         .and_then(|()| std::fs::write(dir.join("report.html"), page))
         .and_then(|()| std::fs::write(dir.join("report.json"), told.to_string()))
         .map_err(|e| refused(format!("cannot write {}: {e}", dir.display())))?;
@@ -1124,6 +1230,36 @@ mod tests {
         // A step that already holds the thread, as a launch does, is judged on every run.
         let busy = differences(&runs([520, 300, 310]), &runs([200, 640, 650]), &steps());
         assert_eq!(lines(&busy), vec![]);
+    }
+
+    #[test]
+    fn the_markdown_report_keeps_the_apps_words_inside_code_blocks() {
+        let found = [
+            Difference {
+                step: Some(2),
+                kind: "text",
+                what: "text \"a\" now reads \"```` @octocat ![x](http://t)\"".into(),
+                regions: Vec::new(),
+            },
+            Difference {
+                step: None,
+                kind: "memory",
+                what: "memory at the end 200 → 260 MB".into(),
+                regions: Vec::new(),
+            },
+        ];
+        let said = markdown(
+            &["2 differences".into(), "old 1, new 2".into()],
+            &["launch dev.x".into(), "tap \"@here\"".into()],
+            &found,
+            &[(1, "a note".into())],
+            &["one run of each".into()],
+            &[2],
+        );
+        assert_eq!(
+            said,
+            "**diff-builds: 2 differences**\n\n```text\nold 1, new 2\n```\n\n#### Step 1\n\n```text\nlaunch dev.x\nnote: a note\n```\n\n#### Step 2\n\n![step 2: old build left, new build right](step-2.png)\n\n`````text\ntap \"@here\"\ntext \"a\" now reads \"```` @octocat ![x](http://t)\"\n`````\n\n#### Not of one step\n\n```text\nmemory at the end 200 → 260 MB\none run of each\n```\n"
+        );
     }
 
     #[test]

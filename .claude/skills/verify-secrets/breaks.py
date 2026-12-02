@@ -17,7 +17,8 @@ BREAKS = {
     "B14-an-end-event-keeps-its-lines-unmasked": ("crates/cli/src/daemon/mod.rs", "secrets::hide_value(&mut lines, secrets);", ""),
     "B15-a-taught-step-line-keeps-a-secret": ("crates/cli/src/daemon/actor/teach.rs", "sink.send(self.secrets.masked(&line))", "sink.send(line)"),
     "B16-the-trace-keeps-a-remark-unmasked": ("crates/cli/src/daemon/trace.rs", "super::secrets::hide_value(&mut said, secrets);", ""),
-    "B17-the-layout-lines-are-not-masked": ("crates/cli/src/daemon/secrets.rs", 'if key != "data_b64" {', 'if key != "data_b64" && key != "layout" {'),
+    "B17-a-watch-keeps-paths-and-crash-words-after-a-password": ("crates/cli/src/daemon/actor/ghost.rs", "self.hide |= now.elements.iter().any(|e| secret_field::kind(e).is_some());", "self.hide |= now.elements.is_empty() && false;"),
+    "B18-the-layout-lines-are-not-masked": ("crates/cli/src/daemon/secrets.rs", 'if key != "data_b64" {', 'if key != "data_b64" && key != "layout" {'),
     "B10-plain-text-goes-into-a-password-field": ("crates/cli/src/daemon/actor/act.rs", "                if !secret\n                    && !text.is_empty()\n                    && let Some((f, kind)) = field", "                if false\n                    && let Some((f, kind)) = field"),
 }
 if len(sys.argv) != 2 or sys.argv[1] not in BREAKS:

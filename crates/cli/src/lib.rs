@@ -1,6 +1,7 @@
 //! The `phonedriver` command line, daemon and their wire types.
 
 mod assertion;
+mod beam;
 mod bisect;
 mod bug;
 mod camera;
@@ -17,6 +18,7 @@ pub mod doctor;
 mod envfile;
 pub mod expose;
 pub mod farm;
+mod ghost;
 mod heatmap;
 pub mod init;
 mod ios_wifi;

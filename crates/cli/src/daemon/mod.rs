@@ -112,6 +112,7 @@ pub const ACTOR_METHODS: &[&str] = &[
     "location",
     "posture",
     "listen",
+    "beam_read",
 ];
 
 pub use farm::routed_to_a_host;
@@ -416,6 +417,7 @@ impl Daemon {
                 .filter_map(|v| v["remark"].as_str().map(str::to_string))
                 .collect();
         }
+        let device = seen.as_ref().and_then(|s| s.device.clone());
         if let Some(seen) = seen {
             self.finish(session, method, &params, &result, seen, &secrets);
         }
@@ -423,6 +425,7 @@ impl Daemon {
             session,
             method,
             &params,
+            device.as_deref(),
             &result,
             started.elapsed(),
             &phases,
@@ -768,6 +771,7 @@ impl Daemon {
                     "logs" => Call::Logs(rpc::params(params)?),
                     "network" => Call::Network(rpc::params(params)?),
                     "camera" => Call::Camera(rpc::params(params)?),
+                    "beam_read" => Call::BeamRead(rpc::params(params)?),
                     "location" => Call::Location(rpc::params(params)?),
                     "posture" => Call::Posture(rpc::params(params)?),
                     "listen" => Call::Listen(rpc::params(params)?),

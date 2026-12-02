@@ -153,6 +153,10 @@ const UNUSED_GLOBALS: &[(&str, &[&str])] = &[
     ("listen", &["no_settle", "timeout", "expect_change"]),
     ("release", &["no_settle", "timeout", "expect_change"]),
     (
+        "beam",
+        &["device", "no_settle", "timeout", "expect_change", "display"],
+    ),
+    (
         "resume",
         &[
             "session",
@@ -735,6 +739,23 @@ pub(crate) enum Verb {
         #[arg(long, conflicts_with_all = ["file", "app"])]
         stop: bool,
     },
+    /// Watch a person drive the phone, by hand or from the live page, and flag what fails without saying so: a
+    /// request sent twice for one touch, a late-frame spike, a crash, a dead or rage tap, an error response the screen
+    /// never showed. Sends nothing to the phone. Enter, Ctrl-C or `ghost --stop` ends it and writes the findings.
+    Ghost {
+        /// The findings file.
+        #[arg(long, default_value = "ghost.md", value_name = "FILE")]
+        out: PathBuf,
+        /// Also save the person's touches as a steps file that `replay` runs.
+        #[arg(long, value_name = "FILE")]
+        steps: Option<PathBuf>,
+        /// Open this app on its first screen before watching, so the saved steps replay from anywhere.
+        #[arg(long)]
+        app: Option<String>,
+        /// End the watching on the device; the shell that began it writes the files.
+        #[arg(long, conflicts_with_all = ["out", "steps", "app"])]
+        stop: bool,
+    },
     /// Record the screen to an MP4 file (Android and the iOS Simulator): `record start`, the actions to show, then `record stop`, which
     /// prints the file and, beside it, a `.steps.jsonl` file of the actions done meanwhile with their times.
     Record {
@@ -841,7 +862,7 @@ pub(crate) enum Verb {
     /// compares what the screen says, its pixels, the time the step took to settle and the audit's findings, and at
     /// the end the app's memory. The file starts with `launch <app> --restart`. The app is removed and installed
     /// before every run, with its data. Exits 0 when nothing differs and 1 when something does, and writes
-    /// `report.html` and `report.json`.
+    /// `report.html`, `report.json`, and `summary.md` with a `step-<n>.png` of both screens for a pull request.
     DiffBuilds {
         /// The steps file.
         file: PathBuf,
@@ -1334,6 +1355,20 @@ pub(crate) enum Verb {
     /// Print what the actions of this session cost the app in front: frames drawn, janky frames, the worst frame and
     /// memory, for the actions run under `--expect perf` (Android). A reply names an action only when it was notable.
     Perf,
+    /// Copy from one device to another: `beam --from sim:… --to emulator-5554` opens there the page Safari or Chrome
+    /// shows here; `clipboard` copies the clipboard's text, and `screenshot` saves this screen in the other Android
+    /// device's pictures. Android emulators and phones and iOS Simulators; not yet an iPhone or iPad.
+    Beam {
+        /// The device to copy from, by id or name.
+        #[arg(long)]
+        from: String,
+        /// The device to copy to.
+        #[arg(long)]
+        to: String,
+        /// What to copy (the default is `url`).
+        #[arg(value_enum, default_value_t = crate::beam::Kind::Url, hide_default_value = true)]
+        kind: crate::beam::Kind,
+    },
 }
 
 #[derive(Subcommand, Clone)]
@@ -1417,6 +1452,7 @@ fn stays_here(verb: &Verb) -> Option<&'static str> {
         | Verb::Skill
         | Verb::Version => None,
         Verb::DiffBuilds { .. } => Some("`diff-builds` installs builds from this machine's files"),
+        Verb::Beam { .. } => Some("`beam` takes no farm host's device"),
         Verb::Checkpoint { .. }
         | Verb::Rewind { .. }
         | Verb::Snapshot { .. }
@@ -1442,6 +1478,7 @@ fn stays_here(verb: &Verb) -> Option<&'static str> {
         | Verb::Bisect { .. }
         | Verb::Dev { .. }
         | Verb::Teach { .. }
+        | Verb::Ghost { .. }
         | Verb::Record { .. }
         | Verb::Demo { .. }
         | Verb::Env { .. }
@@ -1499,6 +1536,10 @@ pub fn run(cli: Cli) -> ExitCode {
     let positional = match &verb {
         Verb::Boot { name } => name.as_deref(),
         Verb::Fork { args, .. } => args.first().map(String::as_str),
+        Verb::Beam { from, to, .. } => [from, to]
+            .into_iter()
+            .map(String::as_str)
+            .find(|d| of_a_host(d).is_some()),
         _ => None,
     };
     if let Some(why) = stays_here(&verb)
@@ -2426,6 +2467,26 @@ async fn execute_verb(
             }
             Ok(stopped_words(r["steps"].as_u64().unwrap_or(0)))
         }
+        Verb::Ghost { stop: true, .. } => {
+            let r = client.call("teach", with(json!({"stop": true}))).await?;
+            if g.json {
+                return Ok(r.to_string());
+            }
+            Ok("ok stopped the watching; the shell that began it writes the findings".into())
+        }
+        Verb::Ghost {
+            out, steps, app, ..
+        } => {
+            ghost(
+                client,
+                &with,
+                &out,
+                steps.as_deref().map(steps_file),
+                app,
+                g.json,
+            )
+            .await
+        }
         Verb::Teach { file, app, .. } => {
             let file =
                 file.ok_or_else(|| Failure::Local("teach needs a file to save to".into()))?;
@@ -2744,6 +2805,14 @@ async fn execute_verb(
                 Some(_) => Ok(format!("ok {}", r["summary"].as_str().unwrap_or_default())),
                 None => Ok(show_network(&r)),
             }
+        }
+        Verb::Beam { from, to, kind } => {
+            let ends = crate::beam::Ends {
+                from: &from,
+                to: &to,
+                share: g.share,
+            };
+            crate::beam::run(client, ends, kind, g.json).await
         }
         Verb::Camera { action, what, from } => {
             let params = match (action.as_str(), what, from) {
@@ -3618,6 +3687,111 @@ fn steps_file(file: &std::path::Path) -> PathBuf {
     }
 }
 
+/// `ghost`: a teaching that also watches for silent bugs (decision D645). Every way of ending it keeps what was seen.
+async fn ghost(
+    client: &mut Client,
+    with: &(dyn Fn(Value) -> Value + Sync),
+    out: &std::path::Path,
+    save: Option<PathBuf>,
+    app: Option<String>,
+    json_out: bool,
+) -> Result<String, Failure> {
+    let mut steps = Vec::new();
+    if let Some(app) = &app {
+        steps = launched(client, with, app).await?;
+    }
+    let ask = json!({"ghost": true, "from": steps.len()});
+    let mut r = watched(client, with, ask, "ghost").await?;
+    let touched = r["steps"].as_array().cloned().unwrap_or_default();
+    let save_to = save.as_ref().filter(|_| !touched.is_empty());
+    let steps_path = save_to.map(|file| file.display().to_string());
+    let text = crate::ghost::report(&r, steps_path.as_deref());
+    let unwritten = |e| Failure::Local(format!("cannot write {}: {e}", out.display()));
+    if let Some(dir) = out.parent().filter(|d| !d.as_os_str().is_empty()) {
+        std::fs::create_dir_all(dir).map_err(unwritten)?;
+    }
+    stage(out, text.as_bytes()).map_err(unwritten)?;
+    let saved = match &save {
+        Some(file) if !touched.is_empty() => {
+            steps.extend(touched);
+            Some(keep_watched(client, with, file, steps, &r).await?)
+        }
+        Some(file) => Some(format!(
+            "no touch became a step, so {} was not written",
+            file.display()
+        )),
+        None => None,
+    };
+    if json_out {
+        let found = r["findings"].take();
+        return Ok(json!({"path": out, "steps": steps_path, "findings": found}).to_string());
+    }
+    Ok(ghost_words(
+        &r,
+        &out.display().to_string(),
+        saved.as_deref(),
+    ))
+}
+
+/// Saves a watch's steps as `teach` does. A watch is long and the landmark needs the device once more, so when that
+/// read fails the steps are saved without it rather than lost.
+async fn keep_watched(
+    client: &mut Client,
+    with: &(dyn Fn(Value) -> Value + Sync),
+    file: &std::path::Path,
+    mut steps: Vec<Value>,
+    r: &Value,
+) -> Result<String, Failure> {
+    match save_taught(client, with, file, steps.clone(), r, false).await {
+        Ok(said) => Ok(said),
+        Err(why) => {
+            name_secrets(&mut steps);
+            if let Some(dir) = file.parent().filter(|d| !d.as_os_str().is_empty()) {
+                let _ = std::fs::create_dir_all(dir);
+            }
+            store_steps(file, &steps)
+                .map_err(|e| Failure::Local(format!("cannot write {}: {e}", file.display())))?;
+            Ok(format!(
+                "saved {} ({}) without the line that checks where it ends: {}",
+                file.display(),
+                plural(steps.len() as u64, "step"),
+                why.message()
+            ))
+        }
+    }
+}
+
+/// `ghost`'s reply: a summary line, a line a finding, then what became of the steps.
+fn ghost_words(r: &Value, out: &str, saved: Option<&str>) -> String {
+    let found = r["findings"].as_array().map_or(&[][..], Vec::as_slice);
+    let mut said = format!(
+        "ok watched {} s · {} · {} · {out}",
+        r["watched_ms"].as_u64().unwrap_or(0) / 1000,
+        plural(
+            r["steps"].as_array().map_or(0, Vec::len) as u64,
+            "touched step"
+        ),
+        plural(found.len() as u64, "finding"),
+    );
+    if let Some(why) = r["ended"].as_str() {
+        said.push_str(&format!(" · ended by itself: {why}"));
+    }
+    for f in found {
+        said.push_str(&format!("\n  ! {}", f["line"].as_str().unwrap_or_default()));
+    }
+    for gap in r["missing"].as_array().into_iter().flatten() {
+        said.push_str(&format!(
+            "\nnot watched: {}",
+            gap.as_str().unwrap_or_default()
+        ));
+    }
+    if let Some(saved) = saved {
+        said.push('\n');
+        said.push_str(saved.strip_prefix("ok ").unwrap_or(saved));
+    }
+    said
+}
+
 /// `teach`: watches the device until Enter, `teach --stop` or the live page ends it, printing each step as the
 /// daemon reads it, then saves the steps as `save` would, ending with the landmark of the screen it ended on.
 /// What `teach --stop` says. The shell that began the teaching saves the file and counts more than the touches: the
@@ -3636,19 +3810,41 @@ async fn teach(
     app: Option<String>,
     json_out: bool,
 ) -> Result<String, Failure> {
-    use std::io::{IsTerminal, Write};
     let mut steps = Vec::new();
     if let Some(app) = &app {
-        client.call("journal", with(json!({}))).await?;
-        client
-            .call(
-                "act",
-                with(json!({"action": {"kind": "launch", "app": app, "restart": true}})),
-            )
-            .await?;
-        let r = client.call("journal", with(json!({}))).await?;
-        steps.extend(r["steps"].as_array().cloned().unwrap_or_default());
+        steps = launched(client, with, app).await?;
     }
+    let r = watched(client, with, json!({}), "teach").await?;
+    steps.extend(r["steps"].as_array().cloned().unwrap_or_default());
+    save_taught(client, with, &file, steps, &r, json_out).await
+}
+
+/// Opens `app` on its first screen and answers the step that did, for a flow to start with.
+async fn launched(
+    client: &mut Client,
+    with: &(dyn Fn(Value) -> Value + Sync),
+    app: &str,
+) -> Result<Vec<Value>, Failure> {
+    client.call("journal", with(json!({}))).await?;
+    client
+        .call(
+            "act",
+            with(json!({"action": {"kind": "launch", "app": app, "restart": true}})),
+        )
+        .await?;
+    let r = client.call("journal", with(json!({}))).await?;
+    Ok(r["steps"].as_array().cloned().unwrap_or_default())
+}
+
+/// Makes the `teach` call `ask` describes and prints its lines until Enter, Ctrl-C, another shell's `--stop` or the
+/// live page ends it. Ctrl-C throws a teaching away and ends a watch (`verb` is `ghost`) as Enter does.
+async fn watched(
+    client: &mut Client,
+    with: &(dyn Fn(Value) -> Value + Sync),
+    ask: Value,
+    verb: &str,
+) -> Result<Value, Failure> {
+    use std::io::{IsTerminal, Write};
     let mut watcher = Client::connect_as(client.session().to_string(), "teach").await?;
     let by_terminal = std::io::stdin().is_terminal();
     let (enter_tx, mut enter) = tokio::sync::mpsc::unbounded_channel::<()>();
@@ -3661,9 +3857,9 @@ async fn teach(
         });
     }
     let ends = if by_terminal {
-        "do it on the phone, then press Enter here"
+        "do it on the phone, then press Enter here".to_string()
     } else {
-        "do it on the phone; `phonedriver teach --stop` ends it"
+        format!("do it on the phone; `phonedriver {verb} --stop` ends it")
     };
     let print = |line: &str| {
         let mut out = std::io::stdout().lock();
@@ -3674,24 +3870,23 @@ async fn teach(
         };
         let _ = out.flush();
     };
-    let call = watcher.call_with("teach", with(json!({})), print);
+    let discards = verb == "teach";
+    let call = watcher.call_with("teach", with(ask), print);
     tokio::pin!(call);
     let mut stopping = false;
-    let r = loop {
+    loop {
         tokio::select! {
-            r = &mut call => break r?,
+            r = &mut call => return r,
             Some(()) = enter.recv(), if !stopping => {
                 stopping = true;
                 client.call("teach", with(json!({"stop": true}))).await?;
             }
             Ok(()) = tokio::signal::ctrl_c(), if !stopping => {
                 stopping = true;
-                client.call("teach", with(json!({"stop": true, "discard": true}))).await?;
+                client.call("teach", with(json!({"stop": true, "discard": discards}))).await?;
             }
         }
-    };
-    steps.extend(r["steps"].as_array().cloned().unwrap_or_default());
-    save_taught(client, with, &file, steps, &r, json_out).await
+    }
 }
 
 /// Writes what `teach` answered as `save` would: the secrets named, the landmark of the screen it ended on last.
