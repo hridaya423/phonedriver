@@ -7588,3 +7588,11 @@ Mac mini, iOS 26.5, a Simulator made for this and deleted after:
 Found while proving it, and fixed: a Simulator's crash went unnamed (the report was written 23.9 s after the crash; with the testbed past macOS's 25 reports, `Log limit exceeded`, none was written at all, so these runs used the testbed built as `PRODUCT_NAME=DsBed`); reports of another Simulator's testbed lay in the same folder and `crash_of` matched the bundle id alone.
 
 Failing first (win-pc): the two `crash_of` tests and the two late-report fuzz tests failed before the change (`one wait of 35 s for the run, not one a crash: 95s`), 5 of 5 `crash::` and 7 of 7 `routes::` pass after; clippy `-D warnings` clean.
+
+## deepsight2: v0.2.0 (bbb78617) merged, whole runs (2026-12-02)
+
+v0.2.0 had gained D504 and D505 for the same late reports. `crash.rs` keeps the capture time and the Simulator's udid; D505's test of a re-touched report holds against it, and D504's wait in `why` is unchanged. The Simulator counts above were taken before this merge.
+
+Whole runs on `d6226a96`: win-pc 2629 passed, 0 failed, 104 ignored; Mac mini (with `phonedriver-ios`) 2672 passed, 0 failed, 144 ignored; clippy `-D warnings` clean on both; `cargo fmt --all --check` clean.
+
+Not done: `perf` and `drain` on an iPhone, and their counts on the Honor X8. Neither phone was reachable: `adb devices` on the MacBook listed nothing, and the test iPhone was paired over the local network only, where `phonedriver --device` says it is not connected.
