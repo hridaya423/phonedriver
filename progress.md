@@ -8292,3 +8292,15 @@ Passed unchanged: `adb_live` 1, `device_live` 9, `coverage` 9, `e2e` 10, `states
 Not counted, host CPU 68 to 91% and guest load 4 to 14 at the end: settle timings (3), `device_live` screenshot with `DeviceGone` and `two_lanes_…` with no first picture, `agent_live` `tap_gesture_…` with an empty log, `video_header_…`, `the_shade_kick_…`, `accessibility_tree_…` keeping a status bar window with no root, `e2e::a_busy_screen_…` over its 100 ms and 600 ms, `e2e::a_secure_screen_…`.
 
 The product's own `apps install` over the testbed in front, then `open` of a deep link at once: the link's tab, 5 of 5, and no second start in the app's log.
+
+## 2026-12-02: hunt-android, coverage pass on the merged tree
+
+Merged `v0.2.0` (dd294351); in `crates/android/src/device.rs` the connect keeps D562 and D580's wait for a first picture with the lane and user of D615, and `screenshot` keeps D656's ended stream as `DeviceGone` with the dark screen's words (D580). `phonedriver-android --lib` 194 of 194.
+
+On API 37 emulators: native and Flutter testbeds, an MCP stdio session, `open notaurl` (`no app on this device opens that link`), a notification with no title and no text (`com.android.shell · now`), a saved `apps install` step (listed and replayed), clipboard with unicode, `type --secret` on CLI and MCP (0 hits under the home), `snapshot --layout`, `network`, `location`, `listen`, `camera show` (refused on an emulator not booted by phonedriver, in those words), `page`. The React Native testbed APK in the tree's scratch needs Metro, so React Native was not covered.
+
+Seen, not fixed:
+- `apps install` over the app in front answers `ok installed` while Android 17 shows `Updating...` and then starts the app again; the `tap` right after failed on that screen 2 of 3.
+- `… · another app (unknown) is over the screen` after tapping `Clear all notifications`, on the `press home` after it, and once on a `launch --restart`, on guests at load 5 to 12; 0 of 23 on a rested guest, so the window behind it was not captured.
+- `secure content hidden` on a screen with no secure window: 1 of 30 replies at load 6.5 to 12 (the video frame black, the tree new).
+- On emulator-5554 SystemUI stopped answering and was restarted by Android mid-session (guest 52 % iowait); the calls in that window said `The device is locked`, and a first `launch` waited 11 s for a screen.
