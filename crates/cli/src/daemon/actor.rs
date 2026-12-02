@@ -1500,7 +1500,7 @@ impl Actor {
                 seen.empty = nothing_to_act_on(s);
                 if seen.empty && self.device()?.screen_state().await.is_ok_and(|s| !s.on) {
                     seen.empty = false;
-                    seen.text.push_str("\n");
+                    seen.text.push('\n');
                     seen.text.push_str(DARK_SCREEN);
                 }
                 to_value(seen)
