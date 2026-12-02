@@ -7243,6 +7243,14 @@ Builds: `v4/iphone5` with `v0.2.0` eccd9e24 and `v4/hunt-ios` 541e9a13 (D357 str
   - iphone5's D372 and hunt-ios's D523 both added a "may have acted" hint for a lost daemon, so a read said it too and `client::tests::a_daemon_lost_during_an_action_says_it_may_have_run_and_during_a_read_does_not` failed on both machines. Now one wording (D372's), added only for calls that are not reads.
 - `farm-test.sh a12` on win-pc and the Mac mini: every target green except that client test (win: 300 passed 1 failed, then 1175, 146, 17, 343, 7, 26, 33 passed; mini: 306/1, then 1198, 282, 6); clippy `-D warnings` clean on both; no merge markers; fmt clean. After the fix, on the mini: `cargo test -p phonedriver --lib client::` 10 passed, clippy clean. `node --test` packaging 20 of 20; plugin SKILL.md equals the root one.
 
+## 2026-12-02: `guard3`, D362 gate and D517
+
+- **D362 gate** (accepted by the orchestrator, merged at ae073835): counts and the two limits in D362's recount. Found and fixed on the way: a probe's tree was noted with the current window-event count; a call on the lock screen was called `another app`; `wait` did not say what took the screen; `snapshot` said nothing of a window over the app.
+- **D517** (92fe92b1): red 3 of 3 with the retry off, green: `cargo test --locked -p phonedriver --test all -- aimed::` on win-pc `test result: ok. 20 passed`.
+- **D517 live** (emulator-5570, testbed APK sha d9c6fafb… equal at start and end): race sweep 27 runs per build (before: 2 sent, 1 never reached the app; after: 1 sent and logged by the app, 3 refused by the agent, 0 reached the call); `phases.aim` median 0.1 ms over 32 taps; saved 4-step path with the timer card: `replay` 10/10 and `expose` 10/10 refused at step 1, 0 tab changes, steps 2 to 4 alone 3/3 each. Screenshot of the card over the tab row looked at.
+- **Not met**: a harmless window causing one retry and a landing was not reproduced live (about 70 timed taps).
+- **Farm**: emulator-5570 dropped off adb once during a volume-key probe (restarted with `pdv2 emu restart`); win-pc's sshd reset new connections for several minutes around 04:28 UTC.
+
 - **Whole runs on the merged tree** (v5/xray-ios with v0.2.0 at cda89e5b, 2026-12-02): mini `phonedriver` 307 + 1199, core 346, ios 298; win-pc 301 + 1176, core 346, ios 294; all `test result: ok`; clippy and `cargo fmt --all --check` clean.
 
 ## 2026-12-02: phone farm (plan item #29, D405 to D412), branch `v5/farm`
@@ -7338,3 +7346,10 @@ Hosts below are named `winbox` (a Windows PC with Android emulators) and `minibo
 - **Whole runs on the final tree (bf3afc8b), 2026-12-02**: Mac mini, in the build lock, `-p phonedriver -p phonedriver-ios`: 333, 1230, 301 and 6 passed, 0 failed; clippy `-D warnings` on the workspace clean. win-pc `-p phonedriver -p phonedriver-core -p phonedriver-android`: 327, 1207, 149, 17, 355 and 7 passed, 0 failed; clippy clean. `cargo fmt --all --check` clean.
 - **Left as found**: the Simulator `pd-v2-workflows` shut down and deleted (the list holds `pd-v3-demo`, `Bench iPhone 17`, `pd-v2-ci` as before), `~/pd-v2/workflows/target`, `.home`, `wf` and the testbed's `build` removed (34 MB of source left), a leftover `xcodebuild test-without-building` for my Simulator stopped by its pid, build lock released; mini `df` 5.5 GB free (4.6 to 5.9 GB while other agents built).
 - workflows merged (D465 to D479, and D532, renumbered from the branch's D531, which hunt-ios's replay retap holds). The merged tree differs from the branch's only by the Linux init test, the plugin SKILL.md sync and the renumbering; the branch ran whole on its final tree (mini 333, 1230, 301, 6; win 327, 1207, 149, 17, 355, 7; clippy clean on both). Node packaging 20 of 20.
+- hunt-ios D531 amended merged as a732e04c: its whole mini run at 8be55102 was green (333+1234, 153, 21, 355, 7, 301, 6, 26, 34); win-pc `replay::` 54 passed, clippy clean.
+
+## 2026-12-02: `guard3`, whole runs on `v4/guard2` after merging v0.2.0 (81c537b6)
+
+- Tree at 50df8473 (merge 2001bbb7, then the merge markers v0.2.0 left in `CHANGELOG.md` removed). win-pc `cargo test --locked --no-fail-fast -p phonedriver -p phonedriver-core -p phonedriver-android -p phonedriver-video`: 327, 1214, 149, 17, 355, 7, 26, 33 passed, 0 failed; clippy `--workspace --all-targets -- -D warnings` clean on the default and `+stable`. Mac mini `cargo test --locked --no-fail-fast -p phonedriver -p phonedriver-ios`: 333, 1237, 301, 6 passed, 0 failed; clippy clean. `cargo fmt --all --check` clean; packaging node tests 20 of 20.
+- CHANGELOG.md carried conflict markers under Unreleased from a hunt-ios merge (bc1939e9) and they were published; removed in f0244092, keeping both sides. publish.sh now refuses a tip with conflict markers.
+- guard3 D517 merged: the merged tree equals v4/guard2 8ee7192e, which ran whole on both machines (win 327, 1214, 149, 17, 355, 7, 26, 33; mini 333, 1237, 301, 6; clippy clean, packaging 20 of 20). Not met live: a harmless new window costing one retry (about 70 timed taps all landed without one); proven on the fake device only, as D517 says.
