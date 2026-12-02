@@ -469,6 +469,10 @@ impl Device for AndroidDevice {
         self.hidden_display
     }
 
+    fn reads_overlap(&self) -> bool {
+        true
+    }
+
     fn call_begins(&self, only_looks: bool) {
         self.trees.call_begins(only_looks)
     }
@@ -481,6 +485,7 @@ impl Device for AndroidDevice {
         let held = self.trees.held();
         let request = self.trees.request(held.as_deref());
         let reply = self.simple(Op::Tree, request).await?;
+        self.zones.hear(&reply);
         let tree = self.trees.accept(held, &reply, self.density)?;
         crate::treecache::report(&self.trees, &self.info.id, &reply, &tree, self.density);
         if let Some(app) = web_view_app(&tree) {
@@ -578,11 +583,14 @@ impl Device for AndroidDevice {
         if self.hidden_display.is_some() {
             return Vec::new();
         }
-        let key = self
-            .simple(Op::Gesture, json!({"op": "navigation"}))
-            .await
-            .ok()
-            .map(|v| v.to_string());
+        let nav = match self.zones.heard() {
+            Some(nav) => Some(nav),
+            None => self
+                .simple(Op::Gesture, json!({"op": "navigation"}))
+                .await
+                .ok(),
+        };
+        let key = nav.as_ref().and_then(crate::zones::key);
         let read = async {
             let out = self
                 .adb

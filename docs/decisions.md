@@ -7274,6 +7274,24 @@ Under load (4 busy loops on the guest, `nproc` 4, guest load 9 to 12 at the end 
 
 **Rejected.** A new reply field and a new event for watchers: `crashed` already means the app is not doing what the action asked, and every reader of it wants a hang too. A host timer on a slow tree read: a slow read is not a hung app, and Android's own declaration is the evidence. Failing the `act` call: the touch was sent, and an error would read as a touch that was not.
 
+## D683. The gesture areas are read once per navigation state, which comes with the tree (2026-12-02)
+
+**Found.** `gesture_zones` kept its `dumpsys window displays` reading under the whole `navigation` reply, whose `id` and `now_us` differ every time, so the reading was never reused: every call that dragged, or tapped an element, ran the `dumpsys` again, where D264 meant once per navigation state.
+
+**Choice.** The key is the navigation fields alone. Every tree the agent walks on the real display also carries them (`nav`), and the host uses the newest it heard, which is that of the screen it aims on; it sends `navigation` only before any.
+
+**Rejected.** `nav` on every reply, `same` included: three reads of the settings provider on a path the agent answers in 0.03 to 0.06 ms (D639). Asking for it with a call's first tree read: a tap that aims on the last screen reads no tree before it needs the areas.
+
+**Limits.** A navigation setting changed while nothing on screen changes, as by `adb shell settings put`, is heard with the next tree that differs.
+
+## D684. The read that confirms the settle's first is asked for without waiting for it (2026-12-02)
+
+**Choice.** While the quiet runs, the settle reads the tree `READ_LAG` after the last significant frame and reads it again to confirm. Through the adb tunnel a read outlasts the quiet that is left, and the second was sent only when the first was answered. On Android (`Device::reads_overlap`) it is now sent `TREE_STEP` after the first while that is still out. Two equal reads that both began after the last change stand for the two `stabilize` would have made, `TREE_STEP` apart; a read begun before a later change is discarded.
+
+**Rejected.** The same on an iPhone: its tree can still show the screen that left for some hundred milliseconds, and two reads 100 ms apart agreed on it (`on_a_live_tree_a_read_that_still_shows_the_screen_from_before_is_read_again`). A step whose next target ends the settle (D127), which paces its own reads.
+
+**Cost.** Both reads name the tree held before them, so after a change the second is answered whole instead of `same`.
+
 ## D685. Crash push is off by default: the soak it had to pass did not (2026-12-02)
 
 **Asked.** The controller sits on system_server's own call path, so crash push (D681, D682) could ship on only if its callbacks never block, a phone behaves normally after `kill -9` of the agent, and soaks of 60 minutes on API 37 and 20 on API 26 with it live end with no `WATCHDOG KILLING SYSTEM PROCESS` and no system_server restart. Else it ships off.

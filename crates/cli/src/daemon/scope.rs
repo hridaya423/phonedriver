@@ -154,6 +154,9 @@ impl Device for ScopedDevice {
         self.inner.notice()
     }
 
+    fn reads_overlap(&self) -> bool {
+        self.inner.reads_overlap()
+    }
     fn call_begins(&self, only_looks: bool) {
         self.inner.call_begins(only_looks)
     }

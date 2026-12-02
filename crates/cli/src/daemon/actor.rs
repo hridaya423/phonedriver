@@ -548,6 +548,18 @@ fn probe_of(mut reads: Vec<Read>, last: Duration) -> Option<Probe> {
     })
 }
 
+/// The next of the reads that are out, polling both so that the second is sent.
+async fn either(
+    first: &mut Option<Inflight>,
+    second: &mut Option<Inflight>,
+) -> (Duration, u64, Result<RawTree, Error>) {
+    tokio::select! {
+        biased;
+        r = finished(first) => r,
+        r = finished(second) => r,
+    }
+}
+
 async fn finished(inflight: &mut Option<Inflight>) -> (Duration, u64, Result<RawTree, Error>) {
     let Some((at, heard, read)) = inflight.as_mut() else {
         return pending().await;
