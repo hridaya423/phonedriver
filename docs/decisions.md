@@ -6465,3 +6465,9 @@ See D477.
 **Observed** (iOS 26.5). Backspaces are applied at about 20 a second: `clear` of a field with 400 characters replied `NOT verified: the field would not clear` at 12 s while the deleting went on to about 18 s, and text typed meanwhile was eaten.
 
 **Choice.** More than 32 backspaces are a Command-A and one delete, with a bare Shift sent first. The first modified key after an app starts is still dropped at times: after `launch --restart`, `clear` of a long field left all but one character (3 of 3 at 400, 2 of 3 at 60) and a replace kept 59 of 60. So the daemon reads the field after a long erase, and when exactly one character went, in two reads, sends the erase once more for the rest. After: `clear` and replace 12 of 12 and a further 6 of 6 after a restart; a replace of a 300-character field replies in 1.4 s.
+
+## D568. A batch that goes on after the human's answer counts its steps as the call listed them (2026-12-02)
+
+**Observed** on an iPhone 17 Simulator over MCP with elicitation, `batch` and `tap` with `then`, `[Save card, Pay now, Save card]`, each 2 of 2. The payment was held and sent exactly as answered. But after `Allow` the reply numbered the steps from the held one (`ok 2 steps`, and with another app in front `step 1 of 2 failed`) and did not list the first tap, so an agent would take nothing as done and run the whole batch again. After a decline, a dismissal or a client that cannot ask, the reply said `nothing was tapped` though the step before the held one had been.
+
+**Choice.** The reply after an answer lists the steps that ran before the question and numbers all of them as the call gave them. An answer that does not allow the held step says `the step it held was not run`, then `Already done before it, so leave it out of another call:` and those steps (a held `set` lists the fields it had set, a saved run names its steps). `nothing was tapped` is said only when nothing was.

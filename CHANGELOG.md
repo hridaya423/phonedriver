@@ -4,6 +4,7 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 ## Unreleased
 
+- **A batch held for approval no longer says `nothing was tapped` after steps ran** (D568, MCP): a declined or unanswered `batch`, `then`, `set` or saved run now lists what had already run, and after `Allow` the reply counts the steps as the call listed them instead of starting again at 1.
 - **`type` no longer erases or types into another app that came to the front** (D566, iPhone and Simulator): with an app launched over a long field while it was being replaced, the queued backspaces erased the other app's field, the text landed there and the reply said `verified`. The front app is asked for before each run of keys, and a reply read in another app says `NOT verified` and names it. A switch already under way as the keys go can still take them.
 - **A long field is cleared before the reply** (D567, iPhone and Simulator): 400 characters were still being deleted after `clear` had replied. More than 32 are now selected and deleted at once.
 - **`env` refuses a locale the Simulator's iOS does not have** (D563): `locale=zz` answered `ok pinned`. It now answers ``locale=zz: this Simulator's iOS has no language `zz` ``, from the runtime's own locale data.
