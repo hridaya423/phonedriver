@@ -123,6 +123,16 @@ impl ScopedDevice {
         )))
     }
 
+    async fn shot_allowed(&self) -> Result<()> {
+        if !self.windows_known() {
+            return Err(refused(format!(
+                "a screenshot is refused under an app scope: on an iPhone or iPad phonedriver cannot see a notification banner or another app's window over the front app, so it cannot tell that the picture holds nothing from outside the scope. `snapshot` works. {}",
+                self.lift()
+            )));
+        }
+        self.clear("a screenshot").await
+    }
+
     fn windows_known(&self) -> bool {
         let id = &self.inner.info().id;
         !(id.starts_with("ios:") || id.starts_with("sim:"))
@@ -190,14 +200,15 @@ impl Device for ScopedDevice {
     }
 
     async fn screenshot(&self, q: Quality) -> Result<Image> {
-        if !self.windows_known() {
-            return Err(refused(format!(
-                "a screenshot is refused under an app scope: on an iPhone or iPad phonedriver cannot see a notification banner or another app's window over the front app, so it cannot tell that the picture holds nothing from outside the scope. `snapshot` works. {}",
-                self.lift()
-            )));
-        }
-        self.clear("a screenshot").await?;
+        self.shot_allowed().await?;
         let image = self.inner.screenshot(q).await?;
+        self.clear("a screenshot").await?;
+        Ok(image)
+    }
+
+    async fn screenshot_pixels(&self) -> Result<Image> {
+        self.shot_allowed().await?;
+        let image = self.inner.screenshot_pixels().await?;
         self.clear("a screenshot").await?;
         Ok(image)
     }
@@ -361,6 +372,14 @@ impl Device for ScopedDevice {
             "dressing the status bar is refused under an app scope: it changes what every app shows. {}",
             self.lift()
         )))
+    }
+
+    /// Putting the environment back is allowed under a scope; pinning one is refused before it gets here.
+    async fn env(
+        &self,
+        step: &phonedriver_core::env::EnvStep,
+    ) -> Result<phonedriver_core::env::Values> {
+        self.inner.env(step).await
     }
 
     async fn logs(&self, req: &LogRequest) -> Result<LogReply> {

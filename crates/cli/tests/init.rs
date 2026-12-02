@@ -61,11 +61,11 @@ impl Machine {
 
     fn init(&self, args: &[&str]) -> Command {
         let mut c = Command::cargo_bin("phonedriver").unwrap();
-        c.arg("init")
-            .args(args)
-            .env_clear()
-            .env("HOME", self.0.path())
-            .env("PATH", self.path("bin"))
+        c.arg("init").args(args).env_clear();
+        for (k, v) in crate::scratch::env(self.0.path()) {
+            c.env(k, v);
+        }
+        c.env("PATH", self.path("bin"))
             .env("PHONEDRIVER_HOME", self.path("pd"))
             .env("ADB_SERVER_SOCKET", "tcp:127.0.0.1:1");
         c
@@ -273,9 +273,7 @@ fn init_with_skill_writes_the_skill_where_each_agent_found_reads_a_persons_own()
 #[test]
 fn vs_code_gets_the_skill_in_the_folder_copilot_reads() {
     let m = Machine::new();
-    for user in ["Library/Application Support/Code/User", ".config/Code/User"] {
-        fs::create_dir_all(m.path(user)).unwrap();
-    }
+    crate::scratch::with_vs_code(m.0.path());
     let out = m.out(&["--register-only", "--skill"]);
     assert_eq!(
         fs::read_to_string(m.path(COPILOT_SKILL)).unwrap(),
@@ -346,10 +344,11 @@ fn start_gives_the_agents_the_server_in_this_home_and_ends_on_what_to_connect() 
     let m = Machine::new().with_every_agent();
     let run = |args: &[&str]| {
         let mut c = Command::cargo_bin("phonedriver").unwrap();
-        c.args(args)
-            .env_clear()
-            .env("HOME", m.0.path())
-            .env("PATH", m.path("bin"))
+        c.args(args).env_clear();
+        for (k, v) in crate::scratch::env(m.0.path()) {
+            c.env(k, v);
+        }
+        c.env("PATH", m.path("bin"))
             .env("PHONEDRIVER_HOME", m.path("pd"))
             .env("PHONEDRIVER_NPX", "1")
             .env("ADB_SERVER_SOCKET", "tcp:127.0.0.1:1");

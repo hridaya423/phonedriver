@@ -33,6 +33,8 @@ mod dx;
 mod e2e;
 #[path = "e2e_ios.rs"]
 mod e2e_ios;
+#[path = "env.rs"]
+mod env;
 #[path = "expect.rs"]
 mod expect;
 #[path = "expose.rs"]
@@ -97,6 +99,8 @@ mod rig;
 mod scenes;
 #[path = "scenes_mcp.rs"]
 mod scenes_mcp;
+#[path = "support/scratch.rs"]
+mod scratch;
 #[path = "secret_property.rs"]
 mod secret_property;
 #[path = "set.rs"]
