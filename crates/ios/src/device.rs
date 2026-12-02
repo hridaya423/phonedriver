@@ -259,11 +259,10 @@ impl Lazy {
         }
     }
 
-    fn started(runner: Runner) -> Lazy {
+    fn started(udid: &str, home: &Path, runner: Runner) -> Lazy {
         Lazy {
-            udid: String::new(),
-            home: PathBuf::new(),
             cell: tokio::sync::Mutex::new(Some(Arc::new(runner))),
+            ..Lazy::waiting(udid, home)
         }
     }
 
@@ -591,7 +590,7 @@ impl IosDevice {
             let runner = Runner::start(&sim.udid, home).await?;
             let hello = runner.hello.clone();
             (
-                Lazy::started(runner),
+                Lazy::started(&sim.udid, home, runner),
                 Size {
                     w: hello.screen.w,
                     h: hello.screen.h,
@@ -638,7 +637,7 @@ impl IosDevice {
             Link::Usb { .. } => Host::Cable(provider),
             Link::Network { .. } => Host::Network,
         };
-        IosDevice::physical(host, id, &device.udid, model, runner)
+        IosDevice::physical(host, id, &device.udid, model, home, runner)
     }
 
     /// A device whose runner the person installed, started without Xcode (architecture 7.3): on the cable, or over
@@ -655,7 +654,7 @@ impl IosDevice {
             Services::Lockdown(provider) => Host::Cable(provider),
             Services::Tunnel(tunnel) => Host::Tunnel(tunnel),
         };
-        IosDevice::physical(host, id, &device.udid, model, runner)
+        IosDevice::physical(host, id, &device.udid, model, home, runner)
     }
 
     fn physical(
@@ -663,6 +662,7 @@ impl IosDevice {
         id: String,
         udid: &str,
         model: &str,
+        home: &Path,
         runner: Runner,
     ) -> Result<IosDevice> {
         let hello = runner.hello.clone();
@@ -678,7 +678,7 @@ impl IosDevice {
             },
             density: hello.screen.scale,
             locked: hello.locked,
-            runner: Lazy::started(runner),
+            runner: Lazy::started(udid, home, runner),
             simio: None,
             frames: None,
             simio_reads: false,
@@ -2769,6 +2769,26 @@ mod tests {
 
         fn gone(r: &Result<Value>) -> bool {
             matches!(r, Err(Error::DeviceGone { .. }))
+        }
+
+        #[tokio::test]
+        async fn a_runner_given_at_the_start_is_replaced_for_the_same_device_and_home() {
+            let (_, token, home) = lazy("LOST-GIVEN").await;
+            let _first = fake::runner(&token, "LOST-GIVEN", "first", Some(1)).await;
+            let given = Runner::start("LOST-GIVEN", home.path()).await.unwrap();
+            let lazy = Lazy::started("LOST-GIVEN", home.path(), given);
+            let read = || json!({"op": "snapshot"});
+            let r = lazy
+                .read(Op::Tree, read(), || async { true })
+                .await
+                .unwrap();
+            assert_eq!(r["from"], "first");
+            let _second = fake::runner(&token, "LOST-GIVEN", "second", None).await;
+            let r = lazy
+                .read(Op::Tree, read(), || async { true })
+                .await
+                .unwrap();
+            assert_eq!(r["from"], "second");
         }
 
         #[tokio::test]

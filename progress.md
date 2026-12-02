@@ -7654,3 +7654,30 @@ Not done: `perf` and `drain` on an iPhone, and their counts on the Honor X8. Nei
 - The first flake run was void: a test binary run by hand lacks `RUST_MIN_STACK` from `.cargo/config.toml`, and every test overflowed.
 - **Whole run on a95c889f** (v0.2.0 a2364441, sensors), win-pc: 362, 1318, 169, 17, 408, 7, 29, 33 passed, 0 failed. Its clippy failed on the unbounded range; on ac3097ae clippy `-D warnings` is clean and `why::` 17 passed.
 - `SKILL.md` had no line for `assert`, `replay --heal` or `bisect`, which the MCP budget decision for them asked for; added.
+
+## 2026-12-02: every ignored Simulator test run, two product bugs fixed (D574, D575), v5/tokens3
+
+iPhone 17 Simulator, iOS 26.5, on the Mac mini, one test file at a time under the build lock. "Before" is ea160211 (v0.2.0 7782942c merged).
+
+| Test | Before | Cause | After |
+|---|---|---|---|
+| `e2e_ios`, the 10 tests there on ea160211 | 10 of 10 pass | | pass (13 of 13 with the 3 new ones, 90 s) |
+| `e2e_ios::a_daemon_killed_alone_leaves_its_runner...` | failed on 4cc68fad: 0 runners, 1 wanted | test stale since D156; fixed in a3de87ae | pass |
+| `e2e_ios::another_daemon_s_runner_does_not_change_how_this_one_lists_rows` (new) | fail: rows `text`, new refs | product, D574 | pass |
+| `e2e_ios::another_daemon_s_reads_do_not_double_the_rows...` (new) | fail: `About` listed 2 times | product, D574 | pass |
+| `e2e_ios::a_runner_started_with_the_device_is_started_again_after_it_stops` (new) | fail: `no .xctestrun file is in runner/<hash>/...`, 52 MB left in `crates/cli/runner` | product, D575 | pass |
+| `device_live`, 23 tests | 23 of 23 pass | | 23 of 23 pass |
+| `runner_live::list_returns...`, `the_runner_builds_once...`, `hold_runner` | pass | | pass |
+| `runner_live::a_runner_left_by_a_killed_owner...` | fail: `the owner printed no port` | test stale since 773e968c: `--exact hold_runner` matched 0 tests (`--list`: 0, and 1 for `runner_live::hold_runner`) | pass |
+| the same test in one process with `device_live` | fail: `assertion failed: again.reused()` | test shared `device_live`'s home, so it reused the runner that binary still held | pass |
+| `runner_live::two_simulators_get_two_runners_on_two_ports` | fail: `the runner did not prove the token` | test stale since D106 (375f6a25): a second hello on one connection carries no proof | 1 of 1 pass on the D574 tree; D575 does not touch `runner.rs` |
+| `runner_live::a_device_build_is_signed_under_the_id_that_holds_the_team` | not run | needs a valid signing certificate; run once on the final tree: `NeedsUser FixSigningCertificate CSSMERR_TP_CERT_EXPIRED`, the mini's certificate has expired | not proven |
+| `physical_live`, 4 tests | not run | physical devices | not run |
+
+Also `ios-runner/tests/test_runner.py` (not `#[ignore]`, needs a Simulator): 13 of 13 pass on the D574 tree.
+
+- **Second daemon (the XCTest-attach case).** Reproduced live: daemon A listed the testbed's rows as cells; daemon B's runner attached 4.42 s into the watch and `AutomationEnabled` turned true; A's next two reads listed the rows as `text` under new refs. The reverse (B reading with simio while A reads Settings General through its runner) doubled A's rows. Both are e2e tests now.
+- **D575** was found from a stray `runner/` folder in this tree on the mini after the two-daemon reproduction.
+- **Final tree.** Mac mini: `e2e_ios::` 13 passed; `--ignored device_live:: runner_live::` 27 passed, 2 failed (the signing test above, and `two_simulators` without a second Simulator in that run); `cargo test -p phonedriver-ios` 317 and 6 passed; clippy `-p phonedriver -p phonedriver-ios --all-targets -D warnings` clean. win-pc: `cargo test -p phonedriver-ios` 312 and 6 passed; clippy `--workspace --all-targets -D warnings` clean on the default and `stable` toolchains; `device.rs` sha1 320a05fb on both sides.
+- **Disk.** Every run started with 5 GB or more free. Other agents shared the disk and it dropped under the 4 GB floor twice during my runs (3.0 GB in a second-Simulator step, 3.8 GB at the end of the last run). Each time the Simulator holding the space was deleted.
+- **Left on the machines.** Mac mini: no Simulator of mine, no target, no process; `~/pd-v2/tokens` holds source (35 MB).

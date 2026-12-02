@@ -432,6 +432,30 @@ fn another_daemon_s_reads_do_not_double_the_rows_this_one_s_runner_lists() {
     end_runners(&rig.udid);
 }
 
+/// A runner started with the device is started again when it stops, from the same home and for the same Simulator
+/// (decision D575).
+#[test]
+#[ignore = "needs PHONEDRIVER_TEST_DEVICE=sim:<udid>"]
+fn a_runner_started_with_the_device_is_started_again_after_it_stops() {
+    let rig = Rig::new();
+    rig.tab("list");
+    rig.cli(&["daemon", "stop"]);
+    rig.read_through_runner();
+    end_runners(&rig.udid);
+    let _ = std::process::Command::new("xcrun")
+        .args([
+            "simctl",
+            "terminate",
+            &rig.udid,
+            "dev.phonedriver.runner.xctrunner",
+        ])
+        .output();
+    rows_of_a_list(&rig.elements());
+    assert_eq!(rig.runners(), 1);
+    rig.ok(&["daemon", "stop"]);
+    end_runners(&rig.udid);
+}
+
 /// The testbed's rows as `(ref, role, label)`, which are a list's.
 fn rows_of_a_list(elements: &[Value]) -> Vec<(String, String, String)> {
     let rows: Vec<_> = elements

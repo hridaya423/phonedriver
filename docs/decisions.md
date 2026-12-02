@@ -6972,6 +6972,20 @@ See D477.
 
 **Limits.** iOS 26.5 Simulator only. A change that lands between the check and the end of that read is seen by the next read. Only the preference is put right: two XCTest runners on one Simulator can end each other, which this does not address. A person's own UI test run was not tried; the second daemon's runner attaches XCTest the same way.
 
+## D575. A runner given at the start is replaced for the same Simulator and home (2026-12-02)
+
+**Observed** (iPhone 17 Simulator, iOS 26.5). A Simulator started with its runner (`PHONEDRIVER_SIM_RUNNER=1`, or simio unavailable) kept the runner without the Simulator's id or `PHONEDRIVER_HOME`. When that runner stopped, the read that found it gone (the D270 retry) started a new one for an empty id in a folder `runner/` under the daemon's working directory. The reply was `the runner built but no .xctestrun file is in runner/<hash>/dd/Build/Products`, and the 52 MB folder stayed. It was first seen with two daemons on one Simulator, one runner ending the other. The retry came after 0.1.8, so no release has this.
+
+**Choice.** The runner given at the start is kept with the same id and home as one started later.
+
+**Cost.** None on the paths that worked. A read after the runner stopped now waits for a new runner, as a Simulator that started without one already did.
+
+**Evidence.** `e2e_ios::a_runner_started_with_the_device_is_started_again_after_it_stops` failed with the reply above and left `crates/cli/runner/` (52 MB), and passes now. `lost_runner::a_runner_given_at_the_start_is_replaced_for_the_same_device_and_home` covers it without a Simulator.
+
+**Rejected.** Never replacing a runner given at the start: the D270 failure would stay for these Simulators.
+
+**Limits.** iOS 26.5 Simulator only. A physical device's reads are not retried, so its path is unchanged.
+
 ## D561. A newer video connection takes its lane too (2026-12-02)
 
 **Question.** With D515 on `main`, a 10-step saved run under load passed 1 of 10 on an API 37 emulator, every failure `timed out after 2000 ms waiting for the first video frame`, where the build before D515 passed 10 of 10. The control connection took the lane from the older one, but `claimVideo` still refused a lane whose video was taken, so the newer video stream was dropped while the older one lived.

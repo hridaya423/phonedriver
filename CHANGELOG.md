@@ -4,6 +4,7 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 ## Unreleased
 
+- **A Simulator started with its runner gets a new one after that runner stops** (D575, iOS): the read failed with `no .xctestrun file is in runner/…` and left a `runner/` build folder in the daemon's working directory.
 - **`launch --restart --net` of an app already watched starts it watched again, and a saved launch keeps `net`** (D391, iOS): the restart brought the app back unheard, and a replayed run lost `--net`.
 - **A tap that crashes a Simulator app says `crashed:`** (D393): the reply came before macOS wrote the report, showed the home screen and said nothing, so a replay or `bisect` ending on that tap passed.
 - **A screenshot whose video stream was dropped reconnects** (D389): it answered `timed out ... waiting for the first video frame` on every call until `release`.
