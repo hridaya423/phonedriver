@@ -8116,3 +8116,7 @@ Not counted: any mAh figure. The phone is on a charger for as long as it is on t
 Once a System UI banner came over the testbed mid-run: phonedriver refused the next tap and sent nothing.
 
 Left on the phone: the testbed, force-stopped; the agent jar and owner file removed, the daemon stopped, home screen.
+
+Whole run on the merged tree (7382579d) on win-pc: 2828 passed, 0 failed, 104 ignored, the iOS crate's 332 run apart; clippy `-D warnings` and `cargo fmt --all --check` clean. No whole run on the mini this time.
+
+At the last check the testbed was running again. Android logs a start from recents at 20:16:56 UTC, three minutes after the cleanup, right after a swipe on the navigation bar, with the shell user as caller. This work ran nothing on the phone then, and what did is not known. No touch was logged afterwards; the testbed was force-stopped again, home screen, unlocked, no agent file.
