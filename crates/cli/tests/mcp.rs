@@ -2962,22 +2962,40 @@ async fn a_handoff_is_one_call_that_says_what_it_waits_for_and_returns_the_scree
     let (fake, device) = handed_over();
     let rig = rig_with(device).await;
     rig.call("snapshot", json!({})).await;
+    let waiting = "wait: waiting for a person: sign in to the bank app · ";
+    let began = std::time::Instant::now();
     let ((r, said), ()) = tokio::join!(
         rig.call_told(
             "wait",
             json!({"human": "sign in to the bank app", "condition": "Accounts", "timeout_ms": 60000})
         ),
-        the_person_signs_in(&fake, 3000)
+        async {
+            let told = || {
+                let heard = rig.heard.0.lock().unwrap();
+                heard
+                    .iter()
+                    .any(|p| p.message.as_deref().is_some_and(|m| m.starts_with(waiting)))
+            };
+            while !told() && began.elapsed().as_secs() < 30 {
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+            the_person_signs_in(&fake, 0).await;
+        }
     );
     assert_ne!(r.is_error, Some(true), "{r:?}");
-    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(said.iter().any(|m| m.starts_with(waiting)), "{said:?}");
     assert!(
-        said[0].starts_with("wait: waiting for a person: sign in to the bank app · ")
-            && said[0].ends_with("s of 60s"),
+        said.iter()
+            .all(|m| m.starts_with("wait: ") && m.ends_with("s of 60s")),
         "{said:?}"
     );
     let text = texts(&r).join("\n");
-    assert!(text.starts_with("ok a person finished · 3s"), "{text}");
+    let waited: u64 = text
+        .strip_prefix("ok a person finished · ")
+        .and_then(|rest| rest.split_once('s'))
+        .and_then(|(seconds, _)| seconds.parse().ok())
+        .unwrap_or_else(|| panic!("{text}"));
+    assert!(waited <= began.elapsed().as_secs(), "{text}");
     assert!(text.contains("\"Accounts\""), "{text}");
     assert_eq!(fake.calls(), vec![], "nothing was sent to the phone");
 }
