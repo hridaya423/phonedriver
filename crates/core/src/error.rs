@@ -1405,6 +1405,38 @@ mod tests {
     }
 
     #[test]
+    fn the_sdks_error_list_names_every_error_kind_with_its_code() {
+        let listed: Value =
+            serde_json::from_str(include_str!("../../../packaging/sdk/errors.json")).unwrap();
+        let mut listed: Vec<(i64, String)> = listed["errors"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|e| Some((e["code"].as_i64()?, e["name"].as_str()?.to_string())))
+            .collect();
+        let mut served: Vec<(i64, String)> = all_errors()
+            .iter()
+            .map(|e| {
+                let (code, name) = code_of(e);
+                (i64::from(code), name.to_string())
+            })
+            .chain([
+                (-32027, "not_as_expected".to_string()),
+                (-32010, "version_mismatch".to_string()),
+                (-32039, "scope_mismatch".to_string()),
+                (-32602, "invalid_params".to_string()),
+            ])
+            .collect();
+        listed.sort();
+        served.sort();
+        served.dedup();
+        assert_eq!(
+            listed, served,
+            "packaging/sdk/errors.json and the daemon's error kinds differ; update errors.json and run node packaging/sdk/generate.mjs"
+        );
+    }
+
+    #[test]
     fn a_refusal_that_has_no_next_step_of_its_own_carries_no_hint() {
         let plain = Error::Refused {
             detail: "no recording is running; `record start` begins one".into(),
