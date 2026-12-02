@@ -190,7 +190,8 @@ pub struct FakeDevice {
 type Snapshots = std::collections::BTreeMap<String, Vec<u8>>;
 type FakeSettings = (std::sync::Arc<SettingsIndex>, Vec<(String, String)>);
 type TextHook = Box<dyn Fn(&TextInput) -> Option<Vec<RawTree>> + Send + Sync>;
-type FieldHook = Box<dyn Fn(&TextInput) -> (Result<bool>, Option<Vec<RawTree>>) + Send + Sync>;
+type FieldHook =
+    Box<dyn Fn(&Element, &TextInput) -> (Result<bool>, Option<Vec<RawTree>>) + Send + Sync>;
 type GestureHook = Box<dyn Fn(&Gesture) -> Option<Vec<RawTree>> + Send + Sync>;
 type LaunchHook = Box<dyn Fn(&AppId) -> Option<Vec<RawTree>> + Send + Sync>;
 
@@ -364,7 +365,7 @@ impl FakeDevice {
     /// Without this every field takes it and the screen stays as it was.
     pub fn on_field(
         &self,
-        f: impl Fn(&TextInput) -> (Result<bool>, Option<Vec<RawTree>>) + Send + Sync + 'static,
+        f: impl Fn(&Element, &TextInput) -> (Result<bool>, Option<Vec<RawTree>>) + Send + Sync + 'static,
     ) {
         *lock(&self.on_field) = Some(Box::new(f));
     }
@@ -1205,8 +1206,8 @@ impl Device for FakeDevice {
         self.record(Call::Text(t))
     }
 
-    async fn set_field(&self, app: &AppId, _field: &Element, t: TextInput) -> Result<bool> {
-        let answer = lock(&self.on_field).as_ref().map(|f| f(&t));
+    async fn set_field(&self, app: &AppId, field: &Element, t: TextInput) -> Result<bool> {
+        let answer = lock(&self.on_field).as_ref().map(|f| f(field, &t));
         let (took, trees) = answer.unwrap_or((Ok(true), None));
         if let Some(trees) = trees {
             *lock(&self.trees) = trees.into_iter().rev().collect();

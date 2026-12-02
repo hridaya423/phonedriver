@@ -538,7 +538,7 @@ fn type_secret(text: &str) -> Value {
 async fn a_secret_on_a_simulator_is_set_on_the_aimed_field_and_no_key_carries_it() {
     let (d, fake, _home) = setting("old");
     front(&fake, "com.example").await;
-    fake.on_field(|_| (Ok(true), Some(vec![form("com.example", "hunter2")])));
+    fake.on_field(|_, _| (Ok(true), Some(vec![form("com.example", "hunter2")])));
     let r = act(&d, type_secret("hunter2")).await.unwrap();
     assert_eq!(r["verified"], true, "{r:#}");
     assert!(!r.to_string().contains("hunter2"), "{r:#}");
@@ -556,7 +556,7 @@ async fn a_secret_on_a_simulator_is_set_on_the_aimed_field_and_no_key_carries_it
 async fn a_secret_the_aimed_apps_field_does_not_take_is_not_typed_with_keys() {
     let (d, fake, _home) = setting("");
     front(&fake, "com.example").await;
-    fake.on_field(|_| (Ok(false), None));
+    fake.on_field(|_, _| (Ok(false), None));
     let mut step = type_secret("hunter2");
     step["action"]["submit"] = json!(true);
     let e = act(&d, step).await.unwrap_err();
@@ -584,7 +584,7 @@ async fn the_enter_after_a_set_secret_is_not_pressed_into_another_app() {
     let (d, fake, _home) = setting("");
     front(&fake, "com.example").await;
     let weak = Arc::downgrade(&fake);
-    fake.on_field(move |_| (Ok(true), another_app_comes_up(&weak)));
+    fake.on_field(move |_, _| (Ok(true), another_app_comes_up(&weak)));
     let mut step = type_secret("hunter2");
     step["action"]["submit"] = json!(true);
     let e = act(&d, step).await.unwrap_err();
@@ -616,7 +616,7 @@ async fn a_secret_with_no_field_to_set_it_on_is_not_typed() {
 async fn a_field_that_holds_text_is_emptied_by_setting_it_not_with_deletes() {
     let (d, fake, _home) = setting("old text");
     front(&fake, "com.example").await;
-    fake.on_field(|_| (Ok(true), Some(vec![form("com.example", "")])));
+    fake.on_field(|_, _| (Ok(true), Some(vec![form("com.example", "")])));
     fake.on_text(|_| Some(vec![form("com.example", "new")]));
     let r = act(
         &d,
@@ -681,6 +681,27 @@ async fn no_further_run_and_no_enter_follow_a_run_the_field_did_not_show() {
     assert_eq!(keyed(&fake), ["Paste(16 chars)"]);
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_run_that_another_app_came_up_over_names_that_app_once() {
+    let (d, fake, _home) = setting("");
+    front(&fake, "com.example").await;
+    let weak = Arc::downgrade(&fake);
+    fake.on_text(move |_| another_app_comes_up(&weak));
+    let e = act(
+        &d,
+        json!({"action": {"kind": "type", "text": "x".repeat(40), "into": {"text": "Name"}}}),
+    )
+    .await
+    .unwrap_err();
+    assert!(
+        e.message.contains("(com.other.app came to the front)")
+            && e.message.contains("16 of 40 characters were sent")
+            && !e.message.contains("nothing more was sent"),
+        "{e:?}"
+    );
+    assert_eq!(keyed(&fake), ["Paste(16 chars)"]);
+}
+
 /// A UITextView on a Simulator takes a value set on it and never tells its app (seen on the testbed's vertical
 /// field, iOS 26.5), so none is set on one.
 #[tokio::test(start_paused = true)]
@@ -693,7 +714,7 @@ async fn a_view_that_keeps_a_set_value_from_its_app_is_emptied_with_keys_and_tak
     };
     let (d, fake, _home) = setting("old");
     front(&fake, "com.example").await;
-    fake.on_field(move |_| (never(), None));
+    fake.on_field(move |_, _| (never(), None));
     let e = act(&d, type_secret("hunter2")).await.unwrap_err();
     assert!(
         e.message.starts_with("nothing was typed:")

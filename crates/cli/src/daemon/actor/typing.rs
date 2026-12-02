@@ -131,14 +131,12 @@ impl Actor {
             if i + 1 == runs.len() || !readable {
                 continue;
             }
-            if !self.field_grew_to(s, field, app, held + sent).await? {
-                let took = match self.still_typing_into(s).await {
-                    Err(e) => format!("{e}; "),
-                    Ok(()) => String::new(),
-                };
+            if let Err(front) = self.field_grew_to(s, field, app, held + sent).await? {
+                let came =
+                    front.map_or_else(String::new, |other| format!(" ({other} came to the front)"));
                 return Err(Error::Refused {
                     detail: format!(
-                        "{took}@{field} did not show the {chars} characters just sent, so the rest was not typed: {sent} of {total} characters were sent. If another app came up while they went, at most those {chars} reached it; a field that changes or cuts what is typed into it stops here too"
+                        "@{field} did not show the {chars} characters just sent{came}, so the rest was not typed: {sent} of {total} characters were sent. If another app came up while they went, at most those {chars} reached it; a field that changes or cuts what is typed into it stops here too"
                     ),
                 });
             }
@@ -146,22 +144,24 @@ impl Actor {
         Ok(())
     }
 
+    /// Waits for `field` of `app` to hold at least `chars` characters. The error is the other app then in front, if
+    /// one is.
     async fn field_grew_to(
         &mut self,
         s: &mut Session,
         field: Ref,
         app: &str,
         chars: usize,
-    ) -> Result<bool, Error> {
+    ) -> Result<Result<(), Option<String>>, Error> {
         let began = Instant::now();
         let device = self.device()?;
         loop {
             let tree = device.tree().await?;
-            let ours = taken::front(&tree, self.screen_size())
+            let other = taken::front(&tree, self.screen_size())
                 .package
-                .is_none_or(|front| takes_keys_of(app, &front));
+                .filter(|front| !takes_keys_of(app, front));
             let now = self.build(s, &tree, None);
-            if ours
+            if other.is_none()
                 && let Some(i) = now.index_of(field)
                 && now.elements[i]
                     .value
@@ -169,10 +169,10 @@ impl Actor {
                     .map_or(0, |v| v.chars().count())
                     >= chars
             {
-                return Ok(true);
+                return Ok(Ok(()));
             }
             if began.elapsed() >= RUN_SHOWS {
-                return Ok(false);
+                return Ok(Err(other));
             }
             tokio::time::sleep(TREE_STEP).await;
         }
