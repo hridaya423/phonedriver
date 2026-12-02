@@ -451,6 +451,10 @@ pub trait Device: Send + Sync {
             reason: "this device reads no frame times or memory per app; an Android device does",
         })
     }
+    /// The memory `app`'s process holds now, in kilobytes; `None` when it is not running (decision D612).
+    async fn memory_kb(&self, app: &AppId) -> Result<Option<u64>> {
+        Ok(self.perf(app, false).await?.memory_kb)
+    }
     /// What `app` keeps on disk now: its preference files, its files and its SQLite tables (decision D452).
     async fn storage(&self, _app: &AppId) -> Result<crate::storage::Snapshot> {
         Err(Error::Unsupported {
@@ -629,10 +633,6 @@ pub trait Device: Send + Sync {
             reason: "this device's app logs cannot be read; Android devices have them",
         })
     }
-    /// Waits for a log line, from now on, that holds one of `req.patterns`; the device streams its own log.
-    async fn log_wait(&self, _req: &LogWait) -> Result<LogWaited> {
-        Err(Error::Unsupported {
-            op: Op::Logs,
     /// What became of `app`'s process in the last `since`, from the device's log: faster than a crash report, and
     /// without the function.
     async fn app_exit(&self, _app: &AppId, _since: std::time::Duration) -> Result<AppExit> {
@@ -641,6 +641,10 @@ pub trait Device: Send + Sync {
             reason: "this device's log does not say how an app ended",
         })
     }
+    /// Waits for a log line, from now on, that holds one of `req.patterns`; the device streams its own log.
+    async fn log_wait(&self, _req: &LogWait) -> Result<LogWaited> {
+        Err(Error::Unsupported {
+            op: Op::Logs,
             reason: "this device's log cannot be followed; Android devices and the iOS Simulator can",
         })
     }

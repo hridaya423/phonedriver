@@ -830,7 +830,15 @@ async fn every_command_either_reaches_a_hosts_device_or_says_to_run_it_on_the_ho
     )
     .unwrap();
     const REFUSED: &[&str] = &[
-        "boot", "fork", "doctor", "pair", "untether", "init", "start", "ios",
+        "boot",
+        "fork",
+        "doctor",
+        "pair",
+        "untether",
+        "init",
+        "start",
+        "ios",
+        "diff-builds",
     ];
     const NAMES_NO_DEVICE: &[&str] = &[
         "devices", "daemon", "up", "down", "status", "compare", "heatmap", "live", "skill",
@@ -866,6 +874,10 @@ async fn every_command_either_reaches_a_hosts_device_or_says_to_run_it_on_the_ho
         ("record", &["stop"]),
         ("demo", &[]),
         ("env", &[]),
+        (
+            "diff-builds",
+            &["r.steps", "--old", "a.apk", "--new", "b.apk"],
+        ),
         ("matrix", &["r.steps", "--theme", "dark"]),
         ("i18n", &["r.steps", "--locales", "en-US"]),
         ("store-shots", &["r.steps", "--sizes", "android-phone"]),

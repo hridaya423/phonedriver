@@ -1,0 +1,808 @@
+//! `diff-builds` (decisions D607 to D614): one saved run on an old and a new build of an app, in turns on one
+//! device, and what differed between them: what each screen says, its pixels, the time each step took to settle, the
+//! app's memory at the end and the audit's findings.
+
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+use base64::Engine;
+use phonedriver_core::builds::{self, Item, Wording};
+use phonedriver_core::geometry::Rect;
+use phonedriver_core::render::plural;
+use serde_json::{Value, json};
+
+use crate::client::{Client, Failure};
+use crate::commands::{Replay, decode, masked};
+use crate::wire::{Observation, ScreenshotResult};
+
+pub struct Args {
+    pub file: PathBuf,
+    pub old: PathBuf,
+    pub new: PathBuf,
+    pub runs: u32,
+    pub out: Option<PathBuf>,
+    pub vars: Vec<(String, String)>,
+}
+
+/// The screen after one step of one run.
+#[derive(Debug, Clone, Default)]
+pub struct Look {
+    pub step: usize,
+    pub settle_ms: Option<u32>,
+    pub crashed: Option<String>,
+    pub items: Vec<Item>,
+    pub findings: Vec<String>,
+    pub png: Vec<u8>,
+    /// The height of the status bar in the picture's pixels.
+    pub bar_px: f32,
+}
+
+/// What a replay of `diff-builds` reads after each step.
+#[derive(Debug, Default)]
+pub struct Watch(Mutex<Vec<Look>>);
+
+impl Watch {
+    pub async fn look(
+        &self,
+        client: &mut Client,
+        with: &(dyn Fn(Value) -> Value + Sync),
+        step: usize,
+        settle_ms: Option<u32>,
+        crashed: Option<String>,
+    ) {
+        let mut look = Look {
+            step,
+            settle_ms,
+            crashed,
+            ..Look::default()
+        };
+        let shot = client
+            .call("screenshot", with(json!({"marks": false, "inline": true})))
+            .await
+            .ok()
+            .and_then(|r| decode::<ScreenshotResult>(&r).ok());
+        let mut bar_points = 0.0;
+        if let Some(shot) = shot {
+            look.bar_px = shot.status_bar.unwrap_or(0) as f32;
+            bar_points = look.bar_px / shot.scale.max(1.0);
+            look.png = shot
+                .data_b64
+                .and_then(|b| base64::engine::general_purpose::STANDARD.decode(b).ok())
+                .unwrap_or_default();
+        }
+        let snapshot = client
+            .call("snapshot", with(json!({"elements": true, "audit": true})))
+            .await
+            .ok()
+            .and_then(|r| decode::<Observation>(&r).ok());
+        if let Some(seen) = snapshot {
+            look.items = builds::items(seen.elements.as_deref().unwrap_or_default(), bar_points);
+            look.findings = builds::findings(&seen.text);
+        }
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).push(look);
+    }
+
+    fn taken(self) -> Vec<Look> {
+        self.0.into_inner().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+/// One run of the flow on one build.
+#[derive(Debug, Clone, Default)]
+pub struct Run {
+    pub looks: Vec<Look>,
+    /// Why the flow stopped, when it did.
+    pub stopped: Option<String>,
+    pub memory_kb: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Difference {
+    /// The step after which it was seen; `None` for what is read once a run.
+    pub step: Option<usize>,
+    pub kind: &'static str,
+    pub what: String,
+    /// The regions of the old picture that differ, for the report.
+    pub regions: Vec<Rect>,
+}
+
+fn said(change: &Wording) -> String {
+    match change {
+        Wording::Changed { role, from, to } => {
+            format!("{role} \"{from}\" now reads \"{to}\"")
+        }
+        Wording::Added { role, text } => format!("new: {role} \"{text}\""),
+        Wording::Gone { role, text } => format!("gone: {role} \"{text}\""),
+    }
+}
+
+/// The lines that every pair of runs gives: what one pair alone shows is the screen's own doing.
+fn in_every(pairs: Vec<Vec<String>>) -> Vec<String> {
+    let mut pairs = pairs.into_iter();
+    let mut kept = pairs.next().unwrap_or_default();
+    for mut other in pairs {
+        kept.retain(|line| match other.iter().position(|o| o == line) {
+            Some(at) => {
+                other.swap_remove(at);
+                true
+            }
+            None => false,
+        });
+    }
+    kept
+}
+
+fn at(run: &Run, step: usize) -> Option<&Look> {
+    run.looks.iter().find(|l| l.step == step)
+}
+
+/// The regions that differ after `step` in every pair of runs and in no two runs of one build, with the share of the
+/// screen they cover.
+fn pixels(old: &[Run], new: &[Run], step: usize) -> Option<(String, Vec<Rect>)> {
+    let pictures = |runs: &[Run]| {
+        runs.iter()
+            .map(|r| at(r, step).and_then(|l| crate::compare::decode(&l.png).ok()))
+            .collect::<Vec<_>>()
+    };
+    let (before, after) = (pictures(old), pictures(new));
+    let bar = old
+        .first()
+        .and_then(|r| at(r, step))
+        .map_or(0.0, |l| l.bar_px);
+    let size = |p: &crate::compare::Picture| (p.width, p.height);
+    let moved = |a: &crate::compare::Picture, b: &crate::compare::Picture| {
+        if size(a) != size(b) {
+            return Vec::new();
+        }
+        crate::compare::regions(a, b)
+            .0
+            .into_iter()
+            .filter(|r| r.y + r.h > bar)
+            .collect()
+    };
+    let mut within = Vec::new();
+    for runs in [&before, &after] {
+        let mut runs = runs.iter().flatten();
+        if let Some(first) = runs.next() {
+            within.extend(runs.flat_map(|other| moved(first, other)));
+        }
+    }
+    let mut kept: Option<(Vec<Rect>, f32)> = None;
+    for (a, b) in before.iter().zip(&after) {
+        let (Some(a), Some(b)) = (a, b) else {
+            continue;
+        };
+        if size(a) != size(b) {
+            return Some((
+                format!(
+                    "the screens are {}x{} and {}x{} pixels",
+                    a.width, a.height, b.width, b.height
+                ),
+                Vec::new(),
+            ));
+        }
+        let lasting = builds::lasting(&moved(a, b), &within);
+        if lasting.is_empty() {
+            return None;
+        }
+        let share = lasting.iter().map(|r| r.w * r.h).sum::<f32>() / (a.width * a.height) as f32;
+        kept.get_or_insert((lasting, share));
+    }
+    let (regions, share) = kept?;
+    let n = regions.len() as u64;
+    Some((
+        format!(
+            "{} of the screen {} ({:.1}% of it)",
+            plural(n, "region"),
+            if n == 1 { "differs" } else { "differ" },
+            share * 100.0
+        ),
+        regions,
+    ))
+}
+
+/// The time step `step` took to settle in each run that reached it.
+fn settled(runs: &[Run], step: usize) -> Vec<u32> {
+    runs.iter()
+        .filter_map(|r| at(r, step).and_then(|l| l.settle_ms))
+        .collect()
+}
+
+fn memories(runs: &[Run]) -> Vec<u64> {
+    runs.iter().filter_map(|r| r.memory_kb).collect()
+}
+
+/// What differs between the runs of the two builds, in the order of the steps. The runs are paired in the order they
+/// were made, and what a screen says or what the audit finds counts only when every pair says it.
+pub fn differences(old: &[Run], new: &[Run], steps: &[String]) -> Vec<Difference> {
+    let last = old
+        .iter()
+        .chain(new)
+        .flat_map(|r| r.looks.iter().map(|l| l.step))
+        .max()
+        .unwrap_or(0)
+        .min(steps.len());
+    let mut found: Vec<Difference> = Vec::new();
+    let add = |found: &mut Vec<Difference>, step, kind, what: String, regions| {
+        let told = matches!(kind, "text" | "a11y")
+            && found.iter().any(|d| d.kind == kind && d.what == what);
+        if !told {
+            found.push(Difference {
+                step,
+                kind,
+                what,
+                regions,
+            });
+        }
+    };
+    for step in 1..=last {
+        let both: Vec<(&Look, &Look)> = old
+            .iter()
+            .zip(new)
+            .filter_map(|(a, b)| Some((at(a, step)?, at(b, step)?)))
+            .collect();
+        if both.is_empty() {
+            continue;
+        }
+        let words = in_every(
+            both.iter()
+                .map(|(a, b)| {
+                    builds::wording(&a.items, &b.items)
+                        .iter()
+                        .map(said)
+                        .collect()
+                })
+                .collect(),
+        );
+        for what in words {
+            add(&mut found, Some(step), "text", what, Vec::new());
+        }
+        if let Some((what, regions)) = pixels(old, new, step) {
+            add(&mut found, Some(step), "pixels", what, regions);
+        }
+        let (was, is) = (settled(old, step), settled(new, step));
+        if let Some((a, b)) = builds::slower(&was, &is) {
+            let what = format!("settled in {a} → {b} ms (median of {})", is.len());
+            add(&mut found, Some(step), "slower", what, Vec::new());
+        }
+        let audit = |gained: bool| {
+            in_every(
+                both.iter()
+                    .map(|(a, b)| {
+                        let (more, less) = builds::more_and_less(&a.findings, &b.findings);
+                        if gained { more } else { less }
+                    })
+                    .collect(),
+            )
+        };
+        for line in audit(true) {
+            add(
+                &mut found,
+                Some(step),
+                "a11y",
+                format!("new finding: {line}"),
+                Vec::new(),
+            );
+        }
+        for line in audit(false) {
+            add(
+                &mut found,
+                Some(step),
+                "a11y",
+                format!("finding gone: {line}"),
+                Vec::new(),
+            );
+        }
+        let fell = |side: fn(&(&Look, &Look)) -> Option<String>| {
+            let said: Vec<String> = both.iter().filter_map(side).collect();
+            (said.len() == both.len()).then(|| said[0].clone())
+        };
+        let (was, is) = (
+            fell(|(a, _)| a.crashed.clone()),
+            fell(|(_, b)| b.crashed.clone()),
+        );
+        match (was, is) {
+            (None, Some(what)) => add(
+                &mut found,
+                Some(step),
+                "crash",
+                format!("the new build crashed: {what}"),
+                Vec::new(),
+            ),
+            (Some(what), None) => add(
+                &mut found,
+                Some(step),
+                "crash",
+                format!("only the old build crashed: {what}"),
+                Vec::new(),
+            ),
+            _ => {}
+        }
+    }
+    if let Some((a, b)) = builds::grew(&memories(old), &memories(new)) {
+        let mb = |kb: u64| (kb + 512) / 1024;
+        let what = format!("memory at the end: {} → {} MB", mb(a), mb(b));
+        add(&mut found, None, "memory", what, Vec::new());
+    }
+    let stops = |runs: &[Run]| {
+        let said: Vec<String> = runs.iter().filter_map(|r| r.stopped.clone()).collect();
+        (said.len(), said.into_iter().next().unwrap_or_default())
+    };
+    let ((a, was), (b, is)) = (stops(old), stops(new));
+    let what = match (a, b) {
+        (0, 0) => None,
+        (0, b) if b == new.len() => Some(format!("the flow stops on the new build only: {is}")),
+        (a, 0) if a == old.len() => Some(format!("the flow stops on the old build only: {was}")),
+        (a, b) if a == old.len() && b == new.len() => {
+            Some(format!("the flow stops on both builds: {is}"))
+        }
+        (a, b) => Some(format!(
+            "the flow stopped in {a} of {} runs of the old build and {b} of {} of the new: {}",
+            old.len(),
+            new.len(),
+            if b > 0 { is } else { was }
+        )),
+    };
+    if let Some(what) = what {
+        add(&mut found, None, "flow", what, Vec::new());
+    }
+    found
+}
+
+const NOT_A_PHONE: &str = "diff-builds uninstalls the app and installs a build before every run, so it runs on an Android emulator or an iOS Simulator";
+
+fn refused(why: String) -> Failure {
+    Failure::Local(why)
+}
+
+/// The app the file's first step launches from nothing.
+fn launched(run: &Replay) -> Result<String, Failure> {
+    let first = run.steps.first();
+    let action = first.map(|s| &s["params"]["action"]);
+    match action {
+        Some(a) if a["kind"] == "launch" && a["restart"] == true => {
+            Ok(a["app"].as_str().unwrap_or_default().to_string())
+        }
+        _ => Err(refused(format!(
+            "{} does not start with `launch <app> --restart`, and every run has to start the app the same way",
+            run.file
+        ))),
+    }
+}
+
+struct Build<'a> {
+    name: &'static str,
+    path: &'a Path,
+    version: String,
+    runs: Vec<Run>,
+}
+
+/// Removes the app, installs `build` and replays the file once, reading each step's screen.
+async fn once(
+    client: &mut Client,
+    with: &(dyn Fn(Value) -> Value + Sync),
+    args: &Args,
+    app: &mut String,
+    build: &mut Build<'_>,
+) -> Result<(), Failure> {
+    let listed = client.call("apps", with(json!({}))).await?;
+    let there = listed["apps"]
+        .as_array()
+        .is_some_and(|a| a.iter().any(|a| a["id"] == *app || a["name"] == *app));
+    if there {
+        client
+            .call("app", with(json!({"action": "uninstall", "app": app})))
+            .await?;
+    }
+    let path = std::path::absolute(build.path)
+        .map_err(|e| refused(format!("cannot read {}: {e}", build.path.display())))?;
+    let installed = client
+        .call("app", with(json!({"action": "install", "path": path})))
+        .await?;
+    let added: Vec<&str> = installed["apps"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    if let [only] = added.as_slice() {
+        if app.contains('.') && app != only {
+            return Err(refused(format!(
+                "the {} build installed {only}, but {} launches {app}: both builds have to be that app",
+                build.name,
+                args.file.display()
+            )));
+        }
+        *app = only.to_string();
+    }
+    let version = client.call("build", with(json!({"app": app}))).await?;
+    build.version = version["build"]
+        .as_str()
+        .unwrap_or("unversioned")
+        .to_string();
+    let mut replay = Replay::read(&args.file, 1, args.vars.clone())?;
+    replay.any_build = true;
+    replay.watch = Some(Watch::default());
+    let act = |action: Value| with(json!({"action": action, "settle": true}));
+    let played = replay.play(client, &act, with, true).await;
+    let stopped = match played {
+        Ok(_) => None,
+        Err(failure) if failure.exit_code() != 1 => return Err(failure),
+        Err(failure) => Some(
+            failure
+                .message()
+                .lines()
+                .next()
+                .unwrap_or_default()
+                .to_string(),
+        ),
+    };
+    let mut run = Run {
+        looks: replay.watch.take().map(Watch::taken).unwrap_or_default(),
+        stopped,
+        memory_kb: None,
+    };
+    run.memory_kb = client
+        .call("memory", with(json!({"app": app})))
+        .await
+        .ok()
+        .and_then(|r| r["kb"].as_u64());
+    build.runs.push(run);
+    Ok(())
+}
+
+fn escape(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
+
+fn figure(name: &str, look: Option<&Look>, regions: &[Rect]) -> String {
+    let Some(look) = look.filter(|l| !l.png.is_empty()) else {
+        return format!("<figure><figcaption>{name}: no picture</figcaption></figure>");
+    };
+    let boxes: String = crate::compare::decode(&look.png)
+        .map(|p| {
+            let share = |v: f32, of: usize| 100.0 * v / of as f32;
+            regions
+                .iter()
+                .map(|r| {
+                    format!(
+                        "<i style=\"left:{:.2}%;top:{:.2}%;width:{:.2}%;height:{:.2}%\"></i>",
+                        share(r.x, p.width),
+                        share(r.y, p.height),
+                        share(r.w, p.width),
+                        share(r.h, p.height)
+                    )
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    format!(
+        "<figure><figcaption>{name}</figcaption><div><img src=\"data:image/png;base64,{}\" alt=\"{name}\">{boxes}</div></figure>",
+        base64::engine::general_purpose::STANDARD.encode(&look.png)
+    )
+}
+
+/// The report as one page: the two builds' screens side by side after each step, with what differs under them.
+fn page(
+    summary: &str,
+    steps: &[String],
+    old: &Build<'_>,
+    new: &Build<'_>,
+    found: &[Difference],
+) -> String {
+    let mut body = format!("<h1>diff-builds</h1><pre>{}</pre>", escape(summary));
+    for (i, step) in steps.iter().enumerate() {
+        let n = i + 1;
+        let here: Vec<&Difference> = found.iter().filter(|d| d.step == Some(n)).collect();
+        let regions: Vec<Rect> = here.iter().flat_map(|d| d.regions.clone()).collect();
+        let list: String = if here.is_empty() {
+            "<p>no difference</p>".into()
+        } else {
+            let items: String = here
+                .iter()
+                .map(|d| format!("<li><b>{}</b> {}</li>", d.kind, escape(&d.what)))
+                .collect();
+            format!("<ul>{items}</ul>")
+        };
+        body.push_str(&format!(
+            "<h2>step {n} {}</h2><section>{}{}</section>{list}",
+            escape(step),
+            figure("old", old.runs.first().and_then(|r| at(r, n)), &regions),
+            figure("new", new.runs.first().and_then(|r| at(r, n)), &regions),
+        ));
+    }
+    format!(
+        "<!doctype html><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width\"><title>diff-builds</title><style>body{{font:15px system-ui;margin:24px;max-width:900px}}section{{display:flex;gap:16px}}figure{{margin:0;flex:1}}div{{position:relative}}img{{width:100%;display:block;border:1px solid #ccc}}i{{position:absolute;outline:2px solid #d00}}pre{{white-space:pre-wrap}}</style>{body}"
+    )
+}
+
+pub async fn run(
+    client: &mut Client,
+    device: &Option<String>,
+    args: Args,
+) -> Result<String, Failure> {
+    let with = |mut p: Value| {
+        if let Some(d) = device {
+            p["device"] = json!(d);
+        }
+        p
+    };
+    let flow = Replay::read(&args.file, 1, args.vars.clone())?;
+    let mut app = launched(&flow)?;
+    for path in [&args.old, &args.new] {
+        if !path.exists() {
+            return Err(refused(format!(
+                "cannot read {}: no such file",
+                path.display()
+            )));
+        }
+    }
+    let id = client.call("device", with(json!({}))).await?["device"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string();
+    if id.starts_with("ios:")
+        || id
+            .strip_prefix("android:")
+            .is_some_and(|serial| !serial.starts_with("emulator-"))
+    {
+        return Err(refused(format!("{NOT_A_PHONE}; {id} is a phone or tablet")));
+    }
+    let mut steps: Vec<String> = flow.steps.iter().map(Replay::describe).collect();
+    let build = |name, path| Build {
+        name,
+        path,
+        version: String::new(),
+        runs: Vec::new(),
+    };
+    let mut builds = [build("old", &args.old), build("new", &args.new)];
+    for n in 1..=args.runs {
+        for build in &mut builds {
+            crate::client::doing(format!(
+                "run {n} of {}, the {} build",
+                args.runs, build.name
+            ));
+            once(client, &with, &args, &mut app, build).await?;
+        }
+    }
+    let [old, new] = &builds;
+    let mut found = differences(&old.runs, &new.runs, &steps);
+    for text in steps
+        .iter_mut()
+        .chain(found.iter_mut().map(|d| &mut d.what))
+    {
+        *text = masked(client, text).await?;
+    }
+    let of_each = format!(
+        "old {}, new {} · {} of each, in turns",
+        old.version,
+        new.version,
+        plural(u64::from(args.runs), "run")
+    );
+    let file = args.file.display();
+    let mut lines = vec![if found.is_empty() {
+        format!(
+            "ok diff-builds {file}: no difference in {} · {of_each}",
+            plural(steps.len() as u64, "step")
+        )
+    } else {
+        format!(
+            "diff-builds {file}: {} · {of_each}",
+            plural(found.len() as u64, "difference")
+        )
+    }];
+    for d in &found {
+        lines.push(match d.step {
+            Some(n) => format!("step {n} {}: {}", steps[n - 1], d.what),
+            None => d.what.clone(),
+        });
+    }
+    if args.runs < 2 {
+        lines.push("one run of each: times are not judged, and what a screen changes by itself can show as a difference".into());
+    }
+    let summary = lines.join("\n");
+    let told = json!({
+        "file": args.file,
+        "old": old.version,
+        "new": new.version,
+        "runs": args.runs,
+        "steps": steps,
+        "settle_ms": (1..=steps.len()).map(|n| json!({"old": settled(&old.runs, n), "new": settled(&new.runs, n)})).collect::<Vec<_>>(),
+        "memory_kb": {"old": memories(&old.runs), "new": memories(&new.runs)},
+        "differences": found.iter().map(|d| json!({"step": d.step, "kind": d.kind, "what": d.what})).collect::<Vec<_>>(),
+    });
+    let dir = args.out.clone().unwrap_or_else(|| {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis() as u64);
+        let name = crate::why::default_name(now);
+        PathBuf::from(format!(
+            "diff-builds-{}",
+            name.trim_start_matches("why-").trim_end_matches(".html")
+        ))
+    });
+    let page = page(&summary, &steps, old, new, &found);
+    std::fs::create_dir_all(&dir)
+        .and_then(|()| std::fs::write(dir.join("report.html"), page))
+        .and_then(|()| std::fs::write(dir.join("report.json"), told.to_string()))
+        .map_err(|e| refused(format!("cannot write {}: {e}", dir.display())))?;
+    let answer = format!("{summary}\nreport: {}", dir.join("report.html").display());
+    if found.is_empty() {
+        Ok(answer)
+    } else {
+        Err(Failure::Report(answer))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn item(text: &str, y: f32) -> Item {
+        Item {
+            role: "button",
+            text: text.into(),
+            id: None,
+            at: Rect {
+                x: 20.0,
+                y,
+                w: 200.0,
+                h: 40.0,
+            },
+        }
+    }
+
+    fn png(dark: Option<(u32, u32)>) -> Vec<u8> {
+        let (w, h) = (160u32, 320u32);
+        let mut rgb = vec![255u8; (w * h * 3) as usize];
+        if let Some((x, y)) = dark {
+            for dy in 0..32 {
+                for dx in 0..64 {
+                    let at = (((y + dy) * w + x + dx) * 3) as usize;
+                    rgb[at..at + 3].copy_from_slice(&[0, 0, 0]);
+                }
+            }
+        }
+        let mut out = Vec::new();
+        let mut encoder = png::Encoder::new(&mut out, w, h);
+        encoder.set_color(png::ColorType::Rgb);
+        encoder.set_depth(png::BitDepth::Eight);
+        encoder
+            .write_header()
+            .and_then(|mut writer| writer.write_image_data(&rgb))
+            .unwrap();
+        out
+    }
+
+    fn look(step: usize, settle: u32, label: &str, clock: &str) -> Look {
+        Look {
+            step,
+            settle_ms: Some(settle),
+            items: vec![item(label, 200.0), item(clock, 600.0)],
+            png: png(None),
+            ..Look::default()
+        }
+    }
+
+    fn run_of(looks: Vec<Look>, memory_kb: u64) -> Run {
+        Run {
+            looks,
+            stopped: None,
+            memory_kb: Some(memory_kb),
+        }
+    }
+
+    fn steps() -> Vec<String> {
+        vec!["launch dev.x".into(), "tap \"Load\"".into()]
+    }
+
+    fn lines(found: &[Difference]) -> Vec<(Option<usize>, &str, &str)> {
+        found
+            .iter()
+            .map(|d| (d.step, d.kind, d.what.as_str()))
+            .collect()
+    }
+
+    #[test]
+    fn two_runs_of_one_build_differ_in_nothing_though_a_clock_and_the_timing_moved() {
+        let old = [
+            run_of(vec![look(1, 300, "Pay", "10:00:01")], 100_000),
+            run_of(vec![look(1, 420, "Pay", "10:00:09")], 101_000),
+        ];
+        let new = [
+            run_of(vec![look(1, 410, "Pay", "10:00:05")], 100_500),
+            run_of(vec![look(1, 305, "Pay", "10:00:13")], 100_700),
+        ];
+        assert_eq!(lines(&differences(&old, &new, &steps())), vec![]);
+    }
+
+    #[test]
+    fn a_changed_label_a_slower_step_and_more_memory_are_each_one_line() {
+        let old = [
+            run_of(
+                vec![look(1, 300, "Pay", "1"), look(2, 310, "Pay", "2")],
+                100_000,
+            ),
+            run_of(
+                vec![look(1, 305, "Pay", "3"), look(2, 320, "Pay", "4")],
+                101_000,
+            ),
+        ];
+        let new = [
+            run_of(
+                vec![look(1, 302, "Pay now", "5"), look(2, 465, "Pay now", "6")],
+                150_000,
+            ),
+            run_of(
+                vec![look(1, 299, "Pay now", "7"), look(2, 470, "Pay now", "8")],
+                151_000,
+            ),
+        ];
+        assert_eq!(
+            lines(&differences(&old, &new, &steps())),
+            vec![
+                (Some(1), "text", "button \"Pay\" now reads \"Pay now\""),
+                (Some(2), "slower", "settled in 315 → 467 ms (median of 2)"),
+                (None, "memory", "memory at the end: 98 → 147 MB"),
+            ]
+        );
+    }
+
+    #[test]
+    fn pixels_that_differ_between_the_builds_and_hold_still_within_each_are_a_difference() {
+        let shot = |dark| Look {
+            step: 1,
+            png: png(dark),
+            ..Look::default()
+        };
+        let same = [
+            run_of(vec![shot(None)], 1),
+            run_of(vec![shot(Some((8, 200)))], 1),
+        ];
+        assert_eq!(lines(&differences(&same, &same, &steps())), vec![]);
+        let old = [run_of(vec![shot(None)], 1), run_of(vec![shot(None)], 1)];
+        let new = [
+            run_of(vec![shot(Some((8, 100)))], 1),
+            run_of(vec![shot(Some((8, 100)))], 1),
+        ];
+        let found = differences(&old, &new, &steps());
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!((found[0].step, found[0].kind), (Some(1), "pixels"));
+        assert!(
+            found[0].what.starts_with("1 region of the screen differs"),
+            "{found:?}"
+        );
+        assert_eq!(found[0].regions.len(), 1);
+    }
+
+    #[test]
+    fn a_new_audit_finding_a_crash_and_a_flow_that_stops_are_differences() {
+        let plain = look(1, 300, "Pay", "1");
+        let mut small = plain.clone();
+        small.findings = vec!["button \"x\": 20x20pt, under 48x48pt".into()];
+        let mut fallen = small.clone();
+        fallen.crashed = Some("exited on SIGTRAP".into());
+        let old = [run_of(vec![plain.clone()], 1)];
+        let mut stopped = run_of(vec![fallen], 1);
+        stopped.stopped = Some("step 2 of 2: no element matches \"Load\"".into());
+        assert_eq!(
+            lines(&differences(&old, &[stopped], &steps())),
+            vec![
+                (
+                    Some(1),
+                    "a11y",
+                    "new finding: button \"x\": 20x20pt, under 48x48pt"
+                ),
+                (Some(1), "crash", "the new build crashed: exited on SIGTRAP"),
+                (
+                    None,
+                    "flow",
+                    "the flow stops on the new build only: step 2 of 2: no element matches \"Load\""
+                ),
+            ]
+        );
+    }
+}

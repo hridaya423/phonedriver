@@ -656,7 +656,7 @@ pub struct RecordParams {
     pub path: Option<std::path::PathBuf>,
 }
 
-/// An installed app's build (`docs/protocol.md`, `build`), which a replay compares with the one its file was saved on.
+/// An installed app, as `build` (`docs/protocol.md`) and `memory` name it.
 #[derive(Debug, Deserialize)]
 pub struct BuildParams {
     pub app: String,

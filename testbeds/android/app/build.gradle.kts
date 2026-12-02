@@ -3,6 +3,8 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+val diffNew = providers.gradleProperty("diffNew").isPresent
+
 android {
     namespace = "dev.phonedriver.testbed"
     compileSdk = 37
@@ -11,8 +13,13 @@ android {
         applicationId = "dev.phonedriver.testbed"
         minSdk = 26
         targetSdk = 37
-        versionCode = 1
-        versionName = "1"
+        versionCode = if (diffNew) 2 else 1
+        versionName = if (diffNew) "2" else "1"
+        buildConfigField("boolean", "DIFF_NEW", diffNew.toString())
+    }
+
+    buildFeatures {
+        buildConfig = true
     }
 
     compileOptions {

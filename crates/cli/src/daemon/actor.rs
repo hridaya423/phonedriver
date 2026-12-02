@@ -237,6 +237,7 @@ pub enum Call {
     Logs(LogsParams),
     Network,
     Perf,
+    Memory(BuildParams),
     Storage(crate::wire::StorageParams),
     Drain(crate::wire::DrainParams),
     Routes(crate::wire::RoutesParams),
@@ -1517,6 +1518,10 @@ impl Actor {
             Call::Logs(p) => self.logs(s, p).await?,
             Call::Network => to_value(self.device()?.network().await?),
             Call::Perf => self.perf_summary(s).await?,
+            Call::Memory(p) => {
+                let (app, _) = self.built(&p.app).await?;
+                json!({"kb": self.device()?.memory_kb(&app.id).await?, "app": app.id})
+            }
             Call::Storage(p) => self.storage(s, p).await?,
             Call::Drain(p) => self.drain(s, p).await?,
             Call::Routes(p) => self.routes(s, p).await?,

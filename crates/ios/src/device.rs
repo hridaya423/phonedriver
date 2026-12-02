@@ -2103,6 +2103,27 @@ impl Device for IosDevice {
         })
     }
 
+    async fn memory_kb(&self, app: &AppId) -> Result<Option<u64>> {
+        if !matches!(self.host, Host::Simulator) {
+            return Err(Error::Unsupported {
+                op: Op::Perf,
+                reason: "an iPhone or iPad's memory cannot be read from here; the iOS Simulator's and Android devices' can",
+            });
+        }
+        let bundle = simctl(&["get_app_container", &self.udid, &app.0, "app"]).await?;
+        let ps = tokio::process::Command::new("ps")
+            .args(["-axo", "rss=,command="])
+            .output()
+            .await
+            .map_err(|e| Error::Transport {
+                detail: format!("cannot run ps: {e}"),
+            })?;
+        Ok(map::rss_under(
+            &String::from_utf8_lossy(&ps.stdout),
+            &bundle,
+        ))
+    }
+
     /// A Simulator's SpringBoard logs how each app's process ended as it ends (decision D605).
     async fn app_exit(&self, app: &AppId, since: Duration) -> Result<AppExit> {
         let plain = app

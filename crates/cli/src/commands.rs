@@ -795,6 +795,31 @@ pub(crate) enum Verb {
         #[arg(long = "var", value_name = "NAME=VALUE", value_parser = parse_var)]
         vars: Vec<(String, String)>,
     },
+    /// Play one saved run on an old and a new build of its app, in turns on one Android emulator or iOS Simulator,
+    /// and say what differs: `phonedriver diff-builds checkout.steps --old old.apk --new new.apk`. After each step it
+    /// compares what the screen says, its pixels, the time the step took to settle and the audit's findings, and at
+    /// the end the app's memory. The file starts with `launch <app> --restart`. The app is removed and installed
+    /// before every run, with its data. Exits 0 when nothing differs and 1 when something does, and writes
+    /// `report.html` and `report.json`.
+    DiffBuilds {
+        /// The steps file.
+        file: PathBuf,
+        /// The old build: an `.apk`, or a Simulator's `.app`.
+        #[arg(long, value_name = "FILE")]
+        old: PathBuf,
+        /// The new build of the same app.
+        #[arg(long, value_name = "FILE")]
+        new: PathBuf,
+        /// Runs of each build, in turns. What differs counts when it differs in every pair; times need 2.
+        #[arg(long, default_value_t = 3, value_parser = clap::value_parser!(u32).range(1..=20))]
+        runs: u32,
+        /// Where the report goes (`diff-builds-<date>-<time>`).
+        #[arg(short, long, value_name = "DIR")]
+        out: Option<PathBuf>,
+        /// A value for `{{name}}` in the file's text, as in `replay`.
+        #[arg(long = "var", value_name = "NAME=VALUE", value_parser = parse_var)]
+        vars: Vec<(String, String)>,
+    },
     /// `matrix` over locales with the text checks on: `phonedriver i18n checkout.steps --locales en-US,de-DE,ja-JP`
     /// replays the run in each language and reports text cut short and text left untranslated.
     I18n {
@@ -1235,6 +1260,7 @@ fn stays_here(verb: &Verb) -> Option<&'static str> {
         | Verb::Live { .. }
         | Verb::Skill
         | Verb::Version => None,
+        Verb::DiffBuilds { .. } => Some("`diff-builds` installs builds from this machine's files"),
         Verb::Checkpoint { .. }
         | Verb::Rewind { .. }
         | Verb::Snapshot { .. }
@@ -2330,6 +2356,24 @@ async fn execute_verb(
                 matrix_args(file, axes, on, text, keep, out, vars)?,
             )
             .await
+        }
+        Verb::DiffBuilds {
+            file,
+            old,
+            new,
+            runs,
+            out,
+            vars,
+        } => {
+            let args = crate::diffbuilds::Args {
+                file,
+                old,
+                new,
+                runs,
+                out,
+                vars,
+            };
+            crate::diffbuilds::run(client, &g.device, args).await
         }
         Verb::I18n {
             file,
@@ -3896,7 +3940,7 @@ fn role_json(word: &str) -> Result<Value, Failure> {
         .ok_or_else(|| Failure::Local(format!("unknown role {word:?}; use a word from a snapshot line such as button, cell, textbox or switch")))
 }
 
-fn decode<T: serde::de::DeserializeOwned>(v: &Value) -> Result<T, Failure> {
+pub(crate) fn decode<T: serde::de::DeserializeOwned>(v: &Value) -> Result<T, Failure> {
     serde_json::from_value(v.clone())
         .map_err(|e| Failure::Local(format!("the daemon sent an unexpected reply: {e}")))
 }
@@ -4670,6 +4714,8 @@ pub(crate) struct Replay {
     pub shots: Option<crate::storeshots::Sink>,
     /// Interruptions between the steps, for `--chaos`.
     pub chaos: Option<crate::chaos::Chaos>,
+    /// Reads the screen, picture and time after each step, for `diff-builds`.
+    pub watch: Option<crate::diffbuilds::Watch>,
 }
 
 /// ` · crashed: <what>` for a replayed step after which the app stopped, so a replay of a bug report shows the bug.
@@ -4743,6 +4789,7 @@ impl Replay {
             probe: None,
             shots: None,
             chaos: None,
+            watch: None,
         })
     }
 
@@ -5202,6 +5249,14 @@ impl Replay {
                 }
                 return Err(failure);
             }
+            let replied = outcome.as_ref().ok().map(|r| {
+                (
+                    r["settle_ms"]
+                        .as_u64()
+                        .and_then(|ms| u32::try_from(ms).ok()),
+                    r["crashed"]["what"].as_str().map(str::to_string),
+                )
+            });
             let mut line = match outcome {
                 Ok(r) => {
                     let line = format!(
@@ -5249,6 +5304,9 @@ impl Replay {
             done.push(line);
             if let Some(probe) = &self.probe {
                 probe.look(client, with, i + 1).await;
+            }
+            if let (Some(watch), Some((settle_ms, crashed))) = (&self.watch, replied) {
+                watch.look(client, with, i + 1, settle_ms, crashed).await;
             }
         }
         let with = &|params| on(&self.steps[last - 1], with(params));
@@ -6334,6 +6392,15 @@ pub(crate) fn show_action(result: &Value, json: bool) -> Result<String, Failure>
             "\ncrashed: {} stopped during this action: {}",
             crash.app, crash.what
         ));
+        let device = r.observation.header.device.as_ref();
+        if !device.is_some_and(|d| d.id.starts_with("sim:")) {
+            out.push_str(&format!(
+                "\nhint: `phonedriver logs {}` prints its last log lines",
+                crash.app
+            ));
+        } else if crash.what.starts_with("exited on ") {
+            out.push_str("\nhint: `phonedriver why --text` names the function once macOS has written the report");
+        }
     }
     if r.observation.empty {
         if let Some(u) = &r.unverified {
@@ -6392,15 +6459,6 @@ async fn save_fixture_files(
 ) -> Result<(), Failure> {
     let id = obs
         .header
-        let device = r.observation.header.device.as_ref();
-        if !device.is_some_and(|d| d.id.starts_with("sim:")) {
-            out.push_str(&format!(
-                "\nhint: `phonedriver logs {}` prints its last log lines",
-                crash.app
-            ));
-        } else if crash.what.starts_with("exited on ") {
-            out.push_str("\nhint: `phonedriver why --text` names the function once macOS has written the report");
-        }
         .device
         .as_ref()
         .map(|d| d.id.clone())
@@ -7501,6 +7559,25 @@ mod tests {
     }
 
     #[test]
+    fn a_crash_on_a_simulator_is_not_told_to_read_logs_it_cannot() {
+        let mut v = action(true, "full", "@e1 button \"Apps\"");
+        v["observation"]["header"]["device"] =
+            unchanged("tapped")["observation"]["header"]["device"].clone();
+        v["observation"]["header"]["device"]["id"] = json!("sim:UDID");
+        v["crashed"] = json!({"app": "com.example", "what": "exited on SIGTRAP (from the Simulator's log; macOS's report with the function is not written yet)"});
+        let shown = show_action(&v, false).unwrap();
+        assert!(!shown.contains("phonedriver logs"), "{shown}");
+        assert!(
+            shown.ends_with("not written yet)\nhint: `phonedriver why --text` names the function once macOS has written the report"),
+            "{shown}"
+        );
+        v["crashed"] =
+            json!({"app": "com.example", "what": "EXC_BREAKPOINT (SIGTRAP) in Form.send()"});
+        let shown = show_action(&v, false).unwrap();
+        assert!(shown.ends_with("in Form.send()"), "{shown}");
+    }
+
+    #[test]
     fn a_failed_request_is_printed_under_the_summary_in_place_of_the_missed_tap_hint() {
         let mut v = action(false, "diff", "");
         v["net"] = json!(["POST /api/checkout 422 in 310 ms"]);
@@ -7558,25 +7635,6 @@ mod tests {
             "storage a.b baseline kept: 3 preference entries, 2 files, 1 tables"
         );
         let none = show_storage(
-    #[test]
-    fn a_crash_on_a_simulator_is_not_told_to_read_logs_it_cannot() {
-        let mut v = action(true, "full", "@e1 button \"Apps\"");
-        v["observation"]["header"]["device"] =
-            unchanged("tapped")["observation"]["header"]["device"].clone();
-        v["observation"]["header"]["device"]["id"] = json!("sim:UDID");
-        v["crashed"] = json!({"app": "com.example", "what": "exited on SIGTRAP (from the Simulator's log; macOS's report with the function is not written yet)"});
-        let shown = show_action(&v, false).unwrap();
-        assert!(!shown.contains("phonedriver logs"), "{shown}");
-        assert!(
-            shown.ends_with("not written yet)\nhint: `phonedriver why --text` names the function once macOS has written the report"),
-            "{shown}"
-        );
-        v["crashed"] =
-            json!({"app": "com.example", "what": "EXC_BREAKPOINT (SIGTRAP) in Form.send()"});
-        let shown = show_action(&v, false).unwrap();
-        assert!(shown.ends_with("in Form.send()"), "{shown}");
-    }
-
             &json!({"app": "a.b", "changes": [], "unread_databases": ["databases/x.db"]}),
         );
         assert_eq!(

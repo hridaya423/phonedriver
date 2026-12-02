@@ -491,6 +491,9 @@ impl Device for Stoppable {
     async fn storage(&self, app: &AppId) -> Result<phonedriver_core::storage::Snapshot> {
         self.inner.storage(app).await
     }
+    async fn memory_kb(&self, app: &AppId) -> Result<Option<u64>> {
+        self.inner.memory_kb(app).await
+    }
     async fn perf(&self, app: &AppId, reset: bool) -> Result<phonedriver_core::perf::Reading> {
         self.inner.perf(app, reset).await
     }

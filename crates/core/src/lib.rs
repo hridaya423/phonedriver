@@ -2,6 +2,7 @@
 
 pub mod alert;
 pub mod audit;
+pub mod builds;
 pub mod calendar;
 pub mod demo;
 pub mod device;

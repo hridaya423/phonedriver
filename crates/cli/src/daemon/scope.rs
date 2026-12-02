@@ -545,6 +545,11 @@ impl Device for ScopedDevice {
         self.inner.storage(app).await
     }
 
+    async fn memory_kb(&self, app: &AppId) -> Result<Option<u64>> {
+        self.in_scope(app, "this measurement")?;
+        self.inner.memory_kb(app).await
+    }
+
     async fn perf(&self, app: &AppId, reset: bool) -> Result<phonedriver_core::perf::Reading> {
         self.in_scope(app, "this measurement")?;
         self.inner.perf(app, reset).await
