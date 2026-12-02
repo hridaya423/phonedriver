@@ -7411,6 +7411,36 @@ Under load (4 busy loops on the guest, `nproc` 4, guest load 9 to 12 at the end 
 
 **Limits.** Not proven on a physical iPhone.
 
+## D667. A trace line names its device, and `heatmap` keeps each device's taps on its own screen (2026-12-02, amends D541)
+
+**Why.** One session can drive two devices. `heatmap` took the newest screenshot in the trace as the screen under every tap after it: on an iPhone 17 Pro and an iPhone SE Simulator driven in one session, the Pro's two taps were drawn over the SE's picture, one between `B9` and `B13` and one on the tab bar. Two screens that look alike at two sizes also became one panel, and one dead tap on each of three devices within two seconds, as a `matrix --on` run makes, read as a rage-tap.
+
+**Choice.** The daemon writes `device` on the trace line of each call it sent to a device, named in the call or not. `heatmap` keeps a screenshot per device, makes one panel only of pictures of one size, keeps taps without a picture per device, and counts a rage-tap only among one run's taps on one device. A trace from before has no `device` and is read as one device.
+
+**Proof.** `--test all trace::a_line_of_a_call_on_a_device_names_the_device_it_went_to` and three tests in `heatmap::tests`, red then green. On `pd-v3-demo` and an iPhone SE Simulator, the same session before and after: before, `3 taps on 1 screen`; after, two panels with `B5` and `B22` on the Pro and `B2` on the SE (both maps looked at).
+
+**Limits.** Two Simulators; an emulator beside a Simulator was not run (they are on different machines here). Two identical devices showing the same screen share a panel, as two runs on one device do.
+
+## D668. `heatmap` counts the taps of a `batch`, and not the drags a tap makes to find its text (2026-12-02, amends D541)
+
+**Observed** (iPhone 17 Pro Simulator, iOS 26.5). `batch "tap B1" "tap B2" "tap B3"` left three touches in the trace and `heatmap` answered `no tap in those traces`: it read only `act` lines, so every tap of a `batch`, a `then` or a saved launch's batch was missing. A `tap "Developer"` that scrolled Settings down to find its row was `2 taps`, the first a spot at the bottom edge where the drag began.
+
+**Choice.** The daemon marks each touch of a `batch` with the step that made it and whether that step changed anything; `heatmap` draws the touches of its `tap` steps that ran, each dead or not by its own step. A touch that lifted elsewhere than it went down is not drawn. A tap its call dragged the screen for landed where no earlier picture shows: it and the device's taps after it lie on the grey sheet until the next `screenshot` (on `pd-v3-demo` the "Developer" tap was drawn over the unscrolled top of Settings).
+
+**Proof.** `heatmap::tests::the_drags_a_tap_made_to_find_its_text_are_not_drawn`, `the_taps_of_a_batch_are_drawn_each_with_what_its_own_step_did`, `a_tap_that_scrolled_to_its_text_and_the_ones_after_it_lie_over_no_earlier_picture` and `--test all trace::heatmap_draws_the_taps_a_batch_made`, red then green, and on `pd-v3-demo` both cases above.
+
+**Limits.** A trace from before has no step on a batch's touches, so its batch taps stay undrawn. A tap made by a `set` step, by `type --into` or by a standing order is drawn only where it was before: as part of a `tap`. Batch taps have no label in the report, only the place. Any other change of screen after a `screenshot` (a tap that opens a page, a `scroll`) is not seen: a tap is drawn over the newest picture before it, so take one on each screen.
+
+## D690. A starting daemon asks an old runner `landed`, not only `hello`, before it puts XCTest's log back (2026-12-02, amends D634)
+
+**Why.** D634 took the old runner's answer to `hello` to say the dead daemon's work was over. Since D671 the runner answers `hello` while an input runs: on `pd-v3-demo` with `PHONEDRIVER_SIM_HID=0`, a daemon killed 3 s into a 9 s press and started again put the log back 5.7 s before the finger lifted.
+
+**Choice.** After the `hello`, the daemon sends `landed`, which the runner queues behind its inputs, and waits up to 30 s for any reply. With none, the log stays off and the mark stays.
+
+**Proof.** `phonedriver-ios` `runner::tests::a_runner_left_behind_is_done_only_once_it_answers_behind_its_inputs`, red then green. Live: the same press, the log put back after the lift.
+
+**Limits.** A read still running in the old runner is not waited for: since D671 reads run at once. It is done within about a second, which the kill and the new daemon's start take up in part. A daemon started while the old runner holds a long input answers its first call only once that input ends.
+
 ## D605. An iOS Simulator crash's signal is read from the Simulator's log in the reply (2026-12-02)
 
 **Observed.** macOS wrote a Simulator app's crash report 12 to 26 s after the crash, and none once it held its limit for the app. SpringBoard's log held `Process exited: ... domain:signal(2) code:SIGTRAP(5)` on the first query, 1.0 to 1.7 s after the signal, for SIGTRAP, SIGSEGV, SIGABRT and SIGKILL (iOS 26.5 Simulator). `simctl terminate` and a relaunch over a running app log `domain:frontboard(10) code:force-quit`, and a backgrounded app that lives logs no exit.
@@ -7618,6 +7648,156 @@ No reply should say `the tap before this was not delivered`, and `press backspac
 5. Blocks in the order before, after, before, after: 30 taps of each kind per build.
 6. After each block the new `tap` events of `device-log` are the 30 ids in the order sent. Report p50 and p95 for each build and kind. The log's times are the phone's clock: do not subtract them from the computer's.
 7. Order, on the after build: 50 `tap --no-settle` on `taps.b1` to `taps.b10`, the n-th (from 0) on B(7n mod 10 + 1): the log holds the 50 ids in order. Then 8 rounds on the `text` tab, round r: `tap` the plain field with `--no-settle`, `type "<r><r>7" --no-settle`, `press backspace --no-settle`, `swipe down` settled (a tap while the keyboard is still leaving focuses nothing, with or without the early reply). On the Simulator the log's touches alternate tap and swipe and the field ends holding `0011223344556677` (`e2e_ios::taps_keys_and_swipes_through_the_runner_land_in_order`).
+
+## D700. `diff-builds` writes the pull request's pictures and Markdown itself (2026-12-02)
+
+**Question.** A comment on a pull request needs pictures and text; a second comparison would drift from `diff-builds`.
+
+**Choice.** Every `diff-builds` run writes `summary.md` beside `report.html`, and `step-<n>.png` for each step with a difference: the old screen left, the new right, from the run the report shows (D661), the status bar painted out, the regions that differ boxed on both, shrunk by a whole factor to at most 640 pixels a side. The lines under a picture are the report's own difference and note lines, so a slower step and a new accessibility finding stand under the screens they belong to. No flag: the files cost a few hundred kilobytes in a folder the run already makes.
+
+**Limits.** A step with only a note has no picture. A step whose slowdown or text difference shows no pixel difference is still shown as a pair, with no box.
+
+## D701. The comment's pictures live on a branch of the same repository, one for each pull request (2026-12-02)
+
+**Question.** A GitHub comment cannot hold a local file. A workflow artifact is a download, not a picture in the comment, and any image host would send screens to a third party (D9).
+
+**Choice.** Each push makes one commit with no parent holding that push's pictures, moves `phonedriver-pr-visuals/pr-<number>-<artifact>` to it, and the comment links each file as `blob/<commit>/<path>?raw=true`. One branch per pull request and job, so two runs never race for one ref and old pictures do not pile up in history. It needs `contents: write`; the comment needs `pull-requests: write`. Everything goes through the repository's own REST API with `github.token`.
+
+**Limits.** The pictures are readable by whoever reads the repository. `contents: write` cannot be narrowed to a branch name. The pictures of an earlier push are no longer on any branch once the next push moved it. On a pull request in a private repository (2026-12-02) GitHub put the links into the comment unchanged, a signed-in browser drew both pictures, and a request with no login got 404. A public repository has not been tried.
+
+## D702. One comment, found by a marker, and only a bot's (2026-12-02)
+
+**Choice.** The comment starts with `<!-- phonedriver:pr-visuals:<artifact> -->`. A push that finds a comment starting with it, written by a bot, edits that comment; otherwise it posts one. A person's comment that quotes the marker is left alone. The artifact name keys it, so an Android and an iOS job keep a comment each.
+
+**Limits.** Another bot's comment that starts with the same marker would be edited.
+
+## D703. Where nothing can be written, the lines go to the job summary and the job passes (2026-12-02)
+
+**Choice.** A pull request from a fork (its token is read-only), and an event that is no pull request, post and push nothing: the lines go to the job summary and the pictures to the artifact. A refused write (missing permissions) warns and names them. A difference never fails the step, and a steps file `diff-builds` cannot compare is said in the comment and warned of. A missing `app` or `base-app` fails the step: that is a mistake in the workflow, and silence would read as no difference.
+
+**Limits.** The comparison is not a check that can block a merge; use `diff-builds` in a step of your own for that.
+
+## D704. The app's words reach the comment only inside code blocks, and secrets are masked twice (2026-12-02)
+
+**Choice.** Screen text, step descriptions and error output are written inside a fence longer than any run of backticks in them, so an app (or a pull request that changes one) cannot mention people, link or load a picture through the comment. `diff-builds` masks them as D613; the Action's step also replaces the value of every `PHONEDRIVER_SECRET…` in its environment.
+
+The script rewrites a picture link only on a line that is wholly one `diff-builds` writes, outside every code block; a picture such a line names that is not there is said in its place. Each segment of a link's path is percent-encoded, and each steps file has a folder no other takes, on a case-insensitive disk either, without the characters `actions/upload-artifact` refuses.
+
+**Evidence.** A review reproduced three faults of the first version, each now a test in `action/test_pr_visuals.py` that failed before: `log in.steps` showed as text and `checkout#2.steps` asked for another path; `a/pay.steps`, `b/pay.steps` and `pay-1.steps` made two folders, one report over another; app text `see [help](step-9.png)` raised `FileNotFoundError` after a picture was uploaded, so no comment was posted.
+
+**Limits.** The pictures are the screens, as in `bug` and `diff-builds`.
+
+## D705. A closed pull request's picture branches are deleted (2026-12-02)
+
+**Choice.** On `pull_request: closed` with `pr-visuals`, the Action starts no device and installs nothing: it lists the refs that start with `heads/phonedriver-pr-visuals/pr-<number>-` and deletes them. The documented workflow runs that as a job of its own with `contents: write` only. The comment then shows no pictures once GitHub drops the commits.
+
+**Limits.** A workflow that does not run on `closed` keeps the branches until someone deletes them.
+
+
+## D706. A screenshot names the Simulator's status bar from what the Simulator said of its bars (2026-12-02, amends D283)
+
+**What happened.** The first pictures of the Action on an iOS Simulator kept the clock and the battery. A screenshot's `status_bar` came from the last screen read alone, and a Simulator read without XCTest names no bar there (D283 learns it beside the read, for `system_bars`). On an iPhone 17 Pro-class Simulator (iOS 26.5) `screenshot --json` had no `status_bar` after a launch, a snapshot, an `open` and a tap, so `diff-builds` and `replay --screens` took the whole picture there.
+
+**Choice.** Where the last read named no bar, the screenshot takes the top of `system_bars`, as `assert pixels` does. It does not wait for the bar to be learned: a screenshot before any read still names none.
+
+**Limits.** An app that hides the status bar on a Simulator has whatever it draws in those rows left out too, as in `assert pixels`. A Simulator held sideways and an iPhone name none.
+
+**Evidence.** `assert::a_screenshot_names_the_status_bar_a_device_knows_beside_its_tree` failed (`left: Null, right: 96`) and passes. On the same Simulator the same probe then answered `status_bar 43` of 874 rows each time.
+
+## D645. `ghost` is a teaching that also watches (2026-12-02)
+
+**Question.** A person drives a phone by hand and meets bugs that say nothing: a request sent twice, a stutter, an error the screen never shows. What is the command, and what watches?
+
+**Choice.** `phonedriver ghost [--out ghost.md] [--steps s.steps] [--app id]`, and `ghost --stop`. It is the `teach` call (D229) with `ghost: true`: the same reading of touches, the same steps, the same refusal of other sessions while it lasts, and beside it a watcher (`daemon/actor/ghost.rs`). It sends nothing to the phone: it reads the element list, the request log (D214), the frame counters (D445, whose read resets them), the crash log and the frames the settle already gets. Enter, Ctrl-C and `--stop` all end it and write the files; `teach`'s Ctrl-C throws the flow away, and a watch that found something must not be lost to the key a person stops things with. The live page needs no switch: its takeover's touches already reach a teaching (D231). No MCP tool or argument is added; an agent with a shell reads the findings file.
+
+**Why not `live --ghost`.** A person who drives the phone with their hands has no page open, and one who does gets the same watcher by taking over while `ghost` runs.
+
+**Limits.** The saved steps replay under the approval guard like any others: a step a person took that spends money or deletes is held on replay (D27). Seen live: a testbed button labelled `Place order` stopped the replay at its step, and the button is `Sync notes` now.
+
+## D646. A finding belongs to the window of one step (2026-12-02)
+
+**Choice.** A step's window opens when its touch becomes a step and closes at the next touch off the keyboard, or when the screen has been still 1.2 s, at least 1.5 s have passed since the finger lifted, and a second look 1 s later finds no new change and no further frame late on the app's UI thread; a request not yet answered holds it open, 10 s at most. The late-frame half was added after the testbed's jank run was split: with the person alone its 25 frames took 3.5 to 3.8 s, watched 6.9 to 7.4 s, the video went quiet inside it, and one watched run in three was not flagged. Requests belong to the window they began in. Frames are those drawn between two closes, so an animation still running when the person touches again is counted for the next step. Typing on the keyboard opens no window.
+
+**Limits.** Being connected slows an emulator that encodes video in software. On `emulator-5570` the planted 25-frame run took 3.5 to 4.2 s with no phonedriver, 7.1 to 8.7 s with an idle daemon streaming, 6.1 to 8.1 s under `teach` and 6.0 to 7.4 s under `ghost` (guest load 3.9 to 7.4): the cost is the video stream, and the watcher adds nothing these counts can see. A flagged stutter on such an emulator is longer than the app alone would show. Input latency, as the testbed's pad measures from touch to committed frame, in 4 blocks of 30 touches each on `Pixel_API_37_c` taken in turn: median 26 ms (p90 36) with no phonedriver, 25 ms (p90 34) connected and idle, 26.5 ms (p90 38) under `ghost`; the blocks' own medians ran from 19.5 to 33.5 ms.
+
+## D647. One request sent twice for one touch, and an error the screen never showed (2026-12-02)
+
+**Choice.** Two or more `POST`, `PUT`, `PATCH` or `DELETE` requests with the same whole URL, begun within 2 s of each other in one window, are a `duplicate request`. Reads are left alone, and so is a page that polls further apart. A request answered 400 or more, or with no answer, is `error not shown` when the screen at the window's close shows no text it did not show at the touch.
+
+**Limits.** Bodies are not seen, so two different writes to one address within 2 s read as one sent twice. Any new text counts as the screen answering, so a screen with a running timer hides an unshown error. An answer that comes after the person has touched again is not judged. Requests are seen only where D214 sees them, and a request the first step sends before the page's debugging socket is attached is missed.
+
+## D648. Jank is 16 frames late on the UI thread and a quarter of the step's window (2026-12-02)
+
+**Choice.** A window is `jank` when at least 16 of its frames, and 25% of them, were late on the app's UI thread, on an emulator. D447's action rule (8 frames and 75%) was tried first and does not carry over to a window that runs for seconds. On `Pixel_API_37_c` the planted stall of 25 frames read 21 to 29 late of 51 to 62 frames in its step's window, since the button's ripple and the repaint draw smooth frames beside it, and 5 watched sessions of 5 missed it under the 75% share. Counted there between the same touches with phonedriver connected and nothing watching, the 44 windows without the stall read at most 12 late (of 21 to 46 frames) and the 4 with it at least 21. With the share rule kept as a second way in, one of 10 planted sessions run beside a whole test run also flagged its smooth tap, 12 late of 16 frames. Memory growth is not flagged: a person's session opens screens, and a first web view grows more than 20 MB with nothing wrong. A phone's frames are not judged, as in D447, and the findings say so. A window whose app was not the one counted at the previous close is not judged.
+
+The same emulator freshly restarted read far fewer: three runs of the 25-frame stall with nothing watching gave 11, 16 and 11 late of 70, 64 and 69 frames (its histogram holds 12 to 19 frames over 60 ms), and 3 of 4 watched runs missed it. No count of late frames separates a stall that short from the 12 late seen without one, so the rule stays and the testbed's stall is 60 frames of 50 ms.
+
+**Limits.** A hitch of fewer than 16 late frames is not flagged, and neither is one long frozen frame. A stall of about 1.6 s (25 frames of 50 ms) is flagged on some boots of an emulator and missed on others.
+
+## D649. A crash and an unanswered app (2026-12-02)
+
+**Choice.** At each close the crash log of the app that was in front at the touch is read back to the touch (D58); the same line twice running is one crash. "isn't responding" on any screen read in the window is `not responding`.
+
+## D650. A dead tap needs a screen at rest with nothing left changed; a rage tap is the heatmap's (2026-12-02)
+
+**Choice.** A tap is silent when the element list did not change, no request began and nothing crashed. Three silent taps within 40 pt, three of them within 2 s, are one `rage tap` over those steps (D540's rule). A silent tap alone is a `dead tap` only when its window closed because the screen went still and the frames show no pixel left changed below the status bar since the screen last rested: a press that is drawn and goes away leaves none, and a box that moved does.
+
+**Limits.** The pictures compared are brightness only: a change of hue at the same brightness reads as nothing changed. Where something on the screen moves by itself the frames cannot say, and no dead tap is named. A scroll or swipe that changes nothing is not flagged.
+
+## D651. What a person types into a password field cannot be masked, so addresses go (2026-12-02)
+
+**Question.** A password a person types on the phone is never read (the field shows dots), so D70's mask cannot know it, and a page may put it in a path, or an app in an exception's message.
+
+**Choice.** Once any password, code or card-code field has been on screen in a watch, findings write a request as its method and status only, and a crash as its exception class. The findings file says so under `Not watched`. A field seen empty counts too: a one-time code can send the page on before the field is read again.
+
+**Limits.** A secret typed before the watch began, into a field no longer on screen during it, is not covered. The names of controls and the screen's own text are written as `teach` writes them.
+
+## D652. The findings file (2026-12-02)
+
+**Choice.** Markdown: a count, one line per finding (`step 4 tap "Recalculate": jank: 25 of 27 frames late on the UI thread, worst 150 ms`), what was watched, and a `Not watched:` line for each signal the device or the session lacked. Step numbers are the lines of the `--steps` file, `--app`'s launch included. The reply repeats the findings, so nobody has to open the file to know. It is written owner-only, as steps are (D105). It is written before the steps are saved: when `emulator-5558` dropped off as a watch ended, the read for the steps' last landmark failed and took the findings with it. Now both files are written, the steps without that line, and the reply says so. Red first: `--test all ghost::` with a device gone at the end answered `error: no device is connected`.
+
+## D653. `ghost` is Android's: a Simulator is refused (2026-12-02)
+
+**Question.** Can an iOS Simulator be watched the same way?
+
+**Found, from the code.** The iOS device reads no touches of its own (`Device::touches` is not implemented there) and no frame counters (`Device::perf` is not either). It does have a request log after `launch --net`, pixel changes, and crash reports, which macOS writes up to 40 s late (D603).
+
+**Choice.** `ghost` on a device with no touches of its own is refused with what it needs. A teaching driven from the live page's takeover (D231) could carry the watcher, but it would judge no jank and would close most windows before a crash report exists, so it was not built.
+
+**Not proven.** No Simulator was run for this: the refusal is tested against a fake with no touches.
+
+## D654. A touch carries the moment it arrived (2026-12-02)
+
+**Observed** on a starved emulator (a whole test run on the same host): the planted stall took 8.2 to 8.4 s, the next tap came while the app was frozen, and the daemon, waiting on that app for the screen, read the touch only afterwards. In 2 sessions the refused request of that next tap was named under the stalled step.
+
+**Choice.** `Device::touches` gives each touch with the moment it arrived on this computer. A step's window ends, and the next begins, at that moment, and a window about to close for stillness first reads any touch already waiting.
+
+**Proof.** `--test all ghost::a_request_after_a_touch_the_daemon_read_late_belongs_to_that_touchs_step`: with tree reads of 3 s the request was named at step 1 (red), at step 2 after.
+
+**Limits.** The live page's takeover touches are timed when the daemon reads them. The elements a late-read touch is matched against are the last screen read before it, as in `teach`.
+
+## D707. Under `pr-visuals`, a run the pull request's build stops is said in the comment and does not fail the job (2026-12-02, amends D703)
+
+**Question.** The Action replays `app` before it compares, and a stopped run failed the job. The docs said a difference never fails it. A new build that stops the flow is the difference a reviewer most needs to see, and it came as a red check beside a comment.
+
+**Choice.** With `pr-visuals: true` on a pull request, the replay lists each stopped steps file in `stopped.tsv`, marks it with a warning instead of an error, and the job's last step does not fail for it. The comment opens with those lines, in a code block, so one that `diff-builds` does not repeat (it stopped once and not in the three runs, or the comparison failed) is still said. The `failed` output counts them. On a push, and without `pr-visuals`, a stopped run fails the job as before.
+
+**Rejected.** Failing as before and correcting the sentence: the comment would then be one of two answers to the same change. Skipping the replay under `pr-visuals`: its screen, log and video of a stop are what the artifact keeps.
+
+**Limits.** A stop with another cause (a device that dropped) passes too, with its words in the comment. A fork's pull request passes and says it in the job summary alone. A merge is blocked only by a replay in a step without `pr-visuals`.
+
+**Evidence.** `action/test_pr_visuals.py`: the replay step's own script out of `action.yml`, run with a stand-in `phonedriver`, writes the list and warns or errors by `COMMENTED`; the script puts the list at the top of the comment, masked; the failing step's condition names the exception. No runner has evaluated that condition.
+
+## D708. A run's outputs have a name no other run takes and an artifact accepts (2026-12-02)
+
+**Question.** The replay step named each run's outputs after its steps file. `a/pay.steps` and `b/pay.steps` wrote one reply, screen and video over the other; `why?.steps` wrote files `actions/upload-artifact` documents it refuses; and a path with a space, written out under `runs`, was split in two.
+
+**Choice.** `action/run_names.py` names the runs for the replay step and for `pr-visuals`: the file's name without the refused characters, numbered where two share it on a case-insensitive disk too, and a `.logs` or `.adb` ending rewritten, so no run's reply is another's log. The name depends on which files there are, not on their order. A file whose name no other has keeps the name it had, so kept screens folders are found where they were; where the name changed only by the refused characters, the old folder is still looked for. The same script expands `runs` for both: a line is one path or glob, spaces and all, and the replay step no longer globs in the shell. A macOS runner's `/bin/bash` (3.2) has no `**`, so there the replay ran fewer files than `pr-visuals` compared, and two files with one name could be numbered differently.
+
+**Limits.** A file listed or matched twice ran twice before and now runs once. A line's matches run by their paths character by character, not by the shell's locale. A glob no longer lists a folder. Two files that shared a name shared one kept screens folder before; now each has its own (`pay-1`, `pay-2`) and the old folder is not read. Adding a second `pay.steps` renames the first one's folder. The Action's replay needs `python3` on the runner.
+
+**Evidence.** `action/test_pr_visuals.py` runs the replay step's own script out of `action.yml` with a stand-in `phonedriver`: with `a/pay`, `b/Pay`, `pay-1`, `why? stops`, `x stops` and `x stops.logs` every run keeps its own files, none with a refused character, and `pr-visuals` gives the same runs the same names; kept screens are taken from the folders the rule names. Both tests failed on the old script. `**`, a line given twice, a literal path with a `?` beside one it would match, and a path with no file, under `/bin/bash` 3.2: the replay listed fewer files under `**` before, and both sides list and name the same runs now. No runner has uploaded such an artifact.
+
 
 ## D604. A phone is judged by the frames its app's own thread ran late in (2026-12-02)
 

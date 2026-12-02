@@ -527,7 +527,8 @@ pub struct ScreenshotResult {
     /// How many elements were boxed, when the screenshot asked for marks.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub marks: Option<u32>,
-    /// How many rows at the top of the picture the system's status bar covers, when the last screen read showed one.
+    /// How many rows at the top of the picture the system's status bar covers, when the last screen read showed one or
+    /// the device names one beside its reads, as an iOS Simulator does.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status_bar: Option<u32>,
     /// The screen point of the picture's top left pixel, when the picture is the part `within` asked for. A pixel
@@ -692,6 +693,12 @@ pub struct TeachParams {
     /// The touches come from the live page's takeover, so a device that cannot give its own may be taught.
     #[serde(default)]
     pub page: bool,
+    /// Watch for silent bugs beside the teaching, and answer with them too (decision D645).
+    #[serde(default)]
+    pub ghost: bool,
+    /// The steps already in the file before the ones taught, so that step numbers are the file's lines.
+    #[serde(default)]
+    pub from: usize,
 }
 
 /// An app's recent log lines (`docs/protocol.md`, `logs`). `app` defaults to the one in front.

@@ -873,6 +873,7 @@ async fn every_command_either_reaches_a_hosts_device_or_says_to_run_it_on_the_ho
         ("bisect", &["r.steps", "old.apk", "new.apk"]),
         ("dev", &["absent.apk", "--once"]),
         ("teach", &["--stop"]),
+        ("ghost", &["--stop"]),
         ("record", &["stop"]),
         ("demo", &[]),
         ("env", &[]),
