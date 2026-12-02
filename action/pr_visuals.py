@@ -2,8 +2,8 @@
 """The action's `pr-visuals` step: `phonedriver diff-builds` on a pull request's base and head builds, and one comment
 on the pull request that is updated on every push. Nothing is sent anywhere but the repository's own GitHub API.
 
-Read from the environment: RUNS, BASE_APP, APP, VARS, KEY, OUT and the variables GitHub Actions sets. Decisions
-D700 to D705.
+Read from the environment: RUNS, BASE_APP, APP, VARS, KEY, OUT, STOPPED and the variables GitHub Actions sets.
+Decisions D700 to D707.
 """
 
 import base64
@@ -14,11 +14,13 @@ import re
 import subprocess
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
 
 BRANCHES = "phonedriver-pr-visuals"
 # GitHub refuses a longer comment.
 COMMENT_LIMIT = 65536
+PICTURE = re.compile(r"(!\[step (\d+): old build left, new build right\])\((step-\2\.png)\)")
 NEEDS = "give the job `permissions:` with `contents: write` and `pull-requests: write`"
 
 
@@ -80,6 +82,48 @@ def flows(env):
     return list(dict.fromkeys(found))
 
 
+def pictures_in(text, put):
+    """`text` with every picture line `diff-builds` wrote replaced by `put(match)`. Its code blocks, which hold the
+    app's words, are left as they are."""
+    lines, fence = [], None
+    for line in text.split("\n"):
+        if fence:
+            fence = None if line == fence else fence
+        elif opened := re.fullmatch(r"(`{3,})text", line):
+            fence = opened[1]
+        elif picture := PICTURE.fullmatch(line):
+            line = put(picture)
+        lines.append(line)
+    return "\n".join(lines)
+
+
+def folders(found):
+    """A folder name for each steps file that no other file takes, on a case-insensitive disk either, without the
+    characters `actions/upload-artifact` refuses."""
+    names = [re.sub(r'["*:<>?|\r\n]', "-", os.path.splitext(os.path.basename(f))[0]) for f in found]
+    folded = [name.casefold() for name in names]
+    taken = {name for name in folded if folded.count(name) == 1}
+    unique = []
+    for name in names:
+        if folded.count(name.casefold()) > 1:
+            n = 1
+            while f"{name}-{n}".casefold() in taken:
+                n += 1
+            name = f"{name}-{n}"
+            taken.add(name.casefold())
+        unique.append(name)
+    return unique
+
+
+def stops(env):
+    """The steps files the replay of the head build stopped in, as the action's replay step listed them in STOPPED."""
+    path = env.get("STOPPED", "")
+    if not path or not os.path.isfile(path):
+        return []
+    with open(path, encoding="utf-8", errors="replace") as f:
+        return [masked(env, line.rstrip("\n").replace("\t", ": ", 1))[:500] for line in f if line.strip()]
+
+
 def compare(env, flow, folder):
     """Runs `diff-builds` for one steps file and answers what the comment says of it, with its pictures."""
     args = ["phonedriver", "diff-builds", flow, "--old", env["BASE_APP"], "--new", env["APP"], "--out", folder]
@@ -98,7 +142,16 @@ def compare(env, flow, folder):
         return "The two builds could not be compared:\n\n" + block(why), []
     with open(summary, encoding="utf-8") as f:
         text = masked(env, f.read())
-    return text, re.findall(r"\]\((step-\d+\.png)\)", text)
+    images = []
+
+    def kept(picture):
+        if os.path.isfile(os.path.join(folder, picture[3])):
+            images.append(picture[3])
+            return picture[0]
+        print(f"::warning::pr-visuals found no {picture[3]} for {flow}")
+        return f"(the picture of step {picture[2]} is missing)"
+
+    return pictures_in(text, kept), images
 
 
 def push_pictures(env, repo, number, key, pictures):
@@ -186,10 +239,7 @@ def main(env):
     key = re.sub(r"[^A-Za-z0-9_-]+", "-", env["KEY"]).strip("-") or "replay"
     marker = f"<!-- phonedriver:pr-visuals:{key} -->"
     sections, pictures = [], {}
-    names = [os.path.splitext(os.path.basename(f))[0] for f in found]
-    for i, (flow, name) in enumerate(zip(found, names)):
-        if names.count(name) > 1:
-            name = f"{name}-{i + 1}"
+    for flow, name in zip(found, folders(found)):
         folder = os.path.join(env["OUT"], name)
         text, images = compare(env, flow, folder)
         shown = flow.replace("`", "'")
@@ -200,13 +250,12 @@ def main(env):
         f"{marker}\n### phonedriver: what this pull request changes on screen\n\n"
         "In each picture the base build is on the left, this pull request's on the right."
     )
+    if stopped := stops(env):
+        head += "\n\n**The replay of this pull request's build stopped:**\n\n" + block("\n".join(stopped))
     run = f"{env['GITHUB_SERVER_URL']}/{repo}/actions/runs/{env['GITHUB_RUN_ID']}"
     sha = (pull or {}).get("head", {}).get("sha", "")[:7]
     foot = f"\n\n<sub>{'commit ' + sha + ' · ' if sha else ''}[pictures and reports]({run}) · updated on each push</sub>"
-    local = [
-        re.sub(r"!\[[^\]]*\]\((step-\d+\.png)\)", lambda m: f"(picture: visuals/{name}/{m[1]} in the artifact)", text)
-        for name, text in sections
-    ]
+    local = [pictures_in(text, lambda m: f"(picture: visuals/{name}/{m[3]} in the artifact)") for name, text in sections]
     if env.get("GITHUB_STEP_SUMMARY"):
         with open(env["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as f:
             f.write(joined(head, local, foot) + "\n")
@@ -219,12 +268,9 @@ def main(env):
     number = pull["number"]
     try:
         commit = push_pictures(env, repo, number, key, pictures) if pictures else None
+        files = f"{env['GITHUB_SERVER_URL']}/{repo}/blob/{commit}"
         linked = [
-            re.sub(
-                r"\]\((step-\d+\.png)\)",
-                lambda m: f"]({env['GITHUB_SERVER_URL']}/{repo}/blob/{commit}/{name}/{m[1]}?raw=true)",
-                text,
-            )
+            pictures_in(text, lambda m: f"{m[1]}({files}/{urllib.parse.quote(name, safe='')}/{m[3]}?raw=true)")
             for name, text in sections
         ]
         done = comment(env, repo, number, marker, joined(head, linked, foot))

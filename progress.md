@@ -8069,3 +8069,8 @@ On emulator-5570 `android.hardware.bluetooth-service.default` held 90 % of a CPU
 - **Closed** (run 46960865698, success, 7 s of job): `deleted refs/heads/phonedriver-pr-visuals/pr-1-phonedriver-visuals`; no `phonedriver-pr-visuals` ref left.
 - **The repository was not deleted.** `gh repo delete` answered 403: the token has no `delete_repo` scope. It stays private for the owner to delete.
 - **Seen.** GitHub apps installed on the account took up the new private repository by themselves (check suites from six, a review status from Devin).
+
+## 2026-12-02: `prvisuals`, four faults a review reproduced
+
+- **Fixed.** Picture links are percent-encoded; each steps file has a folder of its own; only `diff-builds`' own picture lines outside code blocks are rewritten, and a missing picture is said instead of raising (D704). A run the pull request's build stops opens the comment and does not fail the job (D707).
+- **Red, then green.** `python3 -m unittest discover -s action`: 7 new tests, 18 in all. With the new tests against the old `pr_visuals.py` and `action.yml`, 5 fail and 2 raise `FileNotFoundError`; after the fix 18 of 18 pass. `action.yml` parses. No Rust changed, so no whole run. Not run on a runner or an emulator again.

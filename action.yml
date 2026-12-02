@@ -39,7 +39,7 @@ inputs:
     description: The name of the artifact that keeps each run's reply, screen and video.
     default: phonedriver-${{ github.job }}
   pr-visuals:
-    description: "`true` compares `base-app` with `app` on each steps file (`phonedriver diff-builds`) and keeps one comment on the pull request with the screens that differ, side by side. Needs `permissions:` `contents: write` (the pictures go to a branch `phonedriver-pr-visuals/pr-<number>-<artifact>` of this repository) and `pull-requests: write`. On `pull_request: closed` it only deletes that pull request's picture branches."
+    description: "`true` compares `base-app` with `app` on each steps file (`phonedriver diff-builds`) and keeps one comment on the pull request with the screens that differ, side by side. Needs `permissions:` `contents: write` (the pictures go to a branch `phonedriver-pr-visuals/pr-<number>-<artifact>` of this repository) and `pull-requests: write`. A run that stops on `app` before the comparison is then said in the comment and does not fail the job. On `pull_request: closed` it only deletes that pull request's picture branches."
     default: "false"
   base-app:
     description: With `pr-visuals`, the build of the pull request's base, an `.apk` or a Simulator `.app`. `app` is the head's.
@@ -137,12 +137,16 @@ runs:
         RECORD: ${{ inputs.record }}
         SCREENS: ${{ inputs.screens }}
         VARS: ${{ inputs.vars }}
+        COMMENTED: ${{ inputs.pr-visuals == 'true' && github.event_name == 'pull_request' }}
       run: |
         set +e -uo pipefail
         shopt -s nullglob
         shopt -s globstar 2> /dev/null
         out="$RUNNER_TEMP/phonedriver-runs"
         mkdir -p "$out"
+        rm -f "$out/stopped.tsv"
+        level=error
+        [ "$COMMENTED" = true ] && level=warning
         if [ -n "$SCREENS" ] && [ "$RUNNER_OS" = Linux ] && ! command -v tesseract > /dev/null; then
           sudo apt-get update -qq && sudo apt-get install -y -qq tesseract-ocr > /dev/null
         fi
@@ -188,7 +192,8 @@ runs:
             if [ "$RUNNER_OS" = Linux ] && command -v adb > /dev/null; then
               { adb devices -l; tail -n 200 "${TMPDIR:-/tmp}/adb.$(id -u).log"; } > "$out/$name.adb.txt" 2>&1
             fi
-            echo "::error file=$f::$result"
+            printf '%s\t%s\n' "$f" "$result" >> "$out/stopped.tsv"
+            echo "::$level file=$f::$result"
           fi
           [ "$RECORD" = true ] && phonedriver record stop > /dev/null
           echo "| \`$f\` | ${result//|/\\|} |" >> "$GITHUB_STEP_SUMMARY"
@@ -205,6 +210,7 @@ runs:
         BASE_APP: ${{ inputs.base-app }}
         APP: ${{ inputs.app }}
         VARS: ${{ inputs.vars }}
+        STOPPED: ${{ steps.replay.outputs.dir }}/stopped.tsv
         KEY: ${{ inputs.artifact }}
         OUT: ${{ runner.temp }}/phonedriver-runs/visuals
         GITHUB_TOKEN: ${{ github.token }}
@@ -219,7 +225,7 @@ runs:
         path: ${{ steps.replay.outputs.dir }}
 
     - name: Fail when a run stopped
-      if: steps.replay.outputs.failed != '' && steps.replay.outputs.failed != '0'
+      if: steps.replay.outputs.failed != '' && steps.replay.outputs.failed != '0' && !(inputs.pr-visuals == 'true' && github.event_name == 'pull_request')
       shell: bash
       run: |
         echo "${{ steps.replay.outputs.failed }} of the runs stopped at a step; their reply, screen and logs are in the artifact"

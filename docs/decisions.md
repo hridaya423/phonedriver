@@ -7679,6 +7679,10 @@ No reply should say `the tap before this was not delivered`, and `press backspac
 
 **Choice.** Screen text, step descriptions and error output are written inside a fence longer than any run of backticks in them, so an app (or a pull request that changes one) cannot mention people, link or load a picture through the comment. `diff-builds` masks them as D613; the Action's step also replaces the value of every `PHONEDRIVER_SECRET…` in its environment.
 
+The script rewrites a picture link only on a line that is wholly one `diff-builds` writes, outside every code block; a picture such a line names that is not there is said in its place. Each segment of a link's path is percent-encoded, and each steps file has a folder no other takes, on a case-insensitive disk either, without the characters `actions/upload-artifact` refuses.
+
+**Evidence.** A review reproduced three faults of the first version, each now a test in `action/test_pr_visuals.py` that failed before: `log in.steps` showed as text and `checkout#2.steps` asked for another path; `a/pay.steps`, `b/pay.steps` and `pay-1.steps` made two folders, one report over another; app text `see [help](step-9.png)` raised `FileNotFoundError` after a picture was uploaded, so no comment was posted.
+
 **Limits.** The pictures are the screens, as in `bug` and `diff-builds`.
 
 ## D705. A closed pull request's picture branches are deleted (2026-12-02)
@@ -7697,3 +7701,15 @@ No reply should say `the tap before this was not delivered`, and `press backspac
 **Limits.** An app that hides the status bar on a Simulator has whatever it draws in those rows left out too, as in `assert pixels`. A Simulator held sideways and an iPhone name none.
 
 **Evidence.** `assert::a_screenshot_names_the_status_bar_a_device_knows_beside_its_tree` failed (`left: Null, right: 96`) and passes. On the same Simulator the same probe then answered `status_bar 43` of 874 rows each time.
+
+## D707. Under `pr-visuals`, a run the pull request's build stops is said in the comment and does not fail the job (2026-12-02, amends D703)
+
+**Question.** The Action replays `app` before it compares, and a stopped run failed the job. The docs said a difference never fails it. A new build that stops the flow is the difference a reviewer most needs to see, and it came as a red check beside a comment.
+
+**Choice.** With `pr-visuals: true` on a pull request, the replay lists each stopped steps file in `stopped.tsv`, marks it with a warning instead of an error, and the job's last step does not fail for it. The comment opens with those lines, in a code block, so one that `diff-builds` does not repeat (it stopped once and not in the three runs, or the comparison failed) is still said. The `failed` output counts them. On a push, and without `pr-visuals`, a stopped run fails the job as before.
+
+**Rejected.** Failing as before and correcting the sentence: the comment would then be one of two answers to the same change. Skipping the replay under `pr-visuals`: its screen, log and video of a stop are what the artifact keeps.
+
+**Limits.** A stop with another cause (a device that dropped) passes too, with its words in the comment. A fork's pull request passes and says it in the job summary alone. A merge is blocked only by a replay in a step without `pr-visuals`.
+
+**Evidence.** `action/test_pr_visuals.py`: the replay step's own script out of `action.yml`, run with a stand-in `phonedriver`, writes the list and warns or errors by `COMMENTED`; the script puts the list at the top of the comment, masked; the failing step's condition names the exception. No runner has evaluated that condition.

@@ -8,15 +8,37 @@ import json
 import os
 import re
 import stat
+import subprocess
 import sys
 import tempfile
 import threading
 import unittest
+import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pr_visuals
 
 PNG = b"\x89PNG\r\n\x1a\n not really"
+ACTION = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "action.yml")
+
+REPLAY = """#!%s
+import sys
+if sys.argv[1] == "replay":
+    if "stops" in sys.argv[2]:
+        print('error: step 2 of 3 failed: no element matches "Pay"')
+        sys.exit(1)
+    print("replayed 3 steps")
+"""
+
+
+def step(name):
+    """One step of action.yml: its `if:` line and its script."""
+    with open(ACTION, encoding="utf-8") as f:
+        text = f.read()
+    here = text.split(f"    - name: {name}\n", 1)[1].split("\n    - name: ", 1)[0]
+    condition = re.search(r"^      if: (.*)$", here, re.M)
+    script = here.split("      run: |\n", 1)[1] if "      run: |\n" in here else ""
+    return condition and condition[1], "\n".join(line[8:] for line in script.split("\n"))
 
 FAKE = """#!%s
 import os, sys
@@ -28,9 +50,10 @@ if os.environ.get("FAKE_BROKEN"):
     print("error: step 1 of 3 failed: ```@octocat <img src=x>")
     sys.exit(2)
 os.makedirs(out, exist_ok=True)
-open(os.path.join(out, "step-2.png"), "wb").write(%r)
+open(os.path.join(out, "step-2.png"), "wb").write(%r + flow.encode())
 open(os.path.join(out, "summary.md"), "w").write(
-    "1 difference\\n\\n#### Step 2\\n\\n![step 2: old build left, new build right](step-2.png)\\n\\n```text\\n" + said + "\\n```\\n")
+    "1 difference\\n\\n#### Step 2\\n\\n![step 2: old build left, new build right](step-2.png)\\n\\n```text\\n" + said + "\\n```\\n"
+    + ("\\n#### Step 7\\n\\n![step 7: old build left, new build right](step-7.png)\\n" if os.environ.get("FAKE_MISSING") else ""))
 sys.exit(1)
 """
 
@@ -200,7 +223,7 @@ class PrVisuals(unittest.TestCase):
         self.assertEqual(self.hub.commits[commit]["parents"], [])
         tree = self.hub.trees[self.hub.commits[commit]["tree"]]
         self.assertEqual(list(tree), ["pay/step-2.png"])
-        self.assertEqual(self.hub.blobs[tree["pay/step-2.png"]], PNG)
+        self.assertEqual(self.hub.blobs[tree["pay/step-2.png"]], PNG + self.path("flows/pay.steps").encode())
         self.assertIn(f"](https://github.example/o/r/blob/{commit}/pay/step-2.png?raw=true)", comment["body"])
         self.assertIn('button "Pay" now reads "Pay now"', comment["body"])
         self.assertIn("the base build is on the left, this pull request's on the right", comment["body"])
@@ -210,6 +233,121 @@ class PrVisuals(unittest.TestCase):
             call = f.read()
         self.assertIn(f"--old {self.path('old.apk')} --new {self.path('new.apk')}", call)
         self.assertIn("--var user=ada", call)
+
+    def flow(self, name):
+        path = self.path(name)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        open(path, "w").close()
+        return path
+
+    def pictured(self):
+        """Each picture of the comment with the steps file whose section it is in, read as GitHub reads the link."""
+        body = self.hub.comments[0]["body"]
+        [commit] = self.hub.refs.values()
+        tree = self.hub.trees[self.hub.commits[commit]["tree"]]
+        found = []
+        flow = None
+        for line in body.split("\n"):
+            if line.startswith("`") and line.endswith(".steps`"):
+                flow = line.strip("`")
+            if line.startswith("!["):
+                m = re.fullmatch(r"!\[[^\]]*\]\(([^\s()]+)\)", line)
+                self.assertIsNotNone(m, f"not a link GitHub reads as a picture: {line}")
+                url = urllib.parse.urlsplit(m[1])
+                self.assertEqual((url.query, url.fragment), ("raw=true", ""), line)
+                path = urllib.parse.unquote(url.path.split(f"/blob/{commit}/", 1)[1])
+                found.append((flow, path, self.hub.blobs[tree[path]]))
+        return found
+
+    def test_a_steps_file_with_a_space_or_a_mark_in_its_name_links_its_own_picture(self):
+        names = ["log in", "checkout#2", "why?", "100% (new)"]
+        for name in names:
+            self.flow(f"flows/{name}.steps")
+        code, said = self.run_it()
+        self.assertEqual(code, 0, said)
+        found = self.pictured()
+        self.assertEqual(len(found), 5)
+        for flow, path, blob in found:
+            self.assertEqual(blob, PNG + flow.encode(), path)
+            self.assertNotRegex(path, r'["*:<>?|]')
+            self.assertTrue(os.path.isfile(os.path.join(self.env["OUT"], path)), path)
+
+    def test_steps_files_with_the_same_name_never_share_a_folder(self):
+        flows = [self.flow(f"e2e/{name}.steps") for name in ("a/pay", "b/pay", "c/Pay", "pay-1", "pay-2")]
+        code, said = self.run_it(RUNS="\n".join(flows))
+        self.assertEqual(code, 0, said)
+        found = self.pictured()
+        self.assertEqual([flow for flow, _, _ in found], flows)
+        for flow, path, blob in found:
+            self.assertEqual(blob, PNG + flow.encode(), path)
+        self.assertEqual(len({path.casefold() for _, path, _ in found}), 5, found)
+        self.assertEqual(len(os.listdir(self.env["OUT"])), 5)
+
+    def test_the_apps_words_are_never_rewritten_or_read_as_pictures(self):
+        words = 'text "see [help](step-9.png)" now reads "[x](step-2.png)"\n![step 2: old build left, new build right](step-2.png)'
+        code, said = self.run_it(FAKE_SAID=words)
+        self.assertEqual(code, 0, said)
+        for text in (self.hub.comments[0]["body"], self.summary()):
+            self.assertIn(f"```text\n{words}\n```", text)
+        self.assertEqual(len(self.hub.blobs), 1)
+
+    def test_a_picture_that_is_not_there_is_said_and_the_comment_is_still_posted(self):
+        code, said = self.run_it(FAKE_MISSING="1")
+        self.assertEqual(code, 0, said)
+        body = self.hub.comments[0]["body"]
+        self.assertIn("the picture of step 7 is missing", body)
+        self.assertNotIn("(step-7.png)", body)
+        self.assertIn("::warning::", said)
+        self.assertEqual(len(self.hub.blobs), 1)
+
+    def test_a_run_that_stopped_on_the_pull_requests_build_opens_the_comment(self):
+        with open(self.path("stopped.tsv"), "w") as f:
+            f.write('flows/pay.steps\tstopped: step 2 of 3 failed: no element matches "hunter2-hunter2" @octocat\n')
+        code, said = self.run_it(STOPPED=self.path("stopped.tsv"), PHONEDRIVER_SECRET_1="hunter2-hunter2")
+        self.assertEqual(code, 0, said)
+        body = self.hub.comments[0]["body"]
+        self.assertIn(
+            '**The replay of this pull request\'s build stopped:**\n\n```text\nflows/pay.steps: stopped: step 2 of 3 failed: no element matches "•••" @octocat\n```',
+            body,
+        )
+        self.assertLess(body.index("build stopped"), body.index("#### Step 2"))
+        self.assertIn("build stopped", self.summary())
+
+    def test_a_stop_is_listed_for_the_comment_and_only_warned_of_where_a_comment_is_kept(self):
+        bin = os.path.join(self.dir.name, "replay-bin")
+        os.makedirs(bin)
+        with open(os.path.join(bin, "phonedriver"), "w") as f:
+            f.write(REPLAY % sys.executable)
+        os.chmod(os.path.join(bin, "phonedriver"), 0o755)
+        flows = [self.flow("r/good.steps"), self.flow("r/stops here.steps")]
+        _, script = step("Replay the runs")
+        for commented, level in (("true", "::warning "), ("false", "::error ")):
+            env = {
+                "PATH": bin + os.pathsep + os.environ["PATH"],
+                "RUNNER_TEMP": self.path(commented),
+                "RUNNER_OS": "test",
+                "HOME": self.dir.name,
+                "GITHUB_OUTPUT": self.path(f"{commented}.output"),
+                "GITHUB_STEP_SUMMARY": self.path(f"{commented}.summary"),
+                "RUNS": self.path("r/*.steps"),
+                "RECORD": "false",
+                "SCREENS": "",
+                "VARS": "",
+                "COMMENTED": commented,
+            }
+            ran = subprocess.run(["bash", "-eo", "pipefail", "-c", script], env=env, capture_output=True, text=True)
+            self.assertEqual(ran.returncode, 0, ran.stderr)
+            self.assertIn(level + f"file={flows[1]}::", ran.stdout)
+            with open(os.path.join(self.path(commented), "phonedriver-runs", "stopped.tsv")) as f:
+                self.assertEqual(f.read(), f'{flows[1]}\tstopped: step 2 of 3 failed: no element matches "Pay"\n')
+
+    def test_the_action_fails_on_a_stopped_run_only_where_no_comment_says_it(self):
+        condition, _ = step("Fail when a run stopped")
+        self.assertIn("!(inputs.pr-visuals == 'true' && github.event_name == 'pull_request')", condition)
+        with open(ACTION, encoding="utf-8") as f:
+            text = f.read()
+        self.assertIn("COMMENTED: ${{ inputs.pr-visuals == 'true' && github.event_name == 'pull_request' }}", text)
+        self.assertIn("STOPPED: ${{ steps.replay.outputs.dir }}/stopped.tsv", text)
 
     def test_a_second_push_updates_the_same_comment_and_moves_the_branch(self):
         self.hub.comments.append({"id": 1, "issue": 12, "body": "<!-- phonedriver:pr-visuals:phonedriver-replay -->\nmine, a person", "user": {"type": "User"}})
