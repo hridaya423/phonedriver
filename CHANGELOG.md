@@ -4,6 +4,7 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 ## Unreleased
 
+- **`heatmap` keeps two devices apart** (D667): in a session that drove two devices, one's taps were drawn over the other's screen, and a dead tap on each of three devices read as a rage-tap. Trace lines now name their device.
 - **XCTest's log comes back after a daemon that was killed** (D634): the next daemon's start and `daemon stop` put it back, also on a Simulator since shut down, and `doctor` says when it is off and why.
 - **`replay --heal` leaves a target filled from a `{{blank}}`** (D665): with a value that was not on the screen it tapped whatever sat in the saved place, and `--write` replaced the blank.
 - **`heatmap` no longer draws taps over a cut-out** (D666): after `screenshot --within`, `--unlabeled`, `--unexplained` or a `store-shots` picture the spots were in the wrong places.

@@ -107,6 +107,8 @@ Three unit tests in `daemon/secrets.rs` cover what the property's fixed secrets 
 
 2026-12-02, D631 to D633: `why`'s reply gains `named`, the device's given name and what a report calls it, before the same mask at the end of `Daemon::why`; the other daemon change reads crash logs after an `open`. D633 turns XCTest's log off on a Simulator, outside the daemon: the live check is a search of the Simulator's log and files, not the property. `secret_property::` passed in the whole run on both machines; no break was run. The sync commit is not moved.
 
+2026-12-02, D667: a trace line gains `device`, the id the call was sent to, which the daemon resolves and no caller's text reaches. `trace::` and `secret_property::` passed on win-pc; no break was run. The sync commit is not moved.
+
 When you finish a change, run:
 
 ```

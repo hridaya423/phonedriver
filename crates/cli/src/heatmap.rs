@@ -26,6 +26,7 @@ pub struct Tap {
     pub label: Option<String>,
     pub screen: Option<PathBuf>,
     pub run: String,
+    pub device: Option<String>,
 }
 
 fn drew_nothing(reply: &str) -> bool {
@@ -53,15 +54,16 @@ fn whole_in_points(params: &Value) -> bool {
 /// The taps of one trace file, each with the newest screenshot the trace kept before it.
 pub fn read_trace(text: &str, dir: &Path, run: &str) -> Vec<Tap> {
     let mut taps = Vec::new();
-    let mut screen: Option<PathBuf> = None;
+    let mut screens: BTreeMap<Option<String>, PathBuf> = BTreeMap::new();
     for line in text.lines() {
         let Ok(v) = serde_json::from_str::<Value>(line) else {
             continue;
         };
+        let device = v["device"].as_str().map(str::to_string);
         match v["method"].as_str() {
             Some("screenshot") if whole_in_points(&v["params"]) => {
                 if let Some(name) = v["screen"].as_str() {
-                    screen = Some(dir.join(name));
+                    screens.insert(device, dir.join(name));
                 }
             }
             Some("act") if v["params"]["action"]["kind"] == "tap" && v["ok"] == true => {
@@ -88,8 +90,9 @@ pub fn read_trace(text: &str, dir: &Path, run: &str) -> Vec<Tap> {
                         t: at.saturating_sub(after),
                         changed,
                         label: quoted(reply),
-                        screen: screen.clone(),
+                        screen: screens.get(&device).cloned(),
                         run: run.to_string(),
+                        device: device.clone(),
                     };
                     taps.extend(std::iter::repeat_n(tap, each as usize));
                 }
@@ -125,8 +128,17 @@ pub fn spots(taps: &[&Tap]) -> Vec<Found> {
             let (x, y) = centre(&g);
             g.sort_by_key(|t| t.t);
             let silent = g.iter().filter(|t| !t.changed).count();
-            let rage = g.windows(RAGE_TAPS).any(|w| {
-                w.iter().all(|t| !t.changed) && w[RAGE_TAPS - 1].t - w[0].t <= RAGE_WITHIN_MS
+            let mut hands: BTreeMap<(&str, Option<&str>), Vec<&Tap>> = BTreeMap::new();
+            for &t in &g {
+                hands
+                    .entry((t.run.as_str(), t.device.as_deref()))
+                    .or_default()
+                    .push(t);
+            }
+            let rage = hands.values().any(|one| {
+                one.windows(RAGE_TAPS).any(|w| {
+                    w.iter().all(|t| !t.changed) && w[RAGE_TAPS - 1].t - w[0].t <= RAGE_WITHIN_MS
+                })
             });
             let kind = if rage {
                 Kind::Rage
@@ -199,6 +211,7 @@ fn files(arg: &Path, traces: &Path) -> Result<Vec<PathBuf>, String> {
 
 struct Screen {
     png: Option<Vec<u8>>,
+    size: Option<(u32, u32)>,
     signature: Vec<u8>,
     taps: Vec<Tap>,
 }
@@ -237,17 +250,19 @@ pub fn run(inputs: &[PathBuf], out: &Path, traces: &Path) -> Result<String, Stri
             .as_deref()
             .and_then(|b| heat::signature(b).ok())
             .unwrap_or_default();
+        let size = png.as_deref().and_then(phonedriver_core::device::png_size);
         let at = screens.iter_mut().find(|s| {
             if signature.is_empty() {
-                s.signature.is_empty()
+                s.signature.is_empty() && s.taps[0].device == tap.device
             } else {
-                heat::same_screen(&s.signature, &signature)
+                s.size == size && heat::same_screen(&s.signature, &signature)
             }
         });
         match at {
             Some(s) => s.taps.push(tap.clone()),
             None => screens.push(Screen {
                 png,
+                size,
                 signature,
                 taps: vec![tap.clone()],
             }),
@@ -266,11 +281,7 @@ pub fn run(inputs: &[PathBuf], out: &Path, traces: &Path) -> Result<String, Stri
         .collect();
     let mut panels = Vec::new();
     for (i, s) in screens[..shown].iter().enumerate() {
-        let size = match s
-            .png
-            .as_deref()
-            .and_then(phonedriver_core::device::png_size)
-        {
+        let size = match s.size {
             Some(size) => size,
             None => {
                 let w = s.taps.iter().map(|t| t.x).fold(0.0, f32::max) + 80.0;
@@ -409,6 +420,90 @@ mod tests {
         }
     }
 
+    fn of(line: String, device: &str) -> String {
+        let mut v: Value = serde_json::from_str(&line).unwrap();
+        v["device"] = device.into();
+        v.to_string()
+    }
+
+    /// One session can drive two devices, and each has its own screen under its taps (D667).
+    #[test]
+    fn a_tap_lies_over_the_picture_of_the_device_it_was_sent_to() {
+        let tapped = |t| line(t, "tap", "tapped @e3", &[(50, 200.0, 400.0)], None);
+        let text = [
+            of(line(900, "", "", &[], Some("a-1.png")), "sim:A"),
+            of(line(950, "", "", &[], Some("a-2.png")), "android:b"),
+            of(tapped(1000), "sim:A"),
+            of(tapped(1100), "android:b"),
+            of(tapped(1200), "sim:C"),
+        ]
+        .join("\n");
+        let under: Vec<Option<PathBuf>> = read_trace(&text, Path::new("/x"), "r1")
+            .into_iter()
+            .map(|t| t.screen)
+            .collect();
+        assert_eq!(
+            under,
+            [Some("/x/a-1.png".into()), Some("/x/a-2.png".into()), None]
+        );
+    }
+
+    #[test]
+    fn two_devices_whose_pictures_look_alike_at_two_sizes_are_two_panels() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut text = Vec::new();
+        for (device, size) in [("sim:A", (402, 874)), ("sim:B", (440, 956))] {
+            let name = format!("{}.png", size.0);
+            let sheet = Panel {
+                png: None,
+                size,
+                spots: &[],
+            };
+            std::fs::write(dir.path().join(&name), heat::draw(&[sheet]).unwrap()).unwrap();
+            text.push(of(line(900, "", "", &[], Some(&name)), device));
+            text.push(of(
+                line(1000, "tap", "tapped @e3", &[(50, 200.0, 400.0)], None),
+                device,
+            ));
+        }
+        std::fs::write(dir.path().join("r.jsonl"), text.join("\n")).unwrap();
+        let out = dir.path().join("map.png");
+        let said = run(&[dir.path().to_path_buf()], &out, dir.path()).unwrap();
+        assert!(said.contains("2 taps on 2 screens"), "{said}");
+    }
+
+    /// A rage-tap is one finger hammering: a `matrix` that taps a dead button once on each of three devices is not.
+    #[test]
+    fn silent_taps_of_different_devices_or_runs_are_not_one_rage() {
+        let one = |t, run: &str, device: &str| Tap {
+            device: Some(device.into()),
+            ..tap(10.0, 10.0, t, false, run)
+        };
+        for taps in [
+            [
+                one(0, "a", "sim:A"),
+                one(1, "b", "sim:A"),
+                one(2, "c", "sim:A"),
+            ],
+            [
+                one(0, "a", "sim:A"),
+                one(1, "a", "sim:B"),
+                one(2, "a", "sim:C"),
+            ],
+        ] {
+            let refs: Vec<&Tap> = taps.iter().collect();
+            assert_eq!(spots(&refs)[0].spot.kind, Kind::Dead);
+        }
+        let own = [
+            one(0, "a", "sim:A"),
+            one(1, "b", "sim:B"),
+            one(2, "a", "sim:A"),
+            one(3, "a", "sim:A"),
+        ];
+        let refs: Vec<&Tap> = own.iter().collect();
+        assert_eq!(spots(&refs)[0].spot.kind, Kind::Rage);
+    }
+
     #[test]
     fn a_tap_with_a_count_is_that_many_taps_and_the_trace_says_whether_anything_changed() {
         let v = serde_json::json!({
@@ -451,6 +546,7 @@ mod tests {
             label: Some("Dead".into()),
             screen: None,
             run: run.into(),
+            device: None,
         }
     }
 

@@ -7346,3 +7346,13 @@ Under load (4 busy loops on the guest, `nproc` 4, guest load 9 to 12 at the end 
 **Proof.** `heatmap::tests::a_picture_of_part_of_the_screen_or_at_its_own_pixels_is_not_drawn_under_later_taps`, red then green. On `pd-v3-demo`: a screenshot, a `--within B7` cut-out, taps on `B7` and `B2`: one 402x874 panel with both spots on their buttons (looked at).
 
 **Limits.** A session that drives two devices can still draw one's taps over the other's picture: a trace line does not name the device a call went to. Read in the code, not run.
+
+## D667. A trace line names its device, and `heatmap` keeps each device's taps on its own screen (2026-12-02, amends D541)
+
+**Why.** One session can drive two devices. `heatmap` took the newest screenshot in the trace as the screen under every tap after it: on an iPhone 17 Pro and an iPhone SE Simulator driven in one session, the Pro's two taps were drawn over the SE's picture, one between `B9` and `B13` and one on the tab bar. Two screens that look alike at two sizes also became one panel, and one dead tap on each of three devices within two seconds, as a `matrix --on` run makes, read as a rage-tap.
+
+**Choice.** The daemon writes `device` on the trace line of each call it sent to a device, named in the call or not. `heatmap` keeps a screenshot per device, makes one panel only of pictures of one size, keeps taps without a picture per device, and counts a rage-tap only among one run's taps on one device. A trace from before has no `device` and is read as one device.
+
+**Proof.** `--test all trace::a_line_of_a_call_on_a_device_names_the_device_it_went_to` and three tests in `heatmap::tests`, red then green. On `pd-v3-demo` and an iPhone SE Simulator, the same session before and after: before, `3 taps on 1 screen`; after, two panels with `B5` and `B22` on the Pro and `B2` on the SE (both maps looked at).
+
+**Limits.** Two Simulators; an emulator beside a Simulator was not run (they are on different machines here). Two identical devices showing the same screen share a panel, as two runs on one device do.

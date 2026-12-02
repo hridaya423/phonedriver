@@ -411,6 +411,7 @@ impl Daemon {
                 .filter_map(|v| v["remark"].as_str().map(str::to_string))
                 .collect();
         }
+        let device = seen.as_ref().and_then(|s| s.device.clone());
         if let Some(seen) = seen {
             self.finish(session, method, &params, &result, seen, &secrets);
         }
@@ -418,6 +419,7 @@ impl Daemon {
             session,
             method,
             &params,
+            device.as_deref(),
             &result,
             started.elapsed(),
             &phases,

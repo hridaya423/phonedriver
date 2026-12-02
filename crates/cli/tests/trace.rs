@@ -61,6 +61,21 @@ fn run<F: std::future::Future>(f: F) -> F::Output {
         .block_on(f)
 }
 
+/// `heatmap` draws each tap over its own device's screen, so a line says which device the daemon sent the call to,
+/// named or not (D667).
+#[test]
+fn a_line_of_a_call_on_a_device_names_the_device_it_went_to() {
+    run(async {
+        let home = tempfile::tempdir().unwrap();
+        let d = daemon(vec![tree(&["One"])], TraceOptions::default(), home.path());
+        d.call("s", "snapshot", json!({})).await.unwrap();
+        d.call("s", "devices", json!({})).await.unwrap();
+        let lines = lines(home.path());
+        assert_eq!(lines[0]["device"], "fake:1", "{lines:?}");
+        assert!(lines[1].get("device").is_none(), "{lines:?}");
+    })
+}
+
 #[test]
 fn each_request_is_one_line_with_method_params_the_reply_summary_and_ms() {
     run(async {
