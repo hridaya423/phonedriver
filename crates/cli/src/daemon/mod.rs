@@ -1370,13 +1370,9 @@ impl Daemon {
                     os: l.os.clone().unwrap_or_default(),
                     tier: l.tier.clone(),
                     capabilities: l.capabilities,
-                    lease_live: held.session.is_some()
-                        && (!held.terminal
-                            || held
-                                .last_call
-                                .is_some_and(|t| t.elapsed() < actor::TERMINAL_HOLD)),
+                    lease_live: held.session.is_some() && held.live(),
+                    lease_idle_s: held.idle().map(|idle| idle.as_secs()),
                     leased_by: held.session,
-                    lease_idle_s: held.last_call.map(|t| t.elapsed().as_secs()),
                     hidden_display,
                     profile,
                     connected: held.device.is_some(),

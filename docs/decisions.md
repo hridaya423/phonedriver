@@ -7722,3 +7722,13 @@ No reply should say `the tap before this was not delivered`, and `press backspac
 
 **Limits.** `diff-builds` still compares the strip: its runs each install the build afresh, and no difference from the indicator was seen there (1 comparison of 3 rounds). An Android device names no bottom strip, so nothing changes there. A change under the indicator is not seen.
 
+## D693. A session is idle from when its last call ends (2026-12-02, amends D52)
+
+**Observed** (iPhone 17 Pro Simulator, iOS 26.5). Session `a` ran `wait "Nothing here" --timeout 35000`; the moment it ended, a plain `snapshot` from session `b` took the device. Queued during the wait, `b` got it too. `devices` 32 s into a 40 s wait answered `lease_idle_s: 33` with no `lease_live`, so a `doctor` without `--device` would have probed the device in the middle of the call (D246). After an 8 s press, a refusal read `idle 8s`.
+
+**Choice.** The lease's clock starts again when a call that took or shared it ends. While a call runs, the holder reads as idle 0 s and live.
+
+**Proof.** `--test all daemon::a_call_longer_than_30_seconds_does_not_leave_its_session_idle`, red (`lease_idle_s: 33`) then green, and live on `pd-v3-demo`.
+
+**Limits.** A command-line session that Ctrl-C ends a long `wait` of holds the device for 30 s from that moment, not from when the wait began. A call with `--share` by another session starts the holder's clock again, as its start already did.
+

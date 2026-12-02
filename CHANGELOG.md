@@ -4,6 +4,7 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 ## Unreleased
 
+- **A command-line session no longer loses its device the moment a long call ends** (D693): its 30 s of idle counted from when the call began, so after a 35 s `wait` another session took the phone at once, and `devices` and `doctor` read it as free while the call still ran.
 - **`replay --screens` no longer reports a changed region for a Simulator's home indicator** (D692): on the build that kept the screens, a step said `screen: 1 region changed, no text` when the indicator was drawn in one picture and not the other.
 - **`heatmap` no longer draws a tap over a screen it did not land on** (D691): after a tap that opened a page, the next page's taps lay over the first screenshot, so a tap on About in Settings was drawn on Action Button. They are on the grey sheet until the next `screenshot`.
 - **The GitHub Action can put before and after screens in the pull request** (D700 to D705): `pr-visuals: true` with `app` and `base-app` runs `diff-builds` and keeps one comment, updated on every push, with each differing step's two screens side by side and the difference lines under them. The pictures go to a `phonedriver-pr-visuals/` branch of the same repository, deleted when the pull request closes; a pull request from a fork gets the lines in the job summary only. `diff-builds` now also writes `summary.md` and `step-<n>.png`. Not yet run on a pull request on GitHub.
