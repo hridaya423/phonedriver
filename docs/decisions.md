@@ -5689,7 +5689,9 @@ So the answer is a file and line, not a component name, for every element that h
 
 **Found while counting.** A tree the settle had read earlier was noted with the current event count when it was rendered, so a window that appeared in between did not cause a re-read; the count now travels with the read (`aimed::` tests).
 
-**Limits.** The check reads the tree the call last read; a window that appears after that read and before the touch is seen only if its window event has arrived. Window events reach the daemon 0 to 300 ms after the window appears (measured to within 0.4 s by the touch records in the trace), and a call that rings in that gap was answered by a touch 3 times in 18 runs on an earlier build; D517 closes the gap on the device. A pill that is gone when the tree is read is not a cover, and the tap goes to the app. The words for a call are English (`Answer`, `Decline`, a title `Incoming call`); another language still refuses, as `another app`. `wait` sends nothing and is not refused; one that ends with another app in front says what took the screen after its timeout (`; another app took the screen (Settings)`). A crash between calls shows on the next snapshot as it did. A search whose app crashed and whose agent connection dropped ends `device ... disconnected`. Not run on the Honor X8 or any iPhone.
+**On the Honor X8 (Android 13, MagicOS), 2026-12-02.** Two faults the emulators did not show. MagicOS lists its two edge-gesture areas as system windows, 15 pt wide down both sides, with one empty node each: every reply said `another app (gesture) is over the screen` and a touch inside a strip would have been refused, though raw taps there reach the app. A system window at most 5% of the screen wide on a side edge, with nothing to read or act on, is now no cover. And a drag whose app left the screen under it was rejected by Android, so a switch to another app ended as `connection error: ... the system rejected an input event` 10 of 10 times; after a touch the device could not put in, the call now looks up to 3 s for another app or a call in front (it was listed up to 2 s later) and ends as that, else with the device's words. Counted on the fixed build, 10 runs each: a tap on a tab under a heads-up notification of the testbed refused `another app took the screen (System UI); nothing was sent`, the app logging nothing; a button it does not cover tapped and logged, the reply naming System UI; a search with the second testbed (Flutter) started over it refused `another app took the screen (Flutter Testbed); nothing more was sent`, that app logging only its start; `am crash` of the testbed mid-search refused with the launcher named, the fourth drag not sent. Raw taps and phonedriver taps at x 8 and 352 pt landed on the testbed's buttons. `tap "Text"` while the notification hid the tabs answered `no element matches "Text"` 10 of 10 and sent nothing: MagicOS leaves covered views out of the tree, so the reply does not name the notification. The screen turning off mid-search was not run on the phone, since it locks it and nobody may enter the passcode. No call was placed, rung or touched.
+
+**Limits.** The check reads the tree the call last read; a window that appears after that read and before the touch is seen only if its window event has arrived. Window events reach the daemon 0 to 300 ms after the window appears (measured to within 0.4 s by the touch records in the trace), and a call that rings in that gap was answered by a touch 3 times in 18 runs on an earlier build; D517 closes the gap on the device. A pill that is gone when the tree is read is not a cover, and the tap goes to the app. The words for a call are English (`Answer`, `Decline`, a title `Incoming call`); another language still refuses, as `another app`. `wait` sends nothing and is not refused; one that ends with another app in front says what took the screen after its timeout (`; another app took the screen (Settings)`). A crash between calls shows on the next snapshot as it did. A search whose app crashed and whose agent connection dropped ends `device ... disconnected`. Not run on any iPhone under this decision (D357 holds the Simulator).
 
 ## D357. A touch on a Simulator lands only on the app it was aimed at (2026-12-01)
 
@@ -5985,6 +5987,126 @@ If the screen after the tap shows the control in the other state, the reply poll
 
 **Not built.** `say <file>` (feeding the microphone): a headless emulator (`-no-audio`) has no microphone to feed and no console command for one, so it is not offered. A phone: the probe read from the remote submix on a phone, the verb is not counted there. iOS: refused with the reason.
 
+## D445. What an action cost the app is asked for with the `perf` order; the reply always carries the numbers, the line only when they matter (2026-12-02)
+
+**Question.** An agent that changes an app wants to know whether its taps made the screen hitch or grew its memory, and a screenshot driver cannot say. How does it ask, what does the reply hold, and what does it cost the call that did not ask?
+
+**Choice.** `perf` joins the standing orders (D150, D215): `--expect perf` for one call, `phonedriver expect perf` for the session, `expect: ["perf"]` in MCP. It follows `net` and adds no verb to the tool list. Under it the daemon reads the app's frame statistics and memory before the action, starts the frame count again, runs the action, and reads again. A `launch` measures the app it launches; every other action measures the app in front when it began, and the line names the app (`(com.example)`) when the action left another in front or the session measured another app last. The reply carries `perf`, an object, on every action under the order: `frames`, `janky`, `slow_ui`, `worst_ms`, `mem_before_mb`, `mem_after_mb`, `app`, `emulator`, `judged`, `notable` and `line`. The CLI prints `line` under the summary only when `notable` is true: `perf 29 frames, 29 janky, 26 slow ui, worst 150 ms, memory 112 to 113 MB (+1)`. A program takes the numbers with `phonedriver_core::perf::Sample::from_reply`, so a comparison such as `assert perf` reads numbers, not a line. A call with no order reads nothing: no device call, no field, one comparison.
+
+**Refuses.** A device with no frame statistics (iOS: its DVT `GraphicsClient` is not built) answers `Unsupported` at the first action that asks, and at `phonedriver perf`. An app with no process, or whose statistics read nothing, adds no field and counts as `could not be read` in the summary.
+
+**Why.** The order is the pattern an agent learned for `net`; a `perf` argument on six tools would cost tool-list characters the budget test counts (D195). The numbers are always in the object because a threshold comparison on a smooth action needs them.
+
+**Limits.** A `replay` step is not measured. The reading is of the app's main process: a second process of the app is not read.
+
+## D446. `phonedriver perf` sums up the session's measured actions (2026-12-02)
+
+**Choice.** `phonedriver perf` (CLI only, `--json` for the object) prints how many actions of this session ran under the order, how many were notable, each notable one by step with its line, and the session's first and last memory and its worst frame. With none measured it says so and names the order. The log keeps each action's summary line, so it holds text the action's reply held: it passes the masking every reply passes (D70).
+
+## D447. On Android the numbers come from `dumpsys gfxinfo` and the app's `VmRSS` (2026-12-02)
+
+**Question.** Where does Android give frames and memory to the shell user, cheaply enough to read twice per action?
+
+**Choice.** One shell call each side of the action. Before: `grep VmRSS /proc/<pid>/status; dumpsys gfxinfo <pkg> reset`. After: `dumpsys gfxinfo <pkg>; grep VmRSS /proc/<pid>/status`. From `gfxinfo`: `Total frames rendered`, `Janky frames`, `Number Slow UI thread`, and the worst frame, the largest bucket of its `HISTOGRAM:` line (the GPU histogram's line is not used). Memory is the app's resident set, not its proportional set size: `dumpsys meminfo` gives the latter and took 0.5 to 1.2 s a read on an API 37 emulator, where the `/proc` read adds about 0.1 s to the call that reads `gfxinfo`. A resident set counts memory the app shares with others, so its level is higher than meminfo's `TOTAL PSS`; the growth in one action is what the line is for.
+
+## D448. An emulator is judged by the app's own thread; a phone is not judged until a phone has measured it (2026-12-02)
+
+**Found.** On an API 37 emulator (software renderer, shared host, guest load 1 to 4) a smooth tap that moves a box for 12 frames read 9 to 21 frames, nearly all janky, with 40 to 120 ms frames and worst frames of 109 to 700 ms; the planted jank (a 50 ms sleep on the UI thread in each of 25 frames) read 19 to 34 frames, all or nearly all janky, worst 150 to 700 ms. Frame times and `Janky frames` did not tell them apart. `Number Slow UI thread` did. A first rule (12 frames, 60 %) flagged 17 of 20 planted taps, and that was the gate's miss; the rule was then set from the distributions. In the calibration sitting, over 100 smooth taps the most the app's UI thread was slow was 66 % of the frames (and 9 frames); over 20 planted taps never under 84 % (and 9 frames). In the confirming sitting, over 100 new smooth taps it was slow in 0 to 5 frames, and over 20 new planted taps in 16 to 25.
+
+**Choice.** On an emulator (`emulator-` serial) an action is notable when the app's UI thread ran late in at least 8 frames and at least 75 % of the frames drawn, or when its memory grew by 20 MB. On any other device the reply carries the numbers and `notable: null`, `judged: false`, and the CLI prints the line with `(not judged on this device yet)`: no phone has measured what is smooth on it, and a threshold tuned on an emulator would be a guess. The summary says `not judged on this device yet` too.
+
+**Proof.** Counted on `emulator-5570` (Pixel_API_37_e) with the testbed's own log as the witness: the planted jank flagged 20 of 20 (the log shows 20 taps), the smooth tap flagged 0 of 100 (the log shows 100), the memory-growing tap flagged 3 of 3 (24 MB each, `Arrays.fill` touches the pages; a first version that allocated without touching grew nothing).
+
+**Limits.** The emulator rule misses a hitch of fewer than 8 slow frames, and an animation longer than the action's settle is cut by it (9 to 19 of 25 frames were seen). The phone's numbers wait for a count on a phone. The tap's own time when the order is not given was not measured to 10 ms: three attempts at a median with old and new binaries read within 200 ms of each other and every block was run at a guest load of 5 or more, so none counts. What stands instead is a test that a call without the order makes no device call and adds no field.
+
+## D449. `drain` measures a window: the app sent home for a time, or since a baseline (2026-12-02)
+
+**Question.** A battery cost needs a time span, and the platform's counters run from boot. What does the verb measure, and does it reset anything?
+
+**Choice.** `phonedriver drain <app>` sends the app home, waits `--idle` seconds (60 by default, at most 600) and brings it back, and reports the app's counters over that time. `drain <app> --begin` keeps the counters now, and the next `drain <app>` reports the difference since, with the time between the two on the device's own uptime. Nothing is reset: no `batterystats --reset`, which belongs to the person who owns the phone and would erase the history a bug report needs. CLI only (the tool list is at its budget, D195).
+
+**Refuses.** A device that reads no battery counters (iOS) answers `Unsupported`. An app that is not installed is named.
+
+## D450. An emulator reports wake locks and CPU time, and says its power estimate needs a phone (2026-12-02)
+
+**Choice.** An emulator has no battery: the power estimate in `batterystats` is the host's guess at a model and is left out of the reply, once, as `power estimate needs a phone`. Wake locks and CPU time are real there and are given. On a phone the line carries mAh and mAh a minute, the device's estimate, which is an estimate, not a measurement. No phone has been counted; that waits for a window on one.
+
+## D451. The numbers come from `dumpsys power` and `dumpsys batterystats --checkin`, by the app's user id (2026-12-02)
+
+**Found.** `dumpsys package <pkg>` prints `appId=10234` (not `userId=`); `dumpsys power` lists each wake lock as `PARTIAL_WAKE_LOCK 'jobs:drain' ACQ=-6s108ms (uid=10234 ...)`, where the held time is how long it has been held so far; the checkin form has `9,<uid>,l,cpu,<user ms>,<system ms>,<power>` for an app that used CPU and `9,<uid>,l,pwi,uid,<mAh>,...` for its power. The app's own lines are the ones with its uid.
+
+**Choice.** One shell call prints the uptime, the power service's dump and the checkin form after marks, and the parser takes the lines of the app's uid. A lock's time in the window is its held time minus the earlier reading's for the same tag, or, for a lock taken inside the window, its held time cut at the window (a first version printed the held time since acquisition, 19 s in a 9 s window).
+
+**Limits.** A wake lock is what an agent can act on. CPU time is absent when the device counted none for the app. The checkin form is large (a few hundred KB) and takes about a second.
+
+## D452. `storage` reads the app's own folder as the app's user and keeps the baseline in the daemon's memory (2026-12-02)
+
+**Question.** Which way does a shell user see an app's preferences, files and databases, and where does the baseline live so that nothing is copied off the device?
+
+**Choice.** The ways `appdata` already has: `run-as <package>` for a debuggable app, root where the device gives it. A command is wrapped in `run-as <pkg> sh -c '...'`, so none holds a single quote. The baseline is a `Snapshot` in the session in memory: the preference entries, the files (size and modification time, `cache` and `code_cache` left out) and the tables (row count, and the rows of a table of 50 or fewer). Nothing is written to this computer.
+
+**Refuses.** An app that is not debuggable on a device without root answers with why and what would be needed (a debug build, or a rooted emulator image). iOS answers `Unsupported`.
+
+## D453. `storage --begin` keeps, `storage` names what changed since (2026-12-02)
+
+**Choice.** One line per change, in this order: `pref <file> <key>: added|changed|removed <value>`, `row <db>/<table>: <n> -> <m> rows` (with the new or removed rows when the table is small), `file <path>: added|removed|changed (<size>)`. With no baseline it says to run `--begin` first. The baseline is kept after a read, so a second `storage` is the change since the same point.
+
+## D454. Databases are read with the device's `sqlite3`, and without one a database is a file size (2026-12-02)
+
+**Choice.** Where the device has `sqlite3` the tables, counts and small tables are read with it, one call a database, table names that are not plain letters, digits or underscores refused rather than quoted. Without it the database's size and time show in the `file` lines and the reply says `no sqlite3 on this device, so its tables are not read`. Android's `room_master_table` and `android_metadata` are left out.
+
+## D455. A value that names or looks like a secret is shown as `•••(n)` (2026-12-02)
+
+**Choice.** A preference value is masked when a word of its key (split at punctuation and at lower-to-upper) is one of `token`, `password`, `passwd`, `pwd`, `secret`, `auth`, `authorization`, `bearer`, `cookie`, `credential(s)`, `session`, `sessionid`, `apikey`, `otp`, `passcode`, `pin`, `jwt`, `signature`, or is `key` beside `api`, `private`, `secret`, `access`, `auth`, `encryption`, `signing`, `license` or `master`; or when the value has a secret's shape: three base64url parts of 8 or more joined by dots, a prefix such as `sk-`, `ghp_`, `AKIA`, `xoxb-`, `ya29.`, `Bearer `, 32 or more hex digits, or 24 or more characters of mixed-case letters and digits. A table cell is judged by its shape alone, since its column's name is not read. A plain value is shown, cut at 60 characters. Text typed with `--secret` is masked a second time by the daemon's secret list, so it cannot reach a `storage` line even where its key and shape look ordinary.
+
+**Found.** A first version masked preference values only: a token in a small table's row was printed. Rows now pass the shape rule.
+
+**Limits.** A secret with an ordinary key and an ordinary shape (a short code under `code`, a token in a table cell that is short and of one case) is shown. The rule is words and shapes; it is not a classifier.
+
+## D456. `routes` lists what `dumpsys package` says the app answers (2026-12-02)
+
+**Choice.** From the activity, service and receiver resolver tables: each `scheme://host` and path filter of an activity becomes a link (`*` where any path fits) with the activity that answers it, and each exported component with an action filter is an entry point. Both are addresses and names `open` and an `am` call take. The parser reads the current format (`<hash> pkg/.Cls filter <hash>`).
+
+**Limits.** An exported component with no intent filter is not listed: `dumpsys package` does not show it as an answer. A link behind a hostless or `pathPattern` filter is shown with `*`.
+
+## D457. The fuzzer sends a fixed list, one input at a time (2026-12-02)
+
+**Choice.** For each link with a wildcard path: an empty segment, `0`, `-1`, `2147483647`, `9223372036854775808`, `abc`, 2000 characters, a unicode run, `%00`, `%zz`, `..%2F..%2Fetc`, quotes and angle brackets, `a%20b`, `null`; for every link: an empty query, one key, empty values and a repeated key. The list is fixed, so a run on the same app is the same run. No random input: a crash an agent cannot reproduce is not a finding.
+
+## D458. A crash is the crash buffer or a dead process after a settle (2026-12-02)
+
+**Found.** On an API 37 emulator at a guest load of 18 to 22, a crash was logged 0.2 to 2.4 s after the intent that caused it. A first version settled 1.2 s and read the log from 3.2 s back; its runs reported more crashes than the app's crash buffer held (7 against 4, 5 against 4), because the extra margin reached the crash of the input before, and one line carried an input and an exception that did not belong together.
+
+**Choice.** After each `open_url` the fuzzer waits 2.5 s, reads the crash buffer from the input on (no margin back) and asks whether the app's process is alive. A crash text names the exception; a dead process with no text says so. Only then the next input.
+
+**Limits.** A crash that comes more than 2.5 s after its input would be named on the next one.
+
+## D459. After a crash the app is stopped, then started fresh (2026-12-02)
+
+**Found.** On an API 37 emulator, after one crash of the testbed's planted input the same input sent again within the next minute crashed nothing while the app was only left as the system restarted it (1 crash in 4 sends), and 4 of 4 when the app was force-stopped between them. The fuzzer's first live run reported 2 crashes of the testbed, where its crashing inputs are about a dozen.
+
+**Choice.** After a crash the fuzzer stops the app (`AppOp::Stop`) and then starts it fresh.
+
+## D460. Crashes are grouped by link and exception (2026-12-02)
+
+**Choice.** One line per crash: the link, the first input of that link that threw it, the exception's first line and the first frame of the app's code, and `(+N more inputs, same exception)` for the others of that link with the same exception class. A different exception on the same link is its own line. A long input is shown with its length.
+
+## D461. A run sends at most 300 inputs (2026-12-02)
+
+**Choice.** About 18 inputs a link at about 3.3 s each, crashes included: the testbed's 3 links (54 inputs) took 168 to 196 s. 300 inputs is about 17 minutes, so a run cannot go on without end, and a run that was cut says `(stopped at the most inputs one run sends)`.
+
+## D462. The fuzzer sends links, not taps (2026-12-02)
+
+**Limits.** It reaches what a link reaches. A screen that needs an earlier state, a login or a tap sequence first is not reached, and an exported component with no filter is not fuzzed. A crash it finds is a crash of the input handling, which is what a malformed link tests.
+
+## D463. `routes`, `storage` and `drain` are CLI verbs only (2026-12-02)
+
+**Choice.** The tool list is at 7,404 of 7,410 characters (D195, D255). Agents with a shell reach the verbs directly; saved runs can carry them as `shell` steps. The `perf` object in an action's reply needs no tool change.
+
+## D464. iOS is not built for any of the four (2026-12-02)
+
+**Limits.** Each answers `Unsupported` on an iPhone or a Simulator and says so. What the iOS half would take: `perf` and `drain` through the DVT `GraphicsClient`, `SysmontapClient` and `EnergyMonitorClient` (`docs/spikes/ios-probes-v2.md`), a device for each; `storage` through the Simulator's data container (a folder on the Mac) and, on a phone, a developer-signed app's container through `devicectl`; `routes` from the app's `Info.plist` URL types and associated domains, with `simctl openurl` for the fuzzer. About a day each, with the phone for `perf` and `drain`.
+
 ## D361. A reply of content that came late waits for the tree to hold still (2026-12-01)
 
 **Found.** On the Honor X8 (Android 13), after the testbed was restarted behind the daemon, the first tap on `Quiet 1000` answered with half the sheet 5 to 8 times in 30: its title, not its `Close sheet` button. The sheet is drawn 1,002 to 1,008 ms after the click and the half replies left at 1.3 to 1.4 s, 0.4 s before a whole one. `e530474a` (unmerged, on `v4/phone`) changed the loop that waits for a line that is not lost and made the count worse, because the half replies never pass through that loop: they come out of the late wait in `after_the_press`.
@@ -6206,7 +6328,7 @@ If the screen after the tap shows the control in the other state, the reply poll
 
 **Evidence.** `aimed::` three tests (a refused touch is retried and lands, twice refused ends in words, a call that had sent a touch is not rerun) failed 3 of 3 with the retry switched off and pass. API 37 emulator on win-pc, `adb emu gsm call 5551234`, then `tap "Text"` on a tab under the call's pill 1.0 to 1.8 s later in 0.1 s steps, three rounds, the call never answered or declined. The build before: 2 touches sent in 27 runs, one that reached the app before the pill and one answered `ok tapped` that the app never logged, with the call's screen next. This build: 1 sent in 27, which the app logged; in 3 runs the daemon had approved the touch, the agent refused it, and the second run ended `an incoming call took the screen (System UI); nothing was sent`; none reached the call. The check's own time (`phases.aim`) on a quiet screen: median 0.1 ms over 32 taps, largest 6.0 ms; two taps in other runs where a window event made the check read again took 40 and 130 ms. An expired-timer card over the testbed's tabs: a saved 4-step path of tab taps, by `replay` 10 of 10 and as an `expose` tool 10 of 10, was refused at step 1 as `another app took the screen (System UI)` and the app logged no tab change; each of the other three steps alone, 3 of 3.
 
-**Limits.** Not shown live: that a harmless new window costs one retry and the touch still lands. About 70 taps on a button the timer card does not cover, timed around the card's appearance, all landed, and none showed a retry: the card never appeared between the check and the injection. The retry that lands is proven on the fake device only. A window that appears between the agent's comparison and the DOWN it injects still gets the touch; that gap was not measured. Android only. The refusal after two changes does not name the window. Not run on a physical phone.
+**Limits.** Not shown live: that a harmless new window costs one retry and the touch still lands. About 70 taps on a button the timer card does not cover, timed around the card's appearance, all landed, and none showed a retry: the card never appeared between the check and the injection. The retry that lands is proven on the fake device only. A window that appears between the agent's comparison and the DOWN it injects still gets the touch; that gap was not measured. Android only. The refusal after two changes does not name the window. No race was provoked on a physical phone.
 
 ## D530. A tap whose own control the tree shows changed is not called undrawn (2026-12-02)
 
@@ -6294,7 +6416,7 @@ If the screen after the tap shows the control in the other state, the reply poll
 
 ## D560. An approval names its app, and nothing is sent in another (2026-12-02)
 
-**What was wrong.** D104 made an approval cover the label and the screen lines the person was shown, but not the app, though the question names it. While the form was open on an iOS Simulator, Settings was brought to the front; after `Allow` the repeated `tap "Pay now"` scrolled Settings down and back looking for the button (2 of 2). A button reading the same in the other app, with the same lines near it (or none), would have been tapped under the approval, and an approved point was sent to whatever lay under it there (tests on a fake device).
+**What was wrong.** D104 made an approval cover the label and the screen lines the person was shown, but not the app, though the question names it. While the form was open on an iOS Simulator, Settings was brought to the front; after `Allow` the repeated `tap "Pay now"` scrolled Settings down and back looking for the button (2 of 2). On a fake device a button reading the same in the other app, with the same lines near it, was tapped under the approval. An approved point was not sent there: D362's check already refused it, and the test keeps it so.
 
 **Choice.** `approved` carries `app`, the one the question named. Before such a call touches anything, the daemon reads the screen once, and if the app in front is known and is neither that id nor that name, the call is refused (`failed`), saying both apps and that nothing was sent. An app that changes after that read is caught by the check before each touch (D357, D362).
 
@@ -6302,7 +6424,7 @@ If the screen after the tap shows the control in the other state, the reply poll
 
 **Limit.** A different screen of the same app is still told apart only by the label and the lines near it (D104). The CLI asks nobody and sends no `approved`.
 
-**Rejected.** Asking again instead of refusing (there is no button in the other app to ask about). Checking only where the guard finds a button (the scroll and the point went out before any button was found).
+**Rejected.** Asking again instead of refusing (there is no button in the other app to ask about). Checking only where the guard finds a button (the scroll went out before any button was found).
 
 ## D405. A host is reached through `phonedriver daemon --stdio` over ssh, with no listener and no tunnel (2026-12-02)
 
@@ -6408,6 +6530,8 @@ The secrets property of an exposed run (`an_exposed_runs_secret…`, 32 runs) al
 **Why the agent and not a longer wait.** Any handle to the old device that is still alive keeps its control socket open for as long as it lives, and the daemon has several places that hold one across a reconnect (a call's own `Arc<dyn Device>`, a recording, a task that lists the apps, the stop hook). D128 closed the screenshot's, and the next one showed a week later in `type`'s follow-up. A wait on the old connection cannot succeed when the thing waiting is the holder; the takeover does not care who holds it.
 
 **Evidence (API 37 emulator, emulator-5566, win-pc, 2026-12-02).** The mechanism is a connection of this daemon held while the same daemon connects again. `device_live::a_second_connection_while_the_first_is_still_held_takes_the_phones_screen` holds an `AndroidDevice` and connects another, in a loop. Old agent with the old daemon wait: 10 of 10 refused, each after the 5 s wait (56.3 s for the 10), with the CI's own words. New: 50 of 50 connected (100.8 s, about 2 s a connect), each new device read the screen, and the old one was gone. At the agent, `agent_live::a_newer_hello_with_the_token_takes_the_lane_and_a_hello_with_another_token_does_not`: old agent 0 of 50 hellos accepted; new 50 of 50, the older socket closed within 2 s each time, and a hello with another token was dropped with no reply while the held connection kept answering. A hidden lane takes over the same way (`two_lanes_of_one_phone_take_their_own_taps_at_the_same_time`: a second connection to open lane `a` connects, the older one stops answering, lane `b` keeps working). The lifecycle tests and the rest of `agent_live` pass (23 of 23 with `--test-threads=1`); `accessibility_tree_of_the_taps_tab_has_24_buttons` fails the same way with the old jar (an app's 1080x174 `system` window on this emulator), and `start_connects_both_streams_and_a_stale_agent_is_killed` failed three times in a row while another run's agent owned the device and passed on the next run.
+
+**Amended 2026-12-02 (D561).** The counts above did not look at the picture. Each of those 50 new connections had no video: the older video stream stayed bound to the lane, the agent dropped the new one, and the 2 s each reconnect took was the wait for a first frame expiring.
 
 **Limits.** The loop holds a connection; it does not make the video stream end, which is what began the CI failure, and why the stream ends on the runner is still not known (the Action keeps the daemon's log for that). A reconnect that finds the old connection's thread stuck for more than 3 s is still refused with the same words.
 
@@ -6559,3 +6683,96 @@ See D477.
 
 **Limits.** A change of a character in text lighter than about 30 grey levels from its background (a faint hint) is a pixel change with no text and does not stop a replay. The margin is 8 grey levels above the largest cell seen on the runner and 13 below the smallest of the pasted characters.
 
+
+## D568. A target that is not found under a system window names the window (2026-12-02)
+
+**Found.** On the Honor X8, a heads-up notification of the testbed hid the tab row and `tap "Text"` answered `no element matches "Text"` 10 of 10: MagicOS leaves covered views out of the tree, and nothing in the reply said the screen was covered.
+
+**Decision.** When a target is not found and a system window lies over the app on the tree it was looked for on (judged as D362 judges a cover: not a bar, the keyboard, an alert or an empty side strip), the refusal ends `; a System UI banner covers the top of the screen, so the element may be under it: wait or dismiss it`. A call's window says `an incoming call's banner`; a window whose middle is below the top third says `a <app> window covers part of the screen`. The hint is to run the same command once it is gone.
+
+**Evidence.** `aimed::a_target_that_is_not_found_under_a_system_window_names_the_window` and `..._under_a_calls_banner_says_a_call` failed with the bare message, then passed. Emulator-5570 (API 37), the testbed's heads-up down over its tabs, `tap "Nothing here" --no-settle`: 10 of 10 replies named the banner and the app logged no tap; with no card, `no element matches "Nothing here"`.
+
+**Limits.** On the emulator covered views stay in the tree, so the hidden-target case itself (`tap "Text"`) is refused there by D362 instead, and a settled `tap` of a missing text first looks for it with drags, which D362 refuses while the card is over the tab row. The reply was not run on the Honor: the phone was asleep and locked when this was built, and nobody may enter its passcode. Android only.
+
+## D569. A screen-off heard while a touch settled stops the next touch (2026-12-02)
+
+**Found.** Writing the test for a screen that goes off mid-search: when the device's power event arrived while the daemon was watching the screen settle, the event was taken in without asking for the power state before the next touch, and the next drag of a search was sent.
+
+**Decision.** A power event heard anywhere makes the next touch of the call read the screen state first (D362's check). No read is added to a call that hears none.
+
+**Evidence.** `aimed::a_search_whose_screen_turns_off_says_so_sends_nothing_more_and_the_next_call_works` failed with 2 drags sent (1 expected), then passed. Emulator-5570, `input keyevent 26` 2 to 4 s into `scroll down --until "Row 990"`, 10 runs on the fixed build: `the screen turned off; nothing more was sent` 10 of 10; no touch DOWN in the device's input queue after the power key's in any run; after `keyevent 224` the next `tap` answered `ok` 10 of 10.
+
+**Limits.** The emulator has no lock (`locksettings get-disabled` true): on a phone with a keyguard the next call needs it dismissed by the person. Not run on a phone: turning the screen off locks it and nobody may enter its passcode. The build before this was not counted on the emulator.
+
+## D546. A screen the agent was shown 2 to 8 calls ago is told by what differs (2026-12-02)
+
+**Observed.** Tokens track turns and the size of each reply (29k to 57k tokens per turn in real sessions, measured 2026-11-26). A reply that goes back to a screen the agent saw a few calls ago printed it whole again; only the screen just left was recognised (`diff_below`: `the screen before the last one is back`).
+
+**Choice.** The session keeps up to 8 screens the agent was shown whole and then left (`Session::left`). When a reply would be a full snapshot, `core::diff::back_to` picks the one of those that was last shown 2 to 8 calls ago, belongs to the same app, and differs in at most a quarter of the new screen's lines (the share already used for the screen just left), fewest differences first and the newest of equals. The reply is `screen from 3 calls ago ("Alarms") is back, unchanged`, or `…, except:` and the same `+ - ~` lines every diff uses. The name is the screen's first heading, else its first labelled text; a screen with neither has none. The existing one-back wording stays for the screen just left. A call is one reply that showed a screen.
+
+**Not chosen.** Matching by title or app alone: neither proves a line unchanged, and the diff already compares the lines.
+
+## D547. A line a short reply leaves out is the line the agent saw under that ref (2026-12-02)
+
+**Choice.** Refs are session-stable (`RefTable`), and the remembered screen is compared with the new one by ref: a line is left out only when the element under the ref has the same label, value, hint, state, place and cover as when it was shown. A screen is remembered only when the agent was shown all of it: a `snapshot --interactive`, `--within` or `--max-lines`, and a screen with text read from pixels, never enter. Everything is forgotten when the session forgets its last screen (a restart, a restore, a release). `snapshot` prints the whole screen; `snapshot --diff` compares with the screen before only.
+
+**Evidence.** `daemon::session::tests::over_thousands_of_random_returns_every_line_a_short_reply_leaves_out_is_the_line_a_full_screen_prints` walks 200 sessions of 60 screens, applies each reply to what an agent holds and compares it with the full render, and passes with more than 1,000 `screen from` replies. Live on the iOS Simulator (iPhone 17, iOS 26.5), a loop of 28 calls over the testbed's Taps, List and Text tabs: every `screen from` reply (15) was compared with a `snapshot` taken straight after, 350 lines, 0 differed; 10 of 10 taps on refs taken only from the replies hit the control the testbed's log named. The same loop on an Android emulator (API 37, win-pc): 15 `screen from` replies, 315 lines compared, 0 differed, 10 of 10 ref taps hit.
+
+**Limits.** A list's row count and an element's position in a collection are not compared by any diff, so a short reply does not mention a change in them either.
+
+## D548. What the screen memory saves, measured (2026-12-02)
+
+**Measured** (tokens are characters over 4).
+- Live, iOS Simulator, the 28-call loop of D547 run with the build before and the build with the memory: reply text 11,324 characters before, 4,610 after, a cut of 59%. 15 replies came back as `screen from`; 10 of 10 ref taps hit in both builds.
+- Live, Android emulator (API 37), the same loop: 10,792 characters before and 4,102 after, a cut of 62%; 15 replies came back as `screen from`; 10 of 10 ref taps hit in both builds.
+- Offline (`node bench/screen-memory.mjs <traces>`), on the full-text traces of the build before in those loops: iOS 24 replies, 10 told as back, 46.9% cut of the observation text; Android 18 replies, 10 told as back, 48.8%.
+- Offline, on every full-text trace the farm homes held (64 sessions, 2,259 replies, all from bug hunts on a Simulator, few of them list-detail work): 9.6% over all, 10.6% over the 8 sessions where a screen came back; one 21-reply session cut 41%.
+
+**Gate.** The plan's 15% on list-detail loops is met on the recorded list-detail loops (47% and 49% offline, 59% and 62% live), and is not met over the farm's traces taken together, which are mostly not list-detail loops. The offline replay compares the text of screens, since a trace keeps no tree; it approximates the match rule line by line.
+
+## D549. No trace-mined reflex is promoted: no hint clears 90% of 20 cases (2026-12-02)
+
+**Observed.** `node bench/reflexes.mjs` (local files only, D9) over the 1,876 trace files (30,361 lines) in the farm homes on win-pc and the Mac mini: `under-keyboard` 1 case; `no app named` 33 cases, 52% obeyed (63% of 8 in MCP sessions); an unverified `type` followed by `--mode keys` 0 cases; `no element matches` to `snapshot` 252 cases, 14%; `press hide-keyboard did not close` to `snapshot` 68 cases, 76%; `took the screen` to `snapshot` 351 cases, 3%; a stale ref to `snapshot` 13 cases, 8%.
+
+**Choice.** Nothing new retries inside the daemon. The plan's `under-keyboard` is already a reflex: a tap on an element under the keyboard hides it, finds the element again and replies `hid the keyboard, then tapped …`. The other two candidates fall short of the bar, so their hints stay hints. The script is the gate for any future promotion.
+
+**Limits.** The traces are mostly test and bug-hunt sessions on the farm; 64 files came from MCP clients. A person's own traces were never read. The count of error-recovery turns before and after is the same, since nothing new retries.
+
+## D561. A newer video connection takes its lane too (2026-12-02)
+
+**Question.** With D515 on `main`, a 10-step saved run under load passed 1 of 10 on an API 37 emulator, every failure `timed out after 2000 ms waiting for the first video frame`, where the build before D515 passed 10 of 10. The control connection took the lane from the older one, but `claimVideo` still refused a lane whose video was taken, so the newer video stream was dropped while the older one lived.
+
+**Choice.** `Lane.claimVideo` does what `claimControl` does: a video connection with the daemon's token ends the older one (its socket is shut and `videoEvicted` makes the encoder loop return, which also covers a still screen that writes nothing) and claims the lane when that thread has released it, for up to 10 s, since releasing an encoder under load takes longer than a control thread's end.
+
+**Evidence (API 37 emulator, emulator-5570, win-pc, 2026-12-02).** The two D515 tests now look at the picture. `device_live::a_second_connection_while_the_first_is_still_held_takes_the_phones_screen` takes a screenshot on each new connection: with the D515 agent 5 of 5 connected and 5 of 5 had no picture (`timed out after 2000 ms waiting for the first video frame`); with this one 50 of 50 connected and 0 had no picture (57 s for the 50, where D515's took 100 s). `agent_live::a_newer_hello_with_the_token_takes_the_lane_and_a_hello_with_another_token_does_not` opens a video stream each round and reads its header while the older ones are held: D515 agent, the stream of round 0 ended with nothing; this one, 50 of 50.
+
+Under load (4 busy loops on the guest, `nproc` 4, guest load 9 to 12 at the end of each block, emulator-5570), blocks of 10 replays of a run of three steps (`assert-testbed.steps` of the CI work without its asserts), each with `--screens`, one binary a block in turn: before D515, 7 and 9 of 10, every failure `lane the phone's own screen of this device is already open from this daemon` (the failure of the CI run, reproduced); with D515, 2, 0 and 3 of 10, every failure `timed out after 2000 ms waiting for the first video frame`, and once one had failed every replay after it in that block failed too; with D561, 10 and 10 of 10.
+
+**Limits.** A video thread that stays stuck outside the encoder loop for 10 s still costs the newer connection its picture.
+
+
+## D536. Test personas are fixed tables in the binary (2026-12-02)
+
+**Choice.** `phonedriver_core::personas`: `edge-unicode`, `rtl-arabic`, `long-names`, `leap-day`, `invalid-email`, each a value for the same eleven blanks (`name first last email phone username birthday address city company bio`). Written by hand, so a run is the same every time and needs no model and no network (D9). `invalid-email` is a run that passes when its steps run: whether the app accepts the address is what a `check` in the file asks.
+
+**Rejected.** Generated or random identities (a failure could not be repeated), and personas with passwords or codes (a secret is read from the environment, D98, and a table of passwords would be one more place for them to leak).
+
+## D537. `replay --persona` is the matrix loop with one more axis (2026-12-02)
+
+**Choice.** The persona is an axis of `matrix`'s cells, run by the same loop, report and failure screenshot, with no second loop; a persona cell pins nothing unless the `.env` beside the file does. Before any step: an unknown persona is refused with the list; a blank that the persona and `--var` leave unfilled is refused naming the persona and what a persona gives; and a blank inside a step that types a secret (`secret`, `secret_env`) that only a persona would fill is refused. It takes `--var` and no other `replay` option. Failure screenshots go to `personas-<file>/`, which is removed when nothing was written to it. Before the first run the file is read once with each persona's values (found live after the v0.2.0 merge, whose D534 check read it with `--var` alone and refused every persona run; red then green as `replay::a_persona_replay_types_each_personas_values_into_the_device`).
+
+**Evidence.** The testbeds' `register` screen (new, both platforms) logs each field exactly as it arrived; counts in `progress.md`.
+
+## D540. `heatmap` reads the traces, and a trace line keeps whether anything changed (2026-12-02)
+
+**Observed.** A trace line holds each touch the daemon sent (`touches[].from`, `at_ms`) but not what the reply said about change: the summary of a tap that changed nothing is `tapped @e3 "Dead"`, and the words `no change` are added by the client from the reply's `changed` field.
+
+**Choice.** The trace line of an `act` keeps that field, `changed`, which the daemon already computed: one boolean beside what is already written, no new recording. An older trace is read by its reply's words. `heatmap` reads only traces: a saved `.steps` file holds targets, not where they landed.
+
+**A spot** is taps within 40 points of its centre. A **dead zone**: every tap of the spot changed nothing. A **rage-tap**: three or more taps that changed nothing within two seconds; one `tap --count 3` is three taps. The brief's "tapped with nothing drawn" is read as the tap's own verdict, which on a Simulator and an Android emulator is made from the frames and the tree (D222, D260).
+
+## D541. Screens in a heatmap are pictures that look alike (2026-12-02)
+
+**Choice.** The screen under a tap is the newest screenshot its trace kept before it (`PHONEDRIVER_TRACE_SCREENS=1`). Pictures whose 16x32 brightness grids differ by under 6 of 255 on average are one screen (a clock or a pressed button is not a new screen), the four busiest are drawn side by side, faded, with a disc per spot (blue, orange dead, red rage) and its count. Without a picture the panel is a grey sheet the size of the taps.
+
+**Limits.** Screens are told apart by their pictures only: a screen that scrolled is another screen, and two screens that look alike are one.

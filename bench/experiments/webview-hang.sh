@@ -173,6 +173,11 @@ web_round() {
   adbs shell am force-stop $TB
 }
 
+# Other agents' phonedriver processes run on this machine: stop only the ones started from this binary's path.
+stop_by_path() {
+  powershell -NoProfile -Command "Get-Process | Where-Object { \$_.Path -eq '$(cygpath -w "$1")' } | Stop-Process -Force" >/dev/null 2>&1
+}
+
 bench_round() {
   local only=()
   [ "$ARM" = webform ] && only=(--only testbed-web-form)
@@ -184,8 +189,8 @@ bench_round() {
     if alive; then silent=0; else silent=$((silent + 1)); fi
     if [ $silent -ge 3 ]; then
       log "adb shell silent for a minute during the round, stopping the bench"
-      taskkill /F /IM phonedriver-bench.exe >/dev/null 2>&1
-      taskkill /F /IM phonedriver.exe >/dev/null 2>&1
+      stop_by_path "$BENCH"
+      stop_by_path "$PHONEDRIVER"
       break
     fi
   done

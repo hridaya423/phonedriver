@@ -10,7 +10,7 @@ use crate::adb::{Adb, ShellPacket};
 type Result<T> = std::result::Result<T, Error>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Way {
+pub(crate) enum Way {
     Root,
     Su,
     RunAs,
@@ -18,7 +18,7 @@ enum Way {
 
 impl Way {
     /// `command` run in the app's data folder as the way's user.
-    fn wrap(self, package: &str, command: &str) -> String {
+    pub(crate) fn wrap(self, package: &str, command: &str) -> String {
         match self {
             Way::Root => format!("cd /data/data/{package} && {command}"),
             Way::Su => format!("su 0 sh -c 'cd /data/data/{package} && {command}'"),
@@ -29,7 +29,7 @@ impl Way {
 
 const NOT_READABLE: &str = "is not debuggable and this device is not rooted, so its data cannot be read or replaced: a release build keeps its data private. Use an emulator image with root (a Google APIs one, not Play Store) or a debug build of the app";
 
-async fn way(adb: &Adb, serial: &str, package: &str) -> Result<Way> {
+pub(crate) async fn way(adb: &Adb, serial: &str, package: &str) -> Result<Way> {
     let says = |out: crate::adb::ShellOutput| out.stdout_text().trim().to_string();
     if says(adb.shell(serial, "id -u").await?) == "0" {
         return Ok(Way::Root);

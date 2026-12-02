@@ -479,6 +479,18 @@ impl Device for Stoppable {
     async fn app_build(&self, app: &AppId) -> Result<Option<String>> {
         self.inner.app_build(app).await
     }
+    async fn routes(&self, app: &AppId) -> Result<phonedriver_core::routes::Routes> {
+        self.inner.routes(app).await
+    }
+    async fn drain(&self, app: &AppId) -> Result<phonedriver_core::drain::Reading> {
+        self.inner.drain(app).await
+    }
+    async fn storage(&self, app: &AppId) -> Result<phonedriver_core::storage::Snapshot> {
+        self.inner.storage(app).await
+    }
+    async fn perf(&self, app: &AppId, reset: bool) -> Result<phonedriver_core::perf::Reading> {
+        self.inner.perf(app, reset).await
+    }
     async fn hardware_serial(&self) -> Result<Option<String>> {
         self.inner.hardware_serial().await
     }

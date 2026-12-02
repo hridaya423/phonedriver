@@ -2,6 +2,7 @@
 
 pub mod frame_store;
 pub mod h264;
+pub mod heat;
 pub mod image;
 pub mod marks;
 pub mod receive;

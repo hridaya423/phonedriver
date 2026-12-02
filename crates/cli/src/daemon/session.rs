@@ -1,7 +1,7 @@
 //! What one named session remembers about one device: its refs and the last screen it was shown.
 
-use phonedriver_core::diff::{Change, DiffOrFull, diff_below};
-use phonedriver_core::element::{Actions, Element, ElementState, Ref, Role};
+use phonedriver_core::diff::{BACK_CALLS, Change, DiffOrFull, back_to, diff_below};
+use phonedriver_core::element::{Actions, Element, ElementState, Ref, Role, Source};
 use phonedriver_core::error::{Category, Direction, Error};
 use phonedriver_core::geometry::{Point, Rect};
 use phonedriver_core::refs::RefTable;
@@ -17,6 +17,12 @@ struct Below {
     screen: Rendered,
 }
 
+/// A screen the agent was shown whole and then left, and the call that last showed it.
+struct Left {
+    at: u32,
+    screen: Rendered,
+}
+
 fn refs_of(r: &Rendered) -> Vec<Ref> {
     r.elements.iter().map(|e| e.r#ref).collect()
 }
@@ -26,6 +32,13 @@ pub struct Session {
     pub refs: RefTable,
     pub last: Option<Rendered>,
     below: Option<Below>,
+    /// The screens the agent was shown whole and then left, oldest first (decision D546).
+    left: std::collections::VecDeque<Left>,
+    /// Replies that showed a screen, and the one that last showed `last`.
+    calls: u32,
+    shown_at: u32,
+    /// The agent was shown all of `last`: a snapshot with `--interactive`, `--within` or `--max-lines` leaves lines out.
+    whole: bool,
     /// The last snapshot merged text from pixels, so target resolution does too.
     pub ocr: bool,
     /// The categories of guarded tap the human allowed for the rest of this session; it ends with the daemon.
@@ -50,6 +63,12 @@ pub struct Session {
     pub handed_back: bool,
     /// When this session first called on the device: `logs --net` lists the requests seen since.
     pub opened: Option<tokio::time::Instant>,
+    /// What the actions run under the `perf` order cost the app (decision D445).
+    pub perf: phonedriver_core::perf::Log,
+    /// The data an app had when `storage --begin` was asked, held in memory only (decision D453).
+    pub storage: Option<(String, phonedriver_core::storage::Snapshot)>,
+    /// The counters of an app when `drain --begin` was asked (decision D450).
+    pub drain: Option<(String, phonedriver_core::drain::Reading)>,
 }
 
 /// How many dropped text fields a session remembers.
@@ -75,6 +94,7 @@ impl Session {
         self.unsure = false;
         if next.is_none() {
             self.ocr = false;
+            self.left.clear();
         }
         if let Some(now) = &next {
             self.learn_hints(now);
@@ -93,6 +113,9 @@ impl Session {
                 self.gone.drain(..over);
             }
             _ => self.gone.clear(),
+        }
+        if self.last.is_none() && next.is_some() {
+            self.was_shown(true);
         }
         self.last = next;
     }
@@ -185,8 +208,30 @@ impl Session {
     }
 
     /// What `now` changed since the screen the agent was last shown. A dialog or menu is a window of its own whose
-    /// tree has none of the screen under it, so when it closes the screen is back as a new one: say so instead.
+    /// tree has none of the screen under it, so when it closes the screen is back as a new one: say so instead. A
+    /// screen the agent left up to `BACK_CALLS` calls ago is told the same way (decision D546).
     pub fn diff_for_reply(&mut self, now: &Rendered) -> Option<DiffOrFull> {
+        self.reply_diff(now, true)
+    }
+
+    /// `diff_for_reply` for `snapshot --diff`, which remembers only the one screen before the last.
+    pub fn diff_for_snapshot(&mut self, now: &Rendered) -> Option<DiffOrFull> {
+        self.reply_diff(now, false)
+    }
+
+    /// The agent was shown `last` by a call that did not go through `diff_for_reply`.
+    pub fn was_shown(&mut self, whole: bool) {
+        self.calls += 1;
+        self.shown_at = self.calls;
+        self.whole = whole;
+    }
+
+    /// A snapshot that left lines out (`--interactive`, `--within`, `--max-lines`) did not show the agent the whole screen.
+    pub fn whole_unless(&mut self, whole: bool) {
+        self.whole = self.whole && whole;
+    }
+
+    fn reply_diff(&mut self, now: &Rendered, deep: bool) -> Option<DiffOrFull> {
         let prev = self.last.as_ref()?;
         let below = self
             .below
@@ -194,7 +239,7 @@ impl Session {
             .filter(|b| b.covering == refs_of(prev))
             .map(|b| &b.screen);
         let had_below = below.is_some();
-        let reply = diff_below(prev, now, below);
+        let mut reply = diff_below(prev, now, below);
         match &reply {
             DiffOrFull::Full => {
                 self.below = Some(Below {
@@ -212,6 +257,39 @@ impl Session {
             }
             DiffOrFull::Diff(_) => {}
         }
+        self.calls += 1;
+        let call = self.calls;
+        let prev_whole = self.whole;
+        if deep && matches!(reply, DiffOrFull::Full) {
+            let shown: Vec<(u32, &Rendered)> =
+                self.left.iter().map(|l| (call - l.at, &l.screen)).collect();
+            if let Some((at, back)) = back_to(now, &shown) {
+                self.left.remove(at);
+                reply = back;
+            }
+        }
+        let same_screen = matches!(
+            &reply,
+            DiffOrFull::Diff(c) if !matches!(c.first(), Some(Change::Uncovered | Change::Back { .. }))
+        );
+        if !same_screen {
+            self.whole = true;
+        }
+        let ocr = prev.elements.iter().any(|e| e.source == Source::Ocr);
+        if !same_screen {
+            let here = refs_of(now);
+            self.left.retain(|l| refs_of(&l.screen) != here);
+        }
+        if !same_screen && prev_whole && !ocr {
+            self.left.push_back(Left {
+                at: self.shown_at,
+                screen: prev.clone(),
+            });
+            while self.left.len() > BACK_CALLS as usize {
+                self.left.pop_front();
+            }
+        }
+        self.shown_at = call;
         Some(reply)
     }
 
@@ -714,6 +792,7 @@ fn not_found(now: &Rendered, text: &str) -> Error {
         stayed: false,
         above: further(now, Actions::SCROLL_UP, |_| true).is_some(),
         dialog: now.dialog_over(),
+        covered: None,
         screen: None,
     }
 }
@@ -1447,5 +1526,238 @@ mod tests {
             panic!("{err:?}")
         };
         assert_eq!(matches.len(), 2, "{matches:?}");
+    }
+
+    fn titled(s: &mut Session, title: &str, labels: &[&str]) -> Rendered {
+        let mut nodes = vec![format!(
+            r#"{{"p":-1,"w":1,"cls":"android.widget.TextView","text":"{title}","b":[0,0,400,30],"f":"vVe"}}"#
+        )];
+        nodes.extend(labels.iter().enumerate().map(|(i, l)| {
+            let y = 40 + i * 40;
+            format!(
+                r#"{{"p":-1,"w":1,"cls":"android.widget.Button","text":"{l}","b":[0,{y},400,{}],"f":"vVe","a":["tap"]}}"#,
+                y + 30
+            )
+        }));
+        let json = format!(
+            r#"{{"windows":[{{"id":1,"type":"application","package":"com.example","bounds":[0,0,400,800]}}],"nodes":[{}]}}"#,
+            nodes.join(",")
+        );
+        let tree = RawTree::from_android_json(&json, Scale { density: 1.0 }).unwrap();
+        let nodes = prune(&tree);
+        let refs = s.refs.assign(&tree, &nodes);
+        let header = Header {
+            app: Some(phonedriver_core::render::AppLine {
+                id: "com.example".into(),
+                name: None,
+            }),
+            ..Header::default()
+        };
+        Rendered::build(nodes, &refs, header)
+    }
+
+    fn told(s: &mut Session, now: Rendered) -> String {
+        let reply = s.diff_for_reply(&now);
+        reply_text(s, now, reply)
+    }
+
+    fn told_by_snapshot(s: &mut Session, now: Rendered) -> String {
+        let reply = s.diff_for_snapshot(&now);
+        reply_text(s, now, reply)
+    }
+
+    fn reply_text(s: &mut Session, now: Rendered, reply: Option<DiffOrFull>) -> String {
+        let text = match reply {
+            Some(DiffOrFull::Diff(c)) => DiffOrFull::Diff(c).text(&now),
+            _ => now
+                .text(&phonedriver_core::render::Filters::default())
+                .unwrap(),
+        };
+        s.set_last(Some(now));
+        text
+    }
+
+    const ROWS: [&str; 10] = ["A", "B", "C", "D", "E", "F", "G", "H", "I", "J"];
+    const FORM: [&str; 3] = ["Save", "Delete", "Label"];
+
+    fn on_the_list(s: &mut Session) -> Rendered {
+        let list = titled(s, "Alarms", &ROWS);
+        s.set_last(Some(list.clone()));
+        list
+    }
+
+    fn is_whole(reply: &str) -> bool {
+        reply.lines().any(|l| l.starts_with("@e"))
+    }
+
+    fn three_screens_on(s: &mut Session) {
+        let detail = titled(s, "Edit alarm", &FORM);
+        assert!(is_whole(&told(s, detail)));
+        let sound = titled(s, "Sound", &["Radar", "Bell", "Chime"]);
+        assert!(is_whole(&told(s, sound)));
+    }
+
+    #[test]
+    fn a_list_the_agent_left_three_calls_ago_is_told_as_back() {
+        let mut s = Session::default();
+        on_the_list(&mut s);
+        three_screens_on(&mut s);
+        let list = titled(&mut s, "Alarms", &ROWS);
+        assert_eq!(
+            told(&mut s, list),
+            "screen from 3 calls ago (\"Alarms\") is back, unchanged"
+        );
+    }
+
+    #[test]
+    fn a_detail_opened_again_after_going_back_to_the_list_is_told_as_back() {
+        let mut s = Session::default();
+        on_the_list(&mut s);
+        let detail = titled(&mut s, "Edit alarm", &FORM);
+        told(&mut s, detail);
+        let list = titled(&mut s, "Alarms", &ROWS);
+        assert_eq!(
+            told(&mut s, list),
+            "the screen before the last one is back, unchanged"
+        );
+        let detail = titled(&mut s, "Edit alarm", &FORM);
+        assert_eq!(
+            told(&mut s, detail),
+            "screen from 2 calls ago (\"Edit alarm\") is back, unchanged"
+        );
+    }
+
+    #[test]
+    fn a_screen_left_more_than_eight_calls_ago_or_before_a_restart_is_printed_whole() {
+        let mut s = Session::default();
+        on_the_list(&mut s);
+        for i in 0..8 {
+            let other = titled(
+                &mut s,
+                &format!("Page {i}"),
+                &[&format!("X{i}"), &format!("Y{i}")],
+            );
+            told(&mut s, other);
+        }
+        let list = titled(&mut s, "Alarms", &ROWS);
+        assert!(is_whole(&told(&mut s, list)));
+
+        let mut s = Session::default();
+        on_the_list(&mut s);
+        three_screens_on(&mut s);
+        s.set_last(None);
+        let list = titled(&mut s, "Alarms", &ROWS);
+        assert!(is_whole(&told(&mut s, list)));
+    }
+
+    #[test]
+    fn a_screen_the_agent_saw_only_in_part_is_not_remembered() {
+        let mut s = Session::default();
+        on_the_list(&mut s);
+        s.whole_unless(false);
+        three_screens_on(&mut s);
+        let list = titled(&mut s, "Alarms", &ROWS);
+        assert!(is_whole(&told(&mut s, list)));
+    }
+
+    #[test]
+    fn snapshot_diff_does_not_tell_a_screen_from_several_calls_ago_as_back() {
+        let mut s = Session::default();
+        on_the_list(&mut s);
+        three_screens_on(&mut s);
+        let list = titled(&mut s, "Alarms", &ROWS);
+        assert!(is_whole(&told_by_snapshot(&mut s, list)));
+    }
+
+    type Picture = std::collections::BTreeMap<u32, String>;
+
+    fn picture(now: &Rendered) -> Picture {
+        now.elements
+            .iter()
+            .filter(|e| now.listed(e))
+            .map(|e| (e.r#ref.0, now.line(e)))
+            .collect()
+    }
+
+    /// What an agent holds after a reply: the picture it started from with the reply's changes applied. A line the
+    /// reply does not mention is left as it was, so a stale one would show up against a full render.
+    fn applied(mut base: Picture, changes: &[Change], now: &Rendered) -> Picture {
+        for c in changes {
+            let r = match c {
+                Change::Removed(r) => {
+                    base.remove(&r.0);
+                    continue;
+                }
+                Change::Added(r) | Change::Changed { r#ref: r, .. } => *r,
+                _ => continue,
+            };
+            if let Some(i) = now.index_of(r).filter(|&i| now.listed(&now.elements[i])) {
+                base.insert(r.0, now.line(&now.elements[i]));
+            }
+        }
+        base
+    }
+
+    #[test]
+    fn over_thousands_of_random_returns_every_line_a_short_reply_leaves_out_is_the_line_a_full_screen_prints()
+     {
+        let mut seed = 0x2545_f491_4f6c_dd1du64;
+        let mut roll = move |n: usize| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed % n as u64) as usize
+        };
+        let (mut backs, mut uncovered) = (0, 0);
+        for _walk in 0..200 {
+            let mut s = Session::default();
+            let first = on_the_list(&mut s);
+            let mut seen = vec![picture(&first)];
+            let mut below = None;
+            for _step in 0..60 {
+                let page = roll(4);
+                let title = format!("Page {page}");
+                let mut rows: Vec<String> = (0..10).map(|i| format!("P{page} row {i}")).collect();
+                match roll(5) {
+                    0 => rows[roll(10)] = format!("changed {}", roll(3)),
+                    1 => {
+                        rows.remove(roll(10));
+                    }
+                    2 => rows.swap(roll(10), roll(10)),
+                    _ => {}
+                }
+                let labels: Vec<&str> = rows.iter().map(String::as_str).collect();
+                let now = titled(&mut s, &title, &labels);
+                let before = seen.last().unwrap().clone();
+                let call = seen.len();
+                let reply = s.diff_for_reply(&now).unwrap();
+                let after = match &reply {
+                    DiffOrFull::Full => {
+                        below = Some(before);
+                        picture(&now)
+                    }
+                    DiffOrFull::Diff(c) => {
+                        let base = match c.first() {
+                            Some(Change::Back { calls, .. }) => {
+                                below = Some(before.clone());
+                                backs += 1;
+                                assert!((2..=BACK_CALLS).contains(calls), "{calls}");
+                                seen[call - *calls as usize].clone()
+                            }
+                            Some(Change::Uncovered) => {
+                                uncovered += 1;
+                                below.take().unwrap()
+                            }
+                            _ => before,
+                        };
+                        applied(base, c, &now)
+                    }
+                };
+                assert_eq!(after, picture(&now), "{}", reply.text(&now));
+                seen.push(after);
+                s.set_last(Some(now));
+            }
+        }
+        assert!(backs > 1000 && uncovered > 100, "{backs} {uncovered}");
     }
 }

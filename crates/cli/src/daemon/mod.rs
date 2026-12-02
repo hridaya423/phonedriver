@@ -98,6 +98,10 @@ pub const ACTOR_METHODS: &[&str] = &[
     "demo",
     "env",
     "mark",
+    "perf",
+    "storage",
+    "drain",
+    "routes",
     "camera",
     "location",
     "posture",
@@ -738,6 +742,10 @@ impl Daemon {
                     "location" => Call::Location(rpc::params(params)?),
                     "posture" => Call::Posture(rpc::params(params)?),
                     "listen" => Call::Listen(rpc::params(params)?),
+                    "perf" => Call::Perf,
+                    "storage" => Call::Storage(rpc::params(params)?),
+                    "drain" => Call::Drain(rpc::params(params)?),
+                    "routes" => Call::Routes(rpc::params(params)?),
                     "notifications" => Call::Notifications(rpc::params(params)?),
                     "files" => {
                         let p: crate::wire::FilesParams = rpc::params(params)?;

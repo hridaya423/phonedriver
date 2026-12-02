@@ -542,6 +542,26 @@ impl Device for ScopedDevice {
         self.inner.app_build(app).await
     }
 
+    async fn routes(&self, app: &AppId) -> Result<phonedriver_core::routes::Routes> {
+        self.in_scope(app, "this read")?;
+        self.inner.routes(app).await
+    }
+
+    async fn drain(&self, app: &AppId) -> Result<phonedriver_core::drain::Reading> {
+        self.in_scope(app, "this read")?;
+        self.inner.drain(app).await
+    }
+
+    async fn storage(&self, app: &AppId) -> Result<phonedriver_core::storage::Snapshot> {
+        self.in_scope(app, "this read")?;
+        self.inner.storage(app).await
+    }
+
+    async fn perf(&self, app: &AppId, reset: bool) -> Result<phonedriver_core::perf::Reading> {
+        self.in_scope(app, "this measurement")?;
+        self.inner.perf(app, reset).await
+    }
+
     async fn snapshot_save(&self, _name: &str) -> Result<Option<u64>> {
         Err(Error::Unsupported {
             op: phonedriver_core::error::Op::App,

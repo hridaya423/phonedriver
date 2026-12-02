@@ -26,6 +26,8 @@ pub enum Order {
     Alerts(AlertOrder),
     /// Every request the page made during the action goes in its reply, not only the failed ones (decision D215).
     Net,
+    /// The reply names the frames, janky frames, worst frame and memory of the action when they are notable (decision D445).
+    Perf,
 }
 
 impl Order {
@@ -34,8 +36,10 @@ impl Order {
         let text = text.trim();
         let (kind, rest) = text.split_once(':').unwrap_or((text, ""));
         let rest = rest.trim();
-        if text == "net" {
-            return Ok(Order::Net);
+        match text {
+            "net" => return Ok(Order::Net),
+            "perf" => return Ok(Order::Perf),
+            _ => {}
         }
         match kind.trim() {
             "dismiss" => {
@@ -59,7 +63,7 @@ impl Order {
                 )),
             },
             _ => Err(format!(
-                "`{text}` is not a standing order; use dismiss:\"<label>\", alerts:allow|deny|stop or net"
+                "`{text}` is not a standing order; use dismiss:\"<label>\", alerts:allow|deny|stop, net or perf"
             )),
         }
     }
@@ -77,6 +81,7 @@ impl fmt::Display for Order {
             Order::Alerts(AlertOrder::Deny) => f.write_str("alerts:deny"),
             Order::Alerts(AlertOrder::Stop) => f.write_str("alerts:stop"),
             Order::Net => f.write_str("net"),
+            Order::Perf => f.write_str("perf"),
         }
     }
 }
@@ -281,7 +286,7 @@ pub fn pick(
     }
     let alerts = orders.iter().rev().find_map(|o| match o {
         Order::Alerts(a) => Some(*a),
-        Order::Dismiss(_) | Order::Net => None,
+        Order::Dismiss(_) | Order::Net | Order::Perf => None,
     });
     if layer == Layer::Alert && alerts == Some(AlertOrder::Stop) {
         return None;

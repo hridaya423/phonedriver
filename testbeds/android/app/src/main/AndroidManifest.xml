@@ -30,6 +30,7 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="dev.phonedriver.testbed" android:host="list" />
                 <data android:scheme="dev.phonedriver.testbed" android:host="tab" />
+                <data android:scheme="dev.phonedriver.testbed" android:host="product" />
             </intent-filter>
         </activity>
         <activity
