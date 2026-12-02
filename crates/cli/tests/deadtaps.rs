@@ -797,6 +797,82 @@ async fn a_tap_that_puts_up_a_modal_replies_only_after_it_takes_touches() {
     }
 }
 
+/// The Simulator's tree stays stale for a while after a sheet's pixels are gone, and two reads agree on the stale
+/// screen: Contacts' `Done` listed the sheet half torn down 7 times in 15 under load.
+#[tokio::test(start_paused = true)]
+async fn a_tap_made_inside_a_sheet_is_answered_with_the_screen_the_tree_ends_on() {
+    let fake = Arc::new(
+        FakeDevice::new(vec![sheet_screen()])
+            .with_motion()
+            .with_id("sim:DEAD")
+            .with_system_bars(vec![STATUS_BAR]),
+    );
+    let home = tempfile::tempdir().unwrap();
+    let d = Daemon::new(
+        Arc::new(OneDevice(fake.clone())),
+        Config {
+            home: home.path().to_path_buf(),
+        },
+    );
+    started(&d, &fake).await;
+    let f = fake.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        f.set_tree(screen("Half"));
+        frame(&f, 600.0);
+        tokio::time::sleep(Duration::from_millis(900)).await;
+        f.set_tree(screen("Final"));
+    });
+    let r = tap(&d, "B1").await;
+    let text = r["observation"]["text"].as_str().unwrap();
+    assert!(text.contains("Final"), "{text}");
+}
+
+fn pushed_list(selected: bool, pushed: bool) -> RawTree {
+    let flags = if selected { "vVes" } else { "vVe" };
+    let mut nodes = vec![
+        r#"{"p":-1,"w":1,"cls":"XCUIElementTypeApplication","b":[0,0,360,800],"f":"vVe"}"#
+            .to_string(),
+        format!(
+            r#"{{"p":0,"w":1,"cls":"XCUIElementTypeButton","text":"B1","b":[0,100,360,160],"f":"{flags}","a":["tap"]}}"#
+        ),
+    ];
+    for i in 2..=5 {
+        nodes.push(format!(
+            r#"{{"p":0,"w":1,"cls":"XCUIElementTypeButton","text":"B{i}","b":[0,{},360,{}],"f":"vVe","a":["tap"]}}"#,
+            100 + i * 60,
+            160 + i * 60
+        ));
+    }
+    if pushed {
+        for t in ["Back", "Title"] {
+            nodes.push(format!(
+                r#"{{"p":0,"w":1,"cls":"XCUIElementTypeButton","text":"{t}","b":[0,0,100,40],"f":"vVe","a":["tap"]}}"#
+            ));
+        }
+    }
+    RawTree::from_ios_json(&format!(
+        r#"{{"windows":[{{"id":1,"type":"application","package":"com.example","bounds":[0,0,360,800],"layer":1}}],"nodes":[{}]}}"#,
+        nodes.join(",")
+    ))
+    .unwrap()
+}
+
+/// The app was stalled while the tap landed, so its page was pushed after the screen buffer stopped changing: the
+/// tapped control is selected in the tree and the page's elements are there (a replayed `tap General` in CI, D530).
+#[tokio::test(start_paused = true)]
+async fn a_tap_whose_own_control_changed_in_the_tree_is_not_called_undrawn() {
+    let (d, fake, _home) = setup("sim:DEAD");
+    fake.set_tree(pushed_list(false, false));
+    started(&d, &fake).await;
+    fake.set_tree(pushed_list(true, true));
+    let r = tap(&d, "B1").await;
+    assert_eq!(r["observation"]["kind"], "diff", "{r}");
+    assert_eq!(r["changed"], true, "{r}");
+    assert_ne!(r["nochange"], json!({"reason": "undrawn"}), "{r}");
+    assert!(r["nochange"].is_null(), "{r}");
+}
+
 /// A cold runner's frames come late, or the Simulator's screen buffer does not show a page that was pushed: a tree that
 /// shows a new screen is believed over the frames (a replayed `tap General` in CI: `it changed nothing this time`).
 #[tokio::test(start_paused = true)]

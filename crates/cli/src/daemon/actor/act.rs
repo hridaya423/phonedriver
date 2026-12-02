@@ -14,10 +14,9 @@ const MODAL_PRESENTS: Duration = Duration::from_millis(400);
 
 fn a_modal_is_in_front(screen: Option<&Rendered>) -> bool {
     screen.is_some_and(|l| {
-        l.elements.iter().any(|e| {
-            matches!(e.role, Role::Alert | Role::Dialog)
-                || e.label.as_deref() == Some("dismiss popup")
-        })
+        l.elements
+            .iter()
+            .any(|e| matches!(e.role, Role::Alert | Role::Dialog) || e.dismisses_a_popup())
     })
 }
 
@@ -266,6 +265,7 @@ impl Actor {
         let prepared = self.prepare(&p.action).await;
         self.lap("prepare", t);
         let (woke, unlocked) = prepared?;
+        self.still_in_the_approved_app(s, &p).await?;
         if let Some(scope) = self.scope.clone()
             && !matches!(&p.action, Action::Launch { .. } | Action::Open { .. })
             && !matches!(&p.action, Action::Press { key } if matches!(key.as_str(), "back" | "home" | "lock"))
@@ -385,11 +385,34 @@ impl Actor {
         Ok(result)
     }
 
+    /// `act_once`, run again once from the start when the device refused the first touch of it because a window had
+    /// appeared since the check (decision D517); a call that had sent a touch already ends there instead.
     pub(super) async fn act_now(
         &mut self,
         s: &mut Session,
         p: ActParams,
     ) -> Result<ActionResult, Error> {
+        let again = p.clone();
+        let aim_changed = |e: &Error| matches!(e, Error::Refused { detail } if detail == phonedriver_core::device::AIM_CHANGED);
+        match self.act_once(s, p).await {
+            Err(e) if aim_changed(&e) && self.aimed_sent == 1 => {
+                match self.act_once(s, again).await {
+                    Err(e) if aim_changed(&e) => {
+                        self.aimed_sent = self.aimed_sent.saturating_sub(1);
+                        Err(self.refusal(phonedriver_core::device::AIM_CHANGED.into()))
+                    }
+                    other => other,
+                }
+            }
+            Err(e) if aim_changed(&e) => {
+                self.aimed_sent = self.aimed_sent.saturating_sub(1);
+                Err(self.refusal(phonedriver_core::device::AIM_CHANGED.into()))
+            }
+            other => other,
+        }
+    }
+
+    async fn act_once(&mut self, s: &mut Session, p: ActParams) -> Result<ActionResult, Error> {
         self.aim_afresh();
         if let Action::Clear { target } = p.action.clone()
             && !self
@@ -802,7 +825,7 @@ impl Actor {
                 if every_request(&p.expect) && device.requests().is_none() {
                     return Err(Error::Unsupported {
                         op: Op::Launch,
-                        reason: "this device's requests cannot be seen yet: on an iPhone or iPad the request log is not built, so `net` has nothing to show; launch without `net`",
+                        reason: "this device's requests cannot be seen: an iPhone or iPad is read from its packets, which Apple lets through only on the cable; connect it by cable, or launch without `net`",
                     });
                 }
                 let t = Instant::now();
@@ -841,7 +864,10 @@ impl Actor {
                     if every_request(&p.expect) && device.watches_launches() {
                         let running = device.running(&found.id).await? == Some(true);
                         let watched = running && device.watching(&found.id).await?;
-                        (!watched, running && !watched)
+                        (
+                            !watched,
+                            running && !watched && device.watch_needs_restart(),
+                        )
                     } else {
                         (false, false)
                     };
@@ -1660,7 +1686,8 @@ impl Actor {
     ) -> Result<ActionResult, Error> {
         let device = self.device()?;
         let simulator = device.info().id.starts_with("sim:") && device.frames_follow();
-        let new_screen = r.observation.kind == Kind::Full;
+        let new_screen = r.observation.kind == Kind::Full
+            || target.is_some_and(|t| the_control_changed(&r.observation.text, t));
         let unseen = simulator && r.settled && !self.drew && r.verified.is_none() && !new_screen;
         if unseen && r.changed && self.drawn_before {
             r.changed = false;
@@ -2671,6 +2698,19 @@ async fn app_window_drawn(
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
+}
+
+/// Whether a difference lists the tapped control itself as changed or gone: the app took the touch, whatever the
+/// frames drew. A tap that was dropped leaves its control as it was (D530).
+fn the_control_changed(diff: &str, tapped: Ref) -> bool {
+    diff.lines().any(|l| {
+        l.strip_prefix("~ @")
+            .or_else(|| l.strip_prefix("- @"))
+            .is_some_and(|rest| {
+                rest.strip_prefix(&tapped.to_string())
+                    .is_some_and(|after| after.is_empty() || after.starts_with(' '))
+            })
+    })
 }
 
 /// A reply whose only drawing was the press: no change.

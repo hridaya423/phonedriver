@@ -461,7 +461,7 @@ async fn a_launch_under_net_on_a_device_that_cannot_see_requests_is_refused_with
         },
     );
     let e = err(&d, "act", launch(&["net"])).await;
-    assert!(e.message.contains("request log is not built"), "{e:?}");
+    assert!(e.message.contains("only on the cable"), "{e:?}");
     assert!(
         !fake.calls().iter().any(|c| matches!(
             c,
@@ -469,5 +469,35 @@ async fn a_launch_under_net_on_a_device_that_cannot_see_requests_is_refused_with
         )),
         "{:?}",
         fake.calls()
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_device_that_listens_from_outside_the_app_watches_a_running_app_without_stopping_it() {
+    use phonedriver_core::testing::Call;
+    let fake = FakeDevice::new(vec![screen("Save")])
+        .lacking(Capabilities::FRAMES)
+        .with_watch_from_outside();
+    fake.install(&[("com.example.shop", "Shop")]);
+    fake.set_launch_takes(0);
+    fake.set_running(&["com.example.shop"]);
+    let fake = Arc::new(fake);
+    let home = tempfile::tempdir().unwrap();
+    let d = Daemon::new(
+        Arc::new(One(fake.clone())),
+        Config {
+            home: home.path().to_path_buf(),
+        },
+    );
+    let r = ok(&d, "act", launch(&["net"])).await;
+    assert!(
+        summary(&r).starts_with("launched Shop, watching its requests"),
+        "{r}"
+    );
+    let calls = fake.calls();
+    assert!(calls.contains(&Call::LaunchWatched(shop())), "{calls:?}");
+    assert!(
+        !calls.iter().any(|c| matches!(c, Call::AppOp(..))),
+        "{calls:?}"
     );
 }

@@ -153,7 +153,23 @@ fn with_server(
     Ok(Some(text))
 }
 
+/// With `PHONEDRIVER_SCRATCH_ROOT` set, a place this module would write that is not under it. A test or an agent's
+/// harness sets it beside the scratch HOME, so a variable it forgot (APPDATA, CODEX_HOME) fails the run and does not
+/// write a person's real config: twice on 2026-12-01 a test run on win-pc wrote the owner's own VS Code and Codex
+/// files.
+fn outside_scratch(path: &Path) -> Option<String> {
+    let root = std::env::var_os("PHONEDRIVER_SCRATCH_ROOT")?;
+    let plain = |p: &Path| p.to_string_lossy().replace('\\', "/").to_lowercase();
+    let root = plain(&PathBuf::from(root));
+    let target = plain(path);
+    (!target.starts_with(root.trim_end_matches('/')))
+        .then(|| format!("{} is outside PHONEDRIVER_SCRATCH_ROOT", path.display()))
+}
+
 fn in_file(file: &Path, key: &str, server: &Server, dry_run: bool) -> Outcome {
+    if let Some(why) = outside_scratch(file) {
+        return Outcome::Failed(why);
+    }
     let existing = std::fs::read_to_string(file).ok();
     let text = match with_server(existing.as_deref(), key, server) {
         Ok(None) => return Outcome::Already,
@@ -196,6 +212,13 @@ fn claude(server: &Server, dry_run: bool) -> Outcome {
     if dry_run {
         return Outcome::Did(format!("would run: claude {}", args.join(" ")));
     }
+    if let Some(why) = outside_scratch(
+        &std::env::home_dir()
+            .unwrap_or_default()
+            .join(".claude.json"),
+    ) {
+        return Outcome::Failed(why);
+    }
     match Command::new(program).args(&args).output() {
         Ok(out) if out.status.success() => Outcome::Did("added, for every project".into()),
         Ok(out) if said(&out).contains("already exists") => Outcome::Already,
@@ -212,6 +235,13 @@ fn codex(server: &Server, dry_run: bool) -> Outcome {
     args.extend(server.words());
     if dry_run {
         return Outcome::Did(format!("would run: codex {}", args.join(" ")));
+    }
+    let codex_home = std::env::var_os("CODEX_HOME").map_or_else(
+        || std::env::home_dir().unwrap_or_default().join(".codex"),
+        PathBuf::from,
+    );
+    if let Some(why) = outside_scratch(&codex_home) {
+        return Outcome::Failed(why);
     }
     let has = Command::new(&program).args(["mcp", "get", NAME]).output();
     if has.is_ok_and(|out| out.status.success()) {
@@ -252,6 +282,9 @@ fn file_agent(dir: PathBuf, file: &str, key: &str, server: &Server, dry_run: boo
 fn with_skill(skills: &Path, dry_run: bool) -> Result<String, String> {
     use std::io::Write;
     let file = skills.join(NAME).join("SKILL.md");
+    if let Some(why) = outside_scratch(&file) {
+        return Err(why);
+    }
     match std::fs::read_to_string(&file) {
         Ok(has) if has == SKILL => return Ok(format!("skill already at {}", file.display())),
         Ok(_) => {

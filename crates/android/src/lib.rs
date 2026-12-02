@@ -9,6 +9,7 @@ pub mod control;
 mod demo;
 pub mod device;
 mod devtools;
+mod env;
 mod flutter;
 mod layouts;
 mod logs;

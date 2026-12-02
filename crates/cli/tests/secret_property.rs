@@ -277,6 +277,44 @@ fn files(dir: &Path) -> Vec<PathBuf> {
     out
 }
 
+struct Front {
+    socket: PathBuf,
+    clients: tokio::sync::Mutex<std::collections::HashMap<String, phonedriver::client::Client>>,
+}
+
+async fn through(
+    d: &Arc<Daemon>,
+    front: Option<&Front>,
+    session: &str,
+    method: &str,
+    params: Value,
+) -> (Result<Value, String>, Vec<String>) {
+    let mut lines = Vec::new();
+    let Some(front) = front else {
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let got = progress::told(Some(tx), d.call(session, method, params))
+            .await
+            .map_err(|e| format!("{e:?}"));
+        while let Ok(line) = rx.try_recv() {
+            lines.push(line);
+        }
+        return (got, lines);
+    };
+    let mut clients = front.clients.lock().await;
+    if !clients.contains_key(session) {
+        let client = phonedriver::client::Client::connect_to(&front.socket, session)
+            .await
+            .unwrap();
+        clients.insert(session.to_string(), client);
+    }
+    let client = clients.get_mut(session).unwrap();
+    let got = client
+        .call_with(method, params, |line| lines.push(line.to_string()))
+        .await
+        .map_err(|e| format!("{e:?}"));
+    (got, lines)
+}
+
 #[derive(Default)]
 struct Seen {
     typed_ok: usize,
@@ -342,16 +380,39 @@ async fn session(
         s.take(t);
         Some(vec![s.tree()])
     });
+    let farmed = crate::guard_rig::through_the_farm_requested();
+    let host_dir = farmed.then(|| tempfile::tempdir_in(home).unwrap());
+    let agent_dir = farmed.then(|| tempfile::tempdir_in(home).unwrap());
+    let host_home = host_dir
+        .as_ref()
+        .map_or_else(|| home.to_path_buf(), |d| d.path().to_path_buf());
     let d = Daemon::with_trace(
         Arc::new(One(fake.clone())),
         Config {
-            home: home.to_path_buf(),
+            home: host_home.clone(),
         },
         TraceOptions {
             full,
             screens: false,
         },
     );
+    let front: Option<Arc<Front>> = if farmed {
+        let host = crate::guard_rig::test_socket(&host_home, "host.sock");
+        let listener = phonedriver::daemon::socket::listen(&host).await.unwrap();
+        tokio::spawn(d.clone().serve_on(listener));
+        let socket = crate::guard_rig::farm_front(
+            host,
+            host_home.join("tmp"),
+            agent_dir.as_ref().unwrap().path(),
+        )
+        .await;
+        Some(Arc::new(Front {
+            socket,
+            clients: Default::default(),
+        }))
+    } else {
+        None
+    };
     let told: Arc<Mutex<Vec<String>>> = Arc::default();
     let log = told.clone();
     d.notify_with(move |n| log.lock().unwrap().push(format!("{} {}", n.title, n.body)));
@@ -361,13 +422,12 @@ async fn session(
     let mut fails = fails;
     let mut watcher = d.events();
     let mut call = async |session: &str, method: &str, params: Value| -> (bool, String) {
-        let (lines, mut told) = tokio::sync::mpsc::unbounded_channel();
-        let (ok, mut said) =
-            match progress::told(Some(lines), d.call(session, method, params)).await {
-                Ok(v) => (true, v.to_string()),
-                Err(e) => (false, format!("{e:?}")),
-            };
-        while let Ok(line) = told.try_recv() {
+        let (got, lines) = through(&d, front.as_deref(), session, method, params).await;
+        let (ok, mut said) = match got {
+            Ok(v) => (true, v.to_string()),
+            Err(e) => (false, e),
+        };
+        for line in lines {
             said.push_str(&format!(" [progress: {line}]"));
         }
         while let Ok(event) = watcher.try_recv() {
@@ -375,7 +435,14 @@ async fn session(
         }
         (ok, said)
     };
-    let _ = call("s", "snapshot", json!({})).await;
+    let first = call("s", "snapshot", json!({})).await;
+    if let Some(front) = &front {
+        assert!(
+            first.0 && !front.clients.lock().await.is_empty(),
+            "the farm was not on the path: {}",
+            first.1
+        );
+    }
     for (i, step) in steps.iter().enumerate() {
         let (what, (_, said)) = match step {
             Step::Snapshot => ("snapshot", call("s", "snapshot", json!({})).await),
@@ -669,12 +736,9 @@ async fn session(
                 let typed = format!("Tt{i}mW4zR8nB3c");
                 by_hand.push(typed.clone());
                 let mut said = call("s", "release", json!({})).await.1;
-                let (lines, mut lines_seen) = tokio::sync::mpsc::unbounded_channel();
                 let teacher = tokio::spawn({
-                    let d = d.clone();
-                    async move {
-                        progress::told(Some(lines), d.call("teacher", "teach", json!({}))).await
-                    }
+                    let (d, front) = (d.clone(), front.clone());
+                    async move { through(&d, front.as_deref(), "teacher", "teach", json!({})).await }
                 });
                 let touch = async |t: Touch| {
                     for _ in 0..100 {
@@ -707,11 +771,12 @@ async fn session(
                 tokio::time::sleep(std::time::Duration::from_millis(50)).await;
                 tap(330.0).await;
                 said.push_str(&call("someone", "teach", json!({"stop": true})).await.1);
-                match teacher.await.unwrap() {
+                let (got, lines) = teacher.await.unwrap();
+                match got {
                     Ok(v) => said.push_str(&v.to_string()),
-                    Err(e) => said.push_str(&format!("{e:?}")),
+                    Err(e) => said.push_str(&e),
                 }
-                while let Ok(line) = lines_seen.try_recv() {
+                for line in lines {
                     said.push_str(&format!(" [progress: {line}]"));
                 }
                 said.push_str(&call("teacher", "release", json!({})).await.1);
@@ -780,7 +845,10 @@ async fn session(
             ));
         }
     }
-    if let Ok(kept) = d.call("person", "why", json!({})).await {
+    if let Ok(kept) = through(&d, front.as_deref(), "person", "why", json!({}))
+        .await
+        .0
+    {
         let file = phonedriver::why::page(&kept);
         let steps: String = phonedriver::why::replay_steps(&kept)
             .0
@@ -1214,6 +1282,13 @@ async fn exposed_session(
     };
     let listener = phonedriver::daemon::socket::listen(&socket).await.unwrap();
     tokio::spawn(daemon.serve_on(listener));
+    let (socket, home) = if crate::guard_rig::through_the_farm_requested() {
+        let agent = tempfile::tempdir_in(dir).unwrap().keep();
+        let front = crate::guard_rig::farm_front(socket, home.join("tmp"), &agent).await;
+        (front, agent)
+    } else {
+        (socket, home)
+    };
     let folder = dir.join("project");
     std::fs::create_dir_all(folder.join("paths/com.example")).unwrap();
     let file: String = steps

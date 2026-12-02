@@ -1848,6 +1848,10 @@ The GitHub Action passes `--any-build`: it installs the build under test before 
 
 **Limits.** Two rows with the same text and no positions, where one page ends and the next begins, count once. A row whose text changes while the list scrolls (a clock, a progress line) is listed twice. A list that loads more as it is scrolled is collected as far as it had loaded when the drags stopped adding rows. Checked on Android; on iOS on the fake only.
 
+**Amended 2026-12-02: a row that changes by its digits is one row.** On Settings' About screen the uptime row read `1:02:15` on one page and `1:02:16` on the next, and every row the two pages shared was listed twice. Two pages line up when the rows they share are equal, or differ in one row of three or more by its digits only (`collect::lines_up`); a list of `Row 1, Row 2, Row 3` against `Row 4, Row 5, Row 6` differs in every row and is still not an overlap. On the API 37 emulator, `scroll down --collect 30` on About, 10 runs: the old matching listed 10 rows twice in 1 run (29 rows against 19), the new 0 of 10 (19 rows each run).
+
+**Amended 2026-12-02: tests that write an agent config cannot reach the owner's.** A test of `init` once wrote the owner's real VS Code `mcp.json` on win-pc because `APPDATA` was unset. Every such test now runs inside `tests/support/scratch.rs::env` (HOME, USERPROFILE, APPDATA, LOCALAPPDATA, CODEX_HOME and XDG_CONFIG_HOME in one scratch folder, which it names in `PHONEDRIVER_SCRATCH_ROOT`), and `init`'s writers (`in_file`, the Claude and Codex config, the skill) refuse a path outside that root when the variable is set; the test `init_refuses_a_config_outside_the_scratch_root_and_writes_nothing` has the red and the green.
+
 ## D117. Notifications are listed and waited for from the platform's list, not the shade (2026-11-24, #52)
 
 **Choice.** `Device::notifications()` returns `Notices {now_ms, notices}`, newest first, each with package, title, text, post time on the device's clock, and whether it is ongoing. Android runs `date +%s; dumpsys notification --noredact` in the agent's shell and parses the `Notification List` section (`crates/android/src/notifications.rs`); a group summary with no text of its own is dropped. Every other device answers `Unsupported`. The daemon method `notifications {app?, limit?}` renders a line each. `WaitCondition::Notification {pattern, app?}` polls once a second for a notification posted since the session's last action began (at most 120 s back; since the wait began when the session has done none) whose title or text holds one of the words. Its reply's summary names the app and `rows` holds the line. CLI `notifications` and `wait notification:"text"`; MCP `snapshot` with `notifications` and `wait` with `notification`.
@@ -5681,7 +5685,11 @@ So the answer is a file and line, not a component name, for every element that h
 
 **Evidence.** `crates/cli/tests/aimed.rs` (10 tests on a fake: a search over another app, over a call screen, the app's own call screen, a tap after a window event, a quiet tap's read count, a point tap on a call screen, banner taps and swipes, a tap that opens another app, keyboard, permission dialog and popup) failed 7 of 10 with the check switched off and pass; `taken::` 12 unit tests. API 37 emulator on win-pc (6 GB guests, 2026-12-01 20:00 to 21:20 UTC), `adb emu gsm call 5551234` with the testbed in front, the call never answered or declined (`mCallState=1` after every case): `tap` under the pill 10 of 10 no touch outside the app (7 refused, 3 sent after the pill had gone, each landing on the app); `tap x,y` on the pill 10 of 10 (9 then 10 refused); `batch` of four tab taps 10 of 10 (8 refused, 2 sent); `scroll up` with the pill up 10 of 10 (5 refused, 5 sent below it, one naming the call); a search with the screen turned off 3 s in 10 of 10 `the screen turned off during the search`; the full-screen call on the lock screen (`InCallActivity`) 1 of 1 refused for the tap and the scroll, the later nine runs of that script found the emulator in a different state (the testbed not in front) and sent nothing either; a 12 s timer 3 of 3 (1 refused, 2 sent after the banner went); `am crash` 2 s into a search 2 of 5 `another app took the screen (com.google.android.apps.nexuslauncher)`, 3 of 5 ended in a lost agent connection or a scroll of the launcher's own list (see Limits).
 
-**Limits.** The check reads the tree the call last read; a window that appears after that read and before the touch is seen only if its window event has arrived (not measured in milliseconds here: the pill's tests above show no touch landing on it). A pill that is gone when the tree is read is not a cover, and the tap goes to the app. The words for a call are English (`Answer`, `Decline`, a title `Incoming call`); another language still refuses, as `another app`. `wait` sends nothing and is not refused, so an app that left during `wait` ends as a timeout. A crash between calls shows on the next snapshot as it did. A search whose app crashed and whose agent connection dropped ends `device ... disconnected`. Not run on the Honor X8 or any iPhone.
+**Recount (2026-12-02, API 37 emulators, after the probe-stamp fix below).** An app crash 2 s into a search: 11 of 11 valid runs refused with the true reply and no touch after the app left (input ring and `wm_pause_activity`); `wait` after a crash named the launcher 12 of 12. The full-screen call on the lock screen (screen off, the call rung, `InCallActivity` in front): a point tap and a scroll refused `an incoming call took the screen (Phone); nothing was sent` 10 of 10, `mCallState=1` after each. A 4 s timer's expired card over the testbed: a tab under it refused 10 of 10, a button it does not cover tapped 10 of 10. Ten touches that were sent while a call rang each logged a window list without the call, read 0 to 329 ms before, and a second later the call's window over the touch point: the read-to-touch gap that D517 closes. The first window event reached the daemon between 275 ms before and 652 ms after the activity's resume line (12 of 20 samples, median 100 ms before, good to about 0.4 s). The tap median could not be resolved to the 50 ms asked: 20 taps per build, medians 2,576 ms before and 2,427 ms with the check, spread 100 to 11,000 ms from settle on that guest.
+
+**Found while counting.** A tree the settle had read earlier was noted with the current event count when it was rendered, so a window that appeared in between did not cause a re-read; the count now travels with the read (`aimed::` tests).
+
+**Limits.** The check reads the tree the call last read; a window that appears after that read and before the touch is seen only if its window event has arrived. Window events reach the daemon 0 to 300 ms after the window appears (measured to within 0.4 s by the touch records in the trace), and a call that rings in that gap was answered by a touch 3 times in 18 runs on an earlier build; D517 closes the gap on the device. A pill that is gone when the tree is read is not a cover, and the tap goes to the app. The words for a call are English (`Answer`, `Decline`, a title `Incoming call`); another language still refuses, as `another app`. `wait` sends nothing and is not refused; one that ends with another app in front says what took the screen after its timeout (`; another app took the screen (Settings)`). A crash between calls shows on the next snapshot as it did. A search whose app crashed and whose agent connection dropped ends `device ... disconnected`. Not run on the Honor X8 or any iPhone.
 
 ## D357. A touch on a Simulator lands only on the app it was aimed at (2026-12-01)
 
@@ -5973,7 +5981,7 @@ If the screen after the tap shows the control in the other state, the reply poll
 
 **Evidence.** `xray::tests` over lines recorded from the Simulator (`tests/fixtures/xray/*.ndjson`): a 422, a 404 and a 200 named by their wire dumps and summaries; a request that timed out `failed in 4.0 s` and one that waited `200 in 3.2 s`; https requests by host with `/…`; a canceled task; a cached task that does not shift the next; a redirect that shows its last address and takes nobody's place.
 
-**Limits.** The time is the wall time CFNetwork measured, so a request that spans a time the app was suspended (sent to the background or locked mid-request) reports that long: a request the app gives up on at 4 s read `failed in 7.5 s` when the app was backgrounded for 3.5 s of it, which is what its own log says (start to error 7.49 s). A redirected request shows its last address and the last hop's status and time (`GET /api/new 200 in 1 ms` for a 302 to `/api/new`). The time is to the response's headers. The physical iPhone is not built yet (D424 is reserved for it): `launch --net` on one is refused.
+**Limits.** The time is the wall time CFNetwork measured, so a request that spans a time the app was suspended (sent to the background or locked mid-request) reports that long: a request the app gives up on at 4 s read `failed in 7.5 s` when the app was backgrounded for 3.5 s of it, which is what its own log says (start to error 7.49 s). A redirected request shows its last address and the last hop's status and time (`GET /api/new 200 in 1 ms` for a 302 to `/api/new`). The time is to the response's headers. A physical iPhone is read from its packets instead (D424).
 
 ## D421. The watch is asked for at `launch`, and `net` before the first launch restarts nothing (2026-12-01)
 
@@ -6000,6 +6008,26 @@ If the screen after the tap shows the control in the other state, the reply poll
 **Evidence.** With the sim's own `log` binary and the app's predicate, 40 `RAW-SEND` rows in 20 s of two taps, and 0 with the clause. A password typed with `--secret` and sent in a path and a query: `net GET 127.0.0.1:49232/api/code/•••?code=… 401 in 9 ms` in the tap's reply, in `wait request:` and in `logs --net`; the secret is in no file of the daemon's home and not in the `why` page or its steps.
 
 **Limits.** The wire dump is in the Simulator's log for as long as that log keeps debug entries, readable by anything else that reads it; a person who starts an app with `net` accepts that for their own Simulator. The WebInspector route for a page in Safari or a `WKWebView` on a phone is not built.
+
+## D424. On an iPhone over the cable the requests of an app come from its own packets, and an https request is named but its status is not seen (2026-12-02)
+
+**Question.** A physical iPhone has no CFNetwork log an agent can follow (D420 runs `log stream` inside a Simulator) and no DevTools socket. Where does `net` hear of the requests of an app on it, with nothing installed in the app, no proxy and no certificate?
+
+**Choice.** lockdown's `com.apple.pcapd` streams the packets of the phone's interfaces, each tagged with the process that sent it (`comm`) and the process it acted for (`ecomm`). `launch <app> --net` opens it, starts the capture, then launches the app (no restart: the capture sees an app that is already running, so `watch_needs_restart` is false and the reply is `launched Testbed, watching its requests`). `pcap::Capture` keeps only the packets whose `ecomm` (else `comm`) is the app's executable, read from installation proxy (`CFBundleExecutable`, compared on its first 15 characters, which is all pcapd names); every other packet is dropped on arrival, before it is parsed, and nothing of it is stored or logged. The kept packets become flows (a SYN starts one) and the flows become the same `Requests` log as Android's and the Simulator's, so `net` lines, `wait request:` and `logs --net` are D214 to D216 and D422 unchanged: a cleartext HTTP/1.x request is read whole (`net GET shop.example:8080/api/orders 200 in 40 ms`); a TLS flow is named by the server name in its ClientHello, or by the DNS answer the app was given for the address, and read by its size and time (`net TLS api.shop.example/… encrypted: status not visible, 4.8 kB in 320 ms`); a connection that did not become a request says how it ended (`refused in 3 ms`, `reset in …`, `timed out after 10.0 s`, `failed with TLS alert unknown_ca in …`, `abandoned by the app after 4.0 s, no answer`, `closed by the server after … , no answer`). A flow that has answered and then been quiet for 1 s is an exchange that ended; a SYN with no answer times out at 10 s and a sent request with no answer at 15 s, on the host's clock. `Outcome::Opaque` and `Outcome::Lost` carry those in the core log and count as failed where they failed.
+
+**Cable only.** `com.apple.pcapd` answers over the cable; over Wi-Fi and the tunnel `com.apple.pcapd.shim.remote` answers `ServiceProhibited` (measured). `launch --net` on an iPhone reached any other way is refused with that reason, and the reply names the cable. A phone that was not reached by the cable never starts a capture.
+
+**What it cannot see.** The status of an https request (it is encrypted, and a TLS 1.3 alert is encrypted too); the path of an https request; Safari and web view pages (the WebInspector route is not built); UDP and QUIC (HTTP/3); a connection opened before the capture began; an app that tunnels through a VPN or a proxy it does not name; the requests of any other app by design.
+
+**What it must not keep.** The traffic of every other app on the phone belongs to the person who owns it. The parser drops those packets before it reads past the process name; no host, address or count of them reaches a log, a trace, a fixture or a reply. The tests use synthetic bytes (a real ClientHello made by Python's `ssl`, hand-built DNS, TCP and IP) and the testbed's own traffic.
+
+**Evidence.** `pcap::tests` over `tests/fixtures/pcap/flows.json`: a TLS flow named by its SNI (`TLS api.shop.example/… encrypted: status not visible, 4.8 kB in 320 ms`), a cleartext 200 and a cleartext 422 read whole, refused, timed out, a TLS alert, a reset, a request the app gave up on, a flow another app made (leaves nothing), IPv6, pcapd's frames for `en0`, `pdp_ip0` and `lo0`, and a process name cut at 15 characters. Two faults found on the phone, each written as a failing test first: (1) the flow numbers restarted with every `launch --net`, so a second capture's first TLS flow took the first capture's POST row and read `TLS httpbin.org/… 422 in 273 ms` (`a_second_capture_into_the_same_log_does_not_take_the_first_ones_rows`; the numbers are now process-wide); (2) the app keeps its connections open, and a request on a connection already open sends no handshake, so only the first request to a host showed (the second to twentieth of `Secure ping` read `no request was seen`): an application-data record of 36 bytes or more that the app sends on a TLS connection with no exchange going on now begins an exchange of its own, ended by 1 s of quiet (`requests_on_a_connection_the_app_keeps_open_are_each_an_exchange_and_a_close_is_not`: 4.8 kB in 310 ms, then 1.4 kB in 40 ms, then 2.3 kB in 250 ms, and a 24-byte close adds nothing).
+
+**Live count** (the test iPhone, iOS 27.0.1, cable, the Testbed's `net` screen sending to `netserver.py` on the mini over Wi-Fi; the server's own JSON log beside each reply). Per case, 20 taps with `--net`, one line right and the server's status the same: `Load orders` GET 200 20 of 20 (twice: 20 of 20 and 20 of 20), `Missing page` 404 20 of 20 (twice), `Save address` POST 422 19 of 20, then 20 of 20, 19 of 20 and 40 of 40; `Sync now` (3 s) the tap's line `still running` 20 of 20 and `wait request:sync` `200 in 3.0 s` 20 of 20, then 19 of 20 and 20 of 20; a request that never answers: `still running` 20 of 20 and `wait request:ping` `abandoned by the app after 4.0 s, no answer` 20 of 20 (twice); `Secure ping` (https to a host without an HTTP/3 hint) `TLS httpbin.org/… encrypted: status not visible, 475 B in 134 ms` 20 of 20 after the second fault was fixed (1 of 20 before). 3 of about 140 POST taps read wrong: `TCP 192.168.0.10:18931/… still running after 977 ms` (twice) where the server logged the POST, and a second `still running` line for one sync; explained and fixed in the second window below. A quiet tap (`Quiet tap`) added 0 lines in 80 taps; the median call was 1641 and 1706 ms with the watch against 1771 and 1656 ms without, in alternating rounds: the rounds differ by more than the two conditions do, so no difference is shown. A code typed with `--secret` into the Code field and sent in the path and query of a GET: `net GET 192.168.0.10:18931/api/code/•••?code=… 401 in 50 ms` in the tap's reply, in `wait request:` and in `logs --net`; the secret is in no file of the daemon's home. 0 lines about any other app: every row of the log named the Testbed's server or its one https host, and nothing of the phone's other apps was kept or looked at. The Testbed was given Local Network access on the test iPhone (its own permission alert, tapped Allow once).
+
+**Second window (2026-12-02): the late line, a missed SYN, a failed packet service, timing.** The packets of the Testbed's own flows were traced (port pair, flags, length, the host's time and the phone's time) during 100 POST taps, one new connection each. The host receives each packet between 0 and 999 ms after the phone sent it (median 614 ms, 1767 packets; the clocks agree within 3 ms): the packet service hands packets over in batches. A reply made between a connection's SYN and its request packet's batch read `TCP <host>/… still running after 977 ms` (reproduced on a synthetic capture: `a_connection_whose_request_is_not_read_yet_is_the_line_that_read_still_running_with_no_method`; a retry on a new connection, a late response on a reused connection and an answer that comes with the server's close do not give that line: their tests name each attempt). `Requests::settled` now holds the reply while a connection of this call has no request read and is younger than the delivery lag (`pcap::DELIVERY_LAG`, 1.2 s; set by the phone's launch, 0 elsewhere). One of the 100 connections lost its SYN (the first packet the capture got was the server's SYN-ACK, the app's request came 2 s after the tap) and read no line at all; a connection is now also taken up at its first HTTP request or ClientHello (`a_connection_whose_syn_the_capture_missed_is_taken_up_at_its_request`). A request on a reused connection that ended was timed from the connection's SYN (`closed by the server after 3.0 s` for a 5 ms exchange); it is timed from its own packet. After these, `Save address` on the phone: 99 of 100 before, 150 of 150 after, each line `POST <server>/api/address 422 in N ms` and the server's log agreeing. The `did not open its packet service` after a reinstall did not recur in 10 of 10 reinstalls each followed by `launch --net --restart` (10 of 10 right); `Capture::stop` now waits for the old capture to let go of the service before a new one opens (a test), which is the one cause found; the failure was seen once and its cause is not proven. Timing of a quiet tap, 10 alternating blocks of 5 taps (watch on, off, on, ...): on 3097, 3115, 3043, 3115, 3147 ms, off 3226, 3100, 3149, 3104, 3100 ms; medians 3115 and 3104, a difference of 11 ms inside a spread of 100 ms in either condition; 0 net lines.
+
+**Limits.** HTTP/3 over QUIC is not seen: a host whose DNS record offers `h3` (`example.com`) was reached over UDP, and `Secure ping` to it showed nothing 0 of 20 while the app's own log recorded each answer (the wait's error now says an iPhone does not show HTTP/3). An exchange on a TLS connection is told from the connection's other traffic by the size of the app's record (36 bytes or more): an HTTP/2 PING answered by the app (39 bytes) would show as a request, one of a repeated HTTP/2 request smaller than 36 bytes would not. The time of a TLS exchange is from the app's first record to the server's last before 1 s of quiet, so a streamed response is one request that ends when it pauses. HTTP/2 multiplexing makes several requests at once one exchange. `ecomm` is empty on some packets, which the parser takes from `comm`; a packet with neither names no app and is dropped. The refusal over Wi-Fi was proven on the fake device only: the phone was on the cable the whole time.
 
 ## D395. The SDKs speak MCP over stdio to a `phonedriver mcp` child (2026-12-02)
 
@@ -6136,3 +6164,338 @@ If the screen after the tap shows the control in the other state, the reply poll
 **Evidence.** `daemon::releasing_the_device_during_a_recording_ends_it_with_a_saved_file_and_says_so` red (no `recording_ended`), green. Live: `record start`, `tap B3`, `release` printed the saved path, `record stop` printed `1.4 s, 1206x2622, 30 frames` and the steps file, a second stop said `no recording is running`.
 
 **Limits.** The recording stops at the release; it does not run on across the sessions the person swaps. A `record start` is still needed in the new session.
+
+## D517. The Android agent checks the window list again before it injects (2026-12-02)
+
+**Found.** D362's check judges the newest tree the daemon holds. A window event reaches the daemon some time after the window appears, so a call that rang between the check and the injection got the touch: on an emulator, touches logged as approved against a window list without the call, with the call's window over the point a second later.
+
+**Decision.** Each touch carries to the agent the ids of the windows the daemon checked it against (`Device::aim`). Just before the first DOWN the agent lists the windows it has; when one is not among those ids and is not the keyboard, an accessibility overlay or an edge bar, it injects nothing and answers `aim_changed`. The daemon runs the call once more from its start, so the new screen goes through D362's whole check, and a second such answer ends `a window appeared over the touch; nothing was sent` (`nothing more` once a touch of the call went out). A call that had already sent a touch is not run again.
+
+**Why.** Only the device can compare at the moment of injection. Reading the tree before every touch would cost a read per tap and still leave the gap between read and touch. Java classifies nothing about calls or apps: it only says that the list changed, and the daemon judges.
+
+**Evidence.** `aimed::` three tests (a refused touch is retried and lands, twice refused ends in words, a call that had sent a touch is not rerun) failed 3 of 3 with the retry switched off and pass. API 37 emulator on win-pc, `adb emu gsm call 5551234`, then `tap "Text"` on a tab under the call's pill 1.0 to 1.8 s later in 0.1 s steps, three rounds, the call never answered or declined. The build before: 2 touches sent in 27 runs, one that reached the app before the pill and one answered `ok tapped` that the app never logged, with the call's screen next. This build: 1 sent in 27, which the app logged; in 3 runs the daemon had approved the touch, the agent refused it, and the second run ended `an incoming call took the screen (System UI); nothing was sent`; none reached the call. The check's own time (`phases.aim`) on a quiet screen: median 0.1 ms over 32 taps, largest 6.0 ms; two taps in other runs where a window event made the check read again took 40 and 130 ms. An expired-timer card over the testbed's tabs: a saved 4-step path of tab taps, by `replay` 10 of 10 and as an `expose` tool 10 of 10, was refused at step 1 as `another app took the screen (System UI)` and the app logged no tab change; each of the other three steps alone, 3 of 3.
+
+**Limits.** Not shown live: that a harmless new window costs one retry and the touch still lands. About 70 taps on a button the timer card does not cover, timed around the card's appearance, all landed, and none showed a retry: the card never appeared between the check and the injection. The retry that lands is proven on the fake device only. A window that appears between the agent's comparison and the DOWN it injects still gets the touch; that gap was not measured. Android only. The refusal after two changes does not name the window. Not run on a physical phone.
+
+## D530. A tap whose own control the tree shows changed is not called undrawn (2026-12-02)
+
+**Decision.** On a Simulator, a tap whose reply difference lists the tapped control itself as changed or gone (`~ @e4 button "General" (none) → selected`, `- @e4`) is believed over the frames, as a reply that is a whole new screen is (D516): `changed` stays true and no `nothing was drawn` reason is added. A dropped touch leaves its control as it was, which is what the D246 check is for.
+
+**Why.** main's CI replay action, iOS job, run 46796898182 on 3d5c6877 (which has D516): `step 2 of 5 (tap "General") failed: it changed nothing this time; when it was saved it changed the screen`. The artifact shows step 1 returned `Settings has not drawn its first screen after 218 s` and the runner log has a 169 s gap between two of its own reads (t 14.6 s to 183.8 s): the Simulator was starved and Settings was not answering while the tap landed. The page was pushed after the screen buffer stopped changing, so the frames showed nothing after the tap; the tree, read after the app caught up, showed the new page's first elements and the tapped cell selected, which is a difference, not a whole new screen, and D516 did not cover it.
+
+**Evidence.** Reproduced on the mini with Settings stopped (`kill -STOP` of its pid, from 0.3 s after the tap, then `kill -CONT`): `tap General` answered `nothing was drawn after the tap; the changes below drew nothing` at stops of 6 s and 15 s (2 of 4; 1 s gave `new screen`, a stop before the tap too), and `replay testbeds/ios/runs/settings.steps --from 2` failed with the CI's exact line at stops of 6 s and 12 s (2 of 2). With the change: `ok tapped @e4 "General"` and the replay passed (2 of 2, 4 steps in 7.5 s and 13.6 s). Test `a_tap_whose_own_control_changed_in_the_tree_is_not_called_undrawn` red (`changed: false`, `nochange: undrawn`), green; `deadtaps::` 29 passed.
+
+**Limits.** A stall long enough that the tree has not changed either when the reply is read still answers `no change`, as before; the replay then stops, which is true at that moment. The 218 s first screen and the 169 s runner stall are the CI runner's, not changed here. A tapped control that the app changes without taking the touch (a clock in its label) would be believed.
+
+## D531. A replayed tap on a Simulator whose touch was dropped is sent once more (2026-12-02)
+
+**Decision.** In `replay`, a tap step saved as having changed the screen, run on a `sim:` device, whose reply says `changed: false`, whose tree difference is empty and whose reason is none, `undrawn` or `before` (nothing was drawn after it, the tree is as it was), is sent once more only after the Simulator answers promptly and the screen is still as it was, and the step's summary says `(tapped again: the first touch drew nothing)`. Before the second tap the replay reads the screen with `snapshot --diff` (no settle) until two reads in a row each come back in under 1 s, for up to 10 s. A diff that shows any change means the first touch was queued and landed late: the step counts as passed, says `(the first touch landed late; not tapped again)`, and no second tap is sent. A stall that outlasts the 10 s stops the run with `the Simulator stopped answering for 10 s after the tap, so the tap was not repeated`. The second tap is an ordinary `act`, through the same guard path as any tap. A second tap that also changes nothing stops the replay as before. A reason the reply gives (disabled, covered, pressed, not responding, web back, behind) is an answer and is not tapped again, and no other device is tapped twice.
+
+**Why.** main's CI replay action, iOS job, run 46803167153 on 1ee970ab (which has D530; iPhone 17 Pro, iOS 26.5): `step 2 of 5 (tap "General") failed: it changed nothing this time; when it was saved it changed the screen`, with the Settings root on screen, so this time the tap really did not navigate. Step 1 had restarted Settings. The runner's log shows eight tree reads in the first 2.3 s, then no read for 44 s (the shared runner stalled), then the tap's reads from 46.95 s: the tap was sent into a Simulator that had only just come back, and the app took no touch. D246's check already knows this case (nothing drawn, tree as it was); it could only say so, since a replay of a saved run is the one caller that knows what the tap was meant to do.
+
+**Amended 2026-12-02 (the orchestrator's hole).** The first version sent the second tap at once. Every stall made on the mini queued the touch and delivered it on resume, so a touch that was merely late would have been followed by a tap nobody asked for, on whatever sits at that point of the next page (a row of General). The wait, the diff and the stop above close that; `replay::a_replayed_tap_that_landed_late_is_not_tapped_again` was red on the first version (2 taps) and is green (1 tap), and `a_replayed_tap_is_not_repeated_while_the_simulator_stays_slow` (reads of 1.3 s after the tap) stops with 1 tap and the words above. The fake got `stall_trees(takes)` for it.
+
+**Evidence.** `replay::a_replayed_tap_a_simulator_dropped_is_sent_once_more_and_only_once` on the fake: a `sim:` device that drops the first touch passes with 2 taps (red before: failed with the CI's line and 1 tap); one that drops two stops with 2 taps; a non-Simulator that drops one stops with 1 tap. On the mini (`pd-v3-demo`): `replay testbeds/ios/runs/settings.steps` six times on a fresh daemon passed in 6.7 to 7.3 s with no `tapped again`, and `--from 2` with Settings stopped for 3 s and 6 s passed (the touch waited in the queue and landed).
+
+**Limits.** A true dropped touch could not be made on the mini: a stopped or frozen app, SpringBoard or backboardd queued the touch and delivered it on resume, so the retry is proven on the fake device and on the CI log's reading of the stall, not on a Simulator that dropped one. The retry cannot tell a dropped touch from an app that ignores it; a step saved as changing the screen is the evidence that this app does not. A tap that toggles something and whose first touch landed without any drawing would toggle twice; a Simulator draws a toggle, so the tap would not have been `changed: false`.
+
+## D533. A replay's pin is put back when its connection goes (2026-12-02)
+
+**Found.** D467 puts a replay's pin back when the replay ends, and, when the replay died with its daemon, at the next daemon's first call. A replay that died alone was in neither: Ctrl-C of `replay` (the usual way to stop one), a closed terminal or a `kill` left the Simulator German, dark and in the pinned text size with the same daemon alive, 3 of 3 at 1, 3 and 7 s into a run; `env` said it was pinned as if a person had pinned it, and the next replay refused to start.
+
+**Choice.** The daemon notes, per connection, a scoped `env set` that succeeded and drops the note at a `restore` on it. A connection that closes with a note left gets its pin put back by the daemon, after the call in flight ends. That restore carries `scoped`, which puts back only a replay's pin: one a person made since stays. It covers `replay`, `matrix`, `i18n` and `store-shots`, which keep one connection per device for their pins.
+
+**Evidence.** `replay::a_replay_that_is_killed_mid_run_leaves_nothing_pinned_and_a_persons_pin_stays` (red: still pinned after 40 s; green). Live on `pd-v3-demo`: SIGINT at 1, 3 and 7 s into a replay with a four-key `.env`, the Simulator read as before 2 s later, 3 of 3, and the daemon's log says what it put back.
+
+**On a farm host.** The local connection's channels to a host close with it, so the host daemon sees its connection go and puts the pin back there: SIGINT at 2 and 5 s and SIGKILL at 8 s of a replay on the mini's Simulator from the MacBook, put back 3 of 3.
+
+**Limits.** An MCP server keeps its connection while it lives, so a cancelled MCP replay is not covered.
+
+## D534. `matrix` and `store-shots` exit 1 when a run fails, and refuse what cannot run (2026-12-02)
+
+**Found.** `matrix`, `i18n` and `store-shots` exited 0 with every run failed, so a CI job passed. A steps file that does not exist was counted as a failed run in a report; `matrix` with no list ran one run under a header `matrix ok.steps ·  = 1 run`; `store-shots` of a run with no `shot` step answered `0 pictures` and exit 0; a bad second locale stopped `store-shots` after the first pictures with no manifest; and a pin a device refused ended each failed line with `env env: nothing pinned; nothing to put back`.
+
+**Choice.** A report with a failed run is printed as the answer, on stdout, and the command exits 1. A steps file that cannot be read, no list, no `shot` step and a bad locale are refused before any run. A refused pin names only what was refused; what was put back is said only when something was. A size the device is not is still written, marked, and exit 0 (D472).
+
+**Evidence.** `replay::matrix_and_store_shots_fail_when_a_run_fails_and_refuse_what_cannot_run` (six of its eight cases red first). Live on `pd-v3-demo`: the same commands exit 1 or refuse; `store-shots` with a good run writes its picture and exits 0.
+
+## D535. A put-back of a preference that is already gone is done, not failed (2026-12-02)
+
+**Found.** On the Simulator, `env restore` takes a pinned 24-hour clock or language back to its default with `defaults delete`, which exits 1 when the preference is not there (`Domain (kCFPreferencesAnyApplication) not found. Defaults have not been changed.`). A put-back stopped halfway (the daemon killed during it) leaves exactly that, and so does anything else that removed the key. Every later `env restore`, replay recovery and new daemon then failed with `connection error: simctl spawn exited with exit status: 1: <timestamp> defaults[…]`, the record stayed, and the Simulator stayed German and dark until someone deleted the record by hand. Reproduced twice on iOS 26.5.
+
+**Choice.** A `defaults delete` that fails is read: when the key cannot be read and the Simulator's global preferences can, the key is gone and the step is done. A key that can still be read, or a Simulator that answers neither, keeps the failure.
+
+**Evidence.** `simenv::tests::taking_away_a_preference_that_is_already_gone_is_done_and_a_dead_simulator_is_not`. Live: the stuck Simulator was put back by the next call of the fixed daemon; `env set clock=24 locale=de-DE`, the key deleted by hand, `env restore` answered `ok put back clock=default, locale=en-GB` and the Simulator read as before.
+
+## D556. Every method a device's actor runs is routed to a host (2026-12-02)
+
+**Found.** From the MacBook against the mini's Simulator, `env`, `shot`, a `replay` with a `.env` beside it, `matrix` and `store-shots` answered `no device "mini/sim:…"; connected: …` and listed this machine's own phones: the workflows merge added the methods `env` and `mark` to the daemon and not to the farm's list of routed methods.
+
+**Choice.** One list, `ACTOR_METHODS`, is both what the daemon hands to a device's actor and what the farm routes (with a short list of the daemon's own device methods beside it).
+
+**Evidence.** `farm::env_and_shot_reach_a_hosts_device_and_a_dropped_replay_pin_is_put_back_there`, `farm::every_method_that_runs_on_a_device_is_routed_to_a_host`. Live from the MacBook: `env`, `shot`, a replay with a `.env`, `matrix` (2 of 2) and `store-shots` (1 picture at the store size) on `mini/sim:…`.
+
+## D557. Every command is classed: it reaches a host's device, or says where to run it (2026-12-02)
+
+**Found.** `doctor --device mini/sim:…` printed this machine's checks and nothing about the device, `boot` and `fork` ignored or did not find it, and `untether --device mini/sim:…` restarted this machine's adb server before saying adb knew no such device. A session's standing orders (`expect`) were merged into local actions only: a `dismiss` or `alerts:deny` order silently did not go with a tap on a host's device.
+
+**Choice.** `stays_here` matches every command with no wildcard, so a new one does not build until it is classed. `doctor`, `init`, `start`, `pair`, `untether`, `ios`, `boot` and `fork` given a `host/device` are refused with exit 2: `…, so it does not reach a device of the host \`mini\`: run it on \`mini\` itself, with \`sim:…\``. A relayed `act` or `batch` carries the session's orders.
+
+**Evidence.** `farm::every_command_either_reaches_a_hosts_device_or_says_to_run_it_on_the_host` runs each command `--help` lists for a host's device, with its HOME in a scratch folder, and fails on one that is not listed (its first run, with the machine's own HOME, wrote an entry into two agents' settings on the build machine, removed again). `farm::a_sessions_standing_orders_go_with_its_taps_to_a_host`. Both red first.
+
+## D558. A link that drops under a read does not say the action may have happened (2026-12-02)
+
+**Found.** A `snapshot` in flight when ssh ended answered `host mini dropped during this call: …; the action may or may not have happened on the device`. D372 says that of a lost daemon only for calls that may touch the device.
+
+**Choice.** The same list of reads (`ONLY_READS`) leaves the clause off for them.
+
+**Evidence.** `farm::a_link_that_drops_under_a_read_does_not_say_the_action_may_have_happened`. Live from the MacBook: ssh killed and a `snapshot` sent at once, 5 of 5 answered `host mini dropped during this call: …` with no such clause; sent 0.5 s or later after the kill, 3 of 3 were answered, the link being back.
+
+## D559. `net` on the Simulator says in words what it cannot watch and how to see requests (2026-12-02)
+
+**Found.** `launch Settings --net` (and Maps, Safari) answered `the app container "/Library/…/RuntimeRoot/Applications/Preferences.app" is not a path this can scope the log to`, and `logs --net` on a Simulator with nothing seen said requests are seen on Android only, against D420's own reference sentence.
+
+**Choice.** A system app is refused as one: `Preferences is an app of the Simulator's own system, and only an installed app's requests can be watched: launch it without \`net\``. `logs --net` with nothing seen names both ways requests are seen.
+
+**Evidence.** `simulator::tests::a_system_apps_requests_are_refused_in_words_that_say_what_to_do`, `commands::tests::logs_net_with_nothing_seen_says_where_requests_are_seen_from_on_every_platform`, red first. Live on `pd-v3-demo`, both lines as above. The rest of `launch --net` on the testbed's `net` screen held: 422, 200, a 3 s request `still running` then `200 in 3.1 s`, an https request named by its host.
+
+**Limits.** `daemon stop` can leave one idle `log stream` of an already-watched app inside the Simulator until that app next logs; seen twice, never more than one.
+
+## D560. An approval names its app, and nothing is sent in another (2026-12-02)
+
+**What was wrong.** D104 made an approval cover the label and the screen lines the person was shown, but not the app, though the question names it. While the form was open on an iOS Simulator, Settings was brought to the front; after `Allow` the repeated `tap "Pay now"` scrolled Settings down and back looking for the button (2 of 2). A button reading the same in the other app, with the same lines near it (or none), would have been tapped under the approval, and an approved point was sent to whatever lay under it there (tests on a fake device).
+
+**Choice.** `approved` carries `app`, the one the question named. Before such a call touches anything, the daemon reads the screen once, and if the app in front is known and is neither that id nor that name, the call is refused (`failed`), saying both apps and that nothing was sent. An app that changes after that read is caught by the check before each touch (D357, D362).
+
+**Cost.** One screen read on a call that carries a person's approval; every other call is unchanged. After: Settings or the home screen brought up while the form was open, 4 of 4 refused with nothing sent; with the app left alone, 2 of 2 tapped once.
+
+**Limit.** A different screen of the same app is still told apart only by the label and the lines near it (D104). The CLI asks nobody and sends no `approved`.
+
+**Rejected.** Asking again instead of refusing (there is no button in the other app to ask about). Checking only where the guard finds a button (the scroll and the point went out before any button was found).
+
+## D405. A host is reached through `phonedriver daemon --stdio` over ssh, with no listener and no tunnel (2026-12-02)
+
+**Found.** Driving a device on another machine meant a hand-made `ssh -N -L` of the daemon's socket (the old "Use a device on another machine" recipe): one more thing to start, to keep alive and to notice dead, and a socket path to name per machine.
+
+**Choice.** `phonedriver daemon --stdio` runs on the host as the far end of one ssh process per host. It joins the host's one resident daemon (starting it if none runs) and carries many channels over its stdin and stdout, each channel one connection to that daemon's private socket. No machine opens a port. Two daemons never share a device: the bridge talks to the resident daemon, so a farm host and a local agent on that host do not kill each other.
+
+**Evidence.** `farm::` tests run the bridge behind a pipe against a fake device; live, `ss -ltn` / `netstat -an` / `lsof -iTCP -sTCP:LISTEN` on the agent machine and both hosts listed the same sockets before `up` and after 50 calls.
+
+**Limits.** The host runs the same phonedriver version (D411) and ssh must work without a prompt (keys or an agent).
+
+## D406. `phonedriver.toml` names the hosts, and nothing in it is trusted as a shell line (2026-12-02)
+
+**Choice.** `[hosts.<name>]` has `ssh` (what `ssh` takes after its options), and optional `binary`, `home` (the host daemon's `PHONEDRIVER_HOME`), `adb_server`, `sdk` and `shell` (`sh`, `cmd` or `powershell`, only to quote a path with spaces). `phonedriver up` finds the nearest file from the working directory upward, else the one in phonedriver's home. A host name is letters, digits, `_` and `-` (not `local`). An `ssh` value that starts with `-` or holds whitespace, and a value that holds a shell metacharacter, is refused when the file is read. The remote command is not quoted, so it parses the same in Git Bash, PowerShell and cmd; the environment travels as `--env KEY=VALUE` arguments of `daemon --stdio`, not as shell syntax.
+
+**Evidence.** `farm::config::tests` (the example parses; each refusal; the one command line in three shells).
+
+**Limits.** A path with a space needs `shell`, and a value outside the allowed characters cannot be used at all.
+
+## D407. A device is `host/device`, and a bare id is found across the fleet (2026-12-02)
+
+**Choice.** With the farm up, `devices` lists the local devices and each host's, the host's as `host/id`. A call that names `host/id` goes to that host's daemon with the plain id; a bare id goes to the host that has it, and is refused when two hosts have it (the error lists both names). A call that names no device follows the one-device rule over the whole fleet. Methods that take no device (`hidden`, `boot`, `fork`, `release` with none) stay on this machine, and `release` with none also ends the session's leases on every host. Replies name the device with its host.
+
+**Evidence.** `farm::a_bare_id_…`, `…two_hosts_with_one_id_…`, `…release_…` and the default-device test through a real `Client`.
+
+## D408. `up`, `down` and `status`, held by the resident daemon (2026-12-02)
+
+**Choice.** `phonedriver up [--config FILE]` sends the file's hosts to the agent machine's resident daemon, which connects them all at once and prints a row per host (`up`, its version, how many devices, or why it is down and what to run). The daemon holds the links, does not exit for idleness while any is up, and `down` closes them. `status` prints state, version, devices, time up and open channels. A host whose device list could not be read is `up` with `devices not listed: <why>`, never silently empty.
+
+**Evidence.** Live: 2 hosts up in 2.4 to 3.8 s over ssh to two machines on the LAN (D412's gate); `farm::up_text…` and `status_text…`.
+
+## D409. A dropped link says so, then comes back by itself (2026-12-02)
+
+**Choice.** When ssh ends or a channel breaks, the call in flight and the next calls fail with `host <name> is down: <why>` (code `-32040`, exit code 4) and the hint to run `ssh <dest>`; the link reconnects with a wait of 1 s that doubles up to 30 s, but only after a drop it saw, and the first call after a drop tries once more before it fails. `down` stops it. A session's state on the host (its lease, its saved screens) is the host daemon's, so it survives a drop that ssh survives; a host daemon that was killed starts with no leases.
+
+**Evidence.** Live: ssh killed under a running session, 10 of 10 next calls said the host was down or had reconnected, with the right reason (`farm-kill.sh` in the evidence in `progress.md`).
+
+## D410. Files land on the machine of the person who asked (2026-12-02)
+
+**Choice.** A path the client gives (`record -o`, `screenshot -o`, `files push/pull`, `why`'s outputs, `install`'s file) is on the agent machine. A file a call needs is sent to a staging folder under the host's `tmp` first, and the staged copy is deleted after the call; a screenshot or recording the host made is fetched into the path asked for, and the host keeps the copy it always keeps under its own `tmp` folder for 24 hours, as for a local run; a file `files pull` fetched from the device is staged and deleted after it has crossed. A file over 256 MiB is refused before anything is sent, and the refusal says so. A transfer that fails says the host did what was asked and where its copy is. Saved runs (`save`, `replay`, `expose`) and scene files are read and written on the agent machine, and pixel baselines are read there.
+
+**Evidence.** `farm::files…` tests; live record, screenshot and files pull, with their sizes and times in `progress.md`.
+
+**Limits.** The transfer is base64 in 48 KiB chunks over ssh, and its cost is stated with the recording's size in `progress.md`.
+
+## D411. Versions must match, and each side says both (2026-12-02)
+
+**Choice.** The bridge's first frame carries its version. A host whose version differs is refused, and the message names both: `phonedriver on <host> is <v> and this machine runs <v>: both machines must run the same version…`. A host binary that does not know `daemon --stdio` (older than this feature) is recognized from what its ssh printed and the message says it is too old for the farm and what version to install. The host also refuses an agent machine of another version.
+
+**Evidence.** `farm::a_host_of_another_version_is_refused_naming_both`, `…an_older_host_binary_…`; live with a mismatched host.
+
+## D412. The guard, the stop switch and the page stay with the host's daemon, and the page sees every host (2026-12-02)
+
+**Choice.** A tap that needs the person's approval is judged by the host's daemon, as it is for a local device; the question reaches the agent's MCP client, or the live page on the agent machine, and the answer goes back to that host (`approval_ask`, `approval_answer`, `stop`, `resume`, `takeover` and `person` are routed to the device's host). `watch` shows every host's devices, questions, recent calls and stops, with each device named with its host, and a page connection also receives the hosts' events as they happen. An approval cannot be answered by a host: channels open from the agent machine only.
+
+**Evidence.** The 107 `guard::` and `guard_property::` tests and the secrets property (`secret_property::`, 256 sessions) run both directly and through the farm (`PHONEDRIVER_TEST_THROUGH_FARM=1`), all passing. Running them showed `approval_ask` was not routed, so a page never saw a question; fixed.
+
+The secrets property of an exposed run (`an_exposed_runs_secret…`, 32 runs) also passes through the farm: its expose server talks to a daemon with no device, the host's daemon holds the device, and the files of both homes are searched.
+
+## D413. The extra time of a call through the farm is the ssh hop's, and nothing in the link is changed for it (2026-12-02)
+
+**Found.** On a Simulator on a Mac reached over Wi-Fi, a call through the farm took 11 to 33 ms more than the same call on the host's own daemon; an Android emulator on a PC took 5 to 12 ms more. The suspect was Nagle's algorithm with delayed ACKs, which would hold the second write of a frame.
+
+**Measured.** Every frame is one `write_all` of the whole line and a flush: the agent machine's link (`link.rs`), the host's bridge (`bridge.rs`), the bridge's write to the daemon and the client's request each write one buffer, so no frame leaves in two writes. A plain `ssh host cat` echo took 7.2 ms for 100 bytes, 7.7 ms for 1.5 kB, 14.5 ms for 10 kB and 20.8 ms for 30 kB with no step of 40 ms, and `-o IPQoS=lowdelay` made no difference (13.8 ms for 10 kB). On the Simulator, four rounds of 50 calls each (200 of 200 ok in each variant), medians against the bench run on the host itself: through the farm +23 ms (snapshot), +33 (tap), +11.5 (find), +32 (screenshot); through the farm with `IPQoS=lowdelay` +29.5, +18.5, +6.7, +29; through a plain `ssh -L` of the host daemon's socket, with no phonedriver link at all, +24.7, +17.2, +11.7, +9.8.
+
+**Choice.** No change. A snapshot and a find cost the same through a bare ssh socket forward as through the farm, so the time is ssh and the network. The screenshot is the one call that costs more through the farm than through the bare forward (about 20 ms more): it brings the picture's file across before it replies (D410). Forcing a terminal (`-tt`) was not measured: a terminal rewrites line ends and echoes, so the link's lines would not survive it.
+
+**Limits.** One Mac and one Wi-Fi network; the gap from 7 ms of round trip to the 23 to 25 ms a snapshot costs even through a bare forward was not taken apart further.
+
+## D414. A client that hangs up ends the call on the host too (2026-12-02)
+
+**Found.** After D523 a call stops between its drags when its client goes away, but for a call relayed to a host (D405) only the local daemon learned of it: the host's daemon kept the call, so Ctrl-C of a farm `scroll --until` went on scrolling on the host for up to the limit of its drags.
+
+**Choice.** While a relayed call waits for its reply the daemon watches the same hang-up flag D523 sets (every 50 ms), and when the client has gone it closes the call's channel to the host. The host's bridge drops its connection to the host daemon, which sees the client go away as it would a local one and applies D523 itself: a scroll stops after the drag in progress, a `wait` ends, a tap, `set` or replay that has begun runs to its end. The reply that call would have had is not wanted and is not read. No new frame: closing the channel is the cancel note, and the next call from another connection opens a fresh channel.
+
+**Evidence.** `farm::a_scroll_stops_on_the_host_between_drags_when_its_client_goes_away` failed first (2 drags when the client left, 5 after 1.5 s, 9 after 3.5 s) and passed: the host's count stops growing and stays under 15.
+
+**Limits.** The hang-up reaches the host up to 50 ms late, and it ends the connection to the host's daemon, so anything bound to that connection there (a video stream, a takeover) ends with it, as it does when a local client goes away.
+
+## D525. A tap made inside a sheet that redraws most of the screen is answered 1.5 s after it, from reads that agree (2026-12-02)
+
+**Decision.** On a Simulator, when the screen before a tap had a sheet over it (a dismissing view, or a `Sheet Grabber`) and the frames since the tap changed at least 40% of the screen, the reply is read no sooner than 1.5 s after the tap (`SHEET_AWAY`), and then, as a reply that changed the screen always is, from two reads that agree. Taps that redraw less (a field taking focus, a keyboard rising) pay nothing.
+
+**Why.** Contacts' `Done` and Maps' `Done` on an iOS 26.5 Simulator answered with the sheet half torn down: `ok tapped @e30 "Done"`, then a difference of 14 lines (`Sheet Grabber → (none)`, `Last name focused → (none)`, the sheet's other rows still listed) and no `new screen`. Cause, from the traces and a loop of reads after the tap (`ax2.sh`): the Simulator's accessibility tree stays on the sheet's tail for up to a second after its pixels are gone (a read 0.8 s after the tap listed 30 elements, a read that blocked 0.5 s returned the final 14 at 1.35 s), and two reads in that time agree on the stale tree, so the report's shortcut for a probe that was `stable` took it. The runs that took the long path (`stabilize`, 1.6 s) were right. This is D361's cause (a tree that lags content) on the Simulator, where the late-content wait is not reached because the tap changed the screen in its first window.
+
+**Evidence.** Loop of 30 to 80 Contacts adds (`Add`, two `type`, `Done`) with two busy loops on the mini: 7 of 15, 16 of 30 and 7 of 30 answered half torn down on the old code (2 of about 40 unloaded). With a 1.5 s wait on every tap in a sheet: 0 of 30, but a tap that only moved focus took 1.9 s (was 0.6 to 0.8 s), so the wait is gated on the frames: at 50% of the screen 1 of 30, at 40% 0 of 40 (mean 1.94 s for `Done`, was 1.4 s mixed). Focus taps in the sheet: 600 to 955 ms. Test `a_tap_made_inside_a_sheet_is_answered_with_the_screen_the_tree_ends_on` red, green.
+
+**Limits.** A tap in a sheet that scrolls the form a long way (Notes in New Contact) redraws more than 40% and takes 1.9 s instead of 0.8 s. A 1.5 s wait is not a proof that the tree has caught up: a stale tree that outlasts it (loaded CI runners stalled for minutes) is read as it is. A sheet in another language is recognised by its id (`PopoverDismissRegion`) only for a popover; a page sheet's grabber is matched by its English label.
+
+## D526. A popover's dismissing view is found by its id and by both English spellings (2026-12-02)
+
+**Decision.** `Element::dismisses_a_popup` is true for the id `PopoverDismissRegion` and for the labels `dismiss popup` and `dismiss pop-up`; the D355 modal wait, the D358 sheet buttons and D525 use it.
+
+**Why.** On this Simulator (British English) the view is named `dismiss pop-up`; the checks compared with `dismiss popup`, so the modal wait and the sheet's buttons never applied there. Maps' sheets listed `dismiss pop-up`.
+
+**Evidence.** `session::a_target_missed_with_a_sheet_in_front_is_answered_with_the_sheets_buttons` now uses the British label and the id. **Limits.** Another language names the view otherwise; its id still matches.
+## D515. A daemon's newer hello takes its own lane, and the daemon no longer waits for the old one to close (2026-12-02)
+
+**Question.** The replay action on `main` (run 46777311335, commit 9682e123) failed `text.steps` on the API 35 emulator at `type "hello from CI" into "plain"` with `lane the phone's own screen of this device is already open from this daemon`, the third time after D73's amendment (a 5 s wait for the agent to free the lane) and D128 (the screenshot's handle dropped before its reconnect). The text had been typed: the step's journal line `typed into @e48` was written, and the failure came from the reconnect that followed. What decides who holds a lane?
+
+**Choice.** The agent lets the newer control hello with the daemon's token take the lane. `Lane.claimControl` shuts the older control connection's socket (`shutdownInput`, `shutdownOutput`), which ends the thread serving it, and claims the lane when that thread has released it (it asks again every 50 ms for up to 3 s, and refuses with `lane in use` only after that). A hello with another token is dropped before any lane is looked at, as before. The daemon's own wait (`LANE_FREE_WAIT`, D73's amendment) is removed: with the takeover it only delayed a refusal the agent no longer gives. The lane is the daemon's to give away because the agent belongs to one daemon: only the daemon that launched it knows its token, and another daemon on the same computer replaces the agent when it starts its own, while one on another computer is refused (the owner file).
+
+**Why the agent and not a longer wait.** Any handle to the old device that is still alive keeps its control socket open for as long as it lives, and the daemon has several places that hold one across a reconnect (a call's own `Arc<dyn Device>`, a recording, a task that lists the apps, the stop hook). D128 closed the screenshot's, and the next one showed a week later in `type`'s follow-up. A wait on the old connection cannot succeed when the thing waiting is the holder; the takeover does not care who holds it.
+
+**Evidence (API 37 emulator, emulator-5566, win-pc, 2026-12-02).** The mechanism is a connection of this daemon held while the same daemon connects again. `device_live::a_second_connection_while_the_first_is_still_held_takes_the_phones_screen` holds an `AndroidDevice` and connects another, in a loop. Old agent with the old daemon wait: 10 of 10 refused, each after the 5 s wait (56.3 s for the 10), with the CI's own words. New: 50 of 50 connected (100.8 s, about 2 s a connect), each new device read the screen, and the old one was gone. At the agent, `agent_live::a_newer_hello_with_the_token_takes_the_lane_and_a_hello_with_another_token_does_not`: old agent 0 of 50 hellos accepted; new 50 of 50, the older socket closed within 2 s each time, and a hello with another token was dropped with no reply while the held connection kept answering. A hidden lane takes over the same way (`two_lanes_of_one_phone_take_their_own_taps_at_the_same_time`: a second connection to open lane `a` connects, the older one stops answering, lane `b` keeps working). The lifecycle tests and the rest of `agent_live` pass (23 of 23 with `--test-threads=1`); `accessibility_tree_of_the_taps_tab_has_24_buttons` fails the same way with the old jar (an app's 1080x174 `system` window on this emulator), and `start_connects_both_streams_and_a_stale_agent_is_killed` failed three times in a row while another run's agent owned the device and passed on the next run.
+
+**Limits.** The loop holds a connection; it does not make the video stream end, which is what began the CI failure, and why the stream ends on the runner is still not known (the Action keeps the daemon's log for that). A reconnect that finds the old connection's thread stuck for more than 3 s is still refused with the same words.
+
+## D465. `env`: the environment a run depends on is pinned, written down and put back (2026-12-02)
+
+**Choice.** `phonedriver env set locale=de-DE tz=Europe/Berlin clock=24 font=1.3 theme=dark animations=off demo=on` pins each value on an Android emulator or the iOS Simulator and answers what each was; `env restore` puts it all back; `env` alone says what is pinned, or what the device holds now. Keys and how each is written: `locale` a BCP 47 tag (`de_de` is written `de-DE`), `tz` a tz database name, `clock` `12` or `24`, `font` a scale from 0.5 to 3 (1 is the default), `theme` `light` or `dark`, `animations` `on` or `off`, `demo` `on` or `off` (the status bar of D315, whose own record is kept).
+
+**Why these seven.** They are what makes a screenshot or a replay differ between two machines or two days: language, region clock, text size, appearance, animation timing and the status bar. Each was run on the API 37 emulator and an iOS 26.5 Simulator.
+
+**How each is set.**
+- **Android emulator** (the shell user): `cmd locale set-device-locale` (read with `get-device-locale`), `cmd alarm set-timezone` (read from `persist.sys.timezone`), `settings put system time_12_24`, `settings put system font_scale`, `cmd uimode night yes|no|auto`, and the three animation scales under `global`. A value the device holds none of is taken away again (`settings delete`, `cmd uimode night auto`).
+- **iOS Simulator**: `simctl ui appearance` and `simctl ui content_size` (the scale is written as the nearest of the 12 text size categories, and a category reads back as the scale it stands for), and the Simulator's global preferences through `simctl spawn defaults` (`AppleLanguages` and `AppleLocale` for `locale`, `AppleICUForce24HourTime` for `clock`). A running app keeps the language it started with; the next start uses the new one.
+- **Not pinned**: `tz` on the Simulator (it takes the Mac's time zone) and `animations` on iOS (no animation scale exist) are refused with that reason. A physical phone refuses every key: its language, clock and theme are its owner's.
+
+**Refused.** A value that is not one (`locale=german`, `clock=13`) says what is right. A write the device did not take (the device reads back the old value for five seconds) pins nothing: the call's other keys are put back and the reply names the key and what the device says. A pin under an app scope is refused (it changes what every app shows); `env restore` is not.
+
+**Evidence.** `env::tests` in `crates/core`, `crates/android/src/env.rs`, `crates/ios/src/simenv.rs` and `crates/cli/tests/env.rs` (the fake device).
+
+**Limits.** `locale` on the Simulator sets the global language and region; an app's own override (`-AppleLanguages` in its launch) wins. A font scale is rounded to a text size category on iOS, so `1.3` reads back as `1.35`.
+
+## D466. `replay` pins the `.env` file beside the steps, and puts it back (2026-12-02)
+
+**Choice.** A `.env` file is one `key=value` a line (blank lines and `#` lines ignored). `env set ... --save run.env` writes one, `--from run.env` reads one. `replay run.steps` pins `run.env` when it sits beside the steps with the same name, before the first step, and puts it back after the last, a failed step included; `--env FILE` pins another file, `--no-env` pins nothing. The reply starts with `env locale=de-DE, clock=24 pinned for this run, from run.env` and ends with `env put back ...`. MCP `replay` does the same, with no new tool (the tool list is at its size cap).
+
+**Why automatic.** A run saved under a lock is only reproducible if `replay` cannot forget the lock; an agent that replays a file by name gets the environment the file was made for. The first line says so, `--no-env` is the way out, and `launch --path`, `dev` and `expose`, which replay a path of the app to reach a screen, do not pin anything.
+
+**Refused.** A replay finds the device already pinned (by `env set`, or by another run) and says so, with `env restore` and `--no-env` as the ways on: it never takes over a pin it did not make.
+
+## D467. A pin is a file, and three things put it back (2026-12-02)
+
+**Choice.** Before the first change `env set` writes `env-before/<device>.json` under the daemon's home (the pattern of `demo-before/` and `settings-before/`, owner-only): each key's value before and the value pinned, whether `demo on` was pinned, whether a replay made the pin, and the daemon's process id. Putting back writes each value, reads it back until the device shows it, and removes the file only when every key did.
+
+A pin a replay made is put back by, in this order: (1) the `replay` command, when its steps end; if the daemon died it starts one again and restores through it (`lost the daemon` is the failure observed when the daemon is killed mid-run); (2) a new daemon, at the first call it serves for that device, when the file names another daemon's process id (a replay killed along with its daemon: no process was left to do it); (3) `env restore`. A pin `env set` made stays until `env restore`; `env` says so.
+
+**Observed, written next to the code.** After a kill of the daemon in the middle of a pin, the device goes on running the rest of that pin's commands, which land after the first put-back: the put-back writes the keys that did not take once more. A read right after a put-back showed old locale, theme and animation values and the right ones seconds later: reads are repeated for up to five seconds.
+
+**Evidence.** `env::a_pin_a_replay_left_behind_is_put_back_by_the_next_call_of_a_new_daemon`, `env::a_pin_a_person_made_stays_until_they_restore_it_and_env_says_so`, and the counts in `progress.md`.
+
+**Limits.** With the daemon and the `replay` process both killed, the device stays pinned until the next phonedriver call that reaches it; nothing else is running to put it back.
+
+## D468. `matrix`: one saved run under every combination of settings (2026-12-02)
+
+**Choice.** `phonedriver matrix run.steps --locale en-US,de-DE,ja-JP --theme light,dark --font 1,1.3` replays the run once for each combination (12 here), each with its values pinned by `env` (D465 to D467) and put back after, and answers one line of totals, a line for each run that failed (the first line of why, and a screenshot of the screen it stopped on in `--out`, default `matrix-<name>/`), and, with `--text`, the findings of D470. The lists are `--locale`, `--theme`, `--font`, `--tz`, `--clock`; the `.env` beside the steps supplies the values the lists do not vary.
+
+**Sequential by default, parallel by device.** One device runs its runs one after another (a device has one screen). `--on a,b,c` spreads the runs over those devices, each with a client of its own and each device running its share in order. Forks of a Simulator (`fork`) and several emulators are devices like any other, so the parallel case needs no new mechanism; `matrix` creates and deletes no device.
+
+**Sizes.** There is no `--size` list: an Android emulator's size is a pin of `env` (`size=1080x1920@420`, D477), and a Simulator is the size of its model, so sizes are devices: `--on` a phone and a tablet.
+
+**Not built.** The iPhone `ConditionInducer` (slow network, thermal) and `coredevice.configuration` (dark mode, text size) of the probe: they act on a person's phone and need the orchestrator's word.
+
+**Limits.** A run that fails stops at its failing step; the other runs go on. Counted on an Android emulator and an iPhone 17 Simulator (D532); not run on a physical phone.
+
+## D469. `i18n`: `matrix` over locales with the text checks on (2026-12-02)
+
+**Choice.** `phonedriver i18n run.steps --locales en-US,de-DE,ja-JP` is `matrix --locale` with `--text`: the first locale is the one the others are compared with.
+
+## D470. What `--text` looks for, and how it avoids false hits (2026-12-02)
+
+**Cut text.** After each step the run reads the tree (each element with no children and its text and bounds) and the screen's pixels (the OCR of the screenshot, the platform's own: Vision on macOS, Windows OCR on Windows). A label counts as cut when the pixels inside its bounds end with an ellipsis the label does not have, or are the start of the label with a quarter of it missing. A label of under 8 characters, and one the OCR read nothing of, are left alone (a language the OCR has no pack for is not checked: Windows reads the languages it has installed). The finding gives the label and what the screen shows, and a screenshot of the step is kept in `--out`.
+
+**Untranslated text.** A string that a non-base language shows exactly as the base locale does, at the same step. Not reported: a name (every word starts with a capital letter or a digit: `Acme Pay`, `Wi-Fi`, `OK`), a string of under 4 letters, a link or an address, and what `--keep a,b` lists. A locale of the base's language (`en-GB` beside `en-US`) is not compared. So a one-word string that starts with a capital is read as a name and never reported; `--keep` is for the others.
+
+**Evidence.** `l10n::tests` in `crates/core`, and the counts in `progress.md`.
+
+## D471. `shot "name"` marks a moment and `store-shots` takes it (2026-12-02)
+
+**Choice.** `phonedriver shot home` leaves a `shot "home"` step in the run that `save` writes; a plain `replay` passes it by (`shot "home" passed by: store-shots takes it`). `phonedriver store-shots run.steps --sizes android-phone,android-tablet-10 --locales en-US,de-DE` replays the run once for each locale and size with the environment pinned (the locale, the size on an Android emulator, and `demo=on`, the dressed status bar of D315), and at each `shot` step writes `<out>/<size>/<locale>/<name>.png` (`--out`, default `store-shots-<name>/`), and `manifest.json`: for each picture its name, locale, size, file, pixel size, the size the store takes, and whether they are exactly equal. The pixel size is read from the PNG file's own header, not from the daemon's reply.
+
+## D472. The store sizes (2026-12-02)
+
+**Sizes** (portrait, pixels), read on 2026-12-02: Apple's "Screenshot specifications" (developer.apple.com/help/app-store-connect/reference/app-information/screenshot-specifications): `iphone-6.9` 1320x2868, `iphone-6.7` 1290x2796, `iphone-6.5` 1284x2778, `iphone-6.3` 1206x2622 (the one every iPhone app must have), `ipad-13` 2064x2752 (required for iPad apps; 2048x2732 is also accepted). Google Play's "Add preview assets" (support.google.com/googleplay/android-developer/answer/9866151): a phone takes 320 to 3840 px a side, 2 to 8 pictures; a 7-inch or 10-inch tablet 16:9 between 1080 and 7680 px, at least 4: `android-phone` 1080x1920, `android-tablet-7` 1080x1920, `android-tablet-10` 1440x2560, set with `wm size` and `wm density` on an emulator (420, 280 and 240 dpi). Apple also takes the landscape of each, and a few older sizes, which are not offered.
+
+**iPhone and iPad.** A Simulator or a phone is the size of its model and phonedriver cannot resize it: `--sizes` names the size this device is (`iphone-6.3` on an iPhone 17), the manifest says when the pictures are not that size, and a size that is another platform's is refused with the sizes that fit. On the iPhone 17 Simulator `iphone-6.3` is exact and `iphone-6.9` is written and marked not exact (D532).
+
+## D473. A run's `size` is an `env` key on Android (2026-12-02)
+
+See D477.
+
+## D474. `replay --chaos SEED[:PERCENT]` shakes a run between its steps (2026-12-02)
+
+**Choice.** Between steps (never before the first), each gap gets an interruption with PERCENT probability (30 when not said), chosen by a splitmix64 of the seed and the step number, so the same seed shakes the same gaps with the same interruptions, whatever the timing. The kinds, on an Android emulator through the shell: `rotate` (landscape for 3 s, then back, with the auto-rotate setting put back), `background` (home, 3 s, the app launched again), `memory` (`am send-trim-memory <app> RUNNING_CRITICAL`), `notification` (`cmd notification post`), `network` (Wi-Fi and mobile data off for 3 s, then on as they were). The two that change a setting write what it was to a file on the device first and start a detached job that puts it back from that file after 5 or 6 s, so a daemon or CLI killed in the middle leaves nothing off (D479).
+
+**The reply.** After a good run `chaos seed 7 (50%): rotate before step 2, notification before step 3`; after a failure the failed step's message, then the same line: the interruptions that came before it. The first reader of that line sees which interruption the break followed.
+
+**Never.** An interruption is not injected before a step the guard classes as a payment, a deletion or an account change (its own words for the target), so a shake cannot choose where money moves. A physical device and the iOS Simulator refuse: `--chaos shakes an Android emulator only`, with the reason (the Simulator has no rotation, memory warning or network switch that phonedriver can send and put back).
+
+**Not built.** The low-memory signal of a real iPhone (`sendmemorywarningtoprocess` in `appservice`, the probe's finding), an incoming call and a 5 % battery of the plan: each needs a device or a state this release cannot restore. The iOS Simulator has no command for a memory warning or a rotation that phonedriver can send.
+
+## D477. `env size=1080x1920@420` sets an Android emulator's screen size and density (2026-12-02)
+
+**Choice.** A key of `env`, `wm size` and `wm density` as the shell user, read back from their `Override` lines; taking it away is `wm size reset` and `wm density reset`. The Simulator refuses it (its screen is its model's). It is what `store-shots` pins for an Android size and what a matrix of sizes would pin; the crash-safe record of D467 puts it back. The density is read from the `Override density` line, or from `Physical density` when a size is set and the density asked for equals the physical one, which Android then prints no override line for (seen 2026-12-02: `size=1080x1920@420` on a 420 dpi emulator read back as `1080x1920@` and the pin was refused).
+
+## D478. A store picture is the screen's own pixels, not the agent's picture (2026-12-02)
+
+**Observed.** `screenshot` on an Android emulator is one pixel to the point (411x923 on a 1080x1920 screen at 420 dpi, 519x923 on one pinned to 1080x1920), the picture an agent reads. A store takes the screen's pixels.
+
+**Choice.** `Device::screenshot_pixels` (default: `screenshot`) and a `pixels` parameter of the daemon's `screenshot` call, which only `store-shots` sends (not in the MCP schema, which is at its size budget). On an Android emulator it is `screencap -p` over the shell protocol, the size read from the PNG header; on a hidden display it falls back to `screenshot`. The iOS path is the existing screenshot and is not proven at store sizes.
+
+## D479. Two shakes close together put back what the device was, not what the first one set (2026-12-02)
+
+**Observed.** `replay --chaos 4:40` with a rotation before step 6 and another before step 7 left `accelerometer_rotation` at 0 where it began at 1: the second shake read the setting while the first one's detached restore was still waiting. Also the network restore enabled Wi-Fi only when `wifi_on` was 1, and an emulator in this state holds 2.
+
+**Choice.** `rotate` and `network` record the original in a file on the device (`/data/local/tmp/pd-chaos-rotation`, `pd-chaos-network`) only when none is there; the restore reads it, puts it back and removes it, and does nothing when it is gone. The immediate restore and the detached one both run it, whichever is first wins, and a second shake starting inside the first one's window finds the original, not the first one's value. Wi-Fi comes back when it was 1 or 2.
+
+## D532. `env`, `matrix` and `store-shots` on the iOS Simulator (2026-12-02)
+
+**Observed** on an iPhone 17 Simulator (iOS 26.5, the one runtime on the mini). (1) `env` with no arguments asked every key and the Simulator refused `tz`; (2) `font=1.3` was refused after the write, because the Simulator holds the nearest of 12 text sizes and reads back `1.35`; (3) `screenshot` is one pixel to the point (402x874), a store wants 1206x2622.
+
+**Choice.** (1) A read of the Simulator skips the keys it cannot pin; a write of them still refuses with the reason. (2) After a write, a font whose nearest size is the one the Simulator now holds reads back as the scale that was asked, so the pin holds and the record keeps `1.3`. (3) On a Simulator `Device::screenshot_pixels` is `simctl io <udid> screenshot --type=png`, the size read from the PNG header (`phonedriver_core::device::png_size`, one function for the Android, iOS and CLI sides); a physical iPhone keeps the point-sized picture and its manifest says so. The iOS testbed has an `l10n` screen (`-tab l10n` or `putb://tab/l10n`) with `de` and `ja` strings: a 150 pt label German cuts, a brand name, a string left in English.
+
+**Limits.** `--chaos` refuses on the Simulator with its reason. A physical iPhone is not touched.
+
+## D510. Letters drawn a little heavier in one of two pictures are not a change in what the screen says (2026-12-02)
+
+**Found.** On GitHub's Linux runner the replay action's Android job stopped at step 1 with `its screen is not the one in screens/taps/01.png` in three runs of `main` (46766071529, 46796898182, 46810856859): 30 regions, 2.6% to 2.7% of the screen. The screen was not unsettled: the replay looks again until the screen has stayed the same for 3 s. In each pair every label differs, the same letters drawn a little heavier in one picture (why the renderer or the video encoder does that on the runner is not known). 152 to 153 cells passed the pixel threshold (4), the largest by 22.2 to 22.3 and none by more than 30. Tesseract then read the two pictures differently in one or two of the 30 regions (`b5` as `bS`; in the Ubuntu on win-pc, 4.1.1, also `b0` dropped), and a text change in a changed region stops a replay. Another character put in the place of `b5` in the kept picture changes a cell by 43 to 58.
+
+**Choice.** Text is read in a changed region only when some cell of it changed by more than 30 on average (`HEAVY`). A region below that is a pixel change with no text, which the replay reports and does not stop on, as before. The pixel threshold, and with it the test that a screen has settled, are unchanged. The action also copies the daemon's `traces` into the artifact when a replay stops.
+
+**Rejected.** Treating `5` and `S` as one letter: it fixes one swap and not the same reader dropping `b0` on the same pair. A higher pixel threshold: the settle test uses it, and a screen still moving would pass.
+
+**Limits.** A change of a character in text lighter than about 30 grey levels from its background (a faint hint) is a pixel change with no text and does not stop a replay. The margin is 8 grey levels above the largest cell seen on the runner and 13 below the smallest of the pasted characters.
+

@@ -325,6 +325,9 @@ impl Device for Stoppable {
     async fn screenshot(&self, q: Quality) -> Result<Image> {
         self.inner.screenshot(q).await
     }
+    async fn screenshot_pixels(&self) -> Result<Image> {
+        self.inner.screenshot_pixels().await
+    }
     fn events(&self) -> broadcast::Receiver<DeviceEvent> {
         self.inner.events()
     }
@@ -333,6 +336,9 @@ impl Device for Stoppable {
     }
     async fn gesture_zones(&self) -> Vec<Rect> {
         self.inner.gesture_zones().await
+    }
+    fn aim(&self, windows: Option<Vec<i32>>) {
+        self.inner.aim(windows);
     }
     async fn gesture(&self, g: Gesture) -> Result<()> {
         self.gate()?;
@@ -381,6 +387,9 @@ impl Device for Stoppable {
     fn watches_launches(&self) -> bool {
         self.inner.watches_launches()
     }
+    fn watch_needs_restart(&self) -> bool {
+        self.inner.watch_needs_restart()
+    }
     async fn watching(&self, app: &AppId) -> Result<bool> {
         self.inner.watching(app).await
     }
@@ -411,6 +420,12 @@ impl Device for Stoppable {
         step: &phonedriver_core::demo::DemoStep,
     ) -> Result<Vec<phonedriver_core::demo::Before>> {
         self.inner.demo(step).await
+    }
+    async fn env(
+        &self,
+        step: &phonedriver_core::env::EnvStep,
+    ) -> Result<phonedriver_core::env::Values> {
+        self.inner.env(step).await
     }
     async fn record_start(&self, path: &Path) -> Result<()> {
         self.inner.record_start(path).await

@@ -424,13 +424,11 @@ async fn init_probes_only_the_device_it_is_given() {
     let env = Env::new(TWO_DEVICES).await;
     let person = tempfile::tempdir().unwrap();
     let run = |args: &[&str]| {
-        let out = env
-            .cmd()
-            .env("HOME", person.path())
-            .env("USERPROFILE", person.path())
-            .env("APPDATA", person.path())
-            .env("LOCALAPPDATA", person.path())
-            .env("CODEX_HOME", person.path())
+        let mut c = env.cmd();
+        for (k, v) in crate::scratch::env(person.path()) {
+            c.env(k, v);
+        }
+        let out = c
             .env("PATH", env.home.path().join("bin"))
             .args(args)
             .output()
@@ -449,6 +447,39 @@ async fn init_probes_only_the_device_it_is_given() {
         err.contains("android:emulator-5554, android:emulator-5556"),
         "{err}"
     );
+}
+
+/// A config path the scratch environment missed is refused, not written: here VS Code's folder is made in the scratch
+/// directory and the environment points the rest of the machine somewhere else.
+#[tokio::test(flavor = "multi_thread")]
+async fn init_refuses_a_config_outside_the_scratch_root_and_writes_nothing() {
+    let env = Env::new(DEVICES).await;
+    let person = tempfile::tempdir().unwrap();
+    let elsewhere = tempfile::tempdir().unwrap();
+    crate::scratch::with_vs_code(person.path());
+    let mut c = env.cmd();
+    for (k, v) in crate::scratch::env(person.path()) {
+        c.env(k, v);
+    }
+    let out = c
+        .env("PHONEDRIVER_SCRATCH_ROOT", elsewhere.path())
+        .env("PATH", env.home.path().join("bin"))
+        .args(["init", "--register-only"])
+        .output()
+        .unwrap();
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(text.contains("outside PHONEDRIVER_SCRATCH_ROOT"), "{text}");
+    for user in [
+        "appdata/Code/User",
+        "config/Code/User",
+        "Library/Application Support/Code/User",
+    ] {
+        assert!(
+            !person.path().join(user).join("mcp.json").exists(),
+            "{user}"
+        );
+    }
+    assert_eq!(out.status.code(), Some(1));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1186,4 +1217,21 @@ async fn a_variable_nobody_gave_is_refused_before_the_first_step_and_every_one_i
     assert!(!err.contains("tapped"), "{err}");
     let bad = cli_with(&home, &socket, &["replay", file, "--var", "run=1"], &[]).await;
     assert!(String::from_utf8_lossy(&bad.stderr).contains("`run` is filled in by phonedriver"));
+}
+
+/// A merge's markers once reached CHANGELOG.md and stayed there through later merges.
+#[test]
+fn no_document_holds_a_merge_marker() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    for folder in [root.clone(), root.join("docs")] {
+        for file in std::fs::read_dir(folder).unwrap().flatten() {
+            let path = file.path();
+            if path.extension().is_none_or(|e| e != "md") {
+                continue;
+            }
+            let text = std::fs::read_to_string(&path).unwrap();
+            let marked = |l: &str| l.starts_with("<<<<<<< ") || l.starts_with(">>>>>>> ");
+            assert!(!text.lines().any(marked), "{}", path.display());
+        }
+    }
 }

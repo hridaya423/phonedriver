@@ -100,6 +100,15 @@ pub struct ClockSample {
     pub device_us: u64,
 }
 
+/// The width and height a PNG file says in its header, or `None` when the bytes do not start as a PNG.
+pub fn png_size(bytes: &[u8]) -> Option<(u32, u32)> {
+    if bytes.len() < 24 || &bytes[..8] != b"\x89PNG\r\n\x1a\n" {
+        return None;
+    }
+    let be = |i: usize| u32::from_be_bytes([bytes[i], bytes[i + 1], bytes[i + 2], bytes[i + 3]]);
+    Some((be(16), be(20)))
+}
+
 /// Screenshot quality, 0 to 100.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Quality(pub u8);
@@ -300,6 +309,10 @@ pub struct Recorded {
 /// D108).
 pub const HOST_SHELL: &str = "PHONEDRIVER_HOST_SHELL";
 
+/// What a device refuses with when it was told which windows a touch was aimed at (`Device::aim`) and a window outside
+/// them has appeared since: nothing was sent (decision D517).
+pub const AIM_CHANGED: &str = "a window appeared over the touch";
+
 /// Whether the daemon was started with `PHONEDRIVER_HOST_SHELL=1`.
 pub fn host_shell() -> bool {
     std::env::var_os(HOST_SHELL).is_some_and(|v| v == "1")
@@ -447,12 +460,20 @@ pub trait Device: Send + Sync {
         self.info().capabilities.contains(Capabilities::FRAMES)
     }
     async fn screenshot(&self, q: Quality) -> Result<Image>;
+    /// The screen at its own pixels, which a store asks for: `screenshot` is one pixel to the point.
+    async fn screenshot_pixels(&self) -> Result<Image> {
+        self.screenshot(Quality(100)).await
+    }
     fn events(&self) -> broadcast::Receiver<DeviceEvent>;
     /// The encoded stream, for a watcher that decodes it itself. `None` when the device sends no H.264.
     fn video(&self) -> Option<VideoFeed> {
         None
     }
     async fn gesture(&self, g: Gesture) -> Result<()>;
+    /// Tells the device which windows, by id, the next touch was checked against. A device that can list its own
+    /// windows just before it touches sends nothing and refuses with `AIM_CHANGED` when a window outside them (not the
+    /// keyboard, a bar or an overlay of the accessibility service) has appeared since. `None` forgets it.
+    fn aim(&self, _windows: Option<Vec<i32>>) {}
     /// A scroll: a drag after which the list rests where the finger held still before the lift. A device whose
     /// `gesture` already stops it there plays it as a gesture.
     async fn scroll(&self, g: Gesture) -> Result<()> {
@@ -488,6 +509,11 @@ pub trait Device: Send + Sync {
     /// Whether this device hears of an app's requests only from a launch made for them (decision D420).
     fn watches_launches(&self) -> bool {
         false
+    }
+    /// Whether an app that runs without being watched must be stopped to be watched; false where the requests are
+    /// heard from outside the app.
+    fn watch_needs_restart(&self) -> bool {
+        true
     }
     /// Whether `app` runs now under a launch made for its requests.
     async fn watching(&self, _app: &AppId) -> Result<bool> {
@@ -532,6 +558,14 @@ pub trait Device: Send + Sync {
         Err(Error::Unsupported {
             op: Op::Demo,
             reason: "this device has no status bar phonedriver can dress; Android devices and the iOS Simulator do",
+        })
+    }
+    /// Reads or writes the environment a run depends on (decision D465): locale, time zone, clock, font scale, theme
+    /// and animation scale.
+    async fn env(&self, _step: &crate::env::EnvStep) -> Result<crate::env::Values> {
+        Err(Error::Unsupported {
+            op: Op::Env,
+            reason: "this device's locale, clock, font and theme are not pinned by phonedriver; an emulator and the iOS Simulator are",
         })
     }
     /// Starts writing the screen's video to an MP4 file at `path`, from the picture now on screen.

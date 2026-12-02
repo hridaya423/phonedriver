@@ -336,11 +336,18 @@ pub struct IosDevice {
     launched: Mutex<Option<Instant>>,
 }
 
-/// The app a Simulator's requests are read from: its process, and the stream that reads its log.
-struct Watch {
-    app: AppId,
-    pid: u32,
-    _follow: crate::xray::Follow,
+/// The app whose requests are read: on a Simulator its process and the stream of its log, on an iPhone the capture
+/// of its packets.
+enum Watch {
+    Simulator {
+        app: AppId,
+        pid: u32,
+        _follow: crate::xray::Follow,
+    },
+    Phone {
+        app: AppId,
+        capture: crate::pcap::Capture,
+    },
 }
 
 /// What a Simulator said of its own bars (decision D283).
@@ -1279,6 +1286,62 @@ impl Device for IosDevice {
         Some(self.store.motion())
     }
 
+    /// The Simulator's theme, text size, language and 24-hour clock (decision D465).
+    async fn env(
+        &self,
+        step: &phonedriver_core::env::EnvStep,
+    ) -> Result<phonedriver_core::env::Values> {
+        use phonedriver_core::env::EnvStep;
+        if !matches!(self.host, Host::Simulator) {
+            return Err(Error::Unsupported {
+                op: Op::Env,
+                reason: "an iPhone's language, text size and clock are its owner's: env pins the iOS Simulator and Android emulators",
+            });
+        }
+        let refused = |detail: String| Error::Refused { detail };
+        let run = async |args: Vec<String>| {
+            let args: Vec<&str> = args.iter().map(String::as_str).collect();
+            simctl(&args).await
+        };
+        let keys: Vec<String> = match step {
+            EnvStep::Read(keys) => keys.clone(),
+            EnvStep::Put(values) => {
+                for (key, value) in values {
+                    for command in
+                        crate::simenv::write(&self.udid, key, value.as_deref()).map_err(refused)?
+                    {
+                        crate::simenv::run_write(command, &run).await?;
+                    }
+                }
+                values.iter().map(|(k, _)| k.clone()).collect()
+            }
+        };
+        let mut now = Vec::new();
+        for key in keys {
+            let command = match crate::simenv::read(&self.udid, &key) {
+                Ok(command) => command,
+                Err(_) if matches!(step, EnvStep::Read(_)) => continue,
+                Err(e) => return Err(refused(e)),
+            };
+            let (out, failed) = match run(command).await {
+                Ok(out) => (out, false),
+                Err(_) if matches!(key.as_str(), "clock" | "locale") => (String::new(), true),
+                Err(e) => return Err(e),
+            };
+            let wanted = match step {
+                EnvStep::Put(put) => put
+                    .iter()
+                    .find(|(k, _)| *k == key)
+                    .and_then(|(_, v)| v.as_deref()),
+                EnvStep::Read(_) => None,
+            };
+            let value =
+                crate::simenv::reported(&key, wanted, crate::simenv::parse(&key, &out, failed));
+            now.push((key.clone(), value));
+        }
+        Ok(now)
+    }
+
     /// The Simulator's status bar through `simctl status_bar` (decision D315). It has no notification icons to hide,
     /// and its overrides are one list, so `Read` gives one key and `Off` clears the list.
     async fn demo(
@@ -1476,6 +1539,36 @@ impl Device for IosDevice {
         Ok(Image {
             width: reply["w"].as_u64().unwrap_or_default() as u32,
             height: reply["h"].as_u64().unwrap_or_default() as u32,
+            format: ImageFormat::Png,
+            bytes,
+        })
+    }
+
+    async fn screenshot_pixels(&self) -> Result<Image> {
+        if !matches!(self.host, Host::Simulator) {
+            return self.screenshot(Quality(100)).await;
+        }
+        self.activity.used();
+        let path = std::env::temp_dir().join(format!(
+            "phonedriver-pixels-{}-{}.png",
+            std::process::id(),
+            self.udid
+        ));
+        let file = path.to_string_lossy().into_owned();
+        let taken = simctl(&["io", &self.udid, "screenshot", "--type=png", &file]).await;
+        let bytes = tokio::fs::read(&path).await;
+        let _ = tokio::fs::remove_file(&path).await;
+        taken?;
+        let bytes = bytes.map_err(|e| Error::Transport {
+            detail: format!("simctl io screenshot left no picture: {e}"),
+        })?;
+        let (width, height) =
+            phonedriver_core::device::png_size(&bytes).ok_or_else(|| Error::Transport {
+                detail: "simctl io screenshot gave no PNG".into(),
+            })?;
+        Ok(Image {
+            width,
+            height,
             format: ImageFormat::Png,
             bytes,
         })
@@ -1750,16 +1843,21 @@ impl Device for IosDevice {
     }
 
     fn requests(&self) -> Option<Arc<phonedriver_core::requests::Requests>> {
-        matches!(self.host, Host::Simulator).then(|| self.net.clone())
+        matches!(self.host, Host::Simulator | Host::Cable(_)).then(|| self.net.clone())
     }
 
     fn watches_launches(&self) -> bool {
+        matches!(self.host, Host::Simulator | Host::Cable(_))
+    }
+
+    fn watch_needs_restart(&self) -> bool {
         matches!(self.host, Host::Simulator)
     }
 
     async fn watching(&self, app: &AppId) -> Result<bool> {
         let pid = match &*self.watch.lock().unwrap_or_else(|e| e.into_inner()) {
-            Some(w) if w.app == *app => w.pid,
+            Some(Watch::Simulator { app: a, pid, .. }) if a == app => *pid,
+            Some(Watch::Phone { app: a, .. }) => return Ok(a == app),
             _ => return Ok(false),
         };
         let list = simctl(&["spawn", &self.udid, "launchctl", "list"]).await?;
@@ -1767,6 +1865,47 @@ impl Device for IosDevice {
     }
 
     async fn launch_watched(&self, app: &AppId) -> Result<()> {
+        if let Host::Cable(provider) = &self.host {
+            let old = self.watch.lock().unwrap_or_else(|e| e.into_inner()).take();
+            if let Some(Watch::Phone { capture, .. }) = old {
+                capture.stop().await;
+            }
+            let gone = |e| crate::transport::classify(&self.info.id, &e);
+            let mut services = Services::Lockdown(provider.clone());
+            let found = Box::pin(services.client::<InstallationProxyClient>())
+                .await
+                .map_err(gone)?
+                .get_apps(None, Some(vec![app.0.clone()]))
+                .await
+                .map_err(gone)?;
+            let exe = found
+                .get(&app.0)
+                .and_then(|i| i.as_dictionary())
+                .and_then(|d| d.get("CFBundleExecutable"))
+                .and_then(|v| v.as_string())
+                .ok_or_else(|| Error::Transport {
+                    detail: format!("the iPhone did not name the program of {}", app.0),
+                })?
+                .to_string();
+            let socket = crate::transport::lockdown_service(provider.as_ref(), "com.apple.pcapd")
+                .await
+                .map_err(|e| Error::Transport {
+                    detail: format!(
+                        "the iPhone did not open its packet service (com.apple.pcapd): {e}"
+                    ),
+                })?;
+            self.net.set_delivery_lag(crate::pcap::DELIVERY_LAG);
+            let capture = crate::pcap::Capture::start(
+                idevice::services::pcapd::PcapdClient::new(socket),
+                &exe,
+                self.net.clone(),
+            );
+            *self.watch.lock().unwrap_or_else(|e| e.into_inner()) = Some(Watch::Phone {
+                app: app.clone(),
+                capture,
+            });
+            return self.launch(app, false).await;
+        }
         self.simulator_only()?;
         let container = simctl(&["get_app_container", &self.udid, &app.0, "app"]).await?;
         let system = self
@@ -1792,7 +1931,7 @@ impl Device for IosDevice {
             .ok_or_else(|| Error::Transport {
                 detail: "simctl launch did not say the app's process".into(),
             })?;
-        *self.watch.lock().unwrap_or_else(|e| e.into_inner()) = Some(Watch {
+        *self.watch.lock().unwrap_or_else(|e| e.into_inner()) = Some(Watch::Simulator {
             app: app.clone(),
             pid,
             _follow: follow,

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="l10n_title">Kasse</string>
+    <string name="l10n_pay">Jetzt bezahlen</string>
+    <string name="l10n_save_card">Zahlungsinformationen speichern</string>
+</resources>
