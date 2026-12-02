@@ -1,9 +1,11 @@
 //! Pure domain logic for phonedriver: geometry, elements, refs, rendering, diff, settle, errors.
 
 pub mod alert;
+pub mod audio;
 pub mod audit;
 pub mod builds;
 pub mod calendar;
+pub mod contrast;
 pub mod demo;
 pub mod device;
 pub mod diff;
@@ -32,6 +34,7 @@ pub mod render;
 pub mod requests;
 pub mod routes;
 pub mod scope;
+pub mod sensor;
 pub mod settings;
 pub mod settle;
 pub mod sight;

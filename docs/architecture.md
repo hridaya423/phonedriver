@@ -521,6 +521,11 @@ phonedriver boot [name]                      start an iOS simulator or an Androi
 phonedriver fork [device] [-n N] [--stop]    copy a Simulator into N devices of their own; `fork list`, `fork rm <id>...|--all` (D159)
 phonedriver checkpoint <name> [--app A]      save one app's data (the app in front by default); `checkpoint list`, `checkpoint rm <name>` (D160)
 phonedriver rewind <name>                    put the saved data back, start the app on its first screen and print it (D160)
+phonedriver camera show <png|qr:TEXT|--from device> | clear   what an emulator's camera shows (D480 to D483)
+phonedriver location <lat,lon> | walk <gpx|places> [--speed m/s] | clear   where a device is (D485 to D487)
+phonedriver network offline|2g|3g|lte|clear   an emulator's network (D488)
+phonedriver posture folded|half|open   a foldable emulator's hinge (D489)
+phonedriver listen start|stop|<seconds> [--out f.wav]   what a device plays (D490)
 phonedriver snapshot [--diff] [--interactive] [--within @eN] [--pixels] [--max-lines N]
 phonedriver screenshot [-o file] [--marks] [--within <target>] [--unlabeled] [--unexplained]
 phonedriver find <text> [--role R]           refs matching text
@@ -704,6 +709,6 @@ Measured in task 5.6 (`docs/bench/history/m4.md`, Mac mini M4, iPhone 17 simulat
 - iOS 17 to 26 devices have no frame stream, so settle and screenshots are slower.
 - DRM video renders black on both platforms.
 - Biometric prompts (Face ID, fingerprint) need the user, except on an iOS Simulator, whose Face ID `press fingerprint` answers through the Simulator's `BiometricKit_Sim` notifications (decision D69), and on an Android emulator, whose fingerprint sensor `press fingerprint` touches (decisions D63 and D68: the emulator's console, reached directly when the emulator is on this machine and through `nc 10.0.2.2 <port>` on the device when adb is behind `ADB_SERVER_SOCKET`).
-- No audio capture or camera injection. A recording (`record`) has no sound, ends when the screen turns, and is unplayable if the daemon is killed before `record stop` (the index is written last). On iOS only the Simulator records; an iPhone does not.
+- No microphone feed; `listen` records what an Android emulator plays (D490) but `record` has no sound, ends when the screen turns, and is unplayable if the daemon is killed before `record stop` (the index is written last). On iOS only the Simulator records; an iPhone does not.
 - No file push or pull (for example a photo to upload). Add only when an agent task needs it.
-- No GPS location simulation.
+- Location simulation is for an Android emulator and a Simulator (D485 to D487); a phone and an iPhone are not counted.

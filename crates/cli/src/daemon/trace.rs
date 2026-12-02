@@ -260,6 +260,13 @@ pub(super) fn sanitize(method: &str, params: &Value, full: bool) -> Value {
                 p["command"] = length("secret_len", &s);
             }
         }
+        "camera" => {
+            for key in ["qr", "image_b64"] {
+                if let Some(s) = p.get(key).cloned() {
+                    p[key] = length("text_len", &s);
+                }
+            }
+        }
         "clipboard" => {
             if let Some(s) = p.get("set").cloned() {
                 p["set"] = length("text_len", &s);
@@ -343,6 +350,16 @@ mod wait_tests {
     use serde_json::json;
 
     use super::sanitize;
+
+    #[test]
+    fn a_camera_call_is_traced_by_the_length_of_what_it_shows_even_when_the_trace_is_full() {
+        for full in [false, true] {
+            let qr = sanitize("camera", &json!({"qr": "app://login/s3cretT0ken"}), full);
+            assert_eq!(qr, json!({"qr": {"text_len": 23}}));
+            let picture = sanitize("camera", &json!({"image_b64": "aGVsbG8="}), full);
+            assert_eq!(picture, json!({"image_b64": {"text_len": 8}}));
+        }
+    }
 
     #[test]
     fn a_malformed_condition_in_a_batch_is_traced_as_it_came() {

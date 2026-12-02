@@ -103,6 +103,10 @@ pub const ACTOR_METHODS: &[&str] = &[
     "storage",
     "drain",
     "routes",
+    "camera",
+    "location",
+    "posture",
+    "listen",
 ];
 
 pub use farm::routed_to_a_host;
@@ -734,7 +738,11 @@ impl Daemon {
                         Call::Shell(p)
                     }
                     "logs" => Call::Logs(rpc::params(params)?),
-                    "network" => Call::Network,
+                    "network" => Call::Network(rpc::params(params)?),
+                    "camera" => Call::Camera(rpc::params(params)?),
+                    "location" => Call::Location(rpc::params(params)?),
+                    "posture" => Call::Posture(rpc::params(params)?),
+                    "listen" => Call::Listen(rpc::params(params)?),
                     "perf" => Call::Perf,
                     "memory" => Call::Memory(rpc::params(params)?),
                     "storage" => Call::Storage(rpc::params(params)?),

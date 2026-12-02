@@ -238,6 +238,11 @@ impl Actor {
         });
         let mut added: Vec<Pin> = Vec::new();
         if !wants.is_empty() {
+            let asked = wants
+                .iter()
+                .map(|(k, v)| (k.clone(), Some(v.clone())))
+                .collect();
+            device.env(&EnvStep::Check(asked)).await?;
             let keys = wants.iter().map(|(k, _)| k.clone()).collect();
             let now = device.env(&EnvStep::Read(keys)).await?;
             for (key, value) in &wants {

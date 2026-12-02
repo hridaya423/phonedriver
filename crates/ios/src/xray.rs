@@ -15,9 +15,10 @@ use phonedriver_core::error::Error;
 use phonedriver_core::requests::{Outcome, Requests};
 use serde_json::Value;
 use tokio::io::{AsyncBufReadExt, BufReader};
+use tokio::process::Command;
 use tokio::task::JoinHandle;
 
-use crate::simulator::{spawn_args, xcrun_simctl};
+use crate::simulator::{Spawned, spawn_args, xcrun_simctl};
 
 /// What a request line shows for a path nobody can read.
 const HIDDEN: &str = "/…";
@@ -251,17 +252,21 @@ impl Follow {
         );
         let args =
             spawn_args(udid, &command, system).map_err(|detail| Error::Refused { detail })?;
-        let mut child = xcrun_simctl(&args)
+        Follow::run(xcrun_simctl(&args), log).await
+    }
+
+    async fn run(mut command: Command, log: Arc<Requests>) -> Result<Follow> {
+        let mut child = command
             .env("LC_CTYPE", "UTF-8")
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
-            .kill_on_drop(true)
             .spawn()
+            .map(Spawned)
             .map_err(|e| Error::Transport {
                 detail: format!("cannot run xcrun simctl (is Xcode installed?): {e}"),
             })?;
-        let mut lines = BufReader::new(child.stdout.take().ok_or_else(|| Error::Transport {
+        let mut lines = BufReader::new(child.0.stdout.take().ok_or_else(|| Error::Transport {
             detail: "the log stream has no output to read".into(),
         })?)
         .lines();
@@ -312,6 +317,52 @@ mod tests {
                     .map_or(l.clone(), |(a, _)| a.to_string())
             })
             .collect()
+    }
+
+    /// `sh` stands in for `simctl spawn`: it prints the stream's first line and writes down a SIGTERM, which simctl
+    /// passes to the program inside the Simulator and SIGKILL does not.
+    #[cfg(unix)]
+    fn stream(heard: &std::path::Path) -> Command {
+        let mut command = Command::new("sh");
+        command
+            .arg("-c")
+            .arg(format!(
+                "trap 'echo term > \"$0\"; exit 0' TERM; echo '{READY} using'; while :; do sleep 0.05; done"
+            ))
+            .arg(heard);
+        command
+    }
+
+    #[cfg(unix)]
+    fn heard_term(heard: &std::path::Path) -> bool {
+        (0..100).any(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            std::fs::read_to_string(heard).is_ok_and(|s| s.contains("term"))
+        })
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_stream_is_ended_so_that_none_is_left_inside_the_simulator_when_dropped_or_when_the_daemon_stops()
+     {
+        let dir = tempfile::tempdir().unwrap();
+        for daemon_stops in [false, true] {
+            let heard = dir.path().join(format!("heard-{daemon_stops}"));
+            let runtime = tokio::runtime::Runtime::new().unwrap();
+            let follow = runtime
+                .block_on(Follow::run(stream(&heard), Arc::default()))
+                .unwrap();
+            if daemon_stops {
+                std::mem::forget(follow);
+                drop(runtime);
+            } else {
+                runtime.block_on(async {
+                    drop(follow);
+                    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                });
+            }
+            assert!(heard_term(&heard), "daemon stops: {daemon_stops}");
+        }
     }
 
     #[tokio::test]
