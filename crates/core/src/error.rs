@@ -783,7 +783,7 @@ impl Error {
                 format!("Pass `--device <id>` with one of: {}.", named.join(", "))
             }
             Error::DeviceGone { id } if id.to_string().starts_with("sim:") => format!(
-                "The Simulator was shut down or is restarting: `phonedriver boot {id}` starts it, then run the command again."
+                "The Simulator was shut down or is restarting: `phonedriver boot {id}` starts it, then run the command again. A call that was running when it went down may have acted: `phonedriver snapshot` shows the screen."
             ),
             Error::DeviceGone { .. } => {
                 "Reconnect the device, then run `phonedriver devices`.".into()
@@ -1618,6 +1618,7 @@ mod tests {
             "{}",
             e.hint()
         );
+        assert!(e.hint().contains("may have acted"), "{}", e.hint());
         let e = Error::DeviceGone {
             id: "android:emulator-5554".into(),
         };

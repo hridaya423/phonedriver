@@ -282,6 +282,7 @@ pub struct Job {
     pub call: Call,
     /// Where the progress lines of this call go: the connection that sent it.
     pub tell: Option<crate::daemon::progress::Sink>,
+    pub hangup: Option<Arc<std::sync::atomic::AtomicBool>>,
     pub reply: oneshot::Sender<Answer>,
     pub queued: Instant,
 }
@@ -372,6 +373,7 @@ pub fn spawn(
         leaving: None,
         names: Arc::default(),
         recording: None,
+        ended_by_release: None,
         secrets,
         ledger,
         settings_store: None,
@@ -610,6 +612,7 @@ struct Actor {
     shown: Mutex<Option<RawTree>>,
     names: Arc<Mutex<HashMap<String, String>>>,
     recording: Option<Taping>,
+    ended_by_release: Option<Value>,
     secrets: Arc<Secrets>,
     ledger: Arc<Ledger>,
     /// The name of this device's record of changed settings, once a call has needed it; a release reads the
@@ -709,7 +712,7 @@ impl Actor {
                     let waited = job.queued.elapsed();
                     let behind = self.previous;
                     let mut reply = job.reply;
-                    let work = crate::daemon::progress::told(job.tell, async {
+                    let work = crate::daemon::progress::hung_up_by(job.hangup, crate::daemon::progress::told(job.tell, async {
                         if waited >= QUEUE_NOTICE {
                             crate::daemon::progress::say(format!(
                                 "this {name} waited {:.1} s for the {behind} before it on this device to end",
@@ -717,7 +720,7 @@ impl Actor {
                             ));
                         }
                         self.handle(job.session, job.terminal, job.share, job.display, job.call).await
-                    });
+                    }));
                     let result = if watches {
                         tokio::select! {
                             result = work => result,
@@ -1060,8 +1063,14 @@ impl Actor {
         call: Call,
     ) -> Result<Value, Error> {
         if matches!(call, Call::Release | Call::Forget) {
-            let left = self.settings_left().await;
-            if self.lease.as_ref().is_some_and(|l| l.session == session) {
+            let mut left = self.settings_left().await;
+            let holds = self.lease.as_ref().is_some_and(|l| l.session == session);
+            if holds {
+                if let Some(ended) = self.end_recording_for_release().await
+                    && matches!(call, Call::Release)
+                {
+                    left["recording_ended"] = ended;
+                }
                 self.drop_lease();
             }
             if matches!(call, Call::Forget) {

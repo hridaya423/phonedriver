@@ -8,6 +8,8 @@
 //! phones, the one waiting on a tap was sent `waiting for a person: sign in to the bank app` from the other's phone.
 
 use std::future::Future;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use tokio::sync::mpsc;
@@ -19,6 +21,28 @@ pub type Sink = mpsc::UnboundedSender<String>;
 
 tokio::task_local! {
     static SINK: Sink;
+    static HUNG_UP: Arc<AtomicBool>;
+}
+
+/// The flag the connection sets when the client of this request has gone away, to hand to the actor with the job.
+pub fn hangup() -> Option<Arc<AtomicBool>> {
+    HUNG_UP.try_with(Clone::clone).ok()
+}
+
+/// Runs `work` for the request whose client sets `flag` when it goes away.
+pub async fn hung_up_by<T>(flag: Option<Arc<AtomicBool>>, work: impl Future<Output = T>) -> T {
+    match flag {
+        Some(flag) => HUNG_UP.scope(flag, work).await,
+        None => work.await,
+    }
+}
+
+/// Whether the client of the request this task works for has gone away. A call made of many separate touches
+/// stops between them when it has (D521).
+pub fn client_gone() -> bool {
+    HUNG_UP
+        .try_with(|f| f.load(Ordering::SeqCst))
+        .unwrap_or(false)
 }
 
 /// The sink of the request this task is working for, to hand to a task that does part of its work.

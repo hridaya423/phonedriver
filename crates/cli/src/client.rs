@@ -240,7 +240,9 @@ impl Client {
             .write_all(format!("{request}\n").as_bytes())
             .await
             .map_err(|e| lost(format!("lost the daemon: {e}")))?;
-        let reply = read_reply(&mut self.read, id, progress).await?;
+        let reply = read_reply(&mut self.read, id, progress)
+            .await
+            .map_err(|e| lost_in(method, e))?;
         self.late = late_line(&reply).or(self.late.take());
         Ok(reply)
     }
@@ -287,7 +289,9 @@ impl Client {
             .write_all(format!("{request}\n").as_bytes())
             .await
             .map_err(|e| lost(format!("lost the daemon: {e}")))?;
-        read_reply(&mut self.read, id, said).await
+        read_reply(&mut self.read, id, said)
+            .await
+            .map_err(|e| lost_in(method, e))
     }
 }
 
@@ -346,6 +350,36 @@ fn lost(message: String) -> RpcError {
             log_path().display()
         )}),
     )
+}
+
+/// Calls that only read. A daemon that goes away during any other call may have sent it to the device first.
+const ONLY_READS: &[&str] = &[
+    "snapshot",
+    "screenshot",
+    "find",
+    "where",
+    "apps",
+    "health",
+    "journal",
+    "network",
+    "notifications",
+    "logs",
+    "page",
+    "check",
+    "wait",
+    "release",
+];
+
+fn lost_in(method: &str, mut e: RpcError) -> RpcError {
+    let went =
+        e.message.starts_with("the daemon closed") || e.message.starts_with("lost the daemon");
+    if went && !ONLY_READS.contains(&method) {
+        let hint = e.data["hint"].as_str().unwrap_or_default().to_string();
+        e.data["hint"] = json!(format!(
+            "{hint}. This call may have reached the device before the daemon stopped: run `snapshot` to see what is on screen"
+        ));
+    }
+    e
 }
 
 /// Stops the daemon listening at `path` without starting one, and returns its pid; `None` when nothing listens. The
@@ -536,6 +570,24 @@ mod tests {
         assert!(e.message.contains("closed the connection"), "{}", e.message);
         let hint = e.data["hint"].as_str().unwrap();
         assert!(hint.contains("daemon.log"), "{hint}");
+    }
+
+    #[test]
+    fn a_daemon_lost_during_an_action_says_it_may_have_run_and_during_a_read_does_not() {
+        let gone = || lost("the daemon closed the connection".to_string());
+        let act = lost_in("act", gone());
+        let hint = act.data["hint"].as_str().unwrap();
+        assert!(
+            hint.contains("daemon.log") && hint.contains("may have reached the device"),
+            "{hint}"
+        );
+        let read = lost_in("snapshot", gone());
+        assert!(!read.data["hint"].as_str().unwrap().contains("may have"));
+        let other = lost_in(
+            "act",
+            RpcError::new(-32000, "no element", json!({"hint": "x"})),
+        );
+        assert_eq!(other.data["hint"], "x");
     }
 
     #[tokio::test]

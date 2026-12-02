@@ -1529,6 +1529,69 @@ async fn a_wait_ends_when_its_client_goes_away_and_the_next_call_does_not_queue_
     );
 }
 
+#[tokio::test]
+async fn releasing_the_device_during_a_recording_ends_it_with_a_saved_file_and_says_so() {
+    let (source, fake) = FakeSource::with(vec![tree(&["One"])]);
+    fake.with_recorder();
+    let (d, home) = daemon(source);
+    let path = home.path().join("r.mp4");
+    ok(&d, "s", "record", json!({"action": "start", "path": path})).await;
+    let released = ok(&d, "s", "release", json!({})).await;
+    assert_eq!(
+        released["recording_ended"]["path"],
+        json!(path),
+        "{released}"
+    );
+    assert!(released["recording_ended"]["frames"].is_u64(), "{released}");
+    let stopped = ok(&d, "s", "record", json!({"action": "stop"})).await;
+    assert_eq!(stopped["path"], json!(path), "{stopped}");
+    let again = d
+        .call("s", "record", json!({"action": "stop"}))
+        .await
+        .expect_err("nothing is recording now");
+    assert!(again.message.contains("no recording"), "{again:?}");
+}
+
+#[tokio::test]
+async fn a_scroll_to_text_stops_between_drags_when_its_client_goes_away() {
+    let rows: Vec<String> = (0..60).map(|i| format!("Row {i}")).collect();
+    let trees: Vec<RawTree> = (0..60)
+        .map(|i| {
+            list_tree(&[
+                rows[i].as_str(),
+                rows[i + 1 - usize::from(i == 59)].as_str(),
+            ])
+        })
+        .collect();
+    let (source, fake) = FakeSource::with(trees);
+    let (d, home) = daemon(source);
+    let path = local_socket(home.path(), "d.sock");
+    tokio::spawn(d.clone().serve(path.clone()));
+    wait_for_socket(&path).await;
+    rpc(&path, "s", "snapshot", json!({})).await;
+    let stream = phonedriver::daemon::socket::connect(&path).await.unwrap();
+    let (read, mut write) = tokio::io::split(stream);
+    let mut params = scroll(json!({"until": {"text": "Never appears"}, "max": 50}));
+    params["session"] = "s".into();
+    let req = json!({"jsonrpc": "2.0", "id": 1, "method": "act", "params": params});
+    write
+        .write_all(format!("{req}\n").as_bytes())
+        .await
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    drop(write);
+    drop(read);
+    let started = std::time::Instant::now();
+    let reply = rpc(&path, "s", "snapshot", json!({})).await;
+    assert!(reply.get("result").is_some(), "{reply}");
+    let scrolls = fake.calls().len();
+    assert!(
+        scrolls < 15 && started.elapsed() < Duration::from_secs(5),
+        "{scrolls} drags went out in all, the next call waited {:?}",
+        started.elapsed()
+    );
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_call_that_waited_behind_another_says_so_in_its_summary() {
     let (source, _fake) = FakeSource::with(vec![tree(&["One"])]);

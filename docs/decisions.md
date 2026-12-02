@@ -5896,3 +5896,23 @@ So the answer is a file and line, not a component name, for every element that h
 **Evidence.** Test `a_link_no_app_handles_is_refused_in_words_and_any_other_failure_is_left_alone`; live: `error: no app on this device opens nope://x`.
 
 **Limits.** Only the one system error is reworded; a link some app claims but cannot show is the app's to answer.
+
+## D521. A scroll loop stops between drags when its client goes away; a lost call says it may have run (2026-12-02)
+
+**Decision.** The connection sets a flag when the client of a request hangs up, and the actor carries it with the job (`progress::hangup`, a task-local like the progress sink). `scroll --until` and `scroll --collect` read it before each drag and stop, with `the client went away; stopped after N scrolls` (until) or the rows so far (collect). Every other call that has begun still runs to its end, as D354 decided. A client that loses the daemon during a call that may have touched the device appends `This call may have reached the device before the daemon stopped: run snapshot to see what is on screen` to the hint; the reads (`snapshot`, `find`, `wait` and the like) do not. `DeviceGone` on a Simulator adds `A call that was running when it went down may have acted`.
+
+**Why.** Second pass of the iOS hunt, Ctrl-C of `scroll down --until "Never appears" --max 30` on the testbed's list at 0.4 s and 1.5 s: 12 and 13 drags reached the screen in the next 8 s, and the next call took 14.0 s and 12.9 s. D354 had listed it as a limit; a list that goes on moving after the person pressed Ctrl-C is not what they asked for. A killed daemon (`kill -9` during a tap, a type, a scroll, a wait, 3 delays each) answered `the daemon closed the connection`, true but silent on the tap that had already gone out (the testbed logged it at 0.15 s).
+
+**Evidence.** `daemon::a_scroll_to_text_stops_between_drags_when_its_client_goes_away` red (50 drags, the next call 24.9 s), green (stops; 0.8 s for the file). Live on `pd-v3-demo` after: 1 drag and 2 drags in the next 8 s, next call 61 ms and 62 ms. Ctrl-C of a tap and a type at 0.15, 0.8 and 1.6 s: the action completed (touches 1, text events logged), the next call answered at once, no process left over. Ctrl-C of a `wait`: 3 of 3, next call 48 to 69 ms. `kill -9` of the daemon: 12 of 12 next calls answered in 0.5 to 0.8 s; the orphaned runner is taken over by the next daemon that needs one (`ended 1 iOS runner a daemon that was killed had left running` at its stop). Simulator shut down and booted during the same four calls at 0.3 s and 1.2 s: every reply `disconnected` with the hint to boot (one tap finished before the shutdown and said `ok`), every next call recovered once the Simulator was up (one took 10.3 s, a runner start).
+
+**Limits.** `scroll --collect` reads the same flag and has no test or live run of its own. `batch`, `replay` and `set` still run to their end after Ctrl-C. A runner a killed daemon left stays running until the next daemon that needs one (4 minutes observed) and nothing can end it before that.
+
+## D522. A release ends the recording the session runs, and keeps its file (2026-12-02)
+
+**Decision.** `release` by the session that holds the device, while a recording runs, finishes it first: the file and its steps file are kept, the reply carries `recording_ended` (path, ms, frames, bytes, steps) and the CLI prints `the recording ended with the release and is saved to <path>`. A `record stop` after that returns those details once instead of failing.
+
+**Why.** Mixed session, `record start`, `release` (to hand the Simulator to an MCP session), actions by the MCP session, `record stop`: the stop failed with `the recording ended when the connection to the device did`, and the file held 2 frames, 0.0067 s. The release had dropped the device connection the recording ran on, and said only `released`. 2 of 2.
+
+**Evidence.** `daemon::releasing_the_device_during_a_recording_ends_it_with_a_saved_file_and_says_so` red (no `recording_ended`), green. Live: `record start`, `tap B3`, `release` printed the saved path, `record stop` printed `1.4 s, 1206x2622, 30 frames` and the steps file, a second stop said `no recording is running`.
+
+**Limits.** The recording stops at the release; it does not run on across the sessions the person swaps. A `record start` is still needed in the new session.

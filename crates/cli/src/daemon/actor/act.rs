@@ -2062,6 +2062,12 @@ impl Actor {
             if scrolls + pulls >= max {
                 break format!("stopped after {}", plural(max.into(), "scroll"));
             }
+            if crate::daemon::progress::client_gone() {
+                break format!(
+                    "stopped after {}: the client went away",
+                    plural(scrolls.into(), "scroll")
+                );
+            }
             let area = above_keyboard(now.elements[holder].bounds, now.header.keyboard);
             let area = self
                 .drag_room(area, direction, (1.0 - gesture::FLING_DISTANCE) / 2.0)
@@ -2273,6 +2279,14 @@ impl Actor {
                     scrolls: gestures - pulls,
                     end: ScrollEnd::Limit,
                     last: None,
+                });
+            }
+            if crate::daemon::progress::client_gone() {
+                return Err(Error::Refused {
+                    detail: format!(
+                        "the client went away; stopped after {}",
+                        plural((gestures - pulls).into(), "scroll")
+                    ),
                 });
             }
             let started = self.begin_action();

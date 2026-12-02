@@ -2215,14 +2215,20 @@ async fn execute_verb(
                     format!("{} = {} (was {})", text("key"), text("set"), text("was"))
                 })
                 .collect();
-            Ok(if left.is_empty() {
-                "released".into()
+            let mut text = if left.is_empty() {
+                "released".to_string()
             } else {
                 format!(
                     "released\nsettings phonedriver changed and has not put back: {}\n`setting restore` writes them back; leave them when the change was the task",
                     left.join(", ")
                 )
-            })
+            };
+            if let Some(path) = r["recording_ended"]["path"].as_str() {
+                text.push_str(&format!(
+                    "\nthe recording ended with the release and is saved to {path}; `record stop` prints its details"
+                ));
+            }
+            Ok(text)
         }
         Verb::Resume => {
             // On Windows, asking the MCP server's stdin whether it is a terminal waits for the server's own pending read.
