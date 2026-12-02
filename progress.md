@@ -7379,3 +7379,4 @@ Hosts below are named `winbox` (a Windows PC with Android emulators) and `minibo
 - Mac mini, whole run of this tree after merging v0.2.0 31be9a76 (`ulimit -n 10240`; at the ssh default of 256, 521 integration tests fail with `Too many open files`): `--test all` 1248 passed, 0 failed, 80 ignored; the libraries, bins and other tests of phonedriver, core, android, video and ios pass; `clippy -p phonedriver --all-targets -D warnings` finished clean. Not run on win-pc: the build queue was full, and the change is platform-independent picture arithmetic.
 - Not proven: that the next run of the action on GitHub passes; nothing was pushed.
 
+- ci D510 merged as 93f59b18: the agent's mini whole run on the merged tree (1248 passed) and win-pc `compare` 12 + `replay::` 56 passed, clippy clean. The three CI pairs through Tesseract: 2 text changes each before, 0 after; a real one-character change still stops the replay.
