@@ -163,9 +163,9 @@ Wake Locks: size=2
         assert_eq!(uid_of("nothing"), None);
         assert_eq!(
             uid_of(
-                "    uid=10259 gids=[] type=0 prot=signature\n  Package [a.b] (7f14aff):\n    userId=10259\n"
+                "    uid=10240 gids=[] type=0 prot=signature\n  Package [a.b] (7f14aff):\n    userId=10240\n"
             ),
-            Some(10259),
+            Some(10240),
             "Android 13 says userId where Android 14 says appId"
         );
     }
