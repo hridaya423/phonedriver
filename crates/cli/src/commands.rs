@@ -6552,8 +6552,9 @@ fn keep_orders(steps: &mut [Value], session: &Value, own: &[String]) -> Result<(
     if all.is_empty() {
         return Ok(());
     }
-    let all: Vec<String> = all.iter().map(ToString::to_string).collect();
     for step in steps.iter_mut().filter(|s| s["method"] == "act") {
+        let own = Order::parse_all(&order_texts(&step["expect"]))?;
+        let all: Vec<String> = merged(&own, &all).iter().map(ToString::to_string).collect();
         step["expect"] = json!(all);
     }
     Ok(())
@@ -7102,6 +7103,17 @@ fn run_daemon(trace: TraceOptions) -> ExitCode {
 #[cfg(test)]
 mod tests {
     use serde_json::json;
+
+    #[test]
+    fn the_orders_in_force_at_save_join_the_ones_a_step_was_recorded_with() {
+        let mut steps = vec![json!({"method": "act", "params": {}, "expect": ["net"]})];
+        super::keep_orders(&mut steps, &json!(["alerts:allow"]), &[]).unwrap();
+        let kept = steps[0]["expect"].to_string();
+        assert!(
+            kept.contains("net") && kept.contains("alerts:allow"),
+            "{kept}"
+        );
+    }
 
     #[test]
     fn a_hash_names_an_element_by_its_id_and_keeps_the_text_for_a_label_that_starts_with_one() {

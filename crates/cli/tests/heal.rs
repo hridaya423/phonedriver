@@ -197,10 +197,8 @@ async fn a_control_that_spends_or_deletes_is_never_rebound_to_or_from() {
     let _ = &from.fake;
 }
 
-#[tokio::test(start_paused = true)]
-async fn on_a_simulator_heal_is_refused_with_the_reason() {
-    let fake =
-        Arc::new(FakeDevice::new(vec![row(&["b4", "b5", "b6", "Seven"])]).with_id("sim:ABCD"));
+async fn heal_on(id: &str) -> Result<Value, RpcError> {
+    let fake = Arc::new(FakeDevice::new(vec![row(&["b4", "b5", "b6", "Seven"])]).with_id(id));
     let home = tempfile::tempdir().unwrap();
     let device: Arc<dyn Device> = fake;
     let d = Daemon::new(
@@ -209,17 +207,21 @@ async fn on_a_simulator_heal_is_refused_with_the_reason() {
             home: home.path().to_path_buf(),
         },
     );
-    let e = d
-        .call(
-            "s",
-            "heal",
-            json!({"target": {"text": "b7"}, "near": near_b7()}),
-        )
-        .await
-        .unwrap_err();
+    d.call(
+        "s",
+        "heal",
+        json!({"target": {"text": "b7"}, "near": near_b7()}),
+    )
+    .await
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_simulator_heals_as_android_does_and_an_iphone_is_refused_with_the_reason() {
+    let got = heal_on("sim:ABCD").await.unwrap();
+    assert_eq!(got["status"], "healed", "{got}");
+    let e = heal_on("ios:ABCD").await.unwrap_err();
     assert!(
-        e.message
-            .contains("not yet on an iPhone or the iOS Simulator"),
+        e.message.contains("not yet on an iPhone or iPad"),
         "{}",
         e.message
     );

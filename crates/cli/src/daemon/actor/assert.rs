@@ -13,6 +13,7 @@ const LANDMARKS_SHOWN: usize = 6;
 const LINES_SHOWN: usize = 3;
 const LOOK_AGAIN: Duration = Duration::from_millis(250);
 const LOOK_FOR: Duration = Duration::from_secs(5);
+const BAR_LEARNED: Duration = Duration::from_millis(600);
 const POLL: Duration = Duration::from_millis(200);
 const WAIT: Duration = Duration::from_secs(5);
 const DARK_BELOW: f32 = 110.0;
@@ -365,17 +366,17 @@ impl Actor {
                     )
                 }
             }
-            Assertion::NetClean | Assertion::NetSeen { .. } => self.net_holds(s, &p.that)?,
+            Assertion::NetClean | Assertion::NetSeen { .. } => self.net_holds(s, &p.that).await?,
             Assertion::Pixels { .. } => self.pixels_hold(s, p).await?,
             Assertion::Perf | Assertion::Storage => unreachable!("refused above"),
         })
     }
 
-    fn net_holds(&mut self, s: &Session, that: &Assertion) -> Result<Held, Error> {
+    async fn net_holds(&mut self, s: &Session, that: &Assertion) -> Result<Held, Error> {
         let Some(log) = self.device()?.requests() else {
             return Err(Error::Unsupported {
                 op: Op::Page,
-                reason: "this device's requests cannot be seen; on Android, those of a page in Chrome or in a debug build's web view can",
+                reason: "this device's requests cannot be seen; those of a page in Chrome or in a debug build's web view on Android can, and those of an app launched with `launch <app> --net` on an iOS Simulator or an iPhone on the cable",
             });
         };
         let since = s.acted_at.map_or(self.base, |at| self.base + at);
@@ -385,6 +386,9 @@ impl Actor {
             .iter()
             .filter(|r| requests::shown(&r.url, &r.page).is_some())
             .collect();
+        if shown.is_empty() {
+            self.heard().await?;
+        }
         Ok(match that {
             Assertion::NetClean => {
                 let bad: Vec<String> = shown
@@ -442,6 +446,27 @@ impl Actor {
         })
     }
 
+    /// Whether silence says anything: where requests are heard only from an app started to be watched, an app in
+    /// front that was not would pass `net clean` with nothing heard.
+    async fn heard(&self) -> Result<(), Error> {
+        let device = self.device()?;
+        if !device.watches_launches() {
+            return Ok(());
+        }
+        let app = device.foreground().await?;
+        if let Some(app) = &app
+            && device.watching(app).await?
+        {
+            return Ok(());
+        }
+        let app = app.map_or_else(|| "<app>".into(), |a| a.0);
+        Err(Error::Refused {
+            detail: format!(
+                "no request was heard, and {app}, in front, was not started to be watched, so this says nothing about its requests: `launch {app} --net` starts it watched. Nothing was checked"
+            ),
+        })
+    }
+
     async fn shot(&mut self, s: &mut Session) -> Result<(Vec<u8>, usize), Error> {
         let params: ScreenshotParams =
             serde_json::from_value(json!({"inline": true})).expect("screenshot params");
@@ -459,15 +484,44 @@ impl Actor {
     }
 
     /// Where the status bar ends in a picture `height` pixels high, from the screen as it is now: a replay's
-    /// assertions have shown the agent nothing, and a Simulator learns where its bar ends after its first read.
+    /// assertions have shown the agent nothing, and a Simulator read without XCTest tells its bar apart from its tree,
+    /// learned beside the first read of a session (decision D283).
     async fn bar_now(&self, height: u32) -> usize {
         let Ok(device) = self.device() else { return 0 };
-        let bar = device.tree().await.ok().and_then(|t| t.status_bar);
+        let mut bar = device.tree().await.ok().and_then(|t| t.status_bar);
+        let asked = Instant::now();
+        while bar.is_none() {
+            bar = device
+                .system_bars()
+                .iter()
+                .find(|r| r.y == 0.0)
+                .map(|r| r.h);
+            if asked.elapsed() >= BAR_LEARNED {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
         let screen = self.live.as_ref().map(|l| l.screen().h);
         match bar.zip(screen) {
             Some((bar, h)) if h > 0.0 => (bar * height as f32 / h).ceil() as usize,
             _ => 0,
         }
+    }
+
+    /// Where a strip the system draws along the bottom begins in a picture `height` pixels high, or `height` where
+    /// the device names none. A Simulator's home indicator differed from its baseline after a tap on 4 of 6 restarts.
+    fn above_the_system_strip(&self, height: usize) -> usize {
+        let (Ok(device), Some(live)) = (self.device(), self.live.as_ref()) else {
+            return height;
+        };
+        let screen = live.screen().h;
+        device
+            .system_bars()
+            .iter()
+            .filter(|r| r.y > 0.0 && r.y + r.h >= screen - 0.5)
+            .map(|r| (r.y * height as f32 / screen).floor() as usize)
+            .min()
+            .unwrap_or(height)
     }
 
     async fn settled_shot(&mut self, s: &mut Session) -> Result<(Vec<u8>, usize), Error> {
@@ -562,7 +616,10 @@ impl Actor {
                     ),
                 });
             }
-            None => (0, bar, before.width, before.height.saturating_sub(bar)),
+            None => {
+                let end = self.above_the_system_strip(before.height);
+                (0, bar, before.width, end.saturating_sub(bar))
+            }
         };
         let area = [x, y, w, h];
         let moving: Vec<_> = compare::regions(&cropped(&a, area), &cropped(&b, area))

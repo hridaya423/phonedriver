@@ -122,12 +122,6 @@ async fn try_build(
     if !app.exists() {
         return Err(local(format!("{} does not exist", app.display())));
     }
-    if app.is_dir() || app.extension().is_some_and(|e| e == "app") {
-        return Err(local(format!(
-            "{} is a Simulator app: bisect is proven on Android `.apk` builds and not yet on a Simulator's `.app`, so it does not run there",
-            app.display()
-        )));
-    }
     crate::client::doing(format!("build {} of {}", i + 1, names.len()));
     let verdict = probe(client, act, with, o.file, &app, o.vars).await?;
     probes.push(match &verdict {

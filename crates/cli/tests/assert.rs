@@ -3,18 +3,21 @@ use std::sync::Arc;
 use crate::fakes::OneDevice;
 use phonedriver::daemon::rpc::RpcError;
 use phonedriver::daemon::{Config, Daemon};
-use phonedriver_core::device::{Device, Image, ImageFormat, LogReply};
-use phonedriver_core::geometry::Scale;
+use phonedriver_core::device::{AppId, Device, Image, ImageFormat, LogReply};
+use phonedriver_core::geometry::{Rect, Scale};
 use phonedriver_core::raw::RawTree;
 use phonedriver_core::requests::Outcome;
 use phonedriver_core::testing::FakeDevice;
 use serde_json::{Value, json};
 
 fn screen(nodes: &[&str]) -> RawTree {
+    screen_of("com.example", &nodes.join(","))
+}
+
+fn screen_of(package: &str, nodes: &str) -> RawTree {
     let json = format!(
-        r#"{{"windows":[{{"id":1,"type":"application","package":"com.example","bounds":[0,0,360,800]}}],"bar":24,"nodes":[
-        {{"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"}},{}]}}"#,
-        nodes.join(",")
+        r#"{{"windows":[{{"id":1,"type":"application","package":"{package}","bounds":[0,0,360,800]}}],"bar":24,"nodes":[
+        {{"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"}},{nodes}]}}"#
     );
     RawTree::from_android_json(&json, Scale { density: 1.0 }).unwrap()
 }
@@ -25,6 +28,12 @@ fn with_bar(bar: u32) -> RawTree {
         {{"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"}}]}}"#
     );
     RawTree::from_android_json(&json, Scale { density: 1.0 }).unwrap()
+}
+
+fn without_a_bar() -> RawTree {
+    let json = r#"{"windows":[{"id":1,"type":"application","package":"com.example","bounds":[0,0,360,800]}],"nodes":[
+        {"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"}]}"#;
+    RawTree::from_android_json(json, Scale { density: 1.0 }).unwrap()
 }
 
 fn cart() -> RawTree {
@@ -389,6 +398,45 @@ async fn net_on_a_device_that_cannot_see_requests_is_refused_and_says_where_it_c
 }
 
 #[tokio::test(start_paused = true)]
+async fn net_on_an_app_started_without_net_checks_nothing_and_says_how_to_start_it() {
+    let home = tempfile::tempdir().unwrap();
+    let fake = Arc::new(FakeDevice::new(vec![cart()]).with_watched_launches());
+    fake.install(&[("com.example", "Shop")]);
+    fake.set_foreground(Some(AppId("com.example".into())));
+    let device: Arc<dyn Device> = fake;
+    let d = Daemon::new(
+        Arc::new(OneDevice(device)),
+        Config {
+            home: home.path().to_path_buf(),
+        },
+    );
+    for that in [
+        json!({"that": "net-clean"}),
+        json!({"that": "net-seen", "text": "/api/cart", "timeout_ms": 0}),
+    ] {
+        let e = d.call("s", "assert", that).await.unwrap_err();
+        assert!(
+            e.message.contains("launch com.example --net")
+                && e.message.contains("Nothing was checked"),
+            "{}",
+            e.message
+        );
+    }
+    d.call(
+        "s",
+        "act",
+        json!({"action": {"kind": "launch", "app": "Shop"}, "expect": ["net"]}),
+    )
+    .await
+    .unwrap();
+    let ok = d
+        .call("s", "assert", json!({"that": "net-clean"}))
+        .await
+        .unwrap();
+    assert!(ok["summary"].as_str().unwrap().contains("0 seen"), "{ok}");
+}
+
+#[tokio::test(start_paused = true)]
 async fn perf_and_storage_are_not_asserted_yet_and_name_the_command_that_shows_them() {
     let r = rig(cart(), None);
     let e = r.fails(json!({"that": "perf"})).await;
@@ -513,6 +561,52 @@ async fn a_device_that_does_not_say_where_its_status_bar_ends_is_held_by_a_regio
                 "region": [0, 100, 360, 600]}),
     )
     .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_bars_a_device_names_beside_its_tree_are_left_out_of_pixels() {
+    let base = picture(None);
+    let clock_and_home_indicator = png(360, 800, |x, y| {
+        if (20..80).contains(&x) && ((10..40).contains(&y) || (780..790).contains(&y)) {
+            255
+        } else {
+            20
+        }
+    });
+    let bar = |y, h| Rect {
+        x: 0.0,
+        y,
+        w: 360.0,
+        h,
+    };
+    let fake = FakeDevice::new(vec![without_a_bar()])
+        .with_system_bars(vec![bar(0.0, 48.0), bar(766.0, 34.0)])
+        .with_screenshot(Image {
+            width: 360,
+            height: 800,
+            format: ImageFormat::Png,
+            bytes: clock_and_home_indicator,
+        });
+    let home = tempfile::tempdir().unwrap();
+    let device: Arc<dyn Device> = Arc::new(fake);
+    let d = Daemon::new(
+        Arc::new(OneDevice(device)),
+        Config {
+            home: home.path().to_path_buf(),
+        },
+    );
+    let ok = d
+        .call(
+            "s",
+            "assert",
+            json!({"that": "pixels", "baseline": "home.png", "baseline_png": base64(&base)}),
+        )
+        .await
+        .unwrap();
+    assert!(
+        ok["summary"].as_str().unwrap().contains("(0.0% differs"),
+        "{ok}"
+    );
 }
 
 #[tokio::test(start_paused = true)]
@@ -660,6 +754,69 @@ async fn a_saved_run_holds_the_screen_to_its_assertions_and_a_failed_one_exits_6
     assert_eq!(
         one["assertions"][0]["expected"],
         "\"Receipt\" on the screen"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn on_a_simulator_a_tap_that_ends_the_apps_process_is_a_crash_before_any_report_of_it() {
+    for (running, crashed) in [(false, true), (true, false)] {
+        let fake = Arc::new(FakeDevice::new(vec![cart()]).with_id("sim:ABCD"));
+        fake.on_gesture(|_| {
+            Some(vec![screen_of(
+                "com.apple.springboard",
+                r#"{"p":0,"w":1,"cls":"android.widget.TextView","text":"Fitness","b":[0,20,360,60],"f":"vVe"}"#,
+            )])
+        });
+        fake.set_foreground(Some(AppId("com.example".into())));
+        if running {
+            fake.set_running(&["com.example"]);
+        }
+        let home = tempfile::tempdir().unwrap();
+        let device: Arc<dyn Device> = fake;
+        let d = Daemon::new(
+            Arc::new(OneDevice(device)),
+            Config {
+                home: home.path().to_path_buf(),
+            },
+        );
+        d.call("s", "snapshot", json!({})).await.unwrap();
+        let r = d
+            .call(
+                "s",
+                "act",
+                json!({"action": {"kind": "tap", "target": {"text": "Total"}}}),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            r["crashed"]["what"]
+                .as_str()
+                .is_some_and(|w| w.contains("process ended")),
+            crashed,
+            "running={running}: {r}"
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn bisect_takes_a_simulators_app_folder_for_a_build() {
+    let r = rig(cart(), None);
+    let socket = r.serve().await;
+    std::fs::write(
+        r.home.path().join("gone.steps"),
+        r#"{"method":"assert","params":{"that":"text","text":"Receipt","timeout_ms":0}}"#,
+    )
+    .unwrap();
+    for app in ["old.app", "new.app"] {
+        std::fs::create_dir(r.home.path().join(app)).unwrap();
+    }
+    let (code, out, err) = r
+        .cli(&socket, &["bisect", "gone.steps", "old.app", "new.app"])
+        .await;
+    assert_eq!(code, Some(1), "{out}{err}");
+    assert!(
+        err.contains("the first build (old.app) already fails the run"),
+        "{err}"
     );
 }
 

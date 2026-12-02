@@ -5904,7 +5904,7 @@ If the screen after the tap shows the control in the other state, the reply poll
 
 **Why not more.** Each kind reuses a reader that has a decision of its own; a new reader would have its own false positives. `no-pii-leak` from the plan needs a log and request reader for secrets that no item built; it is not here.
 
-**Limits.** `net` is proven on an Android emulator's web page (see the evidence in `progress.md`) and not on iOS, where there is no request log yet (item #32b is not built). A `value` of a password field is refused, as `check` refuses it.
+**Limits.** `net` is proven on an Android emulator's web page (see the evidence in `progress.md`) and not on iOS, where there was no request log yet (D391 for iOS). A `value` of a password field is refused, as `check` refuses it.
 
 ## D381. A condition that can come true waits; one that says nothing is wrong is read once (2026-12-02)
 
@@ -5920,7 +5920,7 @@ If the screen after the tap shows the control in the other state, the reply poll
 
 **Choice.** `assert pixels FILE --update` writes the picture and `FILE.json` with its size, whether it looks light or dark (the mean brightness below the status bar) and the system. A run on another size, theme or major system fails with `baseline was 1080x2424 light on Android 17, this device is 1170x2532 dark on iOS 27; keep one for this device with --update`. A part of the screen that differs between three pictures a quarter of a second apart (a cursor, a clock below the bar, a looping animation) is left out of the comparison, and the status bar is. `--update` is refused when `CI` is set unless `PHONEDRIVER_BASELINE_UPDATE=1`. A baseline named by a saved step is looked for beside the steps file; an absolute path or one with `..` is refused.
 
-**Limits.** On the iOS Simulator the status bar's end is not reported (its reply has no `status_bar`), and a clock that turns over a minute between two replays differs: the first count there passed 9 of 10 and the failure was the clock at 48,24, 56x16. So where the bar is unknown, `pixels` without `--region` is refused with that reason. A theme is judged from the picture, not read from the device. An animation slower than the 0.5 s window, or one that happens to be in the same state in all three pictures, is not left out.
+**Limits.** On the iOS Simulator the status bar's end is not reported (its reply has no `status_bar`), and a clock that turns over a minute between two replays differs: the first count there passed 9 of 10 and the failure was the clock at 48,24, 56x16. So where the bar is unknown, `pixels` without `--region` is refused with that reason (D392 for the Simulator). A theme is judged from the picture, not read from the device. An animation slower than the 0.5 s window, or one that happens to be in the same state in all three pictures, is not left out.
 
 ## D383. A failed assertion exits 6 and says what it found as data (2026-12-02)
 
@@ -5938,7 +5938,7 @@ If the screen after the tap shows the control in the other state, the reply poll
 
 **Rejected.** Healing by position alone: it taps whatever moved in. A fuzzy match on the label: `Seven` is not near `b7`.
 
-**Limits.** A list longer than 60 keeps no row, so heal there has the two neighbours only. A step saved before this has no `near` and is not healed. Two rows that repeat one label refuse. Proven on an Android emulator; on a Simulator or an iPhone `--heal` is refused with the reason, because the place is read from the Android tree and nothing here ran it on iOS.
+**Limits.** A list longer than 60 keeps no row, so heal there has the two neighbours only. A step saved before this has no `near` and is not healed. Two rows that repeat one label refuse. Proven on an Android emulator; on a Simulator or an iPhone `--heal` is refused with the reason, because the place is read from the Android tree and nothing here ran it on iOS (D390 for the Simulator).
 
 ## D386. Heal is counted against the testbed's own log, on ten changes of one release (2026-12-02)
 
@@ -5946,7 +5946,7 @@ If the screen after the tap shows the control in the other state, the reply poll
 
 ## D387. `bisect` replays a saved run on builds, oldest first, and names the first that fails it (2026-12-02)
 
-**Choice.** `bisect run.steps a.apk b.apk c.apk` checks that the first build passes and the last fails, then halves: each probe installs the build and replays the run with `--any-build`. `--build 'COMMAND {rev}' --revs good..bad` builds each from git: the command's last line is the file it built. A revision is checked against a short list of characters before it reaches a shell. A Simulator `.app` folder is refused: it is not proven. Replies name the first failing build, the passing one before it, the step and its error, and list every probe; `--json` gives the same as an object.
+**Choice.** `bisect run.steps a.apk b.apk c.apk` checks that the first build passes and the last fails, then halves: each probe installs the build and replays the run with `--any-build`. `--build 'COMMAND {rev}' --revs good..bad` builds each from git: the command's last line is the file it built. A revision is checked against a short list of characters before it reaches a shell. A Simulator `.app` folder is refused: it is not proven (D390). Replies name the first failing build, the passing one before it, the step and its error, and list every probe; `--json` gives the same as an object.
 
 A build whose app crashes during the replay fails it, as `dev` counts a crash: a crash after the last step would otherwise pass.
 
@@ -6982,3 +6982,46 @@ Under load (4 busy loops on the guest, `nproc` 4, guest load 9 to 12 at the end 
 **Observed** on an iPhone 17 Simulator over MCP with elicitation, `batch` and `tap` with `then`, `[Save card, Pay now, Save card]`, each 2 of 2. The payment was held and sent exactly as answered. But after `Allow` the reply numbered the steps from the held one (`ok 2 steps`, and with another app in front `step 1 of 2 failed`) and did not list the first tap, so an agent would take nothing as done and run the whole batch again. After a decline, a dismissal or a client that cannot ask, the reply said `nothing was tapped` though the step before the held one had been.
 
 **Choice.** The reply after an answer lists the steps that ran before the question and numbers all of them as the call gave them. An answer that does not allow the held step says `the step it held was not run`, then `Already done before it, so leave it out of another call:` and those steps (a held `set` lists the fields it had set, a saved run names its steps). `nothing was tapped` is said only when nothing was.
+
+## D390. `replay --heal` and `bisect` run on an iOS Simulator (2026-12-02)
+
+**Question.** D385 and D387 refused iOS because nothing had run them there. Does the same rule hold on a Simulator's tree, which is flat where Android's has rows?
+
+**Choice.** `--heal` runs on `sim:` devices with the Android rule unchanged and is refused on `ios:` devices. A flat tree makes one long row, under D388's 60 labels on the testbed's screen, so a control that moved into the place is still known by its label. `bisect` takes `.app` folders; a physical iPhone's install already refuses.
+
+**Rejected.** A rule of its own for iOS: the count gave Android's table with the rule as it was.
+
+**Evidence** (iOS 26.5 Simulator `pd-v2-ci`, iPhone 17; the testbed's new `-mutate` launch argument, the ten changes of D386, taps counted in the testbed's log). With `--heal`: `rename`, `newid`, `swap`, `reorder` and `renameid` tapped `b7` once each, `renameid_moved`, `role`, `remove`, `twin` and `pay` were refused, 0 taps on another control. Without it, `role` tapped the switch and `renameid` and the four others that refuse failed. `renameid --heal` five more times tapped `b7`; `--write` wrote the new target and the file then replayed without `--heal`. `bisect` on three `.app` builds whose second renames "Dark theme" named build 2 in 17 s; `--revs good..bad` over eight commits with a build command named the fifth in 27 s; a last build that passes and a first that fails were each refused with the step.
+
+**Limits.** No physical iPhone or iPad. A screen of more than 60 labels keeps no row, so on iOS that bound is reached sooner than on Android.
+
+## D391. On iOS a `net` assertion that heard nothing needs a watched app, and a launch under `net` stays under it (2026-12-02)
+
+**Question.** D420 hears an app only when it was started to be watched. What does `assert net clean` say of one that was not?
+
+**Choice.** With nothing heard since the last action and the app in front not watched, both `net` assertions are refused, naming `launch <app> --net`; nothing is checked. Two faults found on the way amend D421: `launch --restart --net` of a watched app restarted it plain, and now starts it watched; and a launch asked for under `net` is saved with it, because it is how the app was started, where D152 saves only the session's orders and `save --expect`. `save` now adds those to a step's own instead of replacing them.
+
+**Rejected.** Passing with `0 seen`: a saved run would report a clean network it never heard. Watching every launch on a Simulator: D421 keeps the diagnostics to those who ask.
+
+**Evidence** (`pd-v2-ci`, the testbed's `net` screen; its server's log agrees). An app started plain: both assertions refused. Watched: `net seen /api/orders` held, `net clean` held, then failed naming `POST .../api/address 422` and `GET .../api/missing 404` with exit 6, `net seen /api/nothing --timeout 2000` failed after 2.0 s, `net seen /api/sync` waited for the 3.2 s answer. Before the two fixes, a saved run passed 0 of 10 because its launch step had lost `net`, and with the order written in by hand 5 of 10 in strict alternation, each second run restarting the app unheard.
+
+## D392. A Simulator's status bar is read from what it draws by itself (2026-12-02)
+
+**Question.** D382 refused `pixels` without `--region` on a Simulator, whose tree names no status bar.
+
+**Choice.** Where the tree names none, `pixels` takes the top of the device's system bars (D283), waiting up to 600 ms because SpringBoard's bar is learned beside the first read of a session, and its default region ends above a system strip at the bottom: on an unchanged screen the home indicator differed from its baseline after a tap on 4 of 6 restarts. A device that names no top bar (an iPad Simulator) is still refused with the region to give.
+
+**Evidence** (`pd-v2-ci`). The first command of a fresh daemon, `assert pixels first.png --update`, was taken; a saved run of seven assertions with `pixels` and no region passed 10 of 10 as found and 10 of 10 with four busy loops added (mini load 15 to 61 from other work), and once more after the clock moved on two minutes; six broken variants each exited 6 naming what differed, the pixels one `144,203 (112x24)`.
+
+## D393. On a Simulator an app whose process ended during a tap has crashed, report or not (2026-12-02)
+
+**Question.** `bisect` counts a crash as a failed build. A Simulator's crash is read from the report macOS writes (D356), which can come seconds later or, past about 25 for one app, never (D505). What does a run whose last step crashes the app say?
+
+**Choice.** When a step leaves SpringBoard in front, was not a press of home, no report is there yet and the app that was in front is out of `launchctl list`, the reply holds `crashed:` with that said. An app sent home keeps its process.
+
+**Rejected.** Waiting for the report: it took about 24 s when measured and may not come.
+
+**Evidence** (`pd-v2-ci`, a testbed build that crashes in the theme switch). Before: `bisect` over the good and the crashing build, the run's last step the crashing tap, said the last build passes. The process was out of `launchctl list` right after the reply 6 of 6 times, and listed after the same tap on the good build and after `press home`.
+
+**Limits.** An app that ends itself on a tap on purpose is read as a crash. No iPhone: there the process list is not asked.
+
