@@ -347,6 +347,7 @@ pub fn spawn(
         moved_idle_at: None,
         bars_touched: false,
         web_pages_waited: HashSet::new(),
+        sights: Default::default(),
         moving_before: false,
         action_began: None,
         drew: false,
@@ -550,6 +551,8 @@ struct Actor {
     /// The apps in which a snapshot waited `WEB_PAGE_WAIT` for a web view's text that never came. A page that is one
     /// picture never gets text, so coming back to it would cost the wait each time: it costs it once per app (D283).
     web_pages_waited: HashSet<String>,
+    /// The last source read that held the app's main thread, for the screen it was read on and when (D498).
+    sights: std::sync::Mutex<Option<(u64, Instant, phonedriver_core::sight::Sight)>>,
     /// When the screen last drew a large change while no call was running.
     moved_idle_at: Option<Duration>,
     /// Whether that came within a quiet window of this action's start (decision D260).

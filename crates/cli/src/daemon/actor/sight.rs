@@ -10,6 +10,22 @@ use super::*;
 /// never answers its VM service.
 const SIGHT_LIMIT: Duration = Duration::from_secs(5);
 
+/// How long a read that held the app's main thread is reused for a screen that has not changed (decision D498).
+const SIGHT_KEPT: Duration = Duration::from_secs(30);
+
+fn screen_key(rendered: &Rendered) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    rendered.header.app.as_ref().map(|a| &a.id).hash(&mut h);
+    for e in &rendered.elements {
+        (&e.label, &e.id, e.role).hash(&mut h);
+        [e.bounds.x, e.bounds.y, e.bounds.w, e.bounds.h]
+            .map(|v| v.round() as i64)
+            .hash(&mut h);
+    }
+    h.finish()
+}
+
 fn why(e: &Error) -> String {
     match e {
         Error::Refused { detail } => detail.clone(),
@@ -26,8 +42,25 @@ impl Actor {
     async fn sight_of(&self, rendered: &Rendered) -> Result<sight::Sight, String> {
         let app = front(rendered).ok_or("no app is in front")?;
         let device = self.device().map_err(|e| why(&e))?;
+        let key = screen_key(rendered);
+        if let Some((_, _, kept)) = self
+            .sights
+            .lock()
+            .ok()
+            .and_then(|g| g.clone())
+            .filter(|(k, at, _)| *k == key && at.elapsed() < SIGHT_KEPT)
+        {
+            return Ok(kept);
+        }
         match tokio::time::timeout(SIGHT_LIMIT, device.sight(&app)).await {
-            Ok(Ok(sight)) => Ok(sight),
+            Ok(Ok(sight)) => {
+                if sight.slow()
+                    && let Ok(mut kept) = self.sights.lock()
+                {
+                    *kept = Some((key, Instant::now(), sight.clone()));
+                }
+                Ok(sight)
+            }
             Ok(Err(e)) => Err(why(&e)),
             Err(_) => Err(format!(
                 "{} did not give its source lines within {} s",

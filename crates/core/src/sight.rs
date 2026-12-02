@@ -83,7 +83,15 @@ pub enum Unplaced {
     Places(usize),
 }
 
+/// What a read says on the closing line when it held the app's main thread longer than is comfortable.
+pub const HELD_NOTE: &str = "held the app's main thread";
+
 impl Sight {
+    /// Whether the read held the app's main thread long: it is kept while the screen stays as it is.
+    pub fn slow(&self) -> bool {
+        self.note.as_deref().is_some_and(|n| n.contains(HELD_NOTE))
+    }
+
     fn below(&self, top: usize) -> impl Iterator<Item = usize> + '_ {
         (top + 1..self.made.len()).take_while(move |&i| self.descends(i, top))
     }
@@ -212,6 +220,9 @@ impl Sight {
     pub fn spot(&self, e: &Element, folder: Option<&Path>) -> Result<Spot, Unplaced> {
         let (made, text) = self.locate(e)?;
         let m = &self.made[made];
+        if m.file.is_empty() {
+            return Err(Unplaced::NotMade);
+        }
         let label_line = text
             .map(|t| &self.made[t])
             .filter(|t| t.file == m.file && t.line != m.line)
@@ -236,7 +247,7 @@ impl Sight {
         let mut wanted: Vec<String> = self
             .made
             .iter()
-            .filter(|m| m.exact)
+            .filter(|m| m.exact && !m.file.is_empty())
             .map(|m| m.file.clone())
             .collect();
         wanted.sort_unstable();
@@ -245,11 +256,17 @@ impl Sight {
         if found.values().all(Vec::is_empty) {
             return self;
         }
-        self.made
-            .retain(|m| !m.exact || found.get(&m.file).is_some_and(|f| !f.is_empty()));
+        self.made.retain(|m| {
+            !m.exact || m.file.is_empty() || found.get(&m.file).is_some_and(|f| !f.is_empty())
+        });
         for m in &mut self.made {
             if let Some([one]) = found.get(&m.file).map(Vec::as_slice) {
                 m.file = one.clone();
+                if m.exact && one.ends_with(".xml") {
+                    if let Ok(src) = std::fs::read_to_string(folder.join(one)) {
+                        m.line = tag_start(&src, m.line);
+                    }
+                }
             }
         }
         self
@@ -324,6 +341,27 @@ fn under(folder: &Path, wanted: &[String]) -> std::collections::HashMap<String, 
         }
     }
     found
+}
+
+/// The compiled XML keeps the line a start tag ends on; the tag begins on the nearest line above that opens one.
+fn tag_start(src: &str, line: u32) -> u32 {
+    let lines: Vec<&str> = src.lines().collect();
+    let mut at = line as usize;
+    if at == 0 || at > lines.len() {
+        return line;
+    }
+    while at > 1 {
+        let t = lines[at - 1].trim_start();
+        if t.starts_with('<')
+            && !t.starts_with("</")
+            && !t.starts_with("<!--")
+            && !t.starts_with("<?")
+        {
+            break;
+        }
+        at -= 1;
+    }
+    at as u32
 }
 
 fn near(a: &Rect, b: &Rect) -> bool {
@@ -521,6 +559,35 @@ mod tests {
     }
 
     #[test]
+    fn a_compose_node_with_no_line_still_claims_its_place_so_a_layout_view_with_the_same_text_is_not_taken_for_it()
+     {
+        let r = screen();
+        let e = element(&r, Some("Elevated"), None);
+        let layout = Made {
+            file: "res/layout/shop.xml".into(),
+            line: 12,
+            text: Some("Elevated".into()),
+            exact: true,
+            ..Made::default()
+        };
+        let mut s = Sight {
+            framework: "Android layouts and Compose".into(),
+            root: String::new(),
+            made: vec![layout],
+            note: None,
+        };
+        assert_eq!(s.spot(e, None).unwrap().line, 12);
+        s.made.push(Made {
+            bounds: Some(e.bounds),
+            exact: true,
+            ..Made::default()
+        });
+        assert_eq!(s.spot(e, None), Err(Unplaced::NotMade));
+        let kept = s.placed(Some(&std::env::temp_dir()));
+        assert_eq!(kept.made.len(), 2);
+    }
+
+    #[test]
     fn a_label_made_at_two_places_is_placed_by_the_view_that_is_where_the_element_is() {
         let r = screen();
         let mut s = taps();
@@ -563,6 +630,35 @@ mod tests {
         assert_eq!(s.shown("lib/main.dart", Some(&elsewhere)), "lib/main.dart");
         assert_eq!(s.shown("lib/main.dart", None), "lib/main.dart");
         assert!(!format!("{s:?}").contains("shop"), "{s:?}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_layout_line_moves_up_from_where_the_tag_ends_to_where_it_begins() {
+        let dir = std::env::temp_dir().join(format!("pd-sight-open-{}", std::process::id()));
+        let res = dir.join("res/layout");
+        std::fs::create_dir_all(&res).unwrap();
+        std::fs::write(
+            res.join("shop.xml"),
+            "<LinearLayout>\n    <!-- one -->\n    <Button\n        android:id=\"@+id/buy\"\n        android:text=\"Buy\" />\n    <Button android:id=\"@+id/sell\" />\n</LinearLayout>\n",
+        )
+        .unwrap();
+        let entry = |id: &str, line: u32| Made {
+            file: "res/layout/shop.xml".into(),
+            line,
+            identifier: Some(id.into()),
+            exact: true,
+            ..Made::default()
+        };
+        let s = Sight {
+            framework: "Android layouts".into(),
+            root: String::new(),
+            made: vec![entry("buy", 5), entry("sell", 6)],
+            note: None,
+        }
+        .placed(Some(&dir));
+        assert_eq!(s.made[0].line, 3);
+        assert_eq!(s.made[1].line, 6);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

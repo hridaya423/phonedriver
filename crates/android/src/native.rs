@@ -41,6 +41,7 @@ struct Parsed {
     views: Vec<LayoutView>,
     hashes: String,
     compose: bool,
+    infos: HashMap<i32, String>,
 }
 
 type Read = Arc<Parsed>;
@@ -68,7 +69,15 @@ async fn apk(adb: &Adb, serial: &str, app: &str) -> Result<Read> {
         .lines()
         .filter_map(|l| l.trim().strip_prefix("package:"))
         .find(|p| p.ends_with("/base.apk"))
-        .ok_or_else(|| refused(format!("{app} is not installed on this device")))?
+        .ok_or_else(|| {
+            if listed.contains("package:") {
+                refused(format!(
+                    "{app} is a system app, which phonedriver does not read the layouts of"
+                ))
+            } else {
+                refused(format!("{app} is not installed on this device"))
+            }
+        })?
         .to_string();
     let stamp = adb
         .shell(serial, &format!("stat -c '%s %Y' {path}"))
@@ -128,10 +137,17 @@ fn parse(apk: &[u8], app: &str) -> std::result::Result<Parsed, String> {
     let compose = dexes
         .iter()
         .any(|d| crate::dex::has(d, "Landroidx/compose/ui/platform/AndroidComposeView;"));
+    let infos = if compose {
+        let all: Vec<&[u8]> = dexes.iter().map(Vec::as_slice).collect();
+        crate::dex::compose_infos(&all)
+    } else {
+        HashMap::new()
+    };
     Ok(Parsed {
         views,
         hashes,
         compose,
+        infos,
     })
 }
 
@@ -197,19 +213,30 @@ pub async fn sight(adb: &Adb, serial: &str, app: &AppId, density: f32) -> Result
     }
     let mut note = None;
     if parsed.compose {
-        match crate::compose::read(adb, serial, &app.0, density, &parsed.hashes).await {
+        match crate::compose::read(adb, serial, &app.0, density, &parsed.hashes, &parsed.infos)
+            .await
+        {
             Ok(Some(read)) => {
-                frameworks.push("Compose");
+                if !read.made.is_empty() {
+                    frameworks.push("Compose");
+                }
                 made.extend(read.made);
                 if read.held > SLOW {
                     note = Some(format!(
-                        "Compose's read held the app's main thread {} ms",
+                        "Compose's read {} {} ms",
+                        phonedriver_core::sight::HELD_NOTE,
                         read.held.as_millis()
                     ));
                 }
             }
             Ok(None) => {}
-            Err(e) => note = Some(format!("Compose not read: {}", why(&e))),
+            Err(e) => {
+                made.retain(|m| m.identifier.is_some());
+                note = Some(format!(
+                    "Compose not read: {}; layout views with no id are left out, since one may be a Compose node",
+                    why(&e)
+                ));
+            }
         }
     }
     if made.is_empty() && note.is_none() {

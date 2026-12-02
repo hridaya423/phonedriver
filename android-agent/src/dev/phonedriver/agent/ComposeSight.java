@@ -9,76 +9,169 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Reads, inside a debuggable app's own process, which line of the app's code made each Compose semantics node on a
- * view (decision D497). It only reads: no field is set, no method with an effect is called. Compose's classes are
- * reached by reflection, because the app brings its own copy.
+ * Reads, inside a debuggable app's own process, the tree of Compose groups that made each semantics node on a view
+ * (decision D497): each group's key, and which semantics node is made by which group. It only reads: no field is set,
+ * no method with an effect is called. Compose's classes are reached by reflection, because the app brings its own
+ * copy, and the line behind a key is worked out on the machine that reads the app's dex files.
  */
 public final class ComposeSight {
     private static final int MAX_DEPTH = 400;
-    private static final int MAX_CHAIN = 40;
 
     private final Object view;
-    private final List<String> mine;
-    private final Map<String, Parsed> parsed = new HashMap<>();
     private final Map<Class<?>, Map<String, Method>> methods = new HashMap<>();
-    private final IdentityHashMap<Object, Rec> nodes = new IdentityHashMap<>();
-    private int groups;
 
-    private ComposeSight(Object view, String mine) {
+    private ComposeSight(Object view) {
         this.view = view;
-        this.mine = new ArrayList<>();
-        if (mine != null) {
-            for (String h : mine.split(",")) {
-                if (!h.isEmpty()) {
-                    this.mine.add(h);
-                }
-            }
-        }
     }
 
-    /** One JSON object: `{"nodes":[...],"groups":N}` or `{"error":"..."}`. */
-    public static String read(Object view, String packageHashes) {
+    /** One JSON object: `{"groups":[[depth,key,0|1],...],"nodes":[{"b":[l,t,r,b],"g":index}]}` or `{"error":"..."}`. */
+    public static String read(Object view) {
         try {
-            return new ComposeSight(view, packageHashes).run();
+            return new ComposeSight(view).run();
         } catch (Throwable t) {
             return "{\"error\":" + quote(t.getClass().getName() + ": " + t.getMessage()) + "}";
         }
     }
 
-    private static final class Parsed {
-        boolean call;
-        String name;
-        String file;
-        String hash;
-        int[] lines = new int[0];
-        int repeat = -1;
-    }
-
-    private static final class Rec {
-        Rec parent;
-        Parsed info;
-        int calls;
-        String file;
-        String hash;
-        int line = -1;
-        String name;
+    private static final class Group {
+        Object key;
+        Object layout;
+        boolean wanted;
+        int index = -1;
+        final List<Group> kids = new ArrayList<>();
     }
 
     private String run() throws Exception {
         Object owner = call(view, "getSemanticsOwner");
         Object root = call(owner, "getRootSemanticsNode");
+        IdentityHashMap<Object, Boolean> wanted = new IdentityHashMap<>();
+        collect(root, wanted);
+        List<Group> tops = new ArrayList<>();
         for (Object table : tables()) {
-            Iterable<?> top = (Iterable<?>) call(table, "getCompositionGroups");
-            for (Object g : top) {
-                walk(g, null, 0, 0);
+            for (Object g : (Iterable<?>) call(table, "getCompositionGroups")) {
+                tops.add(walk(g, 0, wanted));
+            }
+        }
+        IdentityHashMap<Object, Integer> placed = new IdentityHashMap<>();
+        StringBuilder groups = new StringBuilder("[");
+        int[] count = {0};
+        for (Group top : tops) {
+            if (top.wanted) {
+                emit(top, 0, groups, placed, count);
             }
         }
         int[] at = new int[2];
         view.getClass().getMethod("getLocationOnScreen", int[].class).invoke(view, (Object) at);
-        StringBuilder out = new StringBuilder("{\"nodes\":[");
+        StringBuilder nodes = new StringBuilder("[");
         boolean[] first = {true};
-        emit(root, at, out, first);
-        return out.append("],\"groups\":").append(groups).append('}').toString();
+        node(root, at, nodes, first, placed);
+        return "{\"groups\":" + groups.append(']') + ",\"nodes\":" + nodes.append(']') + "}";
+    }
+
+    private void collect(Object semantics, IdentityHashMap<Object, Boolean> out) throws Exception {
+        Object layout = call(semantics, "getLayoutInfo");
+        if (layout != null) {
+            out.put(layout, Boolean.TRUE);
+        }
+        for (Object child : (Iterable<?>) call(semantics, "getChildren")) {
+            collect(child, out);
+        }
+    }
+
+    private Group walk(Object group, int depth, IdentityHashMap<Object, Boolean> wanted) throws Exception {
+        Group g = new Group();
+        g.key = call(group, "getKey");
+        Object node = call(group, "getNode");
+        if (node != null && wanted.containsKey(node)) {
+            g.wanted = true;
+            g.layout = node;
+        }
+        if (depth < MAX_DEPTH) {
+            for (Object c : (Iterable<?>) call(group, "getCompositionGroups")) {
+                Group kid = walk(c, depth + 1, wanted);
+                g.kids.add(kid);
+                if (kid.wanted) {
+                    g.wanted = true;
+                }
+            }
+        }
+        return g;
+    }
+
+    private void emit(Group g, int depth, StringBuilder out, IdentityHashMap<Object, Integer> placed, int[] count) {
+        g.index = count[0]++;
+        if (g.layout != null) {
+            placed.put(g.layout, g.index);
+        }
+        if (g.index > 0) {
+            out.append(',');
+        }
+        out.append('[').append(depth).append(',');
+        if (g.key instanceof Integer) {
+            out.append(g.key);
+        } else {
+            out.append(quote(String.valueOf(g.key)));
+        }
+        out.append(',').append(g.wanted ? 1 : 0).append(']');
+        for (Group kid : g.kids) {
+            if (kid.wanted) {
+                emit(kid, depth + 1, out, placed, count);
+            } else {
+                leaf(kid, depth + 1, out, count);
+            }
+        }
+    }
+
+    private void leaf(Group g, int depth, StringBuilder out, int[] count) {
+        count[0]++;
+        out.append(",[").append(depth).append(',');
+        if (g.key instanceof Integer) {
+            out.append(g.key);
+        } else {
+            out.append(quote(String.valueOf(g.key)));
+        }
+        out.append(",0]");
+    }
+
+    private void node(
+            Object semantics, int[] at, StringBuilder out, boolean[] first, IdentityHashMap<Object, Integer> placed)
+            throws Exception {
+        Object bounds = call(semantics, "getBoundsInRoot");
+        float l = (Float) call(bounds, "getLeft");
+        float t = (Float) call(bounds, "getTop");
+        float r = (Float) call(bounds, "getRight");
+        float b = (Float) call(bounds, "getBottom");
+        String tag = null;
+        for (Object entry : (Iterable<?>) call(semantics, "getConfig")) {
+            Map.Entry<?, ?> e = (Map.Entry<?, ?>) entry;
+            if ("TestTag".equals(String.valueOf(call(e.getKey(), "getName")))) {
+                tag = String.valueOf(e.getValue());
+            }
+        }
+        Integer group = placed.get(call(semantics, "getLayoutInfo"));
+        if (!first[0]) {
+            out.append(',');
+        }
+        first[0] = false;
+        out.append("{\"b\":[")
+                .append(Math.round(l + at[0]))
+                .append(',')
+                .append(Math.round(t + at[1]))
+                .append(',')
+                .append(Math.round(r + at[0]))
+                .append(',')
+                .append(Math.round(b + at[1]))
+                .append(']');
+        if (tag != null) {
+            out.append(",\"tag\":").append(quote(tag));
+        }
+        if (group != null) {
+            out.append(",\"g\":").append(group);
+        }
+        out.append('}');
+        for (Object child : (Iterable<?>) call(semantics, "getChildren")) {
+            node(child, at, out, first, placed);
+        }
     }
 
     private List<Object> tables() throws Exception {
@@ -127,183 +220,6 @@ public final class ComposeSight {
                 }
             }
             out.add(table);
-        }
-    }
-
-    private boolean walk(Object group, Rec parent, int callIndex, int depth) throws Exception {
-        if (depth > MAX_DEPTH) {
-            return false;
-        }
-        groups++;
-        String info = (String) call(group, "getSourceInfo");
-        Rec rec = new Rec();
-        rec.parent = parent;
-        if (info != null) {
-            rec.info = parse(info);
-            rec.name = rec.info.name;
-        }
-        if (parent != null && parent.info != null) {
-            Parsed p = parent.info;
-            int[] lines = p.lines;
-            int at = callIndex;
-            if (at >= lines.length && p.repeat >= 0 && p.repeat < lines.length) {
-                at = (callIndex - p.repeat) % (lines.length - p.repeat) + p.repeat;
-            }
-            if (at < lines.length) {
-                rec.line = lines[at];
-                Rec holder = parent;
-                while (holder != null && (holder.info == null || holder.info.file == null)) {
-                    holder = holder.parent;
-                }
-                if (holder != null) {
-                    rec.file = holder.info.file;
-                    rec.hash = holder.info.hash;
-                }
-            }
-        }
-        Object node = call(group, "getNode");
-        if (node != null) {
-            nodes.put(node, rec);
-        }
-        for (Object c : (Iterable<?>) call(group, "getCompositionGroups")) {
-            if (walk(c, rec, rec.calls, depth + 1)) {
-                rec.calls++;
-            }
-        }
-        return info != null && info.startsWith("C");
-    }
-
-    private Parsed parse(String s) {
-        Parsed cached = parsed.get(s);
-        if (cached != null) {
-            return cached;
-        }
-        Parsed p = new Parsed();
-        try {
-            int i = 0;
-            if (s.startsWith("C")) {
-                p.call = true;
-                i = s.startsWith("CC") ? 2 : 1;
-                if (i < s.length() && s.charAt(i) == '(') {
-                    int depth = 0;
-                    int j = i;
-                    for (; j < s.length(); j++) {
-                        char c = s.charAt(j);
-                        if (c == '(') {
-                            depth++;
-                        } else if (c == ')' && --depth == 0) {
-                            break;
-                        }
-                    }
-                    p.name = s.substring(i + 1, j);
-                    i = j + 1;
-                }
-            }
-            while (i + 1 < s.length() && Character.isLetter(s.charAt(i)) && s.charAt(i + 1) == '(') {
-                int depth = 0;
-                int j = i + 1;
-                for (; j < s.length(); j++) {
-                    char c = s.charAt(j);
-                    if (c == '(') {
-                        depth++;
-                    } else if (c == ')' && --depth == 0) {
-                        break;
-                    }
-                }
-                i = j + 1;
-            }
-            int colon = s.indexOf(':', i);
-            if (colon < 0) {
-                colon = s.length();
-            }
-            String locations = s.substring(i, colon);
-            List<Integer> lines = new ArrayList<>();
-            if (!locations.isEmpty()) {
-                for (String loc : locations.split(",")) {
-                    boolean rep = loc.startsWith("*");
-                    if (rep) {
-                        loc = loc.substring(1);
-                        if (p.repeat < 0) {
-                            p.repeat = lines.size();
-                        }
-                    }
-                    int at = loc.indexOf('@');
-                    lines.add(at > 0 ? Integer.parseInt(loc.substring(0, at)) + 1 : -1);
-                }
-            }
-            p.lines = new int[lines.size()];
-            for (int k = 0; k < p.lines.length; k++) {
-                p.lines[k] = lines.get(k);
-            }
-            if (colon < s.length()) {
-                String rest = s.substring(colon + 1);
-                int hash = rest.indexOf('#');
-                p.file = hash < 0 ? rest : rest.substring(0, hash);
-                p.hash = hash < 0 ? null : rest.substring(hash + 1);
-                if (p.file.isEmpty()) {
-                    p.file = null;
-                }
-            }
-        } catch (RuntimeException e) {
-            p = new Parsed();
-        }
-        parsed.put(s, p);
-        return p;
-    }
-
-    private void emit(Object semantics, int[] at, StringBuilder out, boolean[] first) throws Exception {
-        Object bounds = call(semantics, "getBoundsInRoot");
-        float l = (Float) call(bounds, "getLeft");
-        float t = (Float) call(bounds, "getTop");
-        float r = (Float) call(bounds, "getRight");
-        float b = (Float) call(bounds, "getBottom");
-        String tag = null;
-        Object config = call(semantics, "getConfig");
-        for (Object entry : (Iterable<?>) config) {
-            Map.Entry<?, ?> e = (Map.Entry<?, ?>) entry;
-            if ("TestTag".equals(String.valueOf(call(e.getKey(), "getName")))) {
-                tag = String.valueOf(e.getValue());
-            }
-        }
-        Rec rec = nodes.get(call(semantics, "getLayoutInfo"));
-        String place = null;
-        String callee = null;
-        int hops = 0;
-        for (Rec r2 = rec; r2 != null && hops < MAX_CHAIN; r2 = r2.parent, hops++) {
-            if (r2.line < 0 || r2.file == null) {
-                continue;
-            }
-            if (mine.isEmpty() || mine.contains(r2.hash)) {
-                place = r2.file + ":" + r2.line;
-                callee = r2.name;
-                break;
-            }
-        }
-        if (!first[0]) {
-            out.append(',');
-        }
-        first[0] = false;
-        out.append("{\"b\":[")
-                .append(Math.round(l + at[0]))
-                .append(',')
-                .append(Math.round(t + at[1]))
-                .append(',')
-                .append(Math.round(r + at[0]))
-                .append(',')
-                .append(Math.round(b + at[1]))
-                .append(']');
-        if (tag != null) {
-            out.append(",\"tag\":").append(quote(tag));
-        }
-        if (place != null) {
-            out.append(",\"at\":").append(quote(place));
-            if (callee != null) {
-                out.append(",\"fn\":").append(quote(callee));
-            }
-        }
-        out.append('}');
-        for (Object child : (Iterable<?>) call(semantics, "getChildren")) {
-            emit(child, at, out, first);
         }
     }
 

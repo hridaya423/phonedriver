@@ -16,12 +16,12 @@ const CALL_LINES: usize = 8;
 pub fn fix(sight: &Sight, finding: &Finding, e: &Element, folder: Option<&Path>) -> Option<String> {
     let (i, _) = sight.locate(e).ok()?;
     let m = &sight.made[i];
-    if !m.exact {
+    if !m.exact || m.file.is_empty() {
         return None;
     }
     let file = sight.shown(&m.file, folder);
     let (line, change) = match (finding, m.file.ends_with(".xml")) {
-        (Finding::Unnamed(..), true) => (m.line, layout_name(m, e)?),
+        (Finding::Unnamed(..), true) => (m.line, layout_unnamed(m, e)?),
         (Finding::SmallTarget(..), true) => (m.line, layout_size(m, e)?),
         (Finding::Unnamed(..), false) => (m.line, compose_name(m, e)),
         (Finding::SmallTarget(..), false) => compose_size(&file, m, folder)?,
@@ -53,6 +53,19 @@ fn attr<'a>(m: &'a Made, name: &str) -> Option<&'a str> {
         .map(|(_, v)| v.as_str())
 }
 
+fn layout_unnamed(m: &Made, e: &Element) -> Option<String> {
+    let name = layout_name(m, e)?;
+    let Some(size) = layout_changes(m, e) else {
+        return Some(name);
+    };
+    let (add, _) = name.split_once(" to the <")?;
+    Some(format!(
+        "{add} and {} to the <{}>",
+        size.join(" and "),
+        m.widget
+    ))
+}
+
 fn layout_name(m: &Made, e: &Element) -> Option<String> {
     if ["contentDescription", "hint", "text"]
         .iter()
@@ -73,6 +86,11 @@ fn layout_name(m: &Made, e: &Element) -> Option<String> {
 }
 
 fn layout_size(m: &Made, e: &Element) -> Option<String> {
+    let changes = layout_changes(m, e)?;
+    Some(format!("{} on the <{}>", changes.join(" and "), m.widget))
+}
+
+fn layout_changes(m: &Made, e: &Element) -> Option<Vec<String>> {
     let mut changes = Vec::new();
     for (side, now, min) in [
         (e.bounds.w, "layout_width", "minWidth"),
@@ -92,10 +110,7 @@ fn layout_size(m: &Made, e: &Element) -> Option<String> {
             }
         }
     }
-    if changes.is_empty() {
-        return None;
-    }
-    Some(format!("{} on the <{}>", changes.join(" and "), m.widget))
+    (!changes.is_empty()).then_some(changes)
 }
 
 fn compose_name(m: &Made, e: &Element) -> String {
@@ -306,6 +321,34 @@ mod tests {
         .unwrap();
         assert!(fixes(Some(&dir))[4].starts_with("none for"));
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn an_unnamed_control_that_is_also_small_gets_both_changes_in_one_line() {
+        let r = screen(
+            r#"{"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,400,800],"f":"vVe"},
+            {"p":0,"w":1,"cls":"android.widget.EditText","id":"dev.x:id/sv_note","b":[20,200,380,240],"f":"vVeE","a":["tap","set_text"]}"#,
+        );
+        let s = Sight {
+            framework: "Android layouts".into(),
+            root: String::new(),
+            made: vec![made(
+                "EditText",
+                "res/layout/s.xml",
+                20,
+                "sv_note",
+                &[
+                    ("layout_width", "match_parent"),
+                    ("layout_height", "wrap_content"),
+                ],
+            )],
+            note: None,
+        };
+        let f = &crate::audit::audit(&r)[0];
+        assert_eq!(
+            fix(&s, f, &r.elements[f.element()], None).unwrap(),
+            "fix res/layout/s.xml:20: add android:hint=\"Note\" and add android:minHeight=\"48dp\" to the <EditText>"
+        );
     }
 
     #[test]

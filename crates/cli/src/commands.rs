@@ -3810,6 +3810,14 @@ pub(crate) struct Replay {
     pub people: Vec<(String, String)>,
 }
 
+/// ` · crashed: <what>` for a replayed step after which the app stopped, so a replay of a bug report shows the bug.
+fn crash_note(reply: &Value) -> String {
+    reply["crashed"]["what"]
+        .as_str()
+        .map(|what| format!(" · crashed: {what}"))
+        .unwrap_or_default()
+}
+
 /// The screen after a replayed step against the screenshot kept for it.
 enum Screen {
     Kept,
@@ -4259,7 +4267,7 @@ impl Replay {
                         } else {
                             ""
                         }
-                    );
+                    ) + &crash_note(&r);
                     if paths::arrival(step).is_none() {
                         last_act = (step["method"] == "act").then_some(r);
                     }
@@ -6246,6 +6254,16 @@ mod tests {
             "{shown}"
         );
         assert!(!shown.contains("new screen"), "{shown}");
+    }
+
+    #[test]
+    fn a_replayed_step_after_which_the_app_stopped_says_so() {
+        let crashed = json!({"crashed": {"app": "com.example", "what": "java.lang.IllegalStateException: boom"}});
+        assert_eq!(
+            crash_note(&crashed),
+            " · crashed: java.lang.IllegalStateException: boom"
+        );
+        assert_eq!(crash_note(&json!({"changed": true})), "");
     }
 
     #[test]
