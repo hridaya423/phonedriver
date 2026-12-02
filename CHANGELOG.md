@@ -4,6 +4,7 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 ## Unreleased
 
+- **`perf` and `drain` work on iOS, for memory and CPU time** (D719 to D722): on a Simulator, an iPhone or an iPad an action under `--expect perf` is flagged when the app's memory grew by 20 MB, and `drain` gives the CPU time the app used in the window. Both say what they do not read there: frame times, wake locks and power.
 - **A connection adb drops for a moment no longer ends a replay by itself** (D697): the replay action once stopped on `adb refused ... device offline`. A call now waits up to 10 s for the device to come back, and a step that only reads, or a `launch --restart`, is run once more; a tap or typed text is never repeated. The action now keeps `adb devices -l`, adb's server log and the emulator's log when a run fails; it kept none of them that time.
 - **`--device` asks no other device anything** (D696): `phonedriver --device X devices`, a command with a name nothing has, and a device list's allow list still read from every connected emulator, so one wedged emulator held them all. A device that answers nothing is now listed as `not answering`, with why, and the AVD name read is kept and bounded.
 - **A reply to `check`, `assert` or `wait` in a batch no longer says `not settled after 0ms`** (D698): nothing had acted, so there was nothing to settle. The header is `ok 1 step`.
