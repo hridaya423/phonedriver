@@ -9,7 +9,7 @@ use async_trait::async_trait;
 use phonedriver_core::device::{Device, DisplayMode, lane_of};
 use phonedriver_core::error::{DeviceSummary, Error};
 
-use super::{Booted, DeviceSource, Forked, Listed, named};
+use super::{Asked, Booted, DeviceSource, Forked, Listed, named, names};
 
 const ID_PREFIXES: [&str; 3] = ["android:", "ios:", "sim:"];
 
@@ -22,6 +22,16 @@ struct Rules {
 impl Rules {
     fn is_empty(&self) -> bool {
         self.allow.is_empty() && self.deny.is_empty()
+    }
+
+    /// Whether the id alone settles that the lists hide the device, so that nothing need be asked of it.
+    fn hides_by_id(&self, id: &str) -> bool {
+        let id = lane_of(id).0;
+        denies_id(&self.deny, id)
+            || self.allow.iter().any(|list| {
+                !list.iter().any(|e| names_id(e, id))
+                    && !(id.starts_with("android:") && list.iter().any(|e| could_be_serial(e)))
+            })
     }
 }
 
@@ -172,6 +182,8 @@ pub struct Hidden {
     /// How many devices `devices` would have listed that the list hides.
     pub count: usize,
     pub ids: Vec<String>,
+    /// How many of them are hidden because they did not answer, so that a list that names serials could not tell.
+    pub unanswered: usize,
 }
 
 /// The source the daemon uses: `inner` without the devices the policy hides.
@@ -272,7 +284,11 @@ impl Gated {
         if rules.is_empty() {
             return Ok(Hidden::default());
         }
-        let shown = self.inner.list().await.unwrap_or_default();
+        let shown = self
+            .inner
+            .list_asking(&|_| false, Asked::Nothing)
+            .await
+            .unwrap_or_default();
         let mut every = shown.clone();
         for l in self
             .inner
@@ -287,6 +303,9 @@ impl Gated {
         let mut hidden = Hidden::default();
         for l in &every {
             if !self.permits(&l.id).await? {
+                if !rules.hides_by_id(&l.id) && self.inner.unanswered(&l.id).is_some() {
+                    hidden.unanswered += 1;
+                }
                 hidden.ids.push(l.id.clone());
                 if shown.iter().any(|s| s.id == l.id) {
                     hidden.count += 1;
@@ -314,20 +333,34 @@ fn not_connected(id: &str) -> Error {
 #[async_trait]
 impl DeviceSource for Gated {
     async fn list(&self) -> Result<Vec<Listed>, Error> {
+        self.list_asking(&|_| false, Asked::All).await
+    }
+
+    async fn list_asking(
+        &self,
+        refused: &(dyn for<'x> Fn(&'x str) -> bool + Sync),
+        asked: Asked<'_>,
+    ) -> Result<Vec<Listed>, Error> {
         let rules = self.policy.rules()?;
         if rules.is_empty() {
-            return self.inner.list().await;
+            return self.inner.list_asking(refused, asked).await;
         }
-        self.visible(self.inner.list_except(&rules.deny).await?)
+        let left_out = |id: &str| refused(id) || rules.hides_by_id(id);
+        self.visible(self.inner.list_asking(&left_out, asked).await?)
             .await
     }
 
+    /// With a name, only the devices it means are judged: judging one may read its serial, and a request that names a
+    /// device asks no other.
     async fn list_for(&self, requested: Option<&str>) -> Result<Vec<Listed>, Error> {
-        if requested.is_none() {
+        let Some(wanted) = requested else {
             return self.list().await;
-        }
+        };
         match self.inner.list_for(requested).await {
-            Ok(list) => self.visible(list).await,
+            Ok(mut list) => {
+                list.retain(|l| names(&l.id, lane_of(wanted).0));
+                self.visible(list).await
+            }
             Err(Error::NoDevice {
                 requested,
                 connected,
@@ -371,12 +404,22 @@ impl DeviceSource for Gated {
             .unwrap_or_default()
     }
 
+    async fn off_named(&self, name: &str) -> Vec<DeviceSummary> {
+        self.startable(self.inner.off_named(name).await)
+            .await
+            .unwrap_or_default()
+    }
+
+    fn unanswered(&self, id: &str) -> Option<String> {
+        self.inner.unanswered(id)
+    }
+
     /// The name is resolved against the devices that may be started before anything is started, so a hidden
     /// Simulator is never booted to be refused.
     async fn boot(&self, name: &str) -> Result<Option<Booted>, Error> {
         let mut target = name.to_string();
         if !self.policy.rules()?.is_empty() {
-            let every = self.inner.off().await;
+            let every = self.inner.off_named(name).await;
             let shown = self.startable(every.clone()).await?;
             match shown.iter().find(|d| named(name, &d.id, &d.model)) {
                 Some(d) => target = d.id.clone(),

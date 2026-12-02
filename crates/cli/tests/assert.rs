@@ -255,6 +255,23 @@ async fn an_assert_is_a_step_of_a_batch_and_stops_the_steps_after_it() {
     );
 }
 
+/// `ok 1 step · not settled after 0ms` headed every assert, check and wait made as a batch step (how MCP makes them),
+/// which read as a warning when nothing had acted.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_batch_that_only_reads_the_screen_says_nothing_of_settling() {
+    let r = rig(cart(), None);
+    let socket = r.serve().await;
+    for step in ["check Total", "wait Cart"] {
+        let (code, out, err) = r.cli(&socket, &["batch", step]).await;
+        assert_eq!(code, Some(0), "{step}: {out}{err}");
+        let head = out.lines().next().unwrap_or_default();
+        assert!(
+            head == "ok 1 step" || head == "ok 1 step · new screen",
+            "{step}: {out}"
+        );
+    }
+}
+
 #[test]
 fn a_failed_assertion_exits_6_apart_from_a_run_that_could_not_run() {
     let failed = phonedriver::client::Failure::Rpc(RpcError::new(
