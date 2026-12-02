@@ -41,6 +41,15 @@ fn quoted(reply: &str) -> Option<String> {
     Some(reply[start..end].to_string()).filter(|t| !t.is_empty())
 }
 
+/// Whether a traced `screenshot` call kept the whole screen at one pixel a point, which a tap's place is measured in.
+/// A cut-out and a `store-shots` picture at the screen's own pixels are neither (D666).
+fn whole_in_points(params: &Value) -> bool {
+    params["within"].is_null()
+        && ["unlabeled", "unexplained", "pixels"]
+            .iter()
+            .all(|flag| params[flag] != true)
+}
+
 /// The taps of one trace file, each with the newest screenshot the trace kept before it.
 pub fn read_trace(text: &str, dir: &Path, run: &str) -> Vec<Tap> {
     let mut taps = Vec::new();
@@ -50,7 +59,7 @@ pub fn read_trace(text: &str, dir: &Path, run: &str) -> Vec<Tap> {
             continue;
         };
         match v["method"].as_str() {
-            Some("screenshot") => {
+            Some("screenshot") if whole_in_points(&v["params"]) => {
                 if let Some(name) = v["screen"].as_str() {
                     screen = Some(dir.join(name));
                 }
@@ -371,6 +380,33 @@ mod tests {
         assert_eq!(taps[0].label.as_deref(), Some("Dead"));
         assert!(!taps[0].changed && taps[1].changed);
         assert_eq!(taps[0].screen.as_deref(), Some(Path::new("/x/a-1.png")));
+    }
+
+    /// A spot is in points, so only a picture of the whole screen at one pixel a point can lie under it.
+    #[test]
+    fn a_picture_of_part_of_the_screen_or_at_its_own_pixels_is_not_drawn_under_later_taps() {
+        for params in [
+            serde_json::json!({"within": {"text": "Dead"}}),
+            serde_json::json!({"unlabeled": true}),
+            serde_json::json!({"unexplained": true}),
+            serde_json::json!({"pixels": true}),
+        ] {
+            let other = serde_json::json!({
+                "t": 950, "method": "screenshot", "ok": true, "screen": "a-2.png", "params": params,
+            });
+            let text = [
+                line(900, "", "", &[], Some("a-1.png")),
+                other.to_string(),
+                line(1000, "tap", "tapped @e3", &[(50, 200.0, 400.0)], None),
+            ]
+            .join("\n");
+            let taps = read_trace(&text, Path::new("/x"), "r1");
+            assert_eq!(
+                taps[0].screen.as_deref(),
+                Some(Path::new("/x/a-1.png")),
+                "{params}"
+            );
+        }
     }
 
     #[test]

@@ -7382,3 +7382,91 @@ The 3:1 rule is replaced by D592.
 **Proof.** `phonedriver-ios` `xctests_log_*` (command and file), and live on `pd-v3-demo`: before, one `type --secret` into a plain field left 4 lines holding it in the Simulator's log. After, 12 runs (set and keys, plain and password fields, each followed by two `snapshot`s): 0 lines in the Simulator's log and the Mac's, the subsystem off while the daemon ran and back to its default after `daemon stop`; a run of 8 more with no log search left 0 of 19,113 files under the Simulator's data (the testbed's own folder aside) and the daemon's home holding a secret. A search of the log by the secret writes the search itself there, so the file count was taken without one.
 
 **Limits.** While it is off, XCTest's own log of anything else on that Simulator is not written either, a developer's own UI tests included. Another XCTest tool that reads the field after phonedriver released the device logs it. An iPhone's `testmanagerd` logs on the phone, where this cannot be set; not looked at, no phone was used. Setting it takes about 0.25 s, once per daemon at its first use of the runner; the reset at release is not waited for.
+
+## D634. A daemon that starts puts XCTest's log back where its home left it off, and `doctor` says when it is off (2026-12-02, amends D633)
+
+**Why.** D633 reset the subsystem when the device was released. A daemon killed with `kill -9` releases nothing, so the Simulator kept no XCTest log until a later daemon happened to use it and let it go: a developer's own UI tests there wrote nothing, and nothing said why. A Simulator shut down while it was held had the same end, since the reset cannot run in it and the mark was removed as soon as `simctl` was started.
+
+**Choice.** Before a starting daemon serves its first call, and after `daemon stop`, every Simulator this home holds a mark for is put back; the mark goes only once the log is back (the release's reset now removes it only when `simctl` succeeds). A booted Simulator gets `log config --reset`. A shut-down one cannot be asked, so its setting file is removed, only when it holds nothing but what `log config` wrote. A runner outlives a killed daemon, so waiting for "no runner of ours is up" would never end after the case this is for: instead, one that is still listed must answer `hello` first. It runs its requests on one loop, so the answer says the dead daemon's last read is done, and every later read through it turns the log off again before it reads. `doctor` prints `xctest log` for each Simulator where it is off: `ok` and why when this home turned it off, `warn` with the reset command when it did not.
+
+**Rejected.** Ending the old runner at the daemon's start: the next daemon reuses it, and it reads nothing until asked. Leaving the log off while that runner lives: that is the developer without logs. Resetting a log this home holds no mark for: someone turned it off on purpose.
+
+**Proof.** `phonedriver-ios` unit tests (marks, the setting file, a mark forgotten, the mark kept when `simctl` fails) and `doctor::tests::a_simulator_whose_xctest_log_is_off_says_so_and_why`, red then green. On `pd-v3-demo`: after `kill -9` the file and mark stayed and the runner lived; the next daemon's start removed both with that runner still up. `daemon stop` after a `kill -9` ended the runner and put the log back. Killed and then shut down: the next start removed the file with the Simulator off, and it stayed away after a boot. Shut down while held: `daemon stop` removed it. Turned off by hand: `doctor` warned with the command, and `daemon stop` left it. While phonedriver used the runner, `doctor` said `off ... phonedriver turns XCTest's log off`.
+
+**Limits.** Nothing runs between the kill and the next phonedriver command, so the log stays off until then. Two daemons with different homes on one Simulator: one that starts and puts its own mark back while the other is in the middle of a read lets that read be logged; the other turns it off again before its next. A runner of an older phonedriver cannot prove itself, so its Simulator keeps the log off until `daemon stop` ends it.
+
+## D665. `--heal` leaves a step whose target is filled from a blank (2026-12-02, amends D385)
+
+**Why.** A run saved with `{"text": "{{plan}}"}` and replayed with `--var plan=Platinum` on a screen with no `Platinum` tapped the control that sat where the saved one had (`"Platinum" is gone; the button now called "Starter" ...`), and `--write` put that control's ref into the file in place of the blank.
+
+**Choice.** A step whose `target` or `into` holds `{{...}}` in the file is not healed. It fails as it does without `--heal`.
+
+**Proof.** `--test all heal::a_target_filled_from_a_variable_is_never_healed_to_another_control`, red (it tapped and rewrote the file) then green, with a literal target beside it that still heals. On `pd-v3-demo`, a saved tap on the testbed's `B7` made `{{plan}}`: with `--heal --write --var plan=Platinum` the step failed, 0 taps in the testbed's log, the file unchanged; the same step with `Platinum` written out was healed to `B7` and tapped.
+
+## D666. `heatmap` draws taps only over a picture of the whole screen in points (2026-12-02, amends D541)
+
+**Why.** `heatmap` took the newest screenshot a trace kept as the screen under the taps that followed. After `screenshot --within`, `--unlabeled` or `--unexplained` that was a cut-out, and after a `store-shots` step a picture at three or more pixels a point, so the spots, which are in points, were drawn in the wrong places or off the picture.
+
+**Choice.** Those screenshots are passed over; the last whole one stays under the taps.
+
+**Proof.** `heatmap::tests::a_picture_of_part_of_the_screen_or_at_its_own_pixels_is_not_drawn_under_later_taps`, red then green. On `pd-v3-demo`: a screenshot, a `--within B7` cut-out, taps on `B7` and `B2`: one 402x874 panel with both spots on their buttons (looked at).
+
+**Limits.** A session that drives two devices can still draw one's taps over the other's picture: a trace line does not name the device a call went to. Read in the code, not run.
+
+## D670. `PHONEDRIVER_SIM_HID=0` sends a Simulator's touches through the runner (2026-12-02)
+
+**Why.** The multiplexed runner (D671 on) changes what an iPhone's every touch goes through, and no iPhone is connected. On a Simulator a single finger goes through simio's HID port (D93), also with `PHONEDRIVER_SIM_RUNNER=1`, which moves only the reads, buttons and screenshots to the runner. So nothing could prove a runner gesture through the daemon.
+
+**Choice.** `PHONEDRIVER_SIM_HID=0` where the daemon runs sends every touch of a Simulator through the runner. With `PHONEDRIVER_SIM_RUNNER=1` too, a Simulator is driven as an iPhone is. A call without either does not change.
+
+**Evidence.** `e2e_ios::with_hid_touches_off_a_tap_goes_through_the_runner`: red (the tap started no runner), then green, the testbed logging the tap.
+
+**Rejected.** Making `PHONEDRIVER_SIM_RUNNER=1` move touches too: it says it restores the paths of before D156, and touches went through HID before that.
+
+## D671. The runner reads ahead: what acts runs in order, what reads runs at once (2026-12-02)
+
+**Observed** (iPhone 17 Simulator, iOS 26.5, `docs/spikes/ios-runner-dispatch.md`). The runner read the next frame only after it had answered, so a snapshot sent 0.5 s into a 2 s drag answered after the drag. XCTest fails an event given while another plays: of 20 taps sent together, 1 reached the testbed.
+
+**Choice.** The server reads the next frame at once and every reply carries its request's id. `gesture`, `type`, `key`, `awake`, `button`, `activate` and `open_url` run one at a time in the order they came. Everything else only reads and runs at once, also from inside the run loop of an input that waits for XCTest.
+
+**Cost.** A read that runs inside an input's wait delays that input's reply by up to the read's own time (55 ms for a snapshot, 133 ms for a screenshot in the spike). The daemon sends one request at a time, so nothing it does today reads during an input; a client that does gets its read.
+
+**Evidence.** `ios-runner/tests/test_runner.py`: `test_a_snapshot_sent_during_a_long_drag_answers_before_it` failed (the drag answered first). With the server reading ahead and no order it passed and `test_taps_sent_together_all_land_in_order` failed (no reply in 60 s). With both, 15 of 15 pass; `test_server.py` 9 of 9.
+
+**Rejected.** A second connection for reads: the server serves one connection, and its token handshake would run twice. Reads on a background queue: XCTest's calls belong to the main thread.
+
+## D672. A gesture that taps is answered 40 ms after its lift (2026-12-02)
+
+**Why.** XCTest's completion for a tap arrives about 205 ms after the finger is up (`docs/spikes/ios-runner-dispatch.md`), and the runner waited for it before replying.
+
+**Choice.** The host marks a gesture `early` when every finger lifts where it went down, within 100 ms, and the whole gesture ends within 300 ms: a tap, a double tap, a long press of up to 100 ms. The runner replies 40 ms after the last scheduled lift (the finger was up 18 ms after it at the median, 25 ms at p95) and keeps the event. This revises D15 for these gestures: between the reply and XCTest's completion, `delivered` rests on the schedule, and a failure arrives with the next request. Its next input, or the op `landed`, waits for XCTest's completion first, because XCTest fails an event given while another plays. A tap XCTest then fails is the `landed` reply's error, or the next input's, `the tap before this was not delivered (…), so nothing was sent`, and that input is not sent. A gesture that moves or holds longer replies at completion as before: its finger was up 165 to 185 ms after the scheduled end, and what it moves is still moving then.
+
+**Rejected.** Replying as soon as XCTest takes the event (1.4 ms): the finger goes down 8 ms later and up at 78 ms, so a caller could act or read before the app had the tap.
+
+## D673. A read or a touch after an early tap waits for XCTest, and so does a polled device's settle window (2026-12-02)
+
+**Why.** Settle, `type`'s front check (D566) and the aim of a touch (D357) were built on a reply that meant the app had the input. On a device that sends no frames when it draws (a physical iPhone, a Simulator without simio) the first-change window also started when the input call returned, so an early reply moved the window about 200 ms earlier and a slow first change could be missed.
+
+**Choice.** `landed` asks the runner to answer when XCTest has finished the tap. The iOS device sends it as soon as the early reply is in; asked only when a read came, it and the read each waited behind a polled screenshot, and a `--no-settle` tap on a polled Simulator saved 84 ms of the 180. That answer is waited for before a tree read, a front-app read, a screenshot, a touch through simio, a Simulator's side button and setting a field. Before another runner input the runner waits itself. The daemon asks through `Device::landed` around its settle: a polled device's settle starts once `landed` answers, so its window starts where it started before; where frames follow the screen, settle runs from the input on, as for a touch through simio, and the daemon asks after it. Either way a settled call reports a tap XCTest failed. A call that waits for nothing (`--no-settle`) returns at the early reply, and a failure then comes with the next input.
+
+**Limits.** A caller of the runner's protocol that reads after an early reply without `landed` can read before the app drew. Not proven on a physical iPhone: none was connected.
+
+**Evidence.** `device::tests::lost_runner` (two tests), `daemon::a_polled_device_s_settle_window_starts_once_its_tap_is_confirmed`, `daemon::a_settled_tap_the_device_then_loses_fails_that_call`, `ios-runner/tests/test_runner.py::test_an_early_tap_answers_at_its_lift_and_landed_waits_for_xctest`, `e2e_ios::fifty_taps_through_the_runner_land_in_order` and `taps_keys_and_swipes_through_the_runner_land_in_order`.
+
+## D674. A screenshot is still taken on the runner's main run loop (2026-12-02)
+
+**Measured** (the spike above). A half-size luma screenshot takes 64 ms to capture on the main thread and 109 ms on a global queue; turning it to luma takes 14 ms on either, base64 0.2 ms. Back to back during a 2 s drag it left no gap between the finger's moves wider than 45 ms.
+
+**Choice.** Capture and encoding stay where they were. Moving the capture off the main run loop, as planned, costs 46 ms a frame. The encoding could move, but the daemon sends nothing while a screenshot is out and pauses its screenshots during an input, so nothing waits for those 14 ms.
+
+**Rejected.** Moving it anyway for the plan's sake.
+
+## D675. `press backspace` types a delete character on iOS (2026-12-02)
+
+**Observed** (iPhone 17 Simulator, iOS 26.5). `press backspace` sent XCTest's delete key (`XCUIKeyboardKeyDelete`) as a key event: the keyboard hid and the field kept its text. The same character (U+0008) sent as typed text erases one character.
+
+**Choice.** The iOS device sends `backspace` as typed text.
+
+**Evidence.** `e2e_ios::press_backspace_erases_one_character`: red (the testbed logged no `ab`), then green.
+
+**Limits.** Not proven on a physical iPhone.
