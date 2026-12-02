@@ -2447,6 +2447,7 @@ impl Mcp {
                 env: None,
                 no_env: false,
                 chaos: None,
+                persona: Vec::new(),
             }
         };
         self.run_with_orders(a.device, verb, expect, keep).await

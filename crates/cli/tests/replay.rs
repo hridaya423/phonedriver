@@ -2571,6 +2571,91 @@ async fn matrix_and_store_shots_fail_when_a_run_fails_and_refuse_what_cannot_run
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
+/// `replay --persona` runs the saved file once for each persona, in the order given, with that persona's values in
+/// the blanks, and the device gets them as written. What it cannot fill is refused before anything is typed (D537).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_persona_replay_types_each_personas_values_into_the_device() {
+    let fake = Arc::new(FakeDevice::new(vec![field("")]).lacking(Capabilities::FRAMES));
+    fake.on_text(|t| match t {
+        TextInput::Paste(v) | TextInput::SetValue(v) | TextInput::Keystrokes(v) => {
+            Some(vec![field(v)])
+        }
+        _ => None,
+    });
+    let (home, socket) = served(fake.clone()).await;
+    let step = |text: &str| {
+        let step = json!({"method": "act", "params": {"action": {"kind": "type", "text": text, "into": {"text": "Field", "role": "text_field"}}}, "summary": "typed into @e1"});
+        format!("{step}\n")
+    };
+    std::fs::write(home.path().join("name.steps"), step("{{name}}")).unwrap();
+    std::fs::write(home.path().join("promo.steps"), step("{{name}} {{promo}}")).unwrap();
+    let typed = || -> Vec<String> {
+        fake.calls()
+            .into_iter()
+            .filter_map(|c| match c {
+                phonedriver_core::testing::Call::Text(
+                    TextInput::Paste(v) | TextInput::SetValue(v) | TextInput::Keystrokes(v),
+                ) if !v.is_empty() => Some(v),
+                _ => None,
+            })
+            .collect()
+    };
+    let replay = async |args: &[&str]| {
+        let mut c = Command::cargo_bin("phonedriver").unwrap();
+        c.current_dir(home.path())
+            .env("PHONEDRIVER_HOME", home.path())
+            .env("PHONEDRIVER_SOCKET", &socket)
+            .env_remove("PHONEDRIVER_SESSION")
+            .env_remove("PHONEDRIVER_DEVICE")
+            .arg("replay")
+            .args(args);
+        let out = tokio::task::spawn_blocking(move || c.output().unwrap())
+            .await
+            .unwrap();
+        let said = format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        (out.status.success(), said)
+    };
+    let name = |persona: &str| {
+        phonedriver_core::personas::get(persona)
+            .unwrap()
+            .vars()
+            .into_iter()
+            .find(|(k, _)| k == "name")
+            .unwrap()
+            .1
+    };
+
+    let (ok, said) = replay(&["promo.steps", "--persona", "leap-day"]).await;
+    assert!(!ok && said.contains("does not give {{promo}}"), "{said}");
+    assert!(typed().is_empty(), "{:?}", typed());
+
+    let (ok, said) = replay(&["name.steps", "--persona", "rtl-arabic,leap-day"]).await;
+    assert!(ok, "{said}");
+    assert!(said.contains("2 personas = 2 runs · 2 passed"), "{said}");
+    assert!(
+        said.find("ok rtl-arabic") < said.find("ok leap-day"),
+        "{said}"
+    );
+    assert_eq!(typed(), [name("rtl-arabic"), name("leap-day")], "{said}");
+    let left: Vec<_> = std::fs::read_dir(home.path())
+        .unwrap()
+        .filter_map(|e| e.ok()?.file_name().into_string().ok())
+        .filter(|n| n.starts_with("personas-") || n.starts_with("matrix-"))
+        .collect();
+    assert!(
+        left.is_empty(),
+        "a run that passed leaves no folder: {left:?}"
+    );
+
+    let (ok, said) = replay(&["promo.steps", "--persona", "leap-day", "--var", "promo=X"]).await;
+    assert!(ok, "{said}");
+    assert_eq!(typed()[2], format!("{} X", name("leap-day")), "{said}");
+}
+
 /// Rows 40 to 52 of a list, 50 points each from y 100, Android-shaped: `id` gives a row its resource id, and `last`
 /// labels one more row at the bottom (y 750).
 fn list_rows(id: impl Fn(u32) -> Option<String>, last: Option<&str>) -> RawTree {

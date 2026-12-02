@@ -662,6 +662,12 @@ pub(crate) enum Verb {
         /// spends money or deletes is never interrupted before it.
         #[arg(long, value_name = "SEED[:PERCENT]")]
         chaos: Option<String>,
+        /// Run once for each test persona and say how each went (`edge-unicode,rtl-arabic`): a persona is a fixed
+        /// set of values that fill the file's `{{name}}`, `{{first}}`, `{{last}}`, `{{email}}`, `{{phone}}`,
+        /// `{{username}}`, `{{birthday}}`, `{{address}}`, `{{city}}`, `{{company}}` and `{{bio}}`. The personas are
+        /// edge-unicode, rtl-arabic, long-names, leap-day and invalid-email. A `--var` beats a persona's value.
+        #[arg(long, value_name = "PERSONA", value_delimiter = ',')]
+        persona: Vec<String>,
     },
     /// Watch a built app and land back on the screen being worked on after each build: once the file stops
     /// changing, install it, start it, go down the saved path to that screen (`paths/<app id>/<NAME>.steps`, as
@@ -735,6 +741,18 @@ pub(crate) enum Verb {
         /// With `set`: write the pairs to this file, for `replay` to pin beside the steps.
         #[arg(long, value_name = "FILE")]
         save: Option<PathBuf>,
+    },
+    /// Draw every tap of recorded runs on the screens they landed on, and mark the spots tapped to no effect:
+    /// `phonedriver heatmap traces/01J.jsonl -o map.png`. It reads the daemon's traces (their folder, a file or an
+    /// id; every trace when none is named). Start the daemon with `PHONEDRIVER_TRACE_SCREENS=1` to get the screens
+    /// under the spots. A dead zone is a spot every tap of which changed nothing; a rage-tap is three or more such
+    /// taps within two seconds.
+    Heatmap {
+        /// Trace files, folders of them, or trace ids.
+        traces: Vec<PathBuf>,
+        /// The picture to write.
+        #[arg(short, long, value_name = "FILE", default_value = "heatmap.png")]
+        out: PathBuf,
     },
     /// Run a saved run under every combination of settings and say which runs failed and where:
     /// `phonedriver matrix checkout.steps --locale en-US,de-DE --theme light,dark --font 1,1.3`. Each run pins its
@@ -1159,6 +1177,7 @@ fn stays_here(verb: &Verb) -> Option<&'static str> {
         | Verb::Daemon { .. }
         | Verb::Up { .. }
         | Verb::Down
+        | Verb::Heatmap { .. }
         | Verb::Status
         | Verb::Compare { .. }
         | Verb::Live { .. }
@@ -1274,6 +1293,18 @@ pub fn run(cli: Cli) -> ExitCode {
         #[cfg(feature = "android")]
         Verb::Untether => crate::wireless::untether(cli.device.as_deref()),
         Verb::Mcp => crate::mcp::run(cli.device),
+        Verb::Heatmap { traces, out } => {
+            match crate::heatmap::run(&traces, &out, &socket::home().join("traces")) {
+                Ok(text) => {
+                    println!("{text}");
+                    ExitCode::SUCCESS
+                }
+                Err(why) => {
+                    eprintln!("error: {why}");
+                    ExitCode::from(1)
+                }
+            }
+        }
         Verb::Expose { app, list } => crate::expose::run(cli.device, &app, list),
         Verb::Live { port } => crate::live::run(port),
         Verb::Compare {
@@ -1752,6 +1783,7 @@ async fn execute_verb(
                 env: None,
                 no_env: true,
                 chaos: None,
+                persona: Vec::new(),
             };
             return Box::pin(execute_with(client, down, None, g)).await;
         }
@@ -2110,7 +2142,38 @@ async fn execute_verb(
             env,
             no_env,
             chaos,
+            persona,
         } => {
+            if !persona.is_empty() {
+                if from != 1
+                    || screens.is_some()
+                    || any_build
+                    || until.is_some()
+                    || !people.is_empty()
+                    || env.is_some()
+                    || no_env
+                    || chaos.is_some()
+                {
+                    return Err(Failure::Local(
+                        "`--persona` replays the whole file once for each persona: it takes `--var` and nothing else of `replay`'s options".into(),
+                    ));
+                }
+                return crate::matrix::run(
+                    client,
+                    g,
+                    crate::matrix::Args {
+                        file: steps_file(&file),
+                        axes: Vec::new(),
+                        on: Vec::new(),
+                        text: false,
+                        keep: Vec::new(),
+                        out: None,
+                        vars,
+                        personas: persona,
+                    },
+                )
+                .await;
+            }
             if !people.is_empty()
                 && g.device.is_some()
                 && std::env::var("PHONEDRIVER_DEVICE").ok() != g.device
@@ -2649,6 +2712,7 @@ async fn execute_verb(
         | Verb::Live { .. }
         | Verb::Mcp
         | Verb::Expose { .. }
+        | Verb::Heatmap { .. }
         | Verb::Skill
         | Verb::Version => Ok(String::new()),
     }
@@ -2903,6 +2967,7 @@ fn matrix_args(
         keep,
         out,
         vars,
+        personas: Vec::new(),
     })
 }
 

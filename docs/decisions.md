@@ -6489,3 +6489,30 @@ See D477.
 Under load (4 busy loops on the guest, `nproc` 4, guest load 9 to 12 at the end of each block, emulator-5570), blocks of 10 replays of a run of three steps (`assert-testbed.steps` of the CI work without its asserts), each with `--screens`, one binary a block in turn: before D515, 7 and 9 of 10, every failure `lane the phone's own screen of this device is already open from this daemon` (the failure of the CI run, reproduced); with D515, 2, 0 and 3 of 10, every failure `timed out after 2000 ms waiting for the first video frame`, and once one had failed every replay after it in that block failed too; with D561, 10 and 10 of 10.
 
 **Limits.** A video thread that stays stuck outside the encoder loop for 10 s still costs the newer connection its picture.
+
+
+## D536. Test personas are fixed tables in the binary (2026-12-02)
+
+**Choice.** `phonedriver_core::personas`: `edge-unicode`, `rtl-arabic`, `long-names`, `leap-day`, `invalid-email`, each a value for the same eleven blanks (`name first last email phone username birthday address city company bio`). Written by hand, so a run is the same every time and needs no model and no network (D9). `invalid-email` is a run that passes when its steps run: whether the app accepts the address is what a `check` in the file asks.
+
+**Rejected.** Generated or random identities (a failure could not be repeated), and personas with passwords or codes (a secret is read from the environment, D98, and a table of passwords would be one more place for them to leak).
+
+## D537. `replay --persona` is the matrix loop with one more axis (2026-12-02)
+
+**Choice.** The persona is an axis of `matrix`'s cells, run by the same loop, report and failure screenshot, with no second loop; a persona cell pins nothing unless the `.env` beside the file does. Before any step: an unknown persona is refused with the list; a blank that the persona and `--var` leave unfilled is refused naming the persona and what a persona gives; and a blank inside a step that types a secret (`secret`, `secret_env`) that only a persona would fill is refused. It takes `--var` and no other `replay` option. Failure screenshots go to `personas-<file>/`, which is removed when nothing was written to it. Before the first run the file is read once with each persona's values (found live after the v0.2.0 merge, whose D534 check read it with `--var` alone and refused every persona run; red then green as `replay::a_persona_replay_types_each_personas_values_into_the_device`).
+
+**Evidence.** The testbeds' `register` screen (new, both platforms) logs each field exactly as it arrived; counts in `progress.md`.
+
+## D540. `heatmap` reads the traces, and a trace line keeps whether anything changed (2026-12-02)
+
+**Observed.** A trace line holds each touch the daemon sent (`touches[].from`, `at_ms`) but not what the reply said about change: the summary of a tap that changed nothing is `tapped @e3 "Dead"`, and the words `no change` are added by the client from the reply's `changed` field.
+
+**Choice.** The trace line of an `act` keeps that field, `changed`, which the daemon already computed: one boolean beside what is already written, no new recording. An older trace is read by its reply's words. `heatmap` reads only traces: a saved `.steps` file holds targets, not where they landed.
+
+**A spot** is taps within 40 points of its centre. A **dead zone**: every tap of the spot changed nothing. A **rage-tap**: three or more taps that changed nothing within two seconds; one `tap --count 3` is three taps. The brief's "tapped with nothing drawn" is read as the tap's own verdict, which on a Simulator and an Android emulator is made from the frames and the tree (D222, D260).
+
+## D541. Screens in a heatmap are pictures that look alike (2026-12-02)
+
+**Choice.** The screen under a tap is the newest screenshot its trace kept before it (`PHONEDRIVER_TRACE_SCREENS=1`). Pictures whose 16x32 brightness grids differ by under 6 of 255 on average are one screen (a clock or a pressed button is not a new screen), the four busiest are drawn side by side, faded, with a disc per spot (blue, orange dead, red rage) and its count. Without a picture the panel is a grey sheet the size of the taps.
+
+**Limits.** Screens are told apart by their pictures only: a screen that scrolled is another screen, and two screens that look alike are one.
