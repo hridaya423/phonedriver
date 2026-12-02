@@ -12,6 +12,7 @@ targets:
       properties:
         CFBundleDisplayName: Testbed
         CFBundleLocalizations: [en, de, ja, ar]
+        NSLocationWhenInUseUsageDescription: The testbed shows the place the device says it is at.
         NSFaceIDUsageDescription: The testbed asks for Face ID so that a test can answer the prompt.
         UILaunchScreen: {}
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]

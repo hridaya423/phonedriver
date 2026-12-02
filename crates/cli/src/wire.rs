@@ -805,6 +805,56 @@ pub struct SettingParams {
     pub expect_change_ms: Option<u64>,
 }
 
+/// What an emulator's camera shows (decision D480): `qr` text drawn as a QR code, `image_b64` a PNG, or `clear` for
+/// nothing. `from` is the device whose screenshot `image_b64` is, kept in the saved step so a scene can name it.
+#[derive(Debug, Default, Deserialize)]
+pub struct CameraParams {
+    pub qr: Option<String>,
+    pub image_b64: Option<String>,
+    #[serde(default)]
+    pub clear: bool,
+    pub from: Option<String>,
+}
+
+/// Where the device is (decision D485): `at` a place (`37.77,-122.41`), `route` places joined by `;` or the text of a
+/// GPX file to walk at `speed` meters a second, or `clear` to let the device find its own place again.
+#[derive(Debug, Default, Deserialize)]
+pub struct LocationParams {
+    pub at: Option<String>,
+    pub route: Option<String>,
+    pub speed: Option<f64>,
+    #[serde(default)]
+    pub clear: bool,
+}
+
+/// `network` with no `profile` prints the device's networks; a `profile` (`offline`, `2g`, `3g`, `lte`, `lossy`)
+/// puts the device on that one and `clear` puts the network back (decision D488).
+#[derive(Debug, Default, Deserialize)]
+pub struct NetworkParams {
+    pub profile: Option<String>,
+    #[serde(default)]
+    pub clear: bool,
+}
+
+/// `listen` records what the device plays for `seconds` (default 3, at most 30) and says what it heard; `wav` also
+/// returns the recording (decision D490).
+#[derive(Debug, Default, Deserialize)]
+pub struct ListenParams {
+    pub seconds: Option<f64>,
+    #[serde(default)]
+    pub start: bool,
+    #[serde(default)]
+    pub stop: bool,
+    #[serde(default)]
+    pub wav: bool,
+}
+
+/// `posture` puts a foldable emulator's hinge in `state`: `folded`, `half` or `open` (decision D489).
+#[derive(Debug, Deserialize)]
+pub struct PostureParams {
+    pub state: String,
+}
+
 /// One file to or from the device, or what is there (`docs/protocol.md`, `files`): `push` names a file in `folder`,
 /// `pull` a path under the device's Download, Pictures or DCIM, `list` one of those folders or a folder under one,
 /// and a call with none of them lists all three. `folder` is the one folder the person allowed, from the client's

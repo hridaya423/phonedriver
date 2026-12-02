@@ -5896,6 +5896,97 @@ If the screen after the tap shows the control in the other state, the reply poll
 
 **Limits.** The testbed's Text tab hides its keyboard only because it asks to (`scrollDismissesKeyboard`); an app whose content does not dismiss on a drag, with no Done bar and no hide key, still answers that the keyboard stayed, and says so. The drag starts on whatever is half way up the screen: a draggable item there would be dragged.
 
+
+## D480. `phonedriver boot` starts an emulator with a camera that reads a picture file (2026-12-02)
+
+**Found.** Probe P11b (`docs/spikes/camera-sensors.md`): of three ways to put a picture in front of an emulator's camera headlessly, only `-camera-back imagefile:<png>` works. Overwriting the file is seen the next time an app opens the camera. The default camera cannot be changed after the emulator started, and the console's `virtualscene-image` answers `OK` for a file that does not exist.
+
+**Choice.** `boot` starts every emulator with `-camera-back imagefile:<home>/camera/<serial>.png`, seeded with a white frame, and when the guest has booted writes the guest's `boot_id` beside it as `<serial>.boot`. `camera show` and `camera clear` write the file only when that marker is there and the guest's `/proc/sys/kernel/random/boot_id` is the same. An emulator started any other way (Android Studio, `emulator` by hand) or restarted since is refused with the reason and `phonedriver boot <avd name>`. The check is the guest's id, so a file left from an earlier emulator on the same port is never believed.
+
+**Evidence.** `camera::an_emulator_boot_did_not_start_or_that_restarted_since_is_refused_with_what_to_do` and four more in `tests/camera.rs`. Live on an API 37 emulator started by `phonedriver boot`: `camera show qr:...` then the testbed's `scan` screen read the text 10 of 10 from the app's own log.
+
+**Limits.** An emulator on another machine than the daemon has no marker here and is refused. A running emulator cannot be given the camera after the fact. The camera is the back one; the AVD's front camera is none.
+
+## D481. The frame is a white 1280 by 960 canvas; a picture is fitted upright inside its left 540 px (2026-12-02)
+
+**Found.** The testbed's scanner saves the third frame it reads (`files/scan-frame.png`), so what an app gets was read, not guessed. With a 16:9 stream (1280x720, the largest size the emulator lists up to 1280 wide) the app's frame is the canvas turned a quarter to the left and shows only the left 540 px of the canvas, whole from top to bottom (a QR code in a box at x=180 to 540 was whole, one at x=240 to 620 was cut and not read; a 4:3 stream shows the whole canvas). A first version turned a portrait screenshot a quarter to the left on the file, which gave an app a picture turned half a turn and cut: a QR screen's screenshot was read 0 of 5.
+
+**Choice.** A QR code is drawn at the P11b geometry (a box of 360 px at x=180, y=300, a quiet zone of four modules, at least 3 px a module, so a text that needs a finer code is refused with its size). Any other PNG (a file, or a screenshot) is fitted whole and upright, centered in the band x 0 to 540, on the white canvas; the app's frame is then the picture turned a quarter to the left, as a sensor's frames are and as an app expects when it turns them to show a portrait preview. A JPEG or anything not a PNG is refused with the `sips` line that converts it.
+
+**Evidence.** `camera::tests` (the code stays inside its box, grey and see-through PNGs are read, a portrait picture lands upright inside the band). Live, API 37 emulator, the testbed's own log: a screenshot of the testbed's QR screen fed with `camera show --from` and opened in the `scan` screen was read 10 of 10 with the exact text; `qr:` text 10 of 10.
+
+**Limits.** A picture wider than 540 px is made smaller to fit the band, so a wide picture (a receipt photographed flat) is small in a 4:3 stream. Which way up an ordinary picture stands in the stock camera's viewfinder was not looked at (that app asked its first-run location question, and answering changes its settings); the saved frame shows the turn an app's buffer has.
+
+## D482. A scene shows one person's screen to another person's camera (2026-12-02)
+
+**Choice.** `camera show --from <device>` screenshots that device and feeds it. In a steps file the step is `{"as":"bob","method":"camera","params":{"from":"alice"}}`: `from` is a person of the scene, and a replay screenshots that person's device. `save --as` writes `from` as the person whose device the command named, and a step naming a device that is none of the scene's becomes a manual step. A name that is not in the scene is refused before anything runs.
+
+**Evidence.** `scene::tests::a_camera_step_that_shows_a_screen_names_the_person_on_it_and_one_that_cannot_is_manual`; the live run is in `progress.md`: the QR login scene (alice shows a code, bob's camera scans it, a fresh code each replay) read 5 of 5 across two emulators, the code in alice's log and in bob's `qr_scanned` log each time.
+
+## D483. `camera` and `location` are CLI and steps only (2026-12-02)
+
+**Choice.** The MCP tool list is at 7,404 of 7,410 characters (`crates/cli/tests/mcp.rs`), so no tool is added. An agent in a session runs the CLI or a saved scene; an agent that only has MCP has `shell "emu geo fix ..."` for a place on an emulator and nothing for the camera. A call carrying a picture or a QR text is traced as a length (`trace::sanitize`), never as the text.
+
+## D484. `PHONEDRIVER_EMULATOR_ARGS` adds flags to the emulator `boot` starts (2026-12-02)
+
+**Found.** `boot` started `emulator -avd <name> -port <port>` only, so a CI machine with no display could not use it (`-no-window`), and the win-pc emulators need `-memory` and `-sysdir`.
+
+**Choice.** The whitespace-separated words of `PHONEDRIVER_EMULATOR_ARGS` in the daemon's environment are put after the ones `boot` sets. Nothing else is configurable.
+
+## D485. `location` puts a device somewhere and walks it along a route (2026-12-02)
+
+**Choice.** `location 37.7749,-122.4194` sets a place; `location walk route.gpx|"lat,lon;lat,lon" [--speed m/s]` tells the device a place each second along the route at the speed (default 5 m/s), and every place of the route at the second the walker reaches it, so the route's places arrive in order; `location clear` lets the device find its own place. One reply shape on every platform: `ok location 10.01000,20.01000 · undo with `location clear``, and for a walk `walked 5 places, 393 m in 7 s at 50 m/s · now at ...`. A walk is at most 600 s (the refusal gives the speed that fits). The command ends when the walk does. Latitude is first; a pair that is off the map is refused and says so. A GPX file's track points, else route points, else waypoints, are read by the CLI, so the daemon never opens a file.
+
+**Evidence.** `sensor::tests` (core), `tests/location.rs` (the fake device is told each place in order, refusals tell nothing to the device).
+
+## D486. An Android device takes a place through test location providers, and says so only after reading it back (2026-12-02)
+
+**Found.** On the API 37 emulator, `cmd location providers add-test-provider gps` answers 0 and prints nothing whether or not it took, and the device kept its own place until `appops set com.android.shell android:mock_location allow` was run; a first version of this verb said `ok` and the app saw nothing (0 of 10). A real failure prints a Java exception, also with exit code 0. The P11/physical-android probe found the same grant needed on a phone, with `--uid 2000` too.
+
+**Choice.** The first place after a `clear` grants the mock-location permission to the shell package and its uid, adds and enables test providers `gps`, `network` and `fused`, sends the place, and reads it back from `dumpsys location` (`Location[gps lat,lon ... mock]`); a device that does not show it is refused with the reason. Later places of a walk send only the place, one shell call. `clear` removes the three providers and puts the permission back to `default` when it was `allow`.
+
+**Evidence.** Live on the API 37 emulator, the testbed's `map` screen: 10 places 10 of 10 in the app's own log; a 5 place walk of 393 m at 50 m/s showed all 5 places in order (12 fixes); `clear` left 0 test providers and the permission `default`; the location permission the test granted to the testbed was revoked.
+
+**Limits.** After `clear` the device keeps the last place as its last known one until it gets a new fix (the testbed's screen kept it). A physical phone: this route was probed by hand on the Honor X8 and is not run through phonedriver yet.
+
+## D487. The Simulator takes a place through `simctl location`; an iPhone does not (2026-12-02)
+
+**Choice.** On a Simulator `location` runs `simctl location <udid> set lat,lon` (a walk sets each place in turn, as on Android) and `clear` runs `simctl location <udid> clear`. An iPhone or iPad refuses: its place is set through Xcode's own tools, which phonedriver does not drive.
+
+**Evidence.** Live on an iPhone 17 Pro Simulator (iOS 26.5) on the Mac mini, the testbed's `map` screen (`-tab map`, Core Location, location permission granted with `simctl privacy` and reset afterwards): 10 places 10 of 10 in the app's own `putb.log`; a 5 place walk of 393 m at 50 m/s showed all 5 places in order (12 fixes); `clear` ran. The Simulator made for the count was deleted afterwards.
+
+**Limits.** A physical iPhone or iPad is refused and was not tried. On an Android phone the verb is not counted: proven on emulators only; the same commands on a phone are not counted.
+
+## D488. `network` puts an emulator on offline, 2g, 3g or lte, and reads the state back (2026-12-02)
+
+**Choice.** `network offline|2g|3g|lte` and `network clear` act on an Android emulator. `2g` is the console's `network speed edge` with `network delay edge`, `3g` is `umts` with `umts`, `lte` is `lte` with no delay; `offline` is airplane mode (`cmd connectivity airplane-mode enable`), because the console has no way to cut the network; `clear` is `speed full`, `delay none` and airplane mode off. Airplane mode is read back (`settings get global airplane_mode_on`) before the reply. `lossy` is refused on an emulator: its console cannot lose packets. A phone, a Simulator and an iPhone are refused with the reason (a phone's network is its own; a Simulator uses the Mac's network and phonedriver cannot slow it for one Simulator). `network` with no argument still prints the device's networks.
+
+**Reason.** One verb the person already has, so no new tool: an argument of `network`. The measured way to cut an emulator is airplane mode; the console route would leave Wi-Fi up.
+
+**Found.** On an API 37 emulator an app is kept off the local network, so a testbed that connects to the computer at 10.0.2.2 timed out 10 of 10 even with the network up, while `nc` from the shell reached it: the app needs the runtime permission `ACCESS_LOCAL_NETWORK` (the testbed declares it and the test grants it with `pm grant`, then revokes it).
+
+**Evidence.** Live on an API 37 emulator, the testbed's `reach` screen (a TCP connect to the computer's adb port, 3 s limit, logged as `{"ev":"reach","ok":..}`): baseline `up`; `network offline` made it fail 10 of 10; `network clear` made it succeed again 10 of 10; `2g`, `3g`, `lte` took (reply `ok network 2g ...`); `lossy` refused with the reason; after the run airplane mode read 0 and the permission was revoked.
+
+**Limits.** The speed profiles were not measured as throughput. A phone and `lossy` are not built.
+
+## D489. `posture` folds a foldable emulator through its hinge sensor and reads the device's state back (2026-12-02)
+
+**Choice.** `posture folded|half|open` sends `sensor set hinge-angle0 0|90|180` on the emulator console and waits until `cmd device_state print-state` says 0, 1 or 2. An emulator that is not a foldable (no `HALF_OPENED` state) is refused with the reason; a phone, the Simulator and an iPhone are refused. `posture open` is the undo. Closing a foldable sleeps and locks it, as on a real one: the next unlock shows the app on the outer display.
+
+**Evidence.** A foldable AVD (`pixel_fold` profile, API 37 image already in use, data on D:) run inside the sensors lock in place of the held emulator, which was restored with its own task afterwards. The testbed's `FoldActivity` (`dev.phonedriver.testbed://fold`, handles its own size change) logs the window's width in dp: folded 411 dp narrow 10 of 10, open 841 dp wide 10 of 10 (the first run read 9 of 10 because the script waited a fixed 2 s; with a wait for the event it was 10 of 10 twice), half `device_state` 1 10 of 10. `wm size` was 1080x2092 folded and 2208x1840 open.
+
+**Limits.** Foldable emulators only; no physical foldable was tried. The posture is not part of the saved scene's replay on a device that is not foldable (it is refused there).
+
+## D490. `listen` records what the device plays; a sound is heard only if it starts after the recorder opens (2026-12-02)
+
+**Choice.** `listen start`, make the sound, `listen stop`; or `listen 5` for five seconds from now (default 3, at most 30). The agent opens an `AudioRecord` on the remote submix and the reply is `heard 2.0 s · peak -41.2 dBFS · loudest 440 Hz · sound 0.0-2.0 s`, plus a timeline in tenths of a second as dB with `--json`; `--out heard.wav` keeps the recording (16 kHz, mono, 16-bit). The loudest frequency is the peak of an FFT of the loudest window. No speech is read (D9).
+
+**Found.** (1) scrcpy's reflection (`Workarounds.createAudioRecord`) fails on Android 17: `NoSuchFieldException: mChannelCount`. There the builder takes the agent's fake context (`AudioRecord.Builder.setContext`); older releases keep the reflection. (2) The device sends a sound to the remote submix when the sound starts: a tone already playing when `listen` began read as silence 1 of 1, and a tone started after read as the right frequency, so a call is `start`, the action, `stop`. (3) One device's calls run one at a time, so `listen 5` followed by an `open` that starts the sound waited for the listen to end: that is why `start` and `stop` exist. The level is after the device's media volume (-41 dBFS for a tone written at -9 dBFS).
+
+**Evidence.** Live on an API 37 emulator, the testbed's `tone` screen (`tab/tone?hz=N`, an `AudioTrack` for 6 s): 10 tones from 262 to 988 Hz, each started between `listen start` and `listen stop`, each reported within 2% of its frequency, 10 of 10 (the loudest-frequency answers were exact to the Hz); silence reported `silence`; the WAV of each was written.
+
+**Not built.** `say <file>` (feeding the microphone): a headless emulator (`-no-audio`) has no microphone to feed and no console command for one, so it is not offered. A phone: the probe read from the remote submix on a phone, the verb is not counted there. iOS: refused with the reason.
+
 ## D445. What an action cost the app is asked for with the `perf` order; the reply always carries the numbers, the line only when they matter (2026-12-02)
 
 **Question.** An agent that changes an app wants to know whether its taps made the screen hitch or grew its memory, and a screenshot driver cannot say. How does it ask, what does the reply hold, and what does it cost the call that did not ask?
@@ -6651,6 +6742,35 @@ See D477.
 **Choice.** (1) A read of the Simulator skips the keys it cannot pin; a write of them still refuses with the reason. (2) After a write, a font whose nearest size is the one the Simulator now holds reads back as the scale that was asked, so the pin holds and the record keeps `1.3`. (3) On a Simulator `Device::screenshot_pixels` is `simctl io <udid> screenshot --type=png`, the size read from the PNG header (`phonedriver_core::device::png_size`, one function for the Android, iOS and CLI sides); a physical iPhone keeps the point-sized picture and its manifest says so. The iOS testbed has an `l10n` screen (`-tab l10n` or `putb://tab/l10n`) with `de` and `ja` strings: a 150 pt label German cuts, a brand name, a string left in English.
 
 **Limits.** `--chaos` refuses on the Simulator with its reason. A physical iPhone is not touched.
+
+
+## D491. A server that ends under a test says why (2026-12-02)
+
+**Found.** `secret_property::an_exposed_runs_secret_reaches_no_reply_error_or_file_and_plain_text_no_password_field` failed once in a whole run on win-pc under load: `the server ended` at `expose.rs:557`. That line was the end of the server's output, not the 60 s wait, which panicked with another message. The harness discarded the server's stderr and never read its exit status, so the run says nothing more. One case panicked and no shrunk one did. win-pc's Application and System event logs hold no crash, no resource exhaustion and no Defender detection between 01:10 and 01:30 UTC.
+
+**Tried.** 45 minutes of the test alone, 4 copies at once, other builds running in 9 of 16 rounds: 64 runs of 32 cases, 0 failed.
+
+**Not found.** Two explanations are left and neither is shown: the process was ended from outside (a kill by image name is forbidden on win-pc and has happened before; `bench/experiments/webview-hang.sh` still runs `taskkill /F /IM phonedriver.exe`, and no run of it was found in that window), or it ended by itself and said why on the discarded stderr.
+
+**Choice.** The harness keeps the server's stderr. A closed output, a closed input or 60 s of silence panics with which, the method that waited, the exit status and the stderr. The server is unchanged: no failure of it was observed.
+
+**Evidence.** `expose::a_server_that_ends_under_a_test_is_reported_with_its_exit_and_what_it_said`: with stderr discarded it failed on `exit Ok(Ok(ExitStatus(ExitStatus(2)))), stderr: ` (empty); with it kept it passes.
+
+## D492. The network interruption of `replay --chaos` leaves a device in airplane mode alone (2026-12-02)
+
+**Found.** The merge of `network offline` (airplane mode, D488) with `replay --chaos` (D474): chaos's network command, run on an API 37 emulator while `network offline` held, left the device offline as it should, and after `network clear` Wi-Fi stayed off (`wifi_on` 1 before, 0 after, 5 of 5 rounds; `offline` then `clear` alone returns `wifi_on` to 1, 3 of 3). In airplane mode `wifi_on` reads 3; `svc wifi disable` there turns it into a plain "off", and chaos's restore, which turns Wi-Fi on again only for 1 or 2, did nothing.
+
+**Choice.** The command ends at once when `airplane_mode_on` is 1: there is no network to cut. Restoring from 3 with `svc wifi enable` was not taken: in airplane mode it would turn Wi-Fi on under a test that asked for no network.
+
+**Evidence.** `chaos::tests::a_device_in_airplane_mode_is_not_touched_by_the_network_interruption`, red without the line; the live count is in `progress.md`.
+
+## D493. The sensor verbs reach a farm host's device (2026-12-02)
+
+**Found.** On merging v0.2.0 03cbc789, `farm::every_command_either_reaches_a_hosts_device_or_says_to_run_it_on_the_host` (D557) failed with `camera`, `location`, `listen` and `posture` not listed.
+
+**Choice.** All four join `ACTOR_METHODS`, so a host's device takes them, and no file transfer is added: the CLI reads the picture and the GPX file and sends their contents, and `listen` returns the recording in the reply, which the CLI writes where `--out` says. `camera show` on a host's emulator that `phonedriver boot` did not start there refuses with the host's reason. `posture open` no longer offers `posture open` as its undo.
+
+**Evidence.** The farm test passes with the four listed, each answered by the host's daemon; red then green `sensors::opening_a_posture_offers_nothing_to_undo`.
 
 ## D510. Letters drawn a little heavier in one of two pictures are not a change in what the screen says (2026-12-02)
 
