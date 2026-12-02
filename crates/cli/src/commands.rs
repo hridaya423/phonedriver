@@ -139,6 +139,8 @@ const UNUSED_GLOBALS: &[(&str, &[&str])] = &[
     ("snapshot", &["expect_change"]),
     ("wait", &["no_settle"]),
     ("check", &["no_settle", "timeout", "expect_change"]),
+    ("assert", &["no_settle", "expect_change"]),
+    ("bisect", &["no_settle", "timeout", "expect_change"]),
     ("screenshot", &["no_settle", "timeout", "expect_change"]),
     ("apps", &["no_settle", "timeout", "expect_change"]),
     ("find", &["no_settle", "timeout", "expect_change"]),
@@ -457,6 +459,9 @@ pub(crate) enum Verb {
         /// Stop the app first, so it opens on its first screen instead of where it was left.
         #[arg(long)]
         restart: bool,
+        /// Start the app's launcher shortcut of this name instead, as `launch` lists them under `jumps` (Android).
+        #[arg(long, value_name = "NAME", conflicts_with = "path")]
+        jump: Option<String>,
         /// Go down this saved path of the app (`paths/<app id>/<NAME>.steps`, which `launch` lists) and answer with
         /// the screen it arrives on.
         #[arg(long, value_name = "NAME")]
@@ -649,6 +654,17 @@ pub(crate) enum Verb {
         /// Stop after this step: an approval given for one step covers that step alone.
         #[arg(skip)]
         until: Option<usize>,
+        /// Go on after a failed assertion and report every one that failed (the exit code is 6), where it stops at
+        /// the first.
+        #[arg(long)]
+        keep_going: bool,
+        /// When the control a step names is gone, find it by where it sat between its neighbours and say what was
+        /// found; it refuses a control of another kind, one that spends or deletes, and a choice between two.
+        #[arg(long)]
+        heal: bool,
+        /// With `--heal`: write the healed steps back to the file, once every step of the run has passed.
+        #[arg(long, requires = "heal")]
+        write: bool,
         /// The device of each person a scene's steps name, such as `--as alice=emulator-5554`; repeat it for each.
         /// Experimental.
         #[arg(long = "as", value_name = "NAME=DEVICE", value_parser = crate::scene::parse_person)]
@@ -1192,11 +1208,46 @@ pub(crate) enum Verb {
         #[command(subcommand)]
         command: IosCommand,
     },
+    /// Hold the screen to a condition and fail, naming what it shows instead, when it does not meet it: `assert text
+    /// "Order placed"`, `no-text "Error"`, `value Total "€24.99"`, `screen "Cart"`, `pixels home.png`, `audit`, `net
+    /// clean` or `net seen "/api/cart"`. It touches nothing; saved with the run, `replay` holds each step to it.
+    Assert {
+        /// What to hold the screen to, and the text, target or file it takes.
+        args: Vec<String>,
+        /// With `pixels`: only this part of the screen, `x,y,width,height` in points.
+        #[arg(long)]
+        region: Option<String>,
+        /// With `pixels`: the share of the picture, in percent, that may differ (default 0).
+        #[arg(long)]
+        tolerance: Option<f32>,
+        /// With `pixels`: keep the screen as it is now as the baseline file.
+        #[arg(long)]
+        update: bool,
+    },
+    /// Find the first build that fails a saved run, by replaying it on builds from the oldest to the newest: the
+    /// first must pass it and the last must fail it. `phonedriver bisect run.steps old.apk mid.apk new.apk`, or build
+    /// each from git: `bisect run.steps --build './build.sh {rev}' --revs good..bad` (the command's last line is the
+    /// built `.apk` or `.app`). Each replay installs the build on the device and runs with `--any-build`.
+    Bisect {
+        /// The steps file the newest build fails.
+        file: PathBuf,
+        /// The builds, oldest first: `.apk` files, or Simulator `.app` folders.
+        builds: Vec<String>,
+        /// Build each from a git revision: a shell command with `{rev}` in it whose last line of output is the file.
+        #[arg(long, value_name = "COMMAND", requires = "revs")]
+        build: Option<String>,
+        /// The revisions to build, oldest first: `a,b,c`, or `good..bad` for `good` and every commit after it to `bad`.
+        #[arg(long, value_delimiter = ',', requires = "build")]
+        revs: Vec<String>,
+        /// A value for `{{name}}` in the file's text, as `replay --var`.
+        #[arg(long = "var", value_name = "NAME=VALUE", value_parser = parse_var)]
+        vars: Vec<(String, String)>,
+    },
     /// Print the version.
     Version,
     /// List the links an app answers (each is an address `open` takes, `*` where any path fits) and the components
-    /// that answer an intent filter (Android). With `--fuzz`, send each link a fixed list of awkward inputs one at a
-    /// time and say which ones crash the app: empty, very long, unicode, percent escapes, `../`, quotes, numbers at
+    /// that answer an intent filter (Android, or the schemes of an iOS Simulator app's Info.plist). With `--fuzz`, send
+    /// each link a fixed list of awkward inputs one at a time and say which ones crash the app: empty, very long, unicode, percent escapes, `../`, quotes, numbers at
     /// their limits, and missing or repeated query keys. It takes about 1.5 s an input.
     Routes {
         /// The app, by name or id; the one in front by default.
@@ -1218,8 +1269,8 @@ pub(crate) enum Verb {
         #[arg(long)]
         idle: Option<u64>,
     },
-    /// Say what an app changed on disk: its preferences, files and SQLite tables (Android, a debuggable app or an
-    /// emulator). `--begin` keeps the app's data as it is now; without it the changes since are printed. Values that
+    /// Say what an app changed on disk: its preferences, files and SQLite tables (an Android debuggable app or
+    /// emulator, or an iOS Simulator). `--begin` keeps the app's data as it is now; without it the changes since are printed. Values that
     /// look like secrets are shown as `•••` and their length. Nothing is written to this computer.
     Storage {
         /// The app, by name or id; the one in front by default.
@@ -1310,6 +1361,8 @@ fn stays_here(verb: &Verb) -> Option<&'static str> {
         | Verb::Shell { .. }
         | Verb::Save { .. }
         | Verb::Replay { .. }
+        | Verb::Assert { .. }
+        | Verb::Bisect { .. }
         | Verb::Dev { .. }
         | Verb::Teach { .. }
         | Verb::Record { .. }
@@ -1570,6 +1623,11 @@ pub fn run(cli: Cli) -> ExitCode {
                     ExitCode::from(1)
                 }
                 Err(f) => {
+                    if globals.json
+                        && let Some(failed) = f.assertions()
+                    {
+                        println!("{failed}");
+                    }
                     eprintln!("error: {}", f.message());
                     if let Some(h) = f.hint() {
                         eprintln!("hint: {h}");
@@ -1875,6 +1933,7 @@ async fn execute_verb(
             restart,
             path: Some(name),
             vars,
+            jump: _,
         } => {
             let folder = g.folder.as_deref().unwrap_or(".".as_ref());
             let found = client.call("build", with(json!({"app": app}))).await?;
@@ -1894,6 +1953,9 @@ async fn execute_verb(
                 vars,
                 any_build: false,
                 until: None,
+                keep_going: false,
+                heal: false,
+                write: false,
                 people: Vec::new(),
                 env: None,
                 no_env: true,
@@ -2142,6 +2204,21 @@ async fn execute_verb(
             let r = client.call("check", with(check_json(&verb))).await?;
             show_action(&r, g.json)
         }
+        Verb::Assert {
+            args,
+            region,
+            tolerance,
+            update,
+        } => {
+            crate::assertion::run(
+                client,
+                &with,
+                &args,
+                (region.as_deref(), tolerance, update, g.timeout),
+                g.json,
+            )
+            .await
+        }
         verb @ (Verb::Tap { .. }
         | Verb::Gesture { .. }
         | Verb::Swipe { .. }
@@ -2165,6 +2242,16 @@ async fn execute_verb(
             {
                 shown.push('\n');
                 shown.push_str(&line);
+            }
+            if let Verb::Launch {
+                app, jump: None, ..
+            } = &verb
+                && !g.json
+                && let Ok(jumps) = client.call("jumps", with(json!({"app": app}))).await
+                && let Some(line) = jumps["line"].as_str()
+            {
+                shown.push('\n');
+                shown.push_str(line);
             }
             Ok(shown)
         }
@@ -2253,6 +2340,9 @@ async fn execute_verb(
             vars,
             any_build,
             until,
+            keep_going,
+            heal,
+            write,
             people,
             env,
             no_env,
@@ -2302,6 +2392,9 @@ async fn execute_verb(
             run.screens = screens;
             run.any_build = any_build;
             run.until = until;
+            run.keep_going = keep_going;
+            run.heal = heal;
+            run.write = write;
             if let Some(spec) = &chaos {
                 let id = client.call("device", with(json!({}))).await?["device"]
                     .as_str()
@@ -2404,6 +2497,23 @@ async fn execute_verb(
                 matrix_args(file, axes, on, true, keep, out, vars)?,
             )
             .await
+        }
+        Verb::Bisect {
+            file,
+            builds,
+            build,
+            revs,
+            vars,
+        } => {
+            let file = steps_file(&file);
+            let options = crate::bisect::Options {
+                file: &file,
+                builds: &builds,
+                build: build.as_deref(),
+                revs: &revs,
+                vars: &vars,
+            };
+            crate::bisect::run(client, &act, &with, options, g.json).await
         }
         Verb::Record { action, output } => {
             let mut params = json!({"action": action});
@@ -3738,9 +3848,14 @@ pub(crate) fn step_json(verb: &Verb, secret: Option<&str>) -> Result<Value, Fail
             app,
             grant,
             restart,
+            jump,
             ..
         } => {
-            json!({"kind": "launch", "app": app, "grant": grant, "restart": restart})
+            let mut a = json!({"kind": "launch", "app": app, "grant": grant, "restart": restart});
+            if let Some(name) = jump {
+                a["jump"] = json!(name);
+            }
+            a
         }
         Verb::Open { url, app } => json!({"kind": "open", "url": url, "app": app}),
         Verb::Type {
@@ -4863,6 +4978,11 @@ pub(crate) struct Replay {
     pub stop_at_crash: bool,
     /// The last step to run, when not the file's last.
     pub until: Option<usize>,
+    /// Go on after an assertion that failed, and answer with all that did (decision D383).
+    pub keep_going: bool,
+    /// Find the control of a step again when it is gone (decision D385), and write the steps back when asked.
+    pub heal: bool,
+    pub write: bool,
     /// The people the steps name, when the file is a scene (decision D340).
     pub names: Vec<String>,
     /// The device given to each of them.
@@ -4941,6 +5061,9 @@ impl Replay {
             run: used.contains(variables::RUN).then_some(id),
             stop_at_crash: false,
             until: None,
+            keep_going: false,
+            heal: false,
+            write: false,
             names,
             people: Vec::new(),
             probe: None,
@@ -5028,6 +5151,7 @@ impl Replay {
                     .unwrap_or_default();
                 format!("{kind}{what}{typed}{into}{on}{collect}{select}")
             }
+            "assert" => crate::assertion::describe(params),
             "check" => match params["equals"].as_str() {
                 Some(e) => format!("check{} = \"{e}\"", target(&params["target"])),
                 None => format!("check{}", target(&params["target"])),
@@ -5279,12 +5403,35 @@ impl Replay {
         let mut typed = Vec::new();
         let mut done = Vec::new();
         let mut last_act = None;
+        let mut held: Vec<Value> = Vec::new();
+        let mut failed: Vec<Value> = Vec::new();
+        let mut healed: Vec<Value> = Vec::new();
         let (mut kept, mut same) = (0u64, 0u64);
         for (i, step) in self.steps.iter().enumerate().take(last).skip(self.from - 1) {
             let (act, with) = (&|action| on(step, act(action)), &|params| {
                 on(step, with(params))
             });
             let mut hint = None;
+            let mended;
+            let mut mended_note = None;
+            let step = if self.heal {
+                match heal_step(client, with, step).await {
+                    Ok(Some((new, record))) => {
+                        mended_note = record["why"].as_str().map(str::to_string);
+                        healed.push(json!({"step": i, "field": record["field"], "target": record["target"], "near": record["near"], "why": record["why"]}));
+                        mended = new;
+                        &mended
+                    }
+                    Ok(None) => step,
+                    Err(failure) => {
+                        return Err(self
+                            .stopped(client, with, i + 1, &done, failure, None, &typed)
+                            .await);
+                    }
+                }
+            } else {
+                step
+            };
             crate::client::doing(format!("step {} of {total}", i + 1));
             if let Some(chaos) = &self.chaos
                 && i + 1 > self.from
@@ -5382,6 +5529,20 @@ impl Replay {
                             .unwrap_or_default()
                     )))
                 }
+                (None, Some("assert")) => {
+                    let mut params = own_params(&step["params"]);
+                    let folder = std::path::Path::new(&self.file)
+                        .parent()
+                        .unwrap_or(std::path::Path::new(""));
+                    let named = params["baseline"].as_str().map(crate::assertion::beside);
+                    match named {
+                        Some(Err(why)) => Err(refused(&why)),
+                        _ => match crate::assertion::attach_baseline(&mut params, folder) {
+                            Ok(()) => client.call("assert", with(params)).await,
+                            Err(failure) => Err(failure),
+                        },
+                    }
+                }
                 (
                     None,
                     Some(
@@ -5475,11 +5636,45 @@ impl Replay {
                         } else {
                             ""
                         }
-                    ) + &crash_note(&r);
+                    );
+                    let line = match &mended_note {
+                        Some(why) => format!("{line} · healed: {why}"),
+                        None => line,
+                    };
+                    let line = line + &crash_note(&r);
+                    if is_assertion(step) {
+                        held.push(json!({
+                            "step": i + 1,
+                            "ok": true,
+                            "summary": r["summary"],
+                        }));
+                    }
                     if paths::arrival(step).is_none() {
                         last_act = (step["method"] == "act").then_some(r);
                     }
                     line
+                }
+                Err(Failure::Rpc(e))
+                    if self.keep_going
+                        && is_assertion(step)
+                        && matches!(e.code, -32032 | -32027) =>
+                {
+                    failed.push(json!({
+                        "step": i + 1,
+                        "ok": false,
+                        "kind": e.data["kind"],
+                        "expected": e.data["expected"],
+                        "actual": e.data["actual"],
+                        "waited_ms": e.data["waited_ms"],
+                        "error": e.message,
+                    }));
+                    done.push(format!(
+                        "{}. {} failed: {}",
+                        i + 1,
+                        Replay::describe(step),
+                        e.message
+                    ));
+                    continue;
                 }
                 Err(failure) => {
                     return Err(self
@@ -5511,6 +5706,40 @@ impl Replay {
             }
         }
         let with = &|params| on(&self.steps[last - 1], with(params));
+        if !failed.is_empty() {
+            let mut all = held.clone();
+            all.extend(failed.iter().cloned());
+            all.sort_by_key(|a| a["step"].as_u64());
+            let lines: Vec<String> = failed
+                .iter()
+                .map(|f| {
+                    format!(
+                        "step {} of {total} ({}): {}",
+                        f["step"],
+                        Replay::describe(&self.steps[f["step"].as_u64().unwrap_or(1) as usize - 1]),
+                        f["error"].as_str().unwrap_or_default()
+                    )
+                })
+                .collect();
+            let Failure::Rpc(mut error) = refused("") else {
+                unreachable!()
+            };
+            error.code = -32032;
+            error.message = format!(
+                "{} of {} failed:\n{}",
+                failed.len(),
+                plural(held.len() as u64 + failed.len() as u64, "assertion"),
+                lines.join("\n")
+            );
+            error.data = json!({
+                "assertions": all,
+                "hint": format!("Fix the app or the expected values, then replay {} again; every other step ran.", self.file),
+            });
+            return Err(Failure::Rpc(error));
+        }
+        if self.write && !healed.is_empty() {
+            write_healed(&self.file, &healed)?;
+        }
         let devices = cast
             .as_ref()
             .map(|c| format!(" on {}", plural(c.count() as u64, "device")))
@@ -5519,6 +5748,13 @@ impl Replay {
         let verified = self.steps[self.from - 1..last]
             .iter()
             .filter(|s| s["params"]["action"]["kind"] == "type")
+            .count() as u64;
+        let asserted = self.steps[self.from - 1..last]
+            .iter()
+            .filter(|s| {
+                s["method"] == "assert"
+                    || (s["method"] == "check" && s["params"]["equals"].is_string())
+            })
             .count() as u64;
         let ms = started.elapsed().as_millis() as u64;
         let landed = match self.steps[..last]
@@ -5553,6 +5789,14 @@ impl Replay {
         };
         if json {
             let mut out = json!({"ok": true, "steps": ran, "verified": verified, "ms": ms});
+            if asserted > 0 {
+                out["asserted"] = json!(asserted);
+                out["assertions"] = json!(held);
+            }
+            if !healed.is_empty() {
+                out["healed"] = json!(healed);
+                out["written"] = json!(self.write);
+            }
             let mut weak = true;
             if let Some((text, _)) = &landed {
                 out["arrived"] = json!(text);
@@ -5581,11 +5825,22 @@ impl Replay {
             .as_ref()
             .map(|id| format!(" (run {id})"))
             .unwrap_or_default();
-        let checked = if verified > 0 {
+        let mut checked = if verified > 0 {
             format!(", {} verified", plural(verified, "typed text"))
         } else {
             String::new()
         };
+        if asserted > 0 {
+            checked.push_str(&format!(", {} held", plural(asserted, "assertion")));
+        }
+        if !healed.is_empty() {
+            checked.push_str(&format!(", {} healed", plural(healed.len() as u64, "step")));
+            checked.push_str(&if self.write {
+                format!(" and written to {}", self.file)
+            } else {
+                format!("; `replay {} --heal --write` saves them there", self.file)
+            });
+        }
         if self.screens.is_none()
             && let Some((text, screen)) = &landed
         {
@@ -5728,6 +5983,69 @@ impl Replay {
         }
         Failure::Rpc(error)
     }
+}
+
+/// Asks the daemon whether the control a saved step names is still there as it was. A step that names none, or has
+/// no evidence saved with it, is left as it is. A control that was renamed in its place comes back as the step with
+/// the new control as its target, and what to keep in the file.
+async fn heal_step(
+    client: &mut Client,
+    with: &(dyn Fn(Value) -> Value + Sync),
+    step: &Value,
+) -> Result<Option<(Value, Value)>, Failure> {
+    let action = &step["params"]["action"];
+    let field = match action["kind"].as_str() {
+        Some("tap" | "clear") => "target",
+        Some("type") => "into",
+        _ => return Ok(None),
+    };
+    let target = &action[field];
+    if !target.is_object() || target["point"].is_object() || !step["near"].is_object() {
+        return Ok(None);
+    }
+    let r = client
+        .call(
+            "heal",
+            with(json!({"target": target, "near": step["near"]})),
+        )
+        .await?;
+    if r["status"] != "healed" {
+        return Ok(None);
+    }
+    let mut new = step.clone();
+    new["params"]["action"][field] = json!({"ref": r["ref"]});
+    let record = json!({"field": field, "target": r["target"], "near": r["near"], "why": r["why"]});
+    Ok(Some((new, record)))
+}
+
+/// Puts each healed step's new target and evidence in the steps file, leaving every other line as it was.
+fn write_healed(file: &str, healed: &[Value]) -> Result<(), Failure> {
+    let text = std::fs::read_to_string(file)
+        .map_err(|e| Failure::Local(format!("cannot read {file}: {e}")))?;
+    let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
+    let steps: Vec<usize> = (0..lines.len())
+        .filter(|&i| !lines[i].trim().is_empty())
+        .collect();
+    for h in healed {
+        let line = steps[h["step"].as_u64().unwrap_or(0) as usize];
+        let mut step: Value = serde_json::from_str(&lines[line]).map_err(|e| {
+            Failure::Local(format!("line {} of {file} is not a step: {e}", line + 1))
+        })?;
+        let field = h["field"].as_str().unwrap_or("target");
+        step["params"]["action"][field] = h["target"].clone();
+        step["near"] = h["near"].clone();
+        lines[line] = step.to_string();
+    }
+    let mut out = lines.join("\n");
+    if text.ends_with('\n') {
+        out.push('\n');
+    }
+    std::fs::write(file, out).map_err(|e| Failure::Local(format!("cannot write {file}: {e}")))
+}
+
+fn is_assertion(step: &Value) -> bool {
+    step["method"] == "assert"
+        || (step["method"] == "check" && step["params"]["equals"].is_string())
 }
 
 /// Observed on the API 37 emulator, about one replay in seven: a step's screenshot caught a switch's thumb halfway
@@ -6253,8 +6571,9 @@ fn keep_orders(steps: &mut [Value], session: &Value, own: &[String]) -> Result<(
     if all.is_empty() {
         return Ok(());
     }
-    let all: Vec<String> = all.iter().map(ToString::to_string).collect();
     for step in steps.iter_mut().filter(|s| s["method"] == "act") {
+        let own = Order::parse_all(&order_texts(&step["expect"]))?;
+        let all: Vec<String> = merged(&own, &all).iter().map(ToString::to_string).collect();
         step["expect"] = json!(all);
     }
     Ok(())
@@ -6343,13 +6662,25 @@ fn perf_lines(result: &Value) -> Vec<String> {
 }
 
 /// `phonedriver routes`: the links and entry points, or what the fuzzer found (decisions D456, D457).
+fn counted(n: u64, thing: &str) -> String {
+    if n == 1 {
+        format!("1 {thing}")
+    } else {
+        format!("{n} {thing}s")
+    }
+}
+
 pub(crate) fn show_routes(result: &Value) -> String {
     let app = result["app"].as_str().unwrap_or_default();
     if let Some(crashes) = result["crashes"].as_array() {
         let n = crashes.len();
+        let unsent = match result["unsent"].as_u64() {
+            Some(n) if n > 0 => format!(" ({n} more this device cannot send)"),
+            _ => String::new(),
+        };
         let mut head = format!(
-            "routes {app} fuzzed {} links with {} inputs in {} s: {}",
-            result["links"],
+            "routes {app} fuzzed {} with {} inputs{unsent} in {} s: {}",
+            counted(result["links"].as_u64().unwrap_or(0), "link"),
             result["inputs"],
             result["seconds"],
             match n {
@@ -6368,9 +6699,9 @@ pub(crate) fn show_routes(result: &Value) -> String {
     let links = result["links"].as_array().cloned().unwrap_or_default();
     let entries = result["entries"].as_array().cloned().unwrap_or_default();
     let mut out = vec![format!(
-        "routes {app}: {} links, {} entry points",
-        links.len(),
-        entries.len()
+        "routes {app}: {}, {}",
+        counted(links.len() as u64, "link"),
+        counted(entries.len() as u64, "entry point")
     )];
     for l in &links {
         out.push(format!(
@@ -6803,6 +7134,17 @@ fn run_daemon(trace: TraceOptions) -> ExitCode {
 #[cfg(test)]
 mod tests {
     use serde_json::json;
+
+    #[test]
+    fn the_orders_in_force_at_save_join_the_ones_a_step_was_recorded_with() {
+        let mut steps = vec![json!({"method": "act", "params": {}, "expect": ["net"]})];
+        super::keep_orders(&mut steps, &json!(["alerts:allow"]), &[]).unwrap();
+        let kept = steps[0]["expect"].to_string();
+        assert!(
+            kept.contains("net") && kept.contains("alerts:allow"),
+            "{kept}"
+        );
+    }
 
     #[test]
     fn a_hash_names_an_element_by_its_id_and_keeps_the_text_for_a_label_that_starts_with_one() {
@@ -7832,7 +8174,7 @@ mod tests {
         }));
         assert_eq!(
             listed,
-            "routes a.b: 1 links, 1 entry points\nlink a.b://tab/*  .Main\nentry activity a.b/.Main answers android.intent.action.MAIN"
+            "routes a.b: 1 link, 1 entry point\nlink a.b://tab/*  .Main\nentry activity a.b/.Main answers android.intent.action.MAIN"
         );
         let fuzzed = show_routes(&json!({
             "app": "a.b", "links": 3, "inputs": 54, "seconds": 71, "cut": false,

@@ -10550,3 +10550,269 @@ async fn scroll_until_on_a_carousel_that_shares_nothing_pulls_back_at_most_once_
         "never two pulls back in a row: {ways:?}"
     );
 }
+
+mod jumps {
+    use phonedriver_core::device::Shortcut;
+
+    use super::*;
+
+    async fn refused(d: &Daemon, action: Value) -> String {
+        let e = err(d, "default", "act", act_with(action)).await;
+        format!("{} {}", e.message, e.data)
+    }
+
+    fn shortcut(id: &str, name: &str, manifest: bool, rank: i32) -> Shortcut {
+        Shortcut {
+            id: id.into(),
+            name: name.into(),
+            long: None,
+            enabled: true,
+            message: None,
+            manifest,
+            rank,
+        }
+    }
+
+    fn clock() -> Vec<Shortcut> {
+        vec![
+            shortcut("recent", "Recent", false, 0),
+            shortcut("timer", "New timer", true, 1),
+            shortcut("alarm", "New alarm", true, 0),
+            Shortcut {
+                long: Some("Delete all alarms".into()),
+                ..shortcut("wipe", "Delete all", true, 2)
+            },
+            Shortcut {
+                enabled: false,
+                message: Some("Sign in first".into()),
+                long: Some("Share the bedtime".into()),
+                ..shortcut("share", "Share", true, 3)
+            },
+            shortcut("saver", "Screen saver", true, 4),
+            shortcut("watch", "Stopwatch", true, 5),
+            shortcut("world", "World clock", false, 1),
+            shortcut("bed", "Bedtime", false, 2),
+        ]
+    }
+
+    const CLOCK: &str = "com.android.calculator2";
+
+    #[tokio::test(start_paused = true)]
+    async fn the_jumps_line_lists_what_can_be_started_as_the_launcher_orders_it() {
+        let (source, fake) = installed();
+        fake.set_shortcuts(clock());
+        let (d, _home) = daemon(source);
+        let r = ok(&d, "default", "jumps", json!({"app": "Calculator"})).await;
+        assert_eq!(
+            r["line"],
+            "jumps: New alarm · New timer · Screen saver · Stopwatch · Recent · 2 more"
+        );
+        fake.set_shortcuts(Vec::new());
+        let r = ok(&d, "default", "jumps", json!({"app": "Calculator"})).await;
+        assert_eq!(r["line"], Value::Null);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_device_that_cannot_list_shortcuts_has_no_jumps_line_and_refuses_a_jump() {
+        let (source, fake) = installed();
+        let (d, _home) = daemon(source);
+        let r = ok(&d, "default", "jumps", json!({"app": "Calculator"})).await;
+        assert_eq!(r["line"], Value::Null);
+        let e = refused(
+            &d,
+            json!({"kind": "launch", "app": "Calculator", "restart": true, "jump": "New alarm"}),
+        )
+        .await;
+        assert!(
+            e.contains("iOS gives no way to list or start another app's shortcuts"),
+            "{e}"
+        );
+        assert_eq!(
+            fake.calls(),
+            Vec::<Call>::new(),
+            "nothing was stopped or started"
+        );
+    }
+
+    /// Android drops a shortcut's start, and says nothing, while the app that published it shows no activity.
+    #[tokio::test(start_paused = true)]
+    async fn a_jump_opens_the_app_unless_it_is_in_front_then_starts_the_shortcut_of_that_name() {
+        let (source, fake) = installed();
+        fake.set_shortcuts(clock());
+        let (d, _home) = daemon(source);
+        let r = ok(
+            &d,
+            "default",
+            "act",
+            act_with(json!({"kind": "launch", "app": "Calculator", "jump": "new timer"})),
+        )
+        .await;
+        assert_eq!(r["summary"], "launched Calculator at \"New timer\"");
+        let opened = Call::Launch(AppId(CLOCK.into()));
+        let timer = Call::Shortcut(AppId(CLOCK.into()), "timer".into());
+        assert_eq!(fake.calls(), vec![opened.clone(), timer.clone()]);
+        ok(
+            &d,
+            "default",
+            "act",
+            act_with(json!({"kind": "launch", "app": "Calculator", "jump": "New timer"})),
+        )
+        .await;
+        assert_eq!(fake.calls(), vec![opened, timer.clone(), timer]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_jump_that_is_not_there_is_disabled_or_would_delete_is_refused_with_nothing_done() {
+        let (source, fake) = installed();
+        fake.set_shortcuts(clock());
+        let (d, _home) = daemon(source);
+        let jump = |name: &str| json!({"kind": "launch", "app": "Calculator", "restart": true, "jump": name});
+        let e = refused(&d, jump("Snooze")).await;
+        assert!(e.contains("Calculator has no shortcut \"Snooze\""), "{e}");
+        assert!(e.contains("New alarm · New timer"), "{e}");
+        let e = refused(&d, jump("Share the bedtime")).await;
+        assert!(e.contains("is disabled: Sign in first"), "{e}");
+        let e = refused(&d, jump("Delete all alarms")).await;
+        assert!(e.contains("deletes something"), "{e}");
+        assert!(e.contains("launch Calculator and tap"), "{e}");
+        fake.set_shortcuts(Vec::new());
+        let e = refused(&d, jump("New alarm")).await;
+        assert!(e.contains("Calculator lists no shortcuts"), "{e}");
+        assert_eq!(
+            fake.calls(),
+            Vec::<Call>::new(),
+            "nothing was stopped or started"
+        );
+    }
+
+    /// A cold Calendar on the API 37 emulator was still not visible 2.6 s after its launch, and the start was dropped.
+    #[tokio::test(start_paused = true)]
+    async fn a_jump_waits_for_a_slow_app_to_be_in_front_before_its_shortcut() {
+        let (source, fake) = installed();
+        fake.set_shortcuts(clock());
+        fake.set_launch_takes(12);
+        let (d, _home) = daemon(source);
+        ok(
+            &d,
+            "default",
+            "act",
+            act_with(json!({"kind": "launch", "app": "Calculator", "jump": "New timer"})),
+        )
+        .await;
+        assert_eq!(
+            fake.calls(),
+            vec![
+                Call::Launch(AppId(CLOCK.into())),
+                Call::Shortcut(AppId(CLOCK.into()), "timer".into())
+            ]
+        );
+    }
+
+    /// Android Settings names its shortcut `Wi\u{2011}Fi`, with a hyphen no keyboard types.
+    #[tokio::test(start_paused = true)]
+    async fn a_name_is_matched_as_a_person_reads_it() {
+        let (source, fake) = installed();
+        fake.set_shortcuts(vec![shortcut("net", "Wi\u{2011}Fi", true, 0)]);
+        let (d, _home) = daemon(source);
+        ok(
+            &d,
+            "default",
+            "act",
+            act_with(json!({"kind": "launch", "app": "Calculator", "jump": "wi-fi"})),
+        )
+        .await;
+        assert_eq!(
+            fake.calls(),
+            vec![
+                Call::Launch(AppId(CLOCK.into())),
+                Call::Shortcut(AppId(CLOCK.into()), "net".into())
+            ]
+        );
+    }
+
+    /// Phone's "New contact" on the API 37 emulator opens the Contacts app's editor; the launch waited for Phone to come
+    /// back and answered that it was not in front after 15 s and may have quit at start.
+    #[tokio::test(start_paused = true)]
+    async fn a_jump_into_another_app_says_which_is_in_front_and_waits_for_nothing() {
+        let (source, fake) = installed();
+        fake.set_shortcuts(clock());
+        fake.set_shortcut_opens(AppId("com.android.settings".into()));
+        let (d, _home) = daemon(source);
+        let started = tokio::time::Instant::now();
+        let r = ok(
+            &d,
+            "default",
+            "act",
+            act_with(json!({"kind": "launch", "app": "Calculator", "jump": "New timer"})),
+        )
+        .await;
+        assert_eq!(
+            r["summary"],
+            "launched Calculator at \"New timer\", and com.android.settings is in front"
+        );
+        let took = started.elapsed();
+        assert!(took < Duration::from_secs(6), "{took:?}");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_jump_whose_app_crashed_still_says_so() {
+        let (source, fake) = installed();
+        fake.set_shortcuts(clock());
+        fake.set_shortcut_opens(AppId("com.launcher".into()));
+        fake.answer_logs(phonedriver_core::device::LogReply {
+            text: String::new(),
+            crash: Some("java.lang.IllegalStateException: no config".into()),
+        });
+        let (d, _home) = daemon(source);
+        let r = ok(
+            &d,
+            "default",
+            "act",
+            act_with(json!({"kind": "launch", "app": "Calculator", "jump": "New timer"})),
+        )
+        .await;
+        let summary = r["summary"].as_str().unwrap();
+        assert!(summary.contains("Calculator crashed at start"), "{summary}");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn two_shortcuts_of_one_name_are_not_guessed_between() {
+        let (source, fake) = installed();
+        fake.set_shortcuts(vec![
+            Shortcut {
+                long: Some("Chat with the first".into()),
+                ..shortcut("a", "Sam", false, 0)
+            },
+            Shortcut {
+                long: Some("Chat with the second".into()),
+                ..shortcut("b", "Sam", false, 1)
+            },
+        ]);
+        let (d, _home) = daemon(source);
+        let e = refused(
+            &d,
+            json!({"kind": "launch", "app": "Calculator", "jump": "Sam"}),
+        )
+        .await;
+        assert!(
+            e.contains("2 shortcuts of Calculator are called \"Sam\""),
+            "{e}"
+        );
+        ok(
+            &d,
+            "default",
+            "act",
+            act_with(
+                json!({"kind": "launch", "app": "Calculator", "jump": "Chat with the second"}),
+            ),
+        )
+        .await;
+        assert_eq!(
+            fake.calls(),
+            vec![
+                Call::Launch(AppId(CLOCK.into())),
+                Call::Shortcut(AppId(CLOCK.into()), "b".into())
+            ]
+        );
+    }
+}

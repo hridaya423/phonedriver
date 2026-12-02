@@ -144,25 +144,43 @@ impl Actor {
         let began = Instant::now();
         let mut crashes: Vec<(String, Input, String)> = Vec::new();
         let mut sent = 0usize;
+        let mut unsent = 0usize;
         let mut cut = false;
+        let late = device.crash_report_delay();
+        let mut never_came = late.is_zero();
         'links: for link in &found.links {
+            let mut waited = false;
             for input in routes::inputs(link) {
-                if sent >= MAX_FUZZ_INPUTS {
+                if sent + unsent >= MAX_FUZZ_INPUTS {
                     cut = true;
                     break 'links;
                 }
-                sent += 1;
                 let at = Instant::now();
-                device.open_url(&Url(input.url.clone()), Some(&app)).await?;
-                tokio::time::sleep(FUZZ_SETTLE).await;
-                let asked = LogRequest {
-                    app: app.clone(),
-                    // From the input itself: a margin further back reached the crash of the input before.
-                    since: at.elapsed(),
-                    crashes: true,
+                match device.open_url(&Url(input.url.clone()), Some(&app)).await {
+                    // Observed on a Simulator: its runner refuses an address with a bad percent escape.
+                    Err(Error::Refused { .. }) => {
+                        unsent += 1;
+                        continue;
+                    }
+                    other => other?,
                 };
-                let crash = device.logs(&asked).await.ok().and_then(|r| r.crash);
+                sent += 1;
+                tokio::time::sleep(FUZZ_SETTLE).await;
+                let mut crash = crash_since(&*device, &app, at).await;
                 let gone = device.running(&app).await.ok().flatten() == Some(false);
+                if crash.is_none() && gone && !waited && !never_came {
+                    waited = true;
+                    crate::daemon::progress::say(format!(
+                        "{} ended; waiting up to {} s for its crash report",
+                        app.0,
+                        late.as_secs()
+                    ));
+                    while crash.is_none() && at.elapsed() < late {
+                        tokio::time::sleep(LATE_REPORT_LOOK).await;
+                        crash = crash_since(&*device, &app, at).await;
+                    }
+                    never_came = crash.is_none();
+                }
                 let said = match (crash, gone) {
                     (Some(text), _) => Some(routes::exception_line(&text)),
                     (None, true) => {
@@ -199,11 +217,23 @@ impl Actor {
             "app": app.0,
             "links": links.len(),
             "inputs": sent,
+            "unsent": unsent,
             "seconds": began.elapsed().as_secs(),
             "crashes": lines,
             "cut": cut,
         }))
     }
+}
+
+/// The crash of `app` the device's log names since `at`, the moment an input was sent: a margin further back reached
+/// the crash of the input before.
+async fn crash_since(device: &dyn Device, app: &AppId, at: Instant) -> Option<String> {
+    let asked = LogRequest {
+        app: app.clone(),
+        since: at.elapsed(),
+        crashes: true,
+    };
+    device.logs(&asked).await.ok().and_then(|r| r.crash)
 }
 
 /// How long `drain` leaves an app in the background when it is not told.
@@ -212,5 +242,6 @@ const MAX_IDLE_S: u64 = 600;
 /// How long the fuzzer gives an app to crash after an input, and to start again after a crash. Observed on an API 37
 /// emulator at a guest load of 18 to 22: a crash was logged 0.2 to 2.4 s after its intent.
 const FUZZ_SETTLE: Duration = Duration::from_millis(2500);
+const LATE_REPORT_LOOK: Duration = Duration::from_secs(2);
 /// The inputs one `routes --fuzz` sends at most.
 const MAX_FUZZ_INPUTS: usize = 300;
