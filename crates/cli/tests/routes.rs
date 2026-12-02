@@ -152,6 +152,18 @@ async fn a_crash_is_tied_to_the_one_input_that_caused_it_and_the_app_is_started_
 }
 
 #[tokio::test(start_paused = true)]
+async fn an_input_the_device_cannot_send_is_counted_and_the_others_go_on() {
+    let (d, fake, _home) = setup(true);
+    fake.set_running(&["com.example"]);
+    fake.on_open(|_| None);
+    fake.refuse_opening("%zz");
+    let r = ok(&d, "routes", json!({"app": "com.example", "fuzz": true})).await;
+    assert_eq!(r["inputs"], 34, "{r}");
+    assert_eq!(r["unsent"], 2, "{r}");
+    assert_eq!(r["crashes"].as_array().map(Vec::len), Some(0), "{r}");
+}
+
+#[tokio::test(start_paused = true)]
 async fn routes_that_do_not_crash_report_none() {
     let (d, fake, _home) = setup(true);
     fake.set_running(&["com.example"]);

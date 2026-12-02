@@ -9,6 +9,8 @@ use phonedriver_core::error::Error;
 use phonedriver_core::routes::{Link, Path as RoutePath, Routes};
 use phonedriver_core::storage::{File, Snapshot, own_tables, parse_tables, table_statements};
 
+use crate::simulator::simctl;
+
 fn failed(what: &str, e: impl std::fmt::Display) -> Error {
     Error::Transport {
         detail: format!("{what}: {e}"),
@@ -25,13 +27,29 @@ pub fn routes(bundle: &Path) -> Result<Routes, Error> {
     })
 }
 
-/// What the data folder `data` holds, its databases read with this Mac's `sqlite3`.
-pub async fn storage(data: PathBuf) -> Result<Snapshot, Error> {
+/// What the data folder `data` of `bundle` holds on the Simulator `udid`: its databases read with this Mac's
+/// `sqlite3`, its preferences as `defaults export` gives them for the app's own domain and each that has a file.
+pub async fn storage(udid: &str, bundle: &str, data: PathBuf) -> Result<Snapshot, Error> {
     let folder = data.clone();
     let (mut snapshot, databases) = tokio::task::spawn_blocking(move || read_folder(&folder))
         .await
         .map_err(|e| failed("the app's data folder could not be read", e))?
         .map_err(|e| failed("the app's data folder could not be read", e))?;
+    let mut domains: BTreeSet<String> = snapshot.preferences.keys().cloned().collect();
+    domains.insert(bundle.to_string());
+    for domain in domains {
+        let path = data.join("Library/Preferences").join(&domain);
+        let export = simctl(&[
+            "spawn",
+            udid,
+            "defaults",
+            "export",
+            &path.to_string_lossy(),
+            "-",
+        ])
+        .await?;
+        with_export(&mut snapshot, &domain, export.as_bytes())?;
+    }
     for db in databases {
         let path = data.join(&db);
         let listing = sqlite(&path, &[".tables".to_string()]).await?;
@@ -60,6 +78,23 @@ async fn sqlite(db: &Path, statements: &[String]) -> Result<String, Error> {
         ));
     }
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// Puts what `defaults export` printed for one preference domain in place of what its file said: the file is written
+/// seconds after the app writes the value, the export is what the app reads now.
+pub fn with_export(snapshot: &mut Snapshot, domain: &str, export: &[u8]) -> Result<(), Error> {
+    let value = plist::Value::from_reader_xml(export)
+        .map_err(|e| failed("`defaults export` did not print a preference list", e))?;
+    match value.as_dictionary().filter(|d| !d.is_empty()) {
+        Some(entries) => {
+            let entries = entries.iter().map(|(k, v)| (k.clone(), text(v))).collect();
+            snapshot.preferences.insert(domain.to_string(), entries);
+        }
+        None => {
+            snapshot.preferences.remove(domain);
+        }
+    }
+    Ok(())
 }
 
 /// The links an app's `Info.plist` declares: each URL scheme, which takes any address of that scheme.
@@ -202,6 +237,34 @@ mod tests {
             "<?xml version=\"1.0\" encoding=\"UTF-8\"?><plist version=\"1.0\">{body}</plist>"
         );
         plist::Value::from_reader_xml(text.as_bytes()).unwrap()
+    }
+
+    #[test]
+    fn what_defaults_exports_for_a_domain_replaces_what_its_file_said() {
+        let mut snapshot = Snapshot::default();
+        snapshot.preferences.insert(
+            "dev.example".into(),
+            [("dark".into(), "false".into())].into(),
+        );
+        snapshot
+            .preferences
+            .insert("gone".into(), [("a".into(), "1".into())].into());
+        let plist = |body: &str| {
+            format!(
+                "<?xml version=\"1.0\" encoding=\"UTF-8\"?><plist version=\"1.0\">{body}</plist>"
+            )
+        };
+        let new = plist("<dict><key>dark</key><true/><key>note</key><string>x</string></dict>");
+        with_export(&mut snapshot, "dev.example", new.as_bytes()).unwrap();
+        with_export(&mut snapshot, "gone", plist("<dict/>").as_bytes()).unwrap();
+        with_export(&mut snapshot, "never", plist("<dict/>").as_bytes()).unwrap();
+        assert_eq!(snapshot.preferences["dev.example"]["dark"], "true");
+        assert_eq!(snapshot.preferences["dev.example"]["note"], "x");
+        assert_eq!(
+            snapshot.preferences.keys().collect::<Vec<_>>(),
+            ["dev.example"]
+        );
+        assert!(with_export(&mut snapshot, "dev.example", b"not a plist").is_err());
     }
 
     #[test]

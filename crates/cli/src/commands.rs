@@ -5963,13 +5963,25 @@ fn perf_lines(result: &Value) -> Vec<String> {
 }
 
 /// `phonedriver routes`: the links and entry points, or what the fuzzer found (decisions D456, D457).
+fn counted(n: u64, thing: &str) -> String {
+    if n == 1 {
+        format!("1 {thing}")
+    } else {
+        format!("{n} {thing}s")
+    }
+}
+
 pub(crate) fn show_routes(result: &Value) -> String {
     let app = result["app"].as_str().unwrap_or_default();
     if let Some(crashes) = result["crashes"].as_array() {
         let n = crashes.len();
+        let unsent = match result["unsent"].as_u64() {
+            Some(n) if n > 0 => format!(" ({n} more this device cannot send)"),
+            _ => String::new(),
+        };
         let mut head = format!(
-            "routes {app} fuzzed {} links with {} inputs in {} s: {}",
-            result["links"],
+            "routes {app} fuzzed {} with {} inputs{unsent} in {} s: {}",
+            counted(result["links"].as_u64().unwrap_or(0), "link"),
             result["inputs"],
             result["seconds"],
             match n {
@@ -5988,9 +6000,9 @@ pub(crate) fn show_routes(result: &Value) -> String {
     let links = result["links"].as_array().cloned().unwrap_or_default();
     let entries = result["entries"].as_array().cloned().unwrap_or_default();
     let mut out = vec![format!(
-        "routes {app}: {} links, {} entry points",
-        links.len(),
-        entries.len()
+        "routes {app}: {}, {}",
+        counted(links.len() as u64, "link"),
+        counted(entries.len() as u64, "entry point")
     )];
     for l in &links {
         out.push(format!(
@@ -7442,7 +7454,7 @@ mod tests {
         }));
         assert_eq!(
             listed,
-            "routes a.b: 1 links, 1 entry points\nlink a.b://tab/*  .Main\nentry activity a.b/.Main answers android.intent.action.MAIN"
+            "routes a.b: 1 link, 1 entry point\nlink a.b://tab/*  .Main\nentry activity a.b/.Main answers android.intent.action.MAIN"
         );
         let fuzzed = show_routes(&json!({
             "app": "a.b", "links": 3, "inputs": 54, "seconds": 71, "cut": false,

@@ -2059,7 +2059,7 @@ impl Device for IosDevice {
             });
         }
         let data = simctl(&["get_app_container", &self.udid, &app.0, "data"]).await?;
-        crate::simsight::storage(Path::new(data.trim()).to_path_buf()).await
+        crate::simsight::storage(&self.udid, &app.0, Path::new(data.trim()).to_path_buf()).await
     }
 
     async fn grant(&self, app: &AppId, permissions: &[String]) -> Result<()> {

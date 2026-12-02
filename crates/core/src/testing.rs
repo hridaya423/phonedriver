@@ -129,6 +129,7 @@ pub struct FakeDevice {
     drain: Option<Mutex<std::collections::VecDeque<crate::drain::Reading>>>,
     routes: Option<crate::routes::Routes>,
     on_open: Mutex<Option<OpenHook>>,
+    unopenable: Mutex<Option<String>>,
     log_windows: Mutex<Vec<std::time::Duration>>,
     watches: bool,
     watch_restarts: bool,
@@ -245,6 +246,7 @@ impl FakeDevice {
             drain: None,
             routes: None,
             on_open: Mutex::new(None),
+            unopenable: Mutex::new(None),
             log_windows: Mutex::default(),
             watches: false,
             watch_restarts: true,
@@ -846,6 +848,11 @@ impl FakeDevice {
         lock(&self.log_windows).clone()
     }
 
+    /// An address that holds `part` is refused, as a device that cannot parse it refuses it.
+    pub fn refuse_opening(&self, part: &str) {
+        *lock(&self.unopenable) = Some(part.to_string());
+    }
+
     pub fn queue_drain(&self, reading: crate::drain::Reading) {
         lock(self.drain.as_ref().expect("a device made `with_drain`")).push_back(reading);
     }
@@ -1131,6 +1138,14 @@ impl Device for FakeDevice {
     async fn open_url(&self, url: &Url, app: Option<&AppId>) -> Result<Option<AppId>> {
         lock(&self.order).push("open");
         self.record(Call::OpenUrl(url.clone(), app.cloned()))?;
+        if lock(&self.unopenable)
+            .as_ref()
+            .is_some_and(|part| url.0.contains(part))
+        {
+            return Err(Error::Refused {
+                detail: format!("{} is not a valid URL", url.0),
+            });
+        }
         if let Some(hook) = lock(&self.on_open).as_ref() {
             let crash = hook(&url.0);
             if let Some(app) = app

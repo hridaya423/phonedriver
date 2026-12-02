@@ -144,16 +144,24 @@ impl Actor {
         let began = Instant::now();
         let mut crashes: Vec<(String, Input, String)> = Vec::new();
         let mut sent = 0usize;
+        let mut unsent = 0usize;
         let mut cut = false;
         'links: for link in &found.links {
             for input in routes::inputs(link) {
-                if sent >= MAX_FUZZ_INPUTS {
+                if sent + unsent >= MAX_FUZZ_INPUTS {
                     cut = true;
                     break 'links;
                 }
-                sent += 1;
                 let at = Instant::now();
-                device.open_url(&Url(input.url.clone()), Some(&app)).await?;
+                match device.open_url(&Url(input.url.clone()), Some(&app)).await {
+                    // Observed on a Simulator: its runner refuses an address with a bad percent escape.
+                    Err(Error::Refused { .. }) => {
+                        unsent += 1;
+                        continue;
+                    }
+                    other => other?,
+                };
+                sent += 1;
                 tokio::time::sleep(FUZZ_SETTLE).await;
                 let asked = LogRequest {
                     app: app.clone(),
@@ -199,6 +207,7 @@ impl Actor {
             "app": app.0,
             "links": links.len(),
             "inputs": sent,
+            "unsent": unsent,
             "seconds": began.elapsed().as_secs(),
             "crashes": lines,
             "cut": cut,
