@@ -8176,3 +8176,14 @@ Whole run on the merged tree (7382579d) on win-pc: 2828 passed, 0 failed, 104 ig
 
 At the last check the testbed was running again. Android logs a start from recents at 20:16:56 UTC, three minutes after the cleanup, right after a swipe on the navigation bar, with the shell user as caller. This work ran nothing on the phone then, and what did is not known. No touch was logged afterwards; the testbed was force-stopped again, home screen, unlocked, no agent file.
 - beam and deepsight2 merged at 9bfa95d6: farm-test beamds green: win-pc 403/1426/186/17/433/7/30/33 passed 0 failed, clippy clean, SDK 4/56/57; mini 409/1449/333/6 passed 0 failed, clippy clean; packaging 20/20; fmt clean; privacy grep empty.
+
+## 2026-12-02: `lanes2`, the third and fourth account: not shipped (D623, D624)
+
+- **What was tried.** API 37 emulators on win-pc, the two-account scene's lane and typing path, per-user `run-as` reads, only user 0 left after each counted run.
+- **MANAGED beside user 0** (user made by hand as `phonedriver-b`): 5 of 5; user 0 held `Alice kNNN` and an empty inbox, user N `Bob kNNN` and `hi from alice kNNN`.
+- **PRIVATE beside user 0:** 2 of 2 passed; run 3 ended when the emulator process died, NVIDIA kernel exception 18:40:43 UTC.
+- **Three accounts, by hand** (clone by `profile new`, managed by hand; the third types `Carol é漢字` and `olá de carol ñ 😀`): first sitting lost to an NVIDIA TDR at 19:11:09 before round 1; second 2 of 2.
+- **Three accounts, with code** (second lane's `profile new` falls back to a managed profile). Red then green on win-pc: `cargo test -p phonedriver-android --lib profile::` 2 failed then 8 passed; `cargo test -p phonedriver --test all profiles::` 1 failed then 16 passed. Gate `profile new` on `+b` and `+c`, scene, reads, `release`: round 1 passed (`+b runs as Android user 10, a clone profile made now`, `+c runs as Android user 11, a work profile made now`; user 0 `Alice t148`, inbox empty; user 10 `Bob t148`, inbox both lines; user 11 `Carol é漢字 t148`, inbox empty; release removed 11 and 10; only user 0). Round 2: emulator process died during the replay, NVIDIA kernel exception 20:27:53. Gate of 5 not met, so nothing of it ships; the code is on local branch `v5/lanes2-third`.
+- **One sitting on a wrong emulator.** `emu lock any` gave a serial that another agent had started as an API 26 AVD. Every `profile new` was refused, no user was made, nothing was counted; the testbed there was reinstalled and its data and logcat cleared. The gate script now checks `emu avd name` and the API level before it touches anything.
+- **Leftovers.** After each crash the users were still on the emulator's disk; each was removed after a restart under lock (`pm remove-user`, `pm list users`: user 0 only). The daemon that idled out while the emulator was down logged `Android user 12 of ... could not be removed and is still on the device`, as D616 says.
+
