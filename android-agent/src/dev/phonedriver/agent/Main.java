@@ -143,7 +143,7 @@ public final class Main {
             String name = first.optString("lane");
             if (kind == 'C') {
                 try {
-                    lane = Lane.claimControl(hidden, name);
+                    lane = Lane.claimControl(hidden, name, socket);
                 } catch (IllegalStateException e) {
                     System.err.println("control stream refused: " + e.getMessage());
                     refuse(out, first, e.getMessage());
