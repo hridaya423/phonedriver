@@ -91,9 +91,14 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 
     private func open(_ url: URL) {
         Log.event("url", ["url": url.absoluteString])
+        // `putb://<id>`: the planted crash, a number too large for the parser traps.
+        if let host = url.host, !host.isEmpty, host.allSatisfy(\.isNumber) {
+            let id = Int64(host)!
+            Log.event("product", ["id": id])
+        }
         if url.host == "tab", let tab = Tab(rawValue: url.lastPathComponent) {
             model.select(tab)
-        } else if url.host == "tab", let extra = Extra(rawValue: url.lastPathComponent), extra == .peer || extra == .net || extra == .l10n || extra == .register || extra == .nochange {
+        } else if url.host == "tab", let extra = Extra(rawValue: url.lastPathComponent), extra == .peer || extra == .net || extra == .l10n || extra == .register || extra == .nochange || extra == .storage {
             model.extra = extra
         }
     }
