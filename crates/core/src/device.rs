@@ -612,6 +612,10 @@ pub trait Device: Send + Sync {
             reason: "this device has no video stream to record; Android devices and the iOS Simulator record",
         })
     }
+    /// How long after a crash [`Device::logs`] may still not name it; zero where the log has it at once.
+    fn crash_report_delay(&self) -> std::time::Duration {
+        std::time::Duration::ZERO
+    }
     async fn logs(&self, _req: &LogRequest) -> Result<LogReply> {
         Err(Error::Unsupported {
             op: Op::Logs,

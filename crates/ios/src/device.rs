@@ -2101,6 +2101,14 @@ impl Device for IosDevice {
         Ok(lock_state(locked, matches!(self.host, Host::Simulator)))
     }
 
+    fn crash_report_delay(&self) -> Duration {
+        match self.host {
+            // Observed on an iOS 26.5 Simulator: its report was written 23.9 s after the crash.
+            Host::Simulator => Duration::from_secs(35),
+            _ => Duration::ZERO,
+        }
+    }
+
     /// A Simulator's apps leave their crash reports on this Mac (D356); nothing else of an app's log is read.
     async fn logs(&self, req: &LogRequest) -> Result<LogReply> {
         let unreadable = || Error::Unsupported {
@@ -2115,10 +2123,12 @@ impl Device for IosDevice {
             .checked_sub(req.since)
             .unwrap_or(std::time::UNIX_EPOCH);
         let bundle = req.app.0.clone();
-        let crash =
-            tokio::task::spawn_blocking(move || crate::crash::crash_of(&dir, &bundle, since))
-                .await
-                .unwrap_or_default();
+        let udid = self.udid.clone();
+        let crash = tokio::task::spawn_blocking(move || {
+            crate::crash::crash_of(&dir, &udid, &bundle, since)
+        })
+        .await
+        .unwrap_or_default();
         Ok(LogReply {
             text: String::new(),
             crash,

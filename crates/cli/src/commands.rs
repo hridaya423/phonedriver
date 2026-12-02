@@ -1126,8 +1126,8 @@ pub(crate) enum Verb {
     /// Print the version.
     Version,
     /// List the links an app answers (each is an address `open` takes, `*` where any path fits) and the components
-    /// that answer an intent filter (Android). With `--fuzz`, send each link a fixed list of awkward inputs one at a
-    /// time and say which ones crash the app: empty, very long, unicode, percent escapes, `../`, quotes, numbers at
+    /// that answer an intent filter (Android, or the schemes of an iOS Simulator app's Info.plist). With `--fuzz`, send
+    /// each link a fixed list of awkward inputs one at a time and say which ones crash the app: empty, very long, unicode, percent escapes, `../`, quotes, numbers at
     /// their limits, and missing or repeated query keys. It takes about 1.5 s an input.
     Routes {
         /// The app, by name or id; the one in front by default.
@@ -1149,8 +1149,8 @@ pub(crate) enum Verb {
         #[arg(long)]
         idle: Option<u64>,
     },
-    /// Say what an app changed on disk: its preferences, files and SQLite tables (Android, a debuggable app or an
-    /// emulator). `--begin` keeps the app's data as it is now; without it the changes since are printed. Values that
+    /// Say what an app changed on disk: its preferences, files and SQLite tables (an Android debuggable app or
+    /// emulator, or an iOS Simulator). `--begin` keeps the app's data as it is now; without it the changes since are printed. Values that
     /// look like secrets are shown as `•••` and their length. Nothing is written to this computer.
     Storage {
         /// The app, by name or id; the one in front by default.

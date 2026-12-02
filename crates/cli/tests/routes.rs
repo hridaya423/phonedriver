@@ -151,6 +151,54 @@ async fn a_crash_is_tied_to_the_one_input_that_caused_it_and_the_app_is_started_
     );
 }
 
+fn crash_lines(r: &Value) -> Vec<&str> {
+    r["crashes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(Value::as_str)
+        .collect()
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_report_the_device_writes_late_is_waited_for_and_names_the_crash() {
+    let (d, fake, _home) = setup(true);
+    fake.set_running(&["com.example"]);
+    fake.on_open(|url| {
+        (url == "com.example://product/abc").then(|| "EXC_BREAKPOINT (SIGTRAP) in open".to_string())
+    });
+    fake.write_crash_reports_late(Duration::from_secs(24), Duration::from_secs(35));
+    let r = ok(&d, "routes", json!({"app": "com.example", "fuzz": true})).await;
+    assert_eq!(
+        crash_lines(&r),
+        ["crash com.example://product/abc: EXC_BREAKPOINT (SIGTRAP) in open"],
+        "{r}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_report_that_never_comes_is_waited_for_once_and_no_more() {
+    let (d, fake, _home) = setup(true);
+    fake.set_running(&["com.example"]);
+    fake.on_open(|url| url.ends_with("/abc").then(|| "never named".to_string()));
+    fake.write_crash_reports_late(Duration::from_secs(3600), Duration::from_secs(35));
+    let began = tokio::time::Instant::now();
+    let r = ok(&d, "routes", json!({"app": "com.example", "fuzz": true})).await;
+    assert_eq!(
+        crash_lines(&r),
+        [
+            "crash com.example://tab/abc: the app's process ended and no crash was logged",
+            "crash com.example://product/abc: the app's process ended and no crash was logged",
+        ],
+        "{r}"
+    );
+    let took = began.elapsed();
+    assert!(
+        took > Duration::from_secs(120) && took < Duration::from_secs(150),
+        "one wait of 35 s for the run, not one a crash: {took:?}"
+    );
+}
+
 #[tokio::test(start_paused = true)]
 async fn an_input_the_device_cannot_send_is_counted_and_the_others_go_on() {
     let (d, fake, _home) = setup(true);
