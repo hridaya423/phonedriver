@@ -1607,7 +1607,7 @@ Each steps file must start with `launch <app> --restart`, as `diff-builds` asks.
 
 **The words.** Text from the app is only ever inside a code block, so it mentions nobody, links nothing and loads no picture. A typed secret is masked as in `diff-builds`, and the step masks the value of every `PHONEDRIVER_SECRET…` in its environment again. A comment that would pass GitHub's limit is cut at a whole steps file.
 
-Run so far against the Action's own script and a stand-in for GitHub's API, with real builds on an Android emulator and an iOS Simulator; not yet on a pull request on GitHub, so how GitHub draws the linked pictures, on a private repository above all, is not yet seen. Decisions D700 to D706.
+Run on GitHub on 2026-12-02 on one pull request in a private repository (Android, `ubuntu-latest`): the first push posted one comment with both pairs, which a signed-in browser drew inside it; the second push edited that comment; closing deleted the picture branch. Each of the two runs took about 19 minutes, 9 of them building phonedriver and 4 the two apps. The 150 ms hold-up planted in the new build was not reported there: on that step the old build itself held the UI thread 344 to 444 ms. iOS has run only against the Action's own script and a stand-in for GitHub's API; a public repository and a pull request from a fork have not been tried. Decisions D700 to D706.
 
 ### Fingerprint and Face ID on an emulator or Simulator
 

@@ -7661,7 +7661,7 @@ No reply should say `the tap before this was not delivered`, and `press backspac
 
 **Choice.** Each push makes one commit with no parent holding that push's pictures, moves `phonedriver-pr-visuals/pr-<number>-<artifact>` to it, and the comment links each file as `blob/<commit>/<path>?raw=true`. One branch per pull request and job, so two runs never race for one ref and old pictures do not pile up in history. It needs `contents: write`; the comment needs `pull-requests: write`. Everything goes through the repository's own REST API with `github.token`.
 
-**Limits.** The pictures are readable by whoever reads the repository. `contents: write` cannot be narrowed to a branch name. The pictures of an earlier push are no longer on any branch once the next push moved it. How GitHub draws these links has not been seen on a real pull request.
+**Limits.** The pictures are readable by whoever reads the repository. `contents: write` cannot be narrowed to a branch name. The pictures of an earlier push are no longer on any branch once the next push moved it. On a pull request in a private repository (2026-12-02) GitHub put the links into the comment unchanged, a signed-in browser drew both pictures, and a request with no login got 404. A public repository has not been tried.
 
 ## D702. One comment, found by a marker, and only a bot's (2026-12-02)
 
