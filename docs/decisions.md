@@ -7929,3 +7929,9 @@ The same emulator freshly restarted read far fewer: three runs of the 25-frame s
 **Why not on an iPhone.** No phone was connected, and the Safari taps were seen only on a Simulator.
 
 **Evidence.** iOS 26.5 Simulator on a Mac mini, API 37 emulator on a Windows PC, the adb server reached through an SSH tunnel. Safari to Chrome, `https://example.com/?beam=…`, 10 of 10 shown in Chrome's address bar: median 1.28 s, worst 1.45 s, best 1.18 s, command start to exit (guest load 0.25 at the start, 2.45 at the end). Chrome to Safari, 10 of 10 shown in Safari's opened field: median 2.06 s, worst 2.44 s. A scrolled Wikipedia article with Safari's bar shrunk: 3 of 3, 3.0 to 3.6 s. The plan's gate names a physical iPhone as the source; that is not proven.
+
+## D735. A notification's text ends only where the dump's next field begins (2026-12-02, #62, amends D117)
+
+**Choice.** A line after the first of an `android.title`, `android.text` or `android.bigText` is part of it until a line at the dump's own indentation starts the next `android.` key, or its closing brace.
+
+**Why.** Found while checking that a notification's words arrive intact: a text `first (a)\nsecond line ) end` was listed as `first (a`, because the parser took any line ending in `)` as the end. `dumpsys` prints a text's later lines with no indentation of its own, and its own lines are indented.
