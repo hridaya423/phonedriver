@@ -1249,7 +1249,11 @@ fn stays_here(verb: &Verb) -> Option<&'static str> {
         | Verb::Resume
         | Verb::Why { .. }
         | Verb::Mcp
-        | Verb::Expose { .. } => None,
+        | Verb::Expose { .. }
+        | Verb::Perf
+        | Verb::Storage { .. }
+        | Verb::Drain { .. }
+        | Verb::Routes { .. } => None,
     }
 }
 
