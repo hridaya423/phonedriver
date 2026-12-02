@@ -5759,3 +5759,13 @@ So the answer is a file and line, not a component name, for every element that h
 **Evidence.** The 107 `guard::` and `guard_property::` tests and the secrets property (`secret_property::`, 256 sessions) run both directly and through the farm (`PHONEDRIVER_TEST_THROUGH_FARM=1`), all passing. Running them showed `approval_ask` was not routed, so a page never saw a question; fixed.
 
 The secrets property of an exposed run (`an_exposed_runs_secret…`, 32 runs) also passes through the farm: its expose server talks to a daemon with no device, the host's daemon holds the device, and the files of both homes are searched.
+
+## D413. The extra time of a call through the farm is the ssh hop's, and nothing in the link is changed for it (2026-12-02)
+
+**Found.** On a Simulator on a Mac reached over Wi-Fi, a call through the farm took 11 to 33 ms more than the same call on the host's own daemon; an Android emulator on a PC took 5 to 12 ms more. The suspect was Nagle's algorithm with delayed ACKs, which would hold the second write of a frame.
+
+**Measured.** Every frame is one `write_all` of the whole line and a flush: the agent machine's link (`link.rs`), the host's bridge (`bridge.rs`), the bridge's write to the daemon and the client's request each write one buffer, so no frame leaves in two writes. A plain `ssh host cat` echo took 7.2 ms for 100 bytes, 7.7 ms for 1.5 kB, 14.5 ms for 10 kB and 20.8 ms for 30 kB with no step of 40 ms, and `-o IPQoS=lowdelay` made no difference (13.8 ms for 10 kB). On the Simulator, four rounds of 50 calls each (200 of 200 ok in each variant), medians against the bench run on the host itself: through the farm +23 ms (snapshot), +33 (tap), +11.5 (find), +32 (screenshot); through the farm with `IPQoS=lowdelay` +29.5, +18.5, +6.7, +29; through a plain `ssh -L` of the host daemon's socket, with no phonedriver link at all, +24.7, +17.2, +11.7, +9.8.
+
+**Choice.** No change. A snapshot and a find cost the same through a bare ssh socket forward as through the farm, so the time is ssh and the network. The screenshot is the one call that costs more through the farm than through the bare forward (about 20 ms more): it brings the picture's file across before it replies (D410). Forcing a terminal (`-tt`) was not measured: a terminal rewrites line ends and echoes, so the link's lines would not survive it.
+
+**Limits.** One Mac and one Wi-Fi network; the gap from 7 ms of round trip to the 23 to 25 ms a snapshot costs even through a bare forward was not taken apart further.
