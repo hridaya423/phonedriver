@@ -9,6 +9,7 @@
 
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -20,8 +21,17 @@ const SYN_WAIT: Duration = Duration::from_secs(10);
 const ANSWER_WAIT: Duration = Duration::from_secs(15);
 /// A flow that has been answered and then goes quiet this long is an exchange that ended.
 const QUIET: Duration = Duration::from_secs(1);
+/// Numbers the flows of every capture of the process, so a later capture into the same log never takes an earlier
+/// one's rows.
+static FLOWS: AtomicU64 = AtomicU64::new(0);
 /// How many addresses and names the app was given are kept to name its connections.
 const NAMES: usize = 512;
+
+/// A TLS application-data record big enough to be a request: a close (24 bytes), an HTTP/2 settings acknowledgement
+/// (31) and a window update (35) are smaller. An HTTP/2 request that repeats an earlier one is as small as 37.
+fn is_record(payload: &[u8]) -> bool {
+    payload.len() >= 36 && payload[0] == 0x17 && payload[1] == 0x03
+}
 
 /// One packet as pcapd sent it: the processes it names, its time in microseconds on the phone's clock, and the bytes
 /// from the IP header on.
@@ -291,6 +301,9 @@ struct Flow {
     /// The cleartext request waiting for its status: its id and when it was sent.
     pending: Option<(String, u64)>,
     requests: u32,
+    /// The encrypted exchange that is going on: its id, when it began and how many bytes the flow had carried before it.
+    open: Option<(String, u64, u64)>,
+    exchanges: u32,
 }
 
 /// Follows the flows of one app.
@@ -299,7 +312,6 @@ pub struct Flows {
     log: Arc<Requests>,
     flows: HashMap<Key, Flow>,
     names: HashMap<IpAddr, String>,
-    count: u32,
 }
 
 impl Flows {
@@ -310,7 +322,6 @@ impl Flows {
             log,
             flows: HashMap::new(),
             names: HashMap::new(),
-            count: 0,
         }
     }
 
@@ -381,8 +392,7 @@ impl Flows {
         };
         let Some(key) = key else {
             if t.flags & SYN != 0 && t.flags & ACK == 0 {
-                self.count += 1;
-                let id = format!("tcp{}", self.count);
+                let id = format!("tcp{}", FLOWS.fetch_add(1, Ordering::Relaxed));
                 let mut flow = Flow {
                     id: id.clone(),
                     server: to,
@@ -399,6 +409,8 @@ impl Flows {
                     bytes: 0,
                     pending: None,
                     requests: 0,
+                    open: None,
+                    exchanges: 0,
                 };
                 let shown = self.display(&flow, to.1 != 443 && to.1 != 80);
                 let scheme = if to.1 == 80 { "http" } else { "https" };
@@ -427,9 +439,15 @@ impl Flows {
             } else {
                 Lost::Refused
             });
-            let id = flow.pending.take().map_or(id, |(id, _)| id);
+            let target = match flow.pending.take() {
+                Some((id, _)) => Some(id),
+                None if flow.kind == Kind::Tls => flow.open.take().map(|(id, ..)| id),
+                None => Some(id),
+            };
             flow.done = true;
-            self.log.ended(&id, outcome, since);
+            if let Some(id) = target {
+                self.log.ended(&id, outcome, since);
+            }
             return;
         }
         if t.flags & SYN != 0 {
@@ -459,11 +477,22 @@ impl Flows {
             } else {
                 Lost::Closed
             });
+            let open = flow.open.take();
             match (flow.pending.take(), flow.kind, flow.answered) {
                 (Some((rid, _)), _, _) => self.log.ended(&rid, silent, since),
                 (None, Kind::Http, _) => {}
-                (None, _, true) => self.log.ended(&flow.id, Outcome::Opaque(flow.bytes), since),
-                (None, _, false) => self.log.ended(&flow.id, silent, since),
+                (None, Kind::Tls, _) if open.is_none() => {}
+                (None, _, answered) => {
+                    let (id, began_us, before) =
+                        open.unwrap_or((flow.id.clone(), flow.began_us, 0));
+                    let took = Duration::from_micros(at_us.saturating_sub(began_us));
+                    if answered {
+                        self.log
+                            .ended(&id, Outcome::Opaque(flow.bytes - before), took);
+                    } else {
+                        self.log.ended(&id, silent, took);
+                    }
+                }
             }
         }
     }
@@ -479,12 +508,24 @@ impl Flows {
             let flow = self.flows.get_mut(&key).expect("flow of the key");
             flow.kind = Kind::Tls;
             flow.name = Some(sni);
+            flow.open = Some((id.clone(), flow.began_us, 0));
             let shown = self.display(&self.flows[&key], key.1.1 != 443);
             self.log
                 .began(&id, "TLS", &format!("https://{shown}/…"), "");
             return;
         }
         if kind == Kind::Tls {
+            let flow = self.flows.get_mut(&key).expect("flow of the key");
+            if flow.open.is_none() && is_record(payload) {
+                flow.exchanges += 1;
+                let eid = format!("{}.{}", flow.id, flow.exchanges);
+                flow.open = Some((eid.clone(), at_us, flow.bytes - payload.len() as u64));
+                flow.answered = false;
+                flow.sent_data = true;
+                let shown = self.display(&self.flows[&key], key.1.1 != 443);
+                self.log
+                    .began(&eid, "TLS", &format!("https://{shown}/…"), "");
+            }
             return;
         }
         if let Some((method, target, host)) = http_request(payload) {
@@ -523,11 +564,16 @@ impl Flows {
                 }
             }
             _ => {
-                if payload.len() >= 7 && payload[0] == 0x15 && payload[1] == 0x03 {
+                if payload.len() >= 7
+                    && payload[0] == 0x15
+                    && payload[1] == 0x03
+                    && !matches!(payload[6], 0 | 90)
+                    && let Some((id, began_us, _)) = flow.open.take()
+                {
                     flow.done = true;
-                    let since = Duration::from_micros(at_us.saturating_sub(flow.began_us));
+                    let since = Duration::from_micros(at_us.saturating_sub(began_us));
                     self.log
-                        .ended(&flow.id, Outcome::Lost(Lost::Alert(payload[6])), since);
+                        .ended(&id, Outcome::Lost(Lost::Alert(payload[6])), since);
                 }
             }
         }
@@ -549,10 +595,14 @@ impl Flows {
                 flow.done = true;
                 let id = flow.pending.take().map_or(flow.id.clone(), |(id, _)| id);
                 self.log.ended(&id, Outcome::Lost(Lost::TimedOut), age);
-            } else if flow.kind == Kind::Tls && flow.answered && idle >= QUIET {
-                flow.done = true;
-                let took = Duration::from_micros(flow.last_us.saturating_sub(flow.began_us));
-                self.log.ended(&flow.id, Outcome::Opaque(flow.bytes), took);
+            } else if flow.kind == Kind::Tls
+                && flow.answered
+                && idle >= QUIET
+                && let Some((id, began_us, before)) = flow.open.take()
+            {
+                let took = Duration::from_micros(flow.last_us.saturating_sub(began_us));
+                self.log
+                    .ended(&id, Outcome::Opaque(flow.bytes - before), took);
             }
         }
         self.flows
@@ -653,6 +703,62 @@ mod tests {
             .collect();
         out.sort();
         out
+    }
+
+    #[tokio::test]
+    async fn a_second_capture_into_the_same_log_does_not_take_the_first_ones_rows() {
+        let log = Arc::new(Requests::default());
+        let start = Instant::now();
+        let began = tokio::time::Instant::now();
+        for scenario in ["http", "tls"] {
+            let mut flows = Flows::new("Testbed", log.clone());
+            for p in packets(scenario) {
+                flows.feed(&p, start);
+            }
+        }
+        let mut out: Vec<String> = log
+            .since(began)
+            .iter()
+            .filter_map(|r| r.line(tokio::time::Instant::now()))
+            .collect();
+        out.sort();
+        assert_eq!(
+            out,
+            [
+                "GET shop.example:8080/api/orders 200 in 40 ms",
+                "POST shop.example:8080/api/address?zip=… 422 in 8 ms",
+                "TLS api.shop.example/… encrypted: status not visible, 4.8 kB in 320 ms"
+            ],
+            "{out:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn requests_on_a_connection_the_app_keeps_open_are_each_an_exchange_and_a_close_is_not() {
+        let log = Arc::new(Requests::default());
+        let mut flows = Flows::new("Testbed", log.clone());
+        let start = Instant::now();
+        let began = tokio::time::Instant::now();
+        for p in packets("tls_reuse") {
+            let now = start + Duration::from_micros(p.at_us);
+            flows.tick(now);
+            flows.feed(&p, now);
+        }
+        flows.tick(start + Duration::from_secs(12));
+        let out: Vec<String> = log
+            .since(began)
+            .iter()
+            .filter_map(|r| r.line(tokio::time::Instant::now()))
+            .collect();
+        assert_eq!(
+            out,
+            [
+                "TLS api.shop.example/… encrypted: status not visible, 4.8 kB in 310 ms",
+                "TLS api.shop.example/… encrypted: status not visible, 1.4 kB in 40 ms",
+                "TLS api.shop.example/… encrypted: status not visible, 2.3 kB in 250 ms"
+            ],
+            "{out:?}"
+        );
     }
 
     #[tokio::test]
