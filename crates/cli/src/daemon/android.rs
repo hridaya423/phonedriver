@@ -530,7 +530,24 @@ impl DeviceSource for AdbSource {
     async fn connect_on(&self, id: &str, display: DisplayMode) -> Result<Arc<dyn Device>, Error> {
         let (device, lane) = lane_of(id);
         let serial = device.strip_prefix("android:").unwrap_or(device);
-        let connecting = AndroidDevice::connect(&self.adb, serial, display, lane);
+        let connecting = async {
+            let asked = tokio::time::Instant::now();
+            let mut told = false;
+            loop {
+                match AndroidDevice::connect(&self.adb, serial, display, lane).await {
+                    Err(e) if super::dropped(&e) && asked.elapsed() < super::BACK_WAIT => {
+                        if !std::mem::replace(&mut told, true) {
+                            super::progress::say(format!(
+                                "{e}; waiting up to {} s for the connection to come back",
+                                super::BACK_WAIT.as_secs()
+                            ));
+                        }
+                        tokio::time::sleep(super::BACK_ASK).await;
+                    }
+                    done => break done,
+                }
+            }
+        };
         let device = after_a_second(
             || {
                 format!(

@@ -184,9 +184,12 @@ runs:
             phonedriver logs --head 0 > "$out/$name.logs.txt" 2>&1
             cp "${PHONEDRIVER_HOME:-$HOME/.phonedriver}"/runner/*.log "${PHONEDRIVER_HOME:-$HOME/.phonedriver}"/daemon.log "$out/" 2> /dev/null
             cp -R "${PHONEDRIVER_HOME:-$HOME/.phonedriver}"/traces "$out/" 2> /dev/null
-            # A run on main stopped on `adb refused ... device offline`, and nothing kept why adb dropped the device.
-            if [ "$RUNNER_OS" = Linux ] && command -v adb > /dev/null; then
-              { adb devices -l; tail -n 200 "${TMPDIR:-/tmp}/adb.$(id -u).log"; } > "$out/$name.adb.txt" 2>&1
+            # A run on main stopped on `adb refused ... device offline` and nothing kept why. adb is not on this
+            # step's PATH on GitHub's runner, so look for it where the emulator step found it.
+            if [ "$RUNNER_OS" = Linux ]; then
+              adb=$(command -v adb || echo "${ANDROID_HOME:-}/platform-tools/adb")
+              { "$adb" devices -l; tail -n 200 "${TMPDIR:-/tmp}/adb.$(id -u).log"; } > "$out/$name.adb.txt" 2>&1
+              cp "$RUNNER_TEMP/emulator.log" "$out/" 2> /dev/null
             fi
             echo "::error file=$f::$result"
           fi

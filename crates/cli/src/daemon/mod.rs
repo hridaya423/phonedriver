@@ -267,6 +267,46 @@ pub struct Booted {
     pub already: bool,
 }
 
+/// How long a call waits for adb to take up again a connection it dropped. A replay on GitHub's runner stopped on
+/// `adb refused `host:transport:emulator-5554`: device offline`; `adb reconnect` took 0.3 s on a quiet machine.
+pub(crate) const BACK_WAIT: Duration = Duration::from_secs(10);
+pub(crate) const BACK_ASK: Duration = Duration::from_millis(300);
+
+/// Whether the connection to the device was dropped: a stream that ended, or a transport adb refuses while it takes
+/// the connection up again (offline, or not listed yet). Its other refusals, such as `unauthorized`, need a person.
+pub(crate) fn dropped(e: &Error) -> bool {
+    match e {
+        Error::DeviceGone { .. } => true,
+        Error::Transport { detail } => {
+            detail.starts_with("adb refused `host:transport:")
+                && (detail.ends_with(": device offline") || detail.ends_with("' not found"))
+        }
+        _ => false,
+    }
+}
+
+/// The call again, for a method that only looks and for a launch that restarts the app: each ends the same when run
+/// twice. A tap or typed text may have landed before the connection dropped, so no other action is repeated.
+fn repeatable(method: &str, params: &Value) -> Option<Call> {
+    Some(match method {
+        "snapshot" => Call::Snapshot(rpc::params(params).ok()?),
+        "screenshot" => Call::Screenshot(rpc::params(params).ok()?),
+        "find" => Call::Find(rpc::params(params).ok()?),
+        "where" => Call::Where(rpc::params(params).ok()?),
+        "wait" => Call::Wait(rpc::params(params).ok()?),
+        "check" => Call::Check(rpc::params(params).ok()?),
+        "assert" => Call::Assert(rpc::params(params).ok()?),
+        "act" => {
+            let act: ActParams = rpc::known(params).ok()?;
+            if !matches!(act.action, Action::Launch { restart: true, .. }) {
+                return None;
+            }
+            Call::Act(act)
+        }
+        _ => return None,
+    })
+}
+
 /// Whether `name` is this device's id (with or without its prefix) or its model in any case.
 pub fn named(name: &str, id: &str, model: &str) -> bool {
     names(id, name) || model.eq_ignore_ascii_case(name)
@@ -296,6 +336,8 @@ pub struct Daemon {
     source: Arc<policy::Gated>,
     home: PathBuf,
     actors: Mutex<HashMap<String, actor::Handle>>,
+    /// The Android devices calls have gone to, each until it has stayed away for `BACK_WAIT`.
+    in_use: Mutex<std::collections::HashSet<String>>,
     traces: Traces,
     told: Mutex<HashMap<String, String>>,
     /// The sessions told that an app, or the whole accessibility service, gave an iPhone no elements (decision D265).
@@ -373,6 +415,7 @@ impl Daemon {
             taken: Mutex::default(),
             handed: Notify::new(),
             actors: Mutex::default(),
+            in_use: Mutex::default(),
             told: Mutex::default(),
             told_unread: Mutex::default(),
             orders: Mutex::default(),
@@ -935,10 +978,31 @@ impl Daemon {
                         .push(("device", looked.elapsed().as_micros() as u32))
                 });
                 let id = id?;
+                if id.starts_with("android:") {
+                    self.in_use
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .insert(lane_of(&id).0.to_string());
+                }
                 self.began(session, method, params, &id);
-                let reply = self
+                let sent = self
                     .send(&id, session, common.share, common.display, call)
-                    .await?;
+                    .await;
+                let reply = match sent {
+                    // The replay that stopped on `device offline` had typed; its next screenshot was what failed.
+                    Err(e) if id.starts_with("android:") && dropped(&e) => {
+                        let Some(call) = repeatable(method, params) else {
+                            return Err(e.into());
+                        };
+                        progress::say(format!(
+                            "the connection to {id} dropped ({e}); running `{method}` once more"
+                        ));
+                        let id = self.resolve(Some(&id)).await?;
+                        self.send(&id, session, common.share, common.display, call)
+                            .await?
+                    }
+                    sent => sent?,
+                };
                 match (method, reply.get("stopped")) {
                     ("act", Some(stop)) => Err(set_stopped(stop, &reply)),
                     _ => Ok(reply),
@@ -1117,8 +1181,46 @@ impl Daemon {
         Ok(format!("{device}+{lane}"))
     }
 
+    /// The list for `requested`. While a device calls have gone to is missing from it, adb may be taking its
+    /// connection up again (it lists none until it is back), so it is waited for; one that stays away, only once.
+    async fn list_when_back(&self, requested: Option<&str>) -> Result<Vec<Listed>, Error> {
+        let asked = Instant::now();
+        let mut told = false;
+        loop {
+            let list = self.source.list_for(requested).await?;
+            let away: Vec<String> = {
+                let used = self.in_use.lock().unwrap_or_else(|e| e.into_inner());
+                match requested {
+                    Some(r) if !list.iter().any(|l| names(&l.id, r)) => {
+                        used.iter().filter(|id| names(id, r)).cloned().collect()
+                    }
+                    None if list.is_empty() => used.iter().cloned().collect(),
+                    _ => Vec::new(),
+                }
+            };
+            if away.is_empty() {
+                return Ok(list);
+            }
+            if asked.elapsed() >= BACK_WAIT {
+                self.in_use
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .retain(|id| !away.contains(id));
+                return Ok(list);
+            }
+            if !std::mem::replace(&mut told, true) {
+                progress::say(format!(
+                    "{} is no longer listed; waiting up to {} s for it to come back",
+                    away.join(", "),
+                    BACK_WAIT.as_secs()
+                ));
+            }
+            tokio::time::sleep(BACK_ASK).await;
+        }
+    }
+
     async fn resolve_device(&self, requested: Option<&str>) -> Result<String, Error> {
-        let list = self.source.list_for(requested).await?;
+        let list = self.list_when_back(requested).await?;
         let summaries = || {
             list.iter()
                 .map(|l| DeviceSummary {

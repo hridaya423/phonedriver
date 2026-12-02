@@ -464,3 +464,100 @@ async fn an_avd_s_name_costs_a_silent_emulator_one_wait_and_no_other_name_asks_i
     assert_eq!(asked_of_the_silent(&requests), 1, "{requests:?}");
     assert!(source.unanswered("android:emulator-5566").is_some());
 }
+
+/// An adb server that refuses the next `refusals` transports with `reason`.
+#[derive(Clone)]
+struct Dropping {
+    refusals: Arc<Mutex<usize>>,
+    reason: &'static str,
+    transports: Arc<Mutex<usize>>,
+}
+
+impl Dropping {
+    async fn start(refusals: usize, reason: &'static str) -> (Dropping, AdbSource) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap().to_string();
+        let server = Dropping {
+            refusals: Arc::new(Mutex::new(refusals)),
+            reason,
+            transports: Arc::default(),
+        };
+        let serving = server.clone();
+        tokio::spawn(async move {
+            loop {
+                let (s, _) = listener.accept().await.unwrap();
+                tokio::spawn(serving.clone().serve(s));
+            }
+        });
+        let source = AdbSource::new(Adb::from_socket_spec(Some(&addr)));
+        (server, source)
+    }
+
+    async fn serve(self, mut s: TcpStream) {
+        let mut len = [0u8; 4];
+        if s.read_exact(&mut len).await.is_err() {
+            return;
+        }
+        let n = usize::from_str_radix(std::str::from_utf8(&len).unwrap(), 16).unwrap();
+        let mut buf = vec![0u8; n];
+        s.read_exact(&mut buf).await.unwrap();
+        let req = String::from_utf8(buf).unwrap();
+        let fail = |why: &str| format!("FAIL{:04x}{why}", why.len());
+        let reply = if req.starts_with("host:transport:") {
+            *self.transports.lock().unwrap() += 1;
+            let mut left = self.refusals.lock().unwrap();
+            if *left > 0 {
+                *left -= 1;
+                fail(self.reason)
+            } else {
+                "OKAY".into()
+            }
+        } else {
+            fail("not served here")
+        };
+        let _ = s.write_all(reply.as_bytes()).await;
+        if reply == "OKAY" {
+            let mut rest = [0u8; 512];
+            let _ = s.read(&mut rest).await;
+        }
+    }
+}
+
+async fn refused_connect(source: &AdbSource) -> (String, Duration) {
+    let began = Instant::now();
+    let connected = tokio::time::timeout(
+        Duration::from_secs(30),
+        source.connect("android:emulator-5554"),
+    )
+    .await
+    .expect("the connect never ended");
+    let why = connected.err().expect("this server runs no agent");
+    (why.to_string(), began.elapsed())
+}
+
+#[tokio::test]
+async fn a_connect_adb_refuses_as_offline_is_waited_for() {
+    for reason in ["device offline", "device 'emulator-5554' not found"] {
+        let (server, source) = Dropping::start(3, reason).await;
+        let (why, _) = refused_connect(&source).await;
+        assert!(!why.contains(reason), "{why}");
+        assert!(*server.transports.lock().unwrap() > 3, "{why}");
+    }
+}
+
+#[tokio::test]
+async fn a_device_still_offline_after_ten_seconds_is_the_error() {
+    let (_, source) = Dropping::start(usize::MAX, "device offline").await;
+    let (why, took) = refused_connect(&source).await;
+    assert!(why.contains("device offline"), "{why}");
+    assert!(took > Duration::from_secs(9), "{took:?}");
+    assert!(took < Duration::from_secs(14), "{took:?}");
+}
+
+#[tokio::test]
+async fn a_connect_refused_for_another_reason_is_not_waited_for() {
+    let (server, source) = Dropping::start(usize::MAX, "device unauthorized").await;
+    let (why, _) = refused_connect(&source).await;
+    assert!(why.contains("device unauthorized"), "{why}");
+    assert_eq!(*server.transports.lock().unwrap(), 1);
+}

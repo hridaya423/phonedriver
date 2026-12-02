@@ -7617,6 +7617,20 @@ Under load (4 busy loops on the guest, `nproc` 4, guest load 9 to 12 at the end 
 
 **Limits.** `boot`, `fork`, a name that is an AVD, and `devices` with nothing connected still ask every running emulator its AVD name, hidden ones included. A list that names serials has to ask each connected device its serial to know what it hides. A device that stops answering after its system was read is listed as before until something asks it. A phone connected twice is listed twice under `--device`, and counted twice among hidden ones until its serial has been read. Connecting to and acting on a wedged device are not bounded by this.
 
+## D697. A dropped adb connection is waited for, and only what is safe is run again (2026-12-02)
+
+**Found.** The replay action's Android job on main (run 46923529668) stopped on `step 3 of 4 (type "hello from CI" into "plain") failed: connection error: adb refused host:transport:emulator-5554: device offline`. Its trace: the type had landed, the next screenshot took 2.3 s, and the one after failed 0.7 s in, when the video stream had ended and the reconnect was refused. The emulator process was still alive at the end of the job. Why adb marked it offline is not known: D656's diagnostics were never written, because their guard asked `command -v adb` and adb is not on that step's PATH on GitHub's runner.
+
+**Reproduced** on a win-pc emulator: `adb -s <serial> reconnect` during a four-step replay failed it 8 of 8 times, as `disconnected`, as `device '<serial>' not found` or as `no device ... none is connected`, by the moment of the reset. The transport was absent for about 0.3 s.
+
+**Choice.** Three bounded waits of 10 s, asked every 300 ms. A connect that adb refuses as `offline` or `not found` is retried (the CI case). An Android device that calls have gone to and that is missing from the list is waited for before the call resolves, once. A call that ends in a dropped connection is sent once more, to the same id, when running it twice ends the same: `snapshot`, `screenshot`, `find`, `where`, `wait`, `check`, `assert`, and `launch` with `restart`. 10 s is far more than the 0.3 s measured, to cover a slower runner and the seconds an emulator reads `offline` after a snapshot load; it costs a command for a device that is really gone 10 s, once.
+
+**Rejected.** Retrying taps, typed text and other actions: the daemon cannot tell whether the input landed, and a second tap or a doubled text is worse than an error. Waiting on any refusal: `unauthorized` needs a person. Restarting the adb server: it cuts every other device on the machine.
+
+**Evidence.** Red then green in `daemon::dropped` and `adb_source`; live resets during replays. Both in `progress.md`.
+
+**Limits.** A drop during a tap, typed text or another action that is not repeated still fails the step, and the replay with it. A device shut down on purpose costs the next command for it, or the next unnamed command when it was the only one, 10 s once. A recording that was running ends with the connection. The cause of the drop on GitHub's runner is still unknown; the next failure keeps what is needed to read it.
+
 ## D698. A batch that ends on a step that only reads says nothing of settling (2026-12-02)
 
 **Found.** A `batch` whose last step was a `check`, an `assert` or most `wait`s headed its reply `ok 1 step · not settled after 0ms`, which every `assert_*`, `check` and `wait` call over MCP showed. Those replies carry `settled: false, settle_ms: 0` because nothing acted; a single command's reply already left the words out, the batch header did not.
