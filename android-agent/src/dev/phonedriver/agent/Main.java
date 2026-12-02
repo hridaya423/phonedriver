@@ -150,9 +150,9 @@ public final class Main {
                     return;
                 }
             } else {
-                lane = Lane.claimVideo(hidden, name);
+                lane = Lane.claimVideo(hidden, name, socket);
                 if (lane == null) {
-                    System.err.println("video stream for a lane that is not open or has one, dropping");
+                    System.err.println("video stream for a lane that is not open or would not let its older one go, dropping");
                     return;
                 }
             }

@@ -98,6 +98,10 @@ pub const ACTOR_METHODS: &[&str] = &[
     "demo",
     "env",
     "mark",
+    "perf",
+    "storage",
+    "drain",
+    "routes",
 ];
 
 pub use farm::routed_to_a_host;
@@ -730,6 +734,10 @@ impl Daemon {
                     }
                     "logs" => Call::Logs(rpc::params(params)?),
                     "network" => Call::Network,
+                    "perf" => Call::Perf,
+                    "storage" => Call::Storage(rpc::params(params)?),
+                    "drain" => Call::Drain(rpc::params(params)?),
+                    "routes" => Call::Routes(rpc::params(params)?),
                     "notifications" => Call::Notifications(rpc::params(params)?),
                     "files" => {
                         let p: crate::wire::FilesParams = rpc::params(params)?;

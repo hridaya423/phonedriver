@@ -34,8 +34,11 @@ impl Notice {
             .map(|c| if c.is_control() { ' ' } else { c })
             .collect();
         let mut line = app;
-        line.push_str(" ·");
-        for part in [&self.title, &self.text].into_iter().flatten() {
+        let mut shown = [&self.title, &self.text].into_iter().flatten().peekable();
+        if shown.peek().is_some() {
+            line.push_str(" ·");
+        }
+        for part in shown {
             line.push(' ');
             line.push_str(&quote(part));
         }
@@ -108,6 +111,20 @@ mod tests {
         assert_eq!(
             ongoing.line("Maps", 1_000_000),
             "Maps · \"Ada\" · now · ongoing"
+        );
+    }
+
+    #[test]
+    fn a_notification_with_no_title_and_no_text_has_one_separator_before_its_age() {
+        let n = Notice {
+            title: None,
+            text: None,
+            ongoing: true,
+            ..notice("", "")
+        };
+        assert_eq!(
+            n.line("Clock", 1_000_000 + 300_000),
+            "Clock · 5m ago · ongoing"
         );
     }
 
