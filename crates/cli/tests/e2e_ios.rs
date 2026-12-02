@@ -243,6 +243,26 @@ fn type_unicode_into_a_field_is_exact_and_verified() {
     assert_eq!(r["verified"], true, "{r}");
 }
 
+/// XCTest's delete key (`XCUIKeyboardKeyDelete`, sent as a key) hid the keyboard and erased nothing (iOS 26.5
+/// Simulator), while the same character typed erases (decision D675).
+#[test]
+#[ignore = "needs PHONEDRIVER_TEST_DEVICE=sim:<udid>"]
+fn press_backspace_erases_one_character() {
+    let rig = Rig::new();
+    rig.tab("text");
+    let field = rig
+        .elements()
+        .iter()
+        .find(|e| e["id"] == "text.plain")
+        .map(ref_of)
+        .expect("no plain field");
+    rig.ok(&["type", "abc", "--into", &field]);
+    rig.ok(&["press", "backspace"]);
+    testbed::wait_for(&rig.udid, "plain \"ab\"", |e| {
+        e["field"] == "plain" && e["value"] == "ab"
+    });
+}
+
 #[test]
 #[ignore = "needs PHONEDRIVER_TEST_DEVICE=sim:<udid>"]
 fn a_secret_from_stdin_is_typed_and_never_written_down() {

@@ -4,6 +4,7 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 ## Unreleased
 
+- **`press backspace` erases a character on iOS** (D675): it hid the keyboard and erased nothing. Proven on a Simulator.
 - **The iOS runner answers a read while an input runs** (D671): a tree read or screenshot sent during a long gesture no longer waits for it; inputs still run one at a time, in order.
 - **`PHONEDRIVER_SIM_HID=0` sends a Simulator's touches through the iOS runner** (D670), as a physical iPhone's go.
 - **A deep link that crashes the app says `crashed:`** (D630): `open` was left out of the crash read, so the reply showed the home screen, `bug` named no crash and a replay passed over it.

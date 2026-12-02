@@ -7232,3 +7232,13 @@ Under load (4 busy loops on the guest, `nproc` 4, guest load 9 to 12 at the end 
 **Choice.** Capture and encoding stay where they were. Moving the capture off the main run loop, as planned, costs 46 ms a frame. The encoding could move, but the daemon sends nothing while a screenshot is out and pauses its screenshots during an input, so nothing waits for those 14 ms.
 
 **Rejected.** Moving it anyway for the plan's sake.
+
+## D675. `press backspace` types a delete character on iOS (2026-12-02)
+
+**Observed** (iPhone 17 Simulator, iOS 26.5). `press backspace` sent XCTest's delete key (`XCUIKeyboardKeyDelete`) as a key event: the keyboard hid and the field kept its text. The same character (U+0008) sent as typed text erases one character.
+
+**Choice.** The iOS device sends `backspace` as typed text.
+
+**Evidence.** `e2e_ios::press_backspace_erases_one_character`: red (the testbed logged no `ab`), then green.
+
+**Limits.** Not proven on a physical iPhone.

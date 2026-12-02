@@ -1655,6 +1655,8 @@ impl Device for IosDevice {
     async fn key(&self, k: Key) -> Result<()> {
         let req = match k {
             Key::Enter => json!({"op": "type", "text": "\n"}),
+            // XCTest's delete key, sent as a key, hid the keyboard and erased nothing (iOS 26.5, decision D675).
+            Key::Backspace => json!({"op": "type", "text": "\u{8}"}),
             k => json!({"op": "key", "key": map::key_string(k), "modifiers": []}),
         };
         self.input(Op::Key, req).await?;
