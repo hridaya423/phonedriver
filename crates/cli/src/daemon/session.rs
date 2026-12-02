@@ -792,6 +792,7 @@ fn not_found(now: &Rendered, text: &str) -> Error {
         stayed: false,
         above: further(now, Actions::SCROLL_UP, |_| true).is_some(),
         dialog: now.dialog_over(),
+        covered: None,
         screen: None,
     }
 }

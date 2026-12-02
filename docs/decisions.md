@@ -6564,6 +6564,26 @@ See D477.
 **Limits.** A change of a character in text lighter than about 30 grey levels from its background (a faint hint) is a pixel change with no text and does not stop a replay. The margin is 8 grey levels above the largest cell seen on the runner and 13 below the smallest of the pasted characters.
 
 
+## D568. A target that is not found under a system window names the window (2026-12-02)
+
+**Found.** On the Honor X8, a heads-up notification of the testbed hid the tab row and `tap "Text"` answered `no element matches "Text"` 10 of 10: MagicOS leaves covered views out of the tree, and nothing in the reply said the screen was covered.
+
+**Decision.** When a target is not found and a system window lies over the app on the tree it was looked for on (judged as D362 judges a cover: not a bar, the keyboard, an alert or an empty side strip), the refusal ends `; a System UI banner covers the top of the screen, so the element may be under it: wait or dismiss it`. A call's window says `an incoming call's banner`; a window whose middle is below the top third says `a <app> window covers part of the screen`. The hint is to run the same command once it is gone.
+
+**Evidence.** `aimed::a_target_that_is_not_found_under_a_system_window_names_the_window` and `..._under_a_calls_banner_says_a_call` failed with the bare message, then passed. Emulator-5570 (API 37), the testbed's heads-up down over its tabs, `tap "Nothing here" --no-settle`: 10 of 10 replies named the banner and the app logged no tap; with no card, `no element matches "Nothing here"`.
+
+**Limits.** On the emulator covered views stay in the tree, so the hidden-target case itself (`tap "Text"`) is refused there by D362 instead, and a settled `tap` of a missing text first looks for it with drags, which D362 refuses while the card is over the tab row. The reply was not run on the Honor: the phone was asleep and locked when this was built, and nobody may enter its passcode. Android only.
+
+## D569. A screen-off heard while a touch settled stops the next touch (2026-12-02)
+
+**Found.** Writing the test for a screen that goes off mid-search: when the device's power event arrived while the daemon was watching the screen settle, the event was taken in without asking for the power state before the next touch, and the next drag of a search was sent.
+
+**Decision.** A power event heard anywhere makes the next touch of the call read the screen state first (D362's check). No read is added to a call that hears none.
+
+**Evidence.** `aimed::a_search_whose_screen_turns_off_says_so_sends_nothing_more_and_the_next_call_works` failed with 2 drags sent (1 expected), then passed. Emulator-5570, `input keyevent 26` 2 to 4 s into `scroll down --until "Row 990"`, 10 runs on the fixed build: `the screen turned off; nothing more was sent` 10 of 10; no touch DOWN in the device's input queue after the power key's in any run; after `keyevent 224` the next `tap` answered `ok` 10 of 10.
+
+**Limits.** The emulator has no lock (`locksettings get-disabled` true): on a phone with a keyguard the next call needs it dismissed by the person. Not run on a phone: turning the screen off locks it and nobody may enter its passcode. The build before this was not counted on the emulator.
+
 ## D546. A screen the agent was shown 2 to 8 calls ago is told by what differs (2026-12-02)
 
 **Observed.** Tokens track turns and the size of each reply (29k to 57k tokens per turn in real sessions, measured 2026-11-26). A reply that goes back to a screen the agent saw a few calls ago printed it whole again; only the screen just left was recognised (`diff_below`: `the screen before the last one is back`).
