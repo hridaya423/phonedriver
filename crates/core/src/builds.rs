@@ -151,6 +151,25 @@ pub fn slower(old: &[u32], new: &[u32]) -> Option<(u32, u32)> {
     (new >= old + SLOWER_MS.max(noise)).then_some((old, new))
 }
 
+/// [`slower`] for how long the app's UI thread was held up. A hold-up is seen only when a frame comes due during it,
+/// so a run can read none of one that happened: where the old build held the thread under `SLOWER_MS` in every run,
+/// one such run of the new build, of three or more, is set aside. The medians answered are of every run.
+pub fn held_longer(old: &[u32], new: &[u32]) -> Option<(u32, u32)> {
+    slower(old, new).or_else(|| {
+        if new.len() < 3 || old.iter().max().is_none_or(|worst| *worst >= SLOWER_MS) {
+            return None;
+        }
+        let mut rest = new.to_vec();
+        rest.sort_unstable();
+        slower(old, &rest[1..])?;
+        let ms = |runs: &[u32]| {
+            median(&runs.iter().map(|r| u64::from(*r)).collect::<Vec<_>>())
+                .and_then(|m| u32::try_from(m).ok())
+        };
+        Some((ms(old)?, ms(new)?))
+    })
+}
+
 /// The two medians in kilobytes, when memory grew.
 pub fn grew(old: &[u64], new: &[u64]) -> Option<(u64, u64)> {
     let (old, new) = (median(old)?, median(new)?);

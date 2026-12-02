@@ -394,7 +394,7 @@ pub fn notes(old: &[Run], new: &[Run], steps: &[String]) -> Vec<(usize, String)>
         .flat_map(|step| {
             let mut said = Taken::of(old, new, step).said;
             if on_the_devices_clock(old, new, step)
-                && builds::slower(&stalled(old, step), &stalled(new, step)).is_none()
+                && builds::held_longer(&stalled(old, step), &stalled(new, step)).is_none()
                 && let Some(seen) = seen_slower(old, new, step)
             {
                 said.push(format!(
@@ -450,7 +450,7 @@ pub fn differences(old: &[Run], new: &[Run], steps: &[String]) -> Vec<Difference
         }
         // Observed on a loaded API 37 emulator: identical launch code last drew 358 ms apart as seen from outside.
         let slowed = if on_the_devices_clock(old, new, step) {
-            builds::slower(&stalled(old, step), &stalled(new, step))
+            builds::held_longer(&stalled(old, step), &stalled(new, step))
                 .map(|(a, b)| format!("the UI thread was held up {a} → {b} ms"))
         } else {
             seen_slower(old, new, step)
@@ -1095,6 +1095,35 @@ mod tests {
         );
         assert_eq!(lines(&differences(&new, &new, &steps())), vec![]);
         assert_eq!(lines(&differences(&new, &old, &steps())), vec![]);
+    }
+
+    #[test]
+    fn one_run_that_saw_no_hold_up_does_not_hide_one_the_old_build_never_had() {
+        let runs = |stalls: [u32; 3]| {
+            stalls.map(|stall| {
+                let mut seen = look(1, 900, "Pay", "1");
+                seen.stall_ms = Some(stall);
+                run_of(vec![seen], 1)
+            })
+        };
+        // Measured on an API 37 emulator, the old build and the one with 150 ms planted.
+        assert_eq!(
+            lines(&differences(
+                &runs([61, 10, 4]),
+                &runs([3, 147, 149]),
+                &steps()
+            )),
+            vec![(
+                Some(1),
+                "slower",
+                "the UI thread was held up 10 → 147 ms (median of 3)"
+            )]
+        );
+        let two_blind = differences(&runs([16, 10, 4]), &runs([3, 3, 150]), &steps());
+        assert_eq!(lines(&two_blind), vec![]);
+        // A step that already holds the thread, as a launch does, is judged on every run.
+        let busy = differences(&runs([520, 300, 310]), &runs([200, 640, 650]), &steps());
+        assert_eq!(lines(&busy), vec![]);
     }
 
     #[test]
