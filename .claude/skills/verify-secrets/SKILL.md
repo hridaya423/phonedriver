@@ -117,6 +117,8 @@ Empty output means the check still describes the code. Otherwise read the diff f
 
 2026-12-02, `sight3` (D605, D607 to D614): `act` takes `drawn` and answers `drawn_ms`, a number; the new `memory` method answers a number and an app id; the `install` reply gains `apps`, ids read from the file; a Simulator crash's words are a signal name from its log, no text a caller gave. All leave through `Daemon::call`. `diff-builds` writes `report.html` and `report.json` from the CLI: their screen words come from `snapshot` replies, masked there, and each step and difference passes `mask` again; the pictures are the screens (D613). The property does not generate a `diff-builds` run. `--test all secret_property::` passed in the whole runs on win-pc and the Mac mini; break B1 on win-pc failed it (`step 0 (type): the reply holds the secret Ty0mW4zR8nB3c`). The sync commit is not moved.
 
+2026-12-02, `sight3` round 2 (D660 to D662): a Simulator's log line for a force-quit or an exit now yields no crash words at all; the `perf` reply and `report.json` gain `stall_ms`, a number read from the frame list; the report gains `note:` lines made of step descriptions (masked with the rest) and numbers; `diff-builds` pins animations through the `env` method. Nothing new carries text a caller gave.
+
 ## Run
 
 ```

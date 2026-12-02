@@ -7915,3 +7915,27 @@ step 3 tap "Load total": 2 regions of the screen differ (0.9% of it)
 **Round 2, an odd screenshot (D661).** `diffbuilds::tests::a_run_whose_picture_shows_another_screen_is_named…` failed (no pixel difference at all, unsaid), then `--lib diffbuilds::` 8 and `--test all replay::diff_builds` 1 passed, clippy clean.
 
 **Round 2, the break scripts.** A check that runs each `breaks.py` on an LF and a CRLF copy with a stub `cargo` found the CRLF copy rewritten (and `verify-approval-guard`'s restore, a `git checkout`, would also drop uncommitted edits); both keep the bytes now.
+
+**Round 2, the 150 ms on the Android emulator (D662). Met.** Failing first on the Mac mini: `perf::tests::the_longest_wait_of_a_due_frame…`, `diffbuilds::tests::a_ui_thread_held_up_longer_on_the_devices_clock…` and `replay::diff_builds_on_an_emulator_times_the_ui_thread_with_the_animations_off`, then green; later `…a_time_seen_from_outside_is_noted_not_counted…` and `…one_run_that_saw_no_hold_up_does_not_hide_one_the_old_build_never_had` red, then green.
+
+Spikes with `dumpsys gfxinfo dev.phonedriver.testbed framestats` on the release screen (150 ms `SystemClock.sleep` in the "Load total" click on the new build). Animations on, emulator-5554, 20 taps of each build in alternating blocks, guest load 14 to 19: tap to last completed frame, median 1,391 ms (sd 174) old and 1,443 ms (sd 291) new; longest UI delay 355 and 285; no figure separated the builds at any number of runs. Animations off, emulator-5558, 16 taps of each, guest load 5 to 11: longest `HandleInputStart − IntendedVsync` of an unflagged frame 6 to 26 ms (median 16) old, 147 to 155 ms (median 150) new.
+
+First gate on the tree with D662 and the strict rule (every new run behind every old one), 15 sittings of `diff-builds release3.steps --old … --new …` (3 runs of each, emulator-5570): no difference in 5 of 5 old-old and 5 of 5 new-new, the planted delay in 4 of 5 old-new. The miss read 3, 147 and 149 ms on the new build against 61, 10 and 4 on the old: no frame came due during one hold-up. That is 1 of the 60 readings of the planted build taken that day. The rule that sets one such reading aside (D662) came from this.
+
+**Gate on the final rule** (v0.2.0 at 8bb3a631 merged; testbed sha256 f973cbc71749e1df new, 1f61f063df58d962 old, checked on the guest before and after each sitting), 15 valid sittings:
+
+| Builds | Sittings | Result | Step 3 `stall_ms`, per run |
+|---|---|---|---|
+| old, new | 5 | planted delay told 5 of 5, with the label, pixels and contrast line (5 differences each) | medians 32→150, 6→170, 25→159, 8→159, 25→168 ms |
+| old, old | 5 | no difference 5 of 5 | 4 to 52 ms (the old build in old-new sittings read up to 91) |
+| new, new | 5 | no difference 5 of 5 | 148 to 184 ms |
+
+Guest load 0.1 to 12 at the start and 8 to 17 at the end of each sitting (the runs themselves load it), host CPU at 100 % for part of it; emulators 5570, 5554 and 5558. A sitting took 51 to 113 s. The animation scales read after each sitting equal the ones before.
+
+Not counted, and why: four sittings on emulator-5570 straight after I restarted it had a system dialog in front, so the flow stopped before the tap and said so (`a dialog is in front… nothing was touched`); one on emulator-5554 lost the device 30 s into a `launch` (`device android:emulator-5554 disconnected`, no adb crash in adb.log, cause not found; the animations were put back); one on emulator-5558 had a SystemUI "not responding" dialog, cleared as the runbook says and run again; one I stopped by pid to restart the emulator. No sitting of identical builds, counted or not, told a slowdown.
+
+On emulator-5570 `android.hardware.bluetooth-service.default` held 90 % of a CPU. I restarted that guest at about 16:52 UTC under my lock (first try did not boot in 320 s, the second took 192 s).
+
+**Whole runs on the final tree** (7aed677b: v0.2.0 at 418f25c1 merged). Mac mini `-p phonedriver -p phonedriver-core -p phonedriver-android -p phonedriver-video -p phonedriver-ios` after `cargo clean -p` of the five crates: 2,802 passed, 0 failed, 148 ignored; clippy `--workspace --all-targets -D warnings` clean; `cargo fmt --all --check` clean. win-pc without `-p phonedriver-ios`: 2,430 passed, 0 failed, 100 ignored; clippy clean. `breaks.py B1-replies-are-not-masked` on win-pc made three `secret_property` tests fail, and `daemon/mod.rs` had the same sha256 (d12e3a097d37c3ec) before and after, on a CRLF-capable machine.
+
+**iOS Simulator gate again** (`diff-builds` changed this round), same tree, `testbed.py diff-builds`: old-old no difference (54 s), new-new no difference (44 s), old-new 5 differences (45 s) with `step 3 tap "Load total": last drew 43 → 215 ms after the action (median of 3)`.
