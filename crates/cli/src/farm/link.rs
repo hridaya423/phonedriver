@@ -506,23 +506,25 @@ impl Link {
 }
 
 fn ended(dest: &str, stderr: &Mutex<Vec<String>>, noise: &[String], name: &str) -> String {
-    let said = stderr.lock().unwrap_or_else(|e| e.into_inner()).join(" | ");
-    if said.contains("unexpected argument '--stdio'")
-        || said.contains("unrecognized option '--stdio'")
+    let all = stderr.lock().unwrap_or_else(|e| e.into_inner()).join("\n");
+    if all.contains("unexpected argument '--stdio'")
+        || all.contains("unrecognized option '--stdio'")
     {
         return format!(
             "phonedriver on {name} is too old for the farm (it does not know `daemon --stdio`): update it to {VERSION}, the version this machine runs, then run `phonedriver up` again"
         );
     }
-    if said.is_empty() && noise.is_empty() {
+    let lines: Vec<&str> = all
+        .lines()
+        .chain(noise.iter().map(String::as_str))
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect();
+    if lines.is_empty() {
         return format!("ssh to {dest} ended with no message; run `ssh {dest}` to see why");
     }
-    let said = if said.is_empty() {
-        noise.join(" | ")
-    } else {
-        said
-    };
-    format!("ssh to {dest} ended: {said}")
+    let last = &lines[lines.len().saturating_sub(2)..];
+    format!("ssh to {dest} ended: {}", last.join(" | "))
 }
 
 /// The ssh process for `host`: no terminal, no password prompt, a dead link noticed in about ten seconds. Its options
@@ -567,7 +569,7 @@ pub fn ssh(host: &Host) -> Connect {
                 let mut lines = BufReader::new(err).lines();
                 while let Ok(Some(line)) = lines.next_line().await {
                     let mut kept = kept.lock().unwrap_or_else(|e| e.into_inner());
-                    if kept.len() == 4 {
+                    if kept.len() == 12 {
                         kept.remove(0);
                     }
                     kept.push(line);

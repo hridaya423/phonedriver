@@ -72,6 +72,7 @@ pub struct Rig {
     pub fake: Arc<FakeDevice>,
     pub socket: PathBuf,
     pub _home: tempfile::TempDir,
+    pub _local: Option<tempfile::TempDir>,
 }
 
 pub async fn rig() -> Rig {
@@ -93,10 +94,73 @@ pub async fn rig_showing(tree: RawTree) -> Rig {
     let socket = test_socket(home.path(), "daemon.sock");
     let listener = socket::listen(&socket).await.unwrap();
     tokio::spawn(daemon.serve_on(listener));
+    if std::env::var_os("PHONEDRIVER_TEST_THROUGH_FARM").is_none() {
+        return Rig {
+            fake,
+            socket,
+            _home: home,
+            _local: None,
+        };
+    }
+    through_the_farm(fake, socket, home).await
+}
+
+/// The same rig with the daemon on another machine: the clients talk to a daemon with no device, which reaches this one
+/// over the farm's link, so every guard test runs through `phonedriver up`'s path when `PHONEDRIVER_TEST_THROUGH_FARM` is set.
+async fn through_the_farm(
+    fake: Arc<FakeDevice>,
+    host: PathBuf,
+    host_home: tempfile::TempDir,
+) -> Rig {
+    use phonedriver::farm::bridge;
+    use phonedriver::farm::link::Transport;
+    let local_home = tempfile::tempdir().unwrap();
+    let local = Daemon::new(
+        Arc::new(NoDevices),
+        Config {
+            home: local_home.path().to_path_buf(),
+        },
+    );
+    let tmp = host_home.path().join("tmp");
+    let connect: phonedriver::farm::link::Connect = Arc::new(move || {
+        let (host, tmp) = (host.clone(), tmp.clone());
+        Box::pin(async move {
+            let (agent, far) = tokio::io::duplex(1 << 20);
+            let (agent_read, agent_write) = tokio::io::split(agent);
+            let (far_read, far_write) = tokio::io::split(far);
+            tokio::spawn(bridge::serve(far_read, far_write, host, tmp));
+            Ok(Transport {
+                read: Box::new(agent_read),
+                write: Box::new(agent_write),
+                stderr: Default::default(),
+                keep: Box::new(()),
+            })
+        })
+    });
+    local.farm_add("farmbox", "farmbox", connect).await.unwrap();
+    let socket = test_socket(local_home.path(), "daemon.sock");
+    let listener = socket::listen(&socket).await.unwrap();
+    tokio::spawn(local.serve_on(listener));
     Rig {
         fake,
         socket,
-        _home: home,
+        _home: host_home,
+        _local: Some(local_home),
+    }
+}
+
+struct NoDevices;
+
+#[async_trait::async_trait]
+impl phonedriver::daemon::DeviceSource for NoDevices {
+    async fn list(
+        &self,
+    ) -> Result<Vec<phonedriver::daemon::Listed>, phonedriver_core::error::Error> {
+        Ok(vec![])
+    }
+
+    async fn connect(&self, id: &str) -> Result<Arc<dyn Device>, phonedriver_core::error::Error> {
+        Err(phonedriver_core::error::Error::DeviceGone { id: id.into() })
     }
 }
 
@@ -125,6 +189,13 @@ impl Rig {
     pub fn mcp(&self) -> Mcp {
         Mcp::new(Some(self.socket.clone()), "mcp-guard".into())
             .pinned(Some(self.fake.info().id.clone()))
+    }
+
+    pub fn named(&self, id: &str) -> String {
+        match self._local {
+            Some(_) => format!("farmbox/{id}"),
+            None => id.to_string(),
+        }
     }
 
     pub fn gestures(&self) -> usize {

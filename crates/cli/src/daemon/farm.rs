@@ -400,6 +400,7 @@ const DEVICE_METHODS: &[&str] = &[
     "takeover",
     "person",
     "approval_answer",
+    "approval_ask",
 ];
 
 fn takes_a_device(method: &str) -> bool {
