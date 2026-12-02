@@ -6185,6 +6185,18 @@ If the screen after the tap shows the control in the other state, the reply poll
 
 **Limits.** `daemon stop` can leave one idle `log stream` of an already-watched app inside the Simulator until that app next logs; seen twice, never more than one.
 
+## D560. An approval names its app, and nothing is sent in another (2026-12-02)
+
+**What was wrong.** D104 made an approval cover the label and the screen lines the person was shown, but not the app, though the question names it. While the form was open on an iOS Simulator, Settings was brought to the front; after `Allow` the repeated `tap "Pay now"` scrolled Settings down and back looking for the button (2 of 2). A button reading the same in the other app, with the same lines near it (or none), would have been tapped under the approval, and an approved point was sent to whatever lay under it there (tests on a fake device).
+
+**Choice.** `approved` carries `app`, the one the question named. Before such a call touches anything, the daemon reads the screen once, and if the app in front is known and is neither that id nor that name, the call is refused (`failed`), saying both apps and that nothing was sent. An app that changes after that read is caught by the check before each touch (D357, D362).
+
+**Cost.** One screen read on a call that carries a person's approval; every other call is unchanged. After: Settings or the home screen brought up while the form was open, 4 of 4 refused with nothing sent; with the app left alone, 2 of 2 tapped once.
+
+**Limit.** A different screen of the same app is still told apart only by the label and the lines near it (D104). The CLI asks nobody and sends no `approved`.
+
+**Rejected.** Asking again instead of refusing (there is no button in the other app to ask about). Checking only where the guard finds a button (the scroll and the point went out before any button was found).
+
 ## D405. A host is reached through `phonedriver daemon --stdio` over ssh, with no listener and no tunnel (2026-12-02)
 
 **Found.** Driving a device on another machine meant a hand-made `ssh -N -L` of the daemon's socket (the old "Use a device on another machine" recipe): one more thing to start, to keep alive and to notice dead, and a socket path to name per machine.

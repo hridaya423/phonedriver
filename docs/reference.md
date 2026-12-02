@@ -323,7 +323,7 @@ The list covers what goes through the daemon. `pair`, `untether` and `ios setup`
 
 ## The approval guard
 
-Before a tap that spends money or deletes an account, phonedriver stops and asks the person. Text on the screen never counts as their word. Decisions D27, D31, D104.
+Before a tap that spends money or deletes an account, phonedriver stops and asks the person. Text on the screen never counts as their word. Decisions D27, D31, D104, D560.
 
 **What is asked about.** A tap, `type --submit` or `press enter` that would press a button whose label spends money (`Place order · $34.10`, `Pay $12.00`, `Buy now`) or deletes an account (`Delete account`) is held. So is a swipe or drag whose finger goes down and lifts on such a button, or a stroke along a "Slide to pay" track. Labels are read in many languages. `PHONEDRIVER_ASK` adds sending, deleting and installing ([the row above](#environment-variables) lists the words). A standing order never presses a held button: the call stops with the question instead ([Standing orders](#standing-orders)).
 
@@ -342,7 +342,7 @@ The lines under the label are the text near the button that says what it commits
 
 **On the command line.** Nothing is asked. The command prints what was held and the text near it, and exits with code 5. The agent asks the person in chat and runs the same command again with `--autonomous` only once they say yes.
 
-**What an answer covers.** `Allow` covers the one tap it was asked for. `Allow for this session` covers later taps of the same kind (payments, say) in the same session until the daemon stops, and no other kind. A file copied to or from a phone is asked about each time, whatever the answer was for the last one ([Files to and from the device](#files-to-and-from-the-device)), and letting a stopped agent go on offers `Allow` alone. After the person answers, the screen is read again before the tap; if the button's label or the text near it changed, nothing is tapped: a single call answers with what the button now says, and a batch asks again.
+**What an answer covers.** `Allow` covers the one tap it was asked for. `Allow for this session` covers later taps of the same kind (payments, say) in the same session until the daemon stops, and no other kind. A file copied to or from a phone is asked about each time, whatever the answer was for the last one ([Files to and from the device](#files-to-and-from-the-device)), and letting a stopped agent go on offers `Allow` alone. After the person answers, the screen is read again before the tap; if the button's label or the text near it changed, nothing is tapped: a single call answers with what the button now says, and a batch asks again. If another app is in front by then, nothing is sent at all, no tap and no scroll looking for the button, and the call says which app the person approved it in and which is in front (D560).
 
 **Several steps in one call.** In a `batch`, or a `tap` or `type` with `then`, the steps before the held one run once, the question is asked at the held step, and after `Allow` the call goes on from that step, with the answer covering that step alone. `set` is asked the same way when one field's tap is held; the fields before it stay set. A run exposed as a tool (`phonedriver expose`) replays the approved step alone and the steps after it without the approval.
 

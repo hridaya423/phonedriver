@@ -811,14 +811,16 @@ pub enum Approval {
     Autonomous,
 }
 
-/// What the human was shown when they approved a held action: the label and the screen's details. An approval
-/// that carries it covers only that commitment; if the button or the details changed before the action ran, the human
-/// is asked again (decision D104).
+/// What the human was shown when they approved a held action: the label, the screen's details and the app. An
+/// approval that carries it covers only that commitment; if the button or the details changed before the action ran,
+/// the human is asked again (decision D104), and with another app in front nothing is sent (decision D560).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Approved {
     pub label: String,
     #[serde(default)]
     pub details: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -827,7 +829,7 @@ pub struct ActParams {
     #[serde(default)]
     pub approval: Option<Approval>,
     #[serde(default)]
-    pub approved: Option<Approved>,
+    pub approved: Option<Box<Approved>>,
     /// The opt-in categories of tap to ask the human about, besides payments and account deletion (decision D30).
     #[serde(default)]
     pub ask: Vec<Category>,
@@ -1040,7 +1042,7 @@ pub struct BatchParams {
     #[serde(default)]
     pub approval: Option<Approval>,
     #[serde(default)]
-    pub approved: Option<Approved>,
+    pub approved: Option<Box<Approved>>,
     #[serde(default)]
     pub ask: Vec<Category>,
     pub timeout_ms: Option<u64>,

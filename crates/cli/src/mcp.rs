@@ -1058,7 +1058,11 @@ impl Mcp {
         };
         let asked = commitment(&label, app.as_deref(), category, &details);
         let for_page = page_question(&label, app.as_deref(), category, &details);
-        let shown = Approved { label, details };
+        let shown = Approved {
+            label,
+            details,
+            app,
+        };
         let prompt = format!("Your agent wants to do this on your phone:\n{asked}\nAllow it?");
         let on_page;
         let reply = match channel {
@@ -1215,7 +1219,11 @@ impl Mcp {
             };
             let asked = commitment(&label, app.as_deref(), category, &details);
             let for_page = page_question(&label, app.as_deref(), category, &details);
-            let shown = Approved { label, details };
+            let shown = Approved {
+                label,
+                details,
+                app,
+            };
             let prompt = format!("Your agent wants to do this on your phone:\n{asked}\nAllow it?");
             let on_page;
             let reply = match &channel {
