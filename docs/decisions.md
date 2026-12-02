@@ -7184,3 +7184,13 @@ Under load (4 busy loops on the guest, `nproc` 4, guest load 9 to 12 at the end 
 **Proof.** `--test all replay::what_why_and_bug_write_holds_no_name_a_person_gave_the_device` (held and released: page, steps files, `bug --md`, README) and `doctor::tests::no_name_a_person_gave_a_device_is_printed_since_the_output_is_pasted_into_issues`, both red then green. LIVEPROOF631
 
 **Limits.** A name of 3 characters or fewer is replaced only where it is a whole value, and a name the app itself shows in a screenshot stays.
+
+## D632. A link that starts an app and crashes it names that app (2026-12-02)
+
+**Why.** D630 read the crash of the app that was in front. A link from the home screen or from another app that cold-starts its app and crashes it left only the home screen.
+
+**Choice.** An `open` whose front app did not crash is read for the app it started: the app the call named or the device says took the link (Android answers it), or on a Simulator, when the reply shows the home screen with no alert, the one installed app of the person's whose `Info.plist` claims the link's scheme. A crash report names it; with none, a Simulator app whose process is gone is said so, and `why` waits for the report (D393, D504).
+
+**Proof.** `--test all aimed_ios::an_address_that_starts_an_app_and_crashes_it_names_that_app` (from the home screen and from another app; running, unclaimed and twice-claimed schemes blame nothing), red then green. LIVEPROOF632
+
+**Limits.** A scheme two installed apps claim, or a system app's, blames nothing on a Simulator. `http` links go to Safari. A crash later than the reply is not caught.

@@ -500,7 +500,7 @@ The API 37 emulator lists 182 settings on 196 screens; 105 can be written. A wri
 
 ### Logs and crashes
 
-On Android, `phonedriver logs` prints the last 40 log lines of the app in front (`logs <app>` for another, `--grep "error|warn"`, `--head 0` for all, `--since 300` to read five minutes back) and, first, its last crash. An action during which the app in front crashed carries the crash in its own reply, an `open` of an address included (D630; `launch` has its own words, below):
+On Android, `phonedriver logs` prints the last 40 log lines of the app in front (`logs <app>` for another, `--grep "error|warn"`, `--head 0` for all, `--since 300` to read five minutes back) and, first, its last crash. An action during which the app in front crashed carries the crash in its own reply, an `open` of an address included, also one that started an app which was not in front (D630, D632; `launch` has its own words, below):
 
 ```
 ok tapped @e6 "Busy" · new screen
