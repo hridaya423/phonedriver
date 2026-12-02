@@ -392,6 +392,11 @@ pub struct Observation {
     pub layout: Option<Vec<LayoutLine>>,
 }
 
+/// The kind of a [`LayoutLine`] that is no finding: part of the check could not be made, and the line says why.
+pub const LAYOUT_UNCHECKED: &str = "unchecked";
+/// The line of an unchecked screen whose windows were not the same after the picture as before it.
+pub const LAYOUT_WINDOW_CHANGED: &str = "a window opened or closed during the check";
+
 /// One problem a layout check found: its kind, its line and, where certain, what fixes it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LayoutLine {

@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 
 use crate::client::{Client, Failure};
 use crate::commands::{Globals, Replay, pin_for_a_run, put_back_after_a_run};
+use crate::wire::{LAYOUT_UNCHECKED, LAYOUT_WINDOW_CHANGED};
 use phonedriver_core::render::plural;
 
 /// The settings a matrix varies, each with the values to give it.
@@ -45,6 +46,8 @@ pub struct Seen {
     pub clipped: Vec<Clipped>,
     /// The layout findings, each a kind and its line without refs, which differ from run to run.
     pub drawn: Vec<(&'static str, String)>,
+    /// Why the layout check of this screen could not be made, whole or in part.
+    pub unchecked: Option<String>,
 }
 
 /// Reads the screen after each step of a replay, for the checks of `--text`.
@@ -62,14 +65,30 @@ impl Probe {
         with: &(dyn Fn(Value) -> Value + Sync),
         step: usize,
     ) {
-        let Ok(snap) = client
-            .call(
-                "snapshot",
-                with(json!({"elements": true, "no_settle": true, "layout": self.layout})),
-            )
-            .await
-        else {
-            return;
+        let read = |no_settle: bool| {
+            with(json!({"elements": true, "no_settle": no_settle, "layout": self.layout}))
+        };
+        let mut snap = client.call("snapshot", read(true)).await;
+        // A permission dialog opened between the tree and the picture (the testbed's `map` screen, API 37 emulator):
+        // one more look, after the screen has settled.
+        if snap.as_ref().is_ok_and(|s| moved(&s["layout"])) {
+            snap = client.call("snapshot", read(false)).await;
+        }
+        let snap = match snap {
+            Ok(snap) => snap,
+            Err(f) => {
+                if self.layout {
+                    let why = f.message().lines().next().unwrap_or_default().to_string();
+                    self.saw(Seen {
+                        step,
+                        texts: Vec::new(),
+                        clipped: Vec::new(),
+                        drawn: Vec::new(),
+                        unchecked: Some(why),
+                    });
+                }
+                return;
+            }
         };
         let mut leaves: Vec<(String, Rect)> = Vec::new();
         let mut texts: Vec<String> = Vec::new();
@@ -107,15 +126,20 @@ impl Probe {
         {
             self.keep(step, bytes);
         }
+        self.saw(Seen {
+            step,
+            texts,
+            clipped,
+            drawn,
+            unchecked: unchecked(&snap["layout"]),
+        });
+    }
+
+    fn saw(&self, seen: Seen) {
         self.seen
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .push(Seen {
-                step,
-                texts,
-                clipped,
-                drawn,
-            });
+            .push(seen);
     }
 
     async fn picture(
@@ -169,6 +193,18 @@ impl Probe {
 }
 
 const DRAWN: [&str; 5] = ["overlap", "cut", "offscreen", "contrast", "frozen"];
+
+fn unchecked(layout: &Value) -> Option<String> {
+    let said = layout
+        .as_array()?
+        .iter()
+        .find(|f| f["kind"] == LAYOUT_UNCHECKED)?;
+    said["line"].as_str().map(str::to_string)
+}
+
+fn moved(layout: &Value) -> bool {
+    unchecked(layout).is_some_and(|why| why == LAYOUT_WINDOW_CHANGED)
+}
 
 fn drawn(layout: &Value) -> Vec<(&'static str, String)> {
     let unref = |line: &str| {
@@ -535,6 +571,15 @@ fn findings(args: &Args, results: &[(Option<String>, Outcome)]) -> Vec<Finding> 
             for (kind, line) in &s.drawn {
                 add(kind, s.step, line.clone(), line.clone(), &o.cell.id);
             }
+            if let Some(why) = &s.unchecked {
+                add(
+                    LAYOUT_UNCHECKED,
+                    s.step,
+                    why.clone(),
+                    why.clone(),
+                    &o.cell.id,
+                );
+            }
             for c in &s.clipped {
                 add(
                     "clipped",
@@ -635,6 +680,19 @@ fn report(
     if args.layout {
         let drawn = found.iter().filter(|f| DRAWN.contains(&f.kind)).count();
         head.push_str(&format!(" · {}", plural(drawn as u64, "layout finding")));
+        let mut steps: Vec<usize> = found
+            .iter()
+            .filter(|f| f.kind == LAYOUT_UNCHECKED)
+            .map(|f| f.step)
+            .collect();
+        steps.sort_unstable();
+        steps.dedup();
+        if !steps.is_empty() {
+            head.push_str(&format!(
+                ", {} not checked",
+                plural(steps.len() as u64, "step")
+            ));
+        }
     }
     if json_out {
         return json!({
@@ -664,9 +722,14 @@ fn report(
         ));
     }
     for f in &found {
+        let kind = if f.kind == LAYOUT_UNCHECKED {
+            "layout not checked"
+        } else {
+            f.kind
+        };
         lines.push(format!(
             "{} at step {}: {} · {}",
-            f.kind,
+            kind,
             f.step,
             f.what,
             some(&f.cells)

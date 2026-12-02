@@ -178,27 +178,34 @@ fn cover(tree: &RawTree, w: &RawWindow) -> Cover {
     }
 }
 
+/// The windows of other apps that lie over the front application window, as `over_front` judges them.
+pub fn others_over(tree: &RawTree, screen: Size) -> Vec<i32> {
+    let Some(front) = front_window(tree, screen) else {
+        return Vec::new();
+    };
+    above(tree, screen, front.id).map(|w| w.id).collect()
+}
+
 fn over(
     tree: &RawTree,
     screen: Size,
     aimed: i32,
     holds: impl Fn(&RawWindow) -> bool,
 ) -> Option<&RawWindow> {
-    let aimed = tree.windows.iter().find(|w| w.id == aimed)?;
-    let package = aimed.package.as_deref();
+    above(tree, screen, aimed).find(|w| holds(w))
+}
+
+fn above(tree: &RawTree, screen: Size, aimed: i32) -> impl Iterator<Item = &RawWindow> {
+    let aimed = tree.windows.iter().find(|w| w.id == aimed);
     let alerts = alert::find(tree, screen);
-    tree.windows
-        .iter()
-        .filter(|w| {
-            w.layer > aimed.layer
-                && w.kind != "input_method"
-                && w.kind != "accessibility_overlay"
-                && w.package.as_deref() != package
-                && !alerts.iter().any(|(id, _)| *id == w.id)
-                && !scope::is_bar(w, screen)
-                && !empty_side_strip(tree, w, screen)
-        })
-        .find(|w| holds(w))
+    tree.windows.iter().filter(move |w| {
+        aimed.is_some_and(|a| w.layer > a.layer && w.package != a.package)
+            && w.kind != "input_method"
+            && w.kind != "accessibility_overlay"
+            && !alerts.iter().any(|(id, _)| *id == w.id)
+            && !scope::is_bar(w, screen)
+            && !empty_side_strip(tree, w, screen)
+    })
 }
 
 /// A system window down one side of the screen with nothing in it to read or act on. MagicOS lists its two

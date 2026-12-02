@@ -4,11 +4,12 @@
 
 use crate::contrast::{self, AA, AA_LARGE, Pixels};
 use crate::element::{Actions, Element, ElementState, Ref, Role};
-use crate::geometry::Rect;
+use crate::geometry::{Rect, Size};
 use crate::l10n;
 use crate::ocr::TextBox;
 use crate::raw::{NodeFlags, RawTree};
 use crate::render::Rendered;
+use crate::taken;
 
 /// What a layout check keeps of a screen, for the next one to tell a frozen frame by.
 pub struct Before {
@@ -76,10 +77,26 @@ pub fn check(look: &Look) -> Vec<Finding> {
         .iter()
         .map(|e| raw_of(look.raw, e, screen))
         .collect();
+    let others = taken::others_over(
+        look.raw,
+        Size {
+            w: screen.w,
+            h: screen.h,
+        },
+    );
+    let skipped: Vec<bool> = r
+        .elements
+        .iter()
+        .enumerate()
+        .map(|(i, e)| {
+            keyboard(look, raws[i], e)
+                || raws[i].is_some_and(|n| others.contains(&look.raw.nodes[n].window))
+        })
+        .collect();
     let mut found: Vec<(usize, Finding)> = Vec::new();
-    overlaps(look, &raws, &mut found);
+    overlaps(look, &raws, &skipped, &mut found);
     for (i, e) in r.elements.iter().enumerate() {
-        if keyboard(look, raws[i], e) {
+        if skipped[i] {
             continue;
         }
         if let Some(f) = past_edge(look, raws[i], e, screen).or_else(|| cut(look, e, screen)) {
@@ -234,10 +251,15 @@ fn nested(a: Rect, b: Rect) -> bool {
     grown(a).contains(b) || grown(b).contains(a)
 }
 
-fn overlaps(look: &Look, raws: &[Option<usize>], found: &mut Vec<(usize, Finding)>) {
+fn overlaps(
+    look: &Look,
+    raws: &[Option<usize>],
+    skipped: &[bool],
+    found: &mut Vec<(usize, Finding)>,
+) {
     let r = look.rendered;
     let placed: Vec<(usize, usize)> = (0..r.elements.len())
-        .filter(|&i| placed(&r.elements[i]) && !keyboard(look, raws[i], &r.elements[i]))
+        .filter(|&i| placed(&r.elements[i]) && !skipped[i])
         .filter_map(|i| Some((i, raws[i]?)))
         .collect();
     for (n, &(i, a)) in placed.iter().enumerate() {
@@ -306,16 +328,17 @@ fn past_edge(look: &Look, raw: Option<usize>, e: &Element, screen: Rect) -> Opti
     if !placed(e) || look.rendered.header.partial {
         return None;
     }
-    let whole = look.raw.nodes[i].bounds;
-    let (left, right) = (
-        screen.x - whole.x,
-        whole.x + whole.w - (screen.x + screen.w),
-    );
-    let (past, side) = if right > left {
-        (right, "right")
-    } else {
-        (left, "left")
-    };
+    let node = &look.raw.nodes[i];
+    let (past, side) = clipped_at(node.bounds, node.own_width, screen).unwrap_or_else(|| {
+        let whole = node.bounds;
+        let left = screen.x - whole.x;
+        let right = whole.x + whole.w - (screen.x + screen.w);
+        if right > left {
+            (right, "the right edge")
+        } else {
+            (left, "the left edge")
+        }
+    });
     if past <= PAST_EDGE_PT
         || e.bounds.w <= PAST_EDGE_PT
         || scroller(look.raw, i, Actions::SCROLL_LEFT | Actions::SCROLL_RIGHT).is_some()
@@ -326,9 +349,24 @@ fn past_edge(look: &Look, raw: Option<usize>, e: &Element, screen: Rect) -> Opti
         look,
         Kind::OffScreen,
         e,
-        format!("{past:.0}pt of it is past the {side} edge of the screen"),
+        format!("{past:.0}pt of it is past {side} of the screen"),
         None,
     ))
+}
+
+/// How much of a view Android cut off at the screen's sides: its frame ends at one and the view is wider than the
+/// frame. A frame clipped by something inside the screen says nothing about the screen.
+fn clipped_at(shown: Rect, own: Option<f32>, screen: Rect) -> Option<(f32, &'static str)> {
+    let hidden = own? - shown.w;
+    let at_left = shown.x <= screen.x + 0.5;
+    let at_right = shown.x + shown.w >= screen.x + screen.w - 0.5;
+    let side = match (at_left, at_right) {
+        (true, true) => "the sides",
+        (true, false) => "the left edge",
+        (false, true) => "the right edge",
+        (false, false) => return None,
+    };
+    Some((hidden, side))
 }
 
 fn centred_in(b: Rect, r: Rect) -> bool {
@@ -419,31 +457,50 @@ fn faint(look: &Look, e: &Element) -> Option<Finding> {
         return None;
     }
     let label = l10n::plain(e.label.as_deref()?);
-    let best = boxes
+    let measured: Vec<(contrast::Contrast, Option<contrast::Type>)> = boxes
         .iter()
         .filter(|b| centred_in(b.bounds, e.bounds))
         .filter(|b| {
             let read = l10n::plain(&b.text);
             read.chars().count() >= 3 && label.contains(&read)
         })
-        .filter_map(|b| contrast::measure(pixels, b.bounds))
+        .filter_map(|b| {
+            Some((
+                contrast::measure(pixels, b.bounds)?,
+                contrast::type_of(pixels, b.bounds, &b.text),
+            ))
+        })
+        .collect();
+    let best = measured
+        .iter()
+        .map(|(c, _)| *c)
         .max_by(|a, b| a.ratio.total_cmp(&b.ratio))?;
+    let mut types: Vec<contrast::Type> = measured.iter().filter_map(|(_, t)| *t).collect();
+    types.sort_by(|a, b| a.points.total_cmp(&b.points));
+    let large = types.get(types.len() / 2).is_some_and(|t| t.large());
     let (ground, ratio) = (best.background, best.ratio);
-    if contrast::passes_aa(ratio, true) {
+    if contrast::passes_aa(ratio, large) {
         return None;
     }
     let hex = |c: [u8; 3]| format!("#{:02X}{:02X}{:02X}", c[0], c[1], c[2]);
-    let (grey, way) = contrast::readable_grey(ground);
+    let (need, kind) = if large {
+        (AA_LARGE, "large")
+    } else {
+        (AA, "normal")
+    };
+    let (grey, way) = contrast::readable_grey(ground, need);
+    // Rounded down, so a text just under the line never reads as on it.
+    let shown = (ratio * 10.0).floor() / 10.0;
     Some(finding(
         look,
         Kind::Contrast,
         e,
         format!(
-            "contrast {ratio:.1}:1 on {}, under WCAG AA's {AA_LARGE:.0}:1",
+            "contrast {shown:.1}:1 on {}, under WCAG AA's {need}:1 for {kind} text",
             hex(ground)
         ),
         Some(format!(
-            "fix: {} or {way} on {} reaches {AA}:1",
+            "fix: {} or {way} on {} reaches {need}:1",
             hex([grey; 3]),
             hex(ground)
         )),
@@ -498,7 +555,7 @@ fn frozen(look: &Look, e: &Element) -> Option<Finding> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::geometry::{Scale, Size};
+    use crate::geometry::Scale;
     use crate::prune::prune;
     use crate::refs::RefTable;
     use crate::render::{DeviceLine, Header, Orientation};
@@ -513,7 +570,11 @@ mod tests {
             r#"{{"windows":[{{"id":1,"type":"application","bounds":[0,0,400,800]}}],"nodes":[{root},{}]}}"#,
             nodes.join(",")
         );
-        let tree = RawTree::from_android_json(&json, Scale { density: 1.0 }).unwrap();
+        made(&json)
+    }
+
+    fn made(json: &str) -> (Rendered, RawTree) {
+        let tree = RawTree::from_android_json(json, Scale { density: 1.0 }).unwrap();
         let pruned = prune(&tree);
         let refs = RefTable::default().assign(&tree, &pruned);
         let header = Header {
@@ -773,8 +834,58 @@ mod tests {
         );
     }
 
+    /// Android clips a frame to the screen; the view's own width, which the agent adds, says what is past it.
     #[test]
-    fn text_under_three_to_one_is_found_with_a_fix_and_readable_disabled_and_photo_backed_text_is_not()
+    fn a_frame_android_clipped_at_the_edge_is_found_from_the_views_own_width_with_no_picture() {
+        let wide = |text: &str, b: [i32; 4], own: i32| {
+            button(text, b).replace(r#""f":"#, &format!(r#""ow":{own},"f":"#))
+        };
+        let s = screen(&[
+            wide("Apply discount code", [290, 100, 400, 148], 220),
+            wide("Back to the cart", [0, 200, 60, 248], 150),
+            wide("Clipped by its own box", [16, 300, 100, 348], 300),
+            wide("Wider than the screen", [0, 400, 400, 448], 480),
+        ]);
+        assert_eq!(
+            lines(&look(&s, None, None, None)),
+            [
+                "@e1 button \"Apply discount code\": 110pt of it is past the right edge of the screen",
+                "@e2 button \"Back to the cart\": 90pt of it is past the left edge of the screen",
+                "@e4 button \"Wider than the screen\": 80pt of it is past the sides of the screen",
+            ]
+        );
+    }
+
+    /// A heads-up notification reports its chevron's touch area into the button under it (API 37 emulator, "12
+    /// timers expired" over Contacts); it is not the app that is being checked.
+    #[test]
+    fn nothing_in_another_apps_window_over_the_front_app_is_a_finding() {
+        let two = |window: u32, top: u32| {
+            format!(
+                r#"{{"p":-1,"w":{window},"cls":"android.widget.FrameLayout","b":[0,{top},400,{}],"f":"vVe"}},
+                {{"p":{{root}},"w":{window},"cls":"android.widget.Button","text":"Expand {window}","b":[300,{},380,{}],"f":"vVe","a":["tap"]}},
+                {{"p":{{root}},"w":{window},"cls":"android.widget.Button","text":"Stop all {window}","b":[16,{},384,{}],"f":"vVe","a":["tap"]}}"#,
+                top + 200,
+                top + 20,
+                top + 90,
+                top + 80,
+                top + 140
+            )
+        };
+        let json = format!(
+            r#"{{"windows":[{{"id":9,"type":"system","package":"com.android.systemui","layer":2,"bounds":[0,0,400,200]}},
+                {{"id":1,"type":"application","package":"com.example","bounds":[0,0,400,800]}}],"nodes":[{},{}]}}"#,
+            two(9, 0).replace("{root}", "0"),
+            two(1, 400).replace("{root}", "3")
+        );
+        assert_eq!(
+            lines(&look(&made(&json), None, None, None)),
+            ["@e3 button \"Expand 1\": overlaps @e4 button \"Stop all 1\" by 80x10pt"]
+        );
+    }
+
+    #[test]
+    fn text_under_wcag_aa_for_its_size_is_found_with_a_fix_and_readable_disabled_and_photo_backed_text_is_not()
      {
         let s = screen(&[
             label("Offer ends tonight", [16, 100, 200, 124]),
@@ -788,40 +899,48 @@ mod tests {
                 r#""tap""#,
             ),
             label("Over a picture", [16, 400, 200, 424]),
+            label("Summer sale today", [16, 500, 300, 536]),
+            label("Last order tonight", [16, 600, 300, 636]),
         ]);
         let boxes = [
-            read("Offer ends tonight", 16.0, 102.0, 160.0, 20.0),
-            read("Prices include tax", 16.0, 202.0, 160.0, 20.0),
-            read("Disabled", 60.0, 314.0, 80.0, 20.0),
-            read("Over a picture", 16.0, 402.0, 160.0, 20.0),
+            read("Offer ends tonight", 16.0, 102.0, 160.0, 14.0),
+            read("Prices include tax", 16.0, 202.0, 160.0, 14.0),
+            read("Disabled", 60.0, 314.0, 80.0, 14.0),
+            read("Over a picture", 16.0, 402.0, 160.0, 14.0),
+            read("Summer sale today", 16.0, 502.0, 200.0, 24.0),
+            read("Last order tonight", 16.0, 602.0, 200.0, 24.0),
         ];
         let mut p = white();
-        letters(&mut p, [16, 102, 160, 20], [0xbb, 0xbb, 0xbb]);
-        letters(&mut p, [16, 202, 160, 20], [0x44, 0x44, 0x44]);
-        letters(&mut p, [60, 314, 80, 20], [0xbb, 0xbb, 0xbb]);
+        letters(&mut p, [16, 102, 160, 11], [0x8a, 0x8a, 0x8a]);
+        letters(&mut p, [16, 202, 160, 11], [0x44, 0x44, 0x44]);
+        letters(&mut p, [60, 314, 80, 11], [0xbb, 0xbb, 0xbb]);
         for stripe in 0..8 {
             let shade = 30 * stripe as u8;
             paint(
                 &mut p,
-                [16 + 20 * stripe, 402, 20, 20],
+                [16 + 20 * stripe, 402, 20, 11],
                 [shade, shade, shade],
             );
         }
+        // Large text: 3:1 is enough for the first and not reached by the second.
+        letters(&mut p, [16, 502, 200, 24], [0x8a, 0x8a, 0x8a]);
+        letters(&mut p, [16, 602, 200, 24], [0xbb, 0xbb, 0xbb]);
         assert_eq!(
             lines(&look(&s, Some(&boxes), Some(&p), None)),
             [
-                "@e1 text \"Offer ends tonight\": contrast 1.9:1 on #FFFFFF, under WCAG AA's 3:1\nfix: #767676 or darker on #FFFFFF reaches 4.5:1"
+                "@e1 text \"Offer ends tonight\": contrast 3.4:1 on #FFFFFF, under WCAG AA's 4.5:1 for normal text\nfix: #767676 or darker on #FFFFFF reaches 4.5:1",
+                "@e6 text \"Last order tonight\": contrast 1.9:1 on #FFFFFF, under WCAG AA's 3:1 for large text\nfix: #949494 or darker on #FFFFFF reaches 3:1",
             ]
         );
         let mut dark = white();
         paint(&mut dark, [0, 0, 400, 800], [0x12, 0x12, 0x12]);
-        letters(&mut dark, [16, 102, 160, 20], [0x44, 0x44, 0x44]);
-        letters(&mut dark, [16, 202, 160, 20], [0xee, 0xee, 0xee]);
+        letters(&mut dark, [16, 102, 160, 11], [0x44, 0x44, 0x44]);
+        letters(&mut dark, [16, 202, 160, 11], [0xee, 0xee, 0xee]);
         let boxes = &boxes[..2];
         assert_eq!(
             lines(&look(&s, Some(boxes), Some(&dark), None)),
             [
-                "@e1 text \"Offer ends tonight\": contrast 1.9:1 on #121212, under WCAG AA's 3:1\nfix: #7D7D7D or lighter on #121212 reaches 4.5:1"
+                "@e1 text \"Offer ends tonight\": contrast 1.9:1 on #121212, under WCAG AA's 4.5:1 for normal text\nfix: #7D7D7D or lighter on #121212 reaches 4.5:1"
             ]
         );
     }

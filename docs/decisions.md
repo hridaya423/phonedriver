@@ -7036,6 +7036,8 @@ Under load (4 busy loops on the guest, `nproc` 4, guest load 9 to 12 at the end 
 
 ## D587. A text's contrast is measured from pixels in one place, and a layout check reports only under 3:1 (2026-12-02)
 
+The 3:1 rule is replaced by D592.
+
 **Choice.** `phonedriver_core::contrast`: given a screenshot's pixels and a box (a text's frame, or the box a text reader found), `measure` answers the background, the one colour that fills at least 40% of the box, and the ratio the strongest ink reaches against it (the 0.5% of the box's pixels with the most contrast, at least 12), so margins and the soft edges of letters do not lower it. A box with no one background (a photo, a gradient) or nothing drawn measures nothing. `passes_aa` is WCAG AA's 4.5:1, or 3:1 for large text, and `readable_grey` the grey nearest the background that reaches 4.5:1. It knows no device, so two pictures can be compared with it.
 
 **In `snapshot --layout`**, WCAG AA asks 4.5:1 of small text and 3:1 of large, and a text's size and weight cannot be read for certain from a screen, so only text under 3:1, which fails at every size, is a finding, measured in the boxes the text reader found inside the element. Disabled controls (WCAG exempts them) and password fields are not read. The fix names the readable grey.
@@ -7270,6 +7272,36 @@ Under load (4 busy loops on the guest, `nproc` 4, guest load 9 to 12 at the end 
 **Choice.** A session keeps the texts and pixels of its last layout check. An element at a frame where the last check read other words, over pixels that did not change (every channel within 8), where the reader still finds the old words and not the new, is frozen. All three are required, so a label no screen shows (an image's description) is never a finding, and one whose words were at that frame before is not read. Texts are matched by place, not ref: iOS gives a text whose words changed a new ref (the testbed's planted total on the Simulator).
 
 **Limits.** It needs two layout checks in one session; `matrix --layout` makes one after each step. A frozen drawing with no text in it is not found.
+
+## D592. A text's contrast is judged by its size, read from its pixels (2026-12-02)
+
+**Replaces** D587's rule that only text under 3:1 is a finding: that left every normal text between 3:1 and 4.5:1 unreported, which WCAG AA fails.
+
+**Choice.** `contrast::type_of` reads a line of text's size from how far its ink stands above the baseline in the text reader's box, divided by the share of the type's size its tallest letter rises (Roboto and SF share it; their descenders differ, so the rows below the lowest one with 45% of the fullest row's ink are left out when the text has descenders), and its weight from the median width of its strokes against that size. Text of 17.45 point and over, or 13.45 and over with strokes of 0.13 of the size and over, is large and needs 3:1; other text needs 4.5:1. A finding names the ratio it asked for and the kind (`under WCAG AA's 4.5:1 for normal text`), and its `fix:` grey reaches that ratio. Rows crossed by one run over 60% of the box (an underline) are left out. A size that cannot be read counts as normal.
+
+**Evidence.** On the testbed's `faint` screen of an API 37 emulator (1080x2424 at 420 dpi) 13, 14, 15 bold, 17, 20 and 24sp read 13.3, 14.1, 14.9, 17.2, 20.2 and 24.0. Measuring the whole ink span instead read the 17sp line as 17.8, large, and missed it. Roboto and SF rendered at 2 to 3 pixels a point: median stem against size 0.09 at weight 400, 0.11 to 0.12 at 500, 0.13 at 600, 0.14 to 0.15 at 700.
+
+**Limits.** A size within about half a point of 18, or of 14 for bold, can be read on either side (SF 18pt at 2 pixels a point reads 17.3). A word of descender letters alone reads too large. Weight 600 is read as bold about as often as not. Text in a script other than Latin, Greek, Cyrillic and CJK is measured with Latin proportions.
+
+## D593. A control Android cut off at the screen's side is found from the view's own width (2026-12-02)
+
+**Observed** on an API 37 emulator: `getBoundsInScreen` is clipped to the screen (a button 578px wide at x 791 of 1080 reads as ending at 1080), so the tree alone could not say it ran off, and at 200% font Windows OCR read the visible part as `Apply dk` and no finding was made. `getBoundsInParent` keeps the view's own width (578).
+
+**Choice.** The agent sends that width as `ow` when it is wider than `b`. Where a frame ends at a side of the screen and the view is wider than the frame, with no sideways list around it, the part past the side is the difference. A frame clipped by something inside the screen says nothing. Text cut inside its own frame still needs the picture. iOS frames are not clipped.
+
+**Limits.** A view drawn scaled down against a side of the screen would read as past it. Compose and web content give no wider width and are found as before.
+
+## D594. A layout check that could not look says so (2026-12-02)
+
+**Observed.** `matrix --layout` dropped a step whose windows changed during the check, and one where no picture could be read, with nothing in the report; and a check that found nothing across such a change said `nothing drawn wrong found`.
+
+**Choice.** The windows are read again after every check, with findings or without. A `layout` entry of kind `unchecked` gives the reason. `matrix` looks once more, after settling, when the windows changed (a permission dialog on the testbed's `map` screen opened that way), and a step still not checked is a line, `layout not checked at step N: ...`, counted in the first line.
+
+## D589. A layout check leaves other apps' windows over the front app alone (2026-12-02)
+
+**Observed** on an API 37 emulator: a heads-up notification of System UI over Contacts and Settings gave two overlaps, its body and its chevron, whose touch areas reach 10pt into the `Stop all timers` button below while nothing is drawn over it.
+
+**Choice.** Elements of a window that `taken::over_front` would name (another package, above the front application window, not the keyboard, an alert or a bar) are not checked. The reply's hint already says that window is there. When the shade or a dialog is itself in front, it is checked.
 
 ## D590. Recipes are steps files with `#` lines, built into the binary (2026-12-02)
 

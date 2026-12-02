@@ -40,6 +40,33 @@ struct DrawnScreen: View {
     }
 }
 
+/// Greys on white on both sides of WCAG AA, which asks 4.5:1 of normal text and 3:1 of large.
+struct FaintScreen: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            // 3.4:1: too faint under 18pt, enough from 18pt, or from 14pt when bold.
+            grey("Terms apply to every order", 0x8A, 17)
+            grey("Free returns for a month", 0x8A, 13)
+            grey("Summer sale ends today", 0x8A, 20)
+            grey("Members only deal", 0x8A, 15, .bold)
+            // 1.9:1 is too faint at any size; 4.5:1 is enough at any size.
+            grey("Last order tonight", 0xBB, 24)
+            grey("Ships within two days", 0x76, 14)
+            Spacer()
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.white)
+        .environment(\.colorScheme, .light)
+    }
+
+    private func grey(_ text: String, _ level: Int, _ size: CGFloat, _ weight: Font.Weight = .regular) -> some View {
+        let shade = Double(level) / 255
+        return Text(text).font(.system(size: size, weight: weight))
+            .foregroundColor(Color(.sRGB, red: shade, green: shade, blue: shade))
+    }
+}
+
 /// Draws one text and answers accessibility with another once told to, so the two can be made to disagree.
 private struct Total: UIViewRepresentable {
     let label: String

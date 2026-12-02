@@ -7,11 +7,19 @@ use phonedriver_core::layout::{self, Before, Look};
 use phonedriver_core::ocr::TextBox;
 
 use super::*;
-use crate::wire::LayoutLine;
+use crate::wire::{LAYOUT_UNCHECKED, LAYOUT_WINDOW_CHANGED, LayoutLine};
 
 const LINES: usize = 20;
 
 type Seen = (Result<Pixels, String>, Result<Vec<TextBox>, String>);
+
+fn unchecked(why: String) -> LayoutLine {
+    LayoutLine {
+        kind: LAYOUT_UNCHECKED.into(),
+        line: why,
+        fix: None,
+    }
+}
 
 fn look_at(image: &Image, screen: Size) -> Seen {
     if image.format != ImageFormat::Png {
@@ -61,10 +69,13 @@ impl Actor {
         });
         // The tree was read before the picture. A permission dialog opened between them and its scrim dimmed the tab
         // bar the tree still listed (the testbed's `map` screen, API 37 emulator).
-        if !found.is_empty() && self.device()?.tree().await?.windows != tree.windows {
+        if self.device()?.tree().await?.windows != tree.windows {
             s.layout = None;
             let said = "\nlayout: a window opened or closed while the screen was checked, so nothing is reported: call again";
-            return Ok((said.to_string(), Vec::new()));
+            return Ok((
+                said.to_string(),
+                vec![unchecked(LAYOUT_WINDOW_CHANGED.into())],
+            ));
         }
         let mut said = if found.is_empty() {
             "\nlayout: nothing drawn wrong found".to_string()
@@ -82,7 +93,8 @@ impl Actor {
         if found.len() > LINES {
             said.push_str(&format!("\nand {} more", found.len() - LINES));
         }
-        if let Some(why) = boxes.as_ref().err().or(pixels.as_ref().err()) {
+        let unread = boxes.as_ref().err().or(pixels.as_ref().err()).cloned();
+        if let Some(why) = &unread {
             said.push_str(&format!(
                 "\ncut text, contrast and frozen frames were not checked: {why}"
             ));
@@ -98,6 +110,10 @@ impl Actor {
                 line: f.line,
                 fix: f.fix,
             })
+            .chain(
+                unread
+                    .map(|why| unchecked(format!("cut text, contrast and frozen frames ({why})"))),
+            )
             .collect();
         Ok((said, lines))
     }
