@@ -24,6 +24,7 @@ use crate::wire::VERSION;
 pub const HOST_DOWN: i32 = -32040;
 const FLEET_WAIT: Duration = Duration::from_secs(8);
 const NOTES_KEPT: usize = 200;
+const CLIENT_POLL: Duration = Duration::from_millis(50);
 
 type Events = mpsc::UnboundedReceiver<(String, Incoming)>;
 
@@ -221,6 +222,12 @@ async fn await_reply(
                 }
             }
         }
+    }
+}
+
+async fn client_left() {
+    while !progress::client_gone() {
+        tokio::time::sleep(CLIENT_POLL).await;
     }
 }
 
@@ -614,20 +621,28 @@ impl Daemon {
         }
         let sink = progress::sink();
         let Legs { rx, notes, .. } = legs;
-        let answer = await_reply(host, rx, id, |v| {
-            if v["method"] == "progress" {
-                if let (Some(sink), Some(message)) = (&sink, v["params"]["message"].as_str()) {
-                    let _ = sink.send(message.to_string());
+        let mut left = false;
+        let answer = tokio::select! {
+            answer = await_reply(host, rx, id, |v| {
+                if v["method"] == "progress" {
+                    if let (Some(sink), Some(message)) = (&sink, v["params"]["message"].as_str()) {
+                        let _ = sink.send(message.to_string());
+                    }
+                } else {
+                    if notes.len() == NOTES_KEPT {
+                        notes.pop_front();
+                    }
+                    notes.push_back(qualified_note(host, v));
                 }
-            } else {
-                if notes.len() == NOTES_KEPT {
-                    notes.pop_front();
-                }
-                notes.push_back(qualified_note(host, v));
+            }) => answer,
+            () = client_left() => {
+                left = true;
+                Err(RpcError::from(Error::Refused {
+                    detail: "the client went away".into(),
+                }))
             }
-        })
-        .await;
-        if answer.as_ref().is_err_and(|e| e.code == HOST_DOWN) {
+        };
+        if left || answer.as_ref().is_err_and(|e| e.code == HOST_DOWN) {
             legs.chans.remove(host);
         }
         let carried = match answer {

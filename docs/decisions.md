@@ -6164,3 +6164,13 @@ The secrets property of an exposed run (`an_exposed_runs_secret…`, 32 runs) al
 **Choice.** No change. A snapshot and a find cost the same through a bare ssh socket forward as through the farm, so the time is ssh and the network. The screenshot is the one call that costs more through the farm than through the bare forward (about 20 ms more): it brings the picture's file across before it replies (D410). Forcing a terminal (`-tt`) was not measured: a terminal rewrites line ends and echoes, so the link's lines would not survive it.
 
 **Limits.** One Mac and one Wi-Fi network; the gap from 7 ms of round trip to the 23 to 25 ms a snapshot costs even through a bare forward was not taken apart further.
+
+## D414. A client that hangs up ends the call on the host too (2026-12-02)
+
+**Found.** After D523 a call stops between its drags when its client goes away, but for a call relayed to a host (D405) only the local daemon learned of it: the host's daemon kept the call, so Ctrl-C of a farm `scroll --until` went on scrolling on the host for up to the limit of its drags.
+
+**Choice.** While a relayed call waits for its reply the daemon watches the same hang-up flag D523 sets (every 50 ms), and when the client has gone it closes the call's channel to the host. The host's bridge drops its connection to the host daemon, which sees the client go away as it would a local one and applies D523 itself: a scroll stops after the drag in progress, a `wait` ends, a tap, `set` or replay that has begun runs to its end. The reply that call would have had is not wanted and is not read. No new frame: closing the channel is the cancel note, and the next call from another connection opens a fresh channel.
+
+**Evidence.** `farm::a_scroll_stops_on_the_host_between_drags_when_its_client_goes_away` failed first (2 drags when the client left, 5 after 1.5 s, 9 after 3.5 s) and passed: the host's count stops growing and stays under 15.
+
+**Limits.** The hang-up reaches the host up to 50 ms late, and it ends the connection to the host's daemon, so anything bound to that connection there (a video stream, a takeover) ends with it, as it does when a local client goes away.
