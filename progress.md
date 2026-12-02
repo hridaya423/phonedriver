@@ -8273,3 +8273,5 @@ Counts (`tap <ref> --expect perf --json`, `drain dev.phonedriver.testbed --idle 
 D677 on the phone: order, keys and backspace pass; the `--no-settle` gain does not show (628 → 650 ms p50). `input` fell 461 → 286 ms and the read before the next tap rose 176 → 300 ms. Table under D677.
 
 Not run: `ghost` and `diff-builds` on a physical iPhone; `perf` over Wi-Fi.
+
+Whole runs: win-pc 2904 passed, 0 failed, 104 ignored; Mac mini 2949 passed, 0 failed, 153 ignored. Both then failed clippy on one needless `drop` in `meters.rs`; removed, clippy `-D warnings` clean on both, the iOS crate's tests again 330 and 337, `cargo fmt --all --check` clean.

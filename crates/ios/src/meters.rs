@@ -291,7 +291,6 @@ async fn ask(mut tunnel: Tunnel, bundle: &str) -> Result<Option<Used>> {
     if pids.is_empty() {
         return Ok(None);
     }
-    drop(about);
     let mut monitor = instruments
         .make_channel(MONITOR)
         .await
