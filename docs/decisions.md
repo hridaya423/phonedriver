@@ -6205,7 +6205,7 @@ If the screen after the tap shows the control in the other state, the reply poll
 
 ## D560. An approval names its app, and nothing is sent in another (2026-12-02)
 
-**What was wrong.** D104 made an approval cover the label and the screen lines the person was shown, but not the app, though the question names it. While the form was open on an iOS Simulator, Settings was brought to the front; after `Allow` the repeated `tap "Pay now"` scrolled Settings down and back looking for the button (2 of 2). A button reading the same in the other app, with the same lines near it (or none), would have been tapped under the approval, and an approved point was sent to whatever lay under it there (tests on a fake device).
+**What was wrong.** D104 made an approval cover the label and the screen lines the person was shown, but not the app, though the question names it. While the form was open on an iOS Simulator, Settings was brought to the front; after `Allow` the repeated `tap "Pay now"` scrolled Settings down and back looking for the button (2 of 2). On a fake device a button reading the same in the other app, with the same lines near it, was tapped under the approval. An approved point was not sent there: D362's check already refused it, and the test keeps it so.
 
 **Choice.** `approved` carries `app`, the one the question named. Before such a call touches anything, the daemon reads the screen once, and if the app in front is known and is neither that id nor that name, the call is refused (`failed`), saying both apps and that nothing was sent. An app that changes after that read is caught by the check before each touch (D357, D362).
 
