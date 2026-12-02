@@ -30,6 +30,14 @@ struct Rig {
 }
 
 impl Rig {
+    /// Another person's daemon on the same Simulator: its own home, so its own runner.
+    fn second() -> Rig {
+        let mut rig = Rig::new();
+        rig.home.as_mut_os_string().push("-b");
+        std::fs::create_dir_all(&rig.home).unwrap();
+        rig
+    }
+
     fn new() -> Rig {
         let udid = udid();
         INSTALL.call_once(|| testbed::install(&udid));
@@ -374,28 +382,75 @@ async fn rows_keep_their_role_and_ref_after_a_daemon_was_killed_while_its_runner
         "the daemon that died while its runner read left nothing to put right"
     );
 
-    let rows = |els: &[Value]| -> Vec<(String, String, String)> {
-        els.iter()
-            .filter(|e| e["label"].as_str().is_some_and(|l| l.starts_with("Row ")))
-            .map(|e| (ref_of(e), e["role"].to_string(), e["label"].to_string()))
-            .collect()
-    };
     let before = rig.elements();
-    let listed = rows(&before);
-    assert!(listed.len() > 5, "{before:#?}");
-    assert!(
-        listed.iter().all(|(_, role, _)| role != "\"text\"")
-            && before.iter().any(|e| e["role"] == "list"),
-        "the rows are not listed as a list's: {listed:?}"
-    );
+    let listed = rows_of_a_list(&before);
     assert_eq!(automation(&rig.udid), "0");
     // Row 1 is high enough that the runner is asked about a banner first (decision D156).
     rig.ok(&["tap", &ref_of(find_labelled(&before, "Row 1"))]);
     testbed::wait_for(&rig.udid, "row 1", |e| e["ev"] == "row" && e["n"] == 1);
-    assert_eq!(rows(&rig.elements()), listed);
+    assert_eq!(rows_of_a_list(&rig.elements()), listed);
     rig.ok(&["daemon", "stop"]);
+    end_runners(&rig.udid);
+}
+
+#[test]
+#[ignore = "needs PHONEDRIVER_TEST_DEVICE=sim:<udid>"]
+fn another_daemon_s_runner_does_not_change_how_this_one_lists_rows() {
+    let (rig, other) = (Rig::new(), Rig::second());
+    rig.tab("list");
+    rig.cli(&["daemon", "stop"]);
+    other.cli(&["daemon", "stop"]);
+    let listed = rows_of_a_list(&rig.elements());
+    other.read_through_runner();
+    assert_eq!(automation(&rig.udid), "1", "XCTest attached");
+    assert_eq!(rows_of_a_list(&rig.elements()), listed);
+    rig.ok(&["daemon", "stop"]);
+    other.ok(&["daemon", "stop"]);
+    end_runners(&rig.udid);
+}
+
+/// XCTest's own tree lists Settings' General page twice while `AutomationEnabled` is false (decision D570).
+#[test]
+#[ignore = "needs PHONEDRIVER_TEST_DEVICE=sim:<udid>"]
+fn another_daemon_s_reads_do_not_double_the_rows_this_one_s_runner_lists() {
+    let (rig, other) = (Rig::new(), Rig::second());
+    rig.tab("list");
+    rig.cli(&["daemon", "stop"]);
+    other.cli(&["daemon", "stop"]);
+    rig.read_through_runner();
+    other.ok(&["snapshot"]);
+    let _ = std::process::Command::new("xcrun")
+        .args(["simctl", "terminate", &rig.udid, "com.apple.Preferences"])
+        .output();
+    rig.ok(&["launch", "Settings"]);
+    rig.ok(&["tap", "General"]);
+    let general = rig.elements();
+    let about = general.iter().filter(|e| e["label"] == "About").count();
+    assert_eq!(about, 1, "{general:#?}");
+    rig.ok(&["daemon", "stop"]);
+    other.ok(&["daemon", "stop"]);
+    end_runners(&rig.udid);
+}
+
+/// The testbed's rows as `(ref, role, label)`, which are a list's.
+fn rows_of_a_list(elements: &[Value]) -> Vec<(String, String, String)> {
+    let rows: Vec<_> = elements
+        .iter()
+        .filter(|e| e["label"].as_str().is_some_and(|l| l.starts_with("Row ")))
+        .map(|e| (ref_of(e), e["role"].to_string(), e["label"].to_string()))
+        .collect();
+    assert!(rows.len() > 5, "{elements:#?}");
+    assert!(
+        rows.iter().all(|(_, role, _)| role != "\"text\"")
+            && elements.iter().any(|e| e["role"] == "list"),
+        "the rows are not listed as a list's: {rows:?}"
+    );
+    rows
+}
+
+fn end_runners(udid: &str) {
     let _ = std::process::Command::new("pkill")
-        .args(["-f", &format!("test-without-building.*id={}", rig.udid)])
+        .args(["-f", &format!("test-without-building.*id={udid}")])
         .status();
 }
 

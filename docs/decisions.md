@@ -6921,7 +6921,7 @@ See D477.
 
 **Rejected.** Writing it false once and leaving it (the doubled rows). Not starting the runner for the banner check: the translator's tree does not hold SpringBoard's banner (D156), and typing starts the runner anyway. Remembering a list the translator stopped giving: that would print a tree the device did not report.
 
-**Limits.** iOS 26.5 Simulator only; an iPhone or iPad is read through the runner and its preferences are not written. A runner left running by a daemon that died left the value true; D573 writes it at connect.
+**Limits.** iOS 26.5 Simulator only; an iPhone or iPad is read through the runner and its preferences are not written. A runner left running by a daemon that died left the value true; since D574 every read sets what it needs.
 
 
 ## D571. A diff says when a list's row count changed (2026-12-02)
@@ -6956,7 +6956,21 @@ See D477.
 
 **Rejected.** Writing it before every simio read: each write is a `simctl spawn`, 0.22 s on every read. Writing it when a daemon stops: a killed daemon runs no stop, which is the case at hand.
 
-**Limits.** iOS 26.5 Simulator only. Something else that attaches XCTest while a daemon holds the Simulator (a person's own UI tests, or a second daemon with another `PHONEDRIVER_HOME`) still sets the value true until this daemon next starts a runner or connects again.
+**Limits.** iOS 26.5 Simulator only. Something else that attaches XCTest while a daemon holds the Simulator (a person's own UI tests, or a second daemon with another `PHONEDRIVER_HOME`) still sets the value true until this daemon next starts a runner or connects again. D574 replaces this write and D570's with a check before every read.
+
+## D574. Every read of a Simulator's tree first sets `AutomationEnabled` as it needs it (2026-12-02)
+
+**Observed** (iPhone 17 Simulator, iOS 26.5, two daemons with two `PHONEDRIVER_HOME`s). The first read the testbed's list with simio; the second started its runner, and XCTest wrote the value true: the first daemon's next read listed 14 rows as `text` under new refs, and so did the one 5 s later. The other way round, a daemon reading Settings' General page through its runner listed `About` twice after the other had connected and written false (D573).
+
+**Choice.** Before a read by simio the value is made false, before one by the runner true. The daemon reads the Simulator's `com.apple.Accessibility.plist` on this Mac (in the default device set or its own fork set) and runs `simctl spawn … defaults write` only when the value there is not the one needed, or the file cannot be read. This replaces the writes at connect, after a runner's start and at a hand-over, so who changed the value no longer matters.
+
+**Cost.** One file read before each tree read of a Simulator. The 0.22 s write is paid only after something changed the value. Two daemons that take turns on one Simulator, one on each side, pay it at each turn.
+
+**Evidence.** The file showed each of 6 `defaults write`s by the time `simctl` returned (217 to 239 ms), and showed XCTest's own write as a runner attached. `e2e_ios::another_daemon_s_runner_does_not_change_how_this_one_lists_rows` and `another_daemon_s_reads_do_not_double_the_rows_this_one_s_runner_lists` both failed before (rows as `text`; `About` 2 times) and passed after, with the killed-daemon test (D573) and the rest of `e2e_ios`, 12 of 12. Unit: `device::tests::automation_is_read_from_the_preferences_file_and_is_unknown_without_one`.
+
+**Rejected.** `defaults read` or a write before every read: a `simctl spawn` on each. Watching the file: a read is the only moment the value matters. Refusing a second daemon on a Simulator: someone's own UI tests set the value too.
+
+**Limits.** iOS 26.5 Simulator only. A change that lands between the check and the end of that read is seen by the next read. Only the preference is put right: two XCTest runners on one Simulator can end each other, which this does not address. A person's own UI test run was not tried; the second daemon's runner attaches XCTest the same way.
 
 ## D561. A newer video connection takes its lane too (2026-12-02)
 
