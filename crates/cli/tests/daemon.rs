@@ -7258,7 +7258,10 @@ async fn a_tap_on_an_iphone_waits_for_a_keyboard_that_has_only_just_been_listed_
     };
     let ios = elapsed("ios:fake").await;
     let other = elapsed("android:fake").await;
-    assert!(ios >= other + Duration::from_millis(400), "{ios:?} {other:?}");
+    assert!(
+        ios >= other + Duration::from_millis(400),
+        "{ios:?} {other:?}"
+    );
 }
 
 #[tokio::test(start_paused = true)]
