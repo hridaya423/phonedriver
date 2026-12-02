@@ -2984,7 +2984,7 @@ async fn execute_verb(
                 (std::env::home_dir().unwrap_or_default(), "~"),
             ]
             .map(|(f, words)| (f.display().to_string(), words));
-            let id = d["device"].clone();
+            let (id, named) = (d["device"].clone(), d["named"].clone());
             let d = crate::why::shared(&d, &folders);
             let shot = match client
                 .call("screenshot", with(json!({"marks": false, "inline": true})))
@@ -3016,7 +3016,7 @@ async fn execute_verb(
                 .map(|r| show_requests(&r, true));
             let steps_text: String = steps.iter().map(|s| format!("{s}\n")).collect();
             let seen = crate::why::shared(
-                &json!({"device": id, "screen": screen, "requests": requests}),
+                &json!({"device": id, "named": named, "screen": screen, "requests": requests}),
                 &folders,
             );
             let extra = crate::bug::Extras {

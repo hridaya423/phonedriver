@@ -401,6 +401,7 @@ pub fn spawn(
         keyboard_since: None,
         aimed_on: None,
         warm: None,
+        opened: None,
         started_cold: false,
         awake: None,
         zones: None,
@@ -637,6 +638,8 @@ struct Actor {
     /// `Some` while a call with standing orders runs; a `launch` or `open` then sets it to whether the app it brought
     /// to the front already had a process, so its first screen is the page it was left on (D176).
     warm: Option<bool>,
+    /// The app the last `open` named or the device says took its link.
+    opened: Option<AppId>,
     /// The last `launch` or `open` started its app with standing orders in force: its first-run pages may still be
     /// coming, so a `batch` keeps the page rule for its next target (D177).
     started_cold: bool,
@@ -708,6 +711,7 @@ mod checkpoint;
 pub mod demo;
 pub mod env;
 mod jumps;
+mod linked;
 mod look;
 mod observe;
 mod ops;
@@ -1123,6 +1127,7 @@ impl Actor {
             }
         });
         self.recent = Some((self.now(), Input::WindowChanged));
+        self.why.named(&*device);
         self.live = Some(Live {
             device,
             display,

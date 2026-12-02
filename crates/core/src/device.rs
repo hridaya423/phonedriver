@@ -514,6 +514,10 @@ pub trait Device: Send + Sync {
     fn web_page_lags(&self) -> bool {
         false
     }
+    /// What a report handed to someone else calls this device, when `info().model` is a name its owner gave it.
+    fn shared_model(&self) -> Option<String> {
+        None
+    }
     /// Moves the reads, for the rest of the session, to a route that tells what scrolls, when the route they take
     /// cannot tell and the screen may hold a list (decision D312). True when the next read goes by that route.
     async fn read_what_scrolls(&self) -> bool {
