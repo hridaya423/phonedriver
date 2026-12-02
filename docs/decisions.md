@@ -5713,13 +5713,15 @@ So the answer is a file and line, not a component name, for every element that h
 
 **Limits.** An emulator on another machine than the daemon has no marker here and is refused. A running emulator cannot be given the camera after the fact. The camera is the back one; the AVD's front camera is none.
 
-## D481. The frame is a white 1280 by 960 canvas; a picture is fitted and turned (2026-12-02)
+## D481. The frame is a white 1280 by 960 canvas; a picture is fitted upright inside its left 540 px (2026-12-02)
 
-**Choice.** A QR code is drawn at the P11b geometry (a box of 360 px at x=180, y=300, a quiet zone of four modules, at least 3 px a module, so a text that needs a finer code is refused with its size). Any other PNG (a file, or a screenshot) is turned a quarter to the left, fitted whole and centered on the white canvas, so that a portrait screenshot stands upright in a portrait viewfinder (the sensor orientation of the AVD is 90). A JPEG or anything not a PNG is refused with the `sips` line that converts it.
+**Found.** The testbed's scanner saves the third frame it reads (`files/scan-frame.png`), so what an app gets was read, not guessed. With a 16:9 stream (1280x720, the largest size the emulator lists up to 1280 wide) the app's frame is the canvas turned a quarter to the left and shows only the left 540 px of the canvas, whole from top to bottom (a QR code in a box at x=180 to 540 was whole, one at x=240 to 620 was cut and not read; a 4:3 stream shows the whole canvas). A first version turned a portrait screenshot a quarter to the left on the file, which gave an app a picture turned half a turn and cut: a QR screen's screenshot was read 0 of 5.
 
-**Evidence.** `camera::tests` (the code stays inside its box, grey and see-through PNGs are read, a corner of a portrait picture lands at the canvas's bottom left).
+**Choice.** A QR code is drawn at the P11b geometry (a box of 360 px at x=180, y=300, a quiet zone of four modules, at least 3 px a module, so a text that needs a finer code is refused with its size). Any other PNG (a file, or a screenshot) is fitted whole and upright, centered in the band x 0 to 540, on the white canvas; the app's frame is then the picture turned a quarter to the left, as a sensor's frames are and as an app expects when it turns them to show a portrait preview. A JPEG or anything not a PNG is refused with the `sips` line that converts it.
 
-**Limits.** The turn is from the AVD's sensor orientation; I did not look at a viewfinder to confirm which way up an ordinary picture stands (the stock camera app wanted its first-run location question answered, which changes its settings). A QR code reads either way up.
+**Evidence.** `camera::tests` (the code stays inside its box, grey and see-through PNGs are read, a portrait picture lands upright inside the band). Live, API 37 emulator, the testbed's own log: a screenshot of the testbed's QR screen fed with `camera show --from` and opened in the `scan` screen was read 10 of 10 with the exact text; `qr:` text 10 of 10.
+
+**Limits.** A picture wider than 540 px is made smaller to fit the band, so a wide picture (a receipt photographed flat) is small in a 4:3 stream. Which way up an ordinary picture stands in the stock camera's viewfinder was not looked at (that app asked its first-run location question, and answering changes its settings); the saved frame shows the turn an app's buffer has.
 
 ## D482. A scene shows one person's screen to another person's camera (2026-12-02)
 

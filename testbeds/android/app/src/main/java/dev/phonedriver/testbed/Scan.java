@@ -33,7 +33,7 @@ import java.util.Map;
 /**
  * The `scan` screen (`dev.phonedriver.testbed://tab/scan`): opens the camera when it appears, as a login scanner
  * does, reads QR codes from its frames and shows "Scanned: <text>". Logs {"ev":"camera_open"} and
- * {"ev":"qr_scanned","text":...}. Needs the camera permission.
+ * {"ev":"qr_scanned","text":...}, and keeps the third frame it reads as `files/scan-frame.png`. Needs the camera permission.
  */
 final class Scan {
     private static final int FRAME_WIDTH = 1280;
@@ -96,6 +96,9 @@ final class Scan {
                     if (done[0] || frames[0] % 3 != 0) {
                         return;
                     }
+                    if (frames[0] == 3) {
+                        dump(a, image);
+                    }
                     String text = decode(qr, hints, image);
                     if (text != null) {
                         done[0] = true;
@@ -152,6 +155,26 @@ final class Scan {
             Events.emit(Events.put(Events.event("camera_failed"), "why", e.toString()));
         }
         return root;
+    }
+
+    private static void dump(Activity a, Image image) {
+        Image.Plane plane = image.getPlanes()[0];
+        ByteBuffer buffer = plane.getBuffer();
+        int w = image.getWidth();
+        int h = image.getHeight();
+        int[] pixels = new int[w * h];
+        for (int row = 0; row < h; row++) {
+            for (int col = 0; col < w; col++) {
+                int y = buffer.get(row * plane.getRowStride() + col) & 0xff;
+                pixels[row * w + col] = 0xff000000 | (y << 16) | (y << 8) | y;
+            }
+        }
+        try (java.io.FileOutputStream out = new java.io.FileOutputStream(new java.io.File(a.getFilesDir(), "scan-frame.png"))) {
+            android.graphics.Bitmap.createBitmap(pixels, w, h, android.graphics.Bitmap.Config.ARGB_8888)
+                    .compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out);
+        } catch (java.io.IOException e) {
+            Events.emit(Events.put(Events.event("camera_failed"), "why", e.toString()));
+        }
     }
 
     private static String decode(QRCodeReader qr, Map<DecodeHintType, Object> hints, Image image) {

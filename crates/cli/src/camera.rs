@@ -1,8 +1,9 @@
 //! The picture an Android emulator's camera shows (decision D480). `phonedriver boot` starts an emulator with
 //! `-camera-back imagefile:<home>/camera/<serial>.png`; `camera show` rewrites that file, and the emulator reads it
 //! the next time an app opens the camera. The frame is the shape the P11b probe proved: a white 4:3 landscape canvas
-//! (the emulator's camera sensor is landscape, turned 90 degrees for a portrait phone) with a 360 px QR code in a
-//! box at x=180, y=300, which a scanner decodes whole from the portrait viewfinder.
+//! with a 360 px QR code in a box at x=180, y=300, which a scanner decodes whole from the portrait viewfinder. What
+//! an app's frame holds was read from a frame the testbed's scanner saved (decision D481): the file turned a quarter
+//! to the left and cut to the app's stream, a 16:9 one showing the left 540 px of the canvas.
 
 use std::path::{Path, PathBuf};
 
@@ -10,6 +11,7 @@ pub const WIDTH: u32 = 1280;
 pub const HEIGHT: u32 = 960;
 const QR_BOX: usize = 360;
 const QR_AT: (usize, usize) = (180, 300);
+const BAND: usize = 540;
 const QUIET: usize = 4;
 const MIN_MODULE: usize = 3;
 const MAX_PIXELS: u64 = 64_000_000;
@@ -83,9 +85,9 @@ pub fn qr_frame(text: &str) -> Result<Vec<u8>, String> {
     Ok(encode(&rgb))
 }
 
-/// The frame that shows `png`, whole and turned a quarter to the left, as large as the frame lets it be: the
-/// sensor is landscape and a portrait phone turns its pictures a quarter to the right, so a portrait screenshot
-/// stands upright in the viewfinder.
+/// The frame that shows `png`, whole and upright, as large as the visible part of the frame lets it be. An app that
+/// asks the camera for a 16:9 stream (1280x720) is shown a 540 px wide band at the left of the canvas, from top to
+/// bottom, so a picture is fitted inside that band; a 4:3 stream shows the whole canvas.
 pub fn image_frame(png: &[u8]) -> Result<Vec<u8>, String> {
     if png.len() < 8 || png[..8] != [0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a] {
         let what = if png.starts_with(&[0xff, 0xd8]) {
@@ -128,23 +130,22 @@ pub fn image_frame(png: &[u8]) -> Result<Vec<u8>, String> {
         let a = f32::from(alpha) / 255.0;
         rgb.map(|c| f32::from(c) * a + 255.0 * (1.0 - a))
     };
-    let (turned_w, turned_h) = (h, w);
-    let scale = (WIDTH as f32 / turned_w as f32).min(HEIGHT as f32 / turned_h as f32);
+    let scale = (BAND as f32 / w as f32).min(HEIGHT as f32 / h as f32);
     let (fit_w, fit_h) = (
-        ((turned_w as f32 * scale).round() as usize).clamp(1, WIDTH as usize),
-        ((turned_h as f32 * scale).round() as usize).clamp(1, HEIGHT as usize),
+        ((w as f32 * scale).round() as usize).clamp(1, BAND),
+        ((h as f32 * scale).round() as usize).clamp(1, HEIGHT as usize),
     );
-    let (left, top) = ((WIDTH as usize - fit_w) / 2, (HEIGHT as usize - fit_h) / 2);
+    let (left, top) = ((BAND - fit_w) / 2, (HEIGHT as usize - fit_h) / 2);
     let mut rgb = white();
     for dy in 0..fit_h {
-        let ty = (dy as f32 / scale) as usize..(((dy + 1) as f32 / scale).ceil() as usize).max(1);
+        let sy = (dy as f32 / scale) as usize..(((dy + 1) as f32 / scale).ceil() as usize).max(1);
         for dx in 0..fit_w {
-            let tx =
+            let sx =
                 (dx as f32 / scale) as usize..(((dx + 1) as f32 / scale).ceil() as usize).max(1);
             let (mut sum, mut n) = ([0.0f32; 3], 0.0f32);
-            for y in ty.start..ty.end.min(turned_h).max(ty.start + 1) {
-                for x in tx.start..tx.end.min(turned_w).max(tx.start + 1) {
-                    let at = pixel(w - 1 - y.min(turned_h - 1), x.min(turned_w - 1));
+            for y in sy.start..sy.end.min(h).max(sy.start + 1) {
+                for x in sx.start..sx.end.min(w).max(sx.start + 1) {
+                    let at = pixel(x.min(w - 1), y.min(h - 1));
                     sum.iter_mut().zip(at).for_each(|(s, c)| *s += c);
                     n += 1.0;
                 }
@@ -228,7 +229,7 @@ mod tests {
     }
 
     #[test]
-    fn a_portrait_picture_is_turned_a_quarter_to_the_left_and_fitted_inside_the_frame() {
+    fn a_portrait_picture_is_fitted_upright_inside_the_left_band_every_stream_shows() {
         let shot = source(100, 200, png::ColorType::Rgb, |x, y| {
             if x < 20 && y < 20 {
                 vec![255, 0, 0]
@@ -239,30 +240,35 @@ mod tests {
         let (w, h, rgb) = decode(&image_frame(&shot).unwrap());
         assert_eq!((w, h), (1280, 960));
         assert_eq!(
-            px(&rgb, 5, 790),
+            px(&rgb, 35, 5),
             [255, 0, 0],
-            "the top left of the picture is the frame's bottom left"
+            "the top left of the picture is at the top of the band"
+        );
+        assert_eq!(px(&rgb, 270, 480), [0, 0, 255]);
+        assert_eq!(
+            px(&rgb, 700, 480),
+            [255, 255, 255],
+            "nothing outside the band"
         );
         assert_eq!(px(&rgb, 5, 5), [255, 255, 255]);
-        assert_eq!(px(&rgb, 640, 480), [0, 0, 255]);
         let wide = source(400, 100, png::ColorType::Rgb, |_, _| vec![0, 0, 255]);
         let (_, _, rgb) = decode(&image_frame(&wide).unwrap());
+        assert_eq!(px(&rgb, 270, 480), [0, 0, 255]);
         assert_eq!(
-            px(&rgb, 2, 2),
+            px(&rgb, 270, 100),
             [255, 255, 255],
-            "a picture that does not fill the frame leaves white around it"
+            "a wide picture leaves white above and below"
         );
-        assert_eq!(px(&rgb, 640, 480), [0, 0, 255]);
     }
 
     #[test]
     fn grey_and_see_through_pictures_are_read_and_a_jpeg_or_text_is_refused_with_what_to_do() {
         let grey = source(8, 8, png::ColorType::Grayscale, |_, _| vec![0]);
         let (_, _, rgb) = decode(&image_frame(&grey).unwrap());
-        assert_eq!(px(&rgb, 640, 480), [0, 0, 0]);
+        assert_eq!(px(&rgb, 270, 480), [0, 0, 0]);
         let clear = source(8, 8, png::ColorType::Rgba, |_, _| vec![0, 0, 0, 0]);
         let (_, _, rgb) = decode(&image_frame(&clear).unwrap());
-        assert_eq!(px(&rgb, 640, 480), [255, 255, 255]);
+        assert_eq!(px(&rgb, 270, 480), [255, 255, 255]);
         let said = image_frame(&[0xff, 0xd8, 0xff, 0xe0, 0, 0, 0, 0, 0]).unwrap_err();
         assert!(said.contains("a JPEG") && said.contains("sips"), "{said}");
         assert!(image_frame(b"hello").unwrap_err().contains("not a PNG"));
