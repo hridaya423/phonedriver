@@ -408,7 +408,8 @@ impl Actor {
                 self.aimed_sent = self.aimed_sent.saturating_sub(1);
                 Err(self.refusal(phonedriver_core::device::AIM_CHANGED.into()))
             }
-            other => other,
+            Err(e) => Err(self.or_took(e).await),
+            ok => ok,
         }
     }
 

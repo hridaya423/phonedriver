@@ -7354,6 +7354,13 @@ Hosts below are named `winbox` (a Windows PC with Android emulators) and `minibo
 - CHANGELOG.md carried conflict markers under Unreleased from a hunt-ios merge (bc1939e9) and they were published; removed in f0244092, keeping both sides. publish.sh now refuses a tip with conflict markers.
 - guard3 D517 merged: the merged tree equals v4/guard2 8ee7192e, which ran whole on both machines (win 327, 1214, 149, 17, 355, 7, 26, 33; mini 333, 1237, 301, 6; clippy clean, packaging 20 of 20). Not met live: a harmless new window costing one retry (about 70 timed taps all landed without one); proven on the fake device only, as D517 says.
 
+## 2026-12-02: `guard3`, D362 on the Honor X8 (item 8)
+
+- Build: v0.2.0 56b9199d, macOS binary from the mini; testbed APK 78402ab8 (this tree) installed over the old one, same sha on the phone at the end. One daemon; no passcode, no setting, no call. The testbed was granted `POST_NOTIFICATIONS` for its notification and the grant was revoked afterwards (`granted=false`, same flags as before). Agent jar and owner file removed, daemon stopped, home screen.
+- Found: `another app (gesture) is over the screen` on every reply (two empty 15 pt MagicOS gesture windows); a switch to the Flutter testbed mid-search ended `connection error ... the system rejected an input event` 10 of 10.
+- Fixed, red first on the mini (`taken::` 1 failed of 13 with `Some(Cover { package: Some("gesture") })`; `aimed::a_drag_...` and `aimed::a_rejected_drag_...` failed with the connection error), then `taken::` 13 passed, `aimed::` 23 passed.
+- Phone, fixed build, 10 runs each: banner over the tapped tab refused 10; button not under it tapped 10; second testbed started mid-search refused naming it 10; testbed crashed mid-search refused naming the launcher 10. `tap "Text"` under the banner (first build) `no element matches` 10, nothing sent. Strip taps at x 8 and 352 pt logged b0 and b3. Not run: screen off mid-search (locks the phone).
+
 ## 2026-12-02: `hunt-ios` round 8, what merged since round 7, on the iOS Simulator (D533 to D535, D556 to D560)
 
 - **Setup**: `v0.2.0` a732e04c merged, later 56b9199d (D517). Simulator `pd-v3-demo` (iOS 26.5), the mini's build lock, a farm from this MacBook to the mini over ssh.
@@ -7380,3 +7387,4 @@ Hosts below are named `winbox` (a Windows PC with Android emulators) and `minibo
 - Not proven: that the next run of the action on GitHub passes; nothing was pushed.
 
 - ci D510 merged as 93f59b18: the agent's mini whole run on the merged tree (1248 passed) and win-pc `compare` 12 + `replay::` 56 passed, clippy clean. The three CI pairs through Tesseract: 2 text changes each before, 0 after; a real one-character change still stops the replay.
+- Whole runs on e3650730 (these fixes with v0.2.0 merged): win-pc 329, 1228, 149, 17, 357, 7, 26, 33 passed, 0 failed, clippy clean on the default toolchain and `+stable`; Mac mini (with `phonedriver-ios`) 335, 1251, 303, 6 passed, 0 failed, clippy clean; fmt clean; packaging node tests 20 of 20.
