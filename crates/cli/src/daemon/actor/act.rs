@@ -24,6 +24,9 @@ fn a_modal_is_in_front(screen: Option<&Rendered>) -> bool {
     })
 }
 
+const PROCESS_ENDED: &str =
+    "the app's process ended during this step; macOS had written no crash report yet";
+
 /// How long a launch looks for a Simulator app's crash report after the app is gone: 4 looks, 250 ms apart.
 pub(super) const SIMULATOR_CRASH_LOOKS: usize = 4;
 pub(super) const SIMULATOR_CRASH_LOOK_EVERY: Duration = Duration::from_millis(250);
@@ -310,6 +313,7 @@ impl Actor {
             self.on_screen(s, on).await?;
         }
         let kept = Kept::of(&p.action, s);
+        let watched = matches!(p.action, Action::Launch { .. }) && every_request(&p.expect);
         let before = s
             .last
             .as_ref()
@@ -354,7 +358,10 @@ impl Actor {
         if let Some(taping) = &mut self.recording {
             taping.step(began, &self.secrets.masked(&result.summary), result.at);
         }
-        if let Some(step) = kept.step(&result) {
+        if let Some(mut step) = kept.step(&result) {
+            if watched {
+                step["expect"] = json!(["net"]);
+            }
             s.journal.push_act(step, before);
         }
         result.woke = woke;
@@ -375,7 +382,7 @@ impl Actor {
             };
             let device = self.device()?;
             let simulator = device.info().id.starts_with("sim:");
-            let crash = device.logs(&asked).await.ok().and_then(|r| r.crash);
+            let mut crash = device.logs(&asked).await.ok().and_then(|r| r.crash);
             let gone = simulator
                 && !to_home
                 && app != SPRINGBOARD
@@ -383,10 +390,16 @@ impl Actor {
                     .as_ref()
                     .and_then(|last| last.header.app.as_ref())
                     .is_some_and(|now| now.id == SPRINGBOARD);
-            match crash {
-                Some(what) => result.crashed = Some(Crashed { app, what }),
-                None if gone => self.why.went_home(app, sent),
-                None => {}
+            if gone && crash.is_none() {
+                self.why.went_home(app.clone(), sent);
+                // Observed on the iOS 26.5 Simulator: 6 of 6 taps that crashed the app replied before macOS had
+                // written the report, and the app was already out of `launchctl list` (decision D393).
+                if device.running(&AppId(app.clone())).await.ok().flatten() == Some(false) {
+                    crash = Some(PROCESS_ENDED.into());
+                }
+            }
+            if let Some(what) = crash {
+                result.crashed = Some(Crashed { app, what });
             }
             self.lap("crash_log", t);
         }
@@ -834,6 +847,7 @@ impl Actor {
                 app,
                 grant,
                 restart,
+                jump,
             } => {
                 self.need(
                     Capabilities::LAUNCH,
@@ -849,6 +863,20 @@ impl Actor {
                 let t = Instant::now();
                 let found = self.app_named(&*device, &app).await?;
                 self.lap("apps", t);
+                let jump = match jump {
+                    Some(_) if every_request(&p.expect) && device.watches_launches() => {
+                        return Err(Error::Refused {
+                            detail: "`--expect net` watches a launch of the app itself: launch it without `--jump`".into(),
+                        });
+                    }
+                    Some(wanted) => {
+                        let t = Instant::now();
+                        let shortcut = jumps::find(&*device, &found, &wanted).await?;
+                        self.lap("shortcuts", t);
+                        Some(shortcut)
+                    }
+                    None => None,
+                };
                 if !grant.is_empty() {
                     if self.physical() && !self.installed_by_us(&*device, &found.id).await? {
                         return Err(Error::Unsupported {
@@ -870,8 +898,10 @@ impl Actor {
                 let front = device.foreground().await?;
                 self.lap("foreground", t);
                 let follows = launch_follows(&*device);
+                let in_front = !restart && front.as_ref() == Some(&found.id);
                 if follows
                     && !restart
+                    && jump.is_none()
                     && p.expect_change_ms.is_none()
                     && front.as_ref() == Some(&found.id)
                 {
@@ -883,7 +913,7 @@ impl Actor {
                         let running = device.running(&found.id).await? == Some(true);
                         let watched = running && device.watching(&found.id).await?;
                         (
-                            !watched,
+                            restart || !watched,
                             running && !watched && device.watch_needs_restart(),
                         )
                     } else {
@@ -908,11 +938,37 @@ impl Actor {
                 // Observed on Windows (debug build): with these four waits held inline, `act_now`'s future grew
                 // until a picker's nested call overflowed the test thread's stack
                 // (`pickers::the_reply_after_wheels_…`, STATUS_STACK_OVERFLOW), so each is boxed.
+                let screen = self.screen_size();
+                let mut shortcut_started = false;
                 let launched = async {
-                    if watch {
-                        device.launch_watched(&found.id).await
-                    } else {
-                        device.launch(&found.id, restart).await
+                    match &jump {
+                        Some(shortcut) => {
+                            // Observed on the API 37 emulator: Android drops a shortcut's start, with no error, while
+                            // the app that published it shows no activity ("Background activity launch blocked").
+                            if !in_front {
+                                device.launch(&found.id, false).await?;
+                                // `app_content` counts the app being left once `LEAVE_WAIT` has passed, and a cold
+                                // Calendar was not visible yet by then.
+                                let opening = Instant::now();
+                                while device.foreground().await?.as_ref() != Some(&found.id)
+                                    && opening.elapsed() < LAUNCH_DRAW_WAIT
+                                {
+                                    tokio::time::sleep(LATE_START_STEP).await;
+                                }
+                                Box::pin(app_content(
+                                    &*device,
+                                    screen,
+                                    leaving.as_ref(),
+                                    LAUNCH_DRAW_WAIT,
+                                ))
+                                .await?;
+                            }
+                            shortcut_started =
+                                device.foreground().await?.as_ref() == Some(&found.id);
+                            device.start_shortcut(&found.id, &shortcut.id).await
+                        }
+                        None if watch => device.launch_watched(&found.id).await,
+                        None => device.launch(&found.id, restart).await,
                     }
                 };
                 if let Err(e) = Box::pin(self.watching_if(follows, launched)).await {
@@ -921,7 +977,6 @@ impl Actor {
                 }
                 self.lap("launch", t);
                 let t = Instant::now();
-                let screen = self.screen_size();
                 let mut drawn = Box::pin(self.watching_if(
                     follows,
                     app_content(&*device, screen, leaving.as_ref(), LAUNCH_DRAW_WAIT),
@@ -931,11 +986,13 @@ impl Actor {
                 self.cold_until = Some(self.now() + COLD_APP_WINDOW);
                 s.set_last(None);
                 let verb = if restart { "restarted" } else { "launched" };
-                let mut summary = if grant.is_empty() {
-                    format!("{verb} {}", found.name)
-                } else {
-                    format!("{verb} {} (granted {})", found.name, grant.join(", "))
-                };
+                let mut summary = format!("{verb} {}", found.name);
+                if let Some(shortcut) = &jump {
+                    summary.push_str(&format!(" at {}", quote(&shortcut.name)));
+                }
+                if !grant.is_empty() {
+                    summary.push_str(&format!(" (granted {})", grant.join(", ")));
+                }
                 if watch {
                     summary.push_str(if restart_to_watch {
                         " to watch its requests"
@@ -954,9 +1011,23 @@ impl Actor {
                 };
                 let names_it = |tree: &RawTree| names_app(tree, screen, &found.name);
                 let mut front = device.foreground().await?;
+                if shortcut_started && elsewhere(&front) {
+                    drawn = Box::pin(self.watching_if(
+                        follows,
+                        app_content(&*device, screen, Some(&found.id), LAUNCH_DRAW_WAIT),
+                    ))
+                    .await?;
+                    front = device.foreground().await?;
+                }
+                let launch = Launched {
+                    app: &found,
+                    at: started_launch,
+                    shortcut_started,
+                };
                 let mut prompted = false;
                 let late = Instant::now();
-                while elsewhere(&front) && late.elapsed() < LATE_START_WAIT {
+                // A shortcut was started from its app in front, so another app there now is not a slow start.
+                while !shortcut_started && elsewhere(&front) && late.elapsed() < LATE_START_WAIT {
                     let (crashed_now, named) = {
                         let tree = device.tree().await?;
                         (crash_named(&tree, screen, &found.name), names_it(&tree))
@@ -988,14 +1059,8 @@ impl Actor {
                     );
                 }
                 if gone_before {
-                    let (but, crash) = Box::pin(not_in_front(
-                        &*device,
-                        &found,
-                        &front,
-                        started_launch,
-                        screen,
-                    ))
-                    .await;
+                    let (but, crash) =
+                        Box::pin(not_in_front(&*device, &launch, &front, screen)).await;
                     summary.push_str(&but);
                     crashed = crash;
                 }
@@ -1026,10 +1091,9 @@ impl Actor {
                     && !prompted
                     && let Some((but, crash)) = Box::pin(self.left_front(
                         &*device,
-                        &found,
+                        &launch,
                         screen,
                         empty_counts,
-                        started_launch,
                         crash_shown,
                     ))
                     .await?
@@ -2601,17 +2665,24 @@ impl Actor {
     }
 }
 
+struct Launched<'a> {
+    app: &'a App,
+    at: Instant,
+    /// A shortcut was started while the app was in front.
+    shortcut_started: bool,
+}
+
 impl Actor {
     /// After a launch's settle: whether the app it found in front has left it since, and if so what the reply adds.
     async fn left_front(
         &mut self,
         device: &dyn Device,
-        found: &App,
+        launch: &Launched<'_>,
         screen: Size,
         empty_counts: bool,
-        started_launch: Instant,
         crash_shown: bool,
     ) -> Result<Option<(String, Option<String>)>, Error> {
+        let found = launch.app;
         let t = Instant::now();
         let front = device.foreground().await?;
         self.lap("foreground", t);
@@ -2622,9 +2693,7 @@ impl Actor {
         if !crash_shown && (!gone || names_app(&device.tree().await?, screen, &found.name)) {
             return Ok(None);
         }
-        Ok(Some(
-            not_in_front(device, found, &front, started_launch, screen).await,
-        ))
+        Ok(Some(not_in_front(device, launch, &front, screen).await))
     }
 }
 
@@ -2645,11 +2714,15 @@ fn crash_named(tree: &RawTree, screen: Size, name: &str) -> bool {
 /// app is in front instead.
 async fn not_in_front(
     device: &dyn Device,
-    found: &App,
+    launch: &Launched<'_>,
     front: &Option<AppId>,
-    started_launch: Instant,
     screen: Size,
 ) -> (String, Option<String>) {
+    let Launched {
+        app: found,
+        at: started_launch,
+        shortcut_started,
+    } = *launch;
     let asked = LogRequest {
         app: found.id.clone(),
         since: started_launch.elapsed() + CRASH_MARGIN,
@@ -2691,6 +2764,10 @@ async fn not_in_front(
                     .as_deref()
                     .map_or(String::new(), |t| format!(" (\"{t}\")")),
                 found.name
+            ),
+            None if shortcut_started && front.is_some() => format!(
+                ", and {} is in front",
+                front.as_ref().map_or("", |f| f.0.as_str())
             ),
             None => format!(
                 ", but {} is not in front after {} s ({} is): it is still starting, or it quit at start; `snapshot` shows which",

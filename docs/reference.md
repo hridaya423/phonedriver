@@ -367,6 +367,8 @@ screen from 4 calls ago ("Last tap: none") is back, except:
 
 The refs of that screen hold again, apart from the lines listed. The closing of a dialog or a step back to the page just left still reads `the screen before the last one is back`. The reply is shortened only when at most a quarter of the new screen's lines differ, in the same app. `snapshot` always prints the whole screen, and `snapshot --diff` compares with the screen before only. A screen you saw through `--interactive`, `--within` or `--max-lines` is not remembered. Decisions D546, D547.
 
+A list's size is part of what a reply compares: a list that grew or shrank reads `~ @e1 list 12 rows → 13 rows`, whether or not its new rows are on the screen (decision D571).
+
 ## Debugging
 
 When something does not work:
@@ -525,6 +527,24 @@ ok launched Testbed, but Testbed crashed at start: EXC_BREAKPOINT (SIGTRAP) in A
 The app of a `why` report is then the app that crashed. A physical iPhone has no such report on the Mac, and a crash after the reply is not caught. Decision D356.
 
 When no crash was logged, the line ends `` , but {name} is not in front after {s} s ({package in front} is): it is still starting, or it quit at start; `snapshot` shows which ``. The crash dialog is recognised by its ids, not its words, so a device in another language gets the same reply with the app's name in that language (`…, but Horloge crashed at start` in French). An app that crashes after the reply is not caught: the next `snapshot` shows the launcher or the dialog. Decision D314.
+
+### App shortcuts: `launch --jump` (Android)
+
+An Android app can offer shortcuts, the entries its home screen icon shows on a long press. `launch` on the command line ends with the ones it can start:
+
+```
+$ phonedriver launch Clock
+ok launched Clock · new screen
+…
+jumps: New alarm · New timer · Start · Screen saver
+$ phonedriver launch Clock --jump "New alarm"
+ok launched Clock at "New alarm" · new screen
+…
+```
+
+One call lands where the menu path would take several. An app that is not in front is opened first, then the shortcut is started: Android drops a shortcut's start while its app shows nothing. The list is read from the device each time, so there is nothing saved to go stale. A shortcut can lead into another app: Phone's `New contact` opens the Contacts editor, and the first line says so, `ok restarted Phone at "New contact", and com.google.android.contacts is in front · new screen`. `--jump` takes a short label, else a long one, compared as text is read (`wi-fi` starts `Wi‑Fi`). The line lists up to five names, in a launcher's order, and says how many more there are. `--restart` stops the app first; a saved run keeps the `--jump`.
+
+A jump is refused, with nothing done, when the app has no shortcut of that name (the reply lists them), when two share the name (it names their long labels), when the app disabled it, or when its label reads as one the approval guard knows for paying, deleting or deleting an account: a shortcut shows no screen to ask the person about, so launch the app and tap the button. Under an app scope only the scope's apps are listed or started. On iOS `--jump` is refused: iOS gives no way to list or start another app's shortcuts from a computer, and `launch` prints no `jumps:` line. The MCP server has no argument for it and its `launch` replies are unchanged. Decision D572.
 
 ### A touch that lands on another app (iOS Simulator)
 
@@ -774,6 +794,40 @@ phonedriver batch 'tap "Checkout"' 'check "Total" --equals "€24.99"' 'tap "Pay
 ```
 
 Over MCP it is a `batch` step: `{"tool":"check","target":"Total","equals":"€24.99"}`. A check is saved by `save` and replayed, so a saved run can prove a value and not only that a text is somewhere on the screen. A value that looks like an instruction to an agent is marked `(ai-instruction)`, as a snapshot line is. Decision D113.
+
+### Holding the screen to a condition
+
+`phonedriver assert` fails, with a reason you can quote and exit code 6, when the screen is not as it should be. It touches nothing. Each assertion is saved by `save` as a step, and `replay` holds the run to it, so a saved run is a test with no model in it.
+
+```
+$ phonedriver assert text "Order placed"
+asserted "Order placed" is on the screen
+$ phonedriver assert value Total "€24.99"
+error: assert failed: "Total" shows "€25.99", not "€24.99" (waited 5.0 s)
+$ phonedriver assert pixels home.png --region 0,80,360,300 --tolerance 1
+asserted the screen matches home.png (0.0% differs, up to 1% allowed)
+```
+
+| Assertion | Holds when | Waits |
+|---|---|---|
+| `text TEXT` | an element's label or value holds the text | yes |
+| `no-text TEXT` | no element does | no: read once after the screen settled |
+| `value TARGET EXPECTED` | what `check` reads for the target equals the value | yes |
+| `screen TEXT` | a label is the whole text (`A\|B` takes either) | yes |
+| `pixels FILE` | the screen matches the baseline picture, within `--tolerance` percent, in `--region x,y,w,h` (default: the screen below the status bar, and on a Simulator above the home indicator) | no |
+| `audit` | `snapshot --audit` finds nothing | no |
+| `net clean` | no request failed since the last action (on Android, a page in Chrome or a debug web view; on iOS, an app started with `launch <app> --net`) | no |
+| `net seen TEXT` | a request whose address holds the text was seen since the last action | yes |
+
+On iOS requests are heard only from an app started to be watched (D420). `net clean` and `net seen` with nothing heard and such an app not in front are refused, because silence would say nothing: start it with `launch <app> --net`, and a saved run keeps that on its launch step.
+
+A condition that can come true by itself waits for it: up to 5 s, or `--timeout` milliseconds (`--timeout 0` reads once). A failure says how long it waited. A condition that says nothing is there, or nothing went wrong, is read once after the screen has settled: waiting for it would only hide a late error.
+
+`pixels` compares against a picture you keep with `assert pixels home.png --update`, which also writes `home.png.json`, what it was taken on (size, light or dark, the system). A baseline taken on another screen fails and says so: `baseline was 1080x2424 light on Android 17, this device is 1170x2532 dark on iOS 27`, not `3 regions changed`. A part that moves between pictures (a clock, a cursor, a looping animation) is left out. A device that does not say where its status bar ends (an iPad Simulator, whose SpringBoard names none) cannot have its whole screen held, because the clock in the bar changes by itself: `--region x,y,w,h` below the bar is required there, and the reply says so. `--update` is refused when `CI` is set unless `PHONEDRIVER_BASELINE_UPDATE=1`, because a run that keeps what it sees as the baseline can never fail. A saved run keeps its baseline beside its steps file or below it; a path that leaves that folder is refused.
+
+`assert perf` and `assert storage` are refused: `assert` reads neither yet (`phonedriver perf` and `phonedriver storage <app>` show them), and nothing is checked.
+
+`replay` stops at the first failed assertion (exit 6), and `replay --keep-going` goes on and lists every one that failed. `--json` gives one object each: `{"kind", "expected", "actual", "waited_ms", "step", "ok"}`. Exit 6 is a test that failed; exit 1 and 4 are a run that could not run. Over MCP every kind except `pixels` is a `batch` step: `{"tool":"assert","that":"text","text":"Order placed"}`, and a failure's error data has `kind`, `expected`, `actual` and `waited_ms`. Decisions D380 to D384.
 
 ### Filling a form
 
@@ -1301,6 +1355,22 @@ After three rounds in a row started by files that changed while a round ran, `de
 To skip signing in on every round, save the path from the screen the app opens on when signed in, and save the app's data under the path's name: `phonedriver checkpoint checkout --app com.example.shop`. `dev` then puts that data back after each install (`rewound to "checkout" (17.1 s)`) and goes down the path from there. A checkpoint of a whole emulator is not used, since it holds the old build.
 
 `--once` does one round and exits: 0 when the path arrived, 1 when it did not. A coding agent runs it after its own build: `./gradlew assembleDebug && phonedriver dev app-debug.apk --path checkout --once`. `--json` prints each round as one object: `arrived`, `installed_ms`, `path_ms`, and `changes`, `crashed`, `stopped` or `build_failed`. A file the build writes is one line: `{"build_writes": "gen/version.txt", "watched": false}`, and rounds that keep starting another: `{"rounds_keep_starting": ["hs_err_pid4120.log"], "waiting_for_save": true}`.
+
+#### A control that was renamed: `replay --heal`
+
+A tap or a swipe is saved with where its control sat: its kind, its place among the controls beside it, the labels either side and the labels of all of them. When a replay cannot find the label or id a step names, `--heal` looks for the one control of that kind in that place, taps it, and says why in the step's line:
+
+```
+$ phonedriver replay run.steps --heal
+replayed 3 steps in 4.1 s, 1 step healed; `replay run.steps --heal --write` saves them there
+2. tapped @e34 "Seven" · healed: "b7" is gone; the button now called "Seven" (id q7) sits between "b6" and "b8", where it was
+```
+
+It writes nothing to the file unless `--write` is given, and then only once every step of the run has passed. It refuses, and the step fails with the reason, when: the name is on the screen as a control of another kind (`a switch where it was a button`); more than one control answers to the name, or more than one of its kind fits the place; no control of its kind sits there; the control in the place is one the saved screen had elsewhere (another control that moved, not the one renamed); or the step's control, or the one in its place, is one the approval guard asks about (pay, delete, send: a step like that is saved again, never rebound). A step saved before `--heal` has no place to go by and is not healed. It runs on Android and on the iOS Simulator; on a physical iPhone or iPad, where it has not been tried, it is refused with that reason. Decisions D385, D386, D388 and D390.
+
+#### Finding the build that broke a run: `bisect`
+
+`phonedriver bisect run.steps old.apk mid.apk new.apk` replays the saved run on the builds, oldest first, and names the first one that fails it. The first build must pass and the last must fail, or it says which does not and stops. Each replay installs the build on the device and runs with `--any-build`; a build that crashes the app on the way fails the run, whether or not a later step would have noticed. From git: `bisect run.steps --build './build.sh {rev}' --revs good..bad`, where the command's last line is the built `.apk`, or on a Simulator the built `.app` folder (`good..bad` is `good` and every commit after it to `bad`). It tries about log2 of the builds. `--json` prints `{"ok", "first_failing", "last_passing", "step", "error", "probes"}`. A physical iPhone or iPad does not take installs from `bisect`. Decisions D387 and D390.
 
 #### Variables in a saved run
 

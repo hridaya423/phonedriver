@@ -7,7 +7,7 @@ import pytest
 
 from phonedriver import (
     ERROR_CLASSES,
-    AssertionFailed,
+    AssertFailed,
     NotAsExpected,
     NotBuilt,
     Phone,
@@ -105,7 +105,7 @@ def test_every_refusal_kind_is_its_own_class_with_code_hint_and_screen(kind: Dic
 
 
 def test_an_assertion_failure_is_a_python_assertion_error() -> None:
-    assert issubclass(AssertionFailed, AssertionError)
+    assert issubclass(AssertFailed, AssertionError)
 
 
 def test_a_typed_secret_is_in_no_reply_no_error_and_no_exception_text() -> None:

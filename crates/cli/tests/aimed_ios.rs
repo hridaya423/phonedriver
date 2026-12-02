@@ -135,8 +135,10 @@ fn report(crash: Option<&str>) -> phonedriver_core::device::LogReply {
 
 async fn on_the_home_screen_after(
     action: Value,
+    still_running: &[&str],
 ) -> (Arc<Daemon>, Arc<FakeDevice>, tempfile::TempDir) {
     let (d, fake, home) = setup(vec![screen("com.example", &["Send"], false)]);
+    fake.set_running(still_running);
     fake.on_gesture(|_| Some(vec![screen(HOME, &["Fitness", "Watch"], false)]));
     fake.answer_logs(report(None));
     front(&fake, "com.example").await;
@@ -148,7 +150,7 @@ async fn on_the_home_screen_after(
 #[tokio::test(start_paused = true)]
 async fn why_waits_for_the_crash_report_a_simulator_writes_after_the_reply() {
     let (d, fake, _home) =
-        on_the_home_screen_after(json!({"kind": "tap", "target": {"text": "Send"}})).await;
+        on_the_home_screen_after(json!({"kind": "tap", "target": {"text": "Send"}}), &[]).await;
     let late = fake.clone();
     tokio::spawn(async move {
         tokio::time::sleep(std::time::Duration::from_secs(24)).await;
@@ -170,13 +172,19 @@ async fn why_waits_for_the_crash_report_a_simulator_writes_after_the_reply() {
 
 #[tokio::test(start_paused = true)]
 async fn why_gives_up_on_a_crash_report_that_never_comes_and_does_not_wait_after_the_home_button() {
-    let (d, _fake, _home) =
-        on_the_home_screen_after(json!({"kind": "tap", "target": {"text": "Send"}})).await;
-    let began = tokio::time::Instant::now();
-    let kept = d.call("person", "why", json!({})).await.unwrap();
-    let waited = began.elapsed().as_secs();
-    assert!((35..=45).contains(&waited), "{waited}");
-    assert!(!kept.to_string().contains("\"crashed\""), "{kept}");
+    for (still_running, said) in [(&["com.example"][..], false), (&[][..], true)] {
+        let (d, _fake, _home) = on_the_home_screen_after(
+            json!({"kind": "tap", "target": {"text": "Send"}}),
+            still_running,
+        )
+        .await;
+        let began = tokio::time::Instant::now();
+        let kept = d.call("person", "why", json!({})).await.unwrap();
+        let waited = began.elapsed().as_secs();
+        assert!((35..=45).contains(&waited), "{waited}");
+        assert_eq!(kept.to_string().contains("process ended"), said, "{kept}");
+        assert_eq!(kept.to_string().contains("\"crashed\""), said, "{kept}");
+    }
 
     let (d, fake, _home) = setup(vec![
         screen("com.example", &["Send"], false),

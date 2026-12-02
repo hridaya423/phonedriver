@@ -9,7 +9,7 @@ use async_trait::async_trait;
 use phonedriver_core::device::{
     App, AppId, AppOp, Button, ClipboardOp, Device, DeviceEvent, DeviceInfo, FrameRef, Gesture,
     Image, Key, LogReply, LogRequest, Quality, Recorded, Result, ScreenState, ShellReply,
-    ShellRequest, TextInput, Url, WebPage,
+    ShellRequest, Shortcut, TextInput, Url, WebPage,
 };
 use phonedriver_core::element::Element;
 use phonedriver_core::error::Error;
@@ -316,6 +316,16 @@ impl Device for ScopedDevice {
     async fn launch(&self, app: &AppId, fresh: bool) -> Result<()> {
         self.in_scope(app, "`launch`")?;
         self.inner.launch(app, fresh).await
+    }
+
+    async fn shortcuts(&self, app: &AppId) -> Result<Option<Vec<Shortcut>>> {
+        self.in_scope(app, "`launch`")?;
+        self.inner.shortcuts(app).await
+    }
+
+    async fn start_shortcut(&self, app: &AppId, id: &str) -> Result<()> {
+        self.in_scope(app, "`launch`")?;
+        self.inner.start_shortcut(app, id).await
     }
 
     fn watches_launches(&self) -> bool {
