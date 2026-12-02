@@ -7439,3 +7439,9 @@ Hosts below are named `winbox` (a Windows PC with Android emulators) and `minibo
 - End to end with the fix, 2 cold boots that finished: one passed step 1; one failed step 1 after 122 s (the listing was longer than its 120 s) and its snapshot answered. Two later boots to time the listing did not finish booting (guest load 18 at the second). Not pursued.
 - After step 1, those boots stop at step 2 on `Pixel Launcher isn't responding`, which the reply names: the guest.
 - The own AVD, its scheduled task and `system-images;android-33` are deleted.
+
+## 2026-12-02: hunt-android, D584 (a gesture Android took only part of)
+
+- The tree agent's lead, `scroll down` on the testbed `form` after typing on `text`, on an API 26 emulator: 2 of 2 `connection error: the agent could not run gesture: java.lang.IllegalStateException: the system rejected an input event`. The testbed had crashed on the `form` tab (`NoSuchMethodError setStateDescription`, API 30) and the swipe closed the crash dialog under itself: `Asynchronous input event injection failed`, then the lift was refused. With the dialog up, 3 of 3.
+- Red then green: `map::tests::a_gesture_android_took_only_part_of_is_said_in_words_and_not_as_a_lost_connection`; the map tests 14 of 14.
+- Live (API 26, emulator-5566, guest load 0.45): the two-screen steps 2 of 2 with no crash and `ok scrolled down` (the form fits the screen, screenshot looked at; the `list` tab moved to rows 12 and on); `am crash` then `scroll down` 3 of 3 `Android did not take the whole gesture: the window under it closed or changed on the way …`, exit 1; 0 `Cannot associate a display id` lines in logcat after the two runs.

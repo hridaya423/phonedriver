@@ -4,6 +4,7 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 ## Unreleased
 
+- **A swipe that closes what is under it no longer reads as a lost connection** (Android 8, D584): scrolling with a crash dialog in front answered `connection error … the system rejected an input event` and `Run phonedriver doctor`; it now says the window closed on the way and to take a `snapshot`. The agent also stops writing a stack trace to logcat for every touch and key there.
 - **A phone that has just started is no longer reported disconnected** (Android, D583): on an emulator minutes after its boot, listing the installed apps took half a minute and held back every request behind it, so the first command failed with `device … disconnected`.
 - **A device that was switched off hard can be used again** (Android, D582): an emulator killed soon after phonedriver first ran on it came back with an empty agent file, and every command failed from then on with `the agent exited with code 134 before it was ready`; a file that is not all there is now pushed again.
 - **A start right after another no longer fails** (Android, D581): Android takes a moment to forget a killed agent, and the one started in its place was refused with `another UiAutomation client … is connected` when nothing else was, or crashed with a `NullPointerException` before it was ready; it now registers again for up to 3 s.

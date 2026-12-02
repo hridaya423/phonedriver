@@ -6545,3 +6545,15 @@ The home screen's package comes from the resolver of the HOME intent (`cmd packa
 **Choice.** `apps` is answered beside the shell commands, off the thread of the other requests, and the host gives it 120 s in all.
 
 **Limits.** With this change, one of two cold boots that finished still failed its first step, after 122 s: the listing itself was longer than that, and whether it would have ended is not known; the snapshot taken after it answered. A launch by name still waits for the listing. A guest in that state also puts up `isn't responding` dialogs, which stop a replay at its next step with the dialog named; that is the guest's.
+
+## D584. A gesture Android took part of is not a lost connection (2026-12-02)
+
+**Question.** On Android 8 a `scroll down` with a crash dialog in front failed with `connection error: the agent could not run gesture: java.lang.IllegalStateException: the system rejected an input event` and `Run `phonedriver doctor``, though the connection was fine.
+
+**Cause (measured, API 26 emulator).** The swipe began outside the dialog, which closed it; Android logged `Asynchronous input event injection failed` for the moves that followed and answered false for the lift, the one event the agent waits on. 3 of 3 with the dialog up; found on the testbed's `form` tab, which crashed there (it called `setStateDescription`, API 30).
+
+**Choice.** That answer is now `Android did not take the whole gesture: the window under it closed or changed on the way, so part of it may have arrived. `snapshot` shows the screen now`. Not reported as done: part of the gesture was refused, and which part is not told.
+
+**Beside it.** The agent calls `setDisplayId` on events from API 29 only: before that the method does not exist and every touch and key wrote a stack trace to logcat. The testbed's `form` tab sets state descriptions from API 30 only.
+
+**Limits.** Android 8 only, as far as seen; on API 37 swipes over closing windows were not tried for this.
