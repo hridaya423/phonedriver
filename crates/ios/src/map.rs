@@ -624,21 +624,6 @@ pub fn app_server_not_found(e: &Error) -> bool {
     matches!(e, Error::Transport { detail } if detail.contains("kAXErrorServerNotFound"))
 }
 
-/// The resident memory, in kilobytes, of the processes whose executable is inside the app bundle at `bundle`, from
-/// the Mac's `ps -axo rss=,command=`; `None` when none runs.
-pub fn rss_under(ps: &str, bundle: &str) -> Option<u64> {
-    let inside = format!("{}/", bundle.trim());
-    ps.lines()
-        .filter_map(|line| {
-            let (rss, command) = line.trim_start().split_once(' ')?;
-            command
-                .trim_start()
-                .starts_with(&inside)
-                .then(|| rss.parse::<u64>().ok())?
-        })
-        .reduce(|a, b| a + b)
-}
-
 /// Whether an app of the Simulator `udid` started less than `within` seconds ago, from the Mac's
 /// `ps -axo pid=,ppid=,etime=,command=`: an executable inside a `.app`, a child of that Simulator's `launchd_sim`.
 pub fn an_app_started_within(ps: &str, udid: &str, within: u64) -> bool {
@@ -864,14 +849,6 @@ pub fn devicectl_apps(json: &Value) -> Vec<App> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn an_apps_memory_is_its_processes_and_those_of_its_extensions_and_no_others() {
-        let ps = "  1000 /x/Application/A1/Testbed.app/Testbed -putb\n   200 /x/Application/A1/Testbed.app/PlugIns/W.appex/W\n  9999 /x/Application/B2/Testbed.app/Testbed\n    50 /bin/zsh -c /x/Application/A1/Testbed.app/\n";
-        assert_eq!(rss_under(ps, "/x/Application/A1/Testbed.app"), Some(1200));
-        assert_eq!(rss_under(ps, "/x/Application/A1/Testbed.app\n"), Some(1200));
-        assert_eq!(rss_under(ps, "/x/Application/C3/Testbed.app"), None);
-    }
 
     #[test]
     fn an_address_the_runner_cannot_parse_is_refused_by_name() {

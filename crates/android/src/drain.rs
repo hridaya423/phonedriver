@@ -1,6 +1,6 @@
 //! An app's battery counters out of `dumpsys power` and `dumpsys batterystats --checkin` (decision D451).
 
-use phonedriver_core::drain::{Reading, WakeLock};
+use phonedriver_core::drain::{Counted, Reading, WakeLock};
 
 const POWER: &str = "--- phonedriver power";
 const CHECKIN: &str = "--- phonedriver checkin";
@@ -125,7 +125,7 @@ pub fn parse(output: &str, uid: u32, emulator: bool) -> Reading {
     let (power, checkin_text) = rest.split_once(CHECKIN).unwrap_or((rest, ""));
     let (cpu_ms, power_mah) = checkin(checkin_text, uid);
     Reading {
-        uid,
+        counted: Counted::User(uid),
         up_ms: head
             .trim()
             .parse::<f64>()
@@ -136,6 +136,7 @@ pub fn parse(output: &str, uid: u32, emulator: bool) -> Reading {
         power_mah,
         on_battery_ms: on_battery(checkin_text),
         emulator,
+        ..Reading::default()
     }
 }
 

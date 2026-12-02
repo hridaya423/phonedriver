@@ -32,6 +32,7 @@ use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
 use crate::display::{self, Display, DisplayInfo};
+use crate::meters::{self, Used};
 use crate::pasteboard::{self, Held, Pasteboard};
 use crate::rax;
 use crate::touch::{self, MOD_GUI, MOD_SHIFT, USAGE_V};
@@ -1335,6 +1336,23 @@ impl Device for CoreDevice {
         launched.map(|_| ())
     }
 
+    async fn memory_kb(&self, app: &AppId) -> Result<Option<u64>> {
+        Ok(self.used(app).await?.map(|u| u.memory_kb))
+    }
+
+    async fn perf(&self, app: &AppId, _reset: bool) -> Result<phonedriver_core::perf::Reading> {
+        Ok(meters::perf_reading(
+            self.used(app).await?,
+            meters::NO_FRAMES_DEVICE,
+            false,
+        ))
+    }
+
+    async fn drain(&self, app: &AppId) -> Result<phonedriver_core::drain::Reading> {
+        let used = self.used(app).await?;
+        Ok(meters::drain_reading(used, meters::up_ms(), false))
+    }
+
     async fn foreground(&self) -> Result<Option<AppId>> {
         let mut reader = self.reader.lock().await;
         let Some(session) = self.session(&mut reader).await else {
@@ -1358,6 +1376,14 @@ impl Device for CoreDevice {
 /// The device's apps; `every` adds app clips, hidden and internal apps. They are asked for as `devicectl device info
 /// apps` asks, in a stream: an iPhone 13 Pro Max on iOS 27.0.1 never answered `listapps` and answered
 /// `streamapplist` in about 40 ms (D252).
+impl CoreDevice {
+    /// What the app's processes hold and have used, through the tunnel the stream is on (decision D720).
+    async fn used(&self, app: &AppId) -> Result<Option<Used>> {
+        let udid = self.info.id.strip_prefix("ios:").unwrap_or(&self.info.id);
+        meters::on_device(self.tunnel.clone(), &self.info.id, udid, &app.0).await
+    }
+}
+
 async fn list_apps<R: ReadWrite>(
     apps: &mut AppServiceClient<R>,
     every: bool,

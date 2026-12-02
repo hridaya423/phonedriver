@@ -7053,11 +7053,16 @@ pub(crate) fn show_routes(result: &Value) -> String {
 /// `phonedriver drain`: the counters kept, or what the app cost (decision D450).
 pub(crate) fn show_drain(result: &Value) -> String {
     if result["begun"] == true {
+        let held = match result["wake_locks"].as_u64() {
+            Some(n) => format!("uid {}, {n} wake locks held now", result["uid"]),
+            None => match result["pid"].as_u64() {
+                Some(pid) => format!("process {pid}"),
+                None => "not running now".to_string(),
+            },
+        };
         return format!(
-            "drain {} baseline kept (uid {}, {} wake locks held now)",
-            result["app"].as_str().unwrap_or_default(),
-            result["uid"],
-            result["wake_locks"]
+            "drain {} baseline kept ({held})",
+            result["app"].as_str().unwrap_or_default()
         );
     }
     format!("drain {}", result["line"].as_str().unwrap_or_default())
@@ -7144,6 +7149,9 @@ pub(crate) fn show_perf(result: &Value) -> String {
     }
     if !tail.is_empty() {
         out.push(tail.join(", "));
+    }
+    if let Some(why) = result["frames_unread"].as_str() {
+        out.push(format!("frame times: {why}"));
     }
     out.join("\n")
 }
@@ -8500,6 +8508,30 @@ mod tests {
         assert_eq!(
             sum,
             "perf 14 actions measured, 1 notable\n  step 7 tapped \"Jank\": 29 frames, 26 slow ui\nmemory 108 to 131 MB over the session, worst frame 150 ms (step 7)"
+        );
+    }
+
+    #[test]
+    fn perf_and_drain_say_what_a_device_does_not_read() {
+        let sum = show_perf(&json!({
+            "measured": 2, "unmeasured": 0, "notable": [],
+            "frames_unread": "this device keeps no frame times per app"
+        }));
+        assert_eq!(
+            sum,
+            "perf 2 actions measured, 0 notable\nframe times: this device keeps no frame times per app"
+        );
+        assert_eq!(
+            show_drain(&json!({"app": "a.b", "begun": true, "pid": 41, "wake_locks": null})),
+            "drain a.b baseline kept (process 41)"
+        );
+        assert_eq!(
+            show_drain(&json!({"app": "a.b", "begun": true, "pid": null, "wake_locks": null})),
+            "drain a.b baseline kept (not running now)"
+        );
+        assert_eq!(
+            show_drain(&json!({"app": "a.b", "begun": true, "uid": 10234, "wake_locks": 1})),
+            "drain a.b baseline kept (uid 10234, 1 wake locks held now)"
         );
     }
 
