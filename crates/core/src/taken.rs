@@ -156,20 +156,34 @@ pub fn covering(
     over(tree, screen, aimed, |w| {
         path.iter().any(|p| w.bounds.contains_point(*p))
     })
+    .map(|w| cover(tree, w))
 }
 
 /// The first window over the front application window that is not the keyboard, an alert, a bar or the app's own.
 pub fn over_front(tree: &RawTree, screen: Size) -> Option<Cover> {
     let front = front_window(tree, screen)?;
-    over(tree, screen, front.id, |_| true)
+    over(tree, screen, front.id, |_| true).map(|w| cover(tree, w))
 }
 
-fn over(
-    tree: &RawTree,
+/// The first system window over the front application window, as `over_front` judges one, and where it lies.
+pub fn system_over_front(tree: &RawTree, screen: Size) -> Option<(Cover, Rect)> {
+    let front = front_window(tree, screen)?;
+    over(tree, screen, front.id, |w| w.kind == "system").map(|w| (cover(tree, w), w.bounds))
+}
+
+fn cover(tree: &RawTree, w: &RawWindow) -> Cover {
+    Cover {
+        package: w.package.clone(),
+        call: rings(tree, w),
+    }
+}
+
+fn over<'a>(
+    tree: &'a RawTree,
     screen: Size,
     aimed: i32,
     holds: impl Fn(&RawWindow) -> bool,
-) -> Option<Cover> {
+) -> Option<&'a RawWindow> {
     let aimed = tree.windows.iter().find(|w| w.id == aimed)?;
     let package = aimed.package.as_deref();
     let alerts = alert::find(tree, screen);
@@ -185,10 +199,6 @@ fn over(
                 && !empty_side_strip(tree, w, screen)
         })
         .find(|w| holds(w))
-        .map(|w| Cover {
-            package: w.package.clone(),
-            call: rings(tree, w),
-        })
 }
 
 /// A system window down one side of the screen with nothing in it to read or act on. MagicOS lists its two

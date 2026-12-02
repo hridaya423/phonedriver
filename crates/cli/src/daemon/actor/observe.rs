@@ -618,6 +618,9 @@ impl Actor {
             .into(),
         );
         s.set_last(Some(now));
+        if let Error::NotFound { covered, .. } = &mut e {
+            *covered = self.banner().map(Box::new);
+        }
         e
     }
 
