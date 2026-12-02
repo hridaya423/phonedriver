@@ -1034,8 +1034,8 @@ fn processes() -> Option<String> {
     Some(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
-/// Whether no runner of `home` is still at work on `udid`. One that outlived its daemon runs every request on one
-/// loop, so its answer to `hello` says that daemon's last request is done.
+/// Whether no runner of `home` is still at work on `udid`: none is listed, or the one that outlived its daemon has
+/// finished the inputs it was given.
 pub async fn idle(udid: &str, home: &Path) -> bool {
     if !processes().is_some_and(|listing| runner_listed(&listing, home, udid)) {
         return true;
@@ -1043,15 +1043,24 @@ pub async fn idle(udid: &str, home: &Path) -> bool {
     let Some(token) = Token::kept(home, udid) else {
         return false;
     };
+    finished(udid, &token, LAST_INPUT_WAIT).await
+}
+
+const LAST_INPUT_WAIT: Duration = Duration::from_secs(30);
+
+/// The runner answers `hello` while an input runs (decision D671); `landed` waits behind its inputs, and any reply to
+/// it, an error from an older runner included, says they are over.
+async fn finished(udid: &str, token: &Token, wait: Duration) -> bool {
     let device = format!("sim:{udid}");
     for port in PORT_BASE..PORT_BASE + PORT_COUNT {
         if let Ok(client) = Client::connect(port, &device).await
             && matches!(
-                timeout(HELLO_WAIT, client.greet(&token)).await,
+                timeout(HELLO_WAIT, client.greet(token)).await,
                 Ok(Ok(Greeting::Ours(hello))) if hello.udid.as_deref() == Some(udid)
             )
         {
-            return true;
+            let landed = client.request(Op::Gesture, json!({"op": "landed"}));
+            return timeout(wait, landed).await.is_ok();
         }
     }
     false
@@ -1438,6 +1447,9 @@ pub(crate) mod fake {
                         return;
                     }
                     served += 1;
+                    if name == "busy" && req["op"] == "landed" {
+                        continue;
+                    }
                     let reply = if name == "loses-a-tap" && req["op"] == "landed" {
                         json!({"id": req["id"], "ok": false, "error": {"code": "failed", "message": "event synthesis failed"}})
                     } else {
@@ -1486,6 +1498,20 @@ mod tests {
         drop(claim);
         assert!(!PortClaim::is_claimed(port));
         assert!(lock_port(port).is_some());
+    }
+
+    /// A runner answers `hello` while an input runs (D671), so a daemon's last input is over only once the runner
+    /// answers `landed`, which waits behind its inputs (D690).
+    #[tokio::test]
+    async fn a_runner_left_behind_is_done_only_once_it_answers_behind_its_inputs() {
+        for (udid, name, done) in [("LEFT-DONE", "answers", true), ("LEFT-BUSY", "busy", false)] {
+            let token = Token::generate().unwrap();
+            let mut received = fake::runner(&token, udid, name, None).await;
+            let said = finished(udid, &token, Duration::from_millis(500)).await;
+            assert_eq!(said, done, "{name}");
+            let asked = received.try_recv().map(|r| r["op"].clone());
+            assert_eq!(asked.ok(), Some("landed".into()), "{name}");
+        }
     }
 
     #[test]

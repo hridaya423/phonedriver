@@ -49,6 +49,8 @@ Support code: `crates/cli/tests/support/guard_rig.rs` (screens `checkout()` and 
 
 2026-12-02, #21 (D546): `actor.rs` changed in one match arm (`moved_beyond`); what is held and what an answer covers are unchanged. `guard_property::` 16 passed and break B1 failed 12 of 16 as it should on the Mac mini. The sync commit is not moved.
 
+2026-12-02, D668: the batch loop (`actor/wait.rs`) writes each step's number and `changed` onto the touches the step left for the trace, after the step ran. Which taps are held and what an answer covers are unchanged. `--test all -- guard::` ran on win-pc in the targeted run, `guard_property` in the round's whole run. The sync commit is not moved.
+
 When you finish a change, run:
 
 ```

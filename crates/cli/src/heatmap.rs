@@ -51,6 +51,28 @@ fn whole_in_points(params: &Value) -> bool {
             .all(|flag| params[flag] != true)
 }
 
+/// Whether a traced touch went down and up at one place: the drags a `tap` makes to find its text are touches too.
+fn tapped(touch: &Value) -> bool {
+    touch["sent"] != false
+        && touch["from"][0].is_number()
+        && (touch["to"].is_null() || touch["to"] == touch["from"])
+}
+
+/// Whether a traced touch went down at one place and lifted at another.
+fn dragged(touch: &Value) -> bool {
+    touch["sent"] != false && touch["to"][0].is_number() && touch["to"] != touch["from"]
+}
+
+/// The tap that made a touch: the call's own action, or the step of a `batch` that the daemon marked it with, which
+/// it does only for a step that ran (D668).
+fn tap_of<'a>(line: &'a Value, method: &str, touch: &Value) -> Option<&'a Value> {
+    let action = match method {
+        "batch" => &line["params"]["steps"][usize::try_from(touch["step"].as_u64()?).ok()?],
+        _ => &line["params"]["action"],
+    };
+    (action["kind"] == "tap").then_some(action)
+}
+
 /// The taps of one trace file, each with the newest screenshot the trace kept before it.
 pub fn read_trace(text: &str, dir: &Path, run: &str) -> Vec<Tap> {
     let mut taps = Vec::new();
@@ -66,20 +88,39 @@ pub fn read_trace(text: &str, dir: &Path, run: &str) -> Vec<Tap> {
                     screens.insert(device, dir.join(name));
                 }
             }
-            Some("act") if v["params"]["action"]["kind"] == "tap" && v["ok"] == true => {
+            Some(method @ ("act" | "batch")) if v["ok"] == true => {
                 let touches: Vec<&Value> = v["touches"]
                     .as_array()
                     .into_iter()
                     .flatten()
-                    .filter(|t| t["sent"] != false && t["from"][0].is_number())
+                    .filter(|t| tapped(t) && tap_of(&v, method, t).is_some())
                     .collect();
+                let looked = v["touches"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .find(|t| dragged(t) && tap_of(&v, method, t).is_some())
+                    .map(|t| t["at_ms"].as_u64().unwrap_or(0));
                 let last = touches.iter().filter_map(|t| t["at_ms"].as_u64()).max();
                 let reply = v["reply"].as_str().unwrap_or_default();
                 let at = v["t"].as_u64().unwrap_or(0);
-                let changed = v["changed"].as_bool().unwrap_or(!drew_nothing(reply));
-                let count = v["params"]["action"]["count"].as_u64().unwrap_or(1).max(1);
-                let each = if touches.len() == 1 { count } else { 1 };
                 for touch in &touches {
+                    let Some(action) = tap_of(&v, method, touch) else {
+                        continue;
+                    };
+                    let changed = touch["changed"]
+                        .as_bool()
+                        .or_else(|| v["changed"].as_bool())
+                        .unwrap_or(!drew_nothing(reply));
+                    let alone = touches
+                        .iter()
+                        .filter(|t| t["step"] == touch["step"])
+                        .count()
+                        == 1;
+                    let each = match alone {
+                        true => action["count"].as_u64().unwrap_or(1).max(1),
+                        false => 1,
+                    };
                     let after = match (last, touch["at_ms"].as_u64()) {
                         (Some(last), Some(own)) => last - own,
                         _ => 0,
@@ -90,11 +131,19 @@ pub fn read_trace(text: &str, dir: &Path, run: &str) -> Vec<Tap> {
                         t: at.saturating_sub(after),
                         changed,
                         label: quoted(reply),
-                        screen: screens.get(&device).cloned(),
+                        screen: screens
+                            .get(&device)
+                            .filter(|_| {
+                                looked.is_none_or(|at| touch["at_ms"].as_u64().unwrap_or(0) < at)
+                            })
+                            .cloned(),
                         run: run.to_string(),
                         device: device.clone(),
                     };
                     taps.extend(std::iter::repeat_n(tap, each as usize));
+                }
+                if looked.is_some() {
+                    screens.remove(&device);
                 }
             }
             _ => {}
@@ -502,6 +551,72 @@ mod tests {
         ];
         let refs: Vec<&Tap> = own.iter().collect();
         assert_eq!(spots(&refs)[0].spot.kind, Kind::Rage);
+    }
+
+    /// A `tap` on text that is off screen drags a list to find it, and a drag is no tap (D668).
+    #[test]
+    fn the_drags_a_tap_made_to_find_its_text_are_not_drawn() {
+        let v = serde_json::json!({
+            "t": 9000, "method": "act", "ok": true, "reply": "scrolled down 1 time, then tapped @e20",
+            "changed": true, "params": {"action": {"kind": "tap"}},
+            "touches": [
+                {"at_ms": 5, "from": [201.0, 787.0], "to": [201.0, 87.0], "sent": true},
+                {"at_ms": 900, "from": [201.0, 742.0], "to": [201.0, 742.0], "sent": true},
+            ],
+        });
+        let at: Vec<(f32, f32)> = read_trace(&v.to_string(), Path::new("."), "r")
+            .iter()
+            .map(|t| (t.x, t.y))
+            .collect();
+        assert_eq!(at, [(201.0, 742.0)]);
+    }
+
+    /// A tap found by scrolling landed on a screen that no picture kept before it shows (D668).
+    #[test]
+    fn a_tap_that_scrolled_to_its_text_and_the_ones_after_it_lie_over_no_earlier_picture() {
+        let looked = serde_json::json!({
+            "t": 9000, "method": "act", "ok": true, "reply": "scrolled down 1 time, then tapped @e20",
+            "params": {"action": {"kind": "tap"}},
+            "touches": [
+                {"at_ms": 5, "from": [201.0, 787.0], "to": [201.0, 87.0], "sent": true},
+                {"at_ms": 900, "from": [201.0, 742.0], "to": [201.0, 742.0], "sent": true},
+            ],
+        })
+        .to_string();
+        let plain = line(9100, "tap", "tapped", &[(1, 10.0, 10.0)], None);
+        let shot = |t, name| line(t, "", "", &[], Some(name));
+        let text = [
+            shot(1, "a.png"),
+            plain.clone(),
+            looked,
+            plain.clone(),
+            shot(9200, "b.png"),
+            plain,
+        ]
+        .join("\n");
+        let under: Vec<Option<PathBuf>> = read_trace(&text, Path::new("/x"), "r")
+            .into_iter()
+            .map(|t| t.screen)
+            .collect();
+        let at = |name: &str| Some(Path::new("/x").join(name));
+        assert_eq!(under, [at("a.png"), None, None, at("b.png")]);
+    }
+
+    /// The daemon marks each touch of a `batch` with the step that made it and whether that step changed anything.
+    #[test]
+    fn the_taps_of_a_batch_are_drawn_each_with_what_its_own_step_did() {
+        let touch = |step: u64, x: f64, changed: bool| serde_json::json!({"at_ms": step * 100, "from": [x, 10.0], "to": [x, 10.0], "sent": true, "step": step, "changed": changed});
+        let v = serde_json::json!({
+            "t": 9000, "method": "batch", "ok": true, "reply": "batch", "changed": true,
+            "params": {"steps": [{"kind": "tap"}, {"kind": "type"}, {"kind": "tap"}, {"kind": "tap"}]},
+            "touches": [touch(0, 1.0, false), touch(1, 2.0, true), touch(2, 3.0, true),
+                {"at_ms": 400, "from": [4.0, 10.0], "to": [4.0, 10.0], "sent": true}],
+        });
+        let taps: Vec<(f32, bool)> = read_trace(&v.to_string(), Path::new("."), "r")
+            .iter()
+            .map(|t| (t.x, t.changed))
+            .collect();
+        assert_eq!(taps, [(1.0, false), (3.0, true)]);
     }
 
     #[test]

@@ -109,6 +109,8 @@ Three unit tests in `daemon/secrets.rs` cover what the property's fixed secrets 
 
 2026-12-02, D667: a trace line gains `device`, the id the call was sent to, which the daemon resolves and no caller's text reaches. `trace::` and `secret_property::` passed on win-pc; no break was run. The sync commit is not moved.
 
+2026-12-02, D668: the batch loop (`actor/wait.rs`) marks each touch a step made with the step's number and whether it changed anything, in the settle list that the trace keeps; a number and a flag, no caller's text. `trace::` and `secret_property::` passed on win-pc; no break was run. The sync commit is not moved.
+
 When you finish a change, run:
 
 ```

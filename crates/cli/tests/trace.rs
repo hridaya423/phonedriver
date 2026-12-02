@@ -76,6 +76,24 @@ fn a_line_of_a_call_on_a_device_names_the_device_it_went_to() {
     })
 }
 
+/// The taps of a `batch` are taps of the run: `heatmap` draws them as it draws single ones (D668).
+#[tokio::test(flavor = "multi_thread")]
+async fn heatmap_draws_the_taps_a_batch_made() {
+    let fake = pixel_device(vec![tree(&["One", "Two"])]);
+    let (home, socket) = crate::replay::served_from(Arc::new(OneDevice(fake))).await;
+    let (ok, shown) = crate::replay::run(
+        &home,
+        &socket,
+        &["batch", "tap One", "press back", "tap Two"],
+    )
+    .await;
+    assert!(ok, "{shown}");
+    let out = home.path().join("map.png");
+    let args = ["heatmap", "-o", out.to_str().unwrap()];
+    let (ok, shown) = crate::replay::run(&home, &socket, &args).await;
+    assert!(ok && shown.contains("2 taps"), "{shown}");
+}
+
 #[test]
 fn each_request_is_one_line_with_method_params_the_reply_summary_and_ms() {
     run(async {
