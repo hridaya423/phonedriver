@@ -3538,7 +3538,7 @@ pub(crate) async fn run_batch(
 }
 
 /// The steps a call ran before the ones now sent: a batch goes on from the step the guard held, and its reply counts
-/// and lists the steps as the call gave them (decision D568).
+/// and lists the steps as the call gave them (decision D567).
 #[derive(Debug, Default, Clone)]
 pub(crate) struct Earlier {
     pub steps: usize,

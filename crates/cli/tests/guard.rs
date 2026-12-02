@@ -719,7 +719,7 @@ async fn a_then_tap_that_needs_approval_is_asked_and_the_chain_goes_on(v: Protoc
 }
 
 /// The steps before a held one have run, so whatever the human answers, the reply says so and counts the steps as
-/// the call listed them (decision D568).
+/// the call listed them (decision D567).
 async fn a_resumed_batch_counts_its_steps_from_the_first_and_lists_what_ran(v: ProtocolVersion) {
     let m = mcp(accept("allow"), v.clone()).await;
     let r = m

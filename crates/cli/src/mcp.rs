@@ -64,7 +64,7 @@ fn held_key(call: &serde_json::Value) -> String {
 struct Held {
     key: String,
     step: usize,
-    /// What a batch had run before the held step, which its reply after the answer counts from (decision D568).
+    /// What a batch had run before the held step, which its reply after the answer counts from (decision D567).
     earlier: Earlier,
     /// What the call had done before the held step, for the reply to an answer that does not allow it.
     ran: Vec<String>,
@@ -1643,7 +1643,7 @@ impl Steps<'_> {
         }
     }
 
-    /// What this call, begun at `start`, did before it held step `held` (decision D568).
+    /// What this call, begun at `start`, did before it held step `held` (decision D567).
     fn ran_before(&self, start: usize, held: usize, f: Option<&Failure>) -> Vec<String> {
         match self {
             Steps::Batch(_) => [said(f, "done"), said(f, "done_fields")].concat(),
