@@ -7711,3 +7711,12 @@ Also `ios-runner/tests/test_runner.py` (not `#[ignore]`, needs a Simulator): 13 
 - **Final tree.** Mac mini: `e2e_ios::` 13 passed; `--ignored device_live:: runner_live::` 27 passed, 2 failed (the signing test above, and `two_simulators` without a second Simulator in that run); `cargo test -p phonedriver-ios` 317 and 6 passed; clippy `-p phonedriver -p phonedriver-ios --all-targets -D warnings` clean. win-pc: `cargo test -p phonedriver-ios` 312 and 6 passed; clippy `--workspace --all-targets -D warnings` clean on the default and `stable` toolchains; `device.rs` sha1 320a05fb on both sides.
 - **Disk.** Every run started with 5 GB or more free. Other agents shared the disk and it dropped under the 4 GB floor twice during my runs (3.0 GB in a second-Simulator step, 3.8 GB at the end of the last run). Each time the Simulator holding the space was deleted.
 - **Left on the machines.** Mac mini: no Simulator of mine, no target, no process; `~/pd-v2/tokens` holds source (35 MB).
+
+## 2026-12-02 v4/hunt-ios round 11: the log, shared names, a cold link (D631 to D633)
+
+Live on `pd-v3-demo`.
+
+- **A secret in the Simulator's log** (D633): the reply's screen and later reads came from the runner, and `testmanagerd` logged the plain value (4 lines a call). XCTest's log subsystem is off while phonedriver uses the runner, reset at release. After: 0 lines in 12 runs, 0 of 19,113 files in 8 more.
+- **Contacts, the 2 of 40 empty reads** (D626's proof): 180 trials with Contacts launched 0 to 1.5 s into a 110-character `type`, each read by bringing Contacts back and reading its First name, and the front app 3 s later in 60 of them: the name was never missing or cleared, nothing past one 16-character run was added, Contacts was in front each time and wrote no crash report. The earlier reader read whatever was in front, SpringBoard included; no call of ours was seen to clear a field.
+- **A cold-start link that crashes** (D632): red, then green; live 5 of 5 named, good links none.
+- **Device names in shared output** (D631): `why`, `bug`, `doctor` name a Simulator by its type and an iPhone by its model; red 2, then green; live 0 hits of the name.
