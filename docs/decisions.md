@@ -6740,3 +6740,12 @@ Under load (4 busy loops on the guest, `nproc` 4, guest load 9 to 12 at the end 
 **Measured** on emulators: settle p50 on API 37 went from 667 to 535 ms (20 %, against a 30 % gate), and on API 26 it went from 483 to 531 ms (10 % slower). Some flows were slower on both. A looping animation still ran to the 5 s limit in 1 of 20 taps on API 26 and in 3 of 3 under load on API 37, which the shipped settle never does. Under a scroll the agent used 15.9 to 25.5 % of a core, against 3.3 to 3.7 %. What held: 0 early settles in 199 replies and the `Load` skeleton 20 of 20, but the shipped settle also had 0 early settles in its 79 counted actions.
 
 **Choice.** The shipped settle stays. The work is kept on the local branch `v5/settle` (82277c8b, decisions D431 to D438 there). Any retry starts from computing the changed area on the device and fixing the looping-animation timeout, before a new speed count.
+
+
+## D587. A text's contrast is measured from pixels in one place, and a layout check reports only under 3:1 (2026-12-02)
+
+**Choice.** `phonedriver_core::contrast`: given a screenshot's pixels and a box (a text's frame, or the box a text reader found), `measure` answers the background, the one colour that fills at least 40% of the box, and the ratio the strongest ink reaches against it (the 0.5% of the box's pixels with the most contrast, at least 12), so margins and the soft edges of letters do not lower it. A box with no one background (a photo, a gradient) or nothing drawn measures nothing. `passes_aa` is WCAG AA's 4.5:1, or 3:1 for large text, and `readable_grey` the grey nearest the background that reaches 4.5:1. It knows no device, so two pictures can be compared with it.
+
+**In `snapshot --layout`**, WCAG AA asks 4.5:1 of small text and 3:1 of large, and a text's size and weight cannot be read for certain from a screen, so only text under 3:1, which fails at every size, is a finding, measured in the boxes the text reader found inside the element. Disabled controls (WCAG exempts them) and password fields are not read. The fix names the readable grey.
+
+**Limits.** A failure between 3:1 and 4.5:1 is not reported; iOS's own secondary labels are about 3.4:1. Text the reader cannot read at all is not measured. A few strong pixels of an icon or a border inside the box raise what it measures.

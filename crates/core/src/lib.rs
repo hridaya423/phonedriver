@@ -3,6 +3,7 @@
 pub mod alert;
 pub mod audit;
 pub mod calendar;
+pub mod contrast;
 pub mod demo;
 pub mod device;
 pub mod diff;
