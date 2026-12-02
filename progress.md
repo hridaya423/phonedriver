@@ -7839,3 +7839,15 @@ Not reproduced; what sent it home is not established, and no code changed for it
 - **iPad Simulator again on the merged build** (v0.2.0's D574 and D575 touched the same file): baseline right after a launch 20 of 20, saved restart and `pixels` 10 of 10.
 - **Left**: my two Simulators and trees on the mini and my scratch SDK, AVD and helper files on win-pc deleted.
 
+
+## 2026-12-02 v4/hunt-ios round 11: the log, shared names, a cold link (D631 to D633)
+
+Live on `pd-v3-demo`.
+
+- **A secret in the Simulator's log** (D633): the reply's screen and later reads came from the runner, and `testmanagerd` logged the plain value (4 lines a call). XCTest's log subsystem is off while phonedriver uses the runner, reset at release. After: 0 lines in 12 runs, 0 of 19,113 files in 8 more.
+- **Contacts, the 2 of 40 empty reads** (D626's proof): 180 trials with Contacts launched 0 to 1.5 s into a 110-character `type`, each read by bringing Contacts back and reading its First name, and the front app 3 s later in 60 of them: the name was never missing or cleared, nothing past one 16-character run was added, Contacts was in front each time and wrote no crash report. The earlier reader read whatever was in front, SpringBoard included; no call of ours was seen to clear a field.
+- **A cold-start link that crashes** (D632): red, then green; live 5 of 5 named, good links none.
+- **Device names in shared output** (D631): `why`, `bug`, `doctor` name a Simulator by its type and an iPhone by its model; red 2, then green; live 0 hits of the name.
+- **Whole run** (ddf8bce0, v0.2.0 8bb3a631 merged), Mac mini in the build lock, cleaned first: `-p phonedriver -p phonedriver-ios` 371, 1379, 319 and 6 passed, 0 failed; clippy `--workspace --all-targets -- -D warnings` clean. win-pc, cleaned first: 365, 1356, 175, 17, 413, 7, 29, 33 passed, 0 failed; clippy and `+stable` clippy clean. fmt, the SKILL.md copy, packaging 20 of 20. `pd-v3-demo` is as it was found; the mini's build folder is deleted.
+- **Hunted, no new fault**: `launch --jump` on iOS refused; rows read the same after a killed daemon as after a stopped one (6 of 6, D573); `assert value` shows a typed secret as •••; a killed daemon leaves XCTest's log off and the next release restores it.
+- **Not exercised**: a physical iPhone or iPad (D633 does not reach a phone's log); Android live; `replay --heal`, `bisect` and `assert pixels`/`net` on iOS this round.
