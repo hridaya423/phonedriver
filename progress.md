@@ -7792,3 +7792,7 @@ Also `ios-runner/tests/test_runner.py` (not `#[ignore]`, needs a Simulator): 13 
 **Seen outside this task.** `dx::within_is_one_name_and_in_still_works` runs the real CLI against the machine's own adb. In that whole run `phonedriver scroll down --in @e1 --device nope` had not returned after 24 minutes, until its detached daemon was stopped by pid; run alone later the test passed in 48 s and cargo had still not exited at 150 s. Not examined further.
 
 - 2026-12-02: tokens3 merged again (2fe43a6a, D574, D575): a second daemon's runner no longer changes how this one lists rows, and a runner started with the Simulator comes back after it stops. Every ignored Simulator test was run: 4 stale tests fixed, 27 of 29 pass. The 2 not passing are the signing test (the mini's certificate expired) and a two-Simulator test with no second Simulator. Whole suite on the merged tree: win-pc 364, 1352, 168, 17, 413, 7, 29, 33 passed, mini 370, 1375, 317, 6 passed, 0 failed, clippy clean on both, SDK checks green (tools 4, TS 48, Python 49).
+
+## 2026-12-02: push (#4, branch v5/push): the 450 ms target is dropped (D680)
+
+- The numbers are the tree agent's measurement of #4 before building it: 30 taps through the MacBook-to-win-pc adb tunnel, whole `act` 1,690 ms p50, settle 1,456 ms; outside settle about 220 ms through the tunnel and 130 ms on win-pc. D680, `docs/architecture.md` section 12 and the plan's row #4 (local) say so. Not measured again for this entry.

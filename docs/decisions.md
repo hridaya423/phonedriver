@@ -7248,3 +7248,14 @@ Under load (4 busy loops on the guest, `nproc` 4, guest load 9 to 12 at the end 
 **Proof.** `--test all aimed_ios::an_address_that_ends_the_app_in_front_says_so_as_a_tap_does`, red then green. Live after: the reply ends `crashed: dev.phonedriver.testbed stopped during this action`, `bug` waits for macOS's report and marks the step, and a replay of its steps prints `· crashed:` on that line.
 
 **Limits.** An address that starts an app which was not in front, and crashes it, is not read: which app took the address is not known on a Simulator.
+
+## D680. A tap stays several round trips: the 450 ms target of one-round-trip `act` is dropped (2026-12-02)
+
+**Asked.** Plan item #4 aimed a tap on a tunneled or Wi-Fi device at about 450 ms, from about 999, by running tap, settle and tree read on the phone in one round trip.
+
+**Measured** before building it: 30 taps through the MacBook-to-win-pc adb tunnel and the same on win-pc itself. A whole `act` was 1,690 ms at the median through the tunnel, of which settle was 1,456 ms. Everything outside settle was about 220 ms through the tunnel and 130 ms on the emulator's own host.
+
+**Choice.** The target is dropped. Settle is the time, and it stays on the host (D430), so folding the other requests into one cannot reach 450 ms. What is kept of #4: crashes and ANRs pushed by the device, and the two round trips the measurement found worth removing, each kept only if a tap's median drops.
+
+**Rejected.** `act` as an on-device program: it would move the settle detector, the guard's view of the screen and the reply's diff into the agent for at most the 220 ms outside settle.
+

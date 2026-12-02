@@ -685,6 +685,8 @@ Falsifiable targets, measured by `bench/` (Phase 2 and 6). A measured miss means
 
 The Android numbers are measured with the daemon on the machine that runs the emulator (win-pc), because a network hop through an SSH tunnel adds its own latency. Development over the tunnel is fine; budgets are not judged there.
 
+Over a network, settle is most of a tap: through the MacBook-to-win-pc adb tunnel a whole `act` was 1,690 ms at the median, 1,456 ms of it settle and about 220 ms everything else (30 taps, 2026-12-02). The plan's 450 ms target for running a tap in one round trip is therefore dropped (D680): settle stays on the host (D430).
+
 Baseline: phone-harness 0.3.3 on the same emulator, same machine, same operations (Phase 2, task 2.10).
 
 Measured in task 2.10 (`docs/bench/history/m1.md`, win-pc, API 37 emulator, p50 of two 50-run series): snapshot Settings main `--no-settle` 60 and 68 ms (met), screenshot 15 and 14 ms (met), tap to settled diff 544 and 420 ms (met), tap 30 and 37 ms (missed), type 100 chars 253 and 288 ms (missed). The tap budget includes about 7 ms of adb transport and, with `WAIT_FOR_FINISH` on the last event, about 14 ms of the app handling it on a software-rendered emulator; injecting `ASYNC` reached 15.1 ms and was not adopted because "delivered" would mean "queued". The type budget is spent on clipboard and accessibility binder calls and on the wait that confirms the paste before the clipboard is restored. Both are re-judged on a physical phone in Phase 3.
