@@ -7267,3 +7267,9 @@ Hosts below are named `winbox` (a Windows PC with Android emulators) and `minibo
 - **Red**: `farm::a_scroll_stops_on_the_host_between_drags_when_its_client_goes_away` (a client sends `act scroll --until "Never appears" --max 50` for a host's device and closes its connection after 0.6 s) on the Mac mini: `2 drags had gone out when the client left; 5 after 1.5 s and 9 after 3.5 s: the host kept scrolling`.
 - **Change**: `Daemon::relay` stops waiting for the host's reply when the hang-up flag D523 sets is raised, and closes the call's channel to the host; the host's daemon then sees its client go away and stops by D523's own rule.
 - **Green**: the same test passes (the host's count stops growing, under 15). Mini: `farm:: guard:: daemon::` 444 passed, 0 failed; `cargo clippy --locked -p phonedriver --all-targets -D warnings` clean; `cargo fmt --all --check` clean. No Simulator or emulator was used; the mini's `target` was a copy-on-write clone of `base`'s and is removed again.
+
+## 2026-12-02: `hunt-ios` round 7, item 1: the closing sheet in Contacts' `Done` (D525, D526)
+
+- **Caught**: `c9.sh` (Contacts add and delete, two busy loops): 7 of 15, then 16 of 30 (a fix gated on a capability the Simulator lacks, so the old code), 7 of 30 half torn down; replies at about 620 ms, the good ones 1.6 s with a `stabilize` phase. `ax2.sh` (a snapshot loop after `Done`): in the bad runs a read at 0.8 s lists 30 elements, the next read blocks 0.5 s and lists the final 14.
+- **Fix** D525 (wait 1.5 s after a tap in a sheet that redrew 40% of the screen): 0 of 40 (50% threshold: 1 of 30). Focus taps in the sheet 600 to 955 ms. Test red then green. A first try waited after every tap in a sheet: 0 of 30 but every focus tap took 1.9 s, dropped.
+- **D526**: this Simulator is British English, `dismiss pop-up`; the modal wait (D355) and the sheet buttons (D358) matched only `dismiss popup`.

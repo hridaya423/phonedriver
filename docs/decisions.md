@@ -6184,3 +6184,22 @@ The secrets property of an exposed run (`an_exposed_runs_secret…`, 32 runs) al
 **Evidence.** `farm::a_scroll_stops_on_the_host_between_drags_when_its_client_goes_away` failed first (2 drags when the client left, 5 after 1.5 s, 9 after 3.5 s) and passed: the host's count stops growing and stays under 15.
 
 **Limits.** The hang-up reaches the host up to 50 ms late, and it ends the connection to the host's daemon, so anything bound to that connection there (a video stream, a takeover) ends with it, as it does when a local client goes away.
+
+## D525. A tap made inside a sheet that redraws most of the screen is answered 1.5 s after it, from reads that agree (2026-12-02)
+
+**Decision.** On a Simulator, when the screen before a tap had a sheet over it (a dismissing view, or a `Sheet Grabber`) and the frames since the tap changed at least 40% of the screen, the reply is read no sooner than 1.5 s after the tap (`SHEET_AWAY`), and then, as a reply that changed the screen always is, from two reads that agree. Taps that redraw less (a field taking focus, a keyboard rising) pay nothing.
+
+**Why.** Contacts' `Done` and Maps' `Done` on an iOS 26.5 Simulator answered with the sheet half torn down: `ok tapped @e30 "Done"`, then a difference of 14 lines (`Sheet Grabber → (none)`, `Last name focused → (none)`, the sheet's other rows still listed) and no `new screen`. Cause, from the traces and a loop of reads after the tap (`ax2.sh`): the Simulator's accessibility tree stays on the sheet's tail for up to a second after its pixels are gone (a read 0.8 s after the tap listed 30 elements, a read that blocked 0.5 s returned the final 14 at 1.35 s), and two reads in that time agree on the stale tree, so the report's shortcut for a probe that was `stable` took it. The runs that took the long path (`stabilize`, 1.6 s) were right. This is D361's cause (a tree that lags content) on the Simulator, where the late-content wait is not reached because the tap changed the screen in its first window.
+
+**Evidence.** Loop of 30 to 80 Contacts adds (`Add`, two `type`, `Done`) with two busy loops on the mini: 7 of 15, 16 of 30 and 7 of 30 answered half torn down on the old code (2 of about 40 unloaded). With a 1.5 s wait on every tap in a sheet: 0 of 30, but a tap that only moved focus took 1.9 s (was 0.6 to 0.8 s), so the wait is gated on the frames: at 50% of the screen 1 of 30, at 40% 0 of 40 (mean 1.94 s for `Done`, was 1.4 s mixed). Focus taps in the sheet: 600 to 955 ms. Test `a_tap_made_inside_a_sheet_is_answered_with_the_screen_the_tree_ends_on` red, green.
+
+**Limits.** A tap in a sheet that scrolls the form a long way (Notes in New Contact) redraws more than 40% and takes 1.9 s instead of 0.8 s. A 1.5 s wait is not a proof that the tree has caught up: a stale tree that outlasts it (loaded CI runners stalled for minutes) is read as it is. A sheet in another language is recognised by its id (`PopoverDismissRegion`) only for a popover; a page sheet's grabber is matched by its English label.
+
+## D526. A popover's dismissing view is found by its id and by both English spellings (2026-12-02)
+
+**Decision.** `Element::dismisses_a_popup` is true for the id `PopoverDismissRegion` and for the labels `dismiss popup` and `dismiss pop-up`; the D355 modal wait, the D358 sheet buttons and D525 use it.
+
+**Why.** On this Simulator (British English) the view is named `dismiss pop-up`; the checks compared with `dismiss popup`, so the modal wait and the sheet's buttons never applied there. Maps' sheets listed `dismiss pop-up`.
+
+**Evidence.** `session::a_target_missed_with_a_sheet_in_front_is_answered_with_the_sheets_buttons` now uses the British label and the id. **Limits.** Another language names the view otherwise; its id still matches.
+
