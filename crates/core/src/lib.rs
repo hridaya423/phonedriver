@@ -12,6 +12,7 @@ pub mod drain;
 pub mod element;
 pub mod env;
 pub mod error;
+pub mod fault;
 pub mod files;
 pub mod fix;
 pub mod geometry;

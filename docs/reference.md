@@ -511,6 +511,16 @@ crashed: dev.phonedriver.testbed stopped during this action: android.app.RemoteS
 hint: `phonedriver logs dev.phonedriver.testbed` prints its last log lines
 ```
 
+Android tells phonedriver as it happens: the agent holds Android's activity controller, which the system calls when an app crashes or stops answering, so the reply needs no read of the log (D681, D682). An app that stops answering is named the same way, and an `act` or `wait` still reading its screen ends there instead of when the app answers again. One declared between two calls is said by the next action:
+
+```
+ok tapped @e34 "Cancel" · no change: the app drew the press and nothing after it
+not responding: dev.phonedriver.testbed stopped answering before this action, and no reply has said so: Input dispatching timed out
+hint: `snapshot` shows what is in front now; if Android put its "isn't responding" dialog up, its buttons close the app or wait for it
+```
+
+A crash or hang that happened between two calls is said by the next action on that app, within a minute, as `before this action, and no reply has said so`. A `batch` runs no step after one whose app stopped answering. Android declares an app unanswering only when it leaves input or a broadcast waiting, so a blocked app that nothing was sent to is not named. There is one activity controller on a device: while another tool holds it (`am monitor`, `monkey`), phonedriver leaves it alone, reads crashes from the log after an action as before, names no hang, and `doctor` says so; it takes the controller within 15 s of the other tool's end. A tool that takes it while phonedriver holds it is noticed within 60 s. Until then a crash is still read from the log, since an app that gives way to another with no word from the system is checked, but a hang is not named.
+
 On an iOS Simulator the reply says `crashed:` when an action leaves the home screen in front and the app's process is gone (D393). An iPhone's logs cannot be read. Decision D58.
 
 A `launch` whose app is not in front once the screen has settled, or sits under Android's dialog for its crash, says so at the end of its first line. When the app's crash is in its crash log:

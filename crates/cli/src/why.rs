@@ -29,7 +29,11 @@ pub fn crashes(d: &Value) -> usize {
 fn trouble(c: &Value) -> Option<String> {
     if let Some(what) = c["crashed"]["what"].as_str() {
         let app = c["crashed"]["app"].as_str().unwrap_or("the app");
-        return Some(format!("{app} crashed: {what}"));
+        let did = match c["crashed"]["not_responding"] == true {
+            true => "stopped answering",
+            false => "crashed",
+        };
+        return Some(format!("{app} {did}: {what}"));
     }
     c["screen"]["alerts"]
         .as_array()?

@@ -481,6 +481,25 @@ pub struct Untouched {
 pub struct Crashed {
     pub app: String,
     pub what: String,
+    /// The app did not crash: Android declared that it stopped answering (an ANR), and `what` is what it was waiting
+    /// for.
+    #[serde(skip_serializing_if = "std::ops::Not::not", default)]
+    pub not_responding: bool,
+    /// It happened before this action, and no reply has said it (decision D682).
+    #[serde(skip_serializing_if = "std::ops::Not::not", default)]
+    pub earlier: bool,
+}
+
+impl Crashed {
+    /// A crash of the action's own, as the device's log or crash report names it.
+    pub fn stopped(app: String, what: String) -> Crashed {
+        Crashed {
+            app,
+            what,
+            not_responding: false,
+            earlier: false,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

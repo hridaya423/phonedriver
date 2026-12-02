@@ -493,6 +493,10 @@ impl Device for AndroidDevice {
         Some(self.net.requests())
     }
 
+    fn faults(&self) -> Option<watch::Receiver<phonedriver_core::fault::Faults>> {
+        Some(self.control.faults())
+    }
+
     fn frames(&self) -> Option<watch::Receiver<FrameRef>> {
         Some(self.video.store.subscribe())
     }
@@ -915,6 +919,9 @@ impl Device for AndroidDevice {
 
     async fn logs(&self, req: &LogRequest) -> Result<LogReply> {
         package_name(&req.app)?;
+        if let Some(pushed) = crate::faults::crash_since(&self.control.faults().borrow(), req) {
+            return Ok(pushed);
+        }
         let seconds = req.since.as_secs() + 1;
         let run = |command: String| async move {
             let request = ShellRequest {

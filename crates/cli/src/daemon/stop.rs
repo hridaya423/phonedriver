@@ -309,6 +309,9 @@ impl Device for Stoppable {
     async fn stream_current(&self) -> Option<Result<Option<u64>>> {
         self.inner.stream_current().await
     }
+    fn faults(&self) -> Option<tokio::sync::watch::Receiver<phonedriver_core::fault::Faults>> {
+        self.inner.faults()
+    }
     fn requests(&self) -> Option<Arc<phonedriver_core::requests::Requests>> {
         self.inner.requests()
     }

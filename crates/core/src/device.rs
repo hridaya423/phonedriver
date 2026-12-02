@@ -461,6 +461,11 @@ pub trait Device: Send + Sync {
     fn motion(&self) -> Option<std::sync::Arc<crate::motion::Tracker>> {
         None
     }
+    /// The crashes and unanswering apps the device tells of as they happen (decision D681); `None` on a device
+    /// that only has a log to read.
+    fn faults(&self) -> Option<watch::Receiver<crate::fault::Faults>> {
+        None
+    }
     /// The requests the page in front made, as its browser reported them (decision D214); `None` on a device that
     /// cannot see any.
     fn requests(&self) -> Option<std::sync::Arc<crate::requests::Requests>> {

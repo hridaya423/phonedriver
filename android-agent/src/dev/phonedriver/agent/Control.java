@@ -11,6 +11,7 @@ import java.io.IOException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.atomic.AtomicLong;
 import org.json.JSONObject;
 
 final class Control {
@@ -23,6 +24,9 @@ final class Control {
     private final ExecutorService requests = Executors.newSingleThreadExecutor(Control::looperThread);
     private final ExecutorService gestures = Executors.newSingleThreadExecutor(Control::looperThread);
     private final ExecutorService shells = Executors.newCachedThreadPool();
+    /** Frames waiting to be written, past which an offered event is dropped. */
+    private static final int BEHIND = 64;
+    private final AtomicLong dropped = new AtomicLong();
     /** When the host last asked for something, in ms of uptime. */
     volatile long usedAt = SystemClock.uptimeMillis();
 
@@ -57,6 +61,19 @@ final class Control {
     }
 
     void event(JSONObject event) {
+        outbox.add(Json.bytes(event));
+    }
+
+    /**
+     * An event on the way of a call system_server waits for. It never waits: while the host is not keeping up it is
+     * dropped, and every later one says how many were.
+     */
+    void offer(JSONObject event) {
+        if (outbox.size() >= BEHIND) {
+            dropped.incrementAndGet();
+            return;
+        }
+        Json.put(event, "dropped", dropped.get());
         outbox.add(Json.bytes(event));
     }
 
@@ -99,6 +116,7 @@ final class Control {
                 Monitor.start();
             }
             event(helloReply(reply));
+            CrashWatch.tell(this);
             while (true) {
                 int n = in.readInt();
                 if (n < 0 || n > MAX_REQUEST_BYTES) {
@@ -113,6 +131,7 @@ final class Control {
                 target.execute(() -> event(answer(q)));
             }
         } finally {
+            CrashWatch.gone(this);
             Lane lane = Lane.here();
             if (lane.control == this) {
                 lane.control = null;

@@ -48,11 +48,22 @@ pub fn crash_of(log: &str, package: &str) -> Option<String> {
         .iter()
         .rposition(|(_, text)| text.starts_with(&marker))?;
     let pid = lines[at].0;
-    let mut block = lines[at + 1..]
+    let block = lines[at + 1..]
         .iter()
         .take_while(|(p, text)| *p == pid && !text.starts_with("FATAL EXCEPTION"))
         .map(|(_, text)| *text);
+    exception_and_frame(block, package)
+}
+
+/// The first line of a stack trace, then the first frame in the code of `package`, or the first frame when none is.
+pub fn exception_and_frame<'a>(
+    mut block: impl Iterator<Item = &'a str>,
+    package: &str,
+) -> Option<String> {
     let exception = block.next()?.trim();
+    if exception.is_empty() {
+        return None;
+    }
     let frames: Vec<&str> = block
         .filter_map(|text| text.trim().strip_prefix("at "))
         .collect();

@@ -7,15 +7,16 @@ use std::time::Duration;
 
 use phonedriver_core::device::DeviceEvent;
 use phonedriver_core::error::{DeviceId, Error, Op};
+use phonedriver_core::fault::Faults;
 use serde_json::Value;
 use tokio::net::TcpStream;
 use tokio::net::tcp::OwnedWriteHalf;
-use tokio::sync::{broadcast, oneshot};
+use tokio::sync::{broadcast, oneshot, watch};
 use tokio::task::JoinHandle;
 
 use crate::adb::Result;
 use crate::agent::{read_frame, write_frame};
-use crate::map;
+use crate::{faults, map};
 
 type Pending = Arc<Mutex<HashMap<u64, oneshot::Sender<Value>>>>;
 
@@ -29,6 +30,7 @@ pub struct Control {
     pending: Pending,
     next_id: AtomicU64,
     reader: JoinHandle<()>,
+    faults: watch::Receiver<Faults>,
 }
 
 impl Control {
@@ -43,6 +45,7 @@ impl Control {
         let (mut read, write) = stream.into_split();
         let pending: Pending = Arc::default();
         let waiting = pending.clone();
+        let (heard, faults) = watch::channel(Faults::default());
         let reader = tokio::spawn(async move {
             while let Ok(frame) = read_frame(&mut read).await {
                 if let Some(id) = frame["id"].as_u64() {
@@ -53,11 +56,14 @@ impl Control {
                     if let Some(tx) = sender {
                         let _ = tx.send(frame);
                     }
-                } else if let Some(event) = map::event(&frame, density) {
+                } else if !faults::hear(&heard, &frame)
+                    && let Some(event) = map::event(&frame, density)
+                {
                     let _ = events.send(event);
                 }
             }
             waiting.lock().unwrap_or_else(|e| e.into_inner()).clear();
+            heard.send_modify(|f| f.watch(false));
             let _ = events.send(DeviceEvent::Gone);
         });
         Control {
@@ -66,7 +72,13 @@ impl Control {
             pending,
             next_id: AtomicU64::new(1),
             reader,
+            faults,
         }
+    }
+
+    /// What the agent's activity controller has pushed on this stream.
+    pub fn faults(&self) -> watch::Receiver<Faults> {
+        self.faults.clone()
     }
 
     /// Sends `req` (an object with an `op`) and returns the agent's reply. `op` names the operation in errors.
@@ -174,6 +186,32 @@ mod tests {
             .unwrap();
         let (asked, _agent) = answer.await.unwrap();
         assert_eq!(asked["barrier"], 700);
+    }
+
+    #[tokio::test]
+    async fn a_crash_pushed_before_a_reply_is_heard_by_the_time_the_reply_is() {
+        let (control, mut agent) = connected().await;
+        let faults = control.faults();
+        let answer = tokio::spawn(async move {
+            let asked = read_frame(&mut agent).await.unwrap();
+            for frame in [
+                json!({"ev": "fault_watch", "live": true}),
+                json!({"ev": "crashed", "process": "com.example", "stack": "java.lang.Error: boom"}),
+                json!({"id": asked["id"], "ok": true}),
+            ] {
+                write_frame(&mut agent, &frame).await.unwrap();
+            }
+            agent
+        });
+        control
+            .request(Op::Tree, json!({"op": "tree"}), Duration::ZERO)
+            .await
+            .unwrap();
+        assert!(faults.borrow().watching());
+        let before = tokio::time::Instant::now() - Duration::from_secs(60);
+        let app = phonedriver_core::device::AppId("com.example".into());
+        assert_eq!(faults.borrow().of(&app, before).count(), 1);
+        drop(answer.await.unwrap());
     }
 
     #[tokio::test]

@@ -739,6 +739,9 @@ pub const ALREADY_SET: &str = "; already set: ";
 /// Inside a `Refused` from a touch that was aimed at one app and would have landed on another (decision D362).
 pub const TOOK_THE_SCREEN: &str = " took the screen (";
 
+/// Inside a `Refused` from a call Android's declaration of an unanswering app ended or kept from running (D682).
+pub const STOPPED_ANSWERING: &str = "stopped answering";
+
 /// Starts a `Refused` from `demo off` that ran and left values not as they were (decision D315).
 pub const NOT_PUT_BACK: &str = "demo off could not put back: ";
 
@@ -1086,6 +1089,7 @@ impl Error {
             Error::Transport { .. } => "Run `phonedriver doctor` to check the connection.".into(),
             Error::Refused { detail } if detail.starts_with("an incoming call") && detail.contains(TOOK_THE_SCREEN) => "The person answers or declines the call on the phone; then run the same command again.".into(),
             Error::Refused { detail } if detail.starts_with(crate::device::AIM_CHANGED) => "`snapshot` shows what is over the app; once it is gone, run the same command again.".into(),
+            Error::Refused { detail } if detail.contains(STOPPED_ANSWERING) => "`snapshot` shows what is in front now; if Android put its \"isn't responding\" dialog up, its buttons close the app or wait for it.".into(),
             Error::Refused { detail } if detail.contains(TOOK_THE_SCREEN) => "`snapshot` shows what is in front; once the app you meant is there again, run the same command again.".into(),
             Error::Refused { detail } if detail.starts_with("the screen turned off") || detail.starts_with("the screen locked") => "Wake the screen (a PIN lock needs the person), then run the same command again.".into(),
             Error::Refused { detail } if detail.contains(ALREADY_SET) => "Check what the message names before you run the command again: the writes it lists as already set were made, the rest were not.".into(),

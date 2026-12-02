@@ -18,14 +18,14 @@ use crate::daemon::sources::Sources;
 use crate::daemon::trace::TraceOptions;
 use crate::daemon::{Config, Daemon, socket};
 use phonedriver_core::device::DisplayMode;
-use phonedriver_core::error::{Category, span};
+use phonedriver_core::error::{Category, STOPPED_ANSWERING, span};
 use phonedriver_core::render::plural;
 use phonedriver_core::scope::AppScope;
 
 use crate::paths;
 use crate::variables;
 use crate::wire::{
-    ActionResult, Approval, BatchResult, DeviceEntry, FieldResult, Kind, Observation,
+    ActionResult, Approval, BatchResult, Crashed, DeviceEntry, FieldResult, Kind, Observation,
     ScreenshotResult, ShellResult, VERSION,
 };
 
@@ -4997,10 +4997,31 @@ pub(crate) struct Replay {
 
 /// ` · crashed: <what>` for a replayed step after which the app stopped, so a replay of a bug report shows the bug.
 fn crash_note(reply: &Value) -> String {
+    let kind = match reply["crashed"]["not_responding"] == true {
+        true => "not responding",
+        false => "crashed",
+    };
     reply["crashed"]["what"]
         .as_str()
-        .map(|what| format!(" · crashed: {what}"))
+        .map(|what| format!(" · {kind}: {what}"))
         .unwrap_or_default()
+}
+
+/// The lines a reply ends with for an app that crashed or that Android declared unanswering.
+fn fault_lines(c: &Crashed) -> String {
+    let when = match c.earlier {
+        true => "before this action, and no reply has said so",
+        false => "during this action",
+    };
+    let Crashed { app, what, .. } = c;
+    match c.not_responding {
+        true => format!(
+            "not responding: {app} stopped answering {when}: {what}\nhint: `snapshot` shows what is in front now; if Android put its \"isn't responding\" dialog up, its buttons close the app or wait for it"
+        ),
+        false => format!(
+            "crashed: {app} stopped {when}: {what}\nhint: `phonedriver logs {app}` prints its last log lines"
+        ),
+    }
 }
 
 /// The screen after a replayed step against the screenshot kept for it.
@@ -5608,17 +5629,20 @@ impl Replay {
                 && let Ok(r) = &outcome
                 && let Some(what) = r["crashed"]["what"].as_str()
             {
-                let why = refused(&format!(
-                    "{} crashed: {what}",
-                    r["crashed"]["app"].as_str().unwrap_or_default()
-                ));
+                let hung = r["crashed"]["not_responding"] == true;
+                let app = r["crashed"]["app"].as_str().unwrap_or_default();
+                let why = refused(&match hung {
+                    true => format!("{app} {STOPPED_ANSWERING}: {what}"),
+                    false => format!("{app} crashed: {what}"),
+                });
                 let mut failure = self
                     .stopped(client, with, i + 1, &done, why, None, &typed)
                     .await;
                 if let Failure::Rpc(e) = &mut failure
                     && let Some(data) = e.data.as_object_mut()
                 {
-                    data.insert("crashed".into(), json!(what));
+                    let key = if hung { "not_responding" } else { "crashed" };
+                    data.insert(key.into(), json!(what));
                 }
                 return Err(failure);
             }
@@ -6920,10 +6944,8 @@ pub(crate) fn show_action(result: &Value, json: bool) -> Result<String, Failure>
         out.push_str(&r.observation.text);
     }
     if let Some(crash) = &r.crashed {
-        out.push_str(&format!(
-            "\ncrashed: {} stopped during this action: {}\nhint: `phonedriver logs {}` prints its last log lines",
-            crash.app, crash.what, crash.app
-        ));
+        out.push('\n');
+        out.push_str(&fault_lines(crash));
     }
     if r.observation.empty {
         if let Some(u) = &r.unverified {
@@ -8079,6 +8101,28 @@ mod tests {
             " · crashed: java.lang.IllegalStateException: boom"
         );
         assert_eq!(crash_note(&json!({"changed": true})), "");
+    }
+
+    #[test]
+    fn an_app_android_declared_unanswering_is_told_apart_from_a_crash() {
+        let mut v = action(false, "diff", "");
+        v["crashed"] = json!({"app": "com.example", "what": "Input dispatching timed out", "not_responding": true});
+        let shown = show_action(&v, false).unwrap();
+        assert!(
+            shown.contains("\nnot responding: com.example stopped answering during this action: Input dispatching timed out\nhint: `snapshot` shows what is in front now; if Android put its \"isn't responding\" dialog up, its buttons close the app or wait for it"),
+            "{shown}"
+        );
+        assert!(!shown.contains("crashed"), "{shown}");
+        v["crashed"]["earlier"] = json!(true);
+        let shown = show_action(&v, false).unwrap();
+        assert!(
+            shown.contains("stopped answering before this action, and no reply has said so: "),
+            "{shown}"
+        );
+        assert_eq!(
+            crash_note(&v),
+            " · not responding: Input dispatching timed out"
+        );
     }
 
     #[test]

@@ -309,6 +309,7 @@ impl Actor {
             .map(|app| app.id.clone());
         let began = Instant::now();
         let sent = std::time::Instant::now();
+        self.working_on = front.clone().filter(|_| !launches);
         let to_home = matches!(&p.action, Action::Press { key } if key == "home");
         if let Some(on) = &p.on {
             self.on_screen(s, on).await?;
@@ -328,6 +329,7 @@ impl Actor {
         });
         self.warm = (!standing.orders.is_empty()).then_some(false);
         let acted = self.act_now(s, p).await;
+        self.working_on = None;
         self.ready = None;
         standing.page = leaves && self.warm.take() != Some(true);
         self.started_cold = standing.page && !standing.orders.is_empty();
@@ -367,14 +369,28 @@ impl Actor {
         }
         result.woke = woke;
         result.unlocked = unlocked;
-        result = match self.obey(s, result, standing).await {
-            Ok(r) => r,
-            Err(e) => {
-                s.unsure = true;
-                return Err(e);
-            }
-        };
-        if let Some(app) = front.filter(|_| !launches && result.observation.kind == Kind::Full) {
+        if !unanswering(&result) {
+            result = match self.obey(s, result, standing).await {
+                Ok(r) => r,
+                Err(e) => {
+                    s.unsure = true;
+                    return Err(e);
+                }
+            };
+        }
+        if let Some(pushed) = self.unsaid_fault(front.as_deref().filter(|_| !launches), began) {
+            result.crashed = Some(pushed);
+        }
+        let stayed = s
+            .last
+            .as_ref()
+            .and_then(|last| last.header.app.as_ref())
+            .map(|now| now.id.as_str())
+            == front.as_deref();
+        let unread = result.crashed.is_none()
+            && result.observation.kind == Kind::Full
+            && !self.told(began, stayed);
+        if let Some(app) = front.filter(|_| !launches && unread) {
             let t = Instant::now();
             let asked = LogRequest {
                 app: AppId(app.clone()),
@@ -400,7 +416,7 @@ impl Actor {
                 }
             }
             if let Some(what) = crash {
-                result.crashed = Some(Crashed { app, what });
+                result.crashed = Some(Crashed::stopped(app, what));
             }
             self.lap("crash_log", t);
         }
@@ -688,7 +704,7 @@ impl Actor {
                     && r.observation.kind == Kind::Diff
                     && r.observation.text.is_empty();
                 let target = found.as_ref().map(|e| e.r#ref);
-                if !p.settle {
+                if !p.settle || unanswering(&r) {
                     return Ok(landed(r));
                 }
                 let r = Box::pin(self.after_the_press(s, r, ripple_only, cfg, summary, at, target))
@@ -1102,10 +1118,7 @@ impl Actor {
                     r.summary.push_str(&but);
                     crashed = crash;
                 }
-                r.crashed = crashed.map(|what| Crashed {
-                    app: found.id.0.clone(),
-                    what,
-                });
+                r.crashed = crashed.map(|what| Crashed::stopped(found.id.0.clone(), what));
                 Ok(r)
             }
             Action::Open { url, app } => {
@@ -2702,6 +2715,13 @@ fn names_app(tree: &RawTree, screen: Size, name: &str) -> bool {
     phonedriver_core::alert::find(tree, screen)
         .iter()
         .any(|(_, a)| !a.crash && a.title.as_deref().is_some_and(|t| t.contains(name)))
+}
+
+/// Whether the wait for this reply ended because Android declared the app unanswering.
+pub(super) fn unanswering(r: &ActionResult) -> bool {
+    r.crashed
+        .as_ref()
+        .is_some_and(|c| c.not_responding && !c.earlier)
 }
 
 /// Android's own dialog for an app that crashed names the app as a prompt of the app's does; it says the app is gone.
