@@ -2672,6 +2672,95 @@ async fn matrix_and_store_shots_fail_when_a_run_fails_and_refuse_what_cannot_run
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
+/// On an Android emulator `diff-builds` turns the animations off for its runs and puts them back, and tells a
+/// slowdown by how long the app's own frames waited for its UI thread.
+#[tokio::test(flavor = "multi_thread")]
+async fn diff_builds_on_an_emulator_times_the_ui_thread_with_the_animations_off() {
+    let fake = Arc::new(
+        FakeDevice::new(vec![tree(&["Pay"])])
+            .lacking(Capabilities::FRAMES)
+            .with_id("android:emulator-5554")
+            .with_perf(),
+    );
+    fake.with_env(&[("animations", Some("1.0/1.0/null"))]);
+    fake.install(&[("dev.x", "Shop")]);
+    fake.set_installs(&["dev.x"]);
+    let reading = |stall| phonedriver_core::perf::Reading {
+        frames: 4,
+        memory_kb: Some(1000),
+        emulator: true,
+        stall_ms: Some(stall),
+        ..Default::default()
+    };
+    for stall in [10, 200, 12, 205] {
+        // The read before the step, the read after it, and the run's memory read.
+        fake.queue_perf(Default::default());
+        fake.queue_perf(reading(stall));
+        fake.queue_perf(Default::default());
+    }
+    let launched = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let n = launched.clone();
+    fake.on_launch(move |_| {
+        let n = n.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Some(vec![tree(&["Pay", &format!("started {n}")])])
+    });
+    let (home, socket) = served(fake.clone()).await;
+    let path = |n: &str| home.path().join(n).to_str().unwrap().to_string();
+    for build in ["old.apk", "new.apk"] {
+        std::fs::write(path(build), build).unwrap();
+    }
+    let launch = r#"{"method":"act","params":{"action":{"kind":"launch","app":"dev.x","restart":true}},"summary":"l"}"#;
+    std::fs::write(path("pay.steps"), format!("{launch}\n")).unwrap();
+    let (flow, old, new, out) = (
+        path("pay.steps"),
+        path("old.apk"),
+        path("new.apk"),
+        path("report"),
+    );
+    let (ok, said) = run(
+        &home,
+        &socket,
+        &[
+            "diff-builds",
+            &flow,
+            "--old",
+            &old,
+            "--new",
+            &new,
+            "--runs",
+            "2",
+            "--out",
+            &out,
+        ],
+    )
+    .await;
+    assert!(
+        !ok && said.contains("the UI thread was held up 11 → 202 ms (median of 2)"),
+        "{said}"
+    );
+    let writes: Vec<String> = fake
+        .calls()
+        .iter()
+        .filter_map(|c| match c {
+            Call::Env(phonedriver_core::env::EnvStep::Put(v)) => Some(format!("{v:?}")),
+            Call::Install(_) => Some("install".into()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        writes.first().map(String::as_str),
+        Some(r#"[("animations", Some("off"))]"#),
+        "{writes:?}"
+    );
+    assert_eq!(
+        writes.last().map(String::as_str),
+        Some(r#"[("animations", Some("1.0/1.0/null"))]"#),
+        "{writes:?}"
+    );
+    let report = std::fs::read_to_string(format!("{out}/report.json")).unwrap_or_default();
+    assert!(report.contains("\"stall_ms\""), "{report}");
+}
+
 /// `diff-builds` plays one saved run on each build in turns, answers 0 when nothing differs and 1 with the lines
 /// when something does, writes the report, and refuses what it cannot run before it removes anything.
 #[tokio::test(flavor = "multi_thread")]

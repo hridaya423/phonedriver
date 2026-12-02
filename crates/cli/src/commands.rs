@@ -3331,7 +3331,7 @@ pub(crate) async fn put_back_after_a_run(
 
 /// A replay's answer with the lines about its environment: before the steps what was pinned, after them what was
 /// put back, and on a failure a note that adds to its message.
-fn with_env_lines(
+pub(crate) fn with_env_lines(
     played: Result<String, Failure>,
     pin: &str,
     back: Result<String, String>,
@@ -5672,7 +5672,13 @@ impl Replay {
             let replied = outcome.as_ref().ok().map(|r| {
                 let ms = |key: &str| r[key].as_u64().and_then(|ms| u32::try_from(ms).ok());
                 (
-                    (ms("settle_ms"), ms("drawn_ms")),
+                    (
+                        ms("settle_ms"),
+                        ms("drawn_ms"),
+                        r["perf"]["stall_ms"]
+                            .as_u64()
+                            .and_then(|ms| u32::try_from(ms).ok()),
+                    ),
                     r["crashed"]["what"].as_str().map(str::to_string),
                 )
             });

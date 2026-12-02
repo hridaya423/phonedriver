@@ -13,7 +13,7 @@ use phonedriver_core::render::plural;
 use serde_json::{Value, json};
 
 use crate::client::{Client, Failure};
-use crate::commands::{Replay, decode, masked};
+use crate::commands::{Replay, decode, masked, put_back_after_a_run, with_env_lines};
 use crate::compare::Picture;
 use crate::wire::{Observation, ScreenshotResult};
 
@@ -33,6 +33,8 @@ pub struct Look {
     pub settle_ms: Option<u32>,
     /// When the screen last drew after the step's action.
     pub drawn_ms: Option<u32>,
+    /// The longest the app's UI thread held up a frame in the step's action, on the device's own clock.
+    pub stall_ms: Option<u32>,
     pub crashed: Option<String>,
     pub items: Vec<Item>,
     pub findings: Vec<String>,
@@ -54,13 +56,14 @@ impl Watch {
         client: &mut Client,
         with: &(dyn Fn(Value) -> Value + Sync),
         step: usize,
-        (settle_ms, drawn_ms): (Option<u32>, Option<u32>),
+        (settle_ms, drawn_ms, stall_ms): (Option<u32>, Option<u32>, Option<u32>),
         crashed: Option<String>,
     ) {
         let mut look = Look {
             step,
             settle_ms,
             drawn_ms,
+            stall_ms,
             crashed,
             ..Look::default()
         };
@@ -351,6 +354,25 @@ fn drawn(runs: &[Run], step: usize) -> Vec<u32> {
     times(runs, step, |l| l.drawn_ms)
 }
 
+fn stalled(runs: &[Run], step: usize) -> Vec<u32> {
+    times(runs, step, |l| l.stall_ms)
+}
+
+/// The device's own clock read this step often enough in both builds to judge how long its UI thread was held up.
+fn on_the_devices_clock(old: &[Run], new: &[Run], step: usize) -> bool {
+    stalled(old, step).len() > 1 && stalled(new, step).len() > 1
+}
+
+/// A slowdown as seen from outside the app: when its screen last drew, else when it settled.
+fn seen_slower(old: &[Run], new: &[Run], step: usize) -> Option<String> {
+    builds::slower(&drawn(old, step), &drawn(new, step))
+        .map(|(a, b)| format!("last drew {a} → {b} ms after the action"))
+        .or_else(|| {
+            builds::slower(&settled(old, step), &settled(new, step))
+                .map(|(a, b)| format!("settled in {a} → {b} ms"))
+        })
+}
+
 fn memories(runs: &[Run]) -> Vec<u64> {
     runs.iter().filter_map(|r| r.memory_kb).collect()
 }
@@ -365,14 +387,21 @@ fn reached(old: &[Run], new: &[Run], steps: &[String]) -> usize {
         .min(steps.len())
 }
 
-/// What the report says beside the differences, a step and a line each: pictures that could not be compared.
+/// What the report says beside the differences, a step and a line each: pictures that could not be compared, and
+/// times seen from outside that the device's own clock does not bear out.
 pub fn notes(old: &[Run], new: &[Run], steps: &[String]) -> Vec<(usize, String)> {
     (1..=reached(old, new, steps))
         .flat_map(|step| {
-            Taken::of(old, new, step)
-                .said
-                .into_iter()
-                .map(move |s| (step, s))
+            let mut said = Taken::of(old, new, step).said;
+            if on_the_devices_clock(old, new, step)
+                && builds::slower(&stalled(old, step), &stalled(new, step)).is_none()
+                && let Some(seen) = seen_slower(old, new, step)
+            {
+                said.push(format!(
+                    "seen from outside the emulator it {seen}, but its UI thread was not held up longer: not counted"
+                ));
+            }
+            said.into_iter().map(move |s| (step, s))
         })
         .collect()
 }
@@ -419,12 +448,13 @@ pub fn differences(old: &[Run], new: &[Run], steps: &[String]) -> Vec<Difference
         if let Some((what, regions)) = pixels(old, new, step) {
             add(&mut found, Some(step), "pixels", what, regions);
         }
-        let slowed = builds::slower(&drawn(old, step), &drawn(new, step))
-            .map(|(a, b)| format!("last drew {a} → {b} ms after the action"))
-            .or_else(|| {
-                builds::slower(&settled(old, step), &settled(new, step))
-                    .map(|(a, b)| format!("settled in {a} → {b} ms"))
-            });
+        // Observed on a loaded API 37 emulator: identical launch code last drew 358 ms apart as seen from outside.
+        let slowed = if on_the_devices_clock(old, new, step) {
+            builds::slower(&stalled(old, step), &stalled(new, step))
+                .map(|(a, b)| format!("the UI thread was held up {a} → {b} ms"))
+        } else {
+            seen_slower(old, new, step)
+        };
         if let Some(what) = slowed {
             let what = format!("{what} (median of {})", both.len());
             add(&mut found, Some(step), "slower", what, Vec::new());
@@ -546,13 +576,15 @@ struct Build<'a> {
     runs: Vec<Run>,
 }
 
-/// Removes the app, installs `build` and replays the file once, reading each step's screen.
+/// Removes the app, installs `build` and replays the file once, reading each step's screen. With `timed`, each action
+/// also reads how long the app's frames waited for its UI thread.
 async fn once(
     client: &mut Client,
     with: &(dyn Fn(Value) -> Value + Sync),
     args: &Args,
     app: &mut String,
     build: &mut Build<'_>,
+    timed: bool,
 ) -> Result<(), Failure> {
     let listed = client.call("apps", with(json!({}))).await?;
     let there = listed
@@ -592,7 +624,10 @@ async fn once(
     let mut replay = Replay::read(&args.file, 1, args.vars.clone())?;
     replay.any_build = true;
     replay.watch = Some(Watch::default());
-    let act = |action: Value| with(json!({"action": action, "settle": true, "drawn": true}));
+    let orders: &[&str] = if timed { &["perf"] } else { &[] };
+    let act = |action: Value| {
+        with(json!({"action": action, "settle": true, "drawn": true, "expect": orders}))
+    };
     let played = replay.play(client, &act, with, true).await;
     let stopped = match played {
         Ok(_) => None,
@@ -735,14 +770,43 @@ pub async fn run(
         runs: Vec::new(),
     };
     let mut builds = [build("old", &args.old), build("new", &args.new)];
-    for n in 1..=args.runs {
+    // Observed on the API 37 emulator: with animations on, the renderer holds the UI thread at every frame, and a
+    // 150 ms sleep in a click handler was lost in it.
+    let still = match id.starts_with("android:emulator-") {
+        false => None,
+        true => Some(
+            client
+                .call(
+                    "env",
+                    with(json!({"action": "set", "values": {"animations": "off"}, "scoped": true})),
+                )
+                .await
+                .map(|_| ()),
+        ),
+    };
+    let timed = matches!(still, Some(Ok(())));
+    let mut ran = Ok(());
+    'rounds: for n in 1..=args.runs {
         for build in &mut builds {
             crate::client::doing(format!(
                 "run {n} of {}, the {} build",
                 args.runs, build.name
             ));
-            once(client, &with, &args, &mut app, build).await?;
+            ran = once(client, &with, &args, &mut app, build, timed).await;
+            if ran.is_err() {
+                break 'rounds;
+            }
         }
+    }
+    let back = match timed {
+        true => Some(put_back_after_a_run(client, &with).await),
+        false => None,
+    };
+    if let Err(failure) = ran {
+        return match back {
+            Some(back) => with_env_lines(Err(failure), "", back, false),
+            None => Err(failure),
+        };
     }
     let [old, new] = &builds;
     let mut found = differences(&old.runs, &new.runs, &steps);
@@ -754,10 +818,11 @@ pub async fn run(
         *text = masked(client, text).await?;
     }
     let of_each = format!(
-        "old {}, new {} · {} of each, in turns",
+        "old {}, new {} · {} of each, in turns{}",
         old.version,
         new.version,
-        plural(u64::from(args.runs), "run")
+        plural(u64::from(args.runs), "run"),
+        if timed { ", animations off" } else { "" }
     );
     let file = args.file.display();
     let mut lines = vec![if found.is_empty() {
@@ -780,6 +845,14 @@ pub async fn run(
     for (n, note) in &notes {
         lines.push(format!("note: step {n} {}: {note}", steps[n - 1]));
     }
+    match (&still, &back) {
+        (Some(Err(why)), _) => lines.push(format!(
+            "note: animations could not be turned off, so how long the UI thread was held up is not judged: {}",
+            why.message()
+        )),
+        (_, Some(Err(left))) => lines.push(left.clone()),
+        _ => {}
+    }
     if args.runs < 2 {
         lines.push("one run of each: times are not judged, and what a screen changes by itself can show as a difference".into());
     }
@@ -791,6 +864,7 @@ pub async fn run(
         "runs": args.runs,
         "steps": steps,
         "settle_ms": (1..=steps.len()).map(|n| json!({"old": settled(&old.runs, n), "new": settled(&new.runs, n)})).collect::<Vec<_>>(),
+        "stall_ms": (1..=steps.len()).map(|n| json!({"old": stalled(&old.runs, n), "new": stalled(&new.runs, n)})).collect::<Vec<_>>(),
         "drawn_ms": (1..=steps.len()).map(|n| json!({"old": drawn(&old.runs, n), "new": drawn(&new.runs, n)})).collect::<Vec<_>>(),
         "memory_kb": {"old": memories(&old.runs), "new": memories(&new.runs)},
         "notes": notes.iter().map(|(step, note)| json!({"step": step, "note": note})).collect::<Vec<_>>(),
@@ -1000,6 +1074,48 @@ mod tests {
         assert_eq!(lines(&moving), vec![]);
         let faint = differences(&runs(255, 240), &runs(228, 215), &steps());
         assert_eq!(lines(&faint), vec![]);
+    }
+
+    #[test]
+    fn a_ui_thread_held_up_longer_on_the_devices_clock_is_the_slowdown_that_is_told() {
+        let run = |stall, settle| {
+            let mut seen = look(1, settle, "Pay", "1");
+            seen.stall_ms = Some(stall);
+            run_of(vec![seen], 1)
+        };
+        let old = [run(16, 900), run(12, 1400), run(20, 700)];
+        let new = [run(150, 1100), run(148, 600), run(151, 1300)];
+        assert_eq!(
+            lines(&differences(&old, &new, &steps())),
+            vec![(
+                Some(1),
+                "slower",
+                "the UI thread was held up 16 → 150 ms (median of 3)"
+            )]
+        );
+        assert_eq!(lines(&differences(&new, &new, &steps())), vec![]);
+        assert_eq!(lines(&differences(&new, &old, &steps())), vec![]);
+    }
+
+    #[test]
+    fn a_time_seen_from_outside_is_noted_not_counted_where_the_devices_clock_read_the_step() {
+        let run = |stall, drawn| {
+            let mut seen = look(1, 900, "Pay", "1");
+            seen.stall_ms = Some(stall);
+            seen.drawn_ms = Some(drawn);
+            run_of(vec![seen], 1)
+        };
+        let old = [run(16, 1860), run(12, 1872), run(20, 1880)];
+        let new = [run(17, 2225), run(13, 2230), run(21, 2236)];
+        assert_eq!(lines(&differences(&old, &new, &steps())), vec![]);
+        assert_eq!(
+            notes(&old, &new, &steps()),
+            vec![(
+                1,
+                "seen from outside the emulator it last drew 1872 → 2230 ms after the action, but its UI thread was not held up longer: not counted".to_string()
+            )]
+        );
+        assert_eq!(notes(&new, &new, &steps()), vec![]);
     }
 
     /// A picture of another screen: the upper half dark.

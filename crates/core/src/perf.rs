@@ -16,6 +16,9 @@ pub struct Reading {
     pub slow_ui: u32,
     /// The app's resident memory in kilobytes, when the device answered.
     pub memory_kb: Option<u64>,
+    /// The longest a frame waited, after it was due, for the app's UI thread to begin it, in whole milliseconds on
+    /// the device's own clock; `None` where the device lists no frames.
+    pub stall_ms: Option<u32>,
     /// The device is an emulator, whose software renderer janks at rest: it has its own thresholds.
     pub emulator: bool,
 }
@@ -32,6 +35,9 @@ pub struct Sample {
     pub worst_ms: u32,
     #[serde(default)]
     pub slow_ui: u32,
+    /// [`Reading::stall_ms`] of the read after the action.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stall_ms: Option<u32>,
     pub mem_before_mb: Option<u32>,
     pub mem_after_mb: Option<u32>,
     #[serde(default)]
@@ -62,6 +68,7 @@ impl Sample {
             janky: after.janky,
             worst_ms: after.worst_ms,
             slow_ui: after.slow_ui,
+            stall_ms: after.stall_ms,
             mem_before_mb: before.memory_kb.map(mb),
             mem_after_mb: after.memory_kb.map(mb),
             emulator: after.emulator,
