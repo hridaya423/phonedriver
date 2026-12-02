@@ -6112,6 +6112,8 @@ A build whose app crashes during the replay fails it, as `dev` counts a crash: a
 
 **Limits.** A wake lock is what an agent can act on. CPU time is absent when the device counted none for the app. The checkin form is large (a few hundred KB) and takes about a second.
 
+**Android 13 and a charging phone (2026-12-02, amended).** Counted on the Honor X8 (Android 13) over USB. `drain` failed there on every call, 22 of 22, with `has no user id on this device`: `dumpsys package` prints `userId=10234` there, and `appId=` was all the parser read; both are read now. The phone's time on battery (`9,0,l,bt`, second figure) did not move in 48 s of charging, and the testbed had no `cpu` line and a `pwi` of 0 after six taps that kept its thread busy, so `drain` would have said `cpu 0.0 s, 0.00 mAh` of any app. A phone whose time on battery did not move across the window now gets its wake locks, which `dumpsys power` keeps either way, and the words `cpu and power are not counted while the phone charges`; `--json` gives `on_charge`. Not changed: `batterystats` is not reset and the charger is not faked off. Not counted: a figure in mAh from a phone off its charger, which needs a connection that is not the cable.
+
 ## D452. `storage` reads the app's own folder as the app's user and keeps the baseline in the daemon's memory (2026-12-02)
 
 **Question.** Which way does a shell user see an app's preferences, files and databases, and where does the baseline live so that nothing is copied off the device?
@@ -7040,11 +7042,13 @@ Under load (4 busy loops on the guest, `nproc` 4, guest load 9 to 12 at the end 
 
 ## D587. A text's contrast is measured from pixels in one place, and a layout check reports only under 3:1 (2026-12-02)
 
+The 3:1 rule is replaced by D592.
+
 **Choice.** `phonedriver_core::contrast`: given a screenshot's pixels and a box (a text's frame, or the box a text reader found), `measure` answers the background, the one colour that fills at least 40% of the box, and the ratio the strongest ink reaches against it (the 0.5% of the box's pixels with the most contrast, at least 12), so margins and the soft edges of letters do not lower it. A box with no one background (a photo, a gradient) or nothing drawn measures nothing. `passes_aa` is WCAG AA's 4.5:1, or 3:1 for large text, and `readable_grey` the grey nearest the background that reaches 4.5:1. It knows no device, so two pictures can be compared with it.
 
 **In `snapshot --layout`**, WCAG AA asks 4.5:1 of small text and 3:1 of large, and a text's size and weight cannot be read for certain from a screen, so only text under 3:1, which fails at every size, is a finding, measured in the boxes the text reader found inside the element. Disabled controls (WCAG exempts them) and password fields are not read. The fix names the readable grey.
 
-**Limits.** A failure between 3:1 and 4.5:1 is not reported; iOS's own secondary labels are about 3.4:1. Text the reader cannot read at all is not measured. A few strong pixels of an icon or a border inside the box raise what it measures.
+**Limits.** A failure between 3:1 and 4.5:1 is not reported; iOS's own secondary labels are about 3.4:1. Text the reader cannot read at all is not measured. A few strong pixels of an icon or a border inside the box raise what it measures. Apple's own bordered button on iOS 26.5, system blue on its grey fill, measures 2.9:1 and is a finding: the testbed's `net` screen has 12.
 
 
 ## D566. Keys are sent only into the app they were meant for (iPhone and Simulator, 2026-12-02)
@@ -7252,6 +7256,70 @@ Under load (4 busy loops on the guest, `nproc` 4, guest load 9 to 12 at the end 
 **Proof.** `--test all aimed_ios::an_address_that_ends_the_app_in_front_says_so_as_a_tap_does`, red then green. Live after: the reply ends `crashed: dev.phonedriver.testbed stopped during this action`, `bug` waits for macOS's report and marks the step, and a replay of its steps prints `· crashed:` on that line.
 
 **Limits.** An address that starts an app which was not in front, and crashes it, is not read: which app took the address is not known on a Simulator.
+
+## D585. The layout check runs in the daemon, as a `layout` param of `snapshot`, over pure rules in `core` (2026-12-02)
+
+**Choice.** `snapshot --layout`, not a verb of its own and not part of `--audit`. `--audit` stays tree-only and cheap (D90); the layout check also takes a screenshot at the screen's own pixels and reads its text. It runs in the daemon because it needs the raw tree (frames before they are clipped to the screen, windows, scrolling ancestors) as well as the rendered elements, and the refs its lines name must be the session's. The rules are `core::layout`, which takes elements, text boxes and pixels and knows no device. The MCP tool list does not change (it is at its cap): an agent with a shell uses the command.
+
+**Rules.** Overlap: two texts or controls in one window and under one scrolling ancestor (or none) that share more than 8 points each way and a tenth of the smaller (Compose reports touch areas grown to 48dp: the testbed's first switch reaches 7.6pt into the field under it, with nothing drawn there), neither inside the other within 2 points. A picker wheel's frame is cut to its picker first: XCTest reports it 37 points past above and below (iOS 26.5), so the testbed form's two pickers read as covering each other. Offscreen: a frame more than 4 points past a side edge with no sideways scroller around it, not read while the front window stops short of one edge (a page sliding in, issue #53: Settings at 720x1280@320 read 8 points past the edge on a screen drawn whole); or, where the platform clips frames to the screen, a text cut at the edge. Cut: `l10n::clipped` (D470), accepted only with an ellipsis, or when the read text ends within 24 points of the frame's edge and the frame holds one line, so a line the reader missed is not a finding.
+
+**Secrets.** A cut or off-screen line quotes what the screen shows, and a part of a secret typed with `secret` passes a mask that looks for whole secrets, so nothing is read over an element whose text holds one: its overlap and off-edge frame are still checked.
+
+**A screen that changes under the check.** The tree is read before the picture, so findings are reported only when a tree read after it has the same windows; otherwise the reply says a window opened or closed and to call again. Seen on the testbed's `map` screen, whose permission dialog opened between the two reads: its scrim read as six faint tab buttons.
+
+**Rejected.** A second geometry pass over OCR boxes for overlap: the tree's frames are exact and the reader merges words that touch. Vertical offscreen: a screen is scrolled up and down by nature.
+
+## D586. `matrix --layout` asks each step's snapshot for the check; `--size` is a matrix axis (2026-12-02)
+
+**Choice.** The probe `--text` already runs after each step (D470) passes `layout`, and findings are merged by step and line with their refs left out. Findings do not fail the command, as `--text`'s do not. `--size` is `env`'s `size` key (D465), Android emulators only, refused elsewhere by `env`'s own words. `default` in its list is the device's own size, pinned by nothing: Android drops an override equal to the physical size, so `env` cannot pin it and says so.
+
+## D588. A frozen frame is a changed label over unchanged pixels that still read as the old one (2026-12-02)
+
+**Choice.** A session keeps the texts and pixels of its last layout check. An element at a frame where the last check read other words, over pixels that did not change (every channel within 8), where the reader still finds the old words and not the new, is frozen. All three are required, so a label no screen shows (an image's description) is never a finding, and one whose words were at that frame before is not read. Texts are matched by place, not ref: iOS gives a text whose words changed a new ref (the testbed's planted total on the Simulator).
+
+**Limits.** It needs two layout checks in one session; `matrix --layout` makes one after each step. A frozen drawing with no text in it is not found.
+
+## D592. A text's contrast is judged by its size, read from its pixels (2026-12-02)
+
+**Replaces** D587's rule that only text under 3:1 is a finding: that left every normal text between 3:1 and 4.5:1 unreported, which WCAG AA fails.
+
+**Choice.** `contrast::type_of` reads a line of text's size from how far its ink stands above the baseline in the text reader's box, divided by the share of the type's size its tallest letter rises (Roboto and SF share it; their descenders differ, so the rows below the lowest one with 45% of the fullest row's ink are left out when the text has descenders), and its weight from the median width of its strokes against that size. Text of 17.45 point and over, or 13.45 and over with strokes of 0.13 of the size and over, is large and needs 3:1; other text needs 4.5:1. A finding names the ratio it asked for and the kind (`under WCAG AA's 4.5:1 for normal text`), and its `fix:` grey reaches that ratio. Rows crossed by one run over 60% of the box (an underline) are left out. A size that cannot be read counts as normal. A text under three characters is measured when it is read whole (the testbed's `B0` to `B9` buttons on a Simulator were skipped before).
+
+**Evidence.** On the testbed's `faint` screen of an API 37 emulator (1080x2424 at 420 dpi) 13, 14, 15 bold, 17, 20 and 24sp read 13.3, 14.1, 14.9, 17.2, 20.2 and 24.0. Measuring the whole ink span instead read the 17sp line as 17.8, large, and missed it. Roboto and SF rendered at 2 to 3 pixels a point: median stem against size 0.09 at weight 400, 0.11 to 0.12 at 500, 0.13 at 600, 0.14 to 0.15 at 700.
+
+**Limits.** A size within about half a point of 18, or of 14 for bold, can be read on either side (SF 18pt at 2 pixels a point reads 17.3). A word of descender letters alone reads too large. Weight 600 is read as bold about as often as not. Text in a script other than Latin, Greek, Cyrillic and CJK is measured with Latin proportions.
+
+## D593. A control Android cut off at the screen's side is found from the view's own width (2026-12-02)
+
+**Observed** on an API 37 emulator: `getBoundsInScreen` is clipped to the screen (a button 578px wide at x 791 of 1080 reads as ending at 1080), so the tree alone could not say it ran off, and at 200% font Windows OCR read the visible part as `Apply dk` and no finding was made. `getBoundsInParent` keeps the view's own width (578).
+
+**Choice.** The agent sends that width as `ow` when it is wider than `b`. Where a frame ends at a side of the screen and the view is wider than the frame, with no sideways list around it, the part past the side is the difference. A frame clipped by something inside the screen says nothing. Text cut inside its own frame still needs the picture. iOS frames are not clipped.
+
+**Limits.** A view drawn scaled down against a side of the screen would read as past it. Compose and web content give no wider width and are found as before.
+
+## D594. A layout check that could not look says so (2026-12-02)
+
+**Observed.** `matrix --layout` dropped a step whose windows changed during the check, and one where no picture could be read, with nothing in the report; and a check that found nothing across such a change said `nothing drawn wrong found`.
+
+**Choice.** The windows are read again after every check, with findings or without. A `layout` entry of kind `unchecked` gives the reason. `matrix` looks once more, after settling, when the windows changed (a permission dialog on the testbed's `map` screen opened that way), and a step still not checked is a line, `layout not checked at step N: ...`, counted in the first line.
+
+## D589. A layout check leaves other apps' windows over the front app alone (2026-12-02)
+
+**Observed** on an API 37 emulator: a heads-up notification of System UI over Contacts and Settings gave two overlaps, its body and its chevron, whose touch areas reach 10pt into the `Stop all timers` button below while nothing is drawn over it.
+
+**Choice.** Elements of a window that `taken::over_front` would name (another package, above the front application window, not the keyboard, an alert or a bar) are not checked. Where the only application window is a dialog that counts as an alert (a permission request), it is the front one for this (observed with the same notification over the testbed's `map` screen). The reply's hint already says that window is there. When the shade or a dialog is itself in front, it is checked.
+
+## D590. Recipes are steps files with `#` lines, built into the binary (2026-12-02)
+
+**Choice.** `recipes/*.steps` in the repository, embedded at build so an installed package and a checkout read the same ones. The `#` lines at the top give a title, `platform: android|ios|any` and `proven:`. `replay` skips `#` lines in any steps file. `recipe run` checks the device's platform before the first step and plays it as `replay` does.
+
+**Rejected.** A folder installed beside the binary: the four install paths (npm, cargo, the release archive, a checkout) would each need it.
+
+## D591. A recipe may only drive the screen, and `pull` takes only text from the address named (2026-12-02)
+
+**Choice.** Every recipe, built in or pulled, is checked when it is read: methods `act`, `wait`, `check` and `shot`; no secret step (a stranger's file could name a variable that holds your password and type it into its own page); no `device`, `on` or standing orders. `recipe pull` accepts https, ssh, `git@` and `file` addresses (`ext::` runs a command), clones one commit with `GIT_ALLOW_PROTOCOL` set and no prompt, refuses a set holding anything but `.steps`, `.md`, `.txt` and a licence, or any file over 256 KB, and keeps nothing it refused. Nothing is fetched at any other time (D9).
+
+**Limits.** A recipe's taps are not read for meaning: one can open an address or press a button that buys or deletes. The reply of `pull` says to read it first.
 
 ## D655. A path in a call is the caller's, resolved before it is sent (2026-12-02)
 
@@ -7571,6 +7639,22 @@ Under load (4 busy loops on the guest, `nproc` 4, guest load 9 to 12 at the end 
 
 **Choice.** Nothing in the command sequence is changed and `profile new` gets no memory refusal: neither the host's memory nor the guest's was short in anything measured, and the exits did not come back. The cost is written in the reference. A free-memory refusal needs a measured shortage first.
 
+## D623. A third account is not shipped: the limit stays at two (2026-12-02, adds to D615)
+
+**Question.** Plan #27 asks for four accounts. A device holds one clone profile (P9).
+
+**Reading.** One timeboxed round on API 37 emulators, with the same lane and typing path and each user's files read with `run-as`. A MANAGED profile as the second account beside user 0 passed the two-account scene 5 of 5. A PRIVATE profile passed 2 of 2, and the third run ended when the emulator process died (D624). Three accounts at once (user 0, a clone and a managed profile, the third typing non-ASCII text, which arrived whole): by hand before any code, one sitting was lost to D624 and the next passed 2 of 2; with the code, in which a second lane's `profile new` made a managed profile and the reply said `a work profile made now`, round 1 passed with each user's files holding its own account only, and the emulator process died during round 2's replay (D624).
+
+**Choice.** Neither a third nor a fourth account ships: three did not pass 5 of 5, and a second round was not run. `profile new` makes a clone only, and a second lane's is refused (D615). The managed fallback and its tests are kept on a local branch, not merged.
+
+## D624. Three emulator exits were faults in the host's graphics driver (2026-12-02, adds to D622)
+
+**Observed.** On the Windows host (RTX 4070 Ti, NVIDIA 617.42), each time `nvlddmkm` 153, a message from the NVIDIA OpenGL driver for an emulator process and then its crash in `nvoglv64.dll`, 0xc0000409. 18:40:43 UTC, "unable to recover from a kernel exception", during a `replay` step on two lanes (user 0 and a private profile). 19:11:09, "a TDR has been detected", while an emulator with user 0, a clone and a managed profile and one lane's display open sat idle. 20:27:53, the kernel exception again, during the replay of three accounts. The Windows logs of that day from midnight hold no other fault of the NVIDIA driver, though up to five emulators ran, and all three hit an emulator that had profiles on it. After a restart the users were still there, and `pm remove-user` removed them.
+
+**Reading.** These three exits have a cause: the host's graphics driver failed under the emulator. What leads it there is not known. Faults on emulators with profiles and none on the others is a lead, not a proof: the day's runs of user 0 and a clone, among them 20 profiles made and removed on one boot, had none of the three. The two exits of D622 left no such event, so this is not claimed to be their cause.
+
+**Choice.** Nothing in phonedriver changes; the reference says what happened. A software renderer for the emulator was not tried.
+
 ## D658. The SDKs' assertions are `batch` steps, and `pixels` is one the server runs itself (2026-12-02, amends D384, D397 and D403)
 
 **Found.** `assert` shipped (D380 to D384) and both SDKs still threw `NotBuilt` from all eight assert methods. Wiring them met three gaps: a `value` step over MCP wanted its target as an object (`{"text": "Total"}`) where `check` takes the words; the SDKs moved a step's `timeout_ms` to the batch, which an assertion does not read, so a given limit would have been dropped; and `pixels` was refused in a batch.
@@ -7846,3 +7930,98 @@ The same emulator freshly restarted read far fewer: three runs of the 25-frame s
 
 **Evidence.** `action/test_pr_visuals.py` runs the replay step's own script out of `action.yml` with a stand-in `phonedriver`: with `a/pay`, `b/Pay`, `pay-1`, `why? stops`, `x stops` and `x stops.logs` every run keeps its own files, none with a refused character, and `pr-visuals` gives the same runs the same names; kept screens are taken from the folders the rule names. Both tests failed on the old script. `**`, a line given twice, a literal path with a `?` beside one it would match, and a path with no file, under `/bin/bash` 3.2: the replay listed fewer files under `**` before, and both sides list and name the same runs now. No runner has uploaded such an artifact.
 
+## D711. `beam` is a command that copies one of three things, and never swaps one for another (2026-12-02)
+
+**Question.** Plan item #61: copy the current link, the clipboard or a screenshot from one connected device to another in one command.
+
+**Choice.** `phonedriver beam --from <device> --to <device> [url|clipboard|screenshot]`, command line only. Without a kind it is `url`. A kind that cannot be read fails and names the others; it does not beam something else. The client reads one device and writes the other through calls the daemon serves for any command (`act open`, `clipboard`, `screenshot`, `files`), and one new read, `beam_read`.
+
+**Why.** An agent in a session can already do each step, and the MCP tool list is at its size limit. The command is for a person or a script that wants the page on the other phone now. Falling back from a missing link to the clipboard would send whatever a person last copied to a device they did not mean it for.
+
+**Rejected.** An MCP tool or argument (characters of the list every turn pays for, with no turns measured as saved). A default that tries the kinds in turn.
+
+## D712. A Simulator's address is read from Safari's own field, opened by a tap (2026-12-02)
+
+**Observed** on iOS 26.5 Simulators. Safari's bar gives only the host (`en.wikipedia.org`), in the element list and in the runner's raw tree alike (`id TabBarItemTitle`). A tap opens a focused field (`id URL`) whose value is the whole address, with a Close button (`id CancelBarItemButton`). After a scroll the bar is a group with the same id: the first tap makes it the bar again and a second opens the field. For about a second after a page in another language loads, a `Translation Available` notice stands where the bar is.
+
+**Choice.** `beam_read url` on a `sim:` device refuses at once unless Safari is in front, waits up to 4 s for the bar, taps it, and reads the field. The identifiers are used and no label, which follows the Simulator's language. The taps are not saved as steps.
+
+**Rejected.** The raw tree (it has no full address). Safari's tab database on the host (written late, so a page just opened would beam the one before). WebKit's inspector socket (a second way into the device, with no way to tell which tab is in front from its listing alone). The bar's long-press `Copy` (it replaces the person's clipboard).
+
+**Limits.** Safari shows the search words of a search results page in place of its address: refused, since they are not one. A page with no bar (a full-screen video, a start page) is refused after 4 s.
+
+## D713. Safari's field is closed after the other device took the link, and Close is sent again if the field stayed (2026-12-02)
+
+**Observed** on an iOS 26.5 Simulator: Close sent 0, 0.15 or 0.3 s after the tap on the bar returned did nothing in 12 of 12 tries, at 0.45 s in 3 of 4, and at 0.7 s it closed the field in 4 of 4. The first live beam closed at once, left the field over the keyboard, and spent 2 s waiting for it to go.
+
+**Choice.** The client reads the address, opens it on the other device while the field is still rising, then asks `beam_read close`, which taps Close and taps it again 600 ms later while the field is still there, for 3 s. The field is also closed when the open fails or the address is refused. A reply says when it stayed open. A field that was already open when `beam` came is read and left.
+
+**Rejected.** A fixed wait before Close (0.7 s added to every beam). Judging by the button's bounds, which are final in the tree while the field still moves: built first and seen to fail.
+
+## D714. An Android device's link is the web page in front, as `page` reads it (2026-12-02)
+
+**Choice.** `beam_read url` on Android asks `Device::page` for the app in front (D71) and takes its `url`. Anything but `http` and `https` is refused by the client. Safari's and Chrome's pages are the only links read.
+
+**Why.** Chrome's address bar drops the scheme, and the page socket gives the address whole without a touch. No app publishes the deep link of the screen it shows: an activity's launch intent is what opened it, not what it shows now, and `dumpsys` shortens its address.
+
+**Limits.** What `page` limits: Chrome, and web views of debug builds. Other Chromium browsers were not tried.
+
+## D715. The clipboard is beamed as text and never printed (2026-12-02)
+
+**Choice.** `beam_read clipboard` and then `clipboard set`. No text, or an empty one, is refused. The reply and `--json` carry the number of characters.
+
+**Why.** A clipboard often holds a password or a code that nobody meant a transcript to keep. phonedriver reads Android's clipboard as the shell user; on an API 37 emulator Android's refusal of background reads did not apply to it. A physical iPhone's runner has no clipboard, and `beam` does not run on one (D718).
+
+**Proven** by the testbeds' own logs: Android to a Simulator by the edit menu's `Paste` (`value: beam android to ios ü 7Q`), which raised no paste prompt, and back by `input keyevent 279` (`value: beam ios to android ß 9Z`).
+
+## D716. The daemon decides whether a read holds a secret, and hands back nothing of one that does (2026-12-02)
+
+**Choice.** `beam_read` compares the address, the clipboard text and, for a screenshot, every label, value and hint of the screen with the secrets the daemon holds (D70). One that holds a secret answers `{secret: true}` and nothing else, and the client refuses to carry it. A screenshot's screen is read before the picture and again after it.
+
+**Why.** Replies are masked on the way out (D70), so a client that carried what it was given would put `•••` on the other device and call it done, and a picture is never masked. Looking for `•••` in the reply would also refuse every password field's own bullets.
+
+**Limits.** A secret under four characters is remembered for its own call only (D70). Text drawn as pixels with no element is not seen. A screen that shows a secret only between the two reads, around the capture, is not seen.
+
+## D717. A beamed screenshot goes to an Android emulator's Pictures through `files push` (2026-12-02)
+
+**Choice.** The client writes the PNG to a new owner-only folder under the phonedriver home, names that folder as the push's allowed folder, and removes it after. `files` takes `unsaved: true`, so `save` keeps no step that would push a file that is gone. `PHONEDRIVER_FILES` is not needed: the file is one phonedriver made, not one of the person's.
+
+**Refused.** A Simulator: `xcrun simctl addmedia` failed with `PHPhotosErrorDomain error 3301` on a new iOS 26.5 Simulator, before and after Photos had been opened, as it did on 2026-11-25. A physical Android device: a push there needs the person's approval, and `beam` asks for none.
+
+**Proven**: `/sdcard/Pictures/beam-….png`, 58,934 bytes, in the media index as 402x874, and opened in Google Photos on the emulator, which showed the Simulator's screen.
+
+## D718. What `beam` does not run on, and what its reply claims (2026-12-02)
+
+**Choice.** An `ios:` device at either end, one device named twice, and a farm host's device are refused before anything is read; the farm refusal says which host to run on, as every command that stays on its machine does (D557). `beam url` opens without settling and its reply names both ends and the address; it names no app on the other device, since a Simulator opening a link from its home screen was read as still showing the home screen. `open`'s own `but … has not drawn yet` is carried over.
+
+**Why not on an iPhone.** No phone was connected, and the Safari taps were seen only on a Simulator.
+
+**Evidence.** iOS 26.5 Simulator on a Mac mini, API 37 emulator on a Windows PC, the adb server reached through an SSH tunnel. Safari to Chrome, `https://example.com/?beam=…`, 10 of 10 shown in Chrome's address bar: median 1.28 s, worst 1.45 s, best 1.18 s, command start to exit (guest load 0.25 at the start, 2.45 at the end). Chrome to Safari, 10 of 10 shown in Safari's opened field: median 2.06 s, worst 2.44 s. A scrolled Wikipedia article with Safari's bar shrunk: 3 of 3, 3.0 to 3.6 s. The plan's gate names a physical iPhone as the source; that is not proven.
+
+
+## D604. A phone is judged by the frames its app's own thread ran late in (2026-12-02)
+
+**Counted** on the Honor X8 (Android 13, 90 Hz) with the testbed's log as the witness, `slow_ui` of `dumpsys gfxinfo`:
+
+| action | n | slow frames | share of the frames |
+|---|---|---|---|
+| `tap Smooth`, 12 frames of motion | 100 | 0 to 11, median 1 | 20 % at most |
+| `tap Jank`, 50 ms of sleep in each of 25 frames | 20 | 15 to 21, median 19 | 24 to 32 % |
+| `scroll`, a list | 40 | 0 | 0 % |
+| a tap that changes tab | 30 | 0 or 1 | 4 % at most |
+
+The emulator's rule (D448) would have flagged none of the 20: the phone draws 51 to 67 frames around a tap, so the late ones are a third at most.
+
+**Choice.** A phone's action is notable at 13 late frames and 20 % of the frames drawn, or 20 MB of memory. With every Android device judged, `judged` and the words `not judged on this device yet` are gone. This replaces the last part of D448.
+
+**Memory on that phone.** The growing tap holds 24 MB more each time. The first two taps after a fresh start moved the resident set by 3 and 0 MB and the third by 48, the same in two runs and in `/proc/<pid>/status` read beside it: the figures are the phone's, and the collector gave back as much as the first block took.
+
+**Limits.** One phone, one refresh rate. The margin is two frames on each side. The settle cut the janky animation short (760 to 1,061 ms of 1,250). A hitch of fewer than 13 frames is not named. An iPhone has no frame statistics here.
+
+## D737. Android names each capability it has (2026-12-02)
+
+**Seen** on the unreleased v0.2.0: `type --secret --into password` on an Android emulator exited 1 with `nothing was typed: on a Simulator a secret is set on its field ... and no field was found`. `AndroidDevice` declared `Capabilities::all()`, so D625's `FIELD_SET` turned on for it and the daemon took the Simulator's path, which Android has no `set_field` for. No test saw it: the fake device leaves `FIELD_SET` out unless a test asks for it.
+
+**Choice.** Android lists its capabilities one by one, and a test pins the list by name. A flag added to `Capabilities` is off on Android until someone adds it there and to the test, as both iOS device types already do.
+
+**Evidence.** The pinning test failed on `Capabilities::all()` with `FIELD_SET` in the list. Live on an API 37 emulator on a Windows PC: `ok typed into @e9 · verified`, the testbed logged `"field":"password","len":14`, the reply, the files under the daemon's home and the device log held the secret 0 times, and a plain `type` into that field was refused with the password-field error.

@@ -112,6 +112,7 @@ pub const ACTOR_METHODS: &[&str] = &[
     "location",
     "posture",
     "listen",
+    "beam_read",
 ];
 
 pub use farm::routed_to_a_host;
@@ -861,6 +862,7 @@ impl Daemon {
                     "logs" => Call::Logs(rpc::params(params)?),
                     "network" => Call::Network(rpc::params(params)?),
                     "camera" => Call::Camera(rpc::params(params)?),
+                    "beam_read" => Call::BeamRead(rpc::params(params)?),
                     "location" => Call::Location(rpc::params(params)?),
                     "posture" => Call::Posture(rpc::params(params)?),
                     "listen" => Call::Listen(rpc::params(params)?),
