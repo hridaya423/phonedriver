@@ -9,6 +9,11 @@ enum Log {
         return open(dir.appendingPathComponent("putb.log").path, O_WRONLY | O_APPEND | O_CREAT, 0o644)
     }()
 
+    /// Waits until the lines handed to `event` are written, for a caller about to stop the app.
+    static func flush() {
+        queue.sync {}
+    }
+
     static func event(_ name: String, _ fields: [String: Any] = [:]) {
         var object = fields
         object["ev"] = name

@@ -1,0 +1,168 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:padding="8dp">
+
+    <TextView
+        android:id="@+id/sv_title"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="Layout screen" />
+
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="Plain label" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal">
+
+        <Button
+            android:id="@+id/sv_save"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="Save" />
+
+        <Button
+            android:id="@+id/sv_cancel"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="Cancel" />
+    </LinearLayout>
+
+    <EditText
+        android:id="@+id/sv_name"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:hint="Full name" />
+
+    <EditText
+        android:id="@+id/sv_email"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:hint="Email address" />
+
+    <CheckBox
+        android:id="@+id/sv_agree"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="Accept the terms" />
+
+    <Switch
+        android:id="@+id/sv_notify"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="Notifications" />
+
+    <RadioGroup
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal">
+
+        <RadioButton
+            android:id="@+id/sv_radio_a"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Option A" />
+
+        <RadioButton
+            android:id="@+id/sv_radio_b"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Option B" />
+    </RadioGroup>
+
+    <SeekBar
+        android:id="@+id/sv_volume"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:contentDescription="Volume" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal">
+
+        <ImageButton
+            android:id="@+id/sv_star"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:contentDescription="Star"
+            android:src="@android:drawable/btn_star" />
+
+        <ImageButton
+            android:id="@+id/sv_share"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:src="@android:drawable/ic_menu_share" />
+
+        <Button
+            android:id="@+id/sv_tiny"
+            android:layout_width="24dp"
+            android:layout_height="24dp"
+            android:padding="0dp"
+            android:text="T" />
+    </LinearLayout>
+
+    <TextView
+        android:id="@+id/sv_status"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="Status: idle" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal">
+
+        <Button
+            android:id="@+id/sv_one"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="One" />
+
+        <Button
+            android:id="@+id/sv_two"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="Two" />
+
+        <Button
+            android:id="@+id/sv_three"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="Three" />
+    </LinearLayout>
+
+    <EditText
+        android:id="@+id/sv_note"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content" />
+
+    <TextView
+        android:id="@+id/sv_hint"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="Hint text" />
+
+    <Button
+        android:id="@+id/sv_done"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="Done" />
+
+    <TextView
+        android:id="@+id/sv_footer"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="Footer" />
+</LinearLayout>
