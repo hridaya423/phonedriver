@@ -4,7 +4,7 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 ## Unreleased
 
-- **`ghost`: drive the phone by hand and phonedriver flags the silent bugs** (D645 to D653, Android): `phonedriver ghost --steps tour.steps` watches a person's touches and names, by step, a request sent twice for one touch, a late-frame spike, a crash, an unanswered app, a dead or rage tap and an error response the screen never showed, in `ghost.md`. It sends nothing to the phone, and the saved steps replay. Requests are seen from Chrome and debug web views; frame times are judged on an emulator.
+- **`ghost`: drive the phone by hand and phonedriver flags the silent bugs** (D645 to D654, Android): `phonedriver ghost --steps tour.steps` watches a person's touches and names, by step, a request sent twice for one touch, a late-frame spike, a crash, an unanswered app, a dead or rage tap and an error response the screen never showed, in `ghost.md`. It sends nothing to the phone, and the saved steps replay. Requests are seen from Chrome and debug web views; frame times are judged on an emulator.
 - **A secret typed on a Simulator no longer reaches its system log** (D633): XCTest logged the value of a plain field at every screen read; its log is off while phonedriver uses the runner there.
 - **A link that starts an app and crashes it names that app** (D632): from the home screen or another app, the reply showed only the home screen.
 - **A bug report no longer carries your device's name** (D631): `why`, `bug` and `doctor` name a Simulator by its device type and an iPhone by its model.

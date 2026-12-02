@@ -3667,7 +3667,7 @@ async fn watched(
     let mut stopping = false;
     loop {
         tokio::select! {
-            r = &mut call => return Ok(r?),
+            r = &mut call => return r,
             Some(()) = enter.recv(), if !stopping => {
                 stopping = true;
                 client.call("teach", with(json!({"stop": true}))).await?;

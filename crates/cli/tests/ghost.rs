@@ -441,3 +441,35 @@ async fn a_device_with_no_touches_of_its_own_is_refused_by_what_ghost_needs() {
         "{said}"
     );
 }
+
+#[tokio::test]
+async fn a_request_after_a_touch_the_daemon_read_late_belongs_to_that_touchs_step() {
+    let mut g = ghost(
+        device(tree(&["Recalculate", "Coupon"])),
+        json!({"ghost": true}),
+    )
+    .await;
+    g.tap(130.0).await;
+    g.fake.stall_trees(Duration::from_secs(3));
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    let at = Point { x: 180.0, y: 230.0 };
+    g.fake.touch(Touch::Down { at });
+    g.fake.touch(Touch::Up {
+        from: at,
+        to: at,
+        ms: 60,
+        fingers: 1,
+    });
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    g.request("a", "POST", "/api/coupon", 422);
+    g.fake.stall_trees(Duration::ZERO);
+    while !g.line().await.contains("Coupon") {}
+    let (done, _home, _fake) = g.stop().await;
+    let flagged: Vec<(u64, &str)> = done["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| (f["step"].as_u64().unwrap(), f["kind"].as_str().unwrap()))
+        .collect();
+    assert_eq!(flagged, [(2, "error_not_shown")], "{done}");
+}

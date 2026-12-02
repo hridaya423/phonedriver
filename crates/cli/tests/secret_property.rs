@@ -851,6 +851,14 @@ async fn session(
                 }
                 if *ghost {
                     fake.answer_logs(LogReply::default());
+                    for id in ["g1", "g2"] {
+                        fake.request_log().began(
+                            id,
+                            "POST",
+                            "https://form.example/api/seen",
+                            "https://form.example/",
+                        );
+                    }
                 }
                 for line in lines {
                     said.push_str(&format!(" [progress: {line}]"));

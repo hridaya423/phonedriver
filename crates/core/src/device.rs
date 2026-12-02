@@ -687,8 +687,9 @@ pub trait Device: Send + Sync {
             reason: "this device's log cannot be followed; Android devices and the iOS Simulator can",
         })
     }
-    /// The touches a person makes on the device itself, from now until the receiver is dropped (decision D230).
-    async fn touches(&self) -> Result<mpsc::UnboundedReceiver<Touch>> {
+    /// The touches a person makes on the device itself, from now until the receiver is dropped (decision D230), each
+    /// with the moment it arrived here: a caller busy with the device reads them later (decision D654).
+    async fn touches(&self) -> Result<mpsc::UnboundedReceiver<(tokio::time::Instant, Touch)>> {
         Err(Error::Unsupported {
             op: Op::Teach,
             reason: "this device's own touches cannot be read; on Android they can, and on any device the live page's takeover can teach",

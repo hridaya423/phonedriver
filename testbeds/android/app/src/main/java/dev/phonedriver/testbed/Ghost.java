@@ -12,7 +12,7 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 /**
- * The `ghost` screen: planted silent bugs beside controls that behave. Native: Recalculate runs 25 frames that each
+ * The `ghost` screen: planted silent bugs beside controls that behave. Native: Recalculate runs 60 frames that each
  * sleep 50 ms on the UI thread and logs {"ev":"recalculated","ms":...} when they are done, Smooth runs 12 that do not, Help does nothing, Crash throws. Web (`/ghost` of the
  * `net` screen's server): Place order posts twice, Add to cart once, Save address is answered 422 with nothing shown,
  * Apply coupon is answered 422 and says so. Pad turns at each finger down and logs {"ev":"draw","ms":...}, the time
@@ -69,7 +69,7 @@ final class Ghost {
         root.addView(button(a, "Recalculate", v -> {
             log("recalculate");
             long began = SystemClock.uptimeMillis();
-            Perf.run(box, 25, 50, () -> {
+            Perf.run(box, 60, 50, () -> {
                 total.setText("Total recalculated " + ++done[0]);
                 Events.emit(Events.put(Events.event("recalculated"), "ms", SystemClock.uptimeMillis() - began));
             });

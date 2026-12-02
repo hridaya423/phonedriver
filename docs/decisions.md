@@ -7331,7 +7331,7 @@ Under load (4 busy loops on the guest, `nproc` 4, guest load 9 to 12 at the end 
 
 **Choice.** A step's window opens when its touch becomes a step and closes at the next touch off the keyboard, or when the screen has been still 1.2 s, at least 1.5 s have passed since the finger lifted, and a second look 1 s later finds no new change and no further frame late on the app's UI thread; a request not yet answered holds it open, 10 s at most. The late-frame half was added after the testbed's jank run was split: with the person alone its 25 frames took 3.5 to 3.8 s, watched 6.9 to 7.4 s, the video went quiet inside it, and one watched run in three was not flagged. Requests belong to the window they began in. Frames are those drawn between two closes, so an animation still running when the person touches again is counted for the next step. Typing on the keyboard opens no window.
 
-**Limits.** Being connected slows an emulator that encodes video in software. On `emulator-5570` the planted 25-frame run took 3.5 to 4.2 s with no phonedriver, 7.1 to 8.7 s with an idle daemon streaming, 6.1 to 8.1 s under `teach` and 6.0 to 7.4 s under `ghost` (guest load 3.9 to 7.4): the cost is the video stream, and the watcher adds nothing these counts can see. A flagged stutter on such an emulator is longer than the app alone would show.
+**Limits.** Being connected slows an emulator that encodes video in software. On `emulator-5570` the planted 25-frame run took 3.5 to 4.2 s with no phonedriver, 7.1 to 8.7 s with an idle daemon streaming, 6.1 to 8.1 s under `teach` and 6.0 to 7.4 s under `ghost` (guest load 3.9 to 7.4): the cost is the video stream, and the watcher adds nothing these counts can see. A flagged stutter on such an emulator is longer than the app alone would show. Input latency, as the testbed's pad measures from touch to committed frame, in 4 blocks of 30 touches each on `Pixel_API_37_c` taken in turn: median 26 ms (p90 36) with no phonedriver, 25 ms (p90 34) connected and idle, 26.5 ms (p90 38) under `ghost`; the blocks' own medians ran from 19.5 to 33.5 ms.
 
 ## D647. One request sent twice for one touch, and an error the screen never showed (2026-12-02)
 
@@ -7339,9 +7339,13 @@ Under load (4 busy loops on the guest, `nproc` 4, guest load 9 to 12 at the end 
 
 **Limits.** Bodies are not seen, so two different writes to one address within 2 s read as one sent twice. Any new text counts as the screen answering, so a screen with a running timer hides an unshown error. An answer that comes after the person has touched again is not judged. Requests are seen only where D214 sees them, and a request the first step sends before the page's debugging socket is attached is missed.
 
-## D648. Jank is the emulator's slow-UI-thread count, without D447's memory half (2026-12-02)
+## D648. Jank is 16 frames late on the UI thread and a quarter of the step's window (2026-12-02)
 
-**Choice.** A window is `jank` when at least 8 of its frames, and 75% of them, were late on the app's UI thread (D447's measured rule), or when at least 16, and 25% of them, were. The second half was added by the live gate: on `Pixel_API_37_c` the planted stall of 25 frames read 21 to 29 late of 51 to 62 frames in its step's window, since the button's ripple and the repaint draw smooth frames beside it, and 5 watched sessions of 5 missed it. Counted there between the same touches with phonedriver connected and nothing watching, the 44 windows without the stall read at most 12 late (of 21 to 46 frames) and the 4 with it at least 21. Memory growth is not flagged: a person's session opens screens, and a first web view grows more than 20 MB with nothing wrong. A phone's frames are not judged, as in D447, and the findings say so. A window whose app was not the one counted at the previous close is not judged.
+**Choice.** A window is `jank` when at least 16 of its frames, and 25% of them, were late on the app's UI thread, on an emulator. D447's action rule (8 frames and 75%) was tried first and does not carry over to a window that runs for seconds. On `Pixel_API_37_c` the planted stall of 25 frames read 21 to 29 late of 51 to 62 frames in its step's window, since the button's ripple and the repaint draw smooth frames beside it, and 5 watched sessions of 5 missed it under the 75% share. Counted there between the same touches with phonedriver connected and nothing watching, the 44 windows without the stall read at most 12 late (of 21 to 46 frames) and the 4 with it at least 21. With the share rule kept as a second way in, one of 10 planted sessions run beside a whole test run also flagged its smooth tap, 12 late of 16 frames. Memory growth is not flagged: a person's session opens screens, and a first web view grows more than 20 MB with nothing wrong. A phone's frames are not judged, as in D447, and the findings say so. A window whose app was not the one counted at the previous close is not judged.
+
+The same emulator freshly restarted read far fewer: three runs of the 25-frame stall with nothing watching gave 11, 16 and 11 late of 70, 64 and 69 frames (its histogram holds 12 to 19 frames over 60 ms), and 3 of 4 watched runs missed it. No count of late frames separates a stall that short from the 12 late seen without one, so the rule stays and the testbed's stall is 60 frames of 50 ms.
+
+**Limits.** A hitch of fewer than 16 late frames is not flagged, and neither is one long frozen frame. A stall of about 1.6 s (25 frames of 50 ms) is flagged on some boots of an emulator and missed on others.
 
 ## D649. A crash and an unanswered app (2026-12-02)
 
@@ -7363,7 +7367,7 @@ Under load (4 busy loops on the guest, `nproc` 4, guest load 9 to 12 at the end 
 
 ## D652. The findings file (2026-12-02)
 
-**Choice.** Markdown: a count, one line per finding (`step 4 tap "Recalculate": jank: 25 of 27 frames late on the UI thread, worst 150 ms`), what was watched, and a `Not watched:` line for each signal the device or the session lacked. Step numbers are the lines of the `--steps` file, `--app`'s launch included. The reply repeats the findings, so nobody has to open the file to know. It is written owner-only, as steps are (D105).
+**Choice.** Markdown: a count, one line per finding (`step 4 tap "Recalculate": jank: 25 of 27 frames late on the UI thread, worst 150 ms`), what was watched, and a `Not watched:` line for each signal the device or the session lacked. Step numbers are the lines of the `--steps` file, `--app`'s launch included. The reply repeats the findings, so nobody has to open the file to know. It is written owner-only, as steps are (D105). It is written before the steps are saved: when `emulator-5558` dropped off as a watch ended, the read for the steps' last landmark failed and took the findings with it. Now both files are written, the steps without that line, and the reply says so. Red first: `--test all ghost::` with a device gone at the end answered `error: no device is connected`.
 
 ## D653. `ghost` is Android's: a Simulator is refused (2026-12-02)
 
@@ -7374,3 +7378,14 @@ Under load (4 busy loops on the guest, `nproc` 4, guest load 9 to 12 at the end 
 **Choice.** `ghost` on a device with no touches of its own is refused with what it needs. A teaching driven from the live page's takeover (D231) could carry the watcher, but it would judge no jank and would close most windows before a crash report exists, so it was not built.
 
 **Not proven.** No Simulator was run for this: the refusal is tested against a fake with no touches.
+
+## D654. A touch carries the moment it arrived (2026-12-02)
+
+**Observed** on a starved emulator (a whole test run on the same host): the planted stall took 8.2 to 8.4 s, the next tap came while the app was frozen, and the daemon, waiting on that app for the screen, read the touch only afterwards. In 2 sessions the refused request of that next tap was named under the stalled step.
+
+**Choice.** `Device::touches` gives each touch with the moment it arrived on this computer. A step's window ends, and the next begins, at that moment, and a window about to close for stillness first reads any touch already waiting.
+
+**Proof.** `--test all ghost::a_request_after_a_touch_the_daemon_read_late_belongs_to_that_touchs_step`: with tree reads of 3 s the request was named at step 1 (red), at step 2 after.
+
+**Limits.** The live page's takeover touches are timed when the daemon reads them. The elements a late-read touch is matched against are the last screen read before it, as in `teach`.
+

@@ -1,4 +1,4 @@
-//! What `ghost` flags in what it watched while a person drove (decisions D645 to D653), and the findings file it
+//! What `ghost` flags in what it watched while a person drove (decisions D645 to D654), and the findings file it
 //! writes. A window is one step: from its touch down to the next touch, or until the screen is still.
 
 use std::time::Duration;
@@ -14,8 +14,9 @@ use crate::heatmap::{RAGE_TAPS, RAGE_WITHIN_MS, SPOT_RADIUS};
 /// sent twice. A page that polls repeats itself further apart than this.
 const TWICE_WITHIN: Duration = Duration::from_secs(2);
 const CHANGING: [&str; 4] = ["POST", "PUT", "PATCH", "DELETE"];
-/// A step's window runs for seconds and holds smooth frames either side of a stall, which D447's share alone dilutes:
-/// this many frames late on the UI thread are a stall wherever they are at least this percent of the window's.
+/// Frames late on the UI thread, and their least percent of the window's, that make a step's window a stall. D447's
+/// action rule does not carry over: a window runs for seconds, so smooth frames either side dilute a share, and a few
+/// frames dropped by a loaded host fill one.
 const STALL: (u32, u32) = (16, 25);
 const HIDDEN: &str = "(path left out: a password or code was on screen)";
 
@@ -176,10 +177,9 @@ fn crash_words(crash: &str, hide: bool) -> String {
 
 fn janked(f: &Sample) -> bool {
     let (least, percent) = STALL;
-    f.notable() == Some(true)
-        || f.emulator
-            && f.slow_ui >= least
-            && u64::from(f.slow_ui) * 100 >= u64::from(f.frames) * u64::from(percent)
+    f.emulator
+        && f.slow_ui >= least
+        && u64::from(f.slow_ui) * 100 >= u64::from(f.frames) * u64::from(percent)
 }
 
 /// What one window shows by itself. `hide` leaves addresses and crash messages out, since either can repeat what a
@@ -465,6 +465,7 @@ mod tests {
                 window(4, 37, 8),
                 window(5, 600, 18),
                 window(6, 40, 15),
+                window(7, 16, 12),
             ],
             false,
             Instant::now(),

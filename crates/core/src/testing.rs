@@ -193,7 +193,7 @@ pub struct FakeDevice {
     app_data: Mutex<Vec<u8>>,
     snapshots: Mutex<Option<Snapshots>>,
     after_load: Mutex<Option<RawTree>>,
-    touches: Mutex<Option<tokio::sync::mpsc::UnboundedSender<Touch>>>,
+    touches: Mutex<Option<tokio::sync::mpsc::UnboundedSender<(tokio::time::Instant, Touch)>>>,
     no_touches: bool,
     other_route: Mutex<Option<Vec<RawTree>>>,
 }
@@ -334,7 +334,7 @@ impl FakeDevice {
     pub fn touch(&self, t: Touch) -> bool {
         lock(&self.touches)
             .as_ref()
-            .is_some_and(|tx| tx.send(t).is_ok())
+            .is_some_and(|tx| tx.send((tokio::time::Instant::now(), t)).is_ok())
     }
 
     /// The same device with a screen it can capture: `screenshot()` returns `image`.
@@ -1165,7 +1165,9 @@ impl Device for FakeDevice {
         self.events.subscribe()
     }
 
-    async fn touches(&self) -> Result<tokio::sync::mpsc::UnboundedReceiver<Touch>> {
+    async fn touches(
+        &self,
+    ) -> Result<tokio::sync::mpsc::UnboundedReceiver<(tokio::time::Instant, Touch)>> {
         if self.no_touches {
             return Err(Error::Unsupported {
                 op: Op::Teach,

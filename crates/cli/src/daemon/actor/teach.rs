@@ -25,7 +25,7 @@ const BLANK_CHARS: usize = 24;
 /// A person showing a flow on a device (decision D229). The call that began it gets its reply when it ends.
 pub(super) struct Teaching {
     pub session: String,
-    touches: Option<mpsc::UnboundedReceiver<Touch>>,
+    touches: Option<mpsc::UnboundedReceiver<(Instant, Touch)>>,
     pub reply: Option<oneshot::Sender<super::Answer>>,
     pub tell: Option<Sink>,
     steps: Vec<Value>,
@@ -70,7 +70,7 @@ struct Typing {
 }
 
 pub(super) enum Event {
-    Touch(Option<Touch>),
+    Touch(Option<(Instant, Touch)>),
     Quiet,
     Idle,
     Close,
@@ -197,7 +197,7 @@ impl Actor {
                 .as_ref()
                 .and_then(|t| t.ghost.as_ref()?.close_at());
             if let Some(due) = due {
-                self.watch_seal(due <= Instant::now());
+                self.watch_seal(due <= Instant::now(), Instant::now());
                 self.watch_read_out().await;
             }
         }
@@ -236,17 +236,7 @@ impl Actor {
 
     pub(super) async fn teach_event(&mut self, event: Event) {
         match event {
-            Event::Touch(Some(Touch::Down { at })) => {
-                self.teach_down(at).await;
-                self.watch_read_out().await;
-            }
-            Event::Touch(Some(Touch::Up {
-                from,
-                to,
-                ms,
-                fingers,
-            })) => self.teach_up(from, to, ms, fingers),
-            Event::Touch(Some(Touch::Unplaced { why })) => self.unmapped(why.to_string()),
+            Event::Touch(Some((arrived, touch))) => self.teach_touch(arrived, touch).await,
             Event::Touch(None) => {
                 if let Some(t) = &mut self.teaching {
                     t.touches = None;
@@ -260,8 +250,8 @@ impl Actor {
             Event::Close => {
                 if !self.watch_waits() {
                     self.teach_read().await;
-                    if self.watch_at_rest().await {
-                        self.watch_seal(true);
+                    if self.watch_at_rest().await && !self.teach_queued().await {
+                        self.watch_seal(true, Instant::now());
                         self.watch_read_out().await;
                     }
                 }
@@ -269,17 +259,41 @@ impl Actor {
         }
     }
 
-    /// A significant change of the screen while teaching: it is read again once it is still. Touches already queued
-    /// are read first, against the screen as it was (decision D291): a busy daemon finds a touch and the change it
-    /// caused waiting side by side, and the touch's path from the glass is the faster of the two.
-    pub(super) async fn teach_saw_change(&mut self) {
-        while let Some(touch) = self
+    async fn teach_touch(&mut self, arrived: Instant, touch: Touch) {
+        match touch {
+            Touch::Down { at } => {
+                self.teach_down(at, arrived).await;
+                self.watch_read_out().await;
+            }
+            Touch::Up {
+                from,
+                to,
+                ms,
+                fingers,
+            } => self.teach_up(from, to, ms, fingers),
+            Touch::Unplaced { why } => self.unmapped(why.to_string()),
+        }
+    }
+
+    /// Reads the touches that have arrived and wait to be read, and says whether there were any.
+    async fn teach_queued(&mut self) -> bool {
+        let mut any = false;
+        while let Some((arrived, touch)) = self
             .teaching
             .as_mut()
             .and_then(|t| t.touches.as_mut()?.try_recv().ok())
         {
-            self.teach_event(Event::Touch(Some(touch))).await;
+            any = true;
+            self.teach_touch(arrived, touch).await;
         }
+        any
+    }
+
+    /// A significant change of the screen while teaching: it is read again once it is still. Touches already queued
+    /// are read first, against the screen as it was (decision D291): a busy daemon finds a touch and the change it
+    /// caused waiting side by side, and the touch's path from the glass is the faster of the two.
+    pub(super) async fn teach_saw_change(&mut self) {
+        self.teach_queued().await;
         if let Some(t) = &mut self.teaching {
             t.stale = Some(Instant::now());
             if let Some(watch) = &mut t.ghost {
@@ -301,7 +315,7 @@ impl Actor {
             x: p[0].clamp(0.0, 1.0) * screen.w,
             y: p[1].clamp(0.0, 1.0) * screen.h,
         };
-        self.teach_down(at(first)).await;
+        self.teach_down(at(first), Instant::now()).await;
         let ms = (last[2] - first[2]).max(0.0) as u32;
         self.teach_up(at(first), at(last), ms, 1);
     }
@@ -335,8 +349,7 @@ impl Actor {
         self.tell(format!("  ? {why}; not saved"));
     }
 
-    async fn teach_down(&mut self, at: Point) {
-        let touched = Instant::now();
+    async fn teach_down(&mut self, at: Point, touched: Instant) {
         let Some(t) = &mut self.teaching else { return };
         t.last_touch = touched;
         if t.stale.is_some() || t.seen.is_none() {
@@ -348,7 +361,7 @@ impl Actor {
             .and_then(Teaching::screen)
             .is_some_and(|seen| on_keyboard(seen, at));
         if !typing_on {
-            self.watch_seal(false);
+            self.watch_seal(false, touched);
         }
         let Some(t) = &mut self.teaching else { return };
         if let Some(watch) = t.ghost.as_mut().filter(|_| !typing_on) {

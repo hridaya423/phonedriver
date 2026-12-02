@@ -13,8 +13,6 @@ const LONGEST: Duration = Duration::from_secs(10);
 const LOOK_AGAIN: Duration = Duration::from_millis(250);
 /// Longer than one late frame: a run of them on a loaded emulator drew one every 800 ms and less.
 const SECOND_LOOK: Duration = Duration::from_secs(1);
-/// A touch read this soon after a window was read out was waiting while it was.
-const WAITED: Duration = Duration::from_millis(30);
 /// The status bar's clock and icons change by themselves; pixels above this are not the app's answer to a tap.
 const STATUS_BAR: f32 = 52.0;
 
@@ -23,8 +21,6 @@ pub(super) struct Watch {
     windows: Vec<Window>,
     open: Option<Open>,
     sealed: Option<Sealed>,
-    /// When the last window read out was sealed, and when reading it out ended.
-    read_out: Option<(Instant, Instant)>,
     touched: Option<Instant>,
     changed_at: Instant,
     held_until: Option<Instant>,
@@ -92,14 +88,14 @@ impl Watch {
 
     /// Ends the open window with the screen as it is now; `watch_read_out` reads the rest of it from the device,
     /// which on the live page waits until the person's own gesture has been sent.
-    pub(super) fn seal(&mut self, after: Option<Rendered>, rested: bool) {
+    pub(super) fn seal(&mut self, after: Option<Rendered>, rested: bool, until: Instant) {
         if let Some(open) = self.open.take() {
             let rested = rested && self.changed_at.elapsed() >= STILL;
             self.sealed = Some(Sealed {
                 open,
                 after,
                 rested,
-                until: Instant::now(),
+                until,
             });
         }
     }
@@ -114,10 +110,6 @@ impl Watch {
     pub(super) fn step(&mut self, step: usize, did: String, tap: Option<Point>, before: &Rendered) {
         let down = self.touched.take().unwrap_or_else(Instant::now);
         let now = Instant::now();
-        let from = match self.read_out {
-            Some((sealed, ended)) if down.saturating_duration_since(ended) < WAITED => sealed,
-            _ => down,
-        };
         self.stuck = None;
         self.open = Some(Open {
             window: Window {
@@ -127,7 +119,7 @@ impl Watch {
                 tap: tap.map(|p| (p.x, p.y)),
                 ..Window::default()
             },
-            from,
+            from: down,
             up: now,
             app: before.header.app.as_ref().map(|a| AppId(a.id.clone())),
             before: before.clone(),
@@ -181,7 +173,6 @@ impl Actor {
             windows: Vec::new(),
             open: None,
             sealed: None,
-            read_out: None,
             touched: None,
             changed_at: now,
             held_until: None,
@@ -266,13 +257,13 @@ impl Actor {
             .is_some_and(|w| w.still_at_rest(late))
     }
 
-    pub(super) fn watch_seal(&mut self, rested: bool) {
+    pub(super) fn watch_seal(&mut self, rested: bool, until: Instant) {
         let Some(t) = self.teaching.as_mut() else {
             return;
         };
         let after = t.screen().cloned();
         if let Some(watch) = t.ghost.as_mut() {
-            watch.seal(after, rested);
+            watch.seal(after, rested, until);
         }
     }
 
@@ -368,7 +359,6 @@ impl Actor {
         if let Some(watch) = self.teaching.as_mut().and_then(|t| t.ghost.as_mut()) {
             watch.counting = counting;
             watch.base = base;
-            watch.read_out = Some((until, Instant::now()));
             if let Some((sample, reading)) = frames {
                 watch.frames_judged(&reading);
                 window.frames = Some(sample);

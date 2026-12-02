@@ -1518,12 +1518,12 @@ watching sdk_gphone64_x86_64 · do it on the phone; `phonedriver ghost --stop` e
   ! step 2 tap "Sync notes": duplicate request: POST /api/sync sent 2 times 0 ms apart, answered 200, 200
   3 tap "Smooth total"
   4 tap "Recalculate"
-  ! step 4 tap "Recalculate": jank: 28 of 55 frames late on the UI thread, worst 150 ms
+  ! step 4 tap "Recalculate": jank: 60 of 62 frames late on the UI thread, worst 85 ms
   5 tap "Apply coupon"
   6 tap "Add to cart"
 ok watched 30 s · 6 touched steps · 2 findings · ghost.md
   ! step 2 tap "Sync notes": duplicate request: POST /api/sync sent 2 times 0 ms apart, answered 200, 200
-  ! step 4 tap "Recalculate": jank: 28 of 55 frames late on the UI thread, worst 150 ms
+  ! step 4 tap "Recalculate": jank: 60 of 62 frames late on the UI thread, worst 85 ms
 not watched: requests of native code: only a page in Chrome or in a debug build's web view shows them
 saved tour.steps (6 steps, lands on "Added 2")
 ```
@@ -1533,12 +1533,12 @@ It watches the same touches `teach` reads and saves them the same way (`--steps`
 A finding names the step it came from, and the step's number is its line in the `--steps` file:
 
 - `duplicate request`: the same `POST`, `PUT`, `PATCH` or `DELETE` address twice within 2 s after one touch. Bodies are not seen.
-- `jank`: at least 8 frames and 75% of them late on the app's UI thread, the rule `perf` uses (D447), or at least 16 and 25% of them, for a stall among smooth frames (D648). On an emulator only.
+- `jank`: at least 16 frames, and 25% of the step's frames, late on the app's UI thread (D648), on an emulator only. A shorter hitch, or one long frozen frame, is not flagged, and a stall of one or two seconds can be missed: how many of its frames an emulator counts as late varies from boot to boot.
 - `crash` and `not responding`: from the crash log and the system's own dialog.
 - `error not shown`: a request answered 400 or more, or not at all, after which the screen shows no text it did not show before.
 - `dead tap`: nothing listed changed, no pixel stayed changed once the screen rested, and no request was seen. `rage tap`: three such taps within 40 pt and 2 s.
 
-Requests are seen only from a page in Chrome or in a debug build's web view, so a native app's own requests are never judged; the reply says so under `not watched`. A saved step that spends money or deletes is held on replay like any other ([The approval guard](#the-approval-guard)). On an emulator that encodes video in software, being connected makes a heavy frame run slower than it is without phonedriver (D646). The check for a dead tap compares brightness only. Once a password or code field has been on screen, findings leave out request paths and crash messages, since neither can be masked against text that was never read. Touches come from the device's touchscreen as for `teach` (`adb shell input` is not one), or from the live page's takeover while `ghost` runs. `ghost` is for Android: an iOS Simulator or iPhone gives no touches of its own and no frame times, and is refused (D653). Decisions D645 to D653.
+Requests are seen only from a page in Chrome or in a debug build's web view, so a native app's own requests are never judged; the reply says so under `not watched`. A saved step that spends money or deletes is held on replay like any other ([The approval guard](#the-approval-guard)). On an emulator that encodes video in software, being connected makes a heavy frame run slower than it is without phonedriver (D646). The check for a dead tap compares brightness only. Once a password or code field has been on screen, findings leave out request paths and crash messages, since neither can be masked against text that was never read. Touches come from the device's touchscreen as for `teach` (`adb shell input` is not one), or from the live page's takeover while `ghost` runs. `ghost` is for Android: an iOS Simulator or iPhone gives no touches of its own and no frame times, and is refused (D653). Decisions D645 to D654.
 
 #### Replaying runs in GitHub Actions
 
