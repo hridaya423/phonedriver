@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use phonedriver::daemon::{Config, Daemon, DeviceSource, Listed};
-use phonedriver_core::device::{AppId, Device};
+use phonedriver_core::device::{AppId, Device, DeviceEvent};
 use phonedriver_core::error::Error;
 use phonedriver_core::testing::{Call, FakeDevice};
 use serde_json::{Value, json};
@@ -169,6 +169,60 @@ async fn a_daemon_that_stops_removes_the_profiles_first() {
         json!([{"device": "fake:1+b", "user": 10}]),
         "{stopped}"
     );
+}
+
+/// Longer than a lease lasts without a call.
+const LAPSE: Duration = Duration::from_secs(700);
+
+#[tokio::test(start_paused = true)]
+async fn a_lapsed_lease_keeps_the_profile_until_its_holder_releases_the_lane() {
+    let bob = lane("Chat");
+    let (d, _home) = daemon(vec![("fake:1+b", bob.clone())]);
+    new_profile(&d, "one", "fake:1+b").await;
+    tokio::time::sleep(LAPSE).await;
+    assert!(bob.profile().is_some(), "the lapse alone");
+
+    let release = json!({"device": "fake:1+b"});
+    d.call("two", "release", release.clone()).await.unwrap();
+    assert!(bob.profile().is_some(), "another session's release");
+    let released = d.call("one", "release", release).await.unwrap();
+    assert_eq!(
+        released["profiles_removed"],
+        json!([{"device": "fake:1+b", "user": 10}]),
+        "{released}"
+    );
+    assert!(bob.profile().is_none());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_daemon_that_stops_removes_the_profile_of_a_lapsed_lane() {
+    let bob = lane("Chat");
+    let (d, _home) = daemon(vec![("fake:1+b", bob.clone())]);
+    new_profile(&d, "one", "fake:1+b").await;
+    tokio::time::sleep(LAPSE).await;
+
+    let stopped = d.call("two", "shutdown", json!({})).await.unwrap();
+    assert!(bob.profile().is_none(), "{stopped}");
+    assert_eq!(
+        stopped["profiles_removed"],
+        json!([{"device": "fake:1+b", "user": 10}]),
+        "{stopped}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_lane_that_lost_its_connection_still_has_its_profile_removed_at_release() {
+    let bob = lane("Chat");
+    let (d, _home) = daemon(vec![("fake:1+b", bob.clone())]);
+    new_profile(&d, "one", "fake:1+b").await;
+    bob.emit(DeviceEvent::Gone);
+    tokio::time::sleep(Duration::from_secs(1)).await;
+
+    let released = d
+        .call("one", "release", json!({"device": "fake:1+b"}))
+        .await
+        .unwrap();
+    assert!(bob.profile().is_none(), "{released}");
 }
 
 #[tokio::test]

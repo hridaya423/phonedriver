@@ -363,6 +363,7 @@ pub fn spawn(
         home,
         lease: None,
         live: None,
+        kept: None,
         sessions: HashMap::new(),
         base: Instant::now(),
         recent: None,
@@ -569,6 +570,9 @@ struct Actor {
     home: PathBuf,
     lease: Option<Lease>,
     live: Option<Live>,
+    /// The Android user of this lane as last seen: it outlives the lease and the connection, so that the user can
+    /// still be removed after either is gone (decision D616).
+    kept: Option<profile::Kept>,
     sessions: HashMap<String, Session>,
     base: Instant,
     /// The latest input that would have delayed a settle, or the moment the device connected: quiet counts from there, so a snapshot of an already quiet screen does not wait.
@@ -851,6 +855,7 @@ impl Actor {
                 event = teach::next(&mut self.teaching) => self.teach_event(event).await,
                 Ok(()) = stops.changed() => {}
             }
+            self.note_who_holds_the_profile();
             if self.stops.get(&self.id).is_some() {
                 self.lease = None;
             }
@@ -1108,6 +1113,7 @@ impl Actor {
                     .get_or_insert(apps);
             }
         });
+        self.keep_the_profile_of(&*device);
         self.recent = Some((self.now(), Input::WindowChanged));
         self.live = Some(Live {
             device,
@@ -1145,6 +1151,8 @@ impl Actor {
                 }
                 self.end_profile(&mut left).await;
                 self.drop_lease();
+            } else if self.lease.is_none() && self.kept_for(&session) {
+                self.end_profile(&mut left).await;
             }
             if matches!(call, Call::Forget) {
                 self.sessions.remove(&session);
