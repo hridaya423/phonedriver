@@ -6514,3 +6514,14 @@ The home screen's package comes from the resolver of the HOME intent (`cmd packa
 
 **Evidence** is in `progress.md`.
 
+## D581. A start waits out the registration of the agent before it (2026-12-02)
+
+**Question.** Starting an agent just after another one failed at times, with nothing else on the device: `another UiAutomation client, such as `uiautomator` … is connected` (1 to 4 of the 13 tests of `agent_live` in a pass), and less often `the agent exited with code 1 before it was ready: java.lang.NullPointerException … AccessibilityServiceInfo.flags`.
+
+**Cause (measured, API 37 emulator).** The start command kills this daemon's previous agent (`pkill`) and runs the new one in the same shell, and Android takes a moment to hear of the death. Until then it refuses a second registration: in one logcat the new agent was refused (`UiAutomationService … already registered!`) at 13:11:37.526 and `UiAutomation service owner died` came at .545, 458 ms after the kill. Android hears of the death twice, once for the agent's connection and once for its service: a registration made between the two is accepted (`Registering UiTestAutomationService` at 14:00:28.813) and then dropped by the second (`UiAutomation service owner died` at .817), which leaves it without service info. In 60 restarts with the agent as it was, 13 were refused and 1 crashed so.
+
+**Choice.** The agent registers again every 100 ms for 3 s while the answer is `already registered` or the registration it was given has no service info, each time over a new connection, and then reports the conflict as before. Waiting in the start command for the old process to be gone would not do: the registration outlives the process.
+
+**Evidence.** 200 restarts with this agent: 200 came up with the registration in `dumpsys accessibility`, 15 of them after a dropped one. A red test holds the registration with `uiautomator events` for 1.5 s into a start.
+
+**Limits.** A client that really holds the registration is now reported about 3 s later. A drop that arrived after the new agent had read its service info would go unseen; none did in the 200.
