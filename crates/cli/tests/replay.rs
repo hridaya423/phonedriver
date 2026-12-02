@@ -2284,9 +2284,59 @@ async fn a_replayed_tap_a_simulator_dropped_is_sent_once_more_and_only_once() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
+/// A socket in front of the daemon's that shows each request to `before` ahead of the daemon, so a test changes the
+/// device between a reply and the request after it however slow the machine is.
+async fn watched(
+    home: &tempfile::TempDir,
+    daemon: &std::path::Path,
+    before: impl Fn(&Value) + Send + Sync + 'static,
+) -> PathBuf {
+    use interprocess::local_socket::traits::tokio::Listener as _;
+    use phonedriver::daemon::socket;
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    let front = if cfg!(windows) {
+        PathBuf::from(format!(
+            r"\\.\pipe\phonedriver-test-{}-{}-watched",
+            std::process::id(),
+            home.path().file_name().unwrap().to_string_lossy()
+        ))
+    } else {
+        home.path().join("run").join("w.sock")
+    };
+    let listener = socket::listen(&front).await.unwrap();
+    let (daemon, before) = (daemon.to_path_buf(), Arc::new(before));
+    tokio::spawn(async move {
+        while let Ok(client) = listener.accept().await {
+            let (daemon, before) = (daemon.clone(), before.clone());
+            tokio::spawn(async move {
+                let behind = socket::connect(&daemon).await.unwrap();
+                let (asked, mut answer) = tokio::io::split(client);
+                let (mut said, mut ask) = tokio::io::split(behind);
+                let forward = async {
+                    let mut lines = BufReader::new(asked).lines();
+                    while let Ok(Some(line)) = lines.next_line().await {
+                        if let Ok(request) = serde_json::from_str(&line) {
+                            before(&request);
+                        }
+                        if ask.write_all(format!("{line}\n").as_bytes()).await.is_err() {
+                            break;
+                        }
+                    }
+                };
+                tokio::select! {
+                    () = forward => {}
+                    _ = tokio::io::copy(&mut said, &mut answer) => {}
+                }
+            });
+        }
+    });
+    front
+}
+
 /// Replays a saved tap that opened a third row on a `sim:` device whose first touch draws nothing, and says how many
-/// taps arrived and what the replay said. `after` runs once the reply to the first tap has been given (the tap's own
-/// reads have stopped for a moment).
+/// taps arrived and what the replay said. `after` runs before the first read the replay makes to see whether a
+/// Simulator that drew nothing answers again: a read that does not wait for the screen to settle, which only that
+/// check sends.
 async fn replayed_after_a_silent_first_touch(
     after: impl FnOnce(Arc<FakeDevice>) + Send + 'static,
 ) -> (bool, usize, String) {
@@ -2294,32 +2344,13 @@ async fn replayed_after_a_silent_first_touch(
     let fake = Arc::new(FakeDevice::new(vec![tree(&["One", "Two"])]).with_id("sim:0EF08F28"));
     let taps = Arc::new(AtomicUsize::new(0));
     let silent = Arc::new(AtomicBool::new(false));
-    let after = Arc::new(std::sync::Mutex::new(Some(after)));
     fake.on_gesture({
-        let fake = Arc::downgrade(&fake);
-        let (taps, silent, after) = (taps.clone(), silent.clone(), after.clone());
+        let (taps, silent) = (taps.clone(), silent.clone());
         move |_| {
-            if !silent.load(Ordering::SeqCst) {
-                return Some(vec![tree(&["One", "Two", "Three"])]);
+            if silent.load(Ordering::SeqCst) && taps.fetch_add(1, Ordering::SeqCst) == 0 {
+                return None;
             }
-            if taps.fetch_add(1, Ordering::SeqCst) > 0 {
-                return Some(vec![tree(&["One", "Two", "Three"])]);
-            }
-            let (fake, after) = (fake.upgrade()?, after.lock().unwrap().take()?);
-            std::thread::spawn(move || {
-                let mut last = (fake.tree_reads(), std::time::Instant::now());
-                loop {
-                    std::thread::sleep(std::time::Duration::from_millis(5));
-                    let now = fake.tree_reads();
-                    if now != last.0 {
-                        last = (now, std::time::Instant::now());
-                    } else if last.1.elapsed() > std::time::Duration::from_millis(120) {
-                        break;
-                    }
-                }
-                after(fake);
-            });
-            None
+            Some(vec![tree(&["One", "Two", "Three"])])
         }
     });
     let (home, socket) = served(fake.clone()).await;
@@ -2332,7 +2363,21 @@ async fn replayed_after_a_silent_first_touch(
     fake.set_tree(tree(&["One", "Two"]));
     run(&home, &socket, &["snapshot"]).await;
     silent.store(true, Ordering::SeqCst);
-    let (replayed, said) = run(&home, &socket, &["replay", steps]).await;
+    let after = std::sync::Mutex::new(Some(after));
+    let front = watched(&home, &socket, {
+        let (fake, taps) = (fake.clone(), taps.clone());
+        move |request| {
+            if taps.load(Ordering::SeqCst) > 0
+                && request["method"] == "snapshot"
+                && request["params"]["no_settle"] == true
+                && let Some(after) = after.lock().unwrap().take()
+            {
+                after(fake.clone());
+            }
+        }
+    })
+    .await;
+    let (replayed, said) = run(&home, &front, &["replay", steps]).await;
     (replayed, taps.load(Ordering::SeqCst), said)
 }
 

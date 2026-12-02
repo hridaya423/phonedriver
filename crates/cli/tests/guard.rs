@@ -1308,7 +1308,7 @@ async fn an_approval_given_in_one_app_sends_nothing_in_another() {
     for (action, then) in [
         (tap("Place order"), rows),
         (tap("Place order"), ["Wi-Fi", "Bluetooth"]),
-        (point, ["Wi-Fi", "Erase this phone"]),
+        (point, ["Wi-Fi", "Bluetooth"]),
     ] {
         let rig = rig_showing(shop("com.example.shop", rows)).await;
         let shown = refused(rig.act(action.clone(), None).await);

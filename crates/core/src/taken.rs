@@ -182,12 +182,25 @@ fn over(
                 && w.package.as_deref() != package
                 && !alerts.iter().any(|(id, _)| *id == w.id)
                 && !scope::is_bar(w, screen)
+                && !empty_side_strip(tree, w, screen)
         })
         .find(|w| holds(w))
         .map(|w| Cover {
             package: w.package.clone(),
             call: rings(tree, w),
         })
+}
+
+/// A system window down one side of the screen with nothing in it to read or act on. MagicOS lists its two
+/// edge-gesture areas this way, 15 pt wide on the Honor X8, and a tap inside one reaches the app under it.
+fn empty_side_strip(tree: &RawTree, w: &RawWindow, screen: Size) -> bool {
+    w.kind == "system"
+        && w.bounds.w <= 0.05 * screen.w
+        && (w.bounds.x <= 0.5 || w.bounds.x + w.bounds.w >= screen.w - 0.5)
+        && !tree
+            .nodes
+            .iter()
+            .any(|n| n.window == w.id && (n.label.is_some() || !n.actions.is_empty()))
 }
 
 #[cfg(test)]
@@ -280,6 +293,29 @@ mod tests {
 
     fn here(x: f32, y: f32) -> Vec<Point> {
         vec![Point { x, y }]
+    }
+
+    #[test]
+    fn the_empty_gesture_strips_down_a_phones_sides_cover_nothing() {
+        let honor = RawTree::from_android_json(
+            include_str!("../tests/fixtures/android/honor_wikipedia_main.json"),
+            Scale { density: 3.0 },
+        )
+        .unwrap();
+        let screen = Size { w: 360.0, h: 796.0 };
+        assert_eq!(over_front(&honor, screen), None);
+        for x in [8.0, 352.0] {
+            assert_eq!(covering(&honor, screen, &here(x, 400.0), None), None);
+        }
+    }
+
+    #[test]
+    fn a_side_strip_with_something_in_it_covers_the_touch_on_it() {
+        let handle = over_app(
+            r#"{"id":9,"type":"system","package":"com.panel","layer":2,"bounds":[348,200,360,500]},"#,
+            r#",{"p":-1,"w":9,"cls":"android.view.View","desc":"Panel handle","b":[348,200,360,500],"f":"vVe"}"#,
+        );
+        assert!(covering(&handle, PHONE, &here(354.0, 300.0), None).is_some());
     }
 
     #[test]
