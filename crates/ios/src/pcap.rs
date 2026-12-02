@@ -431,7 +431,11 @@ impl Flows {
         if flow.done {
             return;
         }
-        let since = Duration::from_micros(at_us.saturating_sub(flow.began_us));
+        let began_us = flow
+            .pending
+            .as_ref()
+            .map_or(flow.began_us, |(_, sent)| *sent);
+        let since = Duration::from_micros(at_us.saturating_sub(began_us));
         let id = flow.id.clone();
         if t.flags & RST != 0 && !to_server {
             let outcome = Outcome::Lost(if flow.connected {
@@ -624,6 +628,17 @@ impl Drop for Capture {
 }
 
 impl Capture {
+    /// Ends the capture and waits until its tasks have let go of the phone's packet service, which serves one client at
+    /// a time: a new capture opened before that can find it still taken.
+    pub async fn stop(mut self) {
+        for task in &self.tasks {
+            task.abort();
+        }
+        for task in &mut self.tasks {
+            let _ = task.await;
+        }
+    }
+
     /// Reads packets from `client` and keeps the flows of the app named `exe` in `log`.
     pub fn start(
         mut client: idevice::services::pcapd::PcapdClient,
@@ -661,6 +676,32 @@ impl Capture {
 mod tests {
     use super::*;
     use serde_json::Value;
+
+    struct Held(Arc<std::sync::atomic::AtomicBool>);
+
+    impl Drop for Held {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::SeqCst);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_stopped_capture_has_let_go_of_what_it_held_when_stop_returns() {
+        let released = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let held = Held(released.clone());
+        let read = tokio::spawn(async move {
+            let _held = held;
+            std::future::pending::<()>().await;
+        });
+        let tick = tokio::spawn(std::future::pending::<()>());
+        tokio::task::yield_now().await;
+        Capture {
+            tasks: [read, tick],
+        }
+        .stop()
+        .await;
+        assert!(released.load(Ordering::SeqCst));
+    }
 
     const FLOWS: &str = include_str!("../tests/fixtures/pcap/flows.json");
 
@@ -758,6 +799,92 @@ mod tests {
                 "TLS api.shop.example/… encrypted: status not visible, 2.3 kB in 250 ms"
             ],
             "{out:?}"
+        );
+    }
+
+    /// What the log says once the packets of `scenario` up to `upto_us` (on the phone's clock) have been read.
+    fn said(scenario: &str, upto_us: u64) -> Vec<String> {
+        let log = Arc::new(Requests::default());
+        let mut flows = Flows::new("Testbed", log.clone());
+        let start = Instant::now();
+        let began = tokio::time::Instant::now();
+        for p in packets(scenario).iter().filter(|p| p.at_us <= upto_us) {
+            let now = start + Duration::from_micros(p.at_us);
+            flows.tick(now);
+            flows.feed(p, now);
+        }
+        log.since(began)
+            .iter()
+            .filter_map(|r| r.line(tokio::time::Instant::now()))
+            .map(|l| match l.split_once(" still running after ") {
+                Some((head, _)) => format!("{head} still running"),
+                None => l,
+            })
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn a_connection_whose_request_is_not_read_yet_is_the_line_that_read_still_running_with_no_method()
+     {
+        assert_eq!(
+            said("late_request", 500_000),
+            ["TCP 203.0.113.7:8080/… still running"]
+        );
+        assert_eq!(
+            said("late_request", u64::MAX),
+            ["POST shop.example:8080/api/address 422 in 1.0 s"]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_request_retried_on_a_new_connection_names_each_attempt() {
+        assert_eq!(
+            said("retry_on_a_new_connection", 3_006_000),
+            [
+                "GET shop.example:8080/api/orders 200 in 20 ms",
+                "POST shop.example:8080/api/address closed by the server after 5 ms, no answer"
+            ]
+        );
+        assert_eq!(
+            said("retry_on_a_new_connection", 3_015_000),
+            [
+                "GET shop.example:8080/api/orders 200 in 20 ms",
+                "POST shop.example:8080/api/address closed by the server after 5 ms, no answer",
+                "POST shop.example:8080/api/address still running"
+            ]
+        );
+        assert_eq!(
+            said("retry_on_a_new_connection", 3_011_000)[2],
+            "TCP 203.0.113.7:8080/… still running"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_response_that_comes_after_the_line_was_made_is_a_running_request_then_its_status() {
+        assert_eq!(
+            said("late_response", 3_500_000),
+            [
+                "GET shop.example:8080/api/orders 200 in 20 ms",
+                "POST shop.example:8080/api/address still running"
+            ]
+        );
+        assert_eq!(
+            said("late_response", u64::MAX),
+            [
+                "GET shop.example:8080/api/orders 200 in 20 ms",
+                "POST shop.example:8080/api/address 422 in 1.2 s"
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn an_answer_that_comes_with_the_servers_close_is_its_status_not_a_close() {
+        assert_eq!(
+            said("answer_and_close_together", u64::MAX),
+            [
+                "GET shop.example:8080/api/orders 200 in 20 ms",
+                "POST shop.example:8080/api/address 422 in 8 ms"
+            ]
         );
     }
 

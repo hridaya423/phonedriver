@@ -223,7 +223,7 @@ enum Watch {
     },
     Phone {
         app: AppId,
-        _capture: crate::pcap::Capture,
+        capture: crate::pcap::Capture,
     },
 }
 
@@ -1606,7 +1606,10 @@ impl Device for IosDevice {
 
     async fn launch_watched(&self, app: &AppId) -> Result<()> {
         if let Host::Cable(provider) = &self.host {
-            *self.watch.lock().unwrap_or_else(|e| e.into_inner()) = None;
+            let old = self.watch.lock().unwrap_or_else(|e| e.into_inner()).take();
+            if let Some(Watch::Phone { capture, .. }) = old {
+                capture.stop().await;
+            }
             let gone = |e| crate::transport::classify(&self.info.id, &e);
             let mut services = Services::Lockdown(provider.clone());
             let found = Box::pin(services.client::<InstallationProxyClient>())
@@ -1638,7 +1641,7 @@ impl Device for IosDevice {
             );
             *self.watch.lock().unwrap_or_else(|e| e.into_inner()) = Some(Watch::Phone {
                 app: app.clone(),
-                _capture: capture,
+                capture,
             });
             return self.launch(app, false).await;
         }
