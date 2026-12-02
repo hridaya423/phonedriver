@@ -648,7 +648,7 @@ impl Daemon {
             "release" | "snapshot" | "screenshot" | "act" | "wait" | "check" | "batch" | "find"
             | "where" | "apps" | "app" | "clipboard" | "health" | "shell" | "setting" | "logs"
             | "network" | "notifications" | "page" | "record" | "journal" | "build" | "files"
-            | "checkpoint" | "teach" | "demo" => {
+            | "checkpoint" | "teach" | "demo" | "perf" | "storage" | "drain" | "routes" => {
                 let common: Common = serde_json::from_value(if params.is_null() {
                     json!({})
                 } else {
@@ -689,6 +689,10 @@ impl Daemon {
                     }
                     "logs" => Call::Logs(rpc::params(params)?),
                     "network" => Call::Network,
+                    "perf" => Call::Perf,
+                    "storage" => Call::Storage(rpc::params(params)?),
+                    "drain" => Call::Drain(rpc::params(params)?),
+                    "routes" => Call::Routes(rpc::params(params)?),
                     "notifications" => Call::Notifications(rpc::params(params)?),
                     "files" => {
                         let p: crate::wire::FilesParams = rpc::params(params)?;

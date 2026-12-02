@@ -5701,3 +5701,35 @@ So the answer is a file and line, not a component name, for every element that h
 **Evidence.** `map::tests::the_drag_that_hides_the_keyboard_starts_clear_of_a_tab_bar_that_rose_above_it` failed first (the start was inside the bar), then passed with the other keyboard tests. Live on the test iPhone: `press hide-keyboard` after `type` into the Plain and Multiline fields in turn, 10 of 10 hid the keyboard (`hid the keyboard via drag`, 1.9 to 2.3 s), 0 of 10 before.
 
 **Limits.** The testbed's Text tab hides its keyboard only because it asks to (`scrollDismissesKeyboard`); an app whose content does not dismiss on a drag, with no Done bar and no hide key, still answers that the keyboard stayed, and says so. The drag starts on whatever is half way up the screen: a draggable item there would be dragged.
+
+## D445. What an action cost the app is asked for with the `perf` order; the reply always carries the numbers, the line only when they matter (2026-12-02)
+
+**Question.** An agent that changes an app wants to know whether its taps made the screen hitch or grew its memory, and a screenshot driver cannot say. How does it ask, what does the reply hold, and what does it cost the call that did not ask?
+
+**Choice.** `perf` joins the standing orders (D150, D215): `--expect perf` for one call, `phonedriver expect perf` for the session, `expect: ["perf"]` in MCP. It follows `net` and adds no verb to the tool list. Under it the daemon reads the app's frame statistics and memory before the action, starts the frame count again, runs the action, and reads again. A `launch` measures the app it launches; every other action measures the app in front when it began, and the line names the app (`(com.example)`) when the action left another in front or the session measured another app last. The reply carries `perf`, an object, on every action under the order: `frames`, `janky`, `slow_ui`, `worst_ms`, `mem_before_mb`, `mem_after_mb`, `app`, `emulator`, `judged`, `notable` and `line`. The CLI prints `line` under the summary only when `notable` is true: `perf 29 frames, 29 janky, 26 slow ui, worst 150 ms, memory 112 to 113 MB (+1)`. A program takes the numbers with `phonedriver_core::perf::Sample::from_reply`, so a comparison such as `assert perf` reads numbers, not a line. A call with no order reads nothing: no device call, no field, one comparison.
+
+**Refuses.** A device with no frame statistics (iOS: its DVT `GraphicsClient` is not built) answers `Unsupported` at the first action that asks, and at `phonedriver perf`. An app with no process, or whose statistics read nothing, adds no field and counts as `could not be read` in the summary.
+
+**Why.** The order is the pattern an agent learned for `net`; a `perf` argument on six tools would cost tool-list characters the budget test counts (D195). The numbers are always in the object because a threshold comparison on a smooth action needs them.
+
+**Limits.** A `replay` step is not measured. The reading is of the app's main process: a second process of the app is not read.
+
+## D446. `phonedriver perf` sums up the session's measured actions (2026-12-02)
+
+**Choice.** `phonedriver perf` (CLI only, `--json` for the object) prints how many actions of this session ran under the order, how many were notable, each notable one by step with its line, and the session's first and last memory and its worst frame. With none measured it says so and names the order. The log keeps each action's summary line, so it holds text the action's reply held: it passes the masking every reply passes (D70).
+
+## D447. On Android the numbers come from `dumpsys gfxinfo` and the app's `VmRSS` (2026-12-02)
+
+**Question.** Where does Android give frames and memory to the shell user, cheaply enough to read twice per action?
+
+**Choice.** One shell call each side of the action. Before: `grep VmRSS /proc/<pid>/status; dumpsys gfxinfo <pkg> reset`. After: `dumpsys gfxinfo <pkg>; grep VmRSS /proc/<pid>/status`. From `gfxinfo`: `Total frames rendered`, `Janky frames`, `Number Slow UI thread`, and the worst frame, the largest bucket of its `HISTOGRAM:` line (the GPU histogram's line is not used). Memory is the app's resident set, not its proportional set size: `dumpsys meminfo` gives the latter and took 0.5 to 1.2 s a read on an API 37 emulator, where the `/proc` read adds about 0.1 s to the call that reads `gfxinfo`. A resident set counts memory the app shares with others, so its level is higher than meminfo's `TOTAL PSS`; the growth in one action is what the line is for.
+
+## D448. An emulator is judged by the app's own thread; a phone is not judged until a phone has measured it (2026-12-02)
+
+**Found.** On an API 37 emulator (software renderer, shared host, guest load 1 to 4) a smooth tap that moves a box for 12 frames read 9 to 21 frames, nearly all janky, with 40 to 120 ms frames and worst frames of 109 to 700 ms; the planted jank (a 50 ms sleep on the UI thread in each of 25 frames) read 19 to 34 frames, all or nearly all janky, worst 150 to 700 ms. Frame times and `Janky frames` did not tell them apart. `Number Slow UI thread` did. A first rule (12 frames, 60 %) flagged 17 of 20 planted taps, and that was the gate's miss; the rule was then set from the distributions. In the calibration sitting, over 100 smooth taps the most the app's UI thread was slow was 66 % of the frames (and 9 frames); over 20 planted taps never under 84 % (and 9 frames). In the confirming sitting, over 100 new smooth taps it was slow in 0 to 5 frames, and over 20 new planted taps in 16 to 25.
+
+**Choice.** On an emulator (`emulator-` serial) an action is notable when the app's UI thread ran late in at least 8 frames and at least 75 % of the frames drawn, or when its memory grew by 20 MB. On any other device the reply carries the numbers and `notable: null`, `judged: false`, and the CLI prints the line with `(not judged on this device yet)`: no phone has measured what is smooth on it, and a threshold tuned on an emulator would be a guess. The summary says `not judged on this device yet` too.
+
+**Proof.** Counted on `emulator-5570` (Pixel_API_37_e) with the testbed's own log as the witness: the planted jank flagged 20 of 20 (the log shows 20 taps), the smooth tap flagged 0 of 100 (the log shows 100), the memory-growing tap flagged 3 of 3 (24 MB each, `Arrays.fill` touches the pages; a first version that allocated without touching grew nothing).
+
+**Limits.** The emulator rule misses a hitch of fewer than 8 slow frames, and an animation longer than the action's settle is cut by it (9 to 19 of 25 frames were seen). The phone's numbers wait for a count on a phone. The tap's own time when the order is not given was not measured to 10 ms: three attempts at a median with old and new binaries read within 200 ms of each other and every block was run at a guest load of 5 or more, so none counts. What stands instead is a test that a call without the order makes no device call and adds no field.

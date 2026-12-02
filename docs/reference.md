@@ -852,6 +852,67 @@ GET /api/ping still running after 41.2 s
 
 Which requests are seen: on Android, those of a web view in an app that is a debug build (or that turned web debugging on), read from the same debugging socket as `page` (D217), and those of a page in Chrome, read the same way (run on the API 37 emulator: a link tapped in Chrome showed `net GET /help/example-domains still running after 458 ms`, and `logs --net` listed the page's four requests with their statuses). They are followed from the first screen read that shows the web view, so a request sent in the first moments after a page first appears may be missed. A native screen, a release build's web view, and an app's own requests outside its web view are not seen, and nothing is printed for them. iOS sees no requests yet: `wait request:` and `logs --net` answer that they cannot. `phonedriver doctor` says the same on each Android device's `requests` line.
 
+### What an action cost the app (Android)
+
+`--expect perf` (or `phonedriver expect perf` for the session; in MCP `expect: ["perf"]`) reads the app's frames and memory before an action and after it. The reply always carries the numbers as `perf`; the CLI prints a line under the summary only when the action was notable:
+
+```
+$ phonedriver tap "Jank" --expect perf
+ok tapped "Jank" · new screen
+perf 25 frames, 24 janky, 22 slow ui, worst 650 ms, memory 195 to 195 MB (+0)
+$ phonedriver perf
+perf 123 actions measured, 23 notable
+  step 1 tapped @e33 "Jank": 25 frames, 24 janky, 22 slow ui, worst 650 ms, memory 195 to 195 MB (+0)
+```
+
+The line counts the frames the app drew during the action (`dumpsys gfxinfo`), the janky ones, the ones in which the app's own UI thread ran late (`slow ui`), the slowest frame (a bucket of gfxinfo's histogram, so a few milliseconds coarse), and the app's resident memory before and after, in megabytes. A `launch` measures the app it launches, and the line names the app in brackets when it is not the one the session measured last. `--json` gives `perf` with `frames`, `janky`, `slow_ui`, `worst_ms`, `mem_before_mb`, `mem_after_mb`, `emulator`, `judged`, `notable` and `line`; a program reads them with `phonedriver_core::perf::Sample::from_reply(&reply)`, which is `None` when the reply has no `perf`. Nothing is read when the order is not given.
+
+Where a verdict is given: on an emulator an action is notable when the app's UI thread ran late in at least 8 frames and at least 75 % of the frames drawn, or when its memory grew by 20 MB. The emulator's software renderer makes frame times meaningless (a smooth tap read 40 to 120 ms frames, nearly all janky), so only the app's own thread and its memory count. On a phone the reply carries the numbers, `notable: null` and `judged: false`, and the line ends `(not judged on this device yet)`: no phone has measured what is smooth on it, so none is guessed. Memory is the resident set, which includes pages shared with other apps; read its change, not its level. The window is from the action to its settle, so an animation longer than the settle is cut. A `replay` step is not measured. An iPhone or Simulator answers `perf is not supported on this device`. Decisions D445 to D448.
+
+### What an app costs the battery (Android)
+
+```
+$ phonedriver drain com.example --idle 60
+drain com.example over 60 s in the background: wake lock "jobs:drain" held for 60 s, power estimate needs a phone
+$ phonedriver drain com.example --begin
+drain com.example baseline kept (uid 10234, 1 wake locks held now)
+$ phonedriver drain com.example
+drain com.example over 9 s since the baseline: wake lock "jobs:drain" held for 9 s, power estimate needs a phone
+```
+
+With no baseline, `drain` sends the app home, waits `--idle` seconds (60 by default, at most 600) and brings it back, then reports what the app held and used in that time. With `--begin` it keeps the counters now and the next `drain` reports the difference. It names the wake locks the app's user id holds (`dumpsys power`), says how long each was held within the window, gives the app's CPU time (`dumpsys batterystats --checkin`, when the device counted any) and, on a phone, the device's own power estimate in mAh and mAh a minute. The battery statistics are not reset. An emulator has no battery: wake locks and CPU time are real, the power estimate is left out and the line says so. The mAh figure is the device's estimate, not a measurement, and no phone has been counted yet. Decisions D449 to D451.
+
+### What an app changed on disk (Android)
+
+```
+$ phonedriver storage com.example --begin
+storage com.example baseline kept: 0 preference entries, 1 files, 0 tables
+$ phonedriver storage com.example
+storage com.example 4 changes since the baseline
+pref settings auth_token: added •••(58)
+pref settings dark_mode: added true
+row databases/orders.db/orders: 0 -> 1 rows (new table)
+file files/receipt-2.txt: added (7 B)
+```
+
+`--begin` keeps the app's data as it is now, in the daemon's memory only; nothing is copied to this computer. The next `storage` prints the preference entries, SQLite tables (row counts, and the changed rows of a table of 50 rows or fewer) and files that changed since. It reads the app's own folder as the app's user (`run-as` for a debuggable app, root where the device gives it). A device with no `sqlite3` shows a database's file size only and says so. A non-debuggable app on a phone is refused, with what would be needed. A value is shown as `•••(n)` with its length when its key names a secret (token, password, key, secret, auth) or when its shape is one (a JWT, `sk-`, `ghp_`, `AKIA` and similar prefixes, long hex or base64); text typed with `--secret` is masked by the daemon's own secret list besides. A cache folder is left out. Decisions D452 to D455.
+
+### The app's links and what a crash looks like (Android)
+
+```
+$ phonedriver routes com.example
+routes com.example: 3 links, 2 entry points
+link com.example://list/*  .MainActivity
+link com.example://tab/*  .MainActivity
+link com.example://product/*  .MainActivity
+entry activity com.example/.MainActivity answers android.intent.action.MAIN
+$ phonedriver routes com.example --fuzz
+routes com.example fuzzed 3 links with 54 inputs in 73 s: 1 crash
+crash com.example://product/: java.lang.IndexOutOfBoundsException at com.example.MainActivity.product(MainActivity.java:121) (+N more inputs, same exception)
+```
+
+`routes` lists what `dumpsys package` says the app answers: each link as an address `open` takes (`*` where any path fits) with the activity that answers it, and the exported components that answer an intent filter. A component with no intent filter is not listed. `--fuzz` sends each link, one at a time, a fixed list of awkward inputs: an empty segment, `0`, `-1`, the integer limits, text, 2000 characters, unicode, a NUL, a bad percent escape, `../`, quotes, a space, `null`, and the link with an empty query, one key, empty values and a repeated key. After each input it waits 1.2 s, reads the crash buffer and whether the process is alive, and when the app crashed, stops it and starts it again before the next input. One line per crash: the link and first input, the exception's first line and the code that threw it, and how many more inputs of the same link threw the same exception. It sends at most 300 inputs, at about 1.4 s each, so a run is bounded by 7 minutes. It sends links only, no taps, so a screen that needs a state first is not reached. Decisions D456 to D464.
+
 ### The code behind an element
 
 Experimental. On a Flutter or React Native debug build, `snapshot --source` ends each element line with the file and line of the app's code that made it, and `where` gives one element's:

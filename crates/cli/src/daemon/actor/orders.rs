@@ -19,7 +19,7 @@ pub(super) struct Standing {
 impl Standing {
     pub fn of(p: &ActParams, leaves: bool, baseline: Option<Rendered>) -> Result<Standing, Error> {
         let mut orders = Order::parse_all(&p.expect).map_err(|detail| Error::Refused { detail })?;
-        orders.retain(|o| *o != Order::Net);
+        orders.retain(|o| !matches!(o, Order::Net | Order::Perf));
         Ok(Standing {
             orders: if p.settle { orders } else { Vec::new() },
             page: leaves,
