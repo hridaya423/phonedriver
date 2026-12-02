@@ -7387,3 +7387,4 @@ Hosts below are named `winbox` (a Windows PC with Android emulators) and `minibo
 - Not proven: that the next run of the action on GitHub passes; nothing was pushed.
 
 - ci D510 merged as 93f59b18: the agent's mini whole run on the merged tree (1248 passed) and win-pc `compare` 12 + `replay::` 56 passed, clippy clean. The three CI pairs through Tesseract: 2 text changes each before, 0 after; a real one-character change still stops the replay.
+- Whole runs on e3650730 (these fixes with v0.2.0 merged): win-pc 329, 1228, 149, 17, 357, 7, 26, 33 passed, 0 failed, clippy clean on the default toolchain and `+stable`; Mac mini (with `phonedriver-ios`) 335, 1251, 303, 6 passed, 0 failed, clippy clean; fmt clean; packaging node tests 20 of 20.
