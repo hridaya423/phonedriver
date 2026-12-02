@@ -17,6 +17,8 @@ pub struct Simulator {
     pub name: String,
     /// For example `iOS 26.5`.
     pub os: String,
+    /// Its device type, for example `iPhone 17 Pro`; `iOS` when `simctl` names none.
+    pub kind: String,
 }
 
 impl Simulator {
@@ -105,6 +107,7 @@ fn parse(json: &str, state: &str) -> Result<Vec<Simulator>> {
                 continue;
             };
             out.push(Simulator {
+                kind: kind(d["deviceTypeIdentifier"].as_str()),
                 udid: udid.to_string(),
                 name: name.to_string(),
                 os: os.clone(),
@@ -112,6 +115,13 @@ fn parse(json: &str, state: &str) -> Result<Vec<Simulator>> {
         }
     }
     Ok(out)
+}
+
+/// `iPhone 17 Pro` of `com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro`.
+fn kind(id: Option<&str>) -> String {
+    id.and_then(|id| id.rsplit('.').next())
+        .filter(|t| !t.is_empty())
+        .map_or_else(|| "iOS".to_string(), |t| t.replace('-', " "))
 }
 
 fn runtime_name(id: &str) -> String {
@@ -918,7 +928,7 @@ mod tests {
 
     const LIST: &str = r#"{"devices":{
       "com.apple.CoreSimulator.SimRuntime.iOS-26-5":[
-        {"udid":"280D26B7-7201-4907-877C-7101DE5FE4AE","name":"iPhone 17","state":"Booted","isAvailable":true},
+        {"udid":"280D26B7-7201-4907-877C-7101DE5FE4AE","name":"Quillon","deviceTypeIdentifier":"com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro","state":"Booted","isAvailable":true},
         {"udid":"11111111-2222-3333-4444-555555555555","name":"iPhone Air","state":"Shutdown","isAvailable":true}],
       "com.apple.CoreSimulator.SimRuntime.watchOS-12-0":[]}}"#;
 
@@ -928,8 +938,9 @@ mod tests {
             parse_list(LIST).unwrap(),
             vec![Simulator {
                 udid: "280D26B7-7201-4907-877C-7101DE5FE4AE".into(),
-                name: "iPhone 17".into(),
+                name: "Quillon".into(),
                 os: "iOS 26.5".into(),
+                kind: "iPhone 17 Pro".into(),
             }]
         );
     }

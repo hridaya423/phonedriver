@@ -11,6 +11,7 @@ use phonedriver_core::device::{
     Image, Key, LogReply, LogRequest, Quality, Recorded, Result, ScreenState, ShellReply,
     ShellRequest, Shortcut, TextInput, Url, WebPage,
 };
+use phonedriver_core::element::Element;
 use phonedriver_core::error::Error;
 use phonedriver_core::files::Shelf;
 use phonedriver_core::geometry::{Rect, Size};
@@ -171,6 +172,12 @@ impl Device for ScopedDevice {
         self.inner.notice()
     }
 
+    fn call_begins(&self, only_looks: bool) {
+        self.inner.call_begins(only_looks)
+    }
+    fn take_remarks(&self) -> Vec<String> {
+        self.inner.take_remarks()
+    }
     async fn tree(&self) -> Result<RawTree> {
         self.seen().await
     }
@@ -205,6 +212,10 @@ impl Device for ScopedDevice {
 
     fn web_page_lags(&self) -> bool {
         self.inner.web_page_lags()
+    }
+
+    fn shared_model(&self) -> Option<String> {
+        self.inner.shared_model()
     }
 
     async fn read_what_scrolls(&self) -> bool {
@@ -306,6 +317,11 @@ impl Device for ScopedDevice {
     async fn text(&self, t: TextInput) -> Result<()> {
         self.clear("typing").await?;
         self.inner.text(t).await
+    }
+
+    async fn set_field(&self, app: &AppId, field: &Element, t: TextInput) -> Result<bool> {
+        self.clear("typing").await?;
+        self.inner.set_field(app, field, t).await
     }
 
     async fn clipboard(&self, op: ClipboardOp) -> Result<Option<String>> {

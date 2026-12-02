@@ -1684,6 +1684,32 @@ async fn apps_grant_and_revoke_take_permissions_and_say_what_they_did() {
 }
 
 #[tokio::test]
+async fn an_apps_install_names_the_file_in_the_servers_folder() {
+    let fake = Arc::new(phonedriver_core::testing::FakeDevice::new(vec![tree(&[
+        "One",
+    ])]));
+    let rig = rig_with(fake.clone()).await;
+    std::fs::write(rig.home.path().join("build.apk"), b"apk").unwrap();
+    let r = rig
+        .call("apps", json!({"action": "install", "app": "build.apk"}))
+        .await;
+    assert!(texts(&r)[0].starts_with("ok installed"), "{r:?}");
+    let path = fake
+        .calls()
+        .iter()
+        .find_map(|c| match c {
+            phonedriver_core::testing::Call::Install(path) => Some(path.clone()),
+            _ => None,
+        })
+        .unwrap();
+    assert!(path.is_absolute(), "{path:?}");
+    assert_eq!(
+        path.canonicalize().unwrap(),
+        rig.home.path().join("build.apk").canonicalize().unwrap()
+    );
+}
+
+#[tokio::test]
 async fn an_apps_call_with_a_missing_argument_says_what_to_add_not_that_the_device_cannot() {
     let fake = Arc::new(phonedriver_core::testing::FakeDevice::new(vec![tree(&[
         "One",

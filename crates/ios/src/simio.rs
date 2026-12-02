@@ -7,7 +7,8 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
 use phonedriver_core::device::TimedPoint;
-use phonedriver_core::error::Error;
+use phonedriver_core::element::{Element, ElementState};
+use phonedriver_core::error::{Error, Op};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
@@ -276,6 +277,33 @@ impl SimIo {
     /// The frontmost app's tree as the accessibility translator gives it (`simtree::translate` reads it).
     pub async fn tree(&mut self) -> Result<Value> {
         self.ask(json!({"op": "tree"})).await
+    }
+
+    /// Sets `value` on the text field `app` shows where `field` was read (decision D625); `false` when no field of
+    /// that app was set.
+    pub async fn set_value(&mut self, app: &str, field: &Element, value: &str) -> Result<bool> {
+        let r = field.bounds;
+        let mut request = json!({
+            "op": "set_value",
+            "app": app,
+            "value": value,
+            "frame": [r.x, r.y, r.w, r.h],
+            "secure": field.state.contains(ElementState::PASSWORD),
+        });
+        if let Some(id) = &field.id {
+            request["identifier"] = id.as_str().into();
+        }
+        if let Some(name) = field.label.as_ref().or(field.hint.as_ref()) {
+            request["label"] = name.as_str().into();
+        }
+        let r = self.ask(request).await?;
+        if r["untold"] == true {
+            return Err(Error::Unsupported {
+                op: Op::Text,
+                reason: "a multi-line text view does not tell its app about a value set on it",
+            });
+        }
+        Ok(r["took"] == true)
     }
 
     /// Where SpringBoard's status bar ends, in points from the top of the screen held upright, when the accessibility

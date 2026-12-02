@@ -402,6 +402,24 @@ async fn offer_adb(home: &Path, install: bool) {
 /// The Simulator tier: Xcode, booted simulators, the runner build, and each simulator's runner answering
 /// through the daemon. A runner serves one connection and a new one cancels the old, so probing its port directly
 /// would cut off a daemon that holds it; the daemon connects (which says `hello`) and takes one snapshot instead.
+/// `doctor`'s output is pasted into issues, so a device goes by its type or model, never by the name its owner gave it.
+fn booted(sims: &[phonedriver_ios::simulator::Simulator]) -> String {
+    let names: Vec<String> = sims
+        .iter()
+        .map(|s| format!("{} Simulator ({})", s.kind, s.os))
+        .collect();
+    format!("{} booted: {}", sims.len(), names.join(", "))
+}
+
+fn paired(found: &phonedriver_ios::discovery::Found, link: &str) -> String {
+    format!(
+        "{} iOS {}, tier {}, over {link}",
+        found.model,
+        found.os,
+        found.tier.name()
+    )
+}
+
 pub async fn ios(home: &Path, only: Option<&str>, scope: &Scope) -> Vec<Check> {
     if !cfg!(target_os = "macos") {
         return Vec::new();
@@ -426,14 +444,7 @@ pub async fn ios(home: &Path, only: Option<&str>, scope: &Scope) -> Vec<Check> {
                 wants(only, &id) && !scope.is_hidden(&id)
             });
             if !sims.is_empty() || only.is_none() {
-                let names: Vec<String> = sims
-                    .iter()
-                    .map(|s| format!("{} ({})", s.name, s.os))
-                    .collect();
-                checks.push(Check::ok(
-                    "simulators",
-                    format!("{} booted: {}", sims.len(), names.join(", ")),
-                ));
+                checks.push(Check::ok("simulators", booted(&sims)));
             }
             sims
         }
@@ -1174,16 +1185,12 @@ pub async fn physical(home: &Path, only: Option<&str>, scope: &Scope) -> Vec<Che
         };
         checks.push(Check::ok(
             format!("{name} paired"),
-            format!(
-                "{} ({}) iOS {}, tier {}, over {}",
-                found.name,
-                found.model,
-                found.os,
-                found.tier.name(),
+            paired(
+                &found,
                 match device.link {
                     phonedriver_ios::transport::Link::Usb { .. } => "USB",
                     phonedriver_ios::transport::Link::Network { .. } => "Wi-Fi",
-                }
+                },
             ),
         ));
         match phonedriver_ios::setup::status(&device, home).await {
@@ -1488,6 +1495,28 @@ pub fn ios_setup(home: &Path, download_ddi: bool, ddi: Option<&Path>) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn no_name_a_person_gave_a_device_is_printed_since_the_output_is_pasted_into_issues() {
+        let sim = phonedriver_ios::simulator::Simulator {
+            udid: "U".into(),
+            name: "Quillon's test phone".into(),
+            os: "iOS 26.5".into(),
+            kind: "iPhone 17".into(),
+        };
+        assert_eq!(booted(&[sim]), "1 booted: iPhone 17 Simulator (iOS 26.5)");
+        let found = phonedriver_ios::discovery::Found {
+            udid: "U".into(),
+            name: "Quillon's iPhone".into(),
+            model: "iPhone14,3".into(),
+            os: "26.5".into(),
+            tier: phonedriver_ios::discovery::Tier::Runner,
+        };
+        assert_eq!(
+            paired(&found, "USB"),
+            "iPhone14,3 iOS 26.5, tier runner, over USB"
+        );
+    }
+
     use super::*;
 
     #[test]

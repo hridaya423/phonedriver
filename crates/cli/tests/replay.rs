@@ -370,6 +370,74 @@ pub(crate) async fn run(
     (out.status.success(), shown)
 }
 
+/// `apps install app/build.apk` reached the daemon as written and was opened in the daemon's folder, which is wherever
+/// the first command that started it ran. The file is the caller's; a saved step keeps the path as it was written, so
+/// a run committed beside the app replays from any checkout.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_install_names_the_file_in_the_callers_folder_and_the_saved_step_keeps_the_path_as_written()
+ {
+    let fake = Arc::new(FakeDevice::new(vec![field("")]).lacking(Capabilities::FRAMES));
+    let (home, socket) = served(fake.clone()).await;
+    let [first, second] = [(), ()].map(|()| {
+        let folder = tempfile::tempdir().unwrap();
+        std::fs::create_dir(folder.path().join("app")).unwrap();
+        std::fs::write(folder.path().join("app/build.apk"), b"apk").unwrap();
+        folder
+    });
+    let in_folder = |folder: &std::path::Path, args: &[&str]| {
+        let mut c = Command::cargo_bin("phonedriver").unwrap();
+        c.current_dir(folder)
+            .env("PHONEDRIVER_HOME", home.path())
+            .env("PHONEDRIVER_SOCKET", &socket)
+            .env_remove("PHONEDRIVER_SESSION")
+            .env_remove("PHONEDRIVER_DEVICE")
+            .env_remove("PHONEDRIVER_SECRET")
+            .args(args);
+        async move {
+            let out = tokio::task::spawn_blocking(move || c.output().unwrap())
+                .await
+                .unwrap();
+            assert!(
+                out.status.success(),
+                "{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+        }
+    };
+    let installed = || {
+        fake.calls()
+            .iter()
+            .filter_map(|c| match c {
+                phonedriver_core::testing::Call::Install(path) => Some(path.clone()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let is_the_one_in = |path: &PathBuf, folder: &tempfile::TempDir| {
+        assert!(path.is_absolute(), "{path:?}");
+        assert_eq!(
+            path.canonicalize().unwrap(),
+            folder.path().join("app/build.apk").canonicalize().unwrap()
+        );
+    };
+
+    in_folder(first.path(), &["apps", "install", "app/build.apk"]).await;
+    is_the_one_in(&installed()[0], &first);
+
+    in_folder(first.path(), &["save", "run.steps"]).await;
+    let saved = std::fs::read_to_string(first.path().join("run.steps")).unwrap();
+    let step: Value = serde_json::from_str(saved.lines().next().unwrap()).unwrap();
+    assert_eq!(step["params"]["path"], "app/build.apk", "{saved}");
+
+    std::fs::copy(
+        first.path().join("run.steps"),
+        second.path().join("run.steps"),
+    )
+    .unwrap();
+    in_folder(second.path(), &["replay", "run.steps"]).await;
+    is_the_one_in(&installed()[1], &second);
+}
+
 /// Contacts pre-fills `+1` in a new phone field; a replay typed `0655555552`, the field held `+10655555552`, and the
 /// replay said "replayed 6 steps". The live `type` reply says NOT verified for a field that holds other text than
 /// typed; a replayed step must stop there too, saying what the field shows.
@@ -2173,6 +2241,54 @@ async fn what_why_writes_names_no_device_id_and_no_folder_of_this_computer() {
         shown.contains("run.steps"),
         "the terminal says where the steps went: {shown}"
     );
+}
+
+/// A report is made to be handed on, so a name its owner gave the device is nowhere in it: a Simulator goes by its
+/// device type (a report from a named Simulator said `Device: <that name>, iOS 26.5`).
+#[tokio::test(flavor = "multi_thread")]
+async fn what_why_and_bug_write_holds_no_name_a_person_gave_the_device() {
+    const NAME: &str = "Quillon's test phone";
+    for released in [false, true] {
+        let fake = Arc::new(
+            FakeDevice::new(vec![field("")])
+                .with_id("sim:FAKE-UDID")
+                .given_name(NAME, "iPhone 17 Simulator"),
+        );
+        fake.install(&[("com.example", "Example")]);
+        let (home, socket) = served_from(Arc::new(Itself(fake.clone()))).await;
+        for args in [
+            &["launch", "com.example", "--restart"][..],
+            &["tap", "Field"],
+        ] {
+            let (ok, shown) = run(&home, &socket, args).await;
+            assert!(ok, "{args:?}: {shown}");
+        }
+        if released {
+            let (ok, shown) = run(&home, &socket, &["release"]).await;
+            assert!(ok, "{shown}");
+        }
+        let away = tempfile::tempdir().unwrap();
+        let page = away.path().join("run.html");
+        let (ok, shown) = run(&home, &socket, &["why", "-o", page.to_str().unwrap()]).await;
+        assert!(ok, "{shown}");
+        let mut written = vec![
+            std::fs::read_to_string(&page).unwrap(),
+            std::fs::read_to_string(away.path().join("run.steps")).unwrap(),
+        ];
+        let (ok, md) = run(&home, &socket, &["bug", "--md"]).await;
+        assert!(ok, "{md}");
+        assert!(md.contains("Device: iPhone 17 Simulator, "), "{md}");
+        written.push(md);
+        let report = away.path().join("report");
+        let (ok, shown) = run(&home, &socket, &["bug", "-o", report.to_str().unwrap()]).await;
+        assert!(ok, "{shown}");
+        for name in ["README.md", "steps.steps"] {
+            written.push(std::fs::read_to_string(report.join(name)).unwrap());
+        }
+        for kept in written {
+            assert!(!kept.contains("Quillon"), "released={released}:\n{kept}");
+        }
+    }
 }
 
 /// Decision D502: the screen a bug report holds is a snapshot, whose first line names the device by its id.

@@ -61,7 +61,7 @@ final class Accessibility {
         info.flags |= AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
                 | AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS
                 | AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS;
-        info.eventTypes = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED | AccessibilityEvent.TYPE_WINDOWS_CHANGED;
+        info.eventTypes = AccessibilityEvent.TYPES_ALL_MASK;
         automation.setServiceInfo(info);
         automation.setOnAccessibilityEventListener(Accessibility::onEvent);
         try {
@@ -80,10 +80,19 @@ final class Accessibility {
 
     private static void onEvent(AccessibilityEvent event) {
         int display = displayOf(event);
+        int type = event.getEventType();
+        boolean windows = type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED || type == AccessibilityEvent.TYPE_WINDOWS_CHANGED;
         JSONObject e = null;
         for (Lane lane : Lane.all()) {
+            if (display != Display.INVALID_DISPLAY && display != lane.displayId()) {
+                continue;
+            }
+            // The status and navigation bars are not in the tree, and the status bar redraws its text on its own.
+            if (type != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED || !lane.barWindows.contains(event.getWindowId())) {
+                lane.stir();
+            }
             Control c = lane.control;
-            if (c == null || (display != Display.INVALID_DISPLAY && display != lane.displayId())) {
+            if (!windows || c == null) {
                 continue;
             }
             if (e == null) {
@@ -311,6 +320,7 @@ final class Accessibility {
         JSONArray windows = new JSONArray();
         JSONArray nodes = new JSONArray();
         int statusBar = 0;
+        java.util.Set<Integer> bars = new java.util.HashSet<>();
         for (AccessibilityWindowInfo w : displayWindows()) {
             Rect b = new Rect();
             w.getBoundsInScreen(b);
@@ -318,6 +328,7 @@ final class Accessibility {
                 if (b.top == 0) {
                     statusBar = b.bottom;
                 }
+                bars.add(w.getId());
                 continue;
             }
             AccessibilityNodeInfo root = Build.VERSION.SDK_INT >= 33
@@ -336,6 +347,7 @@ final class Accessibility {
                 walk(root, -1, nodes);
             }
         }
+        Lane.here().barWindows = bars;
         JSONObject tree = Json.put(Json.put(new JSONObject(), "windows", windows), "nodes", nodes);
         return statusBar > 0 ? Json.put(tree, "bar", statusBar) : tree;
     }

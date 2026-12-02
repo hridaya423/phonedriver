@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::{broadcast, mpsc, watch};
 
 use crate::calendar::CalendarNames;
+use crate::element::Element;
 use crate::error::{DeviceId, Error, Op};
 use crate::files::Shelf;
 use crate::geometry::{Point, Rect, Size};
@@ -43,6 +44,9 @@ bitflags! {
         /// shows the still screen (iOS's accessibility service). Android's tree is a cache its events fill, and can
         /// lag the pixels.
         const LIVE_TREE = 1 << 17;
+        /// `set_field` puts a value on a named field of a named app, so nothing is typed that another app could
+        /// receive (decision D625).
+        const FIELD_SET = 1 << 18;
     }
 }
 
@@ -467,6 +471,13 @@ pub trait Device: Send + Sync {
         Ok(None)
     }
     async fn tree(&self) -> Result<RawTree>;
+    /// Told as each call starts whether it only looks. Only such a call's tree reads may rest on an earlier walk;
+    /// every read of a call that can act is walked (decision D640). A device never told walks every time.
+    fn call_begins(&self, _only_looks: bool) {}
+    /// Drains what was learned about the device that a call's trace line and `why` keep and no reply says (D641).
+    fn take_remarks(&self) -> Vec<String> {
+        Vec::new()
+    }
     /// `None` when the device has no frame stream and settle polls screenshots.
     fn frames(&self) -> Option<watch::Receiver<FrameRef>>;
     /// What the frame stream shows moving by itself, for a device whose `frames()` come from a `FrameStore`.
@@ -526,6 +537,10 @@ pub trait Device: Send + Sync {
     fn web_page_lags(&self) -> bool {
         false
     }
+    /// What a report handed to someone else calls this device, when `info().model` is a name its owner gave it.
+    fn shared_model(&self) -> Option<String> {
+        None
+    }
     /// Moves the reads, for the rest of the session, to a route that tells what scrolls, when the route they take
     /// cannot tell and the screen may hold a list (decision D312). True when the next read goes by that route.
     async fn read_what_scrolls(&self) -> bool {
@@ -577,6 +592,15 @@ pub trait Device: Send + Sync {
     /// Opens `url`, in `app` when given, and returns the app that handles it when the platform says which.
     async fn open_url(&self, url: &Url, app: Option<&AppId>) -> Result<Option<AppId>>;
     async fn text(&self, t: TextInput) -> Result<()>;
+    /// Sets the value of `field` as read on `app`'s screen, on that app's own element. `false` when nothing was set:
+    /// `app` is not in front, no element of it is where the field was read, or the element is not the field (a web
+    /// page's field is drawn by another process and cannot be set).
+    async fn set_field(&self, _app: &AppId, _field: &Element, _t: TextInput) -> Result<bool> {
+        Err(Error::Unsupported {
+            op: Op::Text,
+            reason: "this device cannot set a field where it is",
+        })
+    }
     async fn clipboard(&self, op: ClipboardOp) -> Result<Option<String>>;
     async fn apps(&self) -> Result<Vec<App>>;
     /// Brings `app` to the front. With `fresh` it opens on its first screen, whatever screens its task still holds.

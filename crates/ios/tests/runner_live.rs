@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-use phonedriver_ios::runner::{self, Client, Runner, Token};
+use phonedriver_ios::runner::{self, Client, Runner};
 use phonedriver_ios::simulator::Simulator;
 
 fn udid(var: &str) -> String {
@@ -18,8 +18,10 @@ fn udid(var: &str) -> String {
     v.strip_prefix("sim:").unwrap_or(&v).to_string()
 }
 
+/// Not the home of `device_live`, whose runner stays up for the whole test binary: with a shared token, a process
+/// started here reused that runner.
 fn home() -> PathBuf {
-    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("phonedriver-home");
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("phonedriver-runner-live");
     std::fs::create_dir_all(&dir).unwrap();
     dir
 }
@@ -94,24 +96,8 @@ async fn two_simulators_get_two_runners_on_two_ports() {
     let (ra, rb) = (ra.unwrap(), rb.unwrap());
     assert_ne!(ra.port, rb.port);
     assert!(ra.port >= runner::PORT_BASE && rb.port >= runner::PORT_BASE);
-    assert_eq!(
-        ra.client
-            .hello(&Token::kept(&home, &a).unwrap())
-            .await
-            .unwrap()
-            .udid
-            .as_deref(),
-        Some(a.as_str())
-    );
-    assert_eq!(
-        rb.client
-            .hello(&Token::kept(&home, &b).unwrap())
-            .await
-            .unwrap()
-            .udid
-            .as_deref(),
-        Some(b.as_str())
-    );
+    assert_eq!(ra.hello.udid.as_deref(), Some(a.as_str()));
+    assert_eq!(rb.hello.udid.as_deref(), Some(b.as_str()));
     assert_eq!(
         ra.hello.build.as_deref(),
         Some(runner::build_hash().as_str())
@@ -147,7 +133,12 @@ async fn a_runner_left_by_a_killed_owner_is_reused_and_dies_with_its_process_gro
     let udid = udid("PHONEDRIVER_TEST_DEVICE");
     let home = home();
     let mut owner = Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "hold_runner", "--ignored", "--nocapture"])
+        .args([
+            "--exact",
+            "runner_live::hold_runner",
+            "--ignored",
+            "--nocapture",
+        ])
         .env("HOLD_RUNNER_HOME", &home)
         .stdout(Stdio::piped())
         .process_group(0)
