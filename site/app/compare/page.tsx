@@ -8,8 +8,8 @@ import { meta } from "@/lib/meta";
 
 export const metadata = meta({
   path: "/compare/",
-  title: "Mobile MCP servers compared: phonedriver vs other tools",
-  description: "phonedriver compared with mobile-mcp, phone-harness, adb, Appium, Maestro, zerotap, simulator-use, Argent and agent-device on speed, tokens and limits.",
+  title: "Mobile MCP servers compared: phonedriver and alternatives",
+  description: "phonedriver compared with mobile-mcp, agent-device, Appium, Maestro, zerotap, Argent, simulator-use, phone-harness and adb on tokens, speed and license.",
   og: "/og/compare-adb.png",
 });
 
@@ -22,6 +22,7 @@ export default function CompareIndex() {
   const figs: Record<string, [string, string]> = {
     adb: [ratio(read.adb / read.phonedriver), "faster screen reads"],
     "mobile-mcp": [ratio(b.total("mobile-mcp").tokens / us), "fewer tokens, nine jobs"],
+    "mobile-mcp-alternatives": ["7", "tools, by use"],
     "phone-harness": [ratio(b.total("phone-harness").tokens / us), "fewer tokens, nine jobs"],
     appium: ["2.0x", "faster reads than tuned WebDriverAgent"],
     maestro: ["iPhone", "plus live agent diffs, no YAML"],

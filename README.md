@@ -8,6 +8,7 @@
   <a href="LICENSE"><img alt="License: AGPL-3.0" src="https://img.shields.io/badge/license-AGPL--3.0-6b675e?style=flat-square&labelColor=161512"></a>
   <a href="https://www.npmjs.com/package/phonedriver"><img alt="npm" src="https://img.shields.io/npm/v/phonedriver?style=flat-square&labelColor=161512&color=6b675e"></a>
   <a href="https://github.com/hridaya423/phonedriver/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/hridaya423/phonedriver/ci.yml?branch=main&style=flat-square&labelColor=161512&label=ci"></a>
+  <a href="https://glama.ai/mcp/servers/hridaya423/phonedriver"><img alt="phonedriver MCP server on Glama" src="https://glama.ai/mcp/servers/hridaya423/phonedriver/badges/score.svg"></a>
   <a href="https://github.com/sponsors/hridaya423"><img alt="Sponsor" src="https://img.shields.io/badge/sponsor-GitHub_Sponsors-6b675e?style=flat-square&labelColor=161512"></a>
 </p>
 
@@ -28,8 +29,8 @@ Ask it to test your signup form. Change a setting buried three screens deep. Fin
 <p align="center"><sub>One real Claude Code session on an Android emulator, ordering on dominos.co.uk: 6.5 minutes at 15x, with the approval prompt at real speed. Nothing was ordered. <a href=".github/assets/demo.mp4">Full video (MP4)</a>.</sub></p>
 
 - **Free**: AGPL-3.0, no paid tier, no account, [no telemetry](https://phonedriver.dev/docs/no-telemetry/).
-- **Devices**: Android phones and emulators from macOS, Linux or Windows; the iOS Simulator from a Mac; iPhones and iPads from a Mac or Windows with a free Apple ID.
-- **Several agents on one Android phone**, each on a hidden screen of its own ([how](docs/reference.md#several-agents-on-one-android-phone)).
+- **Devices**: Android phones and emulators from macOS, Linux or Windows; the iOS Simulator from a Mac; iPhones and iPads from a Mac or [Windows](https://phonedriver.dev/docs/iphone-from-windows/) with a free Apple ID.
+- **Several agents on one Android phone**, each on a hidden screen of its own ([how](https://phonedriver.dev/docs/several-agents-on-one-phone/)).
 - **Replay with no model**: save what the agent did and run it again in CI with the [GitHub Action](#keep-a-run-that-worked).
 - **Not** [PhoneDriver by OminousIndustries](https://github.com/OminousIndustries/PhoneDriver), a separate Python project with the same name.
 
@@ -211,6 +212,32 @@ The repository is also a GitHub Action that boots an emulator or a Simulator, in
 `snapshot`, `screenshot`, `wait`, `logs` and `network` are marked read-only, so a client can run them without a permission prompt. The `phonedriver` CLI has the same commands, for scripts and for agents that prefer a shell. A device you used from a terminal goes to your agent after 30 seconds idle. Every command and argument is in the [reference](docs/reference.md), and everything new in each release is in the [changelog](CHANGELOG.md).
 
 </details>
+
+## Write a test in TypeScript or Python
+
+The same server a model uses, called from your own test code with no model in the loop. The SDKs live in [`packaging/sdk-ts`](packaging/sdk-ts) and [`packaging/sdk-py`](packaging/sdk-py); neither is on npm or PyPI yet.
+
+```ts
+const phone = await connect({ device: "android:emulator-5554" });
+await phone.launch("com.example.app", { restart: true });
+await phone.type("ada@example.com", { into: "Email" });
+await phone.type(process.env.PASSWORD!, { into: "Password", secret: true });
+await phone.tap("Sign in");
+await phone.check("Welcome", { equals: "Ada" });
+await phone.close();
+```
+
+```python
+phone = connect("android:emulator-5554")
+phone.launch("com.example.app", restart=True)
+phone.type("ada@example.com", into="Email")
+phone.type(os.environ["PASSWORD"], into="Password", secret=True)
+phone.tap("Sign in")
+phone.check("Welcome", equals="Ada")
+phone.close()
+```
+
+A refusal is an exception with its kind, hint and the screen it happened on (`NotFound`, `Ambiguous`, `NotAsExpected`, `NeedsApproval`, and the rest). Both SDKs have no dependencies, and Python's registers a pytest `phone` fixture that releases the device after each test. [Reference](docs/reference.md#tests-in-typescript-and-python).
 
 ## Asking before it pays
 

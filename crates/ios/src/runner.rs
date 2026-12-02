@@ -1831,7 +1831,7 @@ mod tests {
             "0f8c198b18fb0011-device",
             "4aa8a282c62f4dee",
             "4aa8a282c62f4dee-device",
-            "00008110-001E04900239801E.log",
+            "00008110-000000000000001E.log",
             "notes",
         ] {
             std::fs::create_dir(root.path().join(name)).unwrap();

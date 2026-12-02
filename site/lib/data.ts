@@ -35,7 +35,7 @@ export const FAQ = [
   ],
   [
     "Does it work with an iPhone?",
-    "Yes. The iOS Simulator needs a Mac with Xcode. A physical iPhone or iPad works from a Mac or from Windows, signed with a free Apple ID: `phonedriver ios setup` on a Mac, or the [Windows steps](/docs/iphone/#iphone-from-windows). `phonedriver ios wifi on` lets you unplug the cable."
+    "Yes. The iOS Simulator needs a Mac with Xcode. A physical iPhone or iPad works from a Mac or from Windows, signed with a free Apple ID: `phonedriver ios setup` on a Mac, or the [Windows steps](/docs/iphone-from-windows/). `phonedriver ios wifi on` lets you unplug the cable."
   ],
   [
     "Can my agent buy things with it?",
@@ -160,11 +160,11 @@ export const FAQ_EXTRA = [
   ],
   [
     "Can several AI agents use one phone at the same time?",
-    "Yes, on Android 13 and later. Add `+` and a short name to the device id (`emulator-5554+a`, `+b`) and each agent gets a hidden screen of its own and its own lease, while the phone's own screen stays free. Each agent needs a different app, because an app runs in one place at a time. The home page has a recording of five agents finishing five jobs on one emulator. iOS has no lanes. See [several agents on one phone](/docs/android-phone/#several-agents-on-one-phone)."
+    "Yes, on Android 13 and later. Add `+` and a short name to the device id (`emulator-5554+a`, `+b`) and each agent gets a hidden screen of its own and its own lease, while the phone's own screen stays free. Each agent needs a different app, because an app runs in one place at a time. The home page has a recording of five agents finishing five jobs on one emulator. iOS has no lanes. See [several agents on one phone](/docs/several-agents-on-one-phone/)."
   ],
   [
     "Do I need adb or Android Studio?",
-    "For Android you need adb, and nothing else: no Android Studio, no app on the phone. With none installed, `npx -y phonedriver doctor` (or `init`) offers to download Google's platform-tools for you once you accept Google's terms; or install it yourself (`brew install --cask android-platform-tools`, `sudo apt install adb`). phonedriver talks to the adb server directly instead of starting `adb` for each call. For iOS you do not need adb."
+    "For an Android phone you need adb, and nothing else: no Android Studio, no app on the phone. An emulator also needs the Android SDK's emulator and a system image. With none installed, `npx -y phonedriver doctor` (or `init`) offers to download Google's platform-tools for you once you accept Google's terms; or install it yourself (`brew install --cask android-platform-tools`, `sudo apt install adb`). phonedriver talks to the adb server directly instead of starting `adb` for each call. For iOS you do not need adb."
   ],
   [
     "Can an AI agent play games with it?",

@@ -197,7 +197,17 @@ pub async fn simctl(args: &[&str]) -> Result<String> {
 /// because the input may be a secret (`pbcopy`). `pbcopy` reads its input as Mac Roman unless the locale says
 /// UTF-8, and a daemon started without a locale has none.
 pub async fn simctl_with_input(args: &[&str], input: Option<&str>) -> Result<String> {
+    simctl_run(args, input, &[]).await
+}
+
+/// `simctl launch` with the app's own environment: `SIMCTL_CHILD_` is what simctl hands the app without the prefix.
+pub async fn simctl_launch_with(args: &[&str], env: &[(&str, &str)]) -> Result<String> {
+    simctl_run(args, None, env).await
+}
+
+async fn simctl_run(args: &[&str], input: Option<&str>, env: &[(&str, &str)]) -> Result<String> {
     let mut cmd = xcrun_simctl(args);
+    cmd.envs(env.iter().copied());
     cmd.env("LC_CTYPE", "UTF-8")
         .stdin(if input.is_some() {
             std::process::Stdio::piped()
@@ -484,14 +494,9 @@ fn needs_shell(command: &str) -> bool {
     })
 }
 
-/// The command that streams the unified log of a Simulator, at debug level, of one app's process when
-/// `app_container` (what `simctl get_app_container <udid> <bundle> app` printed) is given. The filter names the
-/// container's own folder, `<UUID>/<name>.app`, because two apps can have bundles of the same name. It runs like any
-/// `shell` command.
-pub fn log_stream_command(app_container: Option<&str>) -> std::result::Result<String, String> {
-    let Some(container) = app_container else {
-        return Ok("log stream --style compact --level debug".into());
-    };
+/// The part of a log predicate that names one app's process: its own folder, `<UUID>/<name>.app`, because two apps can
+/// have bundles of the same name. `container` is what `simctl get_app_container <udid> <bundle> app` printed.
+pub fn container_predicate(container: &str) -> std::result::Result<String, String> {
     let mut parts = container.trim_end_matches('/').rsplit('/');
     let folder = parts.next().unwrap_or_default();
     let uuid = parts.next().unwrap_or_default();
@@ -505,8 +510,25 @@ pub fn log_stream_command(app_container: Option<&str>) -> std::result::Result<St
             "the app container {container:?} is not a path this can scope the log to"
         ));
     }
+    Ok(format!("processImagePath CONTAINS \"/{uuid}/{folder}/\""))
+}
+
+/// CFNetwork's wire dumps, which an app launched for its requests (D420) logs whole, headers and bodies included.
+/// `logs` leaves them out, so a secret sent in a body is never cut across the dump's rows where the daemon cannot
+/// mask it.
+const NOT_WIRE_DUMPS: &str =
+    "NOT (subsystem == \"com.apple.CFNetwork\" AND category == \"Diagnostics\")";
+
+/// The command that streams the unified log of a Simulator, at debug level, of one app's process when
+/// `app_container` (what `simctl get_app_container <udid> <bundle> app` printed) is given. It runs like any `shell`
+/// command.
+pub fn log_stream_command(app_container: Option<&str>) -> std::result::Result<String, String> {
+    let scope = match app_container {
+        Some(container) => format!("{} AND {NOT_WIRE_DUMPS}", container_predicate(container)?),
+        None => NOT_WIRE_DUMPS.to_string(),
+    };
     Ok(format!(
-        "log stream --style compact --level debug --predicate 'processImagePath CONTAINS \"/{uuid}/{folder}/\"'"
+        "log stream --style compact --level debug --predicate '{scope}'"
     ))
 }
 
@@ -1037,10 +1059,13 @@ mod tests {
     #[test]
     fn the_log_stream_is_one_program_that_runs_with_or_without_a_shell_in_the_system() {
         let command = log_stream_command(None).unwrap();
-        assert_eq!(command, "log stream --style compact --level debug");
+        assert_eq!(
+            command,
+            "log stream --style compact --level debug --predicate 'NOT (subsystem == \"com.apple.CFNetwork\" AND category == \"Diagnostics\")'"
+        );
         let scoped = log_stream_command(Some(TESTBED)).unwrap();
         assert!(
-            scoped.ends_with("--predicate 'processImagePath CONTAINS \"/1F2E3D4C-0000-4ABC-8DEF-0123456789AB/Testbed.app/\"'"),
+            scoped.contains("--predicate 'processImagePath CONTAINS \"/1F2E3D4C-0000-4ABC-8DEF-0123456789AB/Testbed.app/\" AND NOT ("),
             "{scoped}"
         );
         for with_shell in [false, true] {
@@ -1056,7 +1081,7 @@ mod tests {
         let args = spawn_args("U", &scoped, root.path()).unwrap();
         assert_eq!(
             args.last().unwrap(),
-            "processImagePath CONTAINS \"/1F2E3D4C-0000-4ABC-8DEF-0123456789AB/Testbed.app/\""
+            "processImagePath CONTAINS \"/1F2E3D4C-0000-4ABC-8DEF-0123456789AB/Testbed.app/\" AND NOT (subsystem == \"com.apple.CFNetwork\" AND category == \"Diagnostics\")"
         );
     }
 
@@ -1065,7 +1090,7 @@ mod tests {
         let container = "/Users/someone/Library/Developer/CoreSimulator/Devices/U/data/Containers/Bundle/Application/1F2E3D4C-0000-4ABC-8DEF-0123456789AB/Example.app";
         let command = log_stream_command(Some(container)).unwrap();
         assert!(
-            command.ends_with("--predicate 'processImagePath CONTAINS \"/1F2E3D4C-0000-4ABC-8DEF-0123456789AB/Example.app/\"'"),
+            command.contains("--predicate 'processImagePath CONTAINS \"/1F2E3D4C-0000-4ABC-8DEF-0123456789AB/Example.app/\" AND NOT ("),
             "{command}"
         );
         assert!(log_stream_command(Some("Example.app")).is_err());

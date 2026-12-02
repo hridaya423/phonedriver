@@ -319,3 +319,155 @@ async fn logs_net_lists_the_sessions_requests_newest_last_and_failed_keeps_the_f
     let e = err(&d, "logs", json!({"net": true})).await;
     assert!(e.message.contains("requests cannot be seen"), "{e:?}");
 }
+
+fn watched() -> (Arc<Daemon>, Arc<FakeDevice>, tempfile::TempDir) {
+    let fake = FakeDevice::new(vec![screen("Save")])
+        .lacking(Capabilities::FRAMES)
+        .with_watched_launches();
+    fake.install(&[("com.example.shop", "Shop")]);
+    fake.set_launch_takes(0);
+    let fake = Arc::new(fake);
+    let home = tempfile::tempdir().unwrap();
+    let d = Daemon::new(
+        Arc::new(One(fake.clone())),
+        Config {
+            home: home.path().to_path_buf(),
+        },
+    );
+    (d, fake, home)
+}
+
+fn launch(expect: &[&str]) -> Value {
+    json!({"action": {"kind": "launch", "app": "Shop"}, "expect": expect})
+}
+
+fn summary(r: &Value) -> String {
+    r["summary"].as_str().unwrap_or_default().to_string()
+}
+
+fn shop() -> phonedriver_core::device::AppId {
+    phonedriver_core::device::AppId("com.example.shop".into())
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_launch_under_net_starts_the_app_so_its_requests_are_heard_and_restarts_nothing_that_is_not_running()
+ {
+    use phonedriver_core::testing::Call;
+    let (d, fake, _home) = watched();
+    let r = ok(&d, "act", launch(&["net"])).await;
+    assert!(
+        summary(&r).starts_with("launched Shop, watching its requests"),
+        "{r}"
+    );
+    let calls = fake.calls();
+    assert!(calls.contains(&Call::LaunchWatched(shop())), "{calls:?}");
+    assert!(
+        !calls
+            .iter()
+            .any(|c| matches!(c, Call::AppOp(..) | Call::Launch(_) | Call::Relaunch(_))),
+        "{calls:?}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_launch_under_net_of_an_app_already_running_unwatched_says_restarted_first() {
+    use phonedriver_core::device::AppOp;
+    use phonedriver_core::testing::Call;
+    let (d, fake, _home) = watched();
+    fake.set_running(&["com.example.shop"]);
+    let r = ok(&d, "act", launch(&["net"])).await;
+    assert!(
+        summary(&r).starts_with("restarted Shop to watch its requests"),
+        "{r}"
+    );
+    let calls = fake.calls();
+    assert!(
+        calls.contains(&Call::AppOp(AppOp::Stop, shop())),
+        "{calls:?}"
+    );
+    assert!(calls.contains(&Call::LaunchWatched(shop())), "{calls:?}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_launch_under_net_of_an_app_already_watched_just_brings_it_forward() {
+    use phonedriver_core::testing::Call;
+    let (d, fake, _home) = watched();
+    ok(&d, "act", launch(&["net"])).await;
+    let r = ok(&d, "act", launch(&["net"])).await;
+    assert!(summary(&r).starts_with("launched Shop"), "{r}");
+    assert!(!summary(&r).contains("restarted"), "{r}");
+    let calls = fake.calls();
+    assert_eq!(
+        calls
+            .iter()
+            .filter(|c| matches!(c, Call::LaunchWatched(_)))
+            .count(),
+        1,
+        "{calls:?}"
+    );
+    assert!(calls.contains(&Call::Launch(shop())), "{calls:?}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn without_net_a_launch_is_the_plain_one_and_a_device_that_hears_requests_anyway_is_left_alone()
+ {
+    use phonedriver_core::testing::Call;
+    let (d, fake, _home) = watched();
+    let r = ok(&d, "act", launch(&[])).await;
+    assert_eq!(summary(&r), "launched Shop", "{r}");
+    assert!(fake.calls().contains(&Call::Launch(shop())));
+    let fake = FakeDevice::new(vec![screen("Save")])
+        .lacking(Capabilities::FRAMES)
+        .with_requests();
+    fake.install(&[("com.example.shop", "Shop")]);
+    fake.set_launch_takes(0);
+    let fake = Arc::new(fake);
+    let home = tempfile::tempdir().unwrap();
+    let d = Daemon::new(
+        Arc::new(One(fake.clone())),
+        Config {
+            home: home.path().to_path_buf(),
+        },
+    );
+    let r = ok(&d, "act", launch(&["net"])).await;
+    assert_eq!(summary(&r), "launched Shop", "{r}");
+    assert!(fake.calls().contains(&Call::Launch(shop())));
+}
+
+#[tokio::test(start_paused = true)]
+async fn on_a_device_that_hears_requests_from_a_launch_wait_request_says_which_launch() {
+    let (d, _fake, _home) = watched();
+    ok(&d, "snapshot", json!({})).await;
+    let e = err(
+        &d,
+        "wait",
+        json!({"condition": {"request": "/api"}, "timeout_ms": 200}),
+    )
+    .await;
+    assert!(e.message.contains("`launch <app> --net`"), "{e:?}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_launch_under_net_on_a_device_that_cannot_see_requests_is_refused_with_the_reason() {
+    use phonedriver_core::testing::Call;
+    let fake = FakeDevice::new(vec![screen("Save")]).lacking(Capabilities::FRAMES);
+    fake.install(&[("com.example.shop", "Shop")]);
+    let fake = Arc::new(fake);
+    let home = tempfile::tempdir().unwrap();
+    let d = Daemon::new(
+        Arc::new(One(fake.clone())),
+        Config {
+            home: home.path().to_path_buf(),
+        },
+    );
+    let e = err(&d, "act", launch(&["net"])).await;
+    assert!(e.message.contains("request log is not built"), "{e:?}");
+    assert!(
+        !fake.calls().iter().any(|c| matches!(
+            c,
+            Call::Launch(_) | Call::Relaunch(_) | Call::LaunchWatched(_)
+        )),
+        "{:?}",
+        fake.calls()
+    );
+}

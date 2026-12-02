@@ -461,6 +461,9 @@ pub enum Error {
         /// to refresh (decision D140); the hint names the `scroll` that does.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         above: bool,
+        /// A dialog is in front, so nothing behind it can be tapped until it is answered.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        dialog: bool,
         /// As `StaleRef::screen`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         screen: Option<Box<str>>,
@@ -738,6 +741,16 @@ impl Error {
     /// The next thing to do, starting with a verb.
     pub fn hint(&self) -> String {
         match self {
+            Error::NotFound { dialog: true, .. } => format!(
+                "A dialog is in front: what is behind it cannot be tapped until it is answered. {}",
+                self.hint_of()
+            ),
+            _ => self.hint_of(),
+        }
+    }
+
+    fn hint_of(&self) -> String {
+        match self {
             Error::NoDevice {
                 requested: Some(requested),
                 off,
@@ -1012,6 +1025,7 @@ impl Error {
             Error::Refused { detail } if detail.contains(TOOK_THE_SCREEN) => "`snapshot` shows what is in front; once the app you meant is there again, run the same command again.".into(),
             Error::Refused { detail } if detail.starts_with("the screen turned off") || detail.starts_with("the screen locked") => "Wake the screen (a PIN lock needs the person), then run the same command again.".into(),
             Error::Refused { detail } if detail.contains(ALREADY_SET) => "Check what the message names before you run the command again: the writes it lists as already set were made, the rest were not.".into(),
+            Error::Refused { detail } if detail.starts_with("the emulator console asks for a token") => "phonedriver reads the token from `.emulator_console_auth_token` in its home folder (`HOME`, or `USERPROFILE` on Windows). Copy that file from the home folder of the account that started the emulator, or run phonedriver with `HOME` set to that folder, then run the command again.".into(),
             Error::Refused { detail } if detail.starts_with(NOT_PUT_BACK) => "Run `phonedriver demo off` again: what was there before stays written down until each value is back.".into(),
             Error::Refused { detail } if detail.starts_with("no device named") => "Run `phonedriver devices` to see the devices, and `phonedriver boot` for the ones that can be started.".into(),
             Error::Refused { detail } if detail.starts_with("no source line for") && detail.contains("this device gives no source lines") => "Nothing was changed, and asking again gives the same answer: a Flutter or React Native debug build on Android gives lines of code, this device does not, and `snapshot` and `tap` work on this screen as they are.".into(),
@@ -1194,6 +1208,7 @@ mod tests {
                 scrolls: vec![],
                 looked: Box::default(),
                 stayed: false,
+                dialog: false,
                 above: false,
                 screen: None,
             },
@@ -1411,6 +1426,38 @@ mod tests {
     }
 
     #[test]
+    fn the_sdks_error_list_names_every_error_kind_with_its_code() {
+        let listed: Value =
+            serde_json::from_str(include_str!("../../../packaging/sdk/errors.json")).unwrap();
+        let mut listed: Vec<(i64, String)> = listed["errors"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|e| Some((e["code"].as_i64()?, e["name"].as_str()?.to_string())))
+            .collect();
+        let mut served: Vec<(i64, String)> = all_errors()
+            .iter()
+            .map(|e| {
+                let (code, name) = code_of(e);
+                (i64::from(code), name.to_string())
+            })
+            .chain([
+                (-32027, "not_as_expected".to_string()),
+                (-32010, "version_mismatch".to_string()),
+                (-32039, "scope_mismatch".to_string()),
+                (-32602, "invalid_params".to_string()),
+            ])
+            .collect();
+        listed.sort();
+        served.sort();
+        served.dedup();
+        assert_eq!(
+            listed, served,
+            "packaging/sdk/errors.json and the daemon's error kinds differ; update errors.json and run node packaging/sdk/generate.mjs"
+        );
+    }
+
+    #[test]
     fn a_refusal_that_has_no_next_step_of_its_own_carries_no_hint() {
         let plain = Error::Refused {
             detail: "no recording is running; `record start` begins one".into(),
@@ -1513,6 +1560,19 @@ mod tests {
             "{}",
             e.hint()
         );
+    }
+
+    #[test]
+    fn a_console_that_asks_for_a_token_says_where_phonedriver_reads_it_and_not_to_run_doctor() {
+        let e = Error::Refused {
+            detail: "the emulator console asks for a token: `.emulator_console_auth_token`, from the home folder of whoever started the emulator, has to be in the home folder here".into(),
+        };
+        let hint = e.hint();
+        assert!(
+            hint.contains(".emulator_console_auth_token") && hint.contains("`HOME`"),
+            "{hint}"
+        );
+        assert!(!hint.contains("doctor"), "{hint}");
     }
 
     #[test]

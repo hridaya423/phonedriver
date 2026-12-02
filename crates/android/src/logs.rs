@@ -7,9 +7,12 @@ pub fn crash_command(seconds: u64) -> String {
     format!("logcat -b crash -d -v brief -T \"$(( $(date +%s) - {seconds} )).000\"")
 }
 
+/// Settings and the other apps of the system's own uid (below 10000) share it with the system server, so the uid
+/// alone gave 983 lines of graphics warnings before the first line of Settings (first-time-user round, 2026-12-01):
+/// for such a uid the lines are cut to the app's own processes while it runs.
 pub fn app_command(package: &str, seconds: u64) -> String {
     format!(
-        "U=$(pm list packages -U {package} | sed -n 's/^package:{package} uid://p'); [ -n \"$U\" ] && logcat -d -v brief --uid=$U -T \"$(( $(date +%s) - {seconds} )).000\""
+        "U=$(pm list packages -U {package} | sed -n 's/^package:{package} uid://p'); [ -n \"$U\" ] && logcat -d -v brief --uid=$U -T \"$(( $(date +%s) - {seconds} )).000\" | {{ P=$(pidof {package} | tr ' ' '|'); if [ \"$U\" -lt 10000 ] && [ -n \"$P\" ]; then grep -E \"\\( *($P)\\):\"; else cat; fi; }}"
     )
 }
 
@@ -137,5 +140,14 @@ E/AndroidRuntime( 222): \tat com.example.Main.other(Main.kt:40)
         assert!(c.contains("pm list packages -U com.example"), "{c}");
         assert!(c.contains("--uid=$U"), "{c}");
         assert!(c.contains("- 61 )).000"), "{c}");
+    }
+
+    #[test]
+    fn a_uid_the_system_shares_is_cut_to_the_apps_own_processes() {
+        let c = app_command("com.android.settings", 61);
+        assert!(c.contains("pidof com.android.settings"), "{c}");
+        assert!(c.contains("\"$U\" -lt 10000"), "{c}");
+        assert!(c.contains("grep -E"), "{c}");
+        assert!(c.contains("else cat"), "{c}");
     }
 }

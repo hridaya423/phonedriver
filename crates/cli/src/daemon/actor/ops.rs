@@ -331,7 +331,7 @@ impl Actor {
         if p.net {
             let log = device.requests().ok_or(Error::Unsupported {
                 op: Op::Page,
-                reason: "this device's requests cannot be seen; on Android, those of a page in Chrome or in a debug build's web view can",
+                reason: "this device's requests cannot be seen; on Android, those of a page in Chrome or in a debug build's web view can, and on the iOS Simulator those of an app launched with `net`",
             })?;
             let now = Instant::now();
             let lines: Vec<String> = log
