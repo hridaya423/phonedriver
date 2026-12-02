@@ -5740,7 +5740,7 @@ So the answer is a file and line, not a component name, for every element that h
 
 ## D410. Files land on the machine of the person who asked (2026-12-02)
 
-**Choice.** A path the client gives (`record -o`, `screenshot -o`, `files push/pull`, `why`'s outputs, `install`'s file) is on the agent machine. A file a call needs is sent to a staging folder under the host's `tmp` first; a file a call produces on the host is fetched into the path asked for, and the host's copy is deleted. A file over 256 MiB is refused before anything is sent, and the refusal says so. A transfer that fails says the host did what was asked and where its copy is. Saved runs (`save`, `replay`, `expose`) and scene files are read and written on the agent machine, and pixel baselines are read there.
+**Choice.** A path the client gives (`record -o`, `screenshot -o`, `files push/pull`, `why`'s outputs, `install`'s file) is on the agent machine. A file a call needs is sent to a staging folder under the host's `tmp` first, and the staged copy is deleted after the call; a screenshot or recording the host made is fetched into the path asked for, and the host keeps the copy it always keeps under its own `tmp` folder for 24 hours, as for a local run; a file `files pull` fetched from the device is staged and deleted after it has crossed. A file over 256 MiB is refused before anything is sent, and the refusal says so. A transfer that fails says the host did what was asked and where its copy is. Saved runs (`save`, `replay`, `expose`) and scene files are read and written on the agent machine, and pixel baselines are read there.
 
 **Evidence.** `farm::files…` tests; live record, screenshot and files pull, with their sizes and times in `progress.md`.
 
