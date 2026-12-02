@@ -5768,3 +5768,15 @@ So the answer is a file and line, not a component name, for every element that h
 **Evidence.** With the sim's own `log` binary and the app's predicate, 40 `RAW-SEND` rows in 20 s of two taps, and 0 with the clause. A password typed with `--secret` and sent in a path and a query: `net GET 127.0.0.1:49232/api/code/•••?code=… 401 in 9 ms` in the tap's reply, in `wait request:` and in `logs --net`; the secret is in no file of the daemon's home and not in the `why` page or its steps.
 
 **Limits.** The wire dump is in the Simulator's log for as long as that log keeps debug entries, readable by anything else that reads it; a person who starts an app with `net` accepts that for their own Simulator. The WebInspector route for a page in Safari or a `WKWebView` on a phone is not built.
+
+## D511. An `open` waits for the app that handles the link to draw (2026-12-02)
+
+**Found.** From a fresh-android run on an emulator, a link opened from Settings (`launch {"app":"Chrome","url":...}`, and once `open <url>`) answered `ok opened ... new screen` and listed Settings, which was in front before; Chrome drew 5 s later, and the next `type` found no field (W22, 2 of about 5; N14, a cold `open` that listed the launcher, 1 of 3).
+
+**Cause.** `open` waits `SCREEN_WAIT` (3 s) for content of an app other than the one in front, but `app_content` treats any app's content as "back" once `LEAVE_WAIT` (2.5 s) has passed, so the app still shown counts as the arrival. Chrome cold on a loaded guest draws after 3 s.
+
+**Choice.** When the link's handler is known and differs from the app that was in front, `open` goes on reading the tree until an application window of another app has something to read or tap, up to 10 s (`LAUNCH_DRAW_WAIT`, as a launch). When the 10 s pass first the reply says `opened <url>, but <handler> has not drawn yet and <app> is still shown: snapshot reads it once it has`. An open whose handler is not known, or is the app in front, waits as before. Test first: `nochange::on_android_an_open_waits_for_the_app_that_handles_the_link_to_draw` (a fake whose handler draws at 5 s) answered `opened` with no text before, and `..._whose_app_never_draws_says_the_old_app_is_still_shown`.
+
+**Evidence.** The two fake tests, red then green (win-pc). On the emulator (API 37, 6 GB, guest load 9 to 17 from other work) the fault came once in the first cold open of the sitting (the reply listed Settings) and not in 46 more: 24 old and 24 new `open https://example.com` from Settings after `pm clear` or `force-stop` of Chrome, none listed Settings, so the live count shows no before and after.
+
+**Limits.** The cold-open fault did not come back at a rate that a count can show, and the 10 s wait is not measured against a real late draw. A handler window of the same package as the old app (a link opened inside the app) is not waited for. The Clock picker (F11) and heads-up card (F5b) cases of the same family are not built.
