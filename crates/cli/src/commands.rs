@@ -359,6 +359,10 @@ pub(crate) enum Verb {
         /// attribute change that ends it.
         #[arg(long)]
         audit: bool,
+        /// Add what is drawn wrong: texts and controls that cover each other, text cut short or off the screen's side,
+        /// text under WCAG AA's 3:1 contrast, and a screen that did not redraw since this session's last `--layout`.
+        #[arg(long)]
+        layout: bool,
         /// After each element, the file and line of the app's code that made it: a Flutter or React Native debug build, or an Android app's layout views.
         #[arg(long)]
         source: bool,
@@ -793,6 +797,10 @@ pub(crate) enum Verb {
         /// Font scales, such as `1,1.3,2`.
         #[arg(long, value_delimiter = ',')]
         font: Vec<String>,
+        /// Screen sizes as pixels and density, such as `default,720x1280@320`, on an Android emulator. `default` is
+        /// the device's own size, which Android does not pin.
+        #[arg(long, value_delimiter = ',')]
+        size: Vec<String>,
         /// Time zones, such as `Europe/Berlin,Asia/Tokyo`.
         #[arg(long, value_delimiter = ',')]
         tz: Vec<String>,
@@ -808,6 +816,9 @@ pub(crate) enum Verb {
         /// With `--text`: strings that are the same in every language on purpose.
         #[arg(long, value_delimiter = ',')]
         keep: Vec<String>,
+        /// Check each screen for what is drawn wrong, as `snapshot --layout` does.
+        #[arg(long)]
+        layout: bool,
         /// Where failure screenshots go.
         #[arg(long, value_name = "DIR")]
         out: Option<PathBuf>,
@@ -2069,12 +2080,13 @@ async fn execute_verb(
             max_lines,
             pixels,
             audit,
+            layout,
             source,
             save_fixture,
             fixture_dir,
         } => {
             let mut p = json!({
-                "diff": diff, "interactive": interactive, "max_lines": max_lines, "pixels": pixels, "audit": audit,
+                "diff": diff, "interactive": interactive, "max_lines": max_lines, "pixels": pixels, "audit": audit, "layout": layout,
                 "no_settle": g.no_settle, "elements": g.json, "capture": save_fixture.is_some(),
             });
             if source {
@@ -2375,6 +2387,7 @@ async fn execute_verb(
                         out: None,
                         vars,
                         personas: persona,
+                        layout: false,
                     },
                 )
                 .await;
@@ -2457,11 +2470,13 @@ async fn execute_verb(
             locale,
             theme,
             font,
+            size,
             tz,
             clock,
             on,
             text,
             keep,
+            layout,
             out,
             vars,
         } => {
@@ -2469,18 +2484,16 @@ async fn execute_verb(
                 ("locale", locale),
                 ("theme", theme),
                 ("font", font),
+                ("size", size),
                 ("tz", tz),
                 ("clock", clock),
             ]
             .into_iter()
             .filter(|(_, v)| !v.is_empty())
             .collect();
-            crate::matrix::run(
-                client,
-                g,
-                matrix_args(file, axes, on, text, keep, out, vars)?,
-            )
-            .await
+            let mut args = matrix_args(file, axes, on, text, keep, out, vars)?;
+            args.layout = layout;
+            crate::matrix::run(client, g, args).await
         }
         Verb::I18n {
             file,
@@ -3414,7 +3427,12 @@ fn matrix_args(
     for (key, values) in axes {
         let mut each = Vec::new();
         for v in values {
-            each.push(phonedriver_core::env::check(key, v.trim()).map_err(Failure::Local)?);
+            let v = v.trim();
+            each.push(if key == "size" && v == "default" {
+                v.to_string()
+            } else {
+                phonedriver_core::env::check(key, v).map_err(Failure::Local)?
+            });
         }
         checked.push((key, each));
     }
@@ -3427,6 +3445,7 @@ fn matrix_args(
         out,
         vars,
         personas: Vec::new(),
+        layout: false,
     })
 }
 
@@ -7144,6 +7163,21 @@ mod tests {
             kept.contains("net") && kept.contains("alerts:allow"),
             "{kept}"
         );
+    }
+
+    #[test]
+    fn a_matrix_takes_default_in_its_list_of_sizes() {
+        let sizes = vec!["default".to_string(), "720x1280@320".to_string()];
+        let args = super::matrix_args(
+            std::path::PathBuf::from("a.steps"),
+            vec![("size", sizes.clone())],
+            Vec::new(),
+            false,
+            Vec::new(),
+            None,
+            Vec::new(),
+        );
+        assert_eq!(args.ok().map(|a| a.axes), Some(vec![("size", sizes)]));
     }
 
     #[test]

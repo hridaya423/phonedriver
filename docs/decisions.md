@@ -7012,7 +7012,7 @@ Under load (4 busy loops on the guest, `nproc` 4, guest load 9 to 12 at the end 
 
 **In `snapshot --layout`**, WCAG AA asks 4.5:1 of small text and 3:1 of large, and a text's size and weight cannot be read for certain from a screen, so only text under 3:1, which fails at every size, is a finding, measured in the boxes the text reader found inside the element. Disabled controls (WCAG exempts them) and password fields are not read. The fix names the readable grey.
 
-**Limits.** A failure between 3:1 and 4.5:1 is not reported; iOS's own secondary labels are about 3.4:1. Text the reader cannot read at all is not measured. A few strong pixels of an icon or a border inside the box raise what it measures.
+**Limits.** A failure between 3:1 and 4.5:1 is not reported; iOS's own secondary labels are about 3.4:1. Text the reader cannot read at all is not measured. A few strong pixels of an icon or a border inside the box raise what it measures. Apple's own bordered button on iOS 26.5, system blue on its grey fill, measures 2.9:1 and is a finding: the testbed's `net` screen has 12.
 
 
 ## D566. Keys are sent only into the app they were meant for (iPhone and Simulator, 2026-12-02)
@@ -7174,3 +7174,23 @@ Under load (4 busy loops on the guest, `nproc` 4, guest load 9 to 12 at the end 
 **Proof.** `--test all aimed_ios::an_address_that_ends_the_app_in_front_says_so_as_a_tap_does`, red then green. Live after: the reply ends `crashed: dev.phonedriver.testbed stopped during this action`, `bug` waits for macOS's report and marks the step, and a replay of its steps prints `· crashed:` on that line.
 
 **Limits.** An address that starts an app which was not in front, and crashes it, is not read: which app took the address is not known on a Simulator.
+
+## D585. The layout check runs in the daemon, as a `layout` param of `snapshot`, over pure rules in `core` (2026-12-02)
+
+**Choice.** `snapshot --layout`, not a verb of its own and not part of `--audit`. `--audit` stays tree-only and cheap (D90); the layout check also takes a screenshot at the screen's own pixels and reads its text. It runs in the daemon because it needs the raw tree (frames before they are clipped to the screen, windows, scrolling ancestors) as well as the rendered elements, and the refs its lines name must be the session's. The rules are `core::layout`, which takes elements, text boxes and pixels and knows no device. The MCP tool list does not change (it is at its cap): an agent with a shell uses the command.
+
+**Rules.** Overlap: two texts or controls in one window and under one scrolling ancestor (or none) that share more than 8 points each way and a tenth of the smaller (Compose reports touch areas grown to 48dp: the testbed's first switch reaches 7.6pt into the field under it, with nothing drawn there), neither inside the other within 2 points. A picker wheel's frame is cut to its picker first: XCTest reports it 37 points past above and below (iOS 26.5), so the testbed form's two pickers read as covering each other. Offscreen: a frame more than 4 points past a side edge with no sideways scroller around it, not read while the front window stops short of one edge (a page sliding in, issue #53: Settings at 720x1280@320 read 8 points past the edge on a screen drawn whole); or, where the platform clips frames to the screen, a text cut at the edge. Cut: `l10n::clipped` (D470), accepted only with an ellipsis, or when the read text ends within 24 points of the frame's edge and the frame holds one line, so a line the reader missed is not a finding.
+
+**Secrets.** A cut or off-screen line quotes what the screen shows, and a part of a secret typed with `secret` passes a mask that looks for whole secrets, so nothing is read over an element whose text holds one: its overlap and off-edge frame are still checked.
+
+**Rejected.** A second geometry pass over OCR boxes for overlap: the tree's frames are exact and the reader merges words that touch. Vertical offscreen: a screen is scrolled up and down by nature.
+
+## D586. `matrix --layout` asks each step's snapshot for the check; `--size` is a matrix axis (2026-12-02)
+
+**Choice.** The probe `--text` already runs after each step (D470) passes `layout`, and findings are merged by step and line with their refs left out. Findings do not fail the command, as `--text`'s do not. `--size` is `env`'s `size` key (D465), Android emulators only, refused elsewhere by `env`'s own words. `default` in its list is the device's own size, pinned by nothing: Android drops an override equal to the physical size, so `env` cannot pin it and says so.
+
+## D588. A frozen frame is a changed label over unchanged pixels that still read as the old one (2026-12-02)
+
+**Choice.** A session keeps the texts and pixels of its last layout check. An element at a frame where the last check read other words, over pixels that did not change (every channel within 8), where the reader still finds the old words and not the new, is frozen. All three are required, so a label no screen shows (an image's description) is never a finding, and one whose words were at that frame before is not read. Texts are matched by place, not ref: iOS gives a text whose words changed a new ref (the testbed's planted total on the Simulator).
+
+**Limits.** It needs two layout checks in one session; `matrix --layout` makes one after each step. A frozen drawing with no text in it is not found.

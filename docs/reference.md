@@ -751,6 +751,25 @@ audit: 10 findings
 
 A fix is printed only when it is certain; otherwise the finding stays as it is. The certain ones: a view with no `android:contentDescription`, `android:hint` or text (a field gets `android:hint`), and a view whose width or height the layout writes as under 48dp (set it to 48dp) or as `wrap_content` (`android:minWidth`, `android:minHeight`). A control that is both gets both changes in one line. The suggested words come from the id (`sv_share` is `Share`) and are yours to change. A size from `match_parent`, a weight, a style or a dimension resource gets no fix line, and neither does a Flutter, React Native or Compose element. Nothing in your files is touched. Decisions D500 and D501.
 
+### What is drawn wrong: `snapshot --layout`
+
+```console
+$ phonedriver snapshot --layout
+…
+layout: 6 findings
+@e33 button "Pay now": overlaps @e34 button "Cancel order" by 76x24pt
+@e35 text "Delivery estimate": overlaps @e36 text "Arrives Thursday" by 83x14pt
+@e37 button "Continue to payment details": cut off, the screen shows "Continue to paym..."
+@e38 button "Apply discount code": runs off the right edge of the screen, which shows "Apply disc"
+@e39 text "Offer ends tonight": contrast 1.9:1 on #FEFEFE, under WCAG AA's 3:1
+  fix: #767676 or darker on #FEFEFE reaches 4.5:1
+@e40 group "Total 99 EUR": frozen, the screen still shows "Total 10 EUR" and drew nothing there since the tree changed
+```
+
+`snapshot --layout` checks the screen in front on this machine, with no model: **overlap**, two texts or controls that share more than 8pt each way (a picker wheel counted only inside its picker) (one inside another is not a cover, and a bar over a scrolling list is not one); **cut**, a text the screen shows cut short; **offscreen**, a control that runs past a side of the screen with no sideways list around it; **contrast**, a text under WCAG AA's 3:1, which fails AA at every size, with the grey that reaches 4.5:1 on its background (text between 3:1 and 4.5:1 is not reported, because a text's size cannot be read for certain from a screen); **frozen**, a text the tree changed since this session's last `--layout` while the screen still shows the old one, drawn nowhere anew. Overlap and offscreen come from the element tree. The others need a screenshot at the screen's own pixels and the text this machine reads in it (Apple Vision, Windows OCR, or Tesseract on Linux); without it the reply says they were not checked. Disabled controls and password fields are not read. A contrast finding is followed by a `fix:` line, indented as `--audit`'s fix lines are. At most 20 lines. Decisions D585 to D588.
+
+`matrix --layout` runs the same check after every step of a saved run, under every setting, and lists each finding once with the runs that showed it, with a picture in the `--out` folder; findings do not make the command fail, as `--text`'s do not. `--size default,720x1280@320` varies the screen's size on an Android emulator (`default` is its own), beside `--font 1,2`.
+
 ### Reading a web page
 
 On Android, `phonedriver page` prints the text of the web page in front, whole, without scrolling:

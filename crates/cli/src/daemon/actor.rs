@@ -695,6 +695,7 @@ mod checkpoint;
 pub mod demo;
 pub mod env;
 mod jumps;
+mod layout;
 mod look;
 mod observe;
 mod ops;
@@ -1945,6 +1946,7 @@ fn delivered(s: &Session, summary: String, via: Option<&'static str>) -> ActionR
             elements: None,
             capture: None,
             empty: false,
+            layout: None,
         },
     }
 }

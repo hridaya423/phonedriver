@@ -45,6 +45,8 @@ struct Screen {
     ears: Ears,
     wipes: (usize, usize),
     placed: usize,
+    /// A button that repeats the note lies over the label, for the layout check to quote.
+    crowded: bool,
 }
 
 /// What the fields take: everything, nothing, or (as a Flutter app's on Android, D278) everything but a paste.
@@ -81,6 +83,15 @@ impl Screen {
                 &self.note
             },
         );
+        let json = if self.crowded {
+            format!(
+                r#"{},{{"p":0,"w":1,"cls":"android.widget.Button","text":"{}","desc":"Copy","b":[100,320,360,400],"f":"vVe","a":["tap"]}}]}}"#,
+                json.strip_suffix("]}").unwrap(),
+                self.note
+            )
+        } else {
+            json
+        };
         RawTree::from_android_json(&json, Scale { density: 1.0 }).unwrap()
     }
 
@@ -153,6 +164,8 @@ enum Aim {
 #[derive(Debug, Clone)]
 enum Step {
     Snapshot,
+    /// `snapshot --layout` of a screen with two elements over each other, which its lines quote.
+    Layout,
     Type {
         flagged: bool,
         into: Aim,
@@ -240,6 +253,7 @@ fn steps() -> impl Strategy<Value = Vec<Step>> {
         1 => Just(Step::TapWhatTheNoteSays),
         1 => Just(Step::TapTheTextOfASecret),
         2 => Just(Step::Snapshot),
+        1 => Just(Step::Layout),
         1 => Just(Step::Tap(Field::Note)),
         1 => Just(Step::Tap(Field::Password)),
         1 => Just(Step::Find),
@@ -340,6 +354,7 @@ struct Seen {
     typed_refused: usize,
     shells: usize,
     checks: usize,
+    laid: usize,
     settings: usize,
     secrets: usize,
     by_hand: usize,
@@ -481,6 +496,18 @@ async fn session(
     for (i, step) in steps.iter().enumerate() {
         let (what, (_, said)) = match step {
             Step::Snapshot => ("snapshot", call("s", "snapshot", json!({})).await),
+            Step::Layout => {
+                let crowd = |crowded| {
+                    let mut s = screen.lock().unwrap();
+                    s.crowded = crowded;
+                    fake.set_tree(s.tree());
+                };
+                crowd(true);
+                let said = call("s", "snapshot", json!({"layout": true})).await;
+                crowd(false);
+                seen.laid += usize::from(said.1.contains(": overlaps "));
+                ("snapshot --layout", said)
+            }
             Step::Find => ("find", call("s", "find", json!({"text": "Note"})).await),
             Step::Check { field, wrong } => {
                 let name = if *field == Field::Note {
@@ -981,7 +1008,7 @@ fn typed(flagged: bool, into: Aim, in_batch: bool) -> Step {
 
 #[test]
 fn the_sessions_that_leaked_before_the_fixes_stay_closed() {
-    let found: [(&str, Vec<Step>, bool); 12] = [
+    let found: [(&str, Vec<Step>, bool); 13] = [
         (
             "D229, a person teaching left the focus in the password field, and the agent types on",
             vec![
@@ -1032,6 +1059,11 @@ fn the_sessions_that_leaked_before_the_fixes_stay_closed() {
                     wrong: true,
                 },
             ],
+            false,
+        ),
+        (
+            "D585, the layout check quotes two elements that show the secret",
+            vec![typed(true, Aim::Note, false), Step::Layout],
             false,
         ),
         (
@@ -1151,6 +1183,7 @@ fn every_kind_of_step_works_on_the_fake_phone() {
         },
         Step::RecordStart,
         Step::Snapshot,
+        Step::Layout,
         Step::Find,
         Step::Check {
             field: Field::Note,
@@ -1213,6 +1246,10 @@ fn every_kind_of_step_works_on_the_fake_phone() {
             seen.by_hand
         ),
         (3, 0, 1, 1, 2, 4, 1)
+    );
+    assert_eq!(
+        seen.laid, 1,
+        "the layout check read two elements over each other"
     );
 }
 

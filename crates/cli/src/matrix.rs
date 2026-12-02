@@ -26,6 +26,8 @@ pub struct Args {
     pub vars: Vec<(String, String)>,
     /// The test personas (D536) the run is repeated with: each fills the blanks of the steps with its values.
     pub personas: Vec<String>,
+    /// Check each screen as `snapshot --layout` does (D586).
+    pub layout: bool,
 }
 
 #[derive(Clone)]
@@ -41,12 +43,16 @@ pub struct Seen {
     pub step: usize,
     pub texts: Vec<String>,
     pub clipped: Vec<Clipped>,
+    /// The layout findings, each a kind and its line without refs, which differ from run to run.
+    pub drawn: Vec<(&'static str, String)>,
 }
 
 /// Reads the screen after each step of a replay, for the checks of `--text`.
 pub struct Probe {
     pub seen: Mutex<Vec<Seen>>,
     pub shots: Option<(PathBuf, String)>,
+    pub text: bool,
+    pub layout: bool,
 }
 
 impl Probe {
@@ -59,7 +65,7 @@ impl Probe {
         let Ok(snap) = client
             .call(
                 "snapshot",
-                with(json!({"elements": true, "no_settle": true})),
+                with(json!({"elements": true, "no_settle": true, "layout": self.layout})),
             )
             .await
         else {
@@ -90,7 +96,17 @@ impl Probe {
                 ));
             }
         }
-        let clipped = self.clipped(client, with, &leaves, step).await;
+        let clipped = if self.text {
+            self.clipped(client, with, &leaves, step).await
+        } else {
+            Vec::new()
+        };
+        let drawn = drawn(&snap["layout"]);
+        if !drawn.is_empty()
+            && let Some((_, bytes)) = self.picture(client, with).await
+        {
+            self.keep(step, bytes);
+        }
         self.seen
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -98,7 +114,29 @@ impl Probe {
                 step,
                 texts,
                 clipped,
+                drawn,
             });
+    }
+
+    async fn picture(
+        &self,
+        client: &mut Client,
+        with: &(dyn Fn(Value) -> Value + Sync),
+    ) -> Option<(Value, Vec<u8>)> {
+        let shot = client
+            .call("screenshot", with(json!({"inline": true})))
+            .await
+            .ok()?;
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(shot["data_b64"].as_str()?)
+            .ok()?;
+        Some((shot, bytes))
+    }
+
+    fn keep(&self, step: usize, png: Vec<u8>) {
+        if let Some((dir, id)) = &self.shots {
+            let _ = std::fs::write(dir.join(format!("{id}-step{step}.png")), png);
+        }
     }
 
     async fn clipped(
@@ -108,16 +146,7 @@ impl Probe {
         leaves: &[(String, Rect)],
         step: usize,
     ) -> Vec<Clipped> {
-        let Ok(shot) = client
-            .call("screenshot", with(json!({"inline": true})))
-            .await
-        else {
-            return Vec::new();
-        };
-        let Some(bytes) = shot["data_b64"]
-            .as_str()
-            .and_then(|d| base64::engine::general_purpose::STANDARD.decode(d).ok())
-        else {
+        let Some((shot, bytes)) = self.picture(client, with).await else {
             return Vec::new();
         };
         let scale = shot["scale"].as_f64().filter(|s| *s > 0.0).unwrap_or(1.0) as f32;
@@ -132,13 +161,39 @@ impl Probe {
             return Vec::new();
         };
         let found = l10n::clipped(leaves, &boxes);
-        if !found.is_empty()
-            && let Some((dir, id)) = &self.shots
-        {
-            let _ = std::fs::write(dir.join(format!("{id}-step{step}.png")), bytes);
+        if !found.is_empty() {
+            self.keep(step, bytes);
         }
         found
     }
+}
+
+const DRAWN: [&str; 5] = ["overlap", "cut", "offscreen", "contrast", "frozen"];
+
+fn drawn(layout: &Value) -> Vec<(&'static str, String)> {
+    let unref = |line: &str| {
+        line.split(' ')
+            .filter(|w| {
+                !w.strip_prefix("@e").is_some_and(|n| {
+                    !n.is_empty() && n.trim_end_matches(':').parse::<u32>().is_ok()
+                })
+            })
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    layout
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|f| {
+            let kind = DRAWN.iter().find(|k| f["kind"] == **k)?;
+            let mut line = unref(f["line"].as_str()?);
+            if let Some(fix) = f["fix"].as_str() {
+                line.push_str(&format!(" ({fix})"));
+            }
+            Some((*kind, line))
+        })
+        .collect()
 }
 
 struct Outcome {
@@ -178,7 +233,7 @@ fn cells(axes: &Axes, base: &[(String, String)]) -> Vec<Cell> {
                 .collect();
             pairs.extend(
                 row.iter()
-                    .filter(|(k, _)| *k != "persona")
+                    .filter(|(k, v)| *k != "persona" && !(*k == "size" && v == "default"))
                     .map(|(k, v)| (k.to_string(), v.clone())),
             );
             Cell {
@@ -253,9 +308,11 @@ async fn run_cell(
             return fail(cell, f.message());
         }
     };
-    run.probe = args.text.then(|| Probe {
+    run.probe = (args.text || args.layout).then(|| Probe {
         seen: Mutex::new(Vec::new()),
         shots: Some((out.to_path_buf(), slug(&cell.id))),
+        text: args.text,
+        layout: args.layout,
     });
     let played = run.play(client, &act, &with, true).await;
     let mut shot = None;
@@ -438,7 +495,7 @@ fn check_personas(args: &Args) -> Result<(), Failure> {
     Ok(())
 }
 
-fn holds_secret(v: &Value) -> bool {
+pub(crate) fn holds_secret(v: &Value) -> bool {
     match v {
         Value::Object(o) => {
             o.get("secret").and_then(Value::as_bool) == Some(true)
@@ -475,6 +532,9 @@ fn findings(args: &Args, results: &[(Option<String>, Outcome)]) -> Vec<Finding> 
     };
     for (_, o) in results {
         for s in &o.seen {
+            for (kind, line) in &s.drawn {
+                add(kind, s.step, line.clone(), line.clone(), &o.cell.id);
+            }
             for c in &s.clipped {
                 add(
                     "clipped",
@@ -572,6 +632,10 @@ fn report(
             " · {clipped} clipped, {untranslated} untranslated"
         ));
     }
+    if args.layout {
+        let drawn = found.iter().filter(|f| DRAWN.contains(&f.kind)).count();
+        head.push_str(&format!(" · {}", plural(drawn as u64, "layout finding")));
+    }
     if json_out {
         return json!({
             "runs": all.len(),
@@ -630,6 +694,19 @@ mod tests {
     }
 
     #[test]
+    fn the_size_called_default_pins_no_size() {
+        let axes: Axes = vec![("size", vec!["default".into(), "720x1280@320".into()])];
+        let base = vec![("size".to_string(), "1080x1920@420".to_string())];
+        let all = cells(&axes, &base);
+        assert_eq!(all[0].id, "default");
+        assert!(all[0].pairs.is_empty(), "{:?}", all[0].pairs);
+        assert_eq!(
+            all[1].pairs,
+            [("size".to_string(), "720x1280@320".to_string())]
+        );
+    }
+
+    #[test]
     fn a_run_keeps_the_pairs_of_the_env_file_the_lists_do_not_vary() {
         let axes: Axes = vec![("theme", vec!["dark".into()])];
         let base = vec![
@@ -668,6 +745,7 @@ mod tests {
                 .map(|(k, v)| (k.to_string(), v.to_string()))
                 .collect(),
             personas: personas.iter().map(|p| p.to_string()).collect(),
+            layout: false,
         }
     }
 

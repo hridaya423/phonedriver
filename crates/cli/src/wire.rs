@@ -387,6 +387,18 @@ pub struct Observation {
     /// its pixels.
     #[serde(skip_serializing_if = "std::ops::Not::not", default)]
     pub empty: bool,
+    /// What a layout check found, when the request asked for one.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub layout: Option<Vec<LayoutLine>>,
+}
+
+/// One problem a layout check found: its kind, its line and, where certain, what fixes it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LayoutLine {
+    pub kind: String,
+    pub line: String,
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub fix: Option<String>,
 }
 
 /// What a tap's summary starts with when the control it aimed at did not take the state the tap should have given it.
@@ -604,6 +616,9 @@ pub struct SnapshotParams {
     pub timeout_ms: Option<u64>,
     #[serde(default)]
     pub audit: bool,
+    /// What is drawn wrong on the screen, from its pixels too (decision D585).
+    #[serde(default)]
+    pub layout: bool,
     /// Each element's file and line in the app's code, from a debug build (decision D332).
     #[serde(default)]
     pub source: bool,

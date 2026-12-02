@@ -2757,6 +2757,55 @@ async fn a_persona_replay_types_each_personas_values_into_the_device() {
     assert_eq!(typed()[2], format!("{} X", name("leap-day")), "{said}");
 }
 
+/// `snapshot --layout` and `matrix --layout` say what is drawn wrong, from the screen alone (D585, D586).
+#[tokio::test(flavor = "multi_thread")]
+async fn snapshot_layout_and_matrix_layout_report_two_buttons_that_cover_each_other() {
+    let json = r#"{"windows":[{"id":1,"type":"application","package":"com.example","bounds":[0,0,360,800]}],"nodes":[
+        {"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"},
+        {"p":0,"w":1,"cls":"android.widget.Button","text":"Pay now","b":[16,100,186,156],"f":"vVe","a":["tap"]},
+        {"p":0,"w":1,"cls":"android.widget.Button","text":"Cancel order","b":[110,130,280,186],"f":"vVe","a":["tap"]}]}"#;
+    let tree = RawTree::from_android_json(json, Scale { density: 1.0 }).unwrap();
+    let fake = Arc::new(FakeDevice::new(vec![tree]).lacking(Capabilities::FRAMES));
+    fake.with_env(&[("theme", Some("light"))]);
+    let (home, socket) = served(fake).await;
+    let line = "@e1 button \"Pay now\": overlaps @e2 button \"Cancel order\" by 76x26pt";
+    let (ok, said) = run(&home, &socket, &["snapshot", "--layout"]).await;
+    assert!(ok, "{said}");
+    assert!(
+        said.contains("layout: 1 finding") && said.contains(line),
+        "{said}"
+    );
+    let steps = home.path().join("seen.steps");
+    std::fs::write(
+        &steps,
+        r#"{"method":"wait","params":{"condition":{"appears":{"role":null,"text":"Pay now"}},"timeout_ms":300},"summary":"w"}
+"#,
+    )
+    .unwrap();
+    let out = home.path().join("out");
+    let (ok, said) = run(
+        &home,
+        &socket,
+        &[
+            "matrix",
+            steps.to_str().unwrap(),
+            "--theme",
+            "light,dark",
+            "--layout",
+            "--out",
+            out.to_str().unwrap(),
+        ],
+    )
+    .await;
+    assert!(ok, "{said}");
+    assert!(said.contains("1 layout finding"), "{said}");
+    assert!(
+        said.contains("overlap at step 1: button \"Pay now\": overlaps")
+            && said.contains("2 of the runs: dark; light"),
+        "{said}"
+    );
+}
+
 /// Rows 40 to 52 of a list, 50 points each from y 100, Android-shaped: `id` gives a row its resource id, and `last`
 /// labels one more row at the bottom (y 750).
 fn list_rows(id: impl Fn(u32) -> Option<String>, last: Option<&str>) -> RawTree {

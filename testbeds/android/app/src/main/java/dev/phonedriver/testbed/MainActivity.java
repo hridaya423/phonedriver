@@ -18,7 +18,7 @@ import android.widget.LinearLayout;
 
 public final class MainActivity extends androidx.activity.ComponentActivity {
     private static final String[] TABS = {
-        "taps", "text", "list", "gestures", "busy", "secure", "dialogs", "web", "settle", "wait", "compose", "checkout", "form", "signup", "shop", "relay", "relaylog", "drain", "loop", "carousel", "shimmer", "l10n", "draft", "register"
+        "taps", "text", "list", "gestures", "busy", "secure", "dialogs", "web", "settle", "wait", "compose", "checkout", "form", "signup", "shop", "relay", "relaylog", "drain", "loop", "carousel", "shimmer", "l10n", "draft", "register", "drawn"
     };
 
     private FrameLayout content;
@@ -238,6 +238,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             case "checkout": screen = Screens.checkout(this); break;
             case "signup": screen = Buggy.signup(this); break;
             case "register": screen = Register.screen(this); break;
+            case "drawn": screen = Drawn.screen(this); break;
             case "shop": screen = Buggy.shop(this); break;
             case "feedback": screen = Buggy.feedback(this); break;
             case "relay": screen = Buggy.relay(this, true); break;
