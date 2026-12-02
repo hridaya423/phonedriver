@@ -5718,6 +5718,22 @@ So the answer is a file and line, not a component name, for every element that h
 
 **Limits.** The testbed's Text tab hides its keyboard only because it asks to (`scrollDismissesKeyboard`); an app whose content does not dismiss on a drag, with no Done bar and no hide key, still answers that the keyboard stayed, and says so. The drag starts on whatever is half way up the screen: a draggable item there would be dragged.
 
+## D361. A reply of content that came late waits for the tree to hold still (2026-12-01)
+
+**Found.** On the Honor X8 (Android 13), after the testbed was restarted behind the daemon, the first tap on `Quiet 1000` answered with half the sheet 5 to 8 times in 30: its title, not its `Close sheet` button. The sheet is drawn 1,002 to 1,008 ms after the click and the half replies left at 1.3 to 1.4 s, 0.4 s before a whole one. `e530474a` (unmerged, on `v4/phone`) changed the loop that waits for a line that is not lost and made the count worse, because the half replies never pass through that loop: they come out of the late wait in `after_the_press`.
+
+**Cause (a reading, not seen directly).** A tap that drew only its press waits about 1.3 s for a sheet. The settle there ends when no significant frame has come for 250 ms, and `report` then lists the probe's tree, because a tree read after the frames went still is taken to be of the still screen. An app that has just been restarted hitches while it builds the sheet: its first frames come, none for longer than 250 ms, and the title is in the tree long before the button. The settle ends `settled`, the one tree read is the title alone. A warm app draws the rise without a gap. Frames cannot tell a hitch from the end of the rise, and two equal tree reads cannot either when the hitch is longer than the gap between them.
+
+**Choice.** When the late wait ends on new content, `report` reads the tree again until it has not changed for 400 ms (`CONTENT_HELD`), counting the probe's own read when its two reads agreed. After 1.5 s (`CONTENT_HELD_CAP`) it lists the newest tree and the reply says `still animating`. Only this path waits: taps that changed the screen in the first window, `batch`, `type` and the rest are as before. Test first: `nochange::on_android_a_sheet_that_hitches_while_it_rises_is_listed_whole` (a fake sheet whose button comes 400 ms after its title, frames silent between) listed the title alone at `settle_ms` 1316 and lists both now; `on_android_a_screen_that_keeps_changing_without_frames_says_it_is_still_animating` answers `settled: false`.
+
+**Evidence.** Fake: the two tests above, red then green, `--test all -- nochange::` 31 passed (win-pc). Emulator (API 37, 6 GB, guest load 0.4 to 7): the fault did not show. The restarted-app first tap on `Quiet 1000`, old build 19 of 20 whole (the first after the daemon started missed, none half) and 10 of 10 in the gate block, new build 10 of 10; with four busy loops in the guest (load 15 to 30) 18 whole, 2 missed, 0 half. Warm, 20 each, load 2.5 to 5.7: `Sheet 600` 20 of 20 both, median 1,933 ms old and 1,911 ms new; `Quiet 1000` 13 of 20 old and 11 of 20 new, the rest missed whole (the known late-miss limit of D296 on a loaded guest, the load was 5.7); a dead tap (`Quiet nothing`) median 1,604 ms old and 1,692 ms new, a path the change does not touch. The Honor X8 (Android 13), the testbed restarted behind the daemon, the first tap, build old and new in blocks: old 42 of 42 whole (10, 12, 10, 10), new 30 of 30 whole; the old build gave no half sheet in 42, so the phone did not show the fault either, and the fix is unproven there. The new build's replies took 2.1 s against 1.8 s.
+
+**Second sitting (2026-12-02).** The phone, the original conditions: the testbed started by `am start` 2, 5, 10 and 20 s before the tap, the daemon running, 20 first taps each on the old build: 19, 20, 20 and 20 whole, 0 half sheets; the one miss was the first tap after the daemon started. No count of the old build showed the fault in 122 phone taps, so the sweep of the new build was not run. Dead tap, emulator-5566 (API 37, 6 GB), old build and new in turn, 10 blocks of 5 taps on `Quiet nothing` each, the guest load 3.3 to 5.0 at a block's start and 3.3 to 6.4 at its end: the old blocks' medians 1,445 to 1,537 ms (their median 1,468), the new 1,439 to 1,477 (1,452), 16 ms apart, inside the gate's 50 ms; the new build is not slower there, as the code says.
+
+**Why 400 ms.** A standard sheet rises in 250 ms and the daemon reads the tree every 100 ms, so 400 ms is the rise plus one read step: a tree read at the start of the rise and one at its end differ and reset the run. It is not taken from a measured hitch, because none was ever measured: the phone's half replies left at 1.3 to 1.4 s, which fits a settle that ended 100 to 200 ms into the rise, and a gap in frames of that length is covered. The cap of 1.5 s bounds a tree that never stops changing, not a hitch: a freeze longer than 400 ms between the title and the button still gives the title alone. Widening the window costs that long on every late sheet and was not done without a measured gap.
+
+**Limits.** The fault was not reproduced after D361 was opened, on an emulator or on the phone, so no count shows the old build failing and the new one not. The cause is the best reading of the 1.3 s replies and the fake. A hitch longer than 400 ms between the title and the button is still answered with the title alone. A restarted app's first sheet reply takes up to 0.3 s longer on a phone whose tree reads do not agree inside the settle.
+
 
 ## D420. On an iOS Simulator the requests of an app come from CFNetwork's own log, for an app started to be watched (2026-12-01)
 
@@ -5815,3 +5831,31 @@ So the answer is a file and line, not a component name, for every element that h
 ## D404. The packages are named and not published (2026-12-02)
 
 **Choice.** `phonedriver-sdk` on npm and on PyPI (import `phonedriver` in Python), version 0.1.0, AGPL-3.0-only, with the metadata a publish needs (`files`, `exports`, `engines`, `requires-python`, a pytest entry point, `py.typed`). Nothing is published, uploaded or tagged; that is the owner's word.
+
+## D511. An `open` waits for the app that handles the link to draw (2026-12-02)
+
+**Found.** From a fresh-android run on an emulator, a link opened from Settings (`launch {"app":"Chrome","url":...}`, and once `open <url>`) answered `ok opened ... new screen` and listed Settings, which was in front before; Chrome drew 5 s later, and the next `type` found no field (W22, 2 of about 5; N14, a cold `open` that listed the launcher, 1 of 3).
+
+**Cause.** `open` waits `SCREEN_WAIT` (3 s) for content of an app other than the one in front, but `app_content` treats any app's content as "back" once `LEAVE_WAIT` (2.5 s) has passed, so the app still shown counts as the arrival. Chrome cold on a loaded guest draws after 3 s.
+
+**Choice.** When the link's handler is known and differs from the app that was in front, `open` goes on reading the tree until an application window of another app has something to read or tap, up to 10 s (`LAUNCH_DRAW_WAIT`, as a launch). When the 10 s pass first the reply says `opened <url>, but <handler> has not drawn yet and <app> is still shown: snapshot reads it once it has`. An open whose handler is not known, or is the app in front, waits as before. Test first: `nochange::on_android_an_open_waits_for_the_app_that_handles_the_link_to_draw` (a fake whose handler draws at 5 s) answered `opened` with no text before, and `..._whose_app_never_draws_says_the_old_app_is_still_shown`.
+
+**Evidence.** The two fake tests, red then green (win-pc). On the emulator (API 37, 6 GB, guest load 9 to 17 from other work) the fault came once in the first cold open of the sitting (the reply listed Settings) and not in 46 more: 24 old and 24 new `open https://example.com` from Settings after `pm clear` or `force-stop` of Chrome, none listed Settings, so the live count shows no before and after.
+
+**Limits.** The cold-open fault did not come back at a rate that a count can show, and the 10 s wait is not measured against a real late draw. A handler window of the same package as the old app (a link opened inside the app) is not waited for. The Clock picker (F11) and heads-up card (F5b) cases of the same family are not built.
+
+## D512. A Clock picker's `OK` with `--select` was listed whole in 40 of 40 runs (2026-12-02, not reproduced)
+
+**Found.** From a fresh-android run on an emulator: `tap "OK" --select 07:30` on Clock's time picker answered after 10 s `new screen` with the alarm list, `keyboard shown` and `under-keyboard` on every row and no 7:30 alarm, once; a `snapshot` straight after showed the alarm.
+
+**Not reproduced.** Emulator-5570 (API 37, 6 GB), the branch's build before D361's fix, Clock cleared before each run, `Add alarm`, then `tap "OK" --select 07:30` and a `snapshot` 3 s later: the dial 20 of 20, the dial switched to text input mode (the keyboard shown while `OK` is tapped) 10 of 10, and the dial with three busy loops in the guest (load 9 to 15, replies 6.5 to 10.9 s) 10 of 10. Every reply listed `Alarm Today 7:30 AM` and none carried `keyboard shown`. One run in the first six took 14.4 s and was whole. The finding came from a binary before the stray-touch guard (D362) and before D361.
+
+**Choice.** No code. The reply claims `new screen` and lists a screen that is not the one that arrived, the family of D361; the fix there (reading again until the tree holds still) covers only a late wait, and this path (an `OK` that dismisses a dialog) would need the same read after every dialog-closing tap, which costs about 0.4 s on all of them without a reproduction to size it against.
+
+## D513. A tap with a heads-up card down lists the screen that opened, not the card alone (2026-12-02, not reproduced)
+
+**Found.** On an emulator, with a heads-up card up, `tap "Create contact"` answered `new screen` and listed only the card's lines; the form showed 3 s later (once, before D362).
+
+**Not reproduced.** The testbed posts a high-priority notification (`--es notify <text> --ez headsup true`, a channel of importance high; the same call before posted a default one, which does not drop down). Contacts in front, the card down 0.8 s, then `tap "Create contact"`: 10 of 10 replies listed the form (`First name`) after the card's own lines and said `another app is over the screen (System UI)`, which D362 added; none listed the card alone.
+
+**Choice.** No code. The testbed's `headsup` extra is kept so the case can be run again.

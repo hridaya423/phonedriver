@@ -393,6 +393,11 @@ impl FakeDevice {
             .store(reads, std::sync::atomic::Ordering::Relaxed);
     }
 
+    /// The app in front, as `foreground` reports it until a launch changes it.
+    pub fn set_foreground(&self, app: Option<AppId>) {
+        *lock(&self.foreground) = app;
+    }
+
     /// The app `open_url` reports as handling a link that names no app.
     pub fn set_url_handler(&self, app: Option<AppId>) {
         *lock(&self.url_handler) = app;
