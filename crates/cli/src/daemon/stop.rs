@@ -402,6 +402,12 @@ impl Device for Stoppable {
     ) -> Result<Vec<phonedriver_core::demo::Before>> {
         self.inner.demo(step).await
     }
+    async fn env(
+        &self,
+        step: &phonedriver_core::env::EnvStep,
+    ) -> Result<phonedriver_core::env::Values> {
+        self.inner.env(step).await
+    }
     async fn record_start(&self, path: &Path) -> Result<()> {
         self.inner.record_start(path).await
     }

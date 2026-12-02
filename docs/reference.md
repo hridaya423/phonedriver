@@ -1355,6 +1355,25 @@ On Android it turns on the system UI's demo mode (global `sysui_demo_allowed`, t
 
 An iPhone is refused, since iOS has no way to set its status bar. `demo on` is refused in a session scoped with `--app`, as `record` is; `demo off` is not. `demo` has no MCP tool. Experimental: the words and the values may change. Decisions D315 to D317.
 
+### Pin the environment a run depends on
+
+A run that shows the date, the language or the theme looks different on another machine or another day. `phonedriver env set` pins what it depends on, on an Android emulator or the iOS Simulator, and writes down what each value was:
+
+```
+$ phonedriver env set locale=de-DE tz=Europe/Berlin clock=24 font=1.3 theme=dark animations=off demo=on
+ok pinned animations=off (was on), clock=24 (was default), font=1.3 (was 1.0), locale=de-DE (was en-US), theme=dark (was light), tz=Europe/Berlin (was Europe/London), demo=on · `phonedriver env restore` puts it back
+$ phonedriver env
+env pinned since 2026-12-01 22:53: animations=off (was on), clock=24 ... · `phonedriver env restore` puts it back
+$ phonedriver env restore
+ok put back animations=on, clock=default, font=1.0, locale=en-US, theme=light, tz=Europe/London, demo=off
+```
+
+The keys: `locale` (`de-DE`, `zh-Hans-CN`), `tz` (`Europe/Berlin`), `clock` (`12` or `24`), `font` (a scale, 1 is the default), `theme` (`light` or `dark`), `animations` (`on` or `off`) and `demo` (`on` or `off`, the status bar of `demo`). `env` alone says what is pinned, or what the device holds now. The Simulator pins `locale`, `clock`, `font`, `theme` and `demo`: `tz` (it follows the Mac) and `animations` (iOS has none) are refused with that reason, and an app that is running keeps the language it started with. A font scale becomes the nearest of iOS's 12 text sizes, so `1.3` reads back `1.35`. A physical phone refuses every key. `env set` under an app scope is refused.
+
+`env set ... --save run.env` also writes the pairs to a file, one `key=value` a line, and `env set --from run.env` reads one. `phonedriver replay run.steps` pins the `run.env` beside the steps (same name) before the first step and puts it back after the last, also when a step fails; its reply starts `env ... pinned for this run, from run.env` and ends `env put back ...`. `--env other.env` pins another file and `--no-env` pins nothing. A replay refuses to start when the device is pinned already (by `env set`, or by another run): `env restore` first, or `--no-env`. MCP `replay` does the same.
+
+What was pinned is a file, `env-before/<device>.json` under the phonedriver home. If the daemon is killed during a replay, the replay starts another and puts the device back through it. If the replay is killed too, the next phonedriver call that reaches the device from a new daemon puts it back; until then the device stays pinned. A pin that `env set` made stays until `env restore`. Decisions D465 to D467. Not proven on a physical phone or an iPhone: they refuse.
+
 ### Files to and from the device
 
 ```

@@ -346,6 +346,14 @@ impl Device for ScopedDevice {
         )))
     }
 
+    /// Putting the environment back is allowed under a scope; pinning one is refused before it gets here.
+    async fn env(
+        &self,
+        step: &phonedriver_core::env::EnvStep,
+    ) -> Result<phonedriver_core::env::Values> {
+        self.inner.env(step).await
+    }
+
     async fn logs(&self, req: &LogRequest) -> Result<LogReply> {
         self.in_scope(&req.app, "reading this log")?;
         self.inner.logs(req).await

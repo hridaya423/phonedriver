@@ -416,6 +416,8 @@ impl Run {
             any_build: call.any_build,
             until,
             people: Vec::new(),
+            env: None,
+            no_env: true,
         };
         let mut g = g.clone();
         g.json = true;

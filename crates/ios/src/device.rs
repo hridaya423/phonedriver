@@ -1106,6 +1106,49 @@ impl Device for IosDevice {
         Some(self.store.motion())
     }
 
+    /// The Simulator's theme, text size, language and 24-hour clock (decision D465).
+    async fn env(
+        &self,
+        step: &phonedriver_core::env::EnvStep,
+    ) -> Result<phonedriver_core::env::Values> {
+        use phonedriver_core::env::EnvStep;
+        if !matches!(self.host, Host::Simulator) {
+            return Err(Error::Unsupported {
+                op: Op::Env,
+                reason: "an iPhone's language, text size and clock are its owner's: env pins the iOS Simulator and Android emulators",
+            });
+        }
+        let refused = |detail: String| Error::Refused { detail };
+        let run = async |args: Vec<String>| {
+            let args: Vec<&str> = args.iter().map(String::as_str).collect();
+            simctl(&args).await
+        };
+        let keys: Vec<String> = match step {
+            EnvStep::Read(keys) => keys.clone(),
+            EnvStep::Put(values) => {
+                for (key, value) in values {
+                    for command in
+                        crate::simenv::write(&self.udid, key, value.as_deref()).map_err(refused)?
+                    {
+                        run(command).await?;
+                    }
+                }
+                values.iter().map(|(k, _)| k.clone()).collect()
+            }
+        };
+        let mut now = Vec::new();
+        for key in keys {
+            let command = crate::simenv::read(&self.udid, &key).map_err(refused)?;
+            let (out, failed) = match run(command).await {
+                Ok(out) => (out, false),
+                Err(_) if matches!(key.as_str(), "clock" | "locale") => (String::new(), true),
+                Err(e) => return Err(e),
+            };
+            now.push((key.clone(), crate::simenv::parse(&key, &out, failed)));
+        }
+        Ok(now)
+    }
+
     /// The Simulator's status bar through `simctl status_bar` (decision D315). It has no notification icons to hide,
     /// and its overrides are one list, so `Read` gives one key and `Off` clears the list.
     async fn demo(

@@ -7,6 +7,7 @@ pub mod demo;
 pub mod device;
 pub mod diff;
 pub mod element;
+pub mod env;
 pub mod error;
 pub mod files;
 pub mod geometry;

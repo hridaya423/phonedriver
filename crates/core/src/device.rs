@@ -519,6 +519,14 @@ pub trait Device: Send + Sync {
             reason: "this device has no status bar phonedriver can dress; Android devices and the iOS Simulator do",
         })
     }
+    /// Reads or writes the environment a run depends on (decision D465): locale, time zone, clock, font scale, theme
+    /// and animation scale.
+    async fn env(&self, _step: &crate::env::EnvStep) -> Result<crate::env::Values> {
+        Err(Error::Unsupported {
+            op: Op::Env,
+            reason: "this device's locale, clock, font and theme are not pinned by phonedriver; an emulator and the iOS Simulator are",
+        })
+    }
     /// Starts writing the screen's video to an MP4 file at `path`, from the picture now on screen.
     async fn record_start(&self, _path: &std::path::Path) -> Result<()> {
         Err(Error::Unsupported {

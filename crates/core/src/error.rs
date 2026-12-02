@@ -218,6 +218,7 @@ pub enum Op {
     Files,
     Teach,
     Demo,
+    Env,
 }
 
 impl Op {
@@ -248,6 +249,7 @@ impl Op {
             Op::Files => "files",
             Op::Teach => "teach",
             Op::Demo => "demo",
+            Op::Env => "env",
         }
     }
 }

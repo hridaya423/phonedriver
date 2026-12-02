@@ -585,6 +585,36 @@ impl Device for AndroidDevice {
         self.pm_permissions("revoke", app, permissions).await
     }
 
+    /// The environment through the shell user's `cmd` and `settings` (decision D465).
+    async fn env(
+        &self,
+        step: &phonedriver_core::env::EnvStep,
+    ) -> Result<phonedriver_core::env::Values> {
+        use phonedriver_core::env::EnvStep;
+        let sh = async |cmd: String| -> Result<String> {
+            let out = self.adb.shell(&self.serial, &cmd).await?;
+            if out.exit_code != 0 {
+                return Err(Error::Refused {
+                    detail: format!(
+                        "env: the device said {}",
+                        String::from_utf8_lossy(&out.stderr).trim()
+                    ),
+                });
+            }
+            Ok(out.stdout_text())
+        };
+        let refused = |detail: String| Error::Refused { detail };
+        let keys = match step {
+            EnvStep::Read(keys) => keys.clone(),
+            EnvStep::Put(values) => {
+                sh(crate::env::put_command(values).map_err(refused)?).await?;
+                values.iter().map(|(k, _)| k.clone()).collect()
+            }
+        };
+        let cmd = crate::env::read_command(&keys).map_err(refused)?;
+        Ok(crate::env::parse_read(&sh(cmd).await?))
+    }
+
     /// SystemUI's demo mode (decision D315), through `settings` and `am broadcast` as the shell user. Not yet proven
     /// on a phone: a maker's SystemUI may leave out the demo receiver, and then `on` changes nothing on screen.
     async fn demo(

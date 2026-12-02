@@ -5701,3 +5701,40 @@ So the answer is a file and line, not a component name, for every element that h
 **Evidence.** `map::tests::the_drag_that_hides_the_keyboard_starts_clear_of_a_tab_bar_that_rose_above_it` failed first (the start was inside the bar), then passed with the other keyboard tests. Live on the test iPhone: `press hide-keyboard` after `type` into the Plain and Multiline fields in turn, 10 of 10 hid the keyboard (`hid the keyboard via drag`, 1.9 to 2.3 s), 0 of 10 before.
 
 **Limits.** The testbed's Text tab hides its keyboard only because it asks to (`scrollDismissesKeyboard`); an app whose content does not dismiss on a drag, with no Done bar and no hide key, still answers that the keyboard stayed, and says so. The drag starts on whatever is half way up the screen: a draggable item there would be dragged.
+
+## D465. `env`: the environment a run depends on is pinned, written down and put back (2026-12-02)
+
+**Choice.** `phonedriver env set locale=de-DE tz=Europe/Berlin clock=24 font=1.3 theme=dark animations=off demo=on` pins each value on an Android emulator or the iOS Simulator and answers what each was; `env restore` puts it all back; `env` alone says what is pinned, or what the device holds now. Keys and how each is written: `locale` a BCP 47 tag (`de_de` is written `de-DE`), `tz` a tz database name, `clock` `12` or `24`, `font` a scale from 0.5 to 3 (1 is the default), `theme` `light` or `dark`, `animations` `on` or `off`, `demo` `on` or `off` (the status bar of D315, whose own record is kept).
+
+**Why these seven.** They are what makes a screenshot or a replay differ between two machines or two days: language, region clock, text size, appearance, animation timing and the status bar. Each was run on the API 37 emulator and an iOS 26.5 Simulator.
+
+**How each is set.**
+- **Android emulator** (the shell user): `cmd locale set-device-locale` (read with `get-device-locale`), `cmd alarm set-timezone` (read from `persist.sys.timezone`), `settings put system time_12_24`, `settings put system font_scale`, `cmd uimode night yes|no|auto`, and the three animation scales under `global`. A value the device holds none of is taken away again (`settings delete`, `cmd uimode night auto`).
+- **iOS Simulator**: `simctl ui appearance` and `simctl ui content_size` (the scale is written as the nearest of the 12 text size categories, and a category reads back as the scale it stands for), and the Simulator's global preferences through `simctl spawn defaults` (`AppleLanguages` and `AppleLocale` for `locale`, `AppleICUForce24HourTime` for `clock`). A running app keeps the language it started with; the next start uses the new one.
+- **Not pinned**: `tz` on the Simulator (it takes the Mac's time zone) and `animations` on iOS (no animation scale exist) are refused with that reason. A physical phone refuses every key: its language, clock and theme are its owner's.
+
+**Refused.** A value that is not one (`locale=german`, `clock=13`) says what is right. A write the device did not take (the device reads back the old value for five seconds) pins nothing: the call's other keys are put back and the reply names the key and what the device says. A pin under an app scope is refused (it changes what every app shows); `env restore` is not.
+
+**Evidence.** `env::tests` in `crates/core`, `crates/android/src/env.rs`, `crates/ios/src/simenv.rs` and `crates/cli/tests/env.rs` (the fake device).
+
+**Limits.** `locale` on the Simulator sets the global language and region; an app's own override (`-AppleLanguages` in its launch) wins. A font scale is rounded to a text size category on iOS, so `1.3` reads back as `1.35`.
+
+## D466. `replay` pins the `.env` file beside the steps, and puts it back (2026-12-02)
+
+**Choice.** A `.env` file is one `key=value` a line (blank lines and `#` lines ignored). `env set ... --save run.env` writes one, `--from run.env` reads one. `replay run.steps` pins `run.env` when it sits beside the steps with the same name, before the first step, and puts it back after the last, a failed step included; `--env FILE` pins another file, `--no-env` pins nothing. The reply starts with `env locale=de-DE, clock=24 pinned for this run, from run.env` and ends with `env put back ...`. MCP `replay` does the same, with no new tool (the tool list is at its size cap).
+
+**Why automatic.** A run saved under a lock is only reproducible if `replay` cannot forget the lock; an agent that replays a file by name gets the environment the file was made for. The first line says so, `--no-env` is the way out, and `launch --path`, `dev` and `expose`, which replay a path of the app to reach a screen, do not pin anything.
+
+**Refused.** A replay finds the device already pinned (by `env set`, or by another run) and says so, with `env restore` and `--no-env` as the ways on: it never takes over a pin it did not make.
+
+## D467. A pin is a file, and three things put it back (2026-12-02)
+
+**Choice.** Before the first change `env set` writes `env-before/<device>.json` under the daemon's home (the pattern of `demo-before/` and `settings-before/`, owner-only): each key's value before and the value pinned, whether `demo on` was pinned, whether a replay made the pin, and the daemon's process id. Putting back writes each value, reads it back until the device shows it, and removes the file only when every key did.
+
+A pin a replay made is put back by, in this order: (1) the `replay` command, when its steps end; if the daemon died it starts one again and restores through it (`lost the daemon` is the failure observed when the daemon is killed mid-run); (2) a new daemon, at the first call it serves for that device, when the file names another daemon's process id (a replay killed along with its daemon: no process was left to do it); (3) `env restore`. A pin `env set` made stays until `env restore`; `env` says so.
+
+**Observed, written next to the code.** After a kill of the daemon in the middle of a pin, the device goes on running the rest of that pin's commands, which land after the first put-back: the put-back writes the keys that did not take once more. A read right after a put-back showed old locale, theme and animation values and the right ones seconds later: reads are repeated for up to five seconds.
+
+**Evidence.** `env::a_pin_a_replay_left_behind_is_put_back_by_the_next_call_of_a_new_daemon`, `env::a_pin_a_person_made_stays_until_they_restore_it_and_env_says_so`, and the counts in `progress.md`.
+
+**Limits.** With the daemon and the `replay` process both killed, the device stays pinned until the next phonedriver call that reaches it; nothing else is running to put it back.
