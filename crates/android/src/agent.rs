@@ -100,17 +100,28 @@ fn owner_host(host: &str) -> String {
 /// One adb shell does the existence check of the jar, the owner check, the kill and the start. The owner file is read
 /// only while an agent is running: an agent that adbd has already ended leaves a stale file, and an agent with no file
 /// is from a phonedriver that did not write one.
-fn start_command(jar: &str, owner_file: &str, name: &str, me: &str) -> String {
+fn start_command(jar: &str, owner_file: &str, name: &str, me: &str, crash_push: bool) -> String {
+    let push = if crash_push { " crash_push" } else { "" };
     // `$M` keeps the class name out of this shell's own command line, which `pkill -f` would otherwise match.
     format!(
-        "[ -f {jar} ] || exit {JAR_MISSING}; o=$(cat {owner_file} 2>/dev/null); if [ -n \"$o\" ] && [ \"$o\" != '{me}' ] && pgrep -f 'dev.phonedriver.agent.[M]ain' >/dev/null; then echo \"owned $o\"; exit {OWNED}; fi; pkill -f 'dev.phonedriver.agent.[M]ain'; echo '{me}' > {owner_file}; M=Main; CLASSPATH={jar} exec app_process / dev.phonedriver.agent.$M {VERSION} {name}"
+        "[ -f {jar} ] || exit {JAR_MISSING}; o=$(cat {owner_file} 2>/dev/null); if [ -n \"$o\" ] && [ \"$o\" != '{me}' ] && pgrep -f 'dev.phonedriver.agent.[M]ain' >/dev/null; then echo \"owned $o\"; exit {OWNED}; fi; pkill -f 'dev.phonedriver.agent.[M]ain'; echo '{me}' > {owner_file}; M=Main; CLASSPATH={jar} exec app_process / dev.phonedriver.agent.$M {VERSION} {name}{push}"
     )
 }
 
+/// Whether the agent is asked to take Android's activity controller, so that crashes and hangs are pushed: only when
+/// the daemon was started with `PHONEDRIVER_CRASH_PUSH=1` (decision D685).
+pub(crate) fn crash_push() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| crash_push_asked(std::env::var("PHONEDRIVER_CRASH_PUSH").ok().as_deref()))
+}
+
+fn crash_push_asked(variable: Option<&str>) -> bool {
+    variable == Some("1")
+}
+
 async fn start(adb: &Adb, serial: &str, jar: &str, name: &str, token: &str) -> Result<ShellStream> {
-    let mut shell = adb
-        .shell_stream(serial, &start_command(jar, OWNER_FILE, name, &owner()))
-        .await?;
+    let command = start_command(jar, OWNER_FILE, name, &owner(), crash_push());
+    let mut shell = adb.shell_stream(serial, &command).await?;
     shell.write_stdin(format!("{token}\n").as_bytes()).await?;
     Ok(shell)
 }
@@ -695,6 +706,7 @@ mod tests {
             owner_file.to_str().unwrap(),
             "phonedriver-0.1.0-ab",
             me,
+            false,
         );
         let out = std::process::Command::new("sh")
             .arg("-c")
@@ -747,6 +759,16 @@ mod tests {
         let (code, _, calls) = run_start_command(None, true, "pid=7 host=mine");
         assert_eq!(code, 0);
         assert_eq!(calls, ["pkill", "app_process"]);
+    }
+
+    #[test]
+    fn the_agent_takes_the_activity_controller_only_for_a_daemon_started_with_crash_push() {
+        assert!(!crash_push_asked(None));
+        assert!(!crash_push_asked(Some("0")));
+        assert!(crash_push_asked(Some("1")));
+        let command = |push| start_command("/j", "/o", "pd", "pid=1 host=x", push);
+        assert!(command(false).ends_with(&format!("{VERSION} pd")));
+        assert!(command(true).ends_with(&format!("{VERSION} pd crash_push")));
     }
 
     #[test]

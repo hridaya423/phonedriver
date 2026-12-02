@@ -494,7 +494,7 @@ impl Device for AndroidDevice {
     }
 
     fn faults(&self) -> Option<watch::Receiver<phonedriver_core::fault::Faults>> {
-        Some(self.control.faults())
+        crate::agent::crash_push().then(|| self.control.faults())
     }
 
     fn frames(&self) -> Option<watch::Receiver<FrameRef>> {

@@ -35,7 +35,7 @@ On the command line a parameter is a flag (`--select 19:45`, `--collect 60`, `--
 - `alert <package>: "<question>"` in the header is a system dialog, and its buttons are in the list.
 - `under-keyboard` lines are behind the keyboard; `tap` hides it first.
 - A screen with no lines (a map, a game, a drawing): `screenshot` with `marks`, and look at the image before tapping a point.
-- `crashed:` holds the exception of an app that stopped during that action; `not responding:` names an app that hung; `snapshot` shows what is in front now. Report a crash or hang you were not asked to cause.
+- `crashed:` holds the exception of an app that stopped during that action. Report a crash you were not asked to cause.
 
 ## The user's part
 

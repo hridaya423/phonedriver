@@ -511,7 +511,7 @@ crashed: dev.phonedriver.testbed stopped during this action: android.app.RemoteS
 hint: `phonedriver logs dev.phonedriver.testbed` prints its last log lines
 ```
 
-Android tells phonedriver as it happens: the agent holds Android's activity controller, which the system calls when an app crashes or stops answering, so the reply needs no read of the log (D681, D682). An app that stops answering is named the same way, and an `act` or `wait` still reading its screen ends there instead of when the app answers again. One declared between two calls is said by the next action:
+**Pushed by the device, off by default (Android).** A daemon started with `PHONEDRIVER_CRASH_PUSH=1` in its environment has Android tell it as it happens: the agent holds Android's activity controller, which the system calls when an app crashes or stops answering, so the reply needs no read of the log (D681, D682). It is off by default because Android waits for the controller at every activity start and resume, and an hour's soak with it on a loaded emulator did not pass (D685). With it on, an app that stops answering is named in `crashed:` too, and an `act` or `wait` still reading its screen ends there instead of when the app answers again. One declared between two calls is said by the next action:
 
 ```
 ok tapped @e34 "Cancel" · no change: the app drew the press and nothing after it
