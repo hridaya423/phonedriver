@@ -530,7 +530,8 @@ pub struct ScreenshotResult {
     /// How many elements were boxed, when the screenshot asked for marks.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub marks: Option<u32>,
-    /// How many rows at the top of the picture the system's status bar covers, when the last screen read showed one.
+    /// How many rows at the top of the picture the system's status bar covers, when the last screen read showed one or
+    /// the device names one beside its reads, as an iOS Simulator does.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status_bar: Option<u32>,
     /// The screen point of the picture's top left pixel, when the picture is the part `within` asked for. A pixel

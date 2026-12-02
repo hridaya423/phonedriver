@@ -107,6 +107,10 @@ Three unit tests in `daemon/secrets.rs` cover what the property's fixed secrets 
 
 2026-12-02, D631 to D633: `why`'s reply gains `named`, the device's given name and what a report calls it, before the same mask at the end of `Daemon::why`; the other daemon change reads crash logs after an `open`. D633 turns XCTest's log off on a Simulator, outside the daemon: the live check is a search of the Simulator's log and files, not the property. `secret_property::` passed in the whole run on both machines; no break was run. The sync commit is not moved.
 
+2026-12-02, D667: a trace line gains `device`, the id the call was sent to, which the daemon resolves and no caller's text reaches. `trace::` and `secret_property::` passed on win-pc; no break was run. The sync commit is not moved.
+
+2026-12-02, D668: the batch loop (`actor/wait.rs`) marks each touch a step made with the step's number and whether it changed anything, in the settle list that the trace keeps; a number and a flag, no caller's text. `trace::` and `secret_property::` passed on win-pc; no break was run. The sync commit is not moved.
+
 2026-12-02, D658 and D659: over MCP `assert pixels` is run by the MCP server, which writes a baseline screenshot and its `.json` into its own folder with `assertion::keep`, as the command line does, and reads the `.json` back into the call. Both are outside the daemon and no covered file changed; a screenshot's pixels are listed under Not covered. `secret_property::` passed in the whole run on win-pc. No break was run. The sync commit is not moved.
 
 When you finish a change, run:
@@ -120,6 +124,8 @@ Empty output means the check still describes the code. Otherwise read the diff f
 2026-12-02, `sight3` (D605, D607 to D614): `act` takes `drawn` and answers `drawn_ms`, a number; the new `memory` method answers a number and an app id; the `install` reply gains `apps`, ids read from the file; a Simulator crash's words are a signal name from its log, no text a caller gave. All leave through `Daemon::call`. `diff-builds` writes `report.html` and `report.json` from the CLI: their screen words come from `snapshot` replies, masked there, and each step and difference passes `mask` again; the pictures are the screens (D613). The property does not generate a `diff-builds` run. `--test all secret_property::` passed in the whole runs on win-pc and the Mac mini; break B1 on win-pc failed it (`step 0 (type): the reply holds the secret Ty0mW4zR8nB3c`). The sync commit is not moved.
 
 2026-12-02, `sight3` round 2 (D660 to D662): a Simulator's log line for a force-quit or an exit now yields no crash words at all; the `perf` reply and `report.json` gain `stall_ms`, a number read from the frame list; the report gains `note:` lines made of step descriptions (masked with the rest) and numbers; `diff-builds` pins animations through the `env` method. Nothing new carries text a caller gave.
+
+2026-12-02, `prvisuals` (D700 to D706): two new doors, both outside the daemon. `diff-builds --out` writes `summary.md` and `step-<n>.png`, and `action/pr_visuals.py` posts that Markdown as a pull request comment and writes it to the job summary. The Markdown is made from lines `diff-builds` already masks (D613); the pictures are the screens. The property drives the daemon and generates neither. `--test all replay::the_markdown_report_of_diff_builds_masks_a_secret_a_build_shows_back` replays a build that shows a typed secret back and asserts the mask is in `summary.md` and the secret in no output; `action/test_pr_visuals.py` asserts the Action's step replaces every `PHONEDRIVER_SECRET…` value in the comment and the summary, and fails when the replacement is removed (run by hand). D706 adds no text to a reply: a number, `status_bar`, in a screenshot's.
 
 ## Run
 
