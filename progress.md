@@ -7072,3 +7072,7 @@ Binary: a debug build of 038612bf from the Mac mini on the MacBook; testbeds nat
 - **D511** (`open` waits for the handler to draw): `nochange::on_android_an_open_waits_for_the_app_that_handles_the_link_to_draw` and `..._whose_app_never_draws_says_the_old_app_is_still_shown` red then green. Live on the emulator it came once (the first cold open of the sitting listed Settings) and not in 46 more opens, old and new.
 - **Whole run** (win-pc, merged v0.2.0 72595cb7): 293 + 1,135 + 146 + 17 + 340 + 7 + 26 passed, 0 failed; clippy `-D warnings` clean; fmt clean here.
 - **Not done**: the Clock picker (F11) and the heads-up card (F5b) cases; the original half sheet was never reproduced.
+
+## 2026-12-02: `sheet` round 3 (D512 Clock picker, D513 heads-up card): not reproduced
+
+- **F11** on emulator-5570, old build, Clock cleared per run: 20 of 20 on the dial, 10 of 10 in text input mode, 10 of 10 with three busy loops (guest load 9 to 15); every reply listed the 7:30 alarm. **F5b**: a heads-up card from the testbed (`headsup` extra, importance high; first tries typed `Heads up X` through ssh and lost the quoting, so the card was a default notification), Contacts in front, `tap "Create contact"` 16 of 16 listed the form after the card. No code changed; the testbed gained the `headsup` extra. The testbed installed on emulator-5570 is this build.

@@ -5784,3 +5784,19 @@ So the answer is a file and line, not a component name, for every element that h
 **Evidence.** The two fake tests, red then green (win-pc). On the emulator (API 37, 6 GB, guest load 9 to 17 from other work) the fault came once in the first cold open of the sitting (the reply listed Settings) and not in 46 more: 24 old and 24 new `open https://example.com` from Settings after `pm clear` or `force-stop` of Chrome, none listed Settings, so the live count shows no before and after.
 
 **Limits.** The cold-open fault did not come back at a rate that a count can show, and the 10 s wait is not measured against a real late draw. A handler window of the same package as the old app (a link opened inside the app) is not waited for. The Clock picker (F11) and heads-up card (F5b) cases of the same family are not built.
+
+## D512. A Clock picker's `OK` with `--select` was listed whole in 40 of 40 runs (2026-12-02, not reproduced)
+
+**Found.** From a fresh-android run on an emulator: `tap "OK" --select 07:30` on Clock's time picker answered after 10 s `new screen` with the alarm list, `keyboard shown` and `under-keyboard` on every row and no 7:30 alarm, once; a `snapshot` straight after showed the alarm.
+
+**Not reproduced.** Emulator-5570 (API 37, 6 GB), the branch's build before D361's fix, Clock cleared before each run, `Add alarm`, then `tap "OK" --select 07:30` and a `snapshot` 3 s later: the dial 20 of 20, the dial switched to text input mode (the keyboard shown while `OK` is tapped) 10 of 10, and the dial with three busy loops in the guest (load 9 to 15, replies 6.5 to 10.9 s) 10 of 10. Every reply listed `Alarm Today 7:30 AM` and none carried `keyboard shown`. One run in the first six took 14.4 s and was whole. The finding came from a binary before the stray-touch guard (D362) and before D361.
+
+**Choice.** No code. The reply claims `new screen` and lists a screen that is not the one that arrived, the family of D361; the fix there (reading again until the tree holds still) covers only a late wait, and this path (an `OK` that dismisses a dialog) would need the same read after every dialog-closing tap, which costs about 0.4 s on all of them without a reproduction to size it against.
+
+## D513. A tap with a heads-up card down lists the screen that opened, not the card alone (2026-12-02, not reproduced)
+
+**Found.** On an emulator, with a heads-up card up, `tap "Create contact"` answered `new screen` and listed only the card's lines; the form showed 3 s later (once, before D362).
+
+**Not reproduced.** The testbed posts a high-priority notification (`--es notify <text> --ez headsup true`, a channel of importance high; the same call before posted a default one, which does not drop down). Contacts in front, the card down 0.8 s, then `tap "Create contact"`: 16 of 16 replies listed the form (`First name`) after the card's own lines and said `another app is over the screen (System UI)`, which D362 added; none listed the card alone.
+
+**Choice.** No code. The testbed's `headsup` extra is kept so the case can be run again.
