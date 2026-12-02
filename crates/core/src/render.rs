@@ -571,15 +571,8 @@ impl Rendered {
         } else if let Some(id) = self.shown_id(e) {
             let _ = write!(s, " #{}", one_line(id));
         }
-        if e.role == Role::List
-            && let Some(c) = e.collection
-        {
-            let _ = match (c.rows, c.cols) {
-                (0, _) => Ok(()),
-                (rows, 0 | 1) => write!(s, " {}", plural(rows.into(), "row")),
-                (1, cols) => write!(s, " {}", plural(cols.into(), "column")),
-                (rows, cols) => write!(s, " {rows}x{cols} cells"),
-            };
+        if let Some(size) = list_size(e) {
+            let _ = write!(s, " {size}");
         }
         if let Some(v) = second_text(e, max) {
             let _ = write!(s, " {v}");
@@ -816,6 +809,18 @@ pub fn shown_hint(e: &Element) -> Option<String> {
     let (h, l) = (words(&hint), words(label));
     let held = !h.is_empty() && l.windows(h.len()).any(|w| w == h.as_slice());
     (!held && label != &hint).then_some(hint)
+}
+
+/// How large a list says it is, as its line words it: `12 rows`, `3 columns`, `4x2 cells`.
+pub(crate) fn list_size(e: &Element) -> Option<String> {
+    let c = e
+        .collection
+        .filter(|c| e.role == Role::List && c.rows > 0)?;
+    Some(match (c.rows, c.cols) {
+        (rows, 0 | 1) => plural(rows.into(), "row"),
+        (1, cols) => plural(cols.into(), "column"),
+        (rows, cols) => format!("{rows}x{cols} cells"),
+    })
 }
 
 /// `1 time`, `2 times`.

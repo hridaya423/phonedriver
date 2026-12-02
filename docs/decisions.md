@@ -6456,7 +6456,7 @@ See D477.
 
 **Evidence.** `daemon::session::tests::over_thousands_of_random_returns_every_line_a_short_reply_leaves_out_is_the_line_a_full_screen_prints` walks 200 sessions of 60 screens, applies each reply to what an agent holds and compares it with the full render, and passes with more than 1,000 `screen from` replies. Live on the iOS Simulator (iPhone 17, iOS 26.5), a loop of 28 calls over the testbed's Taps, List and Text tabs: every `screen from` reply (15) was compared with a `snapshot` taken straight after, 350 lines, 0 differed; 10 of 10 taps on refs taken only from the replies hit the control the testbed's log named. The same loop on an Android emulator (API 37, win-pc): 15 `screen from` replies, 315 lines compared, 0 differed, 10 of 10 ref taps hit.
 
-**Limits.** A list's row count and an element's position in a collection are not compared by any diff, so a short reply does not mention a change in them either.
+**Limits.** An element's position in a collection is not compared by any diff, so a short reply does not mention a change in it either (a list's row count is, since D571).
 
 ## D548. What the screen memory saves, measured (2026-12-02)
 
@@ -6490,3 +6490,14 @@ See D477.
 **Rejected.** Writing it false once and leaving it (the doubled rows). Not starting the runner for the banner check: the translator's tree does not hold SpringBoard's banner (D156), and typing starts the runner anyway. Remembering a list the translator stopped giving: that would print a tree the device did not report.
 
 **Limits.** iOS 26.5 Simulator only; an iPhone or iPad is read through the runner and its preferences are not written. A runner left running by a daemon that died would leave the value as it was until the next daemon first uses the runner; not observed.
+
+
+## D571. A diff says when a list's row count changed (2026-12-02)
+
+**Observed.** A list's line prints its size (`list 12 rows`), and no diff compared it. A list that grew below the fold answered `no change`, and `screen from 3 calls ago is back, unchanged` could be said of a screen whose list had another length.
+
+**Choice.** The size the line prints is a compared field (`Field::Rows`): `~ @e1 list 12 rows → 13 rows`, or the whole line when something else about the list changed too. It counts as a difference everywhere a diff does, so a screen that is back with a longer list answers `except:` and names it.
+
+**Evidence.** `diff::tests::a_list_that_grew_or_shrank_says_how_many_rows_it_has_now` and `a_screen_that_is_back_with_a_longer_list_is_not_unchanged`.
+
+**Limits.** Only what the line prints is compared: a list the platform gives no collection information (an iOS list, whose pages are in its label and compared as such) has no size, and a size that disappears reads `→ (none)`. An element's position within a collection is still not compared.
