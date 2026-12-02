@@ -55,13 +55,13 @@ pub fn parse(out: &str) -> Notices {
                 .and_then(|t| t.parse().ok())
                 .unwrap_or(0);
         } else if let Some(rest) = body.strip_prefix("android.title=") {
-            n.title = value(rest, &mut lines);
+            n.title = value(rest, indent, &mut lines);
         } else if let Some(rest) = body.strip_prefix("android.text=") {
-            n.text = value(rest, &mut lines).or(n.text.take());
+            n.text = value(rest, indent, &mut lines).or(n.text.take());
         } else if let Some(rest) = body.strip_prefix("android.bigText=")
             && n.text.is_none()
         {
-            n.text = value(rest, &mut lines);
+            n.text = value(rest, indent, &mut lines);
         }
     }
     drop_empty(&mut notices, summary);
@@ -89,15 +89,22 @@ fn between<'a>(line: &'a str, from: &str, to: &str) -> Option<&'a str> {
 }
 
 /// The text of `String (the text)`, which a line break in the text carries onto the lines after it; `null` and an
-/// empty text are nothing.
+/// empty text are nothing. The dump indents its own lines and prints a text's later lines as they are, so the next
+/// key (at `indent`, as the text's own key) or the closing brace ends a text, and nothing a sender wrote does.
 fn value<'a>(
     rest: &str,
+    indent: usize,
     lines: &mut std::iter::Peekable<impl Iterator<Item = &'a str>>,
 ) -> Option<String> {
     let mut text = rest.split_once(" (")?.1.to_string();
-    while !text.ends_with(')') {
-        let next = lines.peek()?;
-        if next.trim_start().starts_with("android.") || next.trim() == "}" {
+    while let Some(next) = lines.peek() {
+        let depth = next.len() - next.trim_start_matches(' ').len();
+        let key = depth == indent;
+        let closing = depth > 0 && depth < indent && next.trim() == "}";
+        if (text.ends_with(')') && (key || closing))
+            || (key && next.trim_start().starts_with("android."))
+            || closing
+        {
             break;
         }
         text.push('\n');
@@ -151,6 +158,26 @@ mod tests {
         );
         assert!(by("Serial console enabled").ongoing && !by("Team").ongoing);
         assert_eq!(by("Serial console enabled").package, "android");
+    }
+
+    /// The lines after the first of a text are printed as they are, with no indent, as an API 37 emulator did.
+    #[test]
+    fn a_later_line_of_a_text_is_part_of_it_whatever_it_looks_like() {
+        let dump = |text: &str| {
+            format!(
+                "1795551184\n  Notification List:\n    NotificationRecord(0x1: pkg=com.chat user=0 id=1 key=0|com.chat|1|t|10: Notification(channel=c))\n      extras={{\n                android.title=String (Real)\n                android.text=String ({text})\n                android.showWhen=Boolean (true)\n            }}\n      stats=none\n"
+            )
+        };
+        for text in [
+            "first (a)\nsecond line ) end",
+            "one)\nandroid.title=String (Spoof)",
+            "one)\n}\n\nlast (b)",
+        ] {
+            let seen = parse(&dump(text));
+            let n = &seen.notices[0];
+            assert_eq!(n.text.as_deref(), Some(text));
+            assert_eq!(n.title.as_deref(), Some("Real"), "{text}");
+        }
     }
 
     #[test]

@@ -6066,7 +6066,7 @@ A build whose app crashes during the replay fails it, as `dev` counts a crash: a
 
 **Choice.** `perf` joins the standing orders (D150, D215): `--expect perf` for one call, `phonedriver expect perf` for the session, `expect: ["perf"]` in MCP. It follows `net` and adds no verb to the tool list. Under it the daemon reads the app's frame statistics and memory before the action, starts the frame count again, runs the action, and reads again. A `launch` measures the app it launches; every other action measures the app in front when it began, and the line names the app (`(com.example)`) when the action left another in front or the session measured another app last. The reply carries `perf`, an object, on every action under the order: `frames`, `janky`, `slow_ui`, `worst_ms`, `mem_before_mb`, `mem_after_mb`, `app`, `emulator`, `judged`, `notable` and `line`. The CLI prints `line` under the summary only when `notable` is true: `perf 29 frames, 29 janky, 26 slow ui, worst 150 ms, memory 112 to 113 MB (+1)`. A program takes the numbers with `phonedriver_core::perf::Sample::from_reply`, so a comparison such as `assert perf` reads numbers, not a line. A call with no order reads nothing: no device call, no field, one comparison.
 
-**Refuses.** A device with no frame statistics (iOS: its DVT `GraphicsClient` is not built) answers `Unsupported` at the first action that asks, and at `phonedriver perf`. An app with no process, or whose statistics read nothing, adds no field and counts as `could not be read` in the summary.
+**Refuses.** (iOS reads memory since D719.) A device with no frame statistics (iOS: its DVT `GraphicsClient` is not built) answers `Unsupported` at the first action that asks, and at `phonedriver perf`. An app with no process, or whose statistics read nothing, adds no field and counts as `could not be read` in the summary.
 
 **Why.** The order is the pattern an agent learned for `net`; a `perf` argument on six tools would cost tool-list characters the budget test counts (D195). The numbers are always in the object because a threshold comparison on a smooth action needs them.
 
@@ -6098,7 +6098,7 @@ A build whose app crashes during the replay fails it, as `dev` counts a crash: a
 
 **Choice.** `phonedriver drain <app>` sends the app home, waits `--idle` seconds (60 by default, at most 600) and brings it back, and reports the app's counters over that time. `drain <app> --begin` keeps the counters now, and the next `drain <app>` reports the difference since, with the time between the two on the device's own uptime. Nothing is reset: no `batterystats --reset`, which belongs to the person who owns the phone and would erase the history a bug report needs. CLI only (the tool list is at its budget, D195).
 
-**Refuses.** A device that reads no battery counters (iOS) answers `Unsupported`. An app that is not installed is named.
+**Refuses.** A device that reads no battery counters answers `Unsupported` (iOS answers with CPU time since D721). An app that is not installed is named.
 
 ## D450. An emulator reports wake locks and CPU time, and says its power estimate needs a phone (2026-12-02)
 
@@ -7004,6 +7004,74 @@ Under load (4 busy loops on the guest, `nproc` 4, guest load 9 to 12 at the end 
 
 **Limits.** A video thread that stays stuck outside the encoder loop for 10 s still costs the newer connection its picture.
 
+## D562. A connection without a picture says so, and the launcher is the home screen (2026-12-02)
+
+**Question.** `AndroidDevice::connect` waited 2 s for the first video frame and reported success either way, so a reconnect whose video the agent had dropped looked fine until a screenshot (D561). And the app the system's Home goes to was named by its package: `com.google.android.apps.nexuslauncher is in front now`.
+
+**What draws nothing (API 37 emulator, 2026-12-02).** A lit screen of the phone's own gave its first frame within 2.1 s of the call to connect, a hidden display on a lit phone within 3.1 s. With the screen off, neither the phone's own screen nor a hidden display gave one in 20 s.
+
+**Choice.** A stream that closes before its first picture fails the connect: `connection error: the screen stream of <id> did not start: it closed before a picture came`. A lit screen of the phone's own whose stream stays quiet is waited for 10 s in all, then fails with `no picture came in 10 s with the screen on`. A screen that is off and a hidden display are taken after 2 s without one, since the connection is what wakes the screen or launches into the display; the first screenshot there says `waiting for the first picture of the screen stream, which has not started`, and with the screen off why. The agent's own video lines go to the daemon's log. The one caller outside tests is the daemon's `connect_on`.
+
+The home screen's package comes from the resolver of the HOME intent (`cmd package resolve-activity`), read once per connection beside the app list, and every reply that names an app by it says `the home screen`. The platform's chooser, which answers when several launchers are installed and none is the default, is no home. A launcher changed while connected keeps the old name until the next connection.
+
+**Limits.** A stream that stops after its first picture is the barrier's to find (D142), not this check's. A phone whose screen can be mirrored only after more than 10 s can no longer be connected at all, where before its element list and taps worked without screenshots.
+
+## D580. A phone found with its screen off answers (2026-12-02)
+
+**Question.** A daemon that connected while an Android phone's screen was off failed every call after about 33 s with `device … disconnected`: `snapshot`, and a `tap` that should have woken the screen. Found while D562 was probed; the same code is in v0.1.8.
+
+**Cause (measured, API 37 emulator).** On a UiAutomation connection made after the screen went off, each `getWindows()` waits 5,003 ms in system_server for a window and returns none. The agent asked 11 times for `state` and `power` (its retries for the empty list of a new connection) and up to 40 more in `tree`, so the reply outlasted the host's 30 s. A connection made while the screen was on keeps its two windows after the screen goes off and answers in 11 ms.
+
+**Choice.** While the screen is off, the agent does not ask for windows on a connection that has never been given one, so `state`, `power` and `tree` answer at once, and `tree` returns its first read without waiting out a hollow one (nor pulling down the notification shade to repair it, which a dark screen cannot need). A connection that has seen windows keeps asking: it answers in milliseconds. A snapshot with nothing to list on a dark screen says the screen is off, not to take a `screenshot`, and a screenshot there is refused in the same words.
+
+**Limits.** Right after the wake, on a loaded API 37 emulator, a screenshot failed with `disconnected` in 2 of 6 and 1 of 14 runs of the live test: the software encoder sent only repeats, each stamped 100 ms after the last and 300 to 700 ms apart, so the lag it was measured at grew from 900 to 3,121 ms and the picture's barrier (D142) was not reached in time. The next screenshot works; the test takes it again.
+
+**Evidence** is in `progress.md`.
+
+## D581. A start waits out the registration of the agent before it (2026-12-02)
+
+**Question.** Starting an agent just after another one failed at times, with nothing else on the device: `another UiAutomation client, such as `uiautomator` … is connected` (1 to 4 of the 13 tests of `agent_live` in a pass), and less often `the agent exited with code 1 before it was ready: java.lang.NullPointerException … AccessibilityServiceInfo.flags`.
+
+**Cause (measured, API 37 emulator).** The start command kills this daemon's previous agent (`pkill`) and runs the new one in the same shell, and Android takes a moment to hear of the death. Until then it refuses a second registration: in one logcat the new agent was refused (`UiAutomationService … already registered!`) at 13:11:37.526 and `UiAutomation service owner died` came at .545, 458 ms after the kill. Android hears of the death twice, once for the agent's connection and once for its service: a registration made between the two is accepted (`Registering UiTestAutomationService` at 14:00:28.813) and then dropped by the second (`UiAutomation service owner died` at .817), which leaves it without service info. In 60 restarts with the agent as it was, 13 were refused and 1 crashed so.
+
+**Choice.** The agent registers again every 100 ms for 3 s while the answer is `already registered` or the registration it was given has no service info, each time over a new connection, and then reports the conflict as before. Waiting in the start command for the old process to be gone would not do: the registration outlives the process.
+
+**Evidence.** 200 restarts with this agent: 200 came up with the registration in `dumpsys accessibility`, 15 of them after a dropped one. A red test holds the registration with `uiautomator events` for 1.5 s into a start.
+
+**Limits.** A client that really holds the registration is now reported about 3 s later. A drop that arrived after the new agent had read its service info would go unseen; none did in the 200.
+
+## D582. A jar that lost its bytes is pushed again (2026-12-02)
+
+**Question.** A device that stops hard soon after the first push of the agent can come back with the jar's name and none of its content, and every command then failed with `the agent exited with code 134 before it was ready:` (nothing after the colon), for good.
+
+**Cause (measured, API 33 emulator).** The host took the jar as deployed when its path existed. After the emulator was killed and started again, `/data/local/tmp/phonedriver-agent-<sha8>.jar` was 0 bytes; `app_process` aborts on it (`ClassNotFoundException: dev.phonedriver.agent.Main`, signal 6). 12 of 12 replays over four such boots failed at their first step.
+
+**Choice.** The jar is deployed when its path holds as many bytes as the jar, counted on the device (`wc -c`) in the shell that starts the agent and in `deploy`, so a short or empty file is pushed over. No extra round trip.
+
+**Limits.** A file of the right size with wrong bytes passes; none was seen, and hashing on the device would depend on a tool that old releases may lack. A `sync` after the push would narrow the window and not close it.
+
+## D583. Listing the apps holds nothing back (2026-12-02)
+
+**Question.** On an Android emulator a few minutes after a cold boot, a replay failed at its first step with `device … disconnected`, the snapshot that followed failed the same way, and the next replay passed.
+
+**Cause (measured, API 33 emulator).** The agent answered `apps` (every app with its label) in 26,276 ms while a `tree` took 3 to 5 ms, and it answered every request but gestures and shell commands on one thread in turn. The daemon lists the apps as it connects, so whatever came next waited behind the listing, and the host takes a request unanswered for 30 s for a dead link. The first replay after a cold boot failed so in 2 of 4.
+
+**Choice.** `apps` is answered beside the shell commands, off the thread of the other requests, and the host gives it 120 s in all.
+
+**Limits.** With this change, one of two cold boots that finished still failed its first step, after 122 s: the listing itself was longer than that, and whether it would have ended is not known; the snapshot taken after it answered. A launch by name still waits for the listing. A guest in that state also puts up `isn't responding` dialogs, which stop a replay at its next step with the dialog named; that is the guest's.
+
+## D584. A gesture Android took part of is not a lost connection (2026-12-02)
+
+**Question.** On Android 8 a `scroll down` with a crash dialog in front failed with `connection error: the agent could not run gesture: java.lang.IllegalStateException: the system rejected an input event` and `Run `phonedriver doctor``, though the connection was fine.
+
+**Cause (measured, API 26 emulator).** The swipe began outside the dialog, which closed it; Android logged `Asynchronous input event injection failed` for the moves that followed and answered false for the lift, the one event the agent waits on. 3 of 3 with the dialog up; found on the testbed's `form` tab, which crashed there (it called `setStateDescription`, API 30).
+
+**Choice.** That answer is now `Android did not take the whole gesture: the window under it closed or changed on the way, so part of it may have arrived. `snapshot` shows the screen now`. Not reported as done: part of the gesture was refused, and which part is not told.
+
+**Beside it.** The agent calls `setDisplayId` on events from API 29 only: before that the method does not exist and every touch and key wrote a stack trace to logcat. The testbed's `form` tab sets state descriptions from API 30 only.
+
+**Limits.** Android 8 only, as far as seen; on API 37 swipes over closing windows were not tried for this.
+
 
 ## D536. Test personas are fixed tables in the binary (2026-12-02)
 
@@ -7561,7 +7629,7 @@ The 3:1 rule is replaced by D592.
 
 **Choice.** A daemon method `memory` (command line only, no MCP tool): Android's `dumpsys meminfo` as `perf` reads it (D445), and on a Simulator the resident size of the processes whose executable is inside the app's bundle. Memory grew when the new median is 20 MB and 10% above the old.
 
-**Limits.** One reading a run, after the last step. A Simulator's resident size counts shared pages. A physical iPhone is not read.
+**Limits.** One reading a run, after the last step. A Simulator's resident size counts shared pages. A physical iPhone was not read here; since D720 `memory` reads one, which no `diff-builds` run has used.
 
 ## D613. The report's words are masked; its pictures are the screens (2026-12-02)
 
@@ -7763,7 +7831,16 @@ The read-ahead of D671 therefore serves a client of the runner's protocol, and n
 
 ## D677. What an iPhone should show for the early tap reply, and how it is measured (2026-12-02)
 
-**Status.** Not measured: no phone was connected. The expectations are from a Simulator read as a phone is (D672, D673).
+**Status.** Measured 2026-12-02 on the test iPhone (13 Pro Max, iOS 27.0.1, USB), `418f25c1` against `v0.2.0` at `78d1a2ed`, as under How. **The `--no-settle` gain expected below is not there.**
+
+| command, start to exit, 30 taps per build | before p50 / p95 | after p50 / p95 | computer load |
+|---|---|---|---|
+| `tap --no-settle` | 628 / 805 ms | 650 / 822 ms | 8 to 14 |
+| `tap`, settled | 1829 / 1926 ms | 1643 / 2270 ms | 8 to 14 |
+| `tap --no-settle`, a first run | 670 / 952 ms | 698 / 1182 ms | 16 to 20 |
+| `tap`, settled, the first run | 1988 / 2189 ms | 1890 / 2411 ms | 16 to 20 |
+
+The daemon's own phases, the median of both runs (60 taps of each kind per build), say why: for a `--no-settle` tap `input` fell from 461 to 286 ms, the early reply doing what D672 says, and `resolve`, the read of the screen before the next tap, rose from 176 to 300 ms. Why that read is slower after an early-answered tap on this phone is not known. The rest held: every timed tap is in the testbed's log in the order sent; 50 `--no-settle` taps on ten buttons arrived in order; over the 8 rounds on the `text` tab the field ended `0011223344556677`, each `press backspace` erased one character (D675), and taps and swipes alternated in the log; no reply named a lost tap. The blocks ran against the testbed of that `v0.2.0` commit.
 
 **Where it applies.** Only where touches go through the runner: iOS 17 to 26, or iOS 27 with `PHONEDRIVER_IOS_TIER=runner`. On the CoreDevice tier touches go through the device's own input service and nothing changed.
 
@@ -8052,7 +8129,6 @@ The same emulator freshly restarted read far fewer: three runs of the 25-frame s
 
 **Evidence.** iOS 26.5 Simulator on a Mac mini, API 37 emulator on a Windows PC, the adb server reached through an SSH tunnel. Safari to Chrome, `https://example.com/?beam=…`, 10 of 10 shown in Chrome's address bar: median 1.28 s, worst 1.45 s, best 1.18 s, command start to exit (guest load 0.25 at the start, 2.45 at the end). Chrome to Safari, 10 of 10 shown in Safari's opened field: median 2.06 s, worst 2.44 s. A scrolled Wikipedia article with Safari's bar shrunk: 3 of 3, 3.0 to 3.6 s. The plan's gate names a physical iPhone as the source; that is not proven.
 
-
 ## D604. A phone is judged by the frames its app's own thread ran late in (2026-12-02)
 
 **Counted** on the Honor X8 (Android 13, 90 Hz) with the testbed's log as the witness, `slow_ui` of `dumpsys gfxinfo`:
@@ -8087,6 +8163,109 @@ The emulator's rule (D448) would have flagged none of the 20: the phone draws 51
 **Choice.** Android lists its capabilities one by one, and a test pins the list by name. A flag added to `Capabilities` is off on Android until someone adds it there and to the test, as both iOS device types already do.
 
 **Evidence.** The pinning test failed on `Capabilities::all()` with `FIELD_SET` in the list. Live on an API 37 emulator on a Windows PC: `ok typed into @e9 · verified`, the testbed logged `"field":"password","len":14`, the reply, the files under the daemon's home and the device log held the secret 0 times, and a plain `type` into that field was refused with the password-field error.
+
+## D719. On iOS `perf` reads the app's memory and no frame times, and its replies say which (2026-12-02)
+
+**Question.** Neither the Simulator nor an iPhone gives an app's frame times as `dumpsys gfxinfo` does. Does `perf` refuse on iOS, or answer with what is there?
+
+**Choice.** It answers with memory. `Reading::frames_unread` carries the reason; the sample's object leaves out `frames`, `janky`, `slow_ui` and `worst_ms` and carries `frames_unread`, the line ends `frame times not read`, and `phonedriver perf` ends with the reason. An action is notable by the 20 MB of memory that D448 and D604 already use. `ghost` asks such a device once and lists `frame times` as missing with the reason, as it did while the read was refused.
+
+**Why not zeros or a screen-wide figure.** `janky: 0` would pass any threshold. The instruments' graphics service gives the whole screen's frames per second at steps of a second (`docs/spikes/ios-probes-v2.md`), which says nothing about one app in one tap.
+
+## D720. A Simulator's figures come from the Mac's process list, a device's from its instruments service (2026-12-02)
+
+**Choice.** A Simulator: `ps -axo pid=,rss=,time=,command=`, the processes whose program is inside the bundle `simctl get_app_container` names, added up (the same list `memory` read, D612). An iPhone or iPad, on both tiers: the installation proxy names the app's folder and program; the instruments service's DeviceInfo lists the running processes with their program paths; the process monitor (`com.apple.instruments.server.services.sysmontap`), asked for the attribute lists the device itself offers, gives each process `physFootprint` in bytes and `cpuTotalUser` and `cpuTotalSystem` in nanoseconds. The runner tier opens a CoreDevice tunnel per read; the no-install tier reads through the tunnel its stream is on. A Mac does not read a device over Wi-Fi. A read that fails names the step and fails only that call: it is not reported as the device being gone, which would drop the session.
+
+**Found on the phone.** idevice's `SysmontapClient` returns the first row it recognises in each message and drops the rest, and 12 of its samples in a row held no process list; reading the channel's messages and taking the row with `Processes` works. A first version that asked for four process attributes and no system attributes ended in `device socket io failed`; whether the short list was the cause was not separated from the second change, and the device's own lists are what is asked for now.
+
+## D721. iOS `drain` is the CPU time of the app's processes over the window (2026-12-02)
+
+**Choice.** The same verb and windows as D449. `drain::Reading` says whose time it holds: an Android user id, or on iOS the app's running process. By process, a window in which the app started again has no CPU figure and says so, as does one that ends with the app not running; a process that began in the window spent all its time in it. There are no wake locks to read on iOS and no per-app power figure is read, and the line says both rather than `no wake lock held`. The instruments' energy gauge answers on the phone (`docs/spikes/ios-probes-v2.md`) in units Apple does not document; it is not read.
+
+## D722. What was counted for iOS `perf` and `drain` (2026-12-02)
+
+With the testbed's log as the witness: `tap "Grow"` holds 24 MB of random bytes more, `tap "Smooth"` nothing, and `Burn in background` makes the testbed spend 4.00 s of CPU, by its thread's own clock, after it is sent home.
+
+| | iOS 27.0 Simulator on the MacBook | the test iPhone (13 Pro Max, iOS 27.0.1, USB) |
+|---|---|---|
+| `perf`, smooth taps flagged | 0 of 100, growth 0 MB (one of 2) | 0 of 30, growth -1 to 0 MB |
+| `perf`, growing taps flagged | 20 of 20, +24 to +25 MB | 10 of 10, +24 MB |
+| `drain`, CPU time of 5 windows with the 4 s burn | 4.06 to 4.07 s | 4.07 to 4.21 s |
+| `drain`, CPU time of 5 windows without | 0.55 to 1.18 s | 0.09 to 0.14 s |
+
+A restarted app said so on both; a baseline of an app that was not running said so on the Simulator. One `perf` tap and one `drain` window were read on the phone's no-install tier; the counts above are the runner tier's. 
+
+**Limits.** One phone, one Simulator runtime. On the Simulator an app at rest used up to 1.2 s of CPU in an 8 s window, so a smaller cost cannot be told apart there. On the phone the tap with the order took a median 4.6 to 5.5 s against 2.4 s without it: each of the two reads opens its connections anew. `ghost` on iOS and `diff-builds`' memory on a physical iPhone were not run.
+
+## D746. On iOS, contrast findings on stock controls are counted in one line after the app's own (2026-12-02)
+
+**Observed** on an iOS 26.5 Simulator: `snapshot --layout` listed Apple's own tints on most screens (system blue button text 3.4:1 on white, tab labels 3.2 to 3.3:1, blue on a bordered button's grey 2.8:1). The numbers are right, and the lines cost tokens on every screen and bury what the app drew wrong. Android's Settings, Clock and Contacts on API 37 had no contrast finding.
+
+**Choice.** A stock control, from the element tree alone: an `XCUIElementTypeButton`, or anything inside a `TabBar`, `NavigationBar`, `Toolbar`, `Alert` or `Sheet`, unless it is inside a `WebView`. Its contrast finding sorts after every other finding and the reply counts them in one line with the lowest ratio; `snapshot --layout --all` and `matrix --layout --all` list them, and `--json` always holds them, marked `stock_ratio`. Overlap, cut, offscreen and frozen findings are never counted apart. No Android class is a stock control.
+
+**Not by colour.** Matching Apple's colours would change with the OS version, dark mode and increased contrast. The cost is that the tree gives an app's own button the same class, so a badly coloured one is counted with Apple's; the lowest ratio in the line shows when one is far worse than Apple's tints.
+
+## D729. `watch-phone` is a command of the CLI, with three conditions (2026-12-02, #62)
+
+**Choice.** `phonedriver watch-phone --on <condition> --run <program> [--device D] [-- args]` watches one device until the person stops it and runs the program each time the condition becomes true. The conditions are `notification` (any, or `notification:<text>` with `A|B` for either; `--app` keeps one app's), `text:<words>` (on screen, matched as `wait` matches a text) and `app:<name or id>` (in front). It prints one line when it starts watching, one for each firing and one when it stops; `--json` prints one object a line. The MCP tool list is unchanged.
+
+**Why.** An agent that waits for a notification, a text or an app already has `wait`. What was missing is for a person to have the phone start something on the computer with no agent running. The three conditions are the ones whose answer phonedriver already reads for `wait` and for a reply's header.
+
+**Left out.** Log lines, network requests, VPN state and compound conditions. A program that needs one of them can run `phonedriver wait` itself.
+
+**Evidence.** An API 37 emulator on a Windows PC, a notification posted with `cmd notification post`, timed from the post to the program's first line: 20 of 20, median 0.77 s, best 0.43 s, worst 1.56 s (guest load 1.0 and 0.9). A testbed tab showing the text, opened with `am start`: 10 of 10, median 0.59 s, worst 0.66 s. The testbed launched from the home screen: 10 of 10, median 0.98 s, worst 1.34 s. An iOS 26.5 Simulator on a Mac mini, `xcrun simctl push`: 10 of 10, median 0.38 s, worst 0.56 s. A testbed tab showing the text, by relaunching the testbed: 10 of 10, median 1.46 s, worst 2.61 s. The testbed launched: 10 of 10, median 0.84 s, worst 1.49 s (the Mac's load between 7 and 31).
+
+## D730. A watch looks with a read that takes no lease and keeps nothing (2026-12-02, #62)
+
+**Choice.** Each look is one daemon call, `sense`, that reads the one thing the condition asks about and touches nothing. It takes no lease, keeps no session state, is not announced to watchers of the live page and writes no trace line unless it fails; a failed look's line keeps the length of the words it looked for. The command line looks again 400 ms after each reply and decides itself what is new. When the watch ends, a last `sense` drops the device's connection if no session holds the device. A look that fails ends the watch with that error.
+
+**Why.** A lease would refuse the very program a firing runs, which is usually there to drive the phone. A `wait` holds the device for as long as it runs and gives up after a time. A trace line for each look would be some 150 lines a minute with nothing in them. Keeping the state in the command line leaves the daemon nothing to clean up when the process ends or is killed.
+
+**Limits.** A look runs in the device's queue like any other call, so while a long call holds the device (a `wait`, a slow `launch`) nothing is looked at. The device is connected as for any command, which on Android starts the agent and its video stream.
+
+## D731. A Simulator's notifications are read from its own files (2026-12-02, #62)
+
+**Choice.** On an iOS Simulator `Device::notifications()` reads `Library/UserNotifications/Library.plist` and each app's `DeliveredNotifications.plist` under the Simulator's data folder on the Mac (`crates/ios/src/simnotify.rs`). `watch-phone --on notification`, `notifications` and `wait notification:` work there. The title is the notification's title; the text is its subtitle and body on separate lines. A physical iPhone answers that its notifications cannot be listed.
+
+**Why.** `simctl` can push a notification and cannot list one. Opening Notification Center would change the screen being watched. Measured on an iOS 26.5 Simulator: the file was written by the time `xcrun simctl push` exited, 0.18 to 0.23 s after it started, also for an app that had never asked for permission to notify. A silent push (`content-available` alone) left nothing, so it fires nothing.
+
+**Limits.** The files are Apple's own and were read on iOS 26.5 only; another release that stores them differently lists nothing or answers that a file cannot be read. A notification the person cleared is gone from the file.
+
+## D732. What counts as new (2026-12-02, #62)
+
+**Choice.** A notification fires when it was not up at the look before: its identity is the platform's key, its post time, its title and its text, so the same tag posted again fires again. An ongoing notification (a download, a call) is identified by its key alone and fires once however often it rewrites itself. A text or an app fires when it appears: it must be missing from two looks in a row before it can fire again, and a look the device could not answer counts for nothing. What is already there at the first look never fires, and the first line says so.
+
+**Why.** One firing for each thing that happened, not one for each look. Two looks, because a window caught while it opens can list nothing for one read.
+
+**Limits.** A notification posted and cleared between two looks is not seen. A text or an app that leaves and comes back within about a second does not fire again.
+
+## D733. The program is started directly, with what fired in its environment (2026-12-02, #62)
+
+**Choice.** `--run` names a program, found as a shell finds one, and it is started with no shell between; arguments after `--` are passed as given. What fired is in `PHONEDRIVER_DEVICE`, `PHONEDRIVER_WATCH_KIND` (`notification`, `text` or `app`), `PHONEDRIVER_WATCH_APP`, `PHONEDRIVER_WATCH_APP_NAME`, `PHONEDRIVER_WATCH_TITLE`, `PHONEDRIVER_WATCH_TEXT` and `PHONEDRIVER_WATCH_TIME_MS` (the notification's post time, else the computer's clock). A value has no NUL and at most 30,000 UTF-16 units. `PHONEDRIVER_SECRET` and every `PHONEDRIVER_SECRET_*` are taken out of the environment passed on, and text remembered from `--secret` is already masked in what the daemon returns. Runs happen one at a time in the order of the firings, with standard input closed; looking goes on meanwhile. With `--json` the program's output goes to standard error, so that standard output stays one object a line. On Windows only an `.exe` or `.com` is started: a `.bat`, `.cmd` or `.ps1` is refused with the way to name its interpreter. On Unix the file needs its execute bit.
+
+**Why.** A notification's words are written by whoever sends it. With no shell and no command line made from them, `$(…)`, backticks, `&` and `;` are bytes in a variable. Windows starts a batch file through `cmd.exe`, which replaces `%NAME%` in a line before reading it, so a batch file that mentions `%PHONEDRIVER_WATCH_TEXT%` would run what a sender wrote. One run at a time keeps two runs from driving the phone at once.
+
+**Not covered.** What the program does with the variables is its own: a script that passes one to `eval`, `sh -c` or `Invoke-Expression` runs it.
+
+## D734. The app in front is the one the screen's front window names (2026-12-02, #62)
+
+**Choice.** `--on app:` reads the tree and takes the package of its front application window, which every reply's header names, and not the device's answer for the app in front. A tree with no front window counts as unread.
+
+**Why.** Measured on an API 37 emulator, asking both every 150 ms: the agent's answer for the app in front was none for about 1.3 s after a launch and for most of a 2 s stay on the home screen. With that answer the first live run fired 1 time in 10.
+
+## D735. A notification's text ends only where the dump's next field begins (2026-12-02, #62, amends D117)
+
+**Choice.** A line after the first of an `android.title`, `android.text` or `android.bigText` is part of it until a line at the dump's own indentation starts the next `android.` key, or its closing brace.
+
+**Why.** Found while checking that a notification's words arrive intact: a text `first (a)\nsecond line ) end` was listed as `first (a`, because the parser took any line ending in `)` as the end. `dumpsys` prints a text's later lines with no indentation of its own, and its own lines are indented.
+
+## D736. How a watch ends, and where it does not run (2026-12-02, #62)
+
+**Choice.** Ctrl-C or SIGTERM on Unix, Ctrl-C or Ctrl-Break on Windows. A run that is still going gets 1 s and is then left to end by itself; firings not yet run are counted in the last line. The watch sends nothing to the device but the reads. `watch-phone` refuses an `ios:` device, a farm host's device, `--display hidden`, an app it cannot find and a program it cannot start, each with the reason, before it watches. A physical Android phone is not refused: it is read over the same adb connection as an emulator.
+
+**Not proven.** A physical Android phone and a physical iPhone: no phone was used. A farm host's device.
+
+**Evidence.** The sockets of phonedriver's processes, listed while notifications fired the program. Windows, `netstat -ano`, 259 samples over 25 s and 22 firings: one remote address, the daemon's connection to the adb server at `127.0.0.1:5037`; no listening or UDP socket; the watching process had none. Mac mini, `lsof -i` over the watch, the daemon and its helpers, 133 samples over 25 s and 13 firings: no internet socket in any sample. This lists sockets; packets were not captured.
 
 ## D747. An attached iPhone is asked nothing a call is not about (2026-12-02, amends D696)
 
@@ -8151,4 +8330,3 @@ The emulator's rule (D448) would have flagged none of the 20: the phone draws 51
 **Proof.** `device::tests::lost_runner::an_input_to_a_runner_that_stopped_says_so_and_the_next_goes_to_a_new_one`, red then green; live with the runner killed.
 
 **Limits.** An input sent to a runner that was already dead also fails once. A physical iPhone is as before.
-

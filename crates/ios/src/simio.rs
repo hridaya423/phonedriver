@@ -400,6 +400,17 @@ fn request(path: &[TimedPoint], rest: bool) -> Value {
     json!({"op": "touch", "path": points})
 }
 
+/// Puts `script` where the built helper of `home` is looked for.
+#[cfg(all(test, target_os = "macos"))]
+pub(crate) fn stand_in(home: &Path, script: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = home.join("simio").join(hash());
+    std::fs::create_dir_all(&dir).unwrap();
+    let exe = dir.join("simio");
+    std::fs::write(&exe, script).unwrap();
+    std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

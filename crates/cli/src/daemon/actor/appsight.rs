@@ -1,7 +1,7 @@
 //! What an app keeps on disk, its battery cost and its routes, read from the device on request (decisions D449 to
 //! D464).
 
-use phonedriver_core::drain::{self, Window};
+use phonedriver_core::drain::{self, Counted, Window};
 use phonedriver_core::routes::{self, Input};
 use phonedriver_core::storage;
 
@@ -84,9 +84,17 @@ impl Actor {
         let device = self.device()?;
         let before = device.drain(&app).await?;
         if p.begin {
-            let held = before.wake_locks.len();
+            let held = before
+                .locks_unread
+                .is_none()
+                .then_some(before.wake_locks.len());
+            let mut begun = json!({"app": app.0, "begun": true, "wake_locks": held});
+            match before.counted {
+                Counted::User(uid) => begun["uid"] = json!(uid),
+                Counted::Process(pid) => begun["pid"] = json!(pid),
+            }
             s.drain = Some((app.0.clone(), before.clone()));
-            return Ok(json!({"app": app.0, "begun": true, "uid": before.uid, "wake_locks": held}));
+            return Ok(begun);
         }
         match (&s.drain, p.idle_s) {
             (Some((began, base)), None) => {

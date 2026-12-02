@@ -17,6 +17,7 @@ use phonedriver_core::element::{Element, Role};
 use phonedriver_core::error::{Error, Op};
 use phonedriver_core::geometry::Size;
 use phonedriver_core::network::{LogWait, LogWaited};
+use phonedriver_core::notice::Notices;
 use phonedriver_core::raw::RawTree;
 use phonedriver_video::frame_store::{Frame, FrameStore};
 use serde_json::{Value, json};
@@ -28,6 +29,7 @@ use idevice::provider::IdeviceProvider;
 use idevice::services::installation_proxy::InstallationProxyClient;
 
 use crate::map;
+use crate::meters::{self, Used};
 use crate::runner::Runner;
 use crate::simio::{Frames, Seen, SimIo};
 use crate::simtree;
@@ -376,9 +378,11 @@ pub struct IosDevice {
     activity: Arc<Activity>,
     events: broadcast::Sender<DeviceEvent>,
     poller: JoinHandle<()>,
+    follower: Option<JoinHandle<()>>,
     recording: tokio::sync::Mutex<Option<SimRecording>>,
     simio: Option<Arc<tokio::sync::Mutex<SimIo>>>,
     system: tokio::sync::OnceCell<std::path::PathBuf>,
+    data: tokio::sync::OnceCell<std::path::PathBuf>,
     /// What the Simulator said of its bars so far (decision D283).
     known: Arc<Mutex<Known>>,
     /// The screen width the status bar was last asked for: once per width, since a Simulator that said nothing about
@@ -757,14 +761,14 @@ impl IosDevice {
             keyboard: AtomicBool::new(false),
             followed: AtomicBool::new(frames.is_some()),
         });
-        if let Some(frames) = frames {
+        let follower = frames.map(|frames| {
             tokio::spawn(follow(
                 frames,
                 store.clone(),
                 activity.clone(),
                 events.clone(),
-            ));
-        }
+            ))
+        });
         let poller = tokio::spawn(poll(
             matches!(host, Host::Simulator),
             runner.clone(),
@@ -803,9 +807,11 @@ impl IosDevice {
             activity,
             events,
             poller,
+            follower,
             recording: tokio::sync::Mutex::new(None),
             simio: simio.map(|io| Arc::new(tokio::sync::Mutex::new(io))),
             system: tokio::sync::OnceCell::new(),
+            data: tokio::sync::OnceCell::new(),
             asked: Mutex::new(None),
             net: Arc::new(phonedriver_core::requests::Requests::default()),
             watch: Mutex::new(None),
@@ -853,6 +859,28 @@ impl IosDevice {
                 self.udid
             ),
         })
+    }
+
+    /// What the app's processes hold and have used (decisions D719 to D722): out of this Mac's process list for a
+    /// Simulator, out of the instruments service of an iPhone or iPad otherwise.
+    async fn used(&self, op: Op, app: &AppId) -> Result<Option<Used>> {
+        let tunnel = match &self.host {
+            Host::Simulator => {
+                let bundle = simctl(&["get_app_container", &self.udid, &app.0, "app"]).await?;
+                return meters::on_this_mac(&bundle).await;
+            }
+            Host::Cable(provider) => Tunnel::over(provider.as_ref())
+                .await
+                .map_err(|e| crate::transport::classify(&self.info.id, &e))?,
+            Host::Tunnel(tunnel) => tunnel.clone(),
+            Host::Network => {
+                return Err(Error::Unsupported {
+                    op,
+                    reason: "an iPhone or iPad's instruments are not read over Wi-Fi from a Mac; plug it in",
+                });
+            }
+        };
+        meters::on_device(tunnel, &self.udid, &app.0).await
     }
 
     fn simulator_only(&self) -> Result<()> {
@@ -1159,6 +1187,9 @@ impl IosDevice {
 impl Drop for IosDevice {
     fn drop(&mut self) {
         self.poller.abort();
+        if let Some(follower) = &self.follower {
+            follower.abort();
+        }
         if matches!(self.host, Host::Simulator) {
             restore_xctest_log(&self.udid, &self.runner.home);
         }
@@ -2361,23 +2392,29 @@ impl Device for IosDevice {
     }
 
     async fn memory_kb(&self, app: &AppId) -> Result<Option<u64>> {
-        if !matches!(self.host, Host::Simulator) {
-            return Err(Error::Unsupported {
-                op: Op::Perf,
-                reason: "an iPhone or iPad's memory cannot be read from here; the iOS Simulator's and Android devices' can",
-            });
-        }
-        let bundle = simctl(&["get_app_container", &self.udid, &app.0, "app"]).await?;
-        let ps = tokio::process::Command::new("ps")
-            .args(["-axo", "rss=,command="])
-            .output()
-            .await
-            .map_err(|e| Error::Transport {
-                detail: format!("cannot run ps: {e}"),
-            })?;
-        Ok(map::rss_under(
-            &String::from_utf8_lossy(&ps.stdout),
-            &bundle,
+        Ok(self.used(Op::Perf, app).await?.map(|u| u.memory_kb))
+    }
+
+    async fn perf(&self, app: &AppId, _reset: bool) -> Result<phonedriver_core::perf::Reading> {
+        let simulator = matches!(self.host, Host::Simulator);
+        let why = if simulator {
+            meters::NO_FRAMES_SIMULATOR
+        } else {
+            meters::NO_FRAMES_DEVICE
+        };
+        Ok(meters::perf_reading(
+            self.used(Op::Perf, app).await?,
+            why,
+            simulator,
+        ))
+    }
+
+    async fn drain(&self, app: &AppId) -> Result<phonedriver_core::drain::Reading> {
+        let used = self.used(Op::Drain, app).await?;
+        Ok(meters::drain_reading(
+            used,
+            meters::up_ms(),
+            matches!(self.host, Host::Simulator),
         ))
     }
 
@@ -2420,6 +2457,33 @@ impl Device for IosDevice {
             .request(Op::Foreground, json!({"op": "calendar_names"}))
             .await?;
         Ok(serde_json::from_value(reply).ok())
+    }
+
+    async fn notifications(&self) -> Result<Notices> {
+        if !matches!(self.host, Host::Simulator) {
+            return Err(Error::Unsupported {
+                op: Op::Notifications,
+                reason: "a physical iPhone's notifications cannot be listed; an Android device's and an iOS Simulator's can",
+            });
+        }
+        let data = self
+            .data
+            .get_or_try_init(|| async {
+                let devices = crate::simulator::devices_holding(&self.udid).await?;
+                crate::simfiles::data(&devices, &self.udid).ok_or_else(|| Error::Transport {
+                    detail: format!(
+                        "simctl does not say where the data of Simulator {} is",
+                        self.udid
+                    ),
+                })
+            })
+            .await?;
+        Ok(Notices {
+            now_ms: std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_millis() as u64),
+            notices: crate::simnotify::read(data).map_err(|detail| Error::Transport { detail })?,
+        })
     }
 
     async fn foreground(&self) -> Result<Option<AppId>> {
@@ -2974,6 +3038,62 @@ mod tests {
         assert!(began.elapsed() < Duration::from_millis(1300));
         let never = AtomicBool::new(false);
         assert!(!until_locked(&never, LOCK_SETTLE).await);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn a_dropped_connection_ends_the_helper_that_followed_the_simulators_screen() {
+        let home = tempfile::tempdir().unwrap();
+        crate::simio::stand_in(
+            home.path(),
+            "#!/bin/sh\necho $$ > \"$0.pid\"\necho '{\"ok\":true}'\nexec sleep 30\n",
+        );
+        let frames = Frames::start(home.path(), "U-FOLLOWED", POLL_SCALE)
+            .await
+            .unwrap();
+        let pid_file = std::fs::read_dir(home.path().join("simio"))
+            .unwrap()
+            .map(|dir| dir.unwrap().path().join("simio.pid"))
+            .next()
+            .unwrap();
+        let pid = std::fs::read_to_string(pid_file).unwrap();
+        let alive = || {
+            let ps = std::process::Command::new("ps")
+                .args(["-o", "stat=", "-p", pid.trim()])
+                .output()
+                .unwrap();
+            let state = String::from_utf8_lossy(&ps.stdout);
+            !state.trim().is_empty() && !state.trim_start().starts_with('Z')
+        };
+        let device = IosDevice::assemble(Parts {
+            host: Host::Simulator,
+            id: "sim:U-FOLLOWED".into(),
+            udid: "U-FOLLOWED".into(),
+            model: "iPhone".into(),
+            os: "iOS 26.5".into(),
+            screen: Size { w: 402.0, h: 874.0 },
+            density: 3.0,
+            locked: false,
+            runner: Lazy::waiting("U-FOLLOWED", home.path()),
+            simio: None,
+            frames: Some(frames),
+            simio_reads: false,
+            ready_wait: Duration::ZERO,
+            accessibility: None,
+            home_indicator: None,
+        })
+        .unwrap();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(alive());
+        drop(device);
+        for _ in 0..100 {
+            if !alive() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let _ = std::process::Command::new("kill").arg(pid.trim()).status();
+        panic!("the helper outlived the connection");
     }
 
     #[test]

@@ -364,9 +364,14 @@ pub(crate) enum Verb {
         #[arg(long)]
         audit: bool,
         /// Add what is drawn wrong: texts and controls that cover each other, text cut short or off the screen's side,
-        /// text under WCAG AA's 3:1 contrast, and a screen that did not redraw since this session's last `--layout`.
+        /// text under WCAG AA's contrast (4.5:1, or 3:1 for large text), and a screen that did not redraw since this
+        /// session's last `--layout`.
         #[arg(long)]
         layout: bool,
+        /// With `--layout`: list the contrast findings on stock iOS buttons and bars, which are otherwise counted in
+        /// one line.
+        #[arg(long, requires = "layout")]
+        all: bool,
         /// After each element, the file and line of the app's code that made it: a Flutter or React Native debug build, or an Android app's layout views.
         #[arg(long)]
         source: bool,
@@ -850,6 +855,9 @@ pub(crate) enum Verb {
         /// Check each screen for what is drawn wrong, as `snapshot --layout` does.
         #[arg(long)]
         layout: bool,
+        /// With `--layout`: list the contrast findings on stock iOS buttons and bars too.
+        #[arg(long, requires = "layout")]
+        all: bool,
         /// Where failure screenshots go.
         #[arg(long, value_name = "DIR")]
         out: Option<PathBuf>,
@@ -1006,7 +1014,7 @@ pub(crate) enum Verb {
         profile: Option<String>,
     },
     /// List the notifications the device is showing, newest first: app, title, text and age, without opening the
-    /// shade (Android).
+    /// shade (Android and the iOS Simulator).
     Notifications {
         /// Only this app's: a name or an id.
         #[arg(long)]
@@ -1330,7 +1338,7 @@ pub(crate) enum Verb {
         fuzz: bool,
     },
     /// Say what an app costs the battery: the wake locks it holds, its CPU time and, on a phone that is not charging,
-    /// the device's power estimate (Android). `--begin` keeps the counters now and `drain` prints the cost since; with no baseline it
+    /// the device's power estimate (Android; on iOS the CPU time only). `--begin` keeps the counters now and `drain` prints the cost since; with no baseline it
     /// sends the app home for `--idle` seconds (60 by default) and prints what it cost there.
     Drain {
         /// The app, by name or id; the one in front by default.
@@ -1353,7 +1361,8 @@ pub(crate) enum Verb {
         begin: bool,
     },
     /// Print what the actions of this session cost the app in front: frames drawn, janky frames, the worst frame and
-    /// memory, for the actions run under `--expect perf` (Android). A reply names an action only when it was notable.
+    /// memory, for the actions run under `--expect perf` (Android; on iOS the memory only). A reply names an action only
+    /// when it was notable.
     Perf,
     /// Copy from one device to another: `beam --from sim:… --to emulator-5554` opens there the page Safari or Chrome
     /// shows here; `clipboard` copies the clipboard's text, and `screenshot` saves this screen in the other Android
@@ -1368,6 +1377,27 @@ pub(crate) enum Verb {
         /// What to copy (the default is `url`).
         #[arg(value_enum, default_value_t = crate::beam::Kind::Url, hide_default_value = true)]
         kind: crate::beam::Kind,
+    },
+    /// Watch one device and run a program of yours each time a condition comes true, so a spare phone on the desk is
+    /// a trigger that stays on this computer: `watch-phone --on notification:code --run ./hook.sh` (Android
+    /// emulators and the iOS Simulator). The program is started directly, with no shell, and reads what fired from
+    /// the variables PHONEDRIVER_WATCH_KIND, _APP, _APP_NAME, _TITLE, _TEXT and _TIME_MS; PHONEDRIVER_DEVICE names
+    /// the device. It fires once for each new notification, and once each time a text or an app comes; what is there
+    /// at the start does not fire. Nothing is touched on the device. Ctrl-C ends it.
+    WatchPhone {
+        /// `notification`, `notification:<text>` (A|B for either), `text:<words>` to come on screen, or `app:<name
+        /// or id>` to come to the front.
+        #[arg(long, value_name = "CONDITION")]
+        on: String,
+        /// With `--on notification`, only this app's: its name or id.
+        #[arg(long)]
+        app: Option<String>,
+        /// The program to run on each firing, one run at a time. Its arguments go after `--`.
+        #[arg(long, value_name = "PROGRAM")]
+        run: String,
+        /// Arguments for the program.
+        #[arg(last = true, value_name = "ARG")]
+        args: Vec<String>,
     },
 }
 
@@ -1453,6 +1483,7 @@ fn stays_here(verb: &Verb) -> Option<&'static str> {
         | Verb::Version => None,
         Verb::DiffBuilds { .. } => Some("`diff-builds` installs builds from this machine's files"),
         Verb::Beam { .. } => Some("`beam` takes no farm host's device"),
+        Verb::WatchPhone { .. } => Some("`watch-phone` takes no farm host's device"),
         Verb::Checkpoint { .. }
         | Verb::Rewind { .. }
         | Verb::Snapshot { .. }
@@ -2217,12 +2248,13 @@ async fn execute_verb(
             pixels,
             audit,
             layout,
+            all,
             source,
             save_fixture,
             fixture_dir,
         } => {
             let mut p = json!({
-                "diff": diff, "interactive": interactive, "max_lines": max_lines, "pixels": pixels, "audit": audit, "layout": layout,
+                "diff": diff, "interactive": interactive, "max_lines": max_lines, "pixels": pixels, "audit": audit, "layout": layout, "layout_all": all,
                 "no_settle": g.no_settle, "elements": g.json, "capture": save_fixture.is_some(),
             });
             if source {
@@ -2553,6 +2585,7 @@ async fn execute_verb(
                         vars,
                         personas: persona,
                         layout: false,
+                        all: false,
                     },
                 )
                 .await;
@@ -2678,6 +2711,7 @@ async fn execute_verb(
             text,
             keep,
             layout,
+            all,
             out,
             vars,
         } => {
@@ -2694,6 +2728,7 @@ async fn execute_verb(
             .collect();
             let mut args = matrix_args(file, axes, on, text, keep, out, vars)?;
             args.layout = layout;
+            args.all = all;
             crate::matrix::run(client, g, args).await
         }
         Verb::DiffBuilds {
@@ -2814,6 +2849,11 @@ async fn execute_verb(
                 Some(_) => Ok(format!("ok {}", r["summary"].as_str().unwrap_or_default())),
                 None => Ok(show_network(&r)),
             }
+        }
+        Verb::WatchPhone { on, app, run, args } => {
+            let asked = crate::watchphone::Args { on, app, run, args };
+            let hidden = g.display == DisplayMode::Hidden;
+            crate::watchphone::run(client, with(json!({})), asked, hidden, g.json).await
         }
         Verb::Beam { from, to, kind } => {
             let ends = crate::beam::Ends {
@@ -3685,6 +3725,7 @@ fn matrix_args(
         vars,
         personas: Vec::new(),
         layout: false,
+        all: false,
     })
 }
 
@@ -7194,11 +7235,16 @@ pub(crate) fn show_routes(result: &Value) -> String {
 /// `phonedriver drain`: the counters kept, or what the app cost (decision D450).
 pub(crate) fn show_drain(result: &Value) -> String {
     if result["begun"] == true {
+        let held = match result["wake_locks"].as_u64() {
+            Some(n) => format!("uid {}, {n} wake locks held now", result["uid"]),
+            None => match result["pid"].as_u64() {
+                Some(pid) => format!("process {pid}"),
+                None => "not running now".to_string(),
+            },
+        };
         return format!(
-            "drain {} baseline kept (uid {}, {} wake locks held now)",
-            result["app"].as_str().unwrap_or_default(),
-            result["uid"],
-            result["wake_locks"]
+            "drain {} baseline kept ({held})",
+            result["app"].as_str().unwrap_or_default()
         );
     }
     format!("drain {}", result["line"].as_str().unwrap_or_default())
@@ -7285,6 +7331,9 @@ pub(crate) fn show_perf(result: &Value) -> String {
     }
     if !tail.is_empty() {
         out.push(tail.join(", "));
+    }
+    if let Some(why) = result["frames_unread"].as_str() {
+        out.push(format!("frame times: {why}"));
     }
     out.join("\n")
 }
@@ -8657,6 +8706,30 @@ mod tests {
         assert_eq!(
             sum,
             "perf 14 actions measured, 1 notable\n  step 7 tapped \"Jank\": 29 frames, 26 slow ui\nmemory 108 to 131 MB over the session, worst frame 150 ms (step 7)"
+        );
+    }
+
+    #[test]
+    fn perf_and_drain_say_what_a_device_does_not_read() {
+        let sum = show_perf(&json!({
+            "measured": 2, "unmeasured": 0, "notable": [],
+            "frames_unread": "this device keeps no frame times per app"
+        }));
+        assert_eq!(
+            sum,
+            "perf 2 actions measured, 0 notable\nframe times: this device keeps no frame times per app"
+        );
+        assert_eq!(
+            show_drain(&json!({"app": "a.b", "begun": true, "pid": 41, "wake_locks": null})),
+            "drain a.b baseline kept (process 41)"
+        );
+        assert_eq!(
+            show_drain(&json!({"app": "a.b", "begun": true, "pid": null, "wake_locks": null})),
+            "drain a.b baseline kept (not running now)"
+        );
+        assert_eq!(
+            show_drain(&json!({"app": "a.b", "begun": true, "uid": 10234, "wake_locks": 1})),
+            "drain a.b baseline kept (uid 10234, 1 wake locks held now)"
         );
     }
 

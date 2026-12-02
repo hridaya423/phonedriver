@@ -108,6 +108,7 @@ pub struct FakeDevice {
     calls: Mutex<Vec<Call>>,
     clipboard: Mutex<Option<String>>,
     foreground: Mutex<Option<AppId>>,
+    home: Mutex<Option<AppId>>,
     url_handler: Mutex<Option<AppId>>,
     running: Mutex<Vec<AppId>>,
     quits_at_launch: std::sync::atomic::AtomicBool,
@@ -242,6 +243,7 @@ impl FakeDevice {
             calls: Mutex::new(Vec::new()),
             clipboard: Mutex::new(None),
             foreground: Mutex::new(None),
+            home: Mutex::new(None),
             url_handler: Mutex::new(None),
             running: Mutex::new(Vec::new()),
             quits_at_launch: Default::default(),
@@ -523,6 +525,11 @@ impl FakeDevice {
     /// The app in front, as `foreground` reports it until a launch changes it.
     pub fn set_foreground(&self, app: Option<AppId>) {
         *lock(&self.foreground) = app;
+    }
+
+    /// The app `home_app` reports as the system's home.
+    pub fn set_home(&self, app: Option<AppId>) {
+        *lock(&self.home) = app;
     }
 
     /// The app `open_url` reports as handling a link that names no app.
@@ -1857,6 +1864,10 @@ impl Device for FakeDevice {
             }
         }
         Ok(lock(&self.foreground).clone())
+    }
+
+    async fn home_app(&self) -> Result<Option<AppId>> {
+        Ok(lock(&self.home).clone())
     }
 
     async fn install(&self, path: &std::path::Path) -> Result<Vec<AppId>> {
