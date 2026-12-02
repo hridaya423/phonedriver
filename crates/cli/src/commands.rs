@@ -297,7 +297,7 @@ pub(crate) enum Verb {
     },
     /// Copy an iOS Simulator into `-n` devices of their own, each booted with no window and holding the source's
     /// apps, data and sign-ins, so that many agents start from one state: `phonedriver fork "iPhone 17" -n 4`.
-    /// A copy is only consistent from a Simulator that is shut down; `--stop` shuts an on one down for the copy and
+    /// A copy is only consistent from a Simulator that is shut down; `--stop` shuts a running one down for the copy and
     /// starts it again. `fork list` shows the forks and what each came from; `fork rm <id>...` or `fork rm --all`
     /// deletes forks, never any other device.
     Fork {
@@ -3945,6 +3945,24 @@ impl Replay {
                 }
             }
             "shell" => format!("shell {}", params["command"].as_str().unwrap_or_default()),
+            "app" => {
+                let target = ["path", "app"]
+                    .iter()
+                    .find_map(|f| params[*f].as_str())
+                    .map(|v| format!(" {v}"))
+                    .unwrap_or_default();
+                let permissions: String = params["permissions"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .map(|p| format!(" {p}"))
+                    .collect();
+                format!(
+                    "apps {}{target}{permissions}",
+                    params["action"].as_str().unwrap_or_default()
+                )
+            }
             method => format!("{method} {params}"),
         }
     }
@@ -6144,6 +6162,23 @@ mod tests {
         assert_eq!(
             parse_step_line("scroll down --collect").unwrap(),
             json!({"kind": "scroll", "direction": "down", "collect": 100})
+        );
+    }
+
+    #[test]
+    fn a_saved_apps_step_reads_as_the_command_that_made_it() {
+        let d = |p: Value| Replay::describe(&json!({"method": "app", "params": p}));
+        assert_eq!(
+            d(json!({"action": "install", "path": "app/build/app-debug.apk"})),
+            "apps install app/build/app-debug.apk"
+        );
+        assert_eq!(
+            d(json!({"action": "grant", "app": "Maps", "permissions": ["location", "camera"]})),
+            "apps grant Maps location camera"
+        );
+        assert_eq!(
+            d(json!({"action": "clear", "app": "Shop", "permissions": []})),
+            "apps clear Shop"
         );
     }
 
