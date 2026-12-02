@@ -1219,6 +1219,112 @@ async fn text_for_a_field_that_was_just_tapped_is_sent_once_the_field_has_focus(
     assert!(reads >= 3, "text was sent after {reads} reads");
 }
 
+fn type_into_email() -> Value {
+    json!({"action": {"kind": "type", "text": "new", "into": {"text": "Email"}}})
+}
+
+/// F9 of the first-time-user round of 2026-12-01: a tap on the second field of a form left focus on the first, and the
+/// text of the second overwrote the first.
+#[tokio::test(start_paused = true)]
+async fn text_is_not_typed_when_the_tap_left_focus_on_another_field() {
+    let (source, fake) = FakeSource::of(
+        FakeDevice::new(vec![two_fields_tree("old", false)]).with_id("android:emulator-5554"),
+    );
+    let (d, _home) = daemon(source);
+    ok(&d, "default", "snapshot", json!({})).await;
+    let e = err(&d, "default", "act", type_into_email()).await;
+    assert_eq!(e.data["code_name"], "refused", "{e:?}");
+    assert!(
+        e.message.contains("did not take focus") && e.message.contains("so nothing was typed"),
+        "{e:?}"
+    );
+    let calls = fake.calls();
+    assert!(
+        !calls.iter().any(|c| matches!(c, Call::Text(_))),
+        "{calls:?}"
+    );
+}
+
+/// A tap that did not move focus is made once more, and the text goes in when that one does.
+#[tokio::test(start_paused = true)]
+async fn a_tap_that_left_focus_on_another_field_is_made_once_more() {
+    let (source, fake) = FakeSource::of(
+        FakeDevice::new(vec![two_fields_tree("old", false)]).with_id("android:emulator-5554"),
+    );
+    let (d, _home) = daemon(source);
+    ok(&d, "default", "snapshot", json!({})).await;
+    let taps = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counted = taps.clone();
+    fake.on_gesture(move |_| {
+        (counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 1)
+            .then(|| vec![two_fields_tree("old", true)])
+    });
+    fake.on_text(|_| Some(vec![two_fields_tree("new", true)]));
+    let r = ok(&d, "default", "act", type_into_email()).await;
+    assert_eq!(r["verified"], true, "{r}");
+    assert_eq!(taps.load(std::sync::atomic::Ordering::SeqCst), 2);
+}
+
+fn display_tree() -> RawTree {
+    let json = r#"{"windows":[{"id":1,"type":"application","package":"com.android.settings","bounds":[0,0,360,800]}],"nodes":[
+        {"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"},
+        {"p":0,"w":1,"cls":"android.widget.LinearLayout","b":[0,100,360,180],"f":"vVe","a":["tap"]},
+        {"p":1,"w":1,"cls":"android.widget.TextView","text":"Dark theme","b":[20,100,280,140],"f":"vVe"},
+        {"p":1,"w":1,"cls":"android.widget.TextView","text":"Will turn on at sunset","b":[20,140,280,180],"f":"vVe"},
+        {"p":1,"w":1,"cls":"android.widget.Switch","desc":"Dark theme","sd":"Off","b":[300,110,350,170],"f":"vVce","a":["tap"]},
+        {"p":0,"w":1,"cls":"android.widget.LinearLayout","b":[0,180,360,260],"f":"vVe","a":["tap"]},
+        {"p":5,"w":1,"cls":"android.widget.TextView","text":"Screen timeout","b":[20,180,280,220],"f":"vVe"}]}"#;
+    RawTree::from_android_json(json, Scale { density: 1.0 }).unwrap()
+}
+
+/// F15 of the first-time-user round of 2026-12-01: the README's `tap "Dark theme"` on Android's Display screen said
+/// two elements matched, a row and the switch in it, while `check` of the same text read the switch.
+#[tokio::test(start_paused = true)]
+async fn a_tap_on_a_text_that_names_a_row_and_the_switch_in_it_taps_the_switch() {
+    let (source, fake) = FakeSource::with(vec![display_tree()]);
+    let (d, _home) = daemon(source);
+    ok(&d, "default", "snapshot", json!({})).await;
+    ok(&d, "default", "act", tap_text("Dark theme")).await;
+    assert_eq!(
+        starts(&fake),
+        [Point { x: 325.0, y: 140.0 }],
+        "{:?}",
+        fake.calls()
+    );
+}
+
+fn chrome_dialog_tree() -> RawTree {
+    let json = r#"{"windows":[
+        {"id":2,"type":"application","package":"com.android.chrome","layer":1,"bounds":[28,300,332,500]},
+        {"id":1,"type":"application","package":"com.android.chrome","layer":0,"bounds":[0,0,360,800]}],"nodes":[
+        {"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"},
+        {"p":0,"w":1,"cls":"android.widget.TextView","text":"Logout","b":[0,60,360,120],"f":"vVe","a":["tap"]},
+        {"p":-1,"w":2,"cls":"android.widget.FrameLayout","b":[28,300,332,500],"f":"vVe"},
+        {"p":2,"w":2,"cls":"android.widget.TextView","text":"Change your password","b":[40,310,320,360],"f":"vVe"},
+        {"p":2,"w":2,"cls":"android.widget.Button","text":"Change","b":[40,420,160,480],"f":"vVe","a":["tap"]}]}"#;
+    RawTree::from_android_json(json, Scale { density: 1.0 }).unwrap()
+}
+
+/// F16 of the first-time-user round of 2026-12-01: with Chrome's "Change your password" dialog up, `snapshot` printed
+/// its lines with no sign that it was a dialog, and a tap on what was behind it said nothing on the screen matched.
+#[tokio::test(start_paused = true)]
+async fn a_dialog_in_front_is_said_in_the_header_and_in_what_a_tap_behind_it_is_told() {
+    let (source, _fake) = FakeSource::with(vec![chrome_dialog_tree()]);
+    let (d, _home) = daemon(source);
+    let snap = ok(&d, "default", "snapshot", json!({})).await;
+    let text = snap["text"].as_str().unwrap();
+    assert!(text.contains("a dialog is in front"), "{text}");
+    let e = err(&d, "default", "act", tap_text("Zebra")).await;
+    assert_eq!(e.data["code_name"], "not_found", "{e:?}");
+    let hint = e.data["hint"].as_str().unwrap();
+    assert!(
+        hint.starts_with(
+            "A dialog is in front: what is behind it cannot be tapped until it is answered."
+        ),
+        "{hint}"
+    );
+}
+
 const KEY_TWICE: &str = "the keyboard was slow to answer: this key may have arrived twice";
 const TEXT_TWICE: &str = "the keyboard was slow to answer: the text may have arrived twice";
 
@@ -1394,7 +1500,7 @@ async fn a_wait_answers_with_what_changed_since_the_screen_the_agent_saw() {
     );
 }
 
-#[tokio::test(start_paused = true)]
+#[tokio::test]
 async fn a_wait_ends_when_its_client_goes_away_and_the_next_call_does_not_queue_behind_it() {
     let (source, _fake) = FakeSource::with(vec![tree(&["One"])]);
     let (d, home) = daemon(source);
@@ -1405,21 +1511,83 @@ async fn a_wait_ends_when_its_client_goes_away_and_the_next_call_does_not_queue_
     let stream = phonedriver::daemon::socket::connect(&path).await.unwrap();
     let (read, mut write) = tokio::io::split(stream);
     let req = json!({"jsonrpc": "2.0", "id": 1, "method": "wait", "params": {
-        "session": "s", "condition": {"appears": {"text": "Never"}}, "timeout_ms": 60000}});
+        "session": "s", "condition": {"appears": {"text": "Never"}}, "timeout_ms": 30000}});
     write
         .write_all(format!("{req}\n").as_bytes())
         .await
         .unwrap();
-    tokio::time::sleep(Duration::from_secs(1)).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
     drop(write);
     drop(read);
-    tokio::time::sleep(Duration::from_millis(100)).await;
-    let started = tokio::time::Instant::now();
+    let started = std::time::Instant::now();
     let reply = rpc(&path, "s", "snapshot", json!({})).await;
     assert!(reply.get("result").is_some(), "{reply}");
     assert!(
-        started.elapsed() < Duration::from_secs(5),
+        started.elapsed() < Duration::from_secs(10),
         "the next call waited {:?} behind a wait nobody was listening to",
+        started.elapsed()
+    );
+}
+
+#[tokio::test]
+async fn releasing_the_device_during_a_recording_ends_it_with_a_saved_file_and_says_so() {
+    let (source, fake) = FakeSource::with(vec![tree(&["One"])]);
+    fake.with_recorder();
+    let (d, home) = daemon(source);
+    let path = home.path().join("r.mp4");
+    ok(&d, "s", "record", json!({"action": "start", "path": path})).await;
+    let released = ok(&d, "s", "release", json!({})).await;
+    assert_eq!(
+        released["recording_ended"]["path"],
+        json!(path),
+        "{released}"
+    );
+    assert!(released["recording_ended"]["frames"].is_u64(), "{released}");
+    let stopped = ok(&d, "s", "record", json!({"action": "stop"})).await;
+    assert_eq!(stopped["path"], json!(path), "{stopped}");
+    let again = d
+        .call("s", "record", json!({"action": "stop"}))
+        .await
+        .expect_err("nothing is recording now");
+    assert!(again.message.contains("no recording"), "{again:?}");
+}
+
+#[tokio::test]
+async fn a_scroll_to_text_stops_between_drags_when_its_client_goes_away() {
+    let rows: Vec<String> = (0..60).map(|i| format!("Row {i}")).collect();
+    let trees: Vec<RawTree> = (0..60)
+        .map(|i| {
+            list_tree(&[
+                rows[i].as_str(),
+                rows[i + 1 - usize::from(i == 59)].as_str(),
+            ])
+        })
+        .collect();
+    let (source, fake) = FakeSource::with(trees);
+    let (d, home) = daemon(source);
+    let path = local_socket(home.path(), "d.sock");
+    tokio::spawn(d.clone().serve(path.clone()));
+    wait_for_socket(&path).await;
+    rpc(&path, "s", "snapshot", json!({})).await;
+    let stream = phonedriver::daemon::socket::connect(&path).await.unwrap();
+    let (read, mut write) = tokio::io::split(stream);
+    let mut params = scroll(json!({"until": {"text": "Never appears"}, "max": 50}));
+    params["session"] = "s".into();
+    let req = json!({"jsonrpc": "2.0", "id": 1, "method": "act", "params": params});
+    write
+        .write_all(format!("{req}\n").as_bytes())
+        .await
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    drop(write);
+    drop(read);
+    let started = std::time::Instant::now();
+    let reply = rpc(&path, "s", "snapshot", json!({})).await;
+    assert!(reply.get("result").is_some(), "{reply}");
+    let scrolls = fake.calls().len();
+    assert!(
+        scrolls < 15 && started.elapsed() < Duration::from_secs(5),
+        "{scrolls} drags went out in all, the next call waited {:?}",
         started.elapsed()
     );
 }
@@ -2422,6 +2590,37 @@ async fn the_tap_that_puts_the_caret_at_the_end_misses_a_button_inside_the_field
     };
     let at = g.fingers[0][0].at;
     assert!(at.x < 324.0 - 22.0 && at.x > 200.0, "{at:?}");
+}
+
+/// An iOS Simulator cannot set a field's value, so `clear` was refused with a hint about `--mode`; `type "" --into`
+/// emptied the same field.
+#[tokio::test(start_paused = true)]
+async fn clear_on_a_device_that_cannot_set_values_empties_the_field_by_replacing_it() {
+    let (source, fake) = FakeSource::of(
+        FakeDevice::new(vec![
+            field_tree("ab", false),
+            field_tree("ab", false),
+            field_tree("", false),
+        ])
+        .lacking(Capabilities::TEXT_SET),
+    );
+    let (d, _home) = daemon(source);
+    ok(&d, "default", "snapshot", json!({})).await;
+    let r = ok(
+        &d,
+        "default",
+        "act",
+        json!({"action": {"kind": "clear", "target": {"ref": "e1"}}}),
+    )
+    .await;
+    assert!(r["summary"].as_str().unwrap().starts_with("cleared"), "{r}");
+    assert!(
+        fake.calls()
+            .iter()
+            .any(|c| matches!(c, Call::Text(TextInput::Keystrokes(_)))),
+        "{:?}",
+        fake.calls()
+    );
 }
 
 #[tokio::test(start_paused = true)]
@@ -3548,6 +3747,69 @@ fn rows(r: &Value) -> Vec<&str> {
         .as_array()
         .map(|rows| rows.iter().filter_map(Value::as_str).collect())
         .unwrap_or_default()
+}
+
+fn wrapped_list_page(labels: &[&str], more: bool) -> RawTree {
+    let actions = if more { r#"["scroll_down"]"# } else { "[]" };
+    let mut nodes = vec![
+        format!(
+            r#"{{"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVeS","a":{actions}}}"#
+        ),
+        format!(
+            r#"{{"p":0,"w":1,"cls":"androidx.recyclerview.widget.RecyclerView","b":[0,100,360,700],"f":"vVeS","a":{actions}}}"#
+        ),
+    ];
+    for (i, l) in labels.iter().enumerate() {
+        let top = 100 + 50 * i as i32;
+        nodes.push(format!(
+            r#"{{"p":1,"w":1,"cls":"android.widget.TextView","text":"{l}","b":[0,{top},360,{}],"f":"vVe"}}"#,
+            top + 50
+        ));
+    }
+    let json = format!(
+        r#"{{"windows":[{{"id":1,"type":"application","package":"com.example","bounds":[0,0,360,800]}}],"nodes":[{}]}}"#,
+        nodes.join(",")
+    );
+    RawTree::from_android_json(&json, Scale { density: 1.0 }).unwrap()
+}
+
+/// F10 of the first-time-user round of 2026-12-01: on Settings' About screen `scroll up --collect 30` said it
+/// collected 2 rows, the screen's two top groups, because the group around the list scrolls too and is the larger.
+#[tokio::test(start_paused = true)]
+async fn a_scroll_that_collects_reads_the_rows_of_the_list_and_not_of_the_group_around_it() {
+    let (source, _fake) = FakeSource::with(vec![
+        wrapped_list_page(&["Row 0", "Row 1", "Row 2"], true),
+        wrapped_list_page(&["Row 2", "Row 3", "Row 4"], true),
+        wrapped_list_page(&["Row 4", "Row 5"], false),
+    ]);
+    let (d, _home) = daemon(source);
+    let r = ok(&d, "default", "act", scroll(json!({"collect": 60}))).await;
+    assert_eq!(
+        rows(&r),
+        [
+            "cell \"Row 0\"",
+            "cell \"Row 1\"",
+            "cell \"Row 2\"",
+            "cell \"Row 3\"",
+            "cell \"Row 4\"",
+            "cell \"Row 5\""
+        ]
+    );
+}
+
+/// At the top of the list nothing scrolls up, and the rows are still the list's, not the group's around it.
+#[tokio::test(start_paused = true)]
+async fn a_scroll_that_collects_at_the_end_of_a_list_reads_the_list_and_not_the_group_around_it() {
+    let (source, _fake) = FakeSource::with(vec![wrapped_list_page(&["Row 0", "Row 1"], true)]);
+    let (d, _home) = daemon(source);
+    let r = ok(
+        &d,
+        "default",
+        "act",
+        scroll(json!({"collect": 60, "direction": "up"})),
+    )
+    .await;
+    assert_eq!(rows(&r), ["cell \"Row 0\"", "cell \"Row 1\""], "{r}");
 }
 
 /// Issue #52: two scrolls in a batch showed 11 of the 17 rows two single scrolls showed, since a batch answers with
@@ -5918,6 +6180,40 @@ async fn clear_taps_the_field_sets_its_value_to_nothing_and_verifies_it_is_empty
 }
 
 #[tokio::test(start_paused = true)]
+async fn clear_on_a_device_that_cannot_set_values_taps_the_field_and_backspaces_what_it_holds() {
+    let (source, fake) = FakeSource::of(
+        FakeDevice::new(vec![
+            field_tree("hello", false),
+            field_tree("hello", false),
+            field_tree("", false),
+        ])
+        .lacking(Capabilities::TEXT_SET),
+    );
+    let (d, _home) = daemon(source);
+    ok(&d, "default", "snapshot", json!({})).await;
+    let r = ok(
+        &d,
+        "default",
+        "act",
+        json!({"action": {"kind": "clear", "target": {"ref": "e1"}}}),
+    )
+    .await;
+    assert_eq!(r["verified"], true, "{r}");
+    assert!(
+        r["summary"].as_str().unwrap().starts_with("cleared @e1"),
+        "{r}"
+    );
+    let calls = fake.calls();
+    assert!(matches!(calls[0], Call::Gesture(_)), "{calls:?}");
+    assert_eq!(
+        calls[1],
+        Call::Text(phonedriver_core::device::TextInput::Keystrokes(
+            "\u{8}".repeat(5)
+        ))
+    );
+}
+
+#[tokio::test(start_paused = true)]
 async fn clear_reports_not_verified_when_the_field_still_holds_text() {
     let (source, _) = FakeSource::with(vec![field_tree("stuck", false)]);
     let (d, _home) = daemon(source);
@@ -7147,6 +7443,236 @@ async fn press_hide_keyboard_with_no_keyboard_sends_nothing_because_back_would_l
         "{r}"
     );
     assert!(fake.calls().is_empty(), "{:?}", fake.calls());
+}
+
+/// Test iPhone: right after a `type` the runner listed no keyboard for up to a second while the field was focused and
+/// the keyboard was up, and `press hide-keyboard` answered `keyboard already hidden` and left it there.
+#[tokio::test(start_paused = true)]
+async fn press_hide_keyboard_gives_a_focused_field_a_moment_to_show_a_keyboard_the_tree_does_not_list_yet()
+ {
+    let (source, fake) = FakeSource::with(vec![
+        ime_tree(false),
+        ime_tree(false),
+        ime_tree(true),
+        ime_tree(false),
+    ]);
+    let (d, _home) = daemon(source);
+    let r = ok(&d, "default", "act", press_key("hide-keyboard")).await;
+    assert!(
+        r["summary"].as_str().unwrap().contains("hid the keyboard"),
+        "{r}"
+    );
+    assert!(
+        fake.calls()
+            .contains(&Call::Button(phonedriver_core::device::Button::Back))
+    );
+}
+
+fn ime_tree_with_send(shown: bool) -> RawTree {
+    let keyboard = if shown {
+        r#",{"id":2,"type":"input_method","bounds":[0,500,360,800]}"#
+    } else {
+        ""
+    };
+    let json = format!(
+        r#"{{"windows":[{{"id":1,"type":"application","package":"com.example","bounds":[0,0,360,800]}}{keyboard}],"nodes":[
+        {{"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"}},
+        {{"p":0,"w":1,"cls":"android.widget.EditText","text":"","desc":"Field","b":[0,100,360,160],"f":"vVeEF","a":["tap","set_text"]}},
+        {{"p":0,"w":1,"cls":"android.widget.Button","text":"Send","b":[0,600,360,660],"f":"vVe","a":["tap"]}}]}}"#
+    );
+    RawTree::from_android_json(&json, Scale { density: 1.0 }).unwrap()
+}
+
+/// Test iPhone: after a `type` the runner listed no keyboard for up to a second while it was up, so a tap on a button
+/// under it went through to the keyboard and the reply said `tapped`.
+#[tokio::test(start_paused = true)]
+async fn a_tap_waits_for_a_keyboard_the_tree_stopped_listing_while_a_field_is_still_focused() {
+    let (source, fake) = FakeSource::with(vec![
+        ime_tree_with_send(true),
+        ime_tree_with_send(false),
+        ime_tree_with_send(true),
+        ime_tree_with_send(false),
+    ]);
+    let (d, _home) = daemon(source);
+    ok(&d, "default", "snapshot", json!({})).await;
+    ok(&d, "default", "act", tap_text("Send")).await;
+    let calls = fake.calls();
+    let back = calls
+        .iter()
+        .position(|c| *c == Call::Button(phonedriver_core::device::Button::Back));
+    let tap = calls.iter().position(|c| matches!(c, Call::Gesture(_)));
+    assert!(back.is_some() && back < tap, "{calls:?}");
+}
+
+/// Test iPhone: a tap sent 260 ms after the first read that listed the keyboard reached the tab bar while the keyboard
+/// was still lifting it, and the tab did not change (2 of 60 runs); one sent after the keyboard stopped did (58 of 60).
+#[tokio::test(start_paused = true)]
+async fn a_tap_on_an_iphone_waits_for_a_keyboard_that_has_only_just_been_listed_to_stop_moving() {
+    let elapsed = |id: &'static str| async move {
+        let (source, _) = FakeSource::of(
+            FakeDevice::new(vec![ime_tree_with_send(false), ime_tree_with_send(true)]).with_id(id),
+        );
+        let (d, _home) = daemon(source);
+        ok(&d, "default", "snapshot", json!({})).await;
+        let start = tokio::time::Instant::now();
+        ok(&d, "default", "act", tap_text("Field")).await;
+        start.elapsed()
+    };
+    let ios = elapsed("ios:fake").await;
+    let other = elapsed("android:fake").await;
+    assert!(
+        ios >= other + Duration::from_millis(400),
+        "{ios:?} {other:?}"
+    );
+}
+
+fn stateful_tree(selected: &str, switch_on: bool, dialog: bool) -> RawTree {
+    let tab = |label: &str| {
+        let flags = if label == selected { "vVes" } else { "vVe" };
+        format!(
+            r#"{{"p":0,"w":1,"cls":"com.google.android.material.tabs.TabLayout$TabView","text":"{label}","b":[0,700,180,760],"f":"{flags}","a":["tap"]}}"#
+        )
+    };
+    let switch = if switch_on { "vVecC" } else { "vVec" };
+    let dialog = if dialog {
+        r#",{"p":0,"w":1,"cls":"android.app.AlertDialog","text":"Sure?","b":[0,300,360,500],"f":"vVe"}"#
+    } else {
+        ""
+    };
+    let json = format!(
+        r#"{{"windows":[{{"id":1,"type":"application","package":"com.example","bounds":[0,0,360,800]}}],"nodes":[
+        {{"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"}},
+        {{"p":0,"w":1,"cls":"android.widget.Switch","text":"Alarm","b":[0,100,360,160],"f":"{switch}","a":["tap"]}},
+        {},{}{dialog}]}}"#,
+        tab("Home"),
+        tab("Search").replace("[0,700,180,760]", "[180,700,360,760]")
+    );
+    RawTree::from_android_json(&json, Scale { density: 1.0 }).unwrap()
+}
+
+fn summary(r: &Value) -> &str {
+    r["summary"].as_str().unwrap_or_default()
+}
+
+/// Test iPhone: a tap that went to the keyboard's window while it was hiding changed the tree only by the keyboard
+/// leaving, and the reply said `tapped` and `changed`.
+#[tokio::test(start_paused = true)]
+async fn a_tap_on_a_tab_that_does_not_become_selected_is_not_confirmed() {
+    let (source, _) = FakeSource::with(vec![stateful_tree("Home", false, false)]);
+    let (d, _home) = daemon(source);
+    ok(&d, "default", "snapshot", json!({})).await;
+    let r = ok(&d, "default", "act", tap_text("Search")).await;
+    assert_eq!(
+        summary(&r),
+        "not confirmed: \"Search\" is not selected",
+        "{r}"
+    );
+    assert_eq!(r["verified"], false, "{r}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_tap_on_a_tab_that_becomes_selected_says_tapped() {
+    let (source, fake) = FakeSource::with(vec![stateful_tree("Home", false, false)]);
+    fake.on_gesture(|_| Some(vec![stateful_tree("Search", false, false)]));
+    let (d, _home) = daemon(source);
+    ok(&d, "default", "snapshot", json!({})).await;
+    let r = ok(&d, "default", "act", tap_text("Search")).await;
+    assert!(summary(&r).starts_with("tapped"), "{r}");
+    assert!(r["verified"].is_null(), "{r}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_tab_that_shows_after_a_moment_is_confirmed() {
+    let (source, fake) = FakeSource::with(vec![stateful_tree("Home", false, false)]);
+    let (d, _home) = daemon(source);
+    ok(&d, "default", "snapshot", json!({})).await;
+    let later = tokio::spawn({
+        let fake = fake.clone();
+        async move {
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            fake.set_tree(stateful_tree("Search", false, false));
+        }
+    });
+    let r = ok(&d, "default", "act", tap_text("Search")).await;
+    later.await.unwrap();
+    assert!(summary(&r).starts_with("tapped"), "{r}");
+}
+
+/// The Testbed's tab bar is nine buttons, one of which carries the selected trait; the system's bars list tabs.
+#[tokio::test(start_paused = true)]
+async fn a_tap_on_a_button_of_a_group_with_one_selected_that_does_not_select_is_not_confirmed() {
+    let group = |selected: &str| {
+        let button = |l: &str, x: i32| {
+            let flags = if l == selected { "vVes" } else { "vVe" };
+            format!(
+                r#"{{"p":0,"w":1,"cls":"android.widget.Button","text":"{l}","b":[{x},700,{},760],"f":"{flags}","a":["tap"]}}"#,
+                x + 100
+            )
+        };
+        let json = format!(
+            r#"{{"windows":[{{"id":1,"type":"application","package":"com.example","bounds":[0,0,360,800]}}],"nodes":[
+            {{"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"}},{},{},
+            {{"p":0,"w":1,"cls":"android.widget.Button","text":"Save","b":[0,100,360,160],"f":"vVe","a":["tap"]}}]}}"#,
+            button("Taps", 0),
+            button("Text", 100)
+        );
+        RawTree::from_android_json(&json, Scale { density: 1.0 }).unwrap()
+    };
+    let (source, _) = FakeSource::with(vec![group("Taps")]);
+    let (d, _home) = daemon(source);
+    ok(&d, "default", "snapshot", json!({})).await;
+    let r = ok(&d, "default", "act", tap_text("Text")).await;
+    assert_eq!(
+        summary(&r),
+        "not confirmed: \"Text\" is not selected",
+        "{r}"
+    );
+    let r = ok(&d, "default", "act", tap_text("Save")).await;
+    assert!(summary(&r).starts_with("tapped"), "{r}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_tab_bar_that_reports_no_selection_is_not_judged() {
+    let (source, _) = FakeSource::with(vec![stateful_tree("none", false, false)]);
+    let (d, _home) = daemon(source);
+    ok(&d, "default", "snapshot", json!({})).await;
+    let r = ok(&d, "default", "act", tap_text("Search")).await;
+    assert!(summary(&r).starts_with("tapped"), "{r}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_switch_that_keeps_its_state_after_a_tap_is_not_confirmed() {
+    for (on, words) in [(false, "is still off"), (true, "is still on")] {
+        let (source, _) = FakeSource::with(vec![stateful_tree("Home", on, false)]);
+        let (d, _home) = daemon(source);
+        ok(&d, "default", "snapshot", json!({})).await;
+        let r = ok(&d, "default", "act", tap_text("Alarm")).await;
+        assert_eq!(
+            summary(&r),
+            format!("not confirmed: \"Alarm\" {words}"),
+            "{r}"
+        );
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_switch_that_flips_says_tapped() {
+    let (source, fake) = FakeSource::with(vec![stateful_tree("Home", false, false)]);
+    fake.on_gesture(|_| Some(vec![stateful_tree("Home", true, false)]));
+    let (d, _home) = daemon(source);
+    ok(&d, "default", "snapshot", json!({})).await;
+    let r = ok(&d, "default", "act", tap_text("Alarm")).await;
+    assert!(summary(&r).starts_with("tapped"), "{r}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_tap_that_brought_up_a_dialog_is_not_judged_by_the_state_behind_it() {
+    let (source, fake) = FakeSource::with(vec![stateful_tree("Home", false, false)]);
+    fake.on_gesture(|_| Some(vec![stateful_tree("Home", false, true)]));
+    let (d, _home) = daemon(source);
+    ok(&d, "default", "snapshot", json!({})).await;
+    let r = ok(&d, "default", "act", tap_text("Alarm")).await;
+    assert!(summary(&r).starts_with("tapped"), "{r}");
 }
 
 #[tokio::test(start_paused = true)]
@@ -9527,12 +10053,94 @@ async fn a_tap_on_a_row_the_home_area_covers_whole_is_refused_with_the_reason() 
     let (d, _home) = daemon(source);
     ok(&d, "default", "snapshot", json!({})).await;
     let e = err(&d, "default", "act", tap_text("Lotus")).await;
-    assert_eq!(e.data["code_name"], "unsupported", "{e:?}");
+    assert_eq!(e.data["code_name"], "off_screen", "{e:?}");
     assert!(
-        e.message.contains("gesture area covers all of it") && e.message.contains("`tap x,y`"),
+        e.message.contains("under the system gesture area") && !e.message.contains("not supported"),
         "{e:?}"
     );
+    let hint = e.data["hint"].as_str().unwrap();
+    assert!(
+        hint.contains("`phonedriver scroll down`") && !hint.contains("doctor"),
+        "{hint}"
+    );
     assert!(starts(&fake).is_empty(), "{:?}", fake.calls());
+}
+
+fn row_pages(rows: &[(&str, i32)]) -> RawTree {
+    let mut nodes = vec![
+        r#"{"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"}"#
+            .to_string(),
+        r#"{"p":0,"w":1,"cls":"androidx.recyclerview.widget.RecyclerView","b":[0,0,360,800],"f":"vVeS","a":["scroll_down","scroll_up"],"coll":{"rows":1000,"cols":1}}"#
+            .to_string(),
+    ];
+    for (label, top) in rows {
+        nodes.push(format!(
+            r#"{{"p":1,"w":1,"cls":"android.widget.TextView","text":"{label}","b":[0,{top},360,{}],"f":"vVe","a":["tap"]}}"#,
+            top + 24
+        ));
+    }
+    let json = format!(
+        r#"{{"windows":[{{"id":1,"type":"application","package":"com.example","bounds":[0,0,360,800]}}],"nodes":[{}]}}"#,
+        nodes.join(",")
+    );
+    RawTree::from_android_json(&json, Scale { density: 1.0 }).unwrap()
+}
+
+/// F6 of the first-time-user round of 2026-12-01: `scroll --until "Delete"` said `already on screen, no scroll` for a
+/// row the Home area covers whole, after which the tap was refused for that reason.
+#[tokio::test(start_paused = true)]
+async fn a_scroll_until_does_not_stop_on_a_row_the_home_area_covers_whole() {
+    let home_area = Rect {
+        x: 0.0,
+        y: 768.0,
+        w: 360.0,
+        h: 32.0,
+    };
+    let pages = vec![
+        row_pages(&[("Name", 100), ("Delete", 772)]),
+        row_pages(&[("Name", 0), ("Delete", 500)]),
+    ];
+    let (source, fake) = FakeSource::with(vec![pages[0].clone()]);
+    fake.set_gesture_zones(&[home_area]);
+    turns_pages_unless_in(&fake, pages, &[home_area]);
+    let (d, _home) = daemon(source);
+    ok(&d, "default", "snapshot", json!({})).await;
+    let r = ok(
+        &d,
+        "default",
+        "act",
+        scroll(json!({"until": {"text": "Delete"}})),
+    )
+    .await;
+    let summary = r["summary"].as_str().unwrap();
+    assert!(summary.starts_with("scrolled down 1 time to"), "{summary}");
+    ok(&d, "default", "act", tap_text("Delete")).await;
+}
+
+/// A list that ends with the row still under the Home area says so, and does not report the row as found.
+#[tokio::test(start_paused = true)]
+async fn a_scroll_until_that_ends_with_the_row_under_the_home_area_says_so() {
+    let home_area = Rect {
+        x: 0.0,
+        y: 768.0,
+        w: 360.0,
+        h: 32.0,
+    };
+    let page = row_pages(&[("Name", 100), ("Delete", 772)]);
+    let (source, fake) = FakeSource::with(vec![page.clone()]);
+    fake.set_gesture_zones(&[home_area]);
+    turns_pages_unless_in(&fake, vec![page], &[home_area]);
+    let (d, _home) = daemon(source);
+    ok(&d, "default", "snapshot", json!({})).await;
+    let e = err(
+        &d,
+        "default",
+        "act",
+        scroll(json!({"until": {"text": "Delete"}})),
+    )
+    .await;
+    assert_eq!(e.data["code_name"], "off_screen", "{e:?}");
+    assert!(e.message.contains("under the system gesture area"), "{e:?}");
 }
 
 /// Three-button navigation reports no areas, and each drag is the one phonedriver made before D264.

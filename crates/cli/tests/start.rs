@@ -184,6 +184,18 @@ async fn start_in(
     device: Option<&str>,
     home: &std::path::Path,
 ) -> Run {
+    start_as(source, machine, interactive, answers, device, home, false).await
+}
+
+async fn start_as(
+    source: Arc<dyn DeviceSource>,
+    machine: &Scripted,
+    interactive: bool,
+    answers: &str,
+    device: Option<&str>,
+    home: &std::path::Path,
+    yes: bool,
+) -> Run {
     let served = served_with(source).await;
     let mut client = Client::connect_to(&served.path, "start").await.unwrap();
     let mut out = Vec::new();
@@ -192,7 +204,7 @@ async fn start_in(
         out: &mut out,
         input: &mut input,
         interactive,
-        yes: false,
+        yes,
     };
     let at = Instant::now();
     let code = sequence(&mut client, machine, &mut term, home, device).await;
@@ -516,6 +528,37 @@ async fn a_refused_wi_fi_offer_is_kept_and_no_terminal_only_names_the_command() 
     let again = start_in(cable(), &machine, true, "y\n", None, home.path()).await;
     assert!(!again.text.contains("Wi-Fi"), "{}", again.text);
     assert!(machine.wifi.lock().unwrap().is_empty());
+}
+
+/// Test iPhone, 2026-12-02: `start --yes` answered yes to "Keep it on Wi-Fi" and turned the phone's Wi-Fi access on.
+#[tokio::test]
+async fn yes_never_turns_an_iphones_wi_fi_on_and_names_the_command_that_does() {
+    let machine = Scripted {
+        agents: vec![("Codex", "already")],
+        ..Scripted::default()
+    };
+    for interactive in [false, true] {
+        let home = tempfile::tempdir().unwrap();
+        let run = start_as(
+            cable(),
+            &machine,
+            interactive,
+            "y\n",
+            None,
+            home.path(),
+            true,
+        )
+        .await;
+        assert_eq!(run.code, 0, "{}", run.text);
+        assert!(
+            run.text
+                .contains("`phonedriver ios wifi on` keeps it on Wi-Fi once the person"),
+            "{}",
+            run.text
+        );
+        assert!(!run.text.contains("yes (--yes)"), "{}", run.text);
+        assert!(machine.wifi.lock().unwrap().is_empty());
+    }
 }
 
 struct Unreadable;

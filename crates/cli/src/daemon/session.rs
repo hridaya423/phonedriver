@@ -1,7 +1,7 @@
 //! What one named session remembers about one device: its refs and the last screen it was shown.
 
 use phonedriver_core::diff::{Change, DiffOrFull, diff_below};
-use phonedriver_core::element::{Actions, Element, Ref, Role};
+use phonedriver_core::element::{Actions, Element, ElementState, Ref, Role};
 use phonedriver_core::error::{Category, Direction, Error};
 use phonedriver_core::geometry::{Point, Rect};
 use phonedriver_core::refs::RefTable;
@@ -328,6 +328,26 @@ impl Session {
         }
     }
 
+    /// The element a `tap` names. A text that names a row and the one switch or checkbox inside it names the switch:
+    /// the README's own `tap "Dark theme"` on Android's Display screen was refused as ambiguous, and `check` of the
+    /// same text reads the switch.
+    pub fn resolve_tap(&self, target: &Target, now: &Rendered) -> Result<Resolved, Error> {
+        let plain = self.resolve(target, now);
+        let (Err(Error::Ambiguous { .. }), Target::Text { text, role }) = (&plain, target) else {
+            return plain;
+        };
+        let TextMatch::Many(refs) = find_text(now, text, *role, Some(EXTRA_WORDS)) else {
+            return plain;
+        };
+        let found: Vec<usize> = refs.iter().filter_map(|r| now.index_of(*r)).collect();
+        match super::check::nested(now, &found) {
+            Some(i) if now.elements[i].state.contains(ElementState::CHECKABLE) => {
+                Ok(element_at(now, i))
+            }
+            _ => plain,
+        }
+    }
+
     /// Finds where a target is on `now`. A ref the screen no longer has fails with the closest current element.
     pub fn resolve(&self, target: &Target, now: &Rendered) -> Result<Resolved, Error> {
         match target {
@@ -617,6 +637,46 @@ fn parts(e: &Element) -> impl Iterator<Item = &str> {
         )
 }
 
+/// With an alert in front nothing under it takes a tap, so what the alert offers is what a missed target can be
+/// replaced by.
+fn alert_buttons(now: &Rendered) -> Option<Vec<String>> {
+    let Some(alert) = now.elements.iter().rposition(|e| e.role == Role::Alert) else {
+        return sheet_buttons(now);
+    };
+    let inside = |mut i: usize| loop {
+        if i == alert {
+            return true;
+        }
+        match now.parents[i] {
+            Some(p) => i = p,
+            None => return false,
+        }
+    };
+    let buttons: Vec<String> = (0..now.elements.len())
+        .filter(|&i| i != alert && inside(i) && now.elements[i].actions.contains(Actions::TAP))
+        .take(5)
+        .map(|i| now.line(&now.elements[i]))
+        .collect();
+    (!buttons.is_empty()).then_some(buttons)
+}
+
+/// An iOS sheet puts a view named `dismiss popup` over the app, and the page under it is not listed: what can be
+/// tapped is the sheet's.
+fn sheet_buttons(now: &Rendered) -> Option<Vec<String>> {
+    now.elements
+        .iter()
+        .any(|e| e.label.as_deref() == Some("dismiss popup"))
+        .then_some(())?;
+    let buttons: Vec<String> = now
+        .elements
+        .iter()
+        .filter(|e| e.actions.contains(Actions::TAP) && e.label.as_deref() != Some("dismiss popup"))
+        .take(5)
+        .map(|e| now.line(e))
+        .collect();
+    (!buttons.is_empty()).then_some(buttons)
+}
+
 fn not_found(now: &Rendered, text: &str) -> Error {
     let q = normalize(text);
     let mut close: Vec<(f32, &Element)> = now
@@ -626,7 +686,8 @@ fn not_found(now: &Rendered, text: &str) -> Error {
             parts(e)
                 .map(|p| {
                     let p = normalize(p);
-                    let contained = holds_as_words(&p, &q, None) || holds_as_words(&q, &p, None);
+                    let contained = holds_as_words(&p, &q, Some(SUGGEST_EXTRA_WORDS))
+                        || holds_as_words(&q, &p, Some(SUGGEST_EXTRA_WORDS));
                     let d = normalized_distance(text, &p);
                     if contained { d.min(SUGGEST_WITHIN) } else { d }
                 })
@@ -636,11 +697,14 @@ fn not_found(now: &Rendered, text: &str) -> Error {
         })
         .collect();
     close.sort_by(|a, b| a.0.total_cmp(&b.0));
-    let similar = close
-        .into_iter()
-        .take(5)
-        .map(|(_, e)| now.line(e))
-        .collect();
+    let similar = match alert_buttons(now) {
+        Some(buttons) => buttons,
+        None => close
+            .into_iter()
+            .take(5)
+            .map(|(_, e)| now.line(e))
+            .collect(),
+    };
     let scrolls = ways(now).iter().map(Way::words).collect();
     Error::NotFound {
         query: text.to_string(),
@@ -649,6 +713,7 @@ fn not_found(now: &Rendered, text: &str) -> Error {
         looked: Box::default(),
         stayed: false,
         above: further(now, Actions::SCROLL_UP, |_| true).is_some(),
+        dialog: now.dialog_over(),
         screen: None,
     }
 }
@@ -836,6 +901,9 @@ fn joins_a_word(c: char) -> bool {
 }
 
 /// `label` has `query` at word boundaries and, with `extra_words`, at most that many other words. Both are normalized.
+/// A label that holds the query among this many other words is offered for it; a paragraph that mentions the word is not.
+const SUGGEST_EXTRA_WORDS: usize = 8;
+
 fn holds_as_words(label: &str, query: &str, extra_words: Option<usize>) -> bool {
     let (Some(first), Some(last)) = (query.chars().next(), query.chars().next_back()) else {
         return false;
@@ -1118,6 +1186,62 @@ mod tests {
             similar.iter().any(|l| l.contains("Settings")),
             "{similar:?}"
         );
+    }
+
+    #[test]
+    fn a_target_missed_with_an_alert_in_front_is_answered_with_the_alerts_buttons() {
+        let json = r#"{"windows":[{"id":1,"type":"application","package":"com.apple.Maps","bounds":[0,0,400,800]}],"nodes":[
+            {"p":-1,"w":1,"cls":"XCUIElementTypeOther","b":[0,0,400,800],"f":"vVe"},
+            {"p":0,"w":1,"cls":"XCUIElementTypeSearchField","text":"Apple Maps","b":[0,700,400,760],"f":"vVe","a":["tap"]},
+            {"p":0,"w":1,"cls":"XCUIElementTypeAlert","text":"Allow Maps to use your location?","b":[50,300,350,500],"f":"vVe"},
+            {"p":2,"w":1,"cls":"XCUIElementTypeStaticText","text":"Your location is used to improve search results.","b":[60,310,340,350],"f":"vVe"},
+            {"p":2,"w":1,"cls":"XCUIElementTypeButton","text":"Allow Once","b":[60,360,340,400],"f":"vVe","a":["tap"]},
+            {"p":2,"w":1,"cls":"XCUIElementTypeButton","text":"Don\u2019t Allow","b":[60,410,340,450],"f":"vVe","a":["tap"]}]}"#;
+        let tree = RawTree::from_ios_json(json).unwrap();
+        let nodes = prune(&tree);
+        let refs = RefTable::default().assign(&tree, &nodes);
+        let now = Rendered::build(nodes, &refs, Header::default());
+        let Err(Error::NotFound { similar, .. }) =
+            Session::default().resolve(&text("Search"), &now)
+        else {
+            panic!("found")
+        };
+        assert_eq!(similar.len(), 2, "{similar:?}");
+        assert!(similar[0].contains("Allow Once"), "{similar:?}");
+        assert!(similar[1].contains("Allow"), "{similar:?}");
+    }
+
+    #[test]
+    fn a_target_missed_with_a_sheet_in_front_is_answered_with_the_sheets_buttons() {
+        let json = r#"{"windows":[{"id":1,"type":"application","package":"com.example","bounds":[0,0,400,800]}],"nodes":[
+            {"p":-1,"w":1,"cls":"XCUIElementTypeOther","b":[0,0,400,800],"f":"vVe"},
+            {"p":0,"w":1,"cls":"XCUIElementTypeOther","text":"dismiss popup","b":[0,0,400,800],"f":"vVe"},
+            {"p":0,"w":1,"cls":"XCUIElementTypeStaticText","text":"Try the new layout?","b":[60,310,340,350],"f":"vVe"},
+            {"p":0,"w":1,"cls":"XCUIElementTypeButton","text":"Not now","b":[60,360,340,400],"f":"vVe","a":["tap"]},
+            {"p":0,"w":1,"cls":"XCUIElementTypeButton","text":"Try it","b":[60,410,340,450],"f":"vVe","a":["tap"]}]}"#;
+        let tree = RawTree::from_ios_json(json).unwrap();
+        let nodes = prune(&tree);
+        let refs = RefTable::default().assign(&tree, &nodes);
+        let now = Rendered::build(nodes, &refs, Header::default());
+        let Err(Error::NotFound { similar, .. }) =
+            Session::default().resolve(&text("Search"), &now)
+        else {
+            panic!("found")
+        };
+        assert!(
+            similar.len() == 2 && similar[0].contains("Not now"),
+            "{similar:?}"
+        );
+    }
+
+    #[test]
+    fn a_paragraph_that_merely_holds_the_word_is_not_offered_for_it() {
+        let paragraph = "Your location is used to show your position on the map, get directions, estimate travel times, improve search results and display relevant ads where available in Maps.";
+        let err = picked(&[paragraph, "Allow Once"], "Search").unwrap_err();
+        let Error::NotFound { similar, .. } = err else {
+            panic!("{err:?}")
+        };
+        assert!(similar.is_empty(), "{similar:?}");
     }
 
     #[test]

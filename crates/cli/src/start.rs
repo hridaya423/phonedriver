@@ -139,7 +139,7 @@ fn keep_wifi_answer(home: &Path, id: &str, yes: bool) {
 }
 
 /// What keeps a phone on the cable on Wi-Fi, when it is a phone on a cable that can be: the command, whether it
-/// is safe for `--yes`, and what the question says it does.
+/// is safe for `--yes` (none is: a phone's connection is the person's to change), and what the question says it does.
 fn wifi_offer(home: &Path, d: &DeviceEntry) -> Option<(&'static str, bool, &'static str)> {
     match d.id.split_once(':')? {
         ("ios", udid)
@@ -149,7 +149,7 @@ fn wifi_offer(home: &Path, d: &DeviceEntry) -> Option<(&'static str, bool, &'sta
         {
             Some((
                 "phonedriver ios wifi on",
-                true,
+                false,
                 "It then answers only computers it trusts, on the networks it joins; `phonedriver ios wifi off` undoes it.",
             ))
         }
@@ -480,13 +480,18 @@ pub async fn sequence(
     }
     out.mark("✓", &fact, None);
     if let Some((command, safe, what)) = offer {
-        match out.ask(
-            &format!(
-                "Keep {} on Wi-Fi, so the cable can come off? {what}",
-                d.model
-            ),
-            safe,
-        ) {
+        let answer = if out.term.yes {
+            Answer::NoTerminal
+        } else {
+            out.ask(
+                &format!(
+                    "Keep {} on Wi-Fi, so the cable can come off? {what}",
+                    d.model
+                ),
+                safe,
+            )
+        };
+        match answer {
             Answer::Yes => {
                 keep_wifi_answer(home, &d.id, true);
                 if !machine.wifi(&d.id).await {
@@ -627,8 +632,8 @@ fn agents(machine: &dyn Machine, out: &mut Out<'_, '_>) -> bool {
     quiet
 }
 
-/// `phonedriver start`.
-pub fn run(home: &Path, device: Option<&str>, yes: bool) -> ExitCode {
+/// `phonedriver start`: `start` holds its device as the caller's own session, so the next command is not refused for the lease's 30 s.
+pub fn run(home: &Path, device: Option<&str>, yes: bool, session: &str) -> ExitCode {
     use std::io::IsTerminal;
     let Ok(rt) = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -650,7 +655,7 @@ pub fn run(home: &Path, device: Option<&str>, yes: bool) -> ExitCode {
         home: home.to_path_buf(),
     };
     let code = rt.block_on(async {
-        match Client::connect("start".into()).await {
+        match Client::connect(session.to_string()).await {
             Ok(mut client) => sequence(&mut client, &machine, &mut term, home, device).await,
             Err(e) => {
                 eprintln!("error: {}", e.message());

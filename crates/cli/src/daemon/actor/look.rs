@@ -398,6 +398,7 @@ impl Actor {
                 similar,
                 mut scrolls,
                 above,
+                dialog,
                 screen,
                 ..
             }) => {
@@ -409,6 +410,7 @@ impl Actor {
                     looked: looked.into(),
                     stayed,
                     above,
+                    dialog,
                     screen,
                 })
             }

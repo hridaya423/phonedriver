@@ -39,7 +39,7 @@ mod why;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -138,7 +138,7 @@ pub trait DeviceSource: Send + Sync {
         let _ = (names, stop);
         Err(Error::Refused {
             detail: format!(
-                "{id} cannot be forked: a fork is a copy of an iOS Simulator (an Android emulator's are not offered)"
+                "{id} cannot be forked: a fork is a copy of an iOS Simulator (an Android emulator's are not offered); `phonedriver boot` starts a Simulator, and `phonedriver fork` copies that one"
             ),
         })
     }
@@ -1159,6 +1159,7 @@ impl Daemon {
                 display,
                 call,
                 tell: progress::sink(),
+                hangup: progress::hangup(),
                 reply,
                 queued: tokio::time::Instant::now(),
             })
@@ -1411,9 +1412,13 @@ impl Daemon {
                     } else {
                         Vec::new()
                     };
-                    let call = progress::told(
-                        (wants_progress || watched).then_some(sink),
-                        self.call(&session, &req.method, req.params),
+                    let hangup = Arc::new(AtomicBool::new(false));
+                    let call = progress::hung_up_by(
+                        Some(hangup.clone()),
+                        progress::told(
+                            (wants_progress || watched).then_some(sink),
+                            self.call(&session, &req.method, req.params),
+                        ),
                     );
                     tokio::pin!(call);
                     let result = loop {
@@ -1423,6 +1428,7 @@ impl Daemon {
                                 Ok(Some(line)) => queued = Some(line),
                                 _ => {
                                     hung_up = true;
+                                    hangup.store(true, Ordering::SeqCst);
                                     if req.method != "wait" {
                                         break call.await;
                                     }
@@ -1534,19 +1540,22 @@ impl Daemon {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .remove(session);
-        let changed: Vec<Value> = self
-            .send_to_all(session, || Call::Release)
-            .await
+        let replies = self.send_to_all(session, || Call::Release).await;
+        let changed: Vec<Value> = replies
             .iter()
             .filter_map(|r| r["settings_changed"].as_array())
             .flatten()
             .cloned()
             .collect();
-        if changed.is_empty() {
+        let mut reply = if changed.is_empty() {
             json!({})
         } else {
             json!({"settings_changed": changed})
+        };
+        if let Some(ended) = replies.iter().find_map(|r| r.get("recording_ended")) {
+            reply["recording_ended"] = ended.clone();
         }
+        reply
     }
 
     async fn send_to_all(&self, session: &str, call: impl Fn() -> Call) -> Vec<Value> {

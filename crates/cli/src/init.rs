@@ -52,7 +52,7 @@ impl Server {
         let by_name = on_path(NAME).and_then(|p| p.canonicalize().ok());
         let command = match (&exe, by_name) {
             (Ok(exe), Some(named)) if *exe == named => NAME.to_string(),
-            (Ok(exe), _) => exe.display().to_string(),
+            (Ok(exe), _) => phonedriver_core::render::plain_path(exe),
             (Err(_), _) => NAME.to_string(),
         };
         Server {
@@ -229,12 +229,14 @@ fn vs_code_user(home: &Path) -> PathBuf {
         home.join("Library/Application Support/Code/User")
     } else if cfg!(windows) {
         std::env::var_os("APPDATA")
-            .map_or_else(|| home.join("AppData/Roaming"), PathBuf::from)
-            .join("Code/User")
+            .map_or_else(|| home.join("AppData").join("Roaming"), PathBuf::from)
+            .join("Code")
+            .join("User")
     } else {
         std::env::var_os("XDG_CONFIG_HOME")
             .map_or_else(|| home.join(".config"), PathBuf::from)
-            .join("Code/User")
+            .join("Code")
+            .join("User")
     }
 }
 
@@ -277,8 +279,15 @@ fn with_skill(skills: &Path, dry_run: bool) -> Result<String, String> {
 
 /// Adds the server to each agent found and prints one line for each; with `skill`, the line also says what became
 /// of the skill in that agent's folder. Unless `register_only`, the doctor checks follow. False when an agent that
-/// was found could not be given the server, or the skill it was to get.
-pub fn run(home: &Path, dry_run: bool, register_only: bool, skill: bool) -> ExitCode {
+/// was found could not be given the server, or the skill it was to get. The checks probe only `device` when one is
+/// given, as `doctor --device` does.
+pub fn run(
+    home: &Path,
+    device: Option<&str>,
+    dry_run: bool,
+    register_only: bool,
+    skill: bool,
+) -> ExitCode {
     let server = Server::here();
     let user = std::env::home_dir().unwrap_or_default();
     let agents = agents(&server, dry_run);
@@ -316,7 +325,7 @@ pub fn run(home: &Path, dry_run: bool, register_only: bool, skill: bool) -> Exit
             .any(|(_, o, _)| matches!(o, Outcome::Failed(_)));
     if !register_only && !dry_run {
         println!();
-        crate::doctor::run(home, None, false, false);
+        crate::doctor::run(home, device, false, false);
     }
     if failed {
         ExitCode::from(1)
@@ -363,6 +372,26 @@ pub fn agents(server: &Server, dry_run: bool) -> [(&'static str, Outcome, &'stat
 
 #[cfg(test)]
 mod tests {
+    #[cfg(windows)]
+    #[test]
+    fn the_command_written_to_a_config_is_a_path_a_person_would_write() {
+        let command = Server::here().command;
+        assert!(!command.starts_with(r"\\?\"), "{command}");
+        assert!(
+            std::path::Path::new(&command).exists() || !command.contains('\\'),
+            "{command}"
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn vs_codes_folder_is_named_with_one_kind_of_separator() {
+        let shown = vs_code_user(std::path::Path::new(r"C:\Users\someone"))
+            .display()
+            .to_string();
+        assert!(!shown.contains('/'), "{shown}");
+    }
+
     use super::*;
 
     fn npx() -> Server {

@@ -209,11 +209,12 @@ impl Requests {
         }
     }
 
-    /// A request began now. A second start with the same id is a redirect: the request keeps its start and its
-    /// place, and takes the new URL.
+    /// A request began now. A second start with the same id is a redirect, or a better reading of the same request:
+    /// the request keeps its start and its place, and takes the new method and URL.
     pub fn began(&self, id: &str, method: &str, url: &str, page: &str) {
         self.change(|kept| {
             if let Some(r) = kept.iter_mut().find(|r| r.id == id) {
+                r.method = method.to_string();
                 r.url = url.to_string();
                 return true;
             }

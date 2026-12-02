@@ -211,7 +211,7 @@ async fn run_on(
         let token = token
             .map(str::trim)
             .filter(|t| !t.is_empty())
-            .ok_or("the emulator console asks for a token: `.emulator_console_auth_token`, from the home folder of whoever started the emulator, has to be in the home folder here")?;
+            .ok_or_else(|| format!("{NEEDS_TOKEN}: `.emulator_console_auth_token`, from the home folder of whoever started the emulator, has to be in the home folder here"))?;
         answer(Some(&format!("auth {token}"))).await?;
     }
     let mut said = String::new();
@@ -223,6 +223,9 @@ async fn run_on(
     }
     Ok(said)
 }
+
+/// How the refusal for a console that asks for a token starts.
+pub const NEEDS_TOKEN: &str = "the emulator console asks for a token";
 
 #[cfg(test)]
 mod tests {
