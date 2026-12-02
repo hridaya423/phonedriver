@@ -178,10 +178,6 @@ impl Actor {
         let device = if probe { self.device().ok() } else { None };
         let mut reads: Vec<Read> = Vec::new();
         let mut inflight: Option<Inflight> = None;
-        let overlap = ready.is_none() && device.as_ref().is_some_and(|d| d.reads_overlap());
-        // Through the adb tunnel one read outlasts the quiet left to the settle, so the read that confirms the first
-        // is asked for while the first is still out (decision D684).
-        let mut second: Option<Inflight> = None;
         let mut probed_at = Duration::ZERO;
         let stream = self.device().ok();
         let mut confirmed: Option<Option<Duration>> = None;
@@ -310,36 +306,14 @@ impl Actor {
                         }),
                     );
                 }
-                for (at, heard, read) in [inflight.take(), second.take()].into_iter().flatten() {
-                    if let Some(last) = last
-                        && at >= last + READ_LAG
-                        && let Ok(tree) = read.await
-                    {
-                        reads.push(Read { at, heard, tree });
-                    }
+                if let (Some((at, heard, read)), Some(last)) = (inflight.take(), last)
+                    && at >= last + READ_LAG
+                    && let Ok(tree) = read.await
+                {
+                    reads.push(Read { at, heard, tree });
                 }
-                reads.sort_by_key(|r| r.at);
                 let probed = last.filter(|_| settled).and_then(|l| probe_of(reads, l));
                 return (st, probed);
-            }
-            if inflight.is_none() {
-                inflight = second.take();
-            }
-            if overlap
-                && !holding
-                && second.is_none()
-                && let (Some(device), Some((first, ..)), Some(last)) =
-                    (&device, &inflight, det.last_significant())
-                && *first >= last + READ_LAG
-                && self.now() >= *first + TREE_STEP
-                && reads.iter().all(|r| r.at < last + READ_LAG)
-            {
-                let device = device.clone();
-                second = Some((
-                    self.now(),
-                    self.windows_heard,
-                    Box::pin(async move { device.tree().await }),
-                ));
             }
             if let (Some(device), None) = (&device, &inflight) {
                 let now = self.now();
@@ -384,7 +358,7 @@ impl Actor {
                         unseen.push(at);
                     }
                 }
-                (at, heard, read) = either(&mut inflight, &mut second) => {
+                (at, heard, read) = finished(&mut inflight) => {
                     if let Ok(tree) = read {
                         if det.last_significant().is_none() {
                             probed_at = self.now();

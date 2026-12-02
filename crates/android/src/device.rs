@@ -538,10 +538,6 @@ impl Device for AndroidDevice {
         self.hidden_display
     }
 
-    fn reads_overlap(&self) -> bool {
-        true
-    }
-
     fn profile(&self) -> Option<Profile> {
         self.profile
             .lock()

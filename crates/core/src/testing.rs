@@ -1126,10 +1126,6 @@ impl Device for FakeDevice {
         self.notice
     }
 
-    fn reads_overlap(&self) -> bool {
-        !self.info.capabilities.contains(Capabilities::LIVE_TREE)
-    }
-
     fn call_begins(&self, only_looks: bool) {
         self.looking
             .store(only_looks, std::sync::atomic::Ordering::SeqCst);

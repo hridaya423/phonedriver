@@ -484,10 +484,6 @@ pub trait Device: Send + Sync {
         Ok(None)
     }
     async fn tree(&self) -> Result<RawTree>;
-    /// Whether a tree read may be asked for while another is still out, and answers as of when it is read.
-    fn reads_overlap(&self) -> bool {
-        false
-    }
     /// Told as each call starts whether it only looks. Only such a call's tree reads may rest on an earlier walk;
     /// every read of a call that can act is walked (decision D640). A device never told walks every time.
     fn call_begins(&self, _only_looks: bool) {}
