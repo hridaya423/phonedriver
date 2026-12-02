@@ -23,7 +23,10 @@ ACTION = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))
 
 REPLAY = """#!%s
 import sys
+if sys.argv[1] == "screenshot":
+    open(sys.argv[2], "w").write("a picture")
 if sys.argv[1] == "replay":
+    print(" ".join(sys.argv[2:]))
     if "stops" in sys.argv[2]:
         print('error: step 2 of 3 failed: no element matches "Pay"')
         sys.exit(1)
@@ -313,30 +316,82 @@ class PrVisuals(unittest.TestCase):
         self.assertLess(body.index("build stopped"), body.index("#### Step 2"))
         self.assertIn("build stopped", self.summary())
 
-    def test_a_stop_is_listed_for_the_comment_and_only_warned_of_where_a_comment_is_kept(self):
+    def replay(self, runs, into="replayed", **env):
+        """The replay step's own script, and the folder it keeps its outputs in."""
         bin = os.path.join(self.dir.name, "replay-bin")
-        os.makedirs(bin)
+        os.makedirs(bin, exist_ok=True)
         with open(os.path.join(bin, "phonedriver"), "w") as f:
             f.write(REPLAY % sys.executable)
         os.chmod(os.path.join(bin, "phonedriver"), 0o755)
-        flows = [self.flow("r/good.steps"), self.flow("r/stops here.steps")]
         _, script = step("Replay the runs")
+        env = {
+            "PATH": bin + os.pathsep + os.path.dirname(sys.executable) + os.pathsep + os.environ["PATH"],
+            "GITHUB_ACTION_PATH": os.path.dirname(ACTION),
+            "RUNNER_TEMP": self.path(into),
+            "RUNNER_OS": "test",
+            "HOME": self.dir.name,
+            "GITHUB_OUTPUT": self.path(f"{into}.output"),
+            "GITHUB_STEP_SUMMARY": self.path(f"{into}.summary"),
+            "RUNS": runs,
+            "RECORD": "false",
+            "SCREENS": "",
+            "VARS": "",
+            "COMMENTED": "false",
+            "PYTHONDONTWRITEBYTECODE": "1",
+            **env,
+        }
+        ran = subprocess.run(["bash", "-eo", "pipefail", "-c", script], env=env, capture_output=True, text=True)
+        self.assertEqual(ran.returncode, 0, ran.stdout + ran.stderr)
+        return ran, os.path.join(self.path(into), "phonedriver-runs")
+
+    def replies(self, out):
+        """Each steps file replayed with the name its reply is kept under and the line `phonedriver` got."""
+        found = {}
+        for file in sorted(os.listdir(out)):
+            if file.endswith(".txt") and not file.endswith((".logs.txt", ".adb.txt")):
+                with open(os.path.join(out, file)) as f:
+                    line = f.readline().rstrip("\n")
+                found[line.split(" --any-build")[0]] = (file[: -len(".txt")], line)
+        return found
+
+    def test_every_replayed_steps_file_keeps_outputs_of_its_own_that_an_artifact_takes(self):
+        flows = [self.flow(f"r/{name}.steps") for name in ("a/pay", "b/Pay", "pay-1", "why? stops", "x stops", "x stops.logs")]
+        _, out = self.replay("\n".join(flows))
+        replies = self.replies(out)
+        self.assertEqual(sorted(replies), sorted(flows), os.listdir(out))
+        files = os.listdir(out)
+        for file in files:
+            self.assertNotRegex(file, r'["*:<>?|]')
+        self.assertEqual(len({file.casefold() for file in files}), len(files))
+        for flow in flows:
+            if "stops" in flow:
+                self.assertIn(replies[flow][0] + ".png", files)
+                self.assertIn(replies[flow][0] + ".logs.txt", files)
+        code, said = self.run_it(RUNS="\n".join(reversed(flows)))
+        self.assertEqual(code, 0, said)
+        pictured = {flow: path.split("/")[0] for flow, path, _ in self.pictured()}
+        self.assertEqual(pictured, {flow: name for flow, (name, _) in replies.items()})
+
+    def test_kept_screens_are_found_under_the_runs_name_or_the_files_where_no_other_has_it(self):
+        flows = [self.flow(f"s/{name}.steps") for name in ("a/pay", "b/pay", "why?", "good")]
+        for folder in ("screens/pay", "screens/pay-1", "screens/why?", "screens/good"):
+            os.makedirs(self.path(folder))
+        _, out = self.replay("\n".join(flows), SCREENS=self.path("screens"))
+        used = {flow: line.split("--screens ")[1] for flow, (_, line) in self.replies(out).items()}
+        self.assertEqual(
+            used,
+            {
+                flows[0]: self.path("screens/pay-1"),
+                flows[1]: os.path.join(out, "screens", "pay-2"),
+                flows[2]: self.path("screens/why?"),
+                flows[3]: self.path("screens/good"),
+            },
+        )
+
+    def test_a_stop_is_listed_for_the_comment_and_only_warned_of_where_a_comment_is_kept(self):
+        flows = [self.flow("r/good.steps"), self.flow("r/stops here.steps")]
         for commented, level in (("true", "::warning "), ("false", "::error ")):
-            env = {
-                "PATH": bin + os.pathsep + os.environ["PATH"],
-                "RUNNER_TEMP": self.path(commented),
-                "RUNNER_OS": "test",
-                "HOME": self.dir.name,
-                "GITHUB_OUTPUT": self.path(f"{commented}.output"),
-                "GITHUB_STEP_SUMMARY": self.path(f"{commented}.summary"),
-                "RUNS": self.path("r/*.steps"),
-                "RECORD": "false",
-                "SCREENS": "",
-                "VARS": "",
-                "COMMENTED": commented,
-            }
-            ran = subprocess.run(["bash", "-eo", "pipefail", "-c", script], env=env, capture_output=True, text=True)
-            self.assertEqual(ran.returncode, 0, ran.stderr)
+            ran, _ = self.replay(self.path("r/*.steps"), into=commented, COMMENTED=commented)
             self.assertIn(level + f"file={flows[1]}::", ran.stdout)
             with open(os.path.join(self.path(commented), "phonedriver-runs", "stopped.tsv")) as f:
                 self.assertEqual(f.read(), f'{flows[1]}\tstopped: step 2 of 3 failed: no element matches "Pay"\n')

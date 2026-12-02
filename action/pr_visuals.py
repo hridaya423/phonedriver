@@ -3,7 +3,7 @@
 on the pull request that is updated on every push. Nothing is sent anywhere but the repository's own GitHub API.
 
 Read from the environment: RUNS, BASE_APP, APP, VARS, KEY, OUT, STOPPED and the variables GitHub Actions sets.
-Decisions D700 to D707.
+Decisions D700 to D708.
 """
 
 import base64
@@ -16,6 +16,8 @@ import sys
 import urllib.error
 import urllib.parse
 import urllib.request
+
+from run_names import names
 
 BRANCHES = "phonedriver-pr-visuals"
 # GitHub refuses a longer comment.
@@ -95,24 +97,6 @@ def pictures_in(text, put):
             line = put(picture)
         lines.append(line)
     return "\n".join(lines)
-
-
-def folders(found):
-    """A folder name for each steps file that no other file takes, on a case-insensitive disk either, without the
-    characters `actions/upload-artifact` refuses."""
-    names = [re.sub(r'["*:<>?|\r\n]', "-", os.path.splitext(os.path.basename(f))[0]) for f in found]
-    folded = [name.casefold() for name in names]
-    taken = {name for name in folded if folded.count(name) == 1}
-    unique = []
-    for name in names:
-        if folded.count(name.casefold()) > 1:
-            n = 1
-            while f"{name}-{n}".casefold() in taken:
-                n += 1
-            name = f"{name}-{n}"
-            taken.add(name.casefold())
-        unique.append(name)
-    return unique
 
 
 def stops(env):
@@ -239,7 +223,7 @@ def main(env):
     key = re.sub(r"[^A-Za-z0-9_-]+", "-", env["KEY"]).strip("-") or "replay"
     marker = f"<!-- phonedriver:pr-visuals:{key} -->"
     sections, pictures = [], {}
-    for flow, name in zip(found, folders(found)):
+    for flow, name in zip(found, names(found)):
         folder = os.path.join(env["OUT"], name)
         text, images = compare(env, flow, folder)
         shown = flow.replace("`", "'")

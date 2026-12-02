@@ -27,7 +27,7 @@ inputs:
     description: Values for `{{name}}` in the steps files, one `name=value` a line. `{{run}}` needs none. They are not secrets and show in the job log; a secret goes in the `env` of this step as `PHONEDRIVER_SECRET_1` and the like.
     default: ""
   screens:
-    description: A folder of screenshots kept by `phonedriver replay --screens`, with a subfolder for each run named as its steps file. Each step's screen is compared with its screenshot, and a run stops at the first whose text changed. A run with no subfolder keeps its screens in the artifact, under `screens/`, to commit.
+    description: A folder of screenshots kept by `phonedriver replay --screens`, with a subfolder for each run named as its steps file (`pay-1`, `pay-2` where two files share a name). Each step's screen is compared with its screenshot, and a run stops at the first whose text changed. A run with no subfolder keeps its screens in the artifact, under `screens/`, to commit.
     default: ""
   version:
     description: The phonedriver release to install, such as `0.1.8`, or `latest`.
@@ -138,6 +138,7 @@ runs:
         SCREENS: ${{ inputs.screens }}
         VARS: ${{ inputs.vars }}
         COMMENTED: ${{ inputs.pr-visuals == 'true' && github.event_name == 'pull_request' }}
+        PYTHONDONTWRITEBYTECODE: "1"
       run: |
         set +e -uo pipefail
         shopt -s nullglob
@@ -153,7 +154,9 @@ runs:
         echo "dir=$out" >> "$GITHUB_OUTPUT"
         passed=0 failed=0 files=()
         while IFS= read -r pattern; do
-          [ -n "$pattern" ] && files+=($pattern)
+          # With no IFS the line is one path or glob, spaces and all.
+          [ -n "$pattern" ] && IFS= && files+=($pattern)
+          unset IFS
         done <<< "$RUNS"
         if [ ${#files[@]} -eq 0 ]; then
           echo "::error::no steps file matches: $RUNS"
@@ -169,11 +172,20 @@ runs:
         while IFS= read -r v; do
           [ -n "$v" ] && vars+=(--var "$v")
         done <<< "$VARS"
-        for f in "${files[@]}"; do
-          name=$(basename "$f" .steps)
+        names=() alone=()
+        while IFS=$'\t' read -r name own; do
+          names+=("$name") alone+=("$own")
+        done < <(python3 "$GITHUB_ACTION_PATH/action/run_names.py" "${files[@]}")
+        if [ ${#names[@]} -ne ${#files[@]} ]; then
+          echo "::error::python3 could not name the runs"
+          exit 1
+        fi
+        for i in "${!files[@]}"; do
+          f=${files[$i]} name=${names[$i]}
           args=()
           if [ -n "$SCREENS" ]; then
             kept="$SCREENS/$name"
+            [ -d "$kept" ] || [ -z "${alone[$i]}" ] || kept="$SCREENS/${alone[$i]}"
             [ -d "$kept" ] || kept="$out/screens/$name"
             args=(--screens "$kept")
           fi

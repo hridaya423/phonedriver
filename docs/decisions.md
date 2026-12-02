@@ -7713,3 +7713,14 @@ The script rewrites a picture link only on a line that is wholly one `diff-build
 **Limits.** A stop with another cause (a device that dropped) passes too, with its words in the comment. A fork's pull request passes and says it in the job summary alone. A merge is blocked only by a replay in a step without `pr-visuals`.
 
 **Evidence.** `action/test_pr_visuals.py`: the replay step's own script out of `action.yml`, run with a stand-in `phonedriver`, writes the list and warns or errors by `COMMENTED`; the script puts the list at the top of the comment, masked; the failing step's condition names the exception. No runner has evaluated that condition.
+
+## D708. A run's outputs have a name no other run takes and an artifact accepts (2026-12-02)
+
+**Question.** The replay step named each run's outputs after its steps file. `a/pay.steps` and `b/pay.steps` wrote one reply, screen and video over the other; `why?.steps` wrote files `actions/upload-artifact` documents it refuses; and a path with a space, written out under `runs`, was split in two.
+
+**Choice.** `action/run_names.py` names the runs for the replay step and for `pr-visuals`: the file's name without the refused characters, numbered where two share it on a case-insensitive disk too, and a `.logs` or `.adb` ending rewritten, so no run's reply is another's log. The name depends on which files there are, not on their order. A file whose name no other has keeps the name it had, so kept screens folders are found where they were; where the name changed only by the refused characters, the old folder is still looked for. A line of `runs` is one path or glob, spaces and all.
+
+**Limits.** Two files that shared a name shared one kept screens folder before; now each has its own (`pay-1`, `pay-2`) and the old folder is not read. Adding a second `pay.steps` renames the first one's folder. The Action's replay needs `python3` on the runner.
+
+**Evidence.** `action/test_pr_visuals.py` runs the replay step's own script out of `action.yml` with a stand-in `phonedriver`: with `a/pay`, `b/Pay`, `pay-1`, `why? stops`, `x stops` and `x stops.logs` every run keeps its own files, none with a refused character, and `pr-visuals` gives the same runs the same names; kept screens are taken from the folders the rule names. Both tests failed on the old script. No runner has uploaded such an artifact.
+
