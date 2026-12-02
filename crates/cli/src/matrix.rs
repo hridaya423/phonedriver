@@ -209,6 +209,15 @@ fn slug(id: &str) -> String {
         .collect()
 }
 
+fn vars_of(args: &Args, persona: Option<&str>) -> Vec<(String, String)> {
+    let mut vars = persona
+        .and_then(phonedriver_core::personas::get)
+        .map(|p| p.vars())
+        .unwrap_or_default();
+    vars.extend(args.vars.clone());
+    vars
+}
+
 async fn run_cell(
     client: &mut Client,
     device: &Option<String>,
@@ -235,14 +244,7 @@ async fn run_cell(
     {
         return fail(cell, f.message());
     }
-    let mut vars = cell
-        .persona
-        .as_deref()
-        .and_then(phonedriver_core::personas::get)
-        .map(|p| p.vars())
-        .unwrap_or_default();
-    vars.extend(args.vars.clone());
-    let mut run = match Replay::read(&args.file, 1, vars) {
+    let mut run = match Replay::read(&args.file, 1, vars_of(args, cell.persona.as_deref())) {
         Ok(run) => run,
         Err(f) => {
             if pinned {
@@ -316,15 +318,22 @@ pub async fn run(client: &mut Client, g: &Globals, args: Args) -> Result<String,
             "matrix needs at least one list of values, such as `--locale en-US,de-DE --theme light,dark`".into(),
         ));
     }
-    Replay::read(steps, 1, args.vars.clone())?;
+    for cell in &all {
+        Replay::read(steps, 1, vars_of(&args, cell.persona.as_deref()))?;
+    }
     let devices: Vec<Option<String>> = if args.on.is_empty() {
         vec![g.device.clone()]
     } else {
         args.on.iter().cloned().map(Some).collect()
     };
     let out = args.out.clone().unwrap_or_else(|| {
+        let kind = if args.personas.is_empty() {
+            "matrix"
+        } else {
+            "personas"
+        };
         PathBuf::from(format!(
-            "matrix-{}",
+            "{kind}-{}",
             steps.file_stem().and_then(|s| s.to_str()).unwrap_or("run")
         ))
     });
@@ -359,6 +368,9 @@ pub async fn run(client: &mut Client, g: &Globals, args: Args) -> Result<String,
         results.sort_by_key(|(_, o)| all.iter().position(|c| c.id == o.cell.id));
     } else {
         results.sort_by(|a, b| a.1.cell.id.cmp(&b.1.cell.id));
+    }
+    if !args.personas.is_empty() {
+        let _ = std::fs::remove_dir(&out);
     }
     let said = report(&args, &all, &devices, &results, g.json);
     if results.iter().any(|(_, o)| o.failed.is_some()) {

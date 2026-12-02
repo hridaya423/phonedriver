@@ -6448,7 +6448,7 @@ See D477.
 
 ## D537. `replay --persona` is the matrix loop with one more axis (2026-12-02)
 
-**Choice.** The persona is an axis of `matrix`'s cells, run by the same loop, report and failure screenshot, with no second loop; a persona cell pins nothing unless the `.env` beside the file does. Before any step: an unknown persona is refused with the list; a blank that the persona and `--var` leave unfilled is refused naming the persona and what a persona gives; and a blank inside a step that types a secret (`secret`, `secret_env`) that only a persona would fill is refused. It takes `--var` and no other `replay` option.
+**Choice.** The persona is an axis of `matrix`'s cells, run by the same loop, report and failure screenshot, with no second loop; a persona cell pins nothing unless the `.env` beside the file does. Before any step: an unknown persona is refused with the list; a blank that the persona and `--var` leave unfilled is refused naming the persona and what a persona gives; and a blank inside a step that types a secret (`secret`, `secret_env`) that only a persona would fill is refused. It takes `--var` and no other `replay` option. Failure screenshots go to `personas-<file>/`, which is removed when nothing was written to it. Before the first run the file is read once with each persona's values (found live after the v0.2.0 merge, whose D534 check read it with `--var` alone and refused every persona run; red then green as `replay::a_persona_replay_types_each_personas_values_into_the_device`).
 
 **Evidence.** The testbeds' `register` screen (new, both platforms) logs each field exactly as it arrived; counts in `progress.md`.
 
